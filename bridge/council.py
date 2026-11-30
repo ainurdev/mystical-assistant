@@ -99,8 +99,9 @@ The loop: start -> _round -> fixing -> after_turn -> _round ...
 - Findings you side with the session on are marked dismissed and left out of
   fix prompts and advice, not only out of blocking.
 - A flow's REVIEW step starts a run by itself, in a ticket set's merge session
-  once MERGE ends (tickets.start_review), and a pass there ends that step
-  (_ended, tickets.council_passed). Nothing else differs for such a run.
+  once MERGE ends (tickets.start_review), or on the here paths and FIX in the
+  flow's own session against its Base branch (tickets.review_here); a pass ends
+  that step (_ended, tickets.council_passed). Nothing else differs for such a run.
 
 Not built: a chairman model, a push gate (RUN and a flow's REVIEW step are the
 only starts), a model per reviewer, live updates over SSE, the Mini App and the bot; cancelling a
@@ -1003,7 +1004,7 @@ def _ended(sid: str, c: dict, wake: bool = True) -> None:
     if passed:
         try:
             from . import tickets  # local import: tickets reaches back here (start_review)
-            tickets.council_passed(sid)     # in a merge session this ends its flow's REVIEW step
+            tickets.council_passed(sid)     # this may end a flow's REVIEW step
         except Exception as e:  # noqa: BLE001
             print(f"[council] flow step failed: {e}", file=sys.stderr)
     if not wake:

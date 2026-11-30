@@ -39,6 +39,7 @@ def _job(sid, turn):
 def test_a_flow_on_hold_waits_while_another_flow_starts_its_next_step(state_dir, router_only, queue):
     _set("fix", "next", True)            # FIX: AUTO
     _set("build", "next", False)         # BUILD: HOLD
+    flowsettings.change({"flow": "fix", "key": "step", "step": "review", "value": False})   # FIX: diagnose › retro
     paths.set_path("b", "build", "new", "claude")
     paths.set_path("f", "fix", "broken", "claude")
     assert paths.step_done("b", "t1") == "spec" and paths.step_done("f", "t1") == "retro"

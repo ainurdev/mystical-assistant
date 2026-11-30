@@ -194,8 +194,8 @@ def presets_taken() -> bool:
 def state() -> dict:
     """Every setting, and each flow's steps as they stand, for GET /local/flows. While
     PONYTAIL is off a step that is the ponytail plugin's won't run: marked True when it
-    is in every form of its flow (AUDIT, FIX's REVIEW), "here" when only in the here
-    build's (DESIGN's and BUILD's REVIEW: after tickets merge it is the council's)."""
+    is in every form of its flow (AUDIT), "here" when only in the here build's (none
+    since REVIEW became the council's everywhere, ADR 0008)."""
     from bridge import paths   # local import: paths reads these settings
     pony_off = not aifeatures.enabled("ponytail")
 

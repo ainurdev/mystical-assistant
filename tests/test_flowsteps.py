@@ -63,13 +63,15 @@ def test_a_step_switched_off_while_held_is_passed_over(sess, fake_queue):  # noq
     assert paths.get(sess)["done"] == ["grill", "build-here"]         # REVIEW never ran
 
 
-def test_the_step_underway_finishes_when_its_chip_goes_off(sess, fake_queue):  # noqa: F811
+def test_the_step_underway_finishes_when_its_chip_goes_off(sess, fake_queue, monkeypatch):  # noqa: F811
+    from bridge import council, tickets
+    monkeypatch.setattr(council, "seats_for", lambda session, st: {"claude:1": {"state": "on"}})
+    monkeypatch.setattr(council, "start", lambda *a: None)
     t = _turn(sess, "/mattpocock-skills:diagnosing-bugs the crash")
     assert paths.step_done(sess, t) == "review"
-    paths.continue_after_turn(_end(sess, t))
-    r = _turn(sess, fake_queue.items[-1]["prompt"])                   # /ponytail-review runs
-    _off("fix", "review")                                             # switched off mid-turn
-    assert _turn_end(_end(sess, r)) is True
+    assert paths.continue_after_turn(_end(sess, t)) is True          # the council reads
+    _off("fix", "review")                                             # switched off mid-run
+    tickets.council_passed(sess)
     assert paths.get(sess)["done"] == ["diagnose", "review"]
     assert fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
 
@@ -174,11 +176,11 @@ def test_the_councils_review_off_is_passed_over_and_settled_when_merge_ends(sess
     assert paths.get(sess)["next"]["station"] == "review"
 
 
-def test_ponytail_off_marks_audit_and_a_here_builds_review_in_the_sheet(monkeypatch):
+def test_ponytail_off_marks_audit_alone_in_the_sheet(monkeypatch):
     monkeypatch.setattr(aifeatures, "enabled", lambda key: key == "router")
     marks = {(f["id"], s["step"]): s["ponytail_off"] for f in flowsettings.state()["flows"] for s in f["steps"]}
-    assert marks[("build", "audit")] is True and marks[("fix", "review")] is True
-    assert marks[("build", "review")] == "here" and marks[("build", "retro")] is False
+    assert marks[("build", "audit")] is True and marks[("fix", "review")] is False
+    assert marks[("build", "review")] is False and marks[("build", "retro")] is False
 
 
 def test_get_flows_shows_a_switched_off_step(monkeypatch):
@@ -190,19 +192,11 @@ def test_get_flows_shows_a_switched_off_step(monkeypatch):
     assert os.path.exists(flowsettings._file())                       # saved on the bridge
 
 
-@pytest.mark.parametrize("back", ["chip", "ponytail"])
-def test_a_finished_flow_stays_finished_when_a_step_it_passed_comes_back(sess, fake_queue, monkeypatch, back):  # noqa: F811
-    if back == "ponytail":
-        monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "nextstep"))   # no ponytail REVIEW
-        _off("fix", "retro")
-    else:
-        _off("fix", "review", "retro")
+def test_a_finished_flow_stays_finished_when_a_step_it_passed_comes_back(sess, fake_queue):  # noqa: F811
+    _off("fix", "review", "retro")
     t = _turn(sess, paths.start_flow(sess, "fix", "you", "the crash"))
     assert paths.step_done(sess, t) is None                           # DIAGNOSE was the last step on: FIX ended
-    if back == "ponytail":
-        monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "nextstep", "ponytail"))
-    else:
-        _off("fix", "review", "retro", on=True)
+    _off("fix", "review", "retro", on=True)
     f = paths.get(sess)
     assert all(st[0] in f["done"] for st in f["stations"])            # what FLOW's chip reads: not running
     assert paths.start_flow(sess, "fix", "you", "it's back") == "/mattpocock-skills:diagnosing-bugs it's back"

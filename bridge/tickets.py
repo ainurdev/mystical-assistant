@@ -983,11 +983,38 @@ def start_review(flow_session_id: str) -> bool:
     return True
 
 
+def review_here(sid: str) -> bool:
+    """REVIEW on the here paths and FIX (ADR 0008): the council reads this session's own
+    checkout since its Base branch (git.base_branch, the flow's recorded base first), and
+    the session fixes what it finds. True once it runs, or once the step is passed over,
+    with one line in the chat saying why: no reviewer can read, or nothing to read. False
+    leaves it pending: mid-turn, or a council run already under way here (its pass counts
+    too); paths.continue_after_turn retries it at the next turn end."""
+    from bridge import council, runner  # local import: council imports runner
+    sess = store.get_session(sid) or {}
+    co = flowbranch._checkout(sess)  # noqa: SLF001
+    if not any(v["state"] == "on" for v in council.seats_for(sess, council.settings()).values()):
+        why = "no reviewer can read now (Settings ▸ Council)"
+    else:
+        base = git.base_branch(co, (paths.get(sid) or {}).get("base") or "")[0]
+        try:
+            council.start(sess, co, base)
+            return True
+        except ValueError as e:
+            if str(e) != "nothing":
+                return False
+        why = f"nothing to read since {base}"
+    runner._notify(sess.get("chat_id"), f"REVIEW passed over: {why}.")  # noqa: SLF001
+    paths.advance(sid, "review")
+    return True
+
+
 def skip_review(flow_session_id: str) -> bool:
     """Skip, pressed on a REVIEW in FLOW: the step is done as the work stands, and RETRO
     follows. It is how you take work the council didn't pass. False off REVIEW, and
-    while the council still runs: the merge session is at work, so stop it there first."""
-    sid = (summary_for(flow_session_id) or {}).get("merge_session")
+    while the council still runs: the session reading it is at work, so stop it there first."""
+    sid = ((summary_for(flow_session_id) or {}).get("merge_session")
+           if paths._merges((paths.get(flow_session_id) or {}).get("path") or "") else flow_session_id)  # noqa: SLF001
     if not _at_review(flow_session_id) or sid and (store.get_council(sid) or {}).get("status") in ("reviewing", "fixing"):
         return False
     paths.advance(flow_session_id, "review")
@@ -996,12 +1023,15 @@ def skip_review(flow_session_id: str) -> bool:
 
 def council_passed(sid: str) -> None:
     """The council's run in `sid` passed (council._ended). In a merge session whose flow
-    waits at REVIEW that ends the step, and RETRO follows. A run that stops moves
-    nothing: FLOW stays at REVIEW, waiting on you, with the council's own notice."""
+    waits at REVIEW, or a here or FIX flow's own session waiting there, that ends the
+    step, and RETRO follows. A run that stops moves nothing: FLOW stays at REVIEW,
+    waiting on you, with the council's own notice."""
     hit = _merge_set(sid)
     # only from REVIEW: a run by hand after the flow moved on must not start RETRO again
     if hit and _at_review(hit[1]["parent_session"]):
         paths.advance(hit[1]["parent_session"], "review", hit[1].get("flow_at"))
+    elif not hit and _at_review(sid) and not paths._merges(paths.get(sid)["path"]):  # noqa: SLF001
+        paths.advance(sid, "review")
 
 
 def flow_set(session_id: str):
