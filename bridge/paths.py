@@ -961,7 +961,8 @@ def end_turn_step(job) -> None:
 
 def _end_pony_step(session_id: str, turn_id: str) -> None:
     """A turn sent as /ponytail-audit ended cleanly: when the path is on that step, it's
-    done (ponytail's skills never call StepDone; one that does moves once). So is a SHIP or ASK step at any clean end: that step is the turn itself."""
+    done (ponytail's skills never call StepDone; one that does moves once). So is a SHIP
+    or ASK step at any clean end: that step is the turn itself."""
     with _lock:
         _load_locked()
         f = _cache.get(session_id)

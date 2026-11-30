@@ -987,14 +987,14 @@ def review_here(sid: str) -> bool:
     """REVIEW on the here paths and FIX (ADR 0008): the council reads this session's own
     checkout since its Base branch (git.base_branch, the flow's recorded base first), and
     the session fixes what it finds. True once it runs, or once the step is passed over,
-    with one line in the chat saying why: no reviewer is on, or nothing to read. False
+    with one line in the chat saying why: no reviewer can read, or nothing to read. False
     leaves it pending: mid-turn, or a council run already under way here (its pass counts
     too); paths.continue_after_turn retries it at the next turn end."""
     from bridge import council, runner  # local import: council imports runner
     sess = store.get_session(sid) or {}
     co = flowbranch._checkout(sess)  # noqa: SLF001
     if not any(v["state"] == "on" for v in council.seats_for(sess, council.settings()).values()):
-        why = "no reviewer is switched on (Settings ▸ Council)"
+        why = "no reviewer can read now (Settings ▸ Council)"
     else:
         base = git.base_branch(co, (paths.get(sid) or {}).get("base") or "")[0]
         try:

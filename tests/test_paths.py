@@ -863,6 +863,18 @@ def test_review_found_mid_turn_waits_for_the_next_turn_end(sess, fake_queue, cou
     assert paths.get(sess)["done"] == ["diagnose", "review"]
 
 
+def test_skip_on_a_here_review_waits_for_its_council(sess, fake_queue, council_fake, nextstep_on):
+    from bridge import tickets
+    t = _turn(sess, "/mattpocock-skills:diagnosing-bugs the crash")
+    paths.step_done(sess, t)
+    paths.continue_after_turn(_end(sess, t))
+    store.set_council(sess, {"status": "fixing"})              # its council is at work in this session
+    assert tickets.skip_review(sess) is False
+    store.set_council(sess, {"status": "stopped"})
+    assert tickets.skip_review(sess) is True
+    assert paths.get(sess)["done"] == ["diagnose", "review"] and fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
+
+
 def test_a_council_that_stops_leaves_review_open_and_a_typed_review_ends_nothing(sess, fake_queue, council_fake,
                                                                                  nextstep_on):
     t = _turn(sess, "/mattpocock-skills:diagnosing-bugs the crash")
