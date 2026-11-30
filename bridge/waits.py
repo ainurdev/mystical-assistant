@@ -172,6 +172,16 @@ def add(chat_id: int, waiter: str, words: str, then: str) -> str:
             "prompt first, the wait ends; call WaitForSession again if you still need it.")
 
 
+def add_step(chat_id: int, waiter: str, on: str, title: str, then: str) -> None:
+    """A flow's step waits on `on`'s running turn (paths: an AUDIT on another chat's audit).
+    Its wake-up starts the step again instead of sending prose."""
+    with _lock:
+        _load_locked()
+        _waits[waiter] = {"on": on, "title": title, "then": then, "since": time.time(),
+                          "chat_id": chat_id, "step": True}
+        _save_locked()
+
+
 def _wake(waiter: str, w: dict, text: str, body: str) -> None:
     from bridge import queue_manager, runner  # local import: runner<->waits cycle
     sess = store.get_session(waiter) or {}
@@ -210,7 +220,10 @@ def target_ended(job) -> None:
             if woke:
                 _save_locked()
         for w, v in woke.items():
-            if job.status == "done":
+            if v.get("step"):
+                from bridge import paths  # local import: paths imports waits
+                paths.after_wait(w, v["chat_id"])
+            elif job.status == "done":
                 last = (job.result or (job.texts[-1] if job.texts else "")).strip().split("\n\n")[-1].strip()
                 last = last if len(last) <= 400 else last[:399] + "…"
                 took = f" in {report._dur(job.elapsed)}" if job.elapsed else ""

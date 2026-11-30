@@ -53,11 +53,20 @@ REVIEW and AUDIT are the ponytail plugin's /ponytail-review and /ponytail-audit,
 are stations only while the PONYTAIL switch is on (its plugin is told `off` otherwise,
 and the prompt box hides the same two verbs). REVIEW reads the work this path did and
 follows the work that makes a diff (build here, FIX's fix); AUDIT reads the whole repo
-and ends the paths that change a lot of it. On ticket paths each ticket reviews its own
+and ends BUILD and REFACTOR, both here and as tickets. On ticket paths each ticket reviews its own
 diff before its StepDone (tickets._prompt), and the REVIEW after MERGE is the council's
 (below): the same word, told apart by its skill (None there). Ponytail's skills know nothing of
 StepDone, so the clean end of a turn sent as their command, while the path is on that
 step, is the step's end (_end_pony_step); one that calls StepDone anyway moves once.
+
+An AUDIT reuses the audits other chats made of the same repo in the last day (_audit_arg).
+Every /ponytail-audit turn that ends cleanly leaves its last reply in the main checkout's
+.mystical/docs (_save_audit), since the skill writes no file. An audit counts when its
+start commit holds this head: it read every line this branch has, so the step's argument
+names those reports and asks only for what they left unread and what this path changed.
+One still running is waited on (waits.add_step: the session reads WAITING), and its end
+starts the step again (after_wait): reused if it left a report, the whole repo if it failed.
+Two chats beside each other would read the same lines twice (apex, 30 Nov 2026).
 
 A session may override four SETTINGS switches for itself: from the prompt box's FLOW
 chip AUTO NEXT STEPS, AUTO PICKS and SMART ZONE, and through the same API DESIGN PACK (OPTIONS). The overrides live in the
@@ -272,6 +281,7 @@ OLD = {"feature": "build", "feature-here": "build-here", "bug": "fix"}
 _PONY = {"review": "the work on this path: this branch's commits since it left the default branch, "
                    "and anything uncommitted; hold it to the repo's CODING_STANDARDS.md too, if it has one",
          "audit": ""}
+_AUDIT_DAY = 24 * 3600   # how far back another chat's audit is reused
 _PONY_RE = re.compile(r"\s*/(?:ponytail:)?ponytail-(review|audit)\b")
 # The SETTINGS switches one session may override: from the prompt box (AUTO NEXT STEPS, AUTO PICKS,
 # SMART ZONE), and DESIGN PACK through the API alone (the blind test's pack arm).
@@ -816,7 +826,11 @@ def _start(session_id: str, station: str, chat_id=None, effort=None, style=None)
         return False
     from bridge import queue_manager
     sess = store.get_session(session_id) or {}
-    texts = [f"/{skill} {_PONY[station]}".strip() if station in _PONY
+    if station == "audit":
+        arg = _audit_arg(session_id, sess, chat_id if chat_id is not None else sess.get("chat_id"))
+        if arg is None:
+            return False   # waits on another chat's audit; its end starts this one (after_wait)
+    texts = [f"/{skill} {arg if station == 'audit' else _PONY[station]}".strip() if station in _PONY
              else f"{design_cmd(session_id)} {_bold(session_id)}{DESIGN_ASK}" if station == "design" else f"/mattpocock-skills:{skill}"]
     # No auto step commits to the default branch: build-here always moves to a feature
     # worktree, and RETRO only writes notes.
@@ -835,6 +849,72 @@ def _start(session_id: str, station: str, chat_id=None, effort=None, style=None)
             project=sess.get("project") or "", sent_by="mystical:step",
             sent_why=f"the flow's last step was done; next is {station}", style=style)
     return True
+
+
+def _report_path(cwd: str, turn_id: str, session_id: str) -> str:
+    """Where an audit turn's report is kept: the repo's main checkout, so every worktree finds it."""
+    from bridge import git
+    return os.path.join(git.main_checkout(cwd), ".mystical", "docs",
+                        f"audit-{session_id[:8]}-{turn_id[:8]}.md")
+
+
+def _save_audit(job) -> None:
+    """A /ponytail-audit turn ended cleanly: keep its last reply, the report, for later audits."""
+    sid = job.store_session_id
+    tid, prompt = _carried(sid, job.id)
+    m = _PONY_RE.match(prompt or "")
+    text = (getattr(job, "result", None) or ((getattr(job, "texts", None) or [""])[-1]) or "").strip()
+    cwd = (store.get_session(sid) or {}).get("cwd")
+    if not (m and m.group(1) == "audit" and text and cwd):
+        return
+    path = _report_path(cwd, tid, sid)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    ignore = os.path.join(os.path.dirname(os.path.dirname(path)), ".gitignore")
+    if not os.path.exists(ignore):
+        with open(ignore, "w", encoding="utf-8") as f:
+            f.write("*\n")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text + "\n")
+
+
+def _audit_arg(session_id: str, sess: dict, chat_id) -> "str | None":
+    """The AUDIT turn's argument: "" for the whole repo; the other chats' reports when audits
+    of this repo from the last day started on a commit that holds this head; None when one
+    of those is still running, after making this session wait on it."""
+    from bridge import git, waits
+    cwd = sess.get("cwd")
+    head = git.head_sha(cwd) if cwd else ""
+    if not head:
+        return ""
+    repo, done = git.main_checkout(cwd), []
+    for t in store.audit_turns(time.time() - _AUDIT_DAY):
+        m = _PONY_RE.match(t["prompt"] or "")
+        if not (m and m.group(1) == "audit" and t["sha"] and t["cwd"]) or git.main_checkout(t["cwd"]) != repo:
+            continue
+        report = _report_path(t["cwd"], t["id"], t["session_id"])
+        if not git.is_ancestor(cwd, head, t["sha"]):
+            continue
+        if os.path.exists(report):
+            done.append((t, report))
+        elif t["status"] == "running" and t["session_id"] != session_id:
+            title = t["title"] or t["session_id"][:8]
+            waits.add_step(chat_id, session_id, t["session_id"], title,
+                           "start this path's audit, reading what its audit left unread")
+            return None
+    if not done:
+        return ""
+    said = "; ".join(f"session {t['session_id'][:8]} ({t['title'] or 'untitled'}) audited commit {t['sha'][:9]} "
+                     f"at {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(t['started']))}, report {report}"
+                     for t, report in done)
+    return (f"Other audits of this repo in the last day read a commit that already holds this branch: {said}. "
+            "Read those reports and the reader notes they name. Don't repeat their findings: audit only what "
+            "they list as Not checked, and what this path changed (this branch's commits since it left the "
+            "default branch).")
+
+
+def after_wait(session_id: str, chat_id) -> None:
+    """The audit this session's AUDIT waited on ended: start the step again (_audit_arg decides how)."""
+    _go(session_id, chat_id)
 
 
 def _go(session_id: str, chat_id=None, effort=None, style=None) -> bool:
@@ -934,6 +1014,7 @@ def end_turn_step(job) -> None:
     try:
         sid = job.store_session_id
         if sid and job.status == "done" and not job.interrupted and not (job.runtime or "").startswith("acp:"):
+            _save_audit(job)   # before the wake-ups: a chat waiting on this audit reads its report
             _end_pony_step(sid, job.id)
     except Exception as e:  # noqa: BLE001 — never raise into the turn lifecycle
         print(f"[paths] step end failed: {e}", file=sys.stderr)

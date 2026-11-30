@@ -1280,3 +1280,88 @@ def test_a_turn_sent_with_a_flow_starts_it(state_dir, router_on, monkeypatch):
     assert seen["prompt"].startswith("/mattpocock-skills:grill-with-docs add a digest")
     assert store.turn_prompt(job.id) == "/mattpocock-skills:grill-with-docs add a digest"
     assert (paths.get(s["id"])["path"], paths.get(s["id"])["by"]) == ("build", "you")
+
+
+# AUDIT reuses an audit another chat made, in the last day, of a commit that holds this head.
+
+@pytest.fixture
+def repo(tmp_path):
+    import subprocess
+    r = str(tmp_path / "repo")
+    for args in (["init", "-q", r], ["-C", r, "commit", "-q", "--allow-empty", "-m", "one"]):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True)
+    return r
+
+
+def _audit_turn(sid, repo, prompt="/ponytail-audit"):
+    from bridge import git
+    t = "t-" + os.urandom(4).hex()
+    store.start_turn(sid, t, prompt, None, sha=git.head_sha(repo))
+    return t
+
+
+def _at_audit(repo):
+    """A build-here flow in `repo` whose RETRO just ended: its AUDIT starts now."""
+    s = store.create_session(1, "p", cwd=repo)["id"]
+    paths.set_path(s, "build-here", "x", "rule", done=["grill", "build-here", "review"])
+    t = _turn(s, "/mattpocock-skills:retro")
+    paths.step_done(s, t)
+    return s, _end(s, t)
+
+
+def test_a_second_audit_an_hour_later_is_pointed_at_the_first(state_dir, fake_queue, pony_on, repo):
+    a = store.create_session(1, "p", cwd=repo)["id"]
+    ta = _audit_turn(a, repo)
+    paths.end_turn_step(SimpleNamespace(**vars(_end(a, ta)), result="Found 3.\nNot checked: jobs/"))
+    report = paths._report_path(repo, ta, a)
+    assert open(report, encoding="utf-8").read().strip().endswith("Not checked: jobs/")
+    from contextlib import closing
+    with closing(store._connect()) as c:
+        c.execute("UPDATE turns SET started=started-3600 WHERE id=?", (ta,))
+    b, job = _at_audit(repo)
+    paths.continue_after_turn(job)
+    p = fake_queue.items[-1]["prompt"]
+    assert p.startswith("/ponytail-audit ") and a[:8] in p and report in p and "Not checked" in p
+
+
+def test_an_audit_with_no_earlier_one_gets_the_whole_repo_prompt(state_dir, fake_queue, pony_on, repo):
+    b, job = _at_audit(repo)
+    paths.continue_after_turn(job)
+    assert fake_queue.items[-1]["prompt"] == "/ponytail-audit"
+
+
+def test_an_audit_of_an_older_commit_is_not_reused(state_dir, fake_queue, pony_on, repo):
+    import subprocess
+    a = store.create_session(1, "p", cwd=repo)["id"]
+    ta = _audit_turn(a, repo)
+    paths.end_turn_step(SimpleNamespace(**vars(_end(a, ta)), result="Found 3."))
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", repo,
+                    "commit", "-q", "--allow-empty", "-m", "two"], check=True)
+    b, job = _at_audit(repo)
+    paths.continue_after_turn(job)
+    assert fake_queue.items[-1]["prompt"] == "/ponytail-audit"   # this head has work it never read
+
+
+def test_an_audit_still_running_is_waited_on_then_reused(state_dir, fake_queue, pony_on, repo):
+    from bridge import waits
+    a = store.create_session(1, "p", cwd=repo)["id"]
+    ta = _audit_turn(a, repo)
+    b, job = _at_audit(repo)
+    assert paths.continue_after_turn(job) is False and not fake_queue.items
+    assert waits.get(b)["on"] == a and paths.get(b)["next"]["started"] is False
+    end = SimpleNamespace(**vars(_end(a, ta)), result="Found 3.", texts=[], elapsed=1)
+    paths.end_turn_step(end)
+    waits.target_ended(end)
+    p = fake_queue.items[-1]["prompt"]
+    assert fake_queue.items[-1]["sid"] == b and p.startswith("/ponytail-audit ") and a[:8] in p
+    assert not waits.waiting(b)
+
+
+def test_an_audit_that_fails_while_waited_on_leaves_the_whole_repo_audit(state_dir, fake_queue, pony_on, repo):
+    from bridge import waits
+    a = store.create_session(1, "p", cwd=repo)["id"]
+    ta = _audit_turn(a, repo)
+    b, job = _at_audit(repo)
+    paths.continue_after_turn(job)
+    waits.target_ended(SimpleNamespace(**vars(_end(a, ta, "error")), error_msg="boom", texts=[], result=""))
+    assert fake_queue.items[-1] == {**fake_queue.items[-1], "sid": b, "prompt": "/ponytail-audit"}
