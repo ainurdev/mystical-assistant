@@ -326,6 +326,12 @@ def nextstep_on(monkeypatch):
     monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "nextstep"))
 
 
+@pytest.fixture
+def fix_no_review(state_dir):
+    """FIX as diagnose › retro: its REVIEW chip off."""
+    flowsettings.change({"flow": "fix", "key": "step", "step": "review", "value": False})
+
+
 def _job(sid, turn="t1", **kw):
     return SimpleNamespace(store_session_id=sid, id=turn, status="done", interrupted=False,
                            runtime=None, chat_id=1, **kw)
@@ -478,7 +484,7 @@ def test_typed_tdd_is_a_one_step_path(sess, fake_queue, nextstep_on):
     assert paths.continue_after_turn(_job(sess, t)) is False and not fake_queue.items
 
 
-def test_a_typed_command_replaces_a_stale_path(sess, fake_queue, nextstep_on):
+def test_a_typed_command_replaces_a_stale_path(sess, fake_queue, nextstep_on, fix_no_review):
     paths.set_path(sess, "build", "new", "claude")
     paths.step_done(sess, "t0")                          # grill done; stuck at SPEC
     t = _turn(sess, "/mattpocock-skills:diagnosing-bugs the crash")
@@ -628,7 +634,7 @@ def _turn_end(job):
     return paths.continue_after_turn(job)
 
 
-def test_a_resumed_turn_starts_the_step_its_cut_turn_recorded(sess, fake_queue, nextstep_on):
+def test_a_resumed_turn_starts_the_step_its_cut_turn_recorded(sess, fake_queue, nextstep_on, fix_no_review):
     from bridge import runner as r
     t = _turn(sess, "/mattpocock-skills:diagnosing-bugs the crash")
     paths.step_done(sess, t)
@@ -643,7 +649,7 @@ def test_a_resumed_turn_starts_the_step_its_cut_turn_recorded(sess, fake_queue, 
     assert paths.continue_after_turn(job) is False and len(fake_queue.items) == 1   # once per step
 
 
-def test_a_typed_turn_after_the_recording_one_starts_nothing(sess, fake_queue, nextstep_on):
+def test_a_typed_turn_after_the_recording_one_starts_nothing(sess, fake_queue, nextstep_on, fix_no_review):
     t = _turn(sess, "/mattpocock-skills:diagnosing-bugs the crash")
     paths.step_done(sess, t)
     _end(sess, t, "error")
@@ -779,47 +785,93 @@ def _stations(sid):
     return [s[0] for s in paths.get(sid)["stations"]]
 
 
-def test_review_and_audit_join_the_paths_while_ponytail_is_on(state_dir, pony_on):
+def test_review_follows_its_chip_and_audit_follows_ponytail(state_dir, pony_on, monkeypatch):
     for path, want in (("build-here", "grill build-here review retro audit"),
                        ("fix", "diagnose review retro"),
                        ("build", "grill spec tickets build merge retro audit"),
                        ("refactor", "improve tickets build merge retro audit")):
         paths.set_path("s1", path, "x", "rule")
         assert " ".join(_stations("s1")) == want, path
-
-
-def test_no_review_or_audit_while_ponytail_is_off(state_dir, nextstep_on):
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "nextstep", "mergereview"))   # PONYTAIL off
     paths.set_path("s1", "build-here", "x", "rule")
-    assert _stations("s1") == ["grill", "build-here", "retro"]
-    paths.set_path("s1", "fix", "x", "rule")
-    assert paths.step_done("s1", "t1") == "retro"
+    assert _stations("s1") == ["grill", "build-here", "review", "retro"]   # REVIEW is the council's: no AUDIT only
+    flowsettings.change({"flow": "build", "key": "step", "step": "review", "value": False})
+    assert _stations("s1") == ["grill", "build-here", "retro"]             # its chip off: no REVIEW
 
 
-def test_review_runs_as_the_ponytail_command_and_ends_by_itself(sess, fake_queue, pony_on):
+@pytest.fixture
+def council_fake(monkeypatch):
+    """The council as REVIEW reaches it: who sits, what start() was given, and the chat lines."""
+    from bridge import council, tickets
+    box = SimpleNamespace(started=[], said=[], raise_=None,
+                          seats={"claude:1": dict(council._seat("on"), agent="claude", label="")})   # noqa: SLF001
+    monkeypatch.setattr(council, "settings", lambda: dict(council.DEFAULTS))
+    monkeypatch.setattr(council, "seats_for", lambda session, st: box.seats)
+
+    def start(session, cwd, base=""):
+        if box.raise_:
+            raise ValueError(box.raise_)
+        box.started.append((session["id"], cwd, base))
+    monkeypatch.setattr(council, "start", start)
+    monkeypatch.setattr(runner, "_notify", lambda chat, text, *a, **k: box.said.append(text))
+    box.passed = tickets.council_passed
+    return box
+
+
+def test_review_here_is_the_council_on_the_sessions_checkout_and_base(repo_session, fake_queue, council_fake, monkeypatch):
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "nextstep", "mergereview"))   # PONYTAIL off
+    sid, main = repo_session
+    _git(main, "checkout", "-qb", "release/x")                 # level with master: only the record tells them apart
+    flowsettings.change({"flow": "build", "key": "step", "step": "grill", "value": False})
+    t = _turn(sid, paths.start_flow(sid, "build", "you", "add a digest"))
+    cwd = store.get_session(sid)["cwd"]
+    assert paths.get(sid)["base"] == "release/x"                # recorded beside the branch
+    assert paths.step_done(sid, t) == "review"
+    assert paths.continue_after_turn(_end(sid, t)) is True
+    assert council_fake.started == [(sid, cwd, "release/x")] and not fake_queue.items   # no /ponytail-review turn
+    council_fake.passed(sid)                                    # the council passed
+    assert paths.get(sid)["done"][-1] == "review" and fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
+
+
+@pytest.mark.parametrize("why", ["nothing", "no reviewer"])
+def test_review_with_nothing_to_read_or_no_reviewer_is_passed_over_with_a_line(sess, fake_queue, council_fake,
+                                                                             nextstep_on, why):
+    if why == "nothing":
+        council_fake.raise_ = "nothing"
+    else:
+        council_fake.seats = {}
     t = _turn(sess, "/mattpocock-skills:diagnosing-bugs the crash")
     assert paths.step_done(sess, t) == "review"
     assert paths.continue_after_turn(_end(sess, t)) is True
-    assert fake_queue.items[-1]["prompt"].startswith("/ponytail-review ")
-    r = _turn(sess, fake_queue.items[-1]["prompt"])     # its turn never calls StepDone
-    assert paths.get(sess)["path"] == "fix"              # a /ponytail- command keeps the path
-    assert _turn_end(_end(sess, r)) is True
-    assert paths.get(sess)["done"] == ["diagnose", "review"]
+    assert not council_fake.started and paths.get(sess)["done"] == ["diagnose", "review"]
+    assert len(council_fake.said) == 1 and council_fake.said[0].startswith("REVIEW passed over: ")
+    assert (why == "nothing") == ("nothing to read" in council_fake.said[0])
     assert fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
 
 
-def test_a_review_that_calls_step_done_moves_once(sess, fake_queue, pony_on):
-    paths.set_path(sess, "fix", "x", "rule", done=["diagnose"])
-    r = _turn(sess, "/ponytail-review the work on this path")
-    assert paths.step_done(sess, r) == "retro"
-    assert _turn_end(_end(sess, r)) is True
-    assert paths.get(sess)["done"] == ["diagnose", "review"] and len(fake_queue.items) == 1
+def test_review_found_mid_turn_waits_for_the_next_turn_end(sess, fake_queue, council_fake, nextstep_on):
+    council_fake.raise_ = "running"
+    t = _turn(sess, "/mattpocock-skills:diagnosing-bugs the crash")
+    paths.step_done(sess, t)
+    assert paths.continue_after_turn(_end(sess, t)) is False
+    assert paths.get(sess)["next"]["started"] is False and not council_fake.said
+    council_fake.raise_ = None
+    other = _turn(sess, "and this")                             # the turn that held it ends
+    assert paths.continue_after_turn(_end(sess, other)) is True
+    assert [c[0] for c in council_fake.started] == [sess]
+    council_fake.passed(sess)
+    assert paths.get(sess)["done"] == ["diagnose", "review"]
 
 
-def test_a_typed_review_off_its_step_marks_nothing(sess, fake_queue, pony_on):
-    paths.set_path(sess, "build-here", "x", "rule")          # GRILL is the step
+def test_a_council_that_stops_leaves_review_open_and_a_typed_review_ends_nothing(sess, fake_queue, council_fake,
+                                                                                 nextstep_on):
+    t = _turn(sess, "/mattpocock-skills:diagnosing-bugs the crash")
+    paths.step_done(sess, t)
+    paths.continue_after_turn(_end(sess, t))                    # the council runs; it stops: nothing calls passed
     r = _turn(sess, "/ponytail-review")
     assert _turn_end(_end(sess, r)) is False
-    assert paths.get(sess)["done"] == []
+    assert paths.get(sess)["done"] == ["diagnose"] and paths.get(sess)["next"]["station"] == "review"
+    assert len(council_fake.started) == 1                       # a started REVIEW isn't started again
 
 
 def test_audit_runs_last(sess, fake_queue, pony_on):
@@ -959,10 +1011,10 @@ def test_route_hears_the_pending_step(server, flow_session, monkeypatch):
     monkeypatch.setattr(route, "pick", lambda text, **kw: seen.update(kw) or None)
     monkeypatch.setattr(commands, "available", lambda root: [])
     monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "ponytail"))
-    paths.set_path(flow_session, "fix", "x", "claude")
-    paths.step_done(flow_session, "t-" + flow_session)                  # DIAGNOSE done: REVIEW waits
+    paths.set_path(flow_session, "build-here", "x", "claude", done=["grill", "build-here", "review"])
+    paths.step_done(flow_session, "t-" + flow_session)                  # RETRO done: AUDIT waits
     server.post("/local/route", {"session": flow_session, "text": "", "prompts": []})
-    assert seen["flow_next"] == ("ponytail-review", paths._PONY["review"])   # noqa: SLF001
+    assert seen["flow_next"] == ("ponytail-audit", "")
 
 
 # --- REVIEW after MERGE -----------------------------------------------------------
@@ -997,11 +1049,11 @@ def test_review_follows_merge_only_with_tickets_and_its_own_switch_on(state_dir,
         assert _steps("f1") == before + ["merge", "retro"], on
 
 
-def test_the_paths_that_merge_nothing_have_no_review(state_dir, monkeypatch):
-    _switches(monkeypatch, "router", "ticketruns", "mergereview")
+def test_the_paths_that_merge_nothing_have_review_whatever_tickets_says(state_dir, monkeypatch):
+    _switches(monkeypatch, "router", "mergereview")                    # TICKETS off: no REVIEW after MERGE
     paths.set_path("h", "build-here", "new", "claude")
     paths.set_path("b", "fix", "broken", "claude")
-    assert _steps("h") == ["grill", "build-here", "retro"] and _steps("b") == ["diagnose", "retro"]
+    assert _steps("h") == ["grill", "build-here", "review", "retro"] and _steps("b") == ["diagnose", "review", "retro"]
 
 
 def test_merge_ending_settles_whether_review_follows(state_dir, monkeypatch):
