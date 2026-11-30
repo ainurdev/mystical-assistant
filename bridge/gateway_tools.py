@@ -138,7 +138,8 @@ COMPARE = _t("compare_images", "Show a before and an after side by side, with on
 CHECKS = _t("run_checks", "Run this project's tests or checks and record the result in the chat, compared with "
             "the failures already known, so \"7 failed, the same as before\" is on record. It runs in the "
             "background and the result arrives as a message unless it finishes within seconds. Set `command` "
-            "once for a project and it's remembered.",
+            "once for a project and it's remembered. It runs in the chat's folder (its worktree): for a subfolder "
+            "use `cd sub && …`, and join several checks with `&&`.",
             {"command": {"type": "string", "description": "Leave out to use the project's own or a detected one."},
              "baseline": {"type": "boolean", "description": "True: record these failures as the known ones. Only "
                           "on a clean base branch, or when the user says so."}})
@@ -149,6 +150,9 @@ DRIVE = _t("drive_page", "Open a page in a headless browser, go through steps wi
             "steps": {"type": "array", "description": "In order. Each is one of {click: 'visible text or /regex/'}, "
                       "{type: 'text'}, {key: 'Enter'}, {wait: ms}, {scroll: pixels}, {eval: 'js'}, {shot: 'label'}.",
                       "items": {"type": "object"}}}, ["url"])
+# Loaded up front, out of tool search: an agent about to test or script a browser reaches for Bash
+# when using these costs a ToolSearch first. The rest stay deferred so prompts don't grow.
+CHECKS["_meta"] = DRIVE["_meta"] = {"anthropic/alwaysLoad": True}
 REPORT = _t("show_report", "Present a Markdown file you wrote (a report, a review, a plan) as a card in the chat, "
             "instead of pasting it. Save it under .mystical/docs/ first.",
             {"path": _S, "title": _S, "summary": {"type": "string", "description": "One or two lines."}},

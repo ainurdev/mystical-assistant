@@ -49,9 +49,13 @@ TIDY = (
     "mockups. .mystical/images/ holds the pictures in the user's messages: leave it alone.")
 
 SHOW = (
+    "To run a project's tests, lint or typecheck, call run_checks, not a shell command: it gives the exit status and "
+    "which failures are new. In a repo with several projects, pass `command`, like `cd apps/apex/src && go test ./...`. "
+    "To check a page in a browser, call drive_page instead of writing a Playwright or Puppeteer script: it clicks and "
+    "types, and gives back screenshots and console errors. "
     "To show the user a picture as proof, call show_image with a one-line caption saying what it proves. A "
-    "picture you only read to check something stays in your work log, out of their way. Use run_checks to run "
-    "tests, drive_page instead of writing a browser script, and find_tools for the rest. Whatever you're "
+    "picture you only read to check something stays in your work log, out of their way. find_tools lists the "
+    "rest of the mystical tools. Whatever you're "
     "talking about, when you'd write a list of numbers or a table, like coverage by folder or a comparison, call "
     "show_data instead: it draws a live chart, sheet with progress bars, kanban board, flowchart or timeline in the chat. When you explain code or a change, call "
     "show_diff instead of pasting a code block: it draws the diff or the code with your comments on the lines they're about. For UI "
