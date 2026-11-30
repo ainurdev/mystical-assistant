@@ -7862,7 +7862,8 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 .ad-line { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t14); font-weight: 650; color: var(--txh); }
 
 /* the question: context first, in full, then the ask as a headline */
-.ad-b { padding: 7px 16px 13px; display: flex; flex-direction: column; min-height: 0; }
+/* no min-height: 0 — the dock scrolls; a body that shrank squashed its overflow boxes (preview, MCP call, plan) to slivers */
+.ad-b { padding: 7px 16px 13px; display: flex; flex-direction: column; }
 .ad-ask { margin: 0; font-size: var(--t16); line-height: 1.35; font-weight: 750; color: var(--txh); overflow-wrap: anywhere; }
 .ad-ask .md, .ad-ask p { margin: 0; font: inherit; color: inherit; }
 .ad-ask b { font-weight: 800; }
