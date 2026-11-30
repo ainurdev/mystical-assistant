@@ -3278,7 +3278,8 @@ def _prune_uploads():
 # command or monitor reports back into the same process and the model carries
 # on (the assistant branch flips the job to running), so a turn waits for
 # those. With none of them open (job.bg_tasks, _running_agents) and the child
-# quiet this long, the turn is over.
+# quiet this long, the turn is over. A Helper's end counts as activity: it
+# wakes the model but adds no event, so the grace also runs from that moment.
 BG_SHELL_GRACE = 15.0
 # How long a finished turn waits, in silence, on its background commands and
 # monitors: the CLI's own ceiling for one background command. It used to be
@@ -3300,7 +3301,11 @@ def _watchdog(job: Job, proc) -> None:
     _maybe_auto_resume). And end a finished turn whose child is still up with
     nothing left to wake it (BG_SHELL_GRACE), or whose background commands
     have kept it waiting past BG_WAIT_CAP: the CLI takes them down and exits,
-    and the turn closes on the result it already has. A command the grace took
+    and the turn closes on the result it already has. The grace counts from
+    the last event, or from the moment the last Helper (agent or workflow)
+    ended: its report wakes the model yet adds no event, and counted from the
+    turn's last event the grace killed the woken model before it read the
+    report (apex, 2026-11-30). A command the grace took
     down (one the CLI lists in job.bg that the wait never held the turn for) is
     noted in job.bg_ended, and the turn's end tells the session
     (bridge/carry_on.py). At the cap the command's own card decides that
@@ -3316,16 +3321,24 @@ def _watchdog(job: Job, proc) -> None:
     hung kills on the Mac 2026-10-13..20 were sleep, not a stuck child."""
     seen, quiet_since = job.last_at, time.monotonic()
     limit = job.hang_timeout or config.RUN_TIMEOUT
+    helpers = 0
     while proc.poll() is None and not job.exited.wait(1.0):
         if job.pending or job.interrupted or job.last_at != seen:
             seen, quiet_since = job.last_at, time.monotonic()
             if job.pending or job.interrupted:
                 continue                # waiting on the user, or stopping: not a hang
+        idle = job.status != "running" and not (job.runtime or "").startswith("acp:")
+        if idle:
+            n = (job.session_id and _running_agents(job.session_id)) or 0
+            if helpers and not n:
+                # A Helper just ended. It adds no event of ours, yet its report
+                # wakes the model in this process: the grace counts from here.
+                quiet_since = time.monotonic()
+            helpers = n
         quiet = time.monotonic() - quiet_since
         waiting = bool(job.bg_tasks) and job.status != "running"
-        if (job.status != "running" and not (job.runtime or "").startswith("acp:")
-                and quiet >= (_bg_cap(job) if waiting else BG_SHELL_GRACE)
-                and not (job.session_id and _running_agents(job.session_id))):
+        if (idle and not helpers
+                and quiet >= (_bg_cap(job) if waiting else BG_SHELL_GRACE)):
             if not waiting:
                 job.bg_ended = [b["desc"] or "one with no description"
                                 for b in job.bg.values() if b["type"] != "agent"]
