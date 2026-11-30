@@ -941,9 +941,6 @@ def branches(cwd: str) -> list[str]:
     return names
 
 
-_CREATED_FROM = "branch: Created from "
-
-
 def base_branch(cwd: str, recorded: str = "") -> tuple[str, str]:
     """(name, merge-base sha) of the branch this checkout's branch was cut from (GLOSSARY:
     Base branch); the sha is "" when there is no merge-base. In order: `recorded`, the base
@@ -963,8 +960,8 @@ def base_branch(cwd: str, recorded: str = "") -> tuple[str, str]:
     made = ""
     if cur:
         rc, out, _ = _run(cwd, "reflog", "show", "--format=%gs", f"refs/heads/{cur}")
-        made = next((l[len(_CREATED_FROM):].strip() for l in reversed(out.splitlines())
-                     if l.startswith(_CREATED_FROM)), "") if rc == 0 else ""
+        made = next((m.group(1).strip() for l in reversed(out.splitlines())
+                     if (m := _CREATED.match(l))), "") if rc == 0 else ""
         made = re.sub(r"^(refs/heads/|refs/remotes/origin/|origin/)", "", made)
     for name in (recorded, made):
         if name and name not in ("HEAD", cur) and (sha := fork(name)):
