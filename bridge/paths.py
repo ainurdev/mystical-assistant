@@ -829,8 +829,7 @@ def _start(session_id: str, station: str, chat_id=None, effort=None, style=None)
             return False
         texts = [_build_text(moved)]
     elif (wt := sess.get("work_cwd")) and os.path.isdir(wt):
-        # The agent moved into a worktree: the step runs there, so the CLI loads that
-        # branch's own CLAUDE.md (and the nested ones), not the checkout's.
+        # so the CLI loads that branch's instruction files (module docstring)
         store.set_cwd(session_id, wt)
         store.set_work_cwd(session_id, None)
     if _eff(flow, "smartzone") and (sess.get("ctx_tokens") or 0) >= ZONE_TOKENS:   # as route.SMART_ZONE

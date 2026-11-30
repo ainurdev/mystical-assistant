@@ -817,12 +817,14 @@ def test_a_review_that_calls_step_done_moves_once(sess, fake_queue, pony_on):
 
 def test_a_step_runs_in_the_worktree_its_agent_moved_into(tmp_path, state_dir, fake_queue, pony_on):
     main, wt = str(tmp_path / "main"), str(tmp_path / "wt")
-    os.makedirs(main), os.makedirs(wt)
+    os.makedirs(main)
+    os.makedirs(wt)
     sid = store.create_session(1, "p", cwd=main)["id"]
     store.set_work_cwd(sid, wt)                     # the diagnose turn cd'd into a worktree
     t = _turn(sid, "/mattpocock-skills:diagnosing-bugs the crash")
     paths.step_done(sid, t)
     assert paths.continue_after_turn(_end(sid, t)) is True
+    assert fake_queue.items[-1]["prompt"].startswith("/ponytail-review ")
     s = store.get_session(sid)
     assert (s["cwd"], s["work_cwd"]) == (wt, None)  # the review loads the branch's CLAUDE.md
 
