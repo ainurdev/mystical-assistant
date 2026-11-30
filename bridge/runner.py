@@ -225,13 +225,17 @@ _GRILL_NOTE = (
 
 
 _EXPERIMENTAL_NOTE = (
+    "To run a project's tests, lint or typecheck, call run_checks from the mystical MCP server, not Bash: it gives the "
+    "exit status and which failures are new. In a repo with several projects, pass `command`, like "
+    "`cd apps/apex/src && go test ./...`.\n\n"
+    "To check a page in a browser, call drive_page instead of writing a Playwright or Puppeteer script: it clicks and "
+    "types, and gives back screenshots and console errors.\n\n"
     "Keep .mystical/ tidy: .mystical/scratch/ for throwaway scripts and probes, .mystical/docs/ for reports and "
     "Markdown written to be read, .mystical/drafts/ for design drafts and mockups. .mystical/images/ holds the "
     "pictures in the user's messages: leave it alone.\n\n"
     "To show the user a picture as proof, call show_image from the mystical MCP server with a one-line caption "
     "saying what it proves, or compare_images for a before and after. A picture you only read to check something "
-    "stays in your work log, out of their way. run_checks runs the tests and records the result against known "
-    "failures; drive_page replaces writing a browser script; find_tools lists the rest.\n\n"
+    "stays in your work log, out of their way. find_tools lists the rest of the mystical tools.\n\n"
     "Whatever you're talking about, when you'd write a list of numbers or a table, like coverage by folder or a "
     "comparison, call show_data from the mystical MCP server instead: it draws a live chart, sheet with progress "
     "bars, kanban board, flowchart or timeline in the chat. Keep your reply to what stands out. When you explain code "

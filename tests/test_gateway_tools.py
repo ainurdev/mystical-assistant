@@ -88,6 +88,27 @@ def test_rare_tools_stay_behind_find_tools_and_are_still_callable(tmp_path, monk
     assert res.get("isError")
 
 
+def test_only_run_checks_and_drive_page_load_up_front(tmp_path):
+    s, _ = _session(tmp_path)
+    out, _ = gateway.handle(gateway.issue(s["id"]), "tools/list", {})
+    up_front = {t["name"] for t in out["tools"] if (t.get("_meta") or {}).get("anthropic/alwaysLoad")}
+    assert up_front == {"run_checks", "drive_page"}
+
+
+def test_run_checks_says_where_it_runs_and_how_to_reach_a_subfolder():
+    d = gt.CHECKS["description"]
+    assert "worktree" in d and "`cd " in d and "&&" in d
+
+
+def test_agents_are_pointed_at_run_checks_and_drive_page_first():
+    from bridge import prompt_pack
+    for text in (prompt_pack.SHOW, runner._EXPERIMENTAL_NOTE):
+        assert text.startswith("To run a project's tests, lint or typecheck, call run_checks")
+        assert "To check a page in a browser, call drive_page" in text
+        assert text.index("drive_page") < text.index("show_image")
+        assert "replaces writing a browser script" not in text and "Use run_checks to run tests" not in text
+
+
 # ---- figures ----------------------------------------------------------------------
 
 def test_show_image_requires_a_caption_and_copies_into_uploads(tmp_path):
