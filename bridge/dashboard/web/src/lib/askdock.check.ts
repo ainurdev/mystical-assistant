@@ -1,4 +1,5 @@
 // Run: node bridge/dashboard/web/src/lib/askdock.check.ts
+import { readFileSync } from "node:fs";
 import { descBlocks, descInline, docked, splitAsk, waited } from "./askdock.ts";
 import type { Turn } from "../chat.ts";
 
@@ -86,4 +87,12 @@ console.log("askdock ok");
   eq(descInline('He said "we should stop now" and left'), [{ t: 'He said "we should stop now" and left' }], "a quoted sentence");
   eq(descInline('5" long and 6" wide'), [{ t: '5" long and 6" wide' }], "inch marks");
   console.log("ok - the description formats");
+}
+
+// The dock's layout (index.css), squeezed twice before (the picture stage 11-03, the text preview 11-30).
+{
+  const css = readFileSync(new URL("../index.css", import.meta.url), "utf8");
+  console.assert(!/^\.ad-b \{[^}]*min-height/m.test(css), "a question's body never shrinks: the dock scrolls");
+  console.assert(css.includes('.askdock[data-kind="permission"] .ad-b { min-height: 0; }'), "a permission's body shrinks: Allow stays in view");
+  console.assert(!/^\.ad-kv \{[^}]*overflow: hidden/m.test(css), "a shrunk call table scrolls, it never cuts arguments");
 }

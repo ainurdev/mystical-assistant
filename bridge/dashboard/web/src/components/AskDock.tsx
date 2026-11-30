@@ -199,6 +199,9 @@ function QuestionDock({ d, draft, setDraft, files, onRespond, bind }: {
   const answered = (qi: number) => (sel[qi]?.length ?? 0) > 0 || ((qi === page ? draft : notes[qi]) ?? "").trim() !== "";
 
   useEffect(() => { saveDraft(rid, { sel, notes }); }, [rid, sel, notes]);
+  // The dock scrolls: a failed send would say so below its visible edge.
+  const err = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (failed) err.current?.scrollIntoView({ block: "nearest" }); }, [failed]);
 
   function toggle(label: string) {
     setFailed(false);
@@ -338,7 +341,7 @@ function QuestionDock({ d, draft, setDraft, files, onRespond, bind }: {
           )}
         {texts && <TextPreview q={q} texts={texts} picked={picked[0]} />}
         {q.multiSelect && <p className="ad-hint">Pick any — they all go back together.</p>}
-        {failed && <p className="ad-err">That didn't reach the bridge. Try again.</p>}
+        {failed && <p ref={err} className="ad-err">That didn't reach the bridge. Try again.</p>}
       </div>
     </>
   );

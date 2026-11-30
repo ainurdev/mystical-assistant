@@ -7862,8 +7862,10 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 .ad-line { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t14); font-weight: 650; color: var(--txh); }
 
 /* the question: context first, in full, then the ask as a headline */
-/* no min-height: 0 — the dock scrolls; a body that shrank squashed its overflow boxes (preview, MCP call, plan) to slivers */
+/* no min-height: 0 — a question's dock scrolls; a body that shrank squashed its text preview to a sliver */
 .ad-b { padding: 7px 16px 13px; display: flex; flex-direction: column; }
+/* a permission's body does shrink: Allow stays in view, its command, plan or call box scrolls inside */
+.askdock[data-kind="permission"] .ad-b { min-height: 0; }
 .ad-ask { margin: 0; font-size: var(--t16); line-height: 1.35; font-weight: 750; color: var(--txh); overflow-wrap: anywhere; }
 .ad-ask .md, .ad-ask p { margin: 0; font: inherit; color: inherit; }
 .ad-ask b { font-weight: 800; }
@@ -7976,8 +7978,7 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 /* the tile frame's bottom-right corner */
 .ad-zm { position: absolute; right: 7px; top: calc(100cqw / var(--ar, 1.6) - 31px); display: grid; place-items: center; width: 26px; height: 24px; padding: 0; border-radius: 6px;
   background: color-mix(in oklab, var(--panel3, var(--panel)) 85%, transparent); border: 1px solid var(--rc-line2); color: var(--txb); }
-/* flex: none — the dock scrolls; squeezed, the stage cut off its frame's bottom edge and whatever sat there */
-.ad-stage { flex: none; margin-top: 9px; border-radius: max(3px, var(--rc-rs)); border: 1px solid var(--rc-line2); overflow: hidden; background: color-mix(in oklab, var(--panel3, var(--panel)) 70%, #000); }
+.ad-stage { margin-top: 9px; border-radius: max(3px, var(--rc-rs)); border: 1px solid var(--rc-line2); overflow: hidden; background: color-mix(in oklab, var(--panel3, var(--panel)) 70%, #000); }
 :root[data-light] .ad-stage { background: var(--panel3, var(--panel)); }
 .ad-sh { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-bottom: 1px solid var(--rc-line); background: var(--panel2); font-size: var(--t13); }
 .ad-sh .ad-key { grid-row: auto; width: 22px; height: 22px; }
@@ -8006,7 +8007,7 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 .ad-pr { color: var(--rc-ink); user-select: none; }
 .ad-plan { margin-top: 9px; padding: 2px 15px 10px; max-height: 300px; overflow: auto; border-radius: max(3px, var(--rc-rs)); border: 1px solid var(--rc-line2); background: var(--panel2);
   font-size: var(--t13); line-height: 1.6; color: var(--txb); }
-.ad-kv { margin-top: 9px; display: grid; grid-template-columns: max-content minmax(0, 1fr); border-radius: max(3px, var(--rc-rs)); border: 1px solid var(--rc-line2); background: var(--panel3, var(--panel)); overflow: hidden; }
+.ad-kv { margin-top: 9px; display: grid; grid-template-columns: max-content minmax(0, 1fr); border-radius: max(3px, var(--rc-rs)); border: 1px solid var(--rc-line2); background: var(--panel3, var(--panel)); overflow: auto; }
 .ad-kvr { display: contents; }
 .ad-kvr > span { padding: 6px 12px; font: 500 var(--t12)/1.5 var(--mono); border-top: 1px solid var(--rc-line); overflow-wrap: anywhere; white-space: pre-wrap; }
 .ad-kvr:first-child > span { border-top: 0; }
