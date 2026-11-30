@@ -156,7 +156,7 @@ import threading
 
 import pytest
 
-from bridge import acp, acp_agents, native, runner
+from bridge import acp, acp_agents, git, native, runner
 
 _G = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
 
@@ -204,6 +204,69 @@ def test_review_prompt_carries_the_contract():
     assert p.startswith(native.INTERNAL_ONESHOT_TAG)
     for bit in ('"score"', "must =", "settled one", "answered one", "abc msg", "n.py", "DIFF", "big.txt"):
         assert bit in p
+
+
+def _released(tmp_path):
+    """main far ahead of release/x, cut early; release/x has 2 commits of its own,
+    and feat/y, cut from release/x by name, 1."""
+    c = _clone(tmp_path)
+    _git(c, "branch", "release/x")
+    for i in range(30):
+        (c / "main.txt").write_text(f"{i}\n")
+        _git(c, "add", "."); _git(c, "commit", "-qm", f"main {i}")
+    _git(c, "checkout", "-q", "release/x")
+    for i in range(2):
+        (c / "rel.txt").write_text(f"{i}\n")
+        _git(c, "add", "."); _git(c, "commit", "-qm", f"release {i}")
+    _git(c, "checkout", "-q", "-b", "feat/y", "release/x")
+    (c / "feat.txt").write_text("mine\n")
+    _git(c, "add", "."); _git(c, "commit", "-qm", "feat own")
+    return c
+
+
+def _sha(c, ref):
+    return subprocess.run(["git", "rev-parse", ref], cwd=c, capture_output=True, text=True).stdout.strip()
+
+
+def test_a_branch_cut_from_a_release_branch_reads_against_it(tmp_path):
+    c = _released(tmp_path)
+    assert git.base_branch(str(c)) == ("release/x", _sha(c, "release/x"))
+    m = council.material(str(c), "release/x")
+    assert [s for _, s in m["commits"]] == ["feat own"] and m["files"] == 1
+    assert len(council.material(str(c))["commits"]) == 3     # no base: the push base, as before
+
+
+def test_a_recorded_base_wins_over_the_reflog(tmp_path):
+    c = _released(tmp_path)
+    assert git.base_branch(str(c), recorded="main")[0] == "main"
+    assert git.base_branch(str(c), recorded="gone/branch")[0] == "release/x"   # one that won't resolve falls through
+
+
+def test_with_no_reflog_the_nearest_local_branch_is_the_base(tmp_path):
+    c = _released(tmp_path)
+    _git(c, "reflog", "expire", "--expire=now", "--all")
+    assert git.base_branch(str(c)) == ("release/x", _sha(c, "release/x"))
+
+
+def test_with_no_other_branch_the_default_branch_is_the_base(tmp_path):
+    c = _clone(tmp_path)
+    _git(c, "remote", "set-head", "origin", "main")
+    _git(c, "checkout", "-q", "-b", "feat/z")     # its reflog says "Created from HEAD": names nothing
+    _git(c, "branch", "-q", "-D", "main")
+    (c / "z.txt").write_text("z\n")
+    _git(c, "add", "."); _git(c, "commit", "-qm", "z")
+    assert git.base_branch(str(c)) == ("main", _sha(c, "origin/main"))
+
+
+def test_the_prompt_names_the_base_and_carries_the_standards(tmp_path):
+    m = {"commits": [], "untracked": [], "diff": "DIFF", "truncated": False, "left_out": []}
+    assert "since it left `release/x`" in council.review_prompt(m, [], [], "release/x", "RULE ONE")
+    assert "RULE ONE" in council.review_prompt(m, [], [], "release/x", "RULE ONE")
+    assert "push would send" in council.review_prompt(m, [], [])
+    c = _clone(tmp_path)
+    assert council.standards(str(c)) == ""
+    (c / "CODING_STANDARDS.md").write_text("Never cut a test.\n")
+    assert council.standards(str(c)) == "Never cut a test.\n"
 
 
 def test_seat_claude_parses_or_reports(monkeypatch):
@@ -418,6 +481,9 @@ def _said(score, *found):
             "findings": [{"sev": s, "file": f, "line": n, "title": f"{s} at {f}:{n}"} for s, f, n in found]}
 
 
+_material, _counts = council.material, council.counts
+
+
 @pytest.fixture
 def rig(monkeypatch):
     """No real reviewer, queue, turn or ping: rounds run inline, each seat answers
@@ -432,8 +498,8 @@ def rig(monkeypatch):
     monkeypatch.setattr(queue_manager, "remove", lambda sid, iid: r.removed.append(iid))
     monkeypatch.setattr(runner, "_notify", lambda chat, text, kb=None, **kw: r.kinds.append(kw["kind"]))
     monkeypatch.setattr(waits, "target_ended", r.woke.append)
-    monkeypatch.setattr(council, "material", lambda cwd: r.mat)
-    monkeypatch.setattr(council, "counts", lambda cwd: r.mat)
+    monkeypatch.setattr(council, "material", lambda cwd, *a: r.mat)
+    monkeypatch.setattr(council, "counts", lambda cwd, *a: r.mat)
     monkeypatch.setattr(council, "seat_claude", lambda *a, **k: r.claude.pop(0))
     monkeypatch.setattr(council, "seat_agent", lambda *a, **k: r.codex.pop(0))
     monkeypatch.setattr(council, "seats_for", lambda session, s: _on("claude:1", "codex:"))
@@ -595,8 +661,25 @@ def test_nothing_left_to_review_stops_and_says_so(rig):
     assert rig.kinds[-1] == "council_stopped" and _spinning(b) == []
 
 
+def test_a_round_against_a_base_carries_cut_standards_under_the_argv_cap(rig, monkeypatch, tmp_path):
+    c = _released(tmp_path)
+    (c / "CODING_STANDARDS.md").write_text("rule\n" * 20_000)
+    for i in range(3):
+        (c / f"big{i}.txt").write_text("x" * 40_000 + "\n")
+    _git(c, "add", "."); _git(c, "commit", "-qm", "big")
+    monkeypatch.setattr(council, "material", _material)
+    monkeypatch.setattr(council, "counts", _counts)
+    seen = []
+    monkeypatch.setattr(council, "seat_claude", lambda p, *a, **k: seen.append(p) or _said(9.5))
+    rig.codex = [_said(9.5)]
+    assert council.start(rig.session, str(c), base="release/x")["status"] == "passed"
+    p = seen[0]
+    assert "since it left `release/x`" in p and "was cut for size" in p and "main 29" not in p
+    assert len(p.encode()) < 128 * 1024
+
+
 def test_a_git_failure_stops_the_round_with_its_message(rig, monkeypatch):
-    def boom(cwd):
+    def boom(cwd, *a):
         raise RuntimeError("git diff: git timed out")
     monkeypatch.setattr(council, "material", boom)
     b = council.start(rig.session, "/tmp")
@@ -848,7 +931,7 @@ def test_the_full_brief_counts_without_reading_the_diff(tmp_path, monkeypatch):
 
 def test_a_git_failure_leaves_the_material_out_of_the_brief(rig, monkeypatch):
     """#7: not null ("nothing to review"): no field at all, so the tab keeps its last read."""
-    def boom(cwd):
+    def boom(cwd, *a):
         raise RuntimeError("git diff: git timed out")
     monkeypatch.setattr(council, "counts", boom)
     assert "material" not in council.brief(rig.sid, "/tmp", full=True)

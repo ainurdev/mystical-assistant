@@ -941,6 +941,43 @@ def branches(cwd: str) -> list[str]:
     return names
 
 
+_CREATED_FROM = "branch: Created from "
+
+
+def base_branch(cwd: str, recorded: str = "") -> tuple[str, str]:
+    """(name, merge-base sha) of the branch this checkout's branch was cut from (GLOSSARY:
+    Base branch); the sha is "" when there is no merge-base. In order: `recorded`, the base
+    the Flow noted when it made the branch; the reflog's "Created from X" (origin/ and
+    refs/heads/ dropped); the local branch whose merge-base leaves HEAD the fewest commits of
+    its own, the default branch winning a tie; the default branch. A base that no longer
+    resolves falls through. "Created from HEAD" names nothing (a worktree_add from HEAD
+    writes it), so it falls through too. The default branch alone is a poor guess: in apex
+    it put the review 1,896 commits away from a 1-commit release branch."""
+    def fork(name: str) -> str:
+        for ref in (name, f"origin/{name}"):
+            rc, out, _ = _run(cwd, "merge-base", "HEAD", ref)
+            if rc == 0 and out.strip():
+                return out.strip()
+        return ""
+    cur = _run(cwd, "symbolic-ref", "-q", "--short", "HEAD")[1].strip()
+    made = ""
+    if cur:
+        rc, out, _ = _run(cwd, "reflog", "show", "--format=%gs", f"refs/heads/{cur}")
+        made = next((l[len(_CREATED_FROM):].strip() for l in reversed(out.splitlines())
+                     if l.startswith(_CREATED_FROM)), "") if rc == 0 else ""
+        made = re.sub(r"^(refs/heads/|refs/remotes/origin/|origin/)", "", made)
+    for name in (recorded, made):
+        if name and name not in ("HEAD", cur) and (sha := fork(name)):
+            return name, sha
+    default = default_branch(cwd)
+    # shortcut: %(ahead-behind) needs git 2.41+; an older git skips to the default branch.
+    rc, out, _ = _run(cwd, "for-each-ref", "--format=%(refname:short) %(ahead-behind:HEAD)", "refs/heads")
+    near = sorted((int(p[2]), p[0] != default, p[0]) for p in (l.split() for l in out.splitlines())
+                  if rc == 0 and len(p) == 3 and p[0] != cur and p[2].isdigit())
+    name = near[0][2] if near else default
+    return name, fork(name)
+
+
 def merged_branches(cwd: str, base: str = "") -> list[str]:
     """Local branches already contained in `base` — the work is in, so the branch
     and its worktree are only taking up space. `base` defaults to the repo's
