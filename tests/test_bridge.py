@@ -1800,10 +1800,48 @@ def test_watchdog_ends_a_done_turn_held_only_by_background_shells(monkeypatch):
     time.sleep(1.5)
     assert not proc.terminated                 # an agent still works: wait for it
     working["agents"] = 0
-    time.sleep(1.5)
+    time.sleep(2.5)                            # the grace runs from the agent's end
     assert proc.terminated and proc.killed     # SIGTERM, then SIGKILL after INTERRUPT_KILL
     assert not job.timed_out                   # ended, not hung: no error row, no resume
     assert job.bg_ended == ["Run the suite"]   # what carry_on tells the session it lost
+
+
+def test_a_helper_that_ends_after_the_turn_gets_its_grace_from_its_end(monkeypatch):
+    """apex 2026-11-30: a Helper reported 17 min after its Turn's last event, and
+    the process was killed the moment it ended, before the woken model said a
+    word. A Helper ending adds no event, so the grace now counts from its end."""
+    monkeypatch.setattr(config, "RUN_TIMEOUT", 60)
+    monkeypatch.setattr(runner, "BG_SHELL_GRACE", 1.5)
+    monkeypatch.setattr(runner, "INTERRUPT_KILL", 0.2)
+    working = {"agents": 1}
+    monkeypatch.setattr(runner, "_running_agents", lambda sid: working["agents"])
+    job, proc = runner.Job("wd-late", 555), _FakeProc()
+    job.session_id = "csid"
+    job.add({"type": "result"})
+    job.status = "done"
+    threading.Thread(target=runner._watchdog, args=(job, proc), daemon=True).start()
+    time.sleep(3.0)                            # the Turn's last event is long past the grace
+    working["agents"] = 0                      # the Helper ends: no event lands
+    time.sleep(1.2)
+    assert not proc.terminated                 # the woken model has its grace
+    time.sleep(2.0)
+    assert proc.terminated and not job.timed_out   # nothing came: the turn ends as before
+
+
+def test_a_turn_with_nothing_open_ends_after_the_grace(monkeypatch):
+    monkeypatch.setattr(config, "RUN_TIMEOUT", 60)
+    monkeypatch.setattr(runner, "BG_SHELL_GRACE", 1.0)
+    monkeypatch.setattr(runner, "INTERRUPT_KILL", 0.2)
+    monkeypatch.setattr(runner, "_running_agents", lambda sid: 0)
+    job, proc = runner.Job("wd-none", 555), _FakeProc()
+    job.session_id = "csid"
+    job.add({"type": "result"})
+    job.status = "done"
+    threading.Thread(target=runner._watchdog, args=(job, proc), daemon=True).start()
+    time.sleep(0.5)
+    assert not proc.terminated
+    time.sleep(1.8)
+    assert proc.terminated and not job.timed_out
 
 
 def test_every_session_is_told_a_background_command_keeps_its_turn_waiting():
