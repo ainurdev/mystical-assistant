@@ -52,8 +52,8 @@ began.
 REVIEW and AUDIT are the ponytail plugin's /ponytail-review and /ponytail-audit, so they
 are stations only while the PONYTAIL switch is on (its plugin is told `off` otherwise,
 and the prompt box hides the same two verbs). REVIEW reads the work this path did and
-follows the work that makes a diff (build here, FIX's fix); AUDIT reads the whole repo
-and ends BUILD and REFACTOR, both here and as tickets. On ticket paths each ticket reviews its own
+follows the work that makes a diff (build here, FIX's fix); AUDIT reads the whole repo,
+less what other chats' audits already read (below), and ends BUILD and REFACTOR, here and as tickets. On ticket paths each ticket reviews its own
 diff before its StepDone (tickets._prompt), and the REVIEW after MERGE is the council's
 (below): the same word, told apart by its skill (None there). Ponytail's skills know nothing of
 StepDone, so the clean end of a turn sent as their command, while the path is on that
@@ -90,6 +90,7 @@ it stopped on (None: it ran to its end, which `end` records when its last step i
 ▸ FLOWS draws every flow a session ran from these; restore() takes back the one it pushed.
 """
 
+import glob
 import json
 import os
 import re
@@ -811,7 +812,7 @@ def on_turn_start(session_id: str, prompt: str) -> None:
         print(f"[paths] on_turn_start failed: {e}", file=sys.stderr)
 
 
-def _start(session_id: str, station: str, chat_id=None, effort=None, style=None) -> bool:
+def _start(session_id: str, station: str, chat_id=None, effort=None, style=None, audit_arg: str = "") -> bool:
     flow = get(session_id)
     if flow and station == "build" and flowsettings.tickets(flow_id(flow["path"])):
         from bridge import tickets  # local import: tickets imports paths
@@ -826,11 +827,7 @@ def _start(session_id: str, station: str, chat_id=None, effort=None, style=None)
         return False
     from bridge import queue_manager
     sess = store.get_session(session_id) or {}
-    if station == "audit":
-        arg = _audit_arg(session_id, sess, chat_id if chat_id is not None else sess.get("chat_id"))
-        if arg is None:
-            return False   # waits on another chat's audit; its end starts this one (after_wait)
-    texts = [f"/{skill} {arg if station == 'audit' else _PONY[station]}".strip() if station in _PONY
+    texts = [f"/{skill} {audit_arg or _PONY[station]}".strip() if station in _PONY
              else f"{design_cmd(session_id)} {_bold(session_id)}{DESIGN_ASK}" if station == "design" else f"/mattpocock-skills:{skill}"]
     # No auto step commits to the default branch: build-here always moves to a feature
     # worktree, and RETRO only writes notes.
@@ -851,56 +848,64 @@ def _start(session_id: str, station: str, chat_id=None, effort=None, style=None)
     return True
 
 
-def _report_path(cwd: str, turn_id: str, session_id: str) -> str:
-    """Where an audit turn's report is kept: the repo's main checkout, so every worktree finds it."""
+def _report(cwd: str, turn_id: str, session_id: str) -> "str | None":
+    """The saved report of an audit turn (_save_audit), or None."""
     from bridge import git
-    return os.path.join(git.main_checkout(cwd), ".mystical", "docs",
-                        f"audit-{session_id[:8]}-{turn_id[:8]}.md")
+    hits = glob.glob(os.path.join(git.main_checkout(cwd), ".mystical", "docs",
+                                  f"audit-*-{session_id[:8]}-{turn_id[:8]}.md"))
+    return hits[0] if hits else None
 
 
 def _save_audit(job) -> None:
-    """A /ponytail-audit turn ended cleanly: keep its last reply, the report, for later audits."""
+    """A /ponytail-audit turn ended cleanly: keep its last reply, the report, in the repo's main
+    checkout (every worktree finds it there), for later audits. Hand-sent audits count too."""
+    from bridge import devserver, git
     sid = job.store_session_id
     tid, prompt = _carried(sid, job.id)
-    m = _PONY_RE.match(prompt or "")
-    text = (getattr(job, "result", None) or ((getattr(job, "texts", None) or [""])[-1]) or "").strip()
+    m = _PONY_RE.match(prompt)
+    text = (job.result or (job.texts[-1] if job.texts else "")).strip()
     cwd = (store.get_session(sid) or {}).get("cwd")
     if not (m and m.group(1) == "audit" and text and cwd):
         return
-    path = _report_path(cwd, tid, sid)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    ignore = os.path.join(os.path.dirname(os.path.dirname(path)), ".gitignore")
-    if not os.path.exists(ignore):
-        with open(ignore, "w", encoding="utf-8") as f:
-            f.write("*\n")
-    with open(path, "w", encoding="utf-8") as f:
+    # shortcut: reports are never deleted; prune .mystical/docs/audit-* if the folder grows a nuisance.
+    d = os.path.join(devserver.mystical_dir(git.main_checkout(cwd)), "docs")
+    os.makedirs(d, exist_ok=True)
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    with open(os.path.join(d, f"audit-{day}-{sid[:8]}-{tid[:8]}.md"), "w", encoding="utf-8") as f:
         f.write(text + "\n")
 
 
-def _audit_arg(session_id: str, sess: dict, chat_id) -> "str | None":
+def _audit_running(t: dict) -> bool:
+    """Whether audit turn `t` is still at work: running itself, or carried on by a resume nudge."""
+    r = store.running_turn_id(t["session_id"])
+    return bool(r) and _carried(t["session_id"], r)[0] == t["id"]
+
+
+def _audit_arg(session_id: str, chat_id) -> "str | None":
     """The AUDIT turn's argument: "" for the whole repo; the other chats' reports when audits
     of this repo from the last day started on a commit that holds this head; None when one
-    of those is still running, after making this session wait on it."""
+    of those is still at work, after making this session wait on it."""
     from bridge import git, waits
+    sess = store.get_session(session_id) or {}
     cwd = sess.get("cwd")
     head = git.head_sha(cwd) if cwd else ""
     if not head:
         return ""
     repo, done = git.main_checkout(cwd), []
-    for t in store.audit_turns(time.time() - _AUDIT_DAY):
+    for t in store.audit_turns(time.time() - _AUDIT_DAY):   # its SQL is a loose LIKE: the regex decides
         m = _PONY_RE.match(t["prompt"] or "")
-        if not (m and m.group(1) == "audit" and t["sha"] and t["cwd"]) or git.main_checkout(t["cwd"]) != repo:
+        if not (m and m.group(1) == "audit" and t["sha"] and t["cwd"]) or git.main_checkout(t["cwd"]) != repo \
+                or not git.is_ancestor(cwd, head, t["sha"]):
             continue
-        report = _report_path(t["cwd"], t["id"], t["session_id"])
-        if not git.is_ancestor(cwd, head, t["sha"]):
-            continue
-        if os.path.exists(report):
+        if report := _report(t["cwd"], t["id"], t["session_id"]):
             done.append((t, report))
-        elif t["status"] == "running" and t["session_id"] != session_id:
-            title = t["title"] or t["session_id"][:8]
-            waits.add_step(chat_id, session_id, t["session_id"], title,
-                           "start this path's audit, reading what its audit left unread")
-            return None
+        elif t["session_id"] != session_id and _audit_running(t):
+            waits.add_step(chat_id if chat_id is not None else sess.get("chat_id"), session_id, t["session_id"],
+                           t["title"] or t["session_id"][:8], "start this path's audit, reading what its audit left unread")
+            if _audit_running(t):
+                return None
+            waits.drop(session_id)   # it ended before the wait was on record: nothing would wake us
+            return _audit_arg(session_id, chat_id)
     if not done:
         return ""
     said = "; ".join(f"session {t['session_id'][:8]} ({t['title'] or 'untitled'}) audited commit {t['sha'][:9]} "
@@ -913,7 +918,7 @@ def _audit_arg(session_id: str, sess: dict, chat_id) -> "str | None":
 
 
 def after_wait(session_id: str, chat_id) -> None:
-    """The audit this session's AUDIT waited on ended: start the step again (_audit_arg decides how)."""
+    """The audit this session's AUDIT waited on ended: start the step (_audit_arg decides how)."""
     _go(session_id, chat_id)
 
 
@@ -924,6 +929,13 @@ def _go(session_id: str, chat_id=None, effort=None, style=None) -> bool:
     from bridge import waits
     if not on() or waits.waiting(session_id):
         return False
+    peek = get(session_id) or {}
+    arg = ""
+    # Decided before the step is claimed: a step waiting on another chat's audit is not started.
+    if (peek.get("next") or {}).get("station") == "audit" and not peek["next"].get("started") and peek["auto"]:
+        arg = _audit_arg(session_id, chat_id)
+        if arg is None:
+            return False
     with _lock:
         _load_locked()
         f = _cache.get(session_id)
@@ -937,7 +949,7 @@ def _go(session_id: str, chat_id=None, effort=None, style=None) -> bool:
             return False
         nxt["started"] = True
         _save_locked()
-    if _start(session_id, nxt["station"], chat_id, effort, style):
+    if _start(session_id, nxt["station"], chat_id, effort, style, arg):
         return True
     with _lock:
         if (_cache.get(session_id) or {}).get("next") is nxt:
@@ -1014,7 +1026,10 @@ def end_turn_step(job) -> None:
     try:
         sid = job.store_session_id
         if sid and job.status == "done" and not job.interrupted and not (job.runtime or "").startswith("acp:"):
-            _save_audit(job)   # before the wake-ups: a chat waiting on this audit reads its report
+            try:
+                _save_audit(job)   # before the wake-ups: a chat waiting on this audit reads its report
+            except OSError as e:
+                print(f"[paths] audit report not saved: {e}", file=sys.stderr)
             _end_pony_step(sid, job.id)
     except Exception as e:  # noqa: BLE001 — never raise into the turn lifecycle
         print(f"[paths] step end failed: {e}", file=sys.stderr)

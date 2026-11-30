@@ -327,8 +327,8 @@ def nextstep_on(monkeypatch):
 
 
 def _job(sid, turn="t1", **kw):
-    return SimpleNamespace(store_session_id=sid, id=turn, status="done", interrupted=False,
-                           runtime=None, chat_id=1, **kw)
+    return SimpleNamespace(**{"store_session_id": sid, "id": turn, "status": "done", "interrupted": False,
+                              "runtime": None, "chat_id": 1, "result": "", "texts": [], **kw})
 
 
 @pytest.fixture
@@ -1286,11 +1286,16 @@ def test_a_turn_sent_with_a_flow_starts_it(state_dir, router_on, monkeypatch):
 
 @pytest.fixture
 def repo(tmp_path):
-    import subprocess
     r = str(tmp_path / "repo")
-    for args in (["init", "-q", r], ["-C", r, "commit", "-q", "--allow-empty", "-m", "one"]):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True)
+    os.makedirs(r)
+    for a in (("init", "-q"), ("config", "user.email", "t@t"), ("config", "user.name", "t"),
+              ("commit", "-q", "--allow-empty", "-m", "one")):
+        _git(r, *a)
     return r
+
+
+def _with(job, **kw):
+    return SimpleNamespace(**{**vars(job), **kw})
 
 
 def _audit_turn(sid, repo, prompt="/ponytail-audit"):
@@ -1312,8 +1317,8 @@ def _at_audit(repo):
 def test_a_second_audit_an_hour_later_is_pointed_at_the_first(state_dir, fake_queue, pony_on, repo):
     a = store.create_session(1, "p", cwd=repo)["id"]
     ta = _audit_turn(a, repo)
-    paths.end_turn_step(SimpleNamespace(**vars(_end(a, ta)), result="Found 3.\nNot checked: jobs/"))
-    report = paths._report_path(repo, ta, a)
+    paths.end_turn_step(_with(_end(a, ta), result="Found 3.\nNot checked: jobs/"))
+    report = paths._report(repo, ta, a)
     assert open(report, encoding="utf-8").read().strip().endswith("Not checked: jobs/")
     from contextlib import closing
     with closing(store._connect()) as c:
@@ -1331,12 +1336,10 @@ def test_an_audit_with_no_earlier_one_gets_the_whole_repo_prompt(state_dir, fake
 
 
 def test_an_audit_of_an_older_commit_is_not_reused(state_dir, fake_queue, pony_on, repo):
-    import subprocess
     a = store.create_session(1, "p", cwd=repo)["id"]
     ta = _audit_turn(a, repo)
-    paths.end_turn_step(SimpleNamespace(**vars(_end(a, ta)), result="Found 3."))
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", repo,
-                    "commit", "-q", "--allow-empty", "-m", "two"], check=True)
+    paths.end_turn_step(_with(_end(a, ta), result="Found 3."))
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "two")
     b, job = _at_audit(repo)
     paths.continue_after_turn(job)
     assert fake_queue.items[-1]["prompt"] == "/ponytail-audit"   # this head has work it never read
@@ -1349,7 +1352,7 @@ def test_an_audit_still_running_is_waited_on_then_reused(state_dir, fake_queue, 
     b, job = _at_audit(repo)
     assert paths.continue_after_turn(job) is False and not fake_queue.items
     assert waits.get(b)["on"] == a and paths.get(b)["next"]["started"] is False
-    end = SimpleNamespace(**vars(_end(a, ta)), result="Found 3.", texts=[], elapsed=1)
+    end = _with(_end(a, ta), result="Found 3.", elapsed=1)
     paths.end_turn_step(end)
     waits.target_ended(end)
     p = fake_queue.items[-1]["prompt"]
@@ -1363,5 +1366,30 @@ def test_an_audit_that_fails_while_waited_on_leaves_the_whole_repo_audit(state_d
     ta = _audit_turn(a, repo)
     b, job = _at_audit(repo)
     paths.continue_after_turn(job)
-    waits.target_ended(SimpleNamespace(**vars(_end(a, ta, "error")), error_msg="boom", texts=[], result=""))
+    waits.target_ended(_with(_end(a, ta, "error"), error_msg="boom"))
     assert fake_queue.items[-1] == {**fake_queue.items[-1], "sid": b, "prompt": "/ponytail-audit"}
+
+
+def test_an_audit_carried_on_by_a_resume_is_still_waited_on(state_dir, fake_queue, pony_on, repo):
+    from bridge import runner as r, waits
+    a = store.create_session(1, "p", cwd=repo)["id"]
+    ta = _audit_turn(a, repo)
+    _end(a, ta, "error")                                 # a restart cut it
+    store.start_turn(a, "t-nudge01", r.RESUME_NUDGE, None)
+    b, job = _at_audit(repo)
+    assert paths.continue_after_turn(job) is False and waits.get(b)["on"] == a
+
+
+def test_an_audit_that_ended_before_its_wait_was_recorded_is_reused(state_dir, fake_queue, pony_on, repo, monkeypatch):
+    from bridge import waits
+    a = store.create_session(1, "p", cwd=repo)["id"]
+    ta = _audit_turn(a, repo)
+    add = waits.add_step
+
+    def ends_first(*args):   # the audit ends between the lookup and the wait
+        paths.end_turn_step(_with(_end(a, ta), result="Found 3."))
+        add(*args)
+    monkeypatch.setattr(waits, "add_step", ends_first)
+    b, job = _at_audit(repo)
+    assert paths.continue_after_turn(job) is True and a[:8] in fake_queue.items[-1]["prompt"]
+    assert not waits.waiting(b)
