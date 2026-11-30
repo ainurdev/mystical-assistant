@@ -28,6 +28,10 @@ _Avoid_: path, kind, pipeline, workflow, plan
 One part of a **Flow** (grill, design, build, review, retro…): done, running, waiting on you, or starting by itself. Some steps can be skipped; some run in sessions of their own.
 _Avoid_: station, phase, stage
 
+**Audit**:
+The last **Step** of BUILD and REFACTOR: a read of the whole repo for bugs, risks and what to cut, ending in a saved report. When another **Session** audited the same repo in the last day, at a commit that already holds this one's work, the audit reads only what those reports say they left unread, and waits for one still running.
+_Avoid_: scan, sweep, full review
+
 **Council**:
 The **Reviewers** that read the work a **Session** would push, score it and list what to fix; the session fixes it, round by round, until the score passes or the council stops and it **Needs you**. After a **Flow** merges its **Parts**, its review **Step** is a council on the merged work.
 _Avoid_: panel, jury, review loop
