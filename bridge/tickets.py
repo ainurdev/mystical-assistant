@@ -47,13 +47,13 @@ has no next station, so StepDone never starts a flow step there either.
 
 Done means StepDone was called since the ticket last (re)started and its branch has
 a commit of its own, merges aside (the merge of a second blocker is not work), or its
-worktrees hold nothing uncommitted: a ticket whose work is outside the repo, as a design
-ticket's pick in the ticket folder, has nothing to commit (apex learn-docs #01 sat `fix`
-through two retries on 2026-12-01 for want of one). Since
+checkout is still on its branch and its worktrees hold nothing uncommitted: a ticket whose
+work is outside the repo, as a design ticket's pick in the ticket folder, has nothing to
+commit (apex learn-docs #01 sat `fix` through two retries on 2026-12-01 for want of one). Since
 StepDone rather than this exact turn: a turn that dies after StepDone is resumed by
 the runner, and the resumed turn ends without calling it again. A failed turn the
-runner gave up on (a usage limit parks and resumes by itself) and a StepDone with
-work left uncommitted are both `fix`: the slot frees, dependents wait, and the StepDone is
+runner gave up on (a usage limit parks and resumes by itself) and a StepDone with work
+left uncommitted, or its checkout off its branch, are all `fix`: the slot frees, dependents wait, and the StepDone is
 forgotten, so only a new one finishes it. A fix tells the flow session, with why and
 which tickets wait for it: it starts nothing by itself. retry() runs it again in the same
 session, its prompt saying why (`retry`, a status an older cap left in set.json, still starts first). A
@@ -1121,8 +1121,14 @@ def _verdict(st: dict, t: dict, status: str) -> "str | None":
     home = git.main_checkout(st["feature_checkout"])
     cand = _repos(st, t["branch"]) + [r for r in t.get("builds_in") or [] if r != home]
     t["repos"] = [r for r in dict.fromkeys(cand) if _own(r, t["branch"], blockers + ["--remotes"])]
-    if _own(st["feature_checkout"], t["branch"], [st["feature_branch"]] + blockers) or t["repos"] \
-            or not _left(t, [home] + cand):
+    if _own(st["feature_checkout"], t["branch"], [st["feature_branch"]] + blockers) or t["repos"]:
+        return "done"
+    if git._run(t["worktree"], "rev-parse", "--abbrev-ref", "HEAD")[1].strip() != t["branch"]:  # noqa: SLF001
+        t["why"] = "StepDone, but its checkout left its branch"   # or is gone: its clean tree proves nothing
+        return "fix"
+    if not _left(t, [home] + cand):
+        # shortcut: a clean tree can't show work put where this doesn't look (a new worktree on a new
+        # branch, another repo's main checkout: _repos); ask the session where its work went if that happens.
         return "done"   # no commit and nothing left: its work is outside the repo, as a design ticket's pick
     t["why"] = "StepDone, but uncommitted changes"   # short: the TICKETS row shows it beside the branch
     return "fix"
@@ -1288,8 +1294,8 @@ def _rerun(folder: str, st: dict, n: str, word: str = "Try this ticket again") -
     if err:
         print(f"[tickets] #{n} of {st['slug']} didn't start again: {err}", file=sys.stderr)
         paths.restore(t["session_id"], snap)   # a refused run keeps the StepDone you recorded
-        if not waiting:
-            t.update(status="fix", why=f"it didn't start again: {err}")
+        if not waiting:   # the session never heard this retry: the next one still says why it came back
+            t.update(status="fix", why=why or f"it didn't start again: {err}")
     save(folder, st)
     return err
 

@@ -397,6 +397,17 @@ def test_step_done_with_nothing_to_commit_is_done(make_set):
     assert s.status("01") == "done" and s.status("02") == "running"
 
 
+def test_work_committed_on_another_branch_is_fix(make_set):
+    """Its checkout switched to a branch of its own and committed there: its own branch is empty
+    and the tree is clean, yet the work isn't in the set. Done would merge the set without it."""
+    s = make_set({"01": None, "02": "#01"})
+    _git(s.state["tickets"]["01"]["worktree"], "switch", "-qc", "feat/elsewhere")
+    s.commit("01")
+    s.finish("01", commit=False)
+    assert (s.status("01"), s.status("02")) == ("fix", "queued")
+    assert s.state["tickets"]["01"]["why"] == "StepDone, but its checkout left its branch"
+
+
 def test_a_turn_without_step_done_keeps_its_slot(make_set):
     s = make_set({"01": None})
     s.commit("01")
@@ -593,6 +604,17 @@ def test_a_refused_retry_keeps_the_step_done_you_recorded(make_set):
     s.refuse = True                                # ...while it still runs, you tap retry
     assert tickets.retry(s.folder, "01") != ""
     assert s.status("01") == "fix" and paths.get(s.sid("01"))["done"] == ["implement"]
+
+
+def test_a_refused_retry_keeps_why_it_came_back(make_set):
+    s = make_set({"01": None})
+    s.fail("01")
+    s.refuse = True                                # a turn of yours runs in it: the session never hears this retry
+    assert tickets.retry(s.folder, "01") == "the bridge refused the run"
+    assert s.state["tickets"]["01"]["why"] == "its turn failed"
+    s.refuse = False
+    tickets.retry(s.folder, "01")
+    assert "\nIt came back because: its turn failed.\n" in s.starts[-1]["prompt"]
 
 
 def test_a_fix_forgets_its_step_done(make_set):
