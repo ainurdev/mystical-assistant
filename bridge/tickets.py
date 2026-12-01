@@ -46,14 +46,17 @@ flows.json like any path's, and its typed /implement can't join the FEATURE path
 has no next station, so StepDone never starts a flow step there either.
 
 Done means StepDone was called since the ticket last (re)started and its branch has
-a commit of its own, merges aside: the merge of a second blocker is not work. Since
+a commit of its own, merges aside (the merge of a second blocker is not work), or its
+worktrees hold nothing uncommitted: a ticket whose work is outside the repo, as a design
+ticket's pick in the ticket folder, has nothing to commit (apex learn-docs #01 sat `fix`
+through two retries on 2026-12-01 for want of one). Since
 StepDone rather than this exact turn: a turn that dies after StepDone is resumed by
 the runner, and the resumed turn ends without calling it again. A failed turn the
 runner gave up on (a usage limit parks and resumes by itself) and a StepDone with
-nothing committed are both `fix`: the slot frees, dependents wait, and the StepDone is
+work left uncommitted are both `fix`: the slot frees, dependents wait, and the StepDone is
 forgotten, so only a new one finishes it. A fix tells the flow session, with why and
 which tickets wait for it: it starts nothing by itself. retry() runs it again in the same
-session (`retry`, a status an older cap left in set.json, still starts first). A
+session, its prompt saying why (`retry`, a status an older cap left in set.json, still starts first). A
 turn that just ends (a question in prose, a Stop) keeps its slot: it is waiting on you,
 and retry() carries that one on too, as it does a merge whose turn ended the same way.
 Nobody watches a ticket session, though, and until 2026-11-17 a turn that ended to wait
@@ -630,13 +633,16 @@ def _prompt(st: dict, n: str, clash: "list | None" = None) -> str:
             + (f"\nFirst resolve the merge of {', '.join(clash)} left in this checkout." if clash else ""))
 
 
-def _again(st: dict, n: str, word: str = "Try this ticket again") -> str:
+def _again(st: dict, n: str, word: str = "Try this ticket again", why: str = "") -> str:
     """A retry's prompt, or with `word` a carry-on's. With no /command in front, the paths
-    pack would have Claude pick a path for it, hence the pack's own "No path" line first."""
+    pack would have Claude pick a path for it, hence the pack's own "No path" line first.
+    `why` is the fix's reason: unsaid, a retried session saw its work done and called
+    StepDone again (apex learn-docs #01, twice on 2026-12-01)."""
     t = st["tickets"][n]
     return ("No path for this message.\n\n"
             f"{word}: {t['path']}\n"
-            f"Work on branch {t['branch']} in this checkout and commit there. "
+            + (f"It came back because: {why}.\n" if why else "")
+            + f"Work on branch {t['branch']} in this checkout and commit there. "
             + _done_line() + _elsewhere(st, n))
 
 
@@ -1115,10 +1121,24 @@ def _verdict(st: dict, t: dict, status: str) -> "str | None":
     home = git.main_checkout(st["feature_checkout"])
     cand = _repos(st, t["branch"]) + [r for r in t.get("builds_in") or [] if r != home]
     t["repos"] = [r for r in dict.fromkeys(cand) if _own(r, t["branch"], blockers + ["--remotes"])]
-    if _own(st["feature_checkout"], t["branch"], [st["feature_branch"]] + blockers) or t["repos"]:
-        return "done"
-    t["why"] = "StepDone, but no commit"   # short: the TICKETS row shows it beside the branch
+    if _own(st["feature_checkout"], t["branch"], [st["feature_branch"]] + blockers) or t["repos"] \
+            or not _left(t, [home] + cand):
+        return "done"   # no commit and nothing left: its work is outside the repo, as a design ticket's pick
+    t["why"] = "StepDone, but uncommitted changes"   # short: the TICKETS row shows it beside the branch
     return "fix"
+
+
+def _left(t: dict, repos: list) -> bool:
+    """Uncommitted changes in ticket t's worktree or a worktree on its branch in `repos`.
+    A status git can't give counts as changes: unknown is never done."""
+    wts = {t.get("worktree") or ""} | {w["path"] for r in dict.fromkeys(repos)
+                                       for w in git.worktrees(r) if w["branch"] == t["branch"]}
+    for wt in sorted(wts - {""}):
+        if os.path.isdir(wt):
+            rc, out, _ = git._run(wt, "status", "--porcelain")  # noqa: SLF001
+            if rc != 0 or out.strip():
+                return True
+    return False
 
 
 def _own(repo: str, branch: str, nots: list) -> bool:
@@ -1253,13 +1273,13 @@ def _rerun(folder: str, st: dict, n: str, word: str = "Try this ticket again") -
     t = st["tickets"][n]
     waiting = t["status"] == "running"
     t.update(status="running", nudges=0)
-    t.pop("why", None)
+    why = t.pop("why", "")
     save(folder, st)
     snap = paths.get(t["session_id"])
     try:
         s = store.get_session(t["session_id"]) or {}
         _one_step(t["session_id"], st, n)   # before the turn: a StepDone it records at once must count
-        job = runner.start_streaming_job(s.get("chat_id"), _again(st, n, word), [], project=t["worktree"],
+        job = runner.start_streaming_job(s.get("chat_id"), _again(st, n, word, why), [], project=t["worktree"],
                                          session_id=t["session_id"], origin="ticket", sent_by="mystical:ticket",
                                          sent_why=f"ticket #{n} was sent back to run again")
         err = "" if job else "the bridge refused the run"

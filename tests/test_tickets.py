@@ -281,6 +281,11 @@ class BuiltSet:
         _git(wt, "add", "-A")
         _git(wt, "commit", "-qm", f"ticket {n}")
 
+    def leave(self, n):
+        """Work left uncommitted in ticket n's worktree."""
+        with open(os.path.join(self.state["tickets"][n]["worktree"], f"{n}-left.txt"), "w") as f:
+            f.write(n)
+
     def finish(self, n, commit=True, file=None):
         if commit:
             self.commit(n, file)
@@ -375,10 +380,21 @@ def test_error_marks_fix_and_holds_dependents(make_set):
     assert s.status("01") == "fix" and s.status("04") == "queued"
 
 
-def test_step_done_without_a_commit_is_fix(make_set):
+def test_step_done_with_work_left_uncommitted_is_fix(make_set):
     s = make_set({"01": None, "04": "#01"})
+    s.leave("01")
     s.finish("01", commit=False)
     assert s.status("01") == "fix" and s.status("04") == "queued"
+    assert s.state["tickets"]["01"]["why"] == "StepDone, but uncommitted changes"
+
+
+def test_step_done_with_nothing_to_commit_is_done(make_set):
+    """apex learn-docs #01 (2026-12-01): a design ticket ("No repo code changes", its pick in the
+    git-ignored ticket folder) called StepDone with a clean worktree. Judged fix for want of a
+    commit, it held #02 through two retries, until a third committed a doc just to pass."""
+    s = make_set({"01": None, "02": "#01"})
+    s.finish("01", commit=False)
+    assert s.status("01") == "done" and s.status("02") == "running"
 
 
 def test_a_turn_without_step_done_keeps_its_slot(make_set):
@@ -485,10 +501,12 @@ def test_ticket_step_done_starts_no_flow_step(make_set, monkeypatch):
 
 def test_retry_is_a_new_turn_in_its_own_session(make_set):
     s = make_set({"01": None})
+    s.leave("01")
     s.finish("01", commit=False)
     tickets.retry(s.folder, "01")
     assert s.status("01") == "running" and s.start_calls("01") == 2 and paths.get(s.sid("01"))["done"] == []
     assert s.starts[-1]["prompt"] == (f"No path for this message.\n\nTry this ticket again: {s.path('01')}\n"
+                                      "It came back because: StepDone, but uncommitted changes.\n"
                                       "Work on branch tk/x/01-x in this checkout and commit there. " + _DONE
                                       + tickets._REPORT + tickets._elsewhere(s.state, "01"))
     s.finish("01")
@@ -579,6 +597,7 @@ def test_a_refused_retry_keeps_the_step_done_you_recorded(make_set):
 
 def test_a_fix_forgets_its_step_done(make_set):
     s = make_set({"01": None, "04": "#01"})
+    s.leave("01")
     s.finish("01", commit=False)                   # said done, committed nothing
     assert s.status("01") == "fix" and paths.get(s.sid("01"))["done"] == []
     s.hand_turn("01")                              # it commits half of it, with no new StepDone
@@ -793,6 +812,7 @@ def test_get_tickets_lists_sets_with_live_ticket_status(make_set, monkeypatch):
 
 def test_a_retry_whose_turn_records_step_done_at_once_still_finishes(make_set, monkeypatch):
     s = make_set({"01": None})
+    s.leave("01")
     s.finish("01", commit=False)
     real = runner.start_streaming_job
 
@@ -1220,11 +1240,13 @@ def test_a_ticket_that_commits_only_in_another_repo_is_done(make_set):
     assert s.state["tickets"]["01"]["repos"] == [other]
 
 
-def test_an_empty_branch_in_another_repo_is_still_fix(make_set):
+def test_work_left_uncommitted_in_another_repo_is_fix(make_set):
     s = make_set({"01": None})
-    _other_repo(s, "01", commit=False)
+    other = _other_repo(s, "01", commit=False)
+    with open(os.path.join(git.worktree_path_for(other, "tk/x/01-x"), "half.txt"), "w") as f:
+        f.write("x")
     s.finish("01", commit=False)
-    assert s.status("01") == "fix"
+    assert s.status("01") == "fix" and s.state["tickets"]["01"]["repos"] == []   # an empty branch is no work
 
 
 def test_the_prompt_says_where_other_repos_work_goes(make_set):
@@ -1302,13 +1324,16 @@ def test_a_fix_tells_the_flow_session_why(make_set, monkeypatch):
     s = make_set({"01": None, "02": None, "04": "#01"})
     said = []
     monkeypatch.setattr(notices, "emit", lambda kind, subject, **kw: said.append((kind, subject, kw.get("body"))))
+    s.leave("01")
     s.finish("01", commit=False)
     s.fail("02")
-    assert said == [("tickets", s.flow, "#01 T01 needs a fix: StepDone, but no commit. #04 waits for it. Retry it in PARTS."),
+    assert said == [("tickets", s.flow, "#01 T01 needs a fix: StepDone, but uncommitted changes. #04 waits for it. "
+                                        "Retry it in PARTS."),
                     ("tickets", s.flow, "#02 T02 needs a fix: its turn failed. Retry it in PARTS.")]
     assert s.state["tickets"]["02"]["why"] == "its turn failed"
     tickets.retry(s.folder, "02")
     assert "why" not in s.state["tickets"]["02"]              # running again: the old reason is gone
+    assert "\nIt came back because: its turn failed.\n" in s.starts[-1]["prompt"]   # and the session is told it
 
 
 def test_a_ticket_left_waiting_carries_on_when_asked(make_set, monkeypatch):
@@ -1466,6 +1491,7 @@ def test_with_ponytail_on_a_ticket_reviews_its_diff_before_step_done(make_set, m
         "While you work, run only the tests for the code you touch. When it is done, review your branch's diff "
         "with the ponytail-review skill, fix what it finds and commit. Then run the project's full suite once, "
         f"through {tickets._SLOT}" in s.starts[0]["prompt"])
+    s.leave("01")
     s.finish("01", commit=False)
     tickets.retry(s.folder, "01")
     assert "fix what it finds and commit. Then run the project's full suite once" in s.starts[-1]["prompt"]
@@ -1760,6 +1786,7 @@ def test_a_ticket_of_yours_waits_on_you_until_go(make_set, monkeypatch):
     assert (s.status("02"), s.status("03")) == ("done", "running") and mine() == []
     assert s.state["tickets"]["03"]["base"] == "tk/x/01-x"       # #02 has no branch: what it waited on stands in
     assert "start from tk/x/01-x there" in s.starts[-1]["prompt"]
+    s.leave("03")
     s.finish("03", commit=False)                                  # #01's commits are not #03's own
     assert s.status("03") == "fix"
 
