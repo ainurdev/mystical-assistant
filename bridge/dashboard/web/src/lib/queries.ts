@@ -36,6 +36,7 @@ import type { Flow, FlowSet, PastFlow } from "./flowview.ts";
 import type { AgentRow, ChannelView, HelperConfig } from "./multi.ts";
 import type { HandoffPreview, SkillShareRow } from "./multistore.ts";
 import type { ProfilesInfo } from "./profiles.ts";
+import type { NodeProjects, NodesInfo } from "./nodes.ts";
 import type { CriticProblem, DesignBoard, DesignComment } from "./designframe.ts";
 import type {
   CouncilBrief, InspectorState, LiveInfo, Meter, RivendellDevice, RivendellQueueItem, RivendellTaskDetail, RivendellTasks,
@@ -118,6 +119,11 @@ export const main = {
   spinoffs: read<{ cards: SpinCard[]; here: string }, { session: string }>("/local/spinoffs", { ms: 5000 }),
   commands: read<{ commands: SlashCommand[] }, { project?: string }>("/local/commands"),
   accounts: read<AccountsInfo, { fresh?: number }>("/local/accounts", { ms: 60000 }),
+  // Nodes (lib/nodes): this machine and the ones it paired with, every node's projects, and a
+  // node's own models for the model menu (its /local/state, through the node port).
+  nodes: read<NodesInfo>("/local/nodes", { ms: 30000 }),
+  nodeProjects: read<NodeProjects>("/local/nodes/projects", { ms: 60000 }),
+  nodeState: read<DashState, { id: string }>("/local/nodes/:id/api/state", { ms: 60000 }),
   usage: read<UsageInfo>("/local/usage", { ms: 60000 }),
   acpAgents: read<AcpAgentsInfo>("/local/acp/agents", { ms: 60000 }),
   profiles: read<ProfilesInfo>("/local/profiles"),

@@ -38,6 +38,8 @@ import { openSession } from "../../lib/devicerun";
 import { ChatImagesSection } from "./ChatImagesSection";
 import { ProfilePick, ProjectsSettings, type ProjectsSettingsProps } from "./ProjectsSettings";
 import { WorkspacesSettings } from "./WorkspacesSettings";
+import { NodesPanel } from "./NodesPanel";
+import { isSettingsRoute, setSettingsNode, settingsNode, type NodeRemote } from "../../lib/nodes";
 import { Mark } from "./CouncilPanel";
 import { agentName, benchNames, reviewerName, who } from "../../lib/council";
 import {
@@ -234,6 +236,10 @@ const TABS: { key: Tab; label: string; hint: string; lede: string; about: string
     about: "What each agent can reach and who said so: MCP servers, skills, built-in and Mystical tools, at the machine, a project or a chat. Rules and hooks for what should happen when they run." },
   { key: "integrations", label: "INTEGRATIONS", hint: "installed · available", lede: "Other systems the bridge does work for.", icon: Waypoints, group: "THE WORK",
     about: "Other systems the bridge does work for. Each one ships with Mystical but stays silent until you install it: no tab, no card, no rows, no worker." },
+  // Other machines running Mystical: this one as a node, the nodes it paired with, and
+  // the way to the settings of one with no screen (bridge/node_api.py).
+  { key: "nodes", label: "NODES", hint: "devices · pairing · access", lede: "Run chats on your other machines, and let them run here.", icon: Network, group: "THE WORK",
+    about: "Your other machines running Mystical. Pair one and a chat can run its turns there, with that machine's logins and its copy of the project, while you keep the chat here. Set who can reach this machine and from where; every answer starts at the safest one. A node you manage gets its own settings from here: pick it in the MACHINE menu above the rail." },
   { key: "system", label: "SYSTEM", hint: "storage · bridge · updates", lede: "The bridge itself: startup, storage, updates, environment.", icon: Server, group: "THE WORK",
     about: "The bridge itself: what its sessions left on disk, its address, starting at login, the API inspector, updates, and every setting it reads from its environment." },
   { key: "move", label: "MOVE", hint: "export · import", lede: "Carry this bridge to another machine in one file.", icon: Truck, group: "THE WORK",
@@ -244,6 +250,10 @@ const RAIL = TABS.filter((t) => t.key !== "mac" || isNativeApp());
  *  fold; off, nothing here changes. */
 const railFor = (multi: boolean) => RAIL.filter((t) => t.key !== (multi ? "skills" : "agenttools"))
   .map((t) => (multi && t.key === "aimgmt" ? { ...t, hint: "accounts · agents · extras" } : t));
+/** The pages that are another machine's own when the MACHINE menu is on one: who runs its
+ *  sessions, its integrations, the bridge itself and its nodes. The look, projects and
+ *  workspaces stay this device's. */
+const REMOTE_PAGES = new Set<Tab>(["aimgmt", "integrations", "system", "nodes"]);
 /** Sections AGENT TOOLS holds while the switch is on, wherever the index files them. */
 const AT_SECS = new Set(["MCP SERVERS", "ADD A SERVER", "SKILLS"]);
 
@@ -255,6 +265,8 @@ const AT_SECS = new Set(["MCP SERVERS", "ADD A SERVER", "SKILLS"]);
 // the bridge, so search fetches that registry the first time you type and folds
 // it in row by row, which also means nobody has to keep a copy of them here.
 const INDEX: { tab: Tab; sec: string; terms: string }[] = [
+  { tab: "nodes", sec: "THIS MACHINE", terms: "node nodes pair pairing code tailscale tailnet local network lan wifi device machine home server headless access reach guest friend telegram managed" },
+  { tab: "nodes", sec: "FIND NODES", terms: "discover find scan pair node address mdns tailscale" },
   { tab: "appearance", sec: "THEME", terms: "colour color palette scheme aurora claude flint phosphor dark light day bright" },
   { tab: "appearance", sec: "CRT EFFECTS", terms: "scanlines scan sweep text glow bloom raster" },
   { tab: "appearance", sec: "TYPE", terms: "font typeface monospace family text size zoom bigger smaller scale px auto base preview" },
@@ -4791,6 +4803,27 @@ export function SettingsModal(props: SettingsModalProps) {
     if (t) setTab(t);
   }, [startTab]);
   const [sysTab, setSysTab] = useState<SysTab>(() => sysTabOf(start.sec));
+  // The MACHINE menu (lib/nodes): which machine's settings this dialog reads and writes.
+  // The nodes listed are the ones this machine manages (admin), read while it's on this machine.
+  const [nodeOn, setNodeOn] = useState<string | null>(null);
+  const hereNodes = useQuery({ ...main.nodes(), enabled: nodeOn === null }).data;
+  const [managed, setManaged] = useState<NodeRemote[]>([]);
+  useEffect(() => {
+    if (nodeOn === null && hereNodes?.remotes) setManaged(hereNodes.remotes.filter((r) => r.level === "admin"));
+  }, [hereNodes, nodeOn]);
+  const pickNode = (id: string | null) => {
+    setSettingsNode(id);
+    queryClient.removeQueries({ predicate: (qy) => typeof qy.queryKey[0] === "string" && isSettingsRoute(qy.queryKey[0] as string) });
+    setNodeOn(id);
+    if (id) setTab("nodes");
+  };
+  // Closing the dialog puts every read back on this machine.
+  useEffect(() => () => {
+    if (settingsNode()) {
+      setSettingsNode(null);
+      queryClient.removeQueries({ predicate: (qy) => typeof qy.queryKey[0] === "string" && isSettingsRoute(qy.queryKey[0] as string) });
+    }
+  }, []);
   // SETTINGS ▸ Skills' repo: Projects ▸ a project ▸ Skills ▸ Open… picks it; else the session's.
   const [skillsFor, setSkillsFor] = useState<string | null>(null);
   const aiFeatures = useAiFeatures();   // the PONYTAIL level hides with its switch
@@ -4820,7 +4853,9 @@ export function SettingsModal(props: SettingsModalProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   // The switch moves pages under an open dialog: a name for the other half lands on its twin.
-  const page: Tab = multiOn && tab === "skills" ? "agenttools" : !multiOn && tab === "agenttools" ? "system" : tab;
+  const page0: Tab = multiOn && tab === "skills" ? "agenttools" : !multiOn && tab === "agenttools" ? "system" : tab;
+  // On another machine (the MACHINE menu), only the pages that are that machine's own.
+  const page: Tab = nodeOn && !REMOTE_PAGES.has(page0) ? "nodes" : page0;
   const shown: Tab | "search" = q.trim() ? "search" : page;
   // Named for Claude's MCP fold, which AGENT TOOLS holds while the switch is on. Only the
   // ask that opened this dialog: the rail still reaches AI MANAGEMENT itself.
@@ -4995,7 +5030,17 @@ export function SettingsModal(props: SettingsModalProps) {
               />
               <kbd aria-hidden>⌘F</kbd>
             </label>
-            {railFor(multiOn).map((t, i, rail) => (
+            {managed.length > 0 && (
+              <label className="set-railnode" style={{ display: "flex", flexDirection: "column", gap: 4, margin: "6px 0 10px", fontSize: "var(--t85)", letterSpacing: 1.5, color: "var(--txl)" }}>
+                MACHINE
+                <select value={nodeOn ?? ""} onChange={(e) => pickNode(e.target.value || null)} aria-label="Whose settings"
+                  style={{ ...field, fontSize: "var(--t10)" }}>
+                  <option value="">This machine</option>
+                  {managed.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </select>
+              </label>
+            )}
+            {railFor(multiOn).filter((t) => !nodeOn || REMOTE_PAGES.has(t.key)).map((t, i, rail) => (
               <Fragment key={t.key}>
                 {t.group !== rail[i - 1]?.group && <div className="setgroup">{sentence(t.group)}</div>}
                 <button
@@ -5026,7 +5071,7 @@ export function SettingsModal(props: SettingsModalProps) {
           <div ref={pane} className={`mscroll setpane${shown === "projects" ? " prj-fill" : ""}`} style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
             {/* Keyed on the page, so a new category remounts and its entrance
                 runs again (.setpage in index.css). Search is a page too. */}
-            <div key={shown} className="setpage">
+            <div key={`${shown}:${nodeOn ?? ""}`} className="setpage">
             {shown !== "search" && <PageHead tab={TABS.find((t) => t.key === shown)!} />}
             {shown === "search" && (
               <Section icon={Search} title={`SEARCH · ${hits.length} MATCH${hits.length === 1 ? "" : "ES"}`}>
@@ -5364,6 +5409,7 @@ export function SettingsModal(props: SettingsModalProps) {
                 openSec={jump?.sec ?? startSec} projects={projects} />
             )}
             {shown === "integrations" && <IntegrationsPanel />}
+            {shown === "nodes" && <NodesPanel onOpenNode={pickNode} />}
             {shown === "move" && <MovePanel />}
             {shown === "mac" && <MacPanel />}
 
@@ -5378,6 +5424,9 @@ export function SettingsModal(props: SettingsModalProps) {
 
                 {sysTab === "overview" && (
                   <>
+                    {/* This page's address, and the pull-and-restart button whose restart it watches:
+                        this machine's own, so not while the MACHINE menu is on a node. */}
+                    {!nodeOn && (<>
                     <Section title="BRIDGE">
                       <div style={CARD}>
                         <Row first label="HOST">
@@ -5397,10 +5446,13 @@ export function SettingsModal(props: SettingsModalProps) {
                     >
                       <UpdatePanel onFeed={onFeed} />
                     </Section>
+                    </>)}
                     <StartupSection />
                     <UsageSharingSection />
-                    {/* IMAGES and EXPERIMENTAL: sysTabOf files any section it doesn't name here. */}
-                    <ChatImagesSection />
+                    {/* IMAGES and EXPERIMENTAL: sysTabOf files any section it doesn't name here.
+                        IMAGES reads and writes /local/chat-images, which isn't a settings route
+                        (its upload is the composer's): this machine's, so not while on a node. */}
+                    {!nodeOn && <ChatImagesSection />}
                     <ExperimentalSection top onOpenAgentTools={() => setTab("agenttools")} />
                   </>
                 )}

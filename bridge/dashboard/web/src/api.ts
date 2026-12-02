@@ -1,4 +1,5 @@
 import type { DataEv } from "./lib/dataview";
+import { viaNode, type FoundNode, type NodeRemote, type NodesInfo } from "./lib/nodes.ts";
 import type { Profile, ProfileWrite } from "./lib/profiles";
 import type { Flow, FlowOption, FlowSet, PastFlow } from "./lib/flowview";
 import type { Caps, HelperConfig, MemberInfo } from "./lib/multi";
@@ -91,6 +92,8 @@ export interface SessionBrief {
   id: string;
   title: string | null;
   project: string;
+  // The paired node its next turn runs on ("" = this machine; bridge/node_run.py). Absent from an older bridge.
+  node?: string;
   // Its project's folder is gone (moved, renamed, deleted): it lists under the project's
   // name, marked, and MOVE TO PROJECT puts it in one of yours. Absent from an older bridge.
   missing?: boolean;
@@ -1736,7 +1739,8 @@ export async function req<T>(
     headers["Content-Type"] = "application/json";
     headers["X-Dash-Token"] = TOKEN;
   }
-  const res = await fetch(path, {
+  // Settings ▸ the node switcher: a settings route goes to that node (lib/nodes).
+  const res = await fetch(viaNode(path), {
     method: opts.method ?? "GET",
     headers,
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
@@ -2066,7 +2070,9 @@ export const api = {
   attachmentUrl: (path: string) =>
     `/local/attachment?path=${encodeURIComponent(path)}`,
   // `branch` instead of `cwd`: the bridge runs it in that branch's worktree.
-  createSession: (project: string, cwd?: string, title?: string, branch?: string) =>
+  // `node`: run its turns on that paired node ("" = here), `node_project` its path there.
+  // Without `node`, the project's "always run on" pick decides (bridge/node_api.py).
+  createSession: (project: string, cwd?: string, title?: string, branch?: string, node?: { node: string; node_project?: string }) =>
     req<{ session: SessionBrief }>("/local/sessions", {
       method: "POST",
       body: {
@@ -2074,8 +2080,15 @@ export const api = {
         ...(cwd ? { cwd } : {}),
         ...(title ? { title } : {}),
         ...(branch ? { branch } : {}),
+        ...(node ? { node: node.node, ...(node.node_project ? { node_project: node.node_project } : {}) } : {}),
       },
     }),
+  // Settings ▸ Nodes (bridge/node_api.py): one action, the page's state back.
+  nodesAction: (body: Record<string, unknown>) =>
+    req<NodesInfo & { found?: FoundNode[]; paired?: NodeRemote; ok?: boolean; node?: string }>("/local/nodes", { method: "POST", body }),
+  // Where this chat's next turn runs: "" = here.
+  setSessionNode: (session_id: string, node: string, node_project?: string) =>
+    req<{ ok: boolean; node: string }>("/local/nodes", { method: "POST", body: { action: "session_node", session_id, node, ...(node_project ? { node_project } : {}) } }),
   // Copy a session's whole transcript into a new one. The copy forks its claude
   // session on first run, so continuing it never appends to the original.
   duplicateSession: (id: string) =>

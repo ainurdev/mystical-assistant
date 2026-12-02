@@ -61,7 +61,10 @@ interface Props {
   onTogglePin: (id: string) => void;
   onSelectSession: (s: SessionBrief) => void;
   onAnalyze: (rel: string) => void;
-  onNewSession: (rel: string) => void;
+  onNewSession: (rel: string, node?: { node: string; always: boolean }) => void;
+  /** NEW SESSION's DEVICE row (NewSessionPop). */
+  devices?: (rel: string) => { id: string; label: string; offline?: boolean }[];
+  deviceFor?: (rel: string) => string;
   /** Start a typed session: the form's fields, already composed into a prompt. */
   onWorktreeSession: (rel: string, branch: string, create: boolean, parent?: string) => void;
   /** Scaffold a repo and open its first session on the given prompt. */
@@ -673,7 +676,7 @@ export function SessionsPanel(props: Props) {
   useTreeWant("sidebar", treeChats);
   const {
     sessions, groups, hidden, show, onShow, status, done, flags, pins, selectedSessionId, activeProject, booting,
-    onTogglePin, onSelectSession, onNewSession, onWorktreeSession, onCreateProject, folded: asRail, onUnfold,
+    onTogglePin, onSelectSession, onNewSession, onWorktreeSession, onCreateProject, folded: asRail, onUnfold, devices, deviceFor,
     workspace = "",
   } = props;
 
@@ -1064,7 +1067,7 @@ export function SessionsPanel(props: Props) {
     <NewSessionPop
       groups={groups} sessions={sessions} status={status} here={activeProject}
       mine={sessions.find((s) => s.id === selectedSessionId)} scoped={scoped}
-      onNew={onNewSession} onWorktree={onWorktreeSession}
+      onNew={onNewSession} onWorktree={onWorktreeSession} devices={devices} deviceFor={deviceFor}
       onNewProject={() => { setNsAt(null); setNpOpen(true); }} onClose={() => setNsAt(null)}
     />
   );

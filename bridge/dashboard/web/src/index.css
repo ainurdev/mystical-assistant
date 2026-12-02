@@ -5080,6 +5080,13 @@ a.flc-path:hover { color: var(--acc); border-bottom-color: var(--acc); }
 .pb-run > svg { flex: none; color: color-mix(in oklab, var(--acc) 70%, var(--txb)); }
 .pb-run > b { font-weight: 700; color: var(--txh); }
 .pb-run > i { font-style: normal; font-size: var(--t8); color: var(--txl); }
+/* DEVICE (Composer pb-node): where the next turn runs, after the picks. Another machine wears
+   the accent so a chat running elsewhere is never mistaken for one here; a narrow box keeps its
+   icon (rules below) and drops the name. */
+.pb-run > .pb-node { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.pb-run > .pb-node > svg { flex: none; color: var(--txl); }
+.pb-run > .pb-node > em { font-style: normal; overflow: hidden; text-overflow: ellipsis; }
+.pb-run > .pb-node[data-remote] > svg, .pb-run > .pb-node[data-remote] > em { color: var(--acc); }
 /* PRESET (Composer presetPop): above the card and clear of its 26px tabs (the mockup), so it never
    hides one (the working tab, the title at a narrow box); its right edge on the segment's (--pp-at),
    kept inside the card. Model and mode are the chips' Drop (.pb-sel), effort and trim segmented. */
@@ -5272,11 +5279,14 @@ a.flc-path:hover { color: var(--acc); border-bottom-color: var(--acc); }
 @container (max-width: 699px) {
   .pb-preset { min-width: 0; }
   .pb-run > span, .pb-ring > .pb-clock { display: none; }
+  .pb-run > .pb-node { display: inline-flex; }
+  .pb-run > .pb-node > em { display: none; }
 }
 @container (max-width: 479px) {
   .pb-kinds { width: auto; flex: 1; }
   .pb-facts:not([data-flow]) { display: none; }   /* the FLOW chip stays; an empty cell goes */
   .pb-kind > :not(svg), .pb-facts > [role="status"], .pb-flow-n, .pb-run > :not(svg), .pb-ring > .pb-pc { display: none; }
+  .pb-run > .pb-node[data-remote] { display: inline-flex; }   /* another machine: its icon stays */
 }
 /* The skill router's caption (Composer, design-drafts/skill-router C · GHOST): one quiet line
    under the text, saying why the routed /command is there and what Tab, ⌫ or Esc does with it.

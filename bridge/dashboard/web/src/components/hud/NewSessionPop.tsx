@@ -8,7 +8,7 @@
  *  Design: .mystical/design-drafts/new-session (A · LIST). */
 import { useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, FolderPlus, GitBranch, Plus, Search } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, FolderPlus, GitBranch, Monitor, Plus, Search } from "lucide-react";
 import type { SessionBrief, SessionStatus } from "../../api";
 import { api } from "../../api";
 import { ago } from "../../lib/surfaces";
@@ -34,7 +34,13 @@ interface Props {
   mine?: SessionBrief;
   /** A project head's + New: that project's branches, no way back to the list. */
   scoped?: string;
-  onNew: (rel: string) => void;
+  /** `node`: the machine the new chat runs on and whether new chats in that project always
+   *  start there (lib/nodes). Absent while no node is paired. */
+  onNew: (rel: string, node?: { node: string; always: boolean }) => void;
+  /** The machines that have a project (this one first, id ""), and the one its new chats
+   *  start on by default. Fewer than two: no DEVICE row. */
+  devices?: (rel: string) => { id: string; label: string; offline?: boolean }[];
+  deviceFor?: (rel: string) => string;
   onWorktree: (rel: string, branch: string, create: boolean, parent?: string) => void;
   onNewProject: () => void;
   onClose: () => void;
@@ -79,7 +85,10 @@ function Running({ n }: { n: number }) {
   );
 }
 
-export function NewSessionPop({ groups, sessions, status, here, mine, scoped, onNew, onWorktree, onNewProject, onClose }: Props) {
+export function NewSessionPop({ groups, sessions, status, here, mine, scoped, onNew, onWorktree, onNewProject, onClose, devices, deviceFor }: Props) {
+  // DEVICE: a pick for the project in the row you're on; null = its default (deviceFor).
+  const [dev, setDev] = useState<{ rel: string; id: string } | null>(null);
+  const [always, setAlways] = useState(false);
   const [page, setPage] = useState<string | null>(scoped ?? null); // a project's branches, or the list
   const [q, setQ] = useState("");
   const [hi, setHi] = useState(-1);                       // -1: the page's default row
@@ -130,10 +139,14 @@ export function NewSessionPop({ groups, sessions, status, here, mine, scoped, on
   const running = (rel: string, branch?: string) => sessions.filter((s) => jobGroup(s) === rel
     && RUNNING.includes(status.get(s.id)?.state ?? "") && (branch === undefined || (s.branch || checkout(rel)) === branch)).length;
 
+  const devs = (rel: string) => devices?.(rel) ?? [];
+  const devOf = (rel: string) => (dev?.rel === rel ? dev.id : deviceFor?.(rel) ?? "");
   function go(rel: string, branch: string, create = false) {
-    const c = startCall(branch, checkout(rel), create, create ? from ?? dflt(rel) : undefined);
+    const node = devs(rel).length > 1 || devOf(rel) ? { node: devOf(rel), always } : undefined;
+    // On another machine a chat starts in its checkout: branches and worktrees are this machine's.
+    const c = node?.node ? { worktree: false as const } : startCall(branch, checkout(rel), create, create ? from ?? dflt(rel) : undefined);
     if (c.worktree) onWorktree(rel, c.branch, c.create, c.parent);
-    else onNew(rel);
+    else onNew(rel, node);
     close.current();
   }
   function open(rel: string) { setPage(rel); setQ(""); setHi(-1); setPicking(false); setNaming(false); setFrom(null); }
@@ -257,6 +270,31 @@ export function NewSessionPop({ groups, sessions, status, here, mine, scoped, on
         )}
       </div>
       <div style={{ height: 28, padding: "0 10px", display: "flex", alignItems: "center", fontSize: "var(--t11)", fontWeight: 500, color: "var(--txl)" }}>{more}</div>
+      {(() => {
+        // DEVICE: where the chat in the row you're on runs. One button per machine that has it.
+        const rel = page ?? hits[at]?.rel;
+        const list = rel ? devs(rel) : [];
+        if (!rel || list.length < 2) return null;
+        const cur = devOf(rel);
+        return (
+          <div className="nsp-dev" role="group" aria-label="Device"
+               style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", padding: "4px 10px 6px", fontSize: "var(--t11)", color: "var(--txl)" }}>
+            <Monitor size={12} strokeWidth={2} aria-hidden style={{ flex: "none" }} />
+            {list.map((d) => (
+              <button key={d.id || "here"} type="button" aria-pressed={d.id === cur} title={d.offline ? `${d.label} isn't answering` : undefined}
+                      onClick={() => setDev({ rel, id: d.id })}
+                      style={{ ...chip, maxWidth: 150, color: d.id === cur ? "var(--acc-on, var(--txb))" : d.offline ? "var(--txl)" : "var(--txm)",
+                               background: d.id === cur ? "var(--acc)" : chip.background }}>
+                <span style={clip}>{d.label}{d.offline ? " · offline" : ""}</span>
+              </button>
+            ))}
+            <label style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 5, cursor: "pointer" }}
+                   title="New chats in this project start on this machine without asking">
+              <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />always
+            </label>
+          </div>
+        );
+      })()}
       <div style={{ height: 1, margin: "0 4px 2px", background: "var(--line, color-mix(in srgb, var(--acc) 14%, transparent))" }} />
 
       {!page ? (

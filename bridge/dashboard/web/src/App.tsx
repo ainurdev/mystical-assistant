@@ -4,6 +4,7 @@ import { lazyRouteComponent, useRouter, useRouterState } from "@tanstack/react-r
 import { pathOf, placeOf, type Place } from "./lib/routes";
 import { closePopup, extrasNow, hashSearch, openPopup, setExtras } from "./lib/nav";
 import { code, main, queryClient, rail, reread, runningHints, settings as setq } from "./lib/queries";
+import { defaultNode, deviceChoices, mergeProjects, splitRemoteKey } from "./lib/nodes";
 import { ListChecks, BookOpen, Timer, Palette, Bookmark,
   Activity, FolderTree, Gauge, GitBranch, GitFork, GraduationCap, House, Scale, Users,
 } from "lucide-react";
@@ -1035,6 +1036,21 @@ export function App() {
       markBoot("projects", "ok", bootCount((p.projects ?? []).length, "REPO"));
     }
   }, [projectsQ.data, projectsQ.status, markBoot]);
+
+  // Nodes (lib/nodes): the machines this one paired with, and every project each has, merged
+  // with this machine's own into one row per project.
+  const nodesInfo = useQuery(main.nodes()).data;
+  const pairedNodes = nodesInfo?.remotes ?? [];
+  const nodeProjectsQ = useQuery({ ...main.nodeProjects(), enabled: pairedNodes.length > 0 });
+  const mergedProjects = useMemo(
+    () => (pairedNodes.length ? mergeProjects(projectsQ.data, nodeProjectsQ.data?.nodes) : []),
+    [pairedNodes.length, projectsQ.data, nodeProjectsQ.data],
+  );
+  // A project only a node has lists as "name · that node".
+  const remoteOnly = useMemo(() => new Map(mergedProjects.filter((p) => p.key.startsWith("@")).map((p) => {
+    const at = splitRemoteKey(p.key)?.node ?? "";
+    return [p.key, `${p.name} · ${pairedNodes.find((r) => r.id === at)?.name ?? "node"}`] as const;
+  })), [mergedProjects, pairedNodes]);
 
   const sessionsQ = useQuery(main.sessions());
   useEffect(() => {
@@ -2258,10 +2274,19 @@ export function App() {
    *  waits in its composer, unsent (the RIVENDELL tab's WORK ON IT). */
   /** A new session in `project` (the new session's id, or null when it couldn't be made).
    *  `cwd` names the checkout outright: BRANCHES' detached one has no branch to name it by. */
-  async function newSession(project: string, draft?: string, branch?: string, title?: string, cwd?: string): Promise<string | null> {
+  async function newSession(project: string, draft?: string, branch?: string, title?: string, cwd?: string,
+                            node?: { node: string; always: boolean }): Promise<string | null> {
     openBlank(project);
     try {
-      const { session } = await api.createSession(project, cwd, title, branch);
+      const row = node && mergedProjects.find((p) => p.key === project);
+      if (node?.always) {
+        // Its answer is the Nodes state: NEW SESSION's default device reads the new pick now,
+        // not at the next poll.
+        const info = await api.nodesAction({ action: "pref", project, node: node.node, node_project: row?.on[node.node] });
+        if (info.self) queryClient.setQueryData(main.nodes().queryKey, info);
+      }
+      const { session } = await api.createSession(project, cwd, title, branch,
+        node ? { node: node.node, node_project: row?.on[node.node] } : undefined);
       setSessions((prev) => [session, ...prev]);
       if (draft) setDrafts((d) => ({ ...d, [session.id]: draft }));
       openSession(session.id, true);
@@ -2525,6 +2550,7 @@ export function App() {
         && !(selected && (isJob(selected) || isOutside(selected)) && selected.project === activeProject))
       byProj.set(activeProject, []);
     for (const rel of discovered) if (!byProj.has(rel)) byProj.set(rel, []);
+    for (const key of remoteOnly.keys()) if (!byProj.has(key)) byProj.set(key, []);
     const groups: ProjectGroup[] = [];
     for (const [rel, ss] of byProj) {
       ss.sort((a, b) => b.updated - a.updated);
@@ -2536,7 +2562,7 @@ export function App() {
         // The name you gave the project, else its basename — the PROJECTS panel
         // groups rows under a parent-path header, so the org context lives on
         // the group, not the row.
-        rel, name: rel === JOBS_REL ? JOBS_NAME : rel === SHARED_REL ? SHARED_NAME : rel === OUTSIDE_REL ? OUTSIDE_NAME : projectName(rel),
+        rel, name: rel === JOBS_REL ? JOBS_NAME : rel === SHARED_REL ? SHARED_NAME : rel === OUTSIDE_REL ? OUTSIDE_NAME : remoteOnly.get(rel) ?? projectName(rel),
         badge: gitBadges.get(rel), sessions: ss.slice(0, 3), sessionCount: ss.length, running,
         missing: ss.length > 0 && ss.every((s) => s.missing),
       });
@@ -2546,7 +2572,7 @@ export function App() {
     // order, so selecting a project moved it (and others) under the cursor.
     groups.sort((a, b) => a.rel.localeCompare(b.rel));
     return groups;
-  }, [sessions, gitBadges, statusMap, activeProject, discovered, labelVersion, selected]);
+  }, [sessions, gitBadges, statusMap, activeProject, discovered, labelVersion, selected, remoteOnly]);
 
   // The sidebar shows one workspace (lib/workspaces): a group key assigned
   // elsewhere is out of every tab, PLUGINS included, so it is filtered here
@@ -3048,7 +3074,37 @@ export function App() {
 
   const spentUsage = spendSlot === DEFAULT_SLOT ? usage : spender ? loginUsage(spender) : null;
   // Model picker options — the live list served from /local/state (Models API).
-  const modelOpts = useMemo(() => modelOptions(state?.models), [state?.models]);
+  // The machine the open chat runs on, the machines that have its project, and that machine's
+  // own models: its logins decide what there is.
+  const sessionNode = selected?.node ?? "";
+  const nodeStateQ = useQuery({ ...main.nodeState({ id: sessionNode }), enabled: !!sessionNode });
+  // The machine it's on now is always a choice (lib/nodes deviceChoices): a node that went
+  // offline, or was unpaired, must not take the way back here with it.
+  const nodeChoices = useMemo(() => {
+    if (!selected || (!pairedNodes.length && !sessionNode)) return undefined;
+    const row = mergedProjects.find((p) => p.key === selected.project);
+    return deviceChoices(selected.project, row, pairedNodes, sessionNode, nodesInfo?.self.name ?? "this machine");
+  }, [selected, sessionNode, mergedProjects, pairedNodes, nodesInfo?.self.name]);
+  // NEW SESSION's DEVICE row: the machines that have a project, and where its new chats start.
+  const devicesFor = (rel: string) => {
+    const row = mergedProjects.find((p) => p.key === rel);
+    return row ? deviceChoices(rel, row, pairedNodes, "", nodesInfo?.self.name ?? "this machine") : [];
+  };
+  const deviceFor = (rel: string) => defaultNode(mergedProjects.find((p) => p.key === rel), nodesInfo?.prefs, pairedNodes.map((r) => r.id));
+  const pickNode = async (id: string) => {
+    if (!selected) return;
+    const row = mergedProjects.find((p) => p.key === selected.project);
+    try {
+      await api.setSessionNode(selected.id, id, row?.on[id]);
+      await loadSessions();
+    } catch (e) {
+      notify("error", (e as Error).message);
+    }
+  };
+  const modelOpts = useMemo(
+    () => modelOptions(sessionNode ? nodeStateQ.data?.models ?? state?.models : state?.models),
+    [state?.models, sessionNode, nodeStateQ.data?.models],
+  );
   // The composer lists one model per family unless settings says otherwise;
   // SettingsModal keeps the full list so it can offer the SHOW ALL switch.
   const composerModels = useMemo(
@@ -3666,7 +3722,8 @@ export function App() {
                   onTogglePin={togglePin}
                   onSelectSession={(s) => void selectSession(s)}
                   onAnalyze={(rel) => openAnalyze(rel)}
-                  onNewSession={(rel) => void newSession(rel)}
+                  onNewSession={(rel, node) => void newSession(rel, undefined, undefined, undefined, undefined, node)}
+                  devices={pairedNodes.length ? devicesFor : undefined} deviceFor={pairedNodes.length ? deviceFor : undefined}
                   onWorktreeSession={(rel, branch, create, parent) => void worktreeSession(rel, branch, create, parent)}
                   onCreateProject={createProject}
                 />
@@ -3808,6 +3865,7 @@ export function App() {
                           bind={setAskMode} stashed={!!sessionId && sessionId in stashedDrafts.current} />
                       ) : undefined}
                       ask={dock ? askMode : null} model={model} models={composerModels} usage={spentUsage} effort={effort}
+                      node={sessionNode} nodes={nodeChoices} onNode={(id) => void pickNode(id)}
                       // Only a chat you drive takes a style (bridge/outputstyles.py): a Part's or a helper's never would.
                       style={style} onStyle={selected?.takes_style ? setStyle : undefined}
                       accounts={accounts} agentPick={agentPick} profile={selected?.profile_id ?? ""}

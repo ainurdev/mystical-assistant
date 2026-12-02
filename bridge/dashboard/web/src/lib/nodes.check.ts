@@ -1,0 +1,44 @@
+import { defaultNode, deviceChoices, isSettingsRoute, mergeProjects, splitRemoteKey, viaNode } from "./nodes.ts";
+
+const ok = (c: unknown, m: string) => { if (!c) throw new Error(m); console.log(`ok - ${m}`); };
+const same = (a: unknown, b: unknown, m: string) => ok(JSON.stringify(a) === JSON.stringify(b), `${m} (${JSON.stringify(a)})`);
+
+same(viaNode("/local/accounts", "n1"), "/local/nodes/n1/api/accounts", "a settings read goes to the picked node");
+same(viaNode("/local/acp/login", "n1"), "/local/nodes/n1/api/acp/login", "an agent login too");
+same(viaNode("/local/nodes", "n1"), "/local/nodes/n1/api/nodes", "the node's own Nodes page");
+same(viaNode("/local/sessions", "n1"), "/local/sessions", "the session list stays here");
+same(viaNode("/local/accounts", null), "/local/accounts", "no node: unchanged");
+same(viaNode("/local/nodes/n1/api/state", "n2"), "/local/nodes/n1/api/state", "already routed: unchanged");
+ok(!isSettingsRoute("/local/accountsx"), "a prefix of another word isn't a settings route");
+// What the pages the MACHINE menu keeps write: on a node, never this machine's by mistake.
+same(viaNode("/local/policy/default", "n1"), "/local/nodes/n1/api/policy/default", "AI MANAGEMENT's fallback policy");
+same(viaNode("/local/council/settings", "n1"), "/local/nodes/n1/api/council/settings", "its council seats");
+same(viaNode("/local/rivendell/devices/setup", "n1"), "/local/nodes/n1/api/rivendell/devices/setup", "INTEGRATIONS' Rivendell");
+same(viaNode("/local/council/abc", "n1"), "/local/council/abc", "a session's council brief stays here");
+ok(isSettingsRoute("/local/envsettings?x=1"), "a query doesn't hide the route");
+
+same(splitRemoteKey("@abc/org/repo"), { node: "abc", rel: "/org/repo" }, "a remote key splits");
+same(splitRemoteKey("/org/repo"), null, "a local path isn't one");
+
+const merged = mergeProjects(
+  { projects: ["/me/app", "/me/local-only"], remotes: { "/me/app": "me/app" } },
+  {
+    lab: { name: "lab", online: true, projects: ["/src/app", "/src/lab-only"], remotes: { "/src/app": "Me/App" }, names: {} },
+  },
+);
+same(merged.map((p) => p.key), ["/me/app", "/me/local-only", "@lab/src/lab-only"], "one row per project across machines");
+same(merged[0].on, { "": "/me/app", lab: "/src/app" }, "matched by its GitHub remote, case aside");
+
+same(defaultNode(merged[0], {}, ["lab"]), "", "here when here has it");
+same(defaultNode(merged[0], { "/me/app": { node: "lab", project: "/src/app" } }, ["lab"]), "lab", "the always-run-on pick wins");
+same(defaultNode(merged[0], { "/me/app": { node: "gone", project: "/x" } }, ["lab"]), "", "a pick of an unpaired node doesn't");
+same(defaultNode(merged[2], {}, ["lab"]), "lab", "a project only a node has starts there");
+
+// DEVICE: the machine a chat is on stays a choice when the lists lose it, so it can come back here.
+const lab = { id: "lab", name: "lab", host: "192.168.1.9", port: 8792, transport: "lan" as const, online: true };
+same(deviceChoices("/me/app", merged[0], [lab], "lab", "here").map((d) => d.id), ["", "lab"], "here and the node that has it");
+const offline = mergeProjects({ projects: ["/me/app"] }, { lab: { name: "lab", online: false, projects: [], remotes: {}, names: {} } });
+same(deviceChoices("/me/app", offline[0], [{ ...lab, online: false }], "lab", "here"),
+  [{ id: "", label: "here" }, { id: "lab", label: "lab", offline: true }], "a node that's offline, its projects unread: still listed");
+same(deviceChoices("/me/app", undefined, [], "gone", "here").map((d) => d.id), ["", "gone"], "a node no longer paired: still listed");
+same(deviceChoices("@lab/src/x", undefined, [lab], "", "here"), [], "a remote key isn't this machine's");
