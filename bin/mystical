@@ -59,6 +59,9 @@ ${c_c}✦ mystical${c_d}//${c_0}${c_c}assistant${c_0} ${c_d}— control the brid
   ${c_b}🔎${c_0} mystical ${c_c}run-status${c_0} <id> [--wait [SECONDS]] [--json]  one run: state, session link, response
   ${c_b}📋${c_0} mystical ${c_c}runs${c_0} [--client NAME] [--json]  recent runs, newest first
   ${c_b}✋${c_0} mystical ${c_c}run-cancel${c_0} <id>  stop a run ${c_d}(exit codes: 0 done · 3 bridge down · 4 failed · 5 cancelled · 6 not over; 'mystical prompt --help')${c_0}
+  ${c_b}🛰${c_0}  mystical ${c_c}setup${c_0}     make this machine a node other devices can run chats on (questions, safest default first)
+  ${c_b}🔑${c_0} mystical ${c_c}pair${c_0} ${c_c}[--guest]${c_0}  a 10-minute code to pair a device with this node
+  ${c_b}🛡${c_0}  mystical ${c_c}access${c_0} ${c_c}[reset]${c_0}  who can reach this node; 'reset' closes it and forgets every pairing
   ${c_b}🍎${c_0} mystical ${c_c}app${c_0} ${c_c}[open]${c_0}  macOS: build + install Mystical.app · Windows (WSL): build + install Mystical.exe · Linux: add the Mystical window (linux/window.py) to the app launcher + start the tray; 'app open' opens it
 EOF
 }
@@ -442,6 +445,12 @@ import sys
 from bridge import project_config
 project_config.set_design_project(sys.argv[1], sys.argv[2])
 ' "$2" "$3"
+    ;;
+  setup|pair|access)
+    # This machine as a node (bridge/node_setup.py). .env only for BRIDGE_DB: the
+    # answers live in nodes.json beside the DB, where the running bridge reads them.
+    set -a; . "$ENV_FILE"; set +a
+    PYTHONPATH="$REPO" exec python3 -m bridge.node_setup "$@"
     ;;
   export|import)
     # Moving to another machine (bridge/move.py). .env is loaded the way run.sh

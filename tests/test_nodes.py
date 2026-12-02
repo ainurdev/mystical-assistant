@@ -1,0 +1,1749 @@
+"""Nodes: pairing, signed calls, the node port's levels, discovery's packets,
+the setup questions, the undo of an access change made from afar, and a turn
+run on another machine mirrored into the chat here.
+Run: python -m pytest tests/test_nodes.py -q"""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import textwrap
+import time
+import uuid
+
+import pytest
+
+from bridge import (
+    config,
+    node_api,
+    node_client,
+    node_discovery,
+    node_peer,
+    node_run,
+    node_setup,
+    node_trust,
+    runner,
+    state,
+    store,
+)
+
+store.init()
+CHAT = config.DASH_CHAT_ID
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture(autouse=True)
+def hub(monkeypatch, tmp_path):
+    d = tmp_path / "hub"
+    d.mkdir()
+    monkeypatch.setattr(node_trust, "state_dir", lambda: str(d))
+    monkeypatch.setattr(node_trust, "_pending", {})
+    monkeypatch.setattr(node_trust, "_seen_nonces", {})
+    monkeypatch.setattr(node_client, "_online", {})
+    monkeypatch.setattr(config, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    return d
+
+
+def _open(**acc):
+    node_trust.set_access({"reach": "lan", **acc})
+
+
+# ── trust ────────────────────────────────────────────────────────────────────
+
+
+def test_a_new_machine_is_closed_and_keeps_its_id():
+    a = node_trust.access()
+    assert a["reach"] == "off" and a["who"] == "mine" and a["level"] == "run"
+    assert a["managed"] is False and a["telegram"] is None
+    assert node_trust.node_id() == node_trust.node_id()
+    assert not node_trust.source_allowed("192.168.1.5")
+
+
+def test_access_answers_are_cleaned():
+    got = node_trust.set_access(
+        {"reach": "everywhere", "level": "root", "port": 80, "who": "invited"}
+    )
+    assert (
+        got["reach"] == "off"
+        and got["level"] == "run"
+        and got["port"] == node_trust.DEFAULT_PORT
+    )
+    assert got["who"] == "invited"
+
+
+@pytest.mark.parametrize(
+    "addr,reach,ok",
+    [
+        ("192.168.1.5", "lan", True),
+        ("10.0.0.2", "lan", True),
+        ("fe80::1", "lan", True),
+        ("100.101.102.103", "lan", False),
+        ("100.101.102.103", "tailscale", True),
+        ("192.168.1.5", "tailscale", False),
+        ("8.8.8.8", "both", False),
+        ("127.0.0.1", "both", False),
+        ("::ffff:192.168.1.5", "lan", True),
+        ("fd7a:115c:a1e0::5", "tailscale", True),
+        ("192.168.1.5", "off", False),
+    ],
+)
+def test_where_a_request_may_come_from(addr, reach, ok):
+    assert node_trust.source_allowed(addr, reach) is ok
+
+
+def _pair_locally(code_override=None, device_id="dev1"):
+    """The protocol's two steps against this machine's own state, without TLS."""
+    got = node_trust.open_pairing()
+    fp = node_trust.own_fingerprint()
+    n = uuid.uuid4().hex
+    hi = node_trust.pair_hello(n)
+    assert hi["proof"] == node_trust.proof(got["code"], "node", fp, n, hi["nonce"])
+    code = code_override or got["code"]
+    return node_trust.pair_finish(
+        n,
+        node_trust.proof(code, "device", fp, n, hi["nonce"]),
+        {"id": device_id, "name": "Laptop"},
+    )
+
+
+def test_pairing_hands_a_secret_at_the_answer_level():
+    _open(level="work")
+    out = _pair_locally()
+    assert out["level"] == "work" and len(out["secret"]) == 64
+    assert node_trust.peer("dev1")["level"] == "work"
+    assert node_trust.pairing_state() is None, "a code pairs once"
+    assert "secret" not in node_trust.peers()[0]
+
+
+def test_a_wrong_code_counts_and_five_close_the_window():
+    _open()
+    node_trust.open_pairing()
+    fp = node_trust.own_fingerprint()
+    for _ in range(node_trust.PAIR_MAX_FAILS):
+        n = uuid.uuid4().hex
+        hi = node_trust.pair_hello(n)
+        with pytest.raises(PermissionError):
+            node_trust.pair_finish(
+                n,
+                node_trust.proof("AAAA-AAAA-AAAA-AAAA", "device", fp, n, hi["nonce"]),
+                {"id": "x", "name": "x"},
+            )
+    assert node_trust.pairing_state() is None
+    with pytest.raises(PermissionError):
+        node_trust.pair_hello(uuid.uuid4().hex)
+
+
+def test_managed_gives_the_first_device_admin_and_the_next_the_answer():
+    _open(managed=True, level="run")
+    assert _pair_locally(device_id="first")["level"] == "admin"
+    assert _pair_locally(device_id="second")["level"] == "run"
+
+
+def test_a_guest_runs_chats_only_and_needs_invited():
+    _open(level="admin")
+    with pytest.raises(PermissionError):
+        node_trust.open_pairing("guest")
+    _open(who="invited", level="admin", managed=True)
+    node_trust.open_pairing("guest")
+    fp = node_trust.own_fingerprint()
+    n = uuid.uuid4().hex
+    hi = node_trust.pair_hello(n)
+    code = node_trust.read()["pairing"]["code"]
+    out = node_trust.pair_finish(
+        n,
+        node_trust.proof(code, "device", fp, n, hi["nonce"]),
+        {"id": "friend", "name": "Friend"},
+    )
+    assert out["level"] == "run"
+    with pytest.raises(ValueError):
+        node_trust.set_peer_level("friend", "work")
+
+
+def test_a_signed_request_works_once_and_only_as_signed():
+    _open()
+    secret = _pair_locally()["secret"]
+    h = node_trust.sign_headers("dev1", secret, "POST", "/node/api/run", b'{"a":1}')
+    assert node_trust.verify(h, "POST", "/node/api/run", b'{"a":1}')["id"] == "dev1"
+    assert node_trust.verify(h, "POST", "/node/api/run", b'{"a":1}') is None, "replayed"
+    h2 = node_trust.sign_headers("dev1", secret, "POST", "/node/api/run", b'{"a":1}')
+    assert node_trust.verify(h2, "POST", "/node/api/run", b'{"a":2}') is None, (
+        "body changed"
+    )
+    assert node_trust.verify(h2, "POST", "/node/api/state", b'{"a":1}') is None, (
+        "path changed"
+    )
+    h3 = node_trust.sign_headers("dev1", secret, "GET", "/node/info", b"")
+    assert (
+        node_trust.verify(h3, "GET", "/node/info", b"", now=time.time() + 600) is None
+    ), "stale"
+    node_trust.remove_peer("dev1")
+    h4 = node_trust.sign_headers("dev1", secret, "GET", "/node/info", b"")
+    assert node_trust.verify(h4, "GET", "/node/info", b"") is None, "unpaired"
+
+
+def test_reset_closes_and_forgets_but_keeps_telegram():
+    _open(telegram=False)
+    _pair_locally()
+    node_trust.reset_access()
+    a = node_trust.access()
+    assert a["reach"] == "off" and node_trust.peers() == [] and a["telegram"] is False
+
+
+# ── the node port's levels ───────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "level,method,sub,ok",
+    [
+        ("run", "POST", "run", True),
+        ("run", "GET", "run/0123456789abcdef", True),
+        ("run", "POST", "run/0123456789abcdef/respond", True),
+        ("run", "GET", "projects", True),
+        ("run", "GET", "files/read", False),
+        ("run", "POST", "accounts", False),
+        ("run", "GET", "envsettings", False),
+        ("run", "GET", "nodes", False),
+        ("work", "GET", "files/read", True),
+        ("work", "POST", "git/commit", True),
+        ("work", "POST", "accounts", False),
+        ("work", "POST", "nodes", False),
+        ("admin", "POST", "accounts", True),
+        ("admin", "POST", "nodes", True),
+        ("admin", "POST", "gateway", False),
+        ("admin", "POST", "hook", False),
+        ("admin", "GET", "stream/session/x", False),
+        ("admin", "POST", "runs/x", False),
+    ],
+)
+def test_what_each_level_reaches(level, method, sub, ok):
+    assert node_peer.allowed(level, method, sub) is ok
+
+
+# ── a real node port, in another process ─────────────────────────────────────
+
+_NODE = textwrap.dedent("""
+    import json, sys, time
+    from bridge import node_trust, node_peer
+    node_trust.source_allowed = lambda addr, reach=None: True   # the test is on loopback
+    node_trust.set_access({"reach": "lan", "level": "work"})
+    node_trust.set_name("homelab")
+    got = node_trust.open_pairing()
+    srv = node_peer._Server(("::", 0), node_trust.server_context())
+    import threading
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    print(json.dumps({"port": srv.server_address[1], "code": got["code"],
+                      "id": node_trust.node_id()}), flush=True)
+    time.sleep(60)
+""")
+
+
+@pytest.fixture
+def node_proc(tmp_path):
+    env = dict(os.environ)
+    env["BRIDGE_DB"] = str(tmp_path / "node" / "bridge.db")
+    os.makedirs(os.path.dirname(env["BRIDGE_DB"]))
+    env["PYTHONPATH"] = REPO
+    p = subprocess.Popen(
+        [sys.executable, "-c", _NODE],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=REPO,
+    )
+    line = p.stdout.readline()
+    if not line:
+        p.kill()
+        pytest.fail("node didn't start: " + p.stderr.read()[-2000:])
+    yield json.loads(line)
+    p.kill()
+    p.wait(5)
+
+
+def test_pairing_and_a_signed_call_over_tls(node_proc):
+    hi = node_client.hello("127.0.0.1", node_proc["port"])
+    assert hi["pairing"] is True and hi["name"] == "homelab"
+    with pytest.raises(PermissionError):
+        node_client.pair("127.0.0.1", node_proc["port"], "ABCD-EFGH-JKLM-NPQR", "lan")
+    got = node_client.pair(
+        "127.0.0.1", node_proc["port"], node_proc["code"].lower(), "lan"
+    )
+    assert (
+        got["id"] == node_proc["id"] and got["level"] == "work" and "secret" not in got
+    )
+    info = node_client.call_json(node_proc["id"], "GET", "/node/info")
+    assert info["name"] == "homelab" and info["level"] == "work"
+    assert node_client.hello("127.0.0.1", node_proc["port"])["pairing"] is False
+    assert "name" not in node_client.hello("127.0.0.1", node_proc["port"])
+    # A device not paired gets nothing; a level too low gets a 403.
+    status, _, _ = node_client.call(
+        node_proc["id"], "POST", "/node/api/accounts", {"action": "remove"}
+    )
+    assert status == 403
+
+
+def test_a_node_with_another_certificate_is_refused(node_proc):
+    node_client.pair("127.0.0.1", node_proc["port"], node_proc["code"], "lan")
+    data = node_trust.read()
+    data["remotes"][0]["fingerprint"] = "0" * 64
+    node_trust._save(data)
+    with pytest.raises(node_client.NodeError) as e:
+        node_client.call_json(node_proc["id"], "GET", "/node/info")
+    assert e.value.status == 495
+
+
+# ── discovery's packets ──────────────────────────────────────────────────────
+
+
+def test_mdns_query_and_answer_round_trip():
+    asks, _ = node_discovery.parse(node_discovery.build_query(7))
+    assert asks
+    asks, recs = node_discovery.parse(
+        node_discovery.build_answer(7, "abc123", "homelab", 8792)
+    )
+    assert not asks
+    txt = next(r for r in recs if r["type"] == node_discovery.T_TXT)["txt"]
+    assert txt == {"id": "abc123", "name": "homelab", "port": "8792", "v": "1"}
+    assert next(r for r in recs if r["type"] == node_discovery.T_SRV)["port"] == 8792
+
+
+def test_tailscale_peers_are_the_online_ones():
+    out = json.dumps(
+        {
+            "Peer": {
+                "a": {
+                    "Online": True,
+                    "HostName": "mini",
+                    "TailscaleIPs": ["100.64.0.2", "fd7a::2"],
+                },
+                "b": {
+                    "Online": False,
+                    "HostName": "off",
+                    "TailscaleIPs": ["100.64.0.3"],
+                },
+            }
+        }
+    )
+
+    class R:
+        stdout = out
+
+    got = node_discovery.tailscale_peers(run=lambda *a, **k: R(), cli="tailscale")
+    assert got == [{"host": "100.64.0.2", "label": "mini"}]
+
+
+# ── the setup questions ──────────────────────────────────────────────────────
+
+
+def _answers(*lines):
+    it = iter(lines)
+    return lambda prompt="": next(it)
+
+
+def test_setup_defaults_are_the_safest(monkeypatch):
+    out = []
+    rc = node_setup.cmd_setup(inp=_answers("", "", "", "y"), out=out.append)
+    assert rc == 0
+    a = node_trust.access()
+    assert a["reach"] == "off" and a["telegram"] is False
+
+
+def test_setup_for_a_headless_home_server():
+    out = []
+    # name, reach=lan, who=mine, level=work, managed=y, telegram=n, save=y, pair now=y
+    rc = node_setup.cmd_setup(
+        inp=_answers("homelab", "2", "", "2", "y", "n", "", "y"), out=out.append
+    )
+    assert rc == 0
+    a = node_trust.access()
+    assert (a["reach"], a["who"], a["level"], a["managed"], a["telegram"]) == (
+        "lan",
+        "mine",
+        "work",
+        True,
+        False,
+    )
+    assert node_trust.node_name() == "homelab"
+    assert node_trust.pairing_state() is not None
+    assert any("Pairing code" in line for line in out)
+
+
+# ── an access change from afar ───────────────────────────────────────────────
+
+
+def test_an_access_change_through_the_node_port_is_undone_unless_confirmed(monkeypatch):
+    _open()
+    out, code = node_api.post(
+        {"action": "access", "access": {"reach": "tailscale"}}, CHAT, via="dev1"
+    )
+    assert code == 200 and node_trust.access()["reach"] == "tailscale"
+    assert node_trust.pending_revert()["previous"]["reach"] == "lan"
+    assert node_trust.revert_due(now=time.time() + 5) is None
+    assert node_trust.revert_due(now=time.time() + 61)["reach"] == "lan"
+    assert node_trust.access()["reach"] == "lan"
+    node_api.post({"action": "access", "access": {"reach": "both"}}, CHAT, via="dev1")
+    assert node_api.post({"action": "confirm"}, CHAT, via="dev1")[1] == 200
+    assert node_trust.revert_due(now=time.time() + 61) is None
+    assert node_trust.access()["reach"] == "both"
+
+
+def test_a_change_made_here_needs_no_confirmation():
+    node_api.post({"action": "access", "access": {"reach": "lan"}}, CHAT, via=None)
+    assert node_trust.pending_revert() is None
+
+
+def test_the_code_shows_here_and_to_an_admin_through_the_node_port():
+    # Only an admin device reaches /local/nodes through the node port (node_peer.allowed).
+    _open()
+    node_trust.open_pairing()
+    assert "code" in node_api.overview(None)["self"]["pairing"]
+    assert "code" in node_api.overview("dev1")["self"]["pairing"]
+    assert not node_peer.allowed("work", "GET", "nodes")
+
+
+def test_a_device_cant_lock_itself_out_from_itself():
+    _open()
+    _pair_locally()
+    assert (
+        node_api.post({"action": "peer_remove", "id": "dev1"}, CHAT, via="dev1")[1]
+        == 400
+    )
+    assert (
+        node_api.post(
+            {"action": "peer_level", "id": "dev1", "level": "run"}, CHAT, via="dev1"
+        )[1]
+        == 400
+    )
+
+
+# ── a turn on another machine ────────────────────────────────────────────────
+
+
+class FakeNode:
+    """node_client.api as a node with one session, whose turn asks a question."""
+
+    def __init__(self):
+        self.calls = []
+        self.answered = False
+        self.polls = 0
+
+    def api(self, node, method, path, body=None, timeout=15, query=""):
+        self.calls.append((method, path, body, query))
+        if path == "/local/sessions" and method == "POST":
+            return {"session": {"id": "remote-sid"}}
+        if path == "/local/run" and method == "POST":
+            return {"job_id": "remotejob1", "session_id": "remote-sid"}
+        if path.endswith("/respond"):
+            self.answered = True
+            return {"ok": True}
+        if path.startswith("/local/run/remotejob1"):
+            self.polls += 1
+            cursor = int(query.split("=")[1])
+            evs = [
+                {"type": "text", "text": "working on it"},
+                {
+                    "type": "question",
+                    "request_id": "q1",
+                    "questions": [{"question": "Which?"}],
+                },
+            ]
+            if self.answered:
+                evs += [
+                    {"type": "question_answered", "request_id": "q1", "answers": []},
+                    {"type": "result", "result": "done there"},
+                ]
+                return {
+                    "status": "done",
+                    "events": evs[cursor:],
+                    "next_cursor": len(evs),
+                    "pending": [],
+                    "result": "done there",
+                    "cost": 0.01,
+                    "elapsed": 3,
+                }
+            return {
+                "status": "running",
+                "events": evs[cursor:],
+                "next_cursor": len(evs),
+                "pending": [
+                    {
+                        "request_id": "q1",
+                        "kind": "question",
+                        "questions": [{"question": "Which?"}],
+                    }
+                ],
+            }
+        raise AssertionError(f"unexpected call {method} {path}")
+
+
+def test_a_turn_runs_on_the_node_and_lands_here(monkeypatch):
+    fake = FakeNode()
+    monkeypatch.setattr(node_client, "api", fake.api)
+    monkeypatch.setattr(node_run, "POLL_FAST", 0.01)
+    monkeypatch.setattr(node_run, "POLL_SLOW", 0.01)
+    monkeypatch.setattr(runner, "_announce_end", lambda job: None)
+    monkeypatch.setattr(runner, "notify_awaiting", lambda *a, **k: None)
+    node_trust.add_remote(
+        {
+            "id": "homelab",
+            "name": "homelab",
+            "host": "192.168.1.9",
+            "port": 8792,
+            "transport": "lan",
+            "fingerprint": "f" * 64,
+            "secret": "s" * 64,
+        }
+    )
+    s = store.create_session(CHAT, "@homelab/org/repo", origin="dashboard")
+    node_run.set_node(s, "homelab")
+    s = store.get_session(s["id"])
+    assert node_run.remote_of(s) == ("homelab", "/org/repo")
+    job = runner.start_streaming_job(
+        CHAT, "do the thing", [], session_id=s["id"], origin="dashboard"
+    )
+    assert job is not None and job.runtime == "node:homelab"
+    deadline = time.time() + 5
+    while not job.pending and time.time() < deadline:
+        time.sleep(0.01)
+    assert job.pending and job.pending[0]["request_id"] == "q1"
+    assert job.respond("q1", answers=[{"header": "", "labels": ["A"]}])
+    assert job.exited.wait(5)
+    assert job.status == "done" and job.result == "done there"
+    deadline = time.time() + 5
+    types = []
+    while time.time() < deadline:
+        types = [e.get("type") for e in store.events_of_turn(s["id"], job.id)]
+        if "result" in types:
+            break
+        time.sleep(0.05)
+    assert types.count("question_answered") == 1, (
+        "the node's copy of our answer isn't stored twice"
+    )
+    assert "text" in types and "question" in types
+    assert (
+        node_run.meta(store.get_session(s["id"]))["remote"]["homelab"] == "remote-sid"
+    )
+    run = next(c for c in fake.calls if c[1] == "/local/run")
+    assert run[2]["session_id"] == "remote-sid" and run[2]["project"] == "/org/repo"
+    assert not state.is_running(s["id"])
+
+
+def test_the_node_is_told_what_it_missed_and_so_is_this_machine(monkeypatch):
+    s = store.create_session(CHAT, "/org/repo", origin="dashboard")
+    t1, t2 = uuid.uuid4().hex, uuid.uuid4().hex
+    store.start_turn(s["id"], t1, "first here", [])
+    store.finish_turn(t1, "done", 0, 1)
+    store.start_turn(s["id"], t2, "then on the node", [], runtime="node:homelab")
+    store.finish_turn(t2, "done", 0, 1)
+    s = store.get_session(s["id"])
+    there = node_run.catch_up(s, "homelab", has_session=False)
+    assert "first here" in there and "then on the node" in there
+    assert "then on the node" not in node_run.catch_up(s, "homelab", has_session=True)
+    # Back here: the node column stays set once a chat has run on a node.
+    store.set_node(
+        s["id"],
+        {"id": "", "project": {"homelab": "/org/repo"}, "remote": {"homelab": "r1"}},
+    )
+    s = store.get_session(s["id"])
+    here = node_run.local_prefix(s)
+    assert "then on the node" in here and "first here" not in here
+
+
+def test_a_chat_that_never_left_reads_no_history_per_turn(monkeypatch):
+    s = store.create_session(CHAT, "/org/repo", origin="dashboard")
+    monkeypatch.setattr(
+        store, "turns_of", lambda sid: (_ for _ in ()).throw(AssertionError("read"))
+    )
+    assert node_run.local_prefix(s) == ""
+
+
+def test_a_turn_that_failed_on_the_node_doesnt_count_as_seen_there():
+    s = store.create_session(CHAT, "/org/repo", origin="dashboard")
+    for prompt, runtime, status in (
+        ("first there", "node:homelab", "done"),
+        ("then here", None, "done"),
+        ("node was offline", "node:homelab", "error"),
+    ):
+        t = uuid.uuid4().hex
+        store.start_turn(s["id"], t, prompt, [], runtime=runtime)
+        store.finish_turn(t, status, 0, 1)
+    there = node_run.catch_up(store.get_session(s["id"]), "homelab", has_session=True)
+    assert "then here" in there and "first there" not in there
+
+
+def test_a_session_cant_move_here_when_its_project_is_only_there():
+    node_trust.add_remote(
+        {
+            "id": "homelab",
+            "name": "homelab",
+            "host": "192.168.1.9",
+            "port": 8792,
+            "transport": "lan",
+            "fingerprint": "f" * 64,
+            "secret": "s" * 64,
+        }
+    )
+    s = store.create_session(CHAT, "@homelab/org/repo", origin="dashboard")
+    with pytest.raises(ValueError):
+        node_run.set_node(s, "")
+    with pytest.raises(ValueError):
+        node_run.set_node(s, "unpaired")
+
+
+def test_a_tool_less_turn_never_goes_to_a_node(monkeypatch):
+    # skip_pack runs untrusted text with no tools; the node's run route has tools.
+    node_trust.add_remote(
+        {
+            "id": "homelab",
+            "name": "homelab",
+            "host": "192.168.1.9",
+            "port": 8792,
+            "transport": "lan",
+            "fingerprint": "f" * 64,
+            "secret": "s" * 64,
+        }
+    )
+    s = store.create_session(CHAT, "@homelab/org/repo", origin="dashboard")
+    node_run.set_node(s, "homelab")
+    monkeypatch.setattr(
+        node_run, "_follow", lambda job: pytest.fail("sent to the node")
+    )
+    job = runner.start_streaming_job(
+        CHAT, "notes", [], session_id=s["id"], skip_pack=True
+    )
+    assert job is not None and "no tools" in (job.refusal or "")
+    assert job.exited.wait(10) and job.status == "error"
+    assert not state.is_running(s["id"])
+
+
+# ── the forward to the node's own dashboard ──────────────────────────────────
+
+
+@pytest.fixture
+def fake_dash():
+    """A stand-in dashboard on loopback that says what it was asked."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _answer(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(n) if n else b""
+            seen.append(
+                {
+                    "method": self.command,
+                    "path": self.path,
+                    "token": self.headers.get("X-Dash-Token"),
+                    "via": self.headers.get("X-Mystical-Via-Node"),
+                    "body": body.decode(),
+                }
+            )
+            out = json.dumps({"ok": True, "path": self.path}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        do_GET = _answer
+        do_POST = _answer
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv.server_address[1], seen
+    srv.shutdown()
+
+
+def test_the_node_port_forwards_what_the_level_allows(tmp_path, fake_dash):
+    port, seen = fake_dash
+    env = dict(os.environ)
+    env["BRIDGE_DB"] = str(tmp_path / "node2" / "bridge.db")
+    env["DASH_PORT"] = str(port)
+    env["DASH_TOKEN"] = "node-dash-token"
+    os.makedirs(os.path.dirname(env["BRIDGE_DB"]))
+    env["PYTHONPATH"] = REPO
+    p = subprocess.Popen(
+        [sys.executable, "-c", _NODE],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=REPO,
+    )
+    try:
+        info = json.loads(p.stdout.readline())
+        node_client.pair("127.0.0.1", info["port"], info["code"], "lan")
+        got = node_client.api(
+            info["id"], "GET", "/local/files/read", query="path=a.txt"
+        )
+        assert got["path"] == "/local/files/read?path=a.txt"
+        assert seen[-1]["token"] == "node-dash-token"
+        assert seen[-1]["via"] == node_trust.node_id()
+        node_client.api(info["id"], "POST", "/local/run", {"prompt": "hi"})
+        assert json.loads(seen[-1]["body"]) == {"prompt": "hi"}
+        n = len(seen)
+        with pytest.raises(node_client.NodeError) as e:
+            node_client.api(
+                info["id"], "POST", "/local/accounts", {"action": "remove", "slot": 1}
+            )
+        assert e.value.status == 403 and len(seen) == n, (
+            "refused before it reached the dashboard"
+        )
+    finally:
+        p.kill()
+        p.wait(5)
+
+
+# ── review fixes ─────────────────────────────────────────────────────────────
+
+
+def _homelab(**extra):
+    node_trust.add_remote(
+        {
+            "id": "homelab",
+            "name": "homelab",
+            "host": "192.168.1.9",
+            "port": 8792,
+            "transport": "lan",
+            "fingerprint": "f" * 64,
+            "secret": "s" * 64,
+            **extra,
+        }
+    )
+
+
+def test_the_admin_device_pairing_again_stays_admin():
+    _open(managed=True, level="run")
+    assert _pair_locally(device_id="first")["level"] == "admin"
+    # Reinstalled, or its node entry removed: the same device pairs again.
+    assert _pair_locally(device_id="first")["level"] == "admin"
+    assert _pair_locally(device_id="second")["level"] == "run"
+
+
+def test_a_guest_code_cant_take_over_one_of_your_devices():
+    _open(who="invited", level="work")
+    _pair_locally(device_id="mylaptop")
+    node_trust.open_pairing("guest")
+    fp = node_trust.own_fingerprint()
+    n = uuid.uuid4().hex
+    hi = node_trust.pair_hello(n)
+    code = node_trust.read()["pairing"]["code"]
+    with pytest.raises(PermissionError):
+        node_trust.pair_finish(
+            n,
+            node_trust.proof(code, "device", fp, n, hi["nonce"]),
+            {"id": "mylaptop", "name": "not really"},
+        )
+    assert node_trust.peer("mylaptop")["level"] == "work"
+
+
+def test_a_flood_of_hellos_is_bounded():
+    _open()
+    node_trust.open_pairing()
+    for _ in range(node_trust.PENDING_MAX * 3):
+        node_trust.pair_hello(uuid.uuid4().hex)
+    assert len(node_trust._pending) <= node_trust.PENDING_MAX
+
+
+@pytest.mark.parametrize(
+    "sub",
+    [
+        "files/../accounts",
+        "files/./read",
+        "files//read",
+        "git/%2e%2e/x",
+        "files\\..\\x",
+        "sessions/",
+    ],
+)
+def test_a_path_with_odd_segments_is_refused_at_every_level(sub):
+    for level in node_trust.LEVELS:
+        for method in ("GET", "POST"):
+            assert not node_peer.allowed(level, method, sub)
+
+
+def test_a_change_made_here_drops_a_pending_revert():
+    _open()
+    node_api.post(
+        {"action": "access", "access": {"reach": "tailscale"}}, CHAT, via="dev1"
+    )
+    assert node_trust.pending_revert()
+    node_api.post({"action": "access", "access": {"reach": "both"}}, CHAT, via=None)
+    assert node_trust.pending_revert() is None
+    assert node_trust.revert_due(now=time.time() + 61) is None
+    assert node_trust.access()["reach"] == "both"
+
+
+def test_a_chat_isnt_moved_on_through_the_node_port():
+    _homelab()
+    s = store.create_session(CHAT, "/org/repo", origin="node:dev1")
+    out, code = node_api.post(
+        {"action": "session_node", "session_id": s["id"], "node": "homelab"},
+        CHAT,
+        via="dev1",
+    )
+    assert code == 403 and not store.get_session(s["id"]).get("node")
+
+
+def test_a_branch_session_stays_here_whatever_the_project_pref():
+    _homelab()
+    node_trust.set_pref("/org/repo", "homelab")
+    assert (
+        node_api.create_remote_session(CHAT, {"project": "/org/repo", "branch": "fix"})
+        is None
+    )
+    assert (
+        node_api.create_remote_session(
+            CHAT, {"project": "/org/repo", "cwd": "/x/.worktrees/a"}
+        )
+        is None
+    )
+    rs = node_api.create_remote_session(CHAT, {"project": "/org/repo"})
+    assert rs and node_run.current(rs) == "homelab"
+
+
+def test_a_project_two_nodes_have_starts_on_either(monkeypatch):
+    # Not on this machine, on two nodes (merged by its GitHub remote): its key names
+    # the first, and NEW SESSION's DEVICE row offers both. The second one, picked or
+    # set as "always run on", starts there at its own path.
+    _homelab()
+    node_trust.add_remote(
+        {
+            "id": "friendmac",
+            "name": "friendmac",
+            "host": "100.64.0.7",
+            "port": 8792,
+            "transport": "tailscale",
+            "fingerprint": "e" * 64,
+            "secret": "t" * 64,
+        }
+    )
+    key = "@homelab/org/repo"
+    rs = node_api.create_remote_session(
+        CHAT, {"project": key, "node": "friendmac", "node_project": "/work/repo"}
+    )
+    assert node_run.remote_of(rs) == ("friendmac", "/work/repo")
+    node_trust.set_pref(key, "friendmac", "/work/repo")
+    rs = node_api.create_remote_session(CHAT, {"project": key})
+    assert node_run.remote_of(rs) == ("friendmac", "/work/repo")
+    # Named with no path there: which folder is the project's isn't known.
+    with pytest.raises(ValueError):
+        node_api.create_remote_session(CHAT, {"project": key, "node": "friendmac"})
+
+
+def test_a_node_id_that_isnt_one_is_refused():
+    for bad in ("../x", "a/b", "x" * 65, node_trust.node_id()):
+        with pytest.raises(ValueError):
+            _homelab(id=bad)
+
+
+def test_a_device_runs_only_in_sessions_it_made():
+    from bridge.dashboard.server import _via_owns
+
+    mine = store.create_session(CHAT, "/org/repo", origin="dashboard")
+    theirs = store.create_session(CHAT, "/org/repo", origin="node:dev1")
+    assert _via_owns(None, mine["id"]) and _via_owns(None, None), (
+        "this machine: anything"
+    )
+    assert _via_owns("dev1", theirs["id"])
+    assert not _via_owns("dev1", mine["id"]), "the owner's own chat"
+    assert not _via_owns("dev2", theirs["id"]), "another device's"
+    assert not _via_owns("dev1", None), "a fresh session"
+
+
+def test_a_turn_another_machine_ran_isnt_resumed_at_boot(monkeypatch):
+    from bridge import recovery
+
+    s = store.create_session(CHAT, "/org/repo", origin="dashboard")
+    store.set_claude_session_id(s["id"], str(uuid.uuid4()))
+    store.start_turn(
+        s["id"], uuid.uuid4().hex, "on the node", [], runtime="node:homelab"
+    )
+    monkeypatch.setattr(config, "AUTO_RESUME", True)
+    ran = []
+    recovery.recover(
+        run=lambda *a, **k: ran.append(k.get("session_id")) or None,
+        notify=lambda *a, **k: None,
+    )
+    assert s["id"] not in ran
+
+
+def test_stop_ends_the_turn_when_the_node_stopped_answering(monkeypatch):
+    _homelab()
+    fake = FakeNode()
+    down = {"on": False}
+
+    def api(node, method, path, body=None, timeout=15, query=""):
+        if down["on"]:
+            raise node_client.NodeError("can't reach it")
+        return fake.api(node, method, path, body, timeout, query)
+
+    monkeypatch.setattr(node_client, "api", api)
+    monkeypatch.setattr(node_run, "POLL_FAST", 0.01)
+    monkeypatch.setattr(node_run, "POLL_SLOW", 0.01)
+    monkeypatch.setattr(runner, "_announce_end", lambda job: None)
+    monkeypatch.setattr(runner, "notify_awaiting", lambda *a, **k: None)
+    s = store.create_session(CHAT, "@homelab/org/repo", origin="dashboard")
+    node_run.set_node(s, "homelab")
+    job = runner.start_streaming_job(
+        CHAT, "go", [], session_id=s["id"], origin="dashboard"
+    )
+    deadline = time.time() + 5
+    while not job.pending and time.time() < deadline:
+        time.sleep(0.01)
+    down["on"] = True
+    assert job.interrupt()
+    assert job.exited.wait(5), "not after NODE_GRACE"
+    assert job.status == "done" and not state.is_running(s["id"])
+    assert job.events[-1]["type"] == "stopped"
+
+
+def test_the_level_a_node_gives_us_follows_it(monkeypatch):
+    _homelab(level="run")
+    monkeypatch.setattr(node_client, "call_json", lambda *a, **k: {"level": "admin"})
+    assert node_client.online("homelab")
+    assert node_trust.remote("homelab")["level"] == "admin"
+
+
+def test_a_node_that_refuses_this_source_stays_offline_on_the_next_look(monkeypatch):
+    _homelab()
+
+    def refused(node, *a, **k):
+        node_client._mark(node, True)  # what call() does with any answer but a 401
+        raise node_client.NodeError("not from here", 403)
+
+    monkeypatch.setattr(node_client, "call_json", refused)
+    assert node_client.online("homelab") is False
+    assert node_client.online("homelab") is False  # not the cached "answered"
+
+
+def test_a_turn_a_device_sent_here_isnt_resumed_at_boot(monkeypatch):
+    from bridge import recovery
+
+    s = store.create_session(CHAT, "/org/repo", origin="node:laptop")
+    store.set_claude_session_id(s["id"], str(uuid.uuid4()))
+    store.start_turn(s["id"], uuid.uuid4().hex, "from the laptop", [], runtime=None)
+    monkeypatch.setattr(config, "AUTO_RESUME", True)
+    ran, told = [], []
+    recovery.recover(
+        run=lambda *a, **k: ran.append(k.get("session_id")) or None,
+        notify=lambda *a, **k: told.append(a),
+    )
+    assert s["id"] not in ran and not told
+
+
+def test_an_unsigned_big_body_is_refused_before_it_is_read(node_proc):
+    import http.client
+
+    conn = http.client.HTTPSConnection(
+        "127.0.0.1", node_proc["port"], timeout=5, context=node_trust.client_context()
+    )
+    conn.putrequest("POST", "/node/api/run")
+    conn.putheader("Content-Length", str(node_peer.MAX_BODY))
+    conn.putheader("X-Node-Id", "nobody")
+    conn.endheaders()
+    resp = conn.getresponse()
+    assert resp.status == 413
+    conn.close()
+
+
+@pytest.mark.parametrize("sub", ["run#/x", "files/x;y", "run\n", "files/é"])
+def test_a_path_urlparse_would_cut_is_refused(sub):
+    for level in node_trust.LEVELS:
+        assert not node_peer.allowed(level, "GET", sub)
+        assert not node_peer.allowed(level, "POST", sub)
+
+
+def _following(monkeypatch, api):
+    monkeypatch.setattr(node_client, "api", api)
+    monkeypatch.setattr(node_run, "POLL_FAST", 0.01)
+    monkeypatch.setattr(node_run, "POLL_SLOW", 0.01)
+    monkeypatch.setattr(runner, "_announce_end", lambda job: None)
+    monkeypatch.setattr(runner, "notify_awaiting", lambda *a, **k: None)
+    s = store.create_session(CHAT, "@homelab/org/repo", origin="dashboard")
+    node_run.set_node(s, "homelab")
+    return store.get_session(s["id"])
+
+
+def test_a_turn_waiting_on_a_background_command_there_is_still_followed(monkeypatch):
+    """The node's turn answered and waits on a background command: done here, the
+    slot kept, what it says when it wakes lands here; a new prompt ends the wait."""
+    _homelab()
+    node = {"phase": "waiting", "stopped": False}
+    evs = [{"type": "text", "text": "started the build"}]
+
+    def api(n, method, path, body=None, timeout=15, query=""):
+        if path == "/local/sessions":
+            return {"session": {"id": "remote-sid"}}
+        if path == "/local/run":
+            return {"job_id": "rj", "session_id": "remote-sid"}
+        if path.endswith("/interrupt"):
+            node["stopped"] = True
+            node["phase"] = "over"
+            return {}
+        cursor = int(query.split("=")[1])
+        out = {"events": evs[cursor:], "next_cursor": len(evs), "pending": []}
+        if node["phase"] == "waiting":
+            return {**out, "status": "done", "waiting": True, "result": "started"}
+        return {**out, "status": "done", "waiting": False, "result": "started"}
+
+    s = _following(monkeypatch, api)
+    job = runner.start_streaming_job(
+        CHAT, "build it", [], session_id=s["id"], origin="dashboard"
+    )
+    deadline = time.time() + 5
+    while not job.bg_waiting() and time.time() < deadline:
+        time.sleep(0.01)
+    assert job.bg_waiting() and job.status == "done"
+    assert state.is_running(s["id"]) and not job.exited.is_set(), "still followed"
+    evs.append({"type": "text", "text": "the build finished"})
+    deadline = time.time() + 5
+    while "the build finished" not in job.texts and time.time() < deadline:
+        time.sleep(0.01)
+    assert "the build finished" in job.texts
+    assert runner.end_bg_wait(s["id"]), "a new prompt ends the wait there"
+    assert node["stopped"] and job.exited.wait(5)
+    assert job.status == "done" and not state.is_running(s["id"])
+    assert not job.interrupted, "ending a wait isn't a Stop"
+
+
+def test_a_turn_whose_background_agent_wakes_it_there_is_still_followed(monkeypatch):
+    """The node's turn answered while a background agent still runs there (no
+    background command, so not `waiting`): its child lives on and the agent wakes
+    the model in the same turn. Done here, the slot kept and followed, so what it
+    says then lands here; a new prompt is busy, as for a turn here, and doesn't
+    stop the agent there. It ends when the node's child exits."""
+    _homelab()
+    node = {"phase": "agent", "stopped": False}
+    evs = [{"type": "text", "text": "an agent is on it"}]
+
+    def api(n, method, path, body=None, timeout=15, query=""):
+        if path == "/local/sessions":
+            return {"session": {"id": "remote-sid"}}
+        if path == "/local/run":
+            return {"job_id": "rj", "session_id": "remote-sid"}
+        if path.endswith("/interrupt"):
+            node["stopped"] = True
+            return {}
+        cursor = int(query.split("=")[1])
+        out = {"events": evs[cursor:], "next_cursor": len(evs), "pending": []}
+        if node["phase"] == "agent":
+            return {**out, "status": "done", "waiting": False, "exited": False}
+        if node["phase"] == "woken":
+            return {**out, "status": "running", "waiting": False, "exited": False}
+        return {**out, "status": "done", "waiting": False, "exited": True}
+
+    s = _following(monkeypatch, api)
+    job = runner.start_streaming_job(
+        CHAT, "research it", [], session_id=s["id"], origin="dashboard"
+    )
+    deadline = time.time() + 5
+    while job.status == "running" and time.time() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.1)
+    assert job.status == "done" and not job.exited.is_set(), "still followed"
+    assert state.is_running(s["id"]), "the slot held, as the node's is"
+    assert not runner.end_bg_wait(s["id"]) and not node["stopped"]
+    assert runner.start_streaming_job(CHAT, "next", [], session_id=s["id"]) is None
+    node["phase"] = "woken"
+    evs.append({"type": "text", "text": "the agent found it"})
+    deadline = time.time() + 5
+    while "the agent found it" not in job.texts and time.time() < deadline:
+        time.sleep(0.01)
+    assert "the agent found it" in job.texts and not job.exited.is_set()
+    node["phase"] = "over"
+    assert job.exited.wait(5)
+    assert job.status == "done" and not state.is_running(s["id"])
+
+
+def test_a_session_gone_on_the_node_is_made_again_at_run_access(monkeypatch):
+    """At "run" the probe can't read sessions (403); the node then refuses the run
+    in the stale session, and a new one is made and told the whole chat."""
+    _homelab()
+    made, runs = [], []
+
+    def api(n, method, path, body=None, timeout=15, query=""):
+        if path.startswith("/local/sessions/"):
+            raise node_client.NodeError("no access", 403)
+        if path == "/local/sessions":
+            made.append(1)
+            return {"session": {"id": "fresh-sid"}}
+        if path == "/local/run":
+            runs.append(body)
+            if body["session_id"] == "stale-sid":
+                raise node_client.NodeError(
+                    "run in a session this device made here", 403
+                )
+            return {"job_id": "rj2", "session_id": body["session_id"]}
+        return {
+            "status": "done",
+            "events": [],
+            "next_cursor": 0,
+            "pending": [],
+            "result": "ok",
+        }
+
+    s = _following(monkeypatch, api)
+    t = uuid.uuid4().hex
+    store.start_turn(s["id"], t, "an earlier turn there", [], runtime="node:homelab")
+    store.finish_turn(t, "done", 0, 1)
+    node_run.remember_remote(s["id"], "homelab", "stale-sid")
+    job = runner.start_streaming_job(
+        CHAT, "again", [], session_id=s["id"], origin="dashboard"
+    )
+    assert job.exited.wait(5) and job.status == "done", job.error_msg
+    assert made == [1] and [r["session_id"] for r in runs] == ["stale-sid", "fresh-sid"]
+    assert "an earlier turn there" in runs[1]["prompt"], (
+        "the new session is told the chat"
+    )
+    assert node_run.meta(store.get_session(s["id"]))["remote"]["homelab"] == "fresh-sid"
+
+
+def test_a_device_reads_only_its_own_chats_uploads(monkeypatch):
+    from bridge.dashboard.server import _via_owns_upload
+
+    theirs = store.create_session(CHAT, "/org/repo", origin="node:dev1")
+    mine = store.create_session(CHAT, "/org/repo", origin="dashboard")
+    jobs = {}
+    for name, s in (("theirs", theirs), ("mine", mine)):
+        j = runner.Job(uuid.uuid4().hex, CHAT, s["id"])
+        jobs[name] = j
+        d = os.path.join(config.UPLOAD_DIR, j.id)
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "a.png"), "wb").close()
+    monkeypatch.setattr(
+        runner,
+        "get_job",
+        lambda jid: next((j for j in jobs.values() if j.id == jid), None),
+    )
+    p = lambda name: os.path.join(config.UPLOAD_DIR, jobs[name].id, "a.png")  # noqa: E731
+    assert _via_owns_upload("dev1", p("theirs"))
+    assert not _via_owns_upload("dev1", p("mine")), "the owner's own chat"
+    assert not _via_owns_upload("dev2", p("theirs"))
+    assert not _via_owns_upload("dev1", "/etc/passwd")
+
+
+def test_a_wait_there_ends_for_a_new_prompt_even_when_the_node_is_gone(monkeypatch):
+    """A new prompt ends the node's wait. With the node not answering (a laptop lid),
+    the slot comes free at once, not after NODE_GRACE: the chat may have moved here.
+    The jobs monitor says what it waits on, not "0 background commands"."""
+    _homelab()
+    down = {"on": False}
+
+    def api(n, method, path, body=None, timeout=15, query=""):
+        if down["on"]:
+            raise node_client.NodeError("can't reach it")
+        if path == "/local/sessions":
+            return {"session": {"id": "remote-sid"}}
+        if path == "/local/run":
+            return {"job_id": "rj", "session_id": "remote-sid"}
+        return {
+            "status": "done",
+            "waiting": True,
+            "events": [],
+            "next_cursor": 0,
+            "pending": [],
+            "result": "started",
+        }
+
+    s = _following(monkeypatch, api)
+    job = runner.start_streaming_job(
+        CHAT, "build it", [], session_id=s["id"], origin="dashboard"
+    )
+    deadline = time.time() + 5
+    while not job.bg_waiting() and time.time() < deadline:
+        time.sleep(0.01)
+    assert job.bg_waiting()
+    act = job.activity()
+    assert act["state"] == "background" and "0" not in act["label"]
+    down["on"] = True
+    t0 = time.monotonic()
+    assert runner.end_bg_wait(s["id"])
+    assert time.monotonic() - t0 < 5 and job.exited.wait(5)
+    assert not state.is_running(s["id"]) and not job.interrupted
+
+
+def test_an_answer_here_is_stored_once_whenever_the_node_echoes_it(monkeypatch):
+    """The node's copy of an answer can come back on a poll while the answer's own
+    call is still returning: it is known as ours before the call goes."""
+    fake = FakeNode()
+    seen = {}
+
+    def api(node, method, path, body=None, timeout=15, query=""):
+        if path.endswith("/respond"):
+            seen["resolved"] = "q1" in job_box["job"].resolved
+        return fake.api(node, method, path, body, timeout, query)
+
+    job_box = {}
+    _homelab()
+    s = _following(monkeypatch, api)
+    job = runner.start_streaming_job(
+        CHAT, "do the thing", [], session_id=s["id"], origin="dashboard"
+    )
+    job_box["job"] = job
+    deadline = time.time() + 5
+    while not job.pending and time.time() < deadline:
+        time.sleep(0.01)
+    assert job.respond("q1", answers=[])
+    assert seen["resolved"], "known as answered here before the node can echo it"
+    assert job.exited.wait(5)
+
+
+def test_a_failed_answer_leaves_the_card_waiting(monkeypatch):
+    fake = FakeNode()
+
+    def api(node, method, path, body=None, timeout=15, query=""):
+        if path.endswith("/respond"):
+            raise node_client.NodeError("can't reach it")
+        if path.endswith("/interrupt"):
+            fake.answered = True
+            return {}
+        return fake.api(node, method, path, body, timeout, query)
+
+    _homelab()
+    s = _following(monkeypatch, api)
+    job = runner.start_streaming_job(
+        CHAT, "do the thing", [], session_id=s["id"], origin="dashboard"
+    )
+    deadline = time.time() + 5
+    while not job.pending and time.time() < deadline:
+        time.sleep(0.01)
+    assert not job.respond("q1", answers=[])
+    assert "q1" not in job.resolved and job.pending, "still there to answer"
+    assert job.interrupt()
+    assert job.exited.wait(5)
+
+
+def test_the_certificate_is_made_once_when_two_ask_at_once():
+    # `mystical setup` makes it right after saving a reach, as the bridge's supervisor
+    # opens the port: two openssl runs on one .tmp pair could leave a mismatched key.
+    import threading
+
+    runs = []
+
+    def fake_openssl(cmd, **kw):
+        runs.append(cmd)
+        time.sleep(0.2)
+        for flag in ("-keyout", "-out"):
+            with open(cmd[cmd.index(flag) + 1], "w") as f:
+                f.write(str(len(runs)))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    got = []
+    ts = [
+        threading.Thread(
+            target=lambda: got.append(node_trust.ensure_cert(fake_openssl))
+        )
+        for _ in range(2)
+    ]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(5)
+    assert len(runs) == 1 and len(got) == 2 and got[0] == got[1]
+
+
+def test_a_chat_made_for_a_node_comes_here_with_a_new_chats_mode(monkeypatch):
+    # Made with no cwd, mode or profile (create_remote_session): back here it runs
+    # like a new chat here, not in the CLI's ask-for-everything mode.
+    from bridge import profiles
+
+    monkeypatch.setattr(profiles, "claude_default", lambda project: None)
+    node_trust.add_remote(
+        {
+            "id": "homelab",
+            "name": "homelab",
+            "host": "192.168.1.9",
+            "port": 8792,
+            "transport": "lan",
+            "fingerprint": "f" * 64,
+            "secret": "s" * 64,
+        }
+    )
+    s = node_api.create_remote_session(
+        CHAT, {"project": "/org/repo", "node": "homelab"}
+    )
+    assert s["permission_mode"] is None and node_run.current(s) == "homelab"
+    node_run.set_node(s, "")
+    back = store.get_session(s["id"])
+    assert node_run.current(back) == ""
+    assert back["permission_mode"] == config.NEW_SESSION_PERMISSION_MODE
+    # A chat that had a home here keeps whatever it had.
+    t = store.create_session(CHAT, "/org/repo", origin="telegram", cwd="/tmp")
+    node_run.set_node(t, "homelab")
+    node_run.set_node(store.get_session(t["id"]), "")
+    assert store.get_session(t["id"])["permission_mode"] is None
+
+
+def test_a_chat_made_for_a_node_comes_here_in_its_own_folder(monkeypatch):
+    # No cwd (create_remote_session): back here it must run in its own project's
+    # folder, not the caller's project dir (Telegram's or the Mini App's active one),
+    # which is what runner._finalize_run_context falls back to without a cwd.
+    rel = "/nodes-" + uuid.uuid4().hex[:8]
+    os.makedirs(os.path.join(config.BASE_PATH, rel.lstrip("/")))
+    node_trust.add_remote(
+        {
+            "id": "homelab",
+            "name": "homelab",
+            "host": "192.168.1.9",
+            "port": 8792,
+            "transport": "lan",
+            "fingerprint": "f" * 64,
+            "secret": "s" * 64,
+        }
+    )
+    s = node_api.create_remote_session(CHAT, {"project": rel, "node": "homelab"})
+    assert s["cwd"] is None
+    node_run.set_node(s, "")
+    back = store.get_session(s["id"])
+    own = os.path.realpath(os.path.join(config.BASE_PATH, rel.lstrip("/")))
+    assert back["cwd"] == own
+    other = os.path.join(config.BASE_PATH, "elsewhere")
+    os.makedirs(other, exist_ok=True)
+    _s, cwd, _p = runner._finalize_run_context(
+        back, other, permission_mode=None, origin=None
+    )
+    assert cwd == own
+
+
+def test_a_turn_a_device_sent_isnt_resumed_here_behind_its_back(monkeypatch):
+    # The device follows this job only: a resume would run unseen there and hold the
+    # chat's slot, so its next prompt would be refused as busy.
+    s = store.create_session(CHAT, "/org/repo", origin="node:dev1", cwd="/tmp")
+    store.set_claude_session_id(s["id"], "c-dev1")
+    started = []
+    monkeypatch.setattr(
+        runner, "start_streaming_job", lambda *a, **k: started.append(a) or object()
+    )
+    monkeypatch.setattr(runner, "_notify", lambda *a, **k: None)
+    monkeypatch.setattr(config, "AUTO_RESUME", True)
+    job = runner.Job("jdev1", CHAT, s["id"])
+    job.status = "error"
+    assert runner._maybe_auto_resume(job, "/tmp", None, None) is False
+    assert not started
+
+
+# ── second review: removal, platforms, addresses ─────────────────────────────
+
+
+def test_a_refused_request_says_why():
+    _open()
+    _pair_locally()
+    now = str(int(time.time()))
+    assert (
+        node_peer._refusal({"X-Node-Id": "nobody", "X-Node-Ts": now})["why"]
+        == "unpaired"
+    )
+    assert (
+        node_peer._refusal({"X-Node-Id": "dev1", "X-Node-Ts": "1000"})["why"] == "clock"
+    )
+    assert (
+        node_peer._refusal({"X-Node-Id": "dev1", "X-Node-Ts": now})["why"]
+        == "signature"
+    )
+
+
+class _Conn:
+    def close(self):
+        pass
+
+
+def test_a_node_that_removed_this_device_says_so_here(monkeypatch):
+    _homelab()
+    answer = {"status": 401, "why": "unpaired"}
+    monkeypatch.setattr(node_client, "_connect", lambda *a: (_Conn(), "f" * 64))
+    monkeypatch.setattr(
+        node_client,
+        "_exchange",
+        lambda *a: (
+            answer["status"],
+            json.dumps({"error": "not paired", "why": answer["why"]}).encode(),
+            "application/json",
+        ),
+    )
+    with pytest.raises(node_client.NodeError) as e:
+        node_client.api("homelab", "GET", "/local/projects")
+    assert e.value.status == 401 and "pair with it again" in str(e.value)
+    r = node_api.overview(None)["remotes"][0]
+    assert r["online"] is False and r["refused"]
+    # A clock off by minutes (a machine just woken) isn't a removal.
+    answer["why"] = "clock"
+    node_client.forget("homelab")
+    r = node_api.overview(None)["remotes"][0]
+    assert r["online"] is False and "refused" not in r
+
+
+def test_removing_a_device_stops_its_turns_here(monkeypatch):
+    _open()
+    _pair_locally()
+    theirs = store.create_session(CHAT, "/org/repo", origin="node:dev1")
+    mine = store.create_session(CHAT, "/org/repo", origin="dashboard")
+    stopped = []
+
+    class J:
+        status = "running"
+        interrupted = False
+
+        def __init__(self, sid):
+            self.store_session_id = sid
+
+        def bg_waiting(self):
+            return False
+
+        def interrupt(self):
+            stopped.append(self.store_session_id)
+            return True
+
+    jobs = {"a": J(theirs["id"]), "b": J(mine["id"])}
+    monkeypatch.setattr(runner, "_jobs", jobs)
+    out, code = node_api.post({"action": "peer_remove", "id": "dev1"}, CHAT, via=None)
+    assert code == 200 and stopped == [theirs["id"]]
+
+
+def test_a_reset_in_a_terminal_stops_the_forgotten_devices_turns(monkeypatch):
+    # `mystical access reset` runs in another process: it forgets the pairings in
+    # nodes.json, and the running bridge's supervisor stops what those devices had
+    # going here, as REMOVE does. Once each: a REMOVE here already stopped its own.
+    _open()
+    _pair_locally()
+    theirs = store.create_session(CHAT, "/org/repo", origin="node:dev1")
+    mine = store.create_session(CHAT, "/org/repo", origin="dashboard")
+    stopped = []
+
+    class J:
+        status = "running"
+        interrupted = False
+
+        def __init__(self, sid):
+            self.store_session_id = sid
+
+        def bg_waiting(self):
+            return False
+
+        def interrupt(self):
+            stopped.append(self.store_session_id)
+            self.interrupted = True
+            return True
+
+    monkeypatch.setattr(runner, "_jobs", {"a": J(theirs["id"]), "b": J(mine["id"])})
+    monkeypatch.setattr(node_peer.Supervisor, "_open", lambda self, port: None)
+    sup = node_peer.Supervisor()
+    sup.tick()
+    assert stopped == [], "a device still paired keeps its turns"
+    node_trust.reset_access()
+    sup.tick()
+    assert stopped == [theirs["id"]]
+    sup.tick()
+    assert stopped == [theirs["id"]], "stopped once"
+
+
+def test_a_picture_from_the_node_is_copied_only_as_a_raster_image(monkeypatch):
+    # A copy is served from this dashboard's origin by extension: an SVG or HTML
+    # file from another machine would run here as this page.
+    monkeypatch.setattr(
+        node_client,
+        "call",
+        lambda *a, **k: (200, b"<svg onload=alert(1)>", "image/svg+xml"),
+    )
+    job = type("J", (), {"node": "homelab", "id": uuid.uuid4().hex})()
+    assert node_run._fetch_image(job, "/up/x/shot.svg") is None
+    assert node_run._fetch_image(job, "/up/x/page.html") is None
+    assert node_run._fetch_image(job, "/up/x/noext") is None, "typed svg by the node"
+    monkeypatch.setattr(
+        node_client, "call", lambda *a, **k: (200, b"\x89PNG", "image/png")
+    )
+    got = node_run._fetch_image(job, "/up/x/shot.png")
+    assert got and got.endswith(".png") and open(got, "rb").read() == b"\x89PNG"
+    assert node_run._fetch_image(job, "/up/x/noext").endswith(".png")
+
+
+def test_a_nodes_new_address_keeps_its_pairing(monkeypatch):
+    _homelab()
+    node_client._mark("homelab", False)
+    monkeypatch.setattr(
+        node_client, "online", lambda node: node_client._online.get(node) is not None
+    )
+    out, code = node_api.post(
+        {
+            "action": "remote_update",
+            "id": "homelab",
+            "host": "100.64.0.7",
+            "port": 8792,
+        },
+        CHAT,
+        via=None,
+    )
+    r = node_trust.remote("homelab")
+    assert code == 200 and r["host"] == "100.64.0.7" and r["transport"] == "tailscale"
+    assert out["remotes"][0]["online"] is False, (
+        "the last answer, from the old address, is forgotten"
+    )
+    assert r["fingerprint"] == "f" * 64, "still pinned to the same certificate"
+    assert (
+        node_api.post(
+            {"action": "remote_update", "id": "homelab", "host": "8.8.8.8"},
+            CHAT,
+            via=None,
+        )[1]
+        == 400
+    )
+
+
+def test_the_tailscale_cli_is_found_where_macos_and_windows_keep_it(monkeypatch):
+    mac = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+    monkeypatch.setattr(os.path, "isfile", lambda p: p == mac)
+    monkeypatch.setattr(os, "access", lambda p, m: p == mac)
+    assert node_discovery.tailscale_cli(which=lambda c: None) == mac
+    assert (
+        node_discovery.tailscale_cli(
+            which=lambda c: "/mnt/c/x/tailscale.exe" if c == "tailscale.exe" else None
+        )
+        == mac
+    ), "a bundle that's there comes before interop"
+    monkeypatch.setattr(os.path, "isfile", lambda p: False)
+    assert (
+        node_discovery.tailscale_cli(
+            which=lambda c: "/mnt/c/x/tailscale.exe" if c == "tailscale.exe" else None
+        )
+        == "/mnt/c/x/tailscale.exe"
+    )
+    assert node_discovery.tailscale_cli(which=lambda c: None) is None
+    assert node_discovery.tailscale_peers(cli=None) == []
+
+
+def test_wsl_and_macos_say_what_stops_the_node_port(monkeypatch):
+    class R:
+        def __init__(self, out):
+            self.stdout = out
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    plain = node_trust.platform_warning(read_file=lambda p: "6.8.0-arch", run=None)
+    assert plain is None
+    wsl = lambda p: "5.15.167.4-microsoft-standard-WSL2"  # noqa: E731
+    nat = node_trust.platform_warning(read_file=wsl, run=lambda *a, **k: R("nat\n"))
+    assert "mirrored" in nat and "portproxy" in nat
+    mirrored = node_trust.platform_warning(
+        read_file=wsl, run=lambda *a, **k: R("mirrored")
+    )
+    assert "firewall" in mirrored and str(node_trust.access()["port"]) in mirrored
+
+    def no_wslinfo(*a, **k):
+        raise FileNotFoundError("wslinfo")
+
+    assert "mirrored" in node_trust.platform_warning(read_file=wsl, run=no_wslinfo)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert "socketfilterfw" in node_trust.platform_warning(
+        run=lambda *a, **k: R("Firewall is enabled. (State = 1)")
+    )
+    assert (
+        node_trust.platform_warning(
+            run=lambda *a, **k: R("Firewall is disabled. (State = 0)")
+        )
+        is None
+    )
+
+
+def test_the_certificate_is_made_in_two_steps_where_req_cant_make_an_ec_key():
+    runs = []
+
+    def libressl(cmd, **kw):
+        runs.append(cmd[1])
+        if cmd[1] == "req" and "-newkey" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, "", "no parameters set")
+        out = cmd[cmd.index("-out") + 1]
+        with open(out, "w") as f:
+            f.write(cmd[1])
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    crt, key = node_trust.ensure_cert(libressl)
+    assert runs == ["req", "ecparam", "req"]
+    assert open(key).read() == "ecparam" and open(crt).read() == "req"
+    assert oct(os.stat(key).st_mode & 0o777) == "0o600"
+
+
+def test_the_node_port_binds_ipv4_where_ipv6_is_off(monkeypatch):
+    import errno
+    import ssl
+
+    real = node_peer._Server._make
+
+    def make(self, family, addr):
+        if family == socket.AF_INET6:
+            raise OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address")
+        return real(self, family, addr)
+
+    monkeypatch.setattr(node_peer._Server, "_make", make)
+    srv = node_peer._Server(("::", 0), ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER))
+    try:
+        assert srv.address_family == socket.AF_INET and srv.server_address[1]
+    finally:
+        srv.server_close()
+
+
+def test_a_busy_node_is_asked_again_while_its_last_turn_lets_go(monkeypatch):
+    calls = []
+
+    def api(node, method, path, body=None, timeout=15, query=""):
+        calls.append(path)
+        if len(calls) < 3:
+            raise node_client.NodeError("busy", 409)
+        return {"job_id": "j"}
+
+    monkeypatch.setattr(node_client, "api", api)
+    monkeypatch.setattr(node_run.time, "sleep", lambda s: None)
+
+    class J:
+        node, stop_asked = "n", False
+
+    assert node_run._post_run(J(), {"prompt": "p"}) == {"job_id": "j"}
+    assert len(calls) == 3
+
+
+def test_a_copy_of_a_chat_on_a_node_runs_there_and_is_told_everything():
+    # DUPLICATE: the copy stays on the node (a project only the node has can't run
+    # here), with no session of its own there yet, so its first turn there makes one
+    # and is told the whole chat, never continuing the original's.
+    _homelab()
+    s = node_api.create_remote_session(CHAT, {"project": "@homelab/srv/app"})
+    node_run.remember_remote(s["id"], "homelab", "their-session")
+    copy = store.duplicate(s["id"])
+    m = node_run.meta(copy)
+    assert node_run.current(copy) == "homelab"
+    assert m["project"] == {"homelab": "/srv/app"} and m["remote"] == {}
+    # A chat that never left this machine copies as one.
+    local = store.create_session(CHAT, "/org/repo")
+    assert store.duplicate(local["id"]).get("node") is None
+
+
+def test_access_says_telegram_is_on_where_it_was_never_asked():
+    out = []
+    node_setup.cmd_status(out=out.append)
+    assert node_trust.access()["telegram"] is None
+    assert any(line.split() == ["Telegram", "on"] for line in out)
+    node_trust.set_access({"telegram": False})
+    out.clear()
+    node_setup.cmd_status(out=out.append)
+    assert any("off on this machine" in line for line in out)
+
+
+def test_the_terminal_commands_use_the_db_the_bridge_uses(monkeypatch, tmp_path):
+    # Settings ▸ System can move BRIDGE_DB, and nodes.json sits beside it. The bridge
+    # applies that at its start; `mystical access reset` (the way back in after a
+    # lock-out) has to as well, or it resets a nodes.json the bridge never reads.
+    from bridge import envsettings
+
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    monkeypatch.setattr(
+        node_trust, "state_dir", lambda: os.path.dirname(config.BRIDGE_DB)
+    )
+    monkeypatch.setattr(
+        envsettings,
+        "apply",
+        lambda: monkeypatch.setattr(config, "BRIDGE_DB", str(moved / "bridge.db")),
+    )
+    monkeypatch.setattr(config, "BRIDGE_DB", str(tmp_path / "env" / "bridge.db"))
+    envsettings.apply()  # what the running bridge did at its start
+    _open()
+    node_trust.open_pairing()
+    assert (moved / "nodes.json").exists()
+    monkeypatch.setattr(
+        config, "BRIDGE_DB", str(tmp_path / "env" / "bridge.db")
+    )  # .env's
+
+    assert node_setup.main(["access", "reset"]) == 0
+    monkeypatch.setattr(config, "BRIDGE_DB", str(moved / "bridge.db"))
+    assert node_trust.access()["reach"] == "off" and node_trust.pairing_state() is None
+    assert not (tmp_path / "env" / "nodes.json").exists()
+
+
+def test_a_file_sent_to_the_node_keeps_its_name_there(tmp_path):
+    # The node saves what it's sent by the data URL's mime and name
+    # (miniapp.server._save_images): without the name, a .csv attached here landed
+    # there as shot1.png and the agent read it as a picture.
+    from bridge.miniapp import server as miniapp
+
+    d = tmp_path / "here"
+    d.mkdir()
+    csv = d / "1-budget q3.csv"
+    csv.write_bytes(b"a,b\n1,2\n")
+    png = d / "shot2.png"
+    png.write_bytes(b"\x89PNG\r\n")
+    urls = [node_run._data_url(str(csv)), node_run._data_url(str(png))]
+    saved = miniapp._save_images("job-there", urls)
+    assert [os.path.basename(p) for p in saved] == ["1-budget_q3.csv", "2-shot2.png"]
+    assert open(saved[0], "rb").read() == b"a,b\n1,2\n"
+
+
+def test_a_queued_prompt_outwaits_the_nodes_hold_on_a_finished_turn():
+    # Done here as soon as the node answers, so the queue sends the next prompt at
+    # once; there the child can live on for a background shell until BG_SHELL_GRACE
+    # and the kill after it, holding the slot. The busy retry has to outlast that,
+    # or the queued prompt fails as "already running a turn".
+    assert node_run.BUSY_RETRY_S > runner.BG_SHELL_GRACE + runner.INTERRUPT_KILL + 5
+
+
+def test_the_bot_never_continues_a_chat_a_device_runs_here():
+    """On the node: a message with no session (the bot, a run sent with none) takes the
+    project's latest chat, and that must not be one a paired device made here. Its
+    next turn there would resume the agent session holding the owner's message."""
+    mine = store.create_session(CHAT, "/org/shared", origin="dashboard")
+    time.sleep(0.01)
+    theirs = store.create_session(CHAT, "/org/shared", origin="node:dev1")
+    assert store.get_session(theirs["id"])["updated"] >= mine["updated"]
+    got = store.latest_session(CHAT, "/org/shared")
+    assert got and got["id"] == mine["id"]
+    # Only theirs in a project: a fresh one for the owner, never theirs.
+    store.create_session(CHAT, "/org/guest-only", origin="node:dev1")
+    assert store.latest_session(CHAT, "/org/guest-only") is None
+
+
+def test_a_turn_given_up_mid_wait_doesnt_read_as_waiting_after_it_ends(monkeypatch):
+    """The node stops answering while its turn waits there, and NODE_GRACE runs out:
+    the turn ends here, and the queue's next prompt, started from its end, must not
+    take it for a turn still waiting (an interrupt to a gone node, its timeout first)."""
+    _homelab()
+    monkeypatch.setattr(node_run, "NODE_GRACE", 0)
+    monkeypatch.setattr(node_run.time, "sleep", lambda s: None)
+    down = {"on": False}
+    seen = {}
+
+    def api(n, method, path, body=None, timeout=15, query=""):
+        if path == "/local/sessions":
+            return {"session": {"id": "remote-sid"}}
+        if path == "/local/run":
+            return {"job_id": "rj", "session_id": "remote-sid"}
+        if path.endswith("/interrupt"):
+            seen["interrupt"] = True
+            raise node_client.NodeError("can't reach it")
+        if down["on"]:
+            raise node_client.NodeError("can't reach it")
+        down["on"] = True  # answers once, waiting, then is gone
+        return {
+            "status": "done",
+            "waiting": True,
+            "events": [],
+            "next_cursor": 0,
+            "pending": [],
+            "result": "started",
+        }
+
+    s = _following(monkeypatch, api)
+    from bridge import queue_manager
+
+    def done(sid, *a, **k):
+        seen["waiting_at_end"] = runner._latest_jobs()[sid].bg_waiting()
+
+    monkeypatch.setattr(queue_manager, "notify_job_done", done)
+    job = runner.start_streaming_job(
+        CHAT, "build it", [], session_id=s["id"], origin="dashboard"
+    )
+    assert job.exited.wait(5)
+    assert seen.get("waiting_at_end") is False and "interrupt" not in seen
+    assert job.status == "done" and not state.is_running(s["id"])

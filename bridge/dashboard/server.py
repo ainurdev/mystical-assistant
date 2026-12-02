@@ -103,6 +103,37 @@ def _self_rel() -> "str | None":
     return browser.rel(real) if browser.within_base(real) and real != config.BASE_PATH else None
 
 
+def _via(handler) -> "str | None":
+    """The paired device a request came through the node port for (bridge/node_peer.py
+    sets the header; only it can, the dashboard listens on loopback behind its token)."""
+    h = getattr(handler, "headers", None)
+    return (h.get("X-Mystical-Via-Node") or None) if h is not None else None
+
+
+def _via_owns(via: "str | None", session_id: "str | None") -> bool:
+    """Whether a request may touch this session's turns. Always, from this machine.
+    Through the node port, only a session that device made here (POST /local/sessions
+    marks it origin node:<device>): a paired device at "run" (a guest, say) starts and
+    follows its own chats' turns, never this machine's owner's own chats, which hold
+    their whole history for the agent to repeat back."""
+    if not via:
+        return True
+    s = store.get_session(session_id or "") if session_id else None
+    return bool(s) and s.get("origin") == f"node:{via}"
+
+
+def _via_owns_upload(via: str, p: str) -> bool:
+    """Through the node port, an upload only of a turn in a session that device made
+    here (UPLOAD_DIR/<job id>/...): what node_run fetches for the chat it follows,
+    never another chat's pictures."""
+    up = os.path.realpath(config.UPLOAD_DIR)
+    fp = os.path.realpath(p or "")
+    if not fp.startswith(up + os.sep):
+        return False
+    job = runner.get_job(fp[len(up) + 1:].split(os.sep, 1)[0])
+    return bool(job) and _via_owns(via, job.store_session_id)
+
+
 def _abs_project(project) -> str | None:
     if not project:
         return None
@@ -626,6 +657,8 @@ class Handler(BaseHTTPRequestHandler):
             if full and not os.path.isdir(cwd):
                 return self._json({"error": "the session has no checkout"}, 400)
             return self._json(council.brief(sid, cwd, full))
+        if path == "/local/nodes" or path.startswith("/local/nodes/"):
+            return self._nodes("GET", path, qs, None, chat)
         if path == "/local/chat-images/file":
             got = multi_api.image_file(qs, chat)
             if not got:
@@ -863,10 +896,13 @@ class Handler(BaseHTTPRequestHandler):
                                                 before=_qs_int(qs, "before")),
                                "savers": savers.arms_for(sid)})
         if path == "/local/attachment":
-            return self._attachment(qs.get("path", [""])[0])
+            p = qs.get("path", [""])[0]
+            if (via := _via(self)) and not _via_owns_upload(via, p):
+                return self._json({"error": "not found"}, 404)
+            return self._attachment(p)
         if path.startswith("/local/run/"):
             job = runner.get_job(path[len("/local/run/"):])
-            if not job:
+            if not job or not _via_owns(_via(self), job.store_session_id):
                 return self._json({"error": "not found"}, 404)
             try:
                 cursor = int(qs.get("cursor", ["0"])[0])
@@ -1401,6 +1437,8 @@ class Handler(BaseHTTPRequestHandler):
                 from bridge import limits
                 return self._json({"ok": limits.cancel(body["session"])})
             return self._json({"error": "op must be read (ids or all), prefs (patch), limit or unpark (session)"}, 400)
+        if path == "/local/nodes" or path.startswith("/local/nodes/"):
+            return self._nodes("POST", path, {}, body, chat)
         if path == "/local/run":
             return self._run(chat, body)
         if path.startswith("/local/run/") and path.endswith("/respond"):
@@ -1446,6 +1484,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._select(chat, body)
         if path == "/local/sessions":
             project = (body.get("project") or "").strip()
+            via = _via(self)
+            if not via:
+                # A chat whose turns run on another machine (named, or its project's
+                # "always run on" pick): no folder here, the node has the project.
+                from bridge import node_api
+                try:
+                    rs = node_api.create_remote_session(chat, body)
+                except ValueError as e:
+                    return self._json({"error": str(e)}, 400)
+                if rs:
+                    return self._json({"session": _session_brief(_pre_title(rs, body.get("title")))})
+            elif not _abs_project(project):
+                return self._json({"error": "no such project on this machine"}, 404)
             # A worktree session runs in its own cwd (a linked worktree under
             # .worktrees) while still grouping under its logical project.
             wt = (body.get("cwd") or "").strip()
@@ -1461,7 +1512,9 @@ class Handler(BaseHTTPRequestHandler):
             # is (runner._resolve_session) — and then with no seeded mode, so
             # the profile's applies.
             pid = profiles.project_default(project)
-            s = store.create_session(chat, project, origin="dashboard", cwd=cwd,
+            # A paired device's chat (bridge/node_run.py) is marked as such: this
+            # machine's Telegram stays out of its pings, its owner's machine sends them.
+            s = store.create_session(chat, project, origin=f"node:{via}" if via else "dashboard", cwd=cwd,
                                      permission_mode=None if pid else config.NEW_SESSION_PERMISSION_MODE,
                                      profile_id=pid)
             s = _pre_title(s, body.get("title"))
@@ -2748,6 +2801,11 @@ class Handler(BaseHTTPRequestHandler):
                            "job_id": job_id, "notes": got["notes"]})
 
     def _run(self, chat, body):
+        if (via := _via(self)) and not _via_owns(via, (body.get("session_id") or "").strip()):
+            # Through the node port a turn runs in a session that device made here
+            # (POST /local/sessions first), never a fresh one with this machine's
+            # origin, nor one of this machine's own chats.
+            return self._json({"error": "run in a session this device made here"}, 403)
         prompt = (body.get("prompt") or "").strip()
         images = body.get("images") or []
         if not prompt and not images:
@@ -2829,6 +2887,53 @@ class Handler(BaseHTTPRequestHandler):
             s = store.get_session(job.store_session_id) or s
         self._json({"job_id": job.id, "session_id": job.store_session_id})
 
+    def _nodes(self, method, path, qs, body, chat):
+        """Settings ▸ Nodes and the way through to another node (bridge/node_api.py)."""
+        from bridge import node_api, node_client
+        via = _via(self) or None
+        if path == "/local/nodes":
+            if method == "GET":
+                return self._json(node_api.overview(via))
+            return self._json(*node_api.post(body or {}, chat, via))
+        if path == "/local/nodes/projects" and method == "GET":
+            if via:   # one hop: this machine's nodes aren't the device's to list
+                return self._json({"nodes": {}})
+            return self._json(node_api.projects())
+        rest = path[len("/local/nodes/"):]
+        nid, sep, sub = rest.partition("/api/")
+        if not sep or not nid or not sub:
+            return self._json({"error": "not found"}, 404)
+        if via:
+            # One hop only: a device reaching this machine through its node port
+            # doesn't get to go on from here to the nodes *this* machine paired with.
+            return self._json({"error": "not through another node"}, 403)
+        from urllib.parse import urlencode
+        query = urlencode(qs, doseq=True) if qs else ""
+        try:
+            status, data, ctype = node_client.call(
+                nid, method, "/node/api/" + sub,
+                json.dumps(body).encode() if body is not None else b"", timeout=60, query=query)
+        except node_client.NodeError as e:
+            return self._json({"error": str(e), "offline": True}, 502 if not e.status else e.status)
+        # Another machine's bytes on this origin, which holds the dashboard token: never a
+        # page that runs here. Sandboxed and never sniffed, like _send_image's SVG, and an
+        # HTML/SVG/XML/script type goes as text, so even a link opened on its own can't run.
+        ctype = ctype or "application/json"
+        if re.search(r"html|xml|svg|javascript|ecmascript", ctype, re.I):
+            ctype = "text/plain; charset=utf-8"
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        return None
+
     def _post_profiles(self, chat, body):
         self._json(*profiles.api_write(body))
 
@@ -2852,7 +2957,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _respond(self, job_id, body):
         job = runner.get_job(job_id)
-        if not job:
+        if not job or not _via_owns(_via(self), job.store_session_id):
             return self._json({"error": "not found"}, 404)
         rid = (body.get("request_id") or "").strip()
         if not rid:
@@ -2879,7 +2984,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _interrupt(self, job_id, body):
         job = runner.get_job(job_id)
-        if not job:
+        if not job or not _via_owns(_via(self), job.store_session_id):
             return self._json({"error": "not found"}, 404)
         if not job.interrupt():
             return self._json({"error": "not running"}, 409)

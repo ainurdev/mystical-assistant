@@ -1,0 +1,433 @@
+"""The server a node opens for the devices paired with it.
+
+TLS on node_trust's own certificate, on the port the setup chose (8792), and
+only while the access answer is something other than "off". It binds every
+interface, because a laptop's LAN address and a Tailscale address both come and
+go, and filters each connection by where it comes from (node_trust.source_allowed):
+"lan" takes private and link-local addresses and nothing from the tailnet's
+100.64/10, "tailscale" the reverse, and a public address never gets a byte back.
+shortcut: binding to the matching interfaces instead would also keep the port
+closed to a scan; it needs a re-bind on every address change. The source check,
+TLS and the signature are what hold the line meanwhile.
+
+What a paired device can reach is the node's own dashboard API, forwarded to
+127.0.0.1 with the dashboard's token, and only the paths its level allows
+(ALLOW below): "run" starts and follows turns, "work" adds the project's files,
+git, terminals and dev servers, "admin" everything (settings and accounts
+included). The dashboard's other own-token routes (gateway, hook, run API) and
+its streams are never forwarded. The forwarded request carries
+X-Mystical-Via-Node, which only this process can put there (the dashboard listens
+on loopback, behind its token): Settings ▸ Nodes uses it to undo an access change
+made from another device unless that device confirms it within a minute
+(bridge/node_api.py).
+
+Which chats: the dashboard lets a request that came this way run and follow
+turns only in sessions that same device created here (dashboard/server.py
+_via_owns), whatever its level, so a guest at "run" can't continue the owner's
+own chats.
+
+Unauthenticated, while pairing is open: /node/pair/hello and /node/pair/finish.
+Their bodies, and any request that doesn't name a paired device with a fresh
+timestamp, are capped at SMALL_BODY before anything is read.
+Always: GET /node/hello, which says it is Mystical and, only while pairing is
+open, its name and id (what discovery lists).
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import re
+import ssl
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from bridge import config, node_trust
+
+MAX_BODY = 64 * 1024 * 1024
+SMALL_BODY = 16 * 1024  # pairing's nonce and proof, or an unsigned request
+
+# (method, regex on the path after /local/) per level; a level includes the ones before it.
+_RUN = [
+    (
+        "GET",
+        r"projects|state|run/[0-9a-f]{8,64}|attachment|profiles|acp/agents",
+    ),
+    ("POST", r"run|run/[0-9a-f]{8,64}/(respond|interrupt)|sessions"),
+]
+_WORK = [
+    (
+        "GET",
+        r"(files|complete|git|github)(/.*)?|sessions(/.*)?|terminals|servers|logs|shell",
+    ),
+    (
+        "POST",
+        r"(files|git|github)/.*|terminals(/.*)?|shell(/kill)?|server|preview/detect",
+    ),
+]
+_NEVER = re.compile(r"(gateway|hook|runs)(/.*)?|stream/.*|ws/.*")
+ALLOW = {"run": _RUN, "work": _RUN + _WORK}
+
+
+def allowed(level: str, method: str, sub: str) -> bool:
+    """Whether a device at `level` may call /local/<sub> with `method`.
+
+    A path with an empty, "." or ".." segment, a backslash, a percent escape, a
+    "#" or ";" (which urlparse on the dashboard's side would cut the path at) or
+    any character outside printable ASCII is refused at every level: the patterns
+    above match the path as written, so "files/../accounts" would pass `files/.*`
+    and leave the meaning to whatever reads it next. The dashboard compares raw
+    paths today; this doesn't rely on it."""
+    segs = sub.split("/")
+    if (
+        any(x in ("", ".", "..") for x in segs)
+        or any(ch in sub for ch in "\\%#;")
+        or not all(33 <= ord(ch) < 127 for ch in sub)
+    ):
+        return False
+    if _NEVER.fullmatch(sub):
+        return False
+    if level == "admin":
+        return True
+    return any(m == method and re.fullmatch(rx, sub) for m, rx in ALLOW.get(level, []))
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server_version = "MysticalNode"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):  # quiet: the bridge's log is not an access log
+        pass
+
+    def _send(self, code: int, data: bytes, ctype: str = "application/json"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _json(self, obj, code: int = 200):
+        self._send(code, json.dumps(obj).encode())
+
+    def _body(self, cap: int = MAX_BODY) -> "bytes | None":
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        if n < 0 or n > cap:
+            return None
+        return self.rfile.read(n) if n else b""
+
+    def _gate(self) -> bool:
+        if not node_trust.source_allowed(self.client_address[0]):
+            self.close_connection = True
+            self._json({"error": "not from here"}, 403)
+            return False
+        return True
+
+    def do_GET(self):
+        self._handle("GET")
+
+    def do_POST(self):
+        self._handle("POST")
+
+    def _handle(self, method: str):
+        if not self._gate():
+            return
+        path = self.path
+        bare = path.split("?", 1)[0]
+        # Before reading a byte of the body: only a request that names a paired
+        # device, freshly signed, gets the big allowance (images in a prompt). The
+        # unauthenticated routes take a nonce and a proof; anything else gets a
+        # small cap, so nobody on the network can make this hold 64 MB per thread.
+        signed = bool(node_trust.peer(self.headers.get("X-Node-Id") or "")) and (
+            node_trust.fresh(self.headers.get("X-Node-Ts") or "")
+        )
+        body = self._body(MAX_BODY if signed else SMALL_BODY)
+        if body is None:
+            self.close_connection = True
+            return self._json({"error": "body too large"}, 413)
+        try:
+            if bare == "/node/hello" and method == "GET":
+                return self._json(_hello())
+            if bare == "/node/pair/hello" and method == "POST":
+                data = json.loads(body or b"{}")
+                return self._json(node_trust.pair_hello(str(data.get("nonce") or "")))
+            if bare == "/node/pair/finish" and method == "POST":
+                data = json.loads(body or b"{}")
+                out = node_trust.pair_finish(
+                    str(data.get("nonce") or ""),
+                    str(data.get("proof") or ""),
+                    data.get("device") or {},
+                )
+                print(
+                    f"[nodes] paired with {(data.get('device') or {}).get('name')!r} at {out['level']}"
+                )
+                return self._json(out)
+        except PermissionError as e:
+            return self._json({"error": str(e)}, 403)
+        except (ValueError, TypeError, AttributeError) as e:
+            # AttributeError: a JSON body that isn't an object ([], "x", a device
+            # that's a string). An answer, not a dropped connection.
+            return self._json({"error": str(e) or "bad request"}, 400)
+
+        peer = node_trust.verify(self.headers, method, path, body)
+        if not peer:
+            return self._json(_refusal(self.headers), 401)
+        node_trust.touch_peer(peer["id"])
+        if bare == "/node/info" and method == "GET":
+            return self._json(
+                {
+                    "id": node_trust.node_id(),
+                    "name": node_trust.node_name(),
+                    "level": peer["level"],
+                }
+            )
+        if bare.startswith("/node/api/"):
+            sub = bare[len("/node/api/") :]
+            if not allowed(peer["level"], method, sub):
+                return self._json(
+                    {
+                        "error": f"this device's access ({peer['level']}) doesn't "
+                        f"include that"
+                    },
+                    403,
+                )
+            query = path[len(bare) :]
+            return self._forward(method, "/local/" + sub + query, body, peer)
+        return self._json({"error": "not found"}, 404)
+
+    def _forward(self, method: str, local_path: str, body: bytes, peer: dict):
+        conn = http.client.HTTPConnection("127.0.0.1", config.DASH_PORT, timeout=120)
+        headers = {
+            "Host": f"127.0.0.1:{config.DASH_PORT}",
+            "X-Mystical-Via-Node": peer["id"],
+        }
+        if config.DASH_TOKEN:
+            headers["X-Dash-Token"] = config.DASH_TOKEN
+        if body:
+            headers["Content-Type"] = "application/json"
+        try:
+            conn.request(method, local_path, body=body or None, headers=headers)
+            resp = conn.getresponse()
+            data = resp.read()
+            ctype = resp.getheader("Content-Type") or "application/octet-stream"
+            if (resp.getheader("Content-Encoding") or "").lower() == "gzip":
+                import gzip
+
+                data = gzip.decompress(data)
+            self._send(resp.status, data, ctype)
+        except (OSError, http.client.HTTPException) as e:
+            self._json({"error": f"this node's dashboard isn't answering: {e}"}, 502)
+        finally:
+            conn.close()
+
+
+def _refusal(headers) -> dict:
+    """Why a signed request was refused, so the device can say so: removed here
+    (Settings ▸ Nodes ▸ PAIRED DEVICES, `mystical access reset`) reads differently
+    from two clocks more than SIG_WINDOW_S apart (a machine just woken from sleep)."""
+    dev_id = headers.get("X-Node-Id") or ""
+    if not dev_id or not node_trust.peer(dev_id):
+        return {
+            "error": "this device isn't paired with this machine",
+            "why": "unpaired",
+        }
+    if not node_trust.fresh(headers.get("X-Node-Ts") or ""):
+        return {
+            "error": "the two machines' clocks are more than "
+            f"{node_trust.SIG_WINDOW_S // 60} minutes apart",
+            "why": "clock",
+        }
+    return {"error": "the request's signature doesn't check", "why": "signature"}
+
+
+def _hello() -> dict:
+    out = {"mystical": 1, "pairing": False}
+    if node_trust.pairing_state():
+        st = node_trust.read()
+        out.update(pairing=True, id=st["id"], name=st["name"])
+    return out
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 64
+
+    def __init__(self, addr, ctx: ssl.SSLContext):
+        import socket as _s
+
+        import errno
+
+        self._ctx = ctx
+        # Dual stack where the machine has IPv6, IPv4 alone where it doesn't. "Doesn't"
+        # can show only at the bind: with IPv6 turned off (sysctl disable_ipv6, which
+        # some WSL and server installs set) the socket is made and binding "::" fails
+        # with EADDRNOTAVAIL. A port in use is a port in use either way: that raises.
+        try:
+            self._make(_s.AF_INET6, addr)
+        except OSError as e:
+            if e.errno == errno.EADDRINUSE:
+                raise
+            self._make(_s.AF_INET, ("0.0.0.0", addr[1]))
+
+    def _make(self, family, addr):
+        import socket as _s
+
+        self.address_family = family
+        super().__init__(addr, _Handler, bind_and_activate=False)
+        if family == _s.AF_INET6:
+            try:
+                self.socket.setsockopt(_s.IPPROTO_IPV6, _s.IPV6_V6ONLY, 0)
+            except OSError:
+                pass
+        try:
+            self.server_bind()
+            self.server_activate()
+        except OSError:
+            self.server_close()
+            raise
+
+    def server_bind(self):
+        # HTTPServer.server_bind asks DNS for the bound address's name
+        # (socket.getfqdn("::")), which hangs for a minute or more on a machine
+        # whose resolver doesn't answer reverse lookups. Nothing here uses it.
+        import socketserver
+
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "mystical-node"
+        self.server_port = self.server_address[1]
+
+    def get_request(self):
+        sock, addr = self.socket.accept()
+        sock.settimeout(30)
+        return self._ctx.wrap_socket(
+            sock, server_side=True, do_handshake_on_connect=False
+        ), addr
+
+    def finish_request(self, request, client_address):
+        if not node_trust.source_allowed(client_address[0]):
+            # Not even a TLS handshake for a source outside the answer.
+            return
+        try:
+            request.do_handshake()
+        except (OSError, ssl.SSLError):
+            return
+        super().finish_request(request, client_address)
+
+    def handle_error(self, request, client_address):
+        pass
+
+
+class Supervisor:
+    """Keeps the server matching the access answer: opens it, moves it to a
+    new port, closes it on "off"; runs the mDNS announcer alongside. A loop,
+    because the questionnaire (`mystical setup`) writes nodes.json from another
+    process while this bridge runs."""
+
+    def __init__(self):
+        self._srv: "_Server | None" = None
+        self._port = 0
+        self._stop = threading.Event()
+        self._ann = None
+        self._said = (
+            ""  # the last "can't open" said: the loop retries every 2 s, the log once
+        )
+        self._ann_retry = 0.0  # mDNS unavailable (5353 held): when to try again
+        # The paired devices at the last look: one that's gone (`mystical access
+        # reset` in a terminal, which can't reach this process's turns) has the
+        # turns it started here stopped, as Settings ▸ Nodes' REMOVE does.
+        self._peers: "set[str] | None" = None
+
+    def start(self):
+        threading.Thread(target=self._loop, daemon=True, name="node-peer").start()
+
+    def stop(self):
+        self._stop.set()
+        self._close()
+        if self._ann:
+            self._ann.stop()
+
+    def _close(self):
+        if self._srv:
+            srv, self._srv = self._srv, None
+            try:
+                srv.shutdown()
+                srv.server_close()
+            except OSError:
+                pass
+            print("[nodes] node port closed")
+
+    def _open(self, port: int):
+        try:
+            srv = _Server(("::", port), node_trust.server_context())
+        except (OSError, RuntimeError, ssl.SSLError) as e:
+            said = f"[nodes] can't open the node port {port}: {e}"
+            if said != self._said:
+                print(said)
+                self._said = said
+            return
+        self._said = ""
+        self._srv, self._port = srv, port
+        threading.Thread(
+            target=srv.serve_forever, daemon=True, name="node-peer-srv"
+        ).start()
+        print(f"[nodes] node port {port} open ({node_trust.access()['reach']})")
+
+    def tick(self):
+        from bridge import node_api
+
+        node_api.revert_if_due()
+        peers = {p["id"] for p in node_trust.peers()}
+        if self._peers is not None:
+            for gone in self._peers - peers:
+                node_api.stop_device_turns(gone)
+        self._peers = peers
+        acc = node_trust.access()
+        want = acc["reach"] != "off"
+        if not want:
+            self._close()
+        elif self._srv is None or self._port != acc["port"]:
+            self._close()
+            self._open(acc["port"])
+        lan_pairing = (
+            acc["reach"] in ("lan", "both") and node_trust.pairing_state() is not None
+        )
+        if lan_pairing:
+            if self._ann is None:
+                from bridge import node_discovery
+
+                self._ann = node_discovery.Announcer()
+            if time.monotonic() >= self._ann_retry and not self._ann.start():
+                self._ann_retry = (
+                    time.monotonic() + 60
+                )  # it said why once; not every tick
+        elif self._ann is not None:
+            self._ann.stop()
+            self._ann = None
+
+    def _loop(self):
+        while not self._stop.is_set():
+            try:
+                self.tick()
+            except Exception as e:  # noqa: BLE001 — never take the bridge down
+                print(f"[nodes] supervisor: {e!r}")
+            self._stop.wait(2.0)
+
+
+_sup: "Supervisor | None" = None
+
+
+def start() -> None:
+    global _sup
+    if _sup is None:
+        _sup = Supervisor()
+        _sup.start()
+
+
+def stop() -> None:
+    if _sup:
+        _sup.stop()

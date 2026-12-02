@@ -214,6 +214,9 @@ def _multi_brief(s: dict, run: dict) -> dict:
             "member": store.parse_member(s.get("member"))}
 
 
+from bridge import node_run as _node_run  # noqa: E402 — beside its one use
+
+
 def _session_brief(s: dict, default_tools: "list | None" = None, gone=None) -> dict:
     # A list passes default_tools, read once: per session it was a SQLite connection each.
     # And its browser.gone, which looks at each project's folder once.
@@ -233,7 +236,9 @@ def _session_brief(s: dict, default_tools: "list | None" = None, gone=None) -> d
     run = profiles.brief(s, default_tools)
     return {"id": s["id"], "title": s["title"], "project": s["project"],
             # Its project's folder is gone (moved, renamed, deleted): MOVE TO PROJECT puts it in one of yours.
-            "missing": (gone or browser.gone)(s["project"]),
+            "missing": False if str(s["project"] or "").startswith("@") else (gone or browser.gone)(s["project"]),
+            # The paired node its next turn runs on ("" = this machine; bridge/node_run.py).
+            "node": _node_run.current(s) if s.get("node") else "",
             "created": s.get("created"), "updated": s["updated"], "archived": s["archived"],
             "asked": s.get("asked"),           # its last prompt's time; None before the first
             "origin": s.get("origin"), "cwd": cwd,

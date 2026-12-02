@@ -1255,6 +1255,13 @@ class Job:
                 "next_cursor": len(self.events),
                 "pending": list(self.pending),
                 "boot": self.boot,
+                # Done answering, its child kept for a background command that can
+                # wake it: a hub following this turn from another machine keeps
+                # following (bridge/node_run.py), as the turn isn't over.
+                "waiting": self.bg_waiting(),
+                # Its child gone and its slot free: an answered turn whose child lives
+                # on (a background agent wakes the model in the same turn) isn't over.
+                "exited": self.exited.is_set(),
             }
             if self.status != "running":
                 out.update(result=self.result, cost=self.cost,
@@ -1821,6 +1828,10 @@ def _notify(chat_id: int | None, text: str, kb: dict | None = None, *,
     quiet = bool(kind and sid and notices.echo(kind, sid))
     if kind and sid:
         notices.emit(kind, sid, body=body, meta={**(meta or {}), "quiet": True} if quiet else meta)
+    if sid and not quiet and str((store.get_session(sid) or {}).get("origin") or "").startswith("node:"):
+        # A turn another machine sent here to run (bridge/node_run.py): that machine
+        # pings its owner, and this one's Telegram stays out of it. The bell keeps it.
+        quiet = True
     if quiet or not chat_id or (not always and (not config.NOTIFY_ENABLE
                                                 or (kind and not notices.telegram_ok(kind)))):
         return
@@ -2076,6 +2087,11 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
         return False
     sid = job.store_session_id
     if not sid:
+        return False
+    if str((store.get_session(sid) or {}).get("origin") or "").startswith("node:"):
+        # A turn a paired device sent here (bridge/node_run.py): that machine follows
+        # this job and no other, so a resume here would run unseen there and hold the
+        # chat's slot against its next prompt (refused as busy). It shows the error there.
         return False
     echoed = False
     if job.status == "done":
@@ -2817,6 +2833,10 @@ def end_bg_wait(session_id: str) -> bool:
     Waits on the slot, not job.exited: the turn's finally frees the slot and
     then calls into the prompt queue, whose lock the caller may be holding."""
     job = _latest_jobs().get(session_id)
+    if job is not None and hasattr(job, "end_wait"):
+        # A turn on another machine (bridge/node_run.py) waiting on its background
+        # commands there: that machine ends it, and the turn here then finishes.
+        return job.end_wait() if job.bg_waiting() else False
     proc = job.proc if job else None
     if job is None or proc is None or not job.bg_waiting():
         return False
@@ -3880,6 +3900,16 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
     if not state.acquire_run(session["id"], chat_id):
         return None
     try:
+        from bridge import node_run  # local import: node_run reaches this module
+        if not native_resume and node_run.remote_of(session):
+            # This chat's turns run on a paired node: the node runs it, this machine
+            # keeps the chat (bridge/node_run.py). The slot is node_run's from here.
+            # Not boot recovery's resume of a turn cut here: that turn was this machine's.
+            return node_run.start(
+                chat_id, session, prompt, image_paths, job_id=job_id,
+                model=model or session.get("model"), effort=effort or session.get("effort"),
+                permission_mode=permission_mode or session.get("permission_mode"),
+                sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack)
         session, cwd, perm = _finalize_run_context(
             session, project_dir, permission_mode=permission_mode, origin=origin)
         gone = cwd is None
@@ -3980,6 +4010,9 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         _ensure_journal_thread()
         if experimental.enabled() and not refusal:
             _multi_agent_turn_start(job, session, cwd, model, prompt)
+        if not refusal:
+            # Turns this chat ran on another machine since its last one here.
+            job.prefix += node_run.local_prefix(session, job.id)
         job.prefix += chat_images.note(prompt, cwd)
         threading.Thread(target=_run_streaming,
                          args=(job, run_prompt, image_paths, cwd, model, effort, perm,

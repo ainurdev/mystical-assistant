@@ -495,7 +495,14 @@ def test_runner_journals_to_store():
     runner._handle_event(job, {"type": "result", "result": "ok",
                                "total_cost_usd": 0.02, "session_id": "c1"})
     runner._drain_journal()
-    evs = [e["type"] for e in store.transcript(s["id"])["events"]]
+    # The journal thread may be up already (another test ran a turn): it can hold an
+    # event the drain didn't see, so wait for it rather than read once.
+    deadline = time.time() + 3
+    while True:
+        evs = [e["type"] for e in store.transcript(s["id"])["events"]]
+        if ("text" in evs and "result" in evs) or time.time() > deadline:
+            break
+        time.sleep(0.02)
     assert "text" in evs and "result" in evs
 
 
@@ -515,7 +522,7 @@ def test_session_brief_shape(monkeypatch):
                         lambda *a, **k: [{"rule": "mcp__github", "name": "github"}])
     s = store.create_session(555, "p6")
     b = _session_brief(s)
-    assert set(b) == {"id", "title", "project", "missing", "created", "updated", "asked", "archived",
+    assert set(b) == {"id", "title", "project", "missing", "node", "created", "updated", "asked", "archived",
                       "origin", "cwd", "branch", "fallback_policy", "goal", "job", "device", "team",
                       "spun_from", "lifecycle", "disabled_tools",
                       "ctx_tokens", "ctx_window", "autocompact", "work_cwd",

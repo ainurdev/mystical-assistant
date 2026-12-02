@@ -1,0 +1,854 @@
+"""A chat's turn run on another machine (a paired node), kept here.
+
+The chat stays on this machine (the hub): its journal, its Telegram pings, its
+Mini App page. Only the turn runs on the node, with the node's own logins, in the
+node's own copy of the project. So every surface that starts a turn goes through
+runner.start_streaming_job as before, and that hands a session whose node is
+another machine to start() here.
+
+How a turn goes:
+  1. The node has a session of its own for this chat (created on its first turn
+     there, origin `node:<this machine's id>`), so it resumes its own agent session
+     turn after turn. Its id is kept in the hub session's `node` column, one per
+     node, so moving a chat back to a node it ran on resumes that session.
+  2. What it missed (turns that ran here or on another node since it last ran) goes
+     in front of the prompt as text (catch_up), the way bridge/handoff.py tells a new
+     provider. The same text goes the other way when a chat comes back to this
+     machine (local_prefix, called by start_streaming_job).
+  3. POST /local/run on the node, through node_client: the node's own run route,
+     with its own model check and profile.
+  4. Then poll the node's GET /local/run/<job>?cursor=N (its Job.snapshot), and add
+     each new event to a RemoteJob registered here, which journals and publishes it
+     like any turn's. Its pending cards become this job's pending cards: answering
+     one here forwards it (RemoteJob.respond), Stop forwards an interrupt.
+  5. When the node's job stops running, finish the turn here: store.finish_turn,
+     the run slot, the queue, and the DONE/FAILED ping (runner._announce_end).
+     Not while it waits there on a background command that can wake it (its
+     snapshot's `waiting`): the turn reads done here too and is still followed,
+     as a turn here keeps its child and slot for one. A new prompt ends that wait
+     on the node (RemoteJob.end_wait, through runner.end_bg_wait). Nor while its
+     child is still up there for a background agent (its snapshot's `exited`):
+     done here and followed too, but a new prompt is busy, as it is for a turn here.
+  A node session that's gone (deleted there, the node reset) is found by the
+  probe below, or, at "run" access that can't read sessions, by the node
+  refusing the run: either way a new one is made and told the whole chat.
+
+Images a tool returned on the node are fetched through the node's /local/attachment
+and saved beside this job's uploads, so the transcript shows them.
+
+A node that stops answering mid-turn is retried for NODE_GRACE seconds (a laptop
+lid, a Wi-Fi blip), then the turn ends here as an error. The node's turn may still
+finish there: the next turn on that node resumes its session and sees it.
+shortcut: a hub restart mid-turn leaves the node's turn running and this turn
+marked as an error by boot recovery; following a remote turn across a hub restart
+is not done.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+import os
+import sys
+import threading
+import time
+import uuid
+
+from bridge import config, node_client, node_trust, state, store
+
+NODE_GRACE = 300
+END_WAIT_S = 30  # a new prompt waits this long for the node to end a background wait
+POLL_FAST = 0.35
+POLL_SLOW = 1.0
+
+
+# ── the session's node ───────────────────────────────────────────────────────
+
+
+def meta(session: "dict | None") -> dict:
+    raw = (session or {}).get("node")
+    try:
+        d = (
+            json.loads(raw)
+            if isinstance(raw, str) and raw
+            else (raw if isinstance(raw, dict) else {})
+        )
+    except ValueError:
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    d.setdefault("id", "")
+    if not isinstance(d.get("project"), dict):
+        d["project"] = {}
+    if not isinstance(d.get("remote"), dict):
+        d["remote"] = {}
+    return d
+
+
+def current(session: "dict | None") -> str:
+    """The node this chat's next turn runs on; "" = this machine."""
+    if not (session or {}).get("node"):
+        return ""
+    nid = meta(session)["id"]
+    return "" if not nid or nid == node_trust.node_id() else nid
+
+
+def remote_of(session: "dict | None") -> "tuple[str, str] | None":
+    """(node id, the project's path on it) when the next turn runs elsewhere."""
+    m = meta(session)
+    nid = current(session)
+    if not nid:
+        return None
+    return nid, str(m["project"].get(nid) or (session or {}).get("project") or "")
+
+
+def is_remote_project(project: str) -> bool:
+    """A project key for a project only another node has: '@<node>/<rel>'."""
+    return isinstance(project, str) and project.startswith("@")
+
+
+def split_remote_project(project: str) -> "tuple[str, str]":
+    nid, _, rel = project[1:].partition("/")
+    return nid, "/" + rel
+
+
+def set_node(session: dict, node: str, project: "str | None" = None) -> dict:
+    """Run this chat's next turn on `node` ("" or this machine's id = here)."""
+    m = meta(session)
+    me = node_trust.node_id()
+    node = "" if node in ("", me) else node
+    if node and not node_trust.remote(node):
+        raise ValueError("that node isn't paired")
+    if not node and is_remote_project(session.get("project") or ""):
+        raise ValueError("this project is only on another machine")
+    if node and project:
+        m["project"][node] = project if project.startswith("/") else "/" + project
+    if node and not m["project"].get(node):
+        if is_remote_project(session.get("project") or ""):
+            pn, rel = split_remote_project(session["project"])
+            if pn != node:
+                raise ValueError("this project isn't on that machine")
+            m["project"][node] = rel
+        else:
+            m["project"][node] = session.get("project") or "/"
+    m["id"] = node
+    store.set_node(session["id"], m if (node or m["remote"]) else None)
+    if not node and not session.get("cwd"):
+        # Made for a node (node_api.create_remote_session: no cwd). Its own folder
+        # here, or runner._finalize_run_context falls back to the caller's project
+        # dir (Telegram's, the Mini App's active project) and the turn runs in
+        # another project's folder.
+        own = os.path.realpath(
+            os.path.join(
+                config.BASE_PATH, str(session.get("project") or "").lstrip("/")
+            )
+        )
+        from bridge import browser
+
+        if browser.within_base(own) and os.path.isdir(own):
+            store.set_cwd(session["id"], own)
+    if not node and not (
+        session.get("cwd")
+        or session.get("permission_mode")
+        or session.get("profile_id")
+    ):
+        # A chat that has never had a home here (node_api.create_remote_session makes
+        # it with no cwd, mode or profile) gets what a new chat here gets (the
+        # dashboard's POST /local/sessions), not the CLI's ask-for-everything mode.
+        # Claude's profile only: its history so far is Claude's, from the node.
+        from bridge import profiles
+
+        pid = profiles.claude_default(session.get("project") or "")
+        if pid:
+            store.set_session_field(session["id"], "profile_id", pid)
+        else:
+            store.set_permission_mode(session["id"], config.NEW_SESSION_PERMISSION_MODE)
+    return m
+
+
+def remember_remote(session_id: str, node: str, remote_sid: str) -> None:
+    s = store.get_session(session_id) or {}
+    m = meta(s)
+    m["remote"][node] = remote_sid
+    store.set_node(session_id, m)
+
+
+# ── catching up ──────────────────────────────────────────────────────────────
+
+
+def _where(turn: dict) -> str:
+    r = turn.get("runtime") or ""
+    return r[5:] if r.startswith("node:") else ""
+
+
+def catch_up(
+    session: dict,
+    target: str,
+    current_turn: "str | None" = None,
+    has_session: bool = True,
+    budget_chars: int = 60_000,
+) -> str:
+    """What `target` ("" = here) hasn't seen of this chat, as text for the prompt.
+
+    The turns since the last one that ran on `target`; all of them when it has no
+    session of its own for this chat yet. Newest kept when it's too long."""
+    from bridge import handoff
+
+    turns = [t for t in store.turns_of(session["id"]) if t["id"] != current_turn]
+    if not turns:
+        return ""
+    last = -1
+    if has_session:
+        for i, t in enumerate(turns):
+            # A turn that failed there may never have reached it (the node was
+            # offline, a refusal before the run): it doesn't count as seen, or the
+            # turns before it would never be told. One that did reach it is told
+            # again at worst.
+            if _where(t) == target and t.get("status") != "error":
+                last = i
+    # Without a session there it saw none of them, even its own (a session lost
+    # with a reinstall); with one, the turns since its last.
+    missed = (
+        turns
+        if not has_session
+        else [t for t in turns[last + 1 :] if _where(t) != target]
+    )
+    if not missed:
+        return ""
+    blocks = []
+    for t in missed:
+        try:
+            blocks.append(handoff._turn_block(session, t, tools=False))
+        except Exception as e:  # noqa: BLE001 — history is best-effort, the turn isn't
+            print(f"[node_run] history block: {e!r}", file=sys.stderr)
+    kept, size = [], 0
+    for b in reversed(blocks):
+        if size + len(b) > budget_chars:
+            break
+        kept.insert(0, b)
+        size += len(b)
+    if not kept:
+        return ""
+    head = (
+        "This chat also ran on another machine. What happened there since you last "
+        "saw it" + (" (oldest part dropped)" if len(kept) < len(blocks) else "") + ":"
+    )
+    return head + "\n\n" + "\n\n".join(kept) + "\n\n---\n\n"
+
+
+def local_prefix(session: dict, current_turn: "str | None" = None) -> str:
+    """For a turn starting here: the turns it ran on other nodes since its last one here."""
+    if not session.get("node"):
+        # Never ran anywhere else (the node column stays set once it has): no read of
+        # every turn on every turn of a chat that never left this machine.
+        return ""
+    if not any(_where(t) for t in store.turns_of(session["id"])):
+        return ""
+    return catch_up(session, "", current_turn, has_session=True)
+
+
+# ── the job ──────────────────────────────────────────────────────────────────
+
+
+def _runner():
+    from bridge import runner
+
+    return runner
+
+
+_JOB_CLS = None
+
+
+def _job_class():
+    """runner.Job's subclass for a turn on a node, made once and lazily: runner
+    imports this module, so it can't be a base at import time."""
+    global _JOB_CLS
+    if _JOB_CLS is not None:
+        return _JOB_CLS
+    runner = _runner()
+
+    class _RemoteJob(runner.Job):
+        takes_notes = True
+
+        def __init__(self, *a, node: str = "", **kw):
+            super().__init__(*a, **kw)
+            self.node = node
+            self.remote_job: "str | None" = None
+            self.remote_sid: "str | None" = None
+            self.resolved: "set[str]" = set()
+            self.stop_asked = False
+            self.stop_sent = (
+                False  # the node took the interrupt (else _follow retries it)
+            )
+            # The node's turn answered and waits there on a background command that
+            # can wake it (its snapshot's `waiting`): done here too, still followed.
+            self.waiting = False
+            # The node's turn answered but its child lives on without a background
+            # command (a background agent that wakes the model in the same turn, or
+            # the moment before it lets go): done here too, the slot held, so a new
+            # prompt is busy as it would be for a turn here, and still followed.
+            self.lingering = False
+
+        def bg_waiting(self) -> bool:
+            return self.waiting and not self.exited.is_set()
+
+        def end_wait(self) -> bool:
+            """runner.end_bg_wait for a turn on a node: a new prompt here ends the
+            node's wait, as it would a turn's here. The node is told to stop its
+            child, and _follow finishes this turn at its next look (or at once when
+            the node doesn't answer, rather than after NODE_GRACE: the new prompt
+            may be for another machine), so the run slot comes free. Not marked
+            interrupted: it ended for a new prompt, not a Stop."""
+            self.stop_asked = True
+            self.send_stop()
+            deadline = time.monotonic() + END_WAIT_S
+            while (
+                state.is_running(self.store_session_id) and time.monotonic() < deadline
+            ):
+                time.sleep(0.1)
+            return not state.is_running(self.store_session_id)
+
+        def activity(self) -> dict:
+            # Job.activity counts bg_tasks for a waiting turn, and those are the
+            # node's: none here, which read "waiting on 0 background command".
+            if self.bg_waiting() and not self.pending:
+                return {
+                    "state": "background",
+                    "tools": sum(
+                        1 for e in list(self.events) if e.get("type") == "tool"
+                    ),
+                    "label": "waiting on a background command there",
+                }
+            return super().activity()
+
+        def interrupt(self) -> bool:
+            if (
+                self.status != "running"
+                and not self.bg_waiting()
+                and not (self.lingering and not self.exited.is_set())
+            ):
+                return False
+            self.interrupted = True
+            self.stop_asked = True
+            self.send_stop()
+            return True
+
+        def send_stop(self) -> None:
+            if not self.remote_job or self.stop_sent:
+                return
+            try:
+                node_client.api(
+                    self.node, "POST", f"/local/run/{self.remote_job}/interrupt", {}
+                )
+                self.stop_sent = True
+            except node_client.NodeError as e:
+                if e.status == 409:  # "not running": it ended there already
+                    self.stop_sent = True
+                print(f"[node_run] interrupt: {e}", file=sys.stderr)
+
+        def respond(
+            self,
+            request_id: str,
+            *,
+            behavior: str = "allow",
+            message: "str | None" = None,
+            answers: "list | None" = None,
+            images: "list | None" = None,
+        ) -> bool:
+            if not self.remote_job:
+                return False
+            with self._lock:
+                entry = next(
+                    (p for p in self.pending if p.get("request_id") == request_id), None
+                )
+            if entry is None and not request_id.startswith("bg:"):
+                return False
+            body = {"request_id": request_id, "behavior": behavior}
+            if message:
+                body["message"] = message
+            if answers is not None:
+                body["answers"] = answers
+            if images:
+                body["images"] = [_data_url(p) for p in images if os.path.isfile(p)]
+            card = not request_id.startswith("bg:")
+            if card:
+                # Before the call, not after: _follow can read the node's copy of
+                # this answer while the call is still returning, and would store it
+                # beside ours below.
+                self.resolved.add(request_id)
+            try:
+                node_client.api(
+                    self.node, "POST", f"/local/run/{self.remote_job}/respond", body
+                )
+            except node_client.NodeError as e:
+                print(f"[node_run] respond: {e}", file=sys.stderr)
+                self.resolved.discard(request_id)
+                return False
+            if not card:
+                return True
+            with self._lock:
+                self.pending = [
+                    p for p in self.pending if p.get("request_id") != request_id
+                ]
+            shots = {"images": list(images)} if images else {}
+            if entry.get("kind") == "question":
+                self.add(
+                    {
+                        "type": "question_answered",
+                        "request_id": request_id,
+                        "answers": answers or [],
+                        **shots,
+                    }
+                )
+            else:
+                self.add(
+                    {
+                        "type": "permission_resolved",
+                        "request_id": request_id,
+                        "behavior": "allow" if behavior == "allow" else "deny",
+                        **shots,
+                    }
+                )
+            return True
+
+        def set_run_settings(self, model=None, permission_mode=None) -> bool:
+            return (
+                False  # the node's child is the node's: a pick lands on the next turn
+            )
+
+        def background(self, task_id, *, stop=False, notify=None) -> bool:
+            return False
+
+    _JOB_CLS = _RemoteJob
+    return _JOB_CLS
+
+
+def _data_url(path: str) -> str:
+    """An upload here as the data URL the node's run and respond routes save
+    (miniapp.server._save_images). With its name: the node types a file by the
+    URL's mime and keeps only image/video extensions, so a .csv or .pdf sent
+    without one lands there as shotN.png and the agent reads it as a picture.
+    The "N-" this machine put in front comes off; the node puts its own."""
+    from urllib.parse import quote
+
+    mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
+    base = os.path.basename(path)
+    head, sep, rest = base.partition("-")
+    name = rest if sep and head.isdigit() and rest else base
+    with open(path, "rb") as f:
+        data = base64.b64encode(f.read()).decode()
+    return f"data:{mime};name={quote(name, safe='')};base64," + data
+
+
+def start(
+    chat_id: int,
+    session: dict,
+    prompt: str,
+    image_paths: "list[str]",
+    *,
+    job_id: "str | None",
+    model: "str | None",
+    effort: "str | None",
+    permission_mode: "str | None",
+    sent_by: "str | None",
+    sent_why: "str | None",
+    skip_pack: bool = False,
+):
+    """Start a turn on the session's node. The caller holds the run slot; this
+    owns it from here and releases it when the turn ends."""
+    runner = _runner()
+    node, project = remote_of(session)
+    cls = _job_class()
+    job = cls(job_id or uuid.uuid4().hex, chat_id, session["id"], node=node)
+    job.model = model
+    job.runtime = f"node:{node}"
+    if not node_trust.remote(node):
+        job.refusal = "This chat runs on a machine that isn't paired any more. Pick another in the model menu."
+    elif skip_pack:
+        # runner's skip_pack: untrusted text for a run with no tools. The node's run
+        # route always has tools, so it never goes there.
+        job.refusal = "A turn with no tools doesn't run on another machine."
+    runner._register(job)
+    store.start_turn(
+        session["id"],
+        job.id,
+        prompt,
+        [os.path.basename(p) for p in image_paths],
+        model=model,
+        runtime=job.runtime,
+        sha=None,
+        effort=effort or "auto",
+        permission_mode=permission_mode,
+        sent_by=sent_by,
+        sent_why=sent_why,
+    )
+    try:
+        from bridge import titler
+
+        titler.kick(chat_id, session, job.id)
+    except Exception as e:  # noqa: BLE001
+        print(f"[node_run] title: {e!r}", file=sys.stderr)
+    runner._ensure_journal_thread()
+    threading.Thread(
+        target=_run,
+        args=(
+            job,
+            session,
+            project,
+            prompt,
+            image_paths,
+            model,
+            effort,
+            permission_mode,
+        ),
+        daemon=True,
+        name=f"node-run-{job.id[:8]}",
+    ).start()
+    return job
+
+
+_RASTER = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+
+
+def _fetch_image(job, path: str) -> "str | None":
+    """A node's upload path → a copy here, beside this job's uploads. Raster
+    pictures only (_RASTER); anything else stays on the node."""
+    try:
+        status, data, ctype = node_client.call(
+            job.node, "GET", "/node/api/attachment", query="path=" + _q(path)
+        )
+    except node_client.NodeError:
+        return None
+    if status != 200 or not data:
+        return None
+    ext = (
+        os.path.splitext(path)[1].lower()
+        or mimetypes.guess_extension((ctype or "").split(";")[0].strip())
+        or ".png"
+    )
+    if ext not in _RASTER:
+        # Another machine's bytes, served here from this origin by /local/attachment,
+        # which types them by extension: an .svg or .html would run as this
+        # dashboard's page (the proxy's sandbox doesn't reach a copy). Pictures only.
+        return None
+    d = os.path.join(config.UPLOAD_DIR, job.id)
+    os.makedirs(d, exist_ok=True)
+    name = "node-" + uuid.uuid4().hex[:10] + ext
+    fp = os.path.join(d, name)
+    with open(fp, "wb") as f:
+        f.write(data)
+    return fp
+
+
+def _q(s: str) -> str:
+    from urllib.parse import quote
+
+    return quote(s, safe="")
+
+
+def _mirror(job, ev: dict) -> "dict | None":
+    """A node's event as this machine stores it, or None to drop it."""
+    if not isinstance(ev, dict) or not ev.get("type"):
+        return None
+    if (
+        ev["type"] in ("question_answered", "permission_resolved")
+        and ev.get("request_id") in job.resolved
+    ):
+        return None
+    ev = dict(ev)
+    ev.pop("seq", None)
+    if isinstance(ev.get("images"), list):
+        imgs = []
+        for p in ev["images"][:12]:
+            if isinstance(p, str) and p:
+                got = _fetch_image(job, p)
+                if got:
+                    imgs.append(got)
+        ev["images"] = imgs
+    if isinstance(ev.get("clip"), dict):
+        ev.pop("clip", None)  # a recording stays on the node: too big to pull per turn
+    return ev
+
+
+# Past the node's own hold on a finished turn: its answer is in (done here, the slot
+# here free, a queued prompt sent at once), but its child can stay up for a background
+# shell until runner.BG_SHELL_GRACE (15 s) and INTERRUPT_KILL end it, its slot held.
+BUSY_RETRY_S = 30
+
+
+def _post_run(job, body: dict) -> dict:
+    """POST /local/run on the node. A 409 (busy) is retried for BUSY_RETRY_S: a turn
+    that was waiting there on a background command is still letting go of its slot
+    when the prompt that ended the wait arrives (end_wait), and one that answered may
+    keep it while its child winds down (BUSY_RETRY_S)."""
+    until = time.time() + BUSY_RETRY_S
+    while True:
+        try:
+            return node_client.api(
+                job.node, "POST", "/local/run", {**body, "force": True}, timeout=60
+            )
+        except node_client.NodeError as e:
+            if e.status != 409 or time.time() >= until or job.stop_asked:
+                raise
+            time.sleep(0.5)
+
+
+def _run(
+    job,
+    session: dict,
+    project: str,
+    prompt: str,
+    image_paths: "list[str]",
+    model,
+    effort,
+    perm,
+) -> None:
+    runner = _runner()
+    sid = session["id"]
+    try:
+        if job.refusal:
+            job.add({"type": "error", "message": job.refusal})
+            job.status = "error"
+            job.error_msg = job.refusal
+            return
+        m = meta(store.get_session(sid) or session)
+        rsid = m["remote"].get(job.node)
+        if rsid:
+            try:  # still there? (deleted on the node, or the node was reset)
+                node_client.api(
+                    job.node, "GET", f"/local/sessions/{rsid}", query="tail=1"
+                )
+            except node_client.NodeError as e:
+                if e.status == 404:
+                    rsid = None
+                elif e.status == 403:
+                    pass  # "run" access can't read sessions; trust the id
+                else:
+                    raise
+        if not rsid:
+            rsid = _new_remote_session(job, sid, project)
+            had = False
+        else:
+            had = True
+        job.remote_sid = rsid
+        history = catch_up(
+            store.get_session(sid) or session, job.node, job.id, has_session=had
+        )
+        body = {"prompt": history + prompt, "session_id": rsid, "project": project}
+        if model:
+            body["model"] = model
+        if effort:
+            body["effort"] = effort
+        if perm:
+            body["permission_mode"] = perm
+        if image_paths:
+            body["images"] = [_data_url(p) for p in image_paths if os.path.isfile(p)]
+        try:
+            r = _post_run(job, body)
+        except node_client.NodeError as e:
+            if not (had and e.status == 403):
+                raise
+            # The node refuses to run in that session: it is gone there (deleted, or
+            # the node was reset), and "run" access couldn't ask above. A new one,
+            # told the whole chat, once.
+            rsid = _new_remote_session(job, sid, project)
+            history = catch_up(
+                store.get_session(sid) or session, job.node, job.id, has_session=False
+            )
+            body.update(prompt=history + prompt, session_id=rsid)
+            r = _post_run(job, body)
+        job.remote_job = r.get("job_id")
+        if not job.remote_job:
+            raise node_client.NodeError(
+                str(r.get("error") or "the node didn't start the turn")
+            )
+        if job.stop_asked:  # Stop pressed before the node had a job to stop
+            job.send_stop()
+        _follow(job)
+    except node_client.NodeError as e:
+        msg = f"The node didn't run this turn: {e}"
+        if e.status == 409:
+            msg = "That machine is already running a turn in this chat. Try again when it's done."
+        job.add({"type": "error", "message": msg})
+        job.status, job.error_msg = "error", msg
+    except Exception as e:  # noqa: BLE001
+        job.add({"type": "error", "message": str(e)})
+        job.status, job.error_msg = "error", str(e)
+    finally:
+        _finish(job, runner)
+
+
+def _new_remote_session(job, sid: str, project: str) -> str:
+    """The node's own session for this chat, made there and remembered here."""
+    r = node_client.api(job.node, "POST", "/local/sessions", {"project": project})
+    rsid = ((r.get("session") or {}).get("id")) or None
+    if not rsid:
+        raise node_client.NodeError("the node didn't make a session for this chat")
+    remember_remote(sid, job.node, rsid)
+    job.remote_sid = rsid
+    return rsid
+
+
+def _follow(job) -> None:
+    cursor, down_since = 0, None
+    seen_pending: "set[str]" = set()
+    blank = 0
+    while True:
+        try:
+            snap = node_client.api(
+                job.node,
+                "GET",
+                f"/local/run/{job.remote_job}",
+                query=f"cursor={cursor}",
+                timeout=20,
+            )
+            down_since = None
+        except node_client.NodeError as e:
+            if e.status == 404:
+                raise node_client.NodeError("the node lost this turn (it restarted?)")
+            if e.status in (401, 403, 495):
+                raise
+            if job.stop_asked:
+                # Stop, and the node isn't answering: the turn ends here now rather
+                # than after NODE_GRACE. The node's turn may still finish there; the
+                # next turn there resumes its session.
+                job.status = "done"
+                return
+            down_since = down_since or time.time()
+            if time.time() - down_since > NODE_GRACE:
+                if job.waiting or job.lingering:
+                    return  # it had answered: done, whatever its wait came to there
+                raise node_client.NodeError(f"no answer for {NODE_GRACE // 60} minutes")
+            time.sleep(3)
+            continue
+        if job.stop_asked and not job.stop_sent:
+            job.send_stop()  # the first try didn't reach it
+        events = snap.get("events") or []
+        for ev in events:
+            out = _mirror(job, ev)
+            if out is None:
+                continue
+            if out.get("type") == "text" and out.get("text"):
+                job.texts.append(out["text"])
+            job.add(out)
+        cursor = int(snap.get("next_cursor") or cursor + len(events))
+        pend = [
+            p
+            for p in (snap.get("pending") or [])
+            if isinstance(p, dict) and p.get("request_id") not in job.resolved
+        ]
+        with job._lock:
+            job.pending = pend
+        for p in pend:
+            rid = p.get("request_id")
+            if rid and rid not in seen_pending:
+                seen_pending.add(rid)
+                _awaiting(job, p)
+        if job.boot != snap.get("boot"):
+            job.boot = snap.get("boot")
+        status = snap.get("status")
+        # An answer with no status isn't a turn this follows: a node that keeps
+        # giving one (a broken or foreign server) ends the turn instead of polling forever.
+        blank = 0 if status else blank + 1
+        if blank >= 30:
+            raise node_client.NodeError(
+                "the node keeps answering without the turn's status"
+            )
+        if status == "running":
+            # A background command or agent woke it.
+            job.status, job.waiting, job.lingering = "running", False, False
+        elif status and snap.get("waiting") and not job.stop_asked:
+            # Answered, and waiting there on a background command that can wake it:
+            # done here as a turn here would read, and still followed, so what it
+            # says when it wakes lands in this chat. A new prompt ends the wait
+            # (end_wait); Stop ends it too.
+            job.result, job.cost = snap.get("result"), snap.get("cost")
+            job.status = "error" if status == "error" else "done"
+            job.waiting, job.lingering = True, False
+        elif status and snap.get("exited") is False and not job.stop_asked:
+            # Answered, and its child still up there with no background command: a
+            # background agent that wakes the model in this same turn (runner.
+            # _watchdog waits for it), or the moment before the child exits. Done
+            # here, the slot kept and still followed, as a turn here: ending here
+            # would miss what it says when it wakes and leave its slot there held
+            # against the next prompt. A node that doesn't say: over at its answer.
+            job.result, job.cost = snap.get("result"), snap.get("cost")
+            job.status = "error" if status == "error" else "done"
+            job.waiting, job.lingering = False, True
+        elif status:
+            job.waiting = job.lingering = False
+            job.result = snap.get("result")
+            job.cost = snap.get("cost")
+            job.elapsed = snap.get("elapsed")
+            job.status = "error" if status == "error" else "done"
+            if status == "error" and not job.error_msg:
+                job.error_msg = next(
+                    (
+                        e.get("message")
+                        for e in reversed(events)
+                        if isinstance(e, dict) and e.get("type") == "error"
+                    ),
+                    None,
+                )
+            return
+        time.sleep(POLL_FAST if events else POLL_SLOW)
+
+
+def _awaiting(job, p: dict) -> None:
+    runner = _runner()
+    kind = "question" if p.get("kind") == "question" else "permission"
+    body = ""
+    if kind == "question":
+        qs = p.get("questions") or []
+        body = (qs[0].get("question") if qs and isinstance(qs[0], dict) else "") or ""
+    else:
+        body = str(p.get("summary") or p.get("tool_name") or "")
+    try:
+        runner.notify_awaiting(
+            job.chat_id,
+            job.store_session_id,
+            kind,
+            body,
+            job_id=job.id,
+            request_id=p.get("request_id"),
+        )
+    except Exception as e:  # noqa: BLE001 — a ping never breaks the turn
+        print(f"[node_run] awaiting ping: {e!r}", file=sys.stderr)
+
+
+def _finish(job, runner) -> None:
+    if job.elapsed is None:
+        job.elapsed = int(time.time() - job.started)
+    if job.status == "running":
+        job.status = "error"
+    if job.interrupted and job.status != "error":
+        job.add({"type": "stopped"})
+    sid = job.store_session_id
+    try:
+        store.finish_turn(job.id, job.status, job.cost, job.elapsed)
+    except Exception as e:  # noqa: BLE001
+        print(f"[node_run] finish_turn: {e!r}", file=sys.stderr)
+    job.clear_pending()
+    # Over here, whatever state _follow left it in (it gives up on a node that stopped
+    # answering mid-wait without clearing these): the prompt the queue starts below
+    # must not read this turn as still waiting and send an interrupt to a gone node.
+    job.waiting = job.lingering = False
+    state.release_run(sid)
+    try:
+        from bridge import queue_manager
+
+        queue_manager.notify_job_done(
+            sid,
+            job.id,
+            job.status,
+            job.result,
+            job.cost,
+            job.elapsed,
+            error=job.error_msg,
+        )
+    except Exception:  # noqa: BLE001 — never let the queue break a run
+        pass
+    job.exited.set()
+    if not job.interrupted:
+        threading.Thread(target=runner._announce_end, args=(job,), daemon=True).start()

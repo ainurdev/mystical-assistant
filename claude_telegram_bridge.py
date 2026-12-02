@@ -124,6 +124,8 @@ def _shutdown():
     # RESTART overlay stops getting answers from this dying process.
     # Unconditional, like start(): PLUGINS-tab instances run without RIVENDELL_ENABLE.
     rivendell.stop()
+    from bridge import node_peer
+    node_peer.stop()
     if config.MINIAPP_ENABLE:
         from bridge.miniapp import server as miniapp
         miniapp.stop()
@@ -153,6 +155,12 @@ def main():
     # Before anything reads config: the SYSTEM tab's saved settings go on top of
     # what .env said, so the checks below and every server started here see them.
     envsettings.apply()
+    from bridge import node_trust
+    if node_trust.telegram_off() and config.TOKEN:
+        # `mystical setup` said no Telegram on this machine (a node another machine
+        # drives): no bot, and so no Mini App and its public tunnel either.
+        config.TOKEN = ""
+        print("Telegram is off on this machine (mystical setup): no bot, no Mini App.")
     selfupdate.boot()              # the tree this process runs: what the rail's ⟳ diffs against
     reports.boot()                 # a team install's crashes to Sentry; the gate holds until the next start
     if not os.path.isdir(config.BASE_PATH):
@@ -187,6 +195,8 @@ def main():
         _setup_dashboard()
         _setup_miniapp()
         _setup_landing()
+        from bridge import node_peer
+        node_peer.start()              # the node port, when `mystical setup` opened one (bridge/node_peer.py)
         reports.phase("servers listening")   # the last, the first session list, sends start-up: bridge
         native_activity.start()        # tail live VS Code/terminal sessions
         resumed = recovery.recover()   # resume turns a restart interrupted (--resume + nudge)

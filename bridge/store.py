@@ -267,6 +267,10 @@ def init() -> None:
         # JSON {request, instance, by, repo, sha, pr, task, outcome}. NULL = not one.
         if "device" not in scols:
             c.execute("ALTER TABLE sessions ADD COLUMN device TEXT")
+        # Which machine runs this chat's turns (bridge/node_run.py), as JSON
+        # {id, project: {node: rel}, remote: {node: its session id}}. NULL = here.
+        if "node" not in scols:
+            c.execute("ALTER TABLE sessions ADD COLUMN node TEXT")
         # A session a teammate sent (bridge/team.py): who, when, their note, as JSON
         # {share, instance, kind, from, note, sent, meta}. NULL = not one.
         if "team" not in scols:
@@ -441,8 +445,10 @@ def latest_session(chat_id: int, project: str) -> dict | None:
     # only (bridge/device_view.py, bridge/team.py), so the bot and a run sent with
     # no session never carry one on. Nor a ticket set's sessions (bridge/tickets.py):
     # each works one ticket or the merge, and while a set built your messages landed there.
+    # Nor a chat a paired device runs here (origin node:<device>, bridge/node_run.py): the
+    # bot's message would land in that device's chat, and its next turn would read it back.
     rows = list_sessions(chat_id, project, max_age_secs=None)
-    return next((r for r in rows if not (r["origin"] or "").startswith(("device-run:", "team:", "ticket"))), None)
+    return next((r for r in rows if not (r["origin"] or "").startswith(("device-run:", "team:", "ticket", "node:"))), None)
 
 
 def list_sessions_all(chat_id: int, include_archived: bool = False,
@@ -709,6 +715,13 @@ def set_device(session_id: str, meta: dict) -> None:
     """File a teammate's device run's facts on its session (see init)."""
     with closing(_connect()) as c:
         c.execute("UPDATE sessions SET device=? WHERE id=?", (json.dumps(meta), session_id))
+
+
+def set_node(session_id: str, meta: "dict | None") -> None:
+    """Where a chat's turns run (bridge/node_run.py); None = this machine."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE sessions SET node=? WHERE id=?",
+                  (json.dumps(meta) if meta else None, session_id))
 
 
 def parse_device(raw: "str | None") -> dict | None:
@@ -1196,6 +1209,21 @@ def import_transcript(session_id: str, turns: list[dict], events: list[dict]) ->
     return True
 
 
+def _node_copy(raw: "str | None") -> "str | None":
+    """A copy's `node` (bridge/node_run.py): the machine it runs on and its path there,
+    never the source's sessions on the nodes. Its first turn on one makes its own and
+    is told the whole chat; without the column a chat on a node would come back here,
+    where a project only the node has can't run, and where nothing tells it what ran
+    there."""
+    try:
+        m = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    if not isinstance(m, dict):
+        return None
+    return json.dumps({**m, "remote": {}})
+
+
 def duplicate(session_id: str) -> dict | None:
     """Copy a session — row, turns and events — into a new one. Returns the copy.
 
@@ -1218,10 +1246,10 @@ def duplicate(session_id: str) -> dict | None:
     with closing(_connect()) as c:
         c.execute("BEGIN IMMEDIATE")
         c.execute("UPDATE sessions SET title=?, title_source=?, fork_from=?, "
-                  "fallback_policy=?, model=?, effort=?, style=?, updated=? WHERE id=?",
+                  "fallback_policy=?, model=?, effort=?, style=?, node=?, updated=? WHERE id=?",
                   (title, "manual", src.get("claude_session_id"),
                    src.get("fallback_policy"), src.get("model"), src.get("effort"),
-                   src.get("style"), now, copy["id"]))
+                   src.get("style"), _node_copy(src.get("node")), now, copy["id"]))
         # New turn ids so the two sessions' turns never collide; events follow
         # their turn through the same map.
         idmap = {}
