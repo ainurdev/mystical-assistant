@@ -33,7 +33,7 @@ The last **Step** of BUILD and REFACTOR: a read of the whole repo for bugs, risk
 _Avoid_: scan, sweep, full review
 
 **Council**:
-The **Reviewers** that read the work a **Session** would push, score it and list what to fix; the session fixes it, round by round, until the score passes or the council stops and it **Needs you**. After a **Flow** merges its **Parts**, its review **Step** is a council on the merged work.
+The **Reviewers** that read the work a **Session** would push, score it and list what to fix; the session fixes it, round by round, until the score passes or the council stops and it **Needs you**. A **Flow**'s review **Step** is always a council: on the merged work after its **Parts** merge, else on the **Feature branch** since its **Base branch**.
 _Avoid_: panel, jury, review loop
 
 **Reviewer**:
@@ -71,6 +71,10 @@ _Avoid_: tip, note, callout
 **Feature branch**:
 The branch a **Flow** builds on, in a worktree of its own. It is named for what is being built, as `type/short-name`, by the agent that hands over to the build **Step**; when a task covers the work, the task's key leads the name. The session's title names it only when the agent gave no name.
 _Avoid_: flow branch, session branch
+
+**Base branch**:
+The branch a **Feature branch** was created from, which its review reads the work against. It is not always the repo's default branch: a branch cut from `release/x` has `release/x` as its base.
+_Avoid_: parent branch, default branch (when you mean this)
 
 **Task**:
 Something you want done in a project, kept on its work list (the WORK panel) until it is done: what and when. Only you start one, and starting it opens its own **Session** on the **Flow** you pick (build, fix or design), whose progress it then shows.
