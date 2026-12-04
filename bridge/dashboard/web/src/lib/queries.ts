@@ -37,6 +37,7 @@ import type { AgentRow, ChannelView, HelperConfig } from "./multi.ts";
 import type { HandoffPreview, SkillShareRow } from "./multistore.ts";
 import type { ProfilesInfo } from "./profiles.ts";
 import type { NodeProjects, NodesInfo } from "./nodes.ts";
+import type { TabStrip } from "./maintabs.ts";
 import type { CriticProblem, DesignBoard, DesignComment } from "./designframe.ts";
 import type {
   CouncilBrief, InspectorState, LiveInfo, Meter, RivendellDevice, RivendellQueueItem, RivendellTaskDetail, RivendellTasks,
@@ -136,6 +137,9 @@ export const main = {
   chatSearch: read<{ hits: { turn: string; kind: string; seq: number | null; snippet: string; at?: number }[] }, { session: string; q: string }>("/local/chat-search"),
   chatReport: read<{ text: string }, { session: string; path: string }>("/local/chat-report"),
   history: read<{ sessions: EnrichedSession[] }, { archived?: 1 }>("/local/history", { ms: 5000 }),
+  // The Main area's Tab strip, one for the Install (bridge/tabs.py, lib/maintabsstore): every
+  // window shows another's change within a poll; none while the page is hidden.
+  tabs: read<TabStrip>("/local/tabs", { ms: 3000 }),
   // The fresh screen's NEXT UP: polled only while a REFRESH's scouts run.
   next: read<NextBoard, { project?: string; kind?: string }>("/local/next", { ms: 3000 }),
   // The sidebar's unseen-picture tags: each session's tool pictures from the last day, as
@@ -284,7 +288,9 @@ export const CHANGES: Record<string, string[]> = {
   "/local/run/:id/interrupt": LISTS,
   "/local/run/:id/respond": [main.running.route, rail.notices.route, main.session.route],   // session: a ticket map row's tail
   "/local/sessions": LISTS,
-  "/local/sessions/:id/*": LISTS,
+  // Archive and lifecycle: the bridge drops the session's tab (bridge/tabs.py).
+  "/local/sessions/:id/*": [...LISTS, main.tabs.route],
+  "/local/tabs": [main.tabs.route],
   "/local/session/profile": [main.sessions.route],
   "/local/session/settings": [main.sessions.route],
   "/local/profiles": [main.profiles.route],
@@ -351,7 +357,7 @@ export const CHANGES: Record<string, string[]> = {
   "/local/rivendell/devices": [rail.devices.route],
   "/local/rivendell/devices/*": [rail.devices.route],
   "/local/rivendell/taskstate": [rail.taskState.route],
-  "/local/rivendell/team/*": [rail.team.route],
+  "/local/rivendell/team/*": [rail.team.route, main.tabs.route],   // a dismissed share deletes its session, and its tab goes
   // -- end rail A
   // -- rail B
   "/local/live/*": [rail.live.route],

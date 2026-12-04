@@ -415,7 +415,15 @@ export interface HudSettings {
   // BRANCHES: landed branches nothing holds any more clean up by themselves
   // (lib/branchrows autoClean); the broom in the tab's header turns it off.
   autoClean: boolean;
+  // SETTINGS ▸ APPEARANCE ▸ TAB STRIP: how the Main area's Tab strip is drawn
+  // (index.css .mainarea[data-look]). Joined in every theme until you pick.
+  strip: StripLook;
 }
+
+/** The Tab strip's three looks: the open tab and the box one shape, each tab a
+ *  card of its own, or bare type with the ring. */
+export type StripLook = "joined" | "cards" | "bare";
+export const STRIP_LOOKS: StripLook[] = ["joined", "cards", "bare"];
 
 /** A world clock: an IANA zone, and whether the header shows it beside the Clock too. */
 export interface WorldClock { zone: string; pin: boolean }
@@ -444,6 +452,7 @@ const DEFAULTS: HudSettings = {
   push: false, pushSound: true,
   pushTone: "blip", pushVolume: 0.6, chatBg: "none",
   layout: "default", head: HEAD_DEFAULT, kindPresets: {}, sendKey: "enter", clocks: [], autoClean: true,
+  strip: "joined",
 };
 
 /** The base every size in the type scale is authored against (index.css --fs). */
@@ -563,6 +572,7 @@ export function loadSettings(): HudSettings {
         sendKey: p.sendKey === "ctrl-enter" ? "ctrl-enter" : "enter",
         clocks: toClocks(p.clocks),
         autoClean: p.autoClean !== false,
+        strip: STRIP_LOOKS.includes(p.strip as StripLook) ? (p.strip as StripLook) : "joined",
         layout: urlLayout() ?? (CHAT_LAYOUTS.includes(p.layout as ChatLayout) ? (p.layout as ChatLayout) : "default"),
         head: toHead(p.head),
         kindPresets: p.kindPresets && typeof p.kindPresets === "object" ? p.kindPresets : {},

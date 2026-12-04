@@ -1,5 +1,6 @@
 import type { DataEv } from "./lib/dataview";
 import { viaNode, type FoundNode, type NodeRemote, type NodesInfo } from "./lib/nodes.ts";
+import type { Tab, TabStrip } from "./lib/maintabs.ts";
 import type { Profile, ProfileWrite } from "./lib/profiles";
 import type { Flow, FlowOption, FlowSet, PastFlow } from "./lib/flowview";
 import type { Caps, HelperConfig, MemberInfo } from "./lib/multi";
@@ -1747,13 +1748,16 @@ export async function req<T>(
   });
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
+    let data: unknown;
     try {
-      const d = await res.json();
+      data = await res.json();
+      const d = data as { error?: unknown } | null;
       if (d && typeof d.error === "string") msg = d.error;
     } catch {
       /* ignore */
     }
-    throw new Error(msg);
+    // `status` and `data` ride along for a caller that reads a refusal's body (a 409's current strip, lib/maintabsstore).
+    throw Object.assign(new Error(msg), { status: res.status, data });
   }
   const out = (await res.json()) as T;
   // `read`: a read the bridge answers on POST (lib/queries) changes nothing.
@@ -2506,6 +2510,10 @@ export const api = {
   /** The whole set at once. `images`: {workspace id: base64} for pictures picked in this edit. */
   saveWorkspaces: (body: { workspaces: Workspace[]; assign: Record<string, string>; images?: Record<string, string> }) =>
     req<WorkspaceSet>("/local/workspaces", { method: "POST", body }),
+  /** The Main area's whole Tab strip, on the version it was read at (bridge/tabs.py): a stale
+   *  base throws with `status` 409 and the current strip as `data`. */
+  saveTabs: (body: { base: number; tabs: Tab[] }) =>
+    req<TabStrip & { ok: boolean }>("/local/tabs", { method: "POST", body }),
   pickLogos: (action: "pick" | "undo") =>
     req<PickResult & { undone?: number }>("/local/project-mark/pick", { method: "POST", body: { action } }),
   /** `account`: the login's slot; left out, the bridge's default login. */

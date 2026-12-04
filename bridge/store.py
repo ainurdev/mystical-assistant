@@ -1759,6 +1759,19 @@ def member_counts(ids: list) -> dict:
     return {r["parent_session"]: r["n"] for r in rows}
 
 
+def tab_sessions(chat_id: int, ids: list) -> set:
+    """The ids that can hold a Main-area tab (bridge/tabs.py): this chat's own
+    sessions that exist, aren't a helper, and aren't hidden (archived, done,
+    abandoned, backlog all set `archived`)."""
+    if not ids:
+        return set()
+    marks = ",".join("?" * len(ids))
+    with closing(_connect()) as c:
+        rows = c.execute(f"SELECT id FROM sessions WHERE id IN ({marks}) AND chat_id=? "
+                         f"AND archived=0 AND parent_session IS NULL", (*ids, chat_id)).fetchall()
+    return {r["id"] for r in rows}
+
+
 def helper_parents(ids: list) -> dict:
     """helper session id -> (its chat's id, the helper's name), for the ids that are helpers."""
     if not ids:

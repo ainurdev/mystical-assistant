@@ -209,6 +209,10 @@
    whose labels (HOME, SESSION, RIVENDELL) grow with it. At a fixed 48px they clipped from
    14px up. lib/shell's and App's grid tracks read it too. */
 :root { --rail-w: max(48px, calc(var(--fsu) * 48)); }   /* --fsu is a length: 1px at the default font */
+/* The side caps' height (Strip.tsx Brand, RightCap) and the Main area's Tab strip's: 41px at
+   the default font and below, growing with a bigger one, so the strip's two lines of type
+   fit and its floor stays level with the caps' bottom lines. */
+:root { --cap-h: max(41px, calc(var(--fsu) * 41)); }
 :root, .typepv {
   --fs: 12px;
   --fsu: calc(var(--fs) / 12);
@@ -7562,9 +7566,10 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 /* ── RIVENDELL and MIRKWOOD by day: the frame is the forest or Slack's
    aubergine, and what stands on it reads light on it with a mark of its own
    (Rivendell's .app-sidebar blocks, as tokens): RIVENDELL cream with the gold,
-   MIRKWOOD white with Slack's yellow, the semantics their night's. The other
-   schemes' frames sit on their own ground's side. ── */
-:is([data-theme="rivendell-light"], [data-theme="mirkwood-light"]) :is(.hudgrid > .shellcol:first-child, .hudgrid > div:last-child > div:last-child > div:last-child, .rcap > div:last-child) {
+   MIRKWOOD white with Slack's yellow, the semantics their night's. The Tab
+   strip stands on the frame too, all but Joined's open tab, which is the sheet.
+   The other schemes' frames sit on their own ground's side. ── */
+:is([data-theme="rivendell-light"], [data-theme="mirkwood-light"]) :is(.hudgrid > .shellcol:first-child, .hudgrid > div:last-child > div:last-child > div:last-child, .rcap > div:last-child, .mtab:not([data-open]), .mainarea:is([data-look="cards"], [data-look="bare"]) .mtab, .mtabs-new, .mtabs-list) {
   color-scheme: dark;
   --canvas: var(--side);
   --border: var(--line); --border-bright: var(--line2); --input: var(--line2);
@@ -7572,7 +7577,7 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
   --ac-12: rgba(255,255,255,.09); --ac-16: rgba(255,255,255,.11); --ac-20: rgba(255,255,255,.13); --ac-22: rgba(255,255,255,.15);
   --muted: var(--txl); --muted-2: var(--txm);
 }
-[data-theme="rivendell-light"] :is(.hudgrid > .shellcol:first-child, .hudgrid > div:last-child > div:last-child > div:last-child, .rcap > div:last-child) {
+[data-theme="rivendell-light"] :is(.hudgrid > .shellcol:first-child, .hudgrid > div:last-child > div:last-child > div:last-child, .rcap > div:last-child, .mtab:not([data-open]), .mainarea:is([data-look="cards"], [data-look="bare"]) .mtab, .mtabs-new, .mtabs-list) {
   --panel3: #34503f; --panel2: #3a5548; --panel: #455e54;
   --txb: #fbf8ef; --txh: #f1eee5; --tx: #e4e2d8; --txm: #cbccc1; --txd: #b1b6ab; --txf: #a4aa9f; --txl: #97a095; --txg: #6c7b70;
   --acc: #d4b483; --accent-rgb: 212 180 131; --acc-on: #0f2a24; --ask: #e9c27a;
@@ -7580,7 +7585,7 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
   --line: rgb(255 255 255 / 10%); --line2: rgb(255 255 255 / 16%);
 }
 /* MIRKWOOD's ink: white, then its night's ladder solved onto the aubergine at its lavender (_schemes.py) */
-[data-theme="mirkwood-light"] :is(.hudgrid > .shellcol:first-child, .hudgrid > div:last-child > div:last-child > div:last-child, .rcap > div:last-child) {
+[data-theme="mirkwood-light"] :is(.hudgrid > .shellcol:first-child, .hudgrid > div:last-child > div:last-child > div:last-child, .rcap > div:last-child, .mtab:not([data-open]), .mainarea:is([data-look="cards"], [data-look="bare"]) .mtab, .mtabs-new, .mtabs-list) {
   --panel3: #471848; --panel2: #4c1f4d; --panel: #562b57;
   --txb: #ffffff; --txh: #e5d6e6; --tx: #d6c8d7; --txm: #c7b9c8; --txd: #b8aab8; --txf: #a99caa; --txl: #9c8e9d; --txg: #6d616e;
   --acc: #ecb22e; --accent-rgb: 236 178 46; --acc-on: #3f0e40; --ask: #36c5f0;
@@ -8851,7 +8856,7 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
 
 /* HOME, the right rail's first tab (components/hud/HomePanel.tsx). Its sky
    (HomeSky) is one picture from the column's top edge, held twice: the cap
-   clips the top CAP_H px (RightCap `sky`), .home-top the rest, so the emblem
+   clips the top --cap-h (RightCap `sky`), .home-top the rest, so the emblem
    crosses the seam whole. Every colour is the theme's: on a dark ground the
    accent darkened in oklch, so it keeps its chroma (the hour sets --l1/--c1/
    --l2/--c2), on a light one a pale wash; the hour also places a soft light
@@ -9158,3 +9163,168 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
   border-radius: 0 min(2px, var(--f-rad-s, 0px)) min(2px, var(--f-rad-s, 0px)) 0;
   background: var(--tone, var(--acc)); box-shadow: 0 0 8px color-mix(in srgb, var(--tone, var(--acc)) 55%, transparent);
 }
+
+/* ── The Main area: the Tab strip, then the open tab's box (TabStrip.tsx) ──
+   The centre track holds both; the box (hud/Terminal) starts below the strip
+   and the side columns don't move. The strip is --cap-h tall, the side caps'
+   own height, and its floor line is the caps' rule (Strip.tsx CAP_LINE), so
+   in every look the caps' bottom lines and the strip's floor are one line
+   across the window. Sizes ride --fsu and the --t* steps: a larger BASE FONT
+   SIZE grows the strip (and the caps) with the text.
+
+   Three looks, Settings ▸ Appearance (data-look; Joined when unset), all from
+   the theme's tokens. Three of them are set per family, below:
+     --mt-box   the box's surface: Terminal's own (panel2 at 60%), PEBBLE's
+                opaque sheet (--col), MIDDLE-EARTH's canvas sheet;
+     --mt-line  the floor: the caps' rule, or the family's --line;
+     --mt-rad   a tab's corner: the family's small radius, 0 in AURORA's tube.
+   · JOINED: the open tab wears --mt-box with the floor's line up its sides and
+     over its top, and no line under it; its feet (::before, ::after) curve out
+     into the floor, so the tab and the box are one shape. Closed tabs are quiet
+     text on the shell's ground, a hairline between two of them.
+   · CARDS: every tab is a card of its own, sat in the strip above the floor;
+     the open one is the raised panel, lit with an accent edge and halo, the
+     pinned ones a step deeper.
+   · BARE: no surfaces: type and the ring. Closed tabs go quieter (their tiles
+     too), the open tab is bright, with a line in the accent on the floor. */
+.mainarea { grid-column: 2; display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  --mt-box: color-mix(in srgb, var(--panel2) 60%, transparent);
+  --mt-line: color-mix(in srgb, var(--acc) 14%, transparent);
+  --mt-rad: var(--f-rad-s, 0px); }
+.mainarea > [data-ctx-type="terminal"] { flex: 1 1 0; }
+.mtabs { --mtab-floor: inset 0 -1px 0 var(--mt-line);
+  flex: none; display: flex; align-items: flex-end; min-width: 0; height: var(--cap-h);
+  container-type: inline-size; }
+.mtabs::after { content: ""; flex: 1 1 0; align-self: stretch; box-shadow: var(--mtab-floor); }
+.mtabs-row { display: flex; align-items: flex-end; flex: 0 1 auto; min-width: 0; height: 100%;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
+.mtabs-row::-webkit-scrollbar { display: none; }
+.mtab { position: relative; flex: none; display: flex; align-items: center; gap: calc(var(--fsu) * 8);
+  /* A narrow window (the Linux window at 411px, big text) still shows one whole tab, its × included, the + and the ⌄. */
+  width: min(calc(var(--fsu) * 224), calc(100cqw - var(--fsu) * 62)); height: 100%; padding: 0 calc(var(--fsu) * 4) 0 calc(var(--fsu) * 10);
+  border-radius: var(--mt-rad) var(--mt-rad) 0 0; cursor: pointer; color: var(--txm);
+  box-shadow: var(--mtab-floor); outline-offset: -2px; }
+.mtab:not([data-open]):hover { color: var(--txh); }
+/* Dragging into order (TabStrip useTabDrag): the dragged tab dims, a bar in the accent marks its gap. */
+.mtab { user-select: none; -webkit-user-select: none; }
+.mtabs[data-dragging] .mtab { cursor: grabbing; }
+.mtab[data-drag] { opacity: .5; }
+.mtab-drop { position: absolute; z-index: 3; left: 0; top: 16%; bottom: 16%; pointer-events: none;
+  width: calc(var(--fsu) * 2.5); border-radius: calc(var(--fsu) * 2); background: var(--acc);
+  box-shadow: 0 0 calc(var(--fsu) * 6) color-mix(in srgb, var(--acc) 55%, transparent); }
+.mtab-drop[data-at="after"] { left: auto; right: 0; }
+.mtab .ptile { margin-right: 0; width: calc(var(--fsu) * 20); height: calc(var(--fsu) * 20); font-size: var(--t85); }
+/* The logo's ring is the session's state, by the sidebar row's rule (lib/lanes):
+   its colour rides in as --ring; idle has none. Working breathes, and holds
+   still under reduced motion. The badge on its corner is the permission mode. */
+.mtab-logo { position: relative; flex: none; display: grid; place-items: center; border-radius: calc(var(--fsu) * 6); }
+.mtab-logo[data-st]::after { content: ""; position: absolute; inset: calc(var(--fsu) * -3.5); pointer-events: none;
+  border: calc(var(--fsu) * 1.5) solid var(--ring); border-radius: calc(var(--fsu) * 8.5); }
+.mtab-logo[data-st="work"]::after { animation: mtab-ring 1.6s ease-in-out infinite; }
+@keyframes mtab-ring { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .mtab-logo[data-st="work"]::after { animation: none; } }
+[data-fam="pebble"] :is(.mtab-logo, .mtab-logo::after) { border-radius: 50%; }
+.mtab-mode { position: absolute; right: calc(var(--fsu) * -6); bottom: calc(var(--fsu) * -6); display: grid; place-items: center;
+  width: calc(var(--fsu) * 14); height: calc(var(--fsu) * 14); padding: calc(var(--fsu) * 2); border-radius: 50%;
+  color: var(--txm); background: var(--panel); box-shadow: 0 0 0 1px color-mix(in srgb, var(--acc) 22%, transparent); }
+.mtab-mode svg { width: 100%; height: 100%; stroke-width: 2.4; }
+.mtab-mode[data-mode="bypassPermissions"] { color: var(--err); }
+.mtab-lines { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: calc(var(--fsu) * 1); }
+.mtab-t1 { font-size: var(--t12); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mtab[data-open] .mtab-t1 { font-weight: 600; }
+/* A Pinned tab's mark (ticket 05): a small pin before its title, in the accent, riding the type scale. */
+.mtab-pin { display: inline-block; width: calc(var(--fsu) * 11); height: calc(var(--fsu) * 11); margin-right: calc(var(--fsu) * 4);
+  vertical-align: calc(var(--fsu) * -1); fill: none; stroke: var(--acc); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.mtab-t2 { display: flex; min-width: 0; font-size: var(--t10); line-height: 1.2; color: var(--txl); white-space: nowrap; }
+.mtab[data-open] { color: var(--txb); }
+.mtab[data-open] .mtab-t2 { color: var(--txd); }
+.mtab-pj { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* the project name gives way first */
+.mtab-md { flex: none; }                                                 /* the model is always shown whole */
+.mtab-x { flex: none; display: grid; place-items: center; width: calc(var(--fsu) * 20); height: calc(var(--fsu) * 20);
+  border-radius: calc(var(--fsu) * 5); font-size: var(--t15); line-height: 1; color: var(--txl); opacity: 0; }
+.mtab[data-open] .mtab-x, .mtab:hover .mtab-x, .mtab-x:focus-visible { opacity: 1; }
+.mtab-x:hover { color: var(--txb); background: color-mix(in srgb, var(--acc) 14%, transparent); }
+/* Square, whatever a family's buttons wear: their floor is a straight run of the strip's. */
+.mtabs :is(.mtabs-new, .mtabs-list) { border-radius: 0; }
+.mtabs-new { flex: none; display: grid; place-items: center; align-self: stretch; width: calc(var(--fsu) * 34);
+  font-size: var(--t17); line-height: 1; color: var(--txl); box-shadow: var(--mtab-floor); }
+.mtabs-new:hover { color: var(--txb); }
+/* ⌄ (ticket 07) closes the strip, after the rest of the row's floor, so it and
+   the + stay put at the end while the tabs scroll. Its list wears .rd-menu
+   (chatread.css), sized here from the type scale. */
+.mtabs-list { order: 1; flex: none; display: grid; place-items: center; align-self: stretch; width: calc(var(--fsu) * 28);
+  color: var(--txl); box-shadow: var(--mtab-floor); }
+.mtabs-list svg { width: calc(var(--fsu) * 14); height: calc(var(--fsu) * 14); fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s ease; }
+.mtabs-list:hover, .mtabs-list[data-on] { color: var(--txb); }
+.mtabs-list[data-on] svg { transform: rotate(180deg); }
+.mtabs-menu-back { position: fixed; inset: 0; z-index: 9499; }
+.rd-menu.mtabs-menu { width: min(calc(var(--fsu) * 300), calc(100vw - 16px)); overflow-y: auto; overscroll-behavior: contain; }
+.mtabs-item { position: relative; display: flex; align-items: center; gap: calc(var(--fsu) * 9);
+  padding: calc(var(--fsu) * 6) calc(var(--fsu) * 8) calc(var(--fsu) * 6) calc(var(--fsu) * 10);
+  border-radius: var(--prad, 0px); color: var(--txm); cursor: pointer; outline: none; }
+.mtabs-item:focus, .mtabs-item:hover { background: color-mix(in srgb, var(--acc) 12%, transparent); }
+.mtabs-item[data-open] { color: var(--txb); }
+.mtabs-item[data-open] .mtab-t1 { font-weight: 600; }
+.mtabs-item[data-open]::before { content: ""; position: absolute; left: 0; top: 20%; bottom: 20%; width: calc(var(--fsu) * 2.5);
+  border-radius: 2px; background: var(--acc); }
+.mtabs-item .ptile { margin-right: 0; width: calc(var(--fsu) * 20); height: calc(var(--fsu) * 20); font-size: var(--t85); }
+.mtabs-here { flex: none; font-size: var(--t85); letter-spacing: .08em; text-transform: uppercase; color: var(--acc); }
+
+/* · JOINED (also the look with no data-look) · */
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab:not([data-open]):hover { background: color-mix(in srgb, var(--panel2) 30%, transparent); }
+/* A hairline between two closed tabs, as the mock draws it; none beside the open one. */
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab:not([data-open]) + .mtab:not([data-open])::before { content: ""; position: absolute; left: 0; top: 30%; bottom: 30%;
+  width: 1px; background: var(--line); }
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab[data-open] { z-index: 1; background: var(--mt-box);
+  box-shadow: inset 1px 1px 0 var(--mt-line), inset -1px 0 0 var(--mt-line); }
+/* Its feet: a quarter of the tab's own corner, turned out, ringed in the floor's
+   line where the floor meets it. 0 wide where the corner is 0 (AURORA). */
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab[data-open]::before,
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab[data-open]::after {
+  content: ""; position: absolute; bottom: 0; width: var(--mt-rad); height: var(--mt-rad); pointer-events: none;
+  --ring: transparent calc(var(--mt-rad) - 1.25px), var(--mt-line) calc(var(--mt-rad) - .75px), var(--mt-line) calc(var(--mt-rad) - .25px), var(--mt-box) calc(var(--mt-rad) + .25px); }
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab[data-open]::before { left: calc(1px - var(--mt-rad)); background: radial-gradient(circle at 0 0, var(--ring)); }
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab[data-open]::after { right: calc(1px - var(--mt-rad)); background: radial-gradient(circle at 100% 0, var(--ring)); }
+
+/* · CARDS · */
+.mainarea[data-look="cards"] .mtabs-row { align-items: center; gap: calc(var(--fsu) * 5); padding-inline: calc(var(--fsu) * 4);
+  box-shadow: var(--mtab-floor); }
+.mainarea[data-look="cards"] .mtab { height: calc(100% - var(--fsu) * 11); margin-bottom: calc(var(--fsu) * 1);
+  border-radius: var(--mt-rad); background: color-mix(in srgb, var(--panel2) 70%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line); }
+.mainarea[data-look="cards"] .mtab[data-pinned] { background: color-mix(in srgb, var(--panel3) 80%, transparent); }
+.mainarea[data-look="cards"] .mtab:not([data-open]):hover { background: color-mix(in srgb, var(--panel2) 92%, var(--acc)); }
+.mainarea[data-look="cards"] .mtab[data-open] { background: var(--panel);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 50%, transparent), 0 0 0 calc(var(--fsu) * 3) color-mix(in srgb, var(--acc) 10%, transparent); }
+
+/* · BARE · */
+.mainarea[data-look="bare"] .mtab { color: var(--txl); }
+.mainarea[data-look="bare"] .mtab .mtab-t2 { color: color-mix(in srgb, var(--txl) 80%, transparent); }
+.mainarea[data-look="bare"] .mtab:not([data-open]) .ptile { opacity: .75; }
+.mainarea[data-look="bare"] .mtab:not([data-open]):hover { color: var(--txh); }
+.mainarea[data-look="bare"] .mtab:not([data-open]):hover .ptile { opacity: 1; }
+.mainarea[data-look="bare"] .mtab[data-open] { color: var(--txb); }
+.mainarea[data-look="bare"] .mtab[data-open] .mtab-t2 { color: var(--txd); }
+.mainarea[data-look="bare"] .mtab[data-open]::after { content: ""; position: absolute; z-index: 2; bottom: 0; pointer-events: none;
+  left: calc(var(--fsu) * 8); right: calc(var(--fsu) * 8); height: calc(var(--fsu) * 2);
+  border-radius: min(calc(var(--fsu) * 2), var(--mt-rad)) min(calc(var(--fsu) * 2), var(--mt-rad)) 0 0; background: var(--acc);
+  box-shadow: 0 0 calc(var(--fsu) * 8) color-mix(in srgb, var(--acc) 55%, transparent); }
+
+/* · the families · */
+/* PEBBLE's chat is an opaque, rounded sheet (--col) with no hairlines: the floor
+   is the sheet's own edge, and the strip sits over the sheet's 1px shadow ring so
+   Joined's open tab, in the sheet's colour, runs into it. A first tab, open, sits
+   on the sheet's square corner. */
+[data-fam="pebble"] .mainarea { --mt-box: color-mix(in srgb, var(--panel2) 90%, var(--canvas)); --mt-line: transparent; }
+[data-fam="pebble"] .mtabs { position: relative; z-index: 1; }
+/* MIDDLE-EARTH's chat is the canvas sheet on the sidebar's frame: the floor is
+   its --line, as the right cap's, and the sheet's own top edge gives way to it. */
+[data-fam="middle-earth"] .mainarea { --mt-box: var(--canvas); --mt-line: var(--line); }
+:root:not([data-light]) [data-fam="middle-earth"] .mainarea > [data-ctx-type="terminal"] { box-shadow: inset 1px 0 0 var(--line), inset 0 -1px 0 var(--line); }
+:is([data-fam="pebble"], [data-fam="middle-earth"]) .mainarea:not([data-look="cards"], [data-look="bare"]):has(.mtab:first-child[data-open]) > [data-ctx-type="terminal"] { border-top-left-radius: 0; }
+/* RIVENDELL and MIRKWOOD by day stand the strip on the dark frame (above, with
+   the frame's ink): a letter tile there is the sidebar's frame tile, not paper's. */
+:is([data-theme="rivendell-light"], [data-theme="mirkwood-light"]) :is(.mtab:not([data-open]), .mainarea:is([data-look="cards"], [data-look="bare"]) .mtab) .ptile:not([data-kind="logo"]) {
+  color: color-mix(in oklab, var(--pc) 35%, white); background: color-mix(in oklab, var(--pc) 34%, var(--side));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pc) 40%, transparent); }

@@ -1,0 +1,154 @@
+"""bridge/tabs.py and its dashboard routes: the Main area's Tab strip is kept
+whole on the version it was read at (a stale base gets a 409 and the current
+strip), a malformed strip is refused and never reordered, and a tab whose
+session is missing, another chat's, a Helper or hidden drops out on every read
+and save, for good.
+
+Socket-free via Handler.__new__ (the test_workspaces.py pattern); the file goes
+in tmp_path and the sessions in conftest's pinned test DB.
+Run: python -m pytest tests/test_tabs.py -v"""
+
+import io
+import json
+
+import pytest
+
+from bridge import config, store, tabs
+from bridge.dashboard import server as dash
+
+CHAT = config.DASH_CHAT_ID
+
+
+@pytest.fixture(autouse=True)
+def path(tmp_path, monkeypatch):
+    store.init()
+    monkeypatch.setattr(tabs, "_PATH", str(tmp_path / "tabs.json"))
+    return tmp_path / "tabs.json"
+
+
+def _dash():
+    h = dash.Handler.__new__(dash.Handler)
+    box = {}
+    h._json = lambda obj, code=200: box.update(obj=obj, code=code)
+    return h, box
+
+
+def dget():
+    h, box = _dash()
+    h._get_api("/local/tabs", {})
+    return box
+
+
+def dpost(body):
+    h, box = _dash()
+    h._post_api("/local/tabs", body)
+    return box
+
+
+def new(project="/tabs-test", chat=CHAT):
+    return store.create_session(chat, project)["id"]
+
+
+def tab(sid, pinned=False):
+    return {"session": sid, "pinned": pinned}
+
+
+def test_a_new_install_has_an_empty_strip_at_version_0(path):
+    assert dget() == {"obj": {"version": 0, "tabs": []}, "code": 200}
+    assert not path.exists(), "reading nothing writes nothing"
+
+
+def test_a_saved_strip_reads_back_in_order_with_its_pins():
+    a, b, c = new(), new(), new()
+    strip = [tab(b, True), tab(c), tab(a)]
+    got = dpost({"base": 0, "tabs": strip})
+    assert got["code"] == 200 and got["obj"] == {"ok": True, "version": 1, "tabs": strip}
+    assert dget()["obj"] == {"version": 1, "tabs": strip}
+
+
+def test_a_save_on_the_current_version_raises_it_and_a_stale_one_gets_409_and_the_strip():
+    a, b = new(), new()
+    assert dpost({"base": 0, "tabs": [tab(a)]})["obj"]["version"] == 1
+    assert dpost({"base": 1, "tabs": [tab(a), tab(b)]})["obj"]["version"] == 2
+    stale = dpost({"base": 1, "tabs": [tab(b)]})
+    assert stale["code"] == 409
+    assert stale["obj"]["version"] == 2 and stale["obj"]["tabs"] == [tab(a), tab(b)]
+    assert dget()["obj"]["tabs"] == [tab(a), tab(b)], "the stale save changed nothing"
+
+
+@pytest.mark.parametrize("bad", [
+    "not a list",
+    [{"session": "x"}],                                   # no pinned
+    [{"session": 3, "pinned": False}],                    # session not a string
+    [{"session": "x", "pinned": "yes"}],                  # pinned not a bool
+    ["x"],
+])
+def test_a_bad_shape_is_refused(bad):
+    got = dpost({"base": 0, "tabs": bad})
+    assert got["code"] == 400 and got["obj"]["error"]
+
+
+def test_the_same_session_twice_an_unpinned_before_a_pinned_or_too_many_is_refused():
+    a, b = new(), new()
+    assert dpost({"base": 0, "tabs": [tab(a), tab(a)]})["code"] == 400
+    assert dpost({"base": 0, "tabs": [tab(a), tab(b, True)]})["code"] == 400
+    many = [tab(f"s{i}") for i in range(tabs.MAX_TABS + 1)]
+    assert dpost({"base": 0, "tabs": many})["code"] == 400
+    assert dpost({"base": "0", "tabs": [tab(a)]})["code"] == 400, "a base that isn't a version"
+    assert dget()["obj"] == {"version": 0, "tabs": []}
+
+
+def test_the_bridge_never_reorders_what_it_is_given():
+    ids = [new() for _ in range(5)]
+    strip = [tab(ids[3], True), tab(ids[0], True), tab(ids[4]), tab(ids[1]), tab(ids[2])]
+    assert dpost({"base": 0, "tabs": strip})["obj"]["tabs"] == strip
+
+
+
+@pytest.mark.parametrize("how", ["archived", "done", "abandoned", "backlog", "deleted"])
+def test_a_tab_drops_out_on_a_read_when_its_session_leaves(how, path):
+    a, b = new(), new()
+    dpost({"base": 0, "tabs": [tab(a), tab(b)]})
+    if how == "archived":
+        store.archive(a)
+    elif how == "deleted":
+        store.delete_session(a)
+    else:
+        store.set_lifecycle(a, how)
+    assert dget()["obj"] == {"version": 1, "tabs": [tab(b)]}, "pruning doesn't raise the version"
+    assert json.loads(path.read_text())["tabs"] == [tab(b)], "the shortened list is written back"
+
+
+def test_an_unarchived_session_does_not_get_its_tab_back():
+    a, b = new(), new()
+    dpost({"base": 0, "tabs": [tab(a), tab(b)]})
+    store.archive(a)
+    dget()
+    store.archive(a, False)
+    assert dget()["obj"]["tabs"] == [tab(b)]
+
+
+def test_a_save_drops_missing_other_chats_hidden_and_helper_sessions():
+    a, gone, done = new(), new(), new()
+    theirs = new(chat=CHAT + 1)
+    helper = new()
+    with store.closing(store._connect()) as c:
+        c.execute("UPDATE sessions SET parent_session=? WHERE id=?", (a, helper))
+    store.set_lifecycle(done, "done")
+    store.delete_session(gone)
+    strip = [tab(a), tab(gone), tab(theirs), tab(helper), tab(done), tab("never-was")]
+    got = dpost({"base": 0, "tabs": strip})
+    assert got["obj"] == {"ok": True, "version": 1, "tabs": [tab(a)]}
+    assert dget()["obj"] == {"version": 1, "tabs": [tab(a)]}
+
+
+def test_a_broken_file_reads_as_an_empty_strip(path):
+    path.write_text("{not json")
+    assert dget()["obj"] == {"version": 0, "tabs": []}
+    path.write_text(json.dumps({"version": 4, "tabs": "nope"}))
+    assert dget()["obj"] == {"version": 4, "tabs": []}
+
+
+def test_move_does_not_carry_the_strip():
+    from bridge import move
+    assert "tabs.json" not in move._STATE_FILES

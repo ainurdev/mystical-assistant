@@ -45,7 +45,7 @@ from bridge import (acp_agents, acp_setup, agents, attribution, browser, config,
                     pubsub, queue_manager, relevance, report, reports, rivendell,
                     rivendell_instances, rivendell_video, runner, selfupdate,
                     share,
-                    shell, skills, state, store, sysinfo, team, terminals, titler,
+                    shell, skills, state, store, sysinfo, tabs, team, terminals, titler,
                     usage, weather, workspaces, wsutil)
 from bridge.miniapp.server import (_SERVABLE, _pre_title, _qs_int, _save_images,
                                    _session_brief,
@@ -712,6 +712,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "no such logo"}, 404)
             # The name is the bytes' hash, so a logo never changes under it.
             return self._send_image(*got, "public, max-age=31536000, immutable")
+        if path == "/local/tabs":
+            # The Main area's Tab strip, one for the Install (bridge/tabs.py).
+            return self._json(tabs.listing(_chat()))
         if path == "/local/workspaces":
             # The sidebar's workspaces and which projects each holds (bridge/workspaces.py).
             return self._json(workspaces.listing())
@@ -2369,6 +2372,14 @@ class Handler(BaseHTTPRequestHandler):
             # store and starts/stops/rewires to match.
             rivendell.reconfigure()
             return self._json({"ok": True, "instance": inst})
+        if path == "/local/tabs":
+            # A window changed the strip: the whole strip, on the version it read.
+            try:
+                return self._json(tabs.save(body.get("base"), body.get("tabs"), _chat()))
+            except tabs.Stale as e:
+                return self._json({"error": str(e), **e.current}, 409)
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
         if path == "/local/workspaces/prefs":
             # A window switched workspace, or the switch's look changed.
             try:

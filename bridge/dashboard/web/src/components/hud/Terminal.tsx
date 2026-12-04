@@ -725,7 +725,7 @@ export function Terminal({
         )}
         <button
           className="np-title-btn"
-          title={helperChat ? "a helper of this chat" : sessionId ? "session — rename, pin, move to a worktree…" : undefined}
+          title={helperChat ? "a helper of this chat" : sessionId ? "session — rename, star, move to a worktree…" : undefined}
           data-ctx-type={sessionId && !helperChat ? "session" : undefined}
           data-ctx-id={helperChat ? undefined : sessionId ?? undefined}
           data-ctx-label={selected?.title || undefined}

@@ -29,8 +29,12 @@ console.assert(main.commands().refetchInterval === false && rail.sysinfo().refet
 for (const [post, routes] of Object.entries(CHANGES))
   for (const r of routes) console.assert(reads().has(r), `${post} invalidates ${r}, which no read lists`);
 const LISTS = ["/local/sessions", "/local/running", "/local/history"];
-eq(changedBy("/local/sessions/abc/archive"), LISTS, "an archive changes the lists");
-eq(changedBy("/local/sessions/abc/retitle"), LISTS, "a rename");
+eq(changedBy("/local/sessions/abc/archive"), [...LISTS, "/local/tabs"], "an archive changes the lists and drops the tab");
+eq(changedBy("/local/sessions/abc/lifecycle"), [...LISTS, "/local/tabs"], "done, abandoned or backlog too");
+eq(changedBy("/local/sessions/abc/retitle"), [...LISTS, "/local/tabs"], "a rename");
+eq(changedBy("/local/tabs"), ["/local/tabs"], "a window saved the strip");
+console.assert(main.tabs().refetchInterval === 3000 && main.tabs().refetchIntervalInBackground === false,
+  "the strip polls about every three seconds while the page is shown, not while hidden");
 eq(changedBy("/local/run/j1/interrupt"), LISTS, "a stop");
 eq(changedBy("/local/run"), LISTS, "a send");
 eq(changedBy("/local/channel/send"), ["/local/channel", "/local/tree"], "a helper message changes its channel and the tree");

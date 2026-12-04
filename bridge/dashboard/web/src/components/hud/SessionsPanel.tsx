@@ -29,11 +29,11 @@ import { RivendellQueue } from "./RivendellQueue";
 import { NewSessionPop } from "./NewSessionPop";
 import { Spinner } from "../ui";
 import { keyAttrs, SHORTCUTS } from "../../lib/shortcuts";
+import { BUSY_NOW, resolve, rowView, SV, type LaneKey, type PromptFlag, type StateView, type TicketCount } from "../../lib/lanes";
 
-/** A prompt of yours that hasn't run yet, flagged on the session it belongs to:
- *  unsent text in the composer, a relevance check in flight, or a held card
- *  waiting on your answer. */
-export type PromptFlag = "draft" | "checking" | "held";
+// The lane rule (a session's state, as its row and its Tab show it) is lib/lanes.ts.
+export type { PromptFlag } from "../../lib/lanes";
+export { LANE_WORD, resolve } from "../../lib/lanes";
 
 // Flags render as quiet glyphs at the row's right edge, beside its state — a
 // chip would out-shout the state dot that the whole panel now leans on, and a
@@ -53,12 +53,12 @@ interface Props {
   status: Map<string, SessionStatus>;
   done: Set<string>; // finished a turn, not opened since
   flags: Map<string, PromptFlag>; // prompts of yours that haven't run yet
-  pins: Set<string>; // sessions you pinned — ranked first here and in the context menu
+  stars: Set<string>; // sessions you starred (★) — ranked first here and in the context menu
   selectedSessionId: string | null;
   /** First session list hasn't landed yet — the empty list means nothing yet. */
   booting?: boolean;
   activeProject: string | null;
-  onTogglePin: (id: string) => void;
+  onToggleStar: (id: string) => void;
   onSelectSession: (s: SessionBrief) => void;
   onAnalyze: (rel: string) => void;
   onNewSession: (rel: string, node?: { node: string; always: boolean }) => void;
@@ -203,9 +203,6 @@ function loadPrefs(): Prefs {
   } catch { return { mode: "attention", order: "recent", custom: [], shut: [] }; }
 }
 
-/** The six lanes ATTENTION sorts every session into. */
-type LaneKey = "ask" | "work" | "wait" | "parked" | "done" | "idle";
-
 const LANES: { k: LaneKey; label: string; tint: string }[] = [
   { k: "ask", label: "NEEDS YOU", tint: "var(--warn)" },
   { k: "work", label: "WORKING", tint: "var(--ok)" },
@@ -214,53 +211,6 @@ const LANES: { k: LaneKey; label: string; tint: string }[] = [
   { k: "done", label: "DONE — NOT OPENED", tint: "var(--acc)" },
   { k: "idle", label: "IDLE", tint: "var(--txd)" },
 ];
-
-// Server state → lane, dot colour, filled?, tooltip. The dot's grammar: filled
-// means the bridge holds a turn here — running, blocked on you, or parked until
-// it can resume; a ring is passive. Ring colour still tells idle (dim) from
-// live-elsewhere (info) — the lane collapses to five, the dot keeps the detail.
-// Parked wears info, not warn: nothing on it is yours to answer.
-const SV: Record<string, StateView> = {
-  working: { lane: "work", c: "var(--ok)", fill: true, t: "working now" },
-  checking: { lane: "work", c: "var(--ok)", fill: true, t: "checking your prompt against this session" },
-  awaiting: { lane: "ask", c: "var(--warn)", fill: true, t: "waiting on your answer" },
-  asking: { lane: "ask", c: "var(--warn)", fill: true, t: "asking you a question" },
-  live: { lane: "idle", c: "var(--info)", fill: false, t: "live in another window" },
-  parked: { lane: "parked", c: "var(--info)", fill: true, t: "parked — resumes on its own" },
-  waiting: { lane: "wait", c: "var(--purple)", fill: true, t: "waiting on another session — wakes when it finishes" },
-  // Answered, with background tasks still running in its process: the turn is
-  // done, so it rests (DONE when unopened); line 2's tag says what still runs.
-  background: { lane: "idle", c: "var(--txl)", fill: false, t: "answered — background tasks still running" },
-  // Stopped on credits_required: no reset fixes it, so it is yours, not parked.
-  credits: { lane: "ask", c: "var(--warn)", fill: true, t: "stopped — its login needs extra-usage credits", chip: "Credits" },
-  idle: { lane: "idle", c: "var(--txl)", fill: false, t: "idle" },
-};
-const SV_DONE = { lane: "done" as LaneKey, c: "var(--acc)", fill: false, t: "finished a turn — not opened yet" };
-
-const BUSY_NOW = ["working", "awaiting", "asking", "checking", "parked", "waiting", "credits"];
-
-type StateView = { lane: LaneKey; c: string; fill: boolean; t: string; chip?: string }; // chip: an ask's verb other than Answer
-
-/** A state's word where there is room for one (the composer's wait pill). */
-export const LANE_WORD: Record<LaneKey, string> = {
-  ask: "needs you", work: "working", wait: "waiting", parked: "parked", done: "idle", idle: "idle",
-};
-
-export function resolve(st: SessionStatus | undefined, isDone: boolean, flag?: PromptFlag): StateView {
-  // DONE (finished, unopened) outranks idle/live, but never a state it's in
-  // *now* — working, awaiting you, asking you, or having a prompt checked.
-  const state = st?.state ?? "idle";
-  const busy = BUSY_NOW.includes(state);
-  let v = isDone && !busy ? SV_DONE : SV[state] ?? SV.idle;
-  // The server knows when a parked turn comes back ("usage limit — resuming ~14:00").
-  if (state === "parked" && st?.label) v = { ...v, t: st.label };
-  if (state === "waiting" && st?.label) v = { ...v, t: st.then ? `${st.label} — then ${st.then}` : st.label };
-  // A held card is a session that wants you, whatever its runner state says —
-  // warn ring, not fill: nothing is running, a prompt of yours is parked on it.
-  if (flag === "held" && (v.lane === "idle" || v.lane === "done"))
-    v = { ...v, lane: "ask", c: "var(--warn)" };
-  return v;
-}
 
 /** What a WAITING row knows about the session it waits on: whether you are the
  *  one holding it up (its title is in the row's tooltip, from the state label). */
@@ -298,7 +248,7 @@ const ATTN: { k: LaneKey; c: string; say: (n: number) => string }[] = [
 ];
 
 function SessionRow({
-  s, i, on, v, st, flag, wait, shots, branch, pinned, showDot, showProj, detail, pulse, onPin, onAttach, tk,
+  s, i, on, v, st, flag, wait, shots, branch, starred, showDot, showProj, detail, pulse, onStar, onAttach, tk,
 }: {
   s: SessionBrief;
   tk?: { asks: number; done: number; total: number }; // a super session's tickets
@@ -310,12 +260,12 @@ function SessionRow({
   v: StateView;
   flag?: PromptFlag;
   branch: string;
-  pinned: boolean;
+  starred: boolean;
   showDot: boolean;  // PROJECTS rows carry the state dot; lane rows wear it as their left edge
   showProj: boolean; // lane rows name their project; PROJECTS rows sit under a header that already does
   detail: Detail;    // how much provenance the meta line prints
   pulse: boolean;    // a turn is in flight — the one state that earns motion
-  onPin: () => void;
+  onStar: () => void;
   onAttach: () => void;
 }) {
   const [hov, setHov] = useState(false);
@@ -484,18 +434,18 @@ function SessionRow({
       </div>
       {/* Before the state column, which theme rules know as `div:last-child`. */}
       {!one && tags}
-      {/* The pin leads: a row's first span is its title to the theme rules
+      {/* The star leads: a row's first span is its title to the theme rules
           (`.sessrow > div > span:first-child`), and nothing here is one. */}
       <div style={{ display: "flex", alignItems: "center", gap: 7, height: 18, fontSize: "var(--t10)", fontWeight: 600, lineHeight: 1,
                     color: "var(--txl)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
         <button
-          onClick={(e) => { e.stopPropagation(); onPin(); }}
-          title={pinned ? "unpin — stops holding the top of the list" : "pin to the top of the list"}
-          className="rowact" data-keep={pinned}
+          onClick={(e) => { e.stopPropagation(); onStar(); }}
+          title={starred ? "unstar — stops holding the top of the list" : "star to hold the top of the list"}
+          className="rowact" data-keep={starred}
           style={{ appearance: "none", cursor: "pointer", flex: "none", width: 11, border: 0, background: "transparent",
                    padding: 0, fontFamily: "inherit", fontSize: "var(--t10)", lineHeight: 1, textAlign: "center",
-                   color: pinned ? "var(--warn)" : "var(--txl)" }}
-        >{pinned ? "★" : "☆"}</button>
+                   color: starred ? "var(--warn)" : "var(--txl)" }}
+        >{starred ? "★" : "☆"}</button>
         {fv && (flag !== "held" || v.lane !== "ask") && <span title={fv.t} style={{ color: fv.c }}>{fv.l}</span>}
         {s.goal && (
           // Active goals pulse; a blocked one is the row that wants you.
@@ -675,8 +625,8 @@ export function SessionsPanel(props: Props) {
   });
   useTreeWant("sidebar", treeChats);
   const {
-    sessions, groups, hidden, show, onShow, status, done, flags, pins, selectedSessionId, activeProject, booting,
-    onTogglePin, onSelectSession, onNewSession, onWorktreeSession, onCreateProject, folded: asRail, onUnfold, devices, deviceFor,
+    sessions, groups, hidden, show, onShow, status, done, flags, stars, selectedSessionId, activeProject, booting,
+    onToggleStar, onSelectSession, onNewSession, onWorktreeSession, onCreateProject, folded: asRail, onUnfold, devices, deviceFor,
     workspace = "",
   } = props;
 
@@ -817,48 +767,31 @@ export function SessionsPanel(props: Props) {
   // The ranks on screen now, kept while the pointer is over the sidebar. A
   // session started since has none, so it ranks live: new ones still show.
   const hold = () => setHeld(new Map(sessions.map((s) => [s.id, rankOf(s)])));
-  // Pinned first, then most recent: at work, then your last prompt. Every list
-  // below slices this one, so a pin holds the top of its lane, its bucket, and
+  // Starred first, then most recent: at work, then your last prompt. Every list
+  // below slices this one, so a star holds the top of its lane, its bucket, and
   // its project's rows alike — and the search applied here reaches every mode
   // from one place.
   const sorted = [...sessions]
     .filter((s) => !sq || `${s.title ?? ""} ${branchFor(s)}`.toLowerCase().includes(sq))
     .sort((a, b) => {
       const x = rankOf(a), y = rankOf(b);
-      return Number(pins.has(b.id)) - Number(pins.has(a.id)) || Number(y.busy) - Number(x.busy) || y.asked - x.asked;
+      return Number(stars.has(b.id)) - Number(stars.has(a.id)) || Number(y.busy) - Number(x.busy) || y.asked - x.asked;
     });
 
   // One state resolution per session per render — lanes, dots and counts all
   // read this map so they can never disagree.
-  const views = new Map(sorted.map((s) => [s.id, resolve(status.get(s.id), done.has(s.id), flags.get(s.id))]));
-  // A super session works while any of its tickets does, and wants you when one asks, or
-  // while its set waits for Approve & build: that set has no ticket sessions yet. A ticket
-  // of yours has no session either, so it lifts the row by itself.
-  const tkOf = new Map<string, { asks: number; done: number; total: number }>();
+  const views = new Map<string, StateView>();
+  const tkOf = new Map<string, TicketCount>();
   for (const s of sorted) {
-    const kids = props.ticketKids?.get(s.id);
-    if (s.tickets?.status === "approve") {
-      const n = s.tickets.total;
-      if (views.get(s.id)?.lane !== "ask") views.set(s.id, { ...SV.asking, t: `${n} part${n === 1 ? " waits" : "s wait"} for your approval`, chip: "Approve" });
-      tkOf.set(s.id, { asks: 0, done: s.tickets.done, total: n });
-      continue;
-    }
-    const yours = s.tickets?.yours ?? [];
-    if (yours.length && views.get(s.id)?.lane !== "ask")
-      views.set(s.id, { ...SV.asking, t: `#${yours.join(" and #")} ${yours.length === 1 ? "is" : "are"} yours`, chip: "Go" });
-    if (!kids?.length) continue;
-    const kv = kids.map((k) => resolve(status.get(k.id), false, flags.get(k.id)));
-    const own = views.get(s.id) ?? SV.idle;
-    const asks = kv.filter((v) => v.lane === "ask").length;
-    if (asks && own.lane !== "ask") views.set(s.id, { ...SV.asking, t: `${asks} part${asks === 1 ? "" : "s"} asking you` });
-    else if (own.lane !== "ask" && own.lane !== "work" && kv.some((v) => v.lane === "work")) views.set(s.id, { ...SV.working, t: "its parts are working" });
-    tkOf.set(s.id, { asks, done: s.tickets?.done ?? 0, total: s.tickets?.total ?? kids.length });
+    const r = rowView(s, status, done, flags, props.ticketKids?.get(s.id));
+    views.set(s.id, r.v);
+    if (r.tk) tkOf.set(s.id, r.tk);
   }
   const laneOf = (s: SessionBrief) => views.get(s.id)?.lane ?? "idle";
-  // The open chat (a new one is empty until prompted), a pin, a draft and a
+  // The open chat (a new one is empty until prompted), a star, a draft and a
   // question waiting on you list whatever the filter says.
   const passes = (s: SessionBrief) =>
-    shows(show, s) || s.id === selectedSessionId || pins.has(s.id) || flags.has(s.id) || laneOf(s) === "ask";
+    shows(show, s) || s.id === selectedSessionId || stars.has(s.id) || flags.has(s.id) || laneOf(s) === "ask";
   // What HIDE and the filter leave in the sidebar: a session whose folder and
   // group (Rivendell jobs, Shared) are both shown, and that the filter lists.
   const listed = (s: SessionBrief) => !hidden[s.project] && !hidden[jobGroup(s)] && passes(s);
@@ -903,7 +836,7 @@ export function SessionsPanel(props: Props) {
       const min = i === 0 ? -1 : cuts[i - 1][0];
       const age = (s: SessionBrief) => now - at(s);
       const rows = mine.filter((s) => age(s) > min && age(s) <= max)
-        .sort((a, b) => Number(pins.has(b.id)) - Number(pins.has(a.id)) || at(b) - at(a));
+        .sort((a, b) => Number(stars.has(b.id)) - Number(stars.has(a.id)) || at(b) - at(a));
       return rows.length ? [{ label, tint: "var(--txd)", count: rows.length, pulse: false, rows, fold: "" }] : [];
     });
   }
@@ -957,7 +890,7 @@ export function SessionsPanel(props: Props) {
         : order === "custom" ? [...byRecent].sort((a, b) => rank(a.rel) - rank(b.rel))
           : [...byRecent]).sort((a, b) => last(a) - last(b));
   // A capped project lists every session that is doing something (WORK/WAIT/
-  // ASK/DONE), holding a prompt of yours, pinned, open right now, or holding
+  // ASK/DONE), holding a prompt of yours, starred, open right now, or holding
   // pictures you haven't opened (a folded row's tag is no tag) — hiding the
   // chat you are looking at reads as "it's gone". Only a project with none of
   // those falls back to its newest rows.
@@ -971,7 +904,7 @@ export function SessionsPanel(props: Props) {
   // an idle row made it "live" and shoved its sibling out of the list.
   const capped = (f: SessionBrief[]) => {
     const keep = new Set(f.slice(0, 2).map((s) => s.id));
-    return f.filter((s) => keep.has(s.id) || s.id === selectedSessionId || pins.has(s.id) || laneOf(s) !== "idle" || flags.has(s.id) || !!unseen.get(s.id));
+    return f.filter((s) => keep.has(s.id) || s.id === selectedSessionId || stars.has(s.id) || laneOf(s) !== "idle" || flags.has(s.id) || !!unseen.get(s.id));
   };
   // How many of a list's sessions sit in each lane, every session, not the
   // rows showing: a shut head's dots and amber wash, the rail's dots and New
@@ -1020,7 +953,7 @@ export function SessionsPanel(props: Props) {
       v={views.get(s.id) ?? SV.idle} st={status.get(s.id)} flag={flags.get(s.id)} wait={waitOf(s)} shots={unseen.get(s.id) ?? 0}
       pulse={(status.get(s.id)?.state ?? "idle") === "working"}
       branch={branchFor(s)}
-      pinned={pins.has(s.id)} onPin={() => onTogglePin(s.id)}
+      starred={stars.has(s.id)} onStar={() => onToggleStar(s.id)}
       onAttach={() => onSelectSession(s)} tk={tkOf.get(s.id)}
     />
     {detail.agents && <AgentTree chatId={s.id} selectedId={selectedSessionId} />}

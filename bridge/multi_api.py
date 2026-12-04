@@ -175,7 +175,16 @@ def get(path: str, qs: dict, chat_id: int) -> "tuple[dict, int] | None":
         return {"mode": chat_images.mode(), "shown": chat_images.shown()}, 200
     if path == "view-prefs":
         return saved_views.prefs(), 200
-    if path not in ("tree", "channel", "session/handoff", "session/brief", "project/helper",
+    if path == "session/brief":
+        # A helper is in no list, so opening one by id reads it here; so does a
+        # Tab whose session is too old for the list (TabStrip). Not experimental:
+        # it is one session of your own, as the list already shows the rest.
+        s = _owned(chat_id, _one(qs, "session"))
+        if not s:
+            return {"error": "not found"}, 404
+        from bridge.miniapp.server import _session_brief   # lazy: that server imports this
+        return {"session": _session_brief(s)}, 200
+    if path not in ("tree", "channel", "session/handoff", "project/helper",
                     "mcp-share", "skill-share", "agent-tools", "rules", "rules/log", "mystical-dir",
                     "mystical-dir/read", "chat-search", "chat-report", "hooks"):
         return None
@@ -195,13 +204,6 @@ def get(path: str, qs: dict, chat_id: int) -> "tuple[dict, int] | None":
         chat = _chat_of(s)
         return {**channel.view(chat), "chat": chat["id"], "main": agent_tree.main_row(chat),
                 "rows": agent_tree.tree(chat)}, 200
-    if path == "session/brief":
-        # A helper is in no list, so opening one by id reads it here.
-        s = _owned(chat_id, _one(qs, "session"))
-        if not s:
-            return {"error": "not found"}, 404
-        from bridge.miniapp.server import _session_brief   # lazy: that server imports this
-        return {"session": _session_brief(s)}, 200
     if path == "project/helper":
         return {"profile_id": project_config.helper(_one(qs, "project")) or ""}, 200
     if path == "session/handoff":

@@ -12,8 +12,9 @@
 
 const MAC_GLYPH: Record<string, string> = {
   Ctrl: "⌘", Control: "⌃", Alt: "⌥", Shift: "⇧", Enter: "↵", ArrowUp: "↑", ArrowDown: "↓",
+  PageUp: "⇞", PageDown: "⇟",
 };
-const WORD: Record<string, string> = { Control: "Ctrl", ArrowUp: "↑", ArrowDown: "↓" };
+const WORD: Record<string, string> = { Control: "Ctrl", ArrowUp: "↑", ArrowDown: "↓", PageUp: "PgUp", PageDown: "PgDn" };
 // Apple prints modifiers as ⌃⌥⇧⌘ whatever order they were pressed in.
 const MAC_ORDER = ["Control", "Alt", "Shift", "Ctrl"];
 
@@ -67,7 +68,7 @@ export interface Shortcut {
   keys: string;
   label: string;
   where: Where;
-  /** A browser tab keeps it for itself (⌃Tab, ⌘N): it works in Mystical.app / .exe only. */
+  /** A browser tab keeps it for itself (⌃Tab, ⌘N, ⌘W, ⌘⇧T, ⌃PgUp): it works in the app windows only. */
   app?: boolean;
 }
 
@@ -75,8 +76,12 @@ export const SHORTCUTS = {
   palette: { keys: "Ctrl+K", label: "Command palette", where: "Anywhere" },
   sheet: { keys: "Ctrl+/", label: "Keyboard shortcuts", where: "Anywhere" },
   needs: { keys: "Ctrl+J", label: "Next thing that needs you", where: "Anywhere" },
-  last: { keys: "Control+Tab", label: "Back to the last session", where: "Anywhere", app: true },
-  newSession: { keys: "Ctrl+N", label: "New session in this project", where: "Anywhere", app: true },
+  last: { keys: "Control+Tab", label: "Back to the last tab", where: "Anywhere", app: true },
+  prevTab: { keys: "Control+PageUp", label: "Previous tab", where: "Anywhere", app: true },
+  nextTab: { keys: "Control+PageDown", label: "Next tab", where: "Anywhere", app: true },
+  closeTab: { keys: "Ctrl+W", label: "Close the tab", where: "Anywhere", app: true },
+  reopenTab: { keys: "Ctrl+Shift+T", label: "Reopen the last closed tab", where: "Anywhere", app: true },
+  newSession: { keys: "Ctrl+N", label: "New session in a new tab, in this project", where: "Anywhere", app: true },
   sidebar: { keys: "Ctrl+B", label: "Fold the sidebar", where: "Anywhere" },
   panel: { keys: "Ctrl+Alt+B", label: "Fold the right panel", where: "Anywhere" },
   rail: { keys: "Alt+1…9", label: "A right-rail tab", where: "Anywhere" },

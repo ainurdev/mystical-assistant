@@ -5,7 +5,7 @@ import { api, type DevServerInfo, type GitCommit, type GitStatus,
 import { localRows, mergeable, mergeClause } from "../lib/freshlocal";
 import { hairline } from "../lib/shell";
 import { ago } from "../lib/surfaces";
-import { LANE_WORD, resolve } from "./hud/SessionsPanel";
+import { LANE_WORD, resolve } from "../lib/lanes";
 
 /** The fresh-session screen's one instrument: where this project stands, and
  *  what is open off its default branch.

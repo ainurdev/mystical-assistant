@@ -199,8 +199,8 @@ export function normalizeTab(t: string | undefined): { tab: Tab | undefined; sec
 // `lede` is the page head's one line (2026-11-06, LIVE RAIL): `about` ran two or three
 // lines on every page and pushed its first block below the fold; it now waits behind the ⓘ.
 const TABS: { key: Tab; label: string; hint: string; lede: string; about: string; icon: LucideIcon; group: string }[] = [
-  { key: "appearance", label: "APPEARANCE", hint: "theme · type", lede: "How the dashboard looks: theme, typeface, size.", icon: Palette, group: "THE HUD",
-    about: "How the dashboard looks: its theme and colour, its typeface and size." },
+  { key: "appearance", label: "APPEARANCE", hint: "theme · type", lede: "How the dashboard looks: theme, tabs, typeface, size.", icon: Palette, group: "THE HUD",
+    about: "How the dashboard looks: its theme and colour, the look of its tabs, its typeface and size." },
   { key: "transcript", label: "TRANSCRIPT", hint: "how a session draws", lede: "How a session reads, and what shows while it works.", icon: ScrollText, group: "THE HUD",
     about: "How a session reads: the chat layout, the composer's send key, the ground every turn is drawn on, whether results start open, and what shows while it works." },
   { key: "notifications", label: "NOTIFY", hint: "events · quiet · sound", lede: "What interrupts you, and where.", icon: Bell, group: "THE HUD",
@@ -269,6 +269,7 @@ const INDEX: { tab: Tab; sec: string; terms: string }[] = [
   { tab: "nodes", sec: "FIND NODES", terms: "discover find scan pair node address mdns tailscale" },
   { tab: "appearance", sec: "THEME", terms: "colour color palette scheme aurora claude flint phosphor dark light day bright" },
   { tab: "appearance", sec: "CRT EFFECTS", terms: "scanlines scan sweep text glow bloom raster" },
+  { tab: "appearance", sec: "TAB STRIP", terms: "tab strip tabs look joined cards bare open sessions row main area" },
   { tab: "appearance", sec: "TYPE", terms: "font typeface monospace family text size zoom bigger smaller scale px auto base preview" },
   { tab: "appearance", sec: "CLOCK & WEATHER", terms: "clock time format 12h 24h am pm almanac calendar weather city location place celsius fahrenheit units temperature world clock time zone timezone header pin" },
   { tab: "appearance", sec: "LOADING SCREEN", terms: "loading screen boot intro splash startup restart scene emblem gandalf balrog you shall not pass khazad-dum bridge durin door moria mellon speak friend enter shuffle random lord of the rings lotr middle-earth" },
@@ -5127,6 +5128,26 @@ export function SettingsModal(props: SettingsModalProps) {
                     <CrtToggles settings={settings} onToggle={onToggle} />
                   </Section>
                 )}
+
+                {/* The Main area's Tab strip (TabStrip.tsx): its look is
+                    drawn from the theme, so it holds in every one. */}
+                <Section
+                  title="TAB STRIP"
+                  top
+                  info="The row of open sessions over the chat. JOINED makes the open tab and the chat below it one shape. CARDS sets every tab on a card of its own, the open one lit with your colour. BARE has no surfaces at all: only type and the ring, the open tab bright over a line in your colour."
+                >
+                  <div style={CARD}>
+                    <Row first label="LOOK" desc="how the tabs over the chat are drawn">
+                      <div style={{ width: 300 }}>
+                        <Segmented
+                          options={[{ label: "JOINED", value: "joined" }, { label: "CARDS", value: "cards" }, { label: "BARE", value: "bare" }]}
+                          value={settings.strip}
+                          onPick={(strip) => onPatch({ strip })}
+                        />
+                      </div>
+                    </Row>
+                  </div>
+                </Section>
 
                 {/* One block, not two: a section heading and a fold-out
                     paragraph each, for one control each, spent more of the tab

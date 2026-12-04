@@ -85,7 +85,7 @@ import { useAiFeatures } from "./lib/ai";
 import { carryPresets } from "./lib/flowruns";
 import { changeFlows } from "./lib/flowsettings";
 import { useIntegrations } from "./lib/integrations";
-import { useSessionPins, useStickyObj, useStickySet } from "./lib/prefs";
+import { useSessionStars, useStickyObj, useStickySet } from "./lib/prefs";
 import { SHOW_ALL, shows } from "./lib/sessionfilter";
 import type { Show } from "./lib/sessionfilter";
 import { nearBottom, stickOnResize, stickToBottom } from "./lib/stick";
@@ -182,6 +182,10 @@ import { lastCheckOf } from "./lib/kinds";
 import { markStartup } from "./lib/reports";
 import { Spinner } from "./components/ui";
 import { useStableFn } from "./lib/stablefn";
+import { boardIn, chatIn, closeAll, closeOthers, closeRight, closeTab, dropPlace, forward, hasTab, isDriven, landing, lastTab, neighbour, noteClosed, notePlace, noteShown, moveBefore, openShown, pinTab, prune, putBack, reopen, tabOf, unpinTab, isLive, type Tab, type TabOp } from "./lib/maintabs";
+import { changeTabs, closedTabs, seenTabs, setClosedTabs, setSeenTabs, setTabPlaces, tabPlaces, tabsNow, useMainTabs, useTabBriefs, useTabPlaces } from "./lib/maintabsstore";
+import { rowView } from "./lib/lanes";
+import { TabStrip } from "./components/hud/TabStrip";
 
 
 // One size for every right-rail icon — the rail's buttons are 38px. At 15px
@@ -345,11 +349,11 @@ export function App() {
   const plugins = useIntegrations();
   const [statusMap, setStatusMap] = useState<Map<string, SessionStatus>>(new Map());
   const [doneIds, setDoneIds] = useState<Set<string>>(loadDone);
-  const [pins, togglePin] = useSessionPins();
+  const [stars, toggleStar] = useSessionStars();
   // The sidebar's filter, owned here because the workspace switch counts by it too.
   const [showKinds, setShowKinds] = useStickyObj<Show>("hud-sessions-show", SHOW_ALL);
   // Owned here because the LEARN tab's badge counts what the LEARN panel marks —
-  // two copies of the read set would drift apart (same reason as pins).
+  // two copies of the read set would drift apart (same reason as stars).
   const [lessonsRead, setLessonsRead] = useStickySet(READ_KEY);
   const [gitBadges, setGitBadges] = useState<Map<string, GitBadge>>(new Map());
   // Bumped by the GIT tab's ops (commit, push, fetch) — a 10s poll is too slow to watch a row you
@@ -517,12 +521,6 @@ export function App() {
   // a send() awaiting its relevance check must know whether you're still here.
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
-  // ⌃Tab's way back: the last two sessions opened, newest first. A fresh screen
-  // in between isn't one, so A → B → fresh → B still goes back to A.
-  const recent = useRef<string[]>([]);
-  if (sessionId && sessionId !== recent.current[0]) {
-    recent.current = [sessionId, ...recent.current.filter((x) => x !== sessionId)].slice(0, 2);
-  }
   // NEEDS YOU as the last poll had it, newest first, for ⌘J.
   const needsRef = useRef<Need[]>([]);
   // A pick: shown now, remembered as this browser's default, and saved to the
@@ -570,13 +568,17 @@ export function App() {
   const multiOn = experimental.enabled;
   // The design-chat view: the chat beside a board. Left panes step aside, the transcript and the
   // composer stay exactly where they are, so a turn in progress carries on. ?design= opens it.
-  const [designBoard, setDesignBoard] = useState<string | null>(() => new URLSearchParams(location.search).get("design"));
+  // The board belongs to the tab it opened in (lib/maintabs TabPlace, this window's own):
+  // it hides when you switch away and comes back with the tab. `looseBoard` is one just
+  // asked for (?design=, the event), held until the open chat's tab is known to take it.
+  const [looseBoard, setLooseBoard] = useState<string | null>(() => new URLSearchParams(location.search).get("design"));
+  const places = useTabPlaces();
   const [designChat, setDesignChat] = useState(() => {
     const saved = Number(localStorage.getItem("design-chat-width"));
     return saved >= 320 ? saved : 480;
   });
   useEffect(() => {
-    const open = (e: Event) => setDesignBoard((e as CustomEvent<{ board: string }>).detail.board);
+    const open = (e: Event) => setLooseBoard((e as CustomEvent<{ board: string }>).detail.board);
     window.addEventListener("mystical:design", open);
     return () => window.removeEventListener("mystical:design", open);
   }, []);
@@ -592,12 +594,29 @@ export function App() {
     bar.addEventListener("pointermove", move);
     bar.addEventListener("pointerup", up);
   };
-  const inDesign = multiOn && !!designBoard;
   const openHelper = useHelperBrief(sessionId, sessions, multiOn);
   const selected = sessions.find((s) => s.id === sessionId) ?? openHelper;
+  const placeTab = selected && selected.id === sessionId ? tabOf(selected) : null;   // never a brief still in for the last chat
+  const designBoard = placeTab ? boardIn(places, placeTab) ?? looseBoard : looseBoard;
+  const inDesign = multiOn && !!designBoard;
+  useEffect(() => {
+    if (!placeTab || !looseBoard) return;
+    setTabPlaces(notePlace(tabPlaces(), placeTab, { board: looseBoard }));
+    setLooseBoard(null);
+  }, [placeTab, looseBoard]);
+  // The chat each tab last showed (its own, or a helper's), so it comes back with the tab.
+  useEffect(() => {
+    if (placeTab && sessionId) setTabPlaces(notePlace(tabPlaces(), placeTab, { chat: sessionId }));
+  }, [placeTab, sessionId]);
+  const closeBoard = () => {
+    if (placeTab) setTabPlaces(notePlace(tabPlaces(), placeTab, { board: null }));
+    setLooseBoard(null);
+  };
   const chatId = selected?.parent_session ?? sessionId;
   useTreeWant("open", chatId ? [chatId] : [], true);
-  const briefOf = (id: string) => sessions.find((s) => s.id === id) ?? (openHelper?.id === id ? openHelper : undefined);
+  // A Tab whose session is too old for the list reads its own brief (TabStrip).
+  const tabBriefs = useTabBriefs(booted ? sessions : null);
+  const briefOf = (id: string) => sessions.find((s) => s.id === id) ?? (openHelper?.id === id ? openHelper : undefined) ?? tabBriefs.get(id) ?? undefined;
   // The profile picker's provider change, waiting on its dialog (SwitchDialog).
   const [switching, setSwitching] = useState<{ sid: string; pid: string; preview: HandoffPreview } | null>(null);
   // The open session runs on another agent: its pickers are that agent's own
@@ -939,6 +958,102 @@ export function App() {
     };
   });
 
+  // The Main area's Tab strip (lib/maintabs, ADR 0008): the bridge keeps one for
+  // the Install, and this window shows one of its tabs, its address. Every way
+  // the window's place becomes a session (the sidebar, ⌘K, a notification,
+  // WAITING ON YOU, a link, back and forward, the boot's reopen, a new session)
+  // ends in setSessionId, so the one point that opens a tab is the session on
+  // screen changing, below: there is no caller to forget.
+  const mainTabs = useMainTabs();
+  const drivenPage = useMemo(isDriven, []);
+  // The tab the chat on screen lives in, known once its brief is: a Helper's is its session's.
+  const tabFor = selected ? tabOf(selected) : null;
+  const tabBrief = tabFor ? briefOf(tabFor) : undefined;
+  // A hidden session (archived, done: opened from HISTORY) shows loose, without a tab.
+  const tabLive = isLive(tabBrief);
+  // The tab this window showed last: a new tab opens right after it.
+  const shownTab = useRef<string | null>(null);
+  useEffect(() => {
+    if (!tabFor || !tabLive) return;
+    const after = shownTab.current;
+    shownTab.current = tabFor;
+    setSeenTabs(noteShown(seenTabs(), tabFor));   // ⌃Tab's way back, this window's own
+    if (!hasTab(tabsNow().tabs, tabFor)) changeTabs((t) => openShown(t, tabFor, tabLive, after));
+  }, [tabFor, tabLive]);
+  // The strip as drawn: the bridge prunes a tab whose session left, and this
+  // drops it at once from a window whose list already says so. Before the
+  // first list, every tab draws from this browser's copy.
+  const stripTabs = useMemo(() => prune(mainTabs.strip.tabs, (id) => {
+    const b = briefOf(id);
+    // No brief: before the list, or while its own brief is still being read, it draws.
+    return b ? !b.archived && !b.lifecycle : !booted || !tabBriefs.has(id);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- briefOf reads sessions, openHelper and tabBriefs
+  }), [mainTabs.strip, sessions, openHelper, booted, tabBriefs]);
+  const openTabId = tabFor && hasTab(stripTabs, tabFor) ? tabFor : null;
+
+  /** Bring a tab forward: what opening its session from the sidebar does (the
+   *  scroll it was left at, its done mark cleared, the bridge's project, its
+   *  workspace in the sidebar). */
+  function showTab(id: string) {
+    toChat();
+    // The chat the tab last showed in this window: its own, or one of its helpers'.
+    const want = chatIn(tabPlaces(), id);
+    if (want === sessionIdRef.current) return;
+    const s = briefOf(id);
+    if (want !== id) {
+      openSession(want);
+      if (s && s.project !== activeProject && !isReadOnly(s.origin)) selectProjectBg(s.project);
+    } else if (s) selectSession(s); else openSession(id);
+  }
+  /** × on a tab (and a middle-click, Ctrl+W, its menu's Close). Closing the one
+   *  on screen brings its right neighbour forward, else its left; closing the
+   *  last shows the new-session screen in its project. */
+  function closeMainTab(id: string, tabs: Tab[] = stripTabs) {
+    closeMainTabs((t) => closeTab(t, id), tabs);
+  }
+  /** A close of one tab or many (the tab menu's Close others, Close to the
+   *  right, Close all tabs: lib/maintabs, which keep pinned tabs). Each tab that
+   *  goes is noted on this window's closed list, right to left, so Ctrl+Shift+T
+   *  brings them back left to right, each at its old index. When the open tab
+   *  goes, the nearest survivor to its right comes forward, else the last one,
+   *  else the new-session screen in its project. */
+  function closeMainTabs(op: TabOp, tabs: Tab[] = stripTabs) {
+    const rest = op(tabs);
+    const gone = tabs.filter((t) => !hasTab(rest, t.session)).map((t) => t.session);
+    if (!gone.length) return;
+    let closed = closedTabs(), cur = tabs, places = tabPlaces();
+    for (const id of [...gone].reverse()) {
+      closed = noteClosed(closed, cur, id);     // for Ctrl+Shift+T, this window's own
+      cur = closeTab(cur, id);
+      places = dropPlace(places, id);           // a closed tab forgets its helper and board
+    }
+    setClosedTabs(closed);
+    changeTabs(op);
+    setTabPlaces(places);
+    if (!tabFor || !gone.includes(tabFor)) return;
+    const next = forward(tabs, tabFor, rest);
+    shownTab.current = next;
+    if (next) showTab(next);
+    else openBlank(briefOf(tabFor)?.project ?? undefined);
+  }
+  /** + and Ctrl+N: a new session in the open tab's project, in a tab of its own after this one. */
+  function newTabSession() {
+    const p = (selected?.parent_session && !selected.project ? null : selected?.project) ?? activeProject;
+    if (p) void newSession(p);
+  }
+  /** Ctrl+Shift+T: this window's newest closed tab back in its old place, with
+   *  its pin; one whose session has since left (archived, finished, deleted) is skipped. */
+  function reopenMainTab() {
+    const { tab, closed } = reopen(stripTabs, closedTabs(), (id) => {
+      const b = briefOf(id);
+      return !!b && !b.archived && !b.lifecycle && !b.parent_session;
+    });
+    setClosedTabs(closed);
+    if (!tab) return;
+    changeTabs((t) => putBack(t, tab));
+    showTab(tab.session);
+  }
+
   // The native app mirrors the page title into the window's (and so ⌘-Tab and
   // Mission Control, the taskbar and Alt-Tab): the open session when SESSION IN
   // THE TITLE is on, else the app's name. A browser tab keeps index.html's title.
@@ -958,7 +1073,7 @@ export function App() {
     const bar = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--mac-titlebar")) || 0;
     const down = (e: MouseEvent) => {
       if (e.button !== 0 || e.clientY > bar) return;
-      if ((e.target as Element).closest("button,a,input,textarea,select,[role=button],[contenteditable],.mscroll")) return;
+      if ((e.target as Element).closest("button,a,input,textarea,select,[role=button],[role=tab],[contenteditable],.mscroll")) return;
       macDrag();
     };
     window.addEventListener("mousedown", down);
@@ -1070,6 +1185,28 @@ export function App() {
     });
     markBoot("sessions", "ok", bootCount(list.length, "CHAT"));
   }, [sessionsQ.data, sessionsQ.status, markBoot]);
+  // The open tab's session finished somewhere else (another window, Telegram, an
+  // agent): the bridge drops its tab, and this window brings the neighbour
+  // forward the way a close does (right, else left, else the new-session
+  // screen), from the strip the tab was last seen in. A tab another window
+  // closed by hand leaves its live session on screen, loose.
+  const heldTab = useRef<{ id: string; tabs: Tab[] } | null>(null);
+  useEffect(() => {
+    const tabs = mainTabs.strip.tabs;
+    if (!tabFor) { heldTab.current = null; return; }
+    if (hasTab(tabs, tabFor)) { heldTab.current = { id: tabFor, tabs }; return; }
+    const held = heldTab.current;
+    if (held?.id !== tabFor) return;
+    const list = sessionsQ.data?.sessions;
+    // Still live: closed by hand, or the list hasn't caught up yet (its next poll runs this again).
+    if (!list || isLive(list.find((x) => x.id === tabFor))) return;
+    heldTab.current = null;
+    const next = forward(held.tabs, tabFor, tabs);
+    shownTab.current = next;
+    if (next) showTab(next);
+    else openBlank(briefOf(tabFor)?.project ?? undefined);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- showTab, openBlank and briefOf read this render
+  }, [mainTabs.strip, sessionsQ.data, tabFor]);
   /** Read the list again now (after a change), and answer with it. */
   const loadSessions = useCallback(async () => {
     await reread(main.sessions().queryKey);
@@ -1081,7 +1218,8 @@ export function App() {
   const listed = sessionsQ.status !== "pending";
   const askedAtLoad = useRef(place.kind === "session" ? place.id : null);
   useEffect(() => {
-    if (!listed) return;
+    // #/ lands on a tab: wait for the strip's first answer too (or its failure, an older bridge).
+    if (!listed || !mainTabs.settled) return;
     const ss = queryClient.getQueryData(main.sessions().queryKey)?.sessions ?? [];
     {
       if (!sessionId) {
@@ -1098,8 +1236,14 @@ export function App() {
         const asked = askedAtLoad.current;
         // Kept while the list is empty (a failed first answer): the next run still opens it.
         if (ss.length) askedAtLoad.current = null;
-        const was = ss.find((s) => s.id === asked) ?? ss.find((s) => s.id === lastOpen())
-          ?? ss.find((s) => s.project === projectRel) ?? ss[0];
+        // Else the strip's (lib/maintabs landing): the last tab this browser
+        // showed, else the first tab, else the new-session screen. A strip the
+        // bridge never saved (version 0, empty: the first load after tabs
+        // came) takes the chat you had open, as before, and it gets the first tab.
+        const strip = tabsNow();
+        const live = prune(strip.tabs, (id) => ss.some((s) => s.id === id && !s.archived && !s.lifecycle));
+        const lands = strip.version === 0 && !strip.tabs.length ? lastOpen() : landing(live, lastOpen());
+        const was = ss.find((s) => s.id === asked) ?? ss.find((s) => s.id === lands);
         // Reopening what you had open keeps the workspace you picked last; a
         // URL that names a session brings that session's workspace.
         if (was) {
@@ -1118,7 +1262,7 @@ export function App() {
     }
   // The list's own answers don't re-run it: only the first, a session closing, or the project moving.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listed, projectRel, sessionId, markBoot]);
+  }, [listed, mainTabs.settled, projectRel, sessionId, markBoot]);
 
   // The open session is the URL: opening one adds a history entry. One that
   // follows no session (the load, the fresh screen, an archived chat's successor)
@@ -1769,12 +1913,14 @@ export function App() {
     }
     if (covered()) return;
     if (pressed(c, SHORTCUTS.needs.keys)) return act(jumpToNeeds);
-    if (pressed(c, SHORTCUTS.last.keys)) return act(() => {
-      // From a session: the one before it. From a fresh screen: the one you just left.
-      const s = sessions.find((x) => x.id === recent.current[sessionId ? 1 : 0]);
-      if (s) selectSession(s);
-    });
-    if (pressed(c, SHORTCUTS.newSession.keys)) return act(() => { if (activeProject) void newSession(activeProject); });
+    // The tab keys (lib/maintabs): the app windows get them; a browser tab keeps them.
+    const go = (id: string | null) => { if (id) showTab(id); };
+    if (pressed(c, SHORTCUTS.last.keys)) return act(() => go(lastTab(stripTabs, seenTabs(), openTabId)));
+    if (pressed(c, SHORTCUTS.prevTab.keys)) return act(() => go(neighbour(stripTabs, openTabId, -1)));
+    if (pressed(c, SHORTCUTS.nextTab.keys)) return act(() => go(neighbour(stripTabs, openTabId, 1)));
+    if (pressed(c, SHORTCUTS.closeTab.keys)) return act(() => { if (openTabId) closeMainTab(openTabId); });
+    if (pressed(c, SHORTCUTS.reopenTab.keys)) return act(reopenMainTab);
+    if (pressed(c, SHORTCUTS.newSession.keys)) return act(newTabSession);
     if (pressed(c, SHORTCUTS.sidebar.keys)) return act(toggleLeft);
     if (pressed(c, SHORTCUTS.panel.keys)) return act(toggleRight);
     // ⌘1–9 and ⌘↵ go to the live Ask (ui/Keys useAskKeys); ⌘↵ only from the empty
@@ -2616,7 +2762,7 @@ export function App() {
   // unopened) and the ones running (WORK), so the switch can say a hidden one
   // wants you or is busy. Read-only runs and what you hid never count, as in the
   // sidebar's own lanes; nor does a finish the filter keeps out of them, unless
-  // a pin or a prompt of yours keeps it in.
+  // a star or a prompt of yours keeps it in.
   const wsNews = useMemo(() => {
     const m = new Map<string, WsNews>();
     for (const s of sessions) {
@@ -2624,7 +2770,7 @@ export function App() {
       const id = workspaceOf(ws.set, jobGroup(s));
       if (id === ws.cur) continue;
       const lane = resolve(statusMap.get(s.id), doneIds.has(s.id), promptFlags.get(s.id)).lane;
-      const listed = shows(showKinds, s) || pins.has(s.id) || promptFlags.has(s.id);
+      const listed = shows(showKinds, s) || stars.has(s.id) || promptFlags.has(s.id);
       const k = lane === "ask" ? "ask" : lane === "work" ? "work" : lane === "done" && listed ? "done" : null;
       if (!k) continue;
       const n = m.get(id) ?? { ask: 0, done: 0, work: 0 };
@@ -2632,7 +2778,7 @@ export function App() {
       m.set(id, n);
     }
     return m;
-  }, [sessions, ws, hiddenProjects, statusMap, doneIds, promptFlags, showKinds, pins]);
+  }, [sessions, ws, hiddenProjects, statusMap, doneIds, promptFlags, showKinds, stars]);
 
   // The open session's working tree — its worktree branch when it has one.
   // A helper whose chat isn't in the list has no project of its own to report.
@@ -3111,6 +3257,17 @@ export function App() {
     () => (settings.allModels ? modelOpts : latestPerFamily(modelOpts, model)),
     [modelOpts, settings.allModels, model],
   );
+  // What a Tab shows of its session without opening it (TabStrip): its state by
+  // the sidebar row's rule, and its model and mode as the composer would pick
+  // them (runPicks: its own, else its Profile's, else this device's).
+  const tabView = (s: SessionBrief) => rowView(s, statusMap, doneIds, promptFlags, ticketKids.get(s.id)).v;
+  const tabPicks = (s: SessionBrief) => {
+    if (s.agent && s.agent !== "claude") return { model: s.model || agentLabel(s.agent), perm: s.permission_mode || "" };
+    const r = runPicks(s, { model: settings.model, perm: settings.perm, effort: settings.effort },
+                       profiles?.profiles.find((p) => p.id === s.profile_id) ?? null);
+    const m = modelOptions(state?.models).find((o) => o.id === r.model);
+    return { model: m ? m.label.replace(/^Claude /, "") : r.model, perm: r.perm };
+  };
   // A pick the server's list doesn't offer (aliases while the Models API cache
   // is cold, full ids once it warms) moves to its family's model — on screen
   // only: neither the session nor settings is rewritten. Nothing snaps before
@@ -3268,9 +3425,31 @@ export function App() {
           onClick: () => patchSettings({ rightOrder: [], rightHidden: [], rightStart: "", railNames: true, railReadouts: true, railRules: true }) });
       items.push({ divider: true });   // the Dashboard ▸ tail that follows isn't part of LOOK
     }
+    if (ctxMenu.type === "tab") {
+      // The Tab strip's own menu (ticket 05): the bulk closes leave pinned tabs
+      // open, and dim rather than vanish when they'd close nothing.
+      const id = ctxMenu.id;
+      const tab = stripTabs.find((t) => t.session === id);
+      if (tab) {
+        const at = stripTabs.indexOf(tab);
+        const loose = (ts: Tab[]) => ts.some((t) => !t.pinned);
+        items.push(tab.pinned
+          ? { icon: "⚲", label: "Unpin tab", hint: "first of the unpinned", onClick: () => changeTabs((t) => unpinTab(t, id)) }
+          : { icon: "⚲", label: "Pin tab", hint: "leads the strip, stays on close all", onClick: () => changeTabs((t) => pinTab(t, id)) });
+        items.push({ divider: true },
+          { icon: "×", label: "Close", hint: id === tabFor ? SHORTCUTS.closeTab.keys : undefined, onClick: () => closeMainTab(id) },
+          { icon: "⊟", label: "Close others", disabled: !loose(stripTabs.filter((t) => t.session !== id)),
+            onClick: () => closeMainTabs((t) => closeOthers(t, id)) },
+          { icon: "⇥", label: "Close to the right", disabled: !loose(stripTabs.slice(at + 1)),
+            onClick: () => closeMainTabs((t) => closeRight(t, id)) },
+          { icon: "⊠", label: "Close all tabs", hint: loose(stripTabs) && stripTabs.some((t) => t.pinned) ? "pinned stay" : undefined,
+            disabled: !loose(stripTabs), onClick: () => closeMainTabs(closeAll) },
+          { divider: true });
+      }
+    }
     if (ctxMenu.type === "session") {
       const s = sessions.find((x) => x.id === ctxMenu.id);
-      const pinned = pins.has(ctxMenu.id);
+      const starred = stars.has(ctxMenu.id);
       // One exit, not a taxonomy — done/backlog sounded useful and weren't, so
       // a single Abandon replaces the lifecycle submenu. Its flip side shows
       // only for a hidden row (seeded back into `sessions` by openFromHistory).
@@ -3291,8 +3470,8 @@ export function App() {
         : { icon: "↺", label: "Reopen session",
             hint: "unhide — back in the sidebar, untagged",
             onClick: () => void setLifecycle(ctxMenu.id, null) });
-      items.push({ icon: pinned ? "★" : "☆", label: pinned ? "Unpin session" : "Pin session",
-        hint: "TOP", onClick: () => togglePin(ctxMenu.id) });
+      items.push({ icon: starred ? "★" : "☆", label: starred ? "Unstar session" : "Star session",
+        hint: "TOP", onClick: () => toggleStar(ctxMenu.id) });
       if (!readOnly) items.push({ icon: "✎", label: "Rename session…",
         hint: "your own name for it",
         onClick: () => void renameSession(ctxMenu.id, s?.title ?? "") });
@@ -3503,9 +3682,9 @@ export function App() {
       items.push({ divider: true }, { icon: "⌾", label: "Browser", children: nativeCtx.page });
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctxMenu, nativeCtx, sessions, turns, pins, analyzeProject, activeProject, selected, relocTargets, ai, plugins, hiddenProjects,
+  }, [ctxMenu, nativeCtx, sessions, turns, stars, analyzeProject, activeProject, selected, relocTargets, ai, plugins, hiddenProjects,
       settings.rightHidden, settings.rightOrder, settings.rightStart, settings.railNames, settings.railReadouts, settings.railRules,
-      settings.rightTab, railKeys]);
+      settings.rightTab, railKeys, stripTabs, tabFor]);
 
   /** Your own name for a session. */
   async function renameSession(id: string, current: string) {
@@ -3624,13 +3803,20 @@ export function App() {
     void api.setSessionTools(id, rules).then(() => void loadSessions()).catch(() => void loadSessions());
   }
 
-  // MERGED ▸ ARCHIVE SESSION (PrChip). Unlike setLifecycle this keeps the
-  // chat on the session: the popover's REMOVE WORKTREE is the other half of
-  // the cleanup, and loadSessions keeps the open session listed until you
-  // leave it.
+  /** A session just left the active list (archived, done, abandoned, backlog):
+   *  its tab goes through the close path, now, in this window (the bridge drops
+   *  it too, for the others). On screen, the neighbour comes forward. */
+  function letGo(id: string) {
+    closeMainTab(id);
+    if (sessionIdRef.current === id && tabFor !== id) setSessionId(null);
+  }
+
+  // MERGED ▸ ARCHIVE SESSION (PrChip). Its tab goes like any other's: PrChip's
+  // "Remove its worktree too" (ticket 03) is the rest of the cleanup.
   async function archiveOpen(id: string) {
     try {
       await api.archiveSession(id);
+      letGo(id);
       await loadSessions();
       notify("info", "Archived. HISTORY keeps it.");
     } catch (e) { notify("error", (e as Error).message); }
@@ -3639,8 +3825,9 @@ export function App() {
   async function setLifecycle(id: string, state: Lifecycle | null) {
     try {
       await api.setLifecycle(id, state);
-      // Only let go of the session if it just left the active list.
-      if (state !== null && sessionId === id) setSessionId(null);
+      // Only let go of the session if it just left the active list. Un-archiving
+      // (null) adds no tab: it gets one when you open it.
+      if (state !== null) letGo(id);
       await loadSessions();
     } catch { /* ignore */ }
   }
@@ -3716,10 +3903,10 @@ export function App() {
                   folded={!settings.leftOpen} onUnfold={() => patchSettings({ leftOpen: true })} workspace={ws.cur}
                   sessions={sidebarSessions} ticketKids={ticketKids} groups={visibleGroups} hidden={hiddenProjects} status={statusMap} done={doneIds}
                   show={showKinds} onShow={setShowKinds}
-                  flags={promptFlags} pins={pins}
+                  flags={promptFlags} stars={stars}
                   selectedSessionId={sessionId} booting={!booted}
                   activeProject={activeProject}
-                  onTogglePin={togglePin}
+                  onToggleStar={toggleStar}
                   onSelectSession={(s) => void selectSession(s)}
                   onAnalyze={(rel) => openAnalyze(rel)}
                   onNewSession={(rel, node) => void newSession(rel, undefined, undefined, undefined, undefined, node)}
@@ -3729,7 +3916,12 @@ export function App() {
                 />
               </div>
 
-              {/* CENTER */}
+              {/* CENTER: the Main area, its Tab strip over the open tab's box, in
+                  the look Settings ▸ Appearance picked (index.css .mainarea[data-look]). */}
+              <div className="mainarea" data-look={settings.strip}>
+              <TabStrip tabs={stripTabs} open={openTabId} briefOf={briefOf} viewOf={tabView} picksOf={tabPicks} keep={!drivenPage}
+                onShow={showTab} onClose={(id) => closeMainTab(id)} onNew={newTabSession}
+                onMove={(id, before) => changeTabs((t) => moveBefore(t, id, before))} />
               <Terminal
                 view={view} onView={setView} selected={selected} sessionId={sessionId} activeProject={blankIn ?? activeProject}
                 // "Your N turns" only on your own session sent back: anywhere else the hop's `from` is the sender's word.
@@ -3913,6 +4105,7 @@ export function App() {
                   </>
                 )}
               />
+              </div>
 
               {/* RIGHT — activity bar of icons; clicking the active one collapses
                   the body and unmounts the panel (which stops its polling). The
@@ -3921,7 +4114,7 @@ export function App() {
               {inDesign && designBoard ? (
                 <>
                   <div className="dg-resize" role="separator" aria-orientation="vertical" aria-label="Resize the chat" onPointerDown={resizeDesign} />
-                  <DesignPane key={designBoard} board={designBoard} onClose={() => setDesignBoard(null)}
+                  <DesignPane key={designBoard} board={designBoard} onClose={closeBoard}
                     chrome={isLinuxApp() ? <LinuxClose /> : undefined}
                     // Into the running turn when there is one, the way the composer's SEND does.
                     // A question waiting on you is answered by your feedback: the card goes, and the agent
@@ -3941,7 +4134,7 @@ export function App() {
                 // nothing inside slides or reflows. Only then — the strip's
                 // popovers hang past this column at rest, so it can't clip always.
                 ...(rightMoving && { gridTemplateColumns: `calc(${rightBodyW} + var(--rail-w))`, justifyContent: "end", overflow: "hidden" }) }}>
-                <RightCap onOpenSettings={() => setSettingsOpen(true)} railTop={isLinuxApp() ? <LinuxClose /> : undefined} sky={homeOpen ? <HomeSky sky={homeSky} top={0} /> : undefined}>
+                <RightCap onOpenSettings={() => setSettingsOpen(true)} railTop={isLinuxApp() ? <LinuxClose /> : undefined} sky={homeOpen ? <HomeSky sky={homeSky} /> : undefined}>
                   {rightShown && strip}
                 </RightCap>
                 <RightPanel

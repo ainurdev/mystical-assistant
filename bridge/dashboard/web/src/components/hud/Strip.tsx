@@ -32,9 +32,11 @@ import { keyAttrs, SHORTCUTS } from "../../lib/shortcuts";
  * Collapsed, the right column is the rail (--rail-w), too narrow for the cluster,
  * so App hands it to the chat header instead (Terminal's `chrome`). */
 
-// The chat header's 40px row plus its 1px rule, so a cap's bottom line sits
-// level with the header's (border-box: the border is inside the height).
-export const CAP_H = 41;
+// A cap is 41px with its 1px rule (border-box: the border is inside the
+// height), and grows with a base font past the default: index.css --cap-h,
+// which the Main area's Tab strip is too, so the caps' bottom lines and the
+// strip's floor are one line in every look (index.css .mainarea).
+export const CAP_H = "var(--cap-h)";
 const CAP_LINE = "1px solid color-mix(in srgb, var(--acc) 14%, transparent)";
 const CAP_IN = "enterDown .55s cubic-bezier(.2,.8,.2,1) backwards";
 
