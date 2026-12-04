@@ -7341,6 +7341,11 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
   --mono: var(--ui-font); font-variant-numeric: tabular-nums;
 }
 [data-fam="pebble"] :is(code, pre, kbd, samp, .cm-editor, .xterm, [data-style]) { --mono: var(--pb-code); }
+/* Geist Mono's ligatures for ?? and ??? draw over the letters beside them in
+   WebKitGTK (the Linux window): "o??v???y" piles up as "0??y". Code and pasted
+   text are read literally, so ligatures stay off in both families whose --mono
+   is Geist Mono. Inherited from the themed container, so every mono run is covered. */
+:is([data-fam="pebble"], [data-fam="flint"]) { font-variant-ligatures: none; }
 /* the transcript's own chrome: the WORK plate's head, the answer's head, your prompt's tag */
 [data-fam="pebble"] [data-style="dossier"] :is(.dwork-lab, .dwork-ms, .dwork-k, .res-lab, .res-meta, .pmeta, .pmeta *, .jump-latest) {
   font-family: var(--ui-font) !important; letter-spacing: 0 !important; font-variant-numeric: tabular-nums;
