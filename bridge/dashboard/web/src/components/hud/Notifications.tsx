@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { rail, reread, type NoticesAnswer } from "../../lib/queries";
 import { GitPullRequest, Moon, Settings, Sparkles, Truck, CalendarDays, Users } from "lucide-react";
@@ -386,6 +387,12 @@ export function NotificationCenter() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [now, setNow] = useState(() => Date.now() / 1000);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
+  // The pop and the toasts are portaled to <body>: the bell can sit inside the
+  // Main area's chat header (right panel folded), whose box clips with
+  // overflow and whose column is its own stacking context. Fixed, from the
+  // bell's rect, they draw over everything wherever the bell lives.
+  const [anchor, setAnchor] = useState<{ top: number; right: number } | null>(null);
   const shown = useRef<Set<number>>(new Set());
 
   // A toast or OS banner you clicked is news you read: its row needn't keep the bell's dot.
@@ -481,9 +488,24 @@ export function NotificationCenter() {
   };
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: PointerEvent) => { if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) close(); };
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (wrapRef.current && !wrapRef.current.contains(t) && !popRef.current?.contains(t)) close();
+    };
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open) { setAnchor(null); return; }
+    const place = () => {
+      const r = wrapRef.current?.getBoundingClientRect();
+      if (r) setAnchor({ top: r.bottom + 8, right: Math.max(12, window.innerWidth - r.right) });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
   }, [open]);
 
   const go = (n: Row) => { close(); openRow(n); };
@@ -524,8 +546,8 @@ export function NotificationCenter() {
         )}
       </button>
 
-      {open && (
-        <div className="ntf-pop">
+      {open && anchor && createPortal(
+        <div ref={popRef} className="ntf-pop" style={{ top: anchor.top, right: anchor.right, maxHeight: `min(640px, calc(100vh - ${Math.round(anchor.top) + 12}px))` }}>
           <div className="ntf-head">
             <span className="t">NOTIFICATIONS</span>
             {unread > 0 && <span className="n">{unread} new</span>}
@@ -573,10 +595,11 @@ export function NotificationCenter() {
             <span style={{ flex: 1 }} />
             <button className="ntf-lnk" onClick={() => { close(); openSettings("notifications"); }}>Notify settings ›</button>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
-      {(visibleToasts.length > 0 || folded.length > 0) && (
+      {(visibleToasts.length > 0 || folded.length > 0) && createPortal(
         <div className="ntf-toasts">
           {visibleToasts.map((t) => {
             const total = t.n.tier === "needs" ? NEEDS_MS : NEWS_MS;
@@ -603,7 +626,8 @@ export function NotificationCenter() {
               <span className="go">Open the bell ›</span>
             </button>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </span>
   );
