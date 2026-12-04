@@ -3,11 +3,11 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, PUSHED_EVENT } from "../../api";
 import { code, prHints, queryClient } from "../../lib/queries";
-import { TONE, chipLabel, commentsMessage, conflictsMessage, duration, failureMessage, popPlace, reviewItems, stateLine } from "../../lib/prchip";
+import { TONE, archiveAfterWorktree, chipLabel, commentsMessage, conflictsMessage, duration, failureMessage, popPlace, reviewItems, stateLine } from "../../lib/prchip";
 import { initials } from "../../lib/rivendelltasks";
 import { hairline } from "../../lib/shell";
 import { ago } from "../../lib/surfaces";
-import { askConfirm } from "../ui/Ask";
+import { askConfirm, askConfirmCheck } from "../ui/Ask";
 import { notify } from "./Notifications";
 
 /** The branch's PR in the chat header's caption row, and its popover
@@ -89,13 +89,28 @@ export function PrChip({ project, branch, sessionId, title, inWorktree, busy, on
 
   function send(text: string) { onSend(text); setOpen(false); }
 
+  // The linked worktree that holds this branch, if any.
+  async function linkedTree() {
+    const wts = await queryClient.fetchQuery(code.worktrees({ project })).catch(() => null);
+    return wts?.worktrees.find((x) => x.branch === branch && !x.is_main) ?? null;
+  }
+
+  // Asks first, with "Remove its worktree too" when there is one to remove
+  // (ticked). Ticked, the tree goes first, the way REMOVE WORKTREE does it but
+  // with its scratch moved to the repo's archive; if it won't go, nothing is
+  // archived and the notice says why.
   async function archive() {
-    if (await askConfirm(`Archive “${title || "this session"}”? It leaves the sessions list. HISTORY keeps it.`, { ok: "Archive" })) onArchive();
+    const q = `Archive “${title || "this session"}”? It leaves the sessions list. HISTORY keeps it.`;
+    const w = inWorktree ? await linkedTree() : null;
+    if (!w) { if (await askConfirm(q, { ok: "Archive" })) onArchive(); return; }
+    const a = await askConfirmCheck(q, { label: "Remove its worktree too", on: true }, { ok: "Archive" });
+    if (!a.ok) return;
+    const r = await archiveAfterWorktree(branch, a.checked ? () => api.worktreeRemove(project, w.path, branch, false, true) : null, onArchive);
+    if (r) notify(r.tone, r.text);
   }
 
   async function removeWorktree() {
-    const wts = await queryClient.fetchQuery(code.worktrees({ project })).catch(() => null);
-    const w = wts?.worktrees.find((x) => x.branch === branch && !x.is_main);
+    const w = await linkedTree();
     if (!w) { notify("info", `No linked worktree holds ${branch}.`); return; }
     if (!(await askConfirm(`Remove the worktree at ${w.path}? Uncommitted changes in it are deleted. The branch stays.`, { ok: "Remove", danger: true }))) return;
     const r = await api.worktreeRemove(project, w.path, branch, false)

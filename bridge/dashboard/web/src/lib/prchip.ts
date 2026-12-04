@@ -112,3 +112,24 @@ export function popPlace(chip: { top: number; bottom: number }, vh: number): { t
     ? { bottom: vh - chip.top + 8, maxHeight: chip.top - 16 }
     : { top: chip.bottom + 8, maxHeight: vh - chip.bottom - 24 };
 }
+
+/** MERGED ▸ ARCHIVE SESSION with "Remove its worktree too" ticked: the
+ *  worktree goes first, then the session. A worktree that won't go (a turn
+ *  running in it, uncommitted work git refuses to drop) keeps the session
+ *  too, so it is still there to deal with the tree from. Returns the notice
+ *  about the tree, `null` when there was no tree to remove (archiving speaks
+ *  for itself). */
+export async function archiveAfterWorktree(
+  branch: string,
+  removeTree: (() => Promise<{ ok: boolean; output: string; kept?: string }>) | null,
+  archive: () => void | Promise<void>,
+): Promise<{ tone: "info" | "error"; text: string } | null> {
+  if (removeTree) {
+    const r = await removeTree().catch((e: Error) => ({ ok: false, output: e.message, kept: "" }));
+    if (!r.ok) return { tone: "error", text: `Not archived: the ${branch} worktree didn't go. ${r.output.trim() || "No reason given."}` };
+    await archive();
+    return { tone: "info", text: `Removed the ${branch} worktree.${r.kept ? ` Its scratch is in ${r.kept}.` : ""}` };
+  }
+  await archive();
+  return null;
+}
