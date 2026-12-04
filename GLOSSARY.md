@@ -154,6 +154,28 @@ _Avoid_: second time zone, extra clock, city clock
 The moment a login's usage window (the 5-hour one or the weekly one) rolls over and its allowance refills.
 _Avoid_: refill, renewal
 
+## Tabs
+
+**Main area**:
+The middle of the dashboard, between the sidebar and the right rail: the strip of **Tabs** along its top and the open tab below it.
+_Avoid_: work area, chat area, centre, canvas
+
+**Tab**:
+One thing open in the **Main area**; for now always a **Session**, shown as its chat. Opening a session from anywhere (the sidebar, a notification, ⌘K) opens its tab next to the one you're on, or brings forward the tab it already has: a session never has two. A helper's chat opens inside its session's tab. The strip holds tabs from every workspace and is the same in every window of the **Install**, though each window shows its own open tab. A tab stays until you close it, through reloads, restarts and quitting the app, unless its session is archived, marked done or abandoned, or deleted: then it goes at once.
+_Avoid_: chat tab, session tab, editor
+
+**Tab strip**:
+The row along the top of the **Main area** that holds its **Tabs**, in the order you drag them into. It comes in three looks you pick in Settings ▸ Appearance, each drawn for every theme: Joined (the open tab and the area below are one shape; the default), Cards and Bare.
+_Avoid_: tab bar, tab row, header
+
+**Pinned tab**:
+A **Tab** you pinned from its menu. It sits at the start of the strip, before every unpinned tab, and stays open when you close tabs in bulk (Close all tabs, Close others, Close to the right); you close it only on its own. A tab you pin moves to the end of the pinned ones; dragging never pins or unpins.
+_Avoid_: starred tab, saved tab, favourite
+
+**Star**:
+The ★ on a **Session**'s row in the sidebar, which keeps that row at the top of its list. It has nothing to do with **Tabs**.
+_Avoid_: pin, favourite
+
 ## Settings
 
 **Settings**:
