@@ -48,6 +48,9 @@ move the session into a worktree of its own first (flowbranch). That branch is n
 the agent whose StepDone hands over to the build (`branch`, kept on the flow's record,
 the latest one said): it knows what the work became, and the session's title only how it
 began.
+Any other step starts in the worktree its agent moved into (work_cwd), and stays there:
+the CLI loads instruction files from its cwd, so a review run from the checkout would
+miss the branch's own CLAUDE.md and AGENTS.md (apex, 30 Nov 2026).
 
 REVIEW and AUDIT are the ponytail plugin's /ponytail-review and /ponytail-audit, so they
 are stations only while the PONYTAIL switch is on (its plugin is told `off` otherwise,
@@ -825,6 +828,10 @@ def _start(session_id: str, station: str, chat_id=None, effort=None, style=None)
         if not moved:
             return False
         texts = [_build_text(moved)]
+    elif (wt := sess.get("work_cwd")) and os.path.isdir(wt):
+        # so the CLI loads that branch's instruction files (module docstring)
+        store.set_cwd(session_id, wt)
+        store.set_work_cwd(session_id, None)
     if _eff(flow, "smartzone") and (sess.get("ctx_tokens") or 0) >= ZONE_TOKENS:   # as route.SMART_ZONE
         texts.insert(0, f"/compact Keep the decisions so far; the next step is {station}.")
     for text in texts:
