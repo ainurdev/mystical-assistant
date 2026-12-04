@@ -1067,6 +1067,16 @@ def recent_turns(session_id: str, limit: int) -> list[dict]:
                                            "ORDER BY seq DESC LIMIT ?", (session_id, limit))]
 
 
+def audit_turns(since: float) -> list[dict]:
+    """Turns started since `since` sent as /ponytail-audit, newest first, with their
+    session's checkout and title (paths reuses another chat's audit)."""
+    with closing(_connect()) as c:
+        return [dict(r) for r in c.execute(
+            "SELECT t.id, t.session_id, t.prompt, t.status, t.started, t.sha, s.cwd, s.title "
+            "FROM turns t JOIN sessions s ON s.id=t.session_id WHERE t.started>=? AND "
+            "t.prompt LIKE '%ponytail-audit%' ORDER BY t.started DESC", (since,))]
+
+
 def set_lifecycle(session_id: str, state: str | None) -> None:
     """Move a session to done/abandoned/backlog, or None to make it active again.
     `archived` is the derived 'hidden' flag — every existing query and the

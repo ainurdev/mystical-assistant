@@ -871,6 +871,11 @@ def head_sha(cwd: str) -> str:
     return out.strip() if rc == 0 else ""
 
 
+def is_ancestor(cwd: str, older: str, newer: str) -> bool:
+    """Whether commit `older` is in `newer`'s history (a commit is in its own)."""
+    return _run(cwd, "merge-base", "--is-ancestor", older, newer)[0] == 0
+
+
 _branch_cache: dict[str, tuple[str, float, "tuple | None"]] = {}
 _BRANCH_TTL = 3.0      # a cwd that is no checkout's root: ask git again after this
 _BRANCH_HOLD = 60.0    # an unmoved HEAD: refs can still rename a detached one
