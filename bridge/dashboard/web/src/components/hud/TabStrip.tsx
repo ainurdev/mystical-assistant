@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useQuery } from "@tanstack/react-query";
+import { main } from "../../lib/queries";
+import { peekOf } from "../../lib/tabpeek";
 import type { SessionBrief } from "../../api";
 import { edgeScroll, groupSlot, listStep, scrollToShow, slotAt, wheelSideways, type Tab } from "../../lib/maintabs";
 import type { StateView } from "../../lib/lanes";
@@ -51,6 +54,12 @@ import { PERMS } from "../Composer";
  *  composer would show them for it (`picksOf`, App's runPicks): the project
  *  name gives way when space is short, the model never does.
  *
+ *  Resting the pointer on a tab other than the open one shows its hover card
+ *  (TabPeek, below): its state, the last thing you asked it and the last few
+ *  things it did, kept live while the card is up. Moving along the strip with a
+ *  card up swaps it at once, as a browser's tab cards do; a press, a drag or a
+ *  scroll puts it away. It stands in for the tab's tooltip, which the open tab keeps.
+ *
  *  A tab whose session isn't in the list yet (a first paint before the bridge
  *  answers, a session made in another window a poll ago) draws what this
  *  browser last saw of it, kept beside the strip's own copy. */
@@ -83,6 +92,18 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
   // Picking the open tab from the list changes nothing else, so it nudges the scroll.
   const [nudge, setNudge] = useState(0);
   const { drop, dragAttrs, dropped, swallow } = useTabDrag(row, tabs, onMove);
+  const [peek, setPeek] = useState<{ id: string; el: HTMLElement } | null>(null);
+  const peekT = useRef(0);
+  const unpeek = () => { window.clearTimeout(peekT.current); setPeek(null); };
+  const peekAt = (id: string, el: HTMLElement) => {
+    window.clearTimeout(peekT.current);
+    if (id === open || drop) return setPeek(null);
+    if (peek) setPeek({ id, el });
+    else peekT.current = window.setTimeout(() => setPeek({ id, el }), PEEK_MS);
+  };
+  useEffect(() => () => window.clearTimeout(peekT.current), []);
+  // A drag, or the tab becoming the open one, puts the card away.
+  useEffect(() => { if (drop || (peek && peek.id === open)) unpeek(); }, [drop, open]);  // eslint-disable-line react-hooks/exhaustive-deps
   const shown = tabs.map((t) => {
     const b = briefOf(t.session);
     const picks = b && picksOf(b);
@@ -139,7 +160,12 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
   }, []);
 
   return (
-    <div className="mtabs" role="tablist" aria-label="Open sessions" data-dragging={drop ? "" : undefined}>
+    // A middle press anywhere on the strip would start the page's autoscroll,
+    // and on Linux its release pastes the primary selection into whatever has
+    // focus (the composer, usually). The paste rides the release, which a
+    // stopped mousedown doesn't stop, so both are stopped. A tab's auxclick still closes it.
+    <div className="mtabs" role="tablist" aria-label="Open sessions" data-dragging={drop ? "" : undefined}
+      onMouseDown={(e) => { stopMiddle(e); unpeek(); }} onMouseUp={stopMiddle}>
       <div className="mtabs-row" ref={row}>
         {shown.map(({ tab, label, view }, n) => {
           const on = tab.session === open;
@@ -150,13 +176,12 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
           return (
             <div key={tab.session} className="mtab" role="tab" aria-selected={on} data-open={on || undefined}
               data-ctx-type="tab" data-ctx-id={tab.session} data-ctx-label={title} data-pinned={tab.pinned || undefined}
-              title={[tab.pinned && "Pinned", title, proj, model].filter(Boolean).join(" · ")}
+              title={on ? [tab.pinned && "Pinned", title, proj, model].filter(Boolean).join(" · ") : undefined}
+              onMouseEnter={(e) => peekAt(tab.session, e.currentTarget)} onMouseLeave={unpeek}
               tabIndex={on ? 0 : -1} data-drag={drop?.id === tab.session || undefined} data-drop={mark || undefined}
               {...dragAttrs(tab.session)}
               onClick={() => { if (!swallow()) onShow(tab.session); }}
-              // A middle-click closes, as in a browser; its press would start the
-              // page's autoscroll (or a paste, on Linux), so that's stopped.
-              onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+              // A middle-click closes, as in a browser (the strip stops its paste, above).
               onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(tab.session); } }}
               onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onShow(tab.session); } }}>
               {/* Its own element, not the tab's ::after: Joined's open tab wears both pseudos as its feet. */}
@@ -183,6 +208,10 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
         aria-haspopup="listbox" aria-expanded={list} data-on={list || undefined} onClick={() => setList((v) => !v)}>
         <svg viewBox="0 0 16 16" aria-hidden><path d="M4 6.5l4 4 4-4" /></svg>
       </button>
+      {peek && (() => {
+        const s = shown.find((x) => x.tab.session === peek.id);
+        return s && <TabPeek key={peek.id} id={peek.id} at={peek.el} label={s.label} view={s.view} pinned={s.tab.pinned} onGone={unpeek} />;
+      })()}
       {list && <TabList shown={shown} open={open} at={listBtn.current}
         onPick={(id) => { setList(false); onShow(id); setNudge((n) => n + 1); }}
         onClose={(back) => { setList(false); if (back) listBtn.current?.focus(); }} />}
@@ -287,6 +316,62 @@ function useTabDrag(row: React.RefObject<HTMLDivElement | null>, tabs: Tab[], on
 
   return { drop, dragAttrs, dropped, swallow };
 }
+
+/** How long the pointer rests on a tab before its card shows. */
+const PEEK_MS = 450;
+
+/** A tab's hover card: what the tab says, its state in words, then the last
+ *  thing you asked and the last few things the session did (lib/tabpeek), read
+ *  from the tail of its transcript every poll while the card is up. Under the
+ *  tab, kept inside the window, in <body> for the reason TabList is; it takes
+ *  no pointer, so the strip under it stays the strip. */
+function TabPeek({ id, at, label, view, pinned, onGone }: {
+  id: string; at: HTMLElement; label: Label | undefined; view: StateView | undefined; pinned: boolean; onGone: () => void;
+}) {
+  const q = useQuery(main.session({ id, tail: 1 }));
+  const p = peekOf(q.data);
+  // Only a scroll that moves the tab puts it away: the open chat scrolling as it streams doesn't.
+  useEffect(() => {
+    const scroll = (e: Event) => { if (e.target instanceof Node && e.target.contains(at)) onGone(); };
+    window.addEventListener("scroll", scroll, true);
+    window.addEventListener("resize", onGone);
+    window.addEventListener("blur", onGone);
+    return () => { window.removeEventListener("scroll", scroll, true); window.removeEventListener("resize", onGone); window.removeEventListener("blur", onGone); };
+  }, [at, onGone]);
+  const r = at.getBoundingClientRect();
+  const title = label?.title || "untitled session";
+  const proj = label ? projectName(label.project) : "";
+  const model = label?.model ? modelName(label.model) : "";
+  return createPortal(
+    <div className="mtab-peek" role="tooltip"
+      style={{ top: r.bottom + 6, left: `clamp(8px, ${Math.round(r.left)}px, calc(100vw - 8px - min(var(--peek-w), 100vw - 16px)))` }}>
+      <div className="mtab-peek-hd">
+        <TabLogo label={label} view={view} />
+        <span className="mtab-lines">
+          <span className="mtab-peek-t">{pinned && <PinMark />}{title}</span>
+          <span className="mtab-t2">{[proj, model].filter(Boolean).join(" · ")}</span>
+        </span>
+      </div>
+      {view && <div className="mtab-peek-st" style={{ ["--st" as string]: view.c }}><i />{view.t}</div>}
+      {(p.prompt || p.lines.length > 0) && (
+        <div className="mtab-peek-body">
+          {p.prompt && <div className="mtab-peek-you"><b>you</b>{p.prompt}</div>}
+          {p.lines.map((l, n) => (
+            <div key={n} className="mtab-peek-ln" data-kind={l.kind} data-done={l.done || undefined}>
+              {l.kind === "tool" && <span className="mtab-peek-mk" aria-hidden>›</span>}{l.text}
+              {p.running && n === p.lines.length - 1 && <span className="mtab-peek-caret" aria-hidden />}
+            </div>
+          ))}
+        </div>
+      )}
+      {!q.data && !q.isError && <div className="mtab-peek-body mtab-peek-wait">reading…</div>}
+      {q.data && !p.prompt && <div className="mtab-peek-body mtab-peek-wait">nothing asked yet</div>}
+    </div>,
+    document.body,
+  );
+}
+
+const stopMiddle = (e: React.MouseEvent) => { if (e.button === 1) e.preventDefault(); };
 
 type Shown = { tab: Tab; view: StateView | undefined; label: Label | undefined };
 
