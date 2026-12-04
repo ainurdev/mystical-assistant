@@ -52,15 +52,25 @@ Any other step starts in the worktree its agent moved into (work_cwd), and stays
 the CLI loads instruction files from its cwd, so a review run from the checkout would
 miss the branch's own CLAUDE.md and AGENTS.md (apex, 30 Nov 2026).
 
-REVIEW and AUDIT are the ponytail plugin's /ponytail-review and /ponytail-audit, so they
-are stations only while the PONYTAIL switch is on (its plugin is told `off` otherwise,
-and the prompt box hides the same two verbs). REVIEW reads the work this path did and
-follows the work that makes a diff (build here, FIX's fix); AUDIT reads the whole repo
-and ends the paths that change a lot of it. On ticket paths each ticket reviews its own
-diff before its StepDone (tickets._prompt), and the REVIEW after MERGE is the council's
-(below): the same word, told apart by its skill (None there). Ponytail's skills know nothing of
-StepDone, so the clean end of a turn sent as their command, while the path is on that
-step, is the step's end (_end_pony_step); one that calls StepDone anyway moves once.
+REVIEW is always the council (ADR 0008), a step with no skill and no turn of its own:
+fresh reviewers read the diff and the session that wrote it fixes what they find, round
+by round. It follows the work that makes a diff (build here, FIX's fix) and the Flow's
+REVIEW chip alone, whatever PONYTAIL says. On the here paths and FIX it reads this
+session's own checkout since its Base branch (tickets.review_here): the branch the flow
+cut the Feature branch from, recorded as `base` beside `branch` (_branch_off), else
+git.base_branch's guess. The council's pass ends the step (tickets.council_passed); one
+that stops leaves it open, waiting on you. No reviewer on, or nothing to read, passes the
+step over with one line in the chat; mid-turn or busy leaves it pending for the next
+turn end (continue_after_turn). On ticket paths each ticket reviews its own diff before
+its StepDone (tickets._prompt), and the REVIEW after MERGE is the council in the merge
+session (below).
+
+AUDIT is the ponytail plugin's /ponytail-audit, so it is a station only while the
+PONYTAIL switch is on (its plugin is told `off` otherwise, and the prompt box hides its
+verbs); it reads the whole repo and ends the paths that change a lot of it. Ponytail's
+skills know nothing of StepDone, so the clean end of a turn sent as /ponytail-audit, while
+the path is on that step, is the step's end (_end_pony_step); one that calls StepDone
+anyway moves once. A /ponytail-review typed by hand ends no step: REVIEW is the council's.
 
 A session may override four SETTINGS switches for itself: from the prompt box's FLOW
 chip AUTO NEXT STEPS, AUTO PICKS and SMART ZONE, and through the same API DESIGN PACK (OPTIONS). The overrides live in the
@@ -245,7 +255,7 @@ def _tickets(fixed: bool) -> list:
 
 _GRILL, _RETRO = Step("grill", "grill-with-docs", "you", False), Step("retro", "retro", "auto", False)
 _AUDIT = Step("audit", "ponytail-audit", "auto", False)
-_REVIEW = Step("review", "ponytail-review", "auto", False)
+_REVIEW = Step("review", None, "auto", False)   # the council, in this session (tickets.review_here)
 _DESIGN = Step("design", "design-first", "you", True)   # ends at Approve: StepDone, not a build
 
 
@@ -270,16 +280,11 @@ PATHS: dict[str, list[Step]] = {
 FLOWS = ("design", "build", "refactor", "fix", "ship", "ask")
 # Names from before the six flows: records still carry them, and runs in flight across the update.
 OLD = {"feature": "build", "feature-here": "build-here", "bug": "fix"}
-# Stations that are the ponytail plugin's (PONYTAIL on only): the argument each one's turn gets.
-# Review's names CODING_STANDARDS.md: ponytail-review never opens it, and a fix path runs no code-review.
-_PONY = {"review": "the work on this path: this branch's commits since it left the default branch, "
-                   "and anything uncommitted; hold it to the repo's CODING_STANDARDS.md too, if it has one",
-         "audit": ""}
 _PONY_RE = re.compile(r"\s*/(?:ponytail:)?ponytail-(review|audit)\b")
 # The SETTINGS switches one session may override: from the prompt box (AUTO NEXT STEPS, AUTO PICKS,
 # SMART ZONE), and DESIGN PACK through the API alone (the blind test's pack arm).
 OPTIONS = ("nextstep", "autopick", "smartzone", "designpack")
-_STORED = ("path", "skill", "by", "why", "at", "end", "done", "skipped", "next", "overrides", "branch", "bold")
+_STORED = ("path", "skill", "by", "why", "at", "end", "done", "skipped", "next", "overrides", "branch", "base", "bold")
 # shortcut: a session keeps its last 50 flows, oldest dropped; raise it if FLOWS should reach further back.
 _PAST = 50
 
@@ -335,6 +340,11 @@ def review_on(path: "str | None") -> bool:
 _CHIP = {"spec": "build", "tickets": "build", "merge": "build", "build-here": "build"}
 
 
+def _merges(path: str) -> bool:
+    """The path merges a ticket set: its REVIEW is the council in the merge session, after MERGE."""
+    return any(st.station == "merge" for st in PATHS.get(path, ()))
+
+
 def _on(flow: dict, station: str) -> bool:
     """Whether the flow's STEPS chips let `station` run. Read on every call, so a chip
     switched off applies to running flows from their next step."""
@@ -376,9 +386,9 @@ def _all(flow: dict) -> list:
     if flow["path"] == "one":
         return [(flow["skill"], flow["skill"], "auto")]
     pony = aifeatures.enabled("ponytail")
-    # Ponytail's steps only while PONYTAIL is on; the council's REVIEW has no skill.
+    # Ponytail's AUDIT only while PONYTAIL is on; REVIEW is the council's, on its chip alone.
     sts = [st[:3] for st in PATHS[flow["path"]] if pony or not (st.skill or "").startswith("ponytail-")]
-    if not any(st == ("review", None, "auto") for st in sts):
+    if not _merges(flow["path"]):
         return sts
     # Whether the council's REVIEW follows is settled when MERGE ends: until then the switches
     # say, after it what the flow recorded (a flow past MERGE from before the step grows none).
@@ -487,7 +497,7 @@ def get(session_id: str) -> "dict | None":
         if not f:
             return None
         return {**{k: f[k] for k in ("path", "by", "why", "at", "done", "skill")}, "end": f.get("end"), "next": _next(f),
-                "auto": _eff(f, "nextstep"), "overrides": dict(f.get("overrides") or {}), "branch": f.get("branch"), "bold": bool(f.get("bold")),
+                "auto": _eff(f, "nextstep"), "overrides": dict(f.get("overrides") or {}), "branch": f.get("branch"), "base": f.get("base"), "bold": bool(f.get("bold")),
                 "skipped": list(f.get("skipped") or []), "stations": [list(st) for st in _stations(f)]}
 
 
@@ -498,7 +508,7 @@ def pending(session_id: str) -> "tuple[str, str] | None":
     if not nxt or nxt.get("started"):
         return None
     skill = next((sk for st, sk, _ in f["stations"] if st == nxt["station"]), None)
-    return (skill, _PONY.get(nxt["station"], "")) if skill else None
+    return (skill, "") if skill else None
 
 
 def set_option(session_id: str, key: str, on: "bool | None") -> None:
@@ -753,8 +763,8 @@ def start_flow(session_id: str, flow: str, by: str, prompt: str, bold: bool = Fa
 # Stations _start queues a turn for in this session. build starts ticket sessions
 # instead while TICKETS is on (tickets.start_build), and merge runs in a session of
 # its own once every ticket is done (tickets.start_merge, then advance); with
-# TICKETS off both are the user's. A REVIEW with no skill is the council's, in that
-# merge session (tickets.start_review); one with a skill is ponytail's turn here.
+# TICKETS off both are the user's. REVIEW is the council's: in that merge session after
+# MERGE (tickets.start_review), else in this session (tickets.review_here).
 _AUTO_START = {"spec", "tickets", "retro", "build-here", "review", "audit", "design"}
 # The design step's turn: /design-first draws, and the build step builds (it may be switched off).
 DESIGN_STEP = ("This is a flow's design step: building is the next step's job, so when the user approves, "
@@ -812,14 +822,14 @@ def _start(session_id: str, station: str, chat_id=None, effort=None, style=None)
     if not flow or station not in _AUTO_START:
         return False
     skill = next((sk for st, sk, _ in _stations(_cache[session_id]) if st == station), None)
-    if station == "review" and not skill:
+    if station == "review":
         from bridge import tickets  # local import: tickets imports paths
-        return tickets.start_review(session_id)
+        return tickets.start_review(session_id) if _merges(flow["path"]) else tickets.review_here(session_id)
     if not skill:
         return False
     from bridge import queue_manager
     sess = store.get_session(session_id) or {}
-    texts = [f"/{skill} {_PONY[station]}".strip() if station in _PONY
+    texts = [f"/{skill}" if skill.startswith("ponytail-")
              else f"{design_cmd(session_id)} {_bold(session_id)}{DESIGN_ASK}" if station == "design" else f"/mattpocock-skills:{skill}"]
     # No auto step commits to the default branch: build-here always moves to a feature
     # worktree, and RETRO only writes notes.
@@ -869,6 +879,7 @@ def _go(session_id: str, chat_id=None, effort=None, style=None) -> bool:
     with _lock:
         if (_cache.get(session_id) or {}).get("next") is nxt:
             nxt["started"] = False
+            _cache[session_id]["held"] = nxt["station"]   # tried, and it couldn't start yet
             _save_locked()
     return False
 
@@ -891,7 +902,7 @@ def _branch_off(session_id: str, sess: dict, flow: dict, chat_id, title: str = "
     else feat/ and the session's title, or `title` for a session too new to have one.
     None when the files couldn't move: they are back where they were, the user is told,
     and the step waits."""
-    from bridge import flowbranch, runner
+    from bridge import flowbranch, git, runner
     # shortcut: a title says how the session began, not what is built, and it is all a StepDone
     # with no branch, or a BUILD with its grill off, leaves; give SetPath a branch too if that bites.
     prefix, slug = (flowbranch.branch_name(flow.get("branch"))
@@ -899,6 +910,7 @@ def _branch_off(session_id: str, sess: dict, flow: dict, chat_id, title: str = "
     branch = f"{prefix}/{slug}"
     try:
         drafts = flowbranch.drafts(session_id, flow["at"]) if design_pack(session_id) else []
+        cut = git.current_branch(flowbranch._checkout(sess))  # noqa: SLF001 — what the branch is cut from
         branch, co = flowbranch.ensure_feature_branch(sess, slug, prefix)
         flowbranch.copy_drafts(flowbranch._checkout(sess), co, drafts)  # noqa: SLF001
         flowbranch.carry_and_commit(flowbranch._checkout(sess), co,  # noqa: SLF001
@@ -909,6 +921,11 @@ def _branch_off(session_id: str, sess: dict, flow: dict, chat_id, title: str = "
         runner._notify(chat_id, f"Couldn't move this flow's files to {branch}: {e}. "  # noqa: SLF001
                                 "They are back where they were.")
         return None
+    if cut != branch:   # the Base branch REVIEW reads against (git.base_branch's first source)
+        with _lock:
+            if session_id in _cache:
+                _cache[session_id]["base"] = cut
+                _save_locked()
     store.set_cwd(session_id, co)
     store.set_work_cwd(session_id, None)   # the branch label reads the cwd from here (_session_brief)
     return branch, co, drafts
@@ -924,7 +941,10 @@ def continue_after_turn(job, effort=None) -> bool:
             return False
         flow = get(sid)
         nxt = flow and flow["next"]
-        if not nxt or nxt.get("started") or nxt["turn_id"] != _carried(sid, job.id)[0]:
+        # A here REVIEW that found the session mid-turn or its council busy: any later turn end retries it.
+        retry = (nxt and nxt["station"] == "review" and not _merges(flow["path"])
+                 and (_cache.get(sid) or {}).get("held") == "review")
+        if not nxt or nxt.get("started") or not retry and nxt["turn_id"] != _carried(sid, job.id)[0]:
             return False
         # The next step keeps the style this turn ran with, as it keeps its effort.
         return _go(sid, job.chat_id, effort, getattr(job, "style", None))
@@ -947,9 +967,9 @@ def end_turn_step(job) -> None:
 
 
 def _end_pony_step(session_id: str, turn_id: str) -> None:
-    """A turn sent as /ponytail-review or /ponytail-audit ended cleanly: when the path is
-    on that step, it's done (ponytail's skills never call StepDone; one that does moves once).
-    So is a SHIP or ASK step at any clean end: that step is the turn itself."""
+    """A turn sent as /ponytail-audit ended cleanly: when the path is on that step, it's
+    done (ponytail's skills never call StepDone; one that does moves once). So is a SHIP
+    or ASK step at any clean end: that step is the turn itself."""
     with _lock:
         _load_locked()
         f = _cache.get(session_id)

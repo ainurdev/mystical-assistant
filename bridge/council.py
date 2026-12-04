@@ -52,6 +52,10 @@ Design choices (the why):
   names what it left out so the reviewer knows its view is partial. The cap
   counts bytes and each list in the prompt shows its first 50: the Claude seat
   gets the prompt as one argv string, which Linux caps at 128 KiB.
+- A flow's review passes its Base branch (git.base_branch): the work since the
+  branch left it, never what a push would send (ADR 0008). The tab passes none.
+- Every prompt carries the repo's CODING_STANDARDS.md when there is one, cut at
+  STANDARDS_CAP with a note; what it takes comes out of the diff's DIFF_CAP.
 
 The loop: start -> _round -> fixing -> after_turn -> _round ...
 - A round runs on a thread of its own (_spawn), its seats side by side on
@@ -95,8 +99,9 @@ The loop: start -> _round -> fixing -> after_turn -> _round ...
 - Findings you side with the session on are marked dismissed and left out of
   fix prompts and advice, not only out of blocking.
 - A flow's REVIEW step starts a run by itself, in a ticket set's merge session
-  once MERGE ends (tickets.start_review), and a pass there ends that step
-  (_ended, tickets.council_passed). Nothing else differs for such a run.
+  once MERGE ends (tickets.start_review), or on the here paths and FIX in the
+  flow's own session against its Base branch (tickets.review_here); a pass ends
+  that step (_ended, tickets.council_passed). Nothing else differs for such a run.
 
 Not built: a chairman model, a push gate (RUN and a flow's REVIEW step are the
 only starts), a model per reviewer, live updates over SSE, the Mini App and the bot; cancelling a
@@ -118,6 +123,7 @@ DEFAULTS = {"bar": 9.0, "max_rounds": 5, "stop_early": True, "reviewers": [], "p
 NEAR = 3
 SEAT_TIMEOUT = 900
 DIFF_CAP = 100_000      # bytes: the whole prompt stays under ~120 KB (see the docstring)
+STANDARDS_CAP = 20_000  # bytes of CODING_STANDARDS.md; they come out of DIFF_CAP
 _SEV = ("must", "should", "nit")
 
 
@@ -313,17 +319,20 @@ def _out(cwd: str, *args, **kw) -> str:
     return out
 
 
-def counts(cwd: str) -> "dict | None":
+def counts(cwd: str, base: str = "") -> "dict | None":
     """What a push from `cwd` would send, without the diff text: its base, the
     commits, numstat's totals and the untracked files. None when that's nothing.
-    The tab's idle poll reads only this; material() adds the diff."""
+    The tab's idle poll reads only this; material() adds the diff. A given `base`
+    (a flow's Base branch) replaces the push base: the work since it left that."""
     rc, head, _ = git._run(cwd, "rev-parse", "HEAD")
     if rc != 0:
         return None
     head = head.strip()
+    cands = [base, f"origin/{base}"] if base else []
     base = ""
     rc, _, _ = git._run(cwd, "rev-parse", "--verify", "-q", "@{upstream}")
-    cands = ["@{upstream}"] if rc == 0 else []
+    if not cands and rc == 0:
+        cands = ["@{upstream}"]
     if not cands:
         # What this branch added to the local default (master may be far ahead of
         # origin). On the default itself that is HEAD: then what origin lacks.
@@ -349,9 +358,9 @@ def counts(cwd: str) -> "dict | None":
             "del": sum(int(n[1]) for n in nums if n[1].isdigit()), "untracked": untracked}
 
 
-def material(cwd: str) -> "dict | None":
-    """counts() and the diff: whole-file sections up to DIFF_CAP bytes."""
-    m = counts(cwd)
+def material(cwd: str, base: str = "", cap: int = DIFF_CAP) -> "dict | None":
+    """counts() and the diff: whole-file sections up to `cap` bytes."""
+    m = counts(cwd, base)
     if m is None:
         return None
     diff = _out(cwd, "diff", m["base"], timeout=60, errors="replace")
@@ -360,7 +369,7 @@ def material(cwd: str) -> "dict | None":
         n = len(sec.encode())
         if not n:
             continue
-        if size + n <= DIFF_CAP:
+        if size + n <= cap:
             kept.append(sec)
             size += n
         else:
@@ -374,9 +383,23 @@ def _few(lines: list, n: int = 50) -> list:
     return lines[:n] + [f"and {len(lines) - n} more"] * (len(lines) > n)
 
 
-def review_prompt(m: dict, settled: list, answered: list) -> str:
+def standards(cwd: str) -> str:
+    """The repo's CODING_STANDARDS.md, "" with none; past STANDARDS_CAP bytes it is cut,
+    with a note saying so. A round's diff gets what the standards leave of DIFF_CAP."""
+    root = git._run(cwd, "rev-parse", "--show-toplevel")[1].strip() or cwd
+    try:
+        with open(os.path.join(root, "CODING_STANDARDS.md"), "rb") as f:
+            raw = f.read(STANDARDS_CAP + 1)
+    except OSError:
+        return ""
+    text = raw[:STANDARDS_CAP].decode(errors="ignore")
+    return text + "\n(CODING_STANDARDS.md was cut for size here; read the rest in the file.)" * (len(raw) > STANDARDS_CAP)
+
+
+def review_prompt(m: dict, settled: list, answered: list, base: str = "", rules: str = "") -> str:
+    what = f"the work since it left `{base}`" if base else "which a push would send"
     out = [native.INTERNAL_ONESHOT_TAG,
-           "You are a code reviewer. Rate the work below, which a push would send, "
+           f"You are a code reviewer. Rate the work below, {what}, "
            "from 1 to 10 and list what is wrong.",
            "Score: 10 = ship as is; 9 = nits only; 7-8 = should-fix issues; "
            "5-6 = a must-fix; below 5 = several must-fix, or broken.",
@@ -385,6 +408,8 @@ def review_prompt(m: dict, settled: list, answered: list) -> str:
            "Reply with ONLY this JSON, in a ```json block, and nothing after it:",
            '{"score": n, "summary": "<one line, your words>", '
            '"findings": [{"sev": "must|should|nit", "file": "<path>", "line": n, "title": "<what is wrong>"}]}']
+    if rules:
+        out += ["", "This repo's coding standards (CODING_STANDARDS.md); a break of one is a finding:", rules]
     if settled:
         out += ["", "Settled by the user, do not raise:", *settled]
     if answered:
@@ -660,20 +685,21 @@ def _fix(sid: str, c: dict, text: str = "", sent: "list | None" = None) -> None:
         _stop(c, f"couldn't queue the fix: {e}")
 
 
-def start(session: dict, cwd: str) -> dict:
-    """RUN: review what a push from `cwd` would send, then loop."""
+def start(session: dict, cwd: str, base: str = "") -> dict:
+    """RUN: review what a push from `cwd` would send, or with `base` (a flow's Base
+    branch) the work since it left that, then loop."""
     sid = session["id"]
     if state.is_running(sid):
         raise ValueError("running")
     if _busy(get(sid)):
         raise ValueError("busy")
     try:
-        if counts(cwd) is None:
+        if counts(cwd, base) is None:
             raise ValueError("nothing")
     except RuntimeError:
         pass                        # a git failure is the round's to report, as its stop reason
     s, now = settings(), time.time()
-    c = {"status": "reviewing", "round": 1, "rounds": [], "boot": _BOOT, "cwd": cwd,
+    c = {"status": "reviewing", "round": 1, "rounds": [], "boot": _BOOT, "cwd": cwd, "base": base,
          "bar": s["bar"], "max_rounds": s["max_rounds"], "stop_early": s["stop_early"],
          "dismissed": [], "item": None, "since": now, "at": now, "seats": _seats(session, s)}
     with _lock:
@@ -738,11 +764,12 @@ def _round(sid: str) -> None:
         session = store.get_session(sid) or {}
         seats = _seats(session, settings())
         _land(sid, key, seats=seats)
-        m = material(c["cwd"])
+        rules, base = standards(c["cwd"]), c.get("base") or ""
+        m = material(c["cwd"], base, DIFF_CAP - len(rules.encode()))
         if m is None:               # pushed or committed elsewhere while the loop ran
             return _land(sid, key, stop="nothing left to review")
         on = [k for k, v in seats.items() if v["state"] == "running"]
-        got = _sit(on, review_prompt(m, *_told(c)), c["cwd"], session)
+        got = _sit(on, review_prompt(m, *_told(c), base, rules), c["cwd"], session)
         for k in on:
             r = got[k]
             seats[k] = {**seats[k], **(_seat("done", r["score"], r["summary"]) if r["ok"]
@@ -977,7 +1004,7 @@ def _ended(sid: str, c: dict, wake: bool = True) -> None:
     if passed:
         try:
             from . import tickets  # local import: tickets reaches back here (start_review)
-            tickets.council_passed(sid)     # in a merge session this ends its flow's REVIEW step
+            tickets.council_passed(sid)     # this may end a flow's REVIEW step
         except Exception as e:  # noqa: BLE001
             print(f"[council] flow step failed: {e}", file=sys.stderr)
     if not wake:

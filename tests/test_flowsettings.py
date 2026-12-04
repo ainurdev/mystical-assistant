@@ -140,8 +140,7 @@ def test_ponytails_steps_are_marked_while_ponytail_is_off(api):
     aifeatures.set_enabled("ponytail", False)
     st = api.get()
     marked = {(f["id"], s["step"], s["ponytail_off"]) for f in st["flows"] for s in f["steps"] if s["ponytail_off"]}
-    assert marked == {("build", "audit", True), ("refactor", "audit", True), ("fix", "review", True),
-                      ("build", "review", "here"), ("design", "review", "here")}   # after MERGE it is the council's
+    assert marked == {("build", "audit", True), ("refactor", "audit", True)}   # REVIEW is the council's (ADR 0008)
     aifeatures.set_enabled("ponytail", True)
     assert not any(s["ponytail_off"] for f in api.get()["flows"] for s in f["steps"])
 
