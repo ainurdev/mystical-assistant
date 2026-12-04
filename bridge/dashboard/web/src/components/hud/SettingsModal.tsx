@@ -38,6 +38,7 @@ import { openSession } from "../../lib/devicerun";
 import { ChatImagesSection } from "./ChatImagesSection";
 import { ProfilePick, ProjectsSettings, type ProjectsSettingsProps } from "./ProjectsSettings";
 import { WorkspacesSettings } from "./WorkspacesSettings";
+import { TabStripPreview } from "./TabStripPreview";
 import { NodesPanel } from "./NodesPanel";
 import { isSettingsRoute, setSettingsNode, settingsNode, type NodeRemote } from "../../lib/nodes";
 import { Mark } from "./CouncilPanel";
@@ -5136,17 +5137,8 @@ export function SettingsModal(props: SettingsModalProps) {
                   top
                   info="The row of open sessions over the chat. JOINED makes the open tab and the chat below it one shape. CARDS sets every tab on a card of its own, the open one lit with your colour. BARE has no surfaces at all: only type and the ring, the open tab bright over a line in your colour."
                 >
-                  <div style={CARD}>
-                    <Row first label="LOOK" desc="how the tabs over the chat are drawn">
-                      <div style={{ width: 300 }}>
-                        <Segmented
-                          options={[{ label: "JOINED", value: "joined" }, { label: "CARDS", value: "cards" }, { label: "BARE", value: "bare" }]}
-                          value={settings.strip}
-                          onPick={(strip) => onPatch({ strip })}
-                        />
-                      </div>
-                    </Row>
-                  </div>
+                  {/* Each look drawn live by the strip itself, in this theme (TabStripPreview). */}
+                  <TabStripPreview value={settings.strip} onPick={(strip) => onPatch({ strip })} />
                 </Section>
 
                 {/* One block, not two: a section heading and a fold-out
