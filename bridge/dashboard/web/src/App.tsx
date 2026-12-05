@@ -4,7 +4,8 @@ import { lazyRouteComponent, useRouter, useRouterState } from "@tanstack/react-r
 import { pathOf, placeOf, type Place } from "./lib/routes";
 import { closePopup, extrasNow, hashSearch, openPopup, setExtras } from "./lib/nav";
 import { code, main, queryClient, rail, reread, runningHints, settings as setq } from "./lib/queries";
-import { defaultNode, deviceChoices, mergeProjects, splitRemoteKey } from "./lib/nodes";
+import { defaultNode, deviceChoices, mergeProjects, remoteKey, splitRemoteKey } from "./lib/nodes";
+import { isRemoteProject, setChatRoute } from "./lib/machine";
 import { ListChecks, BookOpen, Timer, Palette, Bookmark,
   Activity, FolderTree, Gauge, GitBranch, GitFork, GraduationCap, House, Scale, Users,
   ChartColumn, GitCommitHorizontal, Image as ImageIcon,
@@ -25,6 +26,7 @@ import {
   type Lifecycle,
   type ModelId,
   type RunPick,
+  type ProjectMark,
   type SessionBrief,
   type SessionStatus,
   type AccountInfo,
@@ -40,7 +42,7 @@ import {
 } from "./api";
 import { modelOptions, latestPerFamily, runPicks, snapModel, DEFAULT_SLOT, loginUsage, spendingSlot, chipWindow, loginWindows } from "./models";
 import type { ProfilesInfo } from "./lib/profiles";
-import { agentLabel, agentPickers, NO_PICKS, sendPicks, setAgentLabels } from "./lib/agents";
+import { agentLabel, agentPickers, NO_PICKS, sendPicks, setAgentLabels, setMachineNames } from "./lib/agents";
 import { latestActivity } from "./lib/multi";
 import { multi, useExperimental, useHelperBrief, useTreeWant, type HandoffPreview } from "./lib/multistore";
 import { OPEN_SUBAGENT, type OpenSubagent } from "./lib/multiopen";
@@ -55,7 +57,7 @@ import type { TranscriptNav } from "./components/Transcript";
 import { useTelemetry } from "./lib/telemetry";
 import { isJob, jobGroup, JOBS_NAME, JOBS_REL, oneShot } from "./lib/jobs";
 import { isOutside, OUTSIDE_NAME, OUTSIDE_REL } from "./lib/outside";
-import { ago, fmtReset, forgetLegacyTints, legacyTints, projectMark, projectName, putProjectMark, setProjectMarks, setProjectNames, setSelfProject,
+import { ago, fmtReset, forgetLegacyTints, legacyTints, projectMark, projectName, putProjectMark, setProjectMarks, setProjectNames, setRemoteProjects, setSelfProject,
          useProjectTints } from "./lib/surfaces";
 import { noteStyling } from "./lib/stylerun";
 import { offerUsageSharing } from "./components/hud/UsageOffer";
@@ -99,7 +101,9 @@ import { needsFetch, syncBadge, syncOf } from "./lib/gitsync";
 import { chime, pushGranted } from "./lib/push";
 import { isLinuxApp, isMacApp, isNativeApp, linuxWindow, macAppearance, macDrag, useMacSettings } from "./lib/mac";
 import { watchWco } from "./lib/wco";
-import { switchWorkspace, useWorkspaces, workspaceOf } from "./lib/workspaces";
+import { switchNodeWorkspace, switchWorkspace, useNodeWorkspaces, useWorkspaces, workspaceOf } from "./lib/workspaces";
+import { ALL, HERE, keyOfNode, keyThere, scoped, scopedSessions, scopeNode, setNodeScope, useNodeScope } from "./lib/nodescope";
+import { NodeScopeRow } from "./components/hud/NodeScopeRow";
 import { WorkspaceButton, type WsNews } from "./components/hud/WorkspaceButton";
 import { TicketMapCard } from "./components/hud/TicketMap";
 import { chatToMarkdown } from "./lib/chatmd";
@@ -918,9 +922,23 @@ export function App() {
   // the tray) brings its workspace on screen, so its row is in the list you
   // see. Read-only runs never do: they list in no workspace's projects.
   function revealWorkspace(s: SessionBrief | undefined) {
-    if (!s || !ws.set || isReadOnly(s.origin)) return;
-    const id = workspaceOf(ws.set, jobGroup(s));
-    if (id !== ws.cur) switchWorkspace(id);
+    if (!s) return;
+    // One the sidebar's machine doesn't list (a chat of this machine's while it is on a
+    // node, say): the sidebar goes to ALL, where every chat is (lib/nodescope).
+    let v = scoped(s, scope, mergedKey);
+    if (!v) {
+      setNodeScope(ALL);
+      v = scoped(s, ALL, mergedKey);
+      if (!v || !localWs.set || isReadOnly(v.origin)) return;
+      const id = workspaceOf(localWs.set, jobGroup(v));
+      if (id !== localWs.cur) switchWorkspace(id);
+      return;
+    }
+    if (!ws.set || isReadOnly(v.origin)) return;
+    const id = workspaceOf(ws.set, onNode ? keyThere(jobGroup(v), onNode) : jobGroup(v));
+    if (id !== ws.cur) {
+      if (onNode) switchNodeWorkspace(onNode, id); else switchWorkspace(id);
+    }
   }
 
   // `fresh`: a session just made, so there are no turns to wait for — the
@@ -962,11 +980,16 @@ export function App() {
     void api.select(rel).catch(() => { const s = queryClient.getQueryData(main.state().queryKey); if (s) setState(s); });
   }
 
-  function selectSession(s: SessionBrief) {
+  function selectSession(row: SessionBrief) {
+    // The sidebar on a node lists a chat under that node's keys (lib/nodescope): the chat
+    // itself is the list's, by its id.
+    const s = sessions.find((x) => x.id === row.id) ?? row;
     openSession(s.id);  // instant — the transcript keys off the id, not the active project
     // A teammate's device run sits in "/", no project of yours: opening it
-    // leaves the bridge's active project (Telegram's too) where it was.
-    if (s.project !== activeProject && !isReadOnly(s.origin)) selectProjectBg(s.project);
+    // leaves the bridge's active project (Telegram's too) where it was. Nor
+    // another machine's chat in a project only it has.
+    if (s.project !== activeProject && !isReadOnly(s.origin) && !(s.mirror && s.project.startsWith("@")))
+      selectProjectBg(s.project);
   }
 
   // The native app's menu bar or tray opens a session here in place, the way a
@@ -1448,6 +1471,34 @@ export function App() {
     const at = splitRemoteKey(p.key)?.node ?? "";
     return [p.key, `${p.name} · ${pairedNodes.find((r) => r.id === at)?.name ?? "node"}`] as const;
   })), [mergedProjects, pairedNodes]);
+  const nodeName = (id?: string | null) => (id ? pairedNodes.find((r) => r.id === id)?.name : undefined);
+  // A turn that ran on another machine says which (lib/agents runtimeBadge).
+  useEffect(() => { if (nodesInfo) setMachineNames([nodesInfo.self, ...nodesInfo.remotes]); }, [nodesInfo]);
+  // The merged row a project key stands for: its own, or the row a node's "@<node>/<path>"
+  // key merged into (the sidebar on a node lists that node's keys, lib/nodescope).
+  const rowOf = (key: string) => mergedProjects.find((p) => p.key === key) ?? (() => {
+    const r = splitRemoteKey(key);
+    return r ? mergedProjects.find((p) => p.on[r.node] === r.rel) : undefined;
+  })();
+  // Every node's project names and marks, under this machine's keys for them (lib/surfaces):
+  // a project only a node has reads the way that node names it, with its logo.
+  useEffect(() => {
+    const names: Record<string, string> = {};
+    const marks: Record<string, ProjectMark> = {};
+    for (const [id, n] of Object.entries(nodeProjectsQ.data?.nodes ?? {})) {
+      names[`@${id}`] = n.name;   // its projects root
+      for (const [rel, name] of Object.entries(n.names ?? {})) names[remoteKey(id, rel)] = name;
+      for (const [rel, m] of Object.entries(n.marks ?? {})) marks[remoteKey(id, rel)] = m.logo ? { ...m, logo: `@${id}:${m.logo}` } : m;
+    }
+    setRemoteProjects(names, marks);
+  }, [nodeProjectsQ.data]);
+
+  // The sidebar's machine (the row above the cap, lib/nodescope): ALL, this one, or a node.
+  const scope = useNodeScope(nodesInfo ? pairedNodes.map((r) => r.id) : null);
+  const onNode = scopeNode(scope);
+  const nodeInfo = onNode ? nodeProjectsQ.data?.nodes?.[onNode] : undefined;
+  // Where a node's project merged on ALL: this machine's key for it, else the first node's.
+  const mergedKey = useCallback((node: string, rel: string) => mergedProjects.find((p) => p.on[node] === rel)?.key ?? null, [mergedProjects]);
 
   const sessionsQ = useQuery(main.sessions());
   useEffect(() => {
@@ -2706,7 +2757,12 @@ export function App() {
                             node?: { node: string; always: boolean }): Promise<string | null> {
     openBlank(project);
     try {
-      const row = node && mergedProjects.find((p) => p.key === project);
+      // A node's own key (the sidebar on that node) for a project this machine has too: the
+      // chat files under this machine's key for it, as one started from ALL does, so ALL
+      // lists it in that project's one row; on this machine it starts in its checkout, on
+      // a node in that node's (`node_project`).
+      const row = node && rowOf(project);
+      if (row && "" in row.on) project = row.on[""];
       if (node?.always) {
         // Its answer is the Nodes state: NEW SESSION's default device reads the new pick now,
         // not at the next poll.
@@ -2881,6 +2937,13 @@ export function App() {
   }
 
   async function worktreeSession(rel: string, branch: string, create: boolean, parent?: string) {
+    // From a node's list (lib/nodescope) a worktree is cut here, in this machine's copy;
+    // NewSessionPop offers one only for a chat that starts on this machine.
+    if (rel.startsWith("@")) {
+      const here = rowOf(rel)?.on[""];
+      if (here === undefined) { notify("error", "This project isn't on this machine: a worktree starts on the machine that has it."); return; }
+      rel = here;
+    }
     openBlank(rel);
     // `git worktree add` checks out the whole tree — seconds on a big repo, spent
     // on a blank chat that says nothing about what it's waiting for. Same boot
@@ -2959,26 +3022,41 @@ export function App() {
 
   // TODO(phase2-data): local-only import — no bridge endpoint to attach a repo yet.
   // --- derived ---
+  // The chats the sidebar lists on its machine (lib/nodescope): every machine's on ALL, each
+  // as it lists there; on a node, its chats under its own project keys.
+  const viewSessions = useMemo(() => scopedSessions(sessions, scope, mergedKey), [sessions, scope, mergedKey]);
+  // On a node: what that node hides, under this machine's keys for its projects.
+  const scopeHidden = useMemo<Record<string, boolean>>(() => (onNode
+    ? Object.fromEntries((nodeInfo?.hidden ?? []).map((rel) => [keyOfNode(onNode, rel), true]))
+    : hiddenProjects), [onNode, nodeInfo?.hidden, hiddenProjects]);
   const projectGroups = useMemo<ProjectGroup[]>(() => {
     const byProj = new Map<string, SessionBrief[]>();
     // Every session a Rivendell job started lists under one group, wherever it
     // ran (lib/jobs), so a folder that only ever held jobs is no project. Every
     // session a teammate sent lists under Shared the same way, and every one
     // found running outside your projects under Outside projects (lib/outside).
-    for (const s of sessions) {
+    for (const s of viewSessions) {
       if (isDeviceRun(s.origin)) continue;   // a teammate's run, in "/": no project of yours
       const key = jobGroup(s);
       const arr = byProj.get(key) ?? [];
       arr.push(s);
       byProj.set(key, arr);
     }
-    // Opening a job, or a session from outside your projects, selects the folder
-    // it ran in; that is no reason to list it.
-    if (activeProject && !byProj.has(activeProject)
-        && !(selected && (isJob(selected) || isOutside(selected)) && selected.project === activeProject))
-      byProj.set(activeProject, []);
-    for (const rel of discovered) if (!byProj.has(rel)) byProj.set(rel, []);
-    for (const key of remoteOnly.keys()) if (!byProj.has(key)) byProj.set(key, []);
+    if (onNode) {
+      // On a node: every project it lists, as its own sidebar would.
+      for (const rel of nodeInfo?.projects ?? []) {
+        const key = keyOfNode(onNode, rel);
+        if (!byProj.has(key)) byProj.set(key, []);
+      }
+    } else {
+      // Opening a job, or a session from outside your projects, selects the folder
+      // it ran in; that is no reason to list it.
+      if (activeProject && !byProj.has(activeProject)
+          && !(selected && (isJob(selected) || isOutside(selected)) && selected.project === activeProject))
+        byProj.set(activeProject, []);
+      for (const rel of discovered) if (!byProj.has(rel)) byProj.set(rel, []);
+      if (scope === ALL) for (const key of remoteOnly.keys()) if (!byProj.has(key)) byProj.set(key, []);
+    }
     const groups: ProjectGroup[] = [];
     for (const [rel, ss] of byProj) {
       ss.sort((a, b) => b.updated - a.updated);
@@ -2990,7 +3068,10 @@ export function App() {
         // The name you gave the project, else its basename — the PROJECTS panel
         // groups rows under a parent-path header, so the org context lives on
         // the group, not the row.
-        rel, name: rel === JOBS_REL ? JOBS_NAME : rel === SHARED_REL ? SHARED_NAME : rel === OUTSIDE_REL ? OUTSIDE_NAME : remoteOnly.get(rel) ?? projectName(rel),
+        // A node's project on ALL says whose it is; on that node's own list it needs no saying.
+        rel, name: rel === JOBS_REL ? JOBS_NAME : rel === SHARED_REL ? SHARED_NAME : rel === OUTSIDE_REL ? OUTSIDE_NAME
+          : onNode ? projectName(rel)
+          : remoteOnly.get(rel) ?? (rel.startsWith("@") ? `${projectName(rel)} · ${nodeName(splitRemoteKey(rel)?.node) ?? "node"}` : projectName(rel)),
         badge: gitBadges.get(rel), sessions: ss.slice(0, 3), sessionCount: ss.length, running,
         missing: ss.length > 0 && ss.every((s) => s.missing),
       });
@@ -3000,13 +3081,17 @@ export function App() {
     // order, so selecting a project moved it (and others) under the cursor.
     groups.sort((a, b) => a.rel.localeCompare(b.rel));
     return groups;
-  }, [sessions, gitBadges, statusMap, activeProject, discovered, labelVersion, selected, remoteOnly]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- nodeName reads pairedNodes, listed
+  }, [viewSessions, gitBadges, statusMap, activeProject, discovered, labelVersion, selected, remoteOnly, onNode, nodeInfo, scope, pairedNodes]);
 
   // The sidebar shows one workspace (lib/workspaces): a group key assigned
   // elsewhere is out of every tab, PLUGINS included, so it is filtered here
   // rather than by HIDE, which PLUGINS deliberately ignores.
-  const ws = useWorkspaces();
-  const inWs = useCallback((key: string) => workspaceOf(ws.set, key) === ws.cur, [ws]);
+  // On a node: its workspaces, keyed by its own paths (lib/nodescope keyThere).
+  const localWs = useWorkspaces();
+  const nodeWs = useNodeWorkspaces(onNode);
+  const ws = onNode ? nodeWs : localWs;
+  const inWs = useCallback((key: string) => workspaceOf(ws.set, onNode ? keyThere(key, onNode) : key) === ws.cur, [ws, onNode]);
   // A spin-off's way back: the chat whose card started it (bridge/spinoffs.py), as the sessions list has it now.
   const spunFrom = useMemo(() => {
     const from = selected?.spun_from;
@@ -3014,7 +3099,7 @@ export function App() {
     const chat = sessions.find((x) => x.id === from.session);
     return { id: from.session, title: chat?.title || "its chat", project: chat?.project ?? "", keys: from.keys ?? [] };
   }, [selected?.spun_from, sessions]);
-  const sidebarSessions = useMemo(() => sessions.filter((s) => !s.parent_session && !s.ticket_of && inWs(jobGroup(s))), [sessions, inWs]);
+  const sidebarSessions = useMemo(() => viewSessions.filter((s) => !s.parent_session && !s.ticket_of && inWs(jobGroup(s))), [viewSessions, inWs]);
   // Ticket and merge sessions fold under their super session's row instead of listing on their own.
   const ticketKids = useMemo(() => {
     const m = new Map<string, SessionBrief[]>();
@@ -3026,7 +3111,7 @@ export function App() {
   // itself, as PLUGINS still lists the runs of a hidden folder or group.
   const mysticalProjects = useMemo(() => projectGroups.filter((g) => g.rel.startsWith("/"))
     .map((g) => ({ rel: g.rel, name: g.name })).sort((a, b) => a.name.localeCompare(b.name)), [projectGroups]);
-  const visibleGroups = projectGroups.filter((g) => !hiddenProjects[g.rel] && inWs(g.rel));
+  const visibleGroups = projectGroups.filter((g) => !scopeHidden[g.rel] && inWs(g.rel));
 
   // Prompt state the session list flags, so work you left mid-flight is visible
   // from anywhere: a check still running, a card waiting on you, unsent text.
@@ -3047,9 +3132,9 @@ export function App() {
   // a star or a prompt of yours keeps it in.
   const wsNews = useMemo(() => {
     const m = new Map<string, WsNews>();
-    for (const s of sessions) {
-      if (isReadOnly(s.origin) || hiddenProjects[s.project] || hiddenProjects[jobGroup(s)]) continue;
-      const id = workspaceOf(ws.set, jobGroup(s));
+    for (const s of viewSessions) {
+      if (isReadOnly(s.origin) || scopeHidden[s.project] || scopeHidden[jobGroup(s)]) continue;
+      const id = workspaceOf(ws.set, onNode ? keyThere(jobGroup(s), onNode) : jobGroup(s));
       if (id === ws.cur) continue;
       const lane = resolve(statusMap.get(s.id), doneIds.has(s.id), promptFlags.get(s.id)).lane;
       const listed = shows(showKinds, s) || stars.has(s.id) || promptFlags.has(s.id);
@@ -3060,16 +3145,25 @@ export function App() {
       m.set(id, n);
     }
     return m;
-  }, [sessions, ws, hiddenProjects, statusMap, doneIds, promptFlags, showKinds, stars]);
+  }, [viewSessions, ws, onNode, scopeHidden, statusMap, doneIds, promptFlags, showKinds, stars]);
 
   // The open session's working tree — its worktree branch when it has one.
   // A helper whose chat isn't in the list has no project of its own to report.
-  const sessionProject = (selected?.parent_session && !selected.project ? null : selected?.project) ?? activeProject;
+  // A chat on another machine (one that machine listed here, or one of ours that runs there):
+  // the right sidebar shows that machine's copy of its project, by its key there (lib/machine
+  // sends every read and write for it through the node proxy).
+  const remoteAt = selected?.node && selected.node_project ? remoteKey(selected.node, selected.node_project) : null;
+  const sessionProject = remoteAt ?? ((selected?.parent_session && !selected.project ? null : selected?.project) ?? activeProject);
+  // The chats on other machines, by their id there: DOCS, DESIGN, VIEWS, WORK, COUNCIL and the
+  // SESSION meter of one read that machine's (lib/machine).
+  useEffect(() => {
+    for (const s of sessions) setChatRoute(s.id, s.node && s.node_session ? s.node : null, s.node_session);
+  }, [sessions]);
   // What SKILL ROUTER reads besides the composer's text (Composer routeCtx), rebuilt when the
   // turns change rather than per keystroke. None while a session loads: its turns are still the last one's.
   // The cwd is the session's checkout, whose tickets a worktree session works on; a turn you
   // stopped reads "done" but its flow step never finished, so it is "stopped" here.
-  const routeCwd = selected?.work_cwd || selected?.cwd || undefined;
+  const routeCwd = remoteAt ? undefined : selected?.work_cwd || selected?.cwd || undefined;
   const routeCtx = useMemo(() => {
     const last = turns.at(-1);
     return sessionProject && !loadingSession ? {
@@ -3077,7 +3171,8 @@ export function App() {
       lastStatus: last?.events.some((e) => e.type === "stopped") ? "stopped" : last?.status, first: turns.length === 0,
     } : undefined;
   }, [sessionProject, routeCwd, loadingSession, turns]);
-  const sessionBranch = selected?.branch;
+  // This machine's git reads a chat on a node at the wrong checkout: its main checkout there.
+  const sessionBranch = remoteAt ? undefined : selected?.branch;
   // What the session wrote, for FILES' ✦ marks, relative to the tree FILES shows:
   // the worktree its shell moved into, else its run dir.
   const filesEdits = useMemo(() => sessionEdits(turns, selected?.work_cwd || selected?.cwd),
@@ -3097,12 +3192,17 @@ export function App() {
     const since = Date.now() / 1000 - 1800;
     return new Set(sessions.filter((s) => s.project === sessionProject && s.branch && s.updated > since).map((s) => s.branch!));
   }, [sessions, sessionProject]);
-  useAutoClean(settings.autoClean, sessionProject, branchView?.rows ?? null, recentBranches, branchData.load);
+  // Never on another machine's repo: its own dashboard cleans up its branches.
+  useAutoClean(settings.autoClean && !remoteAt, sessionProject, branchView?.rows ?? null, recentBranches, branchData.load);
   // The MAP chip and the window's MAP tab show only where the repo's own switch
   // (SETTINGS ▸ Projects ▸ Project map) is on; re-read when SETTINGS closes.
   const [mapOn, setMapOn] = useState(false);
+  // Not for a project on another machine: MAP's page is a frame of this machine's.
   useEffect(() => {
-    if (!ai.graph || !sessionProject || settingsOpen) { if (!ai.graph || !sessionProject) setMapOn(false); return; }
+    if (!ai.graph || !sessionProject || isRemoteProject(sessionProject) || settingsOpen) {
+      if (!ai.graph || !sessionProject || isRemoteProject(sessionProject)) setMapOn(false);
+      return;
+    }
     let live = true;
     void queryClient.fetchQuery(code.graphState({ project: sessionProject })).then((g) => { if (live) setMapOn(g.repo_on !== false); })
       .catch(() => { if (live) setMapOn(false); });
@@ -3521,10 +3621,16 @@ export function App() {
   }, [selected, sessionNode, mergedProjects, pairedNodes, nodesInfo?.self.name]);
   // NEW SESSION's DEVICE row: the machines that have a project, and where its new chats start.
   const devicesFor = (rel: string) => {
-    const row = mergedProjects.find((p) => p.key === rel);
+    const row = rowOf(rel);
     return row ? deviceChoices(rel, row, pairedNodes, "", nodesInfo?.self.name ?? "this machine") : [];
   };
-  const deviceFor = (rel: string) => defaultNode(mergedProjects.find((p) => p.key === rel), nodesInfo?.prefs, pairedNodes.map((r) => r.id));
+  // On a node's list (lib/nodescope), a new chat starts on that node when it has the project.
+  const deviceFor = (rel: string) => {
+    const row = rowOf(rel);
+    if (onNode && row && onNode in row.on) return onNode;
+    if (onNode && !row && splitRemoteKey(rel)?.node === onNode) return onNode;
+    return defaultNode(row, nodesInfo?.prefs, pairedNodes.map((r) => r.id));
+  };
   const pickNode = async (id: string) => {
     if (!selected) return;
     const row = mergedProjects.find((p) => p.key === selected.project);
@@ -4194,22 +4300,33 @@ export function App() {
                     width: e.currentTarget.parentElement?.getBoundingClientRect().width ?? 0, other: settings.rightOpen,
                     onDone: (r) => patchSettings(r.fold ? { leftOpen: false } : { leftOpen: true, leftW: r.w }),
                   })} />
+                {/* The machine row (lib/nodescope): above the cap, with a node paired. */}
+                {settings.leftOpen && pairedNodes.length > 0 && (
+                  <NodeScopeRow scope={scope} selfName={nodesInfo?.self.name ?? ""} onPick={setNodeScope}
+                    nodes={pairedNodes.map((r) => ({ id: r.id, name: r.name, online: nodeProjectsQ.data?.nodes?.[r.id]?.online ?? r.online }))} />
+                )}
                 <Brand folded={!settings.leftOpen} onFold={toggleLeft}
-                  workspace={<WorkspaceButton news={wsNews} onManage={() => showSettings("workspaces")} />} />
+                  workspace={onNode
+                    // A node's own workspaces, switched here and managed there.
+                    ? <WorkspaceButton news={wsNews} snap={nodeWs} machine={nodeName(onNode)}
+                        onSwitch={(id) => switchNodeWorkspace(onNode, id)} />
+                    : <WorkspaceButton news={wsNews} onManage={() => showSettings("workspaces")} />} />
                 <SessionsPanel
-                  folded={!settings.leftOpen} onUnfold={() => patchSettings({ leftOpen: true })} workspace={ws.cur}
-                  sessions={sidebarSessions} ticketKids={ticketKids} groups={visibleGroups} hidden={hiddenProjects} status={statusMap} done={doneIds}
+                  folded={!settings.leftOpen} onUnfold={() => patchSettings({ leftOpen: true })} workspace={onNode ? `${onNode}:${ws.cur}` : ws.cur}
+                  sessions={sidebarSessions} ticketKids={ticketKids} groups={visibleGroups} hidden={scopeHidden} status={statusMap} done={doneIds}
                   show={showKinds} onShow={setShowKinds}
                   flags={promptFlags} stars={stars}
                   selectedSessionId={sessionId} booting={!booted}
-                  activeProject={activeProject}
+                  // On a node, this machine's active project as that node's key for it, when it has one.
+                  activeProject={onNode ? (() => { const r = activeProject ? rowOf(activeProject) : undefined; return r && onNode in r.on ? keyOfNode(onNode, r.on[onNode]) : null; })() : activeProject}
                   onToggleStar={toggleStar}
                   onSelectSession={(s) => void selectSession(s)}
                   onAnalyze={(rel) => openAnalyze(rel)}
                   onNewSession={(rel, node) => void newSession(rel, undefined, undefined, undefined, undefined, node)}
                   devices={pairedNodes.length ? devicesFor : undefined} deviceFor={pairedNodes.length ? deviceFor : undefined}
                   onWorktreeSession={(rel, branch, create, parent) => void worktreeSession(rel, branch, create, parent)}
-                  onCreateProject={createProject}
+                  // On another machine's list a new project would be this machine's: not offered there.
+                  onCreateProject={onNode ? undefined : createProject}
                 />
               </div>
 
@@ -4226,10 +4343,11 @@ export function App() {
                 onMove={(id, before) => changeTabs((t) => moveBefore(t, id, before))} />
               <Terminal
                 view={view} onView={setView} selected={selected} sessionId={sessionId} activeProject={blankIn ?? activeProject}
+                machineProject={remoteAt}
                 // "Your N turns" only on your own session sent back: anywhere else the hop's `from` is the sender's word.
                 teamMe={team?.inbox.find((r) => r.id === selected?.team?.share)?.relation === "back"
                   ? team?.outbox.find((o) => !o.queued)?.from.id ?? null : null}
-                branch={selected?.branch} model={model} turnCount={turns.length} turns={turns}
+                branch={sessionBranch} model={model} turnCount={turns.length} turns={turns}
                 activeId={active?.id ?? null} onRespond={onRespondT}
                 scrollRef={scrollRef} contentRef={contentRef}
                 atBottom={atBottom} onJumpBottom={jumpToBottom}
@@ -4513,6 +4631,7 @@ export function App() {
                 // project, different file) remounts on that file.
                 key={`${analyzeProject}:${analyzeFile?.path ?? ""}:${analyzeFile?.line ?? ""}:${analyzeTab ?? ""}:${analyzeCommand ?? ""}`}
                 project={analyzeProject} badge={gitBadges.get(analyzeProject)}
+                machine={nodeName(splitRemoteKey(analyzeProject)?.node)}
                 initialFile={analyzeFile?.path} initialBranch={analyzeFile?.branch}
                 initialLine={analyzeFile?.line}
                 initialTab={analyzeTab} initialCommand={analyzeCommand}

@@ -32,14 +32,27 @@ export function agentIdOf(label: string, labels: Record<string, string> = known)
   return Object.entries(labels).find(([, l]) => l === label)?.[0] ?? label.toLowerCase();
 }
 
+// Machine id -> name (lib/nodes: this one and the ones it paired with), filled by App once
+// /local/nodes lands, for a turn that ran on another machine ("node:<id>").
+// shortcut: a badge drawn before that load says "another machine"; it is right on the next render.
+let machines: Record<string, string> = {};
+export function setMachineNames(list: { id: string; name: string }[]) {
+  machines = Object.fromEntries(list.map((m) => [m.id, m.name]));
+}
+
 /** A turn's runtime tag as its transcript badge. "acp:<id>" is another agent;
- *  "claude:<slot>" another Claude login. */
+ *  "claude:<slot>" another Claude login; "node:<id>" another machine (bridge/node_run.py,
+ *  and the turns another machine's chat copied here, bridge/node_mirror.py). */
 export function runtimeBadge(runtime: string, labels: Record<string, string> = known):
   { text: string; agent: boolean; title: string } {
   const [kind, arg = ""] = runtime.split(":", 2);
   if (kind === "acp") {
     const name = agentLabel(arg, labels);
     return { text: `◇ ${name}`, agent: true, title: `Ran on ${name} — another agent, not Claude` };
+  }
+  if (kind === "node") {
+    const name = machines[arg] || "another machine";
+    return { text: `On ${name}`, agent: false, title: `Ran on ${name}, a paired machine` };
   }
   return { text: `Account ${arg}`, agent: false, title: "Ran on another Claude account after a usage limit" };
 }

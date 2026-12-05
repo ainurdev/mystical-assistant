@@ -3,6 +3,7 @@ import { code, queryClient } from "../lib/queries";
 import { api, type DevServerInfo, type GitCommit, type GitStatus,
          type SessionBrief, type SessionStatus } from "../api";
 import { localRows, mergeable, mergeClause } from "../lib/freshlocal";
+import { isRemoteProject } from "../lib/machine";
 import { hairline } from "../lib/shell";
 import { ago } from "../lib/surfaces";
 import { LANE_WORD, resolve } from "../lib/lanes";
@@ -90,7 +91,8 @@ export function FreshPanel({ project, branch, run, onOpenRun, local }: {
     }
   }
 
-  const runSlot = run?.status === "running" ? null
+  // A project on another machine (lib/machine): its dev server is that machine's to start.
+  const runSlot = run?.status === "running" || isRemoteProject(project) ? null
     : runCmd ? "run" : runCmd === null && onOpenRun ? "setup" : null;
   const view = (id: string) => resolve(local.status.get(id), local.done.has(id));
   const rows = tree ? localRows(tree.branches, tree.def, tree.held, tree.merged,

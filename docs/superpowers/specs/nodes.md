@@ -114,7 +114,11 @@ Example setup this was built for:
 | `bridge/node_api.py` | `/local/nodes*` routes, remote session creation, proxy |
 | `bridge/node_run.py` | a turn on a node: `RemoteJob`, mirroring events and cards, catch-up text |
 | `bridge/node_setup.py` | `mystical setup`, `mystical pair [--guest]`, `mystical access [reset]` |
+| `bridge/node_mirror.py` | another machine's chats listed here (mirrors) |
 | `web/src/lib/nodes.ts` | settings switcher routing, project merge, default device |
+| `web/src/lib/machine.ts` | the right sidebar's reads for a chat on another machine, through the node proxy |
+| `web/src/lib/nodescope.ts` | the sidebar's machine (All, this one, a node) and what it lists on each |
+| `web/src/components/hud/NodeScopeRow.tsx` | the machine row above the sidebar's cap |
 | `web/src/components/hud/NodesPanel.tsx` | Settings ▸ Nodes |
 
 The dashboard pieces:
@@ -123,7 +127,9 @@ The dashboard pieces:
 - the DEVICE row in the composer's model menu, and the device on its trigger (an
   icon only when the box is narrow)
 - the DEVICE row in NEW SESSION, with "always"
-- remote-only projects in the sidebar as "name · node"
+- remote-only projects in the sidebar as "name · node", with the node's own names and logos
+- the machine row above the sidebar's cap (below)
+- a turn that ran on a node reads "On <node>" in the transcript (`runtimeBadge`)
 
 ## Projects across machines
 
@@ -141,7 +147,8 @@ jobs, `mystical run` from other tools, Telegram), out of the second one's lists.
 | Question | Answer |
 | --- | --- |
 | Which chats | Every chat of a node that gave this machine `admin`, in this machine's list, with the node's session id as its own and origin `mirror:<node>`. Not the chats this machine runs there (`node:<this machine>`), not the node's own mirrors (one hop). |
-| Where it goes | Under the project matched the sidebar's way (GitHub remote, else the same path when neither has one), else `@<node>/<path>`. |
+| Where it goes | Under the project matched the sidebar's way (GitHub remote, else the same path when neither has one), else `@<node>/<path>`. Only paths under the node's projects root ("/…") match; its labels for a folder outside it ("~", "~/x") are kept as they are, so such a chat lists under Outside projects the way it does there. The brief's `mirror` carries the node, the origin the chat has there and its project there. |
+| Titles | The node's. A terminal chat started outside the node's projects root is titled there from its first prompt (`native._running_title`, `_title_outside`); before that it listed as "untitled session" on every machine. |
 | History | Copied on opening, then only what's new (`mirror.cursor`); a turn still running there is followed until it ends. |
 | A turn from here | Runs on the node in the node's own session (the row's `node` names it), through `node_run`. The node lets only one of its owner's own devices at admin do that (`_via_owns`). The node's copy of that turn is skipped (`mirror.linked`). |
 | Who can | A device paired as `mine` at `admin`. A guest, or a device left at run or work, lists nothing and runs nothing in the owner's chats. |
@@ -151,7 +158,55 @@ deletes stay on this machine, pictures in copied history stay on the node, searc
 covers only opened chats, a turn sent from another device may ping both machines'
 Telegram when both run a bot).
 
+## The machine row (sidebar)
+
+Added 2026-12-06 (MYS-1). With a node paired, a row above the logo and workspaces:
+**All** (the default), this machine, then each node (dimmed while it doesn't answer).
+Which one a window is on is that window's (`localStorage` `hud-node-scope`), like its
+workspace.
+
+| Pick | The sidebar lists |
+| --- | --- |
+| All | Every machine's chats in one tree; a project two machines have, once. This machine's workspaces. |
+| This machine | Its own chats and projects. Another machine's chats (mirrors) are out; this machine's chats that run on a node stay in. |
+| A node | As if you were using Mystical there: its projects (all of them, with or without chats), its names, logos and hidden list, its workspaces (switched here, kept per node in `hud-workspace@<node>`, managed on that machine), its chats and this machine's chats that run on it. |
+
+Every list keeps one key per project on this machine: `@<node>/<path there>` for a
+node's project. On a node's row the key turns back into that node's own path where its
+maps are keyed by it (`keyThere`): which workspace holds it, whether it is hidden.
+Opening a chat the row doesn't list (a notification, a link) moves the row to All.
+
+A node's pictures (project logos, workspace pictures) come through
+`GET /local/nodes/<id>/image/(project-mark/logo|workspaces/image)/<hash>.<ext>`: only
+those two routes, only a stored picture's name, and the type comes from the name.
+`/local/nodes/projects` carries each node's `hidden` list and `marks`.
+
+## The right sidebar follows the chat's machine
+
+A chat on another machine (a mirror, or one of this machine's that runs on a node) has
+`node`, `node_project` and, once it has run there, `node_session` in its brief. App
+hands the right sidebar the key `@<node>/<node_project>`, and `lib/machine.ts`
+rewrites, in `req` (every read and write), what that key reaches into the node proxy
+with the node's own path:
+
+- by project: FILES, GIT, BRANCHES, GitHub, completions, commands, skills, project
+  settings; the fresh screen's git facts and the task and PR chips too
+- by chat id (`setChatRoute`, the brief's `node_session`): DOCS, DESIGN, VIEWS, WORK,
+  COUNCIL, the SESSION meter
+
+The transcript, the session list and the composer's run stay this machine's. A node
+that gave this machine `work` answers FILES, GIT, BRANCHES, GitHub and completions
+(`node_peer.ALLOW`); the rest needs `admin`.
+
 ## Limits (shortcut)
+
+- Terminals and dev-server logs of a project on another machine stay there: they are
+  a WebSocket and an event stream, which the node port never forwards. The terminal
+  drawer says so; the fresh screen offers no RUN for it.
+- MAP isn't offered for a project on another machine: its page is a frame of this
+  machine's.
+- A worktree is cut on this machine only; a new project from a node's row isn't offered.
+- A node's workspaces are switched here and managed on that machine.
 
 - A hub restart in the middle of a remote turn marks that turn as an error here.
   The node finishes it, and the next turn there resumes its session.

@@ -8140,6 +8140,30 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 /* The buttons sit on the rail's ground, continuous with the gear's cell. */
 [data-wco=""] .rcap:not([data-bare]) { background: linear-gradient(to left, var(--panel3) var(--wco-r), transparent 0); }
 
+/* ── the machine row (NodeScopeRow): above Brand's cap while a node is paired ──
+   ALL, this machine, then each node, as a row of text buttons; the one the sidebar is on
+   wears the accent the way a ringed workspace does. A dot says what each machine is:
+   this one in the accent, a node green while it answers, hollow while it doesn't. */
+.nodescope { flex: none; display: flex; align-items: center; gap: 3px; min-height: 31px; padding: 4px 8px; box-sizing: border-box; overflow-x: auto;
+  scrollbar-width: none; border-bottom: 1px solid color-mix(in srgb, var(--acc) 14%, transparent); }
+.nodescope::-webkit-scrollbar { display: none; }
+.nsbtn { appearance: none; flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 22px; padding: 2px 9px; box-sizing: border-box;
+  cursor: pointer; font: inherit; font-size: var(--t11); letter-spacing: .3px; white-space: nowrap; color: var(--txd);
+  background: transparent; border: 1px solid transparent; border-radius: 3px; transition: color .12s ease, background .12s ease; }
+.nsbtn:hover { color: var(--txb); background: var(--ac-06, color-mix(in srgb, var(--acc) 8%, transparent)); }
+.nsbtn[aria-checked="true"] { color: var(--acc); border-color: color-mix(in srgb, var(--acc) 42%, transparent);
+  background: color-mix(in srgb, var(--acc) 9%, transparent); }
+.nsbtn:focus-visible { outline: 1px solid var(--acc); outline-offset: 1px; }
+.nsdot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.nsbtn[data-kind="here"] .nsdot { background: var(--acc); }
+.nsbtn[data-offline] { opacity: .7; }
+.nsbtn[data-offline] .nsdot { background: transparent; box-shadow: inset 0 0 0 1px var(--txl, var(--txd)); }
+[data-fam] .nodescope { border-bottom-color: var(--line); }
+[data-fam] .nsbtn { border-radius: var(--f-rad-s, 6px); font-family: var(--ui-font); letter-spacing: 0; }
+/* A terminal drawer for a project on another machine: its streams never cross (lib/machine). */
+.termdrawer-away { padding: 10px 14px; font-size: var(--t11); color: var(--txd);
+  border-top: 1px solid color-mix(in srgb, var(--acc) 14%, transparent); }
+
 /* ── workspaces (WorkspaceButton): the switch in Brand's cap, its menu ──
    A workspace's avatar is not a project tile: a tile is a flat square of the
    project's tint (.ptile), the avatar is the accent's, with a ring a step off

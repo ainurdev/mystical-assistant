@@ -1,5 +1,6 @@
 import type { DataEv } from "./lib/dataview";
 import { viaNode, type FoundNode, type NodeRemote, type NodesInfo } from "./lib/nodes.ts";
+import { routeFor } from "./lib/machine.ts";
 import type { Tab, TabStrip } from "./lib/maintabs.ts";
 import type { Profile, ProfileWrite } from "./lib/profiles";
 import type { Flow, FlowOption, FlowSet, PastFlow } from "./lib/flowview";
@@ -95,9 +96,14 @@ export interface SessionBrief {
   project: string;
   // The paired node its next turn runs on ("" = this machine; bridge/node_run.py). Absent from an older bridge.
   node?: string;
-  // Another machine's chat listed here (bridge/node_mirror.py): that machine's id, and the
-  // origin the chat has there. Absent for this machine's own chats and from an older bridge.
-  mirror?: { node: string; origin?: string | null };
+  // While it runs on a node: its project's path there, and its own session there (the
+  // right sidebar asks that machine, lib/machine). Absent from an older bridge.
+  node_project?: string;
+  node_session?: string;
+  // Another machine's chat listed here (bridge/node_mirror.py): that machine's id, the origin
+  // the chat has there, and its project there (it lists the way that machine lists it).
+  // Absent for this machine's own chats and from an older bridge.
+  mirror?: { node: string; origin?: string | null; project?: string };
   // Its project's folder is gone (moved, renamed, deleted): it lists under the project's
   // name, marked, and MOVE TO PROJECT puts it in one of yours. Absent from an older bridge.
   missing?: boolean;
@@ -497,10 +503,19 @@ export interface Workspace { id: string; name: string; image: string | null }
 export type WorkspaceDisplay = "menu" | "row";
 export interface WorkspaceSet { workspaces: Workspace[]; assign: Record<string, string>; last: string; display: WorkspaceDisplay }
 /** Where a workspace's picture is served; named by its hash, like a logo. */
-export const workspaceImageUrl = (name: string) => `/local/workspaces/image/${encodeURIComponent(name)}`;
+/** A picture or logo named "@<node>:<name>" is another machine's (lib/surfaces setRemoteProjects,
+ *  lib/workspaces' node sets): served from there through this bridge (node_api.image). */
+const onNode = (name: string, route: string): string | null => {
+  if (!name.startsWith("@")) return null;
+  const i = name.indexOf(":");
+  return i > 1 ? `/local/nodes/${encodeURIComponent(name.slice(1, i))}/image/${route}/${encodeURIComponent(name.slice(i + 1))}` : null;
+};
+export const workspaceImageUrl = (name: string) =>
+  onNode(name, "workspaces/image") ?? `/local/workspaces/image/${encodeURIComponent(name)}`;
 
 /** Where a stored logo is served. Its name is the bytes' hash, so it caches forever. */
-export const projectLogoUrl = (name: string) => `/local/project-mark/logo/${encodeURIComponent(name)}`;
+export const projectLogoUrl = (name: string) =>
+  onNode(name, "project-mark/logo") ?? `/local/project-mark/logo/${encodeURIComponent(name)}`;
 
 /** PICK LOGOS (bridge/projectmarks.pick_all): what each project still on letters got, and which found nothing. */
 export interface PickResult {
@@ -1752,11 +1767,13 @@ export async function req<T>(
     headers["Content-Type"] = "application/json";
     headers["X-Dash-Token"] = TOKEN;
   }
+  // A project or chat on another machine: its files, git and docs come from there (lib/machine).
+  const to = routeFor(path, opts.body);
   // Settings ▸ the node switcher: a settings route goes to that node (lib/nodes).
-  const res = await fetch(viaNode(path), {
+  const res = await fetch(viaNode(to.path), {
     method: opts.method ?? "GET",
     headers,
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    body: to.body !== undefined ? JSON.stringify(to.body) : undefined,
   });
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;

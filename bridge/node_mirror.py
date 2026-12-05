@@ -124,15 +124,18 @@ def _local_projects() -> "tuple[set[str], dict[str, str], dict[str, str]]":
 def map_project(node: str, rel: str, theirs: "dict[str, str]", local) -> str:
     """This machine's key for the node's project `rel`: the project here with the
     same GitHub remote, else the same path when neither has a remote, else the
-    node's own key `@<node>/<rel>`."""
+    node's own key `@<node>/<rel>`. A label that isn't a path there (a session in
+    "~", the home folder, outside its projects root) keeps its own form after the
+    node: "@<node>/~/x". The lists group those by the node's own key
+    (brief `mirror.project`), the way that machine does."""
     paths, slugs, by_slug = local
-    rel = rel if rel.startswith("/") else "/" + rel.lstrip("~/")
-    slug = (theirs.get(rel) or "").lower()
-    if slug and slug in by_slug:
-        return by_slug[slug]
-    if not slug and rel in paths and rel not in slugs:
-        return rel
-    return f"@{node}{rel}"
+    if rel.startswith("/"):
+        slug = (theirs.get(rel) or "").lower()
+        if slug and slug in by_slug:
+            return by_slug[slug]
+        if not slug and rel in paths and rel not in slugs:
+            return rel
+    return f"@{node}/{rel.lstrip('/')}"
 
 
 # ── the list ─────────────────────────────────────────────────────────────────
@@ -203,7 +206,7 @@ def sync_list(chat: int, node: str, local=None) -> int:
         m = _meta(have) if have else {"id": node, "project": {}, "remote": {}}
         if have and mirror_of(have) != node:
             continue  # a chat of this machine's own with that id: never touched
-        m["project"][node] = rel if rel.startswith("/") else "/" + rel.lstrip("~/")
+        m["project"][node] = rel  # as that machine has it: node_run sends it back there
         m["remote"][node] = sid
         mi = m.get("mirror") if isinstance(m.get("mirror"), dict) else {}
         m["mirror"] = {"node": node, "cursor": int(mi.get("cursor") or 0),

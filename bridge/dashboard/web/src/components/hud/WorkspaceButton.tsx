@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import { Check, Settings2 } from "lucide-react";
-import { workspaceImageUrl, type Workspace } from "../../api";
+import { workspaceImageUrl, type Workspace, type WorkspaceSet } from "../../api";
 import { switchWorkspace, useWorkspaces } from "../../lib/workspaces";
 
 /** A workspace's avatar: its picture, else the first letter of its name. It
@@ -58,8 +58,16 @@ function said(n?: WsNews): string {
 const sum = (a: WsNews, b: WsNews): WsNews => ({ ask: a.ask + b.ask, done: a.done + b.done, work: a.work + b.work });
 const NONE: WsNews = { ask: 0, done: 0, work: 0 };
 
-export function WorkspaceButton({ onManage, news }: { onManage: () => void; news?: Map<string, WsNews> }) {
-  const { set, cur } = useWorkspaces();
+export function WorkspaceButton({ onManage, news, snap, onSwitch, machine }: {
+  /** Absent for another machine's workspaces: they're managed on that machine. */
+  onManage?: () => void; news?: Map<string, WsNews>;
+  /** Another machine's workspaces, when the sidebar is on it (lib/nodescope), the switch
+   *  between them and that machine's name; this machine's otherwise. */
+  snap?: { set: WorkspaceSet | null; cur: string }; onSwitch?: (id: string) => void; machine?: string;
+}) {
+  const local = useWorkspaces();
+  const { set, cur } = snap ?? local;
+  const go = onSwitch ?? switchWorkspace;
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
 
@@ -75,19 +83,21 @@ export function WorkspaceButton({ onManage, news }: { onManage: () => void; news
   const list = set?.workspaces ?? [{ id: "default", name: "Default", image: null }];
   const here = list.find((w) => w.id === cur) ?? list[0];
   const count = (id: string) => Object.values(set?.assign ?? {}).filter((v) => v === id).length;
-  const manage = () => { setOpen(false); onManage(); };
+  const manage = () => { setOpen(false); onManage?.(); };
+  const on = machine ? ` on ${machine}` : "";
+  const manageHint = onManage ? ", right-click to manage" : "";
   const newIn = (id: string): WsNews | undefined => (id === here.id ? undefined : news?.get(id));
   // The trigger stands for every workspace but this one.
   const others = list.reduce((t, w) => sum(t, newIn(w.id) ?? NONE), NONE);
   const anyNews = others.ask + others.done + others.work > 0;
-  const onCtx = (e: RMouseEvent) => { e.preventDefault(); e.stopPropagation(); manage(); };
+  const onCtx = (e: RMouseEvent) => { e.preventDefault(); e.stopPropagation(); if (onManage) manage(); };
 
   if (set?.display === "row" && list.length > 1) return (
     <span className="wsrow" role="radiogroup" aria-label="Workspaces">
       {list.map((w) => (
         <button key={w.id} type="button" className="wsbtn" role="radio" aria-checked={w.id === here.id}
-          title={`${w.name}${said(newIn(w.id)) ? ` — ${said(newIn(w.id))}` : ""} — right-click to manage workspaces`}
-          onClick={() => switchWorkspace(w.id)} onContextMenu={onCtx}>
+          title={`${w.name}${on}${said(newIn(w.id)) ? ` — ${said(newIn(w.id))}` : ""}${onManage ? " — right-click to manage workspaces" : ""}`}
+          onClick={() => go(w.id)} onContextMenu={onCtx}>
           <WorkspaceAvatar ws={w} size={20} />
           <Marks n={newIn(w.id)} />
         </button>
@@ -98,7 +108,7 @@ export function WorkspaceButton({ onManage, news }: { onManage: () => void; news
   return (
     <span ref={wrap} className="wsbtn-wrap">
       <button type="button" className="wsbtn" aria-haspopup="menu" aria-expanded={open}
-        title={`Workspace: ${here.name}${anyNews ? ` — in other workspaces: ${said(others)}` : ""} — click to switch, right-click to manage`}
+        title={`Workspace${on}: ${here.name}${anyNews ? ` — in other workspaces: ${said(others)}` : ""} — click to switch${manageHint}`}
         onClick={() => setOpen((o) => !o)}
         // Stopped here: the dashboard's own right-click menu would open over the page.
         onContextMenu={onCtx}>
@@ -107,10 +117,10 @@ export function WorkspaceButton({ onManage, news }: { onManage: () => void; news
       </button>
       {open && (
         <div className="wspop" role="menu" aria-label="Workspaces">
-          <div className="wspop-h">Workspaces</div>
+          <div className="wspop-h">Workspaces{machine ? ` · ${machine}` : ""}</div>
           {list.map((w) => (
             <button key={w.id} type="button" role="menuitemradio" aria-checked={w.id === here.id} className="wspop-row"
-              onClick={() => { switchWorkspace(w.id); setOpen(false); }}>
+              onClick={() => { go(w.id); setOpen(false); }}>
               <WorkspaceAvatar ws={w} size={20} />
               <span className="wspop-name">{w.name}</span>
               {(() => {
@@ -128,10 +138,12 @@ export function WorkspaceButton({ onManage, news }: { onManage: () => void; news
               {w.id === here.id && <Check size={13} strokeWidth={2.4} aria-hidden className="wspop-on" />}
             </button>
           ))}
-          <button type="button" role="menuitem" className="wspop-row wspop-manage" onClick={manage}>
-            <Settings2 size={14} strokeWidth={2} aria-hidden />
-            <span className="wspop-name">Manage workspaces…</span>
-          </button>
+          {onManage && (
+            <button type="button" role="menuitem" className="wspop-row wspop-manage" onClick={manage}>
+              <Settings2 size={14} strokeWidth={2} aria-hidden />
+              <span className="wspop-name">Manage workspaces…</span>
+            </button>
+          )}
         </div>
       )}
     </span>

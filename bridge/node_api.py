@@ -83,12 +83,39 @@ def overview(via: "str | None") -> dict:
     }
 
 
+def image(node: str, sub: str) -> "tuple[bytes, str] | None":
+    """A node's project logo or workspace picture (`project-mark/logo/<name>`,
+    `workspaces/image/<name>`), as (bytes, type), or None. Only those two, by names
+    that are the node's own content hashes, so nothing else of the node's comes back
+    as an image here; the type comes from the name, never from the node's answer. The
+    dashboard serves it like its own (_send_image: an SVG sandboxed, never sniffed):
+    the node proxy's answers go out as text, which no <img> draws."""
+    import re
+
+    from bridge import projectmarks, workspaces
+
+    m = re.fullmatch(r"(project-mark/logo|workspaces/image)/([^/]+)", sub or "")
+    if not m:
+        return None
+    name = m.group(2)
+    pat = projectmarks._LOGO_RE if m.group(1) == "project-mark/logo" else workspaces._IMAGE_RE
+    if not pat.match(name):
+        return None
+    status, data, _ = node_client.call(node, "GET", "/node/api/" + sub, timeout=15)
+    if status != 200 or not data:
+        return None
+    return data, projectmarks.CTYPES[name.rsplit(".", 1)[1]]
+
+
 def _show(code: str) -> str:
     return "-".join(code[i : i + 4] for i in range(0, len(code), 4))
 
 
 def projects() -> dict:
-    """{node id: {name, online, projects, remotes(rel → git slug), names}}."""
+    """{node id: {name, online, projects, remotes(rel → git slug), names, hidden,
+    marks}}. What the sidebar needs to list a node's projects the way that node does
+    (web lib/nodescope): its names, what it hides, its logos (served through
+    GET /local/nodes/<id>/image/..., image_route below)."""
     remotes = node_trust.remotes()
 
     def one(r):
@@ -102,6 +129,8 @@ def projects() -> dict:
                 "projects": [],
                 "remotes": {},
                 "names": {},
+                "hidden": [],
+                "marks": {},
             }
         return r["id"], {
             "name": r.get("name"),
@@ -109,6 +138,8 @@ def projects() -> dict:
             "projects": list(out.get("projects") or []),
             "remotes": dict(out.get("remotes") or {}),
             "names": dict(out.get("names") or {}),
+            "hidden": list(out.get("hidden") or []),
+            "marks": dict(out.get("marks") or {}),
         }
 
     if not remotes:

@@ -68,8 +68,9 @@ interface Props {
   deviceFor?: (rel: string) => string;
   /** Start a typed session: the form's fields, already composed into a prompt. */
   onWorktreeSession: (rel: string, branch: string, create: boolean, parent?: string) => void;
-  /** Scaffold a repo and open its first session on the given prompt. */
-  onCreateProject: (body: NewProjectBody) => Promise<NewProjectNote[] | null>;
+  /** Scaffold a repo and open its first session on the given prompt. Absent while the
+   *  sidebar is on another machine (lib/nodescope): the repo would be this machine's. */
+  onCreateProject?: (body: NewProjectBody) => Promise<NewProjectNote[] | null>;
   /** Folded to the rail: one tile per project you are working in. */
   folded?: boolean;
   onUnfold?: () => void;
@@ -1004,7 +1005,7 @@ export function SessionsPanel(props: Props) {
       groups={groups} sessions={sessions} status={status} here={activeProject}
       mine={sessions.find((s) => s.id === selectedSessionId)} scoped={scoped}
       onNew={onNewSession} onWorktree={onWorktreeSession} devices={devices} deviceFor={deviceFor}
-      onNewProject={() => { setNsAt(null); setNpOpen(true); }} onClose={() => setNsAt(null)}
+      onNewProject={onCreateProject ? () => { setNsAt(null); setNpOpen(true); } : undefined} onClose={() => setNsAt(null)}
     />
   );
 
@@ -1021,7 +1022,7 @@ export function SessionsPanel(props: Props) {
   }
 
   // NEW SESSION's popover opens it.
-  const npForm = <NewProjectForm onCreate={onCreateProject} onClose={() => setNpOpen(false)} />;
+  const npForm = onCreateProject && <NewProjectForm onCreate={onCreateProject} onClose={() => setNpOpen(false)} />;
 
   // The PLUGINS tab exists while Rivendell is installed, and `mode` can't be
   // "plugins" otherwise, so the pill never stands on a tab that isn't rendered.

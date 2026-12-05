@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Workspace, type WorkspaceDisplay, type WorkspaceSet } from "../api";
-import { queryClient, settings } from "./queries";
+import { main, queryClient, settings } from "./queries";
 
 /** The sidebar's workspaces (bridge/workspaces.py), and which one this window
  *  shows.
@@ -99,6 +99,44 @@ export function useWorkspaces(): Snap {
   useEffect(() => { if (q.data && q.dataUpdatedAt) take(q.data); }, [q.data, q.dataUpdatedAt]);
   const c = useSyncExternalStore(subscribe, () => cur, () => cur);
   return useMemo(() => ({ set: q.data ?? null, cur: c }), [q.data, c]);
+}
+
+// ── a node's workspaces (lib/nodescope): the sidebar on another machine ──────────
+// Its set is that machine's, read through the node proxy; which one this window is on
+// there is this window's, kept per node like this machine's. Its pictures are named
+// "@<node>:<name>" so they are fetched from there (api.ts workspaceImageUrl).
+const nodeCur = new Map<string, string>();
+const nodeKey = (node: string) => `${CUR_KEY}@${node}`;
+
+function readNodeCur(node: string, set: WorkspaceSet | null): string {
+  let id = nodeCur.get(node);
+  if (!id) { try { id = localStorage.getItem(nodeKey(node)) || undefined; } catch { /* no storage */ } }
+  id = id || set?.last || DEFAULT_WS;
+  return set && !set.workspaces.some((w) => w.id === id) ? DEFAULT_WS : id;
+}
+
+export function switchNodeWorkspace(node: string, id: string): void {
+  nodeCur.set(node, id);
+  try { localStorage.setItem(nodeKey(node), id); } catch { /* private mode */ }
+  listeners.forEach((f) => f());
+}
+
+/** The workspaces of `node`, as its own sidebar has them; null node: none (this machine's
+ *  are useWorkspaces'). A node that doesn't let this device read them (below admin) has
+ *  DEFAULT only. */
+export function useNodeWorkspaces(node: string | null): Snap {
+  const q = useQuery({ ...main.nodeWorkspaces({ id: node ?? "" }), enabled: !!node, retry: false });
+  const version = useSyncExternalStore(subscribe, () => (node ? nodeCur.get(node) ?? "" : ""), () => "");
+  return useMemo(() => {
+    if (!node) return { set: null, cur: DEFAULT_WS };
+    const raw = q.data ?? null;
+    const set = raw && {
+      ...raw,
+      workspaces: raw.workspaces.map((w) => ({ ...w, image: w.image ? `@${node}:${w.image}` : null })),
+    };
+    return { set, cur: readNodeCur(node, set) };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- version: a switch on this node
+  }, [node, q.data, version]);
 }
 
 /** A picture picked for a workspace, as the bridge stores it: a raster cropped

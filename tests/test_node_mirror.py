@@ -71,6 +71,24 @@ def test_a_project_is_matched_by_its_remote_then_its_path():
         "same path, but here it points at a repository and there it doesn't"
     )
     assert node_mirror.map_project("arda", "/x/y", {}, LOCAL) == "@arda/x/y"
+    assert node_mirror.map_project("arda", "~", {}, LOCAL) == "@arda/~", "home, not the root"
+    assert node_mirror.map_project("arda", "~/scratch", {}, LOCAL) == "@arda/~/scratch"
+    assert node_mirror.map_project("arda", "/", {}, LOCAL) == "@arda/"
+
+
+def test_a_chat_outside_the_nodes_root_keeps_its_label_there(monkeypatch):
+    a, b = _sid(), _sid()
+    monkeypatch.setattr(node_client, "api", Arda([_brief(a, project="~", title=None),
+                                                  _brief(b, project="/", origin="rivendell:prod")]).api)
+    node_mirror.sync_list(CHAT, "arda", local=LOCAL)
+    sa, sb = store.get_session(a), store.get_session(b)
+    assert sa["project"] == "@arda/~" and sb["project"] == "@arda/"
+    assert node_run.meta(sa)["project"]["arda"] == "~", "a turn from here names it as arda does"
+    from bridge.miniapp.server import _session_brief
+    assert _session_brief(sa)["mirror"] == {"node": "arda", "origin": "dashboard", "project": "~"}
+    assert _session_brief(sb)["mirror"]["origin"] == "rivendell:prod"
+    assert _session_brief(sa)["node_project"] == "~"
+    assert _session_brief(sa)["node_session"] == a, "the same chat there, by the same id"
 
 
 def test_the_nodes_chats_are_listed_here_but_not_its_copies_of_ours(monkeypatch):
@@ -216,3 +234,24 @@ def test_only_the_owners_own_admin_device_carries_on_this_machines_chats():
     assert not _via_owns("laptop", copy["id"]), "one hop"
     assert not _via_owns("laptop", None)
     _ = json  # noqa: F841
+
+
+def test_a_nodes_logo_comes_back_as_an_image_and_nothing_else_does(monkeypatch):
+    from bridge import node_api
+
+    calls = []
+
+    def call(node, method, path, body=None, timeout=15, query=""):
+        calls.append(path)
+        return 200, b"<svg/>", "text/html"
+
+    monkeypatch.setattr(node_client, "call", call)
+    name = "a" * 64 + ".svg"
+    assert node_api.image("arda", f"project-mark/logo/{name}") == (b"<svg/>", "image/svg+xml"), (
+        "the type is the name's, never the node's answer's"
+    )
+    assert node_api.image("arda", f"workspaces/image/{'b' * 64}.png")[1] == "image/png"
+    assert node_api.image("arda", "accounts") is None
+    assert node_api.image("arda", "project-mark/logo/../../accounts") is None
+    assert node_api.image("arda", "workspaces/image/x.svg") is None, "only the node's own hashes"
+    assert calls == [f"/node/api/project-mark/logo/{name}", f"/node/api/workspaces/image/{'b' * 64}.png"]

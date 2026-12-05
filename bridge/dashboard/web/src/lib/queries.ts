@@ -125,6 +125,8 @@ export const main = {
   nodes: read<NodesInfo>("/local/nodes", { ms: 30000 }),
   nodeProjects: read<NodeProjects>("/local/nodes/projects", { ms: 60000 }),
   nodeState: read<DashState, { id: string }>("/local/nodes/:id/api/state", { ms: 60000 }),
+  // A node's workspaces, for the sidebar on that node (lib/nodescope, lib/workspaces).
+  nodeWorkspaces: read<WorkspaceSet, { id: string }>("/local/nodes/:id/api/workspaces", { ms: 60000 }),
   usage: read<UsageInfo>("/local/usage", { ms: 60000 }),
   acpAgents: read<AcpAgentsInfo>("/local/acp/agents", { ms: 60000 }),
   profiles: read<ProfilesInfo>("/local/profiles"),

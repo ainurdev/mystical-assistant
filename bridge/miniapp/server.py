@@ -217,6 +217,19 @@ def _multi_brief(s: dict, run: dict) -> dict:
 from bridge import node_run as _node_run  # noqa: E402 — beside its one use
 
 
+def _node_brief(s: dict) -> dict:
+    nid, path = _node_run.remote_of(s)
+    rsid = _node_run.meta(s)["remote"].get(nid)
+    return {"node_project": path, **({"node_session": rsid} if rsid else {})}
+
+
+def _mirror_brief(s: dict) -> dict:
+    node = s["origin"][len("mirror:"):]
+    m = _node_run.meta(s)
+    return {"node": node, "origin": (m.get("mirror") or {}).get("origin"),
+            "project": m["project"].get(node) or ""}
+
+
 def _session_brief(s: dict, default_tools: "list | None" = None, gone=None) -> dict:
     # A list passes default_tools, read once: per session it was a SQLite connection each.
     # And its browser.gone, which looks at each project's folder once.
@@ -239,10 +252,14 @@ def _session_brief(s: dict, default_tools: "list | None" = None, gone=None) -> d
             "missing": False if str(s["project"] or "").startswith("@") else (gone or browser.gone)(s["project"]),
             # The paired node its next turn runs on ("" = this machine; bridge/node_run.py).
             "node": _node_run.current(s) if s.get("node") else "",
+            # Its project's path on that node, and its own session there: where its
+            # files, git and docs are, for the right sidebar (web lib/machine.ts). Only
+            # while it runs on one; no session there before its first turn there.
+            **(_node_brief(s) if s.get("node") and _node_run.current(s) else {}),
             # Another machine's chat listed here (bridge/node_mirror.py): that machine,
-            # and the origin it has there (a Rivendell job, an automation), for the lists.
-            **({"mirror": {"node": s["origin"][7:],
-                           "origin": (_node_run.meta(s).get("mirror") or {}).get("origin")}}
+            # the origin it has there (a Rivendell job, an automation) and its project
+            # there, for the lists: grouped and named the way that machine does.
+            **({"mirror": _mirror_brief(s)}
                if str(s.get("origin") or "").startswith("mirror:") else {}),
             "created": s.get("created"), "updated": s["updated"], "archived": s["archived"],
             "asked": s.get("asked"),           # its last prompt's time; None before the first

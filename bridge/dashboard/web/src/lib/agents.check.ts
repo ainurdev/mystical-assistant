@@ -3,7 +3,7 @@
 // from the agent's own options — never Claude's lists or this device's Claude
 // picks, which the bridge would refuse on an agent turn.
 import type { AcpAgentsInfo } from "../api.ts";
-import { agentLabel, agentPickers, NO_PICKS, runtimeBadge, sendPicks, setAgentLabels } from "./agents.ts";
+import { agentLabel, agentPickers, NO_PICKS, runtimeBadge, sendPicks, setAgentLabels, setMachineNames } from "./agents.ts";
 import { runPicks } from "../models.ts";
 
 const ok = (cond: boolean, what: string) => {
@@ -22,6 +22,10 @@ ok(runtimeBadge("acp:codex").agent, "an acp tag is an agent turn");
 eq(runtimeBadge("claude:2"), { text: "Account 2", agent: false, title: "Ran on another Claude account after a usage limit" },
   "another Claude login keeps its badge");
 eq(agentLabel("opencode"), "OPENCODE", "agentLabel upper-cases");
+eq(runtimeBadge("node:7b06").text, "On another machine", "a turn on a node before the names load: never its id");
+setMachineNames([{ id: "7b06", name: "homelab" }]);
+eq(runtimeBadge("node:7b06"), { text: "On homelab", agent: false, title: "Ran on homelab, a paired machine" },
+  "a turn that ran on a paired machine names it");
 
 // --- option selection -------------------------------------------------------------
 const info: AcpAgentsInfo = {

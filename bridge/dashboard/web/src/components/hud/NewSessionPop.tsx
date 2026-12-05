@@ -42,7 +42,8 @@ interface Props {
   devices?: (rel: string) => { id: string; label: string; offline?: boolean }[];
   deviceFor?: (rel: string) => string;
   onWorktree: (rel: string, branch: string, create: boolean, parent?: string) => void;
-  onNewProject: () => void;
+  /** Absent while the sidebar is on another machine (lib/nodescope): a new project is this one's. */
+  onNewProject?: () => void;
   onClose: () => void;
 }
 
@@ -299,11 +300,13 @@ export function NewSessionPop({ groups, sessions, status, here, mine, scoped, on
 
       {!page ? (
         <div style={{ display: "flex", alignItems: "center", gap: 8, height: ROW_H, padding: "0 6px 0 4px", fontSize: "var(--t11)", fontWeight: 500, color: "var(--txl)" }}>
-          <button onClick={onNewProject}
-                  style={{ display: "inline-flex", alignItems: "center", gap: 6, height: 28, padding: "0 6px", border: 0, borderRadius: "var(--f-rad-s, 0px)",
-                           background: "transparent", cursor: "pointer", fontFamily: "inherit", fontSize: "var(--t11)", fontWeight: 600, color: "var(--txm)" }}>
-            <FolderPlus size={13} strokeWidth={2} aria-hidden />New project
-          </button>
+          {onNewProject && (
+            <button onClick={onNewProject}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 6, height: 28, padding: "0 6px", border: 0, borderRadius: "var(--f-rad-s, 0px)",
+                             background: "transparent", cursor: "pointer", fontFamily: "inherit", fontSize: "var(--t11)", fontWeight: 600, color: "var(--txm)" }}>
+              <FolderPlus size={13} strokeWidth={2} aria-hidden />New project
+            </button>
+          )}
           <span style={{ flex: 1 }} />
           <span style={kbd}><CornerDownLeft size={10} strokeWidth={2.4} aria-hidden /></span>start
           <span style={kbd}>→</span>branch

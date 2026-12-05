@@ -227,7 +227,7 @@ function RunChip({ run, onClick }: { run: DevServerInfo; onClick?: () => void })
 }
 
 export function Terminal({
-  view, onView, selected, activeProject, branch, turns, activeId, onRespond,
+  view, onView, selected, activeProject, machineProject, branch, turns, activeId, onRespond,
   scrollRef, contentRef, atBottom, onJumpBottom, onJumpTo, composer, onOpenFromHistory, onStartNext, freshLocal,
   liveTurns, trailingWorking, boot,
   loading, sessionId, hud, onRunCommand, onQuote, onOpenFile, onAnswer, askDocked,
@@ -249,6 +249,10 @@ export function Terminal({
   /** Your Rivendell id (TEAM): the earlier turns of a session sent back to you read as yours. */
   teamMe?: string | null;
   activeProject?: string | null;
+  /** The open chat's project on the machine it lives on or runs on, when that is another
+   *  one ("@<node>/<path there>", lib/machine): where the fresh screen's git, the task
+   *  and the PR chips read. Its name and tile stay the chat's own. */
+  machineProject?: string | null;
   branch?: string | null;
   model: string;
   turnCount: number;
@@ -325,6 +329,7 @@ export function Terminal({
   savers?: string[];
 }) {
   const sessionProject = selected?.project ?? activeProject ?? null;
+  const gitProject = machineProject ?? sessionProject;
   // A teammate's device run (lib/devicerun) or a session a teammate sent (lib/team):
   // read only, signed by whose it is.
   const deviceRun = isDeviceRun(selected?.origin);
@@ -633,7 +638,7 @@ export function Terminal({
           {empty && slowLoad ? (
             <ChannelTuning step={boot} />
           ) : empty && loading ? null : empty || leaving ? (
-            <FreshState project={sessionProject} branch={branch} run={run} onOpenRun={onOpenRun} local={freshLocal}
+            <FreshState project={gitProject} branch={branch} run={run} onOpenRun={onOpenRun} local={freshLocal}
               step={empty ? boot : null} leaving={!empty} onLeft={() => setLeaving(false)} />
           ) : null}
           {empty ? null : (
@@ -779,13 +784,13 @@ export function Terminal({
           )}
           {/* The branch's Rivendell task (rivendell-task-check.md). Draws nothing,
               hairline included, off a board or with nothing to push. */}
-          {branch && sessionProject && (
-            <TaskChip project={sessionProject} branch={branch} busy={!!activeId} onSend={onSendText} />
+          {branch && gitProject && (
+            <TaskChip project={gitProject} branch={branch} busy={!!activeId} onSend={onSendText} />
           )}
           {/* The branch's PR (review loop B/C). Draws nothing, hairline included,
               until the bridge reports one. */}
-          {branch && sessionId && sessionProject && onSendText && onArchive && onStartHere && (
-            <PrChip project={sessionProject} branch={branch} sessionId={sessionId} title={selected?.title ?? ""}
+          {branch && sessionId && gitProject && onSendText && onArchive && onStartHere && (
+            <PrChip project={gitProject} branch={branch} sessionId={sessionId} title={selected?.title ?? ""}
               inWorktree={!!selected?.worktree} busy={!!activeId} onSend={onSendText} onArchive={onArchive} onStartHere={onStartHere} />
           )}
           {run && (

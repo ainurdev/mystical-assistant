@@ -13,6 +13,8 @@
  *  while the switcher is on a node; the modal covers the page meanwhile, and switching back
  *  drops those reads (SETTINGS_ROUTES) so they're read again here. */
 
+import type { ProjectMark } from "../api.ts";
+
 export type NodeLevel = "run" | "work" | "admin";
 export type NodeReach = "off" | "lan" | "tailscale" | "both";
 
@@ -52,6 +54,9 @@ export interface NodeProjects {
   nodes: Record<string, {
     name: string; online: boolean; error?: string;
     projects: string[]; remotes: Record<string, string>; names: Record<string, string>;
+    /** What it hides from its sidebar, and its projects' marks (logos by its own names).
+     *  Absent from an older bridge. */
+    hidden?: string[]; marks?: Record<string, ProjectMark>;
   }>;
 }
 

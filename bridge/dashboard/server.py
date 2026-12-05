@@ -2947,6 +2947,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"nodes": {}})
             return self._json(node_api.projects())
         rest = path[len("/local/nodes/"):]
+        nid, _, after = rest.partition("/")
+        if method == "GET" and after.startswith("image/") and not via:
+            # A node's project logo or workspace picture, drawn here (node_api.image).
+            sub = after[len("image/"):]
+            try:
+                got = node_api.image(nid, sub)
+            except node_client.NodeError:
+                got = None
+            if got is None:
+                return self._json({"error": "no such image"}, 404)
+            return self._send_image(*got, "private, max-age=86400")
         nid, sep, sub = rest.partition("/api/")
         if not sep or not nid or not sub:
             return self._json({"error": "not found"}, 404)
