@@ -45,6 +45,25 @@ python3 .claude/skills/bridge-eyes/throwaway.py stop [--port 8798]
   pattern matches your own shell and kills it.
 - Python changes need a restart (stop, start); the web build only a reload.
 
+Two machines paired (nodes), both on loopback: start the node first, then a hub
+that pairs with it at start (it becomes the node's admin device, as a second
+laptop is):
+
+```sh
+python3 .claude/skills/bridge-eyes/throwaway.py start --port 8797 --node 8796 [--dist …]
+python3 .claude/skills/bridge-eyes/throwaway.py start --port 8798 --pair-with 8797 [--dist …]
+```
+
+- The node is "homelab": its own chats (an automation, a Rivendell job, a
+  terminal chat in `~`, an untitled one), `/homelab-only` and `/media-server`
+  in its workspace "Home", and its own copy of `/demo` (same GitHub remote as
+  the hub's, other files), so the hub merges the two.
+- Its node port takes loopback only (the real check refuses loopback) and it
+  announces nothing on mDNS. Stop both with `stop --port` each.
+- On the hub, the sidebar's machine row is in `localStorage` `hud-node-scope`
+  (the node's id from `status --port 8797`), and a chat opens by URL:
+  `#/s/<id>`; another machine's chats keep their ids here.
+
 ## Static pages: use the bridge's own helper
 
 ```python

@@ -5,6 +5,18 @@ with every bit of state (HOME too) in a fresh temp dir and seeded data.
     python3 .claude/skills/bridge-eyes/throwaway.py stop  [--port 8798]
     python3 .claude/skills/bridge-eyes/throwaway.py status [--port 8798]
 
+Two machines paired (nodes, bridge/node_*.py), both on loopback:
+
+    python3 .claude/skills/bridge-eyes/throwaway.py start --port 8797 --node 8796
+    python3 .claude/skills/bridge-eyes/throwaway.py start --port 8798 --pair-with 8797
+
+The first is "homelab", a node with its own seed (a project only it has, /demo
+too, its own workspaces, chats from an automation, Rivendell and a terminal),
+its node port on 8796 open to loopback only (the real check refuses loopback,
+so the throwaway swaps it for one that takes only loopback) and no mDNS. The
+second pairs with it at start, so it is that node's admin device, as the
+user's second laptop is.
+
 `start` prints the URL, the temp dir, and the ids it seeded as JSON, then
 returns: the server runs detached, its pid in <dir>/serve.pid, its log in
 <dir>/serve.log. `stop` kills that pid and nothing else. Never `pkill -f` a
@@ -42,7 +54,7 @@ def _registry(port: int) -> str:
     return os.path.join(tempfile.gettempdir(), f"bridge-eyes-{port}.json")
 
 
-def start(dist: str | None, port: int) -> None:
+def start(dist: str | None, port: int, node: int = 0, pair_with: int = 0) -> None:
     reg = _registry(port)
     if os.path.exists(reg) and _alive(json.load(open(reg))["pid"]):
         sys.exit(
@@ -56,7 +68,8 @@ def start(dist: str | None, port: int) -> None:
     )
     log = open(os.path.join(root, "serve.log"), "w")
     p = subprocess.Popen(
-        [sys.executable, os.path.abspath(__file__), "serve", root, dist, str(port)],
+        [sys.executable, os.path.abspath(__file__), "serve", root, dist, str(port),
+         str(node), _pair_info(pair_with)],
         env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
         stdout=log,
         stderr=subprocess.STDOUT,
@@ -86,6 +99,19 @@ def start(dist: str | None, port: int) -> None:
     }
     json.dump(info, open(reg, "w"))
     print(json.dumps(info, indent=1))
+
+
+def _pair_info(web_port: int) -> str:
+    """The node started on `web_port` by this launcher: its node port and code."""
+    if not web_port:
+        return ""
+    reg = _registry(web_port)
+    if not os.path.exists(reg):
+        sys.exit(f"no throwaway node on {web_port}: start it first with --node")
+    info = json.load(open(reg))
+    if not info.get("node"):
+        sys.exit(f"the throwaway on {web_port} isn't a node (start it with --node)")
+    return json.dumps(info["node"])
 
 
 def stop(port: int) -> None:
@@ -131,7 +157,7 @@ def _git(cwd: str, *args: str) -> None:
     subprocess.run(["git", "-C", cwd, *args], check=True, capture_output=True)
 
 
-def serve(root: str, dist: str, port: str) -> None:
+def serve(root: str, dist: str, port: str, node: str = "0", pair: str = "") -> None:
     """The child: set the env, then import the bridge (config reads it at import)."""
     for d in ("home", "state", "base", "ux", "accounts"):
         os.makedirs(f"{root}/{d}", exist_ok=True)
@@ -166,6 +192,9 @@ def serve(root: str, dist: str, port: str) -> None:
     usagesharing.set_answer(False)  # answered, so its prompt doesn't cover every screenshot
 
     store.init()
+    if int(node or 0):
+        info = _seed_node(root, int(node))
+        _serve_dash(dist, info)
     # title, project, model, permission mode, days old (60 = past the list's 30 days)
     seed = [
         ("Working: tabs in the main area", "/demo", "claude-opus-5-5", "plan", 0),
@@ -230,13 +259,110 @@ def serve(root: str, dist: str, port: str) -> None:
     _git(demo, "init", "-q", "-b", "main")
     _git(demo, "add", "README.md", "src", ".gitignore", ".github")
     _git(demo, "commit", "-q", "-m", "First commit")
+    _git(demo, "remote", "add", "origin", "https://github.com/demo-org/demo.git")
     open(os.path.join(demo, "notes.txt"), "w").write("untracked leftpad notes\n")
-    json.dump(
-        {"sessions": ids, "helper": helper["id"], "demo": demo},
-        open(os.path.join(root, "seed.json"), "w"),
+    info = {"sessions": ids, "helper": helper["id"], "demo": demo}
+    if pair:
+        info["paired"] = _pair(json.loads(pair))
+    _serve_dash(dist, info)
+
+
+def _loopback_only() -> None:
+    """The node port's source check refuses loopback, always (bridge/node_trust.py);
+    two throwaways on one machine talk over it. This process only: loopback is
+    taken and nothing else is, and no mDNS goes out on the LAN."""
+    from bridge import node_discovery, node_trust
+
+    node_trust.source_allowed = lambda addr, reach=None: str(addr).removeprefix(
+        "::ffff:"
+    ) in ("127.0.0.1", "::1")
+
+    class _Quiet:
+        def start(self):
+            return True
+
+        def stop(self):
+            pass
+
+    node_discovery.Announcer = _Quiet
+
+
+def _pair(node: dict) -> dict:
+    """Pair this hub with the throwaway node (as Settings ▸ Nodes ▸ PAIR does)."""
+    from bridge import node_client
+
+    _loopback_only()
+    return node_client.pair("127.0.0.1", int(node["port"]), node["code"], "lan")
+
+
+def _seed_node(root: str, node_port: int) -> dict:
+    """A second machine: "homelab", with chats and projects of its own."""
+    import sqlite3
+
+    from bridge import config, node_peer, node_trust, store, workspaces
+
+    _loopback_only()
+    node_trust.set_name("homelab")
+    node_trust.set_access(
+        {"reach": "lan", "who": "mine", "level": "admin", "managed": True,
+         "port": node_port}
     )
+    code = node_trust.open_pairing("mine")["code"]
+    # title, project, origin, days old; None = a chat never titled
+    seed = [
+        ("Nightly backup check", "/homelab-only", "automation", 0),
+        ("Fix the router config", "/homelab-only", "dashboard", 0),
+        ("Meeting brief: Monday sync", "/.bridge_uploads/meetings", "rivendell:prod", 0),
+        ("Demo, carried on at home", "/demo", "dashboard", 0),
+        ("Media server notes", "/media-server", "api:api", 0),
+        (None, "/media-server", "dashboard", 0),
+        # The two a real machine lists by labels rather than project paths: a terminal
+        # chat in its home ("~", outside its projects root) and a job in the root ("/").
+        ("Tidy the dotfiles", "~", "terminal", 0),
+        ("Weekly digest", "/", "rivendell:prod", 0),
+    ]
+    ids = []
+    for title, proj, origin, age in seed:
+        cwd = os.path.expanduser(proj) if proj.startswith("~") else config.BASE_PATH + proj
+        os.makedirs(cwd, exist_ok=True)
+        s = store.create_session(CHAT, proj, origin=origin, cwd=cwd)
+        if title:
+            store.rename(s["id"], title)
+            turn = s["id"][:8] + "t1"
+            store.start_turn(s["id"], turn, f"{title}: go", [], model="claude-opus-5-5")
+            store.append_event(s["id"], turn, {"type": "text", "text": f"Done on homelab: {title}."})
+            store.append_event(s["id"], turn, {"type": "result", "result": "ok"})
+            store.finish_turn(turn, "done", 0.01, 3)
+            with sqlite3.connect(config.BRIDGE_DB) as c:
+                c.execute("UPDATE sessions SET title=? WHERE id=?", (title, s["id"]))
+        ids.append(s["id"])
+    for proj, files in {
+        "/homelab-only": {"README.md": "# homelab only\n", "router.conf": "wan=dhcp\n"},
+        "/media-server": {"README.md": "# media server\n"},
+        "/demo": {"README.md": "# demo (homelab's copy)\n", "home.txt": "only on homelab\n"},
+    }.items():
+        d = config.BASE_PATH + proj
+        for rel, text in files.items():
+            open(os.path.join(d, rel), "w").write(text)
+        _git(d, "init", "-q", "-b", "main")
+        _git(d, "add", ".")
+        _git(d, "commit", "-q", "-m", f"First commit on homelab{proj}")
+    _git(config.BASE_PATH + "/demo", "remote", "add", "origin",
+         "https://github.com/demo-org/demo.git")
+    workspaces.save(
+        [{"id": "default", "name": "Default"}, {"id": "w-home", "name": "Home"}],
+        {"/homelab-only": "w-home", "/media-server": "w-home"},
+    )
+    node_peer.start()
+    return {"sessions": ids, "node": {"port": node_port, "code": code,
+                                      "id": node_trust.node_id(), "name": "homelab"}}
+
+
+def _serve_dash(dist: str, info: dict) -> None:
+    from bridge import config
     from bridge.dashboard import server as dash
 
+    json.dump(info, open(os.path.join(os.getcwd(), "seed.json"), "w"))
     dash.WEB_DIR = dist
     dash.start()
     print("serving on", config.DASH_PORT, flush=True)
@@ -246,7 +372,7 @@ def serve(root: str, dist: str, port: str) -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "serve":
-        serve(*sys.argv[2:5])
+        serve(*sys.argv[2:7])
         sys.exit()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("cmd", choices=("start", "stop", "status"))
@@ -255,11 +381,15 @@ if __name__ == "__main__":
         help="a dashboard web build to serve (default: bridge/dashboard/web/dist)",
     )
     ap.add_argument("--port", type=int, default=8798)
+    ap.add_argument("--node", type=int, default=0,
+                    help="be a node (homelab) with its node port here, open to loopback")
+    ap.add_argument("--pair-with", type=int, default=0,
+                    help="pair with the throwaway node started on this web port")
     a = ap.parse_args()
-    if a.port in (8787, 8790, 8791):
+    if a.port in (8787, 8790, 8791) or a.node in (8792,):
         sys.exit("that's a live bridge port")
     {
-        "start": lambda: start(a.dist, a.port),
+        "start": lambda: start(a.dist, a.port, a.node, a.pair_with),
         "stop": lambda: stop(a.port),
         "status": lambda: status(a.port),
     }[a.cmd]()
