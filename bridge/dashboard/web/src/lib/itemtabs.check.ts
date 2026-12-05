@@ -1,0 +1,33 @@
+// Run: node --experimental-strip-types src/lib/itemtabs.check.ts  (from web/)
+//
+// Files and documents as Main-area tabs: their ids round-trip, aren't sessions,
+// and the strip's own rules carry them like any tab.
+import { fileLabel, isItem, itemId, itemOf, type FileItem } from "./itemtabs.ts";
+import { closeTab, openShown, pinTab, type Tab } from "./maintabs.ts";
+
+const ok = (cond: boolean, what: string) => {
+  if (!cond) throw new Error(`FAIL: ${what}`);
+  console.log(`ok - ${what}`);
+};
+const eq = (got: unknown, want: unknown, what: string) =>
+  ok(JSON.stringify(got) === JSON.stringify(want), `${what} — got ${JSON.stringify(got)}`);
+
+const file: FileItem = { kind: "file", project: "/mystical-assistant", branch: "master", path: "src/lib/a|b.ts" };
+eq(itemOf(itemId(file)), file, "a file tab's id gives the file back, odd characters and all");
+eq(itemOf(itemId({ kind: "file", project: "/p", path: "README.md" })), { kind: "file", project: "/p", path: "README.md" }, "no branch stays no branch");
+eq(itemOf(itemId({ kind: "doc", session: "s1", key: "path:docs/adr/0008.md" })), { kind: "doc", session: "s1", key: "path:docs/adr/0008.md" }, "a doc tab's id gives the doc back");
+ok(isItem(itemId(file)) && !isItem("60e78647f1f0418ab848906a5ea940c2") && !isItem(null), "a session id is not an item");
+eq(itemOf("file:not json"), null, "a broken id is nobody's");
+eq(itemOf('file:["/p","",""]'), null, "a file tab needs a path");
+
+eq(fileLabel(file), { name: "a|b.ts", sub: "src/lib · mystical-assistant" }, "a file tab: its name, then its folder and project");
+eq(fileLabel({ kind: "file", project: "/p", path: "README.md" }), { name: "README.md", sub: "p" }, "at the top of the project: the project");
+
+const s = (session: string, pinned = false): Tab => ({ session, pinned });
+const f = itemId(file);
+let tabs = openShown([s("a"), s("b")], f, true, "a");
+eq(tabs.map((t) => t.session), ["a", f, "b"], "a file tab opens after the tab you were on");
+tabs = pinTab(tabs, f);
+eq(tabs.map((t) => t.session + (t.pinned ? "*" : "")), [f + "*", "a", "b"], "and pins like any tab");
+eq(closeTab(tabs, f).map((t) => t.session), ["a", "b"], "and closes like any tab");
+

@@ -9197,6 +9197,17 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
   --mt-line: color-mix(in srgb, var(--acc) 14%, transparent);
   --mt-rad: var(--f-rad-s, 0px); }
 .mainarea > [data-ctx-type="terminal"] { flex: 1 1 0; }
+/* A file or document tab (components/hud/ItemPanes) stands where the chat does,
+   on the same box the open tab joins; the chat stays mounted under it, hidden. */
+.mainarea[data-pane] > [data-ctx-type="terminal"] { display: none !important; }
+.mtab-pane { flex: 1 1 0; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--mt-box); box-shadow: inset 1px 0 0 var(--mt-line), inset -1px 0 0 var(--mt-line), inset 0 -1px 0 var(--mt-line);
+  border-radius: 0 var(--prad, 0px) var(--prad, 0px) var(--prad, 0px); }
+.mtab-pane[hidden] { display: none; }
+.mtab-pane > * { flex: 1; min-height: 0; }
+.mtab-ilogo { width: calc(var(--fsu) * 20); height: calc(var(--fsu) * 20); color: var(--txm); }
+.mtab-ilogo svg, .mtab-ilogo img { width: calc(var(--fsu) * 16); height: calc(var(--fsu) * 16); }
+.mtab[data-open] .mtab-ilogo { color: var(--acc); }
 .mtabs { --mtab-floor: inset 0 -1px 0 var(--mt-line);
   flex: none; display: flex; align-items: flex-end; min-width: 0; height: var(--cap-h);
   container-type: inline-size; }

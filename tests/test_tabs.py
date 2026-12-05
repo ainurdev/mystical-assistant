@@ -152,3 +152,13 @@ def test_a_broken_file_reads_as_an_empty_strip(path):
 def test_move_does_not_carry_the_strip():
     from bridge import move
     assert "tabs.json" not in move._STATE_FILES
+
+
+def test_a_file_or_doc_tab_is_kept_beside_sessions_and_never_pruned_as_one():
+    a = new()
+    f, d = 'file:["/tabs-test","main","src/app.py"]', 'doc:["s1","path:docs/adr/0001.md"]'
+    strip = [tab(f, True), tab(a), tab(d)]
+    got = dpost({"base": 0, "tabs": strip})
+    assert got["code"] == 200 and got["obj"]["tabs"] == strip
+    assert dget()["obj"]["tabs"] == strip
+    assert dpost({"base": 1, "tabs": [tab("file:" + "x" * 5000)]})["code"] == 400      # an id has a ceiling

@@ -70,7 +70,7 @@ interface Props {
   /** How the window opened: "changes" lands on CHANGES with the file's diff inline, "map" on the map. */
   initialMode?: "changes" | "editor" | "terminal" | "map";
   /** The window's title bar reaches in here: its ⌘P box opens this palette. */
-  bus?: { current: { palette?: () => void } };
+  bus?: { current: { palette?: () => void; goto?: (path: string, line?: number) => void } };
   /** What this session wrote (lib/sessionedits), relative to the tree — ✦ in CHANGES. */
   edited?: Set<string>;
   /** ✦ Ask Claude / REVIEW: `text` for the prompt; `close` = no unsaved edits, the window may go. */
@@ -84,6 +84,12 @@ interface Props {
   /** The terminal drawer (TermDrawer), under the code. */
   drawer?: ReactNode;
   onToggleTerm?: () => void;
+  /** A Main-area file tab (App, ADR 0008): this one file, without the activity
+   *  bar, the side views or the buffer tabs — the rail's FILES is the explorer and
+   *  the strip is the tabs. Another file it would open (go to definition, the
+   *  palette) goes to `onOpenOther`, for a tab of its own. */
+  single?: boolean;
+  onOpenOther?: (path: string, line?: number) => void;
 }
 
 type SideView = "explorer" | "search" | "outline" | "changes" | "refs";
@@ -355,7 +361,7 @@ const crtTheme = EditorView.theme({
 const NO_PATHS: string[] = [];
 const NO_GIT_FILES: GitFile[] = [];
 
-export function EditorTab({ project, branch, initialFile, initialLine, initialMode, bus, edited, onAsk, onOpenGit, onFile, mapView, drawer, onToggleTerm }: Props) {
+export function EditorTab({ project, branch, initialFile, initialLine, initialMode, bus, edited, onAsk, onOpenGit, onFile, mapView, drawer, onToggleTerm, single, onOpenOther }: Props) {
   const [hov, setHov] = useState("");
   const hp = (k: string) => ({ onMouseEnter: () => setHov(k), onMouseLeave: () => setHov("") });
 
@@ -961,13 +967,26 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
   });
 
   // The title bar's ⌘P box.
-  if (bus) bus.current.palette = () => setPalQ("");
+  if (bus) {
+    bus.current.palette = () => setPalQ("");
+    // A Main-area file tab asked to show a line again (FILES search, a chat's file link).
+    bus.current.goto = (path, line) => openFile(path, line);
+  }
 
   /* ---- tabs ---- */
 
   // Open a file in a tab for keeps (reusing its tab if it already has one) and
   // focus it — the palette, `new file`, and a double-click all land here.
+  // A single-file tab hands any other file on, rather than swapping what it shows.
+  const handOn = (path: string) => {
+    if (!single || !onOpenOther || !open || path === open) return false;
+    const line = jumpRef.current || undefined;
+    jumpRef.current = 0;
+    onOpenOther(path, line);
+    return true;
+  };
   function openTab(path: string) {
+    if (handOn(path)) return;
     setTabs((ts) => (ts.includes(path) ? ts : [...ts, path]));
     setPeek((p) => (p === path ? null : p));
     setOpen(path);
@@ -977,7 +996,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
      browsing files doesn't leave a strip of tabs behind. Double-clicking the row
      or the tab, or editing the buffer, promotes it to a tab that stays. */
   function peekTab(path: string) {
-    if (path === open) return;
+    if (path === open || handOn(path)) return;
     if (!tabs.includes(path)) {
       // The slot's buffer goes with it — it can't hold unsaved edits, since the
       // first keystroke promotes the tab.
@@ -1380,7 +1399,8 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
       {/* Fills the window exactly — no floor. A floor taller than the body
           made the whole window scroll, so a long file list pushed the buffer out
           of view; explorer and buffer scroll inside their own columns. */}
-      <div style={{ position: "relative", display: "grid", gridTemplateColumns: `44px ${sideOpen ? `${sideW}px ` : ""}1fr`, flex: 1, minHeight: 0, overflow: "hidden" }}>
+      <div style={{ position: "relative", display: "grid", gridTemplateColumns: single ? "1fr" : `44px ${sideOpen ? `${sideW}px ` : ""}1fr`, flex: 1, minHeight: 0, overflow: "hidden" }}>
+        {!single && <>
         {/* activity bar — VS Code's icon rail: picks the side view, and clicking
             the one already showing collapses the bar (same as Ctrl-B). */}
         <div style={{ borderRight: "1px solid color-mix(in srgb, var(--acc) 12%, transparent)", display: "flex", flexDirection: "column", alignItems: "center", paddingTop: 4, gap: 2, background: "color-mix(in srgb, var(--panel2) 55%, transparent)" }}>
@@ -1544,6 +1564,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
         </div>
         )}
 
+        </>}
         {/* buffer + chrome */}
         <div style={{ display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, background: "color-mix(in srgb, var(--panel3) 50%, transparent)" }}>
           {mapOpen && mapView && <div className="mscroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: 18 }}>{mapView}</div>}
@@ -1551,7 +1572,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
           <div style={{ display: mapOpen && mapView ? "none" : "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
           {/* tab strip — click to focus, ✕ or middle-click to close. The dot marks
               unsaved edits, which survive switching away and back. */}
-          {tabs.length > 0 && (
+          {tabs.length > 0 && !single && (
             <div className="mscroll" style={{ flex: "none", display: "flex", alignItems: "stretch", overflowX: "auto", borderBottom: "1px solid color-mix(in srgb, var(--acc) 14%, transparent)", background: "color-mix(in srgb, var(--panel2) 40%, transparent)" }}>
               {tabs.map((p, ti) => {
                 const on = p === open;

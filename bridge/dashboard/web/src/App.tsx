@@ -14,6 +14,7 @@ import {
   AUTH_REQUIRED,
   TOKEN,
   type CardAnswer,
+  type Teammate,
   type CouncilBrief,
   type DashState,
   type EffortLevel,
@@ -141,6 +142,10 @@ import { AutomationsPanel } from "./components/AutomationsPanel";
 import { WorkPanel } from "./components/WorkPanel";
 import { codeWords } from "./lib/completewords";
 import { DocsPanel } from "./components/DocsPanel";
+import { fileLabel, isItem, itemId, itemOf, type Item } from "./lib/itemtabs";
+import type { ItemView } from "./components/hud/TabStrip";
+import type { Jump } from "./components/hud/ItemPanes";
+import { FileIcon } from "./lib/fileicon";
 import { GitPanel } from "./components/hud/GitPanel";
 import { CouncilPanel, councilRead } from "./components/hud/CouncilPanel";
 import { hero as councilHero, railTile, tileKey } from "./lib/council";
@@ -304,6 +309,7 @@ interface HeldPrompt {
 // once when a newer build deleted the piece; a second miss is the root route's
 // error screen. Each render sits in its own <Suspense>, or loading one would
 // suspend the whole app.
+const ItemPanes = lazyRouteComponent(() => import("./components/hud/ItemPanes"), "ItemPanes");
 const SettingsModal = lazyRouteComponent(() => import("./components/hud/SettingsModal"), "SettingsModal");
 const AnalyzeModal = lazyRouteComponent(() => import("./components/hud/AnalyzeModal"), "AnalyzeModal");
 
@@ -890,8 +896,9 @@ export function App() {
 
   // A changed file opens on the GIT tab (diff view) — an editor buffer hides
   // which lines actually changed. Clean files still open in the editor.
+  // FILES opens a file in a Main-area tab of its own (lib/itemtabs), its diff first when it has changes.
   function openFileFromPanel(path: string, changed: boolean, line?: number) {
-    if (sessionProject) openAnalyze(sessionProject, { path, branch: sessionBranch, line }, changed ? "changes" : undefined);
+    if (sessionProject) openItem({ kind: "file", project: sessionProject, branch: sessionBranch || undefined, path }, { line, mode: changed && !line ? "changes" : undefined });
   }
 
   // A session opened from outside the sidebar (a notification, ⌘K, NEXT UP,
@@ -968,6 +975,24 @@ export function App() {
   // screen changing, below: there is no caller to forget.
   const mainTabs = useMainTabs();
   const drivenPage = useMemo(isDriven, []);
+  // A file or document tab (lib/itemtabs) this window shows in place of the chat:
+  // its own, like the session on screen, kept across a reload of this window.
+  const [pane, setPaneRaw] = useState<string | null>(() => { try { return sessionStorage.getItem("hud-pane"); } catch { return null; } });
+  const setPane = (id: string | null) => {
+    setPaneRaw(id);
+    try { if (id) sessionStorage.setItem("hud-pane", id); else sessionStorage.removeItem("hud-pane"); } catch { /* private mode */ }
+  };
+  // A line (or the diff) asked for in a file tab; `n` makes asking again for the same line count.
+  const [paneJumps, setPaneJumps] = useState<Record<string, Jump>>({});
+  // The item tabs this window has shown, newest last: kept mounted so unsaved edits survive a switch.
+  const [paneMounted, setPaneMounted] = useState<string[]>([]);
+  // Leaving for a session (the sidebar, ⌘K, a notification) leaves the item tab too.
+  const paneSid = useRef<string | null>(null);
+  useEffect(() => {
+    if (paneSid.current && sessionId && paneSid.current !== sessionId) setPane(null);
+    if (sessionId) paneSid.current = sessionId;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- setPane is stable in effect
+  }, [sessionId]);
   // The tab the chat on screen lives in, known once its brief is: a Helper's is its session's.
   const tabFor = selected ? tabOf(selected) : null;
   const tabBrief = tabFor ? briefOf(tabFor) : undefined;
@@ -986,18 +1011,56 @@ export function App() {
   // drops it at once from a window whose list already says so. Before the
   // first list, every tab draws from this browser's copy.
   const stripTabs = useMemo(() => prune(mainTabs.strip.tabs, (id) => {
+    if (isItem(id)) return true;      // a file or a document: it stays until you close it
     const b = briefOf(id);
     // No brief: before the list, or while its own brief is still being read, it draws.
     return b ? !b.archived && !b.lifecycle : !booted || !tabBriefs.has(id);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- briefOf reads sessions, openHelper and tabBriefs
   }), [mainTabs.strip, sessions, openHelper, booted, tabBriefs]);
-  const openTabId = tabFor && hasTab(stripTabs, tabFor) ? tabFor : null;
+  const paneId = pane && hasTab(stripTabs, pane) ? pane : null;
+  const openTabId = paneId ?? (tabFor && hasTab(stripTabs, tabFor) ? tabFor : null);
+  useEffect(() => {
+    setPaneMounted((m) => {
+      const kept = m.filter((id) => hasTab(stripTabs, id));
+      const next = paneId && !kept.includes(paneId) ? [...kept, paneId].slice(-12) : kept;
+      return next.length === m.length && next.every((x, i) => x === m[i]) ? m : next;
+    });
+  }, [paneId, stripTabs]);
+
+  /** Open a file or a document in a tab of its own, after the tab on screen, and show it. */
+  function openItem(item: Item, jump?: { line?: number; mode?: "changes" }) {
+    const id = itemId(item);
+    if (item.kind === "doc" && item.name) {
+      try { localStorage.setItem("hud-doc-tab-names", JSON.stringify({ ...JSON.parse(localStorage.getItem("hud-doc-tab-names") || "{}"), [id]: item.name })); } catch { /* private mode */ }
+    }
+    if (!hasTab(tabsNow().tabs, id)) changeTabs((t) => openShown(t, id, true, openTabId));
+    if (jump?.line || jump?.mode) setPaneJumps((j) => ({ ...j, [id]: { ...jump, n: (j[id]?.n ?? 0) + 1 } }));
+    toChat();
+    setPane(id);
+  }
+  /** How a file or document tab looks in the strip. */
+  const itemView = (id: string): ItemView | null => {
+    const it = itemOf(id);
+    if (!it) return null;
+    if (it.kind === "file") {
+      const l = fileLabel(it);
+      return { name: l.name, sub: l.sub, icon: <FileIcon name={l.name} size={16} />, hint: `${it.path}${it.branch ? ` · ⎇ ${it.branch}` : ""}` };
+    }
+    let names: Record<string, string> = {};
+    try { names = JSON.parse(localStorage.getItem("hud-doc-tab-names") || "{}"); } catch { /* private mode */ }
+    const where = it.key.slice(it.key.indexOf(":") + 1);
+    const name = names[id] || where.split("/").pop() || where;
+    const folder = it.key.startsWith("page:") ? "wiki" : where.includes("/") ? where.slice(0, where.lastIndexOf("/")) : "docs";
+    return { name, sub: folder, icon: <BookOpen size={15} strokeWidth={1.8} />, hint: `${name} · ${where}` };
+  };
 
   /** Bring a tab forward: what opening its session from the sidebar does (the
    *  scroll it was left at, its done mark cleared, the bridge's project, its
    *  workspace in the sidebar). */
   function showTab(id: string) {
     toChat();
+    if (isItem(id)) { setPane(id); return; }
+    setPane(null);
     // The chat the tab last showed in this window: its own, or one of its helpers'.
     const want = chatIn(tabPlaces(), id);
     if (want === sessionIdRef.current) return;
@@ -1032,11 +1095,18 @@ export function App() {
     setClosedTabs(closed);
     changeTabs(op);
     setTabPlaces(places);
-    if (!tabFor || !gone.includes(tabFor)) return;
-    const next = forward(tabs, tabFor, rest);
+    const onScreen = paneId ?? tabFor;
+    if (!onScreen || !gone.includes(onScreen)) return;
+    const next = forward(tabs, onScreen, rest);
+    if (onScreen === paneId) {
+      // A file or document tab: the next tab comes forward, else the chat under it.
+      setPane(null);
+      if (next) showTab(next);
+      return;
+    }
     shownTab.current = next;
     if (next) showTab(next);
-    else openBlank(briefOf(tabFor)?.project ?? undefined);
+    else openBlank(briefOf(tabFor!)?.project ?? undefined);
   }
   /** + and Ctrl+N: a new session in the open tab's project, in a tab of its own after this one. */
   function newTabSession() {
@@ -1047,6 +1117,7 @@ export function App() {
    *  its pin; one whose session has since left (archived, finished, deleted) is skipped. */
   function reopenMainTab() {
     const { tab, closed } = reopen(stripTabs, closedTabs(), (id) => {
+      if (isItem(id)) return true;
       const b = briefOf(id);
       return !!b && !b.archived && !b.lifecycle && !b.parent_session;
     });
@@ -2942,7 +3013,8 @@ export function App() {
   // TEAM (bridge/team.py, components/hud/TeamPanel): the roster, what teammates
   // sent here and what you sent. Polled while Rivendell is linked, since the rail
   // badge, the session menu's Send to teammate and the lightbox read it too.
-  const [sendWhat, setSendWhat] = useState<{ what: SendWhat; to?: string } | null>(null);
+  // after: who it went to, for whoever asked (a doc comment records it).
+  const [sendWhat, setSendWhat] = useState<{ what: SendWhat; to?: string; after?: (t: Teammate) => void } | null>(null);
   // A share coming in has a bar (TeamPanel): each second until it's in, the 30 s look otherwise.
   const teamQ = useQuery({ ...rail.team(), enabled: rivendellOn,
     refetchInterval: (q) => (q.state.data?.receiving?.length ? 1000 : 30000) });
@@ -3135,8 +3207,13 @@ export function App() {
     },
     // The project's docs, generated or found (components/DocsPanel).
     ...(multiOn ? [{
-      id: "docs", short: "DOCS", label: "Docs", icon: <BookOpen {...RAIL} />, scope: "project" as const, group: "project",
-      render: () => <DocsPanel onAsk={(text) => { void send(text, [], { force: true }); }} />,
+      id: "docs", short: "DOCS", label: "Docs", icon: <BookOpen {...RAIL} />, scope: "project" as const, group: "project", ownScroll: true,
+      render: () => <DocsPanel onAsk={(text) => { void send(text, [], { force: true }); }}
+        onOpenDoc={(sid, d) => openItem({ kind: "doc", session: sid, key: d.key, name: d.name })}
+        // A comment goes to a teammate with the document it's on (team.py kind "file").
+        onSend={teammates.length && sessionProject
+          ? (file, note, done) => setSendWhat({ what: { kind: "file", project: sessionProject, branch: sessionBranch || undefined, file, note }, after: done })
+          : undefined} />,
     }] : []),
     // The project's tasks (components/WorkPanel). Keyed by chat: plans and Bring in are the chat's.
     ...(multiOn ? [{
@@ -3920,8 +3997,8 @@ export function App() {
 
               {/* CENTER: the Main area, its Tab strip over the open tab's box, in
                   the look Settings ▸ Appearance picked (index.css .mainarea[data-look]). */}
-              <div className="mainarea" data-look={settings.strip}>
-              <TabStrip tabs={stripTabs} open={openTabId} briefOf={briefOf} viewOf={tabView} picksOf={tabPicks} keep={!drivenPage}
+              <div className="mainarea" data-look={settings.strip} data-pane={paneId ? "" : undefined}>
+              <TabStrip tabs={stripTabs} open={openTabId} briefOf={briefOf} viewOf={tabView} picksOf={tabPicks} keep={!drivenPage} itemView={itemView}
                 onShow={showTab} onClose={(id) => closeMainTab(id)} onNew={newTabSession}
                 onMove={(id, before) => changeTabs((t) => moveBefore(t, id, before))} />
               <Terminal
@@ -4107,6 +4184,26 @@ export function App() {
                   </>
                 )}
               />
+              {paneMounted.length > 0 && (
+                <Suspense fallback={null}>
+                  <ItemPanes ids={paneMounted} active={paneId} jumps={paneJumps}
+                    editedIn={(p) => (p === sessionProject ? filesEdits.edited : undefined)}
+                    onOpenFile={(project, branch, path, line) => openItem({ kind: "file", project, branch, path }, { line })}
+                    onAsk={(text, close) => {
+                      setDraft(draft.trim() ? `${draft.replace(/\s+$/, "")}\n\n${text}` : text);
+                      if (!close) return;
+                      setPane(null);
+                      toChat();
+                      window.dispatchEvent(new Event("ask:focus"));
+                    }}
+                    sendDocFor={(sid) => {
+                      const project = briefOf(sid)?.project ?? sessionProject;
+                      return teammates.length && project
+                        ? (file, note, done) => setSendWhat({ what: { kind: "file", project, branch: undefined, file, note }, after: done })
+                        : undefined;
+                    }} />
+                </Suspense>
+              )}
               </div>
 
               {/* RIGHT — activity bar of icons; clicking the active one collapses
@@ -4259,6 +4356,7 @@ export function App() {
               <TeamSendSheet what={sendWhat.what} to={sendWhat.to} teammates={teammates} outbox={team?.outbox ?? []}
                 onClose={() => setSendWhat(null)}
                 onSent={(share, t) => {
+                  sendWhat.after?.(t);
                   setSendWhat(null);
                   notify("info", share.queued ? `It goes to ${t.name} when this turn ends.`
                     : t.online ? `Sent to ${t.name}.` : `Sent. It waits in Rivendell until ${t.name} is back.`);

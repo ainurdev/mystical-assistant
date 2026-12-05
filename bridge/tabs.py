@@ -28,6 +28,11 @@ is written back at once, so un-archiving a session doesn't bring its tab back,
 and the version isn't raised for it: a prune changes nothing a window's base
 could disagree about, since the same prune runs on what the window sends.
 
+Files and documents open as tabs too (the dashboard's lib/itemtabs): a tab
+whose `session` starts with `file:` or `doc:` is an item, not a session, and
+is never pruned as a missing one: it stays until you close it. Its id is the
+dashboard's to read; here it is only a string, capped like any.
+
 Not carried by MOVE (bridge/move.py `_STATE_FILES`): the strip names sessions
 in this bridge's DB, and a move doesn't bring those sessions with it.
 
@@ -44,6 +49,8 @@ _lock = threading.RLock()
 _PATH = os.path.join(os.path.dirname(config.BRIDGE_DB), "tabs.json")
 
 MAX_TABS = 1000
+MAX_ID = 4096
+ITEM_PREFIXES = ("file:", "doc:")
 
 
 class Stale(Exception):
@@ -89,6 +96,7 @@ def _check(tabs) -> list:
             isinstance(t, dict)
             and isinstance(t.get("session"), str)
             and t["session"]
+            and len(t["session"]) <= MAX_ID
             and isinstance(t.get("pinned"), bool)
         ):
             raise ValueError("a tab is {session: string, pinned: boolean}")
@@ -103,8 +111,8 @@ def _check(tabs) -> list:
 
 
 def _pruned(tabs: list, chat_id: int) -> list:
-    live = store.tab_sessions(chat_id, [t["session"] for t in tabs])
-    return [t for t in tabs if t["session"] in live]
+    live = store.tab_sessions(chat_id, [t["session"] for t in tabs if not t["session"].startswith(ITEM_PREFIXES)])
+    return [t for t in tabs if t["session"] in live or t["session"].startswith(ITEM_PREFIXES)]
 
 
 def _stored(chat_id: int) -> dict:

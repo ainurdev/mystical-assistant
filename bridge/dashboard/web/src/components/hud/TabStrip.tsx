@@ -69,7 +69,10 @@ let labels: Record<string, Label> = (() => {
   try { return JSON.parse(localStorage.getItem(LABELS_KEY) || "{}") as Record<string, Label>; } catch { return {}; }
 })();
 
-export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose, onMove, onNew, keep }: {
+/** A tab that isn't a session (a file, a document: lib/itemtabs), as App draws it. */
+export type ItemView = { name: string; sub: string; icon: React.ReactNode; hint: string };
+
+export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose, onMove, onNew, keep, itemView }: {
   tabs: Tab[];
   /** The tab this window shows, or null (the new-session screen, a session shown loose). */
   open: string | null;
@@ -85,6 +88,8 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
   onNew: () => void;
   /** Write what each tab says to this browser's copy (off for a driven page). */
   keep: boolean;
+  /** A file or document tab's look, or null for a session's. */
+  itemView?: (id: string) => ItemView | null;
 }) {
   const row = useRef<HTMLDivElement>(null);
   const listBtn = useRef<HTMLButtonElement>(null);
@@ -97,14 +102,16 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
   const unpeek = () => { window.clearTimeout(peekT.current); setPeek(null); };
   const peekAt = (id: string, el: HTMLElement) => {
     window.clearTimeout(peekT.current);
-    if (id === open || drop) return setPeek(null);
+    if (id === open || drop || itemView?.(id)) return setPeek(null);
     if (peek) setPeek({ id, el });
     else peekT.current = window.setTimeout(() => setPeek({ id, el }), PEEK_MS);
   };
   useEffect(() => () => window.clearTimeout(peekT.current), []);
   // A drag, or the tab becoming the open one, puts the card away.
   useEffect(() => { if (drop || (peek && peek.id === open)) unpeek(); }, [drop, open]);  // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = tabs.map((t) => {
+  const shown: Shown[] = tabs.map((t) => {
+    const item = itemView?.(t.session);
+    if (item) return { tab: t, view: undefined, label: undefined, item };
     const b = briefOf(t.session);
     const picks = b && picksOf(b);
     return { tab: t, view: b && viewOf(b),
@@ -115,7 +122,7 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
   const sig = shown.map((s) => `${s.tab.session}:${s.label?.title}:${s.label?.project}:${s.label?.model}:${s.label?.perm}`).join("|");
   useEffect(() => {
     if (!keep) return;
-    labels = Object.fromEntries(shown.filter((s) => s.label).map((s) => [s.tab.session, s.label!]));
+    labels = Object.fromEntries(shown.filter((s) => s.label && !s.item).map((s) => [s.tab.session, s.label!]));
     try { localStorage.setItem(LABELS_KEY, JSON.stringify(labels)); } catch { /* private mode */ }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `sig` is what they say
   }, [sig, keep]);
@@ -167,16 +174,16 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
     <div className="mtabs" role="tablist" aria-label="Open sessions" data-dragging={drop ? "" : undefined}
       onMouseDown={(e) => { stopMiddle(e); unpeek(); }} onMouseUp={stopMiddle}>
       <div className="mtabs-row" ref={row}>
-        {shown.map(({ tab, label, view }, n) => {
+        {shown.map(({ tab, label, view, item }, n) => {
           const on = tab.session === open;
           const mark = drop && (drop.slot === n ? "before" : drop.slot === tabs.length && n === tabs.length - 1 ? "after" : undefined);
-          const title = label?.title || "untitled session";
-          const proj = label ? projectName(label.project) : "";
-          const model = label?.model ? modelName(label.model) : "";
+          const title = item?.name ?? (label?.title || "untitled session");
+          const proj = item ? item.sub : label ? projectName(label.project) : "";
+          const model = !item && label?.model ? modelName(label.model) : "";
           return (
-            <div key={tab.session} className="mtab" role="tab" aria-selected={on} data-open={on || undefined}
+            <div key={tab.session} className="mtab" data-item={item ? "" : undefined} role="tab" aria-selected={on} data-open={on || undefined}
               data-ctx-type="tab" data-ctx-id={tab.session} data-ctx-label={title} data-pinned={tab.pinned || undefined}
-              title={on ? [tab.pinned && "Pinned", title, proj, model].filter(Boolean).join(" · ") : undefined}
+              title={item ? item.hint : on ? [tab.pinned && "Pinned", title, proj, model].filter(Boolean).join(" · ") : undefined}
               onMouseEnter={(e) => peekAt(tab.session, e.currentTarget)} onMouseLeave={unpeek}
               tabIndex={on ? 0 : -1} data-drag={drop?.id === tab.session || undefined} data-drop={mark || undefined}
               {...dragAttrs(tab.session)}
@@ -186,7 +193,7 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
               onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onShow(tab.session); } }}>
               {/* Its own element, not the tab's ::after: Joined's open tab wears both pseudos as its feet. */}
               {mark && <i className="mtab-drop" data-at={mark} aria-hidden />}
-              <TabLogo label={label} view={view} />
+              {item ? <span className="mtab-logo mtab-ilogo" aria-hidden>{item.icon}</span> : <TabLogo label={label} view={view} />}
               <span className="mtab-lines">
                 <span className="mtab-t1">
                   {tab.pinned && <PinMark />}
@@ -373,7 +380,7 @@ function TabPeek({ id, at, label, view, pinned, onGone }: {
 
 const stopMiddle = (e: React.MouseEvent) => { if (e.button === 1) e.preventDefault(); };
 
-type Shown = { tab: Tab; view: StateView | undefined; label: Label | undefined };
+type Shown = { tab: Tab; view: StateView | undefined; label: Label | undefined; item?: ItemView };
 
 /** A tab's logo: the project's tile, its state as a ring (idle, live elsewhere
  *  and background tasks included, wears none) and its permission mode as a badge. */
@@ -442,16 +449,16 @@ function TabList({ shown, open, at, onPick, onClose }: {
           else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(true); }
           else if (e.key === "Tab") { e.preventDefault(); onClose(true); }
         }}>
-        {shown.map(({ tab, label, view }, n) => {
+        {shown.map(({ tab, label, view, item }, n) => {
           const on = tab.session === open;
-          const title = label?.title || "untitled session";
-          const proj = label ? projectName(label.project) : "";
-          const model = label?.model ? modelName(label.model) : "";
+          const title = item?.name ?? (label?.title || "untitled session");
+          const proj = item ? item.sub : label ? projectName(label.project) : "";
+          const model = !item && label?.model ? modelName(label.model) : "";
           return (
             <div key={tab.session} role="option" aria-selected={on} data-open={on || undefined}
               tabIndex={n === cur ? 0 : -1} className="mtabs-item"
               onMouseMove={() => { if (n !== cur) setI(n); }} onClick={() => onPick(tab.session)}>
-              <TabLogo label={label} view={view} />
+              {item ? <span className="mtab-logo mtab-ilogo" aria-hidden>{item.icon}</span> : <TabLogo label={label} view={view} />}
               <span className="mtab-lines">
                 <span className="mtab-t1">{tab.pinned && <PinMark />}{title}</span>
                 <span className="mtab-t2">
