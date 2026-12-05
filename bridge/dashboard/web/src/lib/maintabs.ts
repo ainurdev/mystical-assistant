@@ -25,16 +25,22 @@
    Ticket 06 added moving (moveTab, by dragging). `pinned` was in the stored
    shape from the start, so pinning (05) needed no migration. */
 import { nextFocus } from "./tabs.ts";
+import { leaves, parseTree, pruneTab } from "./splits.ts";
 
-export type Tab = { session: string; pinned: boolean };
+const leavesOf = (split: unknown): string[] => leaves(parseTree(split));
+
+/** `split`: the panes this tab holds side by side (lib/splits' tree, its own
+ *  `session` among the leaves); none for a tab of one thing. */
+export type Tab = { session: string; pinned: boolean; split?: unknown };
 export type TabStrip = { version: number; tabs: Tab[] };
 /** One change to the strip: the same change replays on a strip another window saved first. */
 export type TabOp = (tabs: Tab[]) => Tab[];
 
 const ids = (tabs: Tab[]) => tabs.map((t) => t.session);
 export const hasTab = (tabs: Tab[], id: string) => tabs.some((t) => t.session === id);
+const sameSplit = (a: unknown, b: unknown) => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 export const sameTabs = (a: Tab[], b: Tab[]) =>
-  a.length === b.length && a.every((t, i) => t.session === b[i].session && t.pinned === b[i].pinned);
+  a.length === b.length && a.every((t, i) => t.session === b[i].session && t.pinned === b[i].pinned && sameSplit(t.split, b[i].split));
 
 /** The tab a session lives in: a Helper's chat opens in its session's tab. */
 export const tabOf = (s: { id: string; parent_session?: string | null }): string => s.parent_session || s.id;
@@ -63,7 +69,7 @@ export function pinTab(tabs: Tab[], id: string): Tab[] {
   if (!tab || tab.pinned) return tabs;
   const rest = tabs.filter((t) => t.session !== id);
   const at = rest.filter((t) => t.pinned).length;
-  return [...rest.slice(0, at), { session: id, pinned: true }, ...rest.slice(at)];
+  return [...rest.slice(0, at), { ...tab, pinned: true }, ...rest.slice(at)];
 }
 
 /** Unpin `id`: it becomes the first unpinned tab, which is where it already
@@ -73,7 +79,7 @@ export function unpinTab(tabs: Tab[], id: string): Tab[] {
   if (!tab || !tab.pinned) return tabs;
   const rest = tabs.filter((t) => t.session !== id);
   const at = rest.filter((t) => t.pinned).length;
-  return [...rest.slice(0, at), { session: id, pinned: false }, ...rest.slice(at)];
+  return [...rest.slice(0, at), { ...tab, pinned: false }, ...rest.slice(at)];
 }
 
 /* The bulk closes. Each leaves every pinned tab open: a pinned tab closes only
@@ -91,11 +97,12 @@ export function closeRight(tabs: Tab[], id: string): Tab[] {
 export const closeAll = (tabs: Tab[]): Tab[] => tabs.filter((t) => t.pinned);
 
 /** Drop every tab whose session is no longer live (archived, finished, deleted).
- *  The bridge prunes too, on every read and save; this is the window's own copy
- *  of the rule, for a strip it hasn't heard back on yet. */
-export const prune = (tabs: Tab[], live: (id: string) => boolean): Tab[] => {
-  const kept = tabs.filter((t) => live(t.session));
-  return kept.length === tabs.length ? tabs : kept;
+ *  A split loses only its gone panes, and goes when none is left that can name
+ *  it (`canName`: not a helper). The bridge prunes too, on every read and save;
+ *  this is the window's own copy of the rule, for a strip it hasn't heard back on yet. */
+export const prune = (tabs: Tab[], live: (id: string) => boolean, canName: (id: string) => boolean = live): Tab[] => {
+  const kept = tabs.flatMap((t) => pruneTab(t, live, canName) ?? []);
+  return kept.length === tabs.length && kept.every((t, i) => t === tabs[i]) ? tabs : kept;
 };
 
 /** Which tab comes forward once `leaving` is gone from `tabs`, given what's
@@ -189,23 +196,27 @@ export function dropPlace(places: TabPlaces, tab: string): TabPlaces {
 }
 
 /** A tab this window closed: its session, its pin and where it stood. */
-export type ClosedTab = { session: string; pinned: boolean; index: number };
+export type ClosedTab = { session: string; pinned: boolean; index: number; split?: unknown };
 
 /** Note `id`'s tab as closed (newest first), before it leaves `tabs`. */
 export function noteClosed(closed: ClosedTab[], tabs: Tab[], id: string): ClosedTab[] {
   const index = tabs.findIndex((t) => t.session === id);
   if (index < 0) return closed;
-  const entry = { session: id, pinned: tabs[index].pinned, index };
+  const entry: ClosedTab = { session: id, pinned: tabs[index].pinned, index, ...(tabs[index].split ? { split: tabs[index].split } : {}) };
   return [entry, ...closed.filter((c) => c.session !== id)].slice(0, KEEP);
 }
 
 /** Put a tab back at `index`, clamped inside its group (pinned tabs lead).
- *  A session that has a tab is left where it is. */
+ *  A session that has a tab is left where it is; so is each pane of a closed
+ *  split that has since opened again somewhere, and the split comes back without it. */
 export function putBack(tabs: Tab[], tab: ClosedTab): Tab[] {
   if (hasTab(tabs, tab.session)) return tabs;
+  const open = new Set(tabs.flatMap((t) => (t.split ? leavesOf(t.split) : [t.session])));
+  const back = pruneTab({ session: tab.session, pinned: tab.pinned, ...(tab.split ? { split: tab.split } : {}) }, (id) => !open.has(id));
+  if (!back) return tabs;
   const pins = tabs.filter((t) => t.pinned).length;
   const at = tab.pinned ? Math.min(Math.max(tab.index, 0), pins) : Math.min(Math.max(tab.index, pins), tabs.length);
-  return [...tabs.slice(0, at), { session: tab.session, pinned: tab.pinned }, ...tabs.slice(at)];
+  return [...tabs.slice(0, at), back, ...tabs.slice(at)];
 }
 
 /** Ctrl+Shift+T: the newest closed tab whose session is still live and has no

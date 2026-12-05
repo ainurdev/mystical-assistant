@@ -34,6 +34,16 @@ of ITEM_PREFIXES is an item, not a session, and
 is never pruned as a missing one: it stays until you close it. Its id is the
 dashboard's to read; here it is only a string, capped like any.
 
+A tab can hold several panes side by side (splits, the dashboard's lib/splits):
+its optional `split` is the layout, a small tree whose leaves name sessions,
+helpers (only in their own session's tab) and items. It is checked for shape
+and size here. Pruning reaches into it: a pane whose session has gone is taken
+out and its space given to its neighbours (lib/splits `remove`, mirrored in
+_cut), so a split outlives the session it was named for. The name passes to
+the first pane left that can hold a tab (not a helper); with none, the tab
+goes. The dashboard's lib/maintabs prune does the same to a strip it hasn't
+heard back on yet.
+
 Not carried by MOVE (bridge/move.py `_STATE_FILES`): the strip names sessions
 in this bridge's DB, and a move doesn't bring those sessions with it.
 
@@ -52,6 +62,8 @@ _PATH = os.path.join(os.path.dirname(config.BRIDGE_DB), "tabs.json")
 MAX_TABS = 1000
 MAX_ID = 4096
 ITEM_PREFIXES = ("file:", "doc:", "commit:", "design:", "view:", "image:")
+MAX_SPLIT = 64 * 1024  # a split tree's JSON, bytes
+MAX_DEPTH = 12
 
 
 class Stale(Exception):
@@ -85,6 +97,27 @@ def _version(d: dict) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
 
+def _tree_ok(n, depth: int = 0) -> bool:
+    """A tab's split (the dashboard's lib/splits): a leaf {t: "leaf", id, folded?}
+    or a split {t: "split", dir: row|col, kids: [2+ nodes], sizes: [a number each]}."""
+    if not isinstance(n, dict) or depth > MAX_DEPTH:
+        return False
+    if n.get("t") == "leaf":
+        i = n.get("id")
+        return isinstance(i, str) and 0 < len(i) <= MAX_ID and isinstance(n.get("folded", False), bool)
+    kids, sizes = n.get("kids"), n.get("sizes")
+    return (
+        n.get("t") == "split"
+        and n.get("dir") in ("row", "col")
+        and isinstance(kids, list)
+        and isinstance(sizes, list)
+        and len(kids) >= 2
+        and len(sizes) == len(kids)
+        and all(isinstance(s, (int, float)) and not isinstance(s, bool) and s >= 0 for s in sizes)
+        and all(_tree_ok(k, depth + 1) for k in kids)
+    )
+
+
 def _check(tabs) -> list:
     """The strip as given, or ValueError naming what's wrong with it."""
     if not isinstance(tabs, list):
@@ -107,13 +140,76 @@ def _check(tabs) -> list:
             raise ValueError("pinned tabs lead the strip")
         unpinned = unpinned or not t["pinned"]
         seen.add(t["session"])
-        out.append({"session": t["session"], "pinned": t["pinned"]})
+        tab = {"session": t["session"], "pinned": t["pinned"]}
+        split = t.get("split")
+        if split is not None:
+            if not _tree_ok(split) or len(json.dumps(split)) > MAX_SPLIT:
+                raise ValueError("a tab's split is a tree of {t: leaf|split}")
+            tab["split"] = split
+        out.append(tab)
     return out
 
 
+def _leaves(n: dict) -> list:
+    return [n["id"]] if n["t"] == "leaf" else [i for k in n["kids"] for i in _leaves(k)]
+
+
+def _cut(n: dict, gone: set):
+    """The tree without the `gone` leaves (lib/splits remove): their share goes to
+    their neighbours, a split left with one child is that child, a child split the
+    same way as its parent joins it. None when nothing is left."""
+    if n["t"] == "leaf":
+        return None if n["id"] in gone else n
+    kids, sizes = [], []
+    for k, size in zip(n["kids"], n["sizes"]):
+        c = _cut(k, gone)
+        if c is None:
+            continue
+        if c["t"] == "split" and c["dir"] == n["dir"]:
+            sub = sum(c["sizes"]) or 1
+            kids += c["kids"]
+            sizes += [s / sub * size for s in c["sizes"]]
+        else:
+            kids.append(c)
+            sizes.append(size)
+    if not kids:
+        return None
+    if len(kids) == 1:
+        return kids[0]
+    total = sum(sizes) or 1
+    return {**n, "kids": kids, "sizes": [s / total for s in sizes]}
+
+
 def _pruned(tabs: list, chat_id: int) -> list:
-    live = store.tab_sessions(chat_id, [t["session"] for t in tabs if not t["session"].startswith(ITEM_PREFIXES)])
-    return [t for t in tabs if t["session"] in live or t["session"].startswith(ITEM_PREFIXES)]
+    ids = {i for t in tabs for i in (_leaves(t["split"]) if t.get("split") else [t["session"]])}
+    live = store.pane_sessions(chat_id, [i for i in ids if not i.startswith(ITEM_PREFIXES)])
+
+    def ok(i):
+        return i.startswith(ITEM_PREFIXES) or i in live
+
+    def names(i):   # may name a tab: an item or a session, never a helper
+        return i.startswith(ITEM_PREFIXES) or live.get(i) is False
+
+    out = []
+    for t in tabs:
+        if not t.get("split"):
+            if names(t["session"]):
+                out.append(t)
+            continue
+        gone = {i for i in _leaves(t["split"]) if not ok(i)}
+        tree = _cut(t["split"], gone) if gone else t["split"]
+        if tree is None:
+            continue
+        left = _leaves(tree)
+        name = t["session"] if t["session"] in left and names(t["session"]) else next(filter(names, left), None)
+        if name is None:
+            continue
+        tab = {k: v for k, v in t.items() if k != "split"}
+        tab["session"] = name
+        if tree["t"] == "split":
+            tab["split"] = tree
+        out.append(tab)
+    return out
 
 
 def _stored(chat_id: int) -> dict:

@@ -23,6 +23,7 @@ import { NYAN_KEYS, type NyanMode, type NyanSound } from "./nyan";
 import { TONES, type ToneKey } from "./push";
 import { toChatBg, type ChatBg } from "./toolwidget";
 import { RIGHT_W, startTab } from "./rail";
+import { SIDES } from "./shell";
 
 export type ThemeKey =
   | "aqua" | "green" | "amber" | "magenta" | "blueprint" | "void"
@@ -363,6 +364,7 @@ export interface HudSettings {
   rightOrder: string[];
   rightHidden: string[];
   rightW: number;
+  leftW: number; // the sessions column's dragged width (0 = the layout's own)
   // From a tile's right-click menu: the tab it opens on at load ("" = the last
   // one open), and the rail's look: names under icons, readouts, group rules.
   rightStart: string;
@@ -445,7 +447,7 @@ function urlLayout(): ChatLayout | null {
 const KEY = "hud-settings";
 const DEFAULTS: HudSettings = {
   theme: "aqua", scanlines: true, sweep: true, glow: true, rightOpen: true, leftOpen: true, rightTab: "files",
-  rightOrder: [], rightHidden: [], rightW: 0, rightStart: "", railNames: true, railReadouts: true, railRules: true,
+  rightOrder: [], rightHidden: [], rightW: 0, leftW: 0, rightStart: "", railNames: true, railReadouts: true, railRules: true,
   indicator: "status", nyan: "original", nyanSound: "match", nyanVolume: 0.4, nyanExtra: true, intro: "shuffle",
   font: "", baseFont: 0, openResults: false, foldsOpen: false,
   model: "opus", allModels: false, effort: "", perm: "", ponytail: "",
@@ -532,6 +534,7 @@ export function loadSettings(): HudSettings {
         rightOrder: tookIn(strs(p.rightOrder)),
         rightHidden: tookIn(strs(p.rightHidden)),
         rightW: typeof p.rightW === "number" && p.rightW >= RIGHT_W.min && p.rightW <= RIGHT_W.max ? p.rightW : 0,
+        leftW: typeof p.leftW === "number" && p.leftW >= SIDES.left.min && p.leftW <= RIGHT_W.max ? p.leftW : 0,
         rightStart,
         railNames: p.railNames !== false,
         railReadouts: p.railReadouts !== false,

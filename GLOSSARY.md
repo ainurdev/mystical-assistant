@@ -161,8 +161,16 @@ The middle of the dashboard, between the sidebar and the right rail: the strip o
 _Avoid_: work area, chat area, centre, canvas
 
 **Tab**:
-One thing open in the **Main area**; for now always a **Session**, shown as its chat. Opening a session from anywhere (the sidebar, a notification, ⌘K) opens its tab next to the one you're on, or brings forward the tab it already has: a session never has two. A helper's chat opens inside its session's tab. The strip holds tabs from every workspace and is the same in every window of the **Install**, though each window shows its own open tab. A tab stays until you close it, through reloads, restarts and quitting the app, unless its session is archived, marked done or abandoned, or deleted: then it goes at once.
+One thing open in the **Main area**: a **Session** shown as its chat, an item (a file, a document, a commit, a design board, a view, a picture), or a **Split** of several. Opening a session from anywhere (the sidebar, a notification, ⌘K) opens its tab next to the one you're on, or brings forward the tab it already has: a session never has two places in the strip. A helper's chat opens inside its session's tab. The strip holds tabs from every workspace and is the same in every window of the **Install**, though each window shows its own open tab. A tab stays until you close it, through reloads, restarts and quitting the app, unless its session is archived, marked done or abandoned, or deleted: then it goes at once.
 _Avoid_: chat tab, session tab, editor
+
+**Split**:
+A **Tab** that holds several **Panes** side by side or one above another, each its own size. You make one by dragging a tab off the strip, a file or a commit from the right sidebar, or a session or a helper from the sidebar onto the tab on screen. A session or item dropped in leaves the tab or split it was in. A **Helper** can only join a split in its own session's tab.
+_Avoid_: split view, layout, group
+
+**Pane**:
+One thing inside a **Split**, under a one-line title bar you drag it by. A pane can be folded down to its title bar; the last open one can't.
+_Avoid_: panel, split, window
 
 **Tab strip**:
 The row along the top of the **Main area** that holds its **Tabs**, in the order you drag them into. It comes in three looks you pick in Settings ▸ Appearance, each drawn for every theme: Joined (the open tab and the area below are one shape; the default), Cards and Bare.

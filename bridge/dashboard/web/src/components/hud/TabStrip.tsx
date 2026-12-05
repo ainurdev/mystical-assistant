@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { leaves, tabSummary, treeOf } from "../../lib/splits";
+import { isItem } from "../../lib/itemtabs";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { main } from "../../lib/queries";
@@ -72,7 +74,7 @@ let labels: Record<string, Label> = (() => {
 /** A tab that isn't a session (a file, a document: lib/itemtabs), as App draws it. */
 export type ItemView = { name: string; sub: string; icon: React.ReactNode; hint: string };
 
-export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose, onMove, onNew, keep, itemView }: {
+export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose, onMove, onNew, keep, itemView, split }: {
   tabs: Tab[];
   /** The tab this window shows, or null (the new-session screen, a session shown loose). */
   open: string | null;
@@ -90,13 +92,15 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
   keep: boolean;
   /** A file or document tab's look, or null for a session's. */
   itemView?: (id: string) => ItemView | null;
+  /** A tab dragged down into the Main area splits the tab there (App). */
+  split?: SplitDrop;
 }) {
   const row = useRef<HTMLDivElement>(null);
   const listBtn = useRef<HTMLButtonElement>(null);
   const [list, setList] = useState(false);
   // Picking the open tab from the list changes nothing else, so it nudges the scroll.
   const [nudge, setNudge] = useState(0);
-  const { drop, dragAttrs, dropped, swallow } = useTabDrag(row, tabs, onMove);
+  const { drop, dragAttrs, dropped, swallow } = useTabDrag(row, tabs, onMove, split);
   const [peek, setPeek] = useState<{ id: string; el: HTMLElement } | null>(null);
   const peekT = useRef(0);
   const unpeek = () => { window.clearTimeout(peekT.current); setPeek(null); };
@@ -110,12 +114,16 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
   // A drag, or the tab becoming the open one, puts the card away.
   useEffect(() => { if (drop || (peek && peek.id === open)) unpeek(); }, [drop, open]);  // eslint-disable-line react-hooks/exhaustive-deps
   const shown: Shown[] = tabs.map((t) => {
-    const item = itemView?.(t.session);
-    if (item) return { tab: t, view: undefined, label: undefined, item };
-    const b = briefOf(t.session);
+    // A tab holding several panes (lib/splits) speaks for the chat it leads with, or says how many chats.
+    const ids = t.split ? leaves(treeOf(t)) : [];
+    const group = ids.length > 1 ? tabSummary(ids.map((id) => ({ id, chat: !isItem(id), project: briefOf(id)?.project, parent: briefOf(id)?.parent_session }))) : undefined;
+    const lead = group?.lead ?? t.session;
+    const item = itemView?.(lead);
+    if (item) return { tab: t, view: undefined, label: undefined, item, group };
+    const b = briefOf(lead);
     const picks = b && picksOf(b);
-    return { tab: t, view: b && viewOf(b),
-             label: b ? { title: b.title, project: b.project, model: picks!.model, perm: picks!.perm } : labels[t.session] };
+    return { tab: t, view: b && viewOf(b), group,
+             label: b ? { title: b.title, project: b.project, model: picks!.model, perm: picks!.perm } : labels[lead] };
   });
 
   // What each tab says, for the next first paint; only the tabs still open.
@@ -174,12 +182,14 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
     <div className="mtabs" role="tablist" aria-label="Open sessions" data-dragging={drop ? "" : undefined}
       onMouseDown={(e) => { stopMiddle(e); unpeek(); }} onMouseUp={stopMiddle}>
       <div className="mtabs-row" ref={row}>
-        {shown.map(({ tab, label, view, item }, n) => {
+        {shown.map(({ tab, label, view, item, group }, n) => {
           const on = tab.session === open;
           const mark = drop && (drop.slot === n ? "before" : drop.slot === tabs.length && n === tabs.length - 1 ? "after" : undefined);
-          const title = item?.name ?? (label?.title || "untitled session");
-          const proj = item ? item.sub : label ? projectName(label.project) : "";
-          const model = !item && label?.model ? modelName(label.model) : "";
+          const chats = group?.title === "chats";
+          const more = group?.more ? `+ ${group.more} more` : "";
+          const title = chats ? `${group!.chats} chats` : item?.name ?? (label?.title || "untitled session");
+          const proj = chats ? group!.projects.map(projectName).join(" · ") : item ? item.sub : label ? projectName(label.project) : "";
+          const model = group ? more : !item && label?.model ? modelName(label.model) : "";
           return (
             <div key={tab.session} className="mtab" data-item={item ? "" : undefined} role="tab" aria-selected={on} data-open={on || undefined}
               data-ctx-type="tab" data-ctx-id={tab.session} data-ctx-label={title} data-pinned={tab.pinned || undefined}
@@ -193,7 +203,9 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
               onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onShow(tab.session); } }}>
               {/* Its own element, not the tab's ::after: Joined's open tab wears both pseudos as its feet. */}
               {mark && <i className="mtab-drop" data-at={mark} aria-hidden />}
-              {item ? <span className="mtab-logo mtab-ilogo" aria-hidden>{item.icon}</span> : <TabLogo label={label} view={view} />}
+              {chats && group!.projects.length > 1
+                ? <span className="mtab-logo mtab-logo2" aria-hidden>{group!.projects.map((p) => <ProjectTile key={p} project={p} />)}</span>
+                : item ? <span className="mtab-logo mtab-ilogo" aria-hidden>{item.icon}</span> : <TabLogo label={label} view={view} />}
               <span className="mtab-lines">
                 <span className="mtab-t1">
                   {tab.pinned && <PinMark />}
@@ -226,6 +238,14 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
   );
 }
 
+/** A tab dragged down off the strip into the Main area (App, lib/splits): `hover`
+ *  draws where it would land and says whether it can land there, `drop` lands it. */
+export type SplitDrop = {
+  hover: (id: string, x: number, y: number) => boolean;
+  drop: (id: string, x: number, y: number) => void;
+  leave: () => void;
+};
+
 /** How far a press moves, in px, before it is a drag and not a click. */
 const DRAG_PX = 5;
 
@@ -233,12 +253,13 @@ const DRAG_PX = 5;
  *  (slot, lib/maintabs) it would land in, or null; `dragAttrs` goes on each tab.
  *  `dropped.current` is set by a drop so the strip doesn't scroll the open tab
  *  back into view over it; `swallow()` eats the click a drag ends in. */
-function useTabDrag(row: React.RefObject<HTMLDivElement | null>, tabs: Tab[], onMove: (id: string, before: string | null) => void) {
-  type Drag = { id: string; pid: number; x0: number; x: number; on: boolean; off: boolean; raf: number };
+function useTabDrag(row: React.RefObject<HTMLDivElement | null>, tabs: Tab[], onMove: (id: string, before: string | null) => void, split?: SplitDrop) {
+  type Drag = { id: string; pid: number; x0: number; y0: number; x: number; y: number; on: boolean; off: boolean; raf: number; away: boolean };
   const drag = useRef<Drag | null>(null);
-  const [drop, setDrop] = useState<{ id: string; slot: number } | null>(null);
-  const live = useRef({ tabs, onMove });
-  live.current = { tabs, onMove };
+  // `away`: the pointer left the strip for the Main area, where the drop splits a tab (SplitDrop).
+  const [drop, setDrop] = useState<{ id: string; slot: number; away?: boolean } | null>(null);
+  const live = useRef({ tabs, onMove, split });
+  live.current = { tabs, onMove, split };
   const eat = useRef(false);
   const dropped = useRef(false);
   const swallow = () => { const was = eat.current; eat.current = false; return was; };
@@ -249,14 +270,24 @@ function useTabDrag(row: React.RefObject<HTMLDivElement | null>, tabs: Tab[], on
     const mids = [...els].map((el) => { const b = el.getBoundingClientRect(); return b.left + b.width / 2; });
     return groupSlot(live.current.tabs, d.id, slotAt(mids, d.x));
   };
-  const show = (d: Drag) => setDrop((was) => {
-    const slot = slotOf(d);
-    return was && was.id === d.id && was.slot === slot ? was : { id: d.id, slot };
-  });
+  // Below the strip, the Main area takes the drop (a split) and draws where it would land.
+  const below = (d: Drag) => {
+    const b = row.current?.getBoundingClientRect();
+    return !!b && d.y > b.bottom + 6;
+  };
+  const show = (d: Drag) => {
+    d.away = below(d) && !!live.current.split?.hover(d.id, d.x, d.y);
+    if (!d.away) live.current.split?.leave();
+    setDrop((was) => {
+      const slot = d.away ? -1 : slotOf(d);
+      return was && was.id === d.id && was.slot === slot ? was : { id: d.id, slot, away: d.away };
+    });
+  };
   const end = (d: Drag) => {
     cancelAnimationFrame(d.raf);
     drag.current = null;
     setDrop(null);
+    live.current.split?.leave();
     // The click a drag ends in (if the browser sends one) isn't a click; none comes after a moment.
     eat.current = true;
     setTimeout(() => { eat.current = false; }, 0);
@@ -283,7 +314,7 @@ function useTabDrag(row: React.RefObject<HTMLDivElement | null>, tabs: Tab[], on
       const d = drag.current;
       if (e.key !== "Escape" || !d) return;
       e.preventDefault(); e.stopPropagation();
-      d.off = true; cancelAnimationFrame(d.raf); setDrop(null);
+      d.off = true; cancelAnimationFrame(d.raf); setDrop(null); live.current.split?.leave();
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
@@ -292,14 +323,14 @@ function useTabDrag(row: React.RefObject<HTMLDivElement | null>, tabs: Tab[], on
   const dragAttrs = (id: string) => ({
     onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
       if (e.button !== 0 || e.pointerType === "touch" || (e.target as Element).closest(".mtab-x")) return;
-      drag.current = { id, pid: e.pointerId, x0: e.clientX, x: e.clientX, on: false, off: false, raf: 0 };
+      drag.current = { id, pid: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, off: false, raf: 0, away: false };
     },
     onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
       const d = drag.current;
       if (!d || d.pid !== e.pointerId || d.off) return;
-      d.x = e.clientX;
+      d.x = e.clientX; d.y = e.clientY;
       if (!d.on) {
-        if (Math.abs(d.x - d.x0) < DRAG_PX) return;
+        if (Math.hypot(d.x - d.x0, d.y - d.y0) < DRAG_PX) return;
         d.on = true;
         e.currentTarget.setPointerCapture(e.pointerId);
         d.raf = requestAnimationFrame(() => tick(d));
@@ -310,12 +341,14 @@ function useTabDrag(row: React.RefObject<HTMLDivElement | null>, tabs: Tab[], on
       const d = drag.current;
       if (!d || d.pid !== e.pointerId) return;
       if (!d.on) { drag.current = null; return; }
-      d.x = e.clientX;
-      const slot = slotOf(d);
+      d.x = e.clientX; d.y = e.clientY;
+      const away = below(d);
+      const slot = away ? -1 : slotOf(d);
+      const { tabs: now, onMove: move, split: sp } = live.current;
       end(d);
       if (d.off) return;
-      const { tabs: now, onMove: move } = live.current;
       dropped.current = true;
+      if (away) { sp?.drop(d.id, d.x, d.y); return; }
       move(d.id, now[slot]?.session ?? null);
     },
     onPointerCancel: () => { const d = drag.current; if (d) { if (d.on) end(d); else drag.current = null; } },
@@ -380,7 +413,7 @@ function TabPeek({ id, at, label, view, pinned, onGone }: {
 
 const stopMiddle = (e: React.MouseEvent) => { if (e.button === 1) e.preventDefault(); };
 
-type Shown = { tab: Tab; view: StateView | undefined; label: Label | undefined; item?: ItemView };
+type Shown = { tab: Tab; view: StateView | undefined; label: Label | undefined; item?: ItemView; group?: ReturnType<typeof tabSummary> };
 
 /** A tab's logo: the project's tile, its state as a ring (idle, live elsewhere
  *  and background tasks included, wears none) and its permission mode as a badge. */

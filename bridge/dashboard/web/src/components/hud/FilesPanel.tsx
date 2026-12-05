@@ -5,6 +5,7 @@ import { AtSign, ChevronRight, Copy, Diff, Files, Folder, FolderOpen, FoldVertic
 import { api, type GitFile } from "../../api";
 import { buildRows, dirsOf } from "../../lib/filetree";
 import { ContextMenu, type CtxItem } from "./ContextMenu";
+import { itemDrag } from "../../lib/itemdrag";
 import { askConfirm } from "../ui/Ask";
 import { FileIcon } from "../../lib/fileicon";
 import { ignoredMatcher } from "../../lib/gitignored";
@@ -70,6 +71,8 @@ interface Props {
   // `changed` lets the caller land a dirty file on the GIT tab (diff) instead
   // of the editor, so its changed lines are visible.
   onOpenFile: (path: string, changed: boolean, line?: number) => void;
+  // Opens it as a pane of the tab on screen: beside the pane you're in, or under it.
+  onOpenSplit?: (path: string, side: "right" | "bottom") => void;
   // TEAM: send this file to a teammate (absent while there's no one to send to).
   onSendFile?: (path: string) => void;
   // The session's writes, relative to this tree (lib/sessionedits), and the one
@@ -114,7 +117,7 @@ function countAbove(paths: Iterable<string>): Map<string, number> {
   return out;
 }
 
-export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, editing, onAddToPrompt, turns, cwd, onOpenMystical }: Props) {
+export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFile, edited, editing, onAddToPrompt, turns, cwd, onOpenMystical }: Props) {
   // The working tree's files, the editor's read too (lib/queries): a save or a file op anywhere re-reads it.
   const treeKey = code.tree({ project: project ?? "", branch: branch || undefined });
   const treeQ = useQuery({ ...treeKey, enabled: !!project });
@@ -235,6 +238,10 @@ export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, ed
     const items: CtxItem[] = [
       { icon: "▤", label: "Open File", onClick: () => onOpenFile(t.path, false) },
     ];
+    if (onOpenSplit) {
+      items.push({ icon: "◨", label: "Open to the Side", hint: "split right", onClick: () => onOpenSplit(t.path, "right") });
+      items.push({ icon: "⬓", label: "Open Below", hint: "split down", onClick: () => onOpenSplit(t.path, "bottom") });
+    }
     if (st) items.push({ icon: "◫", label: "Open Changes", hint: "diff", onClick: () => onOpenFile(t.path, true) });
     if (onAddToPrompt) items.push({ icon: "@", label: "Add to Prompt", onClick: () => onAddToPrompt(t.path) });
     if (st) {
@@ -314,6 +321,7 @@ export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, ed
         const st = changed.get(h.path);
         return (
           <button key={h.path} className="trow" data-sel={i === sel ? "" : undefined}
+            onPointerDown={(e) => { if (project) itemDrag(e, { kind: "file", project, branch: branch || undefined, path: h.path }, h.name); }}
             onClick={() => openFile(h.path, !!st)} onMouseMove={() => { if (i !== sel) setSel(i); }}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setCtx({ x: e.clientX, y: e.clientY, path: h.path, dir: false }); }}
             title={isIgnored(h.path) ? `${h.path} — git-ignored` : h.path}
@@ -422,6 +430,8 @@ export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, ed
           const nChg = r.dir ? changedDirs.get(r.path) : undefined;
           const row = (
             <button key={r.key} className="trow" onClick={() => (r.dir ? toggleDir(r.path) : openFile(r.path, !!st))}
+              // A file dragged into the Main area opens as a pane of the tab there (lib/itemdrag).
+              onPointerDown={r.dir || !project ? undefined : (e) => itemDrag(e, { kind: "file", project, branch: branch || undefined, path: r.path }, r.name)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();   // the dashboard's own right-click menu listens on window

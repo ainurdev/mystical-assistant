@@ -3,6 +3,8 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { api, type SessionBrief } from "../api";
 import { StaleStrip, createStripStore, isDriven, type ClosedTab, type TabOp, type TabPlaces, type TabStrip } from "./maintabs";
 import { main } from "./queries";
+import { isItem } from "./itemtabs";
+import { leaves, treeOf } from "./splits";
 
 /** The window's half of the Main area's Tab strip: the bridge's read, the
  *  saves, and the copy this browser keeps for the first paint. The rules are
@@ -110,7 +112,8 @@ export function useTabPlaces(): TabPlaces {
 export function useTabBriefs(listed: SessionBrief[] | null): Map<string, SessionBrief | null> {
   const strip = useSyncExternalStore(store.subscribe, store.shown, store.shown);
   const have = new Set((listed ?? []).map((s) => s.id));
-  const ids = listed ? strip.tabs.map((t) => t.session).filter((id) => !have.has(id)) : [];
+  // Every pane's session, not only the ones naming a tab: a split's other chats and helpers need theirs too.
+  const ids = listed ? [...new Set(strip.tabs.flatMap((t) => leaves(treeOf(t))))].filter((id) => !have.has(id) && !isItem(id)) : [];
   const got = useQueries({
     queries: ids.map((id) => ({ ...main.brief({ session: id }), retry: false })),
     // Structurally shared, so the same answers are the same object between renders.

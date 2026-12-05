@@ -144,7 +144,12 @@ import { WorkPanel } from "./components/WorkPanel";
 import { codeWords } from "./lib/completewords";
 import { DocsPanel } from "./components/DocsPanel";
 import { OPEN_ITEM, fileLabel, isItem, itemId, itemOf, type Item, type OpenItem } from "./lib/itemtabs";
-import type { ItemView } from "./components/hud/TabStrip";
+import type { ItemView, SplitDrop } from "./components/hud/TabStrip";
+import { ITEM_DRAG, dragId, dragSays, type ItemDrag } from "./lib/itemdrag";
+import { placePane, joinable, titleHeight, closePane, detachPane, evenPair, has as inTree, hit, hostOf, layout, leaves, move as moveLeaf, remove as removeLeaf, resize as resizeSplit, setTree, splitTab, toggleFold, treeOf, type Node as SplitNode, type Rect, type Side } from "./lib/splits";
+import { SplitFrame, type PaneLabel } from "./components/hud/SplitFrame";
+import { ChatPane } from "./components/hud/ChatPane";
+import { ProjectTile } from "./components/ui/ProjectTile";
 import type { Jump } from "./components/hud/ItemPanes";
 import { FileIcon } from "./lib/fileicon";
 import { GitPanel } from "./components/hud/GitPanel";
@@ -153,7 +158,8 @@ import { hero as councilHero, railTile, tileKey } from "./lib/council";
 import { LANE_WORD, resolve, SessionsPanel, type PromptFlag } from "./components/hud/SessionsPanel";
 import { Terminal } from "./components/hud/Terminal";
 import type { View } from "./components/hud/ViewTabs";
-import { rbody, rightBodyW, shellCols } from "./lib/shell";
+import { lbody, rbody, rightBodyW, shellCols } from "./lib/shell";
+import { sideDrag } from "./lib/sidegrip";
 import { notify, PillHost, setLinks, setNeeds, setNoticeEnv, setNoticeSound, useNeeds } from "./components/hud/Notifications";
 import { MoveDock } from "./components/hud/MoveDock";
 import { openSettings } from "./lib/opensettings";
@@ -712,8 +718,11 @@ export function App() {
   }, []);
   const baseFont = settings.baseFont || autoBaseFont(vp.w, vp.h);
   // One knob for the whole type scale: index.css derives every --tNN from --fs.
+  // A split pane's title bar grows with it too: the layout (lib/splits) and the CSS read the same number.
+  const SPLIT_TITLE = titleHeight(baseFont), SPLIT_BAR = 5;
   useEffect(() => {
     document.documentElement.style.setProperty("--fs", `${baseFont}px`);
+    document.documentElement.style.setProperty("--sp-title-h", `${titleHeight(baseFont)}px`);
   }, [baseFont]);
 
   // Ambient widgets.
@@ -898,6 +907,9 @@ export function App() {
   // A changed file opens on the GIT tab (diff view) — an editor buffer hides
   // which lines actually changed. Clean files still open in the editor.
   // FILES opens a file in a Main-area tab of its own (lib/itemtabs), its diff first when it has changes.
+  function openFileSplit(path: string, side: "right" | "bottom") {
+    if (sessionProject) openItemSplit({ kind: "file", project: sessionProject, branch: sessionBranch || undefined, path }, side);
+  }
   function openFileFromPanel(path: string, changed: boolean, line?: number) {
     if (sessionProject) openItem({ kind: "file", project: sessionProject, branch: sessionBranch || undefined, path }, { line, mode: changed && !line ? "changes" : undefined });
   }
@@ -1006,7 +1018,8 @@ export function App() {
     const after = shownTab.current;
     shownTab.current = tabFor;
     setSeenTabs(noteShown(seenTabs(), tabFor));   // ⌃Tab's way back, this window's own
-    if (!hasTab(tabsNow().tabs, tabFor)) changeTabs((t) => openShown(t, tabFor, tabLive, after));
+    // A chat in another tab's split is already on the strip, in that tab.
+    if (!hostOf(tabsNow().tabs, tabFor)) changeTabs((t) => openShown(t, tabFor, tabLive, after));
   }, [tabFor, tabLive]);
   // The strip as drawn: the bridge prunes a tab whose session left, and this
   // drops it at once from a window whose list already says so. Before the
@@ -1016,32 +1029,125 @@ export function App() {
     const b = briefOf(id);
     // No brief: before the list, or while its own brief is still being read, it draws.
     return b ? !b.archived && !b.lifecycle : !booted || !tabBriefs.has(id);
+  }, (id) => isItem(id) || !briefOf(id)?.parent_session),   // a helper sits in its session's split, never names a tab
   // eslint-disable-next-line react-hooks/exhaustive-deps -- briefOf reads sessions, openHelper and tabBriefs
-  }), [mainTabs.strip, sessions, openHelper, booted, tabBriefs]);
-  const paneId = pane && hasTab(stripTabs, pane) ? pane : null;
-  const openTabId = paneId ?? (tabFor && hasTab(stripTabs, tabFor) ? tabFor : null);
+  [mainTabs.strip, sessions, openHelper, booted, tabBriefs]);
+  // The item on screen, its own tab or a pane of a split; the tab on screen is the one holding it (lib/splits hostOf).
+  const paneId = pane && hostOf(stripTabs, pane) ? pane : null;
+  const openTabId = hostOf(stripTabs, paneId)?.session ?? hostOf(stripTabs, tabFor)?.session ?? null;
+
+  // ---- splits: the tab on screen may hold several panes side by side (lib/splits) ----
+  const hostTab = openTabId ? stripTabs.find((t) => t.session === openTabId) : undefined;
+  // A bar being dragged: the layout as it stands mid-drag, saved to the tab on release.
+  const [liveTree, setLiveTree] = useState<SplitNode | null>(null);
+  useEffect(() => { setLiveTree(null); }, [openTabId]);
+  const tree = hostTab?.split ? liveTree ?? treeOf(hostTab) : null;
+  const splitIds = tree ? leaves(tree) : [];
+  // The stage under the strip, measured: the panes are laid out in it.
+  // Watched from whenever the element mounts, not from App's mount: behind the boot
+  // screen the Main area isn't there yet, and a stage never measured lays out nothing.
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
+  const stageAt = useCallback((el: HTMLDivElement | null) => { stageRef.current = el; setStageEl(el); }, []);
+  const [stage, setStage] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = stageEl;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const m = () => setStage((s) => (s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight }));
+    const ro = new ResizeObserver(m);
+    ro.observe(el);
+    m();
+    return () => ro.disconnect();
+  }, [stageEl]);
+  const lay = useMemo(() => (tree && stage.w ? layout(tree, stage.w, stage.h, SPLIT_TITLE, SPLIT_BAR) : null), [tree, stage, SPLIT_TITLE]);
+  /** Where a pane's content sits in the Main area (under its title bar), or null when it's folded or not on screen. */
+  const paneBox = (id: string): CSSProperties | null => {
+    const p = lay?.panes.find((q) => q.id === id);
+    if (!p || p.folded) return null;
+    // The stage starts under the strip (--cap-h): read from CSS, not measured, so a strip that changes height can't leave the panes behind.
+    return { position: "absolute", left: p.x, top: `calc(var(--cap-h) + ${p.y + SPLIT_TITLE}px)`, width: p.w, height: Math.max(0, p.h - SPLIT_TITLE) };
+  };
+  const chatPlace = tree && sessionId && splitIds.includes(sessionId) ? paneBox(sessionId) : null;
+  const focusLeaf = tree ? (paneId && splitIds.includes(paneId) ? paneId : sessionId && splitIds.includes(sessionId) ? sessionId : null) : null;
+  // Which pane each split tab had last, so coming back to the tab comes back to it (this window's own).
+  const splitFocus = useRef<Record<string, string>>({});
+  useEffect(() => { if (openTabId && focusLeaf) splitFocus.current[openTabId] = focusLeaf; }, [openTabId, focusLeaf]);
+  // A tab dragged down off the strip: where it would land, drawn live.
+  const [tabDrop, setTabDrop] = useState<Rect | null>(null);
+
   useEffect(() => {
     setPaneMounted((m) => {
-      const kept = m.filter((id) => hasTab(stripTabs, id));
-      const next = paneId && !kept.includes(paneId) ? [...kept, paneId].slice(-12) : kept;
+      const kept = m.filter((id) => hostOf(stripTabs, id));
+      // Every item in the split on screen is mounted, as is the item tab you're on.
+      const want = [...splitIds.filter(isItem), ...(paneId ? [paneId] : [])].filter((id) => !kept.includes(id));
+      const next = want.length ? [...kept, ...new Set(want)].slice(-Math.max(12, splitIds.length)) : kept;
       return next.length === m.length && next.every((x, i) => x === m[i]) ? m : next;
     });
-  }, [paneId, stripTabs]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- splitIds follows the tree
+  }, [paneId, stripTabs, tree]);
 
   /** Open an item (a file, a document, a commit, a board, a view, a picture) in a tab of
    *  its own, after the tab on screen, and show it. `label` is what its tab says, kept by
    *  this browser (an id holds what finds the item, not what it's called). */
+  function nameItem(id: string, name: string | undefined) {
+    if (!name) return;
+    try { localStorage.setItem("hud-doc-tab-names", JSON.stringify({ ...JSON.parse(localStorage.getItem("hud-doc-tab-names") || "{}"), [id]: name })); } catch { /* private mode */ }
+  }
   function openItem(item: Item, jump?: { line?: number; mode?: "changes" }, label?: string) {
     const id = itemId(item);
-    const name = label || (item.kind === "doc" ? item.name : undefined);
-    if (name) {
-      try { localStorage.setItem("hud-doc-tab-names", JSON.stringify({ ...JSON.parse(localStorage.getItem("hud-doc-tab-names") || "{}"), [id]: name })); } catch { /* private mode */ }
-    }
-    if (!hasTab(tabsNow().tabs, id)) changeTabs((t) => openShown(t, id, true, openTabId));
+    nameItem(id, label || (item.kind === "doc" ? item.name : undefined));
+    if (!hostOf(tabsNow().tabs, id)) changeTabs((t) => openShown(t, id, true, openTabId));
     if (jump?.line || jump?.mode) setPaneJumps((j) => ({ ...j, [id]: { ...jump, n: (j[id]?.n ?? 0) + 1 } }));
     toChat();
     setPane(id);
   }
+  /** Open an item as a pane of the tab on screen, on `side` of the pane `target` (the one you're in,
+   *  by default). One already open elsewhere, in its own tab or a split, moves here (lib/splits
+   *  placePane). With no tab on screen to split, it opens as openItem does. */
+  function openItemSplit(item: Item, side: Side, target?: string, label?: string) {
+    const id = itemId(item);
+    const host = openTabId;
+    if (!host) { openItem(item, undefined, label); return; }
+    nameItem(id, label);
+    changeTabs((t) => placePane(t, host, target ?? focusLeaf ?? host, id, side));
+    toChat();
+    setPane(id);
+  }
+  // A file or a commit dragged out of a sidebar, or a session or helper out of the left one
+  // (lib/itemdrag): over the Main area it shows where it would land, and lands there as a pane
+  // of the tab on screen, leaving wherever it was. A helper joins only its own session's tab:
+  // over any other there's no preview, the ghost says where it can go, and letting go does nothing.
+  const itemDropRef = useRef<(d: ItemDrag) => void>(() => {});
+  itemDropRef.current = (d) => {
+    if (d.phase === "end") { setTabDrop(null); dragSays(null); return; }
+    const el = stageRef.current;
+    const r = el?.getBoundingClientRect();
+    const over = !!r && d.x >= r.left && d.x <= r.right && d.y >= r.top && d.y <= r.bottom;
+    const item = d.item;
+    const chat = item.kind === "chat" ? item : null;
+    const may = chat && over && openTabId
+      ? joinable(stripTabs, openTabId, { id: chat.id, parent: chat.parent, parentTitle: chat.parent ? briefOf(chat.parent)?.title ?? undefined : undefined })
+      : { ok: true as const };
+    const why = may.ok ? null : may.why;
+    const h = over && !why ? dropHit(d.x, d.y, dragId(d.item)) : null;
+    if (d.phase === "move") { setTabDrop(h?.preview ?? null); dragSays(why); return; }
+    setTabDrop(null);
+    dragSays(null);
+    if (why) return;
+    if (chat) {
+      if (h && openTabId) { const host = openTabId; changeTabs((t) => placePane(t, host, h.id, chat.id, h.side)); showLeaf(chat.id); }
+      else if (over && !openTabId && !chat.parent) showLeaf(chat.id);
+      return;
+    }
+    if (item.kind === "chat") return;
+    if (h) openItemSplit(item, h.side, h.id, d.label);
+    else if (over && !openTabId) openItem(item, undefined, d.label);
+  };
+  useEffect(() => {
+    const on = (e: Event) => itemDropRef.current((e as CustomEvent<ItemDrag>).detail);
+    window.addEventListener(ITEM_DRAG, on);
+    return () => window.removeEventListener(ITEM_DRAG, on);
+  }, []);
   // Anything in the window (GIT's commit rows, a board, a chart's TAB, the picture viewer) opens a tab this way.
   const openItemRef = useRef(openItem);
   openItemRef.current = openItem;
@@ -1081,6 +1187,13 @@ export function App() {
    *  scroll it was left at, its done mark cleared, the bridge's project, its
    *  workspace in the sidebar). */
   function showTab(id: string) {
+    // A split tab comes back to the pane you were in.
+    const t = stripTabs.find((x) => x.session === id);
+    const f = splitFocus.current[id];
+    showLeaf(t?.split && f && inTree(treeOf(t), f) ? f : id);
+  }
+  /** Make one thing the one on screen: an item (its tab, or its pane in a split), or a chat. */
+  function showLeaf(id: string) {
     toChat();
     if (isItem(id)) { setPane(id); return; }
     setPane(null);
@@ -1107,6 +1220,39 @@ export function App() {
     const answers = (ask.questions ?? []).map((q, i) => ({ header: q.header, labels: [], notes: i === 0 ? text : undefined }));
     void respond(ask.request_id, { answers }).then((ok) => { if (ok === false) steer(); });
   }
+  /** × on a pane: out of its tab (the last pane closes the tab). The pane you were in going, the next one takes over. */
+  function closeLeaf(id: string) {
+    const host = hostOf(stripTabs, id);
+    if (!host) return;
+    const rest = host.split ? leaves(removeLeaf(treeOf(host), id)) : [];
+    if (!rest.length) return closeMainTab(host.session);
+    changeTabs((t) => closePane(t, host.session, id));
+    if (focusLeaf === id) showLeaf(rest[0]);
+  }
+  /** A tab dragged down off the strip into the Main area: it splits the tab on screen there. */
+  const dropHit = (x: number, y: number, dragged: string) => {
+    const el = stageRef.current;
+    if (!el || !openTabId || dragged === openTabId) return null;
+    const r = el.getBoundingClientRect();
+    const lone = { id: openTabId, x: 0, y: 0, w: r.width, h: r.height, folded: false, dir: null };
+    return hit(lay?.panes ?? [lone], x - r.left, y - r.top);
+  };
+  const splitDrop: SplitDrop = {
+    hover: (id, x, y) => { const h = dropHit(x, y, id); setTabDrop(h?.preview ?? null); return !!h; },
+    drop: (id, x, y) => {
+      const h = dropHit(x, y, id);
+      setTabDrop(null);
+      if (h && openTabId) changeTabs((t) => splitTab(t, openTabId, h.id, id, h.side));
+    },
+    leave: () => setTabDrop(null),
+  };
+  /** What a pane's title bar says: an item as its tab would, a chat by its title and project. */
+  const paneLabel = (id: string): PaneLabel => {
+    const v = itemView(id);
+    if (v) return { name: v.name, icon: v.icon, hint: v.hint };
+    const b = briefOf(id);
+    return { name: b?.title || "untitled session", icon: b ? <ProjectTile project={b.project} /> : null, hint: b ? `${b.title} · ${b.project}` : id };
+  };
   function closeMainTab(id: string, tabs: Tab[] = stripTabs) {
     closeMainTabs((t) => closeTab(t, id), tabs);
   }
@@ -1129,11 +1275,11 @@ export function App() {
     setClosedTabs(closed);
     changeTabs(op);
     setTabPlaces(places);
-    const onScreen = paneId ?? tabFor;
+    const onScreen = openTabId;
     if (!onScreen || !gone.includes(onScreen)) return;
     const next = forward(tabs, onScreen, rest);
-    if (onScreen === paneId) {
-      // A file or document tab: the next tab comes forward, else the chat under it.
+    if (paneId) {
+      // An item on screen: the next tab comes forward, else the chat under it.
       setPane(null);
       if (next) showTab(next);
       return;
@@ -3172,7 +3318,7 @@ export function App() {
       render: () => (
         <FilesPanel
           project={treeKnown ? sessionProject : null} branch={sessionBranch}
-          onOpenFile={openFileFromPanel}
+          onOpenFile={openFileFromPanel} onOpenSplit={openFileSplit}
           onSendFile={teammates.length && sessionProject
             ? (file) => setSendWhat({ what: { kind: "file", project: sessionProject, branch: sessionBranch || undefined, file } })
             : undefined}
@@ -4006,10 +4152,19 @@ export function App() {
               data-rbare={rightShown ? undefined : ""}
               data-rnone={rightShown && !inDesign ? undefined : ""}
               style={{ gridTemplateColumns: inDesign ? `0 ${designChat}px 7px minmax(0,1fr)` : shellCols(settings.rightOpen, settings.leftOpen), gridTemplateRows: "minmax(0,1fr)", minWidth: 0,
-                       ...(settings.rightW ? { "--rbody": rbody(settings.rightW) } : {}) } as CSSProperties}
+                       ...(settings.rightW ? { "--rbody": rbody(settings.rightW) } : {}),
+                       ...(settings.leftW ? { "--lbody": lbody(settings.leftW) } : {}) } as CSSProperties}
             >
               {/* LEFT — no scroller here: SessionsPanel owns the only scroll. */}
-              <div className="shellcol flex min-h-0 min-w-0 flex-col" hidden={inDesign} style={{ display: inDesign ? "none" : undefined, borderRight: "1px solid var(--border)" }}>
+              <div className="shellcol flex min-h-0 min-w-0 flex-col" hidden={inDesign} style={{ display: inDesign ? "none" : undefined, borderRight: "1px solid var(--border)", position: "relative" }}>
+                {/* Its right seam: drag to size it, under its floor it folds to the project rail; double-click resets. */}
+                <div className="lpane-grip" role="separator" aria-orientation="vertical" aria-label="Sessions width"
+                  title="drag to resize · double-click to reset"
+                  onDoubleClick={() => patchSettings({ leftW: 0, leftOpen: true })}
+                  onPointerDown={(e) => sideDrag(e, "left", {
+                    width: e.currentTarget.parentElement?.getBoundingClientRect().width ?? 0, other: settings.rightOpen,
+                    onDone: (r) => patchSettings(r.fold ? { leftOpen: false } : { leftOpen: true, leftW: r.w }),
+                  })} />
                 <Brand folded={!settings.leftOpen} onFold={toggleLeft}
                   workspace={<WorkspaceButton news={wsNews} onManage={() => showSettings("workspaces")} />} />
                 <SessionsPanel
@@ -4031,9 +4186,14 @@ export function App() {
 
               {/* CENTER: the Main area, its Tab strip over the open tab's box, in
                   the look Settings ▸ Appearance picked (index.css .mainarea[data-look]). */}
-              <div className="mainarea" data-look={settings.strip} data-pane={paneId ? "" : undefined}>
+              {/* data-pane hides the chat under an item; in a split the chat stands in its own pane
+                  (--sx…--sh, from the layout) or, when it isn't one of the panes, is hidden too. */}
+              <div className="mainarea" data-look={settings.strip}
+                data-pane={(tree ? !chatPlace : !!paneId) ? "" : undefined} data-split={tree ? "" : undefined}
+                style={chatPlace ? { "--sx": `${chatPlace.left}px`, "--sy": chatPlace.top, "--sw": `${chatPlace.width}px`, "--sh": `${chatPlace.height}px` } as CSSProperties : undefined}
+                onPointerDownCapture={tree && paneId && chatPlace ? (e) => { if ((e.target as Element).closest('[data-ctx-type="terminal"]')) setPane(null); } : undefined}>
               <TabStrip tabs={stripTabs} open={openTabId} briefOf={briefOf} viewOf={tabView} picksOf={tabPicks} keep={!drivenPage} itemView={itemView}
-                onShow={showTab} onClose={(id) => closeMainTab(id)} onNew={newTabSession}
+                onShow={showTab} onClose={(id) => closeMainTab(id)} onNew={newTabSession} split={splitDrop}
                 onMove={(id, before) => changeTabs((t) => moveBefore(t, id, before))} />
               <Terminal
                 view={view} onView={setView} selected={selected} sessionId={sessionId} activeProject={blankIn ?? activeProject}
@@ -4221,9 +4381,10 @@ export function App() {
               {paneMounted.length > 0 && (
                 <Suspense fallback={null}>
                   <ItemPanes ids={paneMounted} active={paneId} jumps={paneJumps}
+                    place={tree ? paneBox : undefined} onFocusPane={showLeaf}
                     editedIn={(p) => (p === sessionProject ? filesEdits.edited : undefined)}
                     onOpenFile={(project, branch, path, line) => openItem({ kind: "file", project, branch, path }, { line })}
-                    onClose={(id) => closeMainTab(id)}
+                    onClose={(id) => closeLeaf(id)}
                     designSend={(sid, text) => {
                       if (sid === sessionId) return designFeedback(text);
                       // Another chat's board: into its running turn, else its queue.
@@ -4245,6 +4406,35 @@ export function App() {
                     }} />
                 </Suspense>
               )}
+              {/* The other chats of a split: each its own transcript and a small composer (ChatPane). */}
+              {tree && splitIds.filter((id) => !isItem(id) && id !== sessionId).map((id) => {
+                const at = paneBox(id);
+                return at ? (
+                  <div key={id} className="mtab-pane" data-kind="chat" data-split="" style={at}>
+                    <ChatPane id={id} project={briefOf(id)?.project} hud={settings} />
+                  </div>
+                ) : null;
+              })}
+              {/* The stage under the strip: a split's title bars and bars, and where a drop would land. */}
+              <div className="mstage" ref={stageAt}>
+                {tree && lay ? (
+                  <SplitFrame panes={lay.panes} bars={lay.bars} focus={focusLeaf} labelOf={paneLabel} preview={tabDrop}
+                    stripBottom={0}
+                    onFocus={(id) => { if (id !== focusLeaf) showLeaf(id); }}
+                    onClose={closeLeaf}
+                    onFold={(id) => openTabId && changeTabs((t) => setTree(t, openTabId, (n) => toggleFold(n, id)))}
+                    onMove={(id, target, side) => openTabId && changeTabs((t) => setTree(t, openTabId, (n) => moveLeaf(n, id, target, side)))}
+                    onDetach={(id) => { if (!openTabId) return; changeTabs((t) => detachPane(t, openTabId, id, null)); showLeaf(id); }}
+                    onResize={(b, d, done) => {
+                      if (!hostTab || !b.len) return;
+                      const next = resizeSplit(treeOf(hostTab), b.path, b.i, d / b.len);
+                      if (!done) return setLiveTree(next);
+                      setLiveTree(null);
+                      if (openTabId) changeTabs((t) => setTree(t, openTabId, () => next));
+                    }}
+                    onEven={(b) => openTabId && changeTabs((t) => setTree(t, openTabId, (n) => evenPair(n, b.path, b.i)))} />
+                ) : tabDrop ? <div className="sp-stage"><div className="sp-drop" style={{ left: tabDrop.x, top: tabDrop.y, width: tabDrop.w, height: tabDrop.h }} /></div> : null}
+              </div>
               </div>
 
               {/* RIGHT — activity bar of icons; clicking the active one collapses
@@ -4274,7 +4464,7 @@ export function App() {
                 <RightPanel
                   tabs={railTabs} activeId={settings.rightTab}
                   onReorder={(ids) => patchSettings({ rightOrder: ids })}
-                  onResize={(w) => patchSettings({ rightW: w })}
+                  onResize={(w, fold) => patchSettings(fold ? { rightOpen: false } : { rightW: w })} leftOpen={settings.leftOpen}
                   names={settings.railNames} readouts={settings.railReadouts} rules={settings.railRules}
                   open={settings.rightOpen} shown={rightShown} onTab={pickRightTab}
                   project={sessionProject} branch={sessionBranch}

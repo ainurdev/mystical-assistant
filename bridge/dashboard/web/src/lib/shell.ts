@@ -10,16 +10,37 @@ import type { CSSProperties } from "react";
  *  the layout's own clamp holds. */
 export const rightBodyW = "var(--rbody, clamp(230px,20vw,340px))";
 
-/** A dragged width as `--rbody`: never more than 40% of the window, so a wide
- *  panel dragged on a big screen doesn't crush the transcript on a small one. */
-export const rbody = (px: number) => `clamp(230px, ${px}px, 40vw)`;
+/** How far each side column can be dragged: down to `min` px (below it, it
+ *  folds: the sessions column to its project rail, the panel shut), up to `max`
+ *  of the window, so a wide column dragged on a big screen doesn't crush the
+ *  Main area on a small one. The vw clamps below re-apply the ceiling when the
+ *  window shrinks after the drag. */
+export const SIDES = {
+  left: { min: 220, max: 0.3, fold: 72 },
+  right: { min: 230, max: 0.4 },
+} as const;
+
+/** The sessions column's body width as dragged (`--lbody`); without one the layout's own clamp holds. */
+export const leftBodyW = "var(--lbody, clamp(260px,22vw,400px))";
+export const lbody = (px: number) => `clamp(${SIDES.left.min}px, ${px}px, ${SIDES.left.max * 100}vw)`;
+
+/** A dragged width as `--rbody`, inside the panel's floor and its share of the window. */
+export const rbody = (px: number) => `clamp(${SIDES.right.min}px, ${px}px, ${SIDES.right.max * 100}vw)`;
+
+/** A side column dragged to `px` in a window `win` wide: under its floor it folds,
+ *  otherwise it holds between the floor and its share of the window. */
+export function sideWidth(side: keyof typeof SIDES, px: number, win: number): { fold: boolean; w: number } {
+  const s = SIDES[side];
+  if (px < s.min) return { fold: true, w: s.min };
+  return { fold: false, w: Math.round(Math.max(s.min, Math.min(px, win * s.max))) };
+}
 
 /** Folded, the sessions column is the project rail: 72px, so a tile has a
  *  16px margin each side and the Mac app's traffic lights (13 + 3×12 + 2×8 =
  *  65px, drawn in the cap above it) still fit across it. */
 export function shellCols(rightOpen: boolean, leftOpen = true): string {
   // The rail is --rail-w (index.css): 48px at the default font, wider with a bigger base font.
-  return `${leftOpen ? "clamp(260px,22vw,400px)" : "72px"} minmax(0,1fr) ${rightOpen ? `calc(${rightBodyW} + var(--rail-w))` : "var(--rail-w)"}`;
+  return `${leftOpen ? leftBodyW : `${SIDES.left.fold}px`} minmax(0,1fr) ${rightOpen ? `calc(${rightBodyW} + var(--rail-w))` : "var(--rail-w)"}`;
 }
 
 /** Wide screens: the chat stops growing and the surplus becomes even gutters.

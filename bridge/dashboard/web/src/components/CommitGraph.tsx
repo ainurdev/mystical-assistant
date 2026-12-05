@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Cloud, Copy, GitBranch, SquareArrowOutUpRight, Tag } from "lucide-react";
 import { openItemTab } from "../lib/itemtabs";
+import { itemDrag } from "../lib/itemdrag";
 import type { CompareFile } from "../api";
 import { code, queryClient } from "../lib/queries";
 import { diffColor } from "../lib/resultfields";
@@ -133,6 +134,7 @@ export function CommitGraph({ project, branch, upstream, ahead = 0, behind = 0 }
           <div key={c.sha}>
             <div
               onClick={() => pickCommit(c.sha)}
+              onPointerDown={project ? (e) => itemDrag(e, { kind: "commit", project, sha: c.sha }, c.subject) : undefined}
               title={`${c.sha.slice(0, 12)}\n${c.subject}\n${c.author} · ${new Date(c.ts * 1000).toLocaleString()}`}
               className={`gg-row${isHead ? " head" : ""}${open ? " open" : ""}`}
               style={{ minHeight: h }}

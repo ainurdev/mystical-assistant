@@ -25,6 +25,7 @@ import { TabKick } from "./TabKick";
 import { commentsMessage, failureMessage, stateLine } from "../../lib/prchip";
 import { diffColor } from "../../lib/resultfields";
 import { openItemTab } from "../../lib/itemtabs";
+import { itemDrag } from "../../lib/itemdrag";
 
 /* GIT — the right rail's one git tab, and the dashboard's only git status: a
    kicker (branch, how fresh, ⟳ fetch), then the STATUS CARD (/design-first
@@ -663,7 +664,8 @@ export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpen
   const crow = (c: LedgerCommit, undo: boolean) => (
     <Fragment key={c.sha}>
       <div className="gl-crow">
-        <button type="button" className="gl-c" aria-expanded={openSha === c.sha} title={c.subject} onClick={() => openCommit(c.sha)}>
+        <button type="button" className="gl-c" aria-expanded={openSha === c.sha} title={c.subject} onClick={() => openCommit(c.sha)}
+          onPointerDown={project ? (e) => itemDrag(e, { kind: "commit", project, branch: branch || undefined, sha: c.sha }, c.subject) : undefined}>
           <span>{c.subject}</span><em>{ago(c.ts)}</em>
         </button>
         {project && <button type="button" className="gg-tab" title="Open this commit in a tab" aria-label={`Open ${c.subject} in a tab`}

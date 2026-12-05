@@ -163,3 +163,54 @@ def test_a_file_or_doc_tab_is_kept_beside_sessions_and_never_pruned_as_one():
     assert got["code"] == 200 and got["obj"]["tabs"] == strip
     assert dget()["obj"]["tabs"] == strip
     assert dpost({"base": 1, "tabs": [tab("file:" + "x" * 5000)]})["code"] == 400      # an id has a ceiling
+
+
+def test_a_tab_keeps_its_split_and_a_broken_one_is_refused():
+    a, b = new(), new()
+    tree = {"t": "split", "dir": "row", "sizes": [0.5, 0.5],
+            "kids": [{"t": "leaf", "id": a}, {"t": "split", "dir": "col", "sizes": [1, 0],
+                                              "kids": [{"t": "leaf", "id": b}, {"t": "leaf", "id": 'file:["/p","","a.py"]', "folded": True}]}]}
+    base = dget()["obj"]["version"]
+    got = dpost({"base": base, "tabs": [{**tab(a), "split": tree}]})
+    assert got["code"] == 200 and got["obj"]["tabs"][0]["split"] == tree
+    assert dget()["obj"]["tabs"][0]["split"] == tree
+    base = dget()["obj"]["version"]
+    for bad in ({"t": "split", "dir": "row", "sizes": [1], "kids": [{"t": "leaf", "id": a}]},
+                {"t": "leaf"}, {"t": "split", "dir": "diag", "sizes": [1, 1], "kids": [{"t": "leaf", "id": a}] * 2}, "x"):
+        assert dpost({"base": base, "tabs": [{**tab(a), "split": bad}]})["code"] == 400, bad
+
+
+def test_a_split_outlives_the_session_it_was_named_for():
+    a, b = new(), new()
+    helper = store.create_member(store.get_session(a), name="h", cwd="/tmp", profile_id=None,
+                                 permission_mode=None, member={"name": "h"})["id"]
+    f = 'file:["/p","","a.py"]'
+    tree = {"t": "split", "dir": "row", "sizes": [0.5, 0.25, 0.25],
+            "kids": [{"t": "leaf", "id": a}, {"t": "leaf", "id": f}, {"t": "leaf", "id": helper}]}
+    dpost({"base": dget()["obj"]["version"], "tabs": [{**tab(a), "split": tree}, tab(b)]})
+    assert dget()["obj"]["tabs"][0]["split"] == tree, "a helper sits in its own session's split"
+    store.archive(a)
+    got = dget()["obj"]["tabs"]
+    # The session leaves, and its helper with it: the file is what's left, and names the tab.
+    assert got == [{"session": f, "pinned": False}, tab(b)]
+
+
+def test_a_split_keeps_its_other_panes_and_shares_out_the_gone_ones_space():
+    a, b, c = new(), new(), new()
+    tree = {"t": "split", "dir": "row", "sizes": [0.5, 0.5],
+            "kids": [{"t": "leaf", "id": a},
+                     {"t": "split", "dir": "col", "sizes": [0.5, 0.5], "kids": [{"t": "leaf", "id": b}, {"t": "leaf", "id": c}]}]}
+    dpost({"base": dget()["obj"]["version"], "tabs": [{**tab(a, True), "split": tree}]})
+    store.archive(b)
+    assert dget()["obj"]["tabs"] == [{"session": a, "pinned": True, "split": {
+        "t": "split", "dir": "row", "sizes": [0.5, 0.5], "kids": [{"t": "leaf", "id": a}, {"t": "leaf", "id": c}]}}]
+    store.archive(a)
+    assert dget()["obj"]["tabs"] == [{"session": c, "pinned": True}], "one pane left: a plain tab"
+
+
+def test_a_helper_alone_never_holds_a_tab():
+    a = new()
+    helper = store.create_member(store.get_session(a), name="h", cwd="/tmp", profile_id=None,
+                                 permission_mode=None, member={"name": "h"})["id"]
+    got = dpost({"base": dget()["obj"]["version"], "tabs": [tab(helper)]})
+    assert got["obj"]["tabs"] == []

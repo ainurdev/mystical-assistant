@@ -292,3 +292,15 @@ function bridge(start: TabStrip) {
   eq(edgeScroll(-40, 0, 1000, 60, 12), -12, "past the left end it scrolls back at full speed");
   eq([edgeScroll(10, 0, 90, 60, 12), edgeScroll(45, 0, 90, 60, 12)], [-8, 0], "a strip too narrow for two zones gets a third at each end");
 }
+
+// Ctrl+Shift+T on a split whose panes have opened again since: they stay where they are.
+{
+  const split = { t: "split", dir: "row", kids: [{ t: "leaf", id: "s1" }, { t: "leaf", id: "file:a" }, { t: "leaf", id: "s2" }], sizes: [0.4, 0.3, 0.3] };
+  const now = [t("s2"), { session: "x", pinned: false, split: { t: "split", dir: "row", kids: [{ t: "leaf", id: "x" }, { t: "leaf", id: "file:a" }], sizes: [0.5, 0.5] } }];
+  const back = putBack(now, { session: "s1", pinned: false, index: 0 , split });
+  eq(back.map((b) => b.session), ["s1", "s2", "x"], "the split comes back");
+  eq(JSON.stringify(back[0].split ?? null), "null", "without the panes open elsewhere: s1 alone is a plain tab");
+  ok(putBack([t("s1")], { session: "s1", pinned: false, index: 0, split }).length === 1, "its own tab already open: nothing comes back");
+  const pruned = prune([{ session: "s1", pinned: false, split }], (id) => id !== "s1", (id) => id !== "s2");
+  eq(pruned.map((p) => p.session), ["file:a"], "a split outlives the session it was named for");
+}

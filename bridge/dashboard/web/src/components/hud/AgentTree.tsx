@@ -3,6 +3,7 @@ import { fmtClock, fmtSpan } from "../../lib/subagents";
 import { canOpen, elapsedOf, foldRows, isRunning, rowTags, statusWord, tally, TREE_SORTS, asSort, type AgentRow, type TreeSort } from "../../lib/multi";
 import { useTreeRows } from "../../lib/multistore";
 import { openAgentRow } from "../../lib/multiopen";
+import { itemDrag } from "../../lib/itemdrag";
 import { useStickyStr } from "../../lib/prefs";
 import { SPIN } from "../AgentsModal";
 import { RowTag } from "../MultiRows";
@@ -38,7 +39,7 @@ export const rowClock = (r: AgentRow, now: number) => {
   return s === null ? "" : isRunning(r) ? fmtClock(s) : fmtSpan(s);
 };
 
-function TreeRow({ row, on, frame }: { row: AgentRow; on: boolean; frame: number }) {
+function TreeRow({ row, on, frame, chatId }: { row: AgentRow; on: boolean; frame: number; chatId: string }) {
   const open = canOpen(row);
   const now = Date.now() / 1000;
   const inner = (
@@ -52,7 +53,9 @@ function TreeRow({ row, on, frame }: { row: AgentRow; on: boolean; frame: number
   );
   const title = `${row.name} · ${row.provider} · ${row.needs ? "needs you" : statusWord(row.status)}${row.owner && row.owner !== "main" ? ` · under ${row.owner}` : ""}`;
   return open
-    ? <button type="button" className="ma-tr-row" data-on={on || undefined} data-needs={row.needs || undefined} title={title} onClick={() => openAgentRow(row)}>{inner}</button>
+    ? <button type="button" className="ma-tr-row" data-on={on || undefined} data-needs={row.needs || undefined} title={title} onClick={() => openAgentRow(row)}
+        // A helper drags into its session's split (lib/itemdrag); Claude's own subagents have no pane to be.
+        onPointerDown={row.kind === "member" && row.session_id ? (e) => itemDrag(e, { kind: "chat", id: row.session_id!, parent: chatId }, row.name) : undefined}>{inner}</button>
     : <div className="ma-tr-row" data-flat title={title}>{inner}</div>;
 }
 
@@ -92,7 +95,7 @@ export function AgentTree({ chatId, selectedId }: { chatId: string; selectedId: 
       </div>
       {open && (
         <div className="ma-tr-list">
-          {shown.map((r) => <TreeRow key={r.key} row={r} on={r.kind === "member" && r.session_id === selectedId} frame={frame} />)}
+          {shown.map((r) => <TreeRow key={r.key} row={r} on={r.kind === "member" && r.session_id === selectedId} frame={frame} chatId={chatId} />)}
           {(hidden > 0 || expanded) && (
             <button type="button" className="ma-tr-more" aria-expanded={expanded} onClick={() => setExpanded((x) => !x)}>
               {expanded ? "show fewer" : `+${hidden} more`}

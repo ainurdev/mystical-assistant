@@ -1759,6 +1759,22 @@ def member_counts(ids: list) -> dict:
     return {r["parent_session"]: r["n"] for r in rows}
 
 
+def pane_sessions(chat_id: int, ids: list) -> dict:
+    """The ids that can be a pane of a Main-area split (bridge/tabs.py) → is it a
+    helper. A session as tab_sessions takes it, or a helper of one: a helper sits
+    in its session's split, and goes when that session does."""
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    with closing(_connect()) as c:
+        rows = c.execute(f"SELECT s.id, s.parent_session FROM sessions s "
+                         f"LEFT JOIN sessions p ON p.id = s.parent_session "
+                         f"WHERE s.id IN ({marks}) AND s.chat_id=? AND s.archived=0 AND "
+                         f"(s.parent_session IS NULL OR (p.archived=0 AND p.parent_session IS NULL))",
+                         (*ids, chat_id)).fetchall()
+    return {r["id"]: r["parent_session"] is not None for r in rows}
+
+
 def tab_sessions(chat_id: int, ids: list) -> set:
     """The ids that can hold a Main-area tab (bridge/tabs.py): this chat's own
     sessions that exist, aren't a helper, and aren't hidden (archived, done,

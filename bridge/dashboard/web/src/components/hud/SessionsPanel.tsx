@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { useQuery } from "@tanstack/react-query";
 import { AgentTree } from "./AgentTree";
 import { main } from "../../lib/queries";
+import { itemDrag } from "../../lib/itemdrag";
 import { useMultiOn, useTreeWant } from "../../lib/multistore";
 import { ProjectTile } from "../ui/ProjectTile";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -350,6 +351,8 @@ function SessionRow({
   return (
     <div
       onClick={onAttach}
+      // Drag it onto the Main area to put it in a split there (lib/itemdrag); a press that doesn't move is the click.
+      onPointerDown={(e) => itemDrag(e, { kind: "chat", id: s.id, parent: s.parent_session }, s.title || undefined)}
       className="sessrow" data-on={showDot && on} data-one={one}
       onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
       data-ctx-type="session" data-ctx-id={s.id} data-ctx-label={s.title || "session"}

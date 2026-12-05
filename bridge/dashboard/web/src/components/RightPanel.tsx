@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { rightBodyW, rbody } from "../lib/shell";
+import { rightBodyW } from "../lib/shell";
+import { sideDrag } from "../lib/sidegrip";
 import { clampRightW, moveTo } from "../lib/rail";
 import { keyAttrs } from "../lib/shortcuts";
 
@@ -123,6 +124,7 @@ export function RightPanel({
   railHead,
   onReorder,
   onResize,
+  leftOpen = true,
   names = true,
   readouts = true,
   rules = true,
@@ -142,8 +144,11 @@ export function RightPanel({
   railHead?: ReactNode;
   /** A tile was dragged to a new place: every tab id, in the rail's new order. */
   onReorder?: (ids: string[]) => void;
-  /** The panel's left seam was dragged to this width; 0 = back to the layout's own (double-click). */
-  onResize?: (px: number) => void;
+  /** The panel's left seam was dragged to this width; 0 = back to the layout's own (double-click).
+   *  `fold`: dragged under its floor, so it shuts. */
+  onResize?: (px: number, fold?: boolean) => void;
+  /** The sessions column is open: its track stays as it is while this seam moves. */
+  leftOpen?: boolean;
   /** The rail's look, from a tile's right-click menu: names under the icons
    *  (off = a 40px tile with only a readout under its icon), the readouts
    *  (ASK, ↑2, a badge, and the tint that comes with them), and the short rules between groups. */
@@ -234,32 +239,15 @@ export function RightPanel({
     if (d?.on) { dragged.current = true; if (order) onReorder?.(order); }
     setOrder(null);
   };
-  // The panel's left seam: drag it and the body follows the pointer through
-  // `--rbody` on the grid itself (no re-render per move, the column transition
-  // off while it lasts); the width settles into settings on release.
+  // The panel's left seam: drag it and the body follows the pointer (lib/sidegrip,
+  // no re-render per move, the column transition off while it lasts); under the
+  // panel's floor it shuts, past 40% of the window it stops; the width settles
+  // into settings on release.
   const bodyRef = useRef<HTMLDivElement>(null);
   const startResize = (e: RPointerEvent<HTMLDivElement>) => {
-    const grid = e.currentTarget.closest<HTMLElement>(".hudgrid");
     const body = bodyRef.current;
-    if (e.button !== 0 || !grid || !body || !onResize) return;
-    e.preventDefault();
-    // Captured, so the release lands here wherever the pointer is; a press that
-    // never moved saves nothing, so a click (or a double-click's first half)
-    // doesn't pin the width the layout would otherwise scale.
-    const grip = e.currentTarget;
-    grip.setPointerCapture(e.pointerId);
-    const x0 = e.clientX, w0 = body.getBoundingClientRect().width;
-    let w: number | null = null;
-    grid.dataset.resizing = "";
-    const move = (ev: PointerEvent) => { w = clampRightW(w0 + x0 - ev.clientX); grid.style.setProperty("--rbody", rbody(w)); };
-    const end = () => {
-      grip.removeEventListener("pointermove", move);
-      grip.removeEventListener("lostpointercapture", end);
-      delete grid.dataset.resizing;
-      if (w !== null) onResize(w);
-    };
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("lostpointercapture", end);
+    if (!body || !onResize) return;
+    sideDrag(e, "right", { width: body.getBoundingClientRect().width, other: leftOpen, onDone: (r) => onResize(clampRightW(r.w), r.fold) });
   };
   return (
     <div className="relative flex min-h-0 min-w-0 justify-end overflow-hidden">

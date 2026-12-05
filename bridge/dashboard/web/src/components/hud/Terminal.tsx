@@ -928,6 +928,8 @@ export function Terminal({
       data-bg={hud?.chatBg ?? "none"}
       data-layout={compact ? "compact" : "default"}
       data-tklive={tkLive || undefined}
+      // The Agents view takes the column edge to edge: a split's padding rule leaves it alone (index.css).
+      data-team={team ? "" : undefined}
       // A tucked header comes back when the pointer nears the column's top.
       onMouseMove={tucked ? (e) => { if (e.clientY - e.currentTarget.getBoundingClientRect().top < 64) setTucked(false); } : undefined}
       style={{ position: "relative", gridColumn: 2, backgroundColor: "color-mix(in srgb, var(--panel2) 60%, transparent)", display: "flex", flexDirection: "column", minHeight: 0, minWidth: 0, overflow: "hidden",

@@ -11,7 +11,7 @@
  * filter and sort, a commit's open files. App caps how many (the oldest shown
  * goes first). A line asked for again (FILES' search, a hit in a file already
  * open) goes to the mounted editor through its bus rather than remounting it. */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { itemOf } from "../../lib/itemtabs";
 import { ChatImagesScope } from "../../lib/chatimages";
@@ -75,7 +75,7 @@ function ImagePane({ src, name }: { src: string; name?: string }) {
   );
 }
 
-export function ItemPanes({ ids, active, jumps, editedIn, onOpenFile, onAsk, sendDocFor, designSend, onClose }: {
+export function ItemPanes({ ids, active, jumps, editedIn, onOpenFile, onAsk, sendDocFor, designSend, onClose, place, onFocusPane }: {
   ids: string[]; active: string | null; jumps: Record<string, Jump>;
   /** This session's writes, for the project they're in (✦ in the editor). */
   editedIn: (project: string) => Set<string> | undefined;
@@ -86,14 +86,20 @@ export function ItemPanes({ ids, active, jumps, editedIn, onOpenFile, onAsk, sen
   /** A board's feedback, into the chat it belongs to. */
   designSend: (session: string, text: string) => void;
   onClose: (id: string) => void;
+  /** In a split tab (lib/splits): where each pane sits, or null for one not on screen. Absent: one at a time, `active`. */
+  place?: (id: string) => CSSProperties | null;
+  /** A press inside a pane of a split makes it the one you're working in. */
+  onFocusPane?: (id: string) => void;
 }) {
   return (
     <>
       {ids.map((id) => {
         const it = itemOf(id);
         if (!it) return null;
+        const at = place?.(id);
         return (
-          <div key={id} className="mtab-pane" hidden={id !== active} data-kind={it.kind}>
+          <div key={id} className="mtab-pane" hidden={place ? !at : id !== active} data-kind={it.kind} style={at ?? undefined}
+            data-split={place ? "" : undefined} onPointerDownCapture={place && id !== active ? () => onFocusPane?.(id) : undefined}>
             {it.kind === "file" ? (
               <FilePane id={id} project={it.project} branch={it.branch} path={it.path} jump={jumps[id]} edited={editedIn(it.project)}
                 onOpenOther={(p, line) => onOpenFile(it.project, it.branch, p, line)} onAsk={onAsk} />
