@@ -849,7 +849,9 @@ export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpen
             {grOpen && (
               <div className="gl-graph">
                 <div className="gp-fh">
-                  <b>Graph</b>
+                  <button type="button" className="gl-gfold" aria-expanded title="Collapse the graph" onClick={() => setGrOpen(false)}>
+                    <ChevronDown size={11} strokeWidth={2.4} aria-hidden /><b>Graph</b>
+                  </button>
                   <span className="gp-acts">
                     <button className="gp-filter" title={branchOnly ? "showing this branch — click for every branch" : "showing every branch — click for this branch only"}
                       onClick={() => setBranchOnly((v) => !v)}>

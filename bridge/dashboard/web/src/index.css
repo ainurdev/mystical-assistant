@@ -9429,3 +9429,8 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
   color: color-mix(in oklab, var(--pc) 35%, white); background: color-mix(in oklab, var(--pc) 34%, var(--side));
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pc) 40%, transparent); }
 
+/* The open graph's head stays in view while it scrolls, and folds it away. */
+.gl-graph > .gp-fh { position: sticky; top: 0; z-index: 3; }
+.gl-gfold { appearance: none; border: 0; background: none; padding: 0 4px 0 0; height: 100%; display: inline-flex; align-items: center; gap: 5px; color: var(--txd); cursor: pointer; }
+.gl-gfold b { font: 600 var(--t105)/1 var(--f); letter-spacing: .08em; color: var(--txm); text-transform: uppercase; }
+.gl-gfold:hover, .gl-gfold:hover b { color: var(--txh); }
