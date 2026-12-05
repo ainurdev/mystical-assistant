@@ -825,6 +825,8 @@ export function App() {
     // Corner radius is per theme and otherwise only on the wrapper: a portal needs it too.
     root.style.setProperty("--prad", themePrad(settings.theme) || "0px");
     root.dataset.fam = family(settings.theme);
+    // The Tab strip's look, for the small tab rows inside rail panels (PanelTabs).
+    root.dataset.strip = settings.strip;
     // Themes override the design tokens on :root (not just the themed wrapper)
     // so the DERIVED tokens (--primary/--card/--border/--ac-*, defined via
     // var() in :root) re-resolve to the palette too.

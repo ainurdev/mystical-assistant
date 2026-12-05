@@ -9299,6 +9299,67 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
 .mtab-peek-wait { color: var(--txl); font-style: italic; }
 @media (prefers-reduced-motion: reduce) { .mtab-peek, .mtab-peek-caret { animation: none; } }
 
+/* Tabs inside a rail panel (PanelTabs: FILES' views, DOCS' kinds): the Main
+   area's Tab strip made small, one line each, in the strip's look (html[data-strip]).
+   The body under them (.ptab-body) is the box the picked tab joins. */
+:root { --pt-box: color-mix(in srgb, var(--panel2) 60%, transparent); --pt-line: color-mix(in srgb, var(--acc) 14%, transparent); --pt-rad: var(--f-rad-s, 0px); }
+.ptabs { --pt-floor: inset 0 -1px 0 var(--pt-line);
+  flex: none; display: flex; align-items: flex-end; min-width: 0; height: calc(var(--fsu) * 32); margin-top: calc(var(--fsu) * 4);
+  padding-inline: calc(var(--fsu) * 8); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; box-shadow: var(--pt-floor); }
+.ptabs::-webkit-scrollbar { display: none; }
+/* A narrow rail: only the picked tab keeps its word, the rest their icon (and count). */
+.ptabs { container: ptabs / inline-size; }
+@container ptabs (max-width: 460px) { .ptab:not([data-on]):has(.ptab-ic) .ptab-t { display: none; } .ptab:not([data-on]):has(.ptab-ic) { padding-inline: calc(var(--fsu) * 9); } }
+.ptab { position: relative; flex: none; display: flex; align-items: center; gap: calc(var(--fsu) * 6); height: 100%;
+  padding: 0 calc(var(--fsu) * 10); appearance: none; border: 0; background: transparent; cursor: pointer;
+  font: 500 var(--t11) var(--ui-font); color: var(--txd); white-space: nowrap;
+  border-radius: var(--pt-rad) var(--pt-rad) 0 0; outline-offset: -2px; user-select: none; -webkit-user-select: none; }
+.ptab:hover:not([data-on]) { color: var(--txh); }
+.ptab[data-on] { color: var(--txb); }
+.ptab-ic { display: grid; place-items: center; flex: none; color: var(--txl); }
+.ptab[data-on] .ptab-ic { color: var(--acc); }
+.ptab-ic svg { width: calc(var(--fsu) * 13); height: calc(var(--fsu) * 13); }
+.ptab-n { flex: none; min-width: calc(var(--fsu) * 16); padding: 0 calc(var(--fsu) * 4); border-radius: calc(var(--fsu) * 8); text-align: center;
+  font: 600 var(--t85) / calc(var(--fsu) * 15) var(--mono); color: var(--txm); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+.ptab[data-on] .ptab-n { color: var(--acc-on); background: var(--acc); }
+.ptab-body { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--pt-box); }
+/* · JOINED (also no data-strip) · the picked tab is the body's own surface */
+:root:not([data-strip="cards"], [data-strip="bare"]) .ptab[data-on] { z-index: 1; background: var(--pt-box);
+  box-shadow: inset 1px 1px 0 var(--pt-line), inset -1px 0 0 var(--pt-line); }
+:root:not([data-strip="cards"], [data-strip="bare"]) .ptab:not([data-on]):hover { background: color-mix(in srgb, var(--panel2) 30%, transparent); }
+:root:not([data-strip="cards"], [data-strip="bare"]) .ptab:not([data-on]) + .ptab:not([data-on])::before { content: ""; position: absolute; left: 0; top: 32%; bottom: 32%;
+  width: 1px; background: var(--line, var(--border)); }
+/* · CARDS · */
+:root[data-strip="cards"] .ptabs { align-items: center; gap: calc(var(--fsu) * 4); }
+:root[data-strip="cards"] .ptab { height: calc(100% - var(--fsu) * 8); border-radius: var(--pt-rad);
+  background: color-mix(in srgb, var(--panel2) 70%, transparent); box-shadow: inset 0 0 0 1px var(--line, var(--border)); }
+:root[data-strip="cards"] .ptab:not([data-on]):hover { background: color-mix(in srgb, var(--panel2) 92%, var(--acc)); }
+:root[data-strip="cards"] .ptab[data-on] { background: var(--panel);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 50%, transparent), 0 0 0 calc(var(--fsu) * 2) color-mix(in srgb, var(--acc) 10%, transparent); }
+:root[data-strip="cards"] .ptab-body { background: transparent; }
+/* · BARE · */
+:root[data-strip="bare"] .ptab[data-on]::after { content: ""; position: absolute; bottom: 0; left: calc(var(--fsu) * 6); right: calc(var(--fsu) * 6);
+  height: calc(var(--fsu) * 2); border-radius: calc(var(--fsu) * 2) calc(var(--fsu) * 2) 0 0; background: var(--acc);
+  box-shadow: 0 0 calc(var(--fsu) * 8) color-mix(in srgb, var(--acc) 55%, transparent); }
+:root[data-strip="bare"] .ptab-body { background: transparent; }
+:root[data-fam="pebble"][data-strip="cards"] .ptab { border-radius: 999px; }
+
+/* FILES' other views (FilesViews.tsx). */
+.fv-col { font-family: var(--mono); }
+.fv-find { display: flex; align-items: center; gap: 10px; height: 34px; margin: 6px 12px 2px; flex: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--acc) 9%, transparent); }
+.fv-find input { flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: transparent; font: var(--t105) var(--mono); color: var(--txb); }
+.fv-count { flex: none; font: var(--t9) var(--mono); color: var(--txl); }
+.fv-empty { padding: 10px 12px; font: var(--t105) / 1.5 var(--ui-font); color: var(--txl); }
+.fv-hitfile { display: flex; align-items: center; gap: 6px; padding: 7px 8px 3px; min-width: 0; font-family: var(--mono); }
+.fv-hitfile .n { flex: none; max-width: 60%; font-size: var(--t105); color: var(--txh); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fv-hitfile .d { flex: 1; min-width: 0; font-size: var(--t9); color: var(--txl); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.fv-hitfile .c { flex: none; font-size: var(--t9); color: var(--txl); }
+.fv-hit { width: 100%; appearance: none; border: 0; background: transparent; cursor: pointer; text-align: left; display: flex; align-items: baseline; gap: 7px; padding: 2px 8px 2px 22px; font-family: var(--mono); }
+.fv-hit .l { flex: none; font-size: var(--t9); color: var(--txg, var(--txl)); }
+.fv-hit .t { min-width: 0; font-size: var(--t10); color: var(--txm); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.fv-map { overflow: auto; padding: 8px 10px; }
+
 /* · JOINED (also the look with no data-look) · */
 .mainarea:not([data-look="cards"], [data-look="bare"]) .mtab:not([data-open]):hover { background: color-mix(in srgb, var(--panel2) 30%, transparent); }
 /* A hairline between two closed tabs, as the mock draws it; none beside the open one. */
@@ -9356,3 +9417,4 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
 :is([data-theme="rivendell-light"], [data-theme="mirkwood-light"]) :is(.mtab:not([data-open]), .mainarea:is([data-look="cards"], [data-look="bare"]) .mtab) .ptile:not([data-kind="logo"]) {
   color: color-mix(in oklab, var(--pc) 35%, white); background: color-mix(in oklab, var(--pc) 34%, var(--side));
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pc) 40%, transparent); }
+
