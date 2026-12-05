@@ -87,10 +87,39 @@ def _index_running(owner: int) -> int:
             continue
         store.upsert_native_session(
             sid, owner, rel(git.main_checkout(cwd)) if within_base(cwd) else short, cwd,
+            title=_running_title(sid),
             updated=r.get("last_active") or r.get("started"),
             origin="vscode" if r.get("source") == "vscode" else "terminal")
         count += 1
     return count
+
+
+def _title_outside(uid: str, path: str) -> None:
+    """A session outside BASE_PATH this scan doesn't index, but _index_running did
+    while it ran: titled from its first prompt if it never was (one indexed before
+    _running_title, or one that hadn't written a prompt yet). Its `updated` stays."""
+    row = store.get_by_claude_session_id(uid)
+    if not row or row.get("title"):
+        return
+    text = transcript_jsonl.first_user_text(path)
+    if text and not _is_internal_oneshot(text):
+        store.title_if_untitled(row["id"], text.strip()[:60])
+
+
+def _running_title(sid: str) -> "str | None":
+    """A live session's title, from its first prompt, while its row has none. The
+    disk scan below titles only sessions under BASE_PATH, so one started outside it
+    (a terminal in ~) listed as "untitled session" for good, here and on every
+    machine that lists this one's chats (bridge/node_mirror.py). Read only while
+    the row is untitled: upsert_native_session never replaces a title."""
+    row = store.get_by_claude_session_id(sid)
+    if row and row.get("title"):
+        return None
+    path = transcript_jsonl.find_transcript(sid)
+    text = transcript_jsonl.first_user_text(path) if path else None
+    if not text or _is_internal_oneshot(text):
+        return None
+    return text.strip()[:60] or None
 
 
 def scan(chat_id: int | None = None) -> int:
@@ -131,6 +160,8 @@ def scan(chat_id: int | None = None) -> int:
                 continue
             cwd, origin = transcript_jsonl.recover_meta(path)
             indexed = bool(cwd and within_base(cwd))
+            if not indexed and cwd:
+                _title_outside(uid, path)
             if indexed:
                 title = transcript_jsonl.first_user_text(path)
                 if title and _is_internal_oneshot(title):

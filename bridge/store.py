@@ -726,6 +726,17 @@ def set_node(session_id: str, meta: "dict | None") -> None:
                   (json.dumps(meta) if meta else None, session_id))
 
 
+def title_if_untitled(session_id: str, title: str) -> bool:
+    """Name a session that has no title, leaving `updated` (and its place in the
+    lists) alone. False when it had one."""
+    if not title:
+        return False
+    with closing(_connect()) as c:
+        n = c.execute("UPDATE sessions SET title=?, title_source='auto' WHERE id=? "
+                      "AND (title IS NULL OR title='')", (title, session_id)).rowcount
+    return bool(n)
+
+
 def upsert_mirror(chat_id: int, sid: str, project: str, title: "str | None",
                   updated: float, created: float, meta: dict,
                   archived: bool = False) -> str:

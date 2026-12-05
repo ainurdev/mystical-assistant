@@ -226,6 +226,32 @@ def test_scan_returns_count_of_indexed():
     assert isinstance(n, int) and n >= 1
 
 
+def test_a_live_session_outside_base_is_titled_from_its_first_prompt():
+    # Started in ~: the disk scan never titles it, so it listed as "untitled session"
+    # here and on every machine that lists this one's chats (bridge/node_mirror.py).
+    outside = tempfile.mkdtemp()
+    _write_registry("uuid-live-titled", outside)
+    _write_native("uuid-live-titled", outside, first_user="check this meeting with circleback")
+    native.scan(chat_id=OWNER)
+    row = store.get_by_claude_session_id("uuid-live-titled")
+    assert row["title"] == "check this meeting with circleback"
+
+
+def test_an_untitled_outside_session_is_titled_once_it_stops_running():
+    outside = tempfile.mkdtemp()
+    _write_registry("uuid-was-live", outside)
+    native.scan(chat_id=OWNER)                                  # no transcript yet: untitled
+    row = store.get_by_claude_session_id("uuid-was-live")
+    assert row["title"] is None
+    os.remove(os.path.join(machine.SESSIONS_DIR, "uuid-was-live.json"))   # it ended
+    _write_native("uuid-was-live", outside, first_user="install the mcp server")
+    before = store.get_session(row["id"])["updated"]
+    native.scan(chat_id=OWNER)
+    after = store.get_session(row["id"])
+    assert after["title"] == "install the mcp server"
+    assert after["updated"] == before, "naming it doesn't move it up the list"
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items())
            if k.startswith("test_") and callable(v)]
