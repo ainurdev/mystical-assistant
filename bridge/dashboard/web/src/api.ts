@@ -1579,6 +1579,22 @@ export interface StartupState {
   profiles?: { dir: string; name: string }[];
   profile?: string | null; // the launcher's pinned profile; null = auto-guess
 }
+/** Which machine answers the Telegram bot when more than one uses its token
+ *  (bridge/tghold.py). `holding`: this one polls and sends. `standby`: another one
+ *  does, and this one sends nothing to Telegram. `checked` false: its first look
+ *  isn't done. `other` is when another machine was last seen polling the bot. */
+export interface TelegramHold {
+  role: "holding" | "standby" | "off";
+  checked: boolean;
+  shared: boolean;
+  since: number;
+  other: number | null;
+  other_lately: boolean;
+  handing: boolean;
+  refused: boolean;
+  webhook: boolean;
+  name: string;
+}
 /** One environment setting, lifted out of .env so it has a switch here. The
  *  value shown is the effective one: a saved override, else what .env said, else
  *  the code default — `source` says which. A secret is returned masked. */
@@ -2350,6 +2366,9 @@ export const api = {
       method: "POST",
       body: { login, window, profile: profile ?? null },
     }),
+  /** Answer the bot here, or hand it to the machine standing by. */
+  setTelegramHold: (action: "take" | "hand") =>
+    req<TelegramHold>("/local/telegram/hold", { method: "POST", body: { do: action } }),
   /** Recompute in the background; poll nextBoard() until `refreshing` clears. */
   refreshNext: (opts?: { project?: string; kind?: NextKind }) =>
     req<NextBoard & { ok: boolean }>("/local/next", {

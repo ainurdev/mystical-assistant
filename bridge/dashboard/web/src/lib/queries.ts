@@ -27,7 +27,7 @@ import type {
   DashState, EnrichedSession, EnvSetting, FileContent, FlowSettings, GitBadge, GitCommit, GitLedger, GitStatus,
   GraphInstall, GraphState, GrepHit, HostStats, Integration, Lesson, McpInfo, MoveFile, MoveJob, MovePlan, MoveRead,
   NextBoard, Notice, NoticePrefs, Place, PluginsInfo, PrStatus, ProjectSettings, ProjectsListing, QueueSnapshot,
-  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, StartupState,
+  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, StartupState, TelegramHold,
   StorageScan, TermList, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
 } from "../api.ts";
 import type { AgentDetail, Team } from "./agentteam.ts";
@@ -179,6 +179,8 @@ export const settings = {
   // Polled only while an install runs (lib/ai useGraphify).
   graphInstall: read<GraphInstall>("/local/graph/install", { ms: 1500 }),
   startup: read<StartupState>("/local/startup"),
+  // SYSTEM ▸ Telegram: which machine answers the bot. Moves on its own (a look, a take-over).
+  telegramHold: read<TelegramHold>("/local/telegram/hold", { ms: 4000 }),
   env: read<{ settings: EnvSetting[] }>("/local/envsettings"),
   // Polled while INTEGRATIONS ▸ Rivendell is open: the socket goes up and down on its own.
   rivendell: read<{ instances: RivendellInstance[]; video?: VideoTools }>("/local/rivendell", { ms: 4000 }),
@@ -316,6 +318,7 @@ export const CHANGES: Record<string, string[]> = {
   "/local/aifeatures": [settings.aiFeatures.route],
   "/local/integrations": [settings.integrations.route],
   "/local/startup": [settings.startup.route],
+  "/local/telegram/hold": [settings.telegramHold.route],
   "/local/envsettings": [settings.env.route],
   "/local/rivendell": [settings.rivendell.route, settings.integrations.route],
   "/local/mcp": [settings.mcp.route],

@@ -39,6 +39,10 @@ gone_threads: "set[tuple[int, int]]" = set()
 _THREAD_GONE = re.compile(r"thread not found|TOPIC_(DELETED|CLOSED)", re.I)
 
 
+# Another machine answers this bot (bridge/tghold.py): nothing but reads goes out from here.
+standby = False
+
+
 def tg(method: str, **params):
     # A Telegram-free install still runs everything else, and every caller here
     # (runner, limits, devserver, ladder) sends unconditionally — so the no-op
@@ -46,6 +50,9 @@ def tg(method: str, **params):
     if not config.TOKEN:
         return None
     _last.error = ""
+    if standby and not method.startswith("get"):
+        _last.error = "standing by: another machine answers this bot"
+        return None
     try:
         data = _api(f"{config.API}/{method}", params,
                     timeout=config.POLL_TIMEOUT + 15)
@@ -310,22 +317,32 @@ def typing(chat_id: int):
 UPDATES = ["message", "callback_query", "stopped_message_generation", "widget_query"]
 _OLD_UPDATES = ["message", "callback_query", "stopped_message_generation"]
 _updates = UPDATES
+# The last get_updates' refusal, as Telegram sent it (error_code 0: the network); None
+# when it answered. A 409 is another machine polling this bot (bridge/tghold.py).
+refusal: "dict | None" = None
 
 
 def get_updates(offset: int):
-    global _updates
+    global _updates, refusal
+    refusal = None
     try:
         url = f"{config.API}/getUpdates?" + urlencode({
             "offset": offset, "timeout": config.POLL_TIMEOUT,
             "allowed_updates": json.dumps(_updates, separators=(",", ":")),
         })
         data = _api(url, timeout=config.POLL_TIMEOUT + 15)
-        if not data.get("ok") and data.get("error_code") == 400 and _updates != _OLD_UPDATES:
-            print(f"[telegram] getUpdates refused {_updates}, back to {_OLD_UPDATES}: "
-                  f"{data.get('description')}", file=sys.stderr)
-            _updates = _OLD_UPDATES
+        if not data.get("ok"):
+            refusal = data
+            if data.get("error_code") == 400 and _updates != _OLD_UPDATES:
+                print(f"[telegram] getUpdates refused {_updates}, back to {_OLD_UPDATES}: "
+                      f"{data.get('description')}", file=sys.stderr)
+                _updates = _OLD_UPDATES
+            elif data.get("error_code") == 429:
+                wait = (data.get("parameters") or {}).get("retry_after")
+                time.sleep(min(60, max(1, wait if isinstance(wait, int) else 5)))
         return data.get("result", []) if data.get("ok") else []
     except Exception as e:  # noqa: BLE001
+        refusal = {"ok": False, "error_code": 0, "description": str(e)}
         # A long-poll that idles out is normal; urllib raises it bare or wrapped.
         if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
             return []
@@ -334,8 +351,21 @@ def get_updates(offset: int):
         return []
 
 
+def poll(offset: "int | None" = None, timeout: int = 0, limit: "int | None" = None) -> dict:
+    """One getUpdates as Telegram answered it, changing no more than asked: without an
+    offset it confirms nothing, and without allowed_updates the last poll's list stays.
+    The network failing is {"ok": False, "error_code": 0}."""
+    q = {k: v for k, v in (("offset", offset), ("timeout", timeout), ("limit", limit)) if v is not None}
+    try:
+        return _api(f"{config.API}/getUpdates?" + urlencode(q), timeout=timeout + 15)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error_code": 0, "description": str(e)}
+
+
 def send_document(chat_id: int, path: str, filename: str, caption: str = "") -> bool:
     """Send a file on disk as a document. Like send_photo: best-effort, False on any failure."""
+    if standby:
+        return False
     b = "mysticaldocument"
     safe = filename.replace('"', "").replace("\r", "").replace("\n", "")
     fields = {"chat_id": str(chat_id), "caption": caption[:1024]}
@@ -356,6 +386,8 @@ def send_document(chat_id: int, path: str, filename: str, caption: str = "") -> 
 def send_photo(chat_id: int, path: str, caption: str = "", thread: "int | None" = None) -> bool:
     """Send a picture on disk, with a caption. Multipart by hand: stdlib has no builder,
     and a local file can't go as a URL. Best-effort: False on any failure."""
+    if standby:
+        return False
     b = "mysticalphoto"
     fields = {"chat_id": str(chat_id), "caption": caption, **({"message_thread_id": str(thread)} if thread else {})}
     body = b"".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
