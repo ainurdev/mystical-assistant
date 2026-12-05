@@ -36,6 +36,10 @@ python3 -m pytest tests/ -q -n 6   # backend; ~2 min on 6 workers (pytest-xdist)
 npm run check                      # in bridge/dashboard/web or bridge/miniapp/web: tsc + every *.check.ts
 ```
 
+A push runs both of these on what it sends (`.githooks/pre-push`, on with
+`git config core.hooksPath .githooks`; ~5 min, so give an agent's push a 10-minute timeout)
+and refuses a red one.
+
 Anything red is your change, on macOS too, with one check first: run a red test alone.
 Two time real threads and fail when the machine is busy (both pass alone):
 `test_rivendell_channel.py::test_a_question_nobody_answers_fails_the_run` and

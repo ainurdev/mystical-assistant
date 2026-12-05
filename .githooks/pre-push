@@ -1,0 +1,55 @@
+#!/bin/sh
+# A push runs both web apps' `npm run check` and the backend tests on what is being pushed, and
+# refuses if anything is red. Enable per clone: git config core.hooksPath .githooks
+# What's checked is each pushed commit's own tree, exported to a temp dir, so another session's
+# unstaged edits in a shared checkout can neither fail nor pass it. It takes ~5 minutes without
+# pytest-xdist (~2 with it): an agent pushing needs a Bash timeout of 10 minutes.
+# Runs in Claude Code's shells (CLAUDECODE=1) and in a terminal; not for the bridge's own pushes
+# (bridge/git.py push gives git 30 s, and has no terminal). Skip once: git push --no-verify.
+[ "$CLAUDECODE" = 1 ] || [ -t 2 ] || exit 0
+root=$(git rev-parse --show-toplevel)
+main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)   # a worktree borrows the main checkout's node_modules
+zero=0000000000000000000000000000000000000000
+shas=""
+while read -r _lref lsha _rref _rsha; do
+  [ "$lsha" = "$zero" ] && continue                        # a deleted branch sends nothing to check
+  case " $shas " in *" $lsha "*) ;; *) shas="$shas $lsha" ;; esac
+done
+[ -n "$shas" ] || exit 0
+# Known to fail only when the machine is busy (CLAUDE.md "Tests"): both time real threads.
+deselect="--deselect tests/test_rivendell_channel.py::test_a_question_nobody_answers_fails_the_run
+  --deselect tests/test_logostyle.py::test_a_failed_call_says_why_and_keeps_what_landed"
+# Hung twice on macOS with no cause found (CLAUDE.md "Tests").
+[ "$(uname)" = Darwin ] && deselect="$deselect --deselect
+  tests/test_device_setup.py::test_a_wall_the_hidden_user_gets_through_comes_down_and_set_up_fails_closed[8787]"
+workers=""
+python3 -c "import xdist" 2>/dev/null && workers="-n 6"
+for sha in $shas; do
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/mystical-prepush.XXXXXX") || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  echo "pre-push: checking $(git log -1 --format='%h %s' "$sha") (a few minutes)" >&2
+  git archive "$sha" | tar -x -C "$tmp" || exit 1
+  for app in dashboard miniapp; do
+    nm=$root/bridge/$app/web/node_modules
+    [ -d "$nm" ] || nm=$main/bridge/$app/web/node_modules
+    if [ ! -d "$nm" ]; then
+      echo "pre-push: no node_modules for bridge/$app/web; run npm ci there, or push with --no-verify" >&2
+      exit 1
+    fi
+    ln -s "$nm" "$tmp/bridge/$app/web/node_modules"
+    if ! (cd "$tmp/bridge/$app/web" && npm run check >"$tmp/$app.log" 2>&1); then
+      tail -n 60 "$tmp/$app.log" >&2
+      echo "pre-push: bridge/$app/web fails npm run check; fix it and push again" >&2
+      exit 1
+    fi
+  done
+  # shellcheck disable=SC2086  # $deselect and $workers are lists of words
+  if ! (cd "$tmp" && python3 -m pytest tests/ -q -p no:cacheprovider $workers $deselect >"$tmp/pytest.log" 2>&1); then
+    grep -E "^(FAILED|ERROR)" "$tmp/pytest.log" >&2
+    tail -n 3 "$tmp/pytest.log" >&2
+    echo "pre-push: the backend tests fail (full log: run python3 -m pytest tests/ -q); fix them and push again" >&2
+    exit 1
+  fi
+  rm -rf "$tmp"
+done
+echo "pre-push: web checks and backend tests pass" >&2
