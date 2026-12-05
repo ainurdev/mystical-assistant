@@ -581,6 +581,15 @@ export interface GitCommit {
   refs: string[]; // decorations: "HEAD -> main", "origin/main", "tag: v1.2"
   subject: string;
 }
+/** One commit told in full (bridge/git.py commit_info): the commit tab's header and files. */
+export interface CommitInfo {
+  ok: boolean;
+  sha?: string; parents?: string[];
+  author?: string; email?: string; ts?: number;
+  committer?: string; cts?: number;
+  refs?: string[]; subject?: string; body?: string;
+  files?: CompareFile[]; add?: number; del?: number;
+}
 export interface GitBadge {
   branch: string;
   upstream?: string;

@@ -2,7 +2,7 @@
 //
 // Files and documents as Main-area tabs: their ids round-trip, aren't sessions,
 // and the strip's own rules carry them like any tab.
-import { fileLabel, isItem, itemId, itemOf, type FileItem } from "./itemtabs.ts";
+import { type Item, fileLabel, isItem, itemId, itemOf, type FileItem } from "./itemtabs.ts";
 import { closeTab, openShown, pinTab, type Tab } from "./maintabs.ts";
 
 const ok = (cond: boolean, what: string) => {
@@ -31,3 +31,16 @@ tabs = pinTab(tabs, f);
 eq(tabs.map((t) => t.session + (t.pinned ? "*" : "")), [f + "*", "a", "b"], "and pins like any tab");
 eq(closeTab(tabs, f).map((t) => t.session), ["a", "b"], "and closes like any tab");
 
+const round: Item[] = [
+  { kind: "commit", project: "/p", branch: "dev", sha: "97e6f315abc" },
+  { kind: "commit", project: "/p", sha: "97e6f315" },
+  { kind: "design", session: "s1", board: "b-123" },
+  { kind: "view", session: "s1", id: "2026-12-05_10-00-00-a-table" },
+  { kind: "image", src: "/local/attachment?path=%2Ftmp%2Fa.png", name: "a.png" },
+  { kind: "image", src: "https://x.test/a.png" },
+];
+for (const it of round) eq(itemOf(itemId(it)), it, `a ${it.kind} tab's id gives it back`);
+ok(round.every((it) => isItem(itemId(it))), "every kind is an item");
+eq(itemOf('commit:["/p","","--upload-pack=x"]'), null, "a commit needs a sha that looks like one");
+eq(itemOf('design:["s1",""]'), null, "a design tab needs its board");
+eq(itemOf('image:[1,2]'), null, "parts are strings");

@@ -7,6 +7,7 @@ import { code, main, queryClient, rail, reread, runningHints, settings as setq }
 import { defaultNode, deviceChoices, mergeProjects, splitRemoteKey } from "./lib/nodes";
 import { ListChecks, BookOpen, Timer, Palette, Bookmark,
   Activity, FolderTree, Gauge, GitBranch, GitFork, GraduationCap, House, Scale, Users,
+  ChartColumn, GitCommitHorizontal, Image as ImageIcon,
 } from "lucide-react";
 import {
   api,
@@ -142,7 +143,7 @@ import { AutomationsPanel } from "./components/AutomationsPanel";
 import { WorkPanel } from "./components/WorkPanel";
 import { codeWords } from "./lib/completewords";
 import { DocsPanel } from "./components/DocsPanel";
-import { fileLabel, isItem, itemId, itemOf, type Item } from "./lib/itemtabs";
+import { OPEN_ITEM, fileLabel, isItem, itemId, itemOf, type Item, type OpenItem } from "./lib/itemtabs";
 import type { ItemView } from "./components/hud/TabStrip";
 import type { Jump } from "./components/hud/ItemPanes";
 import { FileIcon } from "./lib/fileicon";
@@ -1027,18 +1028,29 @@ export function App() {
     });
   }, [paneId, stripTabs]);
 
-  /** Open a file or a document in a tab of its own, after the tab on screen, and show it. */
-  function openItem(item: Item, jump?: { line?: number; mode?: "changes" }) {
+  /** Open an item (a file, a document, a commit, a board, a view, a picture) in a tab of
+   *  its own, after the tab on screen, and show it. `label` is what its tab says, kept by
+   *  this browser (an id holds what finds the item, not what it's called). */
+  function openItem(item: Item, jump?: { line?: number; mode?: "changes" }, label?: string) {
     const id = itemId(item);
-    if (item.kind === "doc" && item.name) {
-      try { localStorage.setItem("hud-doc-tab-names", JSON.stringify({ ...JSON.parse(localStorage.getItem("hud-doc-tab-names") || "{}"), [id]: item.name })); } catch { /* private mode */ }
+    const name = label || (item.kind === "doc" ? item.name : undefined);
+    if (name) {
+      try { localStorage.setItem("hud-doc-tab-names", JSON.stringify({ ...JSON.parse(localStorage.getItem("hud-doc-tab-names") || "{}"), [id]: name })); } catch { /* private mode */ }
     }
     if (!hasTab(tabsNow().tabs, id)) changeTabs((t) => openShown(t, id, true, openTabId));
     if (jump?.line || jump?.mode) setPaneJumps((j) => ({ ...j, [id]: { ...jump, n: (j[id]?.n ?? 0) + 1 } }));
     toChat();
     setPane(id);
   }
-  /** How a file or document tab looks in the strip. */
+  // Anything in the window (GIT's commit rows, a board, a chart's TAB, the picture viewer) opens a tab this way.
+  const openItemRef = useRef(openItem);
+  openItemRef.current = openItem;
+  useEffect(() => {
+    const on = (e: Event) => { const d = (e as CustomEvent<OpenItem>).detail; if (d?.item) openItemRef.current(d.item, undefined, d.label); };
+    window.addEventListener(OPEN_ITEM, on);
+    return () => window.removeEventListener(OPEN_ITEM, on);
+  }, []);
+  /** How an item's tab looks in the strip. */
   const itemView = (id: string): ItemView | null => {
     const it = itemOf(id);
     if (!it) return null;
@@ -1048,6 +1060,17 @@ export function App() {
     }
     let names: Record<string, string> = {};
     try { names = JSON.parse(localStorage.getItem("hud-doc-tab-names") || "{}"); } catch { /* private mode */ }
+    const proj = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
+    if (it.kind === "commit") {
+      const short = it.sha.slice(0, 8);
+      return { name: names[id] || short, sub: `${short} · ${proj(it.project)}`, icon: <GitCommitHorizontal size={15} strokeWidth={1.8} />, hint: `Commit ${short}${names[id] ? ` · ${names[id]}` : ""}` };
+    }
+    if (it.kind === "design") return { name: names[id] || "Design board", sub: "design", icon: <Palette size={15} strokeWidth={1.8} />, hint: `Design board ${names[id] ?? it.board}` };
+    if (it.kind === "view") return { name: names[id] || "View", sub: "chart · table", icon: <ChartColumn size={15} strokeWidth={1.8} />, hint: names[id] || it.id };
+    if (it.kind === "image") {
+      const name = it.name || names[id] || it.src.split(/[/?=&]/).filter(Boolean).pop() || "Picture";
+      return { name, sub: "picture", icon: <ImageIcon size={15} strokeWidth={1.8} />, hint: name };
+    }
     const where = it.key.slice(it.key.indexOf(":") + 1);
     const name = names[id] || where.split("/").pop() || where;
     const folder = it.key.startsWith("page:") ? "wiki" : where.includes("/") ? where.slice(0, where.lastIndexOf("/")) : "docs";
@@ -1073,6 +1096,17 @@ export function App() {
   /** × on a tab (and a middle-click, Ctrl+W, its menu's Close). Closing the one
    *  on screen brings its right neighbour forward, else its left; closing the
    *  last shows the new-session screen in its project. */
+  /** A board's feedback (DesignPane), for the open chat: into the running turn when there is
+   *  one, the way the composer's SEND does. A question waiting on you is answered by it: the
+   *  card goes, and the agent reads the feedback as its answer. A steer would sit behind
+   *  the card until you answered it. */
+  function designFeedback(text: string) {
+    const ask = active?.pending.find((p) => p.kind === "question");
+    const steer = () => { void queue.steer(text, []).then((ok) => { if (!ok) void send(text, [], { force: true }); }, () => void send(text, [], { force: true })); };
+    if (!ask) return steer();
+    const answers = (ask.questions ?? []).map((q, i) => ({ header: q.header, labels: [], notes: i === 0 ? text : undefined }));
+    void respond(ask.request_id, { answers }).then((ok) => { if (ok === false) steer(); });
+  }
   function closeMainTab(id: string, tabs: Tab[] = stripTabs) {
     closeMainTabs((t) => closeTab(t, id), tabs);
   }
@@ -4189,6 +4223,13 @@ export function App() {
                   <ItemPanes ids={paneMounted} active={paneId} jumps={paneJumps}
                     editedIn={(p) => (p === sessionProject ? filesEdits.edited : undefined)}
                     onOpenFile={(project, branch, path, line) => openItem({ kind: "file", project, branch, path }, { line })}
+                    onClose={(id) => closeMainTab(id)}
+                    designSend={(sid, text) => {
+                      if (sid === sessionId) return designFeedback(text);
+                      // Another chat's board: into its running turn, else its queue.
+                      void api.queueOp("steer", { session_id: sid, text }).catch(() =>
+                        api.queueEnqueue({ session_id: sid, text, prompt: text, surface: "dashboard" }).catch((e: Error) => notify("error", `Couldn't send it: ${e.message}`)));
+                    }}
                     onAsk={(text, close) => {
                       setDraft(draft.trim() ? `${draft.replace(/\s+$/, "")}\n\n${text}` : text);
                       if (!close) return;
@@ -4218,13 +4259,7 @@ export function App() {
                     // Into the running turn when there is one, the way the composer's SEND does.
                     // A question waiting on you is answered by your feedback: the card goes, and the agent
                     // reads the feedback as its answer. A steer would sit behind the card until you answered it.
-                    onSend={(text) => {
-                      const ask = active?.pending.find((p) => p.kind === "question");
-                      const steer = () => { void queue.steer(text, []).then((ok) => { if (!ok) void send(text, [], { force: true }); }, () => void send(text, [], { force: true })); };
-                      if (!ask) return steer();
-                      const answers = (ask.questions ?? []).map((q, i) => ({ header: q.header, labels: [], notes: i === 0 ? text : undefined }));
-                      void respond(ask.request_id, { answers }).then((ok) => { if (ok === false) steer(); });
-                    }} />
+                    onSend={designFeedback} />
                 </>
               ) : (
               <div style={{ display: "grid", gridTemplateRows: "auto minmax(0,1fr)", minHeight: 0, minWidth: 0,

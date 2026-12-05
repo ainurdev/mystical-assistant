@@ -508,6 +508,26 @@ def test_commit_files_and_show_file():
     assert g.show_file(d, sha, "../escape.txt") == ""
 
 
+def test_commit_info_tells_the_whole_commit():
+    d = _mkrepo()
+    _write(d, "a.txt", "one\n")
+    _run(d, "add", "-A")
+    _run(d, "commit", "-qm", "init")
+    first = g.head_sha(d)
+    _write(d, "a.txt", "one\ntwo\n")
+    _run(d, "add", "-A")
+    _run(d, "commit", "-qm", "second line\n\nWhy it changed,\nover two lines.")
+    sha = g.head_sha(d)
+    r = g.commit_info(d, sha[:10])
+    assert r["ok"] and r["sha"] == sha and r["parents"] == [first], r
+    assert r["subject"] == "second line" and r["body"] == "Why it changed,\nover two lines.", r
+    assert r["author"] and r["ts"] > 0 and r["cts"] > 0, r
+    assert [f["name"] for f in r["files"]] == ["a.txt"] and r["add"] == 1 and r["del"] == 0, r
+    assert g.commit_info(d, first)["parents"] == []
+    assert g.commit_info(d, "--upload-pack=x") == {"ok": False}
+    assert g.commit_info(d, "0" * 40) == {"ok": False}
+
+
 def test_since_a_checkpoint():
     d = _mkrepo()
     _write(d, "a.txt", "one\ntwo\n")

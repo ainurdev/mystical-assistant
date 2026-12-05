@@ -30,8 +30,10 @@ export const InlineImage = ({ address }: { address: string }) => <MdImage data-a
 export const explainText = (session: string, text: string, context: string) =>
   req<{ text: string }>("/local/chat/explain", { method: "POST", body: { session_id: session, text, context } });
 
-export async function saveView(session: string, view: DataEv): Promise<void> {
-  await req("/local/chat/view-save", { method: "POST", body: { session_id: session, view } });
+/** Keeps a view in the chat's project (bridge/saved_views); its id is how a tab finds it again. */
+export async function saveView(session: string, view: DataEv): Promise<string> {
+  const r = await req<{ ok?: boolean; id?: string }>("/local/chat/view-save", { method: "POST", body: { session_id: session, view } });
+  return r.id ?? "";
 }
 
 export const listViews = (session: string) =>

@@ -66,9 +66,12 @@ export function usePanZoom(w: number, h: number, full: boolean, off: boolean, on
 
   useEffect(() => {
     if (!el || off) return;
-    const ob = new ResizeObserver(() => setSize([el.clientWidth, el.clientHeight]));
+    // A hidden drawing (its Main-area tab switched away from, display: none) measures 0×0:
+    // that's no new size, so the view you left stays rather than starting over on return.
+    const measure = () => { if (el.clientWidth && el.clientHeight) setSize([el.clientWidth, el.clientHeight]); };
+    const ob = new ResizeObserver(measure);
     ob.observe(el);
-    setSize([el.clientWidth, el.clientHeight]);
+    measure();
     return () => ob.disconnect();
   }, [el, off]);
 

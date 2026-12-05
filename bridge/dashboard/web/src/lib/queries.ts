@@ -23,7 +23,7 @@
 // the batches after the router (tickets 12-15) each add to their own part.
 import { QueryClient, hashKey, queryOptions, type FetchQueryOptions } from "@tanstack/react-query";
 import type {
-  AccountsInfo, AcpAgentsInfo, AcpLogin, AgentActivity, AgentsInfo, AiFeature, CompareFile, CouncilSettings,
+  AccountsInfo, AcpAgentsInfo, AcpLogin, AgentActivity, AgentsInfo, AiFeature, CommitInfo, CompareFile, CouncilSettings,
   DashState, EnrichedSession, EnvSetting, FileContent, FlowSettings, GitBadge, GitCommit, GitLedger, GitStatus,
   GraphInstall, GraphState, GrepHit, HostStats, Integration, Lesson, McpInfo, MoveFile, MoveJob, MovePlan, MoveRead,
   NextBoard, Notice, NoticePrefs, Place, PluginsInfo, PrStatus, ProjectSettings, ProjectsListing, QueueSnapshot,
@@ -222,7 +222,9 @@ export const code = {
   incoming: read<{ commits: { sha: string; subject: string; ts: number }[]; clash: string[] | null }, Heads>("/local/git/incoming"),
   log: read<{ commits: GitCommit[] }, Tree & { limit: number }>("/local/git/log", { ms: 15000 }),
   // One commit's files, or with `path` one file's diff in it: a sha never changes, so never polled.
-  show: read<{ ok?: boolean; files?: CompareFile[]; add?: number; del?: number; diff?: string }, { project: string; sha: string; path?: string }>("/local/git/show"),
+  show: read<{ ok?: boolean; files?: CompareFile[]; add?: number; del?: number; diff?: string }, { project: string; branch?: string; sha: string; path?: string }>("/local/git/show"),
+  // The whole commit (message, people, parents, files) for its Main-area tab: the same route, asked with info.
+  commit: read<CommitInfo, { project: string; branch?: string; sha: string; info: 1 }>("/local/git/show"),
   pr: read<PrStatus, { project: string; branch: string }>("/local/github/pr/status", { ms: 60000 }, () => prHints),
   tree: read<{ files: string[]; ignored?: string[]; root?: string }, Tree>("/local/files/tree"),
   file: read<FileContent, Tree & { path: string }>("/local/files/read"),

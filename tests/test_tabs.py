@@ -157,7 +157,8 @@ def test_move_does_not_carry_the_strip():
 def test_a_file_or_doc_tab_is_kept_beside_sessions_and_never_pruned_as_one():
     a = new()
     f, d = 'file:["/tabs-test","main","src/app.py"]', 'doc:["s1","path:docs/adr/0001.md"]'
-    strip = [tab(f, True), tab(a), tab(d)]
+    more = ['commit:["/tabs-test","","97e6f315"]', 'design:["s1","b1"]', 'view:["s1","v1"]', 'image:["/local/attachment?path=a.png",""]']
+    strip = [tab(f, True), tab(a), tab(d), *map(tab, more)]
     got = dpost({"base": 0, "tabs": strip})
     assert got["code"] == 200 and got["obj"]["tabs"] == strip
     assert dget()["obj"]["tabs"] == strip

@@ -5,6 +5,7 @@ import {
   type BoardCol, type Card, type ChartEv, type Col, type DataEv, type FlowEv, type KanbanEv, type Row, type StatsEv, type TableEv, type TimelineEv,
 } from "../lib/dataview";
 import { saveView, sendFile, useRefSession } from "../lib/readapi";
+import { openItemTab } from "../lib/itemtabs";
 import { xlsx } from "../lib/viewexport";
 import { usePanZoom } from "../lib/panzoom";
 import { DiffView } from "./DiffView";
@@ -759,9 +760,12 @@ function ToolMenu({ label, items }: { label: string; items: Item[] }) {
   );
 }
 
-function Frame({ ev, savedId, onRemove }: { ev: DataEv; savedId?: string; onRemove?: (id: string) => void }) {
+function Frame({ ev, savedId, onRemove, inTab }: { ev: DataEv; savedId?: string; onRemove?: (id: string) => void; inTab?: boolean }) {
   const session = useRefSession();
-  const [full, setFull] = useState(false);
+  const [expanded, setFull] = useState(false);
+  // A tab is EXPAND's room without leaving the window: the same full body, in the pane.
+  const full = expanded || !!inTab;
+  const [keptAs, setKeptAs] = useState(savedId ?? "");
   const [asTable, setAsTable] = useState(false);
   const [said, setSaid] = useState("");
   const [savedHere, setSavedHere] = useState(false);
@@ -769,11 +773,11 @@ function Frame({ ev, savedId, onRemove }: { ev: DataEv; savedId?: string; onRemo
   const sheet = useMemo<Sheet>(() => (ev.view === "table" ? (ev as TableEv) : ev.view === "chart" ? chartSheet(ev) : noSheet), [ev]);
   const st = useSheet(sheet);
   useEffect(() => {
-    if (!full) return;
+    if (!expanded) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setFull(false); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [full]);
+  }, [expanded]);
   const tell = useCallback((text: string, stay = false) => {
     setSaid(text);
     if (!stay) window.setTimeout(() => setSaid((s) => (s === text ? "" : s)), 3500);
@@ -843,25 +847,40 @@ function Frame({ ev, savedId, onRemove }: { ev: DataEv; savedId?: string; onRemo
   ];
   const save = () => attempt("Saving…", async () => {
     if (!session) throw new Error("Open a chat in a project to keep this.");
-    await saveView(session, ev);
+    setKeptAs(await saveView(session, ev));
     setSavedHere(true);
     window.dispatchEvent(new Event("mystical:saved-views"));
     return "Saved to this project's views";
   });
+  // A tab reads the view back from the project's saved views, so one not kept yet is kept first.
+  const toTab = () => attempt("Opening…", async () => {
+    if (!session) throw new Error("Open a chat in a project to open this in a tab.");
+    let id = keptAs;
+    if (!id) {
+      id = await saveView(session, ev);
+      if (!id) throw new Error("The bridge didn't say where it kept the view. ⟳ makes the new bridge live.");
+      setKeptAs(id); setSavedHere(true);
+      window.dispatchEvent(new Event("mystical:saved-views"));
+    }
+    setFull(false);
+    openItemTab({ kind: "view", session, id }, ev.title);
+    return "Opened in a tab (kept in this project's views)";
+  });
   const tabular = ev.view === "table" || (ev.view === "chart" && asTable);
   const panel = (
-    <section className="dv" data-view={ev.view} data-full={full || undefined}>
+    <section className="dv" data-view={ev.view} data-full={full || undefined} data-tab={inTab || undefined}>
       <header className="dv-head">
         <h4>{ev.title}</h4>
         <div className="dv-tools">
           {said ? <span className="dv-said" role="status">{said}</span> : null}
           {tabular && sheet.rows.length > 3 ? <input className="dv-filter" type="search" placeholder="Search" aria-label="Search rows" value={st.q} onChange={(e) => st.setQ(e.target.value)} /> : null}
           {ev.view === "chart" ? <button type="button" className="dv-btn" aria-pressed={asTable} onClick={() => setAsTable((v) => !v)}>{asTable ? "CHART" : "TABLE"}</button> : null}
-          {savedId ? <button type="button" className="dv-btn" onClick={() => onRemove?.(savedId)}>REMOVE</button>
+          {inTab ? null : savedId ? <button type="button" className="dv-btn" onClick={() => onRemove?.(savedId)}>REMOVE</button>
             : <button type="button" className="dv-btn" disabled={savedHere} onClick={() => void save()}>{savedHere ? "SAVED" : "SAVE"}</button>}
           <ToolMenu label="SHARE" items={shareItems} />
           <ToolMenu label={canDownload() ? "EXPORT" : "EXPORT TO TELEGRAM"} items={exportItems} />
-          {ev.view !== "stats" ? <button type="button" className="dv-btn" onClick={() => setFull((v) => !v)}>{full ? "CLOSE" : "EXPAND"}</button> : null}
+          {!inTab && ev.view !== "stats" ? <button type="button" className="dv-btn" onClick={() => setFull((v) => !v)}>{expanded ? "CLOSE" : "EXPAND"}</button> : null}
+          {!inTab ? <button type="button" className="dv-btn" title="Open in a Main-area tab: it keeps its place, zoom and filter while you switch away" onClick={() => void toTab()}>TAB</button> : null}
         </div>
       </header>
       {ev.caption ? <p className="dv-caption">{ev.caption}</p> : null}
@@ -870,7 +889,7 @@ function Frame({ ev, savedId, onRemove }: { ev: DataEv; savedId?: string; onRemo
       {printing ? <PrintCopy ev={ev} sheet={sheet} st={st} asTable={asTable} notes={printing.notes} onDone={printing.done} /> : null}
     </section>
   );
-  return full ? createPortal(panel, document.body) : panel;
+  return expanded && !inTab ? createPortal(panel, document.body) : panel;
 }
 
 class Quiet extends Component<{ title: string; children: ReactNode }, { failed: boolean }> {
@@ -887,6 +906,6 @@ export function AnswerParts({ text, views, draw }: { text: string; views?: Map<s
   return <>{splitViews(text).map((p, i) => (typeof p === "string" ? draw(p, i) : <div key={i} className="dv-inline">{views.get(p.ref) ?? null}</div>))}</>;
 }
 
-export function DataView({ ev, savedId, onRemove }: { ev: DataEv; savedId?: string; onRemove?: (id: string) => void }) {
-  return <Quiet title={ev.title}><Frame ev={ev} savedId={savedId} onRemove={onRemove} /></Quiet>;
+export function DataView({ ev, savedId, onRemove, inTab }: { ev: DataEv; savedId?: string; onRemove?: (id: string) => void; inTab?: boolean }) {
+  return <Quiet title={ev.title}><Frame ev={ev} savedId={savedId} onRemove={onRemove} inTab={inTab} /></Quiet>;
 }

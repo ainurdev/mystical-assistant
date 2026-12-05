@@ -1437,6 +1437,33 @@ def commit_files(cwd: str, sha: str) -> dict:
     return {"ok": True, "files": files, "add": add, "del": dele}
 
 
+_INFO_FMT = "%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%cn%x1f%ct%x1f%D%x1f%s%x1f%b"
+
+
+def commit_info(cwd: str, sha: str) -> dict:
+    """One commit told in full, for the dashboard's commit tab: who and when (author
+    and committer apart, as a rebase or cherry-pick sets them), its parents, the refs
+    on it, the whole message, then commit_files' files and counts. {"ok": False}
+    for anything that isn't a commit here; the sha must look like one, so it can't
+    carry an option."""
+    if not _SHA_RE.match(sha) or not is_repo(cwd):
+        return {"ok": False}
+    rc, out, _ = _run(cwd, "show", "-s", f"--format={_INFO_FMT}", sha)
+    parts = out.rstrip("\n").split("\x1f", 9) if rc == 0 else []
+    if len(parts) != 10:
+        return {"ok": False}
+    full, parents, an, ae, at, cn, ct, refs, subject, body = parts
+    files = commit_files(cwd, full)
+    return {
+        "ok": True, "sha": full, "parents": parents.split(),
+        "author": an, "email": ae, "ts": int(at) if at.isdigit() else 0,
+        "committer": cn, "cts": int(ct) if ct.isdigit() else 0,
+        "refs": [r.strip() for r in refs.split(",") if r.strip() and not r.strip().endswith("/HEAD")],
+        "subject": subject, "body": body.strip(),
+        "files": files["files"], "add": files["add"], "del": files["del"],
+    }
+
+
 def show_file(cwd: str, sha: str, path: str) -> str:
     """One file's diff from one commit (`git show <sha> -- <path>`)."""
     safe = _safe_path(cwd, path)

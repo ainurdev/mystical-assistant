@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type R
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, ExternalLink, FileDiff, GitMerge,
-  GitPullRequest, Laptop, LoaderCircle, Minus, Plus, RefreshCw, RotateCcw, Send, Sparkles, SquarePen, TriangleAlert, Undo2, X,
+  GitPullRequest, Laptop, LoaderCircle, Minus, Plus, RefreshCw, RotateCcw, Send, Sparkles, SquareArrowOutUpRight, SquarePen, TriangleAlert, Undo2, X,
 } from "lucide-react";
 import { api, type CompareFile, type GitFile, type GitStatus, type LedgerCommit } from "../../api";
 import { code, queryClient, reread } from "../../lib/queries";
@@ -24,6 +24,7 @@ import { TaskLine } from "./TaskChip";
 import { TabKick } from "./TabKick";
 import { commentsMessage, failureMessage, stateLine } from "../../lib/prchip";
 import { diffColor } from "../../lib/resultfields";
+import { openItemTab } from "../../lib/itemtabs";
 
 /* GIT — the right rail's one git tab, and the dashboard's only git status: a
    kicker (branch, how fresh, ⟳ fetch), then the STATUS CARD (/design-first
@@ -661,9 +662,13 @@ export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpen
     : null;
   const crow = (c: LedgerCommit, undo: boolean) => (
     <Fragment key={c.sha}>
-      <button type="button" className="gl-c" aria-expanded={openSha === c.sha} title={c.subject} onClick={() => openCommit(c.sha)}>
-        <span>{c.subject}</span><em>{ago(c.ts)}</em>
-      </button>
+      <div className="gl-crow">
+        <button type="button" className="gl-c" aria-expanded={openSha === c.sha} title={c.subject} onClick={() => openCommit(c.sha)}>
+          <span>{c.subject}</span><em>{ago(c.ts)}</em>
+        </button>
+        {project && <button type="button" className="gg-tab" title="Open this commit in a tab" aria-label={`Open ${c.subject} in a tab`}
+          onClick={() => openItemTab({ kind: "commit", project, branch: branch || undefined, sha: c.sha }, c.subject)}><SquareArrowOutUpRight size={12} strokeWidth={2.2} /></button>}
+      </div>
       {openSha === c.sha && (
         <div className="gl-open">
           <div className="gl-meta">{c.sha}{shown ? ` · ${plural(shown.files.length, "file")} · +${shown.add} −${shown.del}` : " · reading…"}</div>

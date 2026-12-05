@@ -6576,7 +6576,7 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
    history pane). Authored in FLINT's idiom — hairlines, the UI font for words,
    the mono for paths and figures, FLINT's radii — with fallbacks to the HUD's
    tokens, so AURORA draws the same bones square and in its phosphor. */
-.gp, .gg {
+.gp, .gg, .ct, .it-img {
   --l: var(--line, var(--border)); --l2: var(--line2, var(--border-bright));
   --f: var(--ui-font, inherit); --m: var(--mono, var(--font-mono)); --r: var(--f-rad-s, 0px);
   --wash: var(--ac-06, color-mix(in srgb, var(--acc) 8%, transparent));
@@ -9429,8 +9429,84 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
   color: color-mix(in oklab, var(--pc) 35%, white); background: color-mix(in oklab, var(--pc) 34%, var(--side));
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pc) 40%, transparent); }
 
+/* A commit in its own tab (components/hud/CommitTab): the message and the people
+   on top, then each file folding open to a numbered diff. */
+.ct { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; font-family: var(--f); }
+.ct-head { padding: 16px 22px 12px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--l); }
+.ct-kick { display: flex; align-items: center; gap: 6px; font: 400 var(--t10)/1 var(--m); color: var(--txd); letter-spacing: .04em; }
+.ct-kick svg { color: var(--acc); }
+.ct-subj { margin: 0; font: 600 var(--t15, 15px)/1.35 var(--f); color: var(--txb); overflow-wrap: anywhere; }
+.ct-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 var(--t12)/1.55 var(--m); color: var(--txm); max-height: 40vh; overflow-y: auto; }
+.ct-meta { margin: 4px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; font: 400 var(--t11)/1.5 var(--m); }
+.ct-meta > div { display: contents; }
+.ct-meta dt { color: var(--txd); text-transform: uppercase; letter-spacing: .06em; font-size: var(--t10); line-height: 1.8; }
+.ct-meta dd { margin: 0; color: var(--txm); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.ct-meta dd b { color: var(--txb); font-weight: 500; }
+.ct-meta code { color: var(--txh); font: inherit; }
+.ct-dim { color: var(--txd); }
+.ct-refs { gap: 4px; }
+.ct-sha { appearance: none; border: 1px solid var(--l2); border-radius: var(--r); background: none; color: var(--acc); font: inherit; padding: 0 6px; cursor: pointer; }
+.ct-sha:hover { background: var(--wash); }
+.ct-ib { appearance: none; border: 0; background: none; color: var(--txd); width: 22px; height: 22px; display: inline-grid; place-items: center; border-radius: var(--r); cursor: pointer; flex: none; }
+.ct-ib:hover { color: var(--txh); background: var(--wash); }
+.ct-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 8px 22px; background: var(--mt-box, var(--panel)); border-bottom: 1px solid var(--l); font: 400 var(--t11)/1 var(--m); color: var(--txm); }
+.ct-bar b { color: var(--txb); font-weight: 600; }
+.ct-grow { flex: 1; }
+.ct-fig { display: inline-flex; gap: 6px; font: 400 var(--t10)/1 var(--m); }
+.ct-fig i { font-style: normal; color: var(--ok); } .ct-fig i + i { color: var(--err); }
+.ct-filter { width: min(220px, 40%); height: 24px; padding: 0 8px; border: 1px solid var(--l2); border-radius: var(--r); background: var(--panel3); color: var(--txh); font: inherit; }
+.ct-btn { appearance: none; height: 24px; padding: 0 10px; border: 1px solid var(--l2); border-radius: var(--r); background: none; color: var(--txm); font: 600 var(--t10)/1 var(--f); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
+.ct-btn:hover:not(:disabled) { color: var(--txh); background: var(--wash); }
+.ct-files { padding: 10px 22px 28px; display: flex; flex-direction: column; gap: 8px; }
+.ct-file { border: 1px solid var(--l); border-radius: var(--r); min-width: 0; }
+.ct-fh { display: flex; align-items: center; gap: 8px; padding: 0 6px 0 0; height: 32px; background: color-mix(in srgb, var(--txl) 5%, transparent); }
+.ct-file[data-open] .ct-fh { border-bottom: 1px solid var(--l); position: sticky; top: 41px; z-index: 1; background: var(--panel3); }
+.ct-fbtn { appearance: none; border: 0; background: none; flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 4px 0 8px; color: var(--txm); font: 400 var(--t11)/1 var(--m); cursor: pointer; text-align: left; white-space: nowrap; }
+.ct-fbtn:hover { color: var(--txh); }
+.ct-fname { color: var(--txb); flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.ct-fdir { color: var(--txd); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ct-mark { font: 700 var(--t10)/1 var(--m); width: 12px; text-align: center; }
+.ct-diff { overflow-x: auto; font: 400 var(--t11)/1.6 var(--m); padding: 4px 0; }
+.ct-l { display: grid; grid-template-columns: 4.5ch 4.5ch max-content; min-width: 100%; }
+.ct-l code { font: inherit; white-space: pre; padding: 0 12px 0 6px; color: var(--txm); }
+.ct-l code i { font-style: normal; display: inline-block; width: 1.5ch; color: var(--txd); }
+.ct-n { text-align: right; padding-right: 6px; color: var(--txd); opacity: .7; user-select: none; font-size: var(--t10); }
+.ct-l[data-t="add"] { background: color-mix(in srgb, var(--ok) 11%, transparent); }
+.ct-l[data-t="add"] code, .ct-l[data-t="add"] code i { color: color-mix(in srgb, var(--ok) 80%, var(--txh)); }
+.ct-l[data-t="del"] { background: color-mix(in srgb, var(--err) 11%, transparent); }
+.ct-l[data-t="del"] code, .ct-l[data-t="del"] code i { color: color-mix(in srgb, var(--err) 80%, var(--txh)); }
+.ct-l[data-t="hunk"] { background: color-mix(in srgb, var(--acc) 7%, transparent); }
+.ct-l[data-t="hunk"] code { color: var(--acc); }
+.ct-l[data-t="note"] code { color: var(--txd); font-style: italic; }
+.ct-note { margin: 0; padding: 8px 12px; color: var(--txd); font: 400 var(--t11)/1.5 var(--m); }
+.ct-diff .ct-note { padding: 6px 12px; }
+
+/* "Open in tab" on a hovered commit row (GIT's lists and graph). */
+.gg-row, .gl-c { position: relative; }
+.gg-tab { position: absolute; right: 4px; top: 3px; z-index: 1; width: 22px; height: 20px; display: none; place-items: center;
+  border: 1px solid var(--l2); border-radius: var(--r); background: var(--panel3); color: var(--txm); cursor: pointer; padding: 0; }
+.gg-row:hover > .gg-tab, .gg-row:focus-within > .gg-tab, .gl-crow:hover > .gg-tab, .gl-crow:focus-within > .gg-tab { display: grid; }
+.gg-tab:hover { color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, transparent); }
+@media (hover: none) { .gg-tab { display: grid; } .gl-crow > .gl-c > em, .gg-row .gg-ago { visibility: hidden; } }
+
+/* Charts, tables and diagrams in a tab: EXPAND's full view, filling the pane instead of the window. */
+.mtab-pane .dv[data-full][data-tab] { position: relative; inset: auto; z-index: auto; height: 100%; }
+/* A picture in a tab (ItemPanes ImagePane). */
+.it-img { display: flex; flex-direction: column; min-height: 0; }
+.it-img-bar { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--l); font: 400 var(--t11)/1 var(--m); color: var(--txm); }
+.it-img-bar b { color: var(--txb); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.it-img-stage { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 16px;
+  background: repeating-conic-gradient(color-mix(in srgb, var(--txl) 6%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.it-img-stage[data-fit] img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.it-img-stage img { display: block; cursor: zoom-in; }
+.it-img-stage:not([data-fit]) { place-items: start; }
+.it-img-stage:not([data-fit]) img { cursor: zoom-out; max-width: none; }
+/* A board in a tab: DesignPane, the pane its window. */
+.mtab-pane[data-kind="design"] > .dg { height: 100%; }
 /* The open graph's head stays in view while it scrolls, and folds it away. */
 .gl-graph > .gp-fh { position: sticky; top: 0; z-index: 3; }
 .gl-gfold { appearance: none; border: 0; background: none; padding: 0 4px 0 0; height: 100%; display: inline-flex; align-items: center; gap: 5px; color: var(--txd); cursor: pointer; }
 .gl-gfold b { font: 600 var(--t105)/1 var(--f); letter-spacing: .08em; color: var(--txm); text-transform: uppercase; }
 .gl-gfold:hover, .gl-gfold:hover b { color: var(--txh); }
+.gl-crow { position: relative; }
+.gl-crow:hover > .gl-c > em, .gl-crow:focus-within > .gl-c > em, .gg-row:hover .gg-ago, .gg-row:focus-within .gg-ago { visibility: hidden; }

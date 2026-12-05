@@ -971,6 +971,9 @@ class Handler(BaseHTTPRequestHandler):
             fpath = qs.get("path", [""])[0]
             if fpath:
                 return self._json({"path": fpath, "diff": git.show_file(cwd, sha, fpath)})
+            if qs.get("info", [""])[0]:
+                # The whole commit, for its own Main-area tab: message, people, parents, files.
+                return self._json(git.commit_info(cwd, sha))
             return self._json(git.commit_files(cwd, sha))
         if path == "/local/git/all":
             seen, targets = set(), []

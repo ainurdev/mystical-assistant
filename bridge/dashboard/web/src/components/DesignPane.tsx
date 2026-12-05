@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AppWindow, Columns2, RotateCw, Eraser, MessageSquare, Monitor, MousePointer2, Pencil, Smartphone, SlidersHorizontal, Tablet, X } from "lucide-react";
+import { AppWindow, Columns2, RotateCw, Eraser, MessageSquare, Monitor, MousePointer2, Pencil, Smartphone, SlidersHorizontal, SquareArrowOutUpRight, Tablet, X } from "lucide-react";
+import { openItemTab } from "../lib/itemtabs";
 import {
   ASPECTS, SCRIPT, commentsMessage, critiqueMessage, frameDoc, remixMessage,
   type CriticProblem, type DesignBoard, type DesignComment,
@@ -37,9 +38,11 @@ const toHex = (c: string) => {
 };
 const newId = () => `c${Date.now()}${Math.floor(Math.random() * 1000)}`;
 
-export function DesignPane({ board: boardId, onClose, onSend, chrome }: {
+export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
   board: string;
   onClose: () => void;
+  /** In a Main-area tab of its own (ItemPanes): Close closes the tab, and there's no "open in a tab". */
+  inTab?: boolean;
   /** Hand a message to the agent. Steers a running turn where the surface can. */
   onSend: (text: string) => Promise<string | void> | string | void;
   /** Anything the shell needs in the toolbar, like a window's own controls. */
@@ -334,7 +337,13 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome }: {
   return (
     <section className="dg" aria-label="Design">
       <header className="dg-bar">
-        <button type="button" className="dg-btn dg-close" title="Back to the chat" onClick={onClose}><X size={15} aria-hidden /><span>Close</span></button>
+        <button type="button" className="dg-btn dg-close" title={inTab ? "Close this tab" : "Back to the chat"} onClick={onClose}><X size={15} aria-hidden /><span>Close</span></button>
+        {!inTab && session ? (
+          <button type="button" className="dg-btn" title="Open this board in a tab of its own, beside the chat's: it keeps its page, comments and place while you switch away"
+            aria-label="Open in a tab" onClick={() => { openItemTab({ kind: "design", session, board: boardId }, meta?.title); onClose(); }}>
+            <SquareArrowOutUpRight size={14} aria-hidden /><span>Tab</span>
+          </button>
+        ) : null}
         <label className="dg-page">
           <span className="sr-only">Page</span>
           <select value={page} onChange={(e) => goTo(e.target.value)} aria-label="Page">
@@ -548,12 +557,15 @@ function Editor({ editing, onDone, onDrop }: { editing: Editing; onDone: (text: 
 
 /** A board in the chat: the button that opens it. */
 export function DesignCard({ board, title, pages }: { board: string; title: string; pages: string[] }) {
+  const session = useRefSession();
   return (
     <div className="dg-card">
       <div className="dg-card-text">
         <b>{title}</b>
         <small>{pages.length > 1 ? `${pages.length} pages: ${pages.join(", ")}` : pages[0]}</small>
       </div>
+      {session ? <button type="button" className="dg-btn" title="Open the board in a Main-area tab of its own"
+        onClick={() => openItemTab({ kind: "design", session, board }, title)}><SquareArrowOutUpRight size={13} aria-hidden /><span>Open in tab</span></button> : null}
       <button type="button" className="dg-send" onClick={() => window.dispatchEvent(new CustomEvent("mystical:design", { detail: { board } }))}>Preview design</button>
     </div>
   );
