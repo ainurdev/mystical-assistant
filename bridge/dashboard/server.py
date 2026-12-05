@@ -1048,14 +1048,16 @@ class Handler(BaseHTTPRequestHandler):
             out = git.read_head(cwd, qs.get("path", [""])[0])
             return self._json(out, 200 if out["ok"] else 400)
         if path == "/local/files/grep":
-            # EDITOR search-in-files (the palette's `#` mode); mode=word|def
+            # EDITOR search-in-files (the palette's `#` mode, FILES' SEARCH); mode=word|def
             # backs find-references / go-to-definition
             cwd = _worktree_cwd(qs.get("project", [None])[0],
                                 (qs.get("branch", [""])[0] or "").strip())
             if cwd is None:
                 return self._json({"error": "invalid project"}, 400)
+            # FILES' search scope (git.grep): absent, its defaults
+            scope = {k: qs[k][0] == "1" for k in ("hidden", "ignored", "deps") if qs.get(k)}
             return self._json({"hits": git.grep(cwd, (qs.get("q", [""])[0] or "")[:200],
-                                                mode=qs.get("mode", [""])[0])})
+                                                mode=qs.get("mode", [""])[0], **scope)})
         if path == "/local/github/issues":
             abs_p = _abs_project(qs.get("project", [None])[0])
             if abs_p is None:

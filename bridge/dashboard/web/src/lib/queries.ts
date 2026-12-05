@@ -229,7 +229,7 @@ export const code = {
   tree: read<{ files: string[]; ignored?: string[]; root?: string }, Tree>("/local/files/tree"),
   file: read<FileContent, Tree & { path: string }>("/local/files/read"),
   head: read<{ ok: boolean; exists?: boolean; content?: string; error?: string }, Tree & { path: string }>("/local/files/head"),
-  grep: read<{ hits: GrepHit[] }, Tree & { q: string; mode?: "word" | "def" }>("/local/files/grep"),
+  grep: read<{ hits: GrepHit[] }, Tree & { q: string; mode?: "word" | "def"; hidden?: "1" | "0"; ignored?: "1" | "0"; deps?: "1" | "0" }>("/local/files/grep"),
   terminals: read<{ terminals: TermInfo[] }, { project: string }>("/local/terminals"),
 };
 

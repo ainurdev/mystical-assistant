@@ -379,7 +379,7 @@ def read_file(cwd: str, path: str) -> dict:
     full = os.path.join(os.path.realpath(cwd), safe)
     if not os.path.isfile(full):
         return {"ok": False, "error": "not a file"}
-    ctype = mimetypes.guess_type(full)[0] or ""
+    ctype = _guess_type(full)
     # svg is text the editor should keep editing, not media to hand off
     media = ctype.startswith(_VIEWABLE) and ctype != "image/svg+xml"
     try:
@@ -410,6 +410,32 @@ def read_file(cwd: str, path: str) -> dict:
                 "too_large": False, "size": size}
     return {"ok": True, "path": safe, "content": raw.decode("utf-8", "replace"),
             "binary": False, "too_large": False, "size": size}
+
+
+def _is_mpeg_ts(full: str) -> bool:
+    """A transport stream opens on the sync byte 0x47 and is binary; TypeScript
+    is UTF-8 text. The head is enough to tell them apart."""
+    try:
+        with open(full, "rb") as f:
+            head = f.read(8192)
+    except OSError:
+        return False
+    if not head or head[0] != 0x47:
+        return False
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError as e:
+        return e.start < len(head) - 3    # not just a character cut at the edge
+    return b"\x00" in head
+
+
+def _guess_type(full: str) -> str:
+    """mimetypes' guess, except `.ts`, which it reads from the machine's tables:
+    video/mp2t on one, text/vnd.trolltech.linguist (Qt's translation files) on
+    another. Decided by the bytes instead, so it opens the same everywhere."""
+    if full.lower().endswith(".ts"):
+        return "video/mp2t" if _is_mpeg_ts(full) else "text/x-typescript"
+    return mimetypes.guess_type(full)[0] or ""
 
 
 def read_head(cwd: str, path: str) -> dict:
@@ -459,11 +485,30 @@ _DEF_PATTERNS = (
 )
 
 
-def grep(cwd: str, query: str, limit: int | None = None, mode: str = "") -> list[dict]:
+# Dependency folders FILES' search skips unless asked (deps=True). A folder by
+# these names anywhere in the tree, tracked or not.
+# shortcut: a fixed list of the common ecosystems' folders; read each project's
+# manifests (package.json workspaces, go.mod's vendor) if a project needs its own.
+DEP_DIRS = ("node_modules", "bower_components", "jspm_packages", ".pnpm-store", ".yarn",
+            "vendor", ".venv", "venv", "site-packages", "__pypackages__", "Pods", "Carthage",
+            ".gradle")
+
+
+def grep(cwd: str, query: str, limit: int | None = None, mode: str = "",
+         hidden: bool = True, ignored: bool = False, deps: bool = False) -> list[dict]:
     """EDITOR search-in-files: case-insensitive fixed-string search over the
-    working tree (tracked + untracked, .gitignore honored, binaries skipped) →
-    [{path, line, text}]. `-e` keeps a query starting with `-` from being read
-    as a flag. rc 1 just means no matches.
+    working tree (tracked + untracked, binaries skipped) → [{path, line, text}].
+    `-e` keeps a query starting with `-` from being read as a flag. rc 1 just
+    means no matches.
+
+    FILES' search picks its scope: `hidden` takes in dot-files and dot-folders,
+    `ignored` the .gitignored files, `deps` the dependency folders (DEP_DIRS),
+    which stay out even with `ignored` unless asked for. Defaults: VS Code's.
+
+    Recursion into submodules is turned off for the call: `submodule.recurse`
+    in a user's own gitconfig makes `git grep --untracked` refuse to run at all.
+    The output is read as it comes and git stopped at the cap, so a search of a
+    big tree (node_modules in) ends at its first hits instead of timing out.
 
     mode="word" is find-references: case-sensitive, whole word. mode="def" is
     go-to-definition: `query` must be an identifier (else [] — no regex is ever
@@ -480,23 +525,53 @@ def grep(cwd: str, query: str, limit: int | None = None, mode: str = "") -> list
         args, cap, top = ["-E"] + [a for p in _DEF_PATTERNS for a in ("-e", p % name)], "20", 100
     else:
         args, cap, top = ["-i", "-F", "-e", query], "20", 200
-    base = ("-c", "core.quotePath=false", "grep", "-I", "-n",
-            "--untracked", "--exclude-standard")
-    rc, out, _ = _run(cwd, *base, "--max-count", cap, *args, timeout=15)
+    spec = []
+    if not hidden:
+        spec += [":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**"]
+    if not deps:
+        spec += [f":(exclude,glob)**/{d}/**" for d in DEP_DIRS]
+    base = ("-c", "core.quotePath=false", "-c", "submodule.recurse=false", "grep", "-I", "-n",
+            "--untracked", "--no-exclude-standard" if ignored else "--exclude-standard")
+    rc, lines = _grep_lines(cwd, [*base, "--max-count", cap, *args, "--", *spec], limit or top)
     if rc > 1:   # --max-count wants git ≥ 2.38 — fall back to an uncapped grep
-        rc, out, _ = _run(cwd, *base, *args, timeout=15)
+        rc, lines = _grep_lines(cwd, [*base, *args, "--", *spec], limit or top)
     if rc > 1:
         return []
     hits: list[dict] = []
-    for line in out.splitlines():
+    for line in lines:
         path, _, rest = line.partition(":")
         num, _, text = rest.partition(":")
         if not num.isdigit():
             continue
         hits.append({"path": path, "line": int(num), "text": text.strip()[:200]})
-        if len(hits) >= (limit or top):
-            break
     return hits
+
+
+def _grep_lines(cwd: str, args: list, top: int, timeout: float = 15) -> tuple[int, list]:
+    """`git grep`'s output lines, read as they come: at `top` lines git is
+    stopped and the run counts as found (rc 0). Past `timeout`, what came so far."""
+    try:
+        p = subprocess.Popen(["git", "-C", cwd, *args], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, errors="replace")
+    except OSError:
+        return 127, []
+    lines: list = []
+    done = threading.Timer(timeout, p.kill)
+    done.start()
+    try:
+        assert p.stdout is not None
+        for line in p.stdout:
+            lines.append(line.rstrip("\n"))
+            if len(lines) >= top:
+                p.kill()
+                break
+    finally:
+        done.cancel()
+        p.stdout and p.stdout.close()
+        rc = p.wait()
+    if len(lines) >= top or (rc < 0 and lines):
+        return 0, lines
+    return rc, lines
 
 
 def create_path(cwd: str, path: str, directory: bool = False) -> tuple[bool, str]:
