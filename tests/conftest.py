@@ -119,6 +119,15 @@ machine.SESSIONS_DIR = tempfile.mkdtemp()
 from bridge import toolsets  # noqa: E402
 toolsets.CLAUDE_JSON = os.path.join(tempfile.mkdtemp(), "claude.json")
 
+# bridge/models.py reads Claude Code's OAuth login from the developer's real
+# ~/.claude/.credentials.json (frozen at import) and fetches the model list with
+# it on a background thread. Any test that reaches get_models() without a stub
+# left that thread behind, and the next test failed for reaching the network
+# (test_bridge.py::test_store_latest_and_ensure, 2026-12-05). No login here, so
+# no fetch: get_models() serves the fallback list.
+from bridge import models  # noqa: E402
+models._CREDS = os.path.join(tempfile.mkdtemp(), "no-credentials.json")
+
 # bridge/acp_agents.py freezes three paths in the developer's real home at
 # import time, with no env knob: ACCOUNTS_FILE, OPTIONS_FILE, HOMES. A test
 # that triggers remember_options()/add_account() without its own monkeypatch
