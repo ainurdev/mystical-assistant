@@ -6,6 +6,13 @@ browser — the file is already on disk, the project's own config
 (.prettierrc, pyproject.toml, .php-cs-fixer.php) resolves naturally, and
 every language the user has a tool for works without shipping a parser per
 language to the client.
+
+Two callers, two bars. The editor's FORMAT button is a request, so any
+installed tool will do. The "Format after edits" rule (bridge/rules.py) runs
+unasked on every agent edit, so it only uses a tool the project *declares*
+(`declared`): a [tool.ruff] table, a .prettierrc, a go.mod. Without that bar a
+machine-wide ruff rewrote whole files in projects that never ran it, and a
+one-line change came back as a three-hundred-line diff.
 """
 from __future__ import annotations
 
@@ -84,10 +91,58 @@ def _php_plugin(cwd: str, prettier: str) -> str | None:
     return None
 
 
-def formatters_for(cwd: str, rel: str) -> tuple[str | None, list[str]]:
-    """(resolved binary or None, names of every candidate) for this file type."""
+# tool -> files whose presence (between the file and the project root) says the
+# project uses it. A (name, needle) pair counts only when the file holds needle.
+_PRETTIER_FILES = [".prettierrc", *(f".prettierrc.{e}" for e in
+                   ("json", "json5", "yaml", "yml", "toml", "js", "cjs", "mjs", "ts")),
+                   *(f"prettier.config.{e}" for e in ("js", "cjs", "mjs", "ts")),
+                   ("package.json", '"prettier"')]
+_DECLARED: dict[str, list] = {
+    "ruff": ["ruff.toml", ".ruff.toml", ("pyproject.toml", "[tool.ruff")],
+    "black": [("pyproject.toml", "[tool.black")],
+    "prettier": _PRETTIER_FILES,
+    "gofmt": ["go.mod"],                     # gofmt has no config: every Go module runs it
+    "rustfmt": ["rustfmt.toml", ".rustfmt.toml"],
+    "shfmt": [(".editorconfig", "shell_variant"), (".editorconfig", "switch_case_indent"),
+              (".editorconfig", "binary_next_line")],
+    "clang-format": [".clang-format", "_clang-format"],
+    "php-cs-fixer": [".php-cs-fixer.php", ".php-cs-fixer.dist.php"],
+    "pint": ["pint.json"],
+    "phpcbf": ["phpcs.xml", ".phpcs.xml", "phpcs.xml.dist", ".phpcs.xml.dist"],
+}
+
+
+def declared(cwd: str, rel: str, tool: str) -> bool:
+    """Does the project say it uses `tool`? Looks in every folder from the file's
+    own up to `cwd`, so a monorepo package's config counts."""
+    root = os.path.realpath(cwd)
+    d = os.path.dirname(os.path.realpath(os.path.join(cwd, rel)))
+    while True:
+        for f in _DECLARED.get(tool, []):
+            name, needle = f if isinstance(f, tuple) else (f, None)
+            p = os.path.join(d, name)
+            if not os.path.isfile(p):
+                continue
+            if needle is None:
+                return True
+            try:
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    if needle in fh.read():
+                        return True
+            except OSError:
+                pass
+        if d == root or not d.startswith(root + os.sep):
+            return False
+        d = os.path.dirname(d)
+
+
+def formatters_for(cwd: str, rel: str, declared_only: bool = False) -> tuple[str | None, list[str]]:
+    """(resolved binary or None, names of every candidate) for this file type.
+    `declared_only` skips tools the project doesn't declare (see the docstring)."""
     cands = _FORMATTERS.get(_ext(rel), [])
     for tool, _ in cands:
+        if declared_only and not declared(cwd, rel, tool):
+            continue
         found = _resolve(cwd, tool)
         # A prettier with no php plugin can't format php — keep looking rather
         # than offering the user a FORMAT button that only errors.
@@ -118,10 +173,10 @@ def _run_php(cwd: str, binary: str, rel: str, content: str) -> tuple[bool, str]:
         except OSError: pass
 
 
-def format_source(cwd: str, rel: str, content: str) -> dict:
+def format_source(cwd: str, rel: str, content: str, declared_only: bool = False) -> dict:
     """Format `content` as if it were the file at `rel`. Never touches disk for
     non-php languages — the editor writes the result itself via files/write."""
-    binary, cands = formatters_for(cwd, rel)
+    binary, cands = formatters_for(cwd, rel, declared_only)
     if not binary:
         ext = _ext(rel) or "this file"
         if not cands:

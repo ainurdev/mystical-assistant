@@ -378,3 +378,48 @@ def test_the_switch_takes_kimis_block_with_it(tmp_path):
     assert rules.KIMI_BEGIN in (home / "config.toml").read_text()    # subagent status and the pack are on by default
     multi_api.post("experimental", {"enabled": False}, CHAT)
     assert tomllib.loads((home / "config.toml").read_text()) == tomllib.loads(BODY)
+
+
+# ── Format after edits: only a formatter the project declares ──────────────
+_UGLY = "x = {'a':1,\n  'b':2}\n"
+
+
+def _edit(tmp_path, rel):
+    on("format_on_edit")
+    f = tmp_path / rel
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(_UGLY)
+    rules.evaluate(_s(tmp_path), "PostToolUse", {"tool_name": "Edit", "tool_input": {"file_path": str(f)}})
+    return f.read_text()
+
+
+def test_an_edit_in_a_project_with_no_formatter_stays_as_written(tmp_path):
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    assert _edit(tmp_path, "pkg/a.py") == _UGLY
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ruff"), reason="ruff isn't installed")
+def test_an_edit_in_a_project_that_declares_ruff_is_formatted(tmp_path):
+    (tmp_path / "pyproject.toml").write_text("[tool.ruff]\nline-length = 100\n")
+    assert _edit(tmp_path, "pkg/a.py") == 'x = {"a": 1, "b": 2}\n'
+
+
+def test_declared_looks_from_the_file_up_to_the_project():
+    from bridge import fmt
+    import tempfile
+    root = tempfile.mkdtemp()
+    os.makedirs(os.path.join(root, "web", "src"))
+    open(os.path.join(root, "web", ".prettierrc"), "w").close()
+    open(os.path.join(root, "package.json"), "w").write('{"name": "x"}')
+    assert fmt.declared(root, "web/src/a.ts", "prettier")
+    assert not fmt.declared(root, "api/a.ts", "prettier")
+    open(os.path.join(root, "package.json"), "w").write('{"prettier": {}}')
+    assert fmt.declared(root, "api/a.ts", "prettier")
+    assert not fmt.declared(root, "a.py", "ruff")
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ruff"), reason="ruff isn't installed")
+def test_the_format_button_still_uses_any_installed_formatter(tmp_path):
+    from bridge import fmt
+    res = fmt.format_source(str(tmp_path), "a.py", _UGLY)
+    assert res["ok"] and res["content"] == 'x = {"a": 1, "b": 2}\n'

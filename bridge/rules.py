@@ -72,7 +72,7 @@ CATALOG = (
      "about": "If code changed this turn and nothing ran the tests, the agent is told once to run them or say why not.",
      "on": False, "agents": BOTH, "events": ("Stop",), "fields": {}},
     {"id": "format_on_edit", "group": "Quality", "name": "Format after edits",
-     "about": "Runs the project's formatter on a file after an agent edits it.",
+     "about": "Runs the project's formatter on a file after an agent edits it, when the project sets one up.",
      "on": False, "agents": BOTH, "events": ("PostToolUse",), "fields": {}},
     {"id": "pack_after_compact", "group": "Context", "name": "Instructions back after compaction",
      "about": "When an agent compacts its context, Mystical's instructions go in again on its next turn. Claude keeps "
@@ -342,7 +342,7 @@ def _format(session: dict, tin) -> None:
     try:
         with open(full, encoding="utf-8") as f:
             text = f.read()
-        res = fmt.format_source(cwd, os.path.relpath(full, cwd), text)
+        res = fmt.format_source(cwd, os.path.relpath(full, cwd), text, declared_only=True)
         out = res.get("content") if isinstance(res, dict) else None
         if isinstance(out, str) and out != text:
             with open(full, "w", encoding="utf-8") as f:
