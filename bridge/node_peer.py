@@ -23,8 +23,9 @@ made from another device unless that device confirms it within a minute
 
 Which chats: the dashboard lets a request that came this way run and follow
 turns only in sessions that same device created here (dashboard/server.py
-_via_owns), whatever its level, so a guest at "run" can't continue the owner's
-own chats.
+_via_owns), so a guest at "run" can't continue the owner's own chats. One of the
+owner's own devices ("mine") at admin can: it lists this machine's chats and
+carries them on from there (bridge/node_mirror.py).
 
 Unauthenticated, while pairing is open: /node/pair/hello and /node/pair/finish.
 Their bodies, and any request that doesn't name a paired device with a fresh

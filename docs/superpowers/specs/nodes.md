@@ -132,6 +132,25 @@ else by its path when neither has a remote. A project that only a node has gets
 the key `@<node id>/<path there>`. The session row's `node` column holds
 `{id, project: {node: path}, remote: {node: its session id}}`.
 
+## Another machine's chats, here (mirrors)
+
+Added 2026-12-06 (MYS-1): pairing a second laptop with the first left every chat the
+first one had, and every chat it keeps starting by itself (automations, Rivendell
+jobs, `mystical run` from other tools, Telegram), out of the second one's lists.
+
+| Question | Answer |
+| --- | --- |
+| Which chats | Every chat of a node that gave this machine `admin`, in this machine's list, with the node's session id as its own and origin `mirror:<node>`. Not the chats this machine runs there (`node:<this machine>`), not the node's own mirrors (one hop). |
+| Where it goes | Under the project matched the sidebar's way (GitHub remote, else the same path when neither has one), else `@<node>/<path>`. |
+| History | Copied on opening, then only what's new (`mirror.cursor`); a turn still running there is followed until it ends. |
+| A turn from here | Runs on the node in the node's own session (the row's `node` names it), through `node_run`. The node lets only one of its owner's own devices at admin do that (`_via_owns`). The node's copy of that turn is skipped (`mirror.linked`). |
+| Who can | A device paired as `mine` at `admin`. A guest, or a device left at run or work, lists nothing and runs nothing in the owner's chats. |
+
+Module: `bridge/node_mirror.py`; its docstring lists what it leaves out (renames and
+deletes stay on this machine, pictures in copied history stay on the node, search
+covers only opened chats, a turn sent from another device may ping both machines'
+Telegram when both run a bot).
+
 ## Limits (shortcut)
 
 - A hub restart in the middle of a remote turn marks that turn as an error here.

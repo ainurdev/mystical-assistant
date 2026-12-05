@@ -239,6 +239,11 @@ def _session_brief(s: dict, default_tools: "list | None" = None, gone=None) -> d
             "missing": False if str(s["project"] or "").startswith("@") else (gone or browser.gone)(s["project"]),
             # The paired node its next turn runs on ("" = this machine; bridge/node_run.py).
             "node": _node_run.current(s) if s.get("node") else "",
+            # Another machine's chat listed here (bridge/node_mirror.py): that machine,
+            # and the origin it has there (a Rivendell job, an automation), for the lists.
+            **({"mirror": {"node": s["origin"][7:],
+                           "origin": (_node_run.meta(s).get("mirror") or {}).get("origin")}}
+               if str(s.get("origin") or "").startswith("mirror:") else {}),
             "created": s.get("created"), "updated": s["updated"], "archived": s["archived"],
             "asked": s.get("asked"),           # its last prompt's time; None before the first
             "origin": s.get("origin"), "cwd": cwd,

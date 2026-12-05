@@ -115,11 +115,23 @@ def _via_owns(via: "str | None", session_id: "str | None") -> bool:
     Through the node port, only a session that device made here (POST /local/sessions
     marks it origin node:<device>): a paired device at "run" (a guest, say) starts and
     follows its own chats' turns, never this machine's owner's own chats, which hold
-    their whole history for the agent to repeat back."""
+    their whole history for the agent to repeat back. Except for one of the owner's
+    own devices at admin, below."""
+    from bridge import node_trust
     if not via:
         return True
     s = store.get_session(session_id or "") if session_id else None
-    return bool(s) and s.get("origin") == f"node:{via}"
+    if not s:
+        return False
+    if s.get("origin") == f"node:{via}":
+        return True
+    # One of the owner's own devices at admin lists this machine's chats and carries
+    # them on from there (bridge/node_mirror.py): it can read every one of them, and
+    # change every setting, anyway. A guest's device never is ("mine" only), nor one
+    # the owner left at run or work. Not another machine's chat listed here: one hop.
+    p = node_trust.peer(via) or {}
+    return (p.get("kind") == "mine" and p.get("level") == "admin"
+            and not str(s.get("origin") or "").startswith("mirror:"))
 
 
 def _via_owns_upload(via: str, p: str) -> bool:
@@ -169,6 +181,14 @@ def _rehome_moved(s: dict) -> bool:
 _SESSIONS_TTL = 2.0
 _sessions_lock = threading.Lock()
 _sessions_cache: dict = {}    # (chat, project) -> (built_at, payload)
+
+
+def _mirrors_changed() -> None:
+    _sessions_cache.clear()     # a paired node's chats came in (bridge/node_mirror.py)
+
+
+from bridge import node_mirror as _node_mirror  # noqa: E402
+_node_mirror.on_change(_mirrors_changed)
 
 
 def _sessions_payload(chat, project) -> dict:
@@ -860,6 +880,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "since must be epoch seconds"}, 400)
             return self._json(shots.since(chat, since))
         if path == "/local/sessions":
+            if not _via(self):
+                # The paired nodes' chats, copied into this list (bridge/node_mirror.py),
+                # behind: this answer is the list as it is; a change drops the cache.
+                # Not for a request through the node port: one hop.
+                from bridge import node_mirror
+                node_mirror.refresh_lists(chat)
             return self._json(_sessions_cached(chat, qs.get("project", [None])[0]))
         # Before the transcript route below, which would otherwise swallow this
         # (it takes the first path segment and ignores the rest).
@@ -893,6 +919,11 @@ class Handler(BaseHTTPRequestHandler):
                 cursor = int(qs.get("cursor", ["0"])[0])
             except ValueError:
                 cursor = 0
+            if not _via(self) and (s.get("origin") or "").startswith("mirror:"):
+                # Another machine's chat: what it added there since the last look first.
+                from bridge import node_client, node_mirror
+                if node_client.online(node_mirror.mirror_of(s)):
+                    node_mirror.sync(s)
             from bridge import savers
             # savers: the trials this session drew the saver in (its prompts' tag)
             return self._json({**transcript_for(s, cursor, tail=_qs_int(qs, "tail"),

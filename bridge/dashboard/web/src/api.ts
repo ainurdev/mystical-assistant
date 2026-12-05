@@ -95,6 +95,9 @@ export interface SessionBrief {
   project: string;
   // The paired node its next turn runs on ("" = this machine; bridge/node_run.py). Absent from an older bridge.
   node?: string;
+  // Another machine's chat listed here (bridge/node_mirror.py): that machine's id, and the
+  // origin the chat has there. Absent for this machine's own chats and from an older bridge.
+  mirror?: { node: string; origin?: string | null };
   // Its project's folder is gone (moved, renamed, deleted): it lists under the project's
   // name, marked, and MOVE TO PROJECT puts it in one of yours. Absent from an older bridge.
   missing?: boolean;

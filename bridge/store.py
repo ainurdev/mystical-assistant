@@ -447,8 +447,10 @@ def latest_session(chat_id: int, project: str) -> dict | None:
     # each works one ticket or the merge, and while a set built your messages landed there.
     # Nor a chat a paired device runs here (origin node:<device>, bridge/node_run.py): the
     # bot's message would land in that device's chat, and its next turn would read it back.
+    # Nor another machine's chat listed here (origin mirror:<node>, bridge/node_mirror.py):
+    # the bot would run its message on that machine without anyone picking it.
     rows = list_sessions(chat_id, project, max_age_secs=None)
-    return next((r for r in rows if not (r["origin"] or "").startswith(("device-run:", "team:", "ticket", "node:"))), None)
+    return next((r for r in rows if not (r["origin"] or "").startswith(("device-run:", "team:", "ticket", "node:", "mirror:"))), None)
 
 
 def list_sessions_all(chat_id: int, include_archived: bool = False,
@@ -722,6 +724,74 @@ def set_node(session_id: str, meta: "dict | None") -> None:
     with closing(_connect()) as c:
         c.execute("UPDATE sessions SET node=? WHERE id=?",
                   (json.dumps(meta) if meta else None, session_id))
+
+
+def upsert_mirror(chat_id: int, sid: str, project: str, title: "str | None",
+                  updated: float, created: float, meta: dict,
+                  archived: bool = False) -> str:
+    """A paired machine's chat, listed here (bridge/node_mirror.py): same id as
+    there, origin mirror:<node>. "new", "changed" or "same"; "taken" when a chat
+    of this machine's own has that id (never overwritten)."""
+    node = str(meta.get("id") or "")
+    with closing(_connect()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        r = c.execute("SELECT origin, title, updated, project, archived FROM sessions "
+                      "WHERE id=?", (sid,)).fetchone()
+        if r is None:
+            c.execute(
+                "INSERT INTO sessions(id,chat_id,project,title,title_source,created,"
+                "updated,archived,origin,node) VALUES(?,?,?,?,'mirror',?,?,?,?,?)",
+                (sid, chat_id, project, title, created, updated, int(archived),
+                 f"mirror:{node}", json.dumps(meta)))
+            c.execute("COMMIT")
+            return "new"
+        if r["origin"] != f"mirror:{node}":
+            c.execute("COMMIT")
+            return "taken"
+        if (r["title"], r["project"], bool(r["archived"])) == (
+                title, project, bool(archived)) and float(r["updated"]) >= float(updated):
+            c.execute("COMMIT")
+            return "same"
+        # `updated` only moves forward: a turn run from here moved it already.
+        c.execute("UPDATE sessions SET title=?, project=?, archived=?, "
+                  "updated=MAX(updated, ?) WHERE id=?",
+                  (title, project, int(archived), updated, sid))
+        c.execute("COMMIT")
+        return "changed"
+
+
+def mirror_turns(session_id: str, runtime: str, turns: list[dict]) -> list[str]:
+    """Add or update a mirrored chat's turns (bridge/node_mirror.py), as the machine
+    that ran them reported them; returns the ids that are new here. `runtime` marks
+    them as run there, so node_run.catch_up doesn't tell that machine its own turns."""
+    new = []
+    with closing(_connect()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        for t in turns:
+            tok = t.get("tokens") or {}
+            have = c.execute("SELECT 1 FROM turns WHERE id=?", (t["id"],)).fetchone()
+            if have:
+                c.execute("UPDATE turns SET status=?, cost=?, elapsed=? WHERE id=? "
+                          "AND session_id=?",
+                          (t.get("status") or "done", t.get("cost"), t.get("elapsed"),
+                           t["id"], session_id))
+                continue
+            seq = c.execute("SELECT COALESCE(MAX(seq),-1)+1 AS n FROM turns WHERE "
+                            "session_id=?", (session_id,)).fetchone()["n"]
+            c.execute(
+                "INSERT INTO turns(id,session_id,seq,prompt,attachments,status,cost,"
+                "elapsed,started,model,runtime,tok_in,tok_out,tok_cache_w,tok_cache_r,"
+                "effort,permission_mode) VALUES(?,?,?,?,'[]',?,?,?,?,?,?,?,?,?,?,?,?)",
+                (t["id"], session_id, seq, t.get("prompt") or "",
+                 t.get("status") or "done", t.get("cost"), t.get("elapsed"),
+                 t.get("started") or time.time(), t.get("model"), runtime,
+                 tok.get("in", t.get("tok_in")), tok.get("out", t.get("tok_out")),
+                 tok.get("cache_w", t.get("tok_cache_w")),
+                 tok.get("cache_r", t.get("tok_cache_r")),
+                 t.get("effort"), t.get("permission_mode")))
+            new.append(t["id"])
+        c.execute("COMMIT")
+    return new
 
 
 def parse_device(raw: "str | None") -> dict | None:

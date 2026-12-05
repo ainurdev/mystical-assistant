@@ -27,13 +27,17 @@ export const jobLabel = (job: RivendellJob | null | undefined): string =>
 // job even when it predates the origin tag, like a meeting draft run by hand.
 const RV_FOLDER = /^\/\.bridge_uploads\/(meetings|videos|video-[^/]+)(\/|$)/;
 
-type Listed = { origin?: string | null; project: string; cwd?: string | null; job?: RivendellJob | null };
+type Listed = { origin?: string | null; project: string; cwd?: string | null; job?: RivendellJob | null;
+  mirror?: { origin?: string | null } };
 
 /** Did a Rivendell job start this session? Its origin says so, or the folder it
  *  ran in, or the bridge filed a job on it (an older run indexed as a terminal
  *  session, known by its prompt: bridge/rivendell_jobs.py backfill). */
-export const isJob = (s: Listed): boolean =>
-  s.origin === "rivendell" || !!s.origin?.startsWith("rivendell:") || RV_FOLDER.test(s.project) || !!s.job?.kind;
+export const isJob = (s: Listed): boolean => {
+  // Another machine's chat (bridge/node_mirror.py) counts by the origin it has there.
+  const o = s.mirror?.origin ?? s.origin;
+  return o === "rivendell" || !!o?.startsWith("rivendell:") || RV_FOLDER.test(s.project) || !!s.job?.kind;
+};
 
 /** The PROJECTS group a session lists under: Shared for one a teammate sent,
  *  Rivendell jobs, Outside projects for one found running outside your

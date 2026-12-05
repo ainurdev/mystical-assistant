@@ -1,0 +1,352 @@
+"""Another machine's chats, listed and continued here (mirrors).
+
+Nodes (bridge/node_run.py) keep a chat on the machine it was started on. That
+leaves a gap the moment you pair a second laptop: the chats the first machine
+already had, and every chat it keeps starting on its own (automations, Rivendell
+jobs, `mystical run` from other tools, Telegram), never show on the second one.
+This module closes it: for every paired node that gave this machine `admin`, its
+chats are copied into this machine's list and opened from here.
+
+How:
+  * The list. GET /local/sessions on the node (through node_client, signed and
+    pinned), at most every LIST_EVERY seconds, asked for when this machine's own
+    list is built. Each chat becomes a row here with the node's session id as its
+    own id and origin `mirror:<node>`; its `node` column is node_run's, pointing at
+    the node's session ({id, project, remote: {node: same id}}), plus `mirror`
+    {node, cursor, linked}. Its project is matched the way the sidebar merges
+    projects (web lib/nodes.ts): the GitHub remote, else the same path when neither
+    has one, else `@<node>/<path there>`.
+  * The history. Opening one (GET /local/sessions/<id> here) first copies what the
+    node has past `cursor`: its turns (runtime `node:<node>`, so catch_up never
+    re-tells the node its own turns) and their events, each journaled and
+    published like a turn's events here, so an open page sees them come in. A turn
+    still running there is followed (FOLLOW_EVERY) until it ends.
+  * A turn sent from here. The row's `node` already names the node and its session,
+    so runner hands it to node_run as for any chat on a node: it runs in the
+    node's own session, which the node keeps as its own chat. Its events arrive
+    here through RemoteJob; node_run._finish calls link() with the node's turn id
+    so the copy skips it. The node side lets a device do that only when it is one
+    of the owner's own devices at admin (dashboard/server.py _via_owns).
+
+Not built, on purpose:
+  * Two-way edits. Renaming, archiving or deleting a mirror changes this machine's
+    copy only; the next list refresh sets the title and archive flag back from
+    the node. A deleted one comes back too. shortcut: deleting through to the node
+    would be one more forwarded POST, left out until somebody misses it.
+  * Pictures in copied history. They stay on the node (its UPLOAD_DIR paths don't
+    resolve here); a turn run from here has its pictures copied by node_run.
+  * Search across the whole history of every mirror: only opened ones have events
+    here. shortcut: copying every chat's history up front is 896 transcripts on
+    the first machine this was built for, on every pairing.
+  * Chats the node itself runs for this machine (origin `node:<this machine>`):
+    they are this machine's chats already. Nor the node's own mirrors (`mirror:`):
+    one hop, as everything else about nodes.
+  * Telling the node that a turn came from another device. Its own Telegram (when
+    it runs a bot) may ping for it as well as this machine's. shortcut: the node's
+    runner keys its quiet on origin `node:`, and this chat's origin is its own.
+  * A guest, or a device below admin: GET /local/sessions isn't forwarded to it,
+    and the owner's chats hold their whole history. They list nothing.
+
+Everything here is best-effort: a node that doesn't answer leaves the copies as
+they were, and nothing raises into a request or a turn.
+"""
+
+from __future__ import annotations
+
+import sys
+import threading
+import time
+
+from bridge import node_client, node_trust, pubsub, store
+
+LIST_EVERY = 45.0  # seconds between asking a node for its list
+SYNC_EVERY = 2.0  # a chat's history is asked for at most this often
+FOLLOW_EVERY = 1.5  # while a turn runs there and nobody here runs one
+FOLLOW_IDLE = 6 * 3600.0  # stop following a turn that never ends
+LINKED_KEEP = 400
+
+_lock = threading.Lock()
+_listed: "dict[str, float]" = {}  # node -> when its list was last asked for
+_listing: "set[str]" = set()
+_synced: "dict[str, float]" = {}  # session -> when its history was last asked for
+_sid_locks: "dict[str, threading.Lock]" = {}
+_following: "set[str]" = set()
+_on_change = []  # callbacks: the dashboard's list cache
+
+
+def on_change(fn) -> None:
+    """Call `fn()` when the copies of a node's list changed (the dashboard drops its
+    cached list)."""
+    _on_change.append(fn)
+
+
+def _changed() -> None:
+    for fn in list(_on_change):
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            print(f"[node_mirror] on_change: {e!r}", file=sys.stderr)
+
+
+def _meta(session: "dict | None") -> dict:
+    from bridge import node_run
+
+    return node_run.meta(session)
+
+
+def mirror_of(session: "dict | None") -> str:
+    """The node a mirrored chat was copied from; "" for any other chat."""
+    origin = str((session or {}).get("origin") or "")
+    return origin[len("mirror:"):] if origin.startswith("mirror:") else ""
+
+
+# ── projects ─────────────────────────────────────────────────────────────────
+
+
+def _local_projects() -> "tuple[set[str], dict[str, str], dict[str, str]]":
+    """(this machine's project paths, path -> GitHub slug, slug -> path)."""
+    import os
+
+    from bridge import browser, config, github
+
+    paths = set(browser.list_projects())
+    slugs: "dict[str, str]" = {}
+    for p in paths:
+        try:
+            s = github.origin_slug(os.path.join(config.BASE_PATH, p.lstrip("/")))
+        except Exception:  # noqa: BLE001
+            s = None
+        if s:
+            slugs[p] = s.lower()
+    return paths, slugs, {s: p for p, s in slugs.items()}
+
+
+def map_project(node: str, rel: str, theirs: "dict[str, str]", local) -> str:
+    """This machine's key for the node's project `rel`: the project here with the
+    same GitHub remote, else the same path when neither has a remote, else the
+    node's own key `@<node>/<rel>`."""
+    paths, slugs, by_slug = local
+    rel = rel if rel.startswith("/") else "/" + rel.lstrip("~/")
+    slug = (theirs.get(rel) or "").lower()
+    if slug and slug in by_slug:
+        return by_slug[slug]
+    if not slug and rel in paths and rel not in slugs:
+        return rel
+    return f"@{node}{rel}"
+
+
+# ── the list ─────────────────────────────────────────────────────────────────
+
+
+def _nodes() -> "list[dict]":
+    return [r for r in node_trust.remotes() if r.get("id")]
+
+
+def refresh_lists(chat: int, wait: bool = False) -> None:
+    """Ask every paired node for its chats, when its last list is LIST_EVERY old.
+    In the background unless `wait`."""
+    now = time.time()
+    due = []
+    with _lock:
+        for r in _nodes():
+            nid = r["id"]
+            if nid in _listing or now - _listed.get(nid, 0) < LIST_EVERY:
+                continue
+            _listing.add(nid)
+            _listed[nid] = now
+            due.append(nid)
+    for nid in due:
+        if wait:
+            _list_one(chat, nid)
+        else:
+            threading.Thread(
+                target=_list_one, args=(chat, nid), daemon=True, name="mirror-list"
+            ).start()
+
+
+def _list_one(chat: int, node: str) -> int:
+    try:
+        return sync_list(chat, node)
+    except node_client.NodeError as e:
+        if e.status not in (0, 403):
+            print(f"[node_mirror] {node} list: {e}", file=sys.stderr)
+        return 0
+    except Exception as e:  # noqa: BLE001
+        print(f"[node_mirror] {node} list: {e!r}", file=sys.stderr)
+        return 0
+    finally:
+        with _lock:
+            _listing.discard(node)
+
+
+def sync_list(chat: int, node: str, local=None) -> int:
+    """Copy `node`'s list of chats here. Returns how many rows changed."""
+    me = node_trust.node_id()
+    got = node_client.api(node, "GET", "/local/sessions", timeout=15)
+    try:
+        theirs = dict(
+            node_client.api(node, "GET", "/local/projects", timeout=8).get("remotes")
+            or {}
+        )
+    except node_client.NodeError:
+        theirs = {}
+    local = local or _local_projects()
+    n = 0
+    for b in got.get("sessions") or []:
+        sid = str(b.get("id") or "")
+        origin = str(b.get("origin") or "")
+        if not sid or origin.startswith(("node:", "mirror:")) or b.get("parent_session"):
+            continue
+        rel = str(b.get("project") or "/")
+        project = map_project(node, rel, theirs, local)
+        have = store.get_session(sid)
+        m = _meta(have) if have else {"id": node, "project": {}, "remote": {}}
+        if have and mirror_of(have) != node:
+            continue  # a chat of this machine's own with that id: never touched
+        m["project"][node] = rel if rel.startswith("/") else "/" + rel.lstrip("~/")
+        m["remote"][node] = sid
+        mi = m.get("mirror") if isinstance(m.get("mirror"), dict) else {}
+        m["mirror"] = {"node": node, "cursor": int(mi.get("cursor") or 0),
+                       "linked": list(mi.get("linked") or []),
+                       "origin": origin or None}
+        if not have:
+            m["id"] = node
+        r = store.upsert_mirror(
+            chat, sid, project, b.get("title"), float(b.get("updated") or 0),
+            float(b.get("created") or b.get("updated") or 0), m,
+            archived=bool(b.get("archived")),
+        )
+        if r in ("new", "changed"):
+            n += 1
+    if n:
+        _changed()
+    return n
+
+
+# ── a chat's history ─────────────────────────────────────────────────────────
+
+
+def _sid_lock(sid: str) -> threading.Lock:
+    with _lock:
+        return _sid_locks.setdefault(sid, threading.Lock())
+
+
+def _busy_here(sid: str) -> bool:
+    """A turn sent from here is running: RemoteJob brings its events."""
+    from bridge import state
+
+    try:
+        return bool(state.is_running(sid))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def sync(session: dict, force: bool = False) -> int:
+    """Copy what the node added to this chat since the last look. Returns how many
+    events came in. Never raises."""
+    node = mirror_of(session)
+    if not node:
+        return 0
+    sid = session["id"]
+    now = time.time()
+    if not force and now - _synced.get(sid, 0) < SYNC_EVERY:
+        return 0
+    lock = _sid_lock(sid)
+    if not lock.acquire(timeout=0.1):
+        return 0
+    try:
+        _synced[sid] = now
+        if _busy_here(sid):
+            return 0
+        return _sync(store.get_session(sid) or session, node)
+    except node_client.NodeError as e:
+        if e.status not in (0, 403):
+            print(f"[node_mirror] {sid} history: {e}", file=sys.stderr)
+        return 0
+    except Exception as e:  # noqa: BLE001
+        print(f"[node_mirror] {sid} history: {e!r}", file=sys.stderr)
+        return 0
+    finally:
+        lock.release()
+
+
+def _sync(session: dict, node: str) -> int:
+    sid = session["id"]
+    m = _meta(session)
+    mi = m.get("mirror") if isinstance(m.get("mirror"), dict) else {}
+    cursor = int(mi.get("cursor") or 0)
+    linked = set(mi.get("linked") or [])
+    rsid = m["remote"].get(node) or sid
+    d = node_client.api(node, "GET", f"/local/sessions/{rsid}", timeout=15,
+                        query=f"cursor={cursor}")
+    # shortcut: the node's event numbering is taken to only grow. It does for a
+    # journaled chat; a chat the node had only as Claude's own file numbers its
+    # events the same way when a turn there adopts it (store.import_transcript).
+    nxt = int(d.get("next_cursor") or 0)
+    turns = [t for t in d.get("turns") or [] if t.get("id") and t["id"] not in linked]
+    store.mirror_turns(sid, f"node:{node}", turns)
+    n = 0
+    for ev in d.get("events") or []:
+        tid = ev.get("turn_id")
+        if not tid or tid in linked:
+            continue
+        clean = {k: v for k, v in ev.items() if k not in ("seq", "turn_id", "at")}
+        seq = store.append_event(sid, tid, clean)
+        pubsub.publish(f"session:{sid}", {**clean, "seq": seq})
+        n += 1
+    if nxt != cursor:
+        _save_cursor(sid, node, nxt)
+    if any(t.get("status") == "running" for t in turns):
+        _follow(sid)
+    return n
+
+
+def _save_cursor(sid: str, node: str, cursor: int) -> None:
+    s = store.get_session(sid)
+    if not s:
+        return
+    m = _meta(s)
+    mi = m.get("mirror") if isinstance(m.get("mirror"), dict) else {"node": node}
+    m["mirror"] = {**mi, "cursor": cursor}
+    store.set_node(sid, m)
+
+
+def link(session_id: str, remote_turn: "str | None") -> None:
+    """A turn sent from here ran on the node as `remote_turn`: its events are here
+    already (RemoteJob), so the copy skips it."""
+    if not remote_turn:
+        return
+    s = store.get_session(session_id)
+    if not mirror_of(s):
+        return
+    m = _meta(s)
+    mi = dict(m.get("mirror") or {})
+    linked = [x for x in (mi.get("linked") or []) if x != remote_turn] + [remote_turn]
+    mi["linked"] = linked[-LINKED_KEEP:]
+    m["mirror"] = mi
+    store.set_node(session_id, m)
+
+
+def _follow(sid: str) -> None:
+    """Keep copying a chat while a turn the node started runs there."""
+    with _lock:
+        if sid in _following:
+            return
+        _following.add(sid)
+
+    def loop():
+        start = time.time()
+        try:
+            while time.time() - start < FOLLOW_IDLE:
+                time.sleep(FOLLOW_EVERY)
+                s = store.get_session(sid)
+                if not s or _busy_here(sid):
+                    return
+                sync(s, force=True)
+                if not store.running_turn_id(sid):
+                    return
+        finally:
+            with _lock:
+                _following.discard(sid)
+
+    threading.Thread(target=loop, daemon=True, name="mirror-follow").start()

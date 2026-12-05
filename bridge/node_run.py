@@ -663,6 +663,11 @@ def _run(
             raise node_client.NodeError(
                 str(r.get("error") or "the node didn't start the turn")
             )
+        # Another machine's chat listed here (bridge/node_mirror.py): its copy must
+        # not bring this turn in a second time.
+        from bridge import node_mirror
+
+        node_mirror.link(sid, job.remote_job)
         if job.stop_asked:  # Stop pressed before the node had a job to stop
             job.send_stop()
         _follow(job)
