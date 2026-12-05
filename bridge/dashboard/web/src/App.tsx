@@ -148,7 +148,7 @@ import type { ItemView, SplitDrop } from "./components/hud/TabStrip";
 import { ITEM_DRAG, dragId, dragSays, type ItemDrag } from "./lib/itemdrag";
 import { placePane, joinable, titleHeight, closePane, detachPane, evenPair, has as inTree, hit, hostOf, layout, leaves, move as moveLeaf, remove as removeLeaf, resize as resizeSplit, setTree, splitTab, toggleFold, treeOf, type Node as SplitNode, type Rect, type Side } from "./lib/splits";
 import { SplitFrame, type PaneLabel } from "./components/hud/SplitFrame";
-import { ChatPane } from "./components/hud/ChatPane";
+import { ChatPane, type PaneChat } from "./components/hud/ChatPane";
 import { ProjectTile } from "./components/ui/ProjectTile";
 import type { Jump } from "./components/hud/ItemPanes";
 import { FileIcon } from "./lib/fileicon";
@@ -1305,6 +1305,35 @@ export function App() {
     if (!tab) return;
     changeTabs((t) => putBack(t, tab));
     showTab(tab.session);
+  }
+
+  /** The Composer of a chat in a split pane that isn't the one you're in (ChatPane): the main
+   *  one's, for that pane's session. It sends through the same send() with that session and its
+   *  own picks (force: a relevance hold would show its card in the main chat, not here), and
+   *  leaves out what belongs to the chat you work in: the ask dock, held cards, flows, file drops. */
+  function paneComposer(c: PaneChat, b: SessionBrief | undefined) {
+    const pick = agentPickers(b?.agent, b?.account, acp);
+    const say = (t: string, i: string[]) => void send(t, i, { sessionId: c.id, picks: c.picks, force: true }).then(c.kick);
+    return (
+      <Composer secondary sessionId={c.id} running={c.running} disabled={false}
+        model={c.picks.model as ModelId} models={composerModels} usage={spentUsage} effort={c.picks.effort as EffortLevel | ""}
+        perm={c.picks.perm} accounts={accounts} agentPick={pick} profile={b?.profile_id ?? ""} overrides={b?.overrides}
+        onModel={(m) => c.pick("model", m)} onEffort={(e) => c.pick("effort", e)} onPerm={(p) => c.pick("permission_mode", p)}
+        ponytail={ponytail} onPonytail={setPonytail} showPonytail={false}
+        draft={drafts[c.id] ?? ""} onDraft={(t) => setDrafts((d) => (t ? { ...d, [c.id]: t } : omit(d, c.id)))}
+        images={trays[c.id] || NO_FILES} onImages={setTray}
+        contextTokens={b?.ctx_tokens ?? undefined} contextWindow={b?.ctx_window}
+        onSend={(t, i) => say(t, i)}
+        onSteer={(t, i) => void c.queue.steer(t, i).then((ok) => { if (!ok) say(t, i); })}
+        onStop={() => { if (c.activeId) void api.interrupt(c.activeId).then(c.kick, () => {}); }}
+        onCompact={(instr) => say(instr ? `/compact ${instr}` : "/compact", [])}
+        queued={c.queue.queued.map((q) => ({ id: q.id, text: q.text }))}
+        paused={c.queue.paused} onTogglePause={c.queue.togglePause} onCancelQueued={(id) => c.queue.remove(id)}
+        // No PROFILE chip in a pane (profiles left out): switching provider is a dialog of the main chat's.
+        onProfile={() => {}}
+        project={b?.project} onAccounts={loadAccounts} helper={!!b?.parent_session}
+        placeholder={b?.parent_session ? `message ${b.title || "this helper"}…` : `message ${b?.title || "this chat"}…`} />
+    );
   }
 
   // The native app mirrors the page title into the window's (and so ⌘-Tab and
@@ -4406,12 +4435,13 @@ export function App() {
                     }} />
                 </Suspense>
               )}
-              {/* The other chats of a split: each its own transcript and a small composer (ChatPane). */}
+              {/* The other chats of a split: each its own transcript and the same Composer, for its own session (ChatPane). */}
               {tree && splitIds.filter((id) => !isItem(id) && id !== sessionId).map((id) => {
                 const at = paneBox(id);
+                const b = briefOf(id) ?? undefined;
                 return at ? (
                   <div key={id} className="mtab-pane" data-kind="chat" data-split="" style={at}>
-                    <ChatPane id={id} project={briefOf(id)?.project} hud={settings} />
+                    <ChatPane id={id} project={b?.project} hud={settings} brief={b} composer={(c) => paneComposer(c, b)} />
                   </div>
                 ) : null;
               })}

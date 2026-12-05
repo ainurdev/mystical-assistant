@@ -210,13 +210,17 @@ def _load_problem(chat: dict, agent: str, account: str, adding: int = 1) -> "str
     cfg = config_for(chat)
     members = store.members_of(chat["id"])
     busy = [m for m in members if _running(m["id"])]
+    # Each says the limit, what runs and what was asked: "already runs 0, the most it may carry"
+    # once read as a limit of 0 when the call asked for 4 at once against a limit of 3.
     if len(busy) + adding > cfg["max_agents"]:
-        return (f"This chat allows {cfg['max_agents']} agents at once and {len(busy)} are running. "
-                "Wait for one to finish, or ask the user to raise the limit in the model picker.")
+        return (f"This chat allows {cfg['max_agents']} agent{'' if cfg['max_agents'] == 1 else 's'} at once; {len(busy)} running, and this "
+                f"asks for {adding} more. Start fewer at a time, wait for one to finish, or ask the "
+                "user to raise the limit in the model picker.")
     same = [m for m in busy if _agent_account(m, None) == (agent, account)]
     if len(same) + adding > cfg["per_account"]:
-        return (f"{handoff.label(agent)} on this account already runs {len(same)} helpers, the most "
-                "one login may carry here. Use another profile, or wait.")
+        return (f"{handoff.label(agent)} on this account may run {cfg['per_account']} helper{'' if cfg['per_account'] == 1 else 's'} at once; "
+                f"{len(same)} running, and this asks for {adding} more. Start fewer at a time, use "
+                "another profile for the rest, or ask the user to raise the limit in the model picker.")
     return None
 
 

@@ -1,8 +1,11 @@
 /* A chat in a split pane that isn't the one you're working in (lib/splits). The
- * chat you focus is the Main area's own (Terminal, with the full composer and
- * everything wired to App); every other chat in the tab is this: its transcript,
- * read on its own, and a small composer that steers its running turn or queues
- * the message behind it, as the queue's STEER does.
+ * chat you focus is the Main area's own (Terminal, wired to App); every other
+ * chat in the tab is this: its transcript, read on its own, and the same
+ * Composer under it, for its own session (App builds it: `composer`). The pane
+ * holds what is that session's alone and live: whether a turn runs, its queue,
+ * and its model / mode / effort picks, which it saves to the session as the
+ * main chat does (api.setRunSettings). A Composer here is `secondary`: it never
+ * takes the focus or the window's typed letters from the main one.
  *
  * It reads the same route App does (/local/sessions/:id: a tail on the first
  * read, then deltas from a cursor, merged by chat.mergeDelta), on its own
@@ -10,21 +13,41 @@
  * in the query's meta, and two observers of one key would share it. Every
  * 1.5 s while a turn runs, every 6 s otherwise, nothing while the page is
  * hidden. A question or permission waiting is answered from here too. */
-import { useEffect, useRef, useState } from "react";
-import { api, req, type Transcript as Read } from "../../api";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { api, req, type SessionBrief, type Transcript as Read } from "../../api";
+import { useSessionQueue } from "../design/useSessionQueue";
 import { activeOf, mergeDelta, type Turn } from "../../chat";
 import { urlOf } from "../../lib/queries";
 import type { HudSettings } from "../../lib/theme";
 import { ChatImagesScope } from "../../lib/chatimages";
 import { Transcript } from "../Transcript";
+import { ChatChromeContext } from "../../lib/chatchrome";
+import { ProjectTile } from "../ui/ProjectTile";
+import { projectName } from "../../lib/surfaces";
+import { hairline } from "../../lib/shell";
 
 const TAIL = 6;
 
-export function ChatPane({ id, project, hud }: { id: string; project?: string | null; hud?: HudSettings }) {
+/** What a pane's Composer needs that only the pane knows (App's `composer` builds the rest). */
+export type PaneChat = {
+  id: string;
+  running: boolean;
+  /** The running turn's id: Stop interrupts it. */
+  activeId: string | null;
+  queue: ReturnType<typeof useSessionQueue>;
+  picks: { model: string; perm: string; effort: string };
+  /** A model / mode / effort pick, shown at once and saved to the session. */
+  pick: (half: "model" | "permission_mode" | "effort", value: string) => void;
+  /** Read the chat again now (after a send, a stop). */
+  kick: () => void;
+};
+
+export function ChatPane({ id, project, hud, brief, composer }: {
+  id: string; project?: string | null; hud?: HudSettings; brief?: SessionBrief;
+  composer: (c: PaneChat) => ReactNode;
+}) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [err, setErr] = useState("");
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
   // The first read came back: an empty transcript from here on is an empty chat, not one still loading.
   const [read, setRead] = useState(false);
   const cursor = useRef(0);
@@ -71,20 +94,35 @@ export function ChatPane({ id, project, hud }: { id: string; project?: string | 
     if (!active) return;
     void api.respond(active.id, { request_id: requestId, ...opts } as Parameters<typeof api.respond>[1]).then(() => kick.current(), () => {});
   };
-  const send = async () => {
-    const t = text.trim();
-    if (!t || busy) return;
-    setBusy(true);
-    try {
-      // Into the running turn when there is one, else behind it in the queue.
-      await api.queueOp("steer", { session_id: id, text: t }).catch(() =>
-        api.queueEnqueue({ session_id: id, text: t, prompt: t, surface: "dashboard" }));
-      setText("");
-      atEnd.current = true;
-      kick.current();
-    } catch (e) { setErr(e instanceof Error ? e.message : "Couldn't send it."); }
-    finally { setBusy(false); }
+  const queue = useSessionQueue(id);
+  // The session's own picks, as the bridge has them; a pick here shows at once.
+  const [picks, setPicks] = useState({ model: brief?.model ?? "", perm: brief?.permission_mode ?? "", effort: brief?.effort ?? "" });
+  useEffect(() => {
+    setPicks({ model: brief?.model ?? "", perm: brief?.permission_mode ?? "", effort: brief?.effort ?? "" });
+  }, [id, brief?.model, brief?.permission_mode, brief?.effort]);
+  const pick: PaneChat["pick"] = (half, value) => {
+    const next = { ...picks, ...(half === "model" ? { model: value } : half === "permission_mode" ? { perm: value } : { effort: value }) };
+    setPicks(next);
+    void api.setRunSettings(id, { model: next.model, permission_mode: next.perm || undefined, effort: next.effort, pick: half })
+      .then((r) => { if (half === "effort" && r.effort !== undefined) setPicks((p) => ({ ...p, effort: r.effort ?? "" })); })
+      .catch(() => {});
   };
+  const sent = () => { atEnd.current = true; kick.current(); };
+  const compact = hud?.layout === "compact";
+  // One line, as the main chat's nameplate is in the COMPACT layout: tile, title, branch.
+  const plate = (
+    <div className="nameplate" style={{ display: "flex", alignItems: "center", gap: 8, flex: "0 1 auto", minWidth: 0 }}
+      data-ctx-type={brief?.parent_session ? undefined : "session"} data-ctx-id={brief?.parent_session ? undefined : id} data-ctx-label={brief?.title || undefined}>
+      {project && <span title={projectName(project)} style={{ display: "inline-flex", flex: "none" }}><ProjectTile project={project} /></span>}
+      <span className="np-title" style={{ fontSize: "var(--t13)", lineHeight: "16px", letterSpacing: ".3px", color: "var(--txb)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
+        {brief?.title || (brief?.parent_session ? "helper" : "new session")}
+      </span>
+      {brief?.branch && <>
+        <span className="np-sep" style={hairline(9)} />
+        <span className="np-branch" style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--mono)", fontSize: "var(--t9)", color: "var(--purple-d)" }}>⎇ {brief.branch}</span>
+      </>}
+    </div>
+  );
 
   return (
     <ChatImagesScope session={id} project={project ?? undefined}>
@@ -98,12 +136,13 @@ export function ChatPane({ id, project, hud }: { id: string; project?: string | 
           {!err && !read ? <p className="cpane-note">Reading the chat…</p> : null}
           <Transcript turns={turns} activeId={active?.id ?? null} onRespond={respond} hud={hud} sessionKey={id} project={project} />
         </div>
-        <form className="cpane-ask" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-          <textarea rows={1} value={text} placeholder={running ? "Steer this turn…" : "Message this chat…"} aria-label="Message this chat"
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-          <button type="submit" className="cpane-send" disabled={!text.trim() || busy}>{running ? "Steer" : "Send"}</button>
-        </form>
+        <div className="cpane-composer">
+          {/* The COMPACT layout heads the composer with its chat's name, as the main chat's does (Terminal's nameplate);
+              right-click on it is the session's menu (data-ctx-*). */}
+          <ChatChromeContext.Provider value={{ compact, lead: compact ? plate : null, sendKey: hud?.sendKey ?? "enter" }}>
+            {composer({ id, running, activeId: active?.id ?? null, queue, picks, pick, kick: sent })}
+          </ChatChromeContext.Provider>
+        </div>
       </div>
     </ChatImagesScope>
   );

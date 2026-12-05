@@ -730,8 +730,11 @@ export function Composer({
   draft, onDraft, images, onImages, contextTokens, contextWindow, onModel, onEffort, onSend, onSteer, onStop, onCompact, autocompact, onAutocompact,
   queued, onCancelQueued, onEjectQueued, onSteerQueued, project, onOpenMap, paused, onTogglePause, pills, fileSink, placeholder,
   dock, ask, bg = 0, onAccounts, routing, routeCtx, helper, onRouteFresh, flowQueued, smartZone, flowChip, runningFlow = null, designPack, onFlow, multi, git, lastCheck, words,
-  node = "", nodes, onNode,
+  node = "", nodes, onNode, secondary = false,
 }: {
+  /** A chat in a split pane other than the one you work in (ChatPane): it doesn't take the
+   *  focus when it mounts, nor the window's typed letters or ask:focus — the main composer does. */
+  secondary?: boolean;
   /** The machine this chat's next turn runs on ("" = this one; bridge/node_run.py), the
    *  machines that have its project (this one first), and the pick. Fewer than two: no row. */
   node?: string;
@@ -923,14 +926,16 @@ export function Composer({
   }, [injectNonce]);
 
   useEffect(() => {
+    if (secondary) return;
     const f = () => taRef.current?.focus();
     window.addEventListener("ask:focus", f);
     return () => window.removeEventListener("ask:focus", f);
-  }, []);
+  }, [secondary]);
 
   // A letter typed with nothing else to take it (App): it starts your message
   // here. The first composer to answer takes it, so two on screen don't both type.
   useEffect(() => {
+    if (secondary) return;
     const f = (e: Event) => {
       if (e.defaultPrevented || !taRef.current) return;
       e.preventDefault();
@@ -938,12 +943,12 @@ export function Composer({
     };
     window.addEventListener("hud:type", f);
     return () => window.removeEventListener("hud:type", f);
-  }, []);
+  }, [secondary]);
 
   // Focus the command line whenever a session is opened or switched (and on
   // first mount) so you can start typing immediately without clicking in.
   useEffect(() => {
-    taRef.current?.focus();
+    if (!secondary) taRef.current?.focus();
     setEmbedErr(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);

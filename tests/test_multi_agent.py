@@ -421,14 +421,14 @@ def test_limits_apply_live(tmp_path, on, monkeypatch):
     _, why = channel.plan_tasks(
         store.get_session(s["id"]), [{"brief": "a"}, {"brief": "b"}]
     )
-    assert "allows 1" in why
+    assert "allows 1 agent at once; 0 running, and this asks for 2 more" in why
     with pytest.raises(ValueError):
         channel.set_config(s, {"max_agents": 0})
     channel.set_config(s, {"max_agents": 9, "per_account": 1})
     _, why = channel.plan_tasks(
         store.get_session(s["id"]), [{"brief": "a"}, {"brief": "b"}]
     )
-    assert "login may carry" in why
+    assert "may run 1 helper at once; 0 running, and this asks for 2 more" in why
 
 
 class _CardJob:
