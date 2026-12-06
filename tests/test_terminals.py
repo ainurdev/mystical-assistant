@@ -398,6 +398,38 @@ class Client:
                     return bytes(out), texts, None
 
 
+def test_the_dashboards_socket_upgrade_is_one_webkit_takes(tmp_path, monkeypatch):
+    """The dashboard's own server speaks HTTP/1.0, and WebKit (the Linux window's
+    WebKitGTK, Safari) drops a websocket whose 101 says HTTP/1.0 (close 1006), where
+    Chrome takes it: the upgrade answers HTTP/1.1, and the shell's output follows."""
+    from http.server import ThreadingHTTPServer
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), dash.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    host = f"127.0.0.1:{srv.server_address[1]}"
+    monkeypatch.setattr(dash, "_HOSTS", {host})
+    monkeypatch.setattr(dash, "_ORIGINS", {f"http://{host}"})
+    tid = terminals.create(str(tmp_path))["id"]
+    s = socket.create_connection(("127.0.0.1", srv.server_address[1]), timeout=5)
+    try:
+        s.sendall((f"GET /local/ws/terminal?id={tid}&token={config.DASH_TOKEN} HTTP/1.1\r\nHost: {host}\r\n"
+                   f"Origin: http://{host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += s.recv(1)
+        assert head.startswith(b"HTTP/1.1 101 "), head.split(b"\r\n")[0]
+        terminals.write(tid, b"echo up-$((3+4))\n")
+        got = bytearray()
+        end = time.time() + 10
+        while b"up-7" not in got and time.time() < end:
+            got += s.recv(4096)
+        assert b"up-7" in got, bytes(got)
+    finally:
+        s.close()
+        srv.shutdown()
+        srv.server_close()
+
+
 def _served(tid, replay=True, via=None):
     a, b = socket.socketpair()
     th = threading.Thread(target=term_stream.serve, args=(tid, b.makefile("rb"), b),

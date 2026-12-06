@@ -3289,6 +3289,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "missing key"}, 400)
 
         self.close_connection = True
+        # This server speaks HTTP/1.0, and WebKit (the Linux window's WebKitGTK, Safari)
+        # drops a websocket whose 101 says so (close 1006); Chrome doesn't mind.
+        self.protocol_version = "HTTP/1.1"
         self.send_response(101)
         self.send_header("Upgrade", "websocket")
         self.send_header("Connection", "Upgrade")
