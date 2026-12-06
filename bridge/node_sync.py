@@ -208,6 +208,28 @@ def snapshot(root: str) -> dict:
     return {**st, "snap": snap}
 
 
+PATCH_MAX = 8 * 1024 * 1024
+
+
+def patch(root: str, base: str = "") -> dict:
+    """The work in `root` as one binary patch against `base` (a commit it has; default its
+    HEAD): commits made since and uncommitted files, untracked ones included, ignored ones
+    left out. Built from status()'s tree, so nothing there is touched. For a helper on this
+    machine whose changes the machine that started it reviews (bridge/node_helpers.py)."""
+    with _lock:
+        _status_cache.pop(root, None)
+    st = status(root)
+    if not st.get("git"):
+        raise SyncError("That folder isn't a git repo with a commit.")
+    frm = base if base and _git(root, "cat-file", "-e", f"{base}^{{commit}}", timeout=10)[0] == 0 else st["head"]
+    text = _ok(root, "diff", "--binary", frm, st["tree"], timeout=300)
+    if len(text.encode()) > PATCH_MAX:
+        raise SyncError(f"The changes are over {PATCH_MAX // (1024 * 1024)} MB as a patch.")
+    stat = _ok(root, "diff", "--shortstat", frm, st["tree"]).strip()
+    names = _ok(root, "diff", "--stat=200", frm, st["tree"]).strip()
+    return {"patch": text, "stat": stat, "files": names, "base": frm, "head": st["head"], "branch": st.get("branch") or ""}
+
+
 _bundles: "dict[str, tuple[float, str]]" = {}
 
 
@@ -312,6 +334,8 @@ def serve(sub: str, qs: dict, cwd_of) -> "tuple[object, int, str]":
             return bundle(root, one("snap"), [h for h in one("have").split(",") if h]), 200, ""
         if sub == "manifest":
             return manifest(root), 200, ""
+        if sub == "patch":
+            return patch(root, one("base")), 200, ""
         if sub == "blob":
             data = blob(root, one("path"), int(one("offset") or 0))
             return (data, 200, "application/octet-stream") if data is not None else ({"error": "not found"}, 404, "")

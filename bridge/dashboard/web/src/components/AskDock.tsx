@@ -556,8 +556,9 @@ function PermissionDock({ d, draft, setDraft, files, onRespond, onSteer, bind }:
   const mcp = d.tool.startsWith("mcp__") ? mcpParts(d.tool) : null;
   const plan = d.tool === "ExitPlanMode";
   const bash = d.tool === "Bash";
-  // Mystical's own card for a delegate call (bridge/gateway.py): what it would start.
-  const helpers = d.tool === "delegate";
+  // Mystical's own card for a delegate or spawn_on_node call (bridge/gateway.py): what it would start.
+  const away = d.tool === "spawn_on_node";
+  const helpers = d.tool === "delegate" || away;
   async function answer(behavior: "allow" | "deny", note = "", scope?: AllowScope) {
     if (sending) return;
     setSending(scope ?? behavior);
@@ -593,7 +594,7 @@ function PermissionDock({ d, draft, setDraft, files, onRespond, onSteer, bind }:
     return true;
   });
 
-  const topic = bash ? "Bash" : plan ? "ready to build" : helpers ? "helpers" : mcp ? `${mcp.server} · ${mcp.tool}` : d.tool;
+  const topic = bash ? "Bash" : plan ? "ready to build" : helpers ? (away ? "helpers on another machine" : "helpers") : mcp ? `${mcp.server} · ${mcp.tool}` : d.tool;
   return (
     <>
       <Head icon={plan ? <ListChecks size={13} strokeWidth={2.2} /> : mcp ? <Plug size={13} strokeWidth={2.2} /> : <SquareTerminal size={13} strokeWidth={2.2} />}
@@ -638,7 +639,8 @@ function PermissionDock({ d, draft, setDraft, files, onRespond, onSteer, bind }:
           </button>
           {(d.scopes ?? []).map((sc) => (
             <button key={sc} type="button" className="ad-btn" disabled={!!sending} onClick={() => void answer("allow", "", sc)}
-              title={sc === "turn" ? "Allow this and every later one until this turn ends" : "Allow this and stop asking in this chat"}>
+              title={sc === "turn" ? "Allow this and every later one until this turn ends"
+                : away ? "Allow this machine and stop asking in this chat; other chats and machines still ask" : "Allow this and stop asking in this chat"}>
               {sending === sc ? <Spinner className="h-3 w-3 border" /> : <Check size={13} strokeWidth={2.6} aria-hidden />}
               {SCOPE_WORD[sc]}
             </button>

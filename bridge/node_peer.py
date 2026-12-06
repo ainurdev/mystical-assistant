@@ -53,7 +53,7 @@ SMALL_BODY = 16 * 1024  # pairing's nonce and proof, or an unsigned request
 _RUN = [
     (
         "GET",
-        r"projects|state|run/[0-9a-f]{8,64}|attachment|profiles|acp/agents",
+        r"projects|state|run/[0-9a-f]{8,64}|attachment|profiles|acp/agents|sysinfo",
     ),
     ("POST", r"run|run/[0-9a-f]{8,64}/(respond|interrupt)|sessions"),
 ]
@@ -61,7 +61,7 @@ _WORK = [
     (
         "GET",
         r"(files|complete|git|github)(/.*)?|sessions(/.*)?|terminals|servers|logs|shell"
-        r"|sync/(status|snapshot|bundle|part|manifest|blob)",
+        r"|sync/(status|snapshot|bundle|part|manifest|blob|patch)",
     ),
     (
         "POST",

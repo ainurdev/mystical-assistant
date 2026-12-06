@@ -643,7 +643,12 @@ def _run(
 
 def _new_remote_session(job, sid: str, project: str) -> str:
     """The node's own session for this chat, made there and remembered here."""
-    r = node_client.api(job.node, "POST", "/local/sessions", {"project": project})
+    body = {"project": project}
+    # A helper's own folder there (bridge/node_helpers.py): a worktree the node made for it.
+    cwd = (meta(store.get_session(sid)).get("cwd") or {}).get(job.node)
+    if isinstance(cwd, str) and cwd:
+        body["cwd"] = cwd
+    r = node_client.api(job.node, "POST", "/local/sessions", body)
     rsid = ((r.get("session") or {}).get("id")) or None
     if not rsid:
         raise node_client.NodeError("the node didn't make a session for this chat")
@@ -812,5 +817,10 @@ def _finish(job, runner) -> None:
     except Exception:  # noqa: BLE001 — never let the queue break a run
         pass
     job.exited.set()
+    # A helper's turn reports to its chat, and the chat's waiting messages go out, as a
+    # turn here does (runner._multi_agent_turn_end). Its own thread: it can start a turn.
+    from bridge import channel
+
+    threading.Thread(target=channel.on_turn_end, args=(job,), daemon=True).start()
     if not job.interrupted:
         threading.Thread(target=runner._announce_end, args=(job,), daemon=True).start()
