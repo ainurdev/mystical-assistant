@@ -42,7 +42,7 @@ import {
 } from "./api";
 import { modelOptions, latestPerFamily, runPicks, snapModel, DEFAULT_SLOT, loginUsage, spendingSlot, chipWindow, loginWindows } from "./models";
 import type { ProfilesInfo } from "./lib/profiles";
-import { agentLabel, agentPickers, NO_PICKS, sendPicks, setAgentLabels, setMachineNames } from "./lib/agents";
+import { agentLabel, agentPickers, NO_PICKS, sendPicks, setAgentLabels, machineName, setMachineNames } from "./lib/agents";
 import { latestActivity } from "./lib/multi";
 import { multi, useExperimental, useHelperBrief, useTreeWant, type HandoffPreview } from "./lib/multistore";
 import { OPEN_SUBAGENT, type OpenSubagent } from "./lib/multiopen";
@@ -147,6 +147,7 @@ import { AutomationsPanel } from "./components/AutomationsPanel";
 import { WorkPanel } from "./components/WorkPanel";
 import { codeWords } from "./lib/completewords";
 import { DocsPanel } from "./components/DocsPanel";
+import { SyncCard } from "./components/SyncCard";
 import { OPEN_ITEM, fileLabel, isItem, itemId, itemOf, type Item, type OpenItem } from "./lib/itemtabs";
 import type { ItemView, SplitDrop } from "./components/hud/TabStrip";
 import { ITEM_DRAG, dragId, dragSays, type ItemDrag } from "./lib/itemdrag";
@@ -4458,6 +4459,13 @@ export function App() {
                     ) : (
                     <>
                     {sessionId && <TicketMapCard key={sessionId} sessionId={selected?.ticket_of ?? sessionId} except={selected?.ticket_of ? sessionId : undefined} status={statusMap} onOpenSession={(id) => openSession(id)} />}
+                    {/* A chat whose work is on another machine: that work, brought here to try (bridge/node_sync.py). */}
+                    {selected?.node && selected.node_project && (
+                      <SyncCard key={selected.id} node={selected.node} nodeName={machineName(selected.node)}
+                        project={selected.node_project} session={selected.node_session}
+                        onOpen={(project, branch) => void api.createSession(project, undefined, undefined, branch)
+                          .then((r) => openSession(r.session.id), (e: Error) => notify("error", e.message))} />
+                    )}
                     <Composer
                       words={chatWords}
                       pills={

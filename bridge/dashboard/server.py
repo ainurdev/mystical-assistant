@@ -937,6 +937,20 @@ class Handler(BaseHTTPRequestHandler):
                 page = node_content.mark_transcript(page, node_mirror.mirror_of(s))
             # savers: the trials this session drew the saver in (its prompts' tag)
             return self._json({**page, "savers": savers.arms_for(sid)})
+        if path.startswith("/local/sync/"):
+            # The work in a project here, for a paired device that syncs it to itself
+            # (bridge/node_sync.py). Reads only; a chat's own checkout only when that
+            # device may read the chat.
+            from bridge import node_sync
+            via = _via(self)
+
+            def cwd_of(sid):
+                s = store.get_session(sid)
+                return s.get("cwd") if s and _via_owns(via, sid) else None
+            got, code, ctype = node_sync.serve(path[len("/local/sync/"):], qs, cwd_of)
+            if isinstance(got, bytes):
+                return self._send(got, code, ctype)
+            return self._json(got, code)
         if path == "/local/attachment":
             p = qs.get("path", [""])[0]
             if (via := _via(self)) and not _via_owns_upload(via, p):
@@ -2965,6 +2979,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(node_api.projects())
         rest = path[len("/local/nodes/"):]
         nid, _, after = rest.partition("/")
+        if after.startswith("sync/"):
+            # That node's uncommitted work, brought here to try (bridge/node_sync.py).
+            if via:   # one hop
+                return self._json({"error": "not through another node"}, 403)
+            from bridge import node_sync
+            b = body or {}
+            one = lambda k: (qs.get(k) or [""])[0] if method == "GET" else str(b.get(k) or "")  # noqa: E731
+            try:
+                if method == "GET" and after == "sync/plan":
+                    return self._json(node_sync.plan(nid, one("project"), one("session")))
+                if method == "POST" and after == "sync/start":
+                    return self._json(node_sync.start(nid, one("project"), one("session"), one("action")))
+                if method == "POST" and after == "sync/undo":
+                    return self._json(node_sync.undo(nid, one("project")))
+                if method == "POST" and after == "sync/remove":
+                    return self._json(node_sync.remove(nid, one("project")))
+            except node_sync.SyncError as e:
+                return self._json({"error": str(e)}, 400)
+            except node_client.NodeError as e:
+                return self._json({"error": str(e), "offline": True}, 502 if not e.status else e.status)
+            return self._json({"error": "not found"}, 404)
         if method == "GET" and after.startswith("image/") and not via:
             # A node's project logo or workspace picture, drawn here (node_api.image).
             sub = after[len("image/"):]

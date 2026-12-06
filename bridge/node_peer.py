@@ -13,7 +13,7 @@ TLS and the signature are what hold the line meanwhile.
 What a paired device can reach is the node's own dashboard API, forwarded to
 127.0.0.1 with the dashboard's token, and only the paths its level allows
 (ALLOW below): "run" starts and follows turns, "work" adds the project's files,
-git, terminals and dev servers, "admin" everything (settings and accounts
+git, terminals, dev servers and the reads a sync of its work needs (node_sync.py), "admin" everything (settings and accounts
 included). The dashboard's other own-token routes (gateway, hook, run API) and
 its streams are never forwarded. The forwarded request carries
 X-Mystical-Via-Node, which only this process can put there (the dashboard listens
@@ -60,7 +60,8 @@ _RUN = [
 _WORK = [
     (
         "GET",
-        r"(files|complete|git|github)(/.*)?|sessions(/.*)?|terminals|servers|logs|shell",
+        r"(files|complete|git|github)(/.*)?|sessions(/.*)?|terminals|servers|logs|shell"
+        r"|sync/(status|snapshot|bundle|part|manifest|blob)",
     ),
     (
         "POST",
