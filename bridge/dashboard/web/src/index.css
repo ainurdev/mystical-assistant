@@ -9714,3 +9714,8 @@ html[data-itemdrag], html[data-itemdrag] * { cursor: grabbing !important; user-s
 .cpane-note { margin: 12px 4px; color: var(--txd); font: 400 var(--t11, 11px)/1.5 var(--ui-font, inherit); }
 /* a pane's Composer: the main chat's (Composer), inset as the main chat's is */
 .cpane-composer { flex: none; min-width: 0; padding: 0 10px 10px; }
+
+/* The new-session screen (components/FreshLaunch): a task row lights on hover like a sidebar row. */
+.fl-task:hover, .fl-task:focus-visible { background: color-mix(in srgb, var(--acc) 9%, transparent) !important; outline: none; }
+.fl-task:hover > span:nth-child(2) { color: var(--txb); }
+.fl button:disabled[aria-pressed="true"] { opacity: 1; }

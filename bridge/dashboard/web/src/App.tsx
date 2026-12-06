@@ -55,6 +55,7 @@ import { SwitchDialog } from "./components/SwitchDialog";
 import { activeOf, mergeDelta, type Turn } from "./chat";
 import { ckId, turnRows } from "./lib/checkpoints";
 import { cachedChat, keepChat } from "./lib/chatcache";
+import type { Launch, LaunchTask } from "./components/FreshLaunch";
 import type { TranscriptNav } from "./components/Transcript";
 import { useTelemetry } from "./lib/telemetry";
 import { isJob, jobGroup, JOBS_NAME, JOBS_REL, oneShot } from "./lib/jobs";
@@ -3762,6 +3763,29 @@ export function App() {
       notify("error", (e as Error).message);
     }
   };
+  // The new-session screen's setup rows (components/FreshLaunch): the machine, the checkout,
+  // and the project's open tasks to start from. Only an empty chat is ever on that screen, so
+  // moving it to another worktree has nothing to rewrite.
+  const freshLaunch: Launch | undefined = selected ? {
+    machines: nodeChoices ? { choices: nodeChoices, current: sessionNode, onPick: (id) => void pickNode(id) } : undefined,
+    checkout: sessionNode || isRemoteProject(selected.project) ? undefined : {
+      onPick: async (branch) => {
+        await api.relocateSession(selected.id, selected.project, branch);
+        await loadSessions();
+      },
+      onNew: async (branch) => {
+        const wt = await api.worktreeAdd(selected.project, branch, undefined, true);
+        if (!wt.ok) throw new Error(wt.output?.trim() || "git refused the worktree");
+        await api.relocateSession(selected.id, selected.project, wt.branch || branch);
+        await loadSessions();
+      },
+    },
+    tasks: multiOn ? {
+      items: ((workQ.data as { items?: LaunchTask[] } | undefined)?.items ?? []),
+      onDraft: (text) => feed([text]),
+      onOpenList: () => patchSettings({ rightTab: "work", rightOpen: true }),
+    } : undefined,
+  } : undefined;
   const modelOpts = useMemo(
     () => modelOptions(sessionNode ? nodeStateQ.data?.models ?? state?.models : state?.models),
     [state?.models, sessionNode, nodeStateQ.data?.models],
@@ -4491,7 +4515,8 @@ export function App() {
                 // The fresh screen's LOCAL rows open their session; a starter goes in
                 // front of the draft and focuses the box — it never sends.
                 freshLocal={{ sessions, status: statusMap, done: doneIds, onOpen: openSession,
-                              onStart: (clause, open) => feed([startWith(clause, open, draft)]) }}
+                              onStart: (clause, open) => feed([startWith(clause, open, draft)]),
+                              launch: freshLaunch }}
                 liveTurns={liveTurns.current}
                 trailingWorking={openWorking && !running} loading={loadingSession || !booted} hud={settings}
                 boot={boot}

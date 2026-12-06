@@ -25,6 +25,7 @@ import type { OpenFile } from "../Markdown";
 import { HistoryView } from "../HistoryView";
 import { NextView } from "../NextView";
 import { FreshPanel, type FreshLocal } from "../FreshPanel";
+import { FreshLaunch } from "../FreshLaunch";
 import { ViewTabs, type View } from "./ViewTabs";
 import { ScrollRail } from "./Checkpoints";
 import { PrChip } from "./PrChip";
@@ -49,17 +50,6 @@ const ISLE_EDGE = ISLE_TOP + 40 + 2;
  *  `scroll-mt-[86px]` on the transcript's anchors (RunStream's: 94) clears. */
 const PEEK_H = 28;
 
-const FRESH_QUOTES = [
-  "the prompt is blank, the potential is not.",
-  "speak, and I shall translate intent into diffs.",
-  "idle, but never asleep — what shall we ship?",
-  "every great commit starts with an empty line.",
-  "no tasks queued; the oracle grows restless.",
-  "feed me an error and watch the sparks fly.",
-  "a quiet terminal is a dangerous thing. let us fix that.",
-  "ready to conjure — name your bug.",
-];
-
 function basename(rel: string | null | undefined): string | null {
   if (!rel) return null;
   const clean = rel.replace(/\/+$/, "");
@@ -67,43 +57,9 @@ function basename(rel: string | null | undefined): string | null {
   return projectName(clean);
 }
 
-// The assistant's idle expressions. Eyes + mouth are simple glowing primitives;
-// faces are crossfaded (not morphed) so any shape pairs read smoothly.
-const FACE_TEAL = "var(--acc)";
-const EYE_GLOW = "0 0 8px var(--acc)";
-type EyeV = "open" | "round" | "line" | "happy";
-type MouthV = "smile" | "grin" | "flat" | "o";
-
-function Eye({ v }: { v: EyeV }) {
-  if (v === "happy") // an upward ∩ arc — a content squint
-    return <span style={{ width: 13, height: 7, border: `2px solid ${FACE_TEAL}`, borderBottom: 0, borderRadius: "11px 11px 0 0", boxShadow: EYE_GLOW }} />;
-  if (v === "line")
-    return <span style={{ width: 12, height: 3, borderRadius: 3, background: FACE_TEAL, boxShadow: EYE_GLOW }} />;
-  if (v === "round")
-    return <span className="still-scene" style={{ width: 12, height: 12, borderRadius: "50%", background: FACE_TEAL, boxShadow: EYE_GLOW, animation: "eyeblink 5s infinite" }} />;
-  return <span className="still-scene" style={{ width: 9, height: 13, borderRadius: 3, background: FACE_TEAL, boxShadow: EYE_GLOW, animation: "eyeblink 5s infinite" }} />;
-}
-function Mouth({ v }: { v: MouthV }) {
-  if (v === "o")
-    return <span style={{ width: 9, height: 9, border: `2px solid ${FACE_TEAL}`, borderRadius: "50%", opacity: 0.9 }} />;
-  if (v === "flat")
-    return <span style={{ width: 16, height: 2, borderRadius: 2, background: FACE_TEAL, opacity: 0.75 }} />;
-  if (v === "grin")
-    return <span style={{ width: 26, height: 13, border: `2px solid ${FACE_TEAL}`, borderTop: 0, borderRadius: "0 0 16px 16px", opacity: 0.9 }} />;
-  return <span style={{ width: 22, height: 10, border: `2px solid ${FACE_TEAL}`, borderTop: 0, borderRadius: "0 0 14px 14px", opacity: 0.85 }} />;
-}
-const FACES: { eyeL: EyeV; eyeR: EyeV; mouth: MouthV }[] = [
-  { eyeL: "open", eyeR: "open", mouth: "smile" },   // friendly
-  { eyeL: "happy", eyeR: "happy", mouth: "grin" },  // delighted
-  { eyeL: "round", eyeR: "round", mouth: "o" },     // curious
-  { eyeL: "line", eyeR: "line", mouth: "flat" },    // calm
-  { eyeL: "open", eyeR: "line", mouth: "smile" },   // a wink
-];
-
-/** The empty-session intro: the mystical assistant face, a rotating quote and
- *  a blinking "awaiting your command" caret, then FreshPanel — where the
- *  project stands and what is open off its default branch. Mounted whenever a
- *  project is known; unlike the strips it replaced, it does not wait on an AI switch. */
+/** The empty-session screen (FreshLaunch): the project, where its turns run, the
+ *  checkout, tasks to start from, then FreshPanel — where the project stands and
+ *  what is open off its default branch. Mounted whenever a project is known. */
 function FreshState({ project, branch, run, onOpenRun, local, step, leaving, onLeft }: {
   project: string | null;
   branch?: string | null;
@@ -116,70 +72,14 @@ function FreshState({ project, branch, run, onOpenRun, local, step, leaving, onL
   leaving?: boolean;
   onLeft?: () => void;
 }) {
-  const [qi, setQi] = useState(0);
-  const [face, setFace] = useState(0);
-  useEffect(() => {
-    const id = setInterval(() => setQi((q) => q + 1), 7200);
-    return () => clearInterval(id);
-  }, []);
-  // Drift through expressions on a long, unhurried interval.
-  useEffect(() => {
-    const id = setInterval(() => setFace((f) => (f + 1) % FACES.length), 10000);
-    return () => clearInterval(id);
-  }, []);
   return (
     <div onAnimationEnd={(e) => { if (e.target === e.currentTarget && e.animationName === "freshleave") onLeft?.(); }}
-      style={{ height: "100%", minHeight: 330, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, textAlign: "center", animation: "mfadeup .5s ease backwards",
+      style={{ minHeight: 330, padding: `${ISLE_EDGE + 16}px 0 24px`, boxSizing: "border-box", animation: "mfadeup .5s ease backwards",
                // out of the flow at the spot it held (the content box's top), so the turn takes its place under it
-               ...(leaving && { position: "absolute", top: ISLE_EDGE + 12, left: 0, right: 0, height: "auto", pointerEvents: "none", animation: "freshleave .2s cubic-bezier(.2,.8,.2,1) both" }) }}>
-      <div style={{ position: "relative", width: 112, height: 112, display: "flex", alignItems: "center", justifyContent: "center" }}>
-        <svg viewBox="0 0 100 100" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", overflow: "visible", opacity: 0.5 }}>
-          <circle className="still-scene" cx="50" cy="50" r="46" fill="none" stroke="var(--acc)" strokeWidth="1" strokeDasharray="5 9" style={{ transformOrigin: "50px 50px", animation: "introspin 11s linear infinite" }} />
-          <circle className="still-scene" cx="50" cy="50" r="38" fill="none" stroke="color-mix(in srgb, var(--purple) 40%, transparent)" strokeWidth="1" strokeDasharray="3 13" style={{ transformOrigin: "50px 50px", animation: "introspinr 16s linear infinite" }} />
-        </svg>
-        <div className="still-scene" style={{ position: "relative", width: 72, height: 72, borderRadius: "50%", border: "1.5px solid color-mix(in srgb, var(--acc) 50%, transparent)", background: "radial-gradient(circle at 50% 36%,color-mix(in srgb, var(--acc) 16%, transparent),color-mix(in srgb, var(--panel2) 60%, transparent))", boxShadow: "0 0 28px color-mix(in srgb, var(--acc) 18%, transparent),inset 0 0 22px color-mix(in srgb, var(--acc) 10%, transparent)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, animation: "bob 4.5s ease-in-out infinite" }}>
-          {/* Expressions are stacked and crossfaded so the face dissolves
-              between moods on the 10s interval rather than popping. */}
-          <div style={{ position: "relative", width: 60, height: 42 }}>
-            {FACES.map((f, i) => (
-              <div key={i} aria-hidden style={{
-                position: "absolute", inset: 0, display: "flex", flexDirection: "column",
-                alignItems: "center", justifyContent: "center", gap: 9,
-                opacity: i === face ? 1 : 0, transition: "opacity 1.3s ease",
-              }}>
-                <div style={{ display: "flex", gap: 16, alignItems: "center", height: 14 }}>
-                  <Eye v={f.eyeL} /><Eye v={f.eyeR} />
-                </div>
-                <Mouth v={f.mouth} />
-              </div>
-            ))}
-          </div>
-        </div>
-        <span className="still-scene" style={{ position: "absolute", top: 4, right: 8, color: "var(--purple)", fontSize: "var(--t13)", animation: "twinkle 3s infinite" }}>✦</span>
-        <span className="still-scene" style={{ position: "absolute", bottom: 10, left: 4, color: "var(--acc)", fontSize: "var(--t10)", animation: "twinkle 4s infinite .5s" }}>✦</span>
-        <span className="still-scene" style={{ position: "absolute", top: 26, left: -2, color: "var(--ok)", fontSize: "var(--t9)", animation: "twinkle 3.5s infinite 1s" }}>+</span>
-      </div>
-      <div style={{ maxWidth: 450 }}>
-        <div className="caps" style={{ fontSize: "var(--t95)", letterSpacing: 3, color: "var(--txl)", marginBottom: 13 }}>
-          {basename(project) || "workspace"} · fresh session
-        </div>
-        <div className="fresh-quote" style={{ fontSize: "var(--t16)", lineHeight: 1.55, color: "var(--txh)", fontStyle: "italic", minHeight: 50 }}>
-          {/* the glow is a scene and pauses when the page is still; the entrance must not, or a quote
-              that rotates in then would stay invisible */}
-          <span key={qi} style={{ display: "inline-block", animation: "quotein .75s cubic-bezier(.2,.85,.25,1) backwards" }}>
-            <span className="still-scene" style={{ animation: "quoteglow 7.2s ease-in-out infinite" }}>“{FRESH_QUOTES[qi % FRESH_QUOTES.length]}”</span>
-          </span>
-        </div>
-      </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 9, color: "var(--txd)", fontFamily: "'JetBrains Mono',monospace", fontSize: "var(--t12)" }}>
-        <span className="fresh-pfx" style={{ color: "var(--purple)" }}>~ ❯</span>
-        <span className="still-scene" style={{ letterSpacing: 2, background: "linear-gradient(90deg,var(--txl) 0%,var(--txl) 28%,#9fe9dd 50%,var(--txl) 72%,var(--txl) 100%)", backgroundSize: "200% 100%", WebkitBackgroundClip: "text", backgroundClip: "text", WebkitTextFillColor: "transparent", color: "transparent", animation: "awaitsweep 3s linear infinite" }}>{step || "awaiting your command"}</span>
-        <span className="still-scene" style={{ width: 7, height: 14, background: "var(--acc)", display: "inline-block", boxShadow: "0 0 8px color-mix(in srgb, var(--acc) 70%, transparent)", animation: "caretbreath 1.5s ease-in-out infinite" }} />
-      </div>
-      {project && (
-        <FreshPanel project={project} branch={branch} run={run}
-                    onOpenRun={onOpenRun} local={local} />
-      )}
+               ...(leaving && { position: "absolute", top: 12, left: 0, right: 0, height: "auto", pointerEvents: "none", animation: "freshleave .2s cubic-bezier(.2,.8,.2,1) both" }) }}>
+      <FreshLaunch project={project} branch={branch} step={step} launch={local.launch}>
+        {project && <FreshPanel project={project} branch={branch} run={run} onOpenRun={onOpenRun} local={local} />}
+      </FreshLaunch>
     </div>
   );
 }
