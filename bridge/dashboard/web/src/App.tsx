@@ -2579,8 +2579,15 @@ export function App() {
   /** A path the model mentioned, opened in the editor — at the line it named,
    *  if it named one. Routed through the same call the file browser uses, so it
    *  lands on the session's own branch. `reveal`: shown in the OS file manager instead. */
-  async function openFileRef(path: string, line?: number, at?: { x: number; y: number }, reveal = false) {
+  async function openFileRef(path: string, line?: number, at?: { x: number; y: number }, reveal = false, elsewhere?: string) {
     if (!sessionProject) { notify("info", "No project open for this session."); return; }
+    if (elsewhere) {
+      // A file in another project of the chat's machine (bridge/chat_files.py `elsewhere`): that
+      // project's tab, on that machine when the chat is on another one. Its path is exact.
+      const node = splitRemoteKey(sessionProject)?.node;
+      openItem({ kind: "file", project: node ? remoteKey(node, elsewhere) : elsewhere, path }, { line });
+      return;
+    }
     // The path came out of prose, so check it against the tree we're about to
     // open it in — a file the model invented, or named from another directory,
     // would otherwise open an empty editor.
@@ -2612,14 +2619,21 @@ export function App() {
       target = hit;
     } catch { /* tree unreachable: open anyway, the editor reports its own error */ }
     if (reveal) void revealFile(root && `${root}/${target}`);
-    else openAnalyze(sessionProject, { path: target, branch: sessionBranch, line });
+    // A Main-area tab of its own, as FILES opens one, and FILES shows where it is
+    // (`shownFile`). For a chat on another machine the project is that machine's key,
+    // so the tab reads the file there (lib/machine).
+    else {
+      openItem({ kind: "file", project: sessionProject, branch: sessionBranch || undefined, path: target }, { line });
+      // An open right sidebar turns to FILES to show it; a closed one stays closed (a narrow window).
+      if (settings.rightOpen && settings.rightTab !== "files") patchSettings({ rightTab: "files" });
+    }
   }
   // One identity for the transcript: Markdown is memoized, and a fresh function
   // each render would re-parse every file-linked reply on every poll.
   const openFileRefNow = useRef(openFileRef);
   openFileRefNow.current = openFileRef;
-  const onOpenFile = useCallback((p: string, line?: number, at?: { x: number; y: number }) =>
-    void openFileRefNow.current(p, line, at), []);
+  const onOpenFile = useCallback((p: string, line?: number, at?: { x: number; y: number }, project?: string) =>
+    void openFileRefNow.current(p, line, at, false, project), []);
 
   /** A line of the model's prose → a markdown blockquote in the prompt box, the
    *  way you'd quote a mail. Appended, not substituted: you quote a sentence
@@ -3154,6 +3168,9 @@ export function App() {
   // sends every read and write for it through the node proxy).
   const remoteAt = selected?.node && selected.node_project ? remoteKey(selected.node, selected.node_project) : null;
   const sessionProject = remoteAt ?? ((selected?.parent_session && !selected.project ? null : selected?.project) ?? activeProject);
+  // The file on screen in the Main area, when it is this chat's project's: FILES marks it.
+  const shownItem = paneId ? itemOf(paneId) : null;
+  const shownFile = shownItem?.kind === "file" && shownItem.project === sessionProject ? shownItem.path : null;
   // The chats on other machines, by their id there: DOCS, DESIGN, VIEWS, WORK, COUNCIL and the
   // SESSION meter of one read that machine's (lib/machine).
   useEffect(() => {
@@ -3447,6 +3464,7 @@ export function App() {
       render: () => (
         <FilesPanel
           project={treeKnown ? sessionProject : null} branch={sessionBranch}
+          shown={shownFile}
           onOpenFile={openFileFromPanel} onOpenSplit={openFileSplit}
           onSendFile={teammates.length && sessionProject
             ? (file) => setSendWhat({ what: { kind: "file", project: sessionProject, branch: sessionBranch || undefined, file } })

@@ -55,7 +55,7 @@ import threading
 import time
 import uuid
 
-from bridge import config, node_client, node_trust, state, store
+from bridge import config, node_client, node_content, node_trust, state, store
 
 NODE_GRACE = 300
 END_WAIT_S = 30  # a new prompt waits this long for the node to end a background wait
@@ -508,45 +508,6 @@ def start(
     return job
 
 
-_RASTER = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
-
-
-def _fetch_image(job, path: str) -> "str | None":
-    """A node's upload path → a copy here, beside this job's uploads. Raster
-    pictures only (_RASTER); anything else stays on the node."""
-    try:
-        status, data, ctype = node_client.call(
-            job.node, "GET", "/node/api/attachment", query="path=" + _q(path)
-        )
-    except node_client.NodeError:
-        return None
-    if status != 200 or not data:
-        return None
-    ext = (
-        os.path.splitext(path)[1].lower()
-        or mimetypes.guess_extension((ctype or "").split(";")[0].strip())
-        or ".png"
-    )
-    if ext not in _RASTER:
-        # Another machine's bytes, served here from this origin by /local/attachment,
-        # which types them by extension: an .svg or .html would run as this
-        # dashboard's page (the proxy's sandbox doesn't reach a copy). Pictures only.
-        return None
-    d = os.path.join(config.UPLOAD_DIR, job.id)
-    os.makedirs(d, exist_ok=True)
-    name = "node-" + uuid.uuid4().hex[:10] + ext
-    fp = os.path.join(d, name)
-    with open(fp, "wb") as f:
-        f.write(data)
-    return fp
-
-
-def _q(s: str) -> str:
-    from urllib.parse import quote
-
-    return quote(s, safe="")
-
-
 def _mirror(job, ev: dict) -> "dict | None":
     """A node's event as this machine stores it, or None to drop it."""
     if not isinstance(ev, dict) or not ev.get("type"):
@@ -559,13 +520,9 @@ def _mirror(job, ev: dict) -> "dict | None":
     ev = dict(ev)
     ev.pop("seq", None)
     if isinstance(ev.get("images"), list):
-        imgs = []
-        for p in ev["images"][:12]:
-            if isinstance(p, str) and p:
-                got = _fetch_image(job, p)
-                if got:
-                    imgs.append(got)
-        ev["images"] = imgs
+        # The node's paths, marked with the node: drawn from there when shown, never
+        # copied here (bridge/node_content.py).
+        ev["images"] = [node_content.mark(job.node, p) for p in ev["images"][:12] if isinstance(p, str) and p]
     if isinstance(ev.get("clip"), dict):
         ev.pop("clip", None)  # a recording stays on the node: too big to pull per turn
     return ev

@@ -40,6 +40,9 @@ export function setMachineNames(list: { id: string; name: string }[]) {
   machines = Object.fromEntries(list.map((m) => [m.id, m.name]));
 }
 
+/** A paired machine's name, from its id. */
+export const machineName = (id: string): string => machines[id] || "another machine";
+
 /** A turn's runtime tag as its transcript badge. "acp:<id>" is another agent;
  *  "claude:<slot>" another Claude login; "node:<id>" another machine (bridge/node_run.py,
  *  and the turns another machine's chat copied here, bridge/node_mirror.py). */

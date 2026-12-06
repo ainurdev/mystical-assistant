@@ -74,8 +74,10 @@ Example setup this was built for:
   (its dashboard, `mystical setup`) drops a pending revert from another device.
 - **Proxied bytes don't run**: what `/local/nodes/<id>/api/` returns goes out
   sandboxed (CSP `sandbox`, `nosniff`), and an HTML/SVG/XML/script type as text.
-  A picture a node's turn returned is copied here only as a raster image
-  (`node_run._fetch_image`): an SVG or HTML copy would be served from this origin.
+  A picture in a chat on another machine is never copied: its path is marked
+  `node:<id>:<path there>` and `/local/attachment` fetches it from that machine when it is
+  drawn, raster pictures and clips only, typed here by extension
+  (`bridge/node_content.py`): an SVG or HTML from there would run on this origin.
 
 - **Removed**: removing a device (Settings ▸ Nodes ▸ PAIRED DEVICES) also stops the
   turns it has running there (`node_api.stop_device_turns`). On that device the node
@@ -115,6 +117,7 @@ Example setup this was built for:
 | `bridge/node_run.py` | a turn on a node: `RemoteJob`, mirroring events and cards, catch-up text |
 | `bridge/node_setup.py` | `mystical setup`, `mystical pair [--guest]`, `mystical access [reset]` |
 | `bridge/node_mirror.py` | another machine's chats listed here (mirrors) |
+| `bridge/node_content.py` | pictures in a chat on another machine, drawn from there |
 | `web/src/lib/nodes.ts` | settings switcher routing, project merge, default device |
 | `web/src/lib/machine.ts` | the right sidebar's reads for a chat on another machine, through the node proxy |
 | `web/src/lib/nodescope.ts` | the sidebar's machine (All, this one, a node) and what it lists on each |
@@ -154,7 +157,7 @@ jobs, `mystical run` from other tools, Telegram), out of the second one's lists.
 | Who can | A device paired as `mine` at `admin`. A guest, or a device left at run or work, lists nothing and runs nothing in the owner's chats. |
 
 Module: `bridge/node_mirror.py`; its docstring lists what it leaves out (renames and
-deletes stay on this machine, pictures in copied history stay on the node, search
+deletes stay on this machine, search
 covers only opened chats, a turn sent from another device may ping both machines'
 Telegram when both run a bot).
 
@@ -220,3 +223,15 @@ that gave this machine `work` answers FILES, GIT, BRANCHES, GitHub and completio
   only the matching interfaces would need a re-bind on every address change.
 - A remote turn's model list is the node's (`/local/state` there). Its agent is the
   node project's default profile.
+
+## What a chat on another machine shows
+
+Added 2026-12-06 (MYS-1). A chat on another machine (a mirror, or one of this machine's that
+runs on a node) shows what its turns showed as that machine's files. None is copied here.
+
+| What | How |
+| --- | --- |
+| Pictures a turn showed (show_image, a tool's screenshot, an attachment) | Marked `node:<id>:<path>` (node_run as they arrive, a mirror's history when it is read); `/local/attachment` fetches them from there (`bridge/node_content.py`). The node serves a finished turn's uploads by the turn's id (`store.turn_session`). |
+| A picture named in prose | `chat-images/file` goes to the node by its id there (`lib/machine` CHAT_ROUTE). |
+| File names in messages | `chat/file-refs` goes to the node. A press opens the file in a Main-area tab read from there; FILES unfolds to it and marks it. A file in another of the node's projects (`elsewhere`) opens as that project's. **Open on computer** is greyed out: it would open on this desktop. |
+| Charts (show_data) | Already drew: a view travels in the event. |

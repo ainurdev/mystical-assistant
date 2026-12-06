@@ -9,6 +9,10 @@ import type { Ref } from "./refs";
 
 export const useRefSession = (): string | null => useChat().sessionId ?? null;
 
+/** The machine a chat's files are on when it isn't this one. The Mini App lists only this
+ *  machine's chats. */
+export const refMachine = (_session: string | null): string | null => null;
+
 export const postRefs = async (session: string, addresses: string[]) =>
   (await request<{ refs: Record<string, Ref> }>("/api/chat/file-refs", { method: "POST", body: { session_id: session, addresses } })).refs;
 

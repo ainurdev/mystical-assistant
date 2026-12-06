@@ -1129,6 +1129,27 @@ def test_a_device_reads_only_its_own_chats_uploads(monkeypatch):
     assert not _via_owns_upload("dev1", "/etc/passwd")
 
 
+def test_a_finished_turns_pictures_stay_readable_by_the_device_that_ran_it(monkeypatch):
+    # The job is gone once the turn ends; its folder is named by the turn's id, which
+    # the store still has. A mirror's history is all finished turns.
+    from bridge.dashboard.server import _via_owns_upload
+
+    theirs = store.create_session(CHAT, "/org/repo", origin="node:dev1")
+    mine = store.create_session(CHAT, "/org/repo", origin="dashboard")
+    monkeypatch.setattr(runner, "get_job", lambda jid: None)
+    paths = {}
+    for name, s in (("theirs", theirs), ("mine", mine)):
+        tid = uuid.uuid4().hex
+        store.start_turn(s["id"], tid, "go", [])
+        d = os.path.join(config.UPLOAD_DIR, tid)
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "a.png"), "wb").close()
+        paths[name] = os.path.join(d, "a.png")
+    assert _via_owns_upload("dev1", paths["theirs"])
+    assert not _via_owns_upload("dev1", paths["mine"]), "the owner's own chat"
+    assert not _via_owns_upload("dev1", os.path.join(config.UPLOAD_DIR, "nope", "a.png"))
+
+
 def test_a_wait_there_ends_for_a_new_prompt_even_when_the_node_is_gone(monkeypatch):
     """A new prompt ends the node's wait. With the node not answering (a laptop lid),
     the slot comes free at once, not after NODE_GRACE: the chat may have moved here.
@@ -1443,24 +1464,39 @@ def test_a_reset_in_a_terminal_stops_the_forgotten_devices_turns(monkeypatch):
     assert stopped == [theirs["id"]], "stopped once"
 
 
-def test_a_picture_from_the_node_is_copied_only_as_a_raster_image(monkeypatch):
-    # A copy is served from this dashboard's origin by extension: an SVG or HTML
-    # file from another machine would run here as this page.
-    monkeypatch.setattr(
-        node_client,
-        "call",
-        lambda *a, **k: (200, b"<svg onload=alert(1)>", "image/svg+xml"),
-    )
-    job = type("J", (), {"node": "homelab", "id": uuid.uuid4().hex})()
-    assert node_run._fetch_image(job, "/up/x/shot.svg") is None
-    assert node_run._fetch_image(job, "/up/x/page.html") is None
-    assert node_run._fetch_image(job, "/up/x/noext") is None, "typed svg by the node"
-    monkeypatch.setattr(
-        node_client, "call", lambda *a, **k: (200, b"\x89PNG", "image/png")
-    )
-    got = node_run._fetch_image(job, "/up/x/shot.png")
-    assert got and got.endswith(".png") and open(got, "rb").read() == b"\x89PNG"
-    assert node_run._fetch_image(job, "/up/x/noext").endswith(".png")
+def test_a_picture_from_the_node_is_drawn_from_there_only_as_a_picture(monkeypatch):
+    # Served from this dashboard's origin, typed by extension: an SVG or HTML file
+    # from another machine would run here as this page.
+    from bridge import node_content
+
+    node_content._cache.clear()
+    asked = []
+
+    def call(node, method, path, body=None, timeout=0, query=""):
+        asked.append((node, path, query))
+        return 200, b"\x89PNG", "image/svg+xml"
+
+    monkeypatch.setattr(node_client, "call", call)
+    assert node_content.fetch("homelab", "/up/x/shot.svg") is None
+    assert node_content.fetch("homelab", "/up/x/page.html") is None
+    assert node_content.fetch("homelab", "/up/x/noext") is None
+    assert asked == [], "not even asked for"
+    assert node_content.fetch("homelab", "/up/x/shot.png") == (b"\x89PNG", "image/png"), "typed here, not by the node"
+    assert asked == [("homelab", "/node/api/attachment", "path=%2Fup%2Fx%2Fshot.png")]
+    node_content.fetch("homelab", "/up/x/shot.png")
+    assert len(asked) == 1, "a second look within a few minutes is the same picture"
+
+
+def test_a_turn_on_a_node_keeps_its_pictures_there():
+    job = type("J", (), {"node": "homelab", "resolved": set()})()
+    ev = node_run._mirror(job, {"type": "figure", "images": ["/up/t1/a.png", ""], "seq": 4})
+    assert ev["images"] == ["node:homelab:/up/t1/a.png"]
+    assert "seq" not in ev
+    from bridge import node_content
+
+    assert node_content.unmark(ev["images"][0]) == ("homelab", "/up/t1/a.png")
+    assert node_content.unmark("node:homelab:relative") is None
+    assert node_content.unmark("/up/t1/a.png") is None
 
 
 def test_a_nodes_new_address_keeps_its_pairing(monkeypatch):

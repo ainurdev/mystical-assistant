@@ -163,7 +163,8 @@ const ADMONITIONS: Record<string, { label: string; color: string }> = {
 
 /** Opening a file from prose: the path, the line it named, and where on screen
  *  the link sits (so an ambiguous name can be asked about in place). */
-export type OpenFile = (path: string, line?: number, at?: { x: number; y: number }) => void;
+/** `project`: another project of the chat's machine (a file ref's `elsewhere`), its path there. */
+export type OpenFile = (path: string, line?: number, at?: { x: number; y: number }, project?: string) => void;
 
 /** An inline code span that names a file, drawn as a link into the editor. The
  *  icon is the same filetype icon the file browser uses, so a path reads as a
@@ -229,7 +230,7 @@ export const Markdown = memo(function Markdown({
   // landing animation (.res[data-land]). So the map only changes when what it draws does.
   const latestOpen = useRef(openGiven);
   latestOpen.current = openGiven;
-  const stableOpen = useCallback<OpenFile>((path, line, at) => latestOpen.current?.(path, line, at), []);
+  const stableOpen = useCallback<OpenFile>((path, line, at, project) => latestOpen.current?.(path, line, at, project), []);
   const onOpenFile = openGiven ? stableOpen : undefined;
   const components = useMemo((): Components => ({
           ...(multiOn && !typed ? { "file-ref": RefSpan } : {}),

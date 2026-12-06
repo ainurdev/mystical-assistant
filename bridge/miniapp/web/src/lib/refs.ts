@@ -2,7 +2,11 @@
 // bridge confirms becomes a link (bridge/chat_files.py), so a wrong guess costs one small
 // question and the word stays a word. Pure, for refs.check.ts. The same file is in both apps.
 
-export type Ref = { path: string | null; rel: string; kind: "image" | "file" | "dir" | "ambiguous"; line?: number };
+export type Ref = {
+  path: string | null; rel: string; kind: "image" | "file" | "dir" | "ambiguous"; line?: number;
+  /** A file outside the chat's project, in another of that machine's projects (bridge/chat_files.py). */
+  elsewhere?: { project: string; path: string };
+};
 
 const EXT = /\.(ts|tsx|js|jsx|mjs|cjs|py|rs|go|rb|java|kt|swift|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|sql|css|scss|html|json|jsonc|ya?ml|toml|ini|cfg|env|md|mdx|txt|lock|svg|vue|svelte|astro|proto|graphql|gradle|png|jpe?g|gif|webp|avif|bmp|pdf|csv|tsv|log|xml|docx?|xlsx?|pptx?|zip|tar|gz|mp4|mov|webm|mp3|wav)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;

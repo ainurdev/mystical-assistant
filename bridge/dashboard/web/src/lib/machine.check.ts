@@ -1,4 +1,4 @@
-import { isRemoteProject, routeFor, setChatRoute } from "./machine.ts";
+import { isRemoteProject, routeFor, setChatRoute, chatMachine } from "./machine.ts";
 
 const ok = (c: unknown, m: string) => { if (!c) throw new Error(m); console.log(`ok - ${m}`); };
 const same = (a: unknown, b: unknown, m: string) => ok(JSON.stringify(a) === JSON.stringify(b), `${m} (${JSON.stringify(a)})`);
@@ -28,6 +28,12 @@ same(routeFor("/local/council/here1").path, "/local/nodes/lab/api/council/there1
 same(routeFor("/local/council/settings").path, "/local/council/settings", "the council's settings aren't a chat");
 same(routeFor("/local/worklist?session=here1&project=@lab/src/app").path,
   "/local/nodes/lab/api/worklist?session=there1&project=%2Fsrc%2Fapp", "WORK: the chat and its project, both theirs");
+same(routeFor("/local/chat/file-refs", { session_id: "here1", addresses: ["router.conf"] }),
+  { path: "/local/nodes/lab/api/chat/file-refs", body: { session_id: "there1", addresses: ["router.conf"] } },
+  "which names in its messages are files: the node's files");
+same(routeFor("/local/chat/open-file", { session_id: "here1", address: "a" }).path, "/local/chat/open-file",
+  "opening on a desktop is never sent to the node's desktop");
+ok(chatMachine("here1") === "lab" && chatMachine("other") === null && chatMachine(null) === null, "whose files a chat's are");
 same(routeFor("/local/sessions/here1").path, "/local/sessions/here1", "the transcript stays here");
 same(routeFor("/local/chat/docs?session=other").path, "/local/chat/docs?session=other", "another chat stays here");
 setChatRoute("here1", null);

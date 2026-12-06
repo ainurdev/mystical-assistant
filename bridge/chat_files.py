@@ -6,7 +6,9 @@ it means. Only a yes becomes a link, so a guess costs a wrong word nothing: `Nod
 `and/or` stay words because there's no such file, and that's why the client's scan can be loose.
 
 A path is tried against the session's folder, then the project's main checkout, then, if it
-isn't whole, against the project's file list by its tail. Two files with that tail come back
+isn't whole, against the project's file list by its tail. A file found outside the chat's project
+but inside another repo under BASE_PATH says which (`elsewhere`), so the editor opens it as that
+project's file; on a chat from another machine, as that machine's. Two files with that tail come back
 `ambiguous`, for the dashboard's existing picker. The same fence as chat_images: absolute paths
 only inside BASE_PATH, UPLOAD_DIR or the project, with links followed first, so a message can't
 reach ~/.ssh.
@@ -70,6 +72,24 @@ def _kind(real: str) -> str:
     return "image" if (mimetypes.guess_type(real)[0] or "") in chat_images.SERVABLE else "file"
 
 
+def _elsewhere(real: str) -> "dict | None":
+    """{"elsewhere": {project, path}} for a file outside the chat's project but inside another
+    of this machine's projects (a repo under BASE_PATH), so the editor can open it as that
+    project's file. None outside every repo, or for the projects root itself."""
+    from bridge import browser
+
+    try:
+        p = subprocess.run(["git", "-C", os.path.dirname(real), "rev-parse", "--show-toplevel"],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    top = os.path.realpath(p.stdout.strip()) if p.returncode == 0 and p.stdout.strip() else ""
+    base = os.path.realpath(config.BASE_PATH)
+    if not top or top == base or not _within(top, [base]) or not _within(real, [top]):
+        return None
+    return {"elsewhere": {"project": browser.rel(top), "path": os.path.relpath(real, top)}}
+
+
 def resolve(address: str, cwd: "str | None") -> "dict | None":
     """{path, rel, kind, line} for an address in a message, or None when it isn't a file we can
     reach. kind is image, file, dir or ambiguous."""
@@ -91,7 +111,10 @@ def resolve(address: str, cwd: "str | None") -> "dict | None":
     for t in tries:
         real = os.path.realpath(t)
         if os.path.exists(real) and _within(real, bases):
-            return {**found, "path": real, "rel": os.path.relpath(real, root) if root else real, "kind": _kind(real)}
+            got = {**found, "path": real, "rel": os.path.relpath(real, root) if root else real, "kind": _kind(real)}
+            if got["kind"] == "file" and (not root or not _within(real, [root])):
+                got.update(_elsewhere(real) or {})
+            return got
     if os.path.isabs(path) or not root:
         return None
     tail = "/" + path.lstrip("./")

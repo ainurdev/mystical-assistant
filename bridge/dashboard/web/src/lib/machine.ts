@@ -11,7 +11,8 @@
  *    call sites changes: their cache keys carry the machine too, so two machines' copies
  *    of a project never share an answer.
  *  - A chat id registered here (`setChatRoute`) for the routes keyed by a chat (DOCS,
- *    DESIGN, VIEWS, WORK, COUNCIL, the SESSION meter): its id there takes its place. Another
+ *    DESIGN, VIEWS, WORK, COUNCIL, the SESSION meter, which file names in its messages are
+ *    files and the pictures they name): its id there takes its place. Another
  *    machine's chat listed here has the same id there; a chat of this machine's that runs
  *    on a node has its own session there (the brief's `node_session`).
  *
@@ -27,7 +28,7 @@ import { splitRemoteKey } from "./nodes.ts";
 /** Routes about a project, by its `project` parameter (query or body). */
 const PROJECT_ROUTE = /^\/local\/(files|git|github|complete|commands|skills|project\/settings)(\/|$)/;
 /** Routes about a chat, by its id: in the path, or as `session` / `session_id`. */
-const CHAT_ROUTE = /^\/local\/(chat\/(docs|doc-comments|doc-read|design-boards|design-url|design-delete|design|design-critique|browser)|saved-views(\/delete)?|worklist(\/.*)?|flow|council\/[^/?]+|sessions\/[^/?]+\/meter)$/;
+const CHAT_ROUTE = /^\/local\/(chat\/(docs|doc-comments|doc-read|design-boards|design-url|design-delete|design|design-critique|browser|file-refs)|chat-images\/file|saved-views(\/delete)?|worklist(\/.*)?|flow|council\/[^/?]+|sessions\/[^/?]+\/meter)$/;
 
 const chats = new Map<string, { node: string; id: string }>();
 
@@ -36,6 +37,9 @@ export function setChatRoute(local: string, node: string | null, id?: string | n
   if (node && id) chats.set(local, { node, id });
   else chats.delete(local);
 }
+
+/** The paired machine a chat's files are on, or null for this machine's. */
+export const chatMachine = (local: string | null | undefined): string | null => (local && chats.get(local)?.node) || null;
 
 /** Is `project` a key for a project on another machine? */
 export const isRemoteProject = (project: string | null | undefined): boolean => !!project && project.startsWith("@");

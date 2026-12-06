@@ -1,7 +1,9 @@
 import type { UseQueryOptions } from "@tanstack/react-query";
 import { req } from "../api";
 import { MdImage } from "../components/MdImage";
+import { machineName } from "./agents";
 import { useChatImageScope } from "./chatimages";
+import { chatMachine } from "./machine";
 import type { DataEv } from "./dataview";
 import { main, rail } from "./queries";
 import type { Ref } from "./refs";
@@ -9,6 +11,13 @@ import type { Ref } from "./refs";
 // The dashboard's side of FileRef and SelectionPop, which are the same files in both apps.
 
 export const useRefSession = (): string | null => useChatImageScope().session ?? null;
+
+/** The machine a chat's files are on, by name, when it isn't this one (lib/machine): its
+ *  files open there and are read from there, never on this computer's desktop. */
+export const refMachine = (session: string | null): string | null => {
+  const node = chatMachine(session);
+  return node ? machineName(node) : null;
+};
 
 export const postRefs = async (session: string, addresses: string[]) =>
   (await req<{ refs: Record<string, Ref> }>("/local/chat/file-refs", { method: "POST", body: { session_id: session, addresses } })).refs;

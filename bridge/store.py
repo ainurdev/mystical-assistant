@@ -1148,6 +1148,13 @@ def running_turn_id(session_id: str) -> "str | None":
     return row["id"] if row else None
 
 
+def turn_session(turn_id: str) -> "str | None":
+    """The session a turn belongs to, or None."""
+    with closing(_connect()) as c:
+        row = c.execute("SELECT session_id FROM turns WHERE id=?", (turn_id,)).fetchone()
+    return row[0] if row else None
+
+
 def turn_prompt(turn_id: str) -> "str | None":
     with closing(_connect()) as c:
         row = c.execute("SELECT prompt FROM turns WHERE id=?", (turn_id,)).fetchone()

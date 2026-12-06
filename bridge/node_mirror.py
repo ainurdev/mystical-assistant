@@ -16,6 +16,8 @@ How:
     {node, cursor, linked}. Its project is matched the way the sidebar merges
     projects (web lib/nodes.ts): the GitHub remote, else the same path when neither
     has one, else `@<node>/<path there>`.
+  * Pictures. The copied history keeps the node's paths; a read here marks them with
+    the node, and the transcript draws them from there (bridge/node_content.py).
   * The history. Opening one (GET /local/sessions/<id> here) first copies what the
     node has past `cursor`: its turns (runtime `node:<node>`, so catch_up never
     re-tells the node its own turns) and their events, each journaled and
@@ -33,8 +35,6 @@ Not built, on purpose:
     copy only; the next list refresh sets the title and archive flag back from
     the node. A deleted one comes back too. shortcut: deleting through to the node
     would be one more forwarded POST, left out until somebody misses it.
-  * Pictures in copied history. They stay on the node (its UPLOAD_DIR paths don't
-    resolve here); a turn run from here has its pictures copied by node_run.
   * Search across the whole history of every mirror: only opened ones have events
     here. shortcut: copying every chat's history up front is 896 transcripts on
     the first machine this was built for, on every pairing.
@@ -57,7 +57,7 @@ import sys
 import threading
 import time
 
-from bridge import node_client, node_trust, pubsub, store
+from bridge import node_client, node_content, node_trust, pubsub, store
 
 LIST_EVERY = 45.0  # seconds between asking a node for its list
 SYNC_EVERY = 2.0  # a chat's history is asked for at most this often
@@ -295,7 +295,9 @@ def _sync(session: dict, node: str) -> int:
             continue
         clean = {k: v for k, v in ev.items() if k not in ("seq", "turn_id", "at")}
         seq = store.append_event(sid, tid, clean)
-        pubsub.publish(f"session:{sid}", {**clean, "seq": seq})
+        # Kept as the node's paths (a read marks them: node_content); an open page
+        # gets them marked, to draw them from there.
+        pubsub.publish(f"session:{sid}", {**node_content.mark_event(clean, node), "seq": seq})
         n += 1
     if nxt != cursor:
         _save_cursor(sid, node, nxt)

@@ -1,6 +1,7 @@
 """Another machine's chats listed and continued here (bridge/node_mirror.py)."""
 
 import json
+import os
 import time
 import uuid
 
@@ -255,3 +256,21 @@ def test_a_nodes_logo_comes_back_as_an_image_and_nothing_else_does(monkeypatch):
     assert node_api.image("arda", "project-mark/logo/../../accounts") is None
     assert node_api.image("arda", "workspaces/image/x.svg") is None, "only the node's own hashes"
     assert calls == [f"/node/api/project-mark/logo/{name}", f"/node/api/workspaces/image/{'b' * 64}.png"]
+
+
+def test_a_mirrors_pictures_are_read_as_the_nodes():
+    # Kept as the node's paths; a read marks them, so the transcript draws them from
+    # there (bridge/node_content.py). One of this machine's own uploads stays as it is.
+    from bridge import node_content
+
+    mine = os.path.join(config.UPLOAD_DIR, "t-here", "a.png")
+    os.makedirs(os.path.dirname(mine), exist_ok=True)
+    open(mine, "wb").close()
+    page = {"events": [{"type": "figure", "images": ["/there/up/t1/b.png", mine]}, {"type": "text", "text": "hi"}],
+            "turns": [{"id": "t1", "attachments": ["/there/up/t1/c.png"]}]}
+    got = node_content.mark_transcript(page, "arda")
+    assert got["events"][0]["images"] == ["node:arda:/there/up/t1/b.png", mine]
+    assert got["events"][1] == {"type": "text", "text": "hi"}
+    assert got["turns"][0]["attachments"] == ["node:arda:/there/up/t1/c.png"]
+    assert node_content.mark_transcript(page, "") is page, "this machine's own chat"
+    assert page["events"][0]["images"][0] == "/there/up/t1/b.png", "not changed in place"

@@ -142,8 +142,12 @@ def _via_owns_upload(via: str, p: str) -> bool:
     fp = os.path.realpath(p or "")
     if not fp.startswith(up + os.sep):
         return False
-    job = runner.get_job(fp[len(up) + 1:].split(os.sep, 1)[0])
-    return bool(job) and _via_owns(via, job.store_session_id)
+    name = fp[len(up) + 1:].split(os.sep, 1)[0]
+    job = runner.get_job(name)
+    # A turn long over has no job any more; its folder is named by its turn id
+    # (a job's id is its turn's), which the store still knows.
+    sid = job.store_session_id if job else store.turn_session(name)
+    return bool(sid) and _via_owns(via, sid)
 
 
 def _abs_project(project) -> str | None:
@@ -924,15 +928,28 @@ class Handler(BaseHTTPRequestHandler):
                 from bridge import node_client, node_mirror
                 if node_client.online(node_mirror.mirror_of(s)):
                     node_mirror.sync(s)
-            from bridge import savers
+            from bridge import node_content, node_mirror, savers
+            page = transcript_for(s, cursor, tail=_qs_int(qs, "tail"), before=_qs_int(qs, "before"))
+            if not _via(self):
+                # Another machine's chat: its pictures are that machine's paths, drawn
+                # from there (bridge/node_content.py). Not for a device asking through
+                # the node port: one hop.
+                page = node_content.mark_transcript(page, node_mirror.mirror_of(s))
             # savers: the trials this session drew the saver in (its prompts' tag)
-            return self._json({**transcript_for(s, cursor, tail=_qs_int(qs, "tail"),
-                                                before=_qs_int(qs, "before")),
-                               "savers": savers.arms_for(sid)})
+            return self._json({**page, "savers": savers.arms_for(sid)})
         if path == "/local/attachment":
             p = qs.get("path", [""])[0]
             if (via := _via(self)) and not _via_owns_upload(via, p):
                 return self._json({"error": "not found"}, 404)
+            from bridge import node_content
+            if (there := node_content.unmark(p)):
+                # A picture in a chat on another machine: from that machine, now
+                # (bridge/node_content.py). Never through the node port (one hop):
+                # _via_owns_upload above refuses a path outside UPLOAD_DIR.
+                got = node_content.fetch(*there)
+                if not got:
+                    return self._json({"error": "not found"}, 404)
+                return self._send(got[0], 200, got[1], cache="private, max-age=300")
             return self._attachment(p)
         if path.startswith("/local/run/"):
             job = runner.get_job(path[len("/local/run/"):])

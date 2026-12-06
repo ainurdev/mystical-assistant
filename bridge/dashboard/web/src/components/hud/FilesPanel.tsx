@@ -86,6 +86,9 @@ interface Props {
   cwd?: string | null;
   // The .mystical row's way to its panel, while the panel exists (the experimental switch).
   onOpenMystical?: () => void;
+  /** The file on screen in the Main area (a file link pressed in the chat, a tab picked):
+   *  its folders unfold and its row is marked and scrolled to. */
+  shown?: string | null;
 }
 
 type Row = { key: string; dir: boolean; depth: number; name: string; path: string };
@@ -94,6 +97,7 @@ const ST_COLOR = (s: string) => (s === "A" || s === "?" ? "var(--ok)" : s === "D
 
 const IND = 14;   // indent per level; the guide of level i runs down its chevron
 const LIVE_BG = "color-mix(in srgb, var(--ok) 9%, transparent)";
+const SHOWN_BG = "color-mix(in srgb, var(--acc) 14%, transparent)";
 const pulse = <span className="sessdot" data-work="true" style={{ flex: "none", width: 6, height: 6, borderRadius: "50%", background: "var(--ok)" }} />;
 
 /* Placeholder rows while the tree loads: [indent, width%]. Shaped like a tree
@@ -117,7 +121,7 @@ function countAbove(paths: Iterable<string>): Map<string, number> {
   return out;
 }
 
-export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFile, edited, editing, onAddToPrompt, turns, cwd, onOpenMystical }: Props) {
+export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFile, edited, editing, onAddToPrompt, turns, cwd, onOpenMystical, shown }: Props) {
   // The working tree's files, the editor's read too (lib/queries): a save or a file op anywhere re-reads it.
   const treeKey = code.tree({ project: project ?? "", branch: branch || undefined });
   const treeQ = useQuery({ ...treeKey, enabled: !!project });
@@ -172,6 +176,20 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
   const [shutFor, setShutFor] = useState("");
   const treeId = `${project}\n${branch ?? ""}`;
   if (tree && shutFor !== treeId) { setShutFor(treeId); setCollapsed(new Set(dirsOf(tree.files))); }
+  // The file on screen: its folders open, once per file shown (closing one again is yours).
+  // Set while rendering, as above, so the row is there for the scroll below.
+  const [unfoldedFor, setUnfoldedFor] = useState("");
+  const shownId = shown && tree ? `${treeId}\n${shown}` : "";
+  if (shownId && unfoldedFor !== shownId && shutFor === treeId) {
+    setUnfoldedFor(shownId);
+    const above = [...countAbove([shown!]).keys()];
+    if (above.some((d) => collapsed.has(d))) setCollapsed((c) => { const n = new Set(c); for (const d of above) n.delete(d); return n; });
+  }
+  useEffect(() => {
+    if (!shownId) return;
+    const t = requestAnimationFrame(() => listRef.current?.querySelector("[data-shown]")?.scrollIntoView({ block: "nearest" }));
+    return () => cancelAnimationFrame(t);
+  }, [shownId]);
 
   // Working-tree status, the GIT tab's read too (lib/queries), on the same cadence as the git badges.
   const gitKey = code.git({ project: project ?? "", branch: branch || undefined });
@@ -438,8 +456,11 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
                 setCtx({ x: e.clientX, y: e.clientY, path: r.path, dir: r.dir });
               }}
               title={isIgnored(r.path) ? `${r.path} — git-ignored` : r.path}
+              data-shown={!r.dir && r.path === shown ? "" : undefined}
+              aria-current={!r.dir && r.path === shown ? "true" : undefined}
               style={{ position: "relative", width: "100%", appearance: "none", border: 0, cursor: "pointer", opacity: isIgnored(r.path) ? 0.5 : 1, display: "flex", alignItems: "center", gap: 6, textAlign: "left", fontFamily: "'JetBrains Mono',monospace", fontSize: "var(--t12)", height: 24, padding: "0 8px 0 0", paddingLeft: 7 + r.depth * IND,
-                background: r.path === live ? LIVE_BG : undefined }}>
+                background: r.path === live ? LIVE_BG : !r.dir && r.path === shown ? SHOWN_BG : undefined,
+                boxShadow: !r.dir && r.path === shown ? "inset 2px 0 0 var(--acc)" : undefined }}>
               {Array.from({ length: r.depth }, (_, i) => (
                 <span key={i} aria-hidden style={{ position: "absolute", left: 12 + i * IND, top: 0, bottom: 0, width: 1, background: "color-mix(in srgb, var(--txl) 18%, transparent)" }} />
               ))}

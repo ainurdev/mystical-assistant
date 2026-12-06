@@ -16,7 +16,8 @@
 .rd-menu-img { padding: 0 7px 6px; }
 .rd-menu-img img { display: block; max-width: 100%; max-height: 180px; width: auto; height: auto; }
 .rd-menu button { display: block; width: 100%; min-height: 30px; padding: 4px 7px; background: none; border: 0; border-radius: var(--prad, 0px); color: var(--txb); font: inherit; text-align: left; cursor: pointer; }
-.rd-menu button:hover, .rd-menu button:focus-visible { background: color-mix(in srgb, var(--acc) 12%, transparent); outline: none; }
+.rd-menu button:not(:disabled):hover, .rd-menu button:focus-visible { background: color-mix(in srgb, var(--acc) 12%, transparent); outline: none; }
+.rd-menu button:disabled { color: var(--txl); cursor: default; }
 .rd-menu-said { padding: 5px 7px; color: var(--txm); font-size: var(--t105, 10.5px); }
 
 .rd-imgs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
