@@ -28,10 +28,11 @@ is written back at once, so un-archiving a session doesn't bring its tab back,
 and the version isn't raised for it: a prune changes nothing a window's base
 could disagree about, since the same prune runs on what the window sends.
 
-Files, documents, commits, design boards, saved views and pictures open as
-tabs too (the dashboard's lib/itemtabs): a tab whose `session` starts with one
-of ITEM_PREFIXES is an item, not a session, and
-is never pruned as a missing one: it stays until you close it. Its id is the
+Files, documents, commits, design boards, saved views, pictures and terminals
+open as tabs too (the dashboard's lib/itemtabs): a tab whose `session` starts
+with one of ITEM_PREFIXES is an item, not a session, and is never pruned as a
+missing one: it stays until you close it. A terminal's tab is the one the
+dashboard closes by itself, when the shell in it ends. Its id is the
 dashboard's to read; here it is only a string, capped like any.
 
 A tab can hold several panes side by side (splits, the dashboard's lib/splits):
@@ -61,7 +62,7 @@ _PATH = os.path.join(os.path.dirname(config.BRIDGE_DB), "tabs.json")
 
 MAX_TABS = 1000
 MAX_ID = 4096
-ITEM_PREFIXES = ("file:", "doc:", "commit:", "design:", "view:", "image:")
+ITEM_PREFIXES = ("file:", "doc:", "commit:", "design:", "view:", "image:", "term:")
 MAX_SPLIT = 64 * 1024  # a split tree's JSON, bytes
 MAX_DEPTH = 12
 

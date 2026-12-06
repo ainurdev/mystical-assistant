@@ -15,7 +15,9 @@ What a paired device can reach is the node's own dashboard API, forwarded to
 (ALLOW below): "run" starts and follows turns, "work" adds the project's files,
 git, terminals, dev servers and the reads a sync of its work needs (node_sync.py), "admin" everything (settings and accounts
 included). The dashboard's other own-token routes (gateway, hook, run API) and
-its streams are never forwarded. The forwarded request carries
+its streams are never forwarded. The one stream this port carries is a
+terminal's, at "work": GET /node/term/<id>, a signed websocket upgrade pumped
+right here to the PTY (_terminal, term_stream.py). The forwarded request carries
 X-Mystical-Via-Node, which only this process can put there (the dashboard listens
 on loopback, behind its token): Settings ▸ Nodes uses it to undo an access change
 made from another device unless that device confirms it within a minute
@@ -187,6 +189,8 @@ class _Handler(BaseHTTPRequestHandler):
                     "level": peer["level"],
                 }
             )
+        if bare.startswith("/node/term/") and method == "GET":
+            return self._terminal(bare[len("/node/term/") :], path[len(bare) :], peer)
         if bare.startswith("/node/api/"):
             sub = bare[len("/node/api/") :]
             if not allowed(peer["level"], method, sub):
@@ -200,6 +204,37 @@ class _Handler(BaseHTTPRequestHandler):
             query = path[len(bare) :]
             return self._forward(method, "/local/" + sub + query, body, peer)
         return self._json({"error": "not found"}, 404)
+
+    def _terminal(self, tid: str, query: str, peer: dict):
+        """A paired device's websocket to one of this machine's terminals, the one
+        stream this port carries (the dashboard's own never cross it). Its
+        create, list and kill go through /node/api/terminals like any "work"
+        route; this is the stream itself, pumped right here (term_stream.py)
+        rather than forwarded to the dashboard, whose socket is loopback's.
+        Which terminals: terminals.may, the device's own."""
+        from bridge import term_stream, wsutil
+
+        if not node_trust.level_allows(peer["level"], "work"):
+            return self._json(
+                {"error": f"this device's access ({peer['level']}) doesn't include terminals"},
+                403,
+            )
+        key = self.headers.get("Sec-WebSocket-Key") or ""
+        if (self.headers.get("Upgrade") or "").lower() != "websocket" or not key:
+            return self._json({"error": "expected a websocket"}, 400)
+        if not re.fullmatch(r"[0-9a-f]{6,32}", tid):
+            return self._json({"error": "no such terminal"}, 404)
+        self.close_connection = True
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", wsutil.accept_key(key))
+        self.end_headers()
+        replay = "replay=1" in query.lstrip("?").split("&")
+        term_stream.serve(
+            tid, self.rfile, self.connection, replay=replay, via=peer["id"],
+            idle=term_stream.IDLE_S,
+        )
 
     def _forward(self, method: str, local_path: str, body: bytes, peer: dict):
         conn = http.client.HTTPConnection("127.0.0.1", config.DASH_PORT, timeout=120)

@@ -1260,7 +1260,10 @@ class Handler(BaseHTTPRequestHandler):
                 cursor = 0
             return self._json(shell.snapshot(cursor))
         if path == "/local/terminals":
-            return self._json({"terminals": terminals.info(qs.get("project", [None])[0])})
+            # v2: TERMINALS' list (bridge/terminals.py): home terminals, `where`
+            # and `title`, the replay, and terminals on a paired machine. A client
+            # newer than the running bridge reads its absence as "press ⟳".
+            return self._json({"terminals": terminals.info(qs.get("project", [None])[0], _via(self)), "v": 2})
         if path == "/local/servers":
             return self._json({"servers": devserver.list_servers()})
         if path == "/local/sysinfo":
@@ -1536,16 +1539,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/shell/kill":
             return self._json(shell.kill())
         if path == "/local/terminals":
-            abs_p = _abs_project(body.get("cwd_rel") or body.get("project"))
-            if abs_p is None:
-                return self._json({"error": "invalid directory"}, 400)
-            try:
-                cols, rows = int(body.get("cols", 80)), int(body.get("rows", 24))
-            except (ValueError, TypeError):
-                cols, rows = 80, 24
-            return self._json(terminals.create(abs_p, body.get("project", ""), cols, rows))
+            return self._json(*self._new_terminal(body))
         if path.startswith("/local/terminals/") and path.endswith("/close"):
-            return self._json(terminals.close(path[len("/local/terminals/"):-len("/close")]))
+            return self._json(terminals.close(path[len("/local/terminals/"):-len("/close")], _via(self)))
         if path == "/local/server":
             return self._server(chat, body)
         if path == "/local/preview/detect":
@@ -3252,12 +3248,31 @@ class Handler(BaseHTTPRequestHandler):
         state.active[chat] = cand
         self._json({"project": {"rel": browser.rel(cand), "name": project_config.name(browser.rel(cand), os.path.basename(cand))}})
 
+    # --- terminals (bridge/terminals.py) ---
+    def _new_terminal(self, body) -> tuple:
+        """A terminal in a project's checkout (its branch's worktree), or with `home` in
+        the home folder. The file window's drawer names the checkout itself (cwd_rel).
+        Through the node port, the device that asked owns it (terminals.may)."""
+        try:
+            cols, rows = int(body.get("cols", 80)), int(body.get("rows", 24))
+        except (ValueError, TypeError):
+            cols, rows = 80, 24
+        owner = terminals.owner_for(_via(self))
+        if body.get("home") is True:
+            return (terminals.create(terminals.home_dir(), "", cols, rows, owner=owner, home=True),)
+        project = str(body.get("project") or "")
+        branch = str(body.get("branch") or "").strip()
+        cwd = (_abs_project(body["cwd_rel"]) if body.get("cwd_rel")
+               else _worktree_cwd(project, branch))
+        if cwd is None:
+            return {"error": "invalid directory"}, 400
+        return (terminals.create(cwd, project, cols, rows, owner=owner, branch=branch),)
+
     # --- terminal websocket (Host + Origin + ?token= gated) ---
     def _terminal_ws(self, qs):
-        """Upgrade to a websocket bound to terminal `id` and pump it bidirectionally.
-        Client->server frames are binary with a 1-byte channel prefix: 0x00 = stdin,
-        0x01 = UTF-8 JSON control ({type:"resize",cols,rows}). Server->client frames
-        are binary PTY output."""
+        """Upgrade to a websocket bound to terminal `id` and hand it to term_stream: pumped
+        to the PTY here, or with `node` relayed to that paired machine's. A terminal that
+        is gone is told in the socket's close code (GONE), not a 404 the page can't read."""
         if self.headers.get("Upgrade", "").lower() != "websocket":
             return self._json({"error": "expected websocket"}, 400)
         if not _ws_authorized(self.headers.get("Host", ""),
@@ -3265,7 +3280,8 @@ class Handler(BaseHTTPRequestHandler):
                               qs.get("token", [""])[0]):
             return self._json({"error": "unauthorized"}, 401)
         tid = qs.get("id", [""])[0]
-        if not any(t["id"] == tid for t in terminals.info(None)):
+        node = qs.get("node", [""])[0]
+        if not re.fullmatch(r"[0-9a-f]{6,32}", tid) or (node and not node.isalnum()):
             return self._json({"error": "no such terminal"}, 404)
         key = self.headers.get("Sec-WebSocket-Key", "")
         if not key:
@@ -3281,56 +3297,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except OSError:
             return
-
-        send_lock = threading.Lock()
-
-        def _send(data: bytes, opcode: int = wsutil.OP_BINARY) -> bool:
-            with send_lock:
-                try:
-                    self.wfile.write(wsutil.encode_frame(data, opcode))
-                    self.wfile.flush()
-                    return True
-                except OSError:
-                    return False
-
-        closed = threading.Event()
-
-        def _on_close():            # PTY ended: notify the client + unblock recv
-            _send(b"", wsutil.OP_CLOSE)
-            closed.set()
-            try:
-                self.connection.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-
-        sub = terminals.attach(tid, lambda b: _send(b, wsutil.OP_BINARY), _on_close)
-        if sub is None:
-            return
-        try:
-            while not closed.is_set():
-                frame = wsutil.decode_frame(self.rfile)
-                if frame is None:
-                    break
-                op, payload = frame
-                if op == wsutil.OP_CLOSE:
-                    break
-                if op == wsutil.OP_PING:
-                    _send(payload, wsutil.OP_PONG)
-                    continue
-                if not payload:
-                    continue
-                channel, body = payload[0], payload[1:]
-                if channel == 0x00:
-                    terminals.write(tid, body)
-                elif channel == 0x01:
-                    try:
-                        msg = json.loads(body.decode("utf-8", "replace"))
-                        if msg.get("type") == "resize":
-                            terminals.resize(tid, int(msg["cols"]), int(msg["rows"]))
-                    except (ValueError, KeyError, TypeError):
-                        pass
-        finally:
-            terminals.detach(tid, sub)
+        from bridge import term_stream
+        replay = qs.get("replay", [""])[0] == "1"
+        if node:
+            return term_stream.relay(self.rfile, self.connection, node, tid, replay)
+        term_stream.serve(tid, self.rfile, self.connection, replay=replay)
 
     # --- SSE live streams (?token= gated) ---
     def _stream(self, rest, qs):

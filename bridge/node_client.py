@@ -13,7 +13,9 @@ refused before the device says anything about itself beyond a nonce.
 
 Stdlib only (http.client + ssl). Each call is one short connection: the calls
 are a few a second at most (a remote turn's poll), and a fresh connection is
-one less thing to keep alive across a laptop's sleep.
+one less thing to keep alive across a laptop's sleep. The one long connection
+is open_stream's, a terminal's websocket (term_stream.py), which pings to stay
+alive and is opened again by the tab when it drops.
 """
 
 from __future__ import annotations
@@ -276,6 +278,94 @@ def api(
     return call_json(
         node, method, "/node/api/" + local_path[len("/local/") :], body, timeout, query
     )
+
+
+def open_stream(node: str, path: str, query: str = "", timeout: float = TIMEOUT):
+    """A signed websocket upgrade to a paired node (`path` is the node's own, /node/...):
+    the TLS socket once it answered 101, ready for frames (term_stream.relay). The
+    certificate is checked as call() checks it, before a byte of the request goes.
+    Raises NodeError: unreachable, a certificate that isn't the paired one (495), or
+    the node's refusal (its HTTP status)."""
+    import base64
+    import ssl
+
+    from bridge import wsutil
+
+    r = node_trust.remote(node)
+    if not r:
+        raise NodeError("no such node", 404)
+    host, port = _host(r), int(r["port"])
+    full = path + (("?" + query) if query else "")
+    try:
+        raw = socket.create_connection((host, port), timeout=timeout)
+    except OSError as e:
+        _mark(node, False)
+        raise NodeError(f"can't reach {host}:{port}: {e}") from e
+    try:
+        sock = node_trust.client_context().wrap_socket(raw, server_hostname=host)
+    except (OSError, ssl.SSLError) as e:
+        raw.close()
+        _mark(node, False)
+        raise NodeError(f"can't reach {host}:{port}: {e}") from e
+    try:
+        fp = node_trust.fingerprint_der(sock.getpeercert(binary_form=True) or b"")
+        if not hmac.compare_digest(fp, str(r.get("fingerprint") or "")):
+            _mark(node, False)
+            raise NodeError(
+                "this node's certificate isn't the one it paired with: refusing to talk "
+                "to it. If it was reinstalled, remove it and pair again.",
+                495,
+            )
+        key = base64.b64encode(secrets.token_bytes(16)).decode()
+        headers = node_trust.sign_headers(node_trust.node_id(), r["secret"], "GET", full, b"")
+        headers.update({"Host": "mystical-node", "Upgrade": "websocket", "Connection": "Upgrade",
+                        "Sec-WebSocket-Key": key, "Sec-WebSocket-Version": "13"})
+        sock.sendall((f"GET {full} HTTP/1.1\r\n"
+                      + "".join(f"{k}: {v}\r\n" for k, v in headers.items()) + "\r\n").encode())
+        status, head = _read_head(sock)
+        if status != 101:
+            n = min(int(head.get("content-length") or 0), 64 * 1024)
+            body = b""
+            while len(body) < n:
+                chunk = sock.recv(n - len(body))
+                if not chunk:
+                    break
+                body += chunk
+            _mark(node, status != 401)
+            raise NodeError(_err(body) or f"HTTP {status}", status)
+        if head.get("sec-websocket-accept") != wsutil.accept_key(key):
+            raise NodeError("the node's answer to the upgrade doesn't check")
+    except NodeError:
+        sock.close()
+        raise
+    except (OSError, ValueError) as e:
+        sock.close()
+        _mark(node, False)
+        raise NodeError(f"the node stopped answering: {e}") from e
+    _mark(node, True)
+    return sock
+
+
+def _read_head(sock) -> "tuple[int, dict]":
+    """An HTTP response's status and headers (names lowercased), read a byte at a
+    time so not one byte of what follows them is taken off the socket."""
+    buf = b""
+    while not buf.endswith(b"\r\n\r\n"):
+        ch = sock.recv(1)
+        if not ch:
+            raise ValueError("closed before its answer")
+        buf += ch
+        if len(buf) > 16 * 1024:
+            raise ValueError("an answer with no end to its headers")
+    lines = buf.decode("latin-1").split("\r\n")
+    parts = lines[0].split(" ", 2)
+    status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+    head = {}
+    for line in lines[1:]:
+        k, sep, v = line.partition(":")
+        if sep:
+            head[k.strip().lower()] = v.strip()
+    return status, head
 
 
 def _mark(node: str, ok: bool) -> None:

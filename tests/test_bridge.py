@@ -1225,10 +1225,10 @@ def test_terminal_resize_reflected_in_info():
         terminals.close(tid)
 
 
-def test_terminal_write_echoes_through_attached_socket():
+def test_terminal_write_echoes_through_attached_socket(monkeypatch):
     from bridge import terminals
-    orig_shell = terminals._DEFAULT_SHELL
-    terminals._DEFAULT_SHELL = "/bin/sh"            # fast, deterministic (no heavy rc)
+    monkeypatch.setenv("SHELL", "/bin/sh")          # fast, deterministic (no heavy rc)
+    monkeypatch.setattr(terminals, "session_env", lambda: {})
     got = bytearray()
     tid = terminals.create("/tmp")["id"]
     try:
@@ -1237,15 +1237,14 @@ def test_terminal_write_echoes_through_attached_socket():
         assert _wait_for(lambda: b"READY_MARK" in bytes(got))
     finally:
         terminals.close(tid)
-        terminals._DEFAULT_SHELL = orig_shell
 
 
-def test_terminal_shell_gets_a_256_colour_term():
+def test_terminal_shell_gets_a_256_colour_term(monkeypatch):
     # The bridge runs as a systemd unit with no TERM; a shell that inherits that
     # writes malformed colour escapes and the prompt renders black on black.
     from bridge import terminals
-    orig_shell = terminals._DEFAULT_SHELL
-    terminals._DEFAULT_SHELL = "/bin/sh"
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(terminals, "session_env", lambda: {})
     got = bytearray()
     tid = terminals.create("/tmp")["id"]
     try:
@@ -1254,7 +1253,6 @@ def test_terminal_shell_gets_a_256_colour_term():
         assert _wait_for(lambda: b"TERM_IS_xterm-256color" in bytes(got))
     finally:
         terminals.close(tid)
-        terminals._DEFAULT_SHELL = orig_shell
 
 
 def test_dashboard_ws_authorization():
