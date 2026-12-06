@@ -3,7 +3,10 @@
  * explorer, the strip its tabs); a document beside your comments on it (DocsPanel
  * DocTab); a commit told in full (CommitTab); a design board (DesignPane, as the
  * chat's side view draws it); a chart, table or diagram (DataView, as EXPAND
- * draws it, read back from the project's saved views); a picture.
+ * draws it, read back from the project's saved views); a picture; a terminal
+ * (XtermPane, TERMINALS' rows), whose tab closes itself when its shell ends.
+ * A terminal unmounted (past the cap, or a reload) shows its screen again from
+ * the bridge's replay when it comes back.
  *
  * Every item tab this window has shown stays mounted, hidden while another tab
  * is up, so what you were doing survives switching tabs: an edit you haven't
@@ -21,6 +24,8 @@ import { DesignPane } from "../DesignPane";
 import { DataView } from "../DataView";
 import { CommitTab } from "./CommitTab";
 import { EditorTab } from "./EditorTab";
+import { XtermPane } from "./XtermPane";
+import { code, main, reread } from "../../lib/queries";
 
 export type Jump = { line?: number; mode?: "changes"; n: number };
 
@@ -75,6 +80,20 @@ function ImagePane({ src, name }: { src: string; name?: string }) {
   );
 }
 
+/** A terminal: its shell's own screen. Closing the tab leaves the shell running (TERMINALS ends
+ *  it); the shell ending closes the tab, and its list is read again at once. */
+function TermPane({ node, id, shown, focus, onEnded }: { node: string; id: string; shown: boolean; focus: boolean; onEnded: () => void }) {
+  const machine = useQuery({ ...main.nodes(), enabled: !!node, select: (d) => d.remotes.find((r) => r.id === node)?.name }).data;
+  return (
+    <div className="it-term">
+      <div className="it-term-box">
+        <XtermPane id={id} node={node} machine={machine} active={shown} focus={focus}
+          onEnded={() => { void reread([node ? code.nodeTerminals.route : code.terminals.route]); onEnded(); }} />
+      </div>
+    </div>
+  );
+}
+
 export function ItemPanes({ ids, active, jumps, editedIn, onOpenFile, onAsk, sendDocFor, designSend, onClose, place, onFocusPane }: {
   ids: string[]; active: string | null; jumps: Record<string, Jump>;
   /** This session's writes, for the project they're in (✦ in the editor). */
@@ -113,6 +132,8 @@ export function ItemPanes({ ids, active, jumps, editedIn, onOpenFile, onAsk, sen
               </ChatImagesScope>
             ) : it.kind === "view" ? (
               <ChatImagesScope session={it.session}><ViewPane session={it.session} id={it.id} /></ChatImagesScope>
+            ) : it.kind === "term" ? (
+              <TermPane node={it.node} id={it.id} shown={place ? !!at : id === active} focus={id === active} onEnded={() => onClose(id)} />
             ) : (
               <ImagePane src={it.src} name={it.name} />
             )}

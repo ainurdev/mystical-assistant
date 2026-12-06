@@ -21,9 +21,12 @@
  *  Only the routes below go. The transcript, the session list, the composer's run and
  *  everything else about this machine stay here, whatever is open.
  *
- *  Not here, on purpose: terminals and dev-server logs. They are a WebSocket and an
- *  event stream, which the node port never forwards (bridge/node_peer.py _NEVER); the
- *  terminal drawer says so for a project on another machine (isRemoteProject). */
+ *  Not here, on purpose: terminals and dev-server logs. A terminal names its machine
+ *  itself: TERMINALS asks that machine's list through the node proxy by its id, and its
+ *  socket carries ?node=, which this bridge relays to the node port's /node/term
+ *  (bridge/term_stream.py). A dev server's log is an event stream the node port never
+ *  forwards (bridge/node_peer.py _NEVER). The file window's terminal drawer stays this
+ *  machine's, and says so for a project on another machine (isRemoteProject). */
 
 import { splitRemoteKey } from "./nodes.ts";
 

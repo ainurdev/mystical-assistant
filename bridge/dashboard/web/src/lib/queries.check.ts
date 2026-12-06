@@ -61,6 +61,8 @@ console.assert(changedBy("/local/git/commit").includes("/local/git/log") && chan
   "a commit moves the graph and the ledger");
 console.assert(!changedBy("/local/git/commit-message").includes("/local/files/tree"), "writing a message touches no file");
 eq(changedBy("/local/terminals/t1/close"), ["/local/terminals"], "closing a terminal");
+eq(changedBy("/local/nodes/n1/api/terminals"), ["/local/nodes/:id/api/terminals"], "a terminal opened on another machine");
+eq(changedBy("/local/nodes/n1/api/terminals/t1/close"), ["/local/nodes/:id/api/terminals"], "and ended there");
 eq(changedBy("/local/server"), ["/local/state"], "a dev server start: the state poll carries the servers");
 // GIT's card and the chat header's chip share one PR read; the session rides in the URL, not the key.
 console.assert(hashKey(code.pr({ project: "p", branch: "b" }).queryKey) === hashKey(code.pr({ branch: "b", project: "p" }).queryKey), "one PR key");

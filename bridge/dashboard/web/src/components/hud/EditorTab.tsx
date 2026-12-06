@@ -19,6 +19,7 @@ import { Markdown } from "../Markdown";
 import { ImageLightbox } from "../ImageLightbox";
 import { ContextMenu, type CtxItem } from "./ContextMenu";
 import { chord } from "../../lib/chord";
+import { inTerminal } from "../../lib/shortcuts";
 import { buildRows, dirsOf, type TreeRow } from "../../lib/filetree";
 import { nextFocus, previewTabs, remapPaths, tabLabels, underPath } from "../../lib/tabs";
 import { langFor } from "../../lib/langfor";
@@ -1228,6 +1229,9 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
      Held in a ref and rebuilt each render: the listener is registered once, but
      every command still runs against current state. */
   keyRef.current = (e: KeyboardEvent) => {
+    // A terminal's keys are its shell's (Ctrl+P, Ctrl+B, Ctrl+S…), this window's own drawer
+    // or a TERMINALS tab, whatever editor is mounted; Ctrl+` still hides the drawer.
+    if (inTerminal(e.target) && chord(e) !== "Ctrl+`") return;
     if (e.key === "Escape" && palQ !== null) { e.preventDefault(); e.stopPropagation(); setPalQ(null); return; }
     // Before App's Escape, which would close the whole window.
     if (e.key === "Escape" && viewRef.current && peekOpen(viewRef.current.state)) {

@@ -10,6 +10,8 @@
    ⌘↵ through useAskKeys (ui/Keys): in AskDock, where asks normally wait, or in
    QuestionCard / PermissionCard where they don't dock. */
 
+import { chord, type ChordEvent } from "./chord.ts";
+
 const MAC_GLYPH: Record<string, string> = {
   Ctrl: "⌘", Control: "⌃", Alt: "⌥", Shift: "⇧", Enter: "↵", ArrowUp: "↑", ArrowDown: "↓",
   PageUp: "⇞", PageDown: "⇟",
@@ -128,3 +130,18 @@ export const inField = (t: EventTarget | null) => !!(t as Element | null)?.close
  *  would only type a symbol nobody starts a message with. */
 export const typing = (t: EventTarget | null) =>
   inField(t) && !(t as Element).closest("[data-ctx-id='composer'][data-empty]");
+
+/** The keyboard is in a terminal (xterm.js's own text field: a TERMINALS tab, the file window's drawer). */
+export const inTerminal = (t: EventTarget | null) => !!(t as Element | null)?.closest?.(".xterm");
+
+/** A key pressed in a terminal that the window still takes. The shell's keys are its own there,
+ *  as in a desktop terminal (Ctrl+W deletes a word, Ctrl+N is the next line, Ctrl+B a character
+ *  back, Ctrl+K kills the line, Ctrl+/ undoes), so only what a terminal leaves to its window gets
+ *  past: the tab keys, and on a Mac every ⌘ chord, the shell's being Control. Off a Mac the window
+ *  keeps Ctrl+Shift+T too, which a shell never sees. */
+export function termLets(e: ChordEvent, mac: boolean): boolean {
+  if (mac && e.metaKey && !e.ctrlKey) return true;
+  const c = chord(e);
+  if ([SHORTCUTS.last, SHORTCUTS.prevTab, SHORTCUTS.nextTab].some((s) => pressed(c, s.keys))) return true;
+  return !mac && !e.metaKey && pressed(c, SHORTCUTS.reopenTab.keys);
+}

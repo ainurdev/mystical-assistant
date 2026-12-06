@@ -1758,6 +1758,10 @@ export interface PluginsInfo {
 export type PluginAction =
   | "market/add" | "market/remove" | "install" | "uninstall" | "update" | "enable";
 
+/** A terminal route on this machine, or through the node proxy to a paired one's (bridge/node_api.py). */
+const termRoute = (node: string, path: string) =>
+  node ? `/local/nodes/${encodeURIComponent(node)}/api/${path.slice("/local/".length)}` : path;
+
 export async function req<T>(
   path: string,
   opts: { method?: string; body?: unknown; read?: true } = {},
@@ -1870,7 +1874,18 @@ export interface TermInfo {
   created: number;
   alive: boolean;
   venv?: string; // project virtualenv dir this shell starts activated in, if any
+  // TERMINALS (bridge/terminals.py info): absent from a bridge older than the panel.
+  branch?: string;
+  home?: boolean;   // opened in the home folder, not a project's
+  cwd?: string;     // where it started
+  where?: string;   // where its shell is now, ~ for the home folder
+  title?: string;   // what runs in it now (its foreground program), else the shell
+  shell?: string;
+  attached?: number; // windows showing it now
+  by?: string;      // the paired device that opened it; "" for this machine's own
 }
+/** A terminal list, from this machine or a paired one: v 2 once it has TERMINALS. */
+export type TermList = { terminals: TermInfo[]; v?: number };
 
 // graphify knowledge-graph state for a project (Task 8's /local/graph/* endpoints).
 export interface GraphState {
@@ -2389,9 +2404,22 @@ export const api = {
       method: "POST",
       body: {},
     }),
-  termWsUrl: (id: string) =>
+  // TERMINALS (the rail): open one in a project's checkout (its branch's worktree) or the home
+  // folder, on this machine or (node) a paired one, through its node port; end one.
+  openTerminal: (node: string, where: { project: string; branch?: string } | { home: true }, cols = 100, rows = 30) =>
+    req<{ id?: string; error?: string; project?: string; branch?: string; home?: boolean; cwd?: string; shell?: string; venv?: string }>(
+      termRoute(node, "/local/terminals"), { method: "POST", body: { ...where, cols, rows } }),
+  killTerminal: (node: string, id: string) =>
+    req<{ ok: boolean; error?: string }>(termRoute(node, `/local/terminals/${encodeURIComponent(id)}/close`), {
+      method: "POST",
+      body: {},
+    }),
+  /** The socket a terminal pane reads (server.py _terminal_ws, bridge/term_stream.py): `node` relays
+   *  it to that machine; replay=1 asks for what it printed so far, between two control frames. */
+  termWsUrl: (id: string, node = "") =>
     `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/local/ws/terminal` +
-    `?id=${encodeURIComponent(id)}&token=${encodeURIComponent(TOKEN)}`,
+    `?id=${encodeURIComponent(id)}&token=${encodeURIComponent(TOKEN)}&replay=1` +
+    (node ? `&node=${encodeURIComponent(node)}` : ""),
   select: (dir: string) =>
     req<{ project: Project }>("/local/select", { method: "POST", body: { dir } }),
   noticesRead: (ids: number[] | "all") =>

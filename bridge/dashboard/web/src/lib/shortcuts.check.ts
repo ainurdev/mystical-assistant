@@ -3,7 +3,7 @@
 // What a shortcut looks like and what it does, short of the DOM: the keycaps a
 // tooltip, a ⌘K row and the ⌘/ sheet draw, ⌘J's walk through NEEDS YOU, an Ask
 // card's ⌘1–9 / ⌘↵, and the nudge's count.
-import { SHORTCUTS, WHERE, askAt, askEnter, capsOf, keyUsed, nextNeed, nudged, nudgeDue, type Shortcut } from "./shortcuts.ts";
+import { SHORTCUTS, WHERE, askAt, askEnter, capsOf, keyUsed, nextNeed, nudged, nudgeDue, termLets, type Shortcut } from "./shortcuts.ts";
 
 const ok = (cond: boolean, what: string) => {
   if (!cond) throw new Error(`FAIL: ${what}`);
@@ -75,3 +75,17 @@ for (const w of WHERE) same(once(keysIn([w])), [], `no key used twice in ${w}`);
 same(once(keysIn(["Anywhere", "Chat", "Ask cards"])), [], "no key used twice across Anywhere, Chat and Ask cards");
 
 console.log("\nall shortcut checks passed");
+
+// ---- a terminal keeps the shell's keys; the window gets only what a desktop terminal leaves it ----
+const key = (code: string, k: string, m: { ctrl?: boolean; meta?: boolean; shift?: boolean; alt?: boolean } = {}) =>
+  ({ code, key: k, ctrlKey: !!m.ctrl, metaKey: !!m.meta, shiftKey: !!m.shift, altKey: !!m.alt });
+for (const [code, k] of [["KeyW", "w"], ["KeyN", "n"], ["KeyB", "b"], ["KeyJ", "j"], ["Slash", "/"], ["Digit1", "1"], ["Period", "."]])
+  ok(!termLets(key(code, k, { ctrl: true }), false), `Ctrl+${k.toUpperCase()} in a terminal is the shell's`);
+ok(!termLets(key("KeyB", "b", { ctrl: true, alt: true }), false), "Ctrl+Alt+B too");
+ok(termLets(key("Tab", "Tab", { ctrl: true }), false) && termLets(key("PageDown", "PageDown", { ctrl: true }), false)
+  && termLets(key("PageUp", "PageUp", { ctrl: true }), false), "the tab keys are the window's");
+ok(termLets(key("KeyT", "T", { ctrl: true, shift: true }), false), "Ctrl+Shift+T brings a tab back off a Mac");
+ok(termLets(key("KeyW", "w", { meta: true }), true) && termLets(key("KeyK", "k", { meta: true }), true), "on a Mac every ⌘ chord is the window's");
+ok(!termLets(key("KeyW", "w", { ctrl: true }), true) && !termLets(key("KeyT", "T", { ctrl: true, shift: true }), true),
+  "and Control is the shell's there, ⌃⇧T included");
+ok(termLets(key("Tab", "Tab", { ctrl: true }), true), "⌃Tab still switches tabs on a Mac");

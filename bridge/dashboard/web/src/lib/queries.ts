@@ -28,7 +28,7 @@ import type {
   GraphInstall, GraphState, GrepHit, HostStats, Integration, Lesson, McpInfo, MoveFile, MoveJob, MovePlan, MoveRead,
   NextBoard, Notice, NoticePrefs, Place, PluginsInfo, PrStatus, ProjectSettings, ProjectsListing, QueueSnapshot,
   RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, StartupState,
-  StorageScan, TermInfo, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
+  StorageScan, TermList, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
 } from "../api.ts";
 import type { AgentDetail, Team } from "./agentteam.ts";
 import type { BranchPr, BranchStatus } from "./branchrows.ts";
@@ -232,7 +232,11 @@ export const code = {
   file: read<FileContent, Tree & { path: string }>("/local/files/read"),
   head: read<{ ok: boolean; exists?: boolean; content?: string; error?: string }, Tree & { path: string }>("/local/files/head"),
   grep: read<{ hits: GrepHit[] }, Tree & { q: string; mode?: "word" | "def"; hidden?: "1" | "0"; ignored?: "1" | "0"; deps?: "1" | "0" }>("/local/files/grep"),
-  terminals: read<{ terminals: TermInfo[] }, { project: string }>("/local/terminals"),
+  // Every terminal (TERMINALS, the tabs that show one) or a project's (the file window's drawer).
+  // Polled while shown, so one that ended (exit, Ctrl+D, ×) leaves the list and its tabs.
+  terminals: read<TermList, { project?: string }>("/local/terminals", { ms: 5000 }),
+  // A paired machine's, through its node port (bridge/node_peer.py: "work" access and up).
+  nodeTerminals: read<TermList, { id: string }>("/local/nodes/:id/api/terminals", { ms: 5000 }),
 };
 
 /** The rest of the rail and the caps: the bell, HOME's vitals, UPDATE and the changelog. */
@@ -350,6 +354,8 @@ export const CHANGES: Record<string, string[]> = {
   "/local/github/pr": [code.pr.route, code.branchPrs.route],
   "/local/terminals": [code.terminals.route],
   "/local/terminals/:id/close": [code.terminals.route],
+  "/local/nodes/:id/api/terminals": [code.nodeTerminals.route],
+  "/local/nodes/:id/api/terminals/:tid/close": [code.nodeTerminals.route],
   "/local/server": [main.state.route],
   "/local/update": [rail.update.route],
   "/local/project/settings": [main.projects.route, main.projectSettings.route, code.graphState.route, settings.projectSettings.route],

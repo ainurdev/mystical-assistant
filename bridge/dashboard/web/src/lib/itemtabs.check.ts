@@ -38,9 +38,13 @@ const round: Item[] = [
   { kind: "view", session: "s1", id: "2026-12-05_10-00-00-a-table" },
   { kind: "image", src: "/local/attachment?path=%2Ftmp%2Fa.png", name: "a.png" },
   { kind: "image", src: "https://x.test/a.png" },
+  { kind: "term", node: "", id: "3f2a9c01d4e5" },
+  { kind: "term", node: "a1b2c3", id: "3f2a9c01d4e5" },
 ];
 for (const it of round) eq(itemOf(itemId(it)), it, `a ${it.kind} tab's id gives it back`);
 ok(round.every((it) => isItem(itemId(it))), "every kind is an item");
 eq(itemOf('commit:["/p","","--upload-pack=x"]'), null, "a commit needs a sha that looks like one");
 eq(itemOf('design:["s1",""]'), null, "a design tab needs its board");
 eq(itemOf('image:[1,2]'), null, "parts are strings");
+eq(itemOf('term:["","../x"]'), null, "a terminal needs an id that looks like one");
+eq(itemOf('term:["a/b","3f2a9c01d4e5"]'), null, "and a machine id the socket would take");

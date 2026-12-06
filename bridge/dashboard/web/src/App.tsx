@@ -1,14 +1,14 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { lazyRouteComponent, useRouter, useRouterState } from "@tanstack/react-router";
 import { pathOf, placeOf, type Place } from "./lib/routes";
 import { closePopup, extrasNow, hashSearch, openPopup, setExtras } from "./lib/nav";
 import { code, main, queryClient, rail, reread, runningHints, settings as setq } from "./lib/queries";
-import { defaultNode, deviceChoices, mergeProjects, remoteKey, splitRemoteKey } from "./lib/nodes";
+import { defaultNode, deviceChoices, mergeProjects, remoteKey, splitRemoteKey, type NodesInfo } from "./lib/nodes";
 import { isRemoteProject, setChatRoute } from "./lib/machine";
 import { ListChecks, BookOpen, Timer, Palette, Bookmark,
   Activity, FolderTree, Gauge, GitBranch, GitFork, GraduationCap, House, Scale, Users,
-  ChartColumn, GitCommitHorizontal, Image as ImageIcon,
+  ChartColumn, GitCommitHorizontal, Image as ImageIcon, SquareTerminal,
 } from "lucide-react";
 import {
   api,
@@ -39,6 +39,7 @@ import {
   type NewProjectBody,
   type NewProjectNote,
   type Transcript,
+  type TermList,
 } from "./api";
 import { modelOptions, latestPerFamily, runPicks, snapModel, DEFAULT_SLOT, loginUsage, spendingSlot, chipWindow, loginWindows } from "./models";
 import type { ProfilesInfo } from "./lib/profiles";
@@ -119,7 +120,7 @@ import { SuggestNewSessionCard } from "./components/SuggestNewSessionCard";
 import { CommandPalette, type Command } from "./components/CommandPalette";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { chord } from "./lib/chord";
-import { inField, nextNeed, pressed, SHORTCUTS, typing } from "./lib/shortcuts";
+import { inField, inTerminal, isMac, nextNeed, pressed, SHORTCUTS, termLets, typing } from "./lib/shortcuts";
 import { Brand, LinuxClose, LinuxRailHead, RightCap, Strip } from "./components/hud/Strip";
 import { HomePanel, HomeSky } from "./components/hud/HomePanel";
 import { skyFor } from "./lib/home";
@@ -135,6 +136,8 @@ import { ProjectPick } from "./components/ProjectPick";
 import { setLightboxSend } from "./components/ImageLightbox";
 import type { ProjectGroup } from "./components/hud/ProjectsPanel";
 import { FilesPanel, requestFileFind } from "./components/hud/FilesPanel";
+import { TerminalsPanel, termTitle } from "./components/hud/TerminalsPanel";
+import { goneTerms, shortWhere, termMachines } from "./lib/termtabs";
 import { BranchesPanel, branchMenu, type BranchView } from "./components/hud/BranchesPanel";
 import { useAutoClean, useBranches } from "./components/hud/useBranches";
 import { branchActivity, branchTree, landable, shownRows } from "./lib/branchrows";
@@ -1099,6 +1102,32 @@ export function App() {
   // A tab dragged down off the strip: where it would land, drawn live.
   const [tabDrop, setTabDrop] = useState<Rect | null>(null);
 
+  // Terminal tabs (lib/termtabs): the lists of the machines they're on name each one (what runs
+  // in it, where) and close a tab whose terminal is gone: one that ended while no window showed
+  // it, or every one after the bridge restarted. One on screen closes itself (XtermPane).
+  const termIds = useMemo(() => stripTabs.flatMap((t) => leaves(treeOf(t))).filter((id) => itemOf(id)?.kind === "term"), [stripTabs]);
+  const termTabbed = useMemo(() => new Set(termIds), [termIds]);
+  const termNodes = useMemo(() => termMachines(termIds), [termIds]);
+  const localTermsQ = useQuery({ ...code.terminals({}), enabled: termNodes.includes("") });
+  const nodeTermsQ = useQueries({ queries: termNodes.filter(Boolean).map((id) => code.nodeTerminals({ id })) });
+  const termLists: Record<string, TermList | undefined> = { "": localTermsQ.data };
+  termNodes.filter(Boolean).forEach((id, i) => { termLists[id] = nodeTermsQ[i]?.data; });
+  const termMissing = useRef(new Map<string, number>());
+  const termCheck = useRef<() => void>(() => {});
+  termCheck.current = () => {
+    const { gone, missing } = goneTerms(termIds, termLists, termMissing.current, Date.now());
+    termMissing.current = missing;
+    for (const id of gone) endTermTab(id);
+  };
+  const termSig = JSON.stringify([termIds, Object.entries(termLists).map(([k, l]) => [k, l?.v, l?.terminals.map((t) => t.id)])]);
+  useEffect(() => {
+    termCheck.current();
+    if (!termIds.length) return;
+    const iv = setInterval(() => termCheck.current(), 5000);
+    return () => clearInterval(iv);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- termSig is what they read
+  }, [termSig]);
+
   useEffect(() => {
     setPaneMounted((m) => {
       const kept = m.filter((id) => hostOf(stripTabs, id));
@@ -1197,6 +1226,13 @@ export function App() {
     }
     if (it.kind === "design") return { name: names[id] || "Design board", sub: "design", icon: <Palette size={15} strokeWidth={1.8} />, hint: `Design board ${names[id] ?? it.board}` };
     if (it.kind === "view") return { name: names[id] || "View", sub: "chart · table", icon: <ChartColumn size={15} strokeWidth={1.8} />, hint: names[id] || it.id };
+    if (it.kind === "term") {
+      const t = termLists[it.node]?.terminals.find((x) => x.id === it.id);
+      const name = t ? termTitle(t) : names[id] || "terminal";
+      const on = it.node ? queryClient.getQueryData<NodesInfo>(main.nodes().queryKey)?.remotes.find((r) => r.id === it.node)?.name || "another machine" : "";
+      return { name, sub: [on, shortWhere(t?.where)].filter(Boolean).join(" · ") || "terminal", icon: <SquareTerminal size={15} strokeWidth={1.8} />,
+        hint: `${name}${t?.where ? ` · ${t.where}` : ""}${on ? ` · on ${on}` : ""}` };
+    }
     if (it.kind === "image") {
       const name = it.name || names[id] || it.src.split(/[/?=&]/).filter(Boolean).pop() || "Picture";
       return { name, sub: "picture", icon: <ImageIcon size={15} strokeWidth={1.8} />, hint: name };
@@ -1266,6 +1302,17 @@ export function App() {
     if (!ask) return steer();
     const answers = (ask.questions ?? []).map((q, i) => ({ header: q.header, labels: [], notes: i === 0 ? text : undefined }));
     void respond(ask.request_id, { answers }).then((ok) => { if (ok === false) steer(); });
+  }
+  /** A terminal's tab or pane, its terminal ended (its shell exited, it was killed, it's gone):
+   *  out of the strip as the strip is now, since two terminals in one split can end at once. */
+  function endTermTab(id: string) {
+    const now = tabsNow().tabs;
+    const host = hostOf(now, id);
+    if (!host) return;
+    const rest = host.split ? leaves(removeLeaf(treeOf(host), id)) : [];
+    if (!rest.length) { closeMainTab(host.session, now); return; }
+    changeTabs((t) => closePane(t, host.session, id));
+    if (focusLeaf === id) showLeaf(rest[0]);
   }
   /** × on a pane: out of its tab (the last pane closes the tab). The pane you were in going, the next one takes over. */
   function closeLeaf(id: string) {
@@ -2261,6 +2308,8 @@ export function App() {
   const shortcutKeys = useRef<(e: KeyboardEvent) => void>(() => {});
   shortcutKeys.current = (e) => {
     if (e.defaultPrevented || analyzeProject || !(e.metaKey || e.ctrlKey || e.altKey)) return;
+    // In a terminal the shell's keys are its own: Ctrl+W deletes a word there (lib/shortcuts termLets).
+    if (inTerminal(e.target) && !termLets(e, isMac())) return;
     const c = chord(e);
     const act = (fn: () => void) => { e.preventDefault(); fn(); };
     // Always taken: unhandled, a Mac turns ⌘. into Cancel, which leaves full screen.
@@ -3505,6 +3554,18 @@ export function App() {
         />
       ),
     },
+    // TERMINALS: every terminal here and on the paired machines; one opens as a tab (lib/itemtabs).
+    {
+      id: "terminals", short: "TERMINALS", label: "Terminals", icon: <SquareTerminal {...RAIL} />, ownScroll: true, group: "session",
+      hint: termIds.length ? `${termIds.length} in tabs` : undefined,
+      render: () => (
+        <TerminalsPanel project={treeKnown ? sessionProject : null} branch={sessionBranch} merged={mergedProjects}
+          nodes={pairedNodes} selfName={nodesInfo?.self.name}
+          onOpen={(node, id, label) => openItem({ kind: "term", node, id }, undefined, label)}
+          onKilled={(node, id) => endTermTab(itemId({ kind: "term", node, id }))}
+          shown={paneId && itemOf(paneId)?.kind === "term" ? paneId : null} tabbed={termTabbed} />
+      ),
+    },
     {
       id: "git", short: "GIT", label: "Git", group: "session",
       hint: [dirtyFiles ? `${dirtyFiles} changed` : "", gitSync ?? "", treeFetch?.busy ? "checking origin" : ""]
@@ -4586,7 +4647,7 @@ export function App() {
                     place={tree ? paneBox : undefined} onFocusPane={showLeaf}
                     editedIn={(p) => (p === sessionProject ? filesEdits.edited : undefined)}
                     onOpenFile={(project, branch, path, line) => openItem({ kind: "file", project, branch, path }, { line })}
-                    onClose={(id) => closeLeaf(id)}
+                    onClose={(id) => (itemOf(id)?.kind === "term" ? endTermTab(id) : closeLeaf(id))}
                     designSend={(sid, text) => {
                       if (sid === sessionId) return designFeedback(text);
                       // Another chat's board: into its running turn, else its queue.

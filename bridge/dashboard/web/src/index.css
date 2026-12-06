@@ -9585,6 +9585,61 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
 .it-img-stage:not([data-fit]) img { cursor: zoom-out; max-width: none; }
 /* A board in a tab: DesignPane, the pane its window. */
 .mtab-pane[data-kind="design"] > .dg { height: 100%; }
+/* A terminal in a tab (ItemPanes TermPane, XtermPane): the shell's own screen on the terminal's
+   ground, a little air round it. A note while its link comes back; a card when it can't. */
+.mtab-pane[data-kind="term"] { background: var(--panel2); }
+.it-term { position: relative; }
+.it-term-box { position: absolute; inset: 6px 4px 2px 10px; }
+.xt-note { position: absolute; top: 4px; right: 8px; z-index: 2; padding: 3px 8px; border: 1px solid var(--l2); border-radius: var(--r);
+  background: var(--panel3); color: var(--txm); font: 400 var(--t10)/1.2 var(--m); pointer-events: none; }
+.xt-over { position: absolute; inset: 0; z-index: 2; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 16px;
+  text-align: center; background: color-mix(in srgb, var(--panel2) 84%, transparent); color: var(--txd); font: 400 var(--t11)/1.5 var(--m); }
+.xt-over b { color: var(--txb); font-weight: 500; }
+
+/* TERMINALS (components/hud/TerminalsPanel): NEW TERMINAL and its folder box, then every terminal,
+   by machine once a machine is paired (a paired one's head in --away, as a chat on it is named). */
+.tp-count { font: 600 var(--t95)/1 var(--m); color: var(--txd); }
+.tp-head { flex: none; display: flex; flex-direction: column; gap: 7px; padding: 2px 12px 10px; border-bottom: 1px solid color-mix(in srgb, var(--acc) 9%, transparent); }
+.tp-new { appearance: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 30px; padding: 0 10px;
+  border-radius: var(--r); border: 1px solid color-mix(in srgb, var(--acc) 40%, transparent); background: color-mix(in srgb, var(--acc) 8%, transparent);
+  color: var(--txb); font: 700 var(--t10)/1 var(--ui-font, var(--f)); white-space: nowrap; }
+.tp-new > .caps { letter-spacing: .08em; }
+.tp-new:hover:not(:disabled) { background: color-mix(in srgb, var(--acc) 16%, transparent); border-color: var(--acc); }
+.tp-new:disabled { opacity: .5; cursor: not-allowed; }
+.tp-new > svg { flex: none; color: var(--acc); }
+.tp-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: var(--txd); }
+/* the box, its words, and under them where a new terminal opens */
+.tp-check { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 7px; row-gap: 2px; cursor: pointer;
+  font: 400 var(--t11)/1.3 var(--ui-font, var(--f)); color: var(--txm); }
+.tp-check input { margin: 0; accent-color: var(--acc); }
+.tp-check > span { min-width: 0; }
+.tp-check em { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 var(--t105)/1.3 var(--m); font-style: normal; color: var(--txd); }
+.tp-check em i { font-style: normal; color: var(--purple); }
+.tp-err { display: flex; align-items: flex-start; gap: 6px; color: var(--err); font: 400 var(--t105)/1.4 var(--m); }
+.tp-err > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tp-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 10px; }
+.tp-box + .tp-box { margin-top: 6px; }
+.tp-mach { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 12px; color: var(--txd); }
+.tp-mach > svg { flex: none; }
+.tp-mach b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 var(--t95)/1 var(--ui-font, var(--f)); letter-spacing: .08em; color: var(--txm); }
+.tp-mach[data-away], .tp-mach[data-away] b { color: var(--away); }
+.tp-mach .gp-ib { margin-left: auto; flex: none; }
+.tp-n { flex: none; font: 600 var(--t9)/1 var(--m); color: var(--txl); }
+.tp-row { position: relative; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 6px 0 12px; cursor: pointer; outline-offset: -2px;
+  font: 400 var(--t12)/1 var(--m); color: var(--txm); user-select: none; -webkit-user-select: none; }
+.tp-row > .tp-ico { flex: none; color: var(--txl); }
+.tp-row[data-tab] > .tp-ico { color: var(--acc); }
+.tp-row > b { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txh); font-weight: 600; }
+.tp-where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txd); font-size: var(--t105); }
+.tp-tag { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 5px; border-radius: var(--r);
+  border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent); color: var(--ok); font-size: var(--t85); }
+.tp-row[data-shown] { background: color-mix(in srgb, var(--acc) 10%, transparent); box-shadow: inset 2px 0 0 var(--acc); }
+.tp-row[data-dragging] { opacity: .5; }
+.tp-kill { flex: none; color: var(--txl); }
+.tp-kill:hover:not(:disabled) { color: var(--err); }
+.tp-none { padding: 2px 12px 6px 30px; font: 400 var(--t105)/1.4 var(--ui-font, var(--f)); color: var(--txl); }
+.tp-none[data-why] { color: var(--txd); }
+.tp-empty { padding: 14px 16px; font: 400 var(--t11)/1.55 var(--ui-font, var(--f)); color: var(--txd); }
 /* The open graph's head stays in view while it scrolls, and folds it away. */
 .gl-graph > .gp-fh { position: sticky; top: 0; z-index: 3; }
 .gl-gfold { appearance: none; border: 0; background: none; padding: 0 4px 0 0; height: 100%; display: inline-flex; align-items: center; gap: 5px; color: var(--txd); cursor: pointer; }

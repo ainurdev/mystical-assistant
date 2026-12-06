@@ -23,11 +23,14 @@ export type DesignItem = { kind: "design"; session: string; board: string };
 export type ViewItem = { kind: "view"; session: string; id: string };
 /** A picture from the chat, by the address it loads from. */
 export type ImageItem = { kind: "image"; src: string; name?: string };
-export type Item = FileItem | DocItem | CommitItem | DesignItem | ViewItem | ImageItem;
+/** A terminal (bridge/terminals.py) by its id, on this machine (node "") or a paired one.
+ *  The tab is a view of it: closing the tab leaves the shell running; TERMINALS ends it. */
+export type TermItem = { kind: "term"; node: string; id: string };
+export type Item = FileItem | DocItem | CommitItem | DesignItem | ViewItem | ImageItem | TermItem;
 export type ItemKind = Item["kind"];
 
 // bridge/tabs.py ITEM_PREFIXES knows these too: a tab under any other prefix is pruned as a missing session.
-const PREFIX = { file: "file:", doc: "doc:", commit: "commit:", design: "design:", view: "view:", image: "image:" } as const;
+const PREFIX = { file: "file:", doc: "doc:", commit: "commit:", design: "design:", view: "view:", image: "image:", term: "term:" } as const;
 const KINDS = Object.keys(PREFIX) as ItemKind[];
 
 const parts = (it: Item): string[] => {
@@ -38,6 +41,7 @@ const parts = (it: Item): string[] => {
     case "design": return [it.session, it.board];
     case "view": return [it.session, it.id];
     case "image": return [it.src, it.name ?? ""];
+    case "term": return [it.node, it.id];
   }
 };
 
@@ -62,6 +66,8 @@ export function itemOf(id: string): Item | null {
     case "design": return x && y ? { kind, session: x, board: y } : null;
     case "view": return x && y ? { kind, session: x, id: y } : null;
     case "image": return x ? { kind, src: x, ...(y ? { name: y } : {}) } : null;
+    // The ids bridge/terminals.py makes, on a node the dashboard's socket would take (server.py _terminal_ws).
+    case "term": return x !== undefined && /^[0-9a-zA-Z]*$/.test(x) && y && /^[0-9a-f]{6,32}$/.test(y) ? { kind, node: x, id: y } : null;
   }
 }
 
