@@ -262,7 +262,7 @@ def test_refusals_usage_and_a_bridge_that_is_not_there(served, tmp_path):
 
 def test_help_names_the_four_commands():
     out = subprocess.run([MYSTICAL, "help"], capture_output=True, text=True).stdout
-    for word in ("prompt", "run-status", "runs", "run-cancel", "--wait", "--mcp-config"):
+    for word in ("prompt", "run-status", "runs", "run-cancel", "--wait"):
         assert word in out
     p = subprocess.run([MYSTICAL, "prompt", "--help"], capture_output=True, text=True)
-    assert p.returncode == 0 and "exit codes" in p.stdout
+    assert p.returncode == 0 and "exit codes" in p.stdout and "--mcp-config FILE" in p.stdout
