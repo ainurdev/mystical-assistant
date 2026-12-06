@@ -349,6 +349,7 @@ def _seed_node(root: str, node_port: int) -> dict:
         _git(d, "commit", "-q", "-m", f"First commit on homelab{proj}")
     _git(config.BASE_PATH + "/demo", "remote", "add", "origin",
          "https://github.com/demo-org/demo.git")
+    ids.append(_seed_showcase())
     workspaces.save(
         [{"id": "default", "name": "Default"}, {"id": "w-home", "name": "Home"}],
         {"/homelab-only": "w-home", "/media-server": "w-home"},
@@ -356,6 +357,60 @@ def _seed_node(root: str, node_port: int) -> dict:
     node_peer.start()
     return {"sessions": ids, "node": {"port": node_port, "code": code,
                                       "id": node_trust.node_id(), "name": "homelab"}}
+
+
+def _png(w: int, h: int, rgb: "tuple[int, int, int]") -> bytes:
+    """A flat-colour PNG, stdlib only."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def _seed_showcase() -> str:
+    """A homelab chat with what a turn shows besides words: a picture it showed you
+    (show_image), a screenshot a tool took, a chart (show_data), and file names inside
+    its project, outside it, and a picture named in prose. What a chat on another machine
+    has to draw through that machine."""
+    import sqlite3
+
+    from bridge import config, data_views, store
+
+    proj = "/homelab-only"
+    s = store.create_session(CHAT, proj, origin="dashboard", cwd=config.BASE_PATH + proj)
+    turn = s["id"][:8] + "t1"
+    up = os.path.join(config.UPLOAD_DIR, turn)
+    os.makedirs(up, exist_ok=True)
+    shown, shot = os.path.join(up, "router-ui.png"), os.path.join(up, "shot1.png")
+    open(shown, "wb").write(_png(320, 180, (20, 160, 150)))
+    open(shot, "wb").write(_png(320, 180, (160, 60, 40)))
+    os.makedirs(config.BASE_PATH + proj + "/docs", exist_ok=True)
+    open(config.BASE_PATH + proj + "/docs/diagram.png", "wb").write(_png(200, 120, (60, 60, 180)))
+    chart, _ = data_views.build({"view": "chart", "kind": "bar", "title": "Router uptime by week",
+                                 "x": "week", "series": [{"key": "up", "label": "Uptime %"}],
+                                 "rows": [{"week": "W1", "up": 99.1}, {"week": "W2", "up": 97.4},
+                                          {"week": "W3", "up": 99.9}]})
+    store.start_turn(s["id"], turn, "Show me the router", [], model="claude-opus-5-5")
+    for ev in (
+        {"type": "tool", "id": "t1", "name": "mcp__verify__Screenshot", "summary": "the router page"},
+        {"type": "tool_done", "id": "t1", "images": [shot]},
+        {"type": "figure", "kind": "shown", "images": [shown], "caption": "The router's admin page"},
+        {**chart, "ref": "v1"},
+        {"type": "text", "text": "Changed `router.conf` (line 1) and `docs/diagram.png`; the media "
+                                 f"server's notes are in `{config.BASE_PATH}/media-server/README.md`.\n\n"
+                                 "![diagram](docs/diagram.png)\n\n[[view:v1]]"},
+        {"type": "result", "result": "ok"},
+    ):
+        store.append_event(s["id"], turn, ev)
+    store.finish_turn(turn, "done", 0.01, 3)
+    with sqlite3.connect(config.BRIDGE_DB) as c:
+        c.execute("UPDATE sessions SET title=? WHERE id=?", ("Show me the router", s["id"]))
+    return s["id"]
 
 
 def _serve_dash(dist: str, info: dict) -> None:
