@@ -134,6 +134,27 @@ def test_prompt_without_a_model_gets_the_default_and_a_bad_one_is_refused(served
     assert code == 1 and "unknown effort" in err and len(served["calls"]) == 1
 
 
+def test_prompt_mcp_config_sends_the_file_and_a_bad_one_is_usage(served, tmp_path):
+    cfg = {"mcpServers": {"atlas": {"command": "bun", "args": ["/x/lookup-mcp.ts"], "env": {"T": "1"}}}}
+    f = tmp_path / "mcp.json"
+    f.write_text(json.dumps(cfg))
+    code, out, err = cli(served, "prompt", "--client", "atlas", "--cwd", served["atlas"],
+                         "--mcp-config", str(f), "--json", "Look it up.")
+    assert code == 0, err
+    assert json.loads(out)["mcp_servers"] == ["atlas"]
+    assert served["calls"][0]["mcp_servers"] == cfg["mcpServers"]
+    (tmp_path / "bad.json").write_text("{nope")
+    (tmp_path / "flat.json").write_text(json.dumps({"atlas": {"command": "bun"}}))
+    for path in (tmp_path / "none.json", tmp_path / "bad.json", tmp_path / "flat.json"):
+        code, _, err = cli(served, "prompt", "--cwd", served["atlas"], "--mcp-config", str(path), "x")
+        assert code == 2 and "mcp" in err
+    (tmp_path / "goals.json").write_text(json.dumps({"mcpServers": {"goals": {"command": "x"}}}))
+    code, _, err = cli(served, "prompt", "--cwd", served["atlas"], "--mcp-config",
+                       str(tmp_path / "goals.json"), "x")
+    assert code == 1 and "mcp" in err
+    assert len(served["calls"]) == 1
+
+
 def test_the_model_over_http(served):
     tok = {"X-Run-Token": served["token"]}
     out, code = http(served, "POST", "/local/runs",
@@ -241,7 +262,7 @@ def test_refusals_usage_and_a_bridge_that_is_not_there(served, tmp_path):
 
 def test_help_names_the_four_commands():
     out = subprocess.run([MYSTICAL, "help"], capture_output=True, text=True).stdout
-    for word in ("prompt", "run-status", "runs", "run-cancel", "--wait"):
+    for word in ("prompt", "run-status", "runs", "run-cancel", "--wait", "--mcp-config"):
         assert word in out
     p = subprocess.run([MYSTICAL, "prompt", "--help"], capture_output=True, text=True)
     assert p.returncode == 0 and "exit codes" in p.stdout

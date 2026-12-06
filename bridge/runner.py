@@ -463,6 +463,8 @@ def claude_bin() -> str:
 
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The servers _mcp_config declares itself; no other server may take these names.
+OWN_MCP = ("goals", "verify", "mystical-ux", "mystical", "computer")
 
 
 def _mcp_config(claude_session_id: str, extra: "dict | None" = None,
@@ -645,7 +647,8 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
               fork: bool = False, disabled_tools: list[str] | None = None,
               autocompact: str | None = None, gateway: "dict | None" = None,
               rule_hooks: "dict | None" = None, policy_denied: "list | None" = None,
-              computer: "str | None" = None, policy_on: tuple = ()) -> list[str]:
+              computer: "str | None" = None, policy_on: tuple = (),
+              run_mcp: "dict | None" = None) -> list[str]:
     """Build the `claude` argv.
 
     interactive=True (Mini App chat) drives Claude over the stream-json control
@@ -662,6 +665,11 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
     new_session means claude_session_id is an id *we* minted for a session that
     doesn't exist yet — it goes in as --session-id (claude adopts it) rather than
     --resume (which requires an existing transcript).
+
+    run_mcp is the servers a run API caller brought (name -> definition, names
+    checked by bridge/run_api.py): declared with ours, over a same-named external
+    one, and each one's tools allowed (--allowedTools mcp__<name>) because nobody
+    is there to answer a card. Nothing else is allowed by it.
     """
     fmt = "stream-json" if stream else "json"
     chrome = bool(config.CHROME_ACCESS and interactive and claude_session_id and not skip_pack)
@@ -694,7 +702,10 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
             # below (an interactive one too: start_streaming_job's skip_pack)
             # still take MCP off entirely.
             extra, strict = _external_mcp(disabled_tools, cwd)
+            extra = {**extra, **(run_mcp or {})}
             cmd += ["--mcp-config", _mcp_config(claude_session_id, extra, gateway, computer)]
+            if run_mcp:
+                cmd += ["--allowedTools", ",".join(f"mcp__{n}" for n in run_mcp)]
             if chrome:
                 cmd.append("--chrome")
             if strict:
@@ -968,6 +979,9 @@ class Job:
         # (the bot chat's EXTRA_CLAUDE_ARGS, bridge/tglive.py).
         self.mcp_on: str | None = None
         self.extra_args: list[str] = []
+        # MCP servers a run API caller brought for this turn (bridge/run_api.py), name ->
+        # definition: declared beside ours and their tools allowed without a card.
+        self.mcp_servers: dict = {}
         # A run whose prompt carries untrusted text (start_streaming_job's skip_pack):
         # no tools, no MCP servers, and never resumed (_maybe_auto_resume).
         self.skip_pack = False
@@ -3521,7 +3535,8 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                         autocompact=store.get_autocompact(job.store_session_id)
                         if job.store_session_id else None,
                         skip_pack=job.skip_pack, gateway=gateway_def, rule_hooks=rule_hooks,
-                        policy_denied=policy_denied, computer=_computer_session(job), policy_on=policy_on)
+                        policy_denied=policy_denied, computer=_computer_session(job), policy_on=policy_on,
+                        run_mcp=job.mcp_servers)
         if "--mcp-config" in cmd:
             # Its file holds tokens (see _mcp_config); it goes with the child.
             mcp_dir = os.path.dirname(cmd[cmd.index("--mcp-config") + 1])
@@ -3842,6 +3857,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                         account_slot: int | None = None,
                         runtime: str | None = None,
                         mcp_on: str | None = None,
+                        mcp_servers: dict | None = None,
                         extra_args: list[str] | None = None,
                         hang_timeout: float | None = None,
                         skip_pack: bool = False,
@@ -3961,6 +3977,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         wt = session.get("work_cwd")
         job.work_cwd = wt if wt and os.path.isdir(wt) else None
         job.mcp_on, job.extra_args = mcp_on, list(extra_args or [])
+        job.mcp_servers = dict(mcp_servers or {})
         job.skip_pack = skip_pack
         job.style = style
         job.native_resume = native_resume and not is_acp

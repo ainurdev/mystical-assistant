@@ -47,7 +47,8 @@ NOT_OVER = 6
 USAGE = """usage:
   mystical prompt --cwd DIR [--title T] [--client NAME] [--ref R]
                   [--model M] [--effort low|medium|high] [--session ID]
-                  [--wait [SECONDS]] [--json] <prompt | - | @file>
+                  [--mcp-config FILE] [--wait [SECONDS]] [--json]
+                  <prompt | - | @file>
   mystical run-status ID [--wait [SECONDS]] [--json]
   mystical runs [--client NAME] [--limit N] [--json]
   mystical run-cancel ID [--json]
@@ -59,7 +60,11 @@ USAGE = """usage:
                (haiku, sonnet, opus, fable or a full id); without it the run
                gets the bridge's RUN_API_MODEL. --session ID continues the
                session of an earlier run (its session_id, same client and
-               DIR) instead of starting a fresh one.
+               DIR) instead of starting a fresh one. --mcp-config FILE (a
+               Claude MCP config: {"mcpServers": {NAME: {...}}}) adds those
+               tool servers to this run, their tools allowed without asking;
+               the file is read here and sent, so give it again with each
+               --session turn that needs them.
   run-status   one run: state, session link, and the response once done
   runs         recent runs, newest first
   run-cancel   stop a run (a queued one never starts)
@@ -240,6 +245,21 @@ def _read_prompt(words: list) -> str:
     return " ".join(words)
 
 
+def _read_mcp(path: str) -> "dict | None":
+    """The --mcp-config file as JSON, or None after saying what is wrong with it.
+    Read here, not by the bridge: it may run as another user, or elsewhere."""
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError) as e:
+        _err(f"--mcp-config: can't read an mcp config from {path}: {e}")
+        return None
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("mcpServers"), dict):
+        _err(f'--mcp-config: {path} is not an mcp config: want {{"mcpServers": {{...}}}}')
+        return None
+    return cfg
+
+
 def _split_wait(argv: list) -> list:
     """`--wait [SECONDS]` takes its number only when the next word is one, so
     `--wait "fix the tests"` keeps the prompt a prompt."""
@@ -289,6 +309,7 @@ def main(argv: list) -> int:
         p.add_argument("--model", default="")
         p.add_argument("--effort", default="")
         p.add_argument("--session", default="")
+        p.add_argument("--mcp-config", default="")
         p.add_argument("--wait", type=float, default=None)
         p.add_argument("prompt", nargs="+")
     elif cmd == "run-status":
@@ -332,6 +353,11 @@ def main(argv: list) -> int:
             body["effort"] = ns.effort.strip()
         if ns.session.strip():
             body["session_id"] = ns.session.strip()
+        if ns.mcp_config:
+            mcp = _read_mcp(ns.mcp_config)
+            if mcp is None:
+                return 2
+            body["mcp_config"] = mcp
         out, code = call("POST", "/local/runs", body)
         if code != 202:
             return _refused(out, code)

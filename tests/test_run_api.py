@@ -785,6 +785,7 @@ def test_the_json_shape_scripts_rely_on(world):
         "model",
         "effort",
         "continues",
+        "mcp_servers",
         "session_id",
         "session_url",
         "created",
@@ -794,6 +795,65 @@ def test_the_json_shape_scripts_rely_on(world):
         "response",
         "error",
     }
+
+
+# --- MCP servers a run brings ---------------------------------------------------------
+
+
+ATLAS_MCP = {"mcpServers": {"atlas": {"command": "bun", "args": ["/x/lookup-mcp.ts"],
+                                      "env": {"ATLAS_TOKEN": "t0k"}}}}
+
+
+def test_a_runs_mcp_servers_reach_its_turn_and_a_continuing_one(world):
+    first = submit(world, client="atlas", mcp_config=ATLAS_MCP)
+    assert first["mcp_servers"] == ["atlas"]
+    assert world["calls"][0]["mcp_servers"] == ATLAS_MCP["mcpServers"]
+    stored = (world["tmp"] / "state").rglob("*.json")
+    assert not any("t0k" in f.read_text() for f in stored)  # the token went with the start
+    sid = first["session_id"]
+    world["jobs"][sid].end("done", result="ok")
+    assert until(lambda: status(first["id"]) == "done")
+    second = submit(world, client="atlas", session_id=sid, mcp_config=ATLAS_MCP)
+    assert world["calls"][-1]["mcp_servers"] == ATLAS_MCP["mcpServers"]
+    assert second["mcp_servers"] == ["atlas"]
+    world["jobs"][sid].end("done", result="ok")
+    assert until(lambda: status(second["id"]) == "done")
+    third = submit(world, client="atlas", session_id=sid)  # not kept on the session
+    assert third["mcp_servers"] == [] and world["calls"][-1]["mcp_servers"] is None
+
+
+@pytest.mark.parametrize(
+    "cfg",
+    [
+        {"atlas": {"command": "bun"}},
+        {"mcpServers": []},
+        {"mcpServers": {"at las": {"command": "bun"}}},
+        {"mcpServers": {"a*": {"command": "bun"}}},
+        {"mcpServers": {"goals": {"command": "bun"}}},
+        {"mcpServers": {"atlas": {"args": ["x"]}}},
+        {"mcpServers": {f"s{i}": {"command": "bun"} for i in range(11)}},
+        "atlas",
+    ],
+)
+def test_a_bad_mcp_config_is_refused_and_starts_nothing(world, cfg):
+    with pytest.raises(run_api.Refused) as e:
+        submit(world, mcp_config=cfg)
+    assert e.value.code == 400 and "mcp" in str(e.value)
+    assert not world["calls"] and not run_api.listed()
+
+
+def test_a_runs_mcp_servers_are_declared_and_only_their_tools_allowed(monkeypatch):
+    monkeypatch.setattr(runner, "_dream_pack_for", lambda *a: "")
+    cmd = runner._base_cmd("hi", 555, stream=True, interactive=True, claude_session_id="c1",
+                           new_session=True, run_mcp=ATLAS_MCP["mcpServers"])
+    with open(cmd[cmd.index("--mcp-config") + 1], encoding="utf-8") as f:
+        servers = json.load(f)["mcpServers"]
+    assert servers["atlas"] == ATLAS_MCP["mcpServers"]["atlas"] and "goals" in servers
+    assert cmd[cmd.index("--allowedTools") + 1] == "mcp__atlas"
+    assert cmd.count("--allowedTools") == 1
+    plain = runner._base_cmd("hi", 555, stream=True, interactive=True, claude_session_id="c1",
+                             new_session=True)
+    assert "--allowedTools" not in plain
 
 
 # --- through the real runner -----------------------------------------------------------------

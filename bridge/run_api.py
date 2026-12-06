@@ -69,6 +69,17 @@ or another run on it not yet over) is refused with 409, never queued behind.
 The Run says "continues": that session id, or null; a caller can read the key
 being there at all as "this bridge knows how to continue".
 
+MCP servers: "mcp_config" is a Claude MCP config, {"mcpServers": {name: definition}},
+which the CLI reads from the caller's file (`--mcp-config FILE`) so the bridge never
+reads the caller's filesystem. Its servers are declared for each turn of this run,
+a continuing one too, and their tools are allowed without a card (nobody is there
+to answer one); nothing else is loosened. A name is 1-64 of A-Z a-z 0-9 _ - (it
+becomes the rule mcp__<name>), and the bridge's own server names are refused. The
+definitions may hold a caller's token, so they are kept on the run only until it
+starts. shortcut: a turn resumed after a crash, a limit or a restart runs without
+them (recovery starts it from the session row); store them on the row if a
+caller needs that.
+
 Not built: images, a mode per request, a dashboard panel of runs (the
 sessions list already shows them). The prompt gets one line appended saying who sent it and
 that nobody may be watching, as an automation's does.
@@ -274,6 +285,31 @@ def _model_effort(body: dict) -> "tuple[str | None, str | None]":
     return model, effort
 
 
+_MCP_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+MCP_MAX = 10  # servers one run may bring
+
+
+def _mcp_servers(cfg) -> dict:
+    """The servers a run's "mcp_config" brings (name -> definition), or Refused."""
+    from bridge import runner
+
+    if cfg in (None, ""):
+        return {}
+    servers = cfg.get("mcpServers") if isinstance(cfg, dict) else None
+    if not isinstance(servers, dict):
+        raise Refused('mcp_config must be {"mcpServers": {name: server, ...}}')
+    if len(servers) > MCP_MAX:
+        raise Refused(f"mcp_config names over {MCP_MAX} servers")
+    for name, defn in servers.items():
+        if not _MCP_NAME_RE.match(name):
+            raise Refused(f"mcp server name {name[:80]!r}: use 1-64 of A-Z a-z 0-9 _ -")
+        if name in runner.OWN_MCP:
+            raise Refused(f"mcp server name {name!r} is the bridge's own")
+        if not isinstance(defn, dict) or not (defn.get("command") or defn.get("url")):
+            raise Refused(f"mcp server {name!r} needs a command or a url")
+    return dict(servers)
+
+
 def _continuable(sid, client: str, cwd: str) -> "str | None":
     """The session a run continues, or None for a fresh one; Refused when it
     may not be continued (see the module docstring)."""
@@ -331,6 +367,7 @@ def public(run: dict) -> dict:
         "model": run.get("model"),
         "effort": run.get("effort"),
         "continues": run.get("continues"),
+        "mcp_servers": sorted(run.get("mcp_names") or []),
         "session_id": sid,
         "session_url": f"http://127.0.0.1:{config.DASH_PORT}/?s={sid}" if sid else None,
         "created": run["created"],
@@ -382,6 +419,7 @@ def submit(body: dict) -> dict:
     )
     model, effort = _model_effort(body)
     continues = _continuable(body.get("session_id"), client, cwd)
+    mcp = _mcp_servers(body.get("mcp_config"))
     run = {
         "id": uuid.uuid4().hex[:12],
         "status": "queued",
@@ -394,6 +432,8 @@ def submit(body: dict) -> dict:
         "effort": effort,
         "prompt": prompt.strip(),
         "continues": continues,
+        "mcp": mcp,
+        "mcp_names": sorted(mcp),
         "session_id": None,
         "created": time.time(),
         "started": None,
@@ -486,6 +526,7 @@ def _finish_locked(
         error=(error or "")[:TEXT_MAX] or None if status != "done" else None,
     )
     r.pop("prompt", None)  # it is the session's first turn now; no second copy
+    r.pop("mcp", None)  # a queued run's; may hold the caller's token
     _save_locked()
     _changed.notify_all()
 
@@ -522,6 +563,7 @@ def _start(run: dict) -> "str | None":
             origin=origin,
             model=run.get("model"),
             effort=run.get("effort"),
+            mcp_servers=run.get("mcp") or None,
             sent_by="mystical:api",
             sent_why=f"{run['client']} continued it through the run API",
         )
@@ -558,6 +600,7 @@ def _start(run: dict) -> "str | None":
         origin=origin,
         model=run.get("model"),
         effort=run.get("effort"),
+        mcp_servers=run.get("mcp") or None,
         sent_by="mystical:api",
         sent_why=f"{run['client']} started it through the run API",
     )
@@ -586,6 +629,7 @@ def _pump() -> None:
             if sid is None:
                 return                      # going down: the next boot starts it
             nxt.update(status="running", started=time.time(), session_id=sid)
+            nxt.pop("mcp", None)  # in the turn's own file now; may hold the caller's token
             _save_locked()
             _changed.notify_all()
             rid = nxt["id"]

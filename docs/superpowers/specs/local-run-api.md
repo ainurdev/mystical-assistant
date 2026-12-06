@@ -60,7 +60,7 @@ writes it at boot and keeps the token across restarts.
 
 | Route | Body or query | Answer |
 |---|---|---|
-| `POST /local/runs` | `{"cwd", "prompt", "title"?, "client"?, "ref"?, "model"?, "effort"?, "session_id"?}` | `202 {"run": Run}` at once |
+| `POST /local/runs` | `{"cwd", "prompt", "title"?, "client"?, "ref"?, "model"?, "effort"?, "session_id"?, "mcp_config"?}` | `202 {"run": Run}` at once |
 | `GET /local/runs/<id>` | `?wait=N` blocks up to N seconds (30 at most per request) for the run to end | `200 {"run": Run}` |
 | `GET /local/runs` | `?client=NAME&limit=N` (50 by default) | `200 {"runs": [Run]}`, newest first |
 | `POST /local/runs/<id>/cancel` | `{}` | `200 {"run": Run}`; `409` when it is already over |
@@ -92,6 +92,17 @@ as for a new run. The Run's `continues` is that session id, else null. A bridge 
 key ignores `session_id` and starts a fresh session, and its Run has no `continues` key: a caller
 should continue only after a Run from that bridge has shown the key.
 
+`mcp_config` is a Claude MCP config, `{"mcpServers": {"<name>": {"command": ..., "args": [...],
+"env": {...}}}}` (or a `url` server). Those servers are declared for this run's turn, a continuing
+run's too, and their tools are allowed without a card (`--allowedTools mcp__<name>`); nothing else
+is allowed by it. Send it with every run that needs it: it is not kept on the session, and a turn
+resumed after a crash, a limit or a restart runs without it. A name is 1 to 64 of `A-Z a-z 0-9 _ -`,
+the bridge's own (`goals`, `verify`, `mystical-ux`, `mystical`, `computer`) are refused, 10 servers
+at most, each with a `command` or a `url`; anything else is a 400. The definitions are dropped from
+the stored run once it starts. The Run's `mcp_servers` lists the names; a bridge from before this
+key ignores `mcp_config` (the run is accepted and runs without the servers) and its Run has no
+`mcp_servers` key.
+
 A bridge still running code from before `model` existed ignores the key (it reads the keys it
 knows and no others): the run is accepted and runs on that bridge's default. Its Run then has no
 `model` key, which is how a caller can tell.
@@ -113,6 +124,7 @@ This is also what `--json` prints. Keys are added over time, never renamed or dr
   "model": "sonnet",
   "effort": null,
   "continues": null,
+  "mcp_servers": [],
   "session_id": "9c1e...",
   "session_url": "http://127.0.0.1:8790/?s=9c1e...",
   "created": 1794000000.0,
@@ -133,7 +145,7 @@ the caller sent one.
 
 ```
 mystical prompt --cwd <dir> [--title T] [--client NAME] [--ref R] [--model M] [--effort low|medium|high] [--session ID]
-                [--wait [SECONDS]] [--json] <prompt | - | @file>
+                [--mcp-config FILE] [--wait [SECONDS]] [--json] <prompt | - | @file>
 mystical run-status <id> [--wait [SECONDS]] [--json]
 mystical runs [--client NAME] [--limit N] [--json]
 mystical run-cancel <id> [--json]
@@ -143,7 +155,9 @@ mystical run-cancel <id> [--json]
   final response on stdout; `--wait 600` gives up after 600 seconds. `-` reads the prompt from
   stdin, `@file` from a file. Changes of state go to stderr, one line each. `--model sonnet` and
   `--effort high` are sent only when given; `run-status` and `runs` show the model. `--session ID`
-  sends `session_id`: the run continues that earlier run's session.
+  sends `session_id`: the run continues that earlier run's session. `--mcp-config FILE` reads that
+  MCP config file and sends it as `mcp_config`; a file that is missing, not JSON or has no
+  `mcpServers` object exits 2 before anything is sent.
 - `--json` prints the Run (for `runs`, `{"runs": [...]}`) as one line, whatever the outcome.
 - Ending a wait (a timeout, Ctrl-C, the caller killing the command) does not stop the run.
   `run-cancel` does.
