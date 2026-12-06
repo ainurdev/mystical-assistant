@@ -28,6 +28,7 @@ HELP = (
     "/goal <objective> — keep Claude working until it's true · /goal alone clears it\n"
     "/profile [name|none] — show or set this chat's run profile\n"
     "/status — everything at a glance\n"
+    "/machine — which of your machines answers here · hand it to another\n"
     "/help — this message\n\n"
     "Send a file or photo too (20 MB max): its caption is the prompt, or it goes "
     "with your next message.")
@@ -390,6 +391,11 @@ def on_message(msg: dict):
         return
     if cmd0 == "/work":
         send(chat_id, handle_work_command(chat_id, thread), thread=thread, markdown=False)
+        return
+    if cmd0 == "/machine":
+        from bridge import tghold
+        said, kb = tghold.machine_text()
+        send(chat_id, said, kb)
         return
     if text == "/status":
         from bridge import tgboard
@@ -790,6 +796,13 @@ def handle_callback(cb: dict):
     elif data.startswith("so:"):
         threading.Thread(target=_spinoff_callback,
                          args=(cb, chat_id, msg_id, data), daemon=True).start()
+
+    elif data == "tgh:hand":
+        # On the poll thread on purpose: the hand-over confirms this tap before standing by.
+        from bridge import tghold
+        answer_cb(cb["id"], "Handing over")
+        edit(chat_id, msg_id, tghold.handed_text())
+        tghold.hand_over()
 
     else:
         answer_cb(cb["id"])

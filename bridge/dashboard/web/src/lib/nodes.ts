@@ -67,7 +67,7 @@ export const SETTINGS_ROUTES = [
   "/local/mcp", "/local/experimental", "/local/flows", "/local/nodes", "/local/notices/prefs",
   "/local/project/profile", "/local/rules", "/local/plugins", "/local/skills", "/local/toolsets",
   // AI MANAGEMENT's fallback policy and council seats, INTEGRATIONS' Rivendell (its devices too).
-  "/local/policy/default", "/local/council/settings", "/local/rivendell",
+  "/local/policy/default", "/local/council/settings", "/local/rivendell", "/local/telegram/hold",
 ];
 
 export function isSettingsRoute(path: string): boolean {

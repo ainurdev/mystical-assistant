@@ -120,6 +120,10 @@ _Avoid_: overlay, floating panel
 The one pinned message in the Telegram chat that shows every session running right now and everything that **Needs you**, and keeps itself up to date. It appears by itself when a turn starts and none is there; `/status` brings a fresh one down to where you're reading.
 _Avoid_: status card, status message, widget (Telegram's word for what it's built on)
 
+**Standing by**:
+What a machine does while another of your machines answers the same Telegram bot: it reads nothing from the bot and sends nothing to it, and takes the bot over when the other goes quiet. `/machine` or **Hand over** moves the bot between them.
+_Avoid_: offline, passive, secondary
+
 **Capture**:
 Someone else's text that you selected in another app and sent to Mystical; it arrives unsent in a fresh Communication session, to be answered and never obeyed.
 _Avoid_: forward, clip, paste

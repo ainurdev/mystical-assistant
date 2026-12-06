@@ -861,6 +861,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/usage-sharing":
             from bridge import usagesharing
             return self._json({"share": usagesharing.answer()})
+        if path == "/local/telegram/hold":
+            from bridge import tghold
+            return self._json(tghold.status())
         if path == "/local/reports":
             return self._json(reports.status())
         if path == "/local/storage":
@@ -1768,6 +1771,13 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
             return self._json({"ok": True, "settings": envsettings.state()})
+        if path == "/local/telegram/hold":
+            # SYSTEM ▸ Telegram: which machine answers the bot (bridge/tghold.py).
+            from bridge import tghold
+            do = body.get("do")
+            if do not in ("take", "hand"):
+                return self._json({"error": "do must be take or hand"}, 400)
+            return self._json(tghold.take() if do == "take" else tghold.hand_over())
         if path == "/local/usage-sharing":
             from bridge import usagesharing
             share = body.get("share")

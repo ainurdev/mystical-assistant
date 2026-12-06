@@ -11,7 +11,7 @@ import {
   Monitor, Moon, Network, Palette, Play, Plug, Puzzle, Wrench,
   Power, ScanLine, ScrollText, Search, Server, 
   SlidersHorizontal, Sparkles, SquareTerminal, TriangleAlert, Type,
-  Upload, Waypoints, RotateCw, Send, type LucideIcon,
+  Upload, Waypoints, RotateCw, Send, RadioTower, type LucideIcon,
   ChevronDown, ChevronRight, FileArchive, FolderGit2, Layers, HardDrive, HardDriveDownload, HardDriveUpload, 
   ListChecks, Package, PackageOpen, Truck, AppWindow, AppWindowMac, Pin, Clock3, GitFork, Plus, GripVertical,
 } from "lucide-react";
@@ -62,6 +62,7 @@ import {
   type RivendellStatus,
   type Saver,
   type StartupState,
+  type TelegramHold,
   type UpdateInfo,
   type VideoTools,
   type MoveFile,
@@ -457,6 +458,7 @@ const SEC_ICONS: Record<string, LucideIcon> = {
   STARTUP: Power,
   "HTTP INSPECTOR": Activity,
   PLATFORM: GitBranch,
+  "WHICH MACHINE": RadioTower,
   // …and the environment registry's own groups, which arrive from the bridge.
   ACCESS: Lock,
   PROJECTS: FolderTree,
@@ -503,6 +505,7 @@ const SEC_DESC: Record<string, string> = {
   STARTUP: "Install the dashboard as its own app, and start it when you log in.",
   "HTTP INSPECTOR": "Watch every API request a run makes, live.",
   PLATFORM: "The bridge's version, and updating it in place.",
+  "WHICH MACHINE": "Which of your machines answers the bot, when more than one uses its token.",
   // …and the environment registry's groups, as they arrive from the bridge.
   ACCESS: "Who may drive this bridge: the bot token, allowed chats, the dashboard's gate.",
   PROJECTS: "Where the project browser starts, and the project a new chat opens in.",
@@ -1515,6 +1518,61 @@ function MacPanel() {
         </div>
       </Section>
     </>
+  );
+}
+
+/** SYSTEM ▸ Telegram: which machine answers the bot when more than one uses its token
+ *  (bridge/tghold.py), and moving it either way. Nothing without a bot token. */
+function TelegramHoldSection() {
+  const key = setq.telegramHold();
+  const st: TelegramHold | null = useQuery(key).data ?? null;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!st || st.role === "off") return null;
+
+  async function act(action: "take" | "hand") {
+    setBusy(true);
+    setErr(null);
+    try {
+      queryClient.setQueryData(key.queryKey, await api.setTelegramHold(action));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const holding = st.role === "holding";
+  const said = st.webhook
+    ? "A webhook is set on this bot, so no machine can poll it. Delete it (deleteWebhook) to use the bot here."
+    : holding
+      ? !st.shared
+        ? "Answers the bot. No other machine has used its token."
+        : st.other_lately
+          ? "Answers the bot. Another machine with its token stands by, and takes over if this one goes quiet."
+          : "Answers the bot. Your other machine with its token hasn't been seen lately."
+      : st.handing
+        ? "Handed over. If no other machine answers within two minutes, this one takes the bot back."
+        : !st.checked
+          ? "Looking whether another machine answers the bot…"
+          : "Standing by: another machine answers the bot, so this one sends nothing to Telegram. It takes over when that one goes quiet.";
+  const refused = st.refused ? " That machine runs an older Mystical that keeps the bot: update it there." : "";
+
+  return (
+    <Section
+      title="WHICH MACHINE"
+      top
+      info="Telegram gives a bot's messages to one machine at a time. With the same token on two machines, one answers and the other stands by: it sends nothing to Telegram, so no button lands on the wrong machine, and it takes over within about a minute once the first goes quiet (asleep, off or offline). /machine in Telegram hands it over from your phone."
+    >
+      <div style={CARD}>
+        <Row first label="THIS MACHINE" desc={said + refused}>
+          {holding
+            ? st.shared && st.other_lately && <MiniBtn disabled={busy} onClick={() => void act("hand")}>Hand over</MiniBtn>
+            : <MiniBtn disabled={busy} onClick={() => void act("take")}>Answer here</MiniBtn>}
+        </Row>
+      </div>
+      {err && <div style={{ ...NOTE, color: "var(--bad, #ff6b6b)" }}>{err}</div>}
+    </Section>
   );
 }
 
@@ -5485,6 +5543,8 @@ export function SettingsModal(props: SettingsModalProps) {
                     </div>
                   </Section>
                 )}
+
+                {sysTab === "telegram" && <TelegramHoldSection />}
 
                 {/* Everything config.py reads from the environment, split by the tab it belongs to. */}
                 {SYS_ENV[sysTab].length > 0 && <EnvPanel key={sysTab} only={SYS_ENV[sysTab]} />}

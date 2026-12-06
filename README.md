@@ -599,6 +599,17 @@ off-machine access means Telegram.
 </details>
 
 <details>
+<summary><b>Can two of my machines share one bot?</b></summary>
+
+Yes. Telegram hands a bot's messages to one machine at a time, so one answers and
+the other stands by: it sends nothing to Telegram, and takes over within about a
+minute once the first goes quiet (asleep, off or offline), saying so in the chat.
+`/machine` in Telegram, or System ▸ Telegram in the dashboard, moves it on purpose.
+Both machines need a Mystical from December 2026 on: an older one keeps the bot to itself.
+
+</details>
+
+<details>
 <summary><b>What does it cost?</b></summary>
 
 Nothing to buy. It's MIT licensed and it drives the Claude Code you already pay for.
