@@ -1217,6 +1217,29 @@ export function App() {
     showLeaf(t?.split && f && inTree(treeOf(t), f) ? f : id);
   }
   /** Make one thing the one on screen: an item (its tab, or its pane in a split), or a chat. */
+  /** A press inside a split's other chat: that chat becomes the one you're working in, so the right
+   *  sidebar and every panel in it (files, git, branches, docs, the session's own) switch to its
+   *  project, branch and machine, as the title bar's press does. It takes the pane's place in the
+   *  Main area, so the pressed element is gone after: a press that only reads (a text selection) is
+   *  left alone, a click lands first (it runs inside this same event), and a press in the composer's
+   *  box hands the caret to the main composer, which is that chat's now. */
+  const wantCaret = useRef(false);
+  function pressInChatPane(id: string, e: { target: EventTarget }, down: boolean) {
+    const t = e.target as Element;
+    const typing = !!t.closest("textarea, input, [contenteditable]");
+    // A press goes down first and clicks after: typing takes the focus on the way down,
+    // everything else on the click, so a button there still does what it says.
+    if (down !== typing) return;
+    if (id === focusLeaf) return;
+    if (!down && (window.getSelection()?.toString() ?? "") !== "") return;
+    if (typing) wantCaret.current = true;
+    showLeaf(id);
+  }
+  useEffect(() => {
+    if (!wantCaret.current) return;
+    wantCaret.current = false;
+    window.dispatchEvent(new Event("ask:focus"));
+  }, [sessionId]);
   function showLeaf(id: string) {
     toChat();
     if (isItem(id)) { setPane(id); return; }
@@ -4360,7 +4383,9 @@ export function App() {
               <div className="mainarea" data-look={settings.strip}
                 data-pane={(tree ? !chatPlace : !!paneId) ? "" : undefined} data-split={tree ? "" : undefined}
                 style={chatPlace ? { "--sx": `${chatPlace.left}px`, "--sy": chatPlace.top, "--sw": `${chatPlace.width}px`, "--sh": `${chatPlace.height}px` } as CSSProperties : undefined}
-                onPointerDownCapture={tree && paneId && chatPlace ? (e) => { if ((e.target as Element).closest('[data-ctx-type="terminal"]')) setPane(null); } : undefined}>
+                // In a split, a press in the chat's own pane makes it the one you're working in (a file or
+                // board focused until now steps back); the tab strip above it isn't the pane.
+                onPointerDownCapture={tree && paneId && chatPlace ? (e) => { if (!(e.target as Element).closest(".mtabs")) setPane(null); } : undefined}>
               <TabStrip tabs={stripTabs} open={openTabId} briefOf={briefOf} viewOf={tabView} picksOf={tabPicks} keep={!drivenPage} itemView={itemView}
                 onShow={showTab} onClose={(id) => closeMainTab(id)} onNew={newTabSession} split={splitDrop}
                 onMove={(id, before) => changeTabs((t) => moveBefore(t, id, before))} />
@@ -4588,7 +4613,8 @@ export function App() {
                 const at = paneBox(id);
                 const b = briefOf(id) ?? undefined;
                 return at ? (
-                  <div key={id} className="mtab-pane" data-kind="chat" data-split="" style={at}>
+                  <div key={id} className="mtab-pane" data-kind="chat" data-split="" style={at}
+                    onPointerDownCapture={(e) => pressInChatPane(id, e, true)} onClickCapture={(e) => pressInChatPane(id, e, false)}>
                     <ChatPane id={id} project={b?.project} hud={settings} brief={b} composer={(c) => paneComposer(c, b)} />
                   </div>
                 ) : null;
