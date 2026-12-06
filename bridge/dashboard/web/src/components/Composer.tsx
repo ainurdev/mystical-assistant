@@ -38,7 +38,8 @@ import { HelpersRow } from "./HelpersRow";
 import { rankProfiles, skillQuery, STEER_SOFT_WORDS, type Caps, type HelperConfig } from "../lib/multi";
 import { multi as multiApi } from "../lib/multistore";
 import { chatImagesInline, uploadChatImage, useChatImages } from "../lib/chatimages";
-import { isInlineImage } from "../lib/embeds";
+import { imageSrc, isInlineImage } from "../lib/embeds";
+import { lendImage, probeImage } from "../lib/imageprobe";
 import { keyAttrs, SHORTCUTS } from "../lib/shortcuts";
 import { styleName, styleRows, useStyles } from "../lib/styles";
 
@@ -1358,26 +1359,30 @@ export function Composer({
     if (e.key === "ArrowUp") return step(-1);
   }
 
-  /** An image going in the text: saved now, its markdown landing where it was pasted.
-   *  They upload at once but land in the order they came, whichever answers first. A
-   *  failure says why and puts nothing in. */
+  /** An image going in the text: shown where it was pasted at once (its own bytes, dimmed),
+   *  saved in the background, and its markdown landing there when the save answers. They
+   *  upload at once but land in the order they came, whichever answers first. The chat's
+   *  files may be on another machine (lib/machine routes the upload there), so a save can
+   *  be slow or fail: a failed one goes in as an attachment, saying why, never lost. */
   function embedFile(f: File) {
-    const id = taRef.current?.holdSpot();
-    if (id == null) return;
+    const local = URL.createObjectURL(f);
+    const id = taRef.current?.holdSpot(local);
+    if (id == null) { URL.revokeObjectURL(local); return; }
     const session = sessionId;
     const scope = { session, project };
     setEmbedErr(null);
     uploadsRef.current++;
     setUploads(uploadsRef.current);
-    const saved = new Promise<string>((resolve, reject) => {
+    const data = new Promise<string>((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(r.result as string);
       r.onerror = () => reject(new Error("Couldn't read that image."));
       r.readAsDataURL(f);
-    }).then((data) => uploadChatImage(data, scope));
+    });
+    const saved = data.then((d) => uploadChatImage(d, scope));
     const before = uploadOrder.current;
-    uploadOrder.current = saved.then((r) => ({ md: r.markdown, err: null as string | null }),
-      (e: Error) => ({ md: null, err: e.message || "The image didn't save." }))
+    uploadOrder.current = saved.then((r) => ({ md: r.markdown, path: r.path, err: null as string | null }),
+      (e: Error) => ({ md: null, path: null, err: e.message || "The image didn't save." }))
       .then(async (out) => {
         await before;
         // The box holds another chat's draft now: this one's text isn't there to go into.
@@ -1386,8 +1391,20 @@ export function Composer({
           setEmbedErr(out.err ?? "The chat changed before the image went in. It's saved in the project's .mystical/images.");
         } else if (out.md === null) {
           taRef.current?.dropSpot(id);
-          setEmbedErr(out.err);
+          // Still sent, as an attachment: the bytes are here even if the save wasn't.
+          const d = await data.catch(() => null);
+          if (d && session) {
+            onImages(session, (prev) => [...prev, withName(d, f.name)]);
+            setEmbedErr(`${out.err} It's attached instead.`);
+          } else setEmbedErr(out.err);
         } else {
+          // The saved copy draws from the bytes already here, so nothing flashes or waits
+          // on a read from the chat's machine (lib/imageprobe lendImage).
+          const url = out.path ? imageSrc(out.path, scope) : null;
+          if (url) {
+            const s = await probeImage(local);
+            lendImage(url, local, s.state === "ok" ? s.width : 0, s.state === "ok" ? s.height : 0);
+          }
           taRef.current?.fillSpot(id, out.md);
         }
         uploadsRef.current--;

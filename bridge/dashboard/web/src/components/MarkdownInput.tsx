@@ -49,7 +49,7 @@ export type MarkdownInputHandle = {
   /** Focus and type `s` at the caret, as if typed here (a letter typed elsewhere, App). */
   type(s: string): void;
   /** Hold the caret's place for an image still uploading (lib/cmembeds). */
-  holdSpot(): number | null;
+  holdSpot(preview?: string): number | null;
   /** Its markdown goes where the place was held, as one undo step. */
   fillSpot(id: number, markdown: string): void;
   dropSpot(id: number): void;
@@ -103,6 +103,8 @@ const mdTheme = EditorView.theme({
   ".cm-embed": { appearance: "none", display: "inline-block", verticalAlign: "bottom", maxWidth: "100%", margin: "1px 2px", padding: 0, border: "1px solid color-mix(in srgb, var(--acc) 22%, transparent)", background: "transparent", cursor: "pointer", lineHeight: 0 },
   ".cm-embed:hover, .cm-embed:focus-visible": { borderColor: "var(--acc)", outline: "none" },
   ".cm-embed img": { display: "block", maxWidth: "100%", maxHeight: "160px", width: "auto", height: "auto" },
+  // A pasted image still saving: drawn from your own copy, dimmed until it's saved.
+  ".cm-embed-pending": { cursor: "progress", borderStyle: "dashed", opacity: 0.6 },
 });
 
 // Shift+Enter is the newline (Enter sends, unless SEND KEY is CTRL+ENTER — then
@@ -409,7 +411,7 @@ export const MarkdownInput = forwardRef<MarkdownInputHandle, Props>(function Mar
       v.focus();
       v.dispatch(v.state.replaceSelection(s), { scrollIntoView: true, userEvent: "input.type" });
     },
-    holdSpot: () => (viewRef.current ? holdSpot(viewRef.current) : null),
+    holdSpot: (preview) => (viewRef.current ? holdSpot(viewRef.current, preview) : null),
     fillSpot: (id, markdown) => { if (viewRef.current) fillSpot(viewRef.current, id, markdown); },
     dropSpot: (id) => { if (viewRef.current) dropSpot(viewRef.current, id); },
     setSelectionRange: (from, to) => {

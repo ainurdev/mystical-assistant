@@ -39,8 +39,24 @@ export function noteImage(url: string, width: number, height: number) {
 
 /** It was fine, and now an <img> failed on it: it's gone. */
 export function dropImage(url: string) {
+  standIns.delete(url);
   remember(url, { state: "bad", at: Date.now() });
 }
+
+// A picture you just pasted is already in this window: drawn from its own bytes (a blob
+// URL) while the copy it was saved as is still on its way, so it shows at once, even when
+// the chat's files are on another machine.
+// shortcut: the blob URLs are never revoked; a few pasted pictures per window, gone on reload.
+const standIns = new Map<string, string>();
+
+/** `url` is known to load, and `local` draws it meanwhile. */
+export function lendImage(url: string, local: string, width: number, height: number) {
+  standIns.set(url, local);
+  noteImage(url, width, height);
+}
+
+/** What an <img> for `url` loads: the bytes this window already has, or the url. */
+export const shownSrc = (url: string) => standIns.get(url) ?? url;
 
 export function probeImage(url: string): Promise<Seen> {
   const going = flying.get(url);
