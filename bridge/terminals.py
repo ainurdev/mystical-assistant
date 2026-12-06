@@ -23,6 +23,16 @@ Where it starts: a project's checkout (the branch's worktree, which the caller
 resolves) or home. A project's virtualenv goes first on PATH, as `activate`
 would, minus the prompt. Home never gets one.
 
+When it starts: one opened for a window (the dashboard's, `wait`) forks at once
+but holds the shell back until that window says its size (resize), or for
+START_WAIT. A shell draws its first prompt and runs its rc files at the size it
+starts with, and xterm.js knows its own only once it is on screen: started at
+the guess, zsh's end-of-line mark and whatever the rc files print (a banner)
+wrap at the wrong width and stay on screen. The child also sets back what Python
+ignores (SIGPIPE, SIGXFSZ), as subprocess does: an ignored signal survives
+exec, and a shell that keeps it (bash) hands it to every command, so `yes |
+head -1` would print "Broken pipe".
+
 Detached is not dead. Closing a tab only drops its socket; a terminal ends when
 its shell does (exit, Ctrl+D) or when it is killed (TERMINALS' ×, the drawer's).
 There is no idle reaper (there was one, at 30 minutes): the rail lists every
@@ -69,6 +79,16 @@ from bridge.browser import rel
 MAX_TERMS = 32
 # Output kept for the next attachment to replay (a reopened tab's screen).
 REPLAY = 256 * 1024
+# How long a shell opened for a window waits for that window's size before it
+# starts at the size it was opened with. A window says it as soon as its socket
+# opens, a paired machine's through the relay: well under this.
+START_WAIT = 3.0
+# Signals a key sends (Ctrl+C, Ctrl+\, Ctrl+Z): ignored while a shell waits to
+# start, so a key pressed then neither ends it nor stops it.
+_KEY_SIGNALS = (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP)
+# Back to their defaults before the exec: what Python ignores, the keys' signals,
+# and the two that end a terminal (close() sends SIGHUP).
+_DEFAULT_SIGNALS = (signal.SIGPIPE, signal.SIGXFSZ, signal.SIGHUP, signal.SIGTERM) + _KEY_SIGNALS
 
 # Websocket close codes a client acts on (term_stream.py sends them).
 EXITED = 4001   # the shell ended: exit, Ctrl+D, or killed
@@ -241,9 +261,28 @@ def _clamp(n, lo: int, hi: int, default: int) -> int:
         return default
 
 
+def _become_shell(cwd: str, go_r: int, go_w: int, shell: str, argv: list, env: dict) -> None:
+    """The child's side of Term(), between the fork and the exec: system calls only
+    (the fork copied one thread of a threaded server, so no lock, no process, no
+    import). A kill ends it while it waits; a key's signal doesn't."""
+    for s in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(s, signal.SIG_DFL)
+    for s in _KEY_SIGNALS:
+        signal.signal(s, signal.SIG_IGN)
+    os.close(go_w)
+    try:
+        os.chdir(cwd)
+    except OSError:
+        pass
+    os.read(go_r, 1)                             # go(), or b"" once the bridge is gone
+    for s in _DEFAULT_SIGNALS:
+        signal.signal(s, signal.SIG_DFL)
+    os.execve(shell, argv, env)
+
+
 class Term:
     def __init__(self, cwd: str, project: str = "", cols: int = 80, rows: int = 24, *,
-                 owner: str = "", branch: str = "", home: bool = False):
+                 owner: str = "", branch: str = "", home: bool = False, wait: bool = False):
         self.id = uuid.uuid4().hex[:12]
         self.cwd = cwd
         self.project = project
@@ -266,23 +305,43 @@ class Term:
         env = user_env(cwd, self.venv)
         argv = ["-" + os.path.basename(self.shell)]
         self._wake_r, self._wake_w = os.pipe()
+        go_r, self._go = os.pipe()               # go() writes it: the shell may start
         try:
             self.pid, self.master = pty.fork()
         except OSError:
-            os.close(self._wake_r)
-            os.close(self._wake_w)
+            for fd in (self._wake_r, self._wake_w, go_r, self._go):
+                os.close(fd)
             raise
-        if self.pid == 0:                        # child: become the shell
+        if self.pid == 0:                        # child: wait for go(), then become the shell
             try:
-                os.chdir(cwd)
-            except OSError:
-                pass
-            try:
-                os.execve(self.shell, argv, env)
-            except OSError:
+                _become_shell(cwd, go_r, self._go, self.shell, argv, env)
+            finally:
                 os._exit(127)
+        os.close(go_r)
         self._set_winsize(self.cols, self.rows)
         threading.Thread(target=self._read_loop, daemon=True, name=f"term-{self.id}").start()
+        if not wait:
+            self.go()
+        else:                                    # resize() starts it; no window, this does
+            timer = threading.Timer(START_WAIT, self.go)
+            timer.daemon = True
+            timer.start()
+
+    @property
+    def started(self) -> bool:
+        return self._go < 0
+
+    def go(self) -> None:
+        """Let the shell start, at the size the PTY has now. Once; later calls do nothing."""
+        with self._fd_lock:
+            fd, self._go = self._go, -1
+        if fd < 0:
+            return
+        try:
+            os.write(fd, b"g")
+        except OSError:
+            pass
+        os.close(fd)
 
     def _set_winsize(self, cols: int, rows: int) -> None:
         with self._fd_lock:
@@ -318,7 +377,11 @@ class Term:
             if self._master_closed:
                 return
             self._master_closed = True
-            for fd in (self.master, self._wake_r, self._wake_w):
+            fds = [self.master, self._wake_r, self._wake_w]
+            if self._go >= 0:                    # it ended still waiting to start
+                fds.append(self._go)
+                self._go = -1
+            for fd in fds:
                 try:
                     os.close(fd)
                 except OSError:
@@ -528,14 +591,16 @@ def get(tid: str) -> "Term | None":
 
 
 def create(cwd: str, project: str = "", cols: int = 80, rows: int = 24, *,
-           owner: str = "", branch: str = "", home: bool = False) -> dict:
+           owner: str = "", branch: str = "", home: bool = False, wait: bool = False) -> dict:
     """Start a shell in `cwd`, tagged with `project` (the drawer lists a
-    project's) and `branch`. `home`: it was asked for in the home folder."""
+    project's) and `branch`. `home`: it was asked for in the home folder.
+    `wait`: a window is about to show it, and its shell starts at the size that
+    window says (resize), or after START_WAIT at `cols` × `rows`."""
     with _lock:
         if len(_terms) >= MAX_TERMS:
             return {"error": f"{MAX_TERMS} terminals are open: close one first"}
     try:
-        t = Term(cwd, project, cols, rows, owner=owner, branch=branch, home=home)
+        t = Term(cwd, project, cols, rows, owner=owner, branch=branch, home=home, wait=wait)
     except Exception as e:  # noqa: BLE001
         return {"error": f"couldn't start a shell: {e}"}
     with _lock:
@@ -571,7 +636,8 @@ def info(project: "str | None" = None, via: "str | None" = None) -> list:
         out.append({
             "id": t.id, "project": t.project, "branch": t.branch, "home": t.home,
             "cwd": t.cwd, "cwd_rel": "" if t.home else _rel(t.cwd),
-            "where": tilde(now, home), "title": names.get(fg[t.id]) or _shell_name(t.shell),
+            # Waiting to start, its process is still a copy of the bridge's.
+            "where": tilde(now, home), "title": (t.started and names.get(fg[t.id])) or _shell_name(t.shell),
             "shell": _shell_name(t.shell), "cols": t.cols, "rows": t.rows,
             "created": t.created, "alive": t.alive, "venv": t.venv,
             "attached": t.attached(), "by": by,
@@ -602,6 +668,7 @@ def resize(tid: str, cols: int, rows: int) -> bool:
         return False
     t.cols, t.rows = _clamp(cols, 2, 1000, t.cols), _clamp(rows, 1, 500, t.rows)
     t._set_winsize(t.cols, t.rows)
+    t.go()                                       # the first size a window says starts its shell
     return True
 
 

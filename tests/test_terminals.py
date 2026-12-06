@@ -10,6 +10,7 @@ Run: python -m pytest tests/test_terminals.py -q"""
 import json
 import os
 import re
+import signal
 import socket
 import struct
 import subprocess
@@ -115,6 +116,62 @@ def test_the_bridges_own_variables_stay_out_of_it(tmp_path):
     tid, s = _open(tmp_path)
     _run(tid, s, 'echo "tok=[$DASH_TOKEN] bot=[$TELEGRAM_BOT_TOKEN] unit=[$INVOCATION_ID] done-$((1+1))"', "done-2")
     assert "tok=[] bot=[] unit=[] done-2" in s.text()
+
+
+def _first_words(tmp_path, monkeypatch, body):
+    """A $SHELL that prints something about how it was started, then is /bin/sh."""
+    sh = tmp_path / "say-then-sh"
+    sh.write_text(f"#!/bin/sh\n{body}\nexec /bin/sh\n")
+    sh.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(sh))
+
+
+def test_the_shell_starts_at_the_size_of_the_window_that_shows_it(tmp_path, monkeypatch):
+    """Opened for a window, the shell waits for that window's size: its first prompt and
+    what its rc files print (zsh's end-of-line mark, a banner) are drawn for the width
+    they're shown at, not the guess the terminal was opened with."""
+    _first_words(tmp_path, monkeypatch, 'echo "size=$(stty size)"')
+    monkeypatch.setattr(terminals, "START_WAIT", 30.0)  # only the size starts it
+    tid, s = _open(tmp_path, cols=100, rows=30, wait=True)
+    time.sleep(0.3)
+    assert "size=" not in s.text(), "nothing runs before the window says its size"
+    assert terminals.info()[0]["title"] == "say-then-sh", "a shell still waiting is called by its name"
+    terminals.resize(tid, 37, 11)
+    assert until(lambda: "size=11 37" in s.text()), s.text()
+
+
+def test_a_shell_no_window_sizes_starts_anyway(tmp_path, monkeypatch):
+    _first_words(tmp_path, monkeypatch, 'echo "size=$(stty size)"')
+    monkeypatch.setattr(terminals, "START_WAIT", 0.2)
+    tid, s = _open(tmp_path, cols=100, rows=30, wait=True)
+    assert until(lambda: "size=30 100" in s.text()), s.text()
+
+
+def test_keys_pressed_before_the_shell_starts_dont_end_it(tmp_path, monkeypatch):
+    """Ctrl+C, Ctrl+\\ and Ctrl+Z reach a shell still waiting as signals to it: they must
+    neither end it nor stop it (nor run the bridge's own code in the fork)."""
+    _first_words(tmp_path, monkeypatch, 'echo "size=$(stty size)"')
+    monkeypatch.setattr(terminals, "START_WAIT", 30.0)
+    tid, s = _open(tmp_path, wait=True)
+    terminals.write(tid, b"\x03\x1c\x1a")
+    time.sleep(0.3)
+    terminals.resize(tid, 50, 12)
+    assert until(lambda: "size=12 50" in s.text()), s.text()
+    _run(tid, s, "echo still-$((2+2))", "still-4")
+    assert not s.ended.is_set()
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="reads /proc")
+def test_commands_in_it_end_on_a_closed_pipe_as_in_a_desktop_terminal(tmp_path, monkeypatch):
+    """Python ignores SIGPIPE and SIGXFSZ, an ignored signal survives exec, and a shell
+    that keeps it (bash does) hands it to every command: `yes | head -1` would print
+    "Broken pipe". The shell starts with both at their defaults."""
+    _first_words(tmp_path, monkeypatch, "grep SigIgn /proc/self/status")
+    tid, s = _open(tmp_path)
+    assert until(lambda: re.search(r"SigIgn:\s*[0-9a-f]+", s.text())), s.text()
+    mask = int(re.search(r"SigIgn:\s*([0-9a-f]+)", s.text()).group(1), 16)
+    assert not mask & (1 << (signal.SIGPIPE - 1)), f"SIGPIPE ignored: {mask:#x}"
+    assert not mask & (1 << (signal.SIGXFSZ - 1)), f"SIGXFSZ ignored: {mask:#x}"
 
 
 def test_user_env_is_the_sessions_with_the_bridges_paths_after():

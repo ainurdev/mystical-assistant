@@ -3252,21 +3252,22 @@ class Handler(BaseHTTPRequestHandler):
     def _new_terminal(self, body) -> tuple:
         """A terminal in a project's checkout (its branch's worktree), or with `home` in
         the home folder. The file window's drawer names the checkout itself (cwd_rel).
-        Through the node port, the device that asked owns it (terminals.may)."""
+        Through the node port, the device that asked owns it (terminals.may). Its shell
+        starts at the size of the window that asked, once that window says it (wait)."""
         try:
             cols, rows = int(body.get("cols", 80)), int(body.get("rows", 24))
         except (ValueError, TypeError):
             cols, rows = 80, 24
         owner = terminals.owner_for(_via(self))
         if body.get("home") is True:
-            return (terminals.create(terminals.home_dir(), "", cols, rows, owner=owner, home=True),)
+            return (terminals.create(terminals.home_dir(), "", cols, rows, owner=owner, home=True, wait=True),)
         project = str(body.get("project") or "")
         branch = str(body.get("branch") or "").strip()
         cwd = (_abs_project(body["cwd_rel"]) if body.get("cwd_rel")
                else _worktree_cwd(project, branch))
         if cwd is None:
             return {"error": "invalid directory"}, 400
-        return (terminals.create(cwd, project, cols, rows, owner=owner, branch=branch),)
+        return (terminals.create(cwd, project, cols, rows, owner=owner, branch=branch, wait=True),)
 
     # --- terminal websocket (Host + Origin + ?token= gated) ---
     def _terminal_ws(self, qs):
