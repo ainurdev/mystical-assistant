@@ -12,7 +12,9 @@
  *    of a project never share an answer.
  *  - A chat id registered here (`setChatRoute`) for the routes keyed by a chat (DOCS,
  *    DESIGN, VIEWS, WORK, COUNCIL, the SESSION meter, which file names in its messages are
- *    files and the pictures they name): its id there takes its place. Another
+ *    files, the pictures they name, and a picture pasted or attached into the message
+ *    text, which is kept in that machine's project, where the turn reads it): its id
+ *    there takes its place. Another
  *    machine's chat listed here has the same id there; a chat of this machine's that runs
  *    on a node has its own session there (the brief's `node_session`).
  *
@@ -28,7 +30,7 @@ import { splitRemoteKey } from "./nodes.ts";
 /** Routes about a project, by its `project` parameter (query or body). */
 const PROJECT_ROUTE = /^\/local\/(files|git|github|complete|commands|skills|project\/settings)(\/|$)/;
 /** Routes about a chat, by its id: in the path, or as `session` / `session_id`. */
-const CHAT_ROUTE = /^\/local\/(chat\/(docs|doc-comments|doc-read|design-boards|design-url|design-delete|design|design-critique|browser|file-refs)|chat-images\/file|saved-views(\/delete)?|worklist(\/.*)?|flow|council\/[^/?]+|sessions\/[^/?]+\/meter)$/;
+const CHAT_ROUTE = /^\/local\/(chat\/(docs|doc-comments|doc-read|design-boards|design-url|design-delete|design|design-critique|browser|file-refs)|chat-images\/(file|upload)|saved-views(\/delete)?|worklist(\/.*)?|flow|council\/[^/?]+|sessions\/[^/?]+\/meter)$/;
 
 const chats = new Map<string, { node: string; id: string }>();
 

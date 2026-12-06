@@ -31,6 +31,9 @@ same(routeFor("/local/worklist?session=here1&project=@lab/src/app").path,
 same(routeFor("/local/chat/file-refs", { session_id: "here1", addresses: ["router.conf"] }),
   { path: "/local/nodes/lab/api/chat/file-refs", body: { session_id: "there1", addresses: ["router.conf"] } },
   "which names in its messages are files: the node's files");
+same(routeFor("/local/chat-images/upload", { data: "data:image/png;base64,x", session_id: "here1" }),
+  { path: "/local/nodes/lab/api/chat-images/upload", body: { data: "data:image/png;base64,x", session_id: "there1" } },
+  "a picture pasted into its message is kept in its project there, where the turn reads it");
 same(routeFor("/local/chat/open-file", { session_id: "here1", address: "a" }).path, "/local/chat/open-file",
   "opening on a desktop is never sent to the node's desktop");
 ok(chatMachine("here1") === "lab" && chatMachine("other") === null && chatMachine(null) === null, "whose files a chat's are");

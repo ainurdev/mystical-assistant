@@ -4256,10 +4256,14 @@ export function App() {
 
   const td = themeDef(settings.theme);
   const homeOpen = settings.rightTab === "home" && rightShown;
+  // The open chat's work is on another machine: the right column reads that machine's files,
+  // git and docs (lib/machine), so it says whose, above the clock, and wears a frame (data-away).
+  const awayMachine = remoteAt && selected?.node ? machineName(selected.node) : null;
   // One cluster, two homes: the right column's cap while the panel is open,
   // the chat header's end while it's folded to the rail (see Strip.tsx).
   const strip = (
-    <Strip clock={tele.clock} weather={weather} accounts={accounts} clocks={settings.clocks} hideClock={homeOpen} openAlmanac={almanacAsk} />
+    <Strip clock={tele.clock} weather={weather} accounts={accounts} clocks={settings.clocks} hideClock={homeOpen} openAlmanac={almanacAsk}
+      machine={awayMachine} />
   );
 
   return (
@@ -4626,7 +4630,7 @@ export function App() {
                     onSend={designFeedback} />
                 </>
               ) : (
-              <div style={{ display: "grid", gridTemplateRows: "auto minmax(0,1fr)", minHeight: 0, minWidth: 0,
+              <div className="rcol" data-away={awayMachine ? "" : undefined} style={{ display: "grid", gridTemplateRows: "auto minmax(0,1fr)", minHeight: 0, minWidth: 0,
                 // Moving, the column is a window onto the open layout pinned to
                 // the rail: cap and panel keep their open width, the edge sweeps,
                 // nothing inside slides or reflows. Only then — the strip's

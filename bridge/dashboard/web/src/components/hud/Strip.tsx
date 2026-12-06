@@ -49,6 +49,9 @@ export interface StripProps {
    *  and the Almanac, and only the two readouts step aside. */
   hideClock?: boolean;
   openAlmanac?: number; // nonce — HOME's big clock bumps it to open the Almanac
+  /** The open chat's work is on this paired machine: its name rides above the clock, so the
+   *  column under it reads as that machine's (App's right column carries data-away). */
+  machine?: string | null;
 }
 
 /** Left column cap: mark + wordmark, on the SESSIONS head's own gutter, and at
@@ -258,7 +261,7 @@ export function RightCap({ onOpenSettings, children, railTop, sky }: {
 /** The clock & weather, the pinned world clocks, the bell: one row that sits
  *  wherever App puts it (RightCap, or the chat header while the right panel is
  *  collapsed). */
-export function Strip({ clock, weather, accounts, clocks, hideClock, openAlmanac }: StripProps) {
+export function Strip({ clock, weather, accounts, clocks, hideClock, openAlmanac, machine }: StripProps) {
   const [clockHover, setClockHover] = useState(false);
   const [open, setOpen] = useState(false);
   const h12 = useClock12();
@@ -307,7 +310,10 @@ export function Strip({ clock, weather, accounts, clocks, hideClock, openAlmanac
         {/* The one big readout. At t17 it outranks the chat's t14 title —
             chosen over a quieter split, 2026-09-11. */}
         <button {...toggle} title="the Almanac: calendar, weather, limit resets, world clocks" {...clockHov} aria-hidden={hideClock || undefined}
-          style={{ ...bare, gap: 4, height: 26, ...(hideClock && { visibility: "hidden" }) }}>
+          style={{ ...bare, gap: 4, height: 26, ...(machine && { height: "auto", display: "grid", gridTemplateColumns: "auto auto", columnGap: 4, rowGap: 2, alignItems: "baseline", justifyItems: "start" }), ...(hideClock && { visibility: "hidden" }) }}>
+          {machine && (
+            <span className="cap-machine caps" title={`This chat's files, git and docs are ${machine}'s`}>{machine}</span>
+          )}
           <span className="trim" style={{ fontFamily: "var(--mono)", fontSize: "var(--t17)", color: "var(--txb)", letterSpacing: ".4px" }}>
             {clockMini}
           </span>

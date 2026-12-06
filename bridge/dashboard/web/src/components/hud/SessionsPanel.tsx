@@ -6,7 +6,8 @@ import { itemDrag } from "../../lib/itemdrag";
 import { useMultiOn, useTreeWant } from "../../lib/multistore";
 import { ProjectTile } from "../ui/ProjectTile";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { BellRing, Folder, FolderTree, Hand, History, Hourglass, Image as ImageIcon, ListFilter, PanelLeftOpen, Plus, Puzzle, Search } from "lucide-react";
+import { BellRing, Folder, FolderTree, Hand, History, Hourglass, Image as ImageIcon, ListFilter, PanelLeftOpen, Plus, Puzzle, Search, Server } from "lucide-react";
+import { machineName } from "../../lib/agents";
 import type { LucideIcon } from "lucide-react";
 import type { NewProjectBody, NewProjectNote, SessionBrief, SessionStatus } from "../../api";
 import { NewProjectForm } from "./NewProjectForm";
@@ -303,7 +304,10 @@ function SessionRow({
   const projShown = !job && !team && !outside && tiles;
   const branchShown = !job && !team && detail.branch && !!branch;
   const wtShown = !job && !team && detail.wt && inWorktree;
-  const one = !dev && !tiles && !detail.branch && !detail.wt;
+  // Where the chat's work is, when that isn't this machine (a node it runs on, or the node a
+  // mirrored chat lives on): named first on its line, before the project and the branch.
+  const away = !dev && s.node ? machineName(s.node) : null;
+  const one = !dev && !away && !tiles && !detail.branch && !detail.wt;
   // The state where the age used to be: how long a turn has run or waited
   // (the CLI's retry in its place while it retries, ↪ before it while Claude
   // Code carries on a turn a restart cut), the two states that are yours to act
@@ -408,6 +412,11 @@ function SessionRow({
         ) : !one && (
           // A row with no branch known prints nothing here and still keeps the line's height.
           <div style={{ gridRow: 2, gridColumn: showDot ? 2 : 1, display: "flex", alignItems: "center", gap: 7, minWidth: 0, minHeight: "1em", fontSize: "var(--t95)", lineHeight: 1 }}>
+            {away && (
+              <span className="sessmach" title={`On ${away}, a paired machine`}>
+                <Server size={10} strokeWidth={2.2} aria-hidden />{away}
+              </span>
+            )}
             {(job || team || outside) && (
               // a tile where the tab names projects, so this line stands as tall as theirs
               <span className="sessproj" style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: tint.dim }}>

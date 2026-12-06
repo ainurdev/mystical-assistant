@@ -4358,6 +4358,51 @@ a.flc-path:hover { color: var(--acc); border-bottom-color: var(--acc); }
 [data-fam] .pdot { display: none; }
 [data-fam] .sessproj { display: inline-flex; align-items: center; font-weight: 500; font-family: var(--ui-font); }
 
+/* A chat whose work is on another machine (a node it runs on, or a mirror): the machine's name
+   first on the row's second line (SessionsPanel), and, while it is open, a badge above the clock
+   and a frame on the right column, whose files, git and docs are that machine's (App data-away).
+   --away is the colour: info blue, except on AURORA, a tube that draws only in its phosphor. Each
+   family draws the badge as its own chips are drawn: AURORA a lit phosphor block in caps, FLINT a
+   small caps tag, CLAUDE a soft tag, PEBBLE a pill, MIDDLE-EARTH a hairlined tag; the last three
+   in their own type and the name as written, as their .caps rules have it. */
+[data-fam] { --away: var(--info); }
+[data-fam="aurora"] { --away: var(--acc); }
+.sessmach {
+  display: inline-flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; max-width: 45%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--away); font-weight: 600;
+}
+.sessmach > svg { flex: none; }
+.cap-machine {
+  grid-column: 1 / -1; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 1px 6px; line-height: 1.2; border-radius: var(--f-rad-s);
+  font: 600 var(--t85) var(--ui-font); color: var(--away);
+  background: color-mix(in srgb, var(--away) 14%, transparent);
+}
+[data-fam="aurora"] .cap-machine {
+  border-radius: 0; padding: 1px 5px; font: 400 var(--t8) var(--ui-font); letter-spacing: .14em;
+  color: var(--acc-on); background: var(--acc); box-shadow: var(--f-glow);
+}
+[data-fam="flint"] .cap-machine { border-radius: 4px; font-size: var(--t75); letter-spacing: .08em; }
+[data-fam="claude"] .cap-machine { border-radius: 6px; font-weight: 500; text-transform: none; }
+[data-fam="pebble"] .cap-machine { border-radius: 999px; padding: 1px 8px; font-weight: 700; }
+[data-fam="middle-earth"] .cap-machine {
+  border-radius: 4px; background: color-mix(in srgb, var(--away) 10%, var(--panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--away) 40%, var(--line));
+}
+/* The frame is one overlay on the column, cap included, and takes the column's own corners
+   (PEBBLE's is a rounded card), so no straight edge runs past a curve. Over the cap (z 40) so
+   it shows on families whose cap is opaque; the clock's popovers hang inside the column, clear
+   of its edge. The cap keeps only a tint, as an image layer, so a family's own ground under
+   it stays (MIDDLE-EARTH's canvas). */
+.rcol[data-away] { position: relative; }
+.rcol[data-away]::after {
+  content: ""; position: absolute; inset: 0; z-index: 41; pointer-events: none; border-radius: inherit;
+  box-shadow: inset 2px 0 0 var(--away), inset 0 0 0 1px color-mix(in srgb, var(--away) 35%, transparent);
+}
+.rcol[data-away] .rcap > div:first-child {
+  background-image: linear-gradient(color-mix(in srgb, var(--away) 8%, transparent), color-mix(in srgb, var(--away) 8%, transparent));
+}
+
 /* ── the shells: left column, right column, rail ── */
 [data-fam] .shellcol { background: var(--canvas); }
 [data-fam] .sess-search {
