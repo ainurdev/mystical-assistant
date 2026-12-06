@@ -20,6 +20,7 @@ import { activeOf, mergeDelta, type Turn } from "../../chat";
 import { urlOf } from "../../lib/queries";
 import type { HudSettings } from "../../lib/theme";
 import { ChatImagesScope } from "../../lib/chatimages";
+import { cachedChat, keepChat, type Older } from "../../lib/chatcache";
 import { Transcript } from "../Transcript";
 import { ChatChromeContext } from "../../lib/chatchrome";
 import { ProjectTile } from "../ui/ProjectTile";
@@ -46,11 +47,14 @@ export function ChatPane({ id, project, hud, brief, composer }: {
   id: string; project?: string | null; hud?: HudSettings; brief?: SessionBrief;
   composer: (c: PaneChat) => ReactNode;
 }) {
-  const [turns, setTurns] = useState<Turn[]>([]);
+  // Started from what this window last had of the chat (lib/chatcache): the Main area's
+  // transcript hands it over when you focus another pane, so this pane is never blank.
+  const [turns, setTurns] = useState<Turn[]>(() => cachedChat(id)?.turns ?? []);
   const [err, setErr] = useState("");
   // The first read came back: an empty transcript from here on is an empty chat, not one still loading.
-  const [read, setRead] = useState(false);
+  const [read, setRead] = useState(() => !!cachedChat(id));
   const cursor = useRef(0);
+  const older = useRef<Older>({ has: false, seq: null, from: null, loading: false });
   const scroll = useRef<HTMLDivElement>(null);
   const active = activeOf(turns);
   const running = !!active;
@@ -58,15 +62,19 @@ export function ChatPane({ id, project, hud, brief, composer }: {
 
   useEffect(() => {
     let live = true, timer = 0;
-    cursor.current = 0;
-    setTurns([]);
-    setRead(false);
+    const kept = cachedChat(id);
+    cursor.current = kept?.cursor ?? 0;
+    older.current = kept?.older ?? { has: false, seq: null, from: null, loading: false };
+    setTurns(kept?.turns ?? []);
+    setRead(!!kept);
     const read = async () => {
       window.clearTimeout(timer);
       if (!document.hidden) {
         try {
           const t = await req<Read>(urlOf("/local/sessions/:id", { id, cursor: cursor.current, ...(cursor.current ? {} : { tail: TAIL }) }), { read: true });
           if (!live) return;
+          if (!cursor.current && t.has_older !== undefined)
+            older.current = { has: !!t.has_older, seq: t.oldest_seq ?? null, from: t.tail_from ?? null, loading: false };
           cursor.current = t.next_cursor;
           setTurns((p) => mergeDelta(p, t));
           setRead(true);
@@ -82,6 +90,11 @@ export function ChatPane({ id, project, hud, brief, composer }: {
   const runningRef = useRef(running);
   runningRef.current = running;
   useEffect(() => { kick.current(); }, [running]);
+
+  // Handed back to the Main area when you focus this pane (lib/chatcache).
+  useEffect(() => {
+    if (read) keepChat(id, { turns, cursor: cursor.current, older: older.current });
+  }, [id, turns, read]);
 
   // Stuck to the bottom while you're there, as the main chat is.
   const atEnd = useRef(true);

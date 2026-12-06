@@ -54,6 +54,7 @@ import { TalkingPill } from "./components/MultiRows";
 import { SwitchDialog } from "./components/SwitchDialog";
 import { activeOf, mergeDelta, type Turn } from "./chat";
 import { ckId, turnRows } from "./lib/checkpoints";
+import { cachedChat, keepChat } from "./lib/chatcache";
 import type { TranscriptNav } from "./components/Transcript";
 import { useTelemetry } from "./lib/telemetry";
 import { isJob, jobGroup, JOBS_NAME, JOBS_REL, oneShot } from "./lib/jobs";
@@ -968,8 +969,18 @@ export function App() {
     restorePages.current = 0;
     stickRef.current = !restoreTo.current;
     setAtBottom(stickRef.current);
-    staleTurns.current = true;
-    setLoadingSession(!fresh);
+    // A chat this window had on screen a moment ago (the other pane of a split, most often)
+    // comes back as it was, and its first read is a delta from there (lib/chatcache).
+    const kept = fresh ? undefined : cachedChat(id);
+    if (kept) {
+      seqRef.current = kept.cursor;
+      putOlder(kept.older);
+      setTurns(kept.turns);
+      setBoot(kept.boot ?? null);
+      setSavers(kept.savers ?? []);
+    }
+    staleTurns.current = !kept;
+    setLoadingSession(!fresh && !kept);
     setBlankIn(null);
     setSessionId(id);
     setDoneIds((d) => { if (!d.has(id)) return d; const n = new Set(d); n.delete(id); return n; });
@@ -1792,6 +1803,13 @@ export function App() {
     setLoadingSession(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once per failed read
   }, [liveQ.errorUpdatedAt]);
+
+  // What's on screen, for coming back to it at once (lib/chatcache): not while it's
+  // still the session left's (staleTurns) or the open one hasn't landed.
+  useEffect(() => {
+    if (!sessionId || staleTurns.current || loadingSession) return;
+    keepChat(sessionId, { turns, cursor: seqRef.current, older: olderRef.current, boot, savers });
+  }, [sessionId, turns, older, boot, savers, loadingSession]);
 
   // Fetch the page of turns before the oldest loaded one and prepend it.
   // mergeDelta does the prepending for free: older turns already exist in the
