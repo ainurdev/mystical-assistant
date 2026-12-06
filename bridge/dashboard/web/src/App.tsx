@@ -4452,7 +4452,10 @@ export function App() {
                 {/* The machine row (lib/nodescope): above the cap, with a node paired. */}
                 {settings.leftOpen && pairedNodes.length > 0 && (
                   <NodeScopeRow scope={scope} selfName={nodesInfo?.self.name ?? ""} onPick={setNodeScope}
-                    nodes={pairedNodes.map((r) => ({ id: r.id, name: r.name, online: nodeProjectsQ.data?.nodes?.[r.id]?.online ?? r.online }))} />
+                    // The machines poll (10 s, each answer at most 20 s old) is fresher than the projects one (60 s).
+                    nodes={pairedNodes.map((r) => ({ id: r.id, name: r.name,
+                      state: r.refused ? "removed" : (r.online ?? nodeProjectsQ.data?.nodes?.[r.id]?.online) === undefined ? "unknown"
+                        : (r.online ?? nodeProjectsQ.data?.nodes?.[r.id]?.online) ? "online" : "offline" }))} />
                 )}
                 <Brand folded={!settings.leftOpen} onFold={toggleLeft}
                   workspace={onNode

@@ -8201,8 +8201,11 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 .nsbtn:focus-visible { outline: 1px solid var(--acc); outline-offset: 1px; }
 .nsdot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
 .nsbtn[data-kind="here"] .nsdot { background: var(--acc); }
-.nsbtn[data-offline] { opacity: .7; }
-.nsbtn[data-offline] .nsdot { background: transparent; box-shadow: inset 0 0 0 1px var(--txl, var(--txd)); }
+.nsbtn[data-state="online"] .nsdot { box-shadow: 0 0 5px color-mix(in srgb, var(--ok) 70%, transparent); }
+.nsbtn[data-state="unknown"] .nsdot { background: var(--txl, var(--txd)); }
+.nsbtn[data-state="offline"] .nsdot, .nsbtn[data-state="removed"] .nsdot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--err); }
+.nsbtn[data-state="offline"] .nsname, .nsbtn[data-state="removed"] .nsname { color: var(--txl, var(--txd)); }
+.nsstate { flex: none; font-size: var(--t9); letter-spacing: .6px; color: var(--err); }
 [data-fam] .nodescope { border-bottom-color: var(--line); }
 [data-fam] .nsbtn { border-radius: var(--f-rad-s, 6px); font-family: var(--ui-font); letter-spacing: 0; }
 /* A terminal drawer for a project on another machine: its streams never cross (lib/machine). */

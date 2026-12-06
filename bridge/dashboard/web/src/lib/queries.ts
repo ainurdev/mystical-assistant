@@ -122,7 +122,9 @@ export const main = {
   accounts: read<AccountsInfo, { fresh?: number }>("/local/accounts", { ms: 60000 }),
   // Nodes (lib/nodes): this machine and the ones it paired with, every node's projects, and a
   // node's own models for the model menu (its /local/state, through the node port).
-  nodes: read<NodesInfo>("/local/nodes", { ms: 30000 }),
+  // 10 s: the sidebar's machine row says which nodes answer (NodeScopeRow), and each
+  // answer behind it is at most 20 s old (bridge/node_client.py online).
+  nodes: read<NodesInfo>("/local/nodes", { ms: 10000 }),
   nodeProjects: read<NodeProjects>("/local/nodes/projects", { ms: 60000 }),
   nodeState: read<DashState, { id: string }>("/local/nodes/:id/api/state", { ms: 60000 }),
   // A node's workspaces, for the sidebar on that node (lib/nodescope, lib/workspaces).
