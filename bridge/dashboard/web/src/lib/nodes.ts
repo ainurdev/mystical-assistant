@@ -68,6 +68,15 @@ export const SETTINGS_ROUTES = [
   "/local/project/profile", "/local/rules", "/local/plugins", "/local/skills", "/local/toolsets",
   // AI MANAGEMENT's fallback policy and council seats, INTEGRATIONS' Rivendell (its devices too).
   "/local/policy/default", "/local/council/settings", "/local/rivendell", "/local/telegram/hold",
+  // PROJECTS (its settings, marks, outside roots, lessons, helper profile) and WORKSPACES.
+  // WORKSPACES is not one: this window's sidebar keeps this machine's set (lib/workspaces), so
+  // the page writes a node's through that node's own path (saveNodeWorkspaces).
+  "/local/project/settings", "/local/project/helper", "/local/project-mark", "/local/roots", "/local/learn",
+  // AGENT TOOLS: the grid, its policy, rules' log, hooks, .mystical/, shared servers and skills.
+  "/local/agent-tools", "/local/tool-policy", "/local/hooks", "/local/mystical-dir", "/local/mcp-share",
+  "/local/skill-share",
+  // MOVE: export and import run on that machine, with its files.
+  "/local/move/",
 ];
 
 export function isSettingsRoute(path: string): boolean {

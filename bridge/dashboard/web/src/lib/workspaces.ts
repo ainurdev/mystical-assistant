@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, type Workspace, type WorkspaceDisplay, type WorkspaceSet } from "../api";
+import { api, req, type Workspace, type WorkspaceDisplay, type WorkspaceSet } from "../api";
 import { main, queryClient, settings } from "./queries";
 
 /** The sidebar's workspaces (bridge/workspaces.py), and which one this window
@@ -113,6 +113,25 @@ function readNodeCur(node: string, set: WorkspaceSet | null): string {
   if (!id) { try { id = localStorage.getItem(nodeKey(node)) || undefined; } catch { /* no storage */ } }
   id = id || set?.last || DEFAULT_WS;
   return set && !set.workspaces.some((w) => w.id === id) ? DEFAULT_WS : id;
+}
+
+/** Save a node's whole set there (SETTINGS ▸ WORKSPACES on that machine), its pictures named
+ *  as it names them, and keep its answer as the node's listing. */
+export async function saveNodeWorkspaces(node: string, workspaces: Workspace[], assign: Record<string, string>,
+                                         images?: Record<string, string>): Promise<WorkspaceSet> {
+  const own = `@${node}:`;
+  const plain = workspaces.map((w) => ({ ...w, image: w.image?.startsWith(own) ? w.image.slice(own.length) : w.image }));
+  const set = await req<WorkspaceSet>(`/local/nodes/${encodeURIComponent(node)}/api/workspaces`,
+    { method: "POST", body: { workspaces: plain, assign, ...(images ? { images } : {}) } });
+  queryClient.setQueryData(main.nodeWorkspaces({ id: node }).queryKey, set);
+  return set;
+}
+
+/** How a node's sidebar draws its switch, there. */
+export async function setNodeWorkspaceDisplay(node: string, display: WorkspaceDisplay): Promise<void> {
+  const set = await req<WorkspaceSet>(`/local/nodes/${encodeURIComponent(node)}/api/workspaces/prefs`,
+    { method: "POST", body: { display } });
+  queryClient.setQueryData(main.nodeWorkspaces({ id: node }).queryKey, set);
 }
 
 export function switchNodeWorkspace(node: string, id: string): void {

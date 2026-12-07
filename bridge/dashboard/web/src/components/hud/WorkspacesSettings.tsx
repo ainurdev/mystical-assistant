@@ -3,7 +3,10 @@ import { Plus, Sparkles, Trash2, Upload, Type } from "lucide-react";
 import { askConfirm } from "../ui/Ask";
 import { projectLogoUrl, type Workspace, type WorkspaceDisplay } from "../../api";
 import { projectMark } from "../../lib/surfaces";
-import { DEFAULT_WS, saveWorkspaces, setWorkspaceDisplay, shrinkPicture, switchWorkspace, useWorkspaces, workspaceOf } from "../../lib/workspaces";
+import {
+  DEFAULT_WS, saveNodeWorkspaces, saveWorkspaces as saveLocal, setNodeWorkspaceDisplay, setWorkspaceDisplay as setLocalDisplay,
+  shrinkPicture, switchNodeWorkspace, switchWorkspace as switchLocal, useNodeWorkspaces, useWorkspaces, workspaceOf,
+} from "../../lib/workspaces";
 import { ProjectTile } from "../ui/ProjectTile";
 import type { ProjectGroup } from "./ProjectsPanel";
 import { CARD, Row, Section } from "./SettingsModal";
@@ -32,8 +35,16 @@ const iconBtn: CSSProperties = {
 const plural = (n: number) => `${n} project${n === 1 ? "" : "s"}`;
 const newId = () => "w-" + Math.random().toString(36).slice(2, 10).padEnd(8, "0");
 
-export function WorkspacesSettings({ groups }: { groups: ProjectGroup[] }) {
-  const { set, cur } = useWorkspaces();
+/** `node`: a managed node's set, on SETTINGS' MACHINE menu: read and saved there, its
+ *  SHOW this window's pick on that machine's sidebar; `groups` are then its projects. */
+export function WorkspacesSettings({ groups, node }: { groups: ProjectGroup[]; node?: string | null }) {
+  const here = useWorkspaces();
+  const there = useNodeWorkspaces(node ?? null);
+  const { set, cur } = node ? there : here;
+  const saveWorkspaces = (ws: Workspace[], as: Record<string, string>, images?: Record<string, string>) =>
+    node ? saveNodeWorkspaces(node, ws, as, images) : saveLocal(ws, as, images);
+  const switchWorkspace = (id: string) => (node ? switchNodeWorkspace(node, id) : switchLocal(id));
+  const setWorkspaceDisplay = (d: WorkspaceDisplay) => (node ? setNodeWorkspaceDisplay(node, d) : setLocalDisplay(d));
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
   const [sure, setSure] = useState("");          // the workspace whose DELETE was pressed once

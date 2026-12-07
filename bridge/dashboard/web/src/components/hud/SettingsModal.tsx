@@ -1,5 +1,5 @@
 import {
-  Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore,
+  Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type ReactNode,
 } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -44,7 +44,7 @@ import { isSettingsRoute, setSettingsNode, settingsNode, type NodeRemote, type N
 import { Mark } from "./CouncilPanel";
 import { agentName, benchNames, reviewerName, who } from "../../lib/council";
 import {
-  api,
+  api, req,
   type AccountInfo,
   type CouncilAccount,
   type CouncilSettings,
@@ -102,7 +102,7 @@ import { notify } from "./Notifications";
 import { NYAN_MODES, nyanLabel, nyanThumb, type NyanSound } from "../../lib/nyan";
 import { useAiFeatures } from "../../lib/ai";
 import { useIntegrations } from "../../lib/integrations";
-import { main, queryClient, rail, reread, settings as setq } from "../../lib/queries";
+import { main, queryClient, rail, reread, settings as setq, type NoticesAnswer } from "../../lib/queries";
 import { askConfirm } from "../ui/Ask";
 import { TONES, chime, push, pushGranted, pushSupported, requestPush, type ToneKey } from "../../lib/push";
 import { isNativeApp, isWinApp, macRebuild, macSet, useMacSettings, type MacSwitch } from "../../lib/mac";
@@ -255,7 +255,11 @@ const railFor = (multi: boolean) => RAIL.filter((t) => t.key !== (multi ? "skill
 /** The pages that are another machine's own when the MACHINE menu is on one: who runs its
  *  sessions, its integrations, the bridge itself and its nodes. The look, projects and
  *  workspaces stay this device's. */
-const REMOTE_PAGES = new Set<Tab>(["aimgmt", "integrations", "system", "nodes"]);
+/** The pages a managed node's settings show (lib/nodes SETTINGS_ROUTES carries their reads and
+ *  writes there). Not APPEARANCE and TRANSCRIPT, this browser's look, nor the MAC APP, this
+ *  machine's window. */
+const REMOTE_PAGES = new Set<Tab>(["notifications", "projects", "workspaces", "aimgmt", "skills", "agenttools",
+  "integrations", "nodes", "system", "move"]);
 /** Sections AGENT TOOLS holds while the switch is on, wherever the index files them. */
 const AT_SECS = new Set(["MCP SERVERS", "ADD A SERVER", "SKILLS"]);
 
@@ -1299,16 +1303,20 @@ const NOTIFY_ROWS: { head: string; ask?: boolean; rows: [string, string, string?
 const SOUND_OPTS = ["none", ...Object.keys(TONES)] as ("none" | ToneKey)[];
 const ROUTE_OPTS = ["off", "away", "always"] as const;
 
-function NotifyPanel({ settings, onPatch }: { settings: HudSettings; onPatch: (p: Partial<HudSettings>) => void }) {
+/** `node`: a managed node's (SETTINGS' MACHINE menu): its prefs, read and saved there, and
+ *  its Telegram; the browser rows stay this browser's. The bell's feed stays this machine's. */
+function NotifyPanel({ settings, onPatch, node }: { settings: HudSettings; onPatch: (p: Partial<HudSettings>) => void; node?: string | null }) {
   const plugins = useIntegrations();   // Rivendell's rows only while it's installed
   // The bell's own read: the prefs ride with its notices. A POST invalidates it.
-  const notices = rail.notices();
+  const notices = node ? main.nodeNotices({ id: node }) : rail.notices();
   const noticesQ = useQuery(notices);
   const prefs: NoticePrefs | null = noticesQ.data?.prefs ?? null;
   const tg = noticesQ.data?.telegram ?? true;
   const old = !noticesQ.data && noticesQ.isError;   // a bridge started before the feed: the route 404s
   const save = (p: NoticePrefsPatch) =>
-    void api.noticePrefs(p).then((r) => queryClient.setQueryData(notices.queryKey, (d) => d && { ...d, prefs: r.prefs }),
+    void (node
+      ? req<{ prefs: NoticePrefs }>(`/local/nodes/${encodeURIComponent(node)}/api/notices`, { method: "POST", body: { op: "prefs", patch: p } })
+      : api.noticePrefs(p)).then((r) => queryClient.setQueryData<NoticesAnswer>(notices.queryKey, (d) => d && { ...d, prefs: r.prefs }),
       (e: Error) => notify("error", e.message));
   const q = prefs?.quiet;
   // Where news can reach you comes first (2026-11-06, A · CHANNELS + GRID): this
@@ -4839,8 +4847,8 @@ export function SettingsModal(props: SettingsModalProps) {
     onProfilesChanged,
     onAccountsChanged,
     onOpenInspector,
-    projects,
-    project,
+    projects: projectsHere,
+    project: projectHere,
     startTab,
     onTab,
     weather,
@@ -4919,7 +4927,7 @@ export function SettingsModal(props: SettingsModalProps) {
   if (!plugins.rivendell) hidden.add("ADD AN INSTANCE");
   const multiOn = useMultiOn();
   const hits = search(q, env.filter((s) => !tunesOff(s.key, aiFeatures)), hidden, multiOn);
-  const readouts = useRailReadouts(settings, props.projects.groups.length, plugins, project);
+  const readouts = useRailReadouts(settings, props.projects.groups.length, plugins, projectHere);
   // The search sits at the top of the rail now; ⌘F (Ctrl+F) lands in it from anywhere in the dialog.
   const searchBox = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -4933,6 +4941,33 @@ export function SettingsModal(props: SettingsModalProps) {
   const page0: Tab = multiOn && tab === "skills" ? "agenttools" : !multiOn && tab === "agenttools" ? "system" : tab;
   // On another machine (the MACHINE menu), only the pages that are that machine's own.
   const page: Tab = nodeOn && !REMOTE_PAGES.has(page0) ? "nodes" : page0;
+  // On another machine, its pages list its projects (its own /local/projects): no chats of
+  // this machine's, nothing open there, and its hiding, names and default profiles saved there.
+  const nodeList = useQuery({ ...main.nodeProjectList({ id: nodeOn ?? "" }), enabled: !!nodeOn }).data;
+  const nodeProfiles = useQuery({ ...main.nodeProfiles({ id: nodeOn ?? "" }), enabled: !!nodeOn }).data;
+  const projects: ProjectsSettingsProps = useMemo(() => {
+    if (!nodeOn) return projectsHere;
+    const again = () => void queryClient.invalidateQueries({ queryKey: main.nodeProjectList({ id: nodeOn }).queryKey });
+    const names = nodeList?.names ?? {};
+    return {
+      groups: (nodeList?.projects ?? []).map((rel) => ({
+        rel, name: names[rel] || rel.replace(/\/+$/, "").split("/").pop() || rel, sessions: [], sessionCount: 0, running: false,
+      })),
+      hidden: Object.fromEntries((nodeList?.hidden ?? []).map((rel) => [rel, true])),
+      remotes: nodeList?.remotes ?? {},
+      onSetHidden: (rels: string[], hide: boolean) => void Promise.all(rels.map((rel) =>
+        api.setProjectSettings({ project: rel }, { hidden: hide }).catch(() => null))).then(again),
+      onRename: (rel: string, name: string) => void api.setProjectSettings({ project: rel }, { name }).catch(() => null).then(again),
+      profiles: nodeProfiles,
+      onSetProfile: async (rel: string, pid: string) => {
+        await api.setProjectProfile(rel, pid);
+        await queryClient.invalidateQueries({ queryKey: main.nodeProfiles({ id: nodeOn }).queryKey });
+      },
+      // Claude Design's buttons feed a chat here: not for another machine's repos.
+      onDesign: undefined,
+    };
+  }, [nodeOn, nodeList, nodeProfiles, projectsHere]);
+  const project = nodeOn ? null : projectHere;
   const shown: Tab | "search" = q.trim() ? "search" : page;
   // Named for Claude's MCP fold, which AGENT TOOLS holds while the switch is on. Only the
   // ask that opened this dialog: the rail still reaches AI MANAGEMENT itself.
@@ -5134,7 +5169,8 @@ export function SettingsModal(props: SettingsModalProps) {
                       {t.hint}
                     </div>
                   </div>
-                  {readouts[t.key] && (
+                  {/* This machine's counts and states: none beside another machine's pages. */}
+                  {!nodeOn && readouts[t.key] && (
                     <span className="set-railro" data-want={readouts[t.key]!.want || undefined}>
                       {readouts[t.key]!.want && <i aria-hidden />}{readouts[t.key]!.text}
                     </span>
@@ -5470,7 +5506,7 @@ export function SettingsModal(props: SettingsModalProps) {
 
 
 
-            {shown === "notifications" && <NotifyPanel settings={settings} onPatch={onPatch} />}
+            {shown === "notifications" && <NotifyPanel settings={settings} onPatch={onPatch} node={nodeOn} />}
 
             {shown === "projects" && <ProjectsPage projects={projects} current={project} onAccountsChanged={onAccountsChanged}
               onOpenSkills={(rel) => { setSkillsFor(rel); setTab("skills"); }} />}
@@ -5480,7 +5516,7 @@ export function SettingsModal(props: SettingsModalProps) {
                   .sort((a, b) => a.name.localeCompare(b.name))} />
             )}
             {shown === "agenttools" && (
-              <AgentToolsPage currentProject={project} sessionId={props.sessionId ?? null} chatInfo={props.chatInfo ?? (() => undefined)}
+              <AgentToolsPage currentProject={project} sessionId={nodeOn ? null : props.sessionId ?? null} chatInfo={props.chatInfo ?? (() => undefined)}
                 startProject={skillsFor} openSec={jump?.sec ?? (tab === "skills" ? "SKILLS" : startSec)}
                 onOpenChat={openSession}
                 projects={projects.groups.filter((g) => g.rel.startsWith("/"))
@@ -5488,12 +5524,14 @@ export function SettingsModal(props: SettingsModalProps) {
                   .sort((a, b) => a.name.localeCompare(b.name))} />
             )}
 
-            {shown === "workspaces" && <WorkspacesSettings groups={projects.groups} />}
+            {shown === "workspaces" && <WorkspacesSettings groups={projects.groups} node={nodeOn} />}
 
             {shown === "aimgmt" && (
               <AiManagementPanel settings={settings} onPatch={onPatch} models={models} sessionTools={sessionTools}
-                profiles={profiles} profilesAvailable={profilesAvailable} profilesError={profilesError}
-                onProfilesChanged={onProfilesChanged} onAccountsChanged={onAccountsChanged}
+                // On another machine its own profiles: this machine's list is App's, read here.
+                profiles={nodeOn ? nodeProfiles ?? null : profiles} profilesAvailable={profilesAvailable} profilesError={nodeOn ? null : profilesError}
+                onProfilesChanged={nodeOn ? () => void queryClient.invalidateQueries({ queryKey: main.nodeProfiles({ id: nodeOn }).queryKey }) : onProfilesChanged}
+                onAccountsChanged={onAccountsChanged}
                 openSec={jump?.sec ?? startSec} projects={projects} />
             )}
             {shown === "integrations" && <IntegrationsPanel />}

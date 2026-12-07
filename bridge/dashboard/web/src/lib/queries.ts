@@ -130,6 +130,10 @@ export const main = {
   // A node's own profiles and logins, for a chat that runs there: its PROFILE menu picks
   // among them, and its expired logins are the ones to sign in again (on that machine).
   nodeProfiles: read<ProfilesInfo, { id: string }>("/local/nodes/:id/api/profiles", { ms: 60000 }),
+  // A node's own project list, for SETTINGS on that machine (PROJECTS, WORKSPACES, SKILLS).
+  nodeProjectList: read<ProjectsListing, { id: string }>("/local/nodes/:id/api/projects", { ms: 60000 }),
+  // A node's notices, for SETTINGS ▸ NOTIFY on that machine: its prefs ride with them.
+  nodeNotices: read<NoticesAnswer, { id: string }>("/local/nodes/:id/api/notices"),
   nodeAccounts: read<AccountsInfo, { id: string; fresh?: number }>("/local/nodes/:id/api/accounts", { ms: 60000 }),
   // A node's workspaces, for the sidebar on that node (lib/nodescope, lib/workspaces).
   nodeWorkspaces: read<WorkspaceSet, { id: string }>("/local/nodes/:id/api/workspaces", { ms: 60000 }),

@@ -42,3 +42,11 @@ same(deviceChoices("/me/app", offline[0], [{ ...lab, online: false }], "lab", "h
   [{ id: "", label: "here" }, { id: "lab", label: "lab", offline: true }], "a node that's offline, its projects unread: still listed");
 same(deviceChoices("/me/app", undefined, [], "gone", "here").map((d) => d.id), ["", "gone"], "a node no longer paired: still listed");
 same(deviceChoices("@lab/src/x", undefined, [lab], "", "here"), [], "a remote key isn't this machine's");
+// The work pages on another machine: PROJECTS, AGENT TOOLS, MOVE go there; WORKSPACES keeps this
+// window's own set (it writes a node's through that node's path) and the project list stays here.
+same(viaNode("/local/project/settings?project=%2Fa", "n1"), "/local/nodes/n1/api/project/settings?project=%2Fa", "a project's settings there");
+same(viaNode("/local/agent-tools?scope=machine", "n1"), "/local/nodes/n1/api/agent-tools?scope=machine", "AGENT TOOLS' grid there");
+same(viaNode("/local/hooks", "n1"), "/local/nodes/n1/api/hooks", "its hooks there");
+same(viaNode("/local/move/plan", "n1"), "/local/nodes/n1/api/move/plan", "MOVE runs there");
+same(viaNode("/local/workspaces", "n1"), "/local/workspaces", "this window's workspaces stay here");
+same(viaNode("/local/projects", "n1"), "/local/projects", "the sidebar's project list stays here");
