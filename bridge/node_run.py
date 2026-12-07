@@ -83,6 +83,8 @@ def meta(session: "dict | None") -> dict:
         d["project"] = {}
     if not isinstance(d.get("remote"), dict):
         d["remote"] = {}
+    if not isinstance(d.get("profile"), dict):
+        d["profile"] = {}
     return d
 
 
@@ -165,6 +167,50 @@ def set_node(session: dict, node: str, project: "str | None" = None) -> dict:
         else:
             store.set_permission_mode(session["id"], config.NEW_SESSION_PERMISSION_MODE)
     return m
+
+
+def node_profile(session: "dict | None", node: str) -> str:
+    """The node's own profile this chat runs on there ("" = the node's default)."""
+    return str(meta(session)["profile"].get(node) or "")
+
+
+def set_node_profile(session: dict, pid: str) -> dict:
+    """Pick the profile the chat's turns run on, on the node it runs on now.
+
+    A profile id is the node's (its profiles.json), checked against its list: this
+    machine's profiles and logins mean nothing there. Kept per node, beside the
+    session there, and sent with every turn (the node binds its session to it).
+    Raises ValueError for a chat that runs here or a profile the node hasn't got."""
+    nid = current(session)
+    if not nid:
+        raise ValueError("this chat runs on this machine")
+    pid = (pid or "").strip()
+    if pid:
+        got = node_client.api(nid, "GET", "/local/profiles")
+        if not any(isinstance(p, dict) and p.get("id") == pid
+                   for p in (got or {}).get("profiles") or []):
+            raise ValueError("that machine has no such profile")
+    m = meta(session)
+    if pid:
+        m["profile"][nid] = pid
+    else:
+        m["profile"].pop(nid, None)
+    store.set_node(session["id"], m)
+    return m
+
+
+def bind_profile(session: dict, pid: "str | None") -> "tuple[dict, int] | None":
+    """profiles.bind's answer for a chat that runs on a paired node (set_node_profile),
+    for every surface's PROFILE pick; None for a chat that runs here (bind it here)."""
+    if not current(session):
+        return None
+    try:
+        set_node_profile(session, str(pid or ""))
+    except ValueError as e:
+        return {"error": str(e)}, 400
+    except node_client.NodeError as e:
+        return {"error": f"couldn't reach that machine: {e}"}, 502
+    return {"ok": True, "profile_id": (pid or "").strip() or None}, 200
 
 
 def remember_remote(session_id: str, node: str, remote_sid: str) -> None:
@@ -599,6 +645,10 @@ def _run(
             body["effort"] = effort
         if perm:
             body["permission_mode"] = perm
+        # The node's own profile picked for this chat (set_node_profile): its login
+        # runs the turn there. None picked: the node's default, as before.
+        if pid := m["profile"].get(job.node):
+            body["profile_id"] = pid
         if image_paths:
             body["images"] = [_data_url(p) for p in image_paths if os.path.isfile(p)]
         try:

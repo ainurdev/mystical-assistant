@@ -127,6 +127,10 @@ export const main = {
   nodes: read<NodesInfo>("/local/nodes", { ms: 10000 }),
   nodeProjects: read<NodeProjects>("/local/nodes/projects", { ms: 60000 }),
   nodeState: read<DashState, { id: string }>("/local/nodes/:id/api/state", { ms: 60000 }),
+  // A node's own profiles and logins, for a chat that runs there: its PROFILE menu picks
+  // among them, and its expired logins are the ones to sign in again (on that machine).
+  nodeProfiles: read<ProfilesInfo, { id: string }>("/local/nodes/:id/api/profiles", { ms: 60000 }),
+  nodeAccounts: read<AccountsInfo, { id: string; fresh?: number }>("/local/nodes/:id/api/accounts", { ms: 60000 }),
   // A node's workspaces, for the sidebar on that node (lib/nodescope, lib/workspaces).
   nodeWorkspaces: read<WorkspaceSet, { id: string }>("/local/nodes/:id/api/workspaces", { ms: 60000 }),
   usage: read<UsageInfo>("/local/usage", { ms: 60000 }),

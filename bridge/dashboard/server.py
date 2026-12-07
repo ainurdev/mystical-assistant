@@ -2890,6 +2890,15 @@ class Handler(BaseHTTPRequestHandler):
             # (POST /local/sessions first), never a fresh one with this machine's
             # origin, nor one of this machine's own chats.
             return self._json({"error": "run in a session this device made here"}, 403)
+        if via and (rsid := (body.get("session_id") or "").strip()) \
+                and (pid := (body.get("profile_id") or "").strip()):
+            # The hub's pick of this machine's profiles for its chat (node_run.
+            # set_node_profile): bind its session here to it before the turn, so the
+            # turn runs on that login. A run's profile_id otherwise only binds a new one.
+            if (rs := store.get_session(rsid)) and rs.get("profile_id") != pid:
+                out, code = profiles.bind(rs, pid)
+                if code != 200:
+                    return self._json(out, code)
         prompt = (body.get("prompt") or "").strip()
         images = body.get("images") or []
         if not prompt and not images:
@@ -3058,7 +3067,11 @@ class Handler(BaseHTTPRequestHandler):
         s = store.get_session(sid) if sid else None
         if not s or s["chat_id"] != chat:
             return self._json({"error": "not found"}, 404)
-        out, code = profiles.bind(s, body.get("profile_id"), str(body.get("scope") or "whole"))
+        from bridge import node_run
+        # A chat whose turns run on a paired node runs on that node's logins: the pick
+        # is one of its profiles, kept here and sent with each turn.
+        out, code = node_run.bind_profile(s, body.get("profile_id")) or \
+            profiles.bind(s, body.get("profile_id"), str(body.get("scope") or "whole"))
         if code == 200:
             out["session"] = _session_brief(store.get_session(sid))
         self._json(out, code)

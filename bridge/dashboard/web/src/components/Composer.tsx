@@ -1587,8 +1587,10 @@ export function Composer({
   const pickProfileRow = (id: string) => {
     const p = profiles?.find((x) => x.id === id);
     const dead = p ? deadLogin(accounts, p.agent, p.account) : null;
-    if (id === NEW_PROFILE) openSettings("aimgmt", "new");
-    else if (dead !== null) openSettings("aimgmt", String(dead));
+    // A chat on a paired node lists that node's profiles: a new one, or its expired login's
+    // sign-in, is made on that machine (SETTINGS opens on it).
+    if (id === NEW_PROFILE) openSettings("aimgmt", "new", node || undefined);
+    else if (dead !== null) openSettings("aimgmt", String(dead), node || undefined);
     else if (id !== profile) onProfile(id);
     setOpenDrop("");
   };

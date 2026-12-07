@@ -220,7 +220,9 @@ from bridge import node_run as _node_run  # noqa: E402 — beside its one use
 def _node_brief(s: dict) -> dict:
     nid, path = _node_run.remote_of(s)
     rsid = _node_run.meta(s)["remote"].get(nid)
-    return {"node_project": path, **({"node_session": rsid} if rsid else {})}
+    return {"node_project": path, **({"node_session": rsid} if rsid else {}),
+            # Its profile there (the node's id; "" = the node's default).
+            "node_profile": _node_run.node_profile(s, nid)}
 
 
 def _mirror_brief(s: dict) -> dict:
@@ -844,7 +846,9 @@ class Handler(BaseHTTPRequestHandler):
         s = self._owned_session(chat_id, (body.get("session_id") or "").strip())
         if not s:
             return self._json({"error": "not found"}, 404)
-        out, code = profiles.bind(s, body.get("profile_id"), str(body.get("scope") or "whole"))
+        # A chat on a paired node picks among that node's profiles (node_run.bind_profile).
+        out, code = _node_run.bind_profile(s, body.get("profile_id")) or \
+            profiles.bind(s, body.get("profile_id"), str(body.get("scope") or "whole"))
         if code == 200:
             out["session"] = _session_brief(store.get_session(s["id"]))
         self._json(out, code)

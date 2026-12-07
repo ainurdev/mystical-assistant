@@ -710,10 +710,22 @@ def handle_profile_command(chat_id: int, text: str) -> None:
     arg = text[len("/profile"):].strip()
     s = store.latest_session(chat_id, state.project_key(chat_id))
     rows = profiles.all_profiles()
+    cur = (s or {}).get("profile_id")
+    note = _left_note
+    from bridge import node_client, node_run
+    if s and (nid := node_run.current(s)):
+        # Its turns run on a paired node, on that node's logins: its profiles are the ones.
+        try:
+            got = node_client.api(nid, "GET", "/local/profiles") or {}
+        except node_client.NodeError as e:
+            send(chat_id, f"⚠️ This chat runs on another machine, which didn't answer: {e}")
+            return
+        rows = [p for p in got.get("profiles") or [] if isinstance(p, dict) and p.get("id")]
+        cur = node_run.node_profile(s, nid) or got.get("default")
+        note = lambda p: ""   # noqa: E731 — this machine's meters say nothing of that one's logins
     if not arg:
-        cur = (s or {}).get("profile_id")
-        lines = [f"{'✅' if p['id'] == cur else '•'} {p['name']} — {p['agent']}"
-                 f"{' · ' + p['model'] if p['model'] else ''}{_left_note(p)}" for p in rows]
+        lines = [f"{'✅' if p['id'] == cur else '•'} {p['name']} — {p.get('agent') or 'claude'}"
+                 f"{' · ' + p['model'] if p.get('model') else ''}{note(p)}" for p in rows]
         send(chat_id, ("\n".join(lines) or "No profiles yet — make one in the dashboard.")
              + "\n\n/profile <name> binds this chat's session · /profile none unbinds")
         return
@@ -725,7 +737,7 @@ def handle_profile_command(chat_id: int, text: str) -> None:
     if pid is None:
         send(chat_id, f"No profile named {arg!r}. /profile lists them.")
         return
-    out, code = profiles.bind(s, pid)
+    out, code = node_run.bind_profile(s, pid) or profiles.bind(s, pid)
     send(chat_id, f"✅ {'Profile: ' + arg if pid else 'Profile removed'}" if code == 200
          else f"⚠️ {out['error']}")
 

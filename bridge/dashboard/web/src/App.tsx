@@ -2223,10 +2223,13 @@ export function App() {
   async function pickProfile(pid: string) {
     const sid = sessionIdRef.current;
     if (!sid) return;
+    // A chat on a paired node picks among that node's profiles; the node binds its own
+    // session to it at the next turn (bridge/node_run.py set_node_profile), so no handoff here.
+    const onNodeNow = sessions.find((s) => s.id === sid)?.node;
     // With multi-agent chats on, a change that moves history asks first. A change
     // that doesn't (a Claude account, or a chat with no turns yet) goes straight
     // through as it always did, so a refusal only speaks when it would apply.
-    if (multiOn) {
+    if (multiOn && !onNodeNow) {
       try {
         const preview = await multi.handoff(sid, pid);
         if (preview.needs_dialog) {
@@ -3734,6 +3737,18 @@ export function App() {
   // own models: its logins decide what there is.
   const sessionNode = selected?.node ?? "";
   const nodeStateQ = useQuery({ ...main.nodeState({ id: sessionNode }), enabled: !!sessionNode });
+  // Its turns run on that machine's logins, so its PROFILE menu lists that machine's profiles
+  // and logins (expired ones included), not this one's. A node that won't say (an older
+  // bridge, "run" access for accounts) leaves the menu without meters, never with ours.
+  const nodeProfilesQ = useQuery({ ...main.nodeProfiles({ id: sessionNode }), enabled: !!sessionNode });
+  const nodeAccountsQ = useQuery({ ...main.nodeAccounts({ id: sessionNode }), enabled: !!sessionNode, retry: false });
+  const loadNodeAccounts = useCallback(async (fresh?: number) => {
+    if (!sessionNode) return;
+    const key = main.nodeAccounts({ id: sessionNode }).queryKey;
+    if (fresh === undefined) { await reread(key); return; }
+    try { queryClient.setQueryData(key, await queryClient.fetchQuery({ ...main.nodeAccounts({ id: sessionNode, fresh }), staleTime: 0, gcTime: 0 })); }
+    catch { /* the next poll */ }
+  }, [sessionNode]);
   // The machine it's on now is always a choice (lib/nodes deviceChoices): a node that went
   // offline, or was unpaired, must not take the way back here with it.
   const nodeChoices = useMemo(() => {
@@ -4642,11 +4657,14 @@ export function App() {
                       node={sessionNode} nodes={nodeChoices} onNode={(id) => void pickNode(id)}
                       // Only a chat you drive takes a style (bridge/outputstyles.py): a Part's or a helper's never would.
                       style={style} onStyle={selected?.takes_style ? setStyle : undefined}
-                      accounts={accounts} agentPick={agentPick} profile={selected?.profile_id ?? ""}
+                      accounts={sessionNode ? nodeAccountsQ.data?.accounts : accounts} agentPick={agentPick}
+                      profile={sessionNode ? selected?.node_profile || nodeProfilesQ.data?.default || "" : selected?.profile_id ?? ""}
                       // A helper stays on the provider it was started on.
-                      profiles={profilesAvailable && !selected?.parent_session ? profiles?.profiles : undefined} onProfile={(id) => void pickProfile(id)}
+                      profiles={selected?.parent_session ? undefined : sessionNode ? nodeProfilesQ.data?.profiles : profilesAvailable ? profiles?.profiles : undefined}
+                      onProfile={(id) => void pickProfile(id)}
                       multi={composerMulti}
-                      defaultProfile={profiles?.default} onDefaultProfile={(id) => void setDefaultProfile(id)}
+                      // The DEFAULT pin is this machine's; a node's default is set on that node.
+                      defaultProfile={sessionNode ? undefined : profiles?.default} onDefaultProfile={(id) => void setDefaultProfile(id)}
                       overrides={selected?.overrides}
                       injectedText={inject.text} injectNonce={inject.nonce} sessionId={sessionId}
                       draft={draft} onDraft={setDraft} images={tray} onImages={setTray}
@@ -4673,7 +4691,7 @@ export function App() {
                       project={sessionProject}
                       onOpenMap={ai.graph && mapOn && sessionProject ? () => openAnalyze(sessionProject, undefined, "map") : undefined}
                       fileSink={composerFiles}
-                      bg={openBg} onAccounts={loadAccounts}
+                      bg={openBg} onAccounts={sessionNode ? loadNodeAccounts : loadAccounts}
                       routing={ai.router} flowQueued={flowQueued(queue.items)} smartZone={boxChip?.opts.smartzone.on ?? ai.smartzone} routeCtx={routeCtx} helper={!!selected?.parent_session}
                       flowChip={boxChip} runningFlow={runningFlow(boxFlow)} designPack={boxPack} onFlow={(a) => void flowAct(a).catch((e) => notify("error", (e as Error).message))}
                       onRouteFresh={sessionProject ? (t) => void newSession(sessionProject, t, selected?.branch, undefined, routeCwd) : undefined}

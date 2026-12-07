@@ -40,7 +40,7 @@ import { ProfilePick, ProjectsSettings, type ProjectsSettingsProps } from "./Pro
 import { WorkspacesSettings } from "./WorkspacesSettings";
 import { TabStripPreview } from "./TabStripPreview";
 import { NodesPanel } from "./NodesPanel";
-import { isSettingsRoute, setSettingsNode, settingsNode, type NodeRemote } from "../../lib/nodes";
+import { isSettingsRoute, setSettingsNode, settingsNode, type NodeRemote, type NodesInfo } from "../../lib/nodes";
 import { Mark } from "./CouncilPanel";
 import { agentName, benchNames, reviewerName, who } from "../../lib/council";
 import {
@@ -111,7 +111,7 @@ import { changeFlows, useFlowSettings } from "../../lib/flowsettings";
 import { latestPerFamily, modelRows } from "../../models";
 import { UpdateButton, type Feed } from "./UpdateButton";
 import { restartBridge } from "../../lib/restart";
-import { takeSettingsFocus } from "../../lib/opensettings";
+import { takeSettingsFocus, takeSettingsNode } from "../../lib/opensettings";
 import { testText } from "../../lib/rivendelltasks";
 import { PromptBubble } from "../PromptBubble";
 import { FinalResult } from "../RunStream";
@@ -4865,9 +4865,26 @@ export function SettingsModal(props: SettingsModalProps) {
   const [sysTab, setSysTab] = useState<SysTab>(() => sysTabOf(start.sec));
   // The MACHINE menu (lib/nodes): which machine's settings this dialog reads and writes.
   // The nodes listed are the ones this machine manages (admin), read while it's on this machine.
-  const [nodeOn, setNodeOn] = useState<string | null>(null);
+  // The machines it can switch to, read before a start on a node drops this machine's
+  // /local/nodes from the cache (it's a settings route) and while on none.
+  const [managed, setManaged] = useState<NodeRemote[]>(() =>
+    (queryClient.getQueryData<NodesInfo>(main.nodes().queryKey)?.remotes ?? []).filter((r) => r.level === "admin"));
+  // Opened for a node's chat (openSettings' node: an expired login there), it starts on that
+  // machine, with this machine's cached settings reads dropped so none of them shows as its.
+  const [nodeOn, setNodeOn] = useState<string | null>(() => {
+    let n = takeSettingsNode();
+    if (n && !managed.some((r) => r.id === n)) {
+      // Its settings are only reachable from here when this machine manages it (admin).
+      notify("error", "This machine can't manage that machine's logins: sign in again on that machine (SETTINGS ▸ AI MANAGEMENT ▸ ACCOUNTS there).");
+      n = null;
+    }
+    if (n) {
+      setSettingsNode(n);
+      queryClient.removeQueries({ predicate: (qy) => typeof qy.queryKey[0] === "string" && isSettingsRoute(qy.queryKey[0] as string) });
+    }
+    return n;
+  });
   const hereNodes = useQuery({ ...main.nodes(), enabled: nodeOn === null }).data;
-  const [managed, setManaged] = useState<NodeRemote[]>([]);
   useEffect(() => {
     if (nodeOn === null && hereNodes?.remotes) setManaged(hereNodes.remotes.filter((r) => r.level === "admin"));
   }, [hereNodes, nodeOn]);

@@ -100,6 +100,8 @@ export interface SessionBrief {
   // right sidebar asks that machine, lib/machine). Absent from an older bridge.
   node_project?: string;
   node_session?: string;
+  // Its profile on that node (the node's own id; "" = the node's default). Absent from an older bridge.
+  node_profile?: string;
   // Another machine's chat listed here (bridge/node_mirror.py): that machine's id, the origin
   // the chat has there, and its project there (it lists the way that machine lists it).
   // Absent for this machine's own chats and from an older bridge.
