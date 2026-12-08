@@ -74,10 +74,18 @@ def gone(rel_path: str) -> bool:
     """A project that was a real folder and isn't one any more (moved, renamed,
     deleted): its sessions stay in the lists, marked, until MOVE TO PROJECT puts
     them in one of yours. BASE_PATH and home were never projects, and a removed
-    worktree checkout is disposable: those stay out, as before."""
+    worktree checkout is disposable: those stay out, as before.
+
+    A project outside BASE_PATH (~/..., or an absolute path) is gone the same
+    way: its folder isn't one any more (bridge/native.py indexes every session,
+    so a deleted Orca worktree's history lists, marked)."""
     r = (rel_path or "").strip()
-    if not r.strip("/") or r.startswith("~") or r.lstrip("/").startswith(".worktrees/"):
+    if not r.strip("/") or r == "~" or r == "/" or r.lstrip("/").startswith(".worktrees/"):
         return False
+    if r.startswith("~/"):
+        return not os.path.isdir(os.path.expanduser(r))
+    # An in-base rel, or an absolute label outside your home (a dead /tmp/x):
+    # project_exists reads both forms.
     return within_base(os.path.realpath(os.path.join(config.BASE_PATH, r.lstrip("/")))) and not project_exists(r)
 
 

@@ -3,9 +3,9 @@ the bridge's unified session list and become resumable from any surface.
 
 A native session lives only on disk as ~/.claude/projects/<enc-cwd>/<uuid>.jsonl.
 This scanner enumerates those transcripts, recovers each one's true cwd from
-inside the file, keeps only the ones under BASE_PATH (your ~/projects), and
-upserts a metadata-only index row into the store (no transcript import — the
-JSONL stays the source of truth, rendered on demand by transcript_jsonl).
+inside the file, and upserts a metadata-only index row into the store for every
+non-internal transcript (no transcript import — the JSONL stays the source of
+truth, rendered on demand by transcript_jsonl).
 
 Dedup is by claude_session_id, so a bridge-run session whose JSONL we re-encounter
 is refreshed in place, not duplicated or reclassified. Stdlib only.
@@ -65,16 +65,14 @@ def refresh(chat_id: int | None = None, *, force: bool = False) -> int:
 
 def _index_running(owner: int) -> int:
     """Index the sessions Claude Code's own registry says are alive right now,
-    from that registry instead of from disk. The transcript scan below is blind
-    to two live ones: a session started seconds ago has written no JSONL yet, and
-    one started outside BASE_PATH is skipped on purpose. Both are sessions of
-    yours, so both belong in the list and stay resumable (continuation runs in the
-    row's stored cwd, which needn't be under BASE_PATH).
+    from that registry instead of from disk. The transcript scan below indexes
+    every non-internal transcript, but a session started seconds ago has written
+    no JSONL yet — the registry is the only place it exists yet. Both are sessions
+    of yours, so both belong in the list and stay resumable (continuation runs in
+    the row's stored cwd, which needn't be under BASE_PATH).
 
     An out-of-base row is labelled with its repo (outside_project) —
-    browser.project_exists accepts that form. Only *live* out-of-base sessions are
-    indexed; the disk scan stays base-scoped, so old transcripts from everywhere
-    else don't flood the list."""
+    browser.project_exists accepts that form."""
     count = 0
     for r in machine.list_running():
         sid, short = r.get("session_id"), r.get("cwd") or ""
@@ -133,24 +131,13 @@ def _heal_outside() -> None:
             store.set_native_project(r["id"], p)
 
 
-def _title_outside(uid: str, path: str) -> None:
-    """A session outside BASE_PATH this scan doesn't index, but _index_running did
-    while it ran: titled from its first prompt if it never was (one indexed before
-    _running_title, or one that hadn't written a prompt yet). Its `updated` stays."""
-    row = store.get_by_claude_session_id(uid)
-    if not row or row.get("title"):
-        return
-    text = transcript_jsonl.first_user_text(path)
-    if text and not _is_internal_oneshot(text):
-        store.title_if_untitled(row["id"], text.strip()[:60])
-
-
 def _running_title(sid: str) -> "str | None":
     """A live session's title, from its first prompt, while its row has none. The
-    disk scan below titles only sessions under BASE_PATH, so one started outside it
-    (a terminal in ~) listed as "untitled session" for good, here and on every
-    machine that lists this one's chats (bridge/node_mirror.py). Read only while
-    the row is untitled: upsert_native_session never replaces a title."""
+    disk scan below titles every indexed transcript, but a live session may have
+    no transcript yet — so the registry path titles it here, from whatever Claude
+    has written so far, and on every machine that lists this one's chats
+    (bridge/node_mirror.py). Read only while the row is untitled:
+    upsert_native_session never replaces a title."""
     row = store.get_by_claude_session_id(sid)
     if row and row.get("title"):
         return None
@@ -162,9 +149,9 @@ def _running_title(sid: str) -> "str | None":
 
 
 def scan(chat_id: int | None = None) -> int:
-    """Index every native session under BASE_PATH, plus whatever is running right
-    now (see _index_running). Returns the count indexed. Owner defaults to the
-    single dashboard/Telegram chat id."""
+    """Index every native Claude session transcript on disk (except bridge-internal
+    one-shots), plus whatever is running right now (see _index_running). Returns
+    the count indexed. Owner defaults to the single dashboard/Telegram chat id."""
     owner = chat_id if chat_id is not None else (config.DASH_CHAT_ID or 0)
     _heal_outside()
     count = _index_running(owner)
@@ -174,6 +161,7 @@ def scan(chat_id: int | None = None) -> int:
     except OSError:
         return count
 
+    home = os.path.expanduser("~")
     for name in names:
         pdir = os.path.join(root, name)
         if not os.path.isdir(pdir):
@@ -191,26 +179,28 @@ def scan(chat_id: int | None = None) -> int:
                 continue
             # Unchanged since we last processed it → skip the two full-file reads
             # (upsert uses MAX(updated) + preserves title/archived, so re-running
-            # it is a no-op). Still count it if it was an indexed under-base
-            # session, so the return value matches a cold scan.
+            # it is a no-op). Still count it if it was indexed, so the return value
+            # matches a cold scan.
             cached = _scanned.get(path)
             if cached and cached[0] == mtime:
                 if cached[1]:
                     count += 1
                 continue
             cwd, origin = transcript_jsonl.recover_meta(path)
-            indexed = bool(cwd and within_base(cwd))
-            if not indexed and cwd:
-                _title_outside(uid, path)
-            if indexed:
+            indexed = False
+            if cwd:
                 title = transcript_jsonl.first_user_text(path)
-                if title and _is_internal_oneshot(title):
-                    indexed = False               # bridge-internal one-shot — never list
-                else:
-                    store.upsert_native_session(uid, owner,
-                                                rel(git.main_checkout(cwd)), cwd,
+                if not title or not _is_internal_oneshot(title):
+                    if within_base(cwd):
+                        project = rel(git.main_checkout(cwd))
+                    elif os.path.isdir(cwd):
+                        project = outside_project(cwd)
+                    else:
+                        project = "~" + cwd[len(home):] if cwd == home or cwd.startswith(home + "/") else cwd
+                    store.upsert_native_session(uid, owner, project, cwd,
                                                 title=title.strip()[:60] if title else None,
                                                 updated=mtime, origin=origin)
+                    indexed = True
                     count += 1
             # Classification is a pure function of file content, so cache it: an
             # unchanged file always yields the same indexed/skip outcome.
