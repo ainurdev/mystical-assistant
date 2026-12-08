@@ -157,6 +157,17 @@ def _abs_project(project) -> str | None:
     return cand if browser.within_base(cand) and os.path.isdir(cand) else None
 
 
+def _project_dir(project) -> str | None:
+    """A project key's folder on this machine: "/x" under BASE_PATH, or "~", "~/x" an
+    outside folder you allowed (bridge/roots.py). None for any other, or one that's gone."""
+    if isinstance(project, str) and project.startswith("~"):
+        from bridge import roots
+        d = os.path.realpath(os.path.expanduser(project))
+        return d if os.path.isdir(d) and roots.allowed(d) else None
+    d = _abs_project(project)
+    return d if d and d != config.BASE_PATH else None
+
+
 def _abs_within(path: str) -> str | None:
     """Resolve an absolute path that must live under BASE_PATH (e.g. a session's
     worktree cwd). Returns the realpath, or None if it escapes the workspace."""
@@ -729,7 +740,11 @@ class Handler(BaseHTTPRequestHandler):
                                # folder chats live in: how the sidebar tells a
                                # chat from a repo, and what SETTINGS can remove.
                                "roots": browser.roots.listing(),
-                               "chats": browser.rel(os.path.join(config.BASE_PATH, browser.CHATS_DIR))})
+                               "chats": browser.rel(os.path.join(config.BASE_PATH, browser.CHATS_DIR)),
+                               # Where a rel is on disk (a project head's hover, COPY PATH):
+                               # "/x" under base, "~/x" (an allowed outside folder) under home.
+                               "base": config.BASE_PATH,
+                               "home": os.path.expanduser("~")})
         if path.startswith("/local/project-mark/logo/"):
             got = projectmarks.logo(path[len("/local/project-mark/logo/"):])
             if got is None:
@@ -2723,6 +2738,18 @@ class Handler(BaseHTTPRequestHandler):
             title = (body.get("title") or "").strip()[:256] or f"Merge {head} into {base}"
             ok, info = github.create_pr(abs_p, head, base, title, (body.get("body") or "")[:65536])
             return self._json({"ok": ok, **info})
+        if path == "/local/projects/open":
+            # A project head's OPEN ON COMPUTER: its folder in the desktop's file manager
+            # (chat_files' opener, in its own scope so a bridge restart leaves it open).
+            from bridge import chat_files
+            d = _project_dir(body.get("project"))
+            if d is None:
+                return self._json({"error": "that project has no folder on this machine"}, 404)
+            cmd = chat_files._command(d)
+            if cmd is None:
+                return self._json({"error": "no file manager to open it with"}, 501)
+            err = chat_files._spawn(cmd)
+            return self._json({"error": err}, 500) if err else self._json({"ok": True})
         if path == "/local/projects/create":
             if body.get("node") and not _via(self):
                 return self._create_node_project(chat, body)

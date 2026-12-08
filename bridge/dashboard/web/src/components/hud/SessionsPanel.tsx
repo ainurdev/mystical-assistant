@@ -63,6 +63,8 @@ interface Props {
   onToggleStar: (id: string) => void;
   onSelectSession: (s: SessionBrief) => void;
   onAnalyze: (rel: string) => void;
+  /** A project key's folder on disk, on the machine that has it (lib/projectpath), for its head's hover. */
+  pathOf?: (rel: string) => string | null;
   onNewSession: (rel: string, node?: { node: string; always: boolean }) => void;
   /** NEW SESSION's DEVICE row (NewSessionPop). */
   devices?: (rel: string) => { id: string; label: string; offline?: boolean }[];
@@ -640,7 +642,7 @@ export function SessionsPanel(props: Props) {
   const {
     sessions, groups, hidden, show, onShow, status, done, flags, stars, selectedSessionId, activeProject, booting,
     onToggleStar, onSelectSession, onNewSession, onWorktreeSession, onCreateProject, folded: asRail, onUnfold, devices, deviceFor,
-    workspace = "",
+    workspace = "", pathOf,
   } = props;
 
   // NEW SESSION's popover: "" = the + beside the search, a rel = that project head's + New.
@@ -1435,9 +1437,10 @@ export function SessionsPanel(props: Props) {
                         return n;
                       });
                     }}
-                    title={order === "custom" && !sq
-                      ? `${g.rel} — drag to reorder, click to ${isShut ? "expand" : "collapse"}`
-                      : `${g.rel} · ${sq ? `${f.length} of ${g.sessionCount} match` : `${f.length} sessions`} — click to ${isShut ? "expand" : "collapse"}`}
+                    // The folder on disk leads, on a line of its own (where you are, as pwd says it).
+                    title={`${pathOf?.(g.rel) ?? g.rel}\n${order === "custom" && !sq
+                      ? `Drag to reorder, click to ${isShut ? "expand" : "collapse"}`
+                      : `${sq ? `${f.length} of ${g.sessionCount} match` : `${f.length} sessions`} — click to ${isShut ? "expand" : "collapse"}`}`}
                     style={{ position: "relative", display: "flex", alignItems: "center", gap: 9, height: 26, padding: "0 6px", userSelect: "none",
                              cursor: order === "custom" && !sq ? "grab" : "pointer",
                              // shut on a question: the head is the only thing left to say so

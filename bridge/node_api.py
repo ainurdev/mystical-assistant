@@ -140,6 +140,9 @@ def projects() -> dict:
             "names": dict(out.get("names") or {}),
             "hidden": list(out.get("hidden") or []),
             "marks": dict(out.get("marks") or {}),
+            # Its projects folder and home there, for a project's path (absent: older)
+            "base": out.get("base"),
+            "home": out.get("home"),
         }
 
     if not remotes:

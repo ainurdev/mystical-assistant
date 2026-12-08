@@ -478,6 +478,8 @@ export interface ProjectsListing {
   self?: string; // the bridge's own checkout, when it sits under BASE_PATH
   roots?: string[]; // folders outside BASE_PATH you allowed (bridge/roots.py); absent on an older bridge
   chats?: string; // the rel chat projects live under
+  base?: string; // the projects folder on disk (lib/projectpath); absent on an older bridge
+  home?: string; // home on disk, what a "~/x" rel is under
 }
 
 /** What a project's tile shows and the colour it wears (bridge/projectmarks.py).
@@ -2741,6 +2743,8 @@ export const api = {
       "/local/projects/create",
       { method: "POST", body },
     ),
+  /** A project's folder in this machine's file manager (OPEN ON COMPUTER). */
+  openProject: (project: string) => req<{ ok: boolean }>("/local/projects/open", { method: "POST", body: { project } }),
   /** Stop allowing a folder outside the projects folder. Nothing on disk changes. */
   removeRoot: (project: string) => req<{ ok: boolean; roots: string[] }>("/local/roots/remove", { method: "POST", body: { project } }),
   // --- prompt queue (per session) ---
