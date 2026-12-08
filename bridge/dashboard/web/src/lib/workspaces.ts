@@ -82,6 +82,12 @@ export async function setWorkspaceDisplay(display: WorkspaceDisplay): Promise<vo
   queryClient.setQueryData(key(), await api.workspacePrefs({ display }));   // the effect keeps it (take)
 }
 
+/** The top folders the Sort your folders card was put off on (LATER): it stays away
+ *  until a top folder turns up that isn't one of these. */
+export async function setWorkspacePrefs(prefs: { snoozed: string[] }): Promise<void> {
+  queryClient.setQueryData(key(), await api.workspacePrefs(prefs));
+}
+
 /** Save the whole set and adopt what the bridge kept. Throws the bridge's reason. */
 export async function saveWorkspaces(workspaces: Workspace[], assign: Record<string, string>,
                                      images?: Record<string, string>, folders?: FolderRule[]): Promise<WorkspaceSet> {

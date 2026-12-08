@@ -2594,8 +2594,11 @@ export const api = {
       method: "POST",
       body: { ...ctx, ...patch },
     }),
-  workspacePrefs: (body: { last?: string; display?: WorkspaceDisplay }) =>
+  workspacePrefs: (body: { last?: string; display?: WorkspaceDisplay; snoozed?: string[] }) =>
     req<WorkspaceSet>("/local/workspaces/prefs", { method: "POST", body }),
+  /** Every project with sessions, under its top folder (bridge/folderscan.discover):
+   *  the Sort your folders card. An older bridge 404s: no card. */
+  discoverFolders: <T,>() => req<T>("/local/workspaces/discover"),
   /** The whole set at once. `images`: {workspace id: base64} for pictures picked in this edit. */
   saveWorkspaces: (body: { workspaces: Workspace[]; assign: Record<string, string>; images?: Record<string, string>; folders?: FolderRule[] }) =>
     req<WorkspaceSet>("/local/workspaces", { method: "POST", body }),

@@ -182,6 +182,7 @@ import { BootIntro } from "./components/hud/BootIntro";
 import { count as bootCount, initialBootSteps, markStep, type BootKey } from "./lib/bootsteps";
 import type { Tab as SettingsTab } from "./components/hud/SettingsModal";
 import { AskDialog, askConfirm, askPrompt } from "./components/ui/Ask";
+import { SortFolders } from "./components/hud/SortFolders";
 import { confirmLeave, leavePending, leavingOnPurpose, setLeavePending } from "./lib/leaveGuard";
 import { RestartIntro, restartBridge } from "./lib/restart";
 import { sessionEdits } from "./lib/sessionedits";
@@ -4919,6 +4920,8 @@ export function App() {
             {/* every plain title="" in here, drawn in the HUD's own type */}
             <NativeTips />
             <AskDialog />
+            {/* Sort your folders: shows itself while a top folder has no workspace yet */}
+            <SortFolders />
             {switching && (
               <SwitchDialog preview={switching.preview} running={running && sessionId === switching.sid}
                 onSend={confirmSwitch} onCancel={() => setSwitching(null)} />

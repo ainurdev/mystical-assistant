@@ -48,12 +48,13 @@ def _temp_areas() -> list[str]:
 
 
 def _collapse(path: str) -> str:
-    """~ for your home, ~/x for under it, the path as it is elsewhere."""
-    home = _home()
-    if path == home:
-        return "~"
-    if path.startswith(home + "/"):
-        return "~" + path[len(home):]
+    """~ for your home, ~/x for under it, the path as it is elsewhere. Home as
+    named and as resolved: a real path behind a symlinked home still collapses."""
+    for home in {_home(), os.path.realpath(_home())}:
+        if path == home:
+            return "~"
+        if path.startswith(home + "/"):
+            return "~" + path[len(home):]
     return path
 
 
@@ -64,30 +65,32 @@ def _expand(path: str) -> str:
 def top_of(folder: str) -> tuple[str, bool]:
     """The top folder a project's folder sits under, ~-collapsed where it is
     under your home, and whether it is a temporary area. Checked in order:
-    BASE_PATH (the projects root is one top), the temp areas, your home (the
-    first folder below it), anything else (its first path component)."""
+    BASE_PATH (the projects root is one top), your home (the first folder
+    below it), the temp areas, anything else (its first path component)."""
     f = os.path.realpath(_expand(folder))
     base = os.path.realpath(config.BASE_PATH)
     if f == base or f.startswith(base + "/"):
         return _collapse(base), False
-    for area in _temp_areas():
-        if f == area or f.startswith(area + "/"):
-            return area, True
-    home = os.path.realpath(_home())
+    home = os.path.realpath(_home())     # before the temp areas: a home under /tmp is still yours
     if f == home:
         return "~", False
     if f.startswith(home + "/"):
         return "~/" + f[len(home) + 1:].split("/", 1)[0], False
+    for area in _temp_areas():
+        if f == area or f.startswith(area + "/"):
+            return area, True
     return "/" + f.lstrip("/").split("/", 1)[0], False
 
 
 def _covered(rule_path: str, folder: str) -> bool:
     """A rule's path is the folder or above it (both real paths)."""
-    p = _expand(rule_path).rstrip("/")
+    p = os.path.realpath(_expand(rule_path))
     return folder == p or folder.startswith(p + "/")
 
 
-def _label(path: str, temp: bool) -> str:
+def _label(path: str, temp: bool, base: bool) -> str:
+    if base:
+        return f"Projects folder ({path})"
     if temp:
         return f"Temporary folders ({path})"
     return "Home folder" if path == "~" else path
@@ -112,8 +115,10 @@ def discover(chat: int) -> dict:
     """Every project with sessions on this machine, grouped under its top
     folder: {tops: [Top], unplaced: int, snoozed_hit: bool}.
 
-    Top = {path, label, temp, projects, sessions, last, workspace, placed};
-    project = {key, folder, sessions, last, workspace}. Sources: the bridge
+    Top = {path, label, temp, base, projects, sessions, last, workspace, placed}
+    (base: the projects root); project = {key, folder, path, sessions, last,
+    workspace}, path being the folder ~-collapsed like the top's, so a client
+    can tell where under its top it sits. Sources: the bridge
     DB's session rows of any age (grouped by the sidebar's group key) and
     BASE_PATH's project scan (browser.list_projects), so a repo with no
     session row yet still lists. Every project's workspace is
@@ -149,8 +154,10 @@ def _discover(chat: int) -> dict:
         real = os.path.realpath(_expand(g["folder"]))
         g["workspace"] = workspaces.resolve(g["key"], g["folder"], d)
         answered = g["key"] in assign or any(_covered(r, real) for r in rules)
+        g["path"] = _collapse(real)
         path, temp = top_of(g["folder"])
-        t = tops.setdefault(path, {"path": path, "label": _label(path, temp), "temp": temp,
+        base = path == _collapse(os.path.realpath(config.BASE_PATH))
+        t = tops.setdefault(path, {"path": path, "label": _label(path, temp, base), "temp": temp, "base": base,
                                    "projects": [], "sessions": 0, "last": 0.0, "placed": True})
         t["projects"].append(g)
         t["sessions"] += g["sessions"]

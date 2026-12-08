@@ -83,8 +83,10 @@ def test_discover_groups_and_counts():
     assert ours[f"~/Work-{work}"]["last"] == NOW - 900.0
     assert ours[f"~/Personal-{pers}"]["sessions"] == 1
     assert ours[f"~/Personal-{pers}"]["last"] == NOW - 950.0
+    assert sorted(p["path"] for p in ours[f"~/Work-{work}"]["projects"]) == [
+        f"~/Work-{work}/a", f"~/Work-{work}/b"]
     for top in ours.values():
-        assert top["placed"] is False
+        assert top["placed"] is False and top["base"] is False
         for p in top["projects"]:
             assert p["workspace"] == "default"
 
@@ -200,3 +202,18 @@ def test_discover_route_and_listing_projects(monkeypatch):
     assert code == 200 and f"~/{name}" in [t["path"] for t in body["tops"]]
     code, body = get("/local/workspaces")
     assert code == 200 and f"~/{name}/a" in body["projects"]
+
+
+def test_a_rule_through_a_symlinked_home_still_places(tmp_path, monkeypatch):
+    real = tmp_path / "real-home"
+    (real / "Work" / "a").mkdir(parents=True)
+    link = tmp_path / "home-link"
+    link.symlink_to(real)
+    monkeypatch.setenv("HOME", str(link))
+    workspaces.save([{"id": "w-work1", "name": "Work", "image": None}], {},
+                    folders=[{"path": "~/Work", "ws": "w-work1"}])
+    store.upsert_native_session(
+        "sid-" + _uniq("link"), CHAT, "~/Work/a", str(real / "Work" / "a"),
+        title="t", updated=NOW, origin="terminal")
+    top = next(t for t in folderscan.discover(CHAT)["tops"] if t["path"] == "~/Work")
+    assert top["placed"] is True and top["projects"][0]["path"] == "~/Work/a"

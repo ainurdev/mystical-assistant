@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Plus, Sparkles, Trash2, Upload, Type } from "lucide-react";
-import { askConfirm } from "../ui/Ask";
 import { projectLogoUrl, type FolderRule, type Workspace, type WorkspaceDisplay } from "../../api";
 import { projectMark } from "../../lib/surfaces";
 import {
   DEFAULT_WS, saveNodeWorkspaces, saveWorkspaces as saveLocal, setNodeWorkspaceDisplay, setWorkspaceDisplay as setLocalDisplay,
   shrinkPicture, switchNodeWorkspace, switchWorkspace as switchLocal, useNodeWorkspaces, useWorkspaces, workspaceOf,
 } from "../../lib/workspaces";
-import { folderWorkspace } from "../../lib/folderrules";
+import { folderWorkspace, HIDDEN_WS } from "../../lib/folderrules";
+import { SortFolders } from "./SortFolders";
 import { ProjectTile } from "../ui/ProjectTile";
 import type { ProjectGroup } from "./ProjectsPanel";
 import { CARD, Row, Section } from "./SettingsModal";
@@ -126,31 +126,7 @@ export function WorkspacesSettings({ groups, node }: { groups: ProjectGroup[]; n
     for (const g of rows) (m[workspaceOf(set, g.rel)] ??= []).push(g);
     return m;
   }, [rows, set]);
-  // Split by folder: a workspace per folder that holds a few projects; a folder
-  // of one or two folds into its top folder, and what is left over is "Mine".
-  const folders = useMemo(() => {
-    const parent = (rel: string) => rel.split("/").filter(Boolean).slice(0, -1).join("/");
-    const m = new Map<string, string[]>();
-    const put = (k: string, rels: string[]) => m.set(k, [...(m.get(k) ?? []), ...rels]);
-    const first = new Map<string, string[]>();
-    for (const g of groups) first.set(parent(g.rel), [...(first.get(parent(g.rel)) ?? []), g.rel]);
-    for (const [k, rels] of first) put(rels.length < 3 && k.includes("/") ? k.split("/")[0] : k, rels);
-    const out = new Map<string, string[]>();
-    for (const [k, rels] of m) { const key = !k || rels.length < 3 ? "" : k; out.set(key, [...(out.get(key) ?? []), ...rels]); }
-    return [...out].map(([k, r]) => ({ name: k ? k.split("/").pop()! : "Mine", rels: r })).sort((a, b) => b.rels.length - a.rels.length);
-  }, [groups]);
-  async function split() {
-    const what = folders.map((f) => `${f.name} (${f.rels.length})`).join(", ");
-    if (!(await askConfirm(`Make a workspace for each folder: ${what}? You can rename them, and deleting one sends its projects back to Default.`, { ok: "Split" }))) return;
-    const ws = [...list];
-    const as = { ...assign };
-    for (const f of folders) {
-      const w = { id: newId(), name: f.name, image: null };
-      ws.push(w);
-      for (const rel of f.rels) as[rel] = w.id;
-    }
-    void save(ws, as);
-  }
+  const [sorting, setSorting] = useState(false);
 
   if (!set) return <div style={{ ...CARD, color: "var(--txd)", fontSize: "var(--t10)" }}>Reading the workspaces…</div>;
 
@@ -195,17 +171,14 @@ export function WorkspacesSettings({ groups, node }: { groups: ProjectGroup[]; n
           })}
           <div className="wsb-col wsb-ghost">
             <button type="button" onClick={add}><Plus size={14} aria-hidden />New workspace</button>
-            {list.length === 1 && folders.length > 1 && (
-              <>
-                <button type="button" onClick={() => void split()}><Sparkles size={13} aria-hidden />Split by folder</button>
-                <small>{folders.map((f) => f.name).join(" · ")}</small>
-              </>
-            )}
+            <button type="button" onClick={() => setSorting(true)}><Sparkles size={13} aria-hidden />Sort folders</button>
+            <small>A workspace for each folder your sessions live in</small>
           </div>
         </div>
       </Section>
 
       <FolderRules rules={rules} list={list} onSave={saveRules} />
+      {sorting && <SortFolders open onClose={() => setSorting(false)} />}
 
       <Section top title="YOUR WORKSPACES" desc="Click an avatar to give it a picture; without one it shows the name's first letter. Deleting a workspace sends its projects back to Default, which can be renamed but not deleted.">
         <div style={CARD}>
@@ -283,7 +256,7 @@ function FolderRules({ rules, list, onSave }: {
 }) {
   const [path, setPath] = useState("");
   const [to, setTo] = useState("");
-  const target = list.some((w) => w.id === to) ? to : list.find((w) => w.id !== DEFAULT_WS)?.id ?? DEFAULT_WS;
+  const target = to === HIDDEN_WS || list.some((w) => w.id === to) ? to : list.find((w) => w.id !== DEFAULT_WS)?.id ?? DEFAULT_WS;
   const sorted = [...rules].sort((a, b) => a.path.localeCompare(b.path));
   async function add() {
     const p = path.trim();
@@ -298,6 +271,7 @@ function FolderRules({ rules, list, onSave }: {
             <select value={r.ws} aria-label={`${r.path}: workspace`} style={field}
               onChange={(e) => void onSave(rules.map((x) => (x.path === r.path ? { ...x, ws: e.target.value } : x)))}>
               {list.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              <option value={HIDDEN_WS}>Hidden</option>
             </select>
             <button type="button" style={iconBtn} title="Its repos go back to Default, unless another rule covers them"
               onClick={() => void onSave(rules.filter((x) => x.path !== r.path))}>
@@ -311,6 +285,7 @@ function FolderRules({ rules, list, onSave }: {
             onKeyDown={(e) => { if (e.key === "Enter") void add(); }} style={{ ...field, flex: "1 1 200px" }} />
           <select value={target} onChange={(e) => setTo(e.target.value)} aria-label="goes to workspace" style={field}>
             {list.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            <option value={HIDDEN_WS}>Hidden</option>
           </select>
           <button type="button" style={{ ...iconBtn, color: "var(--txb)", borderColor: "var(--acc)" }} disabled={!path.trim()} onClick={() => void add()}>
             <Plus size={12} aria-hidden />ADD RULE
