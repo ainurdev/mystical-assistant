@@ -49,6 +49,7 @@ export interface NewProjectBody {
   url?: string;       // clone
   prompt: string;
   confirmed: boolean; // the notices were shown and accepted
+  node?: string;       // made on this paired machine, its chat running there
 }
 /** Something the bridge won't do without a yes: git init in your folder, or working outside the projects folder. */
 export interface NewProjectNote { kind: "init" | "outside"; text: string }

@@ -3077,7 +3077,13 @@ export function App() {
     if (!r.project) return null;
     try {
       void refreshProjects();
-      await selectProject(r.project.rel);
+      if (body.node) {
+        // Another machine's project ("@<node>/<path>"): its list is the nodes poll, and
+        // there's no folder here to make active (the chat runs there).
+        void reread(main.nodeProjects().queryKey);
+      } else {
+        await selectProject(r.project.rel);
+      }
       await loadSessions();
       if (r.session && r.job_id) markWorking(r.session.id);
       if (r.session) openSession(r.session.id);
@@ -4492,8 +4498,8 @@ export function App() {
                   onNewSession={(rel, node) => void newSession(rel, undefined, undefined, undefined, undefined, node)}
                   devices={pairedNodes.length ? devicesFor : undefined} deviceFor={pairedNodes.length ? deviceFor : undefined}
                   onWorktreeSession={(rel, branch, create, parent) => void worktreeSession(rel, branch, create, parent)}
-                  // On another machine's list a new project would be this machine's: not offered there.
-                  onCreateProject={onNode ? undefined : createProject}
+                  // On another machine's list it is made on that machine, its chat running there.
+                  onCreateProject={onNode ? (b) => createProject({ ...b, node: onNode }) : createProject}
                 />
               </div>
 

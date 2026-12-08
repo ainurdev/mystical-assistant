@@ -2724,6 +2724,8 @@ class Handler(BaseHTTPRequestHandler):
             ok, info = github.create_pr(abs_p, head, base, title, (body.get("body") or "")[:65536])
             return self._json({"ok": ok, **info})
         if path == "/local/projects/create":
+            if body.get("node") and not _via(self):
+                return self._create_node_project(chat, body)
             return self._create_project(chat, body)
         if path == "/local/roots/remove":
             # Stop allowing a folder outside BASE_PATH. Nothing on disk changes.
@@ -2869,6 +2871,12 @@ class Handler(BaseHTTPRequestHandler):
         if "confirm" in got:
             return self._json(got)
         rel, dest = got["rel"], got["cwd"]
+        if _via(self):
+            # Asked for by a paired device (_create_node_project there): the project
+            # only. Its chat lives on that device, which makes its session here
+            # (origin node:<device>) with its first turn, as any of its chats.
+            return self._json({"project": {"rel": rel, "name": got["name"]},
+                               "notes": got["notes"]})
         prompt = (body.get("prompt") or "").strip()
         # Bound like /local/sessions, but keeping the seeded mode: its first
         # turn starts here, with no picks from a composer to fill one in.
@@ -2883,6 +2891,46 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"project": {"rel": rel, "name": got["name"]},
                            "session": _session_brief(store.get_session(s["id"])),
                            "job_id": job_id, "notes": got["notes"]})
+
+    def _create_node_project(self, chat, body):
+        """NEW PROJECT on another machine's list: the node makes the folder (its own
+        /local/projects/create, which through the node port does the project only),
+        then the chat is this machine's, running there, as NEW SESSION on a node
+        makes one (node_api.create_remote_session), with the first turn sent there.
+        shortcut: the node port gives its own dashboard 120 s, so a clone longer
+        than that reads as failed here while it finishes there; the project then
+        shows up on that machine's list at the next poll."""
+        from bridge import node_api, node_client, node_trust
+        node = str(body.get("node") or "")
+        if not node_trust.remote(node):
+            return self._json({"error": "that node isn't paired"}, 404)
+        fwd = {k: v for k, v in body.items() if k not in ("node", "prompt")}
+        try:
+            got = node_client.api(node, "POST", "/local/projects/create", fwd, timeout=125)
+        except node_client.NodeError as e:
+            code = e.status if 400 <= e.status < 500 else 502
+            return self._json({"error": str(e) or "that machine didn't answer"}, code)
+        if "confirm" in got:
+            return self._json(got)
+        rel = str((got.get("project") or {}).get("rel") or "")
+        if not rel:
+            return self._json({"error": "that machine made no project"}, 502)
+        # The key its projects list under here (lib/nodescope keyOfNode): a folder
+        # outside its projects root as it is, any other as "@<node>/<path>".
+        key = rel if rel.startswith("~") else f"@{node}{rel if rel.startswith('/') else '/' + rel}"
+        try:
+            s = node_api.create_remote_session(chat, {"project": key, "node": node,
+                                                      "node_project": rel})
+        except ValueError as e:
+            return self._json({"error": str(e)}, 400)
+        job_id = None
+        if s and (prompt := (body.get("prompt") or "").strip()):
+            job = runner.start_streaming_job(chat, prompt, [], None,
+                                             session_id=s["id"], origin="dashboard")
+            job_id = job.id if job else None
+        return self._json({"project": {"rel": key, "name": (got.get("project") or {}).get("name") or ""},
+                           "session": _session_brief(store.get_session(s["id"])) if s else None,
+                           "job_id": job_id, "notes": got.get("notes") or []})
 
     def _run(self, chat, body):
         if (via := _via(self)) and not _via_owns(via, (body.get("session_id") or "").strip()):
