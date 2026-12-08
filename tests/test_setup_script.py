@@ -18,3 +18,9 @@ def test_no_unbraced_variable_runs_into_non_ascii():
             if re.search(r"\$[A-Za-z_][A-Za-z_0-9]*[^\x00-\x7f]", line):
                 bad.append(f"{path.name}:{n}: {line.strip()}")
     assert not bad, "brace these as ${VAR}:\n" + "\n".join(bad)
+
+
+def test_the_recap_points_at_sorting_folders_into_workspaces():
+    # docs/superpowers/specs/workspace-folders.md §6: the dashboard's card does it.
+    text = (REPO / "setup.sh").read_text(encoding="utf-8").lower()
+    assert "sort your folders into workspaces" in text

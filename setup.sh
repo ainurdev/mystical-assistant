@@ -461,6 +461,7 @@ row 📁 projects    "$(get_env BASE_PATH)"
 row 🔐 permissions "$perm"
 row 📱 "mini app"  "$mini"
 row 🌐 dashboard   "$dash"
+row 🗂 workspaces  "${c_d}open the dashboard to sort your folders into workspaces${c_0}"
 echo
 printf '%sThen:%s  %smystical status%s · %smystical logs%s · %smystical stop%s\n' \
   "$c_d" "$c_0" "$c_c" "$c_0" "$c_c" "$c_0" "$c_c" "$c_0"
