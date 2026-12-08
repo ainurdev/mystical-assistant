@@ -2,7 +2,7 @@
 //
 // Folder rules: a repo under a rule's folder lists in its workspace, the deepest rule
 // winning; a project you placed yourself stays where you put it.
-import { folderWorkspace, groupWorkspace } from "./folderrules.ts";
+import { folderWorkspace, groupWorkspace, HIDDEN_WS, sessionWorkspace } from "./folderrules.ts";
 
 const set = {
   assign: { "/mystical-assistant": "w-pers", "~/Work/odd": "w-pers" },
@@ -27,4 +27,13 @@ console.assert(groupWorkspace({ ...set, folders: [{ path: "~/Work", ws: "w-snapp
   "a project in your projects root is no home folder, whatever its name");
 console.assert(groupWorkspace({ assign: {} }, "~/Work/x") === "default", "a set from an older bridge has no rules");
 console.assert(groupWorkspace(null, "~/Work/x") === "default", "no set yet: DEFAULT");
+
+// The bridge decides (bridge/workspaces.resolve): its answer rides each session.
+const s = { origin: "terminal", project: "~/Work/Khadang", cwd: "/Users/me/Work/Khadang" };
+console.assert(sessionWorkspace(set, { ...s, workspace: "w-x" }, "~/Work/Khadang") === "w-x", "the bridge's answer wins whatever the rules here");
+console.assert(sessionWorkspace(set, s, "~/Work/Khadang") === "w-snapp", "an older bridge sends none: matched here, as before");
+console.assert(groupWorkspace({ ...set, projects: { "~/Work/Khadang": "w-pers" } }, "~/Work/Khadang") === "w-pers",
+  "a group with no session yet goes by the listing's answer for it");
+console.assert(sessionWorkspace(set, { ...s, workspace: HIDDEN_WS }, "~/Work/Khadang") === HIDDEN_WS && (HIDDEN_WS as string) !== "default",
+  "hidden is its own answer, no workspace");
 console.log("folderrules.check: done");

@@ -105,6 +105,7 @@ import { chime, pushGranted } from "./lib/push";
 import { isLinuxApp, isMacApp, isNativeApp, linuxWindow, macAppearance, macDrag, useMacSettings } from "./lib/mac";
 import { watchWco } from "./lib/wco";
 import { switchNodeWorkspace, switchWorkspace, useNodeWorkspaces, useWorkspaces, workspaceOf } from "./lib/workspaces";
+import { HIDDEN_WS, sessionWorkspace } from "./lib/folderrules";
 import { ALL, HERE, keyOfNode, keyThere, scoped, scopedSessions, scopeNode, setNodeScope, useNodeScope } from "./lib/nodescope";
 import { NodeScopeRow } from "./components/hud/NodeScopeRow";
 import { WorkspaceButton, type WsNews } from "./components/hud/WorkspaceButton";
@@ -936,13 +937,13 @@ export function App() {
       setNodeScope(ALL);
       v = scoped(s, ALL, mergedKey);
       if (!v || !localWs.set || isReadOnly(v.origin)) return;
-      const id = workspaceOf(localWs.set, jobGroup(v));
-      if (id !== localWs.cur) switchWorkspace(id);
+      const id = sessionWorkspace(localWs.set, v, jobGroup(v));
+      if (id !== localWs.cur && id !== HIDDEN_WS) switchWorkspace(id);
       return;
     }
     if (!ws.set || isReadOnly(v.origin)) return;
-    const id = workspaceOf(ws.set, onNode ? keyThere(jobGroup(v), onNode) : jobGroup(v));
-    if (id !== ws.cur) {
+    const id = sessionWorkspace(ws.set, v, onNode ? keyThere(jobGroup(v), onNode) : jobGroup(v));
+    if (id !== ws.cur && id !== HIDDEN_WS) {
       if (onNode) switchNodeWorkspace(onNode, id); else switchWorkspace(id);
     }
   }
@@ -3200,8 +3201,22 @@ export function App() {
   const localWs = useWorkspaces();
   const nodeWs = useNodeWorkspaces(onNode);
   const ws = onNode ? nodeWs : localWs;
-  const wsOf = useCallback((s: SessionBrief) => workspaceOf(ws.set, onNode ? keyThere(jobGroup(s), onNode) : jobGroup(s)), [ws, onNode]);
-  const inWs = useCallback((key: string) => workspaceOf(ws.set, onNode ? keyThere(key, onNode) : key) === ws.cur, [ws, onNode]);
+  // The bridge says where each session lists (bridge/workspaces.resolve); a group goes
+  // where its sessions do, one with none yet by the listing (lib/folderrules). A folder
+  // ruled Hidden joins HIDE's map below: out of the sidebar, still in PLUGINS.
+  const wsOf = useCallback((s: SessionBrief) => sessionWorkspace(ws.set, s, onNode ? keyThere(jobGroup(s), onNode) : jobGroup(s)), [ws, onNode]);
+  const groupWs = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const s of viewSessions) { const k = jobGroup(s); if (!m.has(k)) m.set(k, wsOf(s)); }
+    return m;
+  }, [viewSessions, wsOf]);
+  const keyWs = useCallback((key: string) => groupWs.get(key) ?? workspaceOf(ws.set, onNode ? keyThere(key, onNode) : key), [groupWs, ws, onNode]);
+  const inWs = useCallback((key: string) => { const id = keyWs(key); return id === ws.cur || id === HIDDEN_WS; }, [keyWs, ws.cur]);
+  const hiddenAll = useMemo<Record<string, boolean>>(() => {
+    const out = { ...scopeHidden };
+    for (const [k, id] of groupWs) if (id === HIDDEN_WS) out[k] = true;
+    return out;
+  }, [scopeHidden, groupWs]);
   // A spin-off's way back: the chat whose card started it (bridge/spinoffs.py), as the sessions list has it now.
   const spunFrom = useMemo(() => {
     const from = selected?.spun_from;
@@ -3209,7 +3224,7 @@ export function App() {
     const chat = sessions.find((x) => x.id === from.session);
     return { id: from.session, title: chat?.title || "its chat", project: chat?.project ?? "", keys: from.keys ?? [] };
   }, [selected?.spun_from, sessions]);
-  const sidebarSessions = useMemo(() => viewSessions.filter((s) => !s.parent_session && !s.ticket_of && wsOf(s) === ws.cur), [viewSessions, wsOf, ws.cur]);
+  const sidebarSessions = useMemo(() => viewSessions.filter((s) => !s.parent_session && !s.ticket_of && [ws.cur, HIDDEN_WS].includes(wsOf(s))), [viewSessions, wsOf, ws.cur]);
   // Ticket and merge sessions fold under their super session's row instead of listing on their own.
   const ticketKids = useMemo(() => {
     const m = new Map<string, SessionBrief[]>();
@@ -3221,7 +3236,7 @@ export function App() {
   // itself, as PLUGINS still lists the runs of a hidden folder or group.
   const mysticalProjects = useMemo(() => projectGroups.filter((g) => g.rel.startsWith("/"))
     .map((g) => ({ rel: g.rel, name: g.name })).sort((a, b) => a.name.localeCompare(b.name)), [projectGroups]);
-  const visibleGroups = projectGroups.filter((g) => !scopeHidden[g.rel] && inWs(g.rel));
+  const visibleGroups = projectGroups.filter((g) => !hiddenAll[g.rel] && inWs(g.rel));
 
   // Prompt state the session list flags, so work you left mid-flight is visible
   // from anywhere: a check still running, a card waiting on you, unsent text.
@@ -3243,9 +3258,9 @@ export function App() {
   const wsNews = useMemo(() => {
     const m = new Map<string, WsNews>();
     for (const s of viewSessions) {
-      if (isReadOnly(s.origin) || scopeHidden[s.project] || scopeHidden[jobGroup(s)]) continue;
+      if (isReadOnly(s.origin) || hiddenAll[s.project] || hiddenAll[jobGroup(s)]) continue;
       const id = wsOf(s);
-      if (id === ws.cur) continue;
+      if (id === ws.cur || id === HIDDEN_WS) continue;
       const lane = resolve(statusMap.get(s.id), doneIds.has(s.id), promptFlags.get(s.id)).lane;
       const listed = shows(showKinds, s) || stars.has(s.id) || promptFlags.has(s.id);
       const k = lane === "ask" ? "ask" : lane === "work" ? "work" : lane === "done" && listed ? "done" : null;
@@ -3255,7 +3270,7 @@ export function App() {
       m.set(id, n);
     }
     return m;
-  }, [viewSessions, ws, wsOf, scopeHidden, statusMap, doneIds, promptFlags, showKinds, stars]);
+  }, [viewSessions, ws, wsOf, hiddenAll, statusMap, doneIds, promptFlags, showKinds, stars]);
 
   // The open session's working tree — its worktree branch when it has one.
   // A helper whose chat isn't in the list has no project of its own to report.
@@ -4481,7 +4496,7 @@ export function App() {
                     : <WorkspaceButton news={wsNews} onManage={() => showSettings("workspaces")} />} />
                 <SessionsPanel
                   folded={!settings.leftOpen} onUnfold={() => patchSettings({ leftOpen: true })} workspace={onNode ? `${onNode}:${ws.cur}` : ws.cur}
-                  sessions={sidebarSessions} ticketKids={ticketKids} groups={visibleGroups} hidden={scopeHidden} status={statusMap} done={doneIds}
+                  sessions={sidebarSessions} ticketKids={ticketKids} groups={visibleGroups} hidden={hiddenAll} status={statusMap} done={doneIds}
                   show={showKinds} onShow={setShowKinds}
                   flags={promptFlags} stars={stars}
                   selectedSessionId={sessionId} booting={!booted}

@@ -94,6 +94,9 @@ export interface SessionBrief {
   id: string;
   title: string | null;
   project: string;
+  /** The workspace the bridge resolved for it, or "hidden" (bridge/workspaces.resolve);
+   *  missing from an older bridge. */
+  workspace?: string;
   // The paired node its next turn runs on ("" = this machine; bridge/node_run.py). Absent from an older bridge.
   node?: string;
   // While it runs on a node: its project's path there, and its own session there (the
@@ -503,10 +506,15 @@ export interface Workspace { id: string; name: string; image: string | null }
  *  window, the one a new window opens on. `display`: the switch as one button
  *  and a menu, or a row of buttons. */
 export type WorkspaceDisplay = "menu" | "row";
-/** An outside session under `path` (~-collapsed) lists in workspace `ws` (lib/folderrules). */
+/** Every project in folder `path` (~-collapsed) lists in workspace `ws`, or nowhere
+ *  when `ws` is "hidden" (bridge/workspaces.py). */
 export interface FolderRule { path: string; ws: string }
-/** `folders` is missing from an older bridge's answer. */
-export interface WorkspaceSet { workspaces: Workspace[]; assign: Record<string, string>; folders?: FolderRule[]; last: string; display: WorkspaceDisplay }
+/** `folders`, `projects` (the bridge's answer per discovered project) and `snoozed`
+ *  are missing from an older bridge's answer. */
+export interface WorkspaceSet {
+  workspaces: Workspace[]; assign: Record<string, string>; folders?: FolderRule[];
+  projects?: Record<string, string>; snoozed?: string[]; last: string; display: WorkspaceDisplay;
+}
 /** Where a workspace's picture is served; named by its hash, like a logo. */
 /** A picture or logo named "@<node>:<name>" is another machine's (lib/surfaces setRemoteProjects,
  *  lib/workspaces' node sets): served from there through this bridge (node_api.image). */
