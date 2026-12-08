@@ -264,11 +264,16 @@ def _clamp(n, lo: int, hi: int, default: int) -> int:
 def _become_shell(cwd: str, go_r: int, go_w: int, shell: str, argv: list, env: dict) -> None:
     """The child's side of Term(), between the fork and the exec: system calls only
     (the fork copied one thread of a threaded server, so no lock, no process, no
-    import). A kill ends it while it waits; a key's signal doesn't."""
+    import). A kill ends it while it waits; a key's signal doesn't. The keys'
+    signals arrive blocked (Term blocks them across the fork): one typed before
+    the ignores below are in place waits, and ignoring it then drops it. Unblocked
+    from the start, a Ctrl+\\ sent with the tab's first bytes killed the child
+    before it got here (macOS, where the fork's way to here is slow)."""
     for s in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(s, signal.SIG_DFL)
     for s in _KEY_SIGNALS:
         signal.signal(s, signal.SIG_IGN)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, _KEY_SIGNALS)
     os.close(go_w)
     try:
         os.chdir(cwd)
@@ -306,9 +311,13 @@ class Term:
         argv = ["-" + os.path.basename(self.shell)]
         self._wake_r, self._wake_w = os.pipe()
         go_r, self._go = os.pipe()               # go() writes it: the shell may start
+        # Blocked across the fork, so the child can't die of a key before it ignores
+        # them (_become_shell); this thread's mask only, and back at once.
+        was = signal.pthread_sigmask(signal.SIG_BLOCK, _KEY_SIGNALS)
         try:
             self.pid, self.master = pty.fork()
         except OSError:
+            signal.pthread_sigmask(signal.SIG_SETMASK, was)
             for fd in (self._wake_r, self._wake_w, go_r, self._go):
                 os.close(fd)
             raise
@@ -317,6 +326,7 @@ class Term:
                 _become_shell(cwd, go_r, self._go, self.shell, argv, env)
             finally:
                 os._exit(127)
+        signal.pthread_sigmask(signal.SIG_SETMASK, was)
         os.close(go_r)
         self._set_winsize(self.cols, self.rows)
         threading.Thread(target=self._read_loop, daemon=True, name=f"term-{self.id}").start()
@@ -542,11 +552,32 @@ def _names(pids: "list[int]") -> "dict[int, str]":
     return out
 
 
+def _mac_cwd(pid: int) -> "str | None":
+    """A process's working folder on macOS, which has no /proc: libproc's
+    proc_pidinfo(PROC_PIDVNODEPATHINFO) fills a proc_vnodepathinfo, whose first
+    member is the cwd's vnode_info_path: a 152-byte vnode_info, then the path
+    (MAXPATHLEN). One call, no subprocess (lsof is ~50 ms a terminal per list)."""
+    import ctypes
+    import ctypes.util
+    global _libproc
+    if _libproc is None:
+        _libproc = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib")
+    buf = ctypes.create_string_buffer(2 * (152 + 1024))
+    if _libproc.proc_pidinfo(pid, 9, ctypes.c_uint64(0), buf, ctypes.sizeof(buf)) <= 0:
+        return None
+    return buf.raw[152:152 + 1024].split(b"\0", 1)[0].decode("utf-8", "replace") or None
+
+
+_libproc = None
+
+
 def _cwd_now(t: Term) -> str:
-    """Where the shell is now (Linux; elsewhere where it started)."""
+    """Where the shell is now: /proc on Linux, libproc on macOS, else where it started."""
     try:
+        if sys.platform == "darwin":
+            return _mac_cwd(t.pid) or t.cwd
         return os.readlink(f"/proc/{t.pid}/cwd")
-    except OSError:
+    except (OSError, AttributeError):
         return t.cwd
 
 
