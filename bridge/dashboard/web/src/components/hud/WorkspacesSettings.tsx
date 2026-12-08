@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Plus, Sparkles, Trash2, Upload, Type } from "lucide-react";
 import { askConfirm } from "../ui/Ask";
-import { projectLogoUrl, type Workspace, type WorkspaceDisplay } from "../../api";
+import { projectLogoUrl, type FolderRule, type Workspace, type WorkspaceDisplay } from "../../api";
 import { projectMark } from "../../lib/surfaces";
 import {
   DEFAULT_WS, saveNodeWorkspaces, saveWorkspaces as saveLocal, setNodeWorkspaceDisplay, setWorkspaceDisplay as setLocalDisplay,
   shrinkPicture, switchNodeWorkspace, switchWorkspace as switchLocal, useNodeWorkspaces, useWorkspaces, workspaceOf,
 } from "../../lib/workspaces";
+import { folderWorkspace } from "../../lib/folderrules";
 import { ProjectTile } from "../ui/ProjectTile";
 import type { ProjectGroup } from "./ProjectsPanel";
 import { CARD, Row, Section } from "./SettingsModal";
@@ -20,7 +21,11 @@ import { WorkspaceAvatar } from "./WorkspaceButton";
  *  An avatar's picture comes from the picker under it: any project's logo, or
  *  a file you upload. A logo is copied, not linked: the workspace keeps its
  *  picture if the project changes or loses its mark (projectmarks.py drops a
- *  logo nothing wears), and both go through the one upload path. */
+ *  logo nothing wears), and both go through the one upload path.
+ *
+ *  FOLDERS: rules for the repos outside your projects root (lib/folderrules):
+ *  every one under ~/Work to one workspace, under ~/Personal to another, including
+ *  repos added later. A project dragged on the board stays where it's dropped. */
 
 const field: CSSProperties = {
   background: "var(--panel3)", border: "1px solid color-mix(in srgb, var(--acc) 20%, transparent)", outline: "none",
@@ -41,8 +46,8 @@ export function WorkspacesSettings({ groups, node }: { groups: ProjectGroup[]; n
   const here = useWorkspaces();
   const there = useNodeWorkspaces(node ?? null);
   const { set, cur } = node ? there : here;
-  const saveWorkspaces = (ws: Workspace[], as: Record<string, string>, images?: Record<string, string>) =>
-    node ? saveNodeWorkspaces(node, ws, as, images) : saveLocal(ws, as, images);
+  const saveWorkspaces = (ws: Workspace[], as: Record<string, string>, images?: Record<string, string>, fs?: FolderRule[]) =>
+    node ? saveNodeWorkspaces(node, ws, as, images, fs) : saveLocal(ws, as, images, fs);
   const switchWorkspace = (id: string) => (node ? switchNodeWorkspace(node, id) : switchLocal(id));
   const setWorkspaceDisplay = (d: WorkspaceDisplay) => (node ? setNodeWorkspaceDisplay(node, d) : setLocalDisplay(d));
   const [err, setErr] = useState("");
@@ -54,11 +59,13 @@ export function WorkspacesSettings({ groups, node }: { groups: ProjectGroup[]; n
   const list = set?.workspaces ?? [];
   const assign = set?.assign ?? {};
 
-  async function save(ws: Workspace[], as: Record<string, string>, images?: Record<string, string>) {
+  async function save(ws: Workspace[], as: Record<string, string>, images?: Record<string, string>, fs?: FolderRule[]) {
     setErr("");
-    try { await saveWorkspaces(ws, as, images); }
-    catch (e) { setErr(e instanceof Error ? e.message : "couldn't save the workspaces"); }
+    try { await saveWorkspaces(ws, as, images, fs); return true; }
+    catch (e) { setErr(e instanceof Error ? e.message : "couldn't save the workspaces"); return false; }
   }
+  const rules = set?.folders ?? [];
+  const saveRules = (fs: FolderRule[]) => save(list, assign, undefined, fs);
   const patch = (id: string, p: Partial<Workspace>) => save(list.map((w) => (w.id === id ? { ...w, ...p } : w)), assign);
 
   function add() {
@@ -96,7 +103,10 @@ export function WorkspacesSettings({ groups, node }: { groups: ProjectGroup[]; n
   function move(key: string, to: string) {
     const next = { ...assign };
     if (to === DEFAULT_WS) delete next[key]; else next[key] = to;
-    void save(list, next);
+    // Unassigned, a repo would fall back to its folder's rule: back to Default
+    // takes a rule of its own instead (the deepest rule wins).
+    const ruled = to === DEFAULT_WS && (folderWorkspace(set, key) ?? DEFAULT_WS) !== DEFAULT_WS;
+    void save(list, next, undefined, ruled ? [...rules.filter((r) => r.path !== key), { path: key, ws: DEFAULT_WS }] : undefined);
   }
 
   const rows = useMemo(() => {
@@ -195,6 +205,8 @@ export function WorkspacesSettings({ groups, node }: { groups: ProjectGroup[]; n
         </div>
       </Section>
 
+      <FolderRules rules={rules} list={list} onSave={saveRules} />
+
       <Section top title="YOUR WORKSPACES" desc="Click an avatar to give it a picture; without one it shows the name's first letter. Deleting a workspace sends its projects back to Default, which can be renamed but not deleted.">
         <div style={CARD}>
           {list.map((w, i) => (
@@ -259,6 +271,53 @@ export function WorkspacesSettings({ groups, node }: { groups: ProjectGroup[]; n
       </Section>
 
     </>
+  );
+}
+
+/** SETTINGS → WORKSPACES → FOLDERS: a repo outside your projects root lists in the
+ *  workspace of the deepest rule over its folder, unless you dragged it on the board. */
+function FolderRules({ rules, list, onSave }: {
+  rules: FolderRule[];
+  list: Workspace[];
+  onSave: (fs: FolderRule[]) => Promise<boolean>;
+}) {
+  const [path, setPath] = useState("");
+  const [to, setTo] = useState("");
+  const target = list.some((w) => w.id === to) ? to : list.find((w) => w.id !== DEFAULT_WS)?.id ?? DEFAULT_WS;
+  const sorted = [...rules].sort((a, b) => a.path.localeCompare(b.path));
+  async function add() {
+    const p = path.trim();
+    if (!p) return;
+    if (await onSave([...rules.filter((r) => r.path !== p.replace(/\/+$/, "")), { path: p, ws: target }])) setPath("");
+  }
+  return (
+    <Section top title="FOLDERS" desc="A repo outside your projects folder (one you work on from a terminal or Orca) is a project too. A rule puts every repo under a folder in a workspace, including repos added later; a project you drag above stays where you drop it, and the deepest rule wins, so ~/Work/sandbox can go to Default while the rest of ~/Work goes elsewhere.">
+      <div style={CARD}>
+        {sorted.map((r, i) => (
+          <Row key={r.path} first={i === 0} label={<code style={{ fontSize: "var(--t10)", color: "var(--txb)" }}>{r.path}</code>}>
+            <select value={r.ws} aria-label={`${r.path}: workspace`} style={field}
+              onChange={(e) => void onSave(rules.map((x) => (x.path === r.path ? { ...x, ws: e.target.value } : x)))}>
+              {list.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+            <button type="button" style={iconBtn} title="Its repos go back to Default, unless another rule covers them"
+              onClick={() => void onSave(rules.filter((x) => x.path !== r.path))}>
+              <Trash2 size={11} aria-hidden />REMOVE
+            </button>
+          </Row>
+        ))}
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap",
+          ...(sorted.length ? { marginTop: 13, paddingTop: 13, borderTop: "1px solid color-mix(in srgb, var(--acc) 10%, transparent)" } : {}) }}>
+          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/Work" aria-label="folder"
+            onKeyDown={(e) => { if (e.key === "Enter") void add(); }} style={{ ...field, flex: "1 1 200px" }} />
+          <select value={target} onChange={(e) => setTo(e.target.value)} aria-label="goes to workspace" style={field}>
+            {list.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+          </select>
+          <button type="button" style={{ ...iconBtn, color: "var(--txb)", borderColor: "var(--acc)" }} disabled={!path.trim()} onClick={() => void add()}>
+            <Plus size={12} aria-hidden />ADD RULE
+          </button>
+        </div>
+      </div>
+    </Section>
   );
 }
 

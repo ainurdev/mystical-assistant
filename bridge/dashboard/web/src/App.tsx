@@ -59,7 +59,7 @@ import type { Launch, LaunchTask } from "./components/FreshLaunch";
 import type { TranscriptNav } from "./components/Transcript";
 import { useTelemetry } from "./lib/telemetry";
 import { isJob, jobGroup, JOBS_NAME, JOBS_REL, oneShot } from "./lib/jobs";
-import { isOutside, OUTSIDE_NAME, OUTSIDE_REL } from "./lib/outside";
+import { APP_NAME, APP_REL, isClaudeApp } from "./lib/outside";
 import { ago, fmtReset, forgetLegacyTints, legacyTints, projectMark, projectName, putProjectMark, setProjectMarks, setProjectNames, setRemoteProjects, setSelfProject,
          useProjectTints } from "./lib/surfaces";
 import { noteStyling } from "./lib/stylerun";
@@ -3143,7 +3143,7 @@ export function App() {
     // Every session a Rivendell job started lists under one group, wherever it
     // ran (lib/jobs), so a folder that only ever held jobs is no project. Every
     // session a teammate sent lists under Shared the same way, and every one
-    // found running outside your projects under Outside projects (lib/outside).
+    // the Claude app started in no project under Claude app (lib/outside).
     for (const s of viewSessions) {
       if (isDeviceRun(s.origin)) continue;   // a teammate's run, in "/": no project of yours
       const key = jobGroup(s);
@@ -3161,7 +3161,7 @@ export function App() {
       // Opening a job, or a session from outside your projects, selects the folder
       // it ran in; that is no reason to list it.
       if (activeProject && !byProj.has(activeProject)
-          && !(selected && (isJob(selected) || isOutside(selected)) && selected.project === activeProject))
+          && !(selected && (isJob(selected) || isClaudeApp(selected)) && selected.project === activeProject))
         byProj.set(activeProject, []);
       for (const rel of discovered) if (!byProj.has(rel)) byProj.set(rel, []);
       if (scope === ALL) for (const key of remoteOnly.keys()) if (!byProj.has(key)) byProj.set(key, []);
@@ -3178,7 +3178,7 @@ export function App() {
         // groups rows under a parent-path header, so the org context lives on
         // the group, not the row.
         // A node's project on ALL says whose it is; on that node's own list it needs no saying.
-        rel, name: rel === JOBS_REL ? JOBS_NAME : rel === SHARED_REL ? SHARED_NAME : rel === OUTSIDE_REL ? OUTSIDE_NAME
+        rel, name: rel === JOBS_REL ? JOBS_NAME : rel === SHARED_REL ? SHARED_NAME : rel === APP_REL ? APP_NAME
           : onNode ? projectName(rel)
           : remoteOnly.get(rel) ?? (rel.startsWith("@") ? `${projectName(rel)} · ${nodeName(splitRemoteKey(rel)?.node) ?? "node"}` : projectName(rel)),
         badge: gitBadges.get(rel), sessions: ss.slice(0, 3), sessionCount: ss.length, running,
@@ -3200,6 +3200,7 @@ export function App() {
   const localWs = useWorkspaces();
   const nodeWs = useNodeWorkspaces(onNode);
   const ws = onNode ? nodeWs : localWs;
+  const wsOf = useCallback((s: SessionBrief) => workspaceOf(ws.set, onNode ? keyThere(jobGroup(s), onNode) : jobGroup(s)), [ws, onNode]);
   const inWs = useCallback((key: string) => workspaceOf(ws.set, onNode ? keyThere(key, onNode) : key) === ws.cur, [ws, onNode]);
   // A spin-off's way back: the chat whose card started it (bridge/spinoffs.py), as the sessions list has it now.
   const spunFrom = useMemo(() => {
@@ -3208,7 +3209,7 @@ export function App() {
     const chat = sessions.find((x) => x.id === from.session);
     return { id: from.session, title: chat?.title || "its chat", project: chat?.project ?? "", keys: from.keys ?? [] };
   }, [selected?.spun_from, sessions]);
-  const sidebarSessions = useMemo(() => viewSessions.filter((s) => !s.parent_session && !s.ticket_of && inWs(jobGroup(s))), [viewSessions, inWs]);
+  const sidebarSessions = useMemo(() => viewSessions.filter((s) => !s.parent_session && !s.ticket_of && wsOf(s) === ws.cur), [viewSessions, wsOf, ws.cur]);
   // Ticket and merge sessions fold under their super session's row instead of listing on their own.
   const ticketKids = useMemo(() => {
     const m = new Map<string, SessionBrief[]>();
@@ -3243,7 +3244,7 @@ export function App() {
     const m = new Map<string, WsNews>();
     for (const s of viewSessions) {
       if (isReadOnly(s.origin) || scopeHidden[s.project] || scopeHidden[jobGroup(s)]) continue;
-      const id = workspaceOf(ws.set, onNode ? keyThere(jobGroup(s), onNode) : jobGroup(s));
+      const id = wsOf(s);
       if (id === ws.cur) continue;
       const lane = resolve(statusMap.get(s.id), doneIds.has(s.id), promptFlags.get(s.id)).lane;
       const listed = shows(showKinds, s) || stars.has(s.id) || promptFlags.has(s.id);
@@ -3254,7 +3255,7 @@ export function App() {
       m.set(id, n);
     }
     return m;
-  }, [viewSessions, ws, onNode, scopeHidden, statusMap, doneIds, promptFlags, showKinds, stars]);
+  }, [viewSessions, ws, wsOf, scopeHidden, statusMap, doneIds, promptFlags, showKinds, stars]);
 
   // The open session's working tree — its worktree branch when it has one.
   // A helper whose chat isn't in the list has no project of its own to report.

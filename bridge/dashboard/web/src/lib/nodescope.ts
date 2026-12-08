@@ -51,7 +51,7 @@ export function useNodeScope(paired: readonly string[] | null): Scope {
 export const scopeNode = (s: Scope): string | null => (s === ALL || s === HERE ? null : s);
 
 /** `key` as the node's own maps have it: its path there for "@<node>/<path>", the
- *  sidebar's own groups (Rivendell jobs, Shared, Outside projects) as they are. */
+ *  sidebar's own groups (Rivendell jobs, Shared, Claude app) as they are. */
 export function keyThere(key: string, node: string): string {
   const r = splitRemoteKey(key);
   if (!r || r.node !== node) return key;
@@ -59,7 +59,7 @@ export function keyThere(key: string, node: string): string {
 }
 
 /** The key a node's project `rel` lists under on this machine: one of the node's folders
- *  outside its projects root ("~", "~/x") as it is, so it lists under Outside projects. */
+ *  outside its projects root ("~", "~/x") as it is, the way this machine labels its own. */
 export const keyOfNode = (node: string, rel: string): string => (rel.startsWith("~") ? rel : remoteKey(node, rel));
 
 /** A chat as the sidebar lists it on `scope`, or null when it isn't one of that scope's.

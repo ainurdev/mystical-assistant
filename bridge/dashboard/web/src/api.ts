@@ -503,7 +503,10 @@ export interface Workspace { id: string; name: string; image: string | null }
  *  window, the one a new window opens on. `display`: the switch as one button
  *  and a menu, or a row of buttons. */
 export type WorkspaceDisplay = "menu" | "row";
-export interface WorkspaceSet { workspaces: Workspace[]; assign: Record<string, string>; last: string; display: WorkspaceDisplay }
+/** An outside session under `path` (~-collapsed) lists in workspace `ws` (lib/folderrules). */
+export interface FolderRule { path: string; ws: string }
+/** `folders` is missing from an older bridge's answer. */
+export interface WorkspaceSet { workspaces: Workspace[]; assign: Record<string, string>; folders?: FolderRule[]; last: string; display: WorkspaceDisplay }
 /** Where a workspace's picture is served; named by its hash, like a logo. */
 /** A picture or logo named "@<node>:<name>" is another machine's (lib/surfaces setRemoteProjects,
  *  lib/workspaces' node sets): served from there through this bridge (node_api.image). */
@@ -2586,7 +2589,7 @@ export const api = {
   workspacePrefs: (body: { last?: string; display?: WorkspaceDisplay }) =>
     req<WorkspaceSet>("/local/workspaces/prefs", { method: "POST", body }),
   /** The whole set at once. `images`: {workspace id: base64} for pictures picked in this edit. */
-  saveWorkspaces: (body: { workspaces: Workspace[]; assign: Record<string, string>; images?: Record<string, string> }) =>
+  saveWorkspaces: (body: { workspaces: Workspace[]; assign: Record<string, string>; images?: Record<string, string>; folders?: FolderRule[] }) =>
     req<WorkspaceSet>("/local/workspaces", { method: "POST", body }),
   /** The Main area's whole Tab strip, on the version it was read at (bridge/tabs.py): a stale
    *  base throws with `status` 409 and the current strip as `data`. */

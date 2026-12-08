@@ -265,3 +265,48 @@ if __name__ == "__main__":
             print(f"FAIL {fn.__name__}: {type(e).__name__}: {e}")
     print(f"\n{len(fns) - failed}/{len(fns)} passed")
     raise SystemExit(1 if failed else 0)
+
+
+# --- an outside session lists under its repo, not its folder -----------------
+
+def _repo(path):
+    import subprocess
+    os.makedirs(path, exist_ok=True)
+    run = lambda *a: subprocess.run(["git", "-C", path, *a], capture_output=True)
+    subprocess.run(["git", "init", "-q", path], capture_output=True)
+    run("config", "user.email", "t@t"), run("config", "user.name", "t")
+    open(os.path.join(path, "a.txt"), "w").write("x\n")
+    run("add", "-A"), run("commit", "-qm", "init")
+    return run
+
+
+def test_an_outside_worktree_session_lists_under_its_repo():
+    # Orca puts each task in a worktree of its own folder: the repo is the project.
+    top = os.path.realpath(tempfile.mkdtemp())
+    repo, wt = os.path.join(top, "Work", "Khadang"), os.path.join(top, "orca", "Khadang", "call-booking")
+    _repo(repo)("worktree", "add", "-q", "-b", "call", wt)
+    _write_registry("uuid-outside-wt", wt)
+    native.scan(chat_id=OWNER)
+    row = store.get_by_claude_session_id("uuid-outside-wt")
+    assert row["project"] == repo and row["cwd"] == wt
+
+
+def test_an_outside_session_in_a_subfolder_lists_under_the_repo():
+    repo = os.path.realpath(os.path.join(tempfile.mkdtemp(), "segmentation"))
+    _repo(repo)
+    sub = os.path.join(repo, "notebooks")
+    os.makedirs(sub)
+    _write_registry("uuid-outside-sub", sub)
+    native.scan(chat_id=OWNER)
+    assert store.get_by_claude_session_id("uuid-outside-sub")["project"] == repo
+
+
+def test_stored_outside_rows_move_to_their_repo_without_running():
+    # Rows indexed before this, labelled with their folder, heal on the next scan.
+    top = os.path.realpath(tempfile.mkdtemp())
+    repo, wt = os.path.join(top, "ranker"), os.path.join(top, "ws", "investigation")
+    _repo(repo)("worktree", "add", "-q", "-b", "inv", wt)
+    row = store.upsert_native_session("uuid-old-outside", OWNER, wt, wt, origin="terminal")
+    native._healed = False
+    native.scan(chat_id=OWNER)
+    assert store.get_by_claude_session_id("uuid-old-outside")["project"] == repo, row

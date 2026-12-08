@@ -58,7 +58,7 @@ PERSONAL = {"id": "w-pers1", "name": "Personal", "image": None}
 def test_nothing_stored_is_one_default_workspace_and_no_assignments():
     assert workspaces.listing() == {
         "workspaces": [{"id": "default", "name": "Default", "image": None}], "assign": {},
-        "last": "default", "display": "menu"}
+        "folders": [], "last": "default", "display": "menu"}
 
 
 def test_a_workspace_takes_projects_and_default_stays_first():
@@ -140,3 +140,54 @@ def test_prefs_route():
     r = dpost("/local/workspaces/prefs", {"last": "w-pers1"})
     assert r["code"] == 200 and r["obj"]["last"] == "w-pers1" and r["obj"]["display"] == "menu"
     assert dpost("/local/workspaces/prefs", {"display": "nope"})["code"] == 400
+
+
+# --- folder rules: a repo outside your projects goes where its folder says ---
+
+WORK = {"id": "w-work1", "name": "Work", "image": None}
+
+
+def test_folder_rules_are_kept_in_order_and_normalised(monkeypatch):
+    monkeypatch.setenv("HOME", "/Users/me")
+    got = workspaces.save([WORK, PERSONAL], {}, folders=[
+        {"path": "~/Work/", "ws": "w-work1"},
+        {"path": "/Users/me/orca/workspaces/funder", "ws": "w-pers1"},
+        {"path": " ~//orca/projects/ ", "ws": "w-pers1"},
+        {"path": "~/Work/sandbox", "ws": "default"},   # carves a subfolder back out
+    ])
+    assert got["folders"] == [
+        {"path": "~/Work", "ws": "w-work1"},
+        {"path": "~/orca/workspaces/funder", "ws": "w-pers1"},
+        {"path": "~/orca/projects", "ws": "w-pers1"},
+        {"path": "~/Work/sandbox", "ws": "default"},
+    ]
+    assert workspaces.listing()["folders"] == got["folders"]
+
+
+def test_a_rule_whose_workspace_is_deleted_goes_with_it():
+    workspaces.save([WORK, PERSONAL], {}, folders=[{"path": "~/Work", "ws": "w-work1"},
+                                                   {"path": "~/Personal", "ws": "w-pers1"}])
+    assert workspaces.save([PERSONAL], {})["folders"] == [{"path": "~/Personal", "ws": "w-pers1"}], \
+        "a save without folders keeps the rules it can"
+
+
+@pytest.mark.parametrize("bad, why", [
+    ([{"path": "Work", "ws": "w-work1"}], "must start with"),
+    ([{"path": "/srv/data", "ws": "w-work1"}], "under your home"),
+    ([{"path": "~", "ws": "w-work1"}], "whole"),
+    ([{"path": "/", "ws": "w-work1"}], "whole"),
+    ([{"path": "~/Work", "ws": "w-gone1"}], "no such workspace"),
+    ([{"path": "~/Work", "ws": "w-work1"}, {"path": "~/Work/", "ws": "w-work1"}], "twice"),
+    ("nope", "must be a list"),
+])
+def test_bad_folder_rules_are_refused(bad, why):
+    with pytest.raises(ValueError, match=why):
+        workspaces.save([WORK], {}, folders=bad)
+
+
+def test_the_route_saves_folder_rules():
+    r = dpost("/local/workspaces", {"workspaces": [WORK], "assign": {},
+                                    "folders": [{"path": "~/Work", "ws": "w-work1"}]})
+    assert r["code"] == 200 and r["obj"]["folders"] == [{"path": "~/Work", "ws": "w-work1"}]
+    assert dpost("/local/workspaces", {"workspaces": [WORK], "assign": {},
+                                       "folders": [{"path": "x", "ws": "w-work1"}]})["code"] == 400

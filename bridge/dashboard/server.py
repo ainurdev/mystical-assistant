@@ -209,8 +209,7 @@ def _sessions_payload(chat, project) -> dict:
     # tab exists to show must not be filtered into invisibility.
     # A real project that moved or was deleted keeps its sessions listed,
     # marked missing (browser.gone), for MOVE TO PROJECT.
-    # Home is no project, but one started there lists: the sidebar files it under
-    # Outside projects (web lib/outside), so it opens no phantom "~" group.
+    # Home is no project, but one started there lists, as "~".
     # Each project's folder is looked at once a build: per session it was half the build.
     exists, gone = functools.cache(browser.project_exists), functools.cache(browser.gone)
     rows = [r for r in rows if integrations.is_plugin_origin(r.get("origin"))
@@ -2463,7 +2462,7 @@ class Handler(BaseHTTPRequestHandler):
             # The WORKSPACES settings tab saves the whole set at once.
             try:
                 return self._json(workspaces.save(body.get("workspaces"), body.get("assign"),
-                                                  body.get("images")))
+                                                  body.get("images"), body.get("folders")))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
         if path == "/local/project-mark/pick":

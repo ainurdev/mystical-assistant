@@ -71,14 +71,10 @@ def _index_running(owner: int) -> int:
     yours, so both belong in the list and stay resumable (continuation runs in the
     row's stored cwd, which needn't be under BASE_PATH).
 
-    An out-of-base row carries its ~-collapsed path as the project label —
+    An out-of-base row is labelled with its repo (outside_project) —
     browser.project_exists accepts that form. Only *live* out-of-base sessions are
     indexed; the disk scan stays base-scoped, so old transcripts from everywhere
-    else don't flood the list.
-
-    The dashboard lists every out-of-base row under one Outside projects group
-    (web lib/outside), known by that label: a group per folder made one odd group
-    per Claude app session, each of which gets its own scratch folder."""
+    else don't flood the list."""
     count = 0
     for r in machine.list_running():
         sid, short = r.get("session_id"), r.get("cwd") or ""
@@ -86,12 +82,55 @@ def _index_running(owner: int) -> int:
         if not sid or not os.path.isdir(cwd):
             continue
         store.upsert_native_session(
-            sid, owner, rel(git.main_checkout(cwd)) if within_base(cwd) else short, cwd,
+            sid, owner, rel(git.main_checkout(cwd)) if within_base(cwd) else outside_project(cwd), cwd,
             title=_running_title(sid),
             updated=r.get("last_active") or r.get("started"),
             origin="vscode" if r.get("source") == "vscode" else "terminal")
         count += 1
     return count
+
+
+def outside_project(cwd: str) -> str:
+    """The project an out-of-base session lists under: the repo its folder is in,
+    ~-collapsed. Each repo is a project of its own in the sidebar (and a folder
+    rule, bridge/workspaces.py, puts it in a workspace), so a session in a
+    subfolder, or in one of the worktrees Orca makes per task, lists under the
+    repo it belongs to and not as a project per folder. A folder in no repo is
+    its own project. The walk up stops below your home and the disk: a dotfiles
+    repo in ~ is no folder's project. A repo under BASE_PATH (an Orca worktree of
+    one of your projects) is that project, by its rel."""
+    home = os.path.expanduser("~")
+    d, top = os.path.abspath(cwd), None
+    while d not in (home, os.path.dirname(d)):
+        if os.path.exists(os.path.join(d, ".git")):
+            top = d
+            break
+        d = os.path.dirname(d)
+    path = git.main_checkout(top) if top else os.path.abspath(cwd)
+    if within_base(path):
+        return rel(path)
+    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
+
+
+_healed = False
+
+
+def _heal_outside() -> None:
+    """Once a process: relabel stored out-of-base rows the way outside_project
+    would, so sessions indexed by folder before it (a project per Orca worktree)
+    move under their repo without having to run again. A row whose folder is
+    gone keeps its label, as upsert_native_session does."""
+    global _healed
+    if _healed:
+        return
+    _healed = True
+    for r in store.native_rows():
+        cwd = r.get("cwd") or ""
+        if not cwd or not os.path.isdir(cwd) or within_base(cwd):
+            continue
+        p = outside_project(cwd)
+        if p != r.get("project"):
+            store.set_native_project(r["id"], p)
 
 
 def _title_outside(uid: str, path: str) -> None:
@@ -127,6 +166,7 @@ def scan(chat_id: int | None = None) -> int:
     now (see _index_running). Returns the count indexed. Owner defaults to the
     single dashboard/Telegram chat id."""
     owner = chat_id if chat_id is not None else (config.DASH_CHAT_ID or 0)
+    _heal_outside()
     count = _index_running(owner)
     root = transcript_jsonl.PROJECTS_DIR
     try:

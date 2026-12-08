@@ -32,6 +32,17 @@ is dropped on the next save.
 DEFAULT is always first, can be renamed and given a picture, and can't be
 deleted: it is where unassigned projects go, so there must be one. Deleting
 another workspace sends its projects back to DEFAULT.
+
+Folder rules (`folders`): a repo outside your projects root is a project of
+its own, labelled with its ~-collapsed path (bridge/native.py outside_project).
+A rule names a folder under your home and a workspace: every such project under
+that folder goes there unless you assigned it yourself, the deepest matching
+rule winning, so ~/Work/sandbox -> DEFAULT carves a subfolder back out of
+~/Work. Rules and not one assignment per repo, because Orca adds repos and
+worktrees all the time and each would otherwise need placing by hand. The
+matching is the sidebar's (web lib/folderrules); this only stores and checks
+them. Why not make each folder a project root (bridge/roots.py)? That widens
+what the bridge may touch, and sorting the sidebar needs nothing of it.
 """
 
 import base64
@@ -53,6 +64,7 @@ NAME_MAX = 40
 _ID_RE = re.compile(r"^(default|w-[a-z0-9]{4,24})$")
 _IMAGE_RE = re.compile(r"^[0-9a-f]{64}\.(png|jpg|webp|svg)$")
 _KEY_MAX = 512
+FOLDERS_MAX = 200
 
 
 def _load() -> dict:
@@ -88,7 +100,27 @@ def _shown(d: dict) -> dict:
               if isinstance(k, str) and v in ids and v != DEFAULT}
     last = d.get("last") if d.get("last") in ids else DEFAULT
     display = d.get("display") if d.get("display") in DISPLAYS else DISPLAYS[0]
-    return {"workspaces": out, "assign": assign, "last": last, "display": display}
+    folders = [{"path": r["path"], "ws": r["ws"]} for r in d.get("folders") or []
+               if isinstance(r, dict) and isinstance(r.get("path"), str) and r.get("ws") in ids]
+    return {"workspaces": out, "assign": assign, "folders": folders, "last": last, "display": display}
+
+
+def _folder(path) -> str:
+    """A rule's folder as a project's label reads: ~-collapsed, no trailing or
+    doubled slashes. Raises ValueError for a folder outside your home (web
+    lib/folderrules can't tell one from a project rel), or your whole home."""
+    p = str(path or "").strip()
+    if not (p == "~" or p.startswith("~/") or p.startswith("/")):
+        raise ValueError(f"a folder must start with ~/ ({p or 'empty'})")
+    home = os.path.expanduser("~").rstrip("/")
+    if p.startswith("~"):
+        p = home + p[1:]
+    p = "/" + "/".join(x for x in p.split("/") if x)
+    if p == "/" or p == home:
+        raise ValueError("a rule can't take your whole home or the whole disk")
+    if not p.startswith(home + "/"):
+        raise ValueError(f"a folder must be under your home ({p})")
+    return "~" + p[len(home):]
 
 
 def listing() -> dict:
@@ -141,19 +173,26 @@ def set_prefs(last=None, display=None) -> dict:
         return _shown(d)
 
 
-def save(workspaces, assign, images=None) -> dict:
+def save(workspaces, assign, images=None, folders=None) -> dict:
     """Replace the whole set: the settings tab edits it as one form.
 
     `workspaces`: [{id, name, image}] in order. `image` is a stored picture's
     name to keep, or None to drop it. `images`: {workspace id: base64} for
     pictures picked in this edit, which win over `image`. `assign`: {group key:
-    workspace id}; DEFAULT or an unknown id unassigns. Raises ValueError with a
-    line worth showing."""
+    workspace id}; DEFAULT or an unknown id unassigns. `folders`: [{path, ws}],
+    the folder rules in order; None keeps the stored ones (those whose
+    workspace is still there). DEFAULT is a rule's fair target here, unlike in
+    `assign`: it carves a subfolder out of a broader rule. Raises ValueError
+    with a line worth showing."""
     if not isinstance(workspaces, list):
         raise ValueError("workspaces must be a list")
     if not isinstance(assign, dict):
         raise ValueError("assign must be an object")
     images = images if isinstance(images, dict) else {}
+    if folders is not None and not isinstance(folders, list):
+        raise ValueError("folders must be a list")
+    if folders is not None and len(folders) > FOLDERS_MAX:
+        raise ValueError(f"at most {FOLDERS_MAX} folder rules")
     with _lock:
         d = _load()
         stored = d.get("images") or {}
@@ -185,7 +224,20 @@ def save(workspaces, assign, images=None) -> dict:
                 raise ValueError("a project key must be a short string")
             if v in ids and v != DEFAULT:
                 kept[k] = v
-        d["workspaces"], d["assign"] = out, kept
+        rules, paths = [], set()
+        for r in (d.get("folders") or [] if folders is None else folders):
+            if not isinstance(r, dict):
+                raise ValueError("a folder rule must be an object")
+            if folders is None and r.get("ws") not in ids:
+                continue                    # its workspace was just deleted
+            if r.get("ws") not in ids:
+                raise ValueError(f"no such workspace for {r.get('path')!r}")
+            path = _folder(r.get("path"))
+            if path in paths:
+                raise ValueError(f"{path} twice")
+            paths.add(path)
+            rules.append({"path": path, "ws": r["ws"]})
+        d["workspaces"], d["assign"], d["folders"] = out, kept, rules
         worn = {w["image"] for w in out if w["image"]}
         d["images"] = {n: b for n, b in (d.get("images") or {}).items() if n in worn}
         _save(d)
