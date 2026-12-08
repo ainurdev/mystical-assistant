@@ -24,7 +24,7 @@ from bridge import (accounts, agent_caps, agents, browser, channel, config, devs
                     git, github, goals, multi_api,
                     httpgz, integrations, models, native, outputstyles, profiles, project_config,
                     projectmarks, relevance, reports, runner, state, store, transcript_jsonl,
-                    transcript_page, usage)
+                    transcript_page, usage, workspaces)
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web", "dist")
 
@@ -607,7 +607,10 @@ class Handler(BaseHTTPRequestHandler):
         if not browser.within_base(cur) or not os.path.isdir(cur):
             cur = config.BASE_PATH
         real = os.path.realpath(cur)
-        projects = browser.list_projects()
+        # A folder ruled Hidden (bridge/workspaces.py) lists nowhere, here included.
+        wsd = workspaces.listing()
+        projects = [p for p in browser.list_projects()
+                    if workspaces.resolve(p, workspaces.project_folder(p), wsd) != workspaces.HIDDEN]
         self._json({
             "rel": browser.rel(cur),
             "at_base": real == config.BASE_PATH,
@@ -759,6 +762,8 @@ class Handler(BaseHTTPRequestHandler):
         exists, gone = functools.cache(browser.project_exists), functools.cache(browser.gone)
         rows = [r for r in rows if integrations.is_plugin_origin(r.get("origin"))
                 or exists(r["project"]) or gone(r["project"])]
+        wsd = workspaces.listing()          # a folder ruled Hidden lists nowhere
+        rows = [r for r in rows if workspaces.row_workspace(r, wsd) != workspaces.HIDDEN]
         dt = store.default_disabled_tools()
         self._json({"sessions": [_session_brief(s, dt, gone) for s in rows]})
 

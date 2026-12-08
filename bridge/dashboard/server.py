@@ -219,7 +219,12 @@ def _sessions_payload(chat, project) -> dict:
     from bridge import tickets
     of, counts = tickets.owners()
     dt = store.default_disabled_tools()
-    return {"sessions": [{**b, **({"ticket_of": of[b["id"]]} if b["id"] in of else {}),
+    # The workspace each lists in (bridge/workspaces.resolve): the sidebar filters
+    # on this, so every surface and machine agrees. One read of the set per list.
+    wsd = workspaces.listing()
+    wsof = {r["id"]: workspaces.row_workspace(r, wsd) for r in rows}
+    return {"sessions": [{**b, "workspace": wsof.get(b["id"], workspaces.DEFAULT),
+                          **({"ticket_of": of[b["id"]]} if b["id"] in of else {}),
                           **({"tickets": counts[b["id"]]} if b["id"] in counts else {})}
                          for b in (_session_brief(r, dt, gone) for r in rows)]}
 

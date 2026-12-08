@@ -228,6 +228,12 @@ def _put_image(d: dict, b64: str) -> str:
     return name
 
 
+def row_workspace(row: dict, d: "dict | None" = None) -> str:
+    """The workspace a session row lists in, or HIDDEN (resolve, for its group)."""
+    key = group_key(row)
+    return resolve(key, project_folder(key, row.get("cwd")), d)
+
+
 def set_prefs(last=None, display=None, snoozed=None) -> dict:
     """The last workspace picked, how the switch draws, and the top folders the
     Sort your folders card was put off with. Any may be left out. An unknown
