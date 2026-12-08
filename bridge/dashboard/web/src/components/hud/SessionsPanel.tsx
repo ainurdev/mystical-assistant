@@ -63,7 +63,7 @@ interface Props {
   onToggleStar: (id: string) => void;
   onSelectSession: (s: SessionBrief) => void;
   onAnalyze: (rel: string) => void;
-  /** A project key's folder on disk, on the machine that has it (lib/projectpath), for its head's hover. */
+  /** What a project head's hover says first: its folder on disk, and the machine when it isn't this one. */
   pathOf?: (rel: string) => string | null;
   onNewSession: (rel: string, node?: { node: string; always: boolean }) => void;
   /** NEW SESSION's DEVICE row (NewSessionPop). */

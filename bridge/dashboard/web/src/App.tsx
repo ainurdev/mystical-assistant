@@ -3226,6 +3226,14 @@ export function App() {
   const projectDirOf = useCallback((key: string) =>
     projectPath(onNode && key.startsWith("~") ? `@${onNode}/${key}` : key, projectsQ.data, nodeProjectsQ.data?.nodes),
   [onNode, projectsQ.data, nodeProjectsQ.data]);
+  // A project head's hover: its folder, and on ALL which machine it's on, by name. Never the
+  // "@<node id>" key: a node too old to say where its projects folder is shows its own path.
+  const projectHoverOf = useCallback((key: string) => {
+    const r = splitRemoteKey(onNode && key.startsWith("~") ? `@${onNode}/${key}` : key);
+    const dir = projectDirOf(key) ?? (r ? r.rel.replace(/^\/~/, "~") : key);
+    return r && !onNode ? `${dir}\non ${nodeName(r.node) ?? "another machine"}` : dir;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- nodeName reads pairedNodes
+  }, [projectDirOf, onNode, pairedNodes]);
   // A spin-off's way back: the chat whose card started it (bridge/spinoffs.py), as the sessions list has it now.
   const spunFrom = useMemo(() => {
     const from = selected?.spun_from;
@@ -4536,7 +4544,7 @@ export function App() {
                   onWorktreeSession={(rel, branch, create, parent) => void worktreeSession(rel, branch, create, parent)}
                   // On another machine's list it is made on that machine, its chat running there.
                   onCreateProject={onNode ? (b) => createProject({ ...b, node: onNode }) : createProject}
-                  pathOf={projectDirOf}
+                  pathOf={projectHoverOf}
                 />
               </div>
 
