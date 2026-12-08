@@ -35,7 +35,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import html
 import re
 
-from bridge import (acp_agents, acp_setup, agents, attribution, browser, config, multi_api,
+from bridge import (acp_agents, acp_setup, agents, attribution, browser, config, folderscan, multi_api,
                     device_ask, device_setup, device_share, device_side, device_view,
                     devserver, fmt, git,
                     github, graphmap, httpgz, integrations, logostyle,
@@ -743,9 +743,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/tabs":
             # The Main area's Tab strip, one for the Install (bridge/tabs.py).
             return self._json(tabs.listing(_chat()))
+        if path == "/local/workspaces/discover":
+            # The Sort your folders card: every project with sessions, under its top folder.
+            return self._json(folderscan.discover(chat))
         if path == "/local/workspaces":
-            # The sidebar's workspaces and which projects each holds (bridge/workspaces.py).
-            return self._json(workspaces.listing())
+            # The sidebar's workspaces, and the bridge's answer for every discovered
+            # project (`projects`), so a group with no session yet still files right.
+            return self._json({**workspaces.listing(), "projects": folderscan.project_map(chat)})
         if path.startswith("/local/workspaces/image/"):
             got = workspaces.image(path[len("/local/workspaces/image/"):])
             if got is None:
@@ -2460,7 +2464,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/workspaces/prefs":
             # A window switched workspace, or the switch's look changed.
             try:
-                return self._json(workspaces.set_prefs(body.get("last"), body.get("display")))
+                return self._json(workspaces.set_prefs(body.get("last"), body.get("display"),
+                                                       body.get("snoozed")))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
         if path == "/local/workspaces":
