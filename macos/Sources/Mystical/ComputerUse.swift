@@ -525,7 +525,7 @@ final class ComputerUse {
         let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
         try checkHalt()     // a Stop during the capture: its picture must not become the next drive's
         let b = CGDisplayBounds(display.displayID)
-        shot = ((img.width, img.height), (b.origin.x, b.origin.y), (b.width, b.height))
+        shot = ((img.width, img.height), (Double(b.origin.x), Double(b.origin.y)), (Double(b.width), Double(b.height)))
         return ("Screenshot \(img.width)x\(img.height). Showing: \(see.joined(separator: ", ")); "
                 + "other apps are blanked.", jpeg(img))
     }

@@ -362,7 +362,7 @@ fi
 step "🌙" "Kimi Code"
 if [ -z "$KIMI_PKG" ]; then warn "couldn't read the Kimi Code pin from bridge/acp_agents.py — skipped"
 elif ! node_ok_for_kimi; then warn "needs Node 22.19+ (have: $(node -v 2>/dev/null || echo none)) — Kimi Code sessions stay off"
-else echo "Fetching $KIMI_PKG…"
+else echo "Fetching ${KIMI_PKG}…"
      if npx -y "$KIMI_PKG" --version >/dev/null 2>&1; then ok "Kimi Code ready — sign in under Settings ▸ Accounts ▸ Agents"
      else warn "fetch failed — the bridge retries at start; Claude is unaffected"; fi
 fi

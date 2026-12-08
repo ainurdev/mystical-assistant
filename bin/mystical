@@ -82,7 +82,11 @@ bridge_pid() {
   fi
   # Scope to THIS checkout's absolute entry path (run.sh execs it that way), so
   # we don't match another repo's bridge, a tail, or an editor on the same file.
-  p="$(pgrep -f "$REPO/$ENTRY" | head -n1 || true)"
+  # macOS's pgrep skips its own ancestors unless -a, and a shell in a bridge
+  # session descends from the bridge: without it, `mystical status` there said
+  # "stopped" under launchd, which keeps no pidfile. (Linux's -a lists commands.)
+  local all=""; [ "$(uname -s)" = Darwin ] && all="-a"
+  p="$(pgrep $all -f "$REPO/$ENTRY" | head -n1 || true)"
   [ -n "$p" ] && printf '%s' "$p"
 }
 
@@ -138,9 +142,11 @@ env_port() {   # $1 = var name in .env, $2 = default — mirror dash_url's parsi
 panel_url() {
   # The bridge prints its public panel URL once per run. Read only the CURRENT
   # run's line: the log is append-only across restarts, so an earlier run's URL
-  # is dead, and each run may publish a different hostname.
+  # is dead, and each run may publish a different hostname. A run starts at its
+  # dashboard line (claude_telegram_bridge.py sets the dashboard up before the
+  # Mini App); "Bridge online" is no boundary: a thread prints it, often after the URL.
   [ -f "$LOG" ] || return 0
-  awk '/^Bridge online as /{u=""} /^Mini App live: /{u=$4} END{if(u)print u}' "$LOG" 2>/dev/null
+  awk '/^Dashboard \(localhost only\): |^⚠️  Dashboard UI not built/{u=""} /^Mini App live: /{u=$4} END{if(u)print u}' "$LOG" 2>/dev/null
 }
 
 dash_url() {
