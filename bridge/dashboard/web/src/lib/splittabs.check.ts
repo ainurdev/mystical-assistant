@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  activate, addTab, afterClose, closePane, hostOf, layout, leaves, move, openDocked, paneOf, parseTree, pruneTab, remove, shown, splitAt, treeOf,
+  activate, addTab, afterClose, closePane, detachPane, hostOf, layout, leaves, move, moveTab, openDocked, paneOf, parseTree, pruneTab, remove, shown, splitAt, treeOf, TERM_SHARE,
   type Node,
 } from "./splits.ts";
 
@@ -94,4 +94,50 @@ test("pruning a tab that's gone keeps the pane's others", () => {
   const n = openDocked(openDocked(openDocked(chat, "file:a"), "file:b"), "s9");
   const t = pruneTab({ session: "s1", pinned: false, split: n }, (id) => id !== "s9");
   assert.deepEqual(leaves(treeOf(t!)), ["s1", "file:a", "file:b"]);
+});
+
+// shape: a tree as nested dirs of the ids it shows, for comparing layouts
+const shape = (n: Node): unknown => (n.t === "leaf" ? n.id : { [n.dir]: n.kids.map(shape) });
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+
+test("a terminal opens in a pane along the bottom of everything, the next as its tabs", () => {
+  let n = openDocked(openDocked(chat, "file:a"), "term:1", "terminals");
+  assert.deepEqual(shape(n), { col: [{ row: ["s1", "file:a"] }, "term:1"] });
+  assert.ok(n.t === "split" && near(n.sizes[1], TERM_SHARE));
+  n = openDocked(n, "term:2", "terminals");
+  assert.deepEqual(paneOf(n, "term:1")?.tabs, ["term:1", "term:2"]);
+  assert.deepEqual(shape(n), { col: [{ row: ["s1", "file:a"] }, "term:2"] });
+});
+
+test("a file opened after the terminals goes right of the chat, above them", () => {
+  let n = openDocked(chat, "term:1", "terminals");
+  n = openDocked(n, "file:a");
+  assert.deepEqual(shape(n), { col: [{ row: ["s1", "file:a"] }, "term:1"] });
+  assert.ok(n.t === "split" && near(n.sizes[1], TERM_SHARE), "the terminals keep their height");
+  n = openDocked(n, "file:b");
+  assert.deepEqual(shape(n), { col: [{ row: ["s1", "file:b"] }, "term:1"] });
+});
+
+test("terminals moved by hand are left where they are", () => {
+  let n = openDocked(chat, "term:1", "terminals");
+  n = move(n, "term:1", "s1", "left");
+  n = openDocked(n, "file:a");
+  assert.deepEqual(shape(n), { row: ["term:1", "s1", "file:a"] });
+});
+
+test("a tab dropped on a pane's tabs: reordered there, or joining from elsewhere", () => {
+  let n = openDocked(openDocked(openDocked(chat, "file:a"), "file:b"), "file:c");
+  n = moveTab(n, "file:c", "file:a", 0);
+  assert.deepEqual(paneOf(n, "file:a")?.tabs, ["file:c", "file:a", "file:b"]);
+  n = moveTab(n, "file:c", "file:a", 3);
+  assert.deepEqual(paneOf(n, "file:a")?.tabs, ["file:a", "file:b", "file:c"]);
+  n = moveTab(n, "s1", "file:a", 1);                  // the chat pane joins the files pane as a tab
+  assert.deepEqual(n, { t: "leaf", id: "s1", tabs: ["file:a", "s1", "file:b", "file:c"], dock: "files" });
+});
+
+test("a pane's tab still goes out to the strip as a tab of its own", () => {
+  const tabs = [{ session: "s1", pinned: false, split: openDocked(openDocked(chat, "file:a"), "file:b") }];
+  const out = detachPane(tabs, "s1", "file:b", null);
+  assert.deepEqual(out.map((t) => t.session), ["s1", "file:b"]);
+  assert.deepEqual(leaves(treeOf(out[0])), ["s1", "file:a"]);
 });

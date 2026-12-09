@@ -101,7 +101,7 @@ def _version(d: dict) -> int:
 
 def _tree_ok(n, depth: int = 0) -> bool:
     """A tab's split (the dashboard's lib/splits): a leaf {t: "leaf", id, folded?,
-    tabs?: [ids, id among them], dock?: "files"} or a split {t: "split", dir: row|col,
+    tabs?: [ids, id among them], dock?: "files" | "terminals"} or a split {t: "split", dir: row|col,
     kids: [2+ nodes], sizes: [a number each]}. A leaf's `tabs` is what that pane holds
     (an editor group), `id` the one it shows."""
     if not isinstance(n, dict) or depth > MAX_DEPTH:
@@ -109,7 +109,7 @@ def _tree_ok(n, depth: int = 0) -> bool:
     if n.get("t") == "leaf":
         i, tabs = n.get("id"), n.get("tabs")
         return (isinstance(i, str) and 0 < len(i) <= MAX_ID and isinstance(n.get("folded", False), bool)
-                and n.get("dock") in (None, "files")
+                and n.get("dock") in (None, "files", "terminals")
                 and (tabs is None or (isinstance(tabs, list) and 0 < len(tabs) <= MAX_PANE_TABS and i in tabs
                                       and all(isinstance(x, str) and 0 < len(x) <= MAX_ID for x in tabs))))
     kids, sizes = n.get("kids"), n.get("sizes")

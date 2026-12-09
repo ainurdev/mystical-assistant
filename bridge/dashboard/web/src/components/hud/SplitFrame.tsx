@@ -16,6 +16,8 @@
  * - A pane holding tabs (lib/splits `tabs`: the files pane, or anything added as a tab of
  *   it) draws them in its title bar instead of one name: a press shows that tab, its ×
  *   closes it (the pane's next tab shows), and a drag moves that one tab like a pane.
+ * - A tab or pane dropped on a pane's title bar joins that pane's tabs where it lands (a
+ *   tab dropped in its own pane's bar reorders it); the bar shows where with a line.
  * Pointer events throughout (WebKitGTK carries no HTML5 drag and drop). */
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
@@ -25,7 +27,9 @@ export type PaneLabel = { name: string; icon: ReactNode; hint?: string };
 
 const DRAG_PX = 5;
 
-export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onClose, onFold, onMove, onDetach, onResize, onEven, stripBottom }: {
+type TabLand = { pane: string; index: number; rect: Rect };
+
+export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onClose, onFold, onMove, onTab, onDetach, onResize, onEven, stripBottom }: {
   panes: PaneAt[];
   bars: BarAt[];
   /** The pane you're working in: its title bar is lit. */
@@ -37,6 +41,8 @@ export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onCl
   onClose: (id: string) => void;
   onFold: (id: string) => void;
   onMove: (id: string, target: string, side: Side) => void;
+  /** `id` dropped on pane `target`'s title bar: one of its tabs, before its tab at `index`. */
+  onTab: (id: string, target: string, index: number) => void;
   onDetach: (id: string) => void;
   /** A bar dragged by `delta` px of its split's length (live while dragging; `done` on release). */
   onResize: (bar: BarAt, delta: number, done: boolean) => void;
@@ -45,7 +51,7 @@ export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onCl
   stripBottom: number;
 }) {
   const stage = useRef<HTMLDivElement>(null);
-  const [drag, setDrag] = useState<{ id: string; x: number; y: number; on: boolean; out: boolean; land: ReturnType<typeof hit> } | null>(null);
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number; on: boolean; out: boolean; land: ReturnType<typeof hit>; tab: TabLand | null } | null>(null);
   const dragRef = useRef(drag);
   dragRef.current = drag;
 
@@ -62,20 +68,36 @@ export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onCl
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
 
+  /** Over a pane's title bar: which pane, and before which of its tabs (by the tabs' middles). */
+  const tabLand = (ev: { clientX: number; clientY: number }): TabLand | null => {
+    const st = stage.current;
+    const title = document.elementsFromPoint(ev.clientX, ev.clientY)
+      .map((el) => el.closest<HTMLElement>(".sp-title")).find((el): el is HTMLElement => !!el && !!st?.contains(el));
+    if (!st || !title || title.dataset.tall !== undefined || !title.dataset.pane) return null;
+    const sr = st.getBoundingClientRect(), tr = title.getBoundingClientRect();
+    const tabs = [...title.querySelectorAll<HTMLElement>(".sp-tab")].map((t) => t.getBoundingClientRect());
+    if (!tabs.length) return { pane: title.dataset.pane, index: 1, rect: { x: tr.left - sr.left, y: tr.top - sr.top, w: tr.width, h: tr.height } };
+    const i = tabs.findIndex((r) => ev.clientX < r.left + r.width / 2);
+    const index = i < 0 ? tabs.length : i;
+    const x = (i < 0 ? tabs[tabs.length - 1].right : tabs[i].left) - sr.left;
+    return { pane: title.dataset.pane, index, rect: { x: x - 1, y: tr.top - sr.top, w: 3, h: tr.height } };
+  };
+
   const startPane = (e: RPointerEvent<HTMLDivElement>, id: string) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest(".sp-x")) return;
     onFocus(id);
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
     const p0 = local(e);
-    setDrag({ id, x: p0.x, y: p0.y, on: false, out: false, land: null });
+    setDrag({ id, x: p0.x, y: p0.y, on: false, out: false, land: null, tab: null });
     const move = (ev: PointerEvent) => {
       const d = dragRef.current;
       if (!d) return;
       const p = local(ev);
       if (!d.on && Math.hypot(p.x - p0.x, p.y - p0.y) < DRAG_PX) return;
       const out = p.y < stripBottom + 4 && p.y > stripBottom - 60;
-      setDrag({ ...d, x: p.x, y: p.y, on: true, out, land: out ? null : hit(panes, p.x, p.y, id) });
+      const tab = out ? null : tabLand(ev);
+      setDrag({ ...d, x: p.x, y: p.y, on: true, out, tab, land: out || tab ? null : hit(panes, p.x, p.y, id) });
     };
     const up = () => {
       el.removeEventListener("pointermove", move);
@@ -84,6 +106,7 @@ export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onCl
       setDrag(null);
       if (!d?.on) return;
       if (d.out) onDetach(id);
+      else if (d.tab) onTab(id, d.tab.pane, d.tab.index);
       else if (d.land) onMove(id, d.land.id, d.land.side);
     };
     el.addEventListener("pointermove", move);
@@ -109,14 +132,14 @@ export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onCl
     el.addEventListener("lostpointercapture", up);
   };
 
-  const shown = drag?.on ? (drag.land?.preview ?? null) : preview;
+  const shown = drag?.on ? (drag.tab?.rect ?? drag.land?.preview ?? null) : preview;
   return (
     <div ref={stage} className="sp-stage" data-dragging={drag?.on || undefined}>
       {panes.map((p) => {
         const l = labelOf(p.id);
         const tall = p.folded && p.dir === "row";
         return (
-          <div key={p.id} className="sp-title" data-focus={p.id === focus || undefined} data-folded={p.folded || undefined} data-tall={tall || undefined}
+          <div key={p.id} className="sp-title" data-pane={p.id} data-focus={p.id === focus || undefined} data-folded={p.folded || undefined} data-tall={tall || undefined}
             data-dragged={drag?.on && drag.id === p.id ? "" : undefined}
             style={{ left: p.x, top: p.y, width: p.w, height: tall ? p.h : undefined }}
             title={`${l.hint ?? l.name}\nDrag to move · double-click to ${p.folded ? "unfold" : "fold"}`}

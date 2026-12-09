@@ -17,10 +17,17 @@
  * open, still found (hostOf) and still pruned. Closing a pane's tab shows its neighbour;
  * the last one closes the pane. A pane with no `tabs` holds just its `id`, as before.
  *
- * `dock: "files"` marks the pane files open in (openDocked): the first file opened in a tab
- * splits it on the right, the next ones are tabs of that pane, whichever pane you're in. */
+ * `dock` marks the pane a kind of thing opens in (openDocked), whichever pane you're in:
+ *  - "files": the first file opened in a tab splits it on the right, the next are its tabs.
+ *  - "terminals": the first terminal splits the whole tab along the bottom, the next are its
+ *    tabs. A files pane opened after it goes right of everything above it, so the terminals
+ *    stay under both, while they're still where they opened; moved, they're left alone.
+ * Everything can still be dragged anywhere: a dock is only where the next one lands. */
 
-export type Leaf = { t: "leaf"; id: string; folded?: boolean; tabs?: string[]; dock?: "files" };
+export type Dock = "files" | "terminals";
+export type Leaf = { t: "leaf"; id: string; folded?: boolean; tabs?: string[]; dock?: Dock };
+/** The terminals pane's share of the height when it opens. */
+export const TERM_SHARE = 0.35;
 export type Split = { t: "split"; dir: "row" | "col"; kids: Node[]; sizes: number[] };
 export type Node = Leaf | Split;
 export type Side = "left" | "right" | "top" | "bottom";
@@ -86,14 +93,47 @@ export function addTab(root: Node, target: string, id: string): Node {
   });
 }
 
-/** Open `id` in the files pane: a tab there when the tree has one, else a new pane on the
- *  right of everything. Already in the tree: shown where it is. */
-export function openDocked(root: Node | null, id: string): Node {
-  if (!root) return { t: "leaf", id, tabs: [id], dock: "files" };
+/** A col split with its last child given share `s` of the height, the others scaled into the rest. */
+function bottomShare(n: Node, s: number): Node {
+  if (n.t !== "split" || n.dir !== "col") return n;
+  const rest = n.sizes.slice(0, -1), sum = rest.reduce((a, b) => a + b, 0) || 1;
+  return { ...n, sizes: [...rest.map((x) => (x / sum) * (1 - s)), s] };
+}
+
+/** Open `id` in its dock (the files or the terminals pane): a tab there when the tree has
+ *  one, else a new pane, files on the right of everything (above the terminals pane, while
+ *  it's at the bottom where it opened), terminals along the bottom of everything. Already in
+ *  the tree: shown where it is. */
+export function openDocked(root: Node | null, id: string, dock: Dock = "files"): Node {
+  const fresh: Leaf = { t: "leaf", id, tabs: [id], dock };
+  if (!root) return fresh;
   if (has(root, id)) return activate(root, id);
-  const dock = panesOf(root).find((l) => l.dock === "files");
-  if (dock) return addTab(root, dock.id, id);
-  return splitAt(root, "", { t: "leaf", id, tabs: [id], dock: "files" }, "right");
+  const there = panesOf(root).find((l) => l.dock === dock);
+  if (there) return addTab(root, there.id, id);
+  if (dock === "terminals") return bottomShare(splitAt(root, "", fresh, "bottom"), TERM_SHARE);
+  const term = root.t === "split" && root.dir === "col" ? root.kids[root.kids.length - 1] : null;
+  if (root.t === "split" && term?.t === "leaf" && term.dock === "terminals") {
+    const above = root.kids.length === 2 ? root.kids[0] : tidy({ ...root, kids: root.kids.slice(0, -1), sizes: norm(root.sizes.slice(0, -1)) });
+    const s = root.sizes[root.sizes.length - 1];
+    return tidy({ t: "split", dir: "col", kids: [splitAt(above, "", fresh, "right"), term], sizes: [1 - s, s] });
+  }
+  return splitAt(root, "", fresh, "right");
+}
+
+/** Drop `id` into the tabs of the pane holding `target`, before its tab at `index` (past the
+ *  end: last), and show it there: a tab reordered in its own pane, or a tab or pane from
+ *  elsewhere in the tree joining this one. */
+export function moveTab(root: Node, id: string, target: string, index: number): Node {
+  const dest = paneOf(root, target);
+  if (!dest) return root;
+  const put = (l: Leaf, from: number) => {
+    const t = tabsOf(l).filter((x) => x !== id);
+    const at = Math.max(0, Math.min(t.length, from >= 0 && index > from ? index - 1 : index));
+    return withTabs(l, [...t.slice(0, at), id, ...t.slice(at)], id);
+  };
+  if (holds(dest, id)) return onPane(root, target, (l) => put(l, tabsOf(l).indexOf(id)));
+  const rest = has(root, id) ? remove(root, id) : root;
+  return rest ? onPane(rest, target, (l) => put(l, -1)) : root;
 }
 
 /** Which tab a pane shows once `id` closes in it: the next one, else the one before. null: `id`
@@ -282,7 +322,7 @@ export function parseTree(v: unknown, depth = 0): Node | null {
   const o = v as Record<string, unknown>;
   if (o.t === "leaf") {
     if (typeof o.id !== "string" || !o.id) return null;
-    const l: Leaf = { t: "leaf", id: o.id, ...(o.folded ? { folded: true } : {}), ...(o.dock === "files" ? { dock: "files" as const } : {}) };
+    const l: Leaf = { t: "leaf", id: o.id, ...(o.folded ? { folded: true } : {}), ...(o.dock === "files" || o.dock === "terminals" ? { dock: o.dock } : {}) };
     const tabs = Array.isArray(o.tabs) ? [...new Set(o.tabs.filter((x): x is string => typeof x === "string" && !!x))] : [];
     return withTabs(l, tabs.includes(o.id) ? tabs : [...tabs, o.id], o.id);
   }
@@ -435,7 +475,7 @@ export type BarAt = Rect & { path: number[]; i: number; dir: "row" | "col"; len:
 export function layout(root: Node, w: number, h: number, title: number, bar: number): { panes: PaneAt[]; bars: BarAt[] } {
   const panes: PaneAt[] = [], bars: BarAt[] = [];
   const walk = (n: Node, r: Rect, path: number[], dir: "row" | "col" | null) => {
-    if (n.t === "leaf") { panes.push({ ...r, id: n.id, folded: !!n.folded, dir, tabs: tabsOf(n), dock: n.dock === "files" }); return; }
+    if (n.t === "leaf") { panes.push({ ...r, id: n.id, folded: !!n.folded, dir, tabs: tabsOf(n), dock: !!n.dock }); return; }
     const row = n.dir === "row";
     const L = row ? r.w : r.h;
     const folded = n.kids.map((k) => k.t === "leaf" && !!k.folded);

@@ -243,3 +243,12 @@ def test_a_broken_pane_of_tabs_is_refused(leaf):
     tree = {"t": "split", "dir": "row", "sizes": [0.5, 0.5], "kids": [{"t": "leaf", "id": a}, leaf]}
     got = dpost({"base": dget()["obj"]["version"], "tabs": [{**tab(a), "split": tree}]})
     assert got["code"] == 400
+
+
+def test_a_terminals_pane_is_kept():
+    a = new()
+    t1, t2 = "term:[\"\",\"aaaaaa01\"]", "term:[\"\",\"bbbbbb02\"]"
+    tree = {"t": "split", "dir": "col", "sizes": [0.65, 0.35],
+            "kids": [{"t": "leaf", "id": a}, {"t": "leaf", "id": t2, "tabs": [t1, t2], "dock": "terminals"}]}
+    dpost({"base": dget()["obj"]["version"], "tabs": [{**tab(a), "split": tree}]})
+    assert dget()["obj"]["tabs"][0]["split"] == tree

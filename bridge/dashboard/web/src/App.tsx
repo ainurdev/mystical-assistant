@@ -158,7 +158,7 @@ import { SyncCard } from "./components/SyncCard";
 import { OPEN_ITEM, fileLabel, isItem, itemId, itemOf, type Item, type OpenItem } from "./lib/itemtabs";
 import type { ItemView, SplitDrop } from "./components/hud/TabStrip";
 import { ITEM_DRAG, dragId, dragSays, type ItemDrag } from "./lib/itemdrag";
-import { placePane, joinable, titleHeight, closePane, detachPane, evenPair, has as inTree, hit, hostOf, layout, leaves, activate as activateTab, afterClose, openDocked, paneOf, move as moveLeaf, remove as removeLeaf, resize as resizeSplit, setTree, splitTab, toggleFold, treeOf, type Node as SplitNode, type Rect, type Side } from "./lib/splits";
+import { placePane, joinable, titleHeight, closePane, detachPane, evenPair, has as inTree, hit, hostOf, layout, leaves, activate as activateTab, afterClose, moveTab, openDocked, paneOf, move as moveLeaf, remove as removeLeaf, resize as resizeSplit, setTree, splitTab, toggleFold, treeOf, type Node as SplitNode, type Rect, type Side } from "./lib/splits";
 import { SplitFrame, type PaneLabel } from "./components/hud/SplitFrame";
 import { ChatPane, type PaneChat } from "./components/hud/ChatPane";
 import { ProjectTile } from "./components/ui/ProjectTile";
@@ -1167,16 +1167,19 @@ export function App() {
     const host = openTabId;
     if (hostOf(tabsNow().tabs, id)) bringForward(id);
     // A file (FILES, CHANGES, a path in the chat) opens in the tab on screen's files pane: a
-    // split on the right the first time, a tab of that pane after (lib/splits openDocked).
-    else if (item.kind === "file" && host) changeTabs((t) => setTree(t, host, (n) => openDocked(n, id)));
+    // split on the right the first time, a tab of that pane after. A terminal (Ctrl+`,
+    // TERMINALS) the same way in the terminals pane, along the bottom (lib/splits openDocked).
+    else if ((item.kind === "file" || item.kind === "term") && host)
+      changeTabs((t) => setTree(t, host, (n) => openDocked(n, id, item.kind === "term" ? "terminals" : "files")));
     else changeTabs((t) => openShown(t, id, true, openTabId));
     if (jump?.line || jump?.mode) setPaneJumps((j) => ({ ...j, [id]: { ...jump, n: (j[id]?.n ?? 0) + 1 } }));
     toChat();
     setPane(id);
   }
   /** Ctrl+`: a new terminal in the open chat's working tree (its worktree's branch when it has
-   *  one, the way TERMINALS' NEW TERMINAL places one), on the chat's machine, as a split below
-   *  the pane you're in. No project: one in the home folder. No tab on screen: a tab of its own. */
+   *  one, the way TERMINALS' NEW TERMINAL places one), on the chat's machine, as a tab of the
+   *  terminals pane along the bottom of the tab on screen (openItem). No project: one in the
+   *  home folder. No tab on screen: a tab of its own. */
   async function openTermBelow() {
     const key = sessionProject;
     const node = (key ? splitRemoteKey(key)?.node : null) ?? "";
@@ -1185,7 +1188,7 @@ export function App() {
     try {
       const t = await api.openTerminal(node, where);
       if (t.error || !t.id) { notify("error", t.error || "Couldn't open a terminal."); return; }
-      openItemSplit({ kind: "term", node, id: t.id }, "bottom", undefined, t.shell || "terminal");
+      openItem({ kind: "term", node, id: t.id }, undefined, t.shell || "terminal");
     } catch (e) { notify("error", `Couldn't open a terminal: ${(e as Error).message}`); }
   }
   /** Open an item as a pane of the tab on screen, on `side` of the pane `target` (the one you're in,
@@ -4861,6 +4864,7 @@ export function App() {
                     onClose={closeLeaf}
                     onFold={(id) => openTabId && changeTabs((t) => setTree(t, openTabId, (n) => toggleFold(n, id)))}
                     onMove={(id, target, side) => openTabId && changeTabs((t) => setTree(t, openTabId, (n) => moveLeaf(n, id, target, side)))}
+                    onTab={(id, target, index) => { if (!openTabId) return; changeTabs((t) => setTree(t, openTabId, (n) => moveTab(n, id, target, index))); showLeaf(id); }}
                     onDetach={(id) => { if (!openTabId) return; changeTabs((t) => detachPane(t, openTabId, id, null)); showLeaf(id); }}
                     onResize={(b, d, done) => {
                       if (!hostTab || !b.len) return;
