@@ -944,7 +944,7 @@ export function App() {
       return;
     }
     if (!ws.set || isReadOnly(v.origin)) return;
-    const id = sessionWorkspace(ws.set, v, onNode ? keyThere(jobGroup(v), onNode) : jobGroup(v));
+    const id = wsOf(v);
     if (id !== ws.cur && id !== HIDDEN_WS) {
       if (onNode) switchNodeWorkspace(onNode, id); else switchWorkspace(id);
     }
@@ -3226,7 +3226,13 @@ export function App() {
   // The bridge says where each session lists (bridge/workspaces.resolve); a group goes
   // where its sessions do, one with none yet by the listing (lib/folderrules). A folder
   // ruled Hidden joins HIDE's map below: out of the sidebar, still in PLUGINS.
-  const wsOf = useCallback((s: SessionBrief) => sessionWorkspace(ws.set, s, onNode ? keyThere(jobGroup(s), onNode) : jobGroup(s)), [ws, onNode]);
+  // On a node the session's own `workspace` is no answer: this machine's bridge resolved it
+  // against this machine's set (its ids, its rules), and the node's set names other ids, so a
+  // project with chats matched none of the node's workspaces and listed nowhere. There the
+  // node's own set decides, by the project's path there.
+  const wsOf = useCallback((s: SessionBrief) => onNode
+    ? workspaceOf(ws.set, keyThere(jobGroup(s), onNode))
+    : sessionWorkspace(ws.set, s, jobGroup(s)), [ws, onNode]);
   const groupWs = useMemo(() => {
     const m = new Map<string, string>();
     for (const s of viewSessions) { const k = jobGroup(s); if (!m.has(k)) m.set(k, wsOf(s)); }
