@@ -27,7 +27,6 @@ import { NextView } from "../NextView";
 import { FreshPanel, type FreshLocal } from "../FreshPanel";
 import { FreshLaunch } from "../FreshLaunch";
 import { ViewTabs, type View } from "./ViewTabs";
-import { ScrollRail } from "./Checkpoints";
 import { PrChip } from "./PrChip";
 import { TaskChip } from "./TaskChip";
 import { ChatChromeContext } from "../../lib/chatchrome";
@@ -39,7 +38,7 @@ import { EarlierPlate, TeamTile } from "../TeamBar";
 import { LiveHostCtx, type LiveHost } from "../LiveRow";
 
 /** The header is an island this far in from the chat column's top and sides;
- *  16 clears the ScrollRail on the right edge. */
+ *  16 clears the scroller's scrollbar on the right edge. */
 const ISLE_TOP = 8, ISLE_X = 16;
 /** The island's bottom with only its header row: where a prompt counts as
  *  passed, the moment the island starts covering it. Parked at the top nothing
@@ -520,7 +519,7 @@ export function Terminal({
       {/* --isle-b: where an open WORK zone's header pins (index.css, DOSSIER): level with the
           compact pill, which then floats over the plate's right end (data-isle=pill hides those
           chips while pinned); under the island bar and its LAST row otherwise */}
-      <div ref={scrollRef} data-style="dossier" data-isle={pill && !restTo ? "pill" : "bar"} className="mscroll mscroll-bare bound" style={{ ...({ "--isle-b": `${pill ? restTo || ISLE_TOP : isleBottom + 6 + (showPeek ? PEEK_H : 0)}px` } as CSSProperties),
+      <div ref={scrollRef} data-style="dossier" data-isle={pill && !restTo ? "pill" : "bar"} className="mscroll bound" style={{ ...({ "--isle-b": `${pill ? restTo || ISLE_TOP : isleBottom + 6 + (showPeek ? PEEK_H : 0)}px` } as CSSProperties),
           // Faded, a pinned WORK header waits below the fade, not level with the pill.
           ...(band ? { maskImage: fadeMask(band), WebkitMaskImage: fadeMask(band) } : {}), flex: 1, minHeight: 0, padding: "0 18px", fontFamily: "'JetBrains Mono',monospace", fontSize: "var(--t13)", lineHeight: 1.6, overflowWrap: "break-word" }}
         onDragOver={(e) => { if (!fileDrag(e)) return; e.preventDefault(); if (!dropping) setDropping(true); }}
@@ -566,7 +565,6 @@ export function Terminal({
           <div ref={setLiveHost} className="live-host" />
         </div>
       </div>
-      {!empty && <ScrollRail turns={turns} scrollRef={scrollRef} />}
       {/* Scrolled off the tail — the way back down. Hidden while parked at
           the bottom, where new output already follows on its own. Stays
           mounted and fades, so a toggle mid-scroll never pops or replays

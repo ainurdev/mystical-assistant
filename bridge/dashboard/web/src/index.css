@@ -402,8 +402,10 @@ body {
   display: none;
 }
 
-/* The transcript draws its own bar (CheckpointRail) over this edge — one rail,
-   not two. Everything else keeps the native scrollbar. */
+/* No scrollbar at all: a grid pane's chat (ChatPane), too narrow to spare one.
+   The main transcript keeps the native bar — its drawn rail (ScrollRail) only
+   heard scroll events, so it went stale as rows measured, and a drag scaled by
+   a scrollHeight that changed under the pointer threw the view about. */
 .mscroll-bare {
   scrollbar-width: none;
 }

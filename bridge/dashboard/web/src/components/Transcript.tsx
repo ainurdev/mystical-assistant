@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { main } from "../lib/queries";
 import { flushSync } from "react-dom";
@@ -621,6 +621,60 @@ export function Transcript({
     return true;
   };
 
+  // Older turns paged in (the button, or the scroll-up below) land ABOVE what
+  // you're reading. The virtualizer only compensates for rows that change size,
+  // not for rows inserted before the first one, so every older row's height
+  // went on top of your scroll position and the page you had in view slid down
+  // out of sight. Before the paint, push the scroll down by exactly how far the
+  // previously-first row moved: the list's own top (the LOAD OLDER control
+  // leaves once there's nothing left) plus everything now above it. Rows still
+  // on an estimate settle later through shouldAdjust… above, which needs the
+  // virtualizer's offset to agree with the scroller, hence the sync.
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const laid = useRef<{ session?: string | null; first: string | null; start: number; top: number }>({ first: null, start: 0, top: 0 });
+  useLayoutEffect(() => {
+    const el = scrollRef?.current;
+    const was = laid.current;
+    const first = rows.length ? keyOf(rows[0]) : null;
+    const top = listRef.current?.offsetTop ?? 0;
+    if (el && listRef.current && was.session === sessionKey && was.first && first !== was.first) {
+      const i = rows.findIndex((r) => keyOf(r) === was.first);
+      // The rows just mounted measured in their ref callbacks, but the offsets
+      // are memoized: this re-reads them, or the shift uses the estimates.
+      virtualizer.getTotalSize();
+      const now = i > 0 ? virtualizer.measurementsCache[i]?.start : undefined;
+      if (now != null) {
+        const delta = now + top - (was.start + was.top);
+        if (delta) {
+          el.scrollTop += delta;
+          virtualizer.scrollOffset = el.scrollTop;
+          if (correctingRef) {
+            correctingRef.current = true;
+            requestAnimationFrame(() => requestAnimationFrame(() => { correctingRef.current = false; }));
+          }
+        }
+      }
+    }
+    laid.current = { session: sessionKey, first, start: virtualizer.measurementsCache[0]?.start ?? 0, top };
+  });
+
+  // Scrolling up toward the top pages the next older turns in by itself, a
+  // screen ahead of you, so the history reads as one list rather than a stack
+  // of pages behind a button. Only on the way up: an open that lands near the
+  // top of a short session doesn't page on its own.
+  useEffect(() => {
+    const el = scrollRef?.current;
+    if (!el || !hasOlder || olderLoading || !onLoadOlder || fullMount) return;
+    let prev = el.scrollTop;
+    const onScroll = () => {
+      const y = el.scrollTop;
+      if (y < prev && y < el.clientHeight) onLoadOlder();
+      prev = y;
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [scrollRef, hasOlder, olderLoading, onLoadOlder, fullMount]);
+
   // Checkpoint navigation. In full-mount mode everything is in the DOM, so the
   // plain scrollIntoView path is both available and exact; windowed, the row is
   // scrolled to by index and the sub-anchor refined once it has mounted.
@@ -771,7 +825,7 @@ export function Transcript({
     <>
       {top}
       {olderButton}
-      <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+      <div ref={listRef} style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
         {virtualizer.getVirtualItems().map((vi) => {
           const row = rows[vi.index];
           return (

@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, ExternalLink, FileDiff, GitMerge,
   GitPullRequest, Laptop, LoaderCircle, Minus, Plus, RefreshCw, RotateCcw, Send, Sparkles, SquareArrowOutUpRight, SquarePen, TriangleAlert, Undo2, X,
@@ -163,6 +164,46 @@ function Roll({ slot, v }: { slot: string; v: string | null }) {
       {was !== undefined && <span key={`${was}>${now}`} className="gp-roll-o" aria-hidden>{was}</span>}
       <span key={now} className={was !== undefined ? "gp-roll-i" : undefined}>{now}</span>
     </span>
+  );
+}
+
+/* CHANGES, virtualised: only the rows in view (and a few either side) are in the DOM. With a
+   tree of 1,500 changed files every render of the panel rebuilt 1,500 rows, ~80 ms each, and
+   the panel renders on every status poll and more: the rail froze with "more than a few"
+   files. The list scrolls with the panel's own scroller (no box of its own), so it measures
+   where it starts in there (`margin`) and asks the virtualizer for that window, the way the
+   sessions sidebar's lanes do. */
+type ChangeItem = { k: "group"; title: string; list: GitFile[]; sec: boolean } | { k: "row"; f: GitFile; sec: boolean };
+function ChangeList({ items, render }: { items: ChangeItem[]; render: (it: ChangeItem) => ReactNode }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const [margin, setMargin] = useState(0);
+  useLayoutEffect(() => {
+    const li = listRef.current;
+    if (!li) return;
+    let p = li.parentElement;
+    while (p && !/auto|scroll/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+    if (p !== scroller) setScroller(p);
+    if (!p) return;
+    const m = li.getBoundingClientRect().top - p.getBoundingClientRect().top + p.scrollTop;
+    setMargin((prev) => (Math.abs(prev - m) > 0.5 ? m : prev));
+  });
+  const v = useVirtualizer<HTMLElement, HTMLDivElement>({
+    count: items.length,
+    getScrollElement: () => scroller,
+    estimateSize: (i) => (items[i].k === "group" ? 28 : 24),
+    overscan: 12,
+    scrollMargin: margin,
+  });
+  return (
+    <div ref={listRef} style={{ position: "relative", height: v.getTotalSize() }}>
+      {v.getVirtualItems().map((vi) => (
+        <div key={vi.key} data-index={vi.index} ref={v.measureElement}
+          style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vi.start - margin}px)` }}>
+          {render(items[vi.index])}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -796,10 +837,12 @@ export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpen
                 <button className="gp-ib" title="more" onClick={(e) => setCtx({ x: e.clientX, y: e.clientY, path: "", staged: false })}><Ellipsis size={13} /></button>
               </>)}
               {/* Groups only once the index holds something; otherwise the rows sit flat. */}
-              {staged.length > 0 && group("STAGED", staged, true)}
-              {staged.map((f) => row(f, true))}
-              {staged.length > 0 && unstaged.length > 0 && group("UNSTAGED", unstaged, false)}
-              {unstaged.map((f) => row(f, false))}
+              <ChangeList items={[
+                ...(staged.length > 0 ? [{ k: "group" as const, title: "STAGED", list: staged, sec: true }] : []),
+                ...staged.map((f) => ({ k: "row" as const, f, sec: true })),
+                ...(staged.length > 0 && unstaged.length > 0 ? [{ k: "group" as const, title: "UNSTAGED", list: unstaged, sec: false }] : []),
+                ...unstaged.map((f) => ({ k: "row" as const, f, sec: false })),
+              ]} render={(it) => (it.k === "group" ? group(it.title, it.list, it.sec) : row(it.f, it.sec))} />
             </>)}
 
             {/* what origin has that this branch doesn't; the card moves it unless a commit comes first */}
