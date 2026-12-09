@@ -10,6 +10,9 @@ core.hooksPath replaces all of a repo's hooks, so the directory holds one small 
 under every hook name, which runs the repo's own hook if it has one. A repo that sets
 its own hooksPath (husky) is honoured: `git config --local` doesn't see ours.
 
+The same directory carries the git-level check (bridge/gitlevel.py): pre-commit,
+pre-merge-commit and pre-push refuse when the chat's level is OFF.
+
 Stdlib only; taskcheck's rules about never blocking work apply here too.
 """
 
@@ -24,6 +27,11 @@ HOOKS = ("applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "p
          "pre-push", "post-rewrite", "reference-transaction")
 _SCRIPT = """#!/bin/sh
 name=$(basename "$0")
+case "$name" in pre-commit|pre-merge-commit|pre-push)
+  if [ -n "$MYSTICAL_GIT_SESSION$MYSTICAL_GIT_PROJECT" ]; then
+    {python} -I {gitlevel} --git "$name" || exit 1
+  fi;;
+esac
 if [ "$name" = pre-push ] && [ -n "$MYSTICAL_PUSH_HOME" ]; then
   {python} -I {taskcheck} --git-hook "$MYSTICAL_PUSH_HOME" "$MYSTICAL_PUSH_PREFIXES" || exit 1
 fi
@@ -38,7 +46,9 @@ def ensure() -> str:
     """The hooks directory, written if it's missing or stale."""
     os.makedirs(_DIR, mode=0o700, exist_ok=True)
     taskcheck = os.path.join(os.path.dirname(os.path.abspath(__file__)), "taskcheck.py")
-    body = _SCRIPT.format(python=shlex.quote(sys.executable), taskcheck=shlex.quote(taskcheck))
+    gitlevel = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gitlevel.py")
+    body = _SCRIPT.format(python=shlex.quote(sys.executable), taskcheck=shlex.quote(taskcheck),
+                          gitlevel=shlex.quote(gitlevel))
     for name in HOOKS:
         path = os.path.join(_DIR, name)
         try:
@@ -62,3 +72,13 @@ def env(cwd: str) -> dict:
     return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": ensure(),
             "MYSTICAL_PUSH_HOME": home,
             "MYSTICAL_PUSH_PREFIXES": ",".join(rivendell.key_prefixes(cwd))}
+
+
+def git_level_env(session: "str | None", project: "str | None") -> dict:
+    """The git-level layer (bridge/gitlevel.py, layer 2): the same hooks directory, and
+    which chat and project the hooks read the level for. Merges with env() above: both
+    set the one core.hooksPath, and the script runs whichever check has its variables."""
+    if not session and not project:
+        return {}
+    return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": ensure(),
+            "MYSTICAL_GIT_SESSION": session or "", "MYSTICAL_GIT_PROJECT": project or ""}

@@ -114,6 +114,18 @@ _PUSH_NOTE = (
     "human handle it in a new session on that branch: Mystical's dashboard "
     "opens one from its push buttons, with the failure as an unsent draft.")
 
+# bridge/gitlevel.py: the level is enforced by a hook and git's own hooks; this says so,
+# so the model neither tries nor fights a refusal. Byte-stable: the level itself changes
+# mid-chat and is read live by the hooks, never written into the cached prompt.
+_GIT_LEVEL_NOTE = (
+    "Mystical sets a git level for each chat: OFF (you don't commit or push), ASK (a commit "
+    "or push puts an Allow/Deny card in front of the user first), COMMIT (commits go "
+    "through, a push asks) or PUSH. It is enforced on your commands and in git's hooks. "
+    "It replaces any standing rule against committing for this chat, but it is a ceiling, "
+    "not a reason: commit or push only when the user or the task calls for it. If one is "
+    "refused, don't retry it or route around it (no --no-verify, no other tool); leave "
+    "the change in the working tree and say so.")
+
 # Every run is told to ask the UX knowledge base before settling a UI question, and
 # to feed it after research or a pick (bridge/ux_mcp.py): the way to need Mobbin less.
 _UX_NOTE = (
@@ -269,7 +281,7 @@ def _compose_system_prompt(graph: str = "", rivendell: str = "", paths_pack: str
     # With the switch on: where things go, and the tools for showing proof. One cache rewrite
     # when it's turned on, then as byte-stable as the rest.
     extra = _EXPERIMENTAL_NOTE if experimental.enabled() else ""
-    parts = [p for p in (config.ASK_SYSTEM_PROMPT.strip(), _LOG_NOTE, _PUSH_NOTE, _UX_NOTE, extra,
+    parts = [p for p in (config.ASK_SYSTEM_PROMPT.strip(), _LOG_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE, _UX_NOTE, extra,
                          _HIDDEN_BROWSER_NOTE if config.AI_BROWSER_HEADLESS else "",
                          _CHROME_NOTE if chrome else "",
                          _GRILL_NOTE if aifeatures.enabled("grillcards") else "",
@@ -332,6 +344,33 @@ def _push_gate(cwd: str) -> "dict | None":
     hook = " ".join(shlex.quote(a) for a in (
         sys.executable, "-I", os.path.join(_REPO_ROOT, "bridge", "taskcheck.py"), home, prefixes))
     return {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": hook}]}]}
+
+
+def _git_level_hook(session: str, project: str) -> dict:
+    """The PreToolUse row for bridge/gitlevel.py's Bash check on this chat."""
+    hook = " ".join(shlex.quote(a) for a in (
+        sys.executable, "-I", os.path.join(_REPO_ROOT, "bridge", "gitlevel.py"), "--hook", session or "", project or ""))
+    return {"matcher": "Bash", "hooks": [{"type": "command", "command": hook}]}
+
+
+def _git_level_of(store_session_id: "str | None") -> "tuple | None":
+    """(session id, project) for a chat's git level, or None for a run that is no chat."""
+    if not store_session_id:
+        return None
+    row = store.get_session(store_session_id) or {}
+    return store_session_id, str(row.get("project") or "")
+
+
+def _git_level_env(git_level: "tuple | None") -> dict:
+    """bridge/gitlevel.py layer 2 for a Claude run: git's hooks, set for this process only."""
+    if not git_level:
+        return {}
+    try:
+        from bridge import pushgate
+        return pushgate.git_level_env(*git_level)
+    except Exception as e:  # noqa: BLE001 - the gate never blocks a turn
+        print(f"[runner] git level: {e!r}", file=sys.stderr)
+        return {}
 
 
 def _one_settings(cmd: list[str]) -> list[str]:
@@ -648,7 +687,7 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
               autocompact: str | None = None, gateway: "dict | None" = None,
               rule_hooks: "dict | None" = None, policy_denied: "list | None" = None,
               computer: "str | None" = None, policy_on: tuple = (),
-              run_mcp: "dict | None" = None) -> list[str]:
+              run_mcp: "dict | None" = None, git_level: "tuple | None" = None) -> list[str]:
     """Build the `claude` argv.
 
     interactive=True (Mini App chat) drives Claude over the stream-json control
@@ -762,6 +801,9 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
         hooks["Stop"] = [{"hooks": [{"type": "command", "command": ask}]}]
     if rv_note:
         hooks.update(_push_gate(cwd or state.project_dir(chat_id)) or {})
+    if git_level and interactive and not skip_pack:
+        # bridge/gitlevel.py layer 1: (store session id, project), read live on every Bash call.
+        hooks["PreToolUse"] = hooks.get("PreToolUse", []) + [_git_level_hook(*git_level)]
     for event, rows in (rule_hooks or {}).items():
         hooks[event] = hooks.get(event, []) + rows       # bridge/rules.py, beside ours
     if hooks:
@@ -3400,6 +3442,11 @@ def _agent_extras(job: AcpJob, sess: dict, cwd: str, env: dict, prompt: str) -> 
     except Exception as e:  # noqa: BLE001
         print(f"[runner] agent gateway: {e!r}", file=sys.stderr)
     rivendell_on = "list_rivendell_tasks" in tools
+    if job.store_session_id:
+        try:      # bridge/gitlevel.py layer 2: an agent with no hooks of its own still has git
+            env.update(pushgate.git_level_env(*(_git_level_of(job.store_session_id) or (None, None))))
+        except Exception as e:  # noqa: BLE001 - the gate never blocks a turn
+            print(f"[runner] git level: {e!r}", file=sys.stderr)
     if rivendell_on:
         try:
             env.update(pushgate.env(cwd))
@@ -3528,6 +3575,7 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             from bridge import tool_policy
             denied = [r for r in denied if tool_policy.lookup(
                 "tool", r, "claude", sess_row.get("project"), sess_row)[0] is not True]
+        git_level = None if job.skip_pack else _git_level_of(job.store_session_id)
         cmd = _base_cmd(full_prompt, job.chat_id, stream=True, interactive=True,
                         model=model, effort=effort, permission_mode=permission_mode,
                         claude_session_id=job.resume_id, cwd=cwd,
@@ -3536,7 +3584,7 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                         if job.store_session_id else None,
                         skip_pack=job.skip_pack, gateway=gateway_def, rule_hooks=rule_hooks,
                         policy_denied=policy_denied, computer=_computer_session(job), policy_on=policy_on,
-                        run_mcp=job.mcp_servers)
+                        run_mcp=job.mcp_servers, git_level=git_level)
         if "--mcp-config" in cmd:
             # Its file holds tokens (see _mcp_config); it goes with the child.
             mcp_dir = os.path.dirname(cmd[cmd.index("--mcp-config") + 1])
@@ -3557,7 +3605,8 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                                     env={**_run_env(ponytail, job.account_slot,
                                                     resume_cut=job.native_resume),
                                          **savers.env(saving),
-                                         **(gateway_hook_env(job) if rule_hooks else {})})
+                                         **(gateway_hook_env(job) if rule_hooks else {}),
+                                         **(_git_level_env(git_level))})
         except FileNotFoundError:
             job.add({"type": "error", "message": "`claude` not found on PATH."})
             job.status = "error"
