@@ -45,7 +45,7 @@ import signal
 import sys
 
 from bridge import (acp_setup, automations, config, devserver, dream, envsettings, landing, limits,
-                    native_activity, notices, onboard, profiles, pubsub, queue_manager, recovery,
+                    native_activity, notices, onboard, profiles, pubsub, queue_manager, rebase, recovery,
                     report, reports, rivendell, run_api, runner, selfupdate, state, store,
                     tgboard, tghold, tgtopics, tickets, toolsets, tunnel, whatsnew)
 from bridge.dispatch import handle_callback, menu, on_message, on_stop
@@ -191,6 +191,8 @@ def main():
     signal.signal(signal.SIGINT, _on_stop_signal)
     signal.signal(signal.SIGTERM, _on_stop_signal)   # bare `kill` now shuts down cleanly too
     store.init()
+    if moved := rebase.boot():     # BASE_PATH changed: stored project keys follow their folders
+        print(f"Projects folder moved {moved['old']} → {moved['new']}: {moved['sessions']} sessions re-keyed.")
     reports.phase("store")
     profiles.seed_defaults()       # one profile per login, the first boot only
     # Discovery mode exists to learn a chat id off an incoming message; with no

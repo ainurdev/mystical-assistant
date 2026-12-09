@@ -256,15 +256,16 @@ fi
 # -- BASE_PATH ---------------------------------------------------------------
 if [ -z "$(get_env BASE_PATH)" ]; then
   step "📁" "Projects folder"
-  echo "Every project you can open from the dashboard or your phone lives here."
+  echo "Mystical finds your projects under this folder. Your home folder (the default:"
+  echo "press ⏎) lets it see every repo you have; pick a narrower one to limit it."
   base=""
   # Browse it rather than recall it: the picker labels which folders hold repos.
   # No terminal (piped/CI) or a cancel drops through to typing, where -e buys
   # readline tab-completion of paths.
   [ -t 0 ] && base="$("${ONBOARD[@]}" pick-dir "$HOME" || true)"
   if [ -z "$base" ]; then
-    read -e -r -p "Root folder for your projects [$HOME/projects]: " base || true
-    base="${base:-$HOME/projects}"
+    read -e -r -p "Root folder for your projects [$HOME]: " base || true
+    base="${base:-$HOME}"
   fi
   "${ONBOARD[@]}" set-env "$ENV_FILE" BASE_PATH "$base"
   ok "BASE_PATH → $base"

@@ -69,9 +69,11 @@ def top_of(folder: str) -> tuple[str, bool]:
     below it), the temp areas, anything else (its first path component)."""
     f = os.path.realpath(_expand(folder))
     base = os.path.realpath(config.BASE_PATH)
-    if f == base or f.startswith(base + "/"):
-        return _collapse(base), False
     home = os.path.realpath(_home())     # before the temp areas: a home under /tmp is still yours
+    # A projects root is one top, unless it is your home (setup's default): then
+    # ~/Work and ~/Personal are the tops, as they would be outside it.
+    if base != home and (f == base or f.startswith(base + "/")):
+        return _collapse(base), False
     if f == home:
         return "~", False
     if f.startswith(home + "/"):
@@ -156,7 +158,7 @@ def _discover(chat: int) -> dict:
         answered = g["key"] in assign or any(_covered(r, real) for r in rules)
         g["path"] = _collapse(real)
         path, temp = top_of(g["folder"])
-        base = path == _collapse(os.path.realpath(config.BASE_PATH))
+        base = path == _collapse(os.path.realpath(config.BASE_PATH)) and path != "~"
         t = tops.setdefault(path, {"path": path, "label": _label(path, temp, base), "temp": temp, "base": base,
                                    "projects": [], "sessions": 0, "last": 0.0, "placed": True})
         t["projects"].append(g)

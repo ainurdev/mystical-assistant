@@ -439,6 +439,19 @@ def set_native_project(session_id: str, project: str) -> None:
                   (project, session_id))
 
 
+def remap_projects(fix) -> int:
+    """Rewrite every session row's project key through fix(key) (bridge/rebase.py,
+    when BASE_PATH moved). Returns how many rows changed."""
+    with closing(_connect()) as c:
+        keys = [r["project"] for r in c.execute("SELECT DISTINCT project FROM sessions")]
+        n = 0
+        for k in keys:
+            to = fix(k)
+            if to != k:
+                n += c.execute("UPDATE sessions SET project=? WHERE project=?", (to, k)).rowcount
+        return n
+
+
 def list_sessions(chat_id: int, project: str, include_archived: bool = False,
                   max_age_secs: float | None = LIST_MAX_AGE_SECS) -> list[dict]:
     # A helper (bridge/channel.py) lists under its chat, never as a chat of its own.

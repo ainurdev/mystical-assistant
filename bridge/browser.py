@@ -11,11 +11,21 @@ from bridge.telegram import send
 CHATS_DIR = ".mystical-chats"
 
 
+# Your home's own folders, which hold no projects: skipped where BASE_PATH is your
+# home (setup's default, so every repo you have is a project). Measured 2026-12-09:
+# the project scan of a home took 16 s with ~/Library and 0.07 s without, same 64
+# repos, and macOS can ask permission for the media folders.
+HOME_SKIP = {"Library", "Applications", "Movies", "Music", "Pictures", "Public", "snap"}
+
+
 def list_dirs(path: str) -> list[str]:
+    skip = config.SKIP_DIRS
+    if os.path.realpath(path) == os.path.realpath(os.path.expanduser("~")):
+        skip = skip | HOME_SKIP
     try:
         return sorted(
             e.name for e in os.scandir(path)
-            if e.is_dir() and not e.name.startswith(".") and e.name not in config.SKIP_DIRS
+            if e.is_dir() and not e.name.startswith(".") and e.name not in skip
         )
     except OSError:
         return []

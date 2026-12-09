@@ -217,3 +217,11 @@ def test_a_rule_through_a_symlinked_home_still_places(tmp_path, monkeypatch):
         title="t", updated=NOW, origin="terminal")
     top = next(t for t in folderscan.discover(CHAT)["tops"] if t["path"] == "~/Work")
     assert top["placed"] is True and top["projects"][0]["path"] == "~/Work/a"
+
+
+def test_a_home_projects_root_is_no_single_top(monkeypatch):
+    # setup's default BASE_PATH: the tops are the folders in your home, each one rulable.
+    home = os.path.expanduser("~")
+    monkeypatch.setattr(config, "BASE_PATH", os.path.realpath(home))
+    assert folderscan.top_of(os.path.join(home, "Work", "a")) == ("~/Work", False)
+    assert folderscan.top_of(home) == ("~", False)
