@@ -29,12 +29,14 @@ import { keyAttrs, SHORTCUTS } from "../../lib/shortcuts";
  * CLOCK & WEATHER popover are gone: the settings moved to SETTINGS ▸
  * APPEARANCE, and right-click here is the plain dashboard menu.
  *
- * Collapsed, the right column is the rail's 48px, too narrow for the cluster,
+ * Collapsed, the right column is the rail (--rail-w), too narrow for the cluster,
  * so App hands it to the chat header instead (Terminal's `chrome`). */
 
-// The chat header's 40px row plus its 1px rule, so a cap's bottom line sits
-// level with the header's (border-box: the border is inside the height).
-export const CAP_H = 41;
+// A cap is 41px with its 1px rule (border-box: the border is inside the
+// height), and grows with a base font past the default: index.css --cap-h,
+// which the Main area's Tab strip is too, so the caps' bottom lines and the
+// strip's floor are one line in every look (index.css .mainarea).
+export const CAP_H = "var(--cap-h)";
 const CAP_LINE = "1px solid color-mix(in srgb, var(--acc) 14%, transparent)";
 const CAP_IN = "enterDown .55s cubic-bezier(.2,.8,.2,1) backwards";
 
@@ -47,6 +49,9 @@ export interface StripProps {
    *  and the Almanac, and only the two readouts step aside. */
   hideClock?: boolean;
   openAlmanac?: number; // nonce — HOME's big clock bumps it to open the Almanac
+  /** The open chat's work is on this paired machine: its name rides above the clock, so the
+   *  column under it reads as that machine's (App's right column carries data-away). */
+  machine?: string | null;
 }
 
 /** Left column cap: mark + wordmark, on the SESSIONS head's own gutter, and at
@@ -186,7 +191,7 @@ function FoldButton({ onClick }: { onClick: () => void }) {
 }
 
 /** Right column cap: the cluster over the panel, the gear over the rail.
- *  Collapsed there are no children — the column is the rail's 48px alone. */
+ *  Collapsed there are no children — the column is the rail (--rail-w) alone. */
 export function RightCap({ onOpenSettings, children, railTop, sky }: {
   onOpenSettings: () => void;
   children?: ReactNode;
@@ -256,7 +261,7 @@ export function RightCap({ onOpenSettings, children, railTop, sky }: {
 /** The clock & weather, the pinned world clocks, the bell: one row that sits
  *  wherever App puts it (RightCap, or the chat header while the right panel is
  *  collapsed). */
-export function Strip({ clock, weather, accounts, clocks, hideClock, openAlmanac }: StripProps) {
+export function Strip({ clock, weather, accounts, clocks, hideClock, openAlmanac, machine }: StripProps) {
   const [clockHover, setClockHover] = useState(false);
   const [open, setOpen] = useState(false);
   const h12 = useClock12();
@@ -305,7 +310,10 @@ export function Strip({ clock, weather, accounts, clocks, hideClock, openAlmanac
         {/* The one big readout. At t17 it outranks the chat's t14 title —
             chosen over a quieter split, 2026-09-11. */}
         <button {...toggle} title="the Almanac: calendar, weather, limit resets, world clocks" {...clockHov} aria-hidden={hideClock || undefined}
-          style={{ ...bare, gap: 4, height: 26, ...(hideClock && { visibility: "hidden" }) }}>
+          style={{ ...bare, gap: 4, height: 26, ...(machine && { height: "auto", display: "grid", gridTemplateColumns: "auto auto", columnGap: 4, rowGap: 2, alignItems: "baseline", justifyItems: "start" }), ...(hideClock && { visibility: "hidden" }) }}>
+          {machine && (
+            <span className="cap-machine caps" title={`This chat's files, git and docs are ${machine}'s`}>{machine}</span>
+          )}
           <span className="trim" style={{ fontFamily: "var(--mono)", fontSize: "var(--t17)", color: "var(--txb)", letterSpacing: ".4px" }}>
             {clockMini}
           </span>
@@ -320,7 +328,9 @@ export function Strip({ clock, weather, accounts, clocks, hideClock, openAlmanac
             {...toggle}
             title={`${[weather.cond, weather.loc].filter(Boolean).join(" · ") || "weather"} — the Almanac`}
             {...clockHov}
-            style={{ ...bare, flex: "0 1 auto", height: 26 }}
+            // At least 26px, not exactly: its two lines grow with the base font and a fixed
+            // height cut both at 14px and up (the cap's 41px holds them to 16px).
+            style={{ ...bare, flex: "0 1 auto", minHeight: 26 }}
           >
             <span style={{ fontSize: "var(--t9)", fontWeight: 800, letterSpacing: "1.4px", color: clockHover ? "var(--txh)" : "var(--txm)" }}>{cap.date}</span>
             {cap.line2 && <span style={{ fontSize: "var(--t11)", color: "var(--txl)" }}>{cap.line2}</span>}

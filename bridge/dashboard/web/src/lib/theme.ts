@@ -23,6 +23,7 @@ import { NYAN_KEYS, type NyanMode, type NyanSound } from "./nyan";
 import { TONES, type ToneKey } from "./push";
 import { toChatBg, type ChatBg } from "./toolwidget";
 import { RIGHT_W, startTab } from "./rail";
+import { SIDES } from "./shell";
 
 export type ThemeKey =
   | "aqua" | "green" | "amber" | "magenta" | "blueprint" | "void"
@@ -53,7 +54,7 @@ export interface ThemeDef {
   glw: boolean; // default TEXT GLOW toggle
   canvas: string; // page background of the themed container
   font: string; // font-family override ("" = keep the HUD mono)
-  prad: string; // corner radius used on small chips/swatches
+  prad: string; // --prad: the corner of shared panels, cards, menus and inputs (views, design boards, the Mini App radius scale). Never a pill.
   pal: Record<string, string>; // design tokens, injected as CSS vars
 }
 
@@ -222,7 +223,9 @@ const FAMILY: Record<Family, { rows: Row[]; font: string; prad: string; fx: bool
   aurora: { rows: AURORA_ROWS, font: "", prad: "0", fx: true },
   claude: { rows: CLAUDE_ROWS, font: "ui-sans-serif,-apple-system,'Segoe UI',system-ui,sans-serif", prad: "8px", fx: false },
   flint: { rows: FLINT_ROWS, font: "'Geist',system-ui,-apple-system,'Segoe UI',sans-serif", prad: "10px", fx: false },
-  pebble: { rows: PEBBLE_ROWS, font: "'Nunito',system-ui,-apple-system,'Segoe UI',sans-serif", prad: "999px", fx: false },
+  // prad is every shared panel's corner (views, menus, the Mini App's radius scale), not a pill's:
+  // 999px drew a whole diff as an ellipse. Pebble's pills are its own rules in index.css.
+  pebble: { rows: PEBBLE_ROWS, font: "'Nunito',system-ui,-apple-system,'Segoe UI',sans-serif", prad: "12px", fx: false },
   "middle-earth": { rows: MIDDLE_EARTH_ROWS, font: "'Source Sans 3',system-ui,-apple-system,'Segoe UI',sans-serif", prad: "10px", fx: false },
 };
 
@@ -361,6 +364,7 @@ export interface HudSettings {
   rightOrder: string[];
   rightHidden: string[];
   rightW: number;
+  leftW: number; // the sessions column's dragged width (0 = the layout's own)
   // From a tile's right-click menu: the tab it opens on at load ("" = the last
   // one open), and the rail's look: names under icons, readouts, group rules.
   rightStart: string;
@@ -413,7 +417,15 @@ export interface HudSettings {
   // BRANCHES: landed branches nothing holds any more clean up by themselves
   // (lib/branchrows autoClean); the broom in the tab's header turns it off.
   autoClean: boolean;
+  // SETTINGS ▸ APPEARANCE ▸ TAB STRIP: how the Main area's Tab strip is drawn
+  // (index.css .mainarea[data-look]). Joined in every theme until you pick.
+  strip: StripLook;
 }
+
+/** The Tab strip's three looks: the open tab and the box one shape, each tab a
+ *  card of its own, or bare type with the ring. */
+export type StripLook = "joined" | "cards" | "bare";
+export const STRIP_LOOKS: StripLook[] = ["joined", "cards", "bare"];
 
 /** A world clock: an IANA zone, and whether the header shows it beside the Clock too. */
 export interface WorldClock { zone: string; pin: boolean }
@@ -435,13 +447,14 @@ function urlLayout(): ChatLayout | null {
 const KEY = "hud-settings";
 const DEFAULTS: HudSettings = {
   theme: "aqua", scanlines: true, sweep: true, glow: true, rightOpen: true, leftOpen: true, rightTab: "files",
-  rightOrder: [], rightHidden: [], rightW: 0, rightStart: "", railNames: true, railReadouts: true, railRules: true,
+  rightOrder: [], rightHidden: [], rightW: 0, leftW: 0, rightStart: "", railNames: true, railReadouts: true, railRules: true,
   indicator: "status", nyan: "original", nyanSound: "match", nyanVolume: 0.4, nyanExtra: true, intro: "shuffle",
   font: "", baseFont: 0, openResults: false, foldsOpen: false,
   model: "opus", allModels: false, effort: "", perm: "", ponytail: "",
   push: false, pushSound: true,
   pushTone: "blip", pushVolume: 0.6, chatBg: "none",
   layout: "default", head: HEAD_DEFAULT, kindPresets: {}, sendKey: "enter", clocks: [], autoClean: true,
+  strip: "joined",
 };
 
 /** The base every size in the type scale is authored against (index.css --fs). */
@@ -521,6 +534,7 @@ export function loadSettings(): HudSettings {
         rightOrder: tookIn(strs(p.rightOrder)),
         rightHidden: tookIn(strs(p.rightHidden)),
         rightW: typeof p.rightW === "number" && p.rightW >= RIGHT_W.min && p.rightW <= RIGHT_W.max ? p.rightW : 0,
+        leftW: typeof p.leftW === "number" && p.leftW >= SIDES.left.min && p.leftW <= RIGHT_W.max ? p.leftW : 0,
         rightStart,
         railNames: p.railNames !== false,
         railReadouts: p.railReadouts !== false,
@@ -561,6 +575,7 @@ export function loadSettings(): HudSettings {
         sendKey: p.sendKey === "ctrl-enter" ? "ctrl-enter" : "enter",
         clocks: toClocks(p.clocks),
         autoClean: p.autoClean !== false,
+        strip: STRIP_LOOKS.includes(p.strip as StripLook) ? (p.strip as StripLook) : "joined",
         layout: urlLayout() ?? (CHAT_LAYOUTS.includes(p.layout as ChatLayout) ? (p.layout as ChatLayout) : "default"),
         head: toHead(p.head),
         kindPresets: p.kindPresets && typeof p.kindPresets === "object" ? p.kindPresets : {},

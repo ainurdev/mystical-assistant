@@ -52,8 +52,12 @@ class _Receiver:
                     me.gate.wait(30)
                     return
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                if self.headers.get("Content-Encoding") == "gzip":
+                enc = self.headers.get("Content-Encoding")
+                if enc == "gzip":
                     body = gzip.decompress(body)
+                elif enc == "br":   # sentry_sdk picks brotli wherever the module is installed
+                    import brotli
+                    body = brotli.decompress(body)
                 me.raw.append(body)
                 lines = body.decode().split("\n")
                 for head, payload in zip(lines[1::2], lines[2::2]):

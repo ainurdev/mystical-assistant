@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { imagesIn, type Ref } from "../lib/refs";
-import { InlineImage, openOnComputer, postRefs, useRefSession } from "../lib/readapi";
+import { InlineImage, openOnComputer, postRefs, refMachine, useRefSession } from "../lib/readapi";
 
 // A file an agent named, as something you can press (bridge/chat_files.py says which are real).
 // Until the bridge says yes, and if it says no, this draws exactly what was there before, so
@@ -53,7 +53,17 @@ function useFileRef(address: string | null): Ref | null {
   return session && address ? seen.get(keyOf(session, address))?.ref ?? null : null;
 }
 
-type View = (path: string, line?: number, at?: { x: number; y: number }) => void;
+/** `project`: another project of the chat's machine than the chat's own (Ref.elsewhere). */
+type View = (path: string, line?: number, at?: { x: number; y: number }, project?: string) => void;
+
+/** How the editor opens a file ref, or null when it can't: a file in the chat's project by its
+ *  path there, one in another project of that machine's by that project. A file outside every
+ *  project (a "../" or absolute path left) has nothing to open it in. */
+function viewable(r: Ref): { path: string; project?: string } | null {
+  if (r.kind !== "file") return null;
+  if (r.elsewhere) return { path: r.elsewhere.path, project: r.elsewhere.project };
+  return r.rel.startsWith("../") || r.rel.startsWith("/") ? null : { path: r.rel };
+}
 
 function Menu({ item: r, session, at, onView, onClose }: { item: Ref; session: string; at: DOMRect; onView?: View; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -70,6 +80,10 @@ function Menu({ item: r, session, at, onView, onClose }: { item: Ref; session: s
       window.removeEventListener("scroll", onClose, true);
     };
   }, [onClose]);
+  // A chat on another machine: its files are there. Opening one on this computer's desktop
+  // can't, and the editor here reads it from there (lib/machine).
+  const away = refMachine(session);
+  const view = viewable(r);
   const open = async () => {
     setSaid("Opening…");
     const err = await openOnComputer(session, r.path ?? r.rel);
@@ -79,11 +93,12 @@ function Menu({ item: r, session, at, onView, onClose }: { item: Ref; session: s
   const below = at.bottom + 240 < window.innerHeight || r.kind !== "image" && at.bottom + 130 < window.innerHeight;
   return createPortal(
     <div ref={box} className="rd-menu" role="menu" style={below ? { left, top: at.bottom + 4 } : { left, bottom: window.innerHeight - at.top + 4 }}>
-      <div className="rd-menu-path" title={r.path ?? r.rel}>{r.rel}</div>
+      <div className="rd-menu-path" title={away ? `${r.path ?? r.rel}, on ${away}` : r.path ?? r.rel}>{away ? `${away} · ` : ""}{r.rel}</div>
       {r.kind === "image" && r.path ? <div className="rd-menu-img"><InlineImage address={r.path} /></div> : null}
-      <button type="button" role="menuitem" onClick={() => void open()}>Open on computer</button>
-      {onView && r.kind === "file" ? (
-        <button type="button" role="menuitem" onClick={() => { onView(r.rel, r.line, { x: at.left, y: at.bottom + 4 }); onClose(); }}>View in editor</button>
+      <button type="button" role="menuitem" disabled={!!away} title={away ? `It's on ${away}, not this computer` : undefined}
+        onClick={() => void open()}>Open on computer</button>
+      {onView && view ? (
+        <button type="button" role="menuitem" onClick={() => { onView(view.path, r.line, { x: at.left, y: at.bottom + 4 }, view.project); onClose(); }}>View in editor</button>
       ) : null}
       <button type="button" role="menuitem" onClick={() => { void navigator.clipboard?.writeText(r.path ?? r.rel); onClose(); }}>Copy path</button>
       {said ? <div className="rd-menu-said" role="status">{said}</div> : null}
@@ -109,8 +124,11 @@ export function FileRef({ address, md, onView, link, children }: {
   if (!r || (r.kind === "ambiguous" && !onView)) return <>{children}</>;
   const press = (el: HTMLElement) => {
     const box = el.getBoundingClientRect();
+    const view = viewable(r);
     // Two files could be meant: the editor's picker already asks which.
     if (r.kind === "ambiguous") onView?.(address.replace(/(:\d+){1,2}$/, ""), r.line, { x: box.left, y: box.bottom + 4 });
+    // A chat on another machine has no "open on computer": a file opens in the editor at once.
+    else if (onView && view && refMachine(session)) onView(view.path, r.line, { x: box.left, y: box.bottom + 4 }, view.project);
     else setAt(box);
   };
   const click = (e: MouseEvent<HTMLElement>) => {

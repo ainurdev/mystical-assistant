@@ -1,7 +1,8 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { code, main, queryClient, reread } from "../lib/queries";
-import { Blocks, Brain, Bug, ChevronDown, ChevronRight, ChevronsRight, DraftingCompass, Feather, Flame, Gauge, GitMerge, Hammer, Hand, Lock, Merge, MessageCircleQuestionMark, Paperclip, Pause, Pin, Play, RotateCcw, Route as RouteIcon, Scissors, Settings, ShieldHalf, SkipForward, SlidersHorizontal, Square, TriangleAlert, UserRound, Users, Zap, type LucideIcon } from "lucide-react";
+import { Blocks, Brain, Bug, ChevronDown, ChevronRight, ChevronsRight, DraftingCompass, Feather, Flame, Gauge, GitMerge, Hammer, Hand, Lock, Merge, MessageCircleQuestionMark, Monitor, Paperclip, Pause, Pin, Play, RotateCcw, Route as RouteIcon, Scissors, Settings, SkipForward, SlidersHorizontal, Square, TriangleAlert, UserRound, Users, Zap, type LucideIcon } from "lucide-react";
+import { ModeIcon } from "./ui/ModeIcon";
 import { api, type AccountInfo, type FlowChange, type FlowSetting, type FlowSettings, type FlowStep, type EffortLevel, type GitStatus, type GraphState, type ModelId, type Route, type SlashCommand, type UsageInfo } from "../api";
 import { KINDS, KIND_ORDER, boldShows, kindFacts, nextKind, presetFor, sendPlan, shownKind, type Fact, type KindId, type KindPick, type KindRun, type LastCheck } from "../lib/kinds";
 import { chipWindow, deadLogin, loginSlot, loginWindows, modelName, modelRows, type Window } from "../models";
@@ -37,7 +38,8 @@ import { HelpersRow } from "./HelpersRow";
 import { rankProfiles, skillQuery, STEER_SOFT_WORDS, type Caps, type HelperConfig } from "../lib/multi";
 import { multi as multiApi } from "../lib/multistore";
 import { chatImagesInline, uploadChatImage, useChatImages } from "../lib/chatimages";
-import { isInlineImage } from "../lib/embeds";
+import { imageSrc, isInlineImage } from "../lib/embeds";
+import { lendImage, probeImage } from "../lib/imageprobe";
 import { keyAttrs, SHORTCUTS } from "../lib/shortcuts";
 import { styleName, styleRows, useStyles } from "../lib/styles";
 
@@ -729,7 +731,16 @@ export function Composer({
   draft, onDraft, images, onImages, contextTokens, contextWindow, onModel, onEffort, onSend, onSteer, onStop, onCompact, autocompact, onAutocompact,
   queued, onCancelQueued, onEjectQueued, onSteerQueued, project, onOpenMap, paused, onTogglePause, pills, fileSink, placeholder,
   dock, ask, bg = 0, onAccounts, routing, routeCtx, helper, onRouteFresh, flowQueued, smartZone, flowChip, runningFlow = null, designPack, onFlow, multi, git, lastCheck, words,
+  node = "", nodes, onNode, secondary = false,
 }: {
+  /** A chat in a split pane other than the one you work in (ChatPane): it doesn't take the
+   *  focus when it mounts, nor the window's typed letters or ask:focus — the main composer does. */
+  secondary?: boolean;
+  /** The machine this chat's next turn runs on ("" = this one; bridge/node_run.py), the
+   *  machines that have its project (this one first), and the pick. Fewer than two: no row. */
+  node?: string;
+  nodes?: { id: string; label: string; offline?: boolean }[];
+  onNode?: (id: string) => void;
   /** The chat's code-like words, newest first, for completing as you type (lib/completewords). */
   words?: string[];
   /** Multi-agent chats (ComposerMulti). */
@@ -853,14 +864,14 @@ export function Composer({
   const setImages = (next: (files: string[]) => string[]) => { if (sessionId) onImages(sessionId, next); };
   const [zoom, setZoom] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [openDrop, setOpenDrop] = useState<"" | "profile" | "model" | "effort" | "style" | "mode" | "pony" | "verbs" | "preset" | "plus" | "queued" | "fits" | "helpers" | "flow" | "flows" | "ctx">("");
+  const [openDrop, setOpenDrop] = useState<"" | "profile" | "model" | "effort" | "style" | "mode" | "pony" | "verbs" | "preset" | "plus" | "queued" | "fits" | "helpers" | "flow" | "flows" | "ctx" | "node">("");
   // NOW|NEXT (B · DECK): what Enter does with the text while a turn runs. Alt+Enter does the other.
   const [enterMode, setEnterMode] = useState<EnterMode>("next");
   // NOW is picked for one turn: the next turn, or another session, starts back on NEXT.
   useEffect(() => { if (!running) setEnterMode("next"); }, [running, sessionId]);
   // PRESET's model or mode list, open inside it; and where it hangs: above the card and its tabs, its
   // right edge on the preset segment's (measured as it opens; index.css keeps it inside the card).
-  const [ppList, setPpList] = useState<"" | "model" | "mode" | "style" | "jump">("");
+  const [ppList, setPpList] = useState<"" | "model" | "mode" | "style" | "jump" | "node">("");
   // The STYLE picker's list for this session's folder, reloaded as a picker opens.
   const [styles, reloadStyles] = useStyles(sessionId);
   const [ppAt, setPpAt] = useState(0);
@@ -916,14 +927,16 @@ export function Composer({
   }, [injectNonce]);
 
   useEffect(() => {
+    if (secondary) return;
     const f = () => taRef.current?.focus();
     window.addEventListener("ask:focus", f);
     return () => window.removeEventListener("ask:focus", f);
-  }, []);
+  }, [secondary]);
 
   // A letter typed with nothing else to take it (App): it starts your message
   // here. The first composer to answer takes it, so two on screen don't both type.
   useEffect(() => {
+    if (secondary) return;
     const f = (e: Event) => {
       if (e.defaultPrevented || !taRef.current) return;
       e.preventDefault();
@@ -931,12 +944,12 @@ export function Composer({
     };
     window.addEventListener("hud:type", f);
     return () => window.removeEventListener("hud:type", f);
-  }, []);
+  }, [secondary]);
 
   // Focus the command line whenever a session is opened or switched (and on
   // first mount) so you can start typing immediately without clicking in.
   useEffect(() => {
-    taRef.current?.focus();
+    if (!secondary) taRef.current?.focus();
     setEmbedErr(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
@@ -1346,26 +1359,30 @@ export function Composer({
     if (e.key === "ArrowUp") return step(-1);
   }
 
-  /** An image going in the text: saved now, its markdown landing where it was pasted.
-   *  They upload at once but land in the order they came, whichever answers first. A
-   *  failure says why and puts nothing in. */
+  /** An image going in the text: shown where it was pasted at once (its own bytes, dimmed),
+   *  saved in the background, and its markdown landing there when the save answers. They
+   *  upload at once but land in the order they came, whichever answers first. The chat's
+   *  files may be on another machine (lib/machine routes the upload there), so a save can
+   *  be slow or fail: a failed one goes in as an attachment, saying why, never lost. */
   function embedFile(f: File) {
-    const id = taRef.current?.holdSpot();
-    if (id == null) return;
+    const local = URL.createObjectURL(f);
+    const id = taRef.current?.holdSpot(local);
+    if (id == null) { URL.revokeObjectURL(local); return; }
     const session = sessionId;
     const scope = { session, project };
     setEmbedErr(null);
     uploadsRef.current++;
     setUploads(uploadsRef.current);
-    const saved = new Promise<string>((resolve, reject) => {
+    const data = new Promise<string>((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(r.result as string);
       r.onerror = () => reject(new Error("Couldn't read that image."));
       r.readAsDataURL(f);
-    }).then((data) => uploadChatImage(data, scope));
+    });
+    const saved = data.then((d) => uploadChatImage(d, scope));
     const before = uploadOrder.current;
-    uploadOrder.current = saved.then((r) => ({ md: r.markdown, err: null as string | null }),
-      (e: Error) => ({ md: null, err: e.message || "The image didn't save." }))
+    uploadOrder.current = saved.then((r) => ({ md: r.markdown, path: r.path, err: null as string | null }),
+      (e: Error) => ({ md: null, path: null, err: e.message || "The image didn't save." }))
       .then(async (out) => {
         await before;
         // The box holds another chat's draft now: this one's text isn't there to go into.
@@ -1374,8 +1391,20 @@ export function Composer({
           setEmbedErr(out.err ?? "The chat changed before the image went in. It's saved in the project's .mystical/images.");
         } else if (out.md === null) {
           taRef.current?.dropSpot(id);
-          setEmbedErr(out.err);
+          // Still sent, as an attachment: the bytes are here even if the save wasn't.
+          const d = await data.catch(() => null);
+          if (d && session) {
+            onImages(session, (prev) => [...prev, withName(d, f.name)]);
+            setEmbedErr(`${out.err} It's attached instead.`);
+          } else setEmbedErr(out.err);
         } else {
+          // The saved copy draws from the bytes already here, so nothing flashes or waits
+          // on a read from the chat's machine (lib/imageprobe lendImage).
+          const url = out.path ? imageSrc(out.path, scope) : null;
+          if (url) {
+            const s = await probeImage(local);
+            lendImage(url, local, s.state === "ok" ? s.width : 0, s.state === "ok" ? s.height : 0);
+          }
           taRef.current?.fillSpot(id, out.md);
         }
         uploadsRef.current--;
@@ -1558,8 +1587,10 @@ export function Composer({
   const pickProfileRow = (id: string) => {
     const p = profiles?.find((x) => x.id === id);
     const dead = p ? deadLogin(accounts, p.agent, p.account) : null;
-    if (id === NEW_PROFILE) openSettings("aimgmt", "new");
-    else if (dead !== null) openSettings("aimgmt", String(dead));
+    // A chat on a paired node lists that node's profiles: a new one, or its expired login's
+    // sign-in, is made on that machine (SETTINGS opens on it).
+    if (id === NEW_PROFILE) openSettings("aimgmt", "new", node || undefined);
+    else if (dead !== null) openSettings("aimgmt", String(dead), node || undefined);
     else if (id !== profile) onProfile(id);
     setOpenDrop("");
   };
@@ -2203,11 +2234,24 @@ export function Composer({
       </div>
     );
   };
+  // DEVICE: where the next turn runs. First, because the machine decides the rest: its logins
+  // are the models there are.
+  const nodeRows: DropOption<string>[] = (nodes ?? []).map((n) => ({ id: n.id, label: n.label, tag: n.offline ? "OFFLINE" : undefined }));
+  const nodeOn = (nodes?.length ?? 0) > 1 && !!onNode;
+  const nodeLabel = nodes?.find((n) => n.id === node)?.label ?? (node ? "another machine" : "this machine");
+  const preNode = nodeOn && (
+    <div className="pb-pr"><b>Device</b>
+      <Drop<string> label="DEVICE" className="pb-sel" value={node} fallback={{ id: node, label: nodeLabel }} options={nodeRows}
+        open={ppList === "node"} onToggle={() => setPpList((l) => (l === "node" ? "" : "node"))}
+        onPick={(v) => { if (v !== node) onNode!(v); setPpList(""); }} />
+    </div>
+  );
   const presetPop = openDrop === "preset" && (
     // overflow: the select lists hang out of it (FLINT's popover rule would clip them).
     <div className="pb-pp" role="dialog" aria-label={kind ? `${KINDS[kind].verb}'s preset` : "This session's run"}
       style={{ ["--pp-at" as string]: `${ppAt}px`, overflow: "visible" }}>
       <h4><PreGlyph size={10} strokeWidth={2.2} aria-hidden />{kind ? `${KINDS[kind].verb} preset` : "This session"}<span>{kind ? "for this session" : "prompts with no kind"}</span></h4>
+      {!kind && preNode}
       {modelOpts.length > 0 && preSel("model", "Model", modelOpts, preModel)}
       {permOpts.length > 0 && preSel("perm", "Mode", permOpts, pre.perm ? optLabel(permOpts, pre.perm) ?? modeRow(pre.perm).label : "Session")}
       {preEffs.length > 0 && preSeg("effort", "Effort", preEffs)}
@@ -2226,7 +2270,7 @@ export function Composer({
   );
   const presetBtn = (
     <button type="button" className="pb-run" aria-haspopup="dialog" aria-expanded={openDrop === "preset"}
-      title={`${kind ? `${KINDS[kind].verb}'s preset` : "This session's picks"}: ${[preModel, preRest].filter(Boolean).join(" · ")}`}
+      title={`${kind ? `${KINDS[kind].verb}'s preset` : "This session's picks"}: ${[preModel, preRest, nodeOn && `on ${nodeLabel}`].filter(Boolean).join(" · ")}`}
       onClick={(e) => {
         setPpAt(e.currentTarget.closest(".pb-card")!.getBoundingClientRect().right - e.currentTarget.getBoundingClientRect().right);
         setOpenDrop((d) => (d === "preset" ? "" : "preset"));
@@ -2234,6 +2278,7 @@ export function Composer({
       <PreGlyph size={12} strokeWidth={kind ? 2 : 1.8} aria-hidden />
       <b>{preModel}</b>
       {preRest && <span>· {preRest}</span>}
+      {nodeOn && <span className="pb-node" data-remote={node ? "" : undefined}>· <Monitor size={11} strokeWidth={1.8} aria-hidden /><em>{nodeLabel}</em></span>}
       <i aria-hidden>▾</i>
     </button>
   );
@@ -2411,6 +2456,12 @@ export function Composer({
         <div className="ctrl-row">
           <div className="ctrl-set">
             {profileDrop(false)}
+            {nodeOn && (
+              <Drop<string> label="DEVICE" code={<Monitor size={12} />} value={node} options={nodeRows}
+                fallback={{ id: node, label: nodeLabel }} open={openDrop === "node"}
+                onToggle={() => setOpenDrop((d) => (d === "node" ? "" : "node"))}
+                onPick={(id) => { if (id !== node) onNode!(id); setOpenDrop(""); }} />
+            )}
             {modelOpts.length > 0 && (
               <Drop label="MODEL" code={<Brain size={12} />} value={model} options={modelOpts} fallback={agentPick ? { id: model, label: model || "AGENT DEFAULT" } : undefined}
                 open={openDrop === "model"} dot={own("model")}
@@ -2430,7 +2481,7 @@ export function Composer({
                 onPick={(id) => { onStyle(id); setOpenDrop(""); }} />
             )}
             {permOpts.length > 0 && (
-              <Drop label="MODE" code={<ShieldHalf size={12} />} value={perm} options={permOpts} fallback={modeRow(perm)} open={openDrop === "mode"} minWidth={104} dot={own("permission_mode")}
+              <Drop label="MODE" code={<ModeIcon mode={perm} />} value={perm} options={permOpts} fallback={modeRow(perm)} open={openDrop === "mode"} minWidth={104} dot={own("permission_mode")}
                 onToggle={() => setOpenDrop((d) => (d === "mode" ? "" : "mode"))}
                 onPick={(id) => { onPerm(id); setOpenDrop(""); }} />
             )}

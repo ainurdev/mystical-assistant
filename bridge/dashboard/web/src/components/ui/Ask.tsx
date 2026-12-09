@@ -12,7 +12,9 @@ type Ask = {
   value: string;
   ok: string;
   danger: boolean;
-  done: (v: boolean | string | null) => void;
+  /** A box under the question (confirm only); the answer carries whether it was ticked. */
+  check?: { label: string; on: boolean };
+  done: (v: boolean | string | null, checked?: boolean) => void;
 };
 
 let host: ((a: Ask) => void) | null = null;
@@ -20,6 +22,14 @@ let host: ((a: Ask) => void) | null = null;
 export function askConfirm(text: string, { ok = "OK", danger = false }: { ok?: string; danger?: boolean } = {}): Promise<boolean> {
   if (!host) return Promise.resolve(window.confirm(text)); // asked before the HUD mounted
   return new Promise((done) => host?.({ kind: "confirm", text, value: "", ok, danger, done: done as Ask["done"] }));
+}
+
+/** askConfirm with one box under the question, e.g. ARCHIVE SESSION's
+ *  "Remove its worktree too". `checked` is what the box said when OK was pressed. */
+export function askConfirmCheck(text: string, check: { label: string; on: boolean }, { ok = "OK", danger = false }: { ok?: string; danger?: boolean } = {}): Promise<{ ok: boolean; checked: boolean }> {
+  if (!host) return Promise.resolve({ ok: window.confirm(text), checked: check.on });
+  return new Promise((done) => host?.({ kind: "confirm", text, value: "", ok, danger, check,
+    done: (v, checked) => done({ ok: v === true, checked: v === true && !!checked }) }));
 }
 
 export function askPrompt(text: string, value = "", ok = "OK"): Promise<string | null> {
@@ -30,16 +40,17 @@ export function askPrompt(text: string, value = "", ok = "OK"): Promise<string |
 export function AskDialog() {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [val, setVal] = useState("");
+  const [ticked, setTicked] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    host = (a) => { setVal(a.value); setAsk(a); };
+    host = (a) => { setVal(a.value); setTicked(!!a.check?.on); setAsk(a); };
     return () => { host = null; };
   }, []);
   useEffect(() => { if (ask?.kind === "prompt") input.current?.select(); }, [ask]);
 
   if (!ask) return null;
-  const close = (v: boolean | string | null) => { ask.done(v); setAsk(null); };
+  const close = (v: boolean | string | null) => { ask.done(v, ticked); setAsk(null); };
   const accept = () => close(ask.kind === "prompt" ? val : true);
   const cancel = () => close(ask.kind === "prompt" ? null : false);
   // The question is the title; whatever follows its last "? " explains it.
@@ -60,6 +71,12 @@ export function AskDialog() {
             <input ref={input} autoFocus value={val} onChange={(e) => setVal(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); accept(); } }}
               style={{ appearance: "none", width: "100%", border: "1px solid color-mix(in srgb, var(--acc) 30%, transparent)", background: "color-mix(in srgb, var(--panel3) 60%, transparent)", color: "var(--txb)", fontFamily: "inherit", fontSize: "var(--t125)", padding: "8px 11px", outline: "none" }} />
+          )}
+          {ask.kind === "confirm" && ask.check && (
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "var(--t12)", color: "var(--txb)", cursor: "pointer" }}>
+              <input type="checkbox" checked={ticked} onChange={(e) => setTicked(e.target.checked)} style={{ accentColor: "var(--acc)", margin: 0 }} />
+              {ask.check.label}
+            </label>
           )}
           {/* Enter presses whichever button has the focus; on a destructive ask that's Cancel. */}
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 9 }}>

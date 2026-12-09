@@ -24,7 +24,7 @@ from bridge import (accounts, agent_caps, agents, browser, channel, config, devs
                     git, github, goals, multi_api,
                     httpgz, integrations, models, native, outputstyles, profiles, project_config,
                     projectmarks, relevance, reports, runner, state, store, transcript_jsonl,
-                    transcript_page, usage)
+                    transcript_page, usage, workspaces)
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web", "dist")
 
@@ -214,6 +214,24 @@ def _multi_brief(s: dict, run: dict) -> dict:
             "member": store.parse_member(s.get("member"))}
 
 
+from bridge import node_run as _node_run  # noqa: E402 — beside its one use
+
+
+def _node_brief(s: dict) -> dict:
+    nid, path = _node_run.remote_of(s)
+    rsid = _node_run.meta(s)["remote"].get(nid)
+    return {"node_project": path, **({"node_session": rsid} if rsid else {}),
+            # Its profile there (the node's id; "" = the node's default).
+            "node_profile": _node_run.node_profile(s, nid)}
+
+
+def _mirror_brief(s: dict) -> dict:
+    node = s["origin"][len("mirror:"):]
+    m = _node_run.meta(s)
+    return {"node": node, "origin": (m.get("mirror") or {}).get("origin"),
+            "project": m["project"].get(node) or ""}
+
+
 def _session_brief(s: dict, default_tools: "list | None" = None, gone=None) -> dict:
     # A list passes default_tools, read once: per session it was a SQLite connection each.
     # And its browser.gone, which looks at each project's folder once.
@@ -233,7 +251,18 @@ def _session_brief(s: dict, default_tools: "list | None" = None, gone=None) -> d
     run = profiles.brief(s, default_tools)
     return {"id": s["id"], "title": s["title"], "project": s["project"],
             # Its project's folder is gone (moved, renamed, deleted): MOVE TO PROJECT puts it in one of yours.
-            "missing": (gone or browser.gone)(s["project"]),
+            "missing": False if str(s["project"] or "").startswith("@") else (gone or browser.gone)(s["project"]),
+            # The paired node its next turn runs on ("" = this machine; bridge/node_run.py).
+            "node": _node_run.current(s) if s.get("node") else "",
+            # Its project's path on that node, and its own session there: where its
+            # files, git and docs are, for the right sidebar (web lib/machine.ts). Only
+            # while it runs on one; no session there before its first turn there.
+            **(_node_brief(s) if s.get("node") and _node_run.current(s) else {}),
+            # Another machine's chat listed here (bridge/node_mirror.py): that machine,
+            # the origin it has there (a Rivendell job, an automation) and its project
+            # there, for the lists: grouped and named the way that machine does.
+            **({"mirror": _mirror_brief(s)}
+               if str(s.get("origin") or "").startswith("mirror:") else {}),
             "created": s.get("created"), "updated": s["updated"], "archived": s["archived"],
             "asked": s.get("asked"),           # its last prompt's time; None before the first
             "origin": s.get("origin"), "cwd": cwd,
@@ -578,7 +607,10 @@ class Handler(BaseHTTPRequestHandler):
         if not browser.within_base(cur) or not os.path.isdir(cur):
             cur = config.BASE_PATH
         real = os.path.realpath(cur)
-        projects = browser.list_projects()
+        # A folder ruled Hidden (bridge/workspaces.py) lists nowhere, here included.
+        wsd = workspaces.listing()
+        projects = [p for p in browser.list_projects()
+                    if workspaces.resolve(p, workspaces.project_folder(p), wsd) != workspaces.HIDDEN]
         self._json({
             "rel": browser.rel(cur),
             "at_base": real == config.BASE_PATH,
@@ -730,6 +762,8 @@ class Handler(BaseHTTPRequestHandler):
         exists, gone = functools.cache(browser.project_exists), functools.cache(browser.gone)
         rows = [r for r in rows if integrations.is_plugin_origin(r.get("origin"))
                 or exists(r["project"]) or gone(r["project"])]
+        wsd = workspaces.listing()          # a folder ruled Hidden lists nowhere
+        rows = [r for r in rows if workspaces.row_workspace(r, wsd) != workspaces.HIDDEN]
         dt = store.default_disabled_tools()
         self._json({"sessions": [_session_brief(s, dt, gone) for s in rows]})
 
@@ -817,7 +851,9 @@ class Handler(BaseHTTPRequestHandler):
         s = self._owned_session(chat_id, (body.get("session_id") or "").strip())
         if not s:
             return self._json({"error": "not found"}, 404)
-        out, code = profiles.bind(s, body.get("profile_id"), str(body.get("scope") or "whole"))
+        # A chat on a paired node picks among that node's profiles (node_run.bind_profile).
+        out, code = _node_run.bind_profile(s, body.get("profile_id")) or \
+            profiles.bind(s, body.get("profile_id"), str(body.get("scope") or "whole"))
         if code == 200:
             out["session"] = _session_brief(store.get_session(s["id"]))
         self._json(out, code)

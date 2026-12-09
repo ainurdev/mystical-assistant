@@ -47,6 +47,18 @@ def recover(*, run=None, notify=None) -> int:
         sid = t["session_id"]
         if sid in resumed_sessions:
             continue                                  # one in-flight turn per session
+        if (t["runtime"] or "").startswith("node:"):
+            # A turn another machine ran for this chat (bridge/node_run.py): it may
+            # still be running there, and resuming it would send that node CONTINUED
+            # as a prompt. The claim above marked it an error; the next turn there
+            # resumes the node's own session and sees what it did.
+            continue
+        if str((store.get_session(sid) or {}).get("origin") or "").startswith("node:"):
+            # The other side of that: a turn a paired device sent here. The device
+            # follows that job and no other (it read this restart as its turn's end),
+            # so a resume would run unseen there, hold the chat's slot against its next
+            # prompt and ping this machine's Telegram (runner._maybe_auto_resume, the same rule).
+            continue
         agent = (t["runtime"] or "").startswith("acp:")
         if not (t["agent_session_id"] if agent else t["claude_session_id"]):
             continue                                  # died before init — nothing to resume

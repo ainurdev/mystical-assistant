@@ -43,7 +43,9 @@ Everything here is best-effort at the runner's edges: nothing may raise into a t
 Messages persist in the DB, so a restart loses none (resume_pending at boot), and a helper
 cut off by one resumes like any turn does (bridge/recovery.py).
 
-Not built: an agent starting helpers on a teammate's machine, and helpers of helpers.
+A helper can also run on another of the owner's machines (spawn_on_node, bridge/node_helpers.py):
+the same member session, its turns run there. Not built: helpers on a teammate's machine, and
+helpers of helpers.
 ponytail: archiving a chat leaves an unmerged writer's copy on disk (it can hold the only copy
 of that work). It stays in the WORKTREES tab until removed there; sweep on delete if it piles up.
 """
@@ -210,13 +212,17 @@ def _load_problem(chat: dict, agent: str, account: str, adding: int = 1) -> "str
     cfg = config_for(chat)
     members = store.members_of(chat["id"])
     busy = [m for m in members if _running(m["id"])]
+    # Each says the limit, what runs and what was asked: "already runs 0, the most it may carry"
+    # once read as a limit of 0 when the call asked for 4 at once against a limit of 3.
     if len(busy) + adding > cfg["max_agents"]:
-        return (f"This chat allows {cfg['max_agents']} agents at once and {len(busy)} are running. "
-                "Wait for one to finish, or ask the user to raise the limit in the model picker.")
+        return (f"This chat allows {cfg['max_agents']} agent{'' if cfg['max_agents'] == 1 else 's'} at once; {len(busy)} running, and this "
+                f"asks for {adding} more. Start fewer at a time, wait for one to finish, or ask the "
+                "user to raise the limit in the model picker.")
     same = [m for m in busy if _agent_account(m, None) == (agent, account)]
     if len(same) + adding > cfg["per_account"]:
-        return (f"{handoff.label(agent)} on this account already runs {len(same)} helpers, the most "
-                "one login may carry here. Use another profile, or wait.")
+        return (f"{handoff.label(agent)} on this account may run {cfg['per_account']} helper{'' if cfg['per_account'] == 1 else 's'} at once; "
+                f"{len(same)} running, and this asks for {adding} more. Start fewer at a time, use "
+                "another profile for the rest, or ask the user to raise the limit in the model picker.")
     return None
 
 
@@ -659,6 +665,10 @@ def _helper_turn_ended(job, s: dict, chat: dict) -> None:
             body += (f"\n\nIt changed files in its own copy ({stat}). Review with review_helper_changes, "
                      "then merge_helper_changes, which applies them to your folder as uncommitted "
                      "changes, or discard_helper_changes.")
+    if m.get("node_rel") and state == "done":
+        body += (f"\n\nIt worked in its own copy on {m.get('node_name')}. Review with review_helper_changes, "
+                 "then merge_helper_changes, which brings them here and applies them to your folder as "
+                 "uncommitted changes, or discard_helper_changes.")
     post(chat, name, MAIN, "result", body, meta={"state": state, "session_id": s["id"]})
 
 
@@ -728,6 +738,9 @@ def changes(chat: dict, name: str) -> str:
     s, m = _member_by_name(chat, name)
     if s is None:
         return f'No helper is called "{name}".'
+    if m.get("node"):
+        from bridge import node_helpers
+        return node_helpers.changes(chat, s, m)
     copy = m.get("copy")
     if not copy:
         return f"{name} is read only, so it has no changes."
@@ -751,6 +764,9 @@ def merge(chat: dict, name: str) -> str:
     s, m = _member_by_name(chat, name)
     if s is None:
         return f'No helper is called "{name}".'
+    if m.get("node") and not m.get("merged"):
+        from bridge import node_helpers
+        return node_helpers.merge(chat, s, m)
     copy = m.get("copy")
     if not copy or not os.path.isdir(copy.get("path") or ""):
         return f"{name} has no copy to merge (state: {m.get('state')})."
@@ -805,6 +821,9 @@ def discard(chat: dict, name: str) -> str:
     s, m = _member_by_name(chat, name)
     if s is None:
         return f'No helper is called "{name}".'
+    if m.get("node"):
+        from bridge import node_helpers
+        return node_helpers.discard(chat, s, m)
     if _running(s["id"]):
         return f"{name} is still working. Stop it first."
     copy = m.get("copy")

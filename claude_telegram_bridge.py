@@ -45,11 +45,11 @@ import signal
 import sys
 
 from bridge import (acp_setup, automations, config, devserver, dream, envsettings, landing, limits,
-                    native_activity, notices, onboard, profiles, pubsub, queue_manager, recovery,
+                    native_activity, notices, onboard, profiles, pubsub, queue_manager, rebase, recovery,
                     report, reports, rivendell, run_api, runner, selfupdate, state, store,
-                    tgboard, tgtopics, tickets, toolsets, tunnel, whatsnew)
+                    tgboard, tghold, tgtopics, tickets, toolsets, tunnel, whatsnew)
 from bridge.dispatch import handle_callback, menu, on_message, on_stop
-from bridge.telegram import get_updates, set_commands, tg
+from bridge.telegram import send, set_commands, tg
 
 
 def _setup_miniapp():
@@ -75,10 +75,29 @@ def _setup_miniapp():
         return
     state.miniapp_url = url
     state.miniapp_tunnel_proc = proc
-    for chat in config.ALLOWED_CHAT_IDS:
-        tg("setChatMenuButton", chat_id=chat, menu_button=json.dumps(
-            {"type": "web_app", "text": "🛠 Open Panel", "web_app": {"url": url}}))
     print(f"Mini App live: {url}")
+
+
+def _on_hold(note: str):
+    """This machine answers the bot from here on (bridge/tghold.py): who it is, the "/"
+    menu, the chats' panel button on this machine's Mini App, and the note, if any."""
+    if not config.ALLOWED_CHAT_IDS:
+        return
+    me = tg("getMe")
+    if me:
+        print(f"Bridge online as @{me.get('username')}  base={config.BASE_PATH}")
+        onboard.ensure_profile(config.TOKEN)   # picture + description, if still blank
+        tgtopics.boot(me)              # a thread per session, when BotFather has topics on
+        set_commands(menu())           # the "/" menu, from /help
+    else:
+        print("⚠️  Telegram unreachable — check token/network; "
+              "retrying via long-poll.", file=sys.stderr)
+    for chat in config.ALLOWED_CHAT_IDS:
+        if state.miniapp_url:
+            tg("setChatMenuButton", chat_id=chat, menu_button=json.dumps(
+                {"type": "web_app", "text": "🛠 Open Panel", "web_app": {"url": state.miniapp_url}}))
+        if note:
+            send(chat, note)
 
 
 def _setup_dashboard():
@@ -124,6 +143,8 @@ def _shutdown():
     # RESTART overlay stops getting answers from this dying process.
     # Unconditional, like start(): PLUGINS-tab instances run without RIVENDELL_ENABLE.
     rivendell.stop()
+    from bridge import node_peer
+    node_peer.stop()
     if config.MINIAPP_ENABLE:
         from bridge.miniapp import server as miniapp
         miniapp.stop()
@@ -142,6 +163,7 @@ def _shutdown():
     native_activity.stop()
     devserver.stop_all()      # every registered dev server, not just the primary
     landing.stop()
+    tghold.stop()             # whether this machine held the bot, for a quick restart to keep it
     pubsub.shutdown()
     if state.miniapp_tunnel_proc and state.miniapp_tunnel_proc.poll() is None:
         state.miniapp_tunnel_proc.terminate()
@@ -153,6 +175,15 @@ def main():
     # Before anything reads config: the SYSTEM tab's saved settings go on top of
     # what .env said, so the checks below and every server started here see them.
     envsettings.apply()
+    from bridge import node_trust
+    if node_trust.telegram_off() and config.TOKEN:
+        # `mystical setup` said no Telegram on this machine (a node another machine
+        # drives): no bot, and so no Mini App and its public tunnel either.
+        config.TOKEN = ""
+        print("Telegram is off on this machine (mystical setup): no bot, no Mini App.")
+    if config.TOKEN:
+        # Before anything below can send: a machine standing by sends nothing.
+        tghold.boot(_on_hold)
     selfupdate.boot()              # the tree this process runs: what the rail's ⟳ diffs against
     reports.boot()                 # a team install's crashes to Sentry; the gate holds until the next start
     if not os.path.isdir(config.BASE_PATH):
@@ -160,6 +191,8 @@ def main():
     signal.signal(signal.SIGINT, _on_stop_signal)
     signal.signal(signal.SIGTERM, _on_stop_signal)   # bare `kill` now shuts down cleanly too
     store.init()
+    if moved := rebase.boot():     # BASE_PATH changed: stored project keys follow their folders
+        print(f"Projects folder moved {moved['old']} → {moved['new']}: {moved['sessions']} sessions re-keyed.")
     reports.phase("store")
     profiles.seed_defaults()       # one profile per login, the first boot only
     # Discovery mode exists to learn a chat id off an incoming message; with no
@@ -187,6 +220,8 @@ def main():
         _setup_dashboard()
         _setup_miniapp()
         _setup_landing()
+        from bridge import node_peer
+        node_peer.start()              # the node port, when `mystical setup` opened one (bridge/node_peer.py)
         reports.phase("servers listening")   # the last, the first session list, sends start-up: bridge
         native_activity.start()        # tail live VS Code/terminal sessions
         resumed = recovery.recover()   # resume turns a restart interrupted (--resume + nudge)
@@ -212,19 +247,13 @@ def main():
         # moment the bridge is up, without waiting for a settings save.
         rivendell.start()              # rivendell-api agent websocket client(s)
         # Telegram LAST: the login launcher blocks on the dashboard port above,
-        # and a cold boot's not-yet-ready network must not gate the window. A
-        # failed getMe is a warning, not an exit — get_updates already retries
-        # until the network comes up, and the dashboard works either way.
+        # and a cold boot's not-yet-ready network must not gate the window. The
+        # hello (getMe, the menu, the panel button) is _on_hold's, run by the poll
+        # loop once this machine holds the bot; a failed getMe is a warning, not
+        # an exit, and the dashboard works either way.
         if config.TOKEN:
-            me = tg("getMe")
-            if me:
-                print(f"Bridge online as @{me.get('username')}  base={config.BASE_PATH}")
-                onboard.ensure_profile(config.TOKEN)   # picture + description, if still blank
-                tgtopics.boot(me)              # a thread per session, when BotFather has topics on
-                set_commands(menu())           # the "/" menu, from /help
-            else:
-                print("⚠️  Telegram unreachable at start — check token/network; "
-                      "retrying via long-poll.", file=sys.stderr)
+            if tghold.status()["role"] != tghold.HOLDING:
+                print("Telegram: another machine shared this bot; looking whether it answers it now…")
         else:
             print(f"Bridge online — dashboard only, no Telegram  base={config.BASE_PATH}")
 
@@ -233,7 +262,7 @@ def main():
         while not config.TOKEN:
             signal.pause()     # dashboard-only: nothing to poll, wait for the stop signal
         while True:
-            for upd in get_updates(offset):
+            for upd in tghold.updates(offset):
                 offset = upd["update_id"] + 1
                 try:
                     if "callback_query" in upd:

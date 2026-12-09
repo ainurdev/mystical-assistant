@@ -283,7 +283,7 @@ before it changes anything, and a second pass only asks for what's still missing
    `/newbot` → paste the token. Setup checks the token against Telegram and
    prints your bot's `t.me` link, so a typo fails here instead of at first run.
    A new token also gets the mystical logo set as the bot's profile picture.
-2. **Projects root.** The folder your repos live in (default `~/projects`).
+2. **Projects root.** The folder Mystical finds your repos under (default: your home folder, so it sees every repo you have; pick a narrower one to limit it). Change it later and your sessions, project settings and workspaces follow (`bridge/rebase.py`).
 3. **Permission posture.** Whether sessions you start from the dashboard or phone
    ask before running commands (default) or run with full autonomy. There is no
    silent default: it decides what Claude may do on your machine unwatched.
@@ -595,6 +595,17 @@ Not yet. Remote control today goes through Telegram: the bot for quick prompts, 
 Mini App for the full panel. The dashboard never leaves localhost by design. A
 signed-in web surface you can reach from anywhere is the plan; until it lands,
 off-machine access means Telegram.
+
+</details>
+
+<details>
+<summary><b>Can two of my machines share one bot?</b></summary>
+
+Yes. Telegram hands a bot's messages to one machine at a time, so one answers and
+the other stands by: it sends nothing to Telegram, and takes over within about a
+minute once the first goes quiet (asleep, off or offline), saying so in the chat.
+`/machine` in Telegram, or System ▸ Telegram in the dashboard, moves it on purpose.
+Both machines need a Mystical from December 2026 on: an older one keeps the bot to itself.
 
 </details>
 

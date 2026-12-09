@@ -27,6 +27,7 @@ import { dropNoPath, parseFrame, promptLabel } from "../lib/multi";
 import { useMultiOn } from "../lib/multistore";
 import { IncomingNote } from "./MultiRows";
 import { PicTurn, usePic } from "../lib/nav";
+import { inTerminal } from "../lib/shortcuts";
 
 /** The virtualizer's window plus the last row: a running turn's WORK zone feeds the live row
  *  (LiveRow), which has to keep going while you read an older turn. Module scope: the
@@ -527,6 +528,7 @@ export function Transcript({
   useEffect(() => { setFullMount(false); }, [sessionKey]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (inTerminal(e.target)) return;   // a shell's Ctrl+F (a character forward)
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
         if (!fullRef.current) flushSync(() => setFullMount(true));
       } else if (e.key === "Escape" && fullRef.current) {

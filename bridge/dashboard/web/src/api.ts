@@ -1,4 +1,7 @@
 import type { DataEv } from "./lib/dataview";
+import { viaNode, type FoundNode, type NodeRemote, type NodesInfo } from "./lib/nodes.ts";
+import { routeFor } from "./lib/machine.ts";
+import type { Tab, TabStrip } from "./lib/maintabs.ts";
 import type { Profile, ProfileWrite } from "./lib/profiles";
 import type { Flow, FlowOption, FlowSet, PastFlow } from "./lib/flowview";
 import type { Caps, HelperConfig, MemberInfo } from "./lib/multi";
@@ -46,6 +49,7 @@ export interface NewProjectBody {
   url?: string;       // clone
   prompt: string;
   confirmed: boolean; // the notices were shown and accepted
+  node?: string;       // made on this paired machine, its chat running there
 }
 /** Something the bridge won't do without a yes: git init in your folder, or working outside the projects folder. */
 export interface NewProjectNote { kind: "init" | "outside"; text: string }
@@ -91,6 +95,21 @@ export interface SessionBrief {
   id: string;
   title: string | null;
   project: string;
+  /** The workspace the bridge resolved for it, or "hidden" (bridge/workspaces.resolve);
+   *  missing from an older bridge. */
+  workspace?: string;
+  // The paired node its next turn runs on ("" = this machine; bridge/node_run.py). Absent from an older bridge.
+  node?: string;
+  // While it runs on a node: its project's path there, and its own session there (the
+  // right sidebar asks that machine, lib/machine). Absent from an older bridge.
+  node_project?: string;
+  node_session?: string;
+  // Its profile on that node (the node's own id; "" = the node's default). Absent from an older bridge.
+  node_profile?: string;
+  // Another machine's chat listed here (bridge/node_mirror.py): that machine's id, the origin
+  // the chat has there, and its project there (it lists the way that machine lists it).
+  // Absent for this machine's own chats and from an older bridge.
+  mirror?: { node: string; origin?: string | null; project?: string };
   // Its project's folder is gone (moved, renamed, deleted): it lists under the project's
   // name, marked, and MOVE TO PROJECT puts it in one of yours. Absent from an older bridge.
   missing?: boolean;
@@ -462,6 +481,8 @@ export interface ProjectsListing {
   self?: string; // the bridge's own checkout, when it sits under BASE_PATH
   roots?: string[]; // folders outside BASE_PATH you allowed (bridge/roots.py); absent on an older bridge
   chats?: string; // the rel chat projects live under
+  base?: string; // the projects folder on disk (lib/projectpath); absent on an older bridge
+  home?: string; // home on disk, what a "~/x" rel is under
 }
 
 /** What a project's tile shows and the colour it wears (bridge/projectmarks.py).
@@ -488,12 +509,29 @@ export interface Workspace { id: string; name: string; image: string | null }
  *  window, the one a new window opens on. `display`: the switch as one button
  *  and a menu, or a row of buttons. */
 export type WorkspaceDisplay = "menu" | "row";
-export interface WorkspaceSet { workspaces: Workspace[]; assign: Record<string, string>; last: string; display: WorkspaceDisplay }
+/** Every project in folder `path` (~-collapsed) lists in workspace `ws`, or nowhere
+ *  when `ws` is "hidden" (bridge/workspaces.py). */
+export interface FolderRule { path: string; ws: string }
+/** `folders`, `projects` (the bridge's answer per discovered project) and `snoozed`
+ *  are missing from an older bridge's answer. */
+export interface WorkspaceSet {
+  workspaces: Workspace[]; assign: Record<string, string>; folders?: FolderRule[];
+  projects?: Record<string, string>; snoozed?: string[]; last: string; display: WorkspaceDisplay;
+}
 /** Where a workspace's picture is served; named by its hash, like a logo. */
-export const workspaceImageUrl = (name: string) => `/local/workspaces/image/${encodeURIComponent(name)}`;
+/** A picture or logo named "@<node>:<name>" is another machine's (lib/surfaces setRemoteProjects,
+ *  lib/workspaces' node sets): served from there through this bridge (node_api.image). */
+const onNode = (name: string, route: string): string | null => {
+  if (!name.startsWith("@")) return null;
+  const i = name.indexOf(":");
+  return i > 1 ? `/local/nodes/${encodeURIComponent(name.slice(1, i))}/image/${route}/${encodeURIComponent(name.slice(i + 1))}` : null;
+};
+export const workspaceImageUrl = (name: string) =>
+  onNode(name, "workspaces/image") ?? `/local/workspaces/image/${encodeURIComponent(name)}`;
 
 /** Where a stored logo is served. Its name is the bytes' hash, so it caches forever. */
-export const projectLogoUrl = (name: string) => `/local/project-mark/logo/${encodeURIComponent(name)}`;
+export const projectLogoUrl = (name: string) =>
+  onNode(name, "project-mark/logo") ?? `/local/project-mark/logo/${encodeURIComponent(name)}`;
 
 /** PICK LOGOS (bridge/projectmarks.pick_all): what each project still on letters got, and which found nothing. */
 export interface PickResult {
@@ -576,6 +614,15 @@ export interface GitCommit {
   ts: number;
   refs: string[]; // decorations: "HEAD -> main", "origin/main", "tag: v1.2"
   subject: string;
+}
+/** One commit told in full (bridge/git.py commit_info): the commit tab's header and files. */
+export interface CommitInfo {
+  ok: boolean;
+  sha?: string; parents?: string[];
+  author?: string; email?: string; ts?: number;
+  committer?: string; cts?: number;
+  refs?: string[]; subject?: string; body?: string;
+  files?: CompareFile[]; add?: number; del?: number;
 }
 export interface GitBadge {
   branch: string;
@@ -1548,6 +1595,22 @@ export interface StartupState {
   profiles?: { dir: string; name: string }[];
   profile?: string | null; // the launcher's pinned profile; null = auto-guess
 }
+/** Which machine answers the Telegram bot when more than one uses its token
+ *  (bridge/tghold.py). `holding`: this one polls and sends. `standby`: another one
+ *  does, and this one sends nothing to Telegram. `checked` false: its first look
+ *  isn't done. `other` is when another machine was last seen polling the bot. */
+export interface TelegramHold {
+  role: "holding" | "standby" | "off";
+  checked: boolean;
+  shared: boolean;
+  since: number;
+  other: number | null;
+  other_lately: boolean;
+  handing: boolean;
+  refused: boolean;
+  webhook: boolean;
+  name: string;
+}
 /** One environment setting, lifted out of .env so it has a switch here. The
  *  value shown is the effective one: a saved override, else what .env said, else
  *  the code default — `source` says which. A secret is returned masked. */
@@ -1727,6 +1790,10 @@ export interface PluginsInfo {
 export type PluginAction =
   | "market/add" | "market/remove" | "install" | "uninstall" | "update" | "enable";
 
+/** A terminal route on this machine, or through the node proxy to a paired one's (bridge/node_api.py). */
+const termRoute = (node: string, path: string) =>
+  node ? `/local/nodes/${encodeURIComponent(node)}/api/${path.slice("/local/".length)}` : path;
+
 export async function req<T>(
   path: string,
   opts: { method?: string; body?: unknown; read?: true } = {},
@@ -1736,20 +1803,26 @@ export async function req<T>(
     headers["Content-Type"] = "application/json";
     headers["X-Dash-Token"] = TOKEN;
   }
-  const res = await fetch(path, {
+  // A project or chat on another machine: its files, git and docs come from there (lib/machine).
+  const to = routeFor(path, opts.body);
+  // Settings ▸ the node switcher: a settings route goes to that node (lib/nodes).
+  const res = await fetch(viaNode(to.path), {
     method: opts.method ?? "GET",
     headers,
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    body: to.body !== undefined ? JSON.stringify(to.body) : undefined,
   });
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
+    let data: unknown;
     try {
-      const d = await res.json();
+      data = await res.json();
+      const d = data as { error?: unknown } | null;
       if (d && typeof d.error === "string") msg = d.error;
     } catch {
       /* ignore */
     }
-    throw new Error(msg);
+    // `status` and `data` ride along for a caller that reads a refusal's body (a 409's current strip, lib/maintabsstore).
+    throw Object.assign(new Error(msg), { status: res.status, data });
   }
   const out = (await res.json()) as T;
   // `read`: a read the bridge answers on POST (lib/queries) changes nothing.
@@ -1833,7 +1906,18 @@ export interface TermInfo {
   created: number;
   alive: boolean;
   venv?: string; // project virtualenv dir this shell starts activated in, if any
+  // TERMINALS (bridge/terminals.py info): absent from a bridge older than the panel.
+  branch?: string;
+  home?: boolean;   // opened in the home folder, not a project's
+  cwd?: string;     // where it started
+  where?: string;   // where its shell is now, ~ for the home folder
+  title?: string;   // what runs in it now (its foreground program), else the shell
+  shell?: string;
+  attached?: number; // windows showing it now
+  by?: string;      // the paired device that opened it; "" for this machine's own
 }
+/** A terminal list, from this machine or a paired one: v 2 once it has TERMINALS. */
+export type TermList = { terminals: TermInfo[]; v?: number };
 
 // graphify knowledge-graph state for a project (Task 8's /local/graph/* endpoints).
 export interface GraphState {
@@ -2066,7 +2150,9 @@ export const api = {
   attachmentUrl: (path: string) =>
     `/local/attachment?path=${encodeURIComponent(path)}`,
   // `branch` instead of `cwd`: the bridge runs it in that branch's worktree.
-  createSession: (project: string, cwd?: string, title?: string, branch?: string) =>
+  // `node`: run its turns on that paired node ("" = here), `node_project` its path there.
+  // Without `node`, the project's "always run on" pick decides (bridge/node_api.py).
+  createSession: (project: string, cwd?: string, title?: string, branch?: string, node?: { node: string; node_project?: string }) =>
     req<{ session: SessionBrief }>("/local/sessions", {
       method: "POST",
       body: {
@@ -2074,8 +2160,15 @@ export const api = {
         ...(cwd ? { cwd } : {}),
         ...(title ? { title } : {}),
         ...(branch ? { branch } : {}),
+        ...(node ? { node: node.node, ...(node.node_project ? { node_project: node.node_project } : {}) } : {}),
       },
     }),
+  // Settings ▸ Nodes (bridge/node_api.py): one action, the page's state back.
+  nodesAction: (body: Record<string, unknown>) =>
+    req<NodesInfo & { found?: FoundNode[]; paired?: NodeRemote; ok?: boolean; node?: string }>("/local/nodes", { method: "POST", body }),
+  // Where this chat's next turn runs: "" = here.
+  setSessionNode: (session_id: string, node: string, node_project?: string) =>
+    req<{ ok: boolean; node: string }>("/local/nodes", { method: "POST", body: { action: "session_node", session_id, node, ...(node_project ? { node_project } : {}) } }),
   // Copy a session's whole transcript into a new one. The copy forks its claude
   // session on first run, so continuing it never appends to the original.
   duplicateSession: (id: string) =>
@@ -2289,6 +2382,9 @@ export const api = {
       method: "POST",
       body: { login, window, profile: profile ?? null },
     }),
+  /** Answer the bot here, or hand it to the machine standing by. */
+  setTelegramHold: (action: "take" | "hand") =>
+    req<TelegramHold>("/local/telegram/hold", { method: "POST", body: { do: action } }),
   /** Recompute in the background; poll nextBoard() until `refreshing` clears. */
   refreshNext: (opts?: { project?: string; kind?: NextKind }) =>
     req<NextBoard & { ok: boolean }>("/local/next", {
@@ -2343,9 +2439,22 @@ export const api = {
       method: "POST",
       body: {},
     }),
-  termWsUrl: (id: string) =>
+  // TERMINALS (the rail): open one in a project's checkout (its branch's worktree) or the home
+  // folder, on this machine or (node) a paired one, through its node port; end one.
+  openTerminal: (node: string, where: { project: string; branch?: string } | { home: true }, cols = 100, rows = 30) =>
+    req<{ id?: string; error?: string; project?: string; branch?: string; home?: boolean; cwd?: string; shell?: string; venv?: string }>(
+      termRoute(node, "/local/terminals"), { method: "POST", body: { ...where, cols, rows } }),
+  killTerminal: (node: string, id: string) =>
+    req<{ ok: boolean; error?: string }>(termRoute(node, `/local/terminals/${encodeURIComponent(id)}/close`), {
+      method: "POST",
+      body: {},
+    }),
+  /** The socket a terminal pane reads (server.py _terminal_ws, bridge/term_stream.py): `node` relays
+   *  it to that machine; replay=1 asks for what it printed so far, between two control frames. */
+  termWsUrl: (id: string, node = "") =>
     `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/local/ws/terminal` +
-    `?id=${encodeURIComponent(id)}&token=${encodeURIComponent(TOKEN)}`,
+    `?id=${encodeURIComponent(id)}&token=${encodeURIComponent(TOKEN)}&replay=1` +
+    (node ? `&node=${encodeURIComponent(node)}` : ""),
   select: (dir: string) =>
     req<{ project: Project }>("/local/select", { method: "POST", body: { dir } }),
   noticesRead: (ids: number[] | "all") =>
@@ -2488,11 +2597,18 @@ export const api = {
       method: "POST",
       body: { ...ctx, ...patch },
     }),
-  workspacePrefs: (body: { last?: string; display?: WorkspaceDisplay }) =>
+  workspacePrefs: (body: { last?: string; display?: WorkspaceDisplay; snoozed?: string[] }) =>
     req<WorkspaceSet>("/local/workspaces/prefs", { method: "POST", body }),
+  /** Every project with sessions, under its top folder (bridge/folderscan.discover):
+   *  the Sort your folders card. An older bridge 404s: no card. */
+  discoverFolders: <T,>() => req<T>("/local/workspaces/discover"),
   /** The whole set at once. `images`: {workspace id: base64} for pictures picked in this edit. */
-  saveWorkspaces: (body: { workspaces: Workspace[]; assign: Record<string, string>; images?: Record<string, string> }) =>
+  saveWorkspaces: (body: { workspaces: Workspace[]; assign: Record<string, string>; images?: Record<string, string>; folders?: FolderRule[] }) =>
     req<WorkspaceSet>("/local/workspaces", { method: "POST", body }),
+  /** The Main area's whole Tab strip, on the version it was read at (bridge/tabs.py): a stale
+   *  base throws with `status` 409 and the current strip as `data`. */
+  saveTabs: (body: { base: number; tabs: Tab[] }) =>
+    req<TabStrip & { ok: boolean }>("/local/tabs", { method: "POST", body }),
   pickLogos: (action: "pick" | "undo") =>
     req<PickResult & { undone?: number }>("/local/project-mark/pick", { method: "POST", body: { action } }),
   /** `account`: the login's slot; left out, the bridge's default login. */
@@ -2641,6 +2757,8 @@ export const api = {
       "/local/projects/create",
       { method: "POST", body },
     ),
+  /** A project's folder in this machine's file manager (OPEN ON COMPUTER). */
+  openProject: (project: string) => req<{ ok: boolean }>("/local/projects/open", { method: "POST", body: { project } }),
   /** Stop allowing a folder outside the projects folder. Nothing on disk changes. */
   removeRoot: (project: string) => req<{ ok: boolean; roots: string[] }>("/local/roots/remove", { method: "POST", body: { project } }),
   // --- prompt queue (per session) ---

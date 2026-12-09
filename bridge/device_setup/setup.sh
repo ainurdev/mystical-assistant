@@ -57,7 +57,8 @@ root_only() { # root_only PATH
   for part in $1; do
     p="${p%/}/$part"
     if [ -L "$p" ]; then fail "$p is a link, so Set up won't put a root helper behind it."; fi
-    [ -n "$(find "$p" -maxdepth 0 -user root ! -perm +022 2>/dev/null)" ] ||
+    # -perm -020 / -002 rather than +022: GNU find rejects the +mode form.
+    [ -n "$(find "$p" -maxdepth 0 -user root ! -perm -020 ! -perm -002 2>/dev/null)" ] ||
       fail "$p can be changed by someone other than root, so Set up won't put a root helper behind it."
   done
 }

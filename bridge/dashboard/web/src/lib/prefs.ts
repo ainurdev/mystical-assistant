@@ -25,7 +25,7 @@ export function useStickyStr(key: string, initial = ""): [string, Dispatch<SetSt
   return [s, setS];
 }
 
-/** A set of ids the browser remembers — pinned sessions, lessons already read. */
+/** A set of ids the browser remembers — starred sessions, lessons already read. */
 export function useStickySet(key: string): [Set<string>, Dispatch<SetStateAction<Set<string>>>] {
   const [set, setSet] = useState<Set<string>>(() => {
     try { return new Set(JSON.parse(localStorage.getItem(key) || "[]") as string[]); }
@@ -50,15 +50,17 @@ export function useStickyObj<T>(key: string, initial: T): [T, Dispatch<SetStateA
   return [obj, setObj];
 }
 
-/** Sessions you pinned to the top of the lists. Call it once (App owns it) and
- *  hand the pair down — the sessions panel and the context menu have to toggle
- *  the same set, so two copies of this state would drift. */
-export function useSessionPins(): [Set<string>, (id: string) => void] {
-  const [pins, setPins] = useStickySet("hud-session-pins");
-  const toggle = (id: string) => setPins((p) => {
+/** Sessions you starred (★) to the top of the lists. Call it once (App owns it)
+ *  and hand the pair down — the sessions panel and the context menu have to
+ *  toggle the same set, so two copies of this state would drift. The storage
+ *  key still says pins: ★ was called a pin before tabs took the word, and a new
+ *  key would lose everyone's stars. */
+export function useSessionStars(): [Set<string>, (id: string) => void] {
+  const [stars, setStars] = useStickySet("hud-session-pins");
+  const toggle = (id: string) => setStars((p) => {
     const next = new Set(p);
     if (!next.delete(id)) next.add(id);
     return next;
   });
-  return [pins, toggle];
+  return [stars, toggle];
 }

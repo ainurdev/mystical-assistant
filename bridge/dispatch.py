@@ -28,6 +28,7 @@ HELP = (
     "/goal <objective> — keep Claude working until it's true · /goal alone clears it\n"
     "/profile [name|none] — show or set this chat's run profile\n"
     "/status — everything at a glance\n"
+    "/machine — which of your machines answers here · hand it to another\n"
     "/help — this message\n\n"
     "Send a file or photo too (20 MB max): its caption is the prompt, or it goes "
     "with your next message.")
@@ -391,6 +392,11 @@ def on_message(msg: dict):
     if cmd0 == "/work":
         send(chat_id, handle_work_command(chat_id, thread), thread=thread, markdown=False)
         return
+    if cmd0 == "/machine":
+        from bridge import tghold
+        said, kb = tghold.machine_text()
+        send(chat_id, said, kb)
+        return
     if text == "/status":
         from bridge import tgboard
         if tgboard.status(chat_id, msg["chat"].get("type") == "private"):
@@ -704,10 +710,22 @@ def handle_profile_command(chat_id: int, text: str) -> None:
     arg = text[len("/profile"):].strip()
     s = store.latest_session(chat_id, state.project_key(chat_id))
     rows = profiles.all_profiles()
+    cur = (s or {}).get("profile_id")
+    note = _left_note
+    from bridge import node_client, node_run
+    if s and (nid := node_run.current(s)):
+        # Its turns run on a paired node, on that node's logins: its profiles are the ones.
+        try:
+            got = node_client.api(nid, "GET", "/local/profiles") or {}
+        except node_client.NodeError as e:
+            send(chat_id, f"⚠️ This chat runs on another machine, which didn't answer: {e}")
+            return
+        rows = [p for p in got.get("profiles") or [] if isinstance(p, dict) and p.get("id")]
+        cur = node_run.node_profile(s, nid) or got.get("default")
+        note = lambda p: ""   # noqa: E731 — this machine's meters say nothing of that one's logins
     if not arg:
-        cur = (s or {}).get("profile_id")
-        lines = [f"{'✅' if p['id'] == cur else '•'} {p['name']} — {p['agent']}"
-                 f"{' · ' + p['model'] if p['model'] else ''}{_left_note(p)}" for p in rows]
+        lines = [f"{'✅' if p['id'] == cur else '•'} {p['name']} — {p.get('agent') or 'claude'}"
+                 f"{' · ' + p['model'] if p.get('model') else ''}{note(p)}" for p in rows]
         send(chat_id, ("\n".join(lines) or "No profiles yet — make one in the dashboard.")
              + "\n\n/profile <name> binds this chat's session · /profile none unbinds")
         return
@@ -719,7 +737,7 @@ def handle_profile_command(chat_id: int, text: str) -> None:
     if pid is None:
         send(chat_id, f"No profile named {arg!r}. /profile lists them.")
         return
-    out, code = profiles.bind(s, pid)
+    out, code = node_run.bind_profile(s, pid) or profiles.bind(s, pid)
     send(chat_id, f"✅ {'Profile: ' + arg if pid else 'Profile removed'}" if code == 200
          else f"⚠️ {out['error']}")
 
@@ -790,6 +808,13 @@ def handle_callback(cb: dict):
     elif data.startswith("so:"):
         threading.Thread(target=_spinoff_callback,
                          args=(cb, chat_id, msg_id, data), daemon=True).start()
+
+    elif data == "tgh:hand":
+        # On the poll thread on purpose: the hand-over confirms this tap before standing by.
+        from bridge import tghold
+        answer_cb(cb["id"], "Handing over")
+        edit(chat_id, msg_id, tghold.handed_text())
+        tghold.hand_over()
 
     else:
         answer_cb(cb["id"])

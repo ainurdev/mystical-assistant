@@ -135,6 +135,24 @@ DELEGATE = _t(
             "profile": {"type": "string", "description": "A profile name from list_agents, if the user "
                         "asked for one. Leave it out and Mystical chooses."}}}}},
     ["tasks"])
+SPAWN_NODE = _t(
+    "spawn_on_node",
+    "Start helpers on another of the user's machines (a paired node), with that machine's logins, in its copy of "
+    "the project. Use it for work that has to happen there (a device plugged into it, its toolchain), or to spread "
+    "work out when this machine is short of RAM or CPU: list_agents shows each machine's load. They run as "
+    "delegate's helpers do and show under this chat; each one's final reply comes back to you as a message, so end "
+    "your turn afterwards. A writer gets its own copy of the code there; review_helper_changes and "
+    "merge_helper_changes bring its changes here. The user approves every call with a card.",
+    {"node": {"type": "string", "description": "The machine's name, as list_agents shows it."},
+     "project": {"type": "string", "description": "The project's path on that machine, if it isn't the same "
+                 "path as here. Leave out normally."},
+     "tasks": {"type": "array", "description": "One entry per helper.", "items": {
+         "type": "object", "required": ["brief"], "properties": {
+             "brief": {"type": "string", "description": "Everything it needs: the goal, the files, what to "
+                       "report. It doesn't see this conversation and can't message you."},
+             "name": {"type": "string", "description": "Short name, e.g. phone-tester."},
+             "write": {"type": "boolean", "description": "True if it must change code."}}}}},
+    ["node", "tasks"])
 SEND = _t("send_message", "Send a message to another agent in this chat. Use `main` for the chat's "
           "main agent, or `all`. Only they receive it; the log stays readable by everyone. It wakes "
           "them or reaches them at their next step.",
@@ -252,6 +270,9 @@ def tools_for(s: dict) -> list:
     out = [SEND, LIST, READ]
     if not s.get("parent_session") and channel.refusal(s) is None:
         out += [DELEGATE, REVIEW, MERGE, DISCARD]
+        from bridge import node_helpers
+        if node_helpers.refusal(s) is None:
+            out += [SPAWN_NODE]
     if not s.get("parent_session"):
         out += [WORK_LIST, CHAT_PLAN] + ([SPIN_OFF] if experimental.enabled() else [])   # its card's taps are experimental
     if caps["system_prompt"]:              # Claude: the only runtime with background tasks to wait on
@@ -429,6 +450,8 @@ def _call(s: dict, name: str, a: dict) -> dict:
     job = runner.live_job(s["id"])
     if name == "delegate":
         return _delegate(s, job, a)
+    if name == "spawn_on_node":
+        return _spawn_on_node(s, job, a)
     if name == "send_message":
         to, text = str(a.get("to") or ""), str(a.get("text") or "")
         if not text.strip():
@@ -520,7 +543,13 @@ def _roster(chat: dict) -> str:
         f"{r['name']}: {r['status']} on {r['provider']}{', writer' if r['write'] else ', read only'}"
         for r in rows]
     names = ", ".join(p["name"] for p in profiles.all_profiles()) or "none"
-    return "Agents here:\n" + "\n".join(who) + f"\nProfiles a helper can use: {names}"
+    out = "Agents here:\n" + "\n".join(who) + f"\nProfiles a helper can use: {names}"
+    from bridge import node_helpers
+    if node_helpers.refusal(chat) is None:
+        here = node_helpers.here_load()
+        out += "\nMachines for spawn_on_node:\n" + "\n".join(
+            [here] * bool(here) + [node_helpers.describe(m) for m in node_helpers.machines()])
+    return out
 
 
 def _delegate(s: dict, job, a: dict) -> dict:
@@ -545,6 +574,41 @@ def _delegate(s: dict, job, a: dict) -> dict:
                           {"type": "permission", "tool_name": "delegate", "summary": summary,
                            "detail": detail, "scopes": list(SCOPES)}, on_answer, summary, tappable=True)
     return _text(_started(s, plan))
+
+
+NODE_SCOPES = ("chat",)   # this call, or this machine in this chat: never a project or everywhere
+
+
+def _spawn_on_node(s: dict, job, a: dict) -> dict:
+    """Helpers on another machine (bridge/node_helpers.py). Always a card, unless the user
+    allowed this machine in this chat: the chat's helper setting and their last message
+    don't count here, and no wider allow exists."""
+    from bridge import node_helpers
+    plan, why = node_helpers.plan(s, a)
+    if why:
+        return _text(why, error=True)
+    if node_helpers.approved(s, plan["node"]):
+        return _text(_started_there(s, plan))
+    if job is None:
+        return _text("No turn is running to ask from.", error=True)
+
+    def on_answer(allow: bool, scope: str, note: str) -> str:
+        if not allow:
+            return f"The user said not now to {plan['name']}. Carry on here." + (f" They added: {note}" if note else "")
+        if scope == "chat":
+            node_helpers.approve(s, plan["node"])
+        fresh, again = node_helpers.plan(store.get_session(s["id"]), a)
+        return again or _started_there(s, fresh)
+    summary, detail = node_helpers.card_text(plan)
+    card = {"tool_name": "spawn_on_node", "summary": summary, "detail": detail, "scopes": list(NODE_SCOPES)}
+    return _show_card(job, s, {"kind": "permission", **card}, {"type": "permission", **card},
+                      on_answer, summary, tappable=True)
+
+
+def _started_there(s: dict, plan: dict) -> str:
+    from bridge import node_helpers
+    lines = node_helpers.start(store.get_session(s["id"]), plan)
+    return "\n".join(lines) + "\nEnd your turn: each result arrives as a message and wakes you."
 
 
 def _started(s: dict, plan: list) -> str:

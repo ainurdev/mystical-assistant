@@ -137,6 +137,58 @@ def test_through_the_tools_and_routes(repo, monkeypatch, tmp_path):
     assert multi_api.post("chat/docs", body, chat)[0]["generated"]["title"] == "Shop"
     assert multi_api.post("chat/doc-read", {**body, "id": "setup"}, chat)[0]["text"].strip() == "x"
     assert multi_api.post("chat/docs", body, 999999)[1] == 404
+    put = multi_api.post("chat/doc-comments", {**body, "put": {"page": "setup", "text": "check this"}}, chat)[0]
+    assert [c["doc"] for c in put["comments"]] == ["page:setup"]
     experimental.set_enabled(False)
     assert multi_api.post("chat/docs", body, chat)[1] == 409
     assert chat_images.root_of(repo) == repo and time.time()
+
+
+def test_a_found_document_is_listed_by_what_its_top_says(repo):
+    with open(os.path.join(repo, "docs", "guides", "setup.md"), "w") as f:
+        f.write("---\ntitle: Getting set up\n---\n\n# Ignored heading\n\nInstall **the** [tools](x) first.\nThen run it.\n\n## Next\n")
+    got = {f["path"]: f for f in pd.listed(repo)["found"]}
+    setup, readme = got["docs/guides/setup.md"], got["README.md"]
+    assert setup["title"] == "Getting set up" and setup["summary"] == "Install the tools first. Then run it."
+    assert readme["title"] == "Shop" and readme["summary"] == ""
+    assert isinstance(readme["changed_at"], int)                              # its last commit
+    assert setup["changed_at"]                                                  # committed, then edited: still a time
+
+
+def test_a_head_skips_code_lists_and_cuts_a_long_paragraph():
+    assert pd.head("```\n# not a title\n```\n# Real\n\n- a list\n\nWords here.") == {"title": "Real", "summary": "Words here."}
+    long = pd.head("# T\n\n" + "word " * 100)["summary"]
+    assert len(long) <= 220 and long.endswith("…")
+
+
+def test_comments_are_kept_per_document_out_of_git_and_record_who_they_went_to(repo):
+    assert pd.doc_comments(repo, {}) == ({"comments": []}, 200)
+    out, code = pd.doc_comments(repo, {"put": {"path": "docs/guides/setup.md", "text": " Step 2 is out of date ", "quote": "Then  run it."}})
+    assert code == 200 and len(out["comments"]) == 1
+    c = out["comments"][0]
+    assert c["doc"] == "path:docs/guides/setup.md" and c["text"] == "Step 2 is out of date" and c["quote"] == "Then run it." and c["sent"] == []
+    assert open(os.path.join(repo, ".mystical", ".gitignore")).read().strip() == "*"
+    pd.doc_comments(repo, {"put": {"page": "How orders flow", "text": "ask Sam"}})
+    assert [x["doc"] for x in pd.doc_comments(repo, {})[0]["comments"]] == ["path:docs/guides/setup.md", "page:how-orders-flow"]
+    out, _ = pd.doc_comments(repo, {"edit": {"id": c["id"], "text": "Step 2 changed"}})
+    assert out["comments"][0]["text"] == "Step 2 changed" and out["comments"][0]["edited"]
+    out, _ = pd.doc_comments(repo, {"sent": {"id": c["id"], "to": "u-1", "name": "Sam"}})
+    assert [s["name"] for s in out["comments"][0]["sent"]] == ["Sam"]
+    out, _ = pd.doc_comments(repo, {"drop": c["id"]})
+    assert [x["doc"] for x in out["comments"]] == ["page:how-orders-flow"]
+
+
+@pytest.mark.parametrize("body,word", [
+    ({"put": {"path": "docs/guides/setup.md", "text": "  "}}, "Write something"),
+    ({"put": {"path": "../etc/passwd.md", "text": "x"}}, "document of this project"),
+    ({"put": {"path": "src/app.py", "text": "x"}}, "document of this project"),
+    ({"edit": {"id": "nope", "text": "x"}}, "gone"),
+])
+def test_a_comment_that_cant_be_kept_says_why(repo, body, word):
+    out, code = pd.doc_comments(repo, body)
+    assert code == 400 and word in out["error"]
+
+
+def test_a_summary_skips_a_specs_front_lines():
+    assert pd.head("# Spec\n\nDate: 2026-06-24\n**Status:** accepted\n\nThe dashboard grows tabs.")["summary"] == "The dashboard grows tabs."
+    assert pd.head("# Spec\n\nWhat it does: tabs.")["summary"] == "What it does: tabs."      # a sentence with a colon is still one

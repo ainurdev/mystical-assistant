@@ -140,11 +140,38 @@ export function projectLabelsFor(rels: Iterable<string>, names: Record<string, s
   return out;
 }
 
+// Another machine's projects (bridge/node_api.py projects), by this machine's key for them,
+// "@<node>/<path there>" (lib/nodes remoteKey): the names that machine gave them, their marks
+// with each logo named "@<node>:<name>" (served from there, api.ts projectLogoUrl), and what
+// that machine's own root is called (its name). Kept apart from this machine's: a node's
+// "/app" and this machine's "/app" are two projects.
+let remoteNames: Record<string, string> = {};
+let remoteMarks: Record<string, ProjectMark> = {};
+let remoteSig = "";
+
+export function setRemoteProjects(names: Record<string, string>, marks: Record<string, ProjectMark>): void {
+  const sig = JSON.stringify([names, marks]);
+  if (sig === remoteSig) return;
+  remoteSig = sig;
+  remoteNames = names;
+  remoteMarks = marks;
+  tintVersion++;
+  tintSubs.forEach((fn) => fn());
+}
+
+/** "@node/a/b" → "b"; a node's root ("@node/") is named after the node when known. */
+function remoteBase(rel: string): string {
+  const path = rel.slice(rel.indexOf("/") + 1);
+  return path.split("/").filter(Boolean).pop() || remoteNames[rel.slice(0, rel.indexOf("/") + 1)] || "root";
+}
+
 /** A project's display name: the name it was given, else the basename of its
  *  rel path, with parent folders in front when another listed project reads
- *  the same — panels print this where a 4-char tag used to go. */
+ *  the same — panels print this where a 4-char tag used to go. Another
+ *  machine's project reads the way that machine names it. */
 export function projectName(name: string | null | undefined): string {
   const rel = (name ?? "").replace(/\/+$/, "");
+  if (rel.startsWith("@")) return remoteNames[rel] || remoteBase(rel.includes("/") ? rel : `${rel}/`);
   return projectLabels[rel] || projectNames[rel] || dirName(name);
 }
 
@@ -188,7 +215,8 @@ export function putProjectMark(rel: string, mark: ProjectMark | null): void {
 }
 
 export function projectMark(name: string | null | undefined): ProjectMark | null {
-  return projectMarks[(name ?? "").replace(/\/+$/, "")] ?? null;
+  const rel = (name ?? "").replace(/\/+$/, "");
+  return (rel.startsWith("@") ? remoteMarks[rel] : projectMarks[rel]) ?? null;
 }
 
 // The bridge's own checkout (the listing's `self`): the one project whose logo

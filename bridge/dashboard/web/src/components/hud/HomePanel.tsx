@@ -15,7 +15,6 @@ import { rail } from "../../lib/queries";
 import { HOME_TOP, dur, spine, type Sky } from "../../lib/home";
 import { projectName, projectTint, useClock12 } from "../../lib/surfaces";
 import { WX_ICON } from "./Almanac";
-import { CAP_H } from "./Strip";
 
 // x, y from the column's top edge (the cap's top), glyph, size, opacity.
 const RUNES: [number, number, string, number, number][] = [
@@ -25,13 +24,13 @@ const RUNES: [number, number, string, number, number][] = [
 
 /** HOME's sky: the theme's accent over its own ground, lit where the hour's sun
  *  stands, Mystical's emblem large and faint behind the time, a few runes. One
- *  picture held twice, each holder clipping its share: the cap the top CAP_H px
+ *  picture held twice, each holder clipping its share: the cap the top --cap-h
  *  (RightCap's `sky`), HOME's top the rest, so the emblem crosses the seam whole.
- *  `top` is how far down the column its holder starts. */
-export function HomeSky({ sky, top }: { sky: Sky; top: number }) {
+ *  `under` is the copy HOME's top holds, which starts a cap's height down the column. */
+export function HomeSky({ sky, under = false }: { sky: Sky; under?: boolean }) {
   // Both copies turn and twinkle on the wall clock, so their halves meet at the seam whichever mounted first.
   const [t0] = useState(() => Date.now() / 1000);
-  const style = { top: -top, height: CAP_H + HOME_TOP, "--hx": `${sky.x}%`, "--hy": `${sky.y}%`, "--hw": `${sky.w}px`, "--hh": `${sky.h}px`,
+  const style = { top: under ? "calc(-1 * var(--cap-h))" : 0, height: `calc(var(--cap-h) + ${HOME_TOP}px)`, "--hx": `${sky.x}%`, "--hy": `${sky.y}%`, "--hw": `${sky.w}px`, "--hh": `${sky.h}px`,
     "--ha": `${sky.a}%`, "--l1": sky.l1, "--c1": sky.c1, "--l2": sky.l2, "--c2": sky.c2 } as CSSProperties;
   return (
     <div className="home-sky" style={style} aria-hidden>
@@ -85,7 +84,7 @@ export function HomePanel({ clock, weather, sky, onClock, onOpen }: {
   return (
     <div className="home flex min-h-0 flex-1 flex-col">
       <div className="home-top">
-        <HomeSky sky={sky} top={CAP_H} />
+        <HomeSky sky={sky} under />
         <button type="button" className="home-clock" data-ctx-type="surface"
           title="the Almanac: calendar, weather, limit resets, world clocks" onClick={onClock}>
           <span className="home-time">{time}</span>

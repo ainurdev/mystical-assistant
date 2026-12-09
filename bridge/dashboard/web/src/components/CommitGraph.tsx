@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Cloud, Copy, GitBranch, Tag } from "lucide-react";
+import { Cloud, Copy, GitBranch, SquareArrowOutUpRight, Tag } from "lucide-react";
+import { openItemTab } from "../lib/itemtabs";
+import { itemDrag } from "../lib/itemdrag";
 import type { CompareFile } from "../api";
 import { code, queryClient } from "../lib/queries";
 import { diffColor } from "../lib/resultfields";
@@ -15,7 +17,8 @@ import { Skeleton } from "./ui";
    takes the row; a commit carrying refs grows a second line for its chips, so
    a message never pays for them. Commits the upstream hasn't got are hollow
    dots and HEAD is ringed. Clicking a row opens its files under it, a file
-   its diff. Held by the GIT tab (hud/GitPanel) and the project modal's
+   its diff; the ↗ on a hovered row opens the commit in a Main-area tab of its
+   own (hud/CommitTab). Held by the GIT tab (hud/GitPanel) and the project modal's
    history pane; styles under GIT TAB in index.css. */
 
 const REF_H = 18;   // the chips line under a subject
@@ -131,10 +134,15 @@ export function CommitGraph({ project, branch, upstream, ahead = 0, behind = 0 }
           <div key={c.sha}>
             <div
               onClick={() => pickCommit(c.sha)}
+              onPointerDown={project ? (e) => itemDrag(e, { kind: "commit", project, sha: c.sha }, c.subject) : undefined}
               title={`${c.sha.slice(0, 12)}\n${c.subject}\n${c.author} · ${new Date(c.ts * 1000).toLocaleString()}`}
               className={`gg-row${isHead ? " head" : ""}${open ? " open" : ""}`}
               style={{ minHeight: h }}
             >
+              <button type="button" className="gg-tab" title="Open this commit in a tab" aria-label={`Open ${c.subject} in a tab`}
+                onClick={(e) => { e.stopPropagation(); openItemTab({ kind: "commit", project, sha: c.sha }, c.subject); }}>
+                <SquareArrowOutUpRight size={12} strokeWidth={2.2} />
+              </button>
               <svg width={gw} height={h} className="gg-rails">
                 {edges.map((e, i) => {
                   const [y1, y2] = SEG[e.seg](h);

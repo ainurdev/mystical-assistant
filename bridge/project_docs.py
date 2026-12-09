@@ -17,13 +17,25 @@ gone stale. It's a hint from git, not a judgement: a changed file doesn't always
 
 read_docs gives agents the same pages. What's on a page was written by a model and may be wrong, so
 agents are told to trust the code over it. Stdlib only.
+
+Each document found in the project is listed with what its top says, so the tab can show a name a person
+would give it rather than a path: its first `# heading` (or front matter's title), the first paragraph as
+a summary, and when it last changed (its last commit, or the file's time while it's uncommitted). Heads
+are cached by path and mtime, and the last-commit times by HEAD, as the tab polls every few seconds.
+
+You can leave comments on a document (doc_comments): your own notes, kept in .mystical/doc-comments.json
+(never in git), each against one document and optionally a passage of it. A comment remembers who it was
+sent to, as the dashboard can send the document with the comment to a teammate over Rivendell (team.py,
+kind "file", the comment as its note) — this module only keeps the record.
 """
 
 import json
 import os
 import re
 import subprocess
+import threading
 import time
+import uuid
 
 from bridge import data_views
 
@@ -32,7 +44,19 @@ MANIFEST = ".docs.json"
 MAX_PAGES = 80
 MAX_PAGE_BYTES = 400 * 1024
 _VIEW = re.compile(r"```view[ \t]*\n(.*?)\n```", re.S)
-_FOUND_NAMES = re.compile(r"^(readme|contributing|architecture|changelog|design|security|development|install|usage|faq|glossary)[\w.-]*\.(md|mdx|markdown)$", re.I)
+_FOUND_NAMES = re.compile(r"^(readme|contributing|architecture|changelog|design|security|development|install|usage|faq|glossary|claude|agents|coding[_-]standards|code[_-]of[_-]conduct|roadmap)[\w.-]*\.(md|mdx|markdown)$", re.I)
+COMMENTS = os.path.join(".mystical", "doc-comments.json")
+MAX_COMMENTS = 1000
+MAX_COMMENT = 4000
+HEAD_BYTES = 6 * 1024
+_H1 = re.compile(r"^#\s+(.+?)\s*#*\s*$")
+_FM_TITLE = re.compile(r"^title:\s*[\"']?(.+?)[\"']?\s*$", re.I)
+_MD_INLINE = re.compile(r"(\*\*|__|`|\*(?=\S)|(?<=\S)\*|\[([^\]]*)\]\([^)]*\))")
+# "Date: 2026-06-24", "**Status:** accepted": a spec's front lines, not what it says.
+_META = re.compile(r"^\**(date|status|branch|author|authors|owner|scope|created|updated|version|tags|deciders|supersedes|superseded by|type|issue|ticket|pr|reviewers?)\**:\**\s", re.I)
+_lock = threading.Lock()
+_heads: dict = {}          # abs path -> (mtime, head)
+_commits: dict = {}        # root -> (HEAD sha, checked at, {path: epoch})
 _SKIP = re.compile(r"(^|/)(node_modules|vendor|dist|build|\.next|\.venv|venv|__pycache__|\.mystical|\.claude|third_party)(/|$)")
 
 
@@ -170,8 +194,90 @@ def _changed_since(root: str, page: dict) -> list:
     return [ln for ln in out.splitlines() if ln][:10]
 
 
+def _plain(text: str) -> str:
+    """A line of Markdown as words: links to their text, emphasis and code marks gone."""
+    return " ".join(_MD_INLINE.sub(lambda m: m.group(2) or "", text).split())
+
+
+def head(text: str) -> dict:
+    """What the top of a document says: its title and its first paragraph."""
+    title, summary, para = "", "", []
+    lines = text.splitlines()
+    i = 0
+    if lines and lines[0].strip() == "---":            # front matter
+        for j in range(1, min(len(lines), 40)):
+            if lines[j].strip() == "---":
+                i = j + 1
+                break
+            m = _FM_TITLE.match(lines[j].strip())
+            if m and not title:
+                title = _plain(m.group(1))
+    fence = False
+    for ln in lines[i:]:
+        t = ln.strip()
+        if t.startswith(("```", "~~~")):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        m = _H1.match(t)
+        if m and not title:
+            title = _plain(m.group(1))
+            continue
+        if not t:
+            if para:
+                break
+            continue
+        if t.startswith(("#", "|", ">", "<", "![", "- [", "---", "===")) or re.match(r"^([-*+]|\d+\.)\s", t) or (_META.match(t) and not para):
+            if para:
+                break
+            continue
+        para.append(t)
+    summary = _plain(" ".join(para))
+    if len(summary) > 220:
+        summary = summary[:219].rsplit(" ", 1)[0] + "…"
+    return {"title": title[:140], "summary": summary}
+
+
+def _head_of(path: str) -> dict:
+    try:
+        mt = os.stat(path).st_mtime
+    except OSError:
+        return {"title": "", "summary": "", "mtime": None}
+    hit = _heads.get(path)
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            h = {**head(f.read(HEAD_BYTES)), "mtime": mt}
+    except OSError:
+        h = {"title": "", "summary": "", "mtime": mt}
+    if len(_heads) > 4000:
+        _heads.clear()
+    _heads[path] = (mt, h)
+    return h
+
+
+def _last_commits(root: str) -> dict:
+    """{path: epoch of the last commit that touched it}, from one walk of the log, per HEAD."""
+    sha = _git(root, "rev-parse", "HEAD").strip()
+    hit = _commits.get(root)
+    if hit and hit[0] == sha:
+        return hit[2]
+    out: dict = {}
+    at = None
+    for ln in _git(root, "log", "-n", "4000", "--format=@%ct", "--name-only").splitlines():
+        if ln.startswith("@"):
+            at = int(ln[1:]) if ln[1:].isdigit() else None
+        elif ln and at is not None and ln not in out:
+            out[ln] = at
+    _commits[root] = (sha, time.time(), out)
+    return out
+
+
 def _found_docs(root: str, skip: "str | None") -> list:
-    """Markdown already in the project. Named files anywhere near the top, and all of a docs folder."""
+    """Markdown already in the project. Named files anywhere near the top, and all of a docs folder,
+    each with its head (title, summary) and when it last changed."""
     out = []
     for f in _files(root):
         low = f.lower()
@@ -179,7 +285,13 @@ def _found_docs(root: str, skip: "str | None") -> list:
             continue
         if low.startswith(("docs/", "doc/", "documentation/")) or (f.count("/") <= 2 and _FOUND_NAMES.match(os.path.basename(f))):
             out.append({"path": f, "name": os.path.basename(f), "folder": os.path.dirname(f)})
-    return sorted(out, key=lambda x: (x["folder"].count("/"), x["folder"], x["name"].lower()))[:300]
+    out = sorted(out, key=lambda x: (x["folder"].count("/"), x["folder"], x["name"].lower()))[:300]
+    commits = _last_commits(root) if out else {}
+    for d in out:
+        h = _head_of(os.path.join(root, d["path"]))
+        d["title"], d["summary"] = h["title"], h["summary"]
+        d["changed_at"] = commits.get(d["path"]) or h["mtime"]
+    return out
 
 
 def listed(root: str) -> dict:
@@ -246,3 +358,74 @@ def for_agents(root: str, a: dict) -> str:
     if got["found"]:
         lines.append("Other Markdown in the project, unchecked: " + ", ".join(f["path"] for f in got["found"][:40]))
     return "\n".join(lines)
+
+
+def _doc_key(body: dict) -> str:
+    """Which document a comment is on: a generated page by id, a found one by path."""
+    if body.get("page"):
+        return "page:" + _slug(body["page"])
+    path = os.path.normpath(str(body.get("path") or "")).lstrip("/")
+    if not path or path.startswith("..") or not path.lower().endswith((".md", ".mdx", ".markdown")):
+        raise Refused("A comment goes on a document of this project.")
+    return "path:" + path
+
+
+def _load_comments(root: str) -> list:
+    try:
+        with open(os.path.join(root, COMMENTS), encoding="utf-8") as f:
+            data = json.load(f)
+        return [c for c in data.get("comments", []) if isinstance(c, dict) and c.get("id")]
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def _save_comments(root: str, items: list) -> None:
+    from bridge import devserver
+    devserver.mystical_dir(root)
+    path = os.path.join(root, COMMENTS)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"comments": items}, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def doc_comments(root: str, body: dict) -> "tuple[dict, int]":
+    """POST chat/doc-comments: every comment in the project, after one change if the body asks for it.
+
+    {put: {path|page, text, quote?}} adds one, {edit: {id, text}} rewrites one, {drop: id} removes one,
+    {sent: {id, to, name}} records that it went to a teammate."""
+    with _lock:
+        items = _load_comments(root)
+        try:
+            if isinstance(body.get("put"), dict):
+                put = body["put"]
+                text = str(put.get("text") or "").strip()[:MAX_COMMENT]
+                if not text:
+                    raise Refused("Write something first.")
+                if len(items) >= MAX_COMMENTS:
+                    raise Refused(f"This project has {MAX_COMMENTS} comments already: remove some first.")
+                items.append({"id": uuid.uuid4().hex[:12], "doc": _doc_key(put), "text": text,
+                              "quote": " ".join(str(put.get("quote") or "").split())[:300], "at": time.time(), "sent": []})
+            elif isinstance(body.get("edit"), dict):
+                e = body["edit"]
+                text = str(e.get("text") or "").strip()[:MAX_COMMENT]
+                if not text:
+                    raise Refused("A comment can't be empty: remove it instead.")
+                hit = next((c for c in items if c["id"] == e.get("id")), None)
+                if not hit:
+                    raise Refused("That comment is gone.")
+                hit["text"], hit["edited"] = text, time.time()
+            elif body.get("drop"):
+                items = [c for c in items if c["id"] != body["drop"]]
+            elif isinstance(body.get("sent"), dict):
+                e = body["sent"]
+                hit = next((c for c in items if c["id"] == e.get("id")), None)
+                if not hit:
+                    raise Refused("That comment is gone.")
+                hit.setdefault("sent", []).append({"to": str(e.get("to") or "")[:80], "name": " ".join(str(e.get("name") or "").split())[:80], "at": time.time()})
+            else:
+                return {"comments": items}, 200
+        except Refused as e:
+            return {"error": str(e)}, 400
+        _save_comments(root, items)
+        return {"comments": items}, 200

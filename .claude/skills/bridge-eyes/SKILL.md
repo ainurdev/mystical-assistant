@@ -24,6 +24,46 @@ MAC.md has the Mac kit (`macos/eyes/`), including a before/after compare.
 `DASH_TOKEN` is empty in WSL's `.env`, so local GETs need no auth. Where it is set
 (the Mac's, in quotes), append `?token=…` without the quotes.
 
+## A throwaway bridge to look at
+
+To see a change before it is live, or to drive the UI without touching the
+user's own sessions, start a throwaway dashboard. It runs this checkout's bridge
+code on port 8798, with every bit of state (HOME too) in a fresh temp dir:
+
+```sh
+python3 .claude/skills/bridge-eyes/throwaway.py start [--dist /tmp/x/dist] [--port 8798]
+# → JSON: url, dir, pid, the seeded session ids, the helper's id, the demo project
+python3 .claude/skills/bridge-eyes/throwaway.py stop [--port 8798]
+```
+
+- `--dist` serves a web build you just made (`npx vite build --outDir /tmp/x/dist
+  --emptyOutDir` in bridge/dashboard/web); without it, the checked-in build.
+- Seeded: seven sessions in four projects (two pinned tabs), a helper
+  ("reviewer") under the first, and `/demo`, a git repo with a commit, an
+  untracked file, a .gitignored `build/`, `node_modules/leftpad` and `.github/`.
+- Stop it with `stop`, which kills the pid in its pidfile. Never `pkill -f`: the
+  pattern matches your own shell and kills it.
+- Python changes need a restart (stop, start); the web build only a reload.
+
+Two machines paired (nodes), both on loopback: start the node first, then a hub
+that pairs with it at start (it becomes the node's admin device, as a second
+laptop is):
+
+```sh
+python3 .claude/skills/bridge-eyes/throwaway.py start --port 8797 --node 8796 [--dist …]
+python3 .claude/skills/bridge-eyes/throwaway.py start --port 8798 --pair-with 8797 [--dist …]
+```
+
+- The node is "homelab": its own chats (an automation, a Rivendell job, a
+  terminal chat in `~`, an untitled one), `/homelab-only` and `/media-server`
+  in its workspace "Home", and its own copy of `/demo` (same GitHub remote as
+  the hub's, other files), so the hub merges the two.
+- Its node port takes loopback only (the real check refuses loopback) and it
+  announces nothing on mDNS. Stop both with `stop --port` each.
+- On the hub, the sidebar's machine row is in `localStorage` `hud-node-scope`
+  (the node's id from `status --port 8797`), and a chat opens by URL:
+  `#/s/<id>`; another machine's chats keep their ids here.
+
 ## Static pages: use the bridge's own helper
 
 ```python

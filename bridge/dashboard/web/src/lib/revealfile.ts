@@ -15,11 +15,13 @@ import { notify } from "../components/hud/Notifications";
 const plat = typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent;
 const LABEL = /Mac/.test(plat) ? "Show in Finder" : /Win/.test(plat) ? "Show in Explorer" : "Open containing folder";
 
-/** The upload path behind a /local/attachment URL, else null. */
+/** The upload path behind a /local/attachment URL, else null. Not one on another machine
+ *  ("node:<id>:<path>", bridge/node_content.py): this computer's file manager can't show it. */
 export function attachmentPath(src: string | undefined): string | null {
   if (!src) return null;
   const u = new URL(src, "http://localhost");
-  return u.pathname === "/local/attachment" ? u.searchParams.get("path") : null;
+  const p = u.pathname === "/local/attachment" ? u.searchParams.get("path") : null;
+  return p && !p.startsWith("node:") ? p : null;
 }
 
 export async function revealFile(path: string) {

@@ -70,8 +70,11 @@ def _run(monkeypatch, sid, project=None):
 def test_gone_is_a_real_project_that_moved_not_base_home_or_a_worktree():
     assert browser.gone(_gone("/org/nr-kantoor"))
     assert not browser.gone(_proj())
-    for rel in ("/", "", "~", "~/old-thing", "/.worktrees/repo/feat-x"):
+    for rel in ("/", "", "~", "/.worktrees/repo/feat-x"):
         assert not browser.gone(rel), rel
+    # A project outside BASE_PATH whose folder is gone lists, marked
+    # (docs/superpowers/specs/workspace-folders.md: old sessions are history too).
+    assert browser.gone("~/old-thing-" + uuid.uuid4().hex[:6])
 
 
 def test_a_session_of_a_moved_project_stays_listed_and_marked(monkeypatch):

@@ -386,7 +386,9 @@ def test_the_hourly_watch_fetches_first_at_five_minutes(monkeypatch):
             threading.Event().wait()   # parked for good: it never runs past its fakes
 
     monkeypatch.setattr(whatsnew, "time", type("T", (), {"sleep": staticmethod(sleep), "time": time.time}))
-    monkeypatch.setattr(git, "fetch", lambda *a, **k: fetched.set() or (True, ""))
+    # The check itself is faked too: the real one fetches only in a git checkout, and the
+    # pre-push hook runs the suite on an exported tree that isn't one.
+    monkeypatch.setattr(whatsnew.selfupdate, "check", lambda *a, **k: fetched.set() or {})
     monkeypatch.setattr(whatsnew, "preview", lambda info: None)
     monkeypatch.setattr(whatsnew, "retry", lambda: None)
     whatsnew.watch()

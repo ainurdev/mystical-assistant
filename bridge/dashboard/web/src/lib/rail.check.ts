@@ -28,7 +28,7 @@ ok(moveTo(["a", "b", "c", "d"], 0, 2).join("") === "bcad", "move down");
 ok(moveTo(["a", "b", "c", "d"], 3, 0).join("") === "dabc", "move to the top");
 ok(moveTo(["a", "b", "c"], 1, 9).join("") === "acb", "past the end clamps to the end");
 
-ok(clampRightW(100) === 230 && clampRightW(900) === 520 && clampRightW(300.6) === 301, "width clamps and rounds");
+ok(clampRightW(100) === 230 && clampRightW(9000) === 2400 && clampRightW(300.6) === 301, "width clamps and rounds");
 
 // The menu's ON THE RAIL checklist: a click flips one tab, and the last one shown stays.
 const all = ["home", "files", "git"];

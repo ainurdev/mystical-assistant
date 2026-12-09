@@ -3,9 +3,11 @@ import { code, queryClient } from "../lib/queries";
 import { api, type DevServerInfo, type GitCommit, type GitStatus,
          type SessionBrief, type SessionStatus } from "../api";
 import { localRows, mergeable, mergeClause } from "../lib/freshlocal";
+import { isRemoteProject } from "../lib/machine";
 import { hairline } from "../lib/shell";
 import { ago } from "../lib/surfaces";
-import { LANE_WORD, resolve } from "./hud/SessionsPanel";
+import { LANE_WORD, resolve } from "../lib/lanes";
+import type { Launch } from "./FreshLaunch";
 
 /** The fresh-session screen's one instrument: where this project stands, and
  *  what is open off its default branch.
@@ -36,6 +38,8 @@ export interface FreshLocal {
   /** Put a starter in front of the prompt box's draft (lib/freshlocal startWith). */
   onStart: (clause: string, open: boolean) => void;
   onOpen: (sessionId: string) => void;
+  /** The setup rows above it: machine, checkout, tasks to start from (FreshLaunch). */
+  launch?: Launch;
 }
 
 export function FreshPanel({ project, branch, run, onOpenRun, local }: {
@@ -90,7 +94,8 @@ export function FreshPanel({ project, branch, run, onOpenRun, local }: {
     }
   }
 
-  const runSlot = run?.status === "running" ? null
+  // A project on another machine (lib/machine): its dev server is that machine's to start.
+  const runSlot = run?.status === "running" || isRemoteProject(project) ? null
     : runCmd ? "run" : runCmd === null && onOpenRun ? "setup" : null;
   const view = (id: string) => resolve(local.status.get(id), local.done.has(id));
   const rows = tree ? localRows(tree.branches, tree.def, tree.held, tree.merged,
@@ -103,8 +108,8 @@ export function FreshPanel({ project, branch, run, onOpenRun, local }: {
   const brw = Math.min(28, Math.max(0, ...rows.slice(0, MAX_ROWS).map((r) => r.branch.length)));
 
   return (
-    <div style={{ width: "min(560px, 100%)", textAlign: "left",
-                  border: `1px solid ${RULE}` }}>
+    <div style={{ width: "min(620px, 100%)", margin: "0 auto", boxSizing: "border-box", textAlign: "left",
+                  border: `1px solid ${RULE}`, borderRadius: "var(--f-rad, 0px)" }}>
       {/* status line — free facts, always present */}
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px",
                     fontFamily: "var(--mono)", fontSize: "var(--t9)", color: "var(--txd)",

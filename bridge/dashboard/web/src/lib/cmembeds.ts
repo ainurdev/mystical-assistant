@@ -2,7 +2,7 @@ import { Annotation, EditorState, RangeSetBuilder, StateEffect, StateField, Tran
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
 import { findEmbeds, fitBox, imageSrc, type Embed, type ImageScope } from "./embeds";
-import { dropImage, knownImage, probeImage, worthProbing } from "./imageprobe";
+import { dropImage, knownImage, probeImage, shownSrc, worthProbing } from "./imageprobe";
 
 /* The composer's half of images in the chat: `![alt](address)` draws as the image as soon
    as the address is known to load, and stays the characters it was until then or if it
@@ -45,7 +45,7 @@ class EmbedWidget extends WidgetType {
     el.title = `${this.address}\nClick to change the address (Alt+Enter from beside it)`;
     el.setAttribute("aria-label", `Image${this.alt && this.alt !== "image" ? ` ${this.alt}` : ""}: ${this.address}. Change its address`);
     const img = document.createElement("img");
-    img.src = this.url;
+    img.src = shownSrc(this.url);
     img.alt = this.alt;
     img.draggable = false;
     img.referrerPolicy = "no-referrer";
@@ -139,7 +139,32 @@ class Prober implements PluginValue {
 // was typed in the meantime. The spot rides the document's changes in a field; pastes
 // are filled in the order they were made, each next one landing after the last.
 
-type Spot = { id: number; from: number; to: number };
+/** A pasted image still saving: where it goes, and its own bytes to show there meanwhile. */
+type Spot = { id: number; from: number; to: number; preview?: string };
+
+/** The image at its spot while it saves, dimmed: you see what you pasted at once. */
+class PendingWidget extends WidgetType {
+  constructor(readonly url: string) { super(); }
+  eq(o: PendingWidget) { return o.url === this.url; }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = "cm-embed cm-embed-pending";
+    el.title = "Saving the image…";
+    el.setAttribute("aria-label", "Image, saving");
+    const img = document.createElement("img");
+    img.src = this.url;
+    img.alt = "";
+    img.draggable = false;
+    // Sized as the saved image will be (EmbedWidget), so nothing moves when it takes over.
+    img.onload = () => {
+      const box = fitBox(img.naturalWidth, img.naturalHeight, WIDGET_CAP);
+      if (box) { img.width = box.width; img.height = box.height; }
+    };
+    el.append(img);
+    return el;
+  }
+  ignoreEvent() { return true; }
+}
 export const reserveSpot = StateEffect.define<Spot>();
 export const releaseSpot = StateEffect.define<number>();
 const fillingSpot = Annotation.define<number>();
@@ -163,15 +188,22 @@ const spots = StateField.define<Spot[]>({
     }
     return next;
   },
+  provide: (f) => EditorView.decorations.from(f, (list) => {
+    const shown = list.filter((s) => s.preview).sort((a, b) => a.from - b.from || a.id - b.id);
+    if (!shown.length) return Decoration.none;
+    const b = new RangeSetBuilder<Decoration>();
+    for (const s of shown) b.add(s.from, s.from, Decoration.widget({ widget: new PendingWidget(s.preview!), side: -1 }));
+    return b.finish();
+  }),
 });
 
 let nextSpot = 1;
 
-/** Hold the place of an image still uploading. */
-export function holdSpot(view: EditorView): number {
+/** Hold the place of an image still uploading; `preview` draws it there meanwhile. */
+export function holdSpot(view: EditorView, preview?: string): number {
   const id = nextSpot++;
   const { from, to } = view.state.selection.main;
-  view.dispatch({ effects: reserveSpot.of({ id, from, to }) });
+  view.dispatch({ effects: reserveSpot.of({ id, from, to, preview }) });
   return id;
 }
 

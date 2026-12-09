@@ -58,7 +58,7 @@ PERSONAL = {"id": "w-pers1", "name": "Personal", "image": None}
 def test_nothing_stored_is_one_default_workspace_and_no_assignments():
     assert workspaces.listing() == {
         "workspaces": [{"id": "default", "name": "Default", "image": None}], "assign": {},
-        "last": "default", "display": "menu"}
+        "folders": [], "snoozed": [], "last": "default", "display": "menu"}
 
 
 def test_a_workspace_takes_projects_and_default_stays_first():
@@ -140,3 +140,130 @@ def test_prefs_route():
     r = dpost("/local/workspaces/prefs", {"last": "w-pers1"})
     assert r["code"] == 200 and r["obj"]["last"] == "w-pers1" and r["obj"]["display"] == "menu"
     assert dpost("/local/workspaces/prefs", {"display": "nope"})["code"] == 400
+
+
+# --- folder rules: a repo outside your projects goes where its folder says ---
+
+WORK = {"id": "w-work1", "name": "Work", "image": None}
+
+
+def test_folder_rules_are_kept_in_order_and_normalised(monkeypatch):
+    monkeypatch.setenv("HOME", "/Users/me")
+    got = workspaces.save([WORK, PERSONAL], {}, folders=[
+        {"path": "~/Work/", "ws": "w-work1"},
+        {"path": "/Users/me/orca/workspaces/funder", "ws": "w-pers1"},
+        {"path": " ~//orca/projects/ ", "ws": "w-pers1"},
+        {"path": "~/Work/sandbox", "ws": "default"},   # carves a subfolder back out
+    ])
+    assert got["folders"] == [
+        {"path": "~/Work", "ws": "w-work1"},
+        {"path": "~/orca/workspaces/funder", "ws": "w-pers1"},
+        {"path": "~/orca/projects", "ws": "w-pers1"},
+        {"path": "~/Work/sandbox", "ws": "default"},
+    ]
+    assert workspaces.listing()["folders"] == got["folders"]
+
+
+def test_a_rule_whose_workspace_is_deleted_goes_with_it():
+    workspaces.save([WORK, PERSONAL], {}, folders=[{"path": "~/Work", "ws": "w-work1"},
+                                                   {"path": "~/Personal", "ws": "w-pers1"}])
+    assert workspaces.save([PERSONAL], {})["folders"] == [{"path": "~/Personal", "ws": "w-pers1"}], \
+        "a save without folders keeps the rules it can"
+
+
+@pytest.mark.parametrize("bad, why", [
+    ([{"path": "Work", "ws": "w-work1"}], "must start with"),
+    ([{"path": "/", "ws": "w-work1"}], "whole"),
+    ([{"path": "~", "ws": "w-work1"}], "whole"),
+    ([{"path": "/", "ws": "w-work1"}], "whole"),
+    ([{"path": "~/Work", "ws": "w-gone1"}], "no such workspace"),
+    ([{"path": "~/Work", "ws": "w-work1"}, {"path": "~/Work/", "ws": "w-work1"}], "twice"),
+    ("nope", "must be a list"),
+])
+def test_bad_folder_rules_are_refused(bad, why):
+    with pytest.raises(ValueError, match=why):
+        workspaces.save([WORK], {}, folders=bad)
+
+
+def test_the_route_saves_folder_rules():
+    r = dpost("/local/workspaces", {"workspaces": [WORK], "assign": {},
+                                    "folders": [{"path": "~/Work", "ws": "w-work1"}]})
+    assert r["code"] == 200 and r["obj"]["folders"] == [{"path": "~/Work", "ws": "w-work1"}]
+    assert dpost("/local/workspaces", {"workspaces": [WORK], "assign": {},
+                                       "folders": [{"path": "x", "ws": "w-work1"}]})["code"] == 400
+
+
+# --- the bridge resolves a project's workspace ---------------------------------
+
+import os as _os
+
+from bridge import config as _config
+
+HOME = _os.path.expanduser("~")
+
+
+def _rules(*pairs, assign=None):
+    return workspaces.save([WORK, PERSONAL], assign or {},
+                           folders=[{"path": p, "ws": w} for p, w in pairs])
+
+
+def test_resolve_order():
+    _rules(("~/Work", "w-work1"), ("~/Work/sandbox", "default"), assign={"~/Work/odd": "w-pers1"})
+    r = workspaces.resolve
+    assert r("~/Work/x", HOME + "/Work/x") == "w-work1", "a rule over the folder"
+    assert r("~/Work/sandbox/y", HOME + "/Work/sandbox/y") == "default", "the deepest rule wins"
+    assert r("~/Work/odd", HOME + "/Work/odd") == "w-pers1", "a hand assignment beats every rule"
+    assert r("~/Elsewhere", HOME + "/Elsewhere") == "default", "no rule: DEFAULT"
+    assert r("~/Workshop", HOME + "/Workshop") == "default", "a sibling sharing the prefix is no child"
+
+
+def test_in_base_projects_follow_rules():
+    base = _config.BASE_PATH
+    _rules((base, "w-work1"), (base + "/special", "w-pers1"))
+    r, f = workspaces.resolve, workspaces.project_folder
+    assert f("/a", None) == base + "/a"
+    assert r("/a", f("/a", None)) == "w-work1", "a rule on the projects root takes its projects"
+    assert r("/special", f("/special", None)) == "w-pers1", "a deeper rule sends one elsewhere"
+
+
+def test_hidden_rule_and_hand_override():
+    _rules(("~/tmpstuff", "hidden"), assign={"~/tmpstuff/x": "w-work1"})
+    r = workspaces.resolve
+    assert r("~/tmpstuff/y", HOME + "/tmpstuff/y") == workspaces.HIDDEN
+    assert r("~/tmpstuff/x", HOME + "/tmpstuff/x") == "w-work1", "placed by hand, it shows"
+
+
+def test_jobs_and_shared_ignore_rules():
+    _rules(("/srv", "w-work1"), assign={"team:shared": "w-pers1"})
+    f = workspaces.project_folder
+    assert f("rivendell:jobs", "/srv/x") is None and f("team:shared", "/srv/x") is None
+    assert workspaces.resolve("rivendell:jobs", None) == "default"
+    assert workspaces.resolve("team:shared", None) == "w-pers1"
+
+
+def test_a_claude_app_session_goes_by_its_own_folder():
+    _rules(("~/Library", "hidden"))
+    cwd = HOME + "/Library/Application Support/Claude/scratch-workspaces/a/b"
+    assert workspaces.project_folder("claude-app:sessions", cwd) == cwd
+    assert workspaces.resolve("claude-app:sessions", cwd) == workspaces.HIDDEN
+
+
+def test_group_key_matches_the_sidebar():
+    g = workspaces.group_key
+    assert g({"origin": "team:abc", "project": "/x"}) == "team:shared"
+    assert g({"origin": "rivendell:prod", "project": "/x"}) == "rivendell:jobs"
+    assert g({"origin": "terminal", "project": "/.bridge_uploads/videos/v1"}) == "rivendell:jobs"
+    assert g({"origin": "dashboard", "project": "/x", "job": {"kind": "review"}}) == "rivendell:jobs"
+    assert g({"origin": "terminal", "project": "~/Library/Application Support/Claude/scratch-workspaces/a"}) == "claude-app:sessions"
+    assert g({"origin": "terminal", "project": "~/Work/repo"}) == "~/Work/repo"
+
+
+def test_rules_may_name_any_folder_but_root_or_home():
+    got = _rules(("/srv/data/", "w-work1"), ("~/Work", "hidden"))
+    assert got["folders"] == [{"path": "/srv/data", "ws": "w-work1"}, {"path": "~/Work", "ws": "hidden"}]
+
+
+def test_snoozed_is_kept():
+    assert workspaces.set_prefs(snoozed=["~/Work", "~/Work"])["snoozed"] == ["~/Work"]
+    with pytest.raises(ValueError, match="snoozed"):
+        workspaces.set_prefs(snoozed="~/Work")

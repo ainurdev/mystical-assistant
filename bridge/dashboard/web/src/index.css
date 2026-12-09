@@ -205,6 +205,14 @@
    SETTINGS ▸ TYPE's preview (.typepv) re-declares the scale: a custom property
    resolves where it is declared, so its own --fs (set inline) would otherwise
    never reach the --t* it inherits from :root. */
+/* The right rail's width: 48px at the default font, and wider with a bigger base font,
+   whose labels (HOME, SESSION, RIVENDELL) grow with it. At a fixed 48px they clipped from
+   14px up. lib/shell's and App's grid tracks read it too. */
+:root { --rail-w: max(48px, calc(var(--fsu) * 48)); }   /* --fsu is a length: 1px at the default font */
+/* The side caps' height (Strip.tsx Brand, RightCap) and the Main area's Tab strip's: 41px at
+   the default font and below, growing with a bigger one, so the strip's two lines of type
+   fit and its floor stays level with the caps' bottom lines. */
+:root { --cap-h: max(41px, calc(var(--fsu) * 41)); }
 :root, .typepv {
   --fs: 12px;
   --fsu: calc(var(--fs) / 12);
@@ -4350,6 +4358,51 @@ a.flc-path:hover { color: var(--acc); border-bottom-color: var(--acc); }
 [data-fam] .pdot { display: none; }
 [data-fam] .sessproj { display: inline-flex; align-items: center; font-weight: 500; font-family: var(--ui-font); }
 
+/* A chat whose work is on another machine (a node it runs on, or a mirror): the machine's name
+   first on the row's second line (SessionsPanel), and, while it is open, a badge above the clock
+   and a frame on the right column, whose files, git and docs are that machine's (App data-away).
+   --away is the colour: info blue, except on AURORA, a tube that draws only in its phosphor. Each
+   family draws the badge as its own chips are drawn: AURORA a lit phosphor block in caps, FLINT a
+   small caps tag, CLAUDE a soft tag, PEBBLE a pill, MIDDLE-EARTH a hairlined tag; the last three
+   in their own type and the name as written, as their .caps rules have it. */
+[data-fam] { --away: var(--info); }
+[data-fam="aurora"] { --away: var(--acc); }
+.sessmach {
+  display: inline-flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; max-width: 45%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--away); font-weight: 600;
+}
+.sessmach > svg { flex: none; }
+.cap-machine {
+  grid-column: 1 / -1; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 1px 6px; line-height: 1.2; border-radius: var(--f-rad-s);
+  font: 600 var(--t85) var(--ui-font); color: var(--away);
+  background: color-mix(in srgb, var(--away) 14%, transparent);
+}
+[data-fam="aurora"] .cap-machine {
+  border-radius: 0; padding: 1px 5px; font: 400 var(--t8) var(--ui-font); letter-spacing: .14em;
+  color: var(--acc-on); background: var(--acc); box-shadow: var(--f-glow);
+}
+[data-fam="flint"] .cap-machine { border-radius: 4px; font-size: var(--t75); letter-spacing: .08em; }
+[data-fam="claude"] .cap-machine { border-radius: 6px; font-weight: 500; text-transform: none; }
+[data-fam="pebble"] .cap-machine { border-radius: 999px; padding: 1px 8px; font-weight: 700; }
+[data-fam="middle-earth"] .cap-machine {
+  border-radius: 4px; background: color-mix(in srgb, var(--away) 10%, var(--panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--away) 40%, var(--line));
+}
+/* The frame is one overlay on the column, cap included, and takes the column's own corners
+   (PEBBLE's is a rounded card), so no straight edge runs past a curve. Over the cap (z 40) so
+   it shows on families whose cap is opaque; the clock's popovers hang inside the column, clear
+   of its edge. The cap keeps only a tint, as an image layer, so a family's own ground under
+   it stays (MIDDLE-EARTH's canvas). */
+.rcol[data-away] { position: relative; }
+.rcol[data-away]::after {
+  content: ""; position: absolute; inset: 0; z-index: 41; pointer-events: none; border-radius: inherit;
+  box-shadow: inset 2px 0 0 var(--away), inset 0 0 0 1px color-mix(in srgb, var(--away) 35%, transparent);
+}
+.rcol[data-away] .rcap > div:first-child {
+  background-image: linear-gradient(color-mix(in srgb, var(--away) 8%, transparent), color-mix(in srgb, var(--away) 8%, transparent));
+}
+
 /* ── the shells: left column, right column, rail ── */
 [data-fam] .shellcol { background: var(--canvas); }
 [data-fam] .sess-search {
@@ -4535,6 +4588,18 @@ a.flc-path:hover { color: var(--acc); border-bottom-color: var(--acc); }
 [data-fam] [data-ctxmenu] > div:first-child { border-bottom-color: var(--line) !important; }
 [data-fam] [data-ctxmenu] button { border-radius: var(--f-rad-s) !important; margin: 1px 4px; width: calc(100% - 8px) !important; font-size: var(--t115) !important; }
 [data-fam] [data-ctxmenu] button span { letter-spacing: 0 !important; font-family: var(--ui-font); }
+/* the composer's word list (MarkdownInput: CodeMirror's tooltip, on <body>, so it never matches the
+   popover rule above) is one of those popovers too: the family's panel, and its rows inset and
+   rounded like the context menu's. Its corner alone, round as PEBBLE's (20px), clipped the open
+   row's tint, cut into the scrollbar and halved the last row. AURORA keeps its square bar-led list. */
+[data-fam]:not([data-fam="aurora"]) .cm-tooltip.cm-mi-complete {
+  padding: 6px; border: 1px solid var(--line2) !important; border-radius: var(--f-rad) !important;
+  background: var(--panel) !important; box-shadow: var(--f-pop-shadow) !important;
+}
+[data-fam]:not([data-fam="aurora"]) .cm-tooltip.cm-tooltip-autocomplete.cm-mi-complete > ul > li {
+  border-left: 0 !important; border-radius: var(--f-rad-s); margin: 1px 0; font-family: var(--ui-font);
+}
+[data-fam="pebble"] .cm-tooltip.cm-mi-complete { background: var(--pb-pop) !important; border-color: color-mix(in oklab, var(--txl) 26%, var(--panel)) !important; }
 [data-fam] [data-ctxmenu] [style*="acc) 12%"] { background: var(--line) !important; }
 
 /* The HUD tracks every uppercase label 1.5–2.6px wide, inline. FLINT and CLAUDE keep the
@@ -4879,10 +4944,6 @@ a.flc-path:hover { color: var(--acc); border-bottom-color: var(--acc); }
 [data-fam="pebble"] .hudgrid > div:last-child > div:last-child > div:last-child > button {
   width: 36px; height: 36px; margin: 0 auto; border: 0 !important; border-radius: 999px; transition: background .15s ease, color .15s ease;
 }
-[data-fam="pebble"] .hudgrid > div:last-child > div:last-child > div:last-child > button.rtile { width: 40px; height: 50px; }
-[data-fam="pebble"] .hudgrid > div:last-child > div:last-child > div:last-child > button[aria-current="true"] {
-  background: color-mix(in oklab, var(--acc) 18%, var(--panel)) !important; color: var(--acc) !important;
-}
 /* the sessions slab */
 [data-fam="pebble"] .shellcol > .panel > div:first-child > div:first-child {
   border-radius: 999px !important; background: var(--panel3) !important; box-shadow: inset 0 0 0 1px var(--line);
@@ -5068,6 +5129,13 @@ a.flc-path:hover { color: var(--acc); border-bottom-color: var(--acc); }
 .pb-run > svg { flex: none; color: color-mix(in oklab, var(--acc) 70%, var(--txb)); }
 .pb-run > b { font-weight: 700; color: var(--txh); }
 .pb-run > i { font-style: normal; font-size: var(--t8); color: var(--txl); }
+/* DEVICE (Composer pb-node): where the next turn runs, after the picks. Another machine wears
+   the accent so a chat running elsewhere is never mistaken for one here; a narrow box keeps its
+   icon (rules below) and drops the name. */
+.pb-run > .pb-node { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.pb-run > .pb-node > svg { flex: none; color: var(--txl); }
+.pb-run > .pb-node > em { font-style: normal; overflow: hidden; text-overflow: ellipsis; }
+.pb-run > .pb-node[data-remote] > svg, .pb-run > .pb-node[data-remote] > em { color: var(--acc); }
 /* PRESET (Composer presetPop): above the card and clear of its 26px tabs (the mockup), so it never
    hides one (the working tab, the title at a narrow box); its right edge on the segment's (--pp-at),
    kept inside the card. Model and mode are the chips' Drop (.pb-sel), effort and trim segmented. */
@@ -5260,11 +5328,14 @@ a.flc-path:hover { color: var(--acc); border-bottom-color: var(--acc); }
 @container (max-width: 699px) {
   .pb-preset { min-width: 0; }
   .pb-run > span, .pb-ring > .pb-clock { display: none; }
+  .pb-run > .pb-node { display: inline-flex; }
+  .pb-run > .pb-node > em { display: none; }
 }
 @container (max-width: 479px) {
   .pb-kinds { width: auto; flex: 1; }
   .pb-facts:not([data-flow]) { display: none; }   /* the FLOW chip stays; an empty cell goes */
   .pb-kind > :not(svg), .pb-facts > [role="status"], .pb-flow-n, .pb-run > :not(svg), .pb-ring > .pb-pc { display: none; }
+  .pb-run > .pb-node[data-remote] { display: inline-flex; }   /* another machine: its icon stays */
 }
 /* The skill router's caption (Composer, design-drafts/skill-router C · GHOST): one quiet line
    under the text, saying why the routed /command is there and what Tab, ⌫ or Esc does with it.
@@ -6198,7 +6269,7 @@ html[data-light]:not([data-fam="aurora"]) .ptile[data-kind="logo"][data-auto-d]:
 .ntf-dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 0 2px var(--canvas, #000); }
 .ntf-moon { position: absolute; top: -1px; right: -3px; width: 12px; height: 12px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
   background: var(--canvas, #000); color: var(--txd); }
-.ntf-pop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; width: 464px; max-width: calc(100vw - 24px);
+.ntf-pop { position: fixed; z-index: 80; width: 464px; max-width: calc(100vw - 24px);
   border: 1px solid var(--line2, var(--border-bright)); background: var(--panel); border-radius: var(--f-rad, 0);
   box-shadow: var(--f-pop-shadow, 0 16px 44px var(--shadow-pop)); animation: mslide .16s ease backwards; overflow: hidden;
   font-family: var(--ui-font); display: flex; flex-direction: column; max-height: min(640px, calc(100vh - 80px)); }
@@ -6485,7 +6556,7 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 .ntf-foot { display: flex; align-items: center; gap: 10px; padding: 7px 10px 7px 14px; border-top: 1px solid var(--line, var(--border)); background: var(--panel2);
   font: 500 var(--t10) var(--ui-font); color: var(--txd); }
 .ntf-foot .q { display: inline-flex; align-items: center; gap: 6px; }
-.ntf-toasts { position: fixed; top: 52px; right: 14px; z-index: 70; display: flex; flex-direction: column; gap: 8px; width: 384px; max-width: calc(100vw - 28px); }
+.ntf-toasts { position: fixed; top: 52px; right: 14px; z-index: 80; display: flex; flex-direction: column; gap: 8px; width: 384px; max-width: calc(100vw - 28px); }
 .ntf-toast { position: relative; border: 1px solid var(--line2, var(--border-bright)); background: var(--panel); border-radius: var(--f-rad, 0); overflow: hidden;
   box-shadow: var(--f-pop-shadow, 0 12px 34px var(--shadow-pop)); animation: mslide .16s ease backwards; font-family: var(--ui-font); }
 .ntf-toast .ntf-row { border-top: 0; padding-right: 30px; }
@@ -6550,7 +6621,7 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
    history pane). Authored in FLINT's idiom — hairlines, the UI font for words,
    the mono for paths and figures, FLINT's radii — with fallbacks to the HUD's
    tokens, so AURORA draws the same bones square and in its phosphor. */
-.gp, .gg {
+.gp, .gg, .ct, .it-img {
   --l: var(--line, var(--border)); --l2: var(--line2, var(--border-bright));
   --f: var(--ui-font, inherit); --m: var(--mono, var(--font-mono)); --r: var(--f-rad-s, 0px);
   --wash: var(--ac-06, color-mix(in srgb, var(--acc) 8%, transparent));
@@ -6593,34 +6664,26 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 /* The right rail's tiles (RightPanel, /design-first right-rail-shell): an icon,
    and under it only what wants you, in that thing's tone. Every tile is one
    height, so a word appearing never moves the rail. */
-.rtile-n, .rtile-v { max-width: 38px; text-align: center; }
+.rtile-n, .rtile-v { max-width: calc(var(--rail-w) - 8px); text-align: center; }
 .rtile-ico { position: relative; display: flex; }
 .rtile-v { font-size: var(--t8); font-weight: 800; line-height: 1; letter-spacing: .2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rtile-n { font-size: var(--t8); font-weight: 800; line-height: 1; letter-spacing: .2px; white-space: nowrap; color: var(--txg); }
 .rtile[aria-current="true"] .rtile-n { color: var(--acc); }
-.rtile-n[data-long] { font-size: var(--t7); letter-spacing: 0; }   /* RIVENDELL in the 38px label */
+.rtile-n[data-long] { font-size: var(--t7); letter-spacing: 0; }   /* RIVENDELL in the label's 40px at the default font */
 .capdate { min-width: 0; border-left: 1px solid var(--line2); padding-left: 9px; flex-direction: column; align-items: flex-start !important; justify-content: center; gap: 1px; text-align: left; }
-.capdate > span { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.capdate > span { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }   /* the clip box is a line: tall enough for caps and descenders, or overflow trims them */
 .rtile[data-tone="acc"] .rtile-v { color: color-mix(in srgb, var(--acc) 72%, var(--txb)); }
 .rtile[data-tone="warn"] .rtile-v { color: var(--warn); }
 .rtile[data-tone="ask"] { --tone: var(--ask, var(--warn)); }
 .rtile[data-tone="err"] { --tone: var(--err); }
-/* past every family's own rail fill: a tile that waits on you glows, open or not */
-[data-theme] .hudgrid > div:last-child > div:last-child > div:last-child > button.rtile:is([data-tone="ask"], [data-tone="err"]) {
-  color: var(--tone) !important; background: color-mix(in srgb, var(--tone) 11%, transparent) !important;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 50%, transparent), 0 0 18px -5px var(--tone);
-}
+/* a tile that waits on you is in its tone, open or not, with its bar lit in that tone (THE RAIL'S TILES below) */
+[data-theme] .hudgrid > div:last-child > div:last-child > div:last-child > button.rtile:is([data-tone="ask"], [data-tone="err"]) { color: var(--tone) !important; }
 .rtile:is([data-tone="ask"], [data-tone="err"]) .rtile-v { color: var(--tone); }
 /* a tab whose news is good (COUNCIL, passed): the glyph and its word in --ok, open or not, with no glow */
 [data-theme] .hudgrid > div:last-child > div:last-child > div:last-child > button.rtile[data-tone="ok"] { color: var(--ok) !important; }
 .rtile[data-tone="ok"] .rtile-v { color: var(--ok); }
 .rtile[data-drag] { opacity: .85; cursor: grabbing; }
-/* the open tile plugs into the panel: a bar on the seam. AURORA's tiles carry it
-   as their left border already; the families that inset their tiles draw it. */
-:is([data-fam="middle-earth"], [data-fam="pebble"]) .hudgrid > div:last-child > div:last-child > div:last-child > button.rtile[aria-current="true"]::before {
-  content: ""; position: absolute; left: -4px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0;
-  background: var(--acc); box-shadow: 0 0 10px var(--acc);
-}
+
 /* something runs for the tab unasked (GIT's auto-fetch): an orbit */
 .rail-orbit { position: absolute; left: 50%; top: 50%; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%;
   border: 1px solid color-mix(in srgb, var(--acc) 35%, transparent); animation: gpspin 2.4s linear infinite; pointer-events: none; }
@@ -6629,8 +6692,6 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 @media (prefers-reduced-motion: reduce) { .rail-orbit { animation: none; } }
 /* the session's tabs, the project's, yours: a short rule where one meets the next */
 .rail-rule { flex: none; align-self: center; width: 16px; height: 1px; margin: 5px 0; background: color-mix(in srgb, var(--txl) 34%, transparent); }
-/* Names off (a tile's right-click menu ▸ LOOK): a 40px tile, which the families that pin 50px have to let through. */
-:is([data-fam="middle-earth"], [data-fam="pebble"]) .hudgrid > div:last-child > div:last-child > div:last-child > button.rtile[data-bare] { height: 40px !important; }
 /* the foot (go live, changelog, update, ⌘K) apart from the tabs, in its own well */
 .rail-well { margin: auto 4px 0; padding: 2px 0; border-radius: var(--f-rad, 0); background: var(--side-well, color-mix(in srgb, var(--acc) 5%, transparent)); }
 /* the panel's left seam: drag to resize, double-click to reset (RightPanel startResize) */
@@ -6638,6 +6699,12 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 .rpane-grip::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--acc); opacity: 0; transition: opacity .15s; }
 .rpane-grip:hover::after, .hudgrid[data-resizing] .rpane-grip::after { opacity: .7; }
 .hudgrid[data-resizing] { transition: none !important; cursor: col-resize; user-select: none; }
+/* the sessions column's right seam (App, lib/sidegrip): the same grip, on its other edge */
+.lpane-grip { position: absolute; right: -3px; top: 0; bottom: 0; width: 6px; z-index: 6; cursor: col-resize; touch-action: none; }
+.lpane-grip::after { content: ""; position: absolute; left: 2px; top: 0; bottom: 0; width: 2px; background: var(--acc); opacity: 0; transition: opacity .15s; }
+.lpane-grip:hover::after, .hudgrid[data-resizing] .lpane-grip:active::after { opacity: .7; }
+/* dragged under its floor: the column shows folded until you let go (or drag back out) */
+.hudgrid[data-folding] { cursor: w-resize; }
 /* The branch's Rivendell task (TaskChip.tsx TaskLine), under the readout's line. */
 .gp-task { margin-top: 6px; gap: 7px; }
 .gp-task b { color: var(--ask); }
@@ -7325,6 +7392,11 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
   --mono: var(--ui-font); font-variant-numeric: tabular-nums;
 }
 [data-fam="pebble"] :is(code, pre, kbd, samp, .cm-editor, .xterm, [data-style]) { --mono: var(--pb-code); }
+/* Geist Mono's ligatures for ?? and ??? draw over the letters beside them in
+   WebKitGTK (the Linux window): "o??v???y" piles up as "0??y". Code and pasted
+   text are read literally, so ligatures stay off in both families whose --mono
+   is Geist Mono. Inherited from the themed container, so every mono run is covered. */
+:is([data-fam="pebble"], [data-fam="flint"]) { font-variant-ligatures: none; }
 /* the transcript's own chrome: the WORK plate's head, the answer's head, your prompt's tag */
 [data-fam="pebble"] [data-style="dossier"] :is(.dwork-lab, .dwork-ms, .dwork-k, .res-lab, .res-meta, .pmeta, .pmeta *, .jump-latest) {
   font-family: var(--ui-font) !important; letter-spacing: 0 !important; font-variant-numeric: tabular-nums;
@@ -7550,9 +7622,10 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 /* ── RIVENDELL and MIRKWOOD by day: the frame is the forest or Slack's
    aubergine, and what stands on it reads light on it with a mark of its own
    (Rivendell's .app-sidebar blocks, as tokens): RIVENDELL cream with the gold,
-   MIRKWOOD white with Slack's yellow, the semantics their night's. The other
-   schemes' frames sit on their own ground's side. ── */
-:is([data-theme="rivendell-light"], [data-theme="mirkwood-light"]) :is(.hudgrid > .shellcol:first-child, .hudgrid > div:last-child > div:last-child > div:last-child, .rcap > div:last-child) {
+   MIRKWOOD white with Slack's yellow, the semantics their night's. The Tab
+   strip stands on the frame too, all but Joined's open tab, which is the sheet.
+   The other schemes' frames sit on their own ground's side. ── */
+:is([data-theme="rivendell-light"], [data-theme="mirkwood-light"]) :is(.hudgrid > .shellcol:first-child, .hudgrid > div:last-child > div:last-child > div:last-child, .rcap > div:last-child, .mtab:not([data-open]), .mainarea:is([data-look="cards"], [data-look="bare"]) .mtab, .mtabs-new, .mtabs-list) {
   color-scheme: dark;
   --canvas: var(--side);
   --border: var(--line); --border-bright: var(--line2); --input: var(--line2);
@@ -7560,7 +7633,7 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
   --ac-12: rgba(255,255,255,.09); --ac-16: rgba(255,255,255,.11); --ac-20: rgba(255,255,255,.13); --ac-22: rgba(255,255,255,.15);
   --muted: var(--txl); --muted-2: var(--txm);
 }
-[data-theme="rivendell-light"] :is(.hudgrid > .shellcol:first-child, .hudgrid > div:last-child > div:last-child > div:last-child, .rcap > div:last-child) {
+[data-theme="rivendell-light"] :is(.hudgrid > .shellcol:first-child, .hudgrid > div:last-child > div:last-child > div:last-child, .rcap > div:last-child, .mtab:not([data-open]), .mainarea:is([data-look="cards"], [data-look="bare"]) .mtab, .mtabs-new, .mtabs-list) {
   --panel3: #34503f; --panel2: #3a5548; --panel: #455e54;
   --txb: #fbf8ef; --txh: #f1eee5; --tx: #e4e2d8; --txm: #cbccc1; --txd: #b1b6ab; --txf: #a4aa9f; --txl: #97a095; --txg: #6c7b70;
   --acc: #d4b483; --accent-rgb: 212 180 131; --acc-on: #0f2a24; --ask: #e9c27a;
@@ -7568,7 +7641,7 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
   --line: rgb(255 255 255 / 10%); --line2: rgb(255 255 255 / 16%);
 }
 /* MIRKWOOD's ink: white, then its night's ladder solved onto the aubergine at its lavender (_schemes.py) */
-[data-theme="mirkwood-light"] :is(.hudgrid > .shellcol:first-child, .hudgrid > div:last-child > div:last-child > div:last-child, .rcap > div:last-child) {
+[data-theme="mirkwood-light"] :is(.hudgrid > .shellcol:first-child, .hudgrid > div:last-child > div:last-child > div:last-child, .rcap > div:last-child, .mtab:not([data-open]), .mainarea:is([data-look="cards"], [data-look="bare"]) .mtab, .mtabs-new, .mtabs-list) {
   --panel3: #471848; --panel2: #4c1f4d; --panel: #562b57;
   --txb: #ffffff; --txh: #e5d6e6; --tx: #d6c8d7; --txm: #c7b9c8; --txd: #b8aab8; --txf: #a99caa; --txl: #9c8e9d; --txg: #6d616e;
   --acc: #ecb22e; --accent-rgb: 236 178 46; --acc-on: #3f0e40; --ask: #36c5f0;
@@ -7658,10 +7731,6 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 [data-fam="middle-earth"] .hudgrid > div:last-child > div:last-child > div:last-child button {
   width: 36px !important; height: 36px !important; margin: 0 auto; border: 0 !important; border-radius: var(--f-rad) !important; color: var(--txm) !important;
 }
-[data-fam="middle-earth"] .hudgrid > div:last-child > div:last-child > div:last-child > button[aria-current="true"] {
-  background: var(--side-row) !important; color: var(--acc) !important;
-}
-[data-fam="middle-earth"] .hudgrid > div:last-child > div:last-child > div:last-child > button.rtile { width: 40px !important; height: 50px !important; }
 [data-fam="middle-earth"] .hudgrid > div:last-child button > span.rounded-full { box-shadow: 0 0 0 2px var(--side); }
 [data-fam="middle-earth"] .rcap > div:last-child button { color: var(--txm) !important; }
 
@@ -8110,13 +8179,40 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
    translucent --panel3 under the gear's cell there, a lighter square. */
 [data-wco=""] .wco-bar.brand { padding-left: calc(12px + var(--wco-l)) !important; }
 [data-wco=""] .rcap { padding-right: var(--wco-r); }
-/* Right panel folded: the cap is the rail's 48px, narrower than the buttons,
+/* Right panel folded: the cap is the rail (--rail-w), narrower than the buttons,
    so it grows left over the transcript's corner and the chat header's own
    cluster (it moves there when folded) steps out of the way. */
 [data-wco=""] .rcap[data-bare] { margin-left: calc(-1 * var(--wco-r)); background: var(--panel3); }
 [data-wco=""] .hudgrid[data-rbare] .chathead { padding-right: calc(12px + var(--wco-r)) !important; }
 /* The buttons sit on the rail's ground, continuous with the gear's cell. */
 [data-wco=""] .rcap:not([data-bare]) { background: linear-gradient(to left, var(--panel3) var(--wco-r), transparent 0); }
+
+/* ── the machine row (NodeScopeRow): above Brand's cap while a node is paired ──
+   ALL, this machine, then each node, as a row of text buttons; the one the sidebar is on
+   wears the accent the way a ringed workspace does. A dot says what each machine is:
+   this one in the accent, a node green while it answers, hollow while it doesn't. */
+.nodescope { flex: none; display: flex; align-items: center; gap: 3px; min-height: 31px; padding: 4px 8px; box-sizing: border-box; overflow-x: auto;
+  scrollbar-width: none; border-bottom: 1px solid color-mix(in srgb, var(--acc) 14%, transparent); }
+.nodescope::-webkit-scrollbar { display: none; }
+.nsbtn { appearance: none; flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 22px; padding: 2px 9px; box-sizing: border-box;
+  cursor: pointer; font: inherit; font-size: var(--t11); letter-spacing: .3px; white-space: nowrap; color: var(--txd);
+  background: transparent; border: 1px solid transparent; border-radius: 3px; transition: color .12s ease, background .12s ease; }
+.nsbtn:hover { color: var(--txb); background: var(--ac-06, color-mix(in srgb, var(--acc) 8%, transparent)); }
+.nsbtn[aria-checked="true"] { color: var(--acc); border-color: color-mix(in srgb, var(--acc) 42%, transparent);
+  background: color-mix(in srgb, var(--acc) 9%, transparent); }
+.nsbtn:focus-visible { outline: 1px solid var(--acc); outline-offset: 1px; }
+.nsdot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.nsbtn[data-kind="here"] .nsdot { background: var(--acc); }
+.nsbtn[data-state="online"] .nsdot { box-shadow: 0 0 5px color-mix(in srgb, var(--ok) 70%, transparent); }
+.nsbtn[data-state="unknown"] .nsdot { background: var(--txl, var(--txd)); }
+.nsbtn[data-state="offline"] .nsdot, .nsbtn[data-state="removed"] .nsdot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--err); }
+.nsbtn[data-state="offline"] .nsname, .nsbtn[data-state="removed"] .nsname { color: var(--txl, var(--txd)); }
+.nsstate { flex: none; font-size: var(--t9); letter-spacing: .6px; color: var(--err); }
+[data-fam] .nodescope { border-bottom-color: var(--line); }
+[data-fam] .nsbtn { border-radius: var(--f-rad-s, 6px); font-family: var(--ui-font); letter-spacing: 0; }
+/* A terminal drawer for a project on another machine: its streams never cross (lib/machine). */
+.termdrawer-away { padding: 10px 14px; font-size: var(--t11); color: var(--txd);
+  border-top: 1px solid color-mix(in srgb, var(--acc) 14%, transparent); }
 
 /* ── workspaces (WorkspaceButton): the switch in Brand's cap, its menu ──
    A workspace's avatar is not a project tile: a tile is a flat square of the
@@ -8162,6 +8258,13 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 .wsrow .wsbtn[aria-checked="false"] .wsav { opacity: .55; box-shadow: 0 0 0 1px var(--panel, #000), 0 0 0 2px color-mix(in srgb, var(--acc) 22%, transparent); }
 .wsrow .wsbtn[aria-checked="false"]:hover .wsav { opacity: 1; }
 .wsrow .wsbtn[aria-checked="true"] .wsav { box-shadow: 0 0 0 1px var(--panel, #000), 0 0 0 2px var(--acc); }
+/* The brand gives way to the row: the wordmark stood fixed and the row shrank, so
+   at a sidebar's usual width (~280px) the third workspace was half cut and the
+   rest gone, marks and all. With a row in the cap, the cap measures itself:
+   under 440px the wordmark keeps its first word, under 340px only the mark. */
+.brand { container: brand / inline-size; }
+@container brand (max-width: 439px) { .brand:has(.wsrow) :is(.bw-sep, .bw-b) { display: none; } }
+@container brand (max-width: 339px) { .brand:has(.wsrow) .wordmark { display: none; } }
 /* The picture picker under a workspace's avatar (WorkspacesSettings) */
 .wspick { position: absolute; top: calc(100% + 8px); left: -4px; z-index: 70; width: 288px; padding: 10px;
   border: 1px solid color-mix(in srgb, var(--acc) 40%, transparent); background: var(--panel2, var(--panel));
@@ -8182,15 +8285,76 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
   font-size: var(--t95); color: var(--txm); background: transparent; border: 1px solid color-mix(in srgb, var(--acc) 25%, transparent); }
 .wspick-foot button:hover { color: var(--txb); border-color: var(--acc); }
 [data-fam] .wspick-foot button { border-radius: var(--f-rad-s, 6px); }
-/* Something new in a workspace you aren't on (WorkspaceButton `news`): a dot at
-   the button's top right, cut out of the cap by a ring of the panel's ground,
-   and NEW with the count on its menu row. */
+/* ── the workspace marks (WorkspaceButton `news`), on a workspace you aren't on ──
+   Three states in the sidebar's own colours: one waiting on you (ask) or finished
+   and unopened (done) is a dot at the avatar's top right, ask over done; one
+   running (work) is a ring round the avatar, alongside a dot or alone. Before,
+   ask and done were the same amber dot and a running chat showed nothing.
+   The ring is a conic arc turned through --wsa (registered, so it animates), cut
+   to a band by a mask, so it follows a square avatar's corners instead of
+   spinning the square. Each family dresses the three below. */
+@property --wsa { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+@keyframes wsturn { to { --wsa: 360deg; } }
+@keyframes wsbreathe { 50% { opacity: .35; } }
+@keyframes wsblink { 50% { opacity: 0; } }
+@keyframes wstwinkle { 50% { transform: scale(.7) rotate(45deg); opacity: .6; } }
 .wsbtn { position: relative; }
-.wsdot { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; pointer-events: none;
-  background: var(--warn, #f5a524); box-shadow: 0 0 0 2px var(--panel, #000); }
+.wsdot { position: absolute; top: -3px; right: -3px; z-index: 1; width: 8px; height: 8px; border-radius: 50%; pointer-events: none;
+  background: var(--acc); box-shadow: 0 0 0 2px var(--panel, #000); }
+.wsdot[data-kind="ask"] { background: var(--ask, var(--warn, #f5a524)); }
+.wsring {
+  --wsr: 6px; --wsw: 1.5px; --wsarc: var(--ok);
+  position: absolute; inset: -4px; border-radius: var(--wsr); padding: var(--wsw); pointer-events: none;
+  background: conic-gradient(from var(--wsa), var(--wsarc) 0 26%, color-mix(in srgb, var(--wsarc) 16%, transparent) 26% 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: wsturn 1.5s steps(12) infinite;   /* stepped, ~8 a second, like every loop here (tools/loops.mjs) */
+}
+[data-fam] .wsring { --wsr: calc(max(4px, var(--f-rad-s)) + 4px); }
+/* AURORA, the CRT: pixels, not dots, with a phosphor glow; the ask blinks like a
+   cursor; the ring is a radar sweep that steps round, glowing. */
+[data-fam="aurora"] .wsdot { border-radius: 0; width: 7px; height: 7px; box-shadow: 0 0 0 2px var(--panel, #000), 0 0 6px currentColor; color: var(--acc); }
+[data-fam="aurora"] .wsdot[data-kind="ask"] { color: var(--ask, var(--warn)); animation: wsblink 1.1s steps(1) infinite; }
+[data-fam="aurora"] .wsring {
+  --wsr: 5px; --wsw: 2px; animation: wsturn 1.2s steps(16) infinite; filter: drop-shadow(0 0 4px var(--ok));
+  background: conic-gradient(from var(--wsa), var(--wsarc) 0 36%, color-mix(in srgb, var(--wsarc) 30%, transparent) 36% 100%);
+}
+/* CLAUDE: calm. Round dots without glow, one thin arc turning slowly. */
+[data-fam="claude"] .wsring { --wsw: 1.5px; animation: wsturn 1.8s steps(14) infinite; }
+[data-fam="claude"] .wsdot[data-kind="ask"] { animation: wsbreathe 2.4s ease-in-out infinite; }
+/* FLINT: crisp. Diamonds, and two opposite arcs that turn briskly, no glow. */
+[data-fam="flint"] .wsdot { width: 7px; height: 7px; top: -2px; right: -2px; border-radius: 1px; transform: rotate(45deg); }
+[data-fam="flint"] .wsring {
+  --wsw: 2px; animation: wsturn 1s steps(8) infinite;
+  background: conic-gradient(from var(--wsa), var(--wsarc) 0 14%, transparent 14% 50%, var(--wsarc) 50% 64%, transparent 64% 100%);
+}
+/* PEBBLE: soft. Round dots cut out of the panel, and a ring that breathes in and
+   out instead of turning: a stone doesn't spin. */
+[data-fam="pebble"] .wsdot { width: 9px; height: 9px; top: -3px; right: -3px; box-shadow: 0 0 0 2.5px var(--pb-pop, var(--panel, #000)); }
+[data-fam="pebble"] .wsring {
+  --wsw: 2px; background: var(--wsarc); animation: wsbreathe 2s ease-in-out infinite;
+  box-shadow: 0 0 10px -2px var(--wsarc);
+}
+/* MIDDLE-EARTH: a lantern. The ask is a small star that twinkles; the ring is a
+   slow glow that runs from the accent's gold into the running green. */
+[data-fam="middle-earth"] .wsdot[data-kind="ask"] {
+  width: 10px; height: 10px; top: -4px; right: -4px; border-radius: 0; transform: rotate(45deg);
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); box-shadow: none;
+  animation: wstwinkle 2.2s ease-in-out infinite;
+}
+[data-fam="middle-earth"] .wsring {
+  animation: wsturn 3.2s steps(26) infinite; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--acc) 70%, transparent));
+  background: conic-gradient(from var(--wsa), var(--acc), var(--wsarc) 40%, color-mix(in srgb, var(--wsarc) 10%, transparent) 60%, var(--acc));
+}
+@media (prefers-reduced-motion: reduce) { .wsring, .wsdot { animation: none !important; } }
+/* the menu's rows name the counts, each in its colour */
+.wspop-tags { flex: none; display: inline-flex; gap: 4px; }
 .wspop-new { flex: none; padding: 2px 6px; border-radius: 4px; font: 700 var(--t85, 9px)/1.2 var(--mono); letter-spacing: .06em;
-  color: var(--warn, #f5a524); background: color-mix(in srgb, var(--warn, #f5a524) 16%, transparent); }
+  --c: var(--acc); color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); }
+.wspop-new[data-kind="ask"] { --c: var(--ask, var(--warn, #f5a524)); }
+.wspop-new[data-kind="work"] { --c: var(--ok); }
 [data-fam] .wspop-new { font-family: var(--ui-font); border-radius: 999px; }
+[data-fam="aurora"] .wspop-new { border-radius: 0; font-family: var(--mono); }
 /* The Linux window (linux/window.py): its buttons live in the right rail
    (LinuxControls), so the caps keep their corners; data-wco="linux" only
    marks the caps as the title bar to drag. */
@@ -8777,7 +8941,7 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
 
 /* HOME, the right rail's first tab (components/hud/HomePanel.tsx). Its sky
    (HomeSky) is one picture from the column's top edge, held twice: the cap
-   clips the top CAP_H px (RightCap `sky`), .home-top the rest, so the emblem
+   clips the top --cap-h (RightCap `sky`), .home-top the rest, so the emblem
    crosses the seam whole. Every colour is the theme's: on a dark ground the
    accent darkened in oklch, so it keeps its chroma (the hour sets --l1/--c1/
    --l2/--c2), on a light one a pale wash; the hour also places a soft light
@@ -9064,3 +9228,499 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
 .cu-perms { display: flex; flex-direction: column; gap: 5px; margin-top: 9px; padding-top: 9px; border-top: 1px dashed color-mix(in srgb, var(--acc) 20%, transparent); }
 .cu-perm { display: flex; align-items: center; gap: 8px; font-size: var(--t11); color: var(--txm); }
 .cu-open { margin-left: auto; font-size: var(--t9); letter-spacing: 1.2px; color: var(--acc); text-decoration: none; padding: 3px 7px; border: 1px solid color-mix(in srgb, var(--acc) 30%, transparent); }
+
+/* ── THE RAIL'S TILES, every theme (RightPanel). No plate: no fill and no rounded
+   highlight on hover or when open, which drew a different shape in each family.
+   Hover tints the glyph; the open tile is the glyph in the accent and a bar on
+   the rail's seam, cornered like the theme (square in AURORA, a soft end in the
+   families). A tile that waits on you lights its bar in its tone, open or not.
+   Full rail width, so a label has all of it. Last in the file, so it outranks
+   each family's rail rules (PEBBLE's 36px pills are for the rail's foot buttons). ── */
+[data-theme] .hudgrid > div:last-child > div:last-child > div:last-child > button.rtile {
+  width: auto !important; height: 50px !important; margin: 0 !important; border: 0 !important; border-radius: 0 !important;
+  background: transparent !important; box-shadow: none !important;
+}
+/* names off (a tile's right-click menu ▸ LOOK): the 40px tile */
+[data-theme] .hudgrid > div:last-child > div:last-child > div:last-child > button.rtile[data-bare] { height: 40px !important; }
+[data-theme] .hudgrid > div:last-child > div:last-child > div:last-child > button.rtile[aria-current="true"] { color: var(--acc) !important; }
+[data-theme] .hudgrid > div:last-child > div:last-child > div:last-child > button.rtile:is([aria-current="true"], [data-tone="ask"], [data-tone="err"])::before {
+  content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px;
+  border-radius: 0 min(2px, var(--f-rad-s, 0px)) min(2px, var(--f-rad-s, 0px)) 0;
+  background: var(--tone, var(--acc)); box-shadow: 0 0 8px color-mix(in srgb, var(--tone, var(--acc)) 55%, transparent);
+}
+
+/* ── The Main area: the Tab strip, then the open tab's box (TabStrip.tsx) ──
+   The centre track holds both; the box (hud/Terminal) starts below the strip
+   and the side columns don't move. The strip is --cap-h tall, the side caps'
+   own height, and its floor line is the caps' rule (Strip.tsx CAP_LINE), so
+   in every look the caps' bottom lines and the strip's floor are one line
+   across the window. Sizes ride --fsu and the --t* steps: a larger BASE FONT
+   SIZE grows the strip (and the caps) with the text.
+
+   Three looks, Settings ▸ Appearance (data-look; Joined when unset), all from
+   the theme's tokens. Three of them are set per family, below:
+     --mt-box   the box's surface: Terminal's own (panel2 at 60%), PEBBLE's
+                opaque sheet (--col), MIDDLE-EARTH's canvas sheet;
+     --mt-line  the floor: the caps' rule, or the family's --line;
+     --mt-rad   a tab's corner: the family's small radius, 0 in AURORA's tube.
+   · JOINED: the open tab wears --mt-box with the floor's line up its sides and
+     over its top, and no line under it; its feet (::before, ::after) curve out
+     into the floor, so the tab and the box are one shape. Closed tabs are quiet
+     text on the shell's ground, a hairline between two of them.
+   · CARDS: every tab is a card of its own, sat in the strip above the floor;
+     the open one is the raised panel, lit with an accent edge and halo, the
+     pinned ones a step deeper.
+   · BARE: no surfaces: type and the ring. Closed tabs go quieter (their tiles
+     too), the open tab is bright, with a line in the accent on the floor. */
+.mainarea { grid-column: 2; display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  --mt-box: color-mix(in srgb, var(--panel2) 60%, transparent);
+  --mt-line: color-mix(in srgb, var(--acc) 14%, transparent);
+  --mt-rad: var(--f-rad-s, 0px); }
+.mainarea > [data-ctx-type="terminal"] { flex: 1 1 0; }
+/* A file or document tab (components/hud/ItemPanes) stands where the chat does,
+   on the same box the open tab joins; the chat stays mounted under it, hidden. */
+.mainarea[data-pane] > [data-ctx-type="terminal"] { display: none !important; }
+.mtab-pane { flex: 1 1 0; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--mt-box); box-shadow: inset 1px 0 0 var(--mt-line), inset -1px 0 0 var(--mt-line), inset 0 -1px 0 var(--mt-line);
+  border-radius: 0 var(--prad, 0px) var(--prad, 0px) var(--prad, 0px); }
+.mtab-pane[hidden] { display: none; }
+.mtab-pane > * { flex: 1; min-height: 0; }
+.mtab-ilogo { width: calc(var(--fsu) * 20); height: calc(var(--fsu) * 20); color: var(--txm); }
+.mtab-ilogo svg, .mtab-ilogo img { width: calc(var(--fsu) * 16); height: calc(var(--fsu) * 16); }
+.mtab[data-open] .mtab-ilogo { color: var(--acc); }
+.mtabs { --mtab-floor: inset 0 -1px 0 var(--mt-line);
+  flex: none; display: flex; align-items: flex-end; min-width: 0; height: var(--cap-h);
+  container-type: inline-size; }
+.mtabs::after { content: ""; flex: 1 1 0; align-self: stretch; box-shadow: var(--mtab-floor); }
+.mtabs-row { display: flex; align-items: flex-end; flex: 0 1 auto; min-width: 0; height: 100%;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
+.mtabs-row::-webkit-scrollbar { display: none; }
+.mtab { position: relative; flex: none; display: flex; align-items: center; gap: calc(var(--fsu) * 8);
+  /* A narrow window (the Linux window at 411px, big text) still shows one whole tab, its × included, the + and the ⌄. */
+  width: min(calc(var(--fsu) * 224), calc(100cqw - var(--fsu) * 62)); height: 100%; padding: 0 calc(var(--fsu) * 4) 0 calc(var(--fsu) * 10);
+  border-radius: var(--mt-rad) var(--mt-rad) 0 0; cursor: pointer; color: var(--txm);
+  box-shadow: var(--mtab-floor); outline-offset: -2px; }
+.mtab:not([data-open]):hover { color: var(--txh); }
+/* Dragging into order (TabStrip useTabDrag): the dragged tab dims, a bar in the accent marks its gap. */
+.mtab { user-select: none; -webkit-user-select: none; }
+.mtabs[data-dragging] .mtab { cursor: grabbing; }
+.mtab[data-drag] { opacity: .5; }
+.mtab-drop { position: absolute; z-index: 3; left: 0; top: 16%; bottom: 16%; pointer-events: none;
+  width: calc(var(--fsu) * 2.5); border-radius: calc(var(--fsu) * 2); background: var(--acc);
+  box-shadow: 0 0 calc(var(--fsu) * 6) color-mix(in srgb, var(--acc) 55%, transparent); }
+.mtab-drop[data-at="after"] { left: auto; right: 0; }
+.mtab .ptile { margin-right: 0; width: calc(var(--fsu) * 20); height: calc(var(--fsu) * 20); font-size: var(--t85); }
+/* The logo's ring is the session's state, by the sidebar row's rule (lib/lanes):
+   its colour rides in as --ring; idle has none. Working breathes, and holds
+   still under reduced motion. The badge on its corner is the permission mode. */
+.mtab-logo { position: relative; flex: none; display: grid; place-items: center; border-radius: calc(var(--fsu) * 6); }
+.mtab-logo[data-st]::after { content: ""; position: absolute; inset: calc(var(--fsu) * -3.5); pointer-events: none;
+  border: calc(var(--fsu) * 1.5) solid var(--ring); border-radius: calc(var(--fsu) * 8.5); }
+.mtab-logo[data-st="work"]::after { animation: mtab-ring 1.6s ease-in-out infinite; }
+@keyframes mtab-ring { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .mtab-logo[data-st="work"]::after { animation: none; } }
+[data-fam="pebble"] :is(.mtab-logo, .mtab-logo::after) { border-radius: 50%; }
+.mtab-mode { position: absolute; right: calc(var(--fsu) * -6); bottom: calc(var(--fsu) * -6); display: grid; place-items: center;
+  width: calc(var(--fsu) * 14); height: calc(var(--fsu) * 14); padding: calc(var(--fsu) * 2); border-radius: 50%;
+  color: var(--txm); background: var(--panel); box-shadow: 0 0 0 1px color-mix(in srgb, var(--acc) 22%, transparent); }
+.mtab-mode svg { width: 100%; height: 100%; stroke-width: 2.4; }
+.mtab-mode[data-mode="bypassPermissions"] { color: var(--err); }
+.mtab-lines { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: calc(var(--fsu) * 1); }
+.mtab-t1 { font-size: var(--t12); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mtab[data-open] .mtab-t1 { font-weight: 600; }
+/* A Pinned tab's mark (ticket 05): a small pin before its title, in the accent, riding the type scale. */
+.mtab-pin { display: inline-block; width: calc(var(--fsu) * 11); height: calc(var(--fsu) * 11); margin-right: calc(var(--fsu) * 4);
+  vertical-align: calc(var(--fsu) * -1); fill: none; stroke: var(--acc); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.mtab-t2 { display: flex; min-width: 0; font-size: var(--t10); line-height: 1.2; color: var(--txl); white-space: nowrap; }
+.mtab[data-open] { color: var(--txb); }
+.mtab[data-open] .mtab-t2 { color: var(--txd); }
+.mtab-pj { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* the project name gives way first */
+.mtab-md { flex: none; }                                                 /* the model is always shown whole */
+.mtab-x { flex: none; display: grid; place-items: center; width: calc(var(--fsu) * 20); height: calc(var(--fsu) * 20);
+  border-radius: calc(var(--fsu) * 5); font-size: var(--t15); line-height: 1; color: var(--txl); opacity: 0; }
+.mtab[data-open] .mtab-x, .mtab:hover .mtab-x, .mtab-x:focus-visible { opacity: 1; }
+.mtab-x:hover { color: var(--txb); background: color-mix(in srgb, var(--acc) 14%, transparent); }
+/* Square, whatever a family's buttons wear: their floor is a straight run of the strip's. */
+.mtabs :is(.mtabs-new, .mtabs-list) { border-radius: 0; }
+.mtabs-new { flex: none; display: grid; place-items: center; align-self: stretch; width: calc(var(--fsu) * 34);
+  font-size: var(--t17); line-height: 1; color: var(--txl); box-shadow: var(--mtab-floor); }
+.mtabs-new:hover { color: var(--txb); }
+/* ⌄ (ticket 07) closes the strip, after the rest of the row's floor, so it and
+   the + stay put at the end while the tabs scroll. Its list wears .rd-menu
+   (chatread.css), sized here from the type scale. */
+.mtabs-list { order: 1; flex: none; display: grid; place-items: center; align-self: stretch; width: calc(var(--fsu) * 28);
+  color: var(--txl); box-shadow: var(--mtab-floor); }
+.mtabs-list svg { width: calc(var(--fsu) * 14); height: calc(var(--fsu) * 14); fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s ease; }
+.mtabs-list:hover, .mtabs-list[data-on] { color: var(--txb); }
+.mtabs-list[data-on] svg { transform: rotate(180deg); }
+.mtabs-menu-back { position: fixed; inset: 0; z-index: 9499; }
+.rd-menu.mtabs-menu { width: min(calc(var(--fsu) * 300), calc(100vw - 16px)); overflow-y: auto; overscroll-behavior: contain; }
+.mtabs-item { position: relative; display: flex; align-items: center; gap: calc(var(--fsu) * 9);
+  padding: calc(var(--fsu) * 6) calc(var(--fsu) * 8) calc(var(--fsu) * 6) calc(var(--fsu) * 10);
+  border-radius: var(--prad, 0px); color: var(--txm); cursor: pointer; outline: none; }
+.mtabs-item:focus, .mtabs-item:hover { background: color-mix(in srgb, var(--acc) 12%, transparent); }
+.mtabs-item[data-open] { color: var(--txb); }
+.mtabs-item[data-open] .mtab-t1 { font-weight: 600; }
+.mtabs-item[data-open]::before { content: ""; position: absolute; left: 0; top: 20%; bottom: 20%; width: calc(var(--fsu) * 2.5);
+  border-radius: 2px; background: var(--acc); }
+.mtabs-item .ptile { margin-right: 0; width: calc(var(--fsu) * 20); height: calc(var(--fsu) * 20); font-size: var(--t85); }
+.mtabs-here { flex: none; font-size: var(--t85); letter-spacing: .08em; text-transform: uppercase; color: var(--acc); }
+/* A tab's hover card (TabStrip TabPeek): the pop's own surface, the strip's type. */
+:root { --peek-w: calc(var(--fsu) * 340); }
+.mtab-peek { position: fixed; z-index: 9500; width: min(var(--peek-w), calc(100vw - 16px)); pointer-events: none;
+  display: flex; flex-direction: column; gap: calc(var(--fsu) * 8); padding: calc(var(--fsu) * 11) calc(var(--fsu) * 12) calc(var(--fsu) * 12);
+  border: 1px solid var(--line2, var(--border-bright)); background: var(--panel); border-radius: var(--f-rad, 0);
+  box-shadow: var(--f-pop-shadow, 0 12px 34px var(--shadow-pop)); font-family: var(--ui-font); color: var(--txh);
+  animation: mtab-peek-in .12s ease backwards; }
+@keyframes mtab-peek-in { from { opacity: 0; transform: translateY(calc(var(--fsu) * -3)); } }
+.mtab-peek-hd { display: flex; align-items: center; gap: calc(var(--fsu) * 9); min-width: 0; }
+.mtab-peek-t { font-size: var(--t12); line-height: 1.3; font-weight: 600; color: var(--txb); overflow-wrap: anywhere; }
+.mtab-peek-st { display: flex; align-items: center; gap: calc(var(--fsu) * 6); font-size: var(--t10); color: var(--txm, var(--txh)); }
+.mtab-peek-st i { flex: none; width: calc(var(--fsu) * 6); height: calc(var(--fsu) * 6); border-radius: 50%; background: var(--st); }
+.mtab-peek-body { display: flex; flex-direction: column; gap: calc(var(--fsu) * 5); padding-top: calc(var(--fsu) * 8);
+  border-top: 1px solid var(--line, var(--border)); font-size: var(--t11, var(--t10)); line-height: 1.4; }
+.mtab-peek-you { color: var(--txb); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mtab-peek-you b { font-weight: 500; color: var(--acc); margin-right: .55em; letter-spacing: .04em; }
+.mtab-peek-ln { color: var(--txh); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.mtab-peek-ln[data-kind="tool"] { font-family: var(--mono); font-size: var(--t10); color: var(--txd); -webkit-line-clamp: 1; }
+.mtab-peek-mk { color: var(--acc); margin-right: .5em; }
+.mtab-peek-ln[data-kind="tool"][data-done] { color: var(--txl); }
+.mtab-peek-caret { display: inline-block; width: .5em; height: 1em; margin-left: .3em; vertical-align: -.15em; background: var(--acc); animation: blink 1s step-end infinite; }
+.mtab-peek-wait { color: var(--txl); font-style: italic; }
+@media (prefers-reduced-motion: reduce) { .mtab-peek, .mtab-peek-caret { animation: none; } }
+
+/* Tabs inside a rail panel (PanelTabs: FILES' views, DOCS' kinds): the Main
+   area's Tab strip made small, one line each, in the strip's look (html[data-strip]).
+   The body under them (.ptab-body) is the box the picked tab joins. */
+:root { --pt-box: color-mix(in srgb, var(--panel2) 60%, transparent); --pt-line: color-mix(in srgb, var(--acc) 14%, transparent); --pt-rad: var(--f-rad-s, 0px); }
+.ptabs { --pt-floor: inset 0 -1px 0 var(--pt-line);
+  flex: none; display: flex; align-items: flex-end; min-width: 0; height: calc(var(--fsu) * 32); margin-top: calc(var(--fsu) * 4);
+  padding-inline: calc(var(--fsu) * 8); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; box-shadow: var(--pt-floor); }
+.ptabs::-webkit-scrollbar { display: none; }
+/* A narrow rail: only the picked tab keeps its word, the rest their icon (and count). */
+.ptabs { container: ptabs / inline-size; }
+@container ptabs (max-width: 460px) { .ptab:not([data-on]):has(.ptab-ic) .ptab-t { display: none; } .ptab:not([data-on]):has(.ptab-ic) { padding-inline: calc(var(--fsu) * 9); } }
+.ptab { position: relative; flex: none; display: flex; align-items: center; gap: calc(var(--fsu) * 6); height: 100%;
+  padding: 0 calc(var(--fsu) * 10); appearance: none; border: 0; background: transparent; cursor: pointer;
+  font: 500 var(--t11) var(--ui-font); color: var(--txd); white-space: nowrap;
+  border-radius: var(--pt-rad) var(--pt-rad) 0 0; outline-offset: -2px; user-select: none; -webkit-user-select: none; }
+.ptab:hover:not([data-on]) { color: var(--txh); }
+.ptab[data-on] { color: var(--txb); }
+.ptab-ic { display: grid; place-items: center; flex: none; color: var(--txl); }
+.ptab[data-on] .ptab-ic { color: var(--acc); }
+.ptab-ic svg { width: calc(var(--fsu) * 13); height: calc(var(--fsu) * 13); }
+.ptab-n { flex: none; min-width: calc(var(--fsu) * 16); padding: 0 calc(var(--fsu) * 4); border-radius: calc(var(--fsu) * 8); text-align: center;
+  font: 600 var(--t85) / calc(var(--fsu) * 15) var(--mono); color: var(--txm); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+.ptab[data-on] .ptab-n { color: var(--acc-on); background: var(--acc); }
+.ptab-body { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--pt-box); }
+/* · JOINED (also no data-strip) · the picked tab is the body's own surface */
+:root:not([data-strip="cards"], [data-strip="bare"]) .ptab[data-on] { z-index: 1; background: var(--pt-box);
+  box-shadow: inset 1px 1px 0 var(--pt-line), inset -1px 0 0 var(--pt-line); }
+:root:not([data-strip="cards"], [data-strip="bare"]) .ptab:not([data-on]):hover { background: color-mix(in srgb, var(--panel2) 30%, transparent); }
+:root:not([data-strip="cards"], [data-strip="bare"]) .ptab:not([data-on]) + .ptab:not([data-on])::before { content: ""; position: absolute; left: 0; top: 32%; bottom: 32%;
+  width: 1px; background: var(--line, var(--border)); }
+/* · CARDS · */
+:root[data-strip="cards"] .ptabs { align-items: center; gap: calc(var(--fsu) * 4); }
+:root[data-strip="cards"] .ptab { height: calc(100% - var(--fsu) * 8); border-radius: var(--pt-rad);
+  background: color-mix(in srgb, var(--panel2) 70%, transparent); box-shadow: inset 0 0 0 1px var(--line, var(--border)); }
+:root[data-strip="cards"] .ptab:not([data-on]):hover { background: color-mix(in srgb, var(--panel2) 92%, var(--acc)); }
+:root[data-strip="cards"] .ptab[data-on] { background: var(--panel);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 50%, transparent), 0 0 0 calc(var(--fsu) * 2) color-mix(in srgb, var(--acc) 10%, transparent); }
+:root[data-strip="cards"] .ptab-body { background: transparent; }
+/* · BARE · */
+:root[data-strip="bare"] .ptab[data-on]::after { content: ""; position: absolute; bottom: 0; left: calc(var(--fsu) * 6); right: calc(var(--fsu) * 6);
+  height: calc(var(--fsu) * 2); border-radius: calc(var(--fsu) * 2) calc(var(--fsu) * 2) 0 0; background: var(--acc);
+  box-shadow: 0 0 calc(var(--fsu) * 8) color-mix(in srgb, var(--acc) 55%, transparent); }
+:root[data-strip="bare"] .ptab-body { background: transparent; }
+:root[data-fam="pebble"][data-strip="cards"] .ptab { border-radius: 999px; }
+
+/* FILES' other views (FilesViews.tsx). */
+.fv-col { font-family: var(--mono); }
+.fv-find { display: flex; align-items: center; gap: 10px; height: 34px; margin: 6px 12px 2px; flex: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--acc) 9%, transparent); }
+.fv-find input { flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: transparent; font: var(--t105) var(--mono); color: var(--txb); }
+.fv-count { flex: none; font: var(--t9) var(--mono); color: var(--txl); }
+/* SEARCH's scope (FilesViews FileSearch): what it takes in besides the worktree's own files */
+.fv-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 2px 12px 4px; flex: none; }
+.fv-scope-l { font: var(--t9) var(--ui-font); color: var(--txl); margin-right: 2px; }
+.fv-scope-c { padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--f-rad-s, 0); background: transparent;
+  font: var(--t9) / 1.5 var(--ui-font); color: var(--txd); cursor: pointer; }
+.fv-scope-c:hover { color: var(--txb); border-color: var(--border-bright); }
+.fv-scope-c[aria-pressed="true"] { color: var(--txb); border-color: color-mix(in srgb, var(--acc) 55%, transparent); background: color-mix(in srgb, var(--acc) 14%, transparent); }
+.fv-empty { padding: 10px 12px; font: var(--t105) / 1.5 var(--ui-font); color: var(--txl); }
+.fv-hitfile { display: flex; align-items: center; gap: 6px; padding: 7px 8px 3px; min-width: 0; font-family: var(--mono); }
+.fv-hitfile .n { flex: none; max-width: 60%; font-size: var(--t105); color: var(--txh); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fv-hitfile .d { flex: 1; min-width: 0; font-size: var(--t9); color: var(--txl); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.fv-hitfile .c { flex: none; font-size: var(--t9); color: var(--txl); }
+.fv-hit { width: 100%; appearance: none; border: 0; background: transparent; cursor: pointer; text-align: left; display: flex; align-items: baseline; gap: 7px; padding: 2px 8px 2px 22px; font-family: var(--mono); }
+.fv-hit .l { flex: none; font-size: var(--t9); color: var(--txg, var(--txl)); }
+.fv-hit .t { min-width: 0; font-size: var(--t10); color: var(--txm); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.fv-map { overflow: auto; padding: 8px 10px; }
+
+/* · JOINED (also the look with no data-look) · */
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab:not([data-open]):hover { background: color-mix(in srgb, var(--panel2) 30%, transparent); }
+/* A hairline between two closed tabs, as the mock draws it; none beside the open one. */
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab:not([data-open]) + .mtab:not([data-open])::before { content: ""; position: absolute; left: 0; top: 30%; bottom: 30%;
+  width: 1px; background: var(--line); }
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab[data-open] { z-index: 1; background: var(--mt-box);
+  box-shadow: inset 1px 1px 0 var(--mt-line), inset -1px 0 0 var(--mt-line); }
+/* Its feet: a quarter of the tab's own corner, turned out, ringed in the floor's
+   line where the floor meets it. 0 wide where the corner is 0 (AURORA). */
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab[data-open]::before,
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab[data-open]::after {
+  content: ""; position: absolute; bottom: 0; width: var(--mt-rad); height: var(--mt-rad); pointer-events: none;
+  --ring: transparent calc(var(--mt-rad) - 1.25px), var(--mt-line) calc(var(--mt-rad) - .75px), var(--mt-line) calc(var(--mt-rad) - .25px), var(--mt-box) calc(var(--mt-rad) + .25px); }
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab[data-open]::before { left: calc(1px - var(--mt-rad)); background: radial-gradient(circle at 0 0, var(--ring)); }
+.mainarea:not([data-look="cards"], [data-look="bare"]) .mtab[data-open]::after { right: calc(1px - var(--mt-rad)); background: radial-gradient(circle at 100% 0, var(--ring)); }
+
+/* · CARDS · */
+.mainarea[data-look="cards"] .mtabs-row { align-items: center; gap: calc(var(--fsu) * 5); padding-inline: calc(var(--fsu) * 4);
+  box-shadow: var(--mtab-floor); }
+.mainarea[data-look="cards"] .mtab { height: calc(100% - var(--fsu) * 11); margin-bottom: calc(var(--fsu) * 1);
+  border-radius: var(--mt-rad); background: color-mix(in srgb, var(--panel2) 70%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line); }
+.mainarea[data-look="cards"] .mtab[data-pinned] { background: color-mix(in srgb, var(--panel3) 80%, transparent); }
+.mainarea[data-look="cards"] .mtab:not([data-open]):hover { background: color-mix(in srgb, var(--panel2) 92%, var(--acc)); }
+.mainarea[data-look="cards"] .mtab[data-open] { background: var(--panel);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 50%, transparent), 0 0 0 calc(var(--fsu) * 3) color-mix(in srgb, var(--acc) 10%, transparent); }
+
+/* · BARE · */
+.mainarea[data-look="bare"] .mtab { color: var(--txl); }
+.mainarea[data-look="bare"] .mtab .mtab-t2 { color: color-mix(in srgb, var(--txl) 80%, transparent); }
+.mainarea[data-look="bare"] .mtab:not([data-open]) .ptile { opacity: .75; }
+.mainarea[data-look="bare"] .mtab:not([data-open]):hover { color: var(--txh); }
+.mainarea[data-look="bare"] .mtab:not([data-open]):hover .ptile { opacity: 1; }
+.mainarea[data-look="bare"] .mtab[data-open] { color: var(--txb); }
+.mainarea[data-look="bare"] .mtab[data-open] .mtab-t2 { color: var(--txd); }
+.mainarea[data-look="bare"] .mtab[data-open]::after { content: ""; position: absolute; z-index: 2; bottom: 0; pointer-events: none;
+  left: calc(var(--fsu) * 8); right: calc(var(--fsu) * 8); height: calc(var(--fsu) * 2);
+  border-radius: min(calc(var(--fsu) * 2), var(--mt-rad)) min(calc(var(--fsu) * 2), var(--mt-rad)) 0 0; background: var(--acc);
+  box-shadow: 0 0 calc(var(--fsu) * 8) color-mix(in srgb, var(--acc) 55%, transparent); }
+
+/* · the families · */
+/* PEBBLE's chat is an opaque, rounded sheet (--col) with no hairlines: the floor
+   is the sheet's own edge, and the strip sits over the sheet's 1px shadow ring so
+   Joined's open tab, in the sheet's colour, runs into it. A first tab, open, sits
+   on the sheet's square corner. */
+[data-fam="pebble"] .mainarea { --mt-box: color-mix(in srgb, var(--panel2) 90%, var(--canvas)); --mt-line: transparent; }
+[data-fam="pebble"] .mtabs { position: relative; z-index: 1; }
+/* MIDDLE-EARTH's chat is the canvas sheet on the sidebar's frame: the floor is
+   its --line, as the right cap's, and the sheet's own top edge gives way to it. */
+[data-fam="middle-earth"] .mainarea { --mt-box: var(--canvas); --mt-line: var(--line); }
+:root:not([data-light]) [data-fam="middle-earth"] .mainarea > [data-ctx-type="terminal"] { box-shadow: inset 1px 0 0 var(--line), inset 0 -1px 0 var(--line); }
+:is([data-fam="pebble"], [data-fam="middle-earth"]) .mainarea:not([data-look="cards"], [data-look="bare"]):has(.mtab:first-child[data-open]) > [data-ctx-type="terminal"] { border-top-left-radius: 0; }
+/* RIVENDELL and MIRKWOOD by day stand the strip on the dark frame (above, with
+   the frame's ink): a letter tile there is the sidebar's frame tile, not paper's. */
+:is([data-theme="rivendell-light"], [data-theme="mirkwood-light"]) :is(.mtab:not([data-open]), .mainarea:is([data-look="cards"], [data-look="bare"]) .mtab) .ptile:not([data-kind="logo"]) {
+  color: color-mix(in oklab, var(--pc) 35%, white); background: color-mix(in oklab, var(--pc) 34%, var(--side));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pc) 40%, transparent); }
+
+/* A commit in its own tab (components/hud/CommitTab): the message and the people
+   on top, then each file folding open to a numbered diff. */
+.ct { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; font-family: var(--f); }
+.ct-head { padding: 16px 22px 12px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--l); }
+.ct-kick { display: flex; align-items: center; gap: 6px; font: 400 var(--t10)/1 var(--m); color: var(--txd); letter-spacing: .04em; }
+.ct-kick svg { color: var(--acc); }
+.ct-subj { margin: 0; font: 600 var(--t15, 15px)/1.35 var(--f); color: var(--txb); overflow-wrap: anywhere; }
+.ct-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 var(--t12)/1.55 var(--m); color: var(--txm); max-height: 40vh; overflow-y: auto; }
+.ct-meta { margin: 4px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; font: 400 var(--t11)/1.5 var(--m); }
+.ct-meta > div { display: contents; }
+.ct-meta dt { color: var(--txd); text-transform: uppercase; letter-spacing: .06em; font-size: var(--t10); line-height: 1.8; }
+.ct-meta dd { margin: 0; color: var(--txm); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.ct-meta dd b { color: var(--txb); font-weight: 500; }
+.ct-meta code { color: var(--txh); font: inherit; }
+.ct-dim { color: var(--txd); }
+.ct-refs { gap: 4px; }
+.ct-sha { appearance: none; border: 1px solid var(--l2); border-radius: var(--r); background: none; color: var(--acc); font: inherit; padding: 0 6px; cursor: pointer; }
+.ct-sha:hover { background: var(--wash); }
+.ct-ib { appearance: none; border: 0; background: none; color: var(--txd); width: 22px; height: 22px; display: inline-grid; place-items: center; border-radius: var(--r); cursor: pointer; flex: none; }
+.ct-ib:hover { color: var(--txh); background: var(--wash); }
+.ct-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 8px 22px; background: var(--mt-box, var(--panel)); border-bottom: 1px solid var(--l); font: 400 var(--t11)/1 var(--m); color: var(--txm); }
+.ct-bar b { color: var(--txb); font-weight: 600; }
+.ct-grow { flex: 1; }
+.ct-fig { display: inline-flex; gap: 6px; font: 400 var(--t10)/1 var(--m); }
+.ct-fig i { font-style: normal; color: var(--ok); } .ct-fig i + i { color: var(--err); }
+.ct-filter { width: min(220px, 40%); height: 24px; padding: 0 8px; border: 1px solid var(--l2); border-radius: var(--r); background: var(--panel3); color: var(--txh); font: inherit; }
+.ct-btn { appearance: none; height: 24px; padding: 0 10px; border: 1px solid var(--l2); border-radius: var(--r); background: none; color: var(--txm); font: 600 var(--t10)/1 var(--f); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
+.ct-btn:hover:not(:disabled) { color: var(--txh); background: var(--wash); }
+.ct-files { padding: 10px 22px 28px; display: flex; flex-direction: column; gap: 8px; }
+.ct-file { border: 1px solid var(--l); border-radius: var(--r); min-width: 0; }
+.ct-fh { display: flex; align-items: center; gap: 8px; padding: 0 6px 0 0; height: 32px; background: color-mix(in srgb, var(--txl) 5%, transparent); }
+.ct-file[data-open] .ct-fh { border-bottom: 1px solid var(--l); position: sticky; top: 41px; z-index: 1; background: var(--panel3); }
+.ct-fbtn { appearance: none; border: 0; background: none; flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 4px 0 8px; color: var(--txm); font: 400 var(--t11)/1 var(--m); cursor: pointer; text-align: left; white-space: nowrap; }
+.ct-fbtn:hover { color: var(--txh); }
+.ct-fname { color: var(--txb); flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.ct-fdir { color: var(--txd); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ct-mark { font: 700 var(--t10)/1 var(--m); width: 12px; text-align: center; }
+.ct-diff { overflow-x: auto; font: 400 var(--t11)/1.6 var(--m); padding: 4px 0; }
+.ct-l { display: grid; grid-template-columns: 4.5ch 4.5ch max-content; min-width: 100%; }
+.ct-l code { font: inherit; white-space: pre; padding: 0 12px 0 6px; color: var(--txm); }
+.ct-l code i { font-style: normal; display: inline-block; width: 1.5ch; color: var(--txd); }
+.ct-n { text-align: right; padding-right: 6px; color: var(--txd); opacity: .7; user-select: none; font-size: var(--t10); }
+.ct-l[data-t="add"] { background: color-mix(in srgb, var(--ok) 11%, transparent); }
+.ct-l[data-t="add"] code, .ct-l[data-t="add"] code i { color: color-mix(in srgb, var(--ok) 80%, var(--txh)); }
+.ct-l[data-t="del"] { background: color-mix(in srgb, var(--err) 11%, transparent); }
+.ct-l[data-t="del"] code, .ct-l[data-t="del"] code i { color: color-mix(in srgb, var(--err) 80%, var(--txh)); }
+.ct-l[data-t="hunk"] { background: color-mix(in srgb, var(--acc) 7%, transparent); }
+.ct-l[data-t="hunk"] code { color: var(--acc); }
+.ct-l[data-t="note"] code { color: var(--txd); font-style: italic; }
+.ct-note { margin: 0; padding: 8px 12px; color: var(--txd); font: 400 var(--t11)/1.5 var(--m); }
+.ct-diff .ct-note { padding: 6px 12px; }
+
+/* "Open in tab" on a hovered commit row (GIT's lists and graph). */
+.gg-row, .gl-c { position: relative; }
+.gg-tab { position: absolute; right: 4px; top: 3px; z-index: 1; width: 22px; height: 20px; display: none; place-items: center;
+  border: 1px solid var(--l2); border-radius: var(--r); background: var(--panel3); color: var(--txm); cursor: pointer; padding: 0; }
+.gg-row:hover > .gg-tab, .gg-row:focus-within > .gg-tab, .gl-crow:hover > .gg-tab, .gl-crow:focus-within > .gg-tab { display: grid; }
+.gg-tab:hover { color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, transparent); }
+@media (hover: none) { .gg-tab { display: grid; } .gl-crow > .gl-c > em, .gg-row .gg-ago { visibility: hidden; } }
+
+/* Charts, tables and diagrams in a tab: EXPAND's full view, filling the pane instead of the window. */
+.mtab-pane .dv[data-full][data-tab] { position: relative; inset: auto; z-index: auto; height: 100%; }
+/* A picture in a tab (ItemPanes ImagePane). */
+.it-img { display: flex; flex-direction: column; min-height: 0; }
+.it-img-bar { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--l); font: 400 var(--t11)/1 var(--m); color: var(--txm); }
+.it-img-bar b { color: var(--txb); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.it-img-stage { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 16px;
+  background: repeating-conic-gradient(color-mix(in srgb, var(--txl) 6%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.it-img-stage[data-fit] img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.it-img-stage img { display: block; cursor: zoom-in; }
+.it-img-stage:not([data-fit]) { place-items: start; }
+.it-img-stage:not([data-fit]) img { cursor: zoom-out; max-width: none; }
+/* A board in a tab: DesignPane, the pane its window. */
+.mtab-pane[data-kind="design"] > .dg { height: 100%; }
+/* A terminal in a tab (ItemPanes TermPane, XtermPane): the shell's own screen on the terminal's
+   ground, a little air round it. A note while its link comes back; a card when it can't. */
+.mtab-pane[data-kind="term"] { background: var(--panel2); }
+.it-term { position: relative; }
+.it-term-box { position: absolute; inset: 6px 4px 2px 10px; }
+.xt-note { position: absolute; top: 4px; right: 8px; z-index: 2; padding: 3px 8px; border: 1px solid var(--l2); border-radius: var(--r);
+  background: var(--panel3); color: var(--txm); font: 400 var(--t10)/1.2 var(--m); pointer-events: none; }
+.xt-over { position: absolute; inset: 0; z-index: 2; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 16px;
+  text-align: center; background: color-mix(in srgb, var(--panel2) 84%, transparent); color: var(--txd); font: 400 var(--t11)/1.5 var(--m); }
+.xt-over b { color: var(--txb); font-weight: 500; }
+
+/* TERMINALS (components/hud/TerminalsPanel): NEW TERMINAL and its folder box, then every terminal,
+   by machine once a machine is paired (a paired one's head in --away, as a chat on it is named). */
+.tp-count { font: 600 var(--t95)/1 var(--m); color: var(--txd); }
+.tp-head { flex: none; display: flex; flex-direction: column; gap: 7px; padding: 2px 12px 10px; border-bottom: 1px solid color-mix(in srgb, var(--acc) 9%, transparent); }
+.tp-new { appearance: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 30px; padding: 0 10px;
+  border-radius: var(--r); border: 1px solid color-mix(in srgb, var(--acc) 40%, transparent); background: color-mix(in srgb, var(--acc) 8%, transparent);
+  color: var(--txb); font: 700 var(--t10)/1 var(--ui-font, var(--f)); white-space: nowrap; }
+.tp-new > .caps { letter-spacing: .08em; }
+.tp-new:hover:not(:disabled) { background: color-mix(in srgb, var(--acc) 16%, transparent); border-color: var(--acc); }
+.tp-new:disabled { opacity: .5; cursor: not-allowed; }
+.tp-new > svg { flex: none; color: var(--acc); }
+.tp-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: var(--txd); }
+/* the box, its words, and under them where a new terminal opens */
+.tp-check { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 7px; row-gap: 2px; cursor: pointer;
+  font: 400 var(--t11)/1.3 var(--ui-font, var(--f)); color: var(--txm); }
+.tp-check input { margin: 0; accent-color: var(--acc); }
+.tp-check > span { min-width: 0; }
+.tp-check em { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 var(--t105)/1.3 var(--m); font-style: normal; color: var(--txd); }
+.tp-check em i { font-style: normal; color: var(--purple); }
+.tp-err { display: flex; align-items: flex-start; gap: 6px; color: var(--err); font: 400 var(--t105)/1.4 var(--m); }
+.tp-err > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tp-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 10px; }
+.tp-box + .tp-box { margin-top: 6px; }
+.tp-mach { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 12px; color: var(--txd); }
+.tp-mach > svg { flex: none; }
+.tp-mach b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 var(--t95)/1 var(--ui-font, var(--f)); letter-spacing: .08em; color: var(--txm); }
+.tp-mach[data-away], .tp-mach[data-away] b { color: var(--away); }
+.tp-mach .gp-ib { margin-left: auto; flex: none; }
+.tp-n { flex: none; font: 600 var(--t9)/1 var(--m); color: var(--txl); }
+.tp-row { position: relative; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 6px 0 12px; cursor: pointer; outline-offset: -2px;
+  font: 400 var(--t12)/1 var(--m); color: var(--txm); user-select: none; -webkit-user-select: none; }
+.tp-row > .tp-ico { flex: none; color: var(--txl); }
+.tp-row[data-tab] > .tp-ico { color: var(--acc); }
+.tp-row > b { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txh); font-weight: 600; }
+.tp-where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txd); font-size: var(--t105); }
+.tp-tag { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 5px; border-radius: var(--r);
+  border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent); color: var(--ok); font-size: var(--t85); }
+.tp-row[data-shown] { background: color-mix(in srgb, var(--acc) 10%, transparent); box-shadow: inset 2px 0 0 var(--acc); }
+.tp-row[data-dragging] { opacity: .5; }
+.tp-kill { flex: none; color: var(--txl); }
+.tp-kill:hover:not(:disabled) { color: var(--err); }
+.tp-none { padding: 2px 12px 6px 30px; font: 400 var(--t105)/1.4 var(--ui-font, var(--f)); color: var(--txl); }
+.tp-none[data-why] { color: var(--txd); }
+.tp-empty { padding: 14px 16px; font: 400 var(--t11)/1.55 var(--ui-font, var(--f)); color: var(--txd); }
+/* The open graph's head stays in view while it scrolls, and folds it away. */
+.gl-graph > .gp-fh { position: sticky; top: 0; z-index: 3; }
+.gl-gfold { appearance: none; border: 0; background: none; padding: 0 4px 0 0; height: 100%; display: inline-flex; align-items: center; gap: 5px; color: var(--txd); cursor: pointer; }
+.gl-gfold b { font: 600 var(--t105)/1 var(--f); letter-spacing: .08em; color: var(--txm); text-transform: uppercase; }
+.gl-gfold:hover, .gl-gfold:hover b { color: var(--txh); }
+.gl-crow { position: relative; }
+.gl-crow:hover > .gl-c > em, .gl-crow:focus-within > .gl-c > em, .gg-row:hover .gg-ago, .gg-row:focus-within .gg-ago { visibility: hidden; }
+
+/* ── Splits in a tab (lib/splits, components/hud/SplitFrame) ──────────────
+   The Main area is the stage: under the strip, .mstage lays out the split's
+   title bars and bars (SplitFrame); App places the panes' contents (the chat,
+   ItemPanes, ChatPanes) into the boxes under the title bars, so nothing
+   remounts when the layout moves. The stage takes no pointer itself. */
+.mainarea { position: relative; }
+.mainarea[data-split] > [data-ctx-type="terminal"] { position: absolute !important; /* over its inline relative */ left: var(--sx); top: var(--sy); width: var(--sw); height: var(--sh); flex: none; z-index: 1; }
+/* its reading measure (lib/shell chatPad) from the pane's width: placed absolutely, the inline 100% would be the whole Main area's */
+.mainarea[data-split] > [data-ctx-type="terminal"]:not([data-team]) { padding-inline: max(0px, calc((var(--sw) - var(--fsu) * 1120) / 2)) !important; }
+.mstage { position: absolute; left: 0; right: 0; bottom: 0; top: var(--cap-h); pointer-events: none; z-index: 5; }
+.sp-stage { position: absolute; inset: 0; }
+.sp-stage > * { pointer-events: auto; }
+.mtab-pane[data-split] { position: absolute; z-index: 1; border-radius: 0; box-shadow: inset 1px 0 0 var(--mt-line), inset -1px 0 0 var(--mt-line), inset 0 -1px 0 var(--mt-line); }
+/* a pane's title bar: one line, icon and name to drag by, × at the right */
+.sp-title { position: absolute; height: var(--sp-title-h, 26px); box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 3px 0 8px;
+  background: color-mix(in srgb, var(--panel2) 85%, transparent); box-shadow: inset 0 -1px 0 var(--mt-line), inset 1px 0 0 var(--mt-line), inset -1px 0 0 var(--mt-line);
+  color: var(--txd); font: 500 var(--t11, 11px)/1 var(--ui-font, inherit); cursor: grab; user-select: none; touch-action: none; }
+.sp-title[data-focus] { color: var(--txb); box-shadow: inset 0 2px 0 var(--acc), inset 0 -1px 0 var(--mt-line), inset 1px 0 0 var(--mt-line), inset -1px 0 0 var(--mt-line); }
+.sp-title[data-dragged] { opacity: .45; }
+.sp-stage[data-dragging] .sp-title { cursor: grabbing; }
+.sp-ic { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--txm); }
+.sp-ic svg, .sp-ic img, .sp-ic .ptile { width: 15px; height: 15px; }
+.sp-title[data-focus] .sp-ic { color: var(--acc); }
+.sp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-x { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border: 0; padding: 0; background: none; color: var(--txd);
+  border-radius: var(--f-rad-s, 0); cursor: pointer; opacity: .6; }
+.sp-title:hover .sp-x, .sp-title[data-focus] .sp-x { opacity: 1; }
+.sp-x:hover { color: var(--txh); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+/* folded in a row: the pane is a thin column, its name running down it */
+.sp-title[data-tall] { flex-direction: column; padding: 6px 0; gap: 8px; }
+.sp-title[data-tall] .sp-name { writing-mode: vertical-rl; flex: 1; }
+.sp-title[data-tall] .sp-x { order: -1; }
+/* the bar between panes: drag to resize */
+.sp-bar { position: absolute; z-index: 2; touch-action: none; }
+.sp-bar[data-dir="row"] { cursor: col-resize; }
+.sp-bar[data-dir="col"] { cursor: row-resize; }
+.sp-bar::after { content: ""; position: absolute; inset: 0; background: var(--acc); opacity: 0; transition: opacity .12s; }
+.sp-bar[data-dir="row"]::after { left: 1px; right: 1px; }
+.sp-bar[data-dir="col"]::after { top: 1px; bottom: 1px; }
+.sp-bar:hover::after, .sp-bar:active::after { opacity: .55; }
+html[data-splitting="row"] * { cursor: col-resize !important; user-select: none; }
+html[data-splitting="col"] * { cursor: row-resize !important; user-select: none; }
+/* where a drop lands: the half of the pane it would take, live */
+.sp-drop { position: absolute; z-index: 3; pointer-events: none !important; box-sizing: border-box;
+  background: color-mix(in srgb, var(--acc) 16%, transparent); border: 1px solid color-mix(in srgb, var(--acc) 55%, transparent);
+  transition: left .09s, top .09s, width .09s, height .09s; }
+.sp-drop-out { display: grid; place-items: center; font: 600 var(--t10, 10px)/1 var(--ui-font, inherit); letter-spacing: .08em; color: var(--acc); }
+.sp-ghost { position: absolute; z-index: 4; pointer-events: none !important; max-width: 240px; padding: 4px 8px; border: 1px solid var(--border-bright);
+  background: var(--panel3, var(--panel)); color: var(--txb); font: 500 var(--t11, 11px)/1.2 var(--ui-font, inherit); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* an item dragged out of a sidebar (lib/itemdrag): the ghost rides the window, not the stage */
+.sp-ghost-free { position: fixed; left: 0; top: 0; z-index: 10000; }
+html[data-itemdrag], html[data-itemdrag] * { cursor: grabbing !important; user-select: none !important; }
+/* a helper over a tab it can't join: the ghost says where it can go (lib/itemdrag dragSays) */
+.sp-ghost-free[data-no] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
+/* the sidebar row you took, while you carry it */
+.sessrow[data-dragging], .ma-tr-row[data-dragging] { opacity: .45; }
+@media (prefers-reduced-motion: reduce) { .sp-drop { transition: none; } }
+/* a tab holding two projects' chats: both logos, the second tucked under the first */
+.mtab-logo2 { display: flex; align-items: center; }
+.mtab-logo2 > .ptile + .ptile { margin-left: calc(var(--fsu) * -7); box-shadow: 0 0 0 calc(var(--fsu) * 1.5) var(--mt-box); }
+/* another chat in a split (components/hud/ChatPane): its transcript over a one-line composer */
+.cpane { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.cpane-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 12px; }
+.cpane-note { margin: 12px 4px; color: var(--txd); font: 400 var(--t11, 11px)/1.5 var(--ui-font, inherit); }
+/* a pane's Composer: the main chat's (Composer), inset as the main chat's is */
+.cpane-composer { flex: none; min-width: 0; padding: 0 10px 10px; }
+
+/* The new-session screen (components/FreshLaunch): a task row lights on hover like a sidebar row. */
+.fl-task:hover, .fl-task:focus-visible { background: color-mix(in srgb, var(--acc) 9%, transparent) !important; outline: none; }
+.fl-task:hover > span:nth-child(2) { color: var(--txb); }
+.fl button:disabled[aria-pressed="true"] { opacity: 1; }

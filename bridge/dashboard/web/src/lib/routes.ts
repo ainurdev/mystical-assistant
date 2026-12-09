@@ -7,7 +7,7 @@
 // stale URL lands on the app, never on a blank page.
 
 export const SETTINGS_PAGES = ["appearance", "transcript", "notifications", "projects", "workspaces",
-  "aimgmt", "skills", "agenttools", "integrations", "system", "move", "mac"] as const;
+  "aimgmt", "skills", "agenttools", "integrations", "nodes", "system", "move", "mac"] as const;
 export type SettingsPage = typeof SETTINGS_PAGES[number];
 // Names an older caller still opens SETTINGS on (openSettings("clock"), an
 // older bridge's bot button): the modal maps each to its page and fold

@@ -1,7 +1,7 @@
 // Run: node bridge/dashboard/web/src/lib/prchip.check.ts
 import type { PrInfo } from "../api.ts";
 import {
-  chipLabel, commentsMessage, conflictsMessage, duration, failureMessage, popPlace, reviewItems, stateLine,
+  archiveAfterWorktree, chipLabel, commentsMessage, conflictsMessage, duration, failureMessage, popPlace, reviewItems, stateLine,
 } from "./prchip.ts";
 
 const ok = (cond: boolean, what: string) => {
@@ -83,3 +83,23 @@ const above = popPlace({ top: 597, bottom: 609 }, 700);
 ok(above.bottom === 111 && above.top === undefined && above.maxHeight === 581, "COMPACT's chip, down in the composer, opens it over the chip instead of into the strip below");
 
 console.log("\nall prchip checks passed");
+
+// --- ARCHIVE SESSION with "Remove its worktree too" ---------------------------
+void (async () => {
+  const log: string[] = [];
+  const tree = (ok: boolean, output = "", kept = "") => async () => { log.push("remove"); return { ok, output, kept }; };
+  const arch = () => { log.push("archive"); };
+  const gone = await archiveAfterWorktree("feat/x", tree(true, "", "/r/.mystical/archive/x"), arch);
+  ok(log.join() === "remove,archive" && gone?.tone === "info" && gone.text === "Removed the feat/x worktree. Its scratch is in /r/.mystical/archive/x.", "ticked: the worktree goes first, then the session, and the notice says where the scratch went");
+  log.length = 0;
+  ok((await archiveAfterWorktree("feat/x", tree(true), arch))?.text === "Removed the feat/x worktree.", "no scratch to keep: the notice doesn't mention any");
+  log.length = 0;
+  ok((await archiveAfterWorktree("feat/x", null, arch)) === null && log.join() === "archive", "unticked: only the session is archived");
+  log.length = 0;
+  const no = await archiveAfterWorktree("feat/x", tree(false, "A session is working in that worktree, so it stays."), arch);
+  ok(log.join() === "remove" && no?.tone === "error" && no.text.includes("Not archived") && no.text.includes("so it stays"), "a worktree that won't go keeps the session, and the notice says why");
+  log.length = 0;
+  const thrown = await archiveAfterWorktree("feat/x", async () => { log.push("remove"); throw new Error("bridge unreachable"); }, arch);
+  ok(log.join() === "remove" && thrown?.text.includes("bridge unreachable") === true, "a failed call is a failed removal: nothing is archived");
+  console.log("\nall archive-with-worktree checks passed");
+})();

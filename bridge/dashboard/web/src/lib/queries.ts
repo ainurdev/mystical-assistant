@@ -23,12 +23,12 @@
 // the batches after the router (tickets 12-15) each add to their own part.
 import { QueryClient, hashKey, queryOptions, type FetchQueryOptions } from "@tanstack/react-query";
 import type {
-  AccountsInfo, AcpAgentsInfo, AcpLogin, AgentActivity, AgentsInfo, AiFeature, CompareFile, CouncilSettings,
+  AccountsInfo, AcpAgentsInfo, AcpLogin, AgentActivity, AgentsInfo, AiFeature, CommitInfo, CompareFile, CouncilSettings,
   DashState, EnrichedSession, EnvSetting, FileContent, FlowSettings, GitBadge, GitCommit, GitLedger, GitStatus,
   GraphInstall, GraphState, GrepHit, HostStats, Integration, Lesson, McpInfo, MoveFile, MoveJob, MovePlan, MoveRead,
   NextBoard, Notice, NoticePrefs, Place, PluginsInfo, PrStatus, ProjectSettings, ProjectsListing, QueueSnapshot,
-  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, StartupState,
-  StorageScan, TermInfo, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
+  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, StartupState, TelegramHold,
+  StorageScan, TermList, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
 } from "../api.ts";
 import type { AgentDetail, Team } from "./agentteam.ts";
 import type { BranchPr, BranchStatus } from "./branchrows.ts";
@@ -36,6 +36,8 @@ import type { Flow, FlowSet, PastFlow } from "./flowview.ts";
 import type { AgentRow, ChannelView, HelperConfig } from "./multi.ts";
 import type { HandoffPreview, SkillShareRow } from "./multistore.ts";
 import type { ProfilesInfo } from "./profiles.ts";
+import type { NodeProjects, NodesInfo } from "./nodes.ts";
+import type { TabStrip } from "./maintabs.ts";
 import type { CriticProblem, DesignBoard, DesignComment } from "./designframe.ts";
 import type {
   CouncilBrief, InspectorState, LiveInfo, Meter, RivendellDevice, RivendellQueueItem, RivendellTaskDetail, RivendellTasks,
@@ -118,6 +120,23 @@ export const main = {
   spinoffs: read<{ cards: SpinCard[]; here: string }, { session: string }>("/local/spinoffs", { ms: 5000 }),
   commands: read<{ commands: SlashCommand[] }, { project?: string }>("/local/commands"),
   accounts: read<AccountsInfo, { fresh?: number }>("/local/accounts", { ms: 60000 }),
+  // Nodes (lib/nodes): this machine and the ones it paired with, every node's projects, and a
+  // node's own models for the model menu (its /local/state, through the node port).
+  // 10 s: the sidebar's machine row says which nodes answer (NodeScopeRow), and each
+  // answer behind it is at most 20 s old (bridge/node_client.py online).
+  nodes: read<NodesInfo>("/local/nodes", { ms: 10000 }),
+  nodeProjects: read<NodeProjects>("/local/nodes/projects", { ms: 60000 }),
+  nodeState: read<DashState, { id: string }>("/local/nodes/:id/api/state", { ms: 60000 }),
+  // A node's own profiles and logins, for a chat that runs there: its PROFILE menu picks
+  // among them, and its expired logins are the ones to sign in again (on that machine).
+  nodeProfiles: read<ProfilesInfo, { id: string }>("/local/nodes/:id/api/profiles", { ms: 60000 }),
+  // A node's own project list, for SETTINGS on that machine (PROJECTS, WORKSPACES, SKILLS).
+  nodeProjectList: read<ProjectsListing, { id: string }>("/local/nodes/:id/api/projects", { ms: 60000 }),
+  // A node's notices, for SETTINGS ▸ NOTIFY on that machine: its prefs ride with them.
+  nodeNotices: read<NoticesAnswer, { id: string }>("/local/nodes/:id/api/notices"),
+  nodeAccounts: read<AccountsInfo, { id: string; fresh?: number }>("/local/nodes/:id/api/accounts", { ms: 60000 }),
+  // A node's workspaces, for the sidebar on that node (lib/nodescope, lib/workspaces).
+  nodeWorkspaces: read<WorkspaceSet, { id: string }>("/local/nodes/:id/api/workspaces", { ms: 60000 }),
   usage: read<UsageInfo>("/local/usage", { ms: 60000 }),
   acpAgents: read<AcpAgentsInfo>("/local/acp/agents", { ms: 60000 }),
   profiles: read<ProfilesInfo>("/local/profiles"),
@@ -130,6 +149,9 @@ export const main = {
   chatSearch: read<{ hits: { turn: string; kind: string; seq: number | null; snippet: string; at?: number }[] }, { session: string; q: string }>("/local/chat-search"),
   chatReport: read<{ text: string }, { session: string; path: string }>("/local/chat-report"),
   history: read<{ sessions: EnrichedSession[] }, { archived?: 1 }>("/local/history", { ms: 5000 }),
+  // The Main area's Tab strip, one for the Install (bridge/tabs.py, lib/maintabsstore): every
+  // window shows another's change within a poll; none while the page is hidden.
+  tabs: read<TabStrip>("/local/tabs", { ms: 3000 }),
   // The fresh screen's NEXT UP: polled only while a REFRESH's scouts run.
   next: read<NextBoard, { project?: string; kind?: string }>("/local/next", { ms: 3000 }),
   // The sidebar's unseen-picture tags: each session's tool pictures from the last day, as
@@ -167,6 +189,8 @@ export const settings = {
   // Polled only while an install runs (lib/ai useGraphify).
   graphInstall: read<GraphInstall>("/local/graph/install", { ms: 1500 }),
   startup: read<StartupState>("/local/startup"),
+  // SYSTEM ▸ Telegram: which machine answers the bot. Moves on its own (a look, a take-over).
+  telegramHold: read<TelegramHold>("/local/telegram/hold", { ms: 4000 }),
   env: read<{ settings: EnvSetting[] }>("/local/envsettings"),
   // Polled while INTEGRATIONS ▸ Rivendell is open: the socket goes up and down on its own.
   rivendell: read<{ instances: RivendellInstance[]; video?: VideoTools }>("/local/rivendell", { ms: 4000 }),
@@ -212,13 +236,19 @@ export const code = {
   incoming: read<{ commits: { sha: string; subject: string; ts: number }[]; clash: string[] | null }, Heads>("/local/git/incoming"),
   log: read<{ commits: GitCommit[] }, Tree & { limit: number }>("/local/git/log", { ms: 15000 }),
   // One commit's files, or with `path` one file's diff in it: a sha never changes, so never polled.
-  show: read<{ ok?: boolean; files?: CompareFile[]; add?: number; del?: number; diff?: string }, { project: string; sha: string; path?: string }>("/local/git/show"),
+  show: read<{ ok?: boolean; files?: CompareFile[]; add?: number; del?: number; diff?: string }, { project: string; branch?: string; sha: string; path?: string }>("/local/git/show"),
+  // The whole commit (message, people, parents, files) for its Main-area tab: the same route, asked with info.
+  commit: read<CommitInfo, { project: string; branch?: string; sha: string; info: 1 }>("/local/git/show"),
   pr: read<PrStatus, { project: string; branch: string }>("/local/github/pr/status", { ms: 60000 }, () => prHints),
   tree: read<{ files: string[]; ignored?: string[]; root?: string }, Tree>("/local/files/tree"),
   file: read<FileContent, Tree & { path: string }>("/local/files/read"),
   head: read<{ ok: boolean; exists?: boolean; content?: string; error?: string }, Tree & { path: string }>("/local/files/head"),
-  grep: read<{ hits: GrepHit[] }, Tree & { q: string; mode?: "word" | "def" }>("/local/files/grep"),
-  terminals: read<{ terminals: TermInfo[] }, { project: string }>("/local/terminals"),
+  grep: read<{ hits: GrepHit[] }, Tree & { q: string; mode?: "word" | "def"; hidden?: "1" | "0"; ignored?: "1" | "0"; deps?: "1" | "0" }>("/local/files/grep"),
+  // Every terminal (TERMINALS, the tabs that show one) or a project's (the file window's drawer).
+  // Polled while shown, so one that ended (exit, Ctrl+D, ×) leaves the list and its tabs.
+  terminals: read<TermList, { project?: string }>("/local/terminals", { ms: 5000 }),
+  // A paired machine's, through its node port (bridge/node_peer.py: "work" access and up).
+  nodeTerminals: read<TermList, { id: string }>("/local/nodes/:id/api/terminals", { ms: 5000 }),
 };
 
 /** The rest of the rail and the caps: the bell, HOME's vitals, UPDATE and the changelog. */
@@ -278,7 +308,9 @@ export const CHANGES: Record<string, string[]> = {
   "/local/run/:id/interrupt": LISTS,
   "/local/run/:id/respond": [main.running.route, rail.notices.route, main.session.route],   // session: a ticket map row's tail
   "/local/sessions": LISTS,
-  "/local/sessions/:id/*": LISTS,
+  // Archive and lifecycle: the bridge drops the session's tab (bridge/tabs.py).
+  "/local/sessions/:id/*": [...LISTS, main.tabs.route],
+  "/local/tabs": [main.tabs.route],
   "/local/session/profile": [main.sessions.route],
   "/local/session/settings": [main.sessions.route],
   "/local/profiles": [main.profiles.route],
@@ -296,6 +328,7 @@ export const CHANGES: Record<string, string[]> = {
   "/local/aifeatures": [settings.aiFeatures.route],
   "/local/integrations": [settings.integrations.route],
   "/local/startup": [settings.startup.route],
+  "/local/telegram/hold": [settings.telegramHold.route],
   "/local/envsettings": [settings.env.route],
   "/local/rivendell": [settings.rivendell.route, settings.integrations.route],
   "/local/mcp": [settings.mcp.route],
@@ -334,6 +367,8 @@ export const CHANGES: Record<string, string[]> = {
   "/local/github/pr": [code.pr.route, code.branchPrs.route],
   "/local/terminals": [code.terminals.route],
   "/local/terminals/:id/close": [code.terminals.route],
+  "/local/nodes/:id/api/terminals": [code.nodeTerminals.route],
+  "/local/nodes/:id/api/terminals/:tid/close": [code.nodeTerminals.route],
   "/local/server": [main.state.route],
   "/local/update": [rail.update.route],
   "/local/project/settings": [main.projects.route, main.projectSettings.route, code.graphState.route, settings.projectSettings.route],
@@ -345,7 +380,7 @@ export const CHANGES: Record<string, string[]> = {
   "/local/rivendell/devices": [rail.devices.route],
   "/local/rivendell/devices/*": [rail.devices.route],
   "/local/rivendell/taskstate": [rail.taskState.route],
-  "/local/rivendell/team/*": [rail.team.route],
+  "/local/rivendell/team/*": [rail.team.route, main.tabs.route],   // a dismissed share deletes its session, and its tab goes
   // -- end rail A
   // -- rail B
   "/local/live/*": [rail.live.route],

@@ -48,3 +48,14 @@ def test_project_exists_only_for_live_dirs_under_base(tmp_path, monkeypatch):
     assert not browser.project_exists("~")              # nor is your home dir
     assert not browser.project_exists("/gone")          # deleted worktree checkout
     assert not browser.project_exists("/../outside")    # escapes the workspace
+
+
+def test_a_home_scan_skips_the_folders_that_hold_no_projects(tmp_path, monkeypatch):
+    # BASE_PATH as your home (setup's default): ~/Library alone made the scan 16 s.
+    home = tmp_path / "home"
+    for d in ("Library", "Pictures", "Work", "Documents"):
+        (home / d).mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    assert browser.list_dirs(str(home)) == ["Documents", "Work"]
+    (home / "Work" / "Library").mkdir()
+    assert browser.list_dirs(str(home / "Work")) == ["Library"], "only your home's own are skipped"

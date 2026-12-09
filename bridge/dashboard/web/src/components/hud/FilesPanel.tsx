@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { code, reread } from "../../lib/queries";
-import { AtSign, ChevronRight, Copy, Diff, Folder, FolderOpen, FoldVertical, RotateCw, Sparkle } from "lucide-react";
+import { AtSign, ChevronRight, Copy, Diff, Files, Folder, FolderOpen, FoldVertical, GitCompare, ListTree, RotateCw, Search, Sparkle, Waypoints } from "lucide-react";
 import { api, type GitFile } from "../../api";
 import { buildRows, dirsOf } from "../../lib/filetree";
 import { ContextMenu, type CtxItem } from "./ContextMenu";
+import { itemDrag } from "../../lib/itemdrag";
 import { askConfirm } from "../ui/Ask";
 import { FileIcon } from "../../lib/fileicon";
 import { ignoredMatcher } from "../../lib/gitignored";
@@ -14,6 +15,10 @@ import { WritingCard } from "./WritingCard";
 import { useLoadingPhase } from "../../lib/loadingPhase";
 import { findFiles } from "../../lib/filefind";
 import { revealItems } from "../../lib/revealfile";
+import { PanelTabs, type PanelTab } from "./PanelTabs";
+import { FileOutline, FileSearch } from "./FilesViews";
+import { ChangesView } from "./EditorSide";
+import { MapTab } from "./MapTab";
 
 /* FILES — a VS Code-ish explorer for the ACTIVE SESSION's working tree
    (project + its branch's worktree). Git-changed files carry their status
@@ -33,7 +38,21 @@ import { revealItems } from "../../lib/revealfile";
 
    No expand-all, here or in the EDITOR explorer: the tree lists git-ignored
    files too, and every folder of this repo open is ~90k rows. Collapse-all
-   stays, dimmed while no folder is open. */
+   stays, dimmed while no folder is open.
+
+   Under its head, the file window's side views as tabs (PanelTabs), always
+   there without opening the window: EXPLORER (the tree, above), SEARCH in
+   files, CHANGES (the window's own list), OUTLINE of the file you last opened
+   from here, and the project MAP. The tab you were on is kept in this browser;
+   ⌘P comes back to EXPLORER, where the find field is. */
+
+type FilesView = "explorer" | "search" | "changes" | "outline" | "map";
+const VIEW_KEY = "hud-files-view";
+const VIEWS: FilesView[] = ["explorer", "search", "changes", "outline", "map"];
+const readView = (): FilesView => {
+  try { const v = localStorage.getItem(VIEW_KEY) as FilesView | null; return v && VIEWS.includes(v) ? v : "explorer"; } catch { return "explorer"; }
+};
+const LAST_KEY = "hud-files-last";
 
 // ⌘P asks for the find field from anywhere, sometimes before this panel has
 // mounted (the rail was on another tab): the request waits here until it has.
@@ -52,6 +71,8 @@ interface Props {
   // `changed` lets the caller land a dirty file on the GIT tab (diff) instead
   // of the editor, so its changed lines are visible.
   onOpenFile: (path: string, changed: boolean, line?: number) => void;
+  // Opens it as a pane of the tab on screen: beside the pane you're in, or under it.
+  onOpenSplit?: (path: string, side: "right" | "bottom") => void;
   // TEAM: send this file to a teammate (absent while there's no one to send to).
   onSendFile?: (path: string) => void;
   // The session's writes, relative to this tree (lib/sessionedits), and the one
@@ -65,6 +86,9 @@ interface Props {
   cwd?: string | null;
   // The .mystical row's way to its panel, while the panel exists (the experimental switch).
   onOpenMystical?: () => void;
+  /** The file on screen in the Main area (a file link pressed in the chat, a tab picked):
+   *  its folders unfold and its row is marked and scrolled to. */
+  shown?: string | null;
 }
 
 type Row = { key: string; dir: boolean; depth: number; name: string; path: string };
@@ -73,6 +97,7 @@ const ST_COLOR = (s: string) => (s === "A" || s === "?" ? "var(--ok)" : s === "D
 
 const IND = 14;   // indent per level; the guide of level i runs down its chevron
 const LIVE_BG = "color-mix(in srgb, var(--ok) 9%, transparent)";
+const SHOWN_BG = "color-mix(in srgb, var(--acc) 14%, transparent)";
 const pulse = <span className="sessdot" data-work="true" style={{ flex: "none", width: 6, height: 6, borderRadius: "50%", background: "var(--ok)" }} />;
 
 /* Placeholder rows while the tree loads: [indent, width%]. Shaped like a tree
@@ -96,7 +121,7 @@ function countAbove(paths: Iterable<string>): Map<string, number> {
   return out;
 }
 
-export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, editing, onAddToPrompt, turns, cwd, onOpenMystical }: Props) {
+export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFile, edited, editing, onAddToPrompt, turns, cwd, onOpenMystical, shown }: Props) {
   // The working tree's files, the editor's read too (lib/queries): a save or a file op anywhere re-reads it.
   const treeKey = code.tree({ project: project ?? "", branch: branch || undefined });
   const treeQ = useQuery({ ...treeKey, enabled: !!project });
@@ -120,9 +145,26 @@ export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, ed
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const findRef = useRef<HTMLInputElement>(null);
+  const [view, setViewState] = useState<FilesView>(readView);
+  const setView = (v: FilesView) => { setViewState(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* private mode */ } };
+  // The file OUTLINE reads: the last one opened from here, per project, kept across reloads.
+  const [last, setLast] = useState<string | null>(() => {
+    try { return (JSON.parse(localStorage.getItem(LAST_KEY) || "{}") as Record<string, string>)[project ?? ""] ?? null; } catch { return null; }
+  });
+  useEffect(() => {
+    try { setLast((JSON.parse(localStorage.getItem(LAST_KEY) || "{}") as Record<string, string>)[project ?? ""] ?? null); } catch { setLast(null); }
+  }, [project]);
+  const openFile = (path: string, isChanged: boolean, line?: number) => {
+    setLast(path);
+    try {
+      const all = JSON.parse(localStorage.getItem(LAST_KEY) || "{}") as Record<string, string>;
+      localStorage.setItem(LAST_KEY, JSON.stringify({ ...all, [project ?? ""]: path }));
+    } catch { /* private mode */ }
+    onOpenFile(path, isChanged, line);
+  };
 
   useEffect(() => {
-    const focus = () => { findWanted = false; findRef.current?.focus(); findRef.current?.select(); };
+    const focus = () => { findWanted = false; setViewState("explorer"); requestAnimationFrame(() => { findRef.current?.focus(); findRef.current?.select(); }); };
     if (findWanted) focus();
     window.addEventListener("files:find", focus);
     return () => window.removeEventListener("files:find", focus);
@@ -134,6 +176,20 @@ export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, ed
   const [shutFor, setShutFor] = useState("");
   const treeId = `${project}\n${branch ?? ""}`;
   if (tree && shutFor !== treeId) { setShutFor(treeId); setCollapsed(new Set(dirsOf(tree.files))); }
+  // The file on screen: its folders open, once per file shown (closing one again is yours).
+  // Set while rendering, as above, so the row is there for the scroll below.
+  const [unfoldedFor, setUnfoldedFor] = useState("");
+  const shownId = shown && tree ? `${treeId}\n${shown}` : "";
+  if (shownId && unfoldedFor !== shownId && shutFor === treeId) {
+    setUnfoldedFor(shownId);
+    const above = [...countAbove([shown!]).keys()];
+    if (above.some((d) => collapsed.has(d))) setCollapsed((c) => { const n = new Set(c); for (const d of above) n.delete(d); return n; });
+  }
+  useEffect(() => {
+    if (!shownId) return;
+    const t = requestAnimationFrame(() => listRef.current?.querySelector("[data-shown]")?.scrollIntoView({ block: "nearest" }));
+    return () => cancelAnimationFrame(t);
+  }, [shownId]);
 
   // Working-tree status, the GIT tab's read too (lib/queries), on the same cadence as the git badges.
   const gitKey = code.git({ project: project ?? "", branch: branch || undefined });
@@ -200,6 +256,10 @@ export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, ed
     const items: CtxItem[] = [
       { icon: "▤", label: "Open File", onClick: () => onOpenFile(t.path, false) },
     ];
+    if (onOpenSplit) {
+      items.push({ icon: "◨", label: "Open to the Side", hint: "split right", onClick: () => onOpenSplit(t.path, "right") });
+      items.push({ icon: "⬓", label: "Open Below", hint: "split down", onClick: () => onOpenSplit(t.path, "bottom") });
+    }
     if (st) items.push({ icon: "◫", label: "Open Changes", hint: "diff", onClick: () => onOpenFile(t.path, true) });
     if (onAddToPrompt) items.push({ icon: "@", label: "Add to Prompt", onClick: () => onAddToPrompt(t.path) });
     if (st) {
@@ -263,7 +323,7 @@ export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, ed
     else if (e.key === "ArrowUp") { e.preventDefault(); setSel((i) => Math.max(i - 1, 0)); }
     else if (e.key === "Enter") {
       const h = found.hits[sel];
-      if (h) onOpenFile(h.path, changed.has(h.path));
+      if (h) openFile(h.path, changed.has(h.path));
     }
   }
 
@@ -279,7 +339,8 @@ export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, ed
         const st = changed.get(h.path);
         return (
           <button key={h.path} className="trow" data-sel={i === sel ? "" : undefined}
-            onClick={() => onOpenFile(h.path, !!st)} onMouseMove={() => { if (i !== sel) setSel(i); }}
+            onPointerDown={(e) => { if (project) itemDrag(e, { kind: "file", project, branch: branch || undefined, path: h.path }, h.name); }}
+            onClick={() => openFile(h.path, !!st)} onMouseMove={() => { if (i !== sel) setSel(i); }}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setCtx({ x: e.clientX, y: e.clientY, path: h.path, dir: false }); }}
             title={isIgnored(h.path) ? `${h.path} — git-ignored` : h.path}
             style={{ width: "100%", appearance: "none", border: 0, cursor: "pointer", opacity: isIgnored(h.path) ? 0.5 : 1, display: "flex", alignItems: "center", gap: 6, textAlign: "left", fontFamily: "'JetBrains Mono',monospace", fontSize: "var(--t12)", height: 24, padding: "0 9px",
@@ -305,10 +366,34 @@ export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, ed
     <div className="panel gp" style={{ border: "1px solid color-mix(in srgb, var(--acc) 16%, transparent)", background: "color-mix(in srgb, var(--panel) 86%, transparent)", display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
       <TabKick name="FILES"
         chip={branch ? <span className="gp-branch" title={branch}><i>⎇</i><span>{branch}</span></span> : undefined}
-        tools={tools.map((t) => (
+        tools={view !== "explorer" ? undefined : tools.map((t) => (
           <button key={t.k} className="gp-ib" onClick={t.on} disabled={t.off} title={t.t} aria-label={t.t}>{t.g}</button>
         ))} />
-      {project && turns && <WritingCard turns={turns} root={cwd} onOpen={(p, line) => onOpenFile(p, false, line)} />}
+      {project && (
+        <PanelTabs<FilesView> label="Files views" value={view} onPick={setView} tabs={[
+          { id: "explorer", label: "Explorer", icon: <Files size={13} strokeWidth={1.8} /> },
+          { id: "search", label: "Search", icon: <Search size={13} strokeWidth={1.8} />, title: "Search in files" },
+          { id: "changes", label: "Changes", icon: <GitCompare size={13} strokeWidth={1.8} />, count: files.length },
+          { id: "outline", label: "Outline", icon: <ListTree size={13} strokeWidth={1.8} />, title: last ? `Outline of ${last}` : "Outline" },
+          { id: "map", label: "Map", icon: <Waypoints size={13} strokeWidth={1.8} />, title: "Project map" },
+        ] satisfies PanelTab<FilesView>[]} />
+      )}
+      {project && view === "search" && <div className="ptab-body"><FileSearch project={project} branch={branch} onOpen={(p, line) => openFile(p, false, line)} /></div>}
+      {project && view === "changes" && (
+        <div className="ptab-body fv-col">
+          <ChangesView branch={branch ?? ""} files={files} loading={gitQ.isPending} edited={edited} open={last}
+            onOpen={(p) => openFile(p, true)} chunk={null} onPrev={() => {}} onNext={() => {}} />
+        </div>
+      )}
+      {project && view === "outline" && (
+        <div className="ptab-body fv-col">
+          <FileOutline project={project} branch={branch} file={last ?? editing ?? null} onJump={(line) => { const f = last ?? editing; if (f) openFile(f, changed.has(f), line); }} />
+        </div>
+      )}
+      {project && view === "map" && <div className="ptab-body fv-map"><MapTab project={project} /></div>}
+
+      {(!project || view === "explorer") && <div className="ptab-body">
+      {project && turns && <WritingCard turns={turns} root={cwd} onOpen={(p, line) => openFile(p, false, line)} />}
 
       {project && (
         // The sidebar's search, so every theme family draws it the same way.
@@ -362,15 +447,20 @@ export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, ed
           const nMine = r.dir && !open ? mineDirs.get(r.path) : undefined;
           const nChg = r.dir ? changedDirs.get(r.path) : undefined;
           const row = (
-            <button key={r.key} className="trow" onClick={() => (r.dir ? toggleDir(r.path) : onOpenFile(r.path, !!st))}
+            <button key={r.key} className="trow" onClick={() => (r.dir ? toggleDir(r.path) : openFile(r.path, !!st))}
+              // A file dragged into the Main area opens as a pane of the tab there (lib/itemdrag).
+              onPointerDown={r.dir || !project ? undefined : (e) => itemDrag(e, { kind: "file", project, branch: branch || undefined, path: r.path }, r.name)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();   // the dashboard's own right-click menu listens on window
                 setCtx({ x: e.clientX, y: e.clientY, path: r.path, dir: r.dir });
               }}
               title={isIgnored(r.path) ? `${r.path} — git-ignored` : r.path}
+              data-shown={!r.dir && r.path === shown ? "" : undefined}
+              aria-current={!r.dir && r.path === shown ? "true" : undefined}
               style={{ position: "relative", width: "100%", appearance: "none", border: 0, cursor: "pointer", opacity: isIgnored(r.path) ? 0.5 : 1, display: "flex", alignItems: "center", gap: 6, textAlign: "left", fontFamily: "'JetBrains Mono',monospace", fontSize: "var(--t12)", height: 24, padding: "0 8px 0 0", paddingLeft: 7 + r.depth * IND,
-                background: r.path === live ? LIVE_BG : undefined }}>
+                background: r.path === live ? LIVE_BG : !r.dir && r.path === shown ? SHOWN_BG : undefined,
+                boxShadow: !r.dir && r.path === shown ? "inset 2px 0 0 var(--acc)" : undefined }}>
               {Array.from({ length: r.depth }, (_, i) => (
                 <span key={i} aria-hidden style={{ position: "absolute", left: 12 + i * IND, top: 0, bottom: 0, width: 1, background: "color-mix(in srgb, var(--txl) 18%, transparent)" }} />
               ))}
@@ -419,11 +509,13 @@ export function FilesPanel({ project, branch, onOpenFile, onSendFile, edited, ed
         )}
       </div>
 
-      {scrolled && (
+      {scrolled && view === "explorer" && (
         <button onClick={() => listRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
           title="back to top" aria-label="back to top"
           style={{ position: "absolute", right: 14, bottom: 12, zIndex: 4, appearance: "none", cursor: "pointer", border: "1px solid color-mix(in srgb, var(--acc) 30%, transparent)", background: "color-mix(in srgb, var(--panel2) 94%, transparent)", color: "var(--txm)", fontFamily: "inherit", fontSize: "var(--t95)", letterSpacing: 1.2, padding: "4px 9px" }}>↑ TOP</button>
       )}
+
+      </div>}
 
       {ctx && (
         <ContextMenu ctx={{ x: ctx.x, y: ctx.y, type: ctx.dir ? "folder" : "file", id: ctx.path, label: ctx.path }}

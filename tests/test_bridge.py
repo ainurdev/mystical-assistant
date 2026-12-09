@@ -495,7 +495,14 @@ def test_runner_journals_to_store():
     runner._handle_event(job, {"type": "result", "result": "ok",
                                "total_cost_usd": 0.02, "session_id": "c1"})
     runner._drain_journal()
-    evs = [e["type"] for e in store.transcript(s["id"])["events"]]
+    # The journal thread may be up already (another test ran a turn): it can hold an
+    # event the drain didn't see, so wait for it rather than read once.
+    deadline = time.time() + 3
+    while True:
+        evs = [e["type"] for e in store.transcript(s["id"])["events"]]
+        if ("text" in evs and "result" in evs) or time.time() > deadline:
+            break
+        time.sleep(0.02)
     assert "text" in evs and "result" in evs
 
 
@@ -515,7 +522,7 @@ def test_session_brief_shape(monkeypatch):
                         lambda *a, **k: [{"rule": "mcp__github", "name": "github"}])
     s = store.create_session(555, "p6")
     b = _session_brief(s)
-    assert set(b) == {"id", "title", "project", "missing", "created", "updated", "asked", "archived",
+    assert set(b) == {"id", "title", "project", "missing", "node", "created", "updated", "asked", "archived",
                       "origin", "cwd", "branch", "fallback_policy", "goal", "job", "device", "team",
                       "spun_from", "lifecycle", "disabled_tools",
                       "ctx_tokens", "ctx_window", "autocompact", "work_cwd",
@@ -1218,10 +1225,10 @@ def test_terminal_resize_reflected_in_info():
         terminals.close(tid)
 
 
-def test_terminal_write_echoes_through_attached_socket():
+def test_terminal_write_echoes_through_attached_socket(monkeypatch):
     from bridge import terminals
-    orig_shell = terminals._DEFAULT_SHELL
-    terminals._DEFAULT_SHELL = "/bin/sh"            # fast, deterministic (no heavy rc)
+    monkeypatch.setenv("SHELL", "/bin/sh")          # fast, deterministic (no heavy rc)
+    monkeypatch.setattr(terminals, "session_env", lambda: {})
     got = bytearray()
     tid = terminals.create("/tmp")["id"]
     try:
@@ -1230,15 +1237,14 @@ def test_terminal_write_echoes_through_attached_socket():
         assert _wait_for(lambda: b"READY_MARK" in bytes(got))
     finally:
         terminals.close(tid)
-        terminals._DEFAULT_SHELL = orig_shell
 
 
-def test_terminal_shell_gets_a_256_colour_term():
+def test_terminal_shell_gets_a_256_colour_term(monkeypatch):
     # The bridge runs as a systemd unit with no TERM; a shell that inherits that
     # writes malformed colour escapes and the prompt renders black on black.
     from bridge import terminals
-    orig_shell = terminals._DEFAULT_SHELL
-    terminals._DEFAULT_SHELL = "/bin/sh"
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(terminals, "session_env", lambda: {})
     got = bytearray()
     tid = terminals.create("/tmp")["id"]
     try:
@@ -1247,7 +1253,6 @@ def test_terminal_shell_gets_a_256_colour_term():
         assert _wait_for(lambda: b"TERM_IS_xterm-256color" in bytes(got))
     finally:
         terminals.close(tid)
-        terminals._DEFAULT_SHELL = orig_shell
 
 
 def test_dashboard_ws_authorization():

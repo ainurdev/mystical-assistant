@@ -55,6 +55,23 @@ def test_a_link_cant_lead_out(repo, tmp_path):
     assert cf.resolve("src/link.txt", str(repo)) is None
 
 
+def test_a_file_in_another_project_says_which(tmp_path, monkeypatch):
+    # The editor opens it as that project's file (on a chat from another machine, that
+    # machine's): a path relative to the chat's project would leave it.
+    for name in ("app", "media-server"):
+        (tmp_path / name / "docs").mkdir(parents=True)
+        (tmp_path / name / "docs" / "README.md").write_text("x")
+        subprocess.run(["git", "init", "-q", str(tmp_path / name)], check=True)
+    (tmp_path / "loose.txt").write_text("x")
+    monkeypatch.setattr(config, "BASE_PATH", str(tmp_path))
+    monkeypatch.setattr(cf, "_tracked", {})
+    app = str(tmp_path / "app")
+    got = cf.resolve(str(tmp_path / "media-server" / "docs" / "README.md"), app)
+    assert got["kind"] == "file" and got["elsewhere"] == {"project": "/media-server", "path": "docs/README.md"}
+    assert "elsewhere" not in cf.resolve("docs/README.md", app), "the chat's own project"
+    assert "elsewhere" not in cf.resolve(str(tmp_path / "loose.txt"), app), "in no project"
+
+
 def test_the_route_leaves_out_what_isnt_there(repo):
     out, code = cf.refs({"addresses": ["src/App.tsx", "gone.ts", 3]}, {"cwd": str(repo)})
     assert code == 200 and list(out["refs"]) == ["src/App.tsx"]

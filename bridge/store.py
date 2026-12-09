@@ -267,6 +267,10 @@ def init() -> None:
         # JSON {request, instance, by, repo, sha, pr, task, outcome}. NULL = not one.
         if "device" not in scols:
             c.execute("ALTER TABLE sessions ADD COLUMN device TEXT")
+        # Which machine runs this chat's turns (bridge/node_run.py), as JSON
+        # {id, project: {node: rel}, remote: {node: its session id}}. NULL = here.
+        if "node" not in scols:
+            c.execute("ALTER TABLE sessions ADD COLUMN node TEXT")
         # A session a teammate sent (bridge/team.py): who, when, their note, as JSON
         # {share, instance, kind, from, note, sent, meta}. NULL = not one.
         if "team" not in scols:
@@ -420,6 +424,34 @@ def upsert_native_session(claude_sid: str, chat_id: int, project: str, cwd: str,
 LIST_MAX_AGE_SECS = 30 * 86400
 
 
+def native_rows() -> "list[dict]":
+    """Every native (VS Code/terminal) session's id, project and cwd, for
+    native._heal_outside."""
+    with closing(_connect()) as c:
+        cur = c.execute("SELECT id, project, cwd FROM sessions WHERE origin IN ('vscode','terminal')")
+        return [dict(r) for r in cur.fetchall()]
+
+
+def set_native_project(session_id: str, project: str) -> None:
+    """Relabel a native row's project (native._heal_outside); a bridge-run row is never touched."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE sessions SET project=? WHERE id=? AND origin IN ('vscode','terminal')",
+                  (project, session_id))
+
+
+def remap_projects(fix) -> int:
+    """Rewrite every session row's project key through fix(key) (bridge/rebase.py,
+    when BASE_PATH moved). Returns how many rows changed."""
+    with closing(_connect()) as c:
+        keys = [r["project"] for r in c.execute("SELECT DISTINCT project FROM sessions")]
+        n = 0
+        for k in keys:
+            to = fix(k)
+            if to != k:
+                n += c.execute("UPDATE sessions SET project=? WHERE project=?", (to, k)).rowcount
+        return n
+
+
 def list_sessions(chat_id: int, project: str, include_archived: bool = False,
                   max_age_secs: float | None = LIST_MAX_AGE_SECS) -> list[dict]:
     # A helper (bridge/channel.py) lists under its chat, never as a chat of its own.
@@ -441,8 +473,12 @@ def latest_session(chat_id: int, project: str) -> dict | None:
     # only (bridge/device_view.py, bridge/team.py), so the bot and a run sent with
     # no session never carry one on. Nor a ticket set's sessions (bridge/tickets.py):
     # each works one ticket or the merge, and while a set built your messages landed there.
+    # Nor a chat a paired device runs here (origin node:<device>, bridge/node_run.py): the
+    # bot's message would land in that device's chat, and its next turn would read it back.
+    # Nor another machine's chat listed here (origin mirror:<node>, bridge/node_mirror.py):
+    # the bot would run its message on that machine without anyone picking it.
     rows = list_sessions(chat_id, project, max_age_secs=None)
-    return next((r for r in rows if not (r["origin"] or "").startswith(("device-run:", "team:", "ticket"))), None)
+    return next((r for r in rows if not (r["origin"] or "").startswith(("device-run:", "team:", "ticket", "node:", "mirror:"))), None)
 
 
 def list_sessions_all(chat_id: int, include_archived: bool = False,
@@ -709,6 +745,92 @@ def set_device(session_id: str, meta: dict) -> None:
     """File a teammate's device run's facts on its session (see init)."""
     with closing(_connect()) as c:
         c.execute("UPDATE sessions SET device=? WHERE id=?", (json.dumps(meta), session_id))
+
+
+def set_node(session_id: str, meta: "dict | None") -> None:
+    """Where a chat's turns run (bridge/node_run.py); None = this machine."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE sessions SET node=? WHERE id=?",
+                  (json.dumps(meta) if meta else None, session_id))
+
+
+def title_if_untitled(session_id: str, title: str) -> bool:
+    """Name a session that has no title, leaving `updated` (and its place in the
+    lists) alone. False when it had one."""
+    if not title:
+        return False
+    with closing(_connect()) as c:
+        n = c.execute("UPDATE sessions SET title=?, title_source='auto' WHERE id=? "
+                      "AND (title IS NULL OR title='')", (title, session_id)).rowcount
+    return bool(n)
+
+
+def upsert_mirror(chat_id: int, sid: str, project: str, title: "str | None",
+                  updated: float, created: float, meta: dict,
+                  archived: bool = False) -> str:
+    """A paired machine's chat, listed here (bridge/node_mirror.py): same id as
+    there, origin mirror:<node>. "new", "changed" or "same"; "taken" when a chat
+    of this machine's own has that id (never overwritten)."""
+    node = str(meta.get("id") or "")
+    with closing(_connect()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        r = c.execute("SELECT origin, title, updated, project, archived FROM sessions "
+                      "WHERE id=?", (sid,)).fetchone()
+        if r is None:
+            c.execute(
+                "INSERT INTO sessions(id,chat_id,project,title,title_source,created,"
+                "updated,archived,origin,node) VALUES(?,?,?,?,'mirror',?,?,?,?,?)",
+                (sid, chat_id, project, title, created, updated, int(archived),
+                 f"mirror:{node}", json.dumps(meta)))
+            c.execute("COMMIT")
+            return "new"
+        if r["origin"] != f"mirror:{node}":
+            c.execute("COMMIT")
+            return "taken"
+        if (r["title"], r["project"], bool(r["archived"])) == (
+                title, project, bool(archived)) and float(r["updated"]) >= float(updated):
+            c.execute("COMMIT")
+            return "same"
+        # `updated` only moves forward: a turn run from here moved it already.
+        c.execute("UPDATE sessions SET title=?, project=?, archived=?, "
+                  "updated=MAX(updated, ?) WHERE id=?",
+                  (title, project, int(archived), updated, sid))
+        c.execute("COMMIT")
+        return "changed"
+
+
+def mirror_turns(session_id: str, runtime: str, turns: list[dict]) -> list[str]:
+    """Add or update a mirrored chat's turns (bridge/node_mirror.py), as the machine
+    that ran them reported them; returns the ids that are new here. `runtime` marks
+    them as run there, so node_run.catch_up doesn't tell that machine its own turns."""
+    new = []
+    with closing(_connect()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        for t in turns:
+            tok = t.get("tokens") or {}
+            have = c.execute("SELECT 1 FROM turns WHERE id=?", (t["id"],)).fetchone()
+            if have:
+                c.execute("UPDATE turns SET status=?, cost=?, elapsed=? WHERE id=? "
+                          "AND session_id=?",
+                          (t.get("status") or "done", t.get("cost"), t.get("elapsed"),
+                           t["id"], session_id))
+                continue
+            seq = c.execute("SELECT COALESCE(MAX(seq),-1)+1 AS n FROM turns WHERE "
+                            "session_id=?", (session_id,)).fetchone()["n"]
+            c.execute(
+                "INSERT INTO turns(id,session_id,seq,prompt,attachments,status,cost,"
+                "elapsed,started,model,runtime,tok_in,tok_out,tok_cache_w,tok_cache_r,"
+                "effort,permission_mode) VALUES(?,?,?,?,'[]',?,?,?,?,?,?,?,?,?,?,?,?)",
+                (t["id"], session_id, seq, t.get("prompt") or "",
+                 t.get("status") or "done", t.get("cost"), t.get("elapsed"),
+                 t.get("started") or time.time(), t.get("model"), runtime,
+                 tok.get("in", t.get("tok_in")), tok.get("out", t.get("tok_out")),
+                 tok.get("cache_w", t.get("tok_cache_w")),
+                 tok.get("cache_r", t.get("tok_cache_r")),
+                 t.get("effort"), t.get("permission_mode")))
+            new.append(t["id"])
+        c.execute("COMMIT")
+    return new
 
 
 def parse_device(raw: "str | None") -> dict | None:
@@ -1054,6 +1176,13 @@ def running_turn_id(session_id: str) -> "str | None":
     return row["id"] if row else None
 
 
+def turn_session(turn_id: str) -> "str | None":
+    """The session a turn belongs to, or None."""
+    with closing(_connect()) as c:
+        row = c.execute("SELECT session_id FROM turns WHERE id=?", (turn_id,)).fetchone()
+    return row[0] if row else None
+
+
 def turn_prompt(turn_id: str) -> "str | None":
     with closing(_connect()) as c:
         row = c.execute("SELECT prompt FROM turns WHERE id=?", (turn_id,)).fetchone()
@@ -1206,6 +1335,21 @@ def import_transcript(session_id: str, turns: list[dict], events: list[dict]) ->
     return True
 
 
+def _node_copy(raw: "str | None") -> "str | None":
+    """A copy's `node` (bridge/node_run.py): the machine it runs on and its path there,
+    never the source's sessions on the nodes. Its first turn on one makes its own and
+    is told the whole chat; without the column a chat on a node would come back here,
+    where a project only the node has can't run, and where nothing tells it what ran
+    there."""
+    try:
+        m = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    if not isinstance(m, dict):
+        return None
+    return json.dumps({**m, "remote": {}})
+
+
 def duplicate(session_id: str) -> dict | None:
     """Copy a session — row, turns and events — into a new one. Returns the copy.
 
@@ -1228,10 +1372,10 @@ def duplicate(session_id: str) -> dict | None:
     with closing(_connect()) as c:
         c.execute("BEGIN IMMEDIATE")
         c.execute("UPDATE sessions SET title=?, title_source=?, fork_from=?, "
-                  "fallback_policy=?, model=?, effort=?, style=?, updated=? WHERE id=?",
+                  "fallback_policy=?, model=?, effort=?, style=?, node=?, updated=? WHERE id=?",
                   (title, "manual", src.get("claude_session_id"),
                    src.get("fallback_policy"), src.get("model"), src.get("effort"),
-                   src.get("style"), now, copy["id"]))
+                   src.get("style"), _node_copy(src.get("node")), now, copy["id"]))
         # New turn ids so the two sessions' turns never collide; events follow
         # their turn through the same map.
         idmap = {}
@@ -1739,6 +1883,35 @@ def member_counts(ids: list) -> dict:
         rows = c.execute(f"SELECT parent_session, COUNT(*) AS n FROM sessions "
                          f"WHERE parent_session IN ({marks}) GROUP BY parent_session", ids).fetchall()
     return {r["parent_session"]: r["n"] for r in rows}
+
+
+def pane_sessions(chat_id: int, ids: list) -> dict:
+    """The ids that can be a pane of a Main-area split (bridge/tabs.py) → is it a
+    helper. A session as tab_sessions takes it, or a helper of one: a helper sits
+    in its session's split, and goes when that session does."""
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    with closing(_connect()) as c:
+        rows = c.execute(f"SELECT s.id, s.parent_session FROM sessions s "
+                         f"LEFT JOIN sessions p ON p.id = s.parent_session "
+                         f"WHERE s.id IN ({marks}) AND s.chat_id=? AND s.archived=0 AND "
+                         f"(s.parent_session IS NULL OR (p.archived=0 AND p.parent_session IS NULL))",
+                         (*ids, chat_id)).fetchall()
+    return {r["id"]: r["parent_session"] is not None for r in rows}
+
+
+def tab_sessions(chat_id: int, ids: list) -> set:
+    """The ids that can hold a Main-area tab (bridge/tabs.py): this chat's own
+    sessions that exist, aren't a helper, and aren't hidden (archived, done,
+    abandoned, backlog all set `archived`)."""
+    if not ids:
+        return set()
+    marks = ",".join("?" * len(ids))
+    with closing(_connect()) as c:
+        rows = c.execute(f"SELECT id FROM sessions WHERE id IN ({marks}) AND chat_id=? "
+                         f"AND archived=0 AND parent_session IS NULL", (*ids, chat_id)).fetchall()
+    return {r["id"] for r in rows}
 
 
 def helper_parents(ids: list) -> dict:

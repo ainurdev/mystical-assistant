@@ -180,3 +180,24 @@ if __name__ == "__main__":
             print(f"FAIL {fn.__name__}: {type(e).__name__}: {e}")
     print(f"\n{len(fns) - failed}/{len(fns)} passed")
     raise SystemExit(1 if failed else 0)
+
+
+def test_a_picture_on_another_machine_comes_from_there(monkeypatch):
+    from bridge import node_content
+
+    asked = []
+    monkeypatch.setattr(node_content, "fetch", lambda node, path: asked.append((node, path)) or (PNG, "image/png"))
+    h, box = _handler()
+    h._get_api("/local/attachment", {"path": ["node:homelab:/up/t1/a.png"]})
+    assert box["code"] == 200 and box["data"] == PNG and asked == [("homelab", "/up/t1/a.png")]
+
+
+def test_a_marked_picture_is_never_fetched_for_a_device_on_the_node_port(monkeypatch):
+    # One hop: a paired device can't use this machine to read the machines it paired with.
+    from bridge import node_content
+
+    monkeypatch.setattr(node_content, "fetch", lambda node, path: (PNG, "image/png"))
+    monkeypatch.setattr(dash, "_via", lambda self: "dev1")
+    h, box = _handler()
+    h._get_api("/local/attachment", {"path": ["node:homelab:/up/t1/a.png"]})
+    assert box["code"] == 404

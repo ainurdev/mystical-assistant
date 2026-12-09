@@ -1,0 +1,140 @@
+/* The chrome of a split tab (lib/splits), drawn over the Main area's box: each
+ * pane's title bar (its icon and name on one line, × at the right), the bars
+ * between panes, and the live preview of where a drag would land. The panes'
+ * contents are not in here: App places them (the chat, ItemPanes, ChatPanes)
+ * into the boxes this frame leaves under the title bars, from the same layout,
+ * so nothing remounts when the layout changes.
+ *
+ * - A title bar's press-and-drag moves the pane: onto another pane splits it on
+ *   the side nearest the pointer (the preview shows that half), onto the Tab
+ *   strip takes it out into a tab of its own. Esc cancels.
+ * - Double-click a title bar folds the pane to its title bar, or unfolds it to
+ *   half of the neighbour that took its space.
+ * - A bar drags to resize the two panes on either side, live; it lands in the
+ *   tab on release. A double-click shares the two evenly again.
+ * - × closes the pane (the last one closes the tab).
+ * Pointer events throughout (WebKitGTK carries no HTML5 drag and drop). */
+import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { hit, type BarAt, type PaneAt, type Rect, type Side } from "../../lib/splits";
+
+export type PaneLabel = { name: string; icon: ReactNode; hint?: string };
+
+const DRAG_PX = 5;
+
+export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onClose, onFold, onMove, onDetach, onResize, onEven, stripBottom }: {
+  panes: PaneAt[];
+  bars: BarAt[];
+  /** The pane you're working in: its title bar is lit. */
+  focus: string | null;
+  labelOf: (id: string) => PaneLabel;
+  /** Where a tab dragged from the strip would land (App computes it from the strip's drag). */
+  preview: Rect | null;
+  onFocus: (id: string) => void;
+  onClose: (id: string) => void;
+  onFold: (id: string) => void;
+  onMove: (id: string, target: string, side: Side) => void;
+  onDetach: (id: string) => void;
+  /** A bar dragged by `delta` px of its split's length (live while dragging; `done` on release). */
+  onResize: (bar: BarAt, delta: number, done: boolean) => void;
+  onEven: (bar: BarAt) => void;
+  /** The strip's bottom edge in stage coordinates (negative: above the stage): a pane dropped above it leaves the tab. */
+  stripBottom: number;
+}) {
+  const stage = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number; on: boolean; out: boolean; land: ReturnType<typeof hit> } | null>(null);
+  const dragRef = useRef(drag);
+  dragRef.current = drag;
+
+  // Esc drops a pane drag where it started.
+  useEffect(() => {
+    if (!drag?.on) return;
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setDrag(null); } };
+    window.addEventListener("keydown", k, true);
+    return () => window.removeEventListener("keydown", k, true);
+  }, [drag?.on]);
+
+  const local = (e: { clientX: number; clientY: number }) => {
+    const r = stage.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  const startPane = (e: RPointerEvent<HTMLDivElement>, id: string) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest(".sp-x")) return;
+    onFocus(id);
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const p0 = local(e);
+    setDrag({ id, x: p0.x, y: p0.y, on: false, out: false, land: null });
+    const move = (ev: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const p = local(ev);
+      if (!d.on && Math.hypot(p.x - p0.x, p.y - p0.y) < DRAG_PX) return;
+      const out = p.y < stripBottom + 4 && p.y > stripBottom - 60;
+      setDrag({ ...d, x: p.x, y: p.y, on: true, out, land: out ? null : hit(panes, p.x, p.y, id) });
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("lostpointercapture", up);
+      const d = dragRef.current;
+      setDrag(null);
+      if (!d?.on) return;
+      if (d.out) onDetach(id);
+      else if (d.land) onMove(id, d.land.id, d.land.side);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("lostpointercapture", up);
+  };
+
+  const startBar = (e: RPointerEvent<HTMLDivElement>, b: BarAt) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const p0 = b.dir === "row" ? e.clientX : e.clientY;
+    let last = 0;
+    document.documentElement.dataset.splitting = b.dir;
+    const move = (ev: PointerEvent) => { last = (b.dir === "row" ? ev.clientX : ev.clientY) - p0; onResize(b, last, false); };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("lostpointercapture", up);
+      delete document.documentElement.dataset.splitting;
+      onResize(b, last, true);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("lostpointercapture", up);
+  };
+
+  const shown = drag?.on ? (drag.land?.preview ?? null) : preview;
+  return (
+    <div ref={stage} className="sp-stage" data-dragging={drag?.on || undefined}>
+      {panes.map((p) => {
+        const l = labelOf(p.id);
+        const tall = p.folded && p.dir === "row";
+        return (
+          <div key={p.id} className="sp-title" data-focus={p.id === focus || undefined} data-folded={p.folded || undefined} data-tall={tall || undefined}
+            data-dragged={drag?.on && drag.id === p.id ? "" : undefined}
+            style={{ left: p.x, top: p.y, width: p.w, height: tall ? p.h : undefined }}
+            title={`${l.hint ?? l.name}\nDrag to move · double-click to ${p.folded ? "unfold" : "fold"}`}
+            onPointerDown={(e) => startPane(e, p.id)}
+            onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest(".sp-x")) onFold(p.id); }}>
+            <span className="sp-ic" aria-hidden>{l.icon}</span>
+            <span className="sp-name">{l.name}</span>
+            <button type="button" className="sp-x" title="Close this pane" aria-label={`Close ${l.name}`}
+              onClick={(e) => { e.stopPropagation(); onClose(p.id); }}><X size={13} strokeWidth={2.2} /></button>
+          </div>
+        );
+      })}
+      {bars.map((b) => (
+        <div key={`${b.path.join(".")}:${b.i}`} className="sp-bar" data-dir={b.dir} role="separator"
+          aria-orientation={b.dir === "row" ? "vertical" : "horizontal"} title="Drag to resize · double-click to share evenly"
+          style={{ left: b.x, top: b.y, width: b.w, height: b.h }}
+          onPointerDown={(e) => startBar(e, b)} onDoubleClick={() => onEven(b)} />
+      ))}
+      {shown ? <div className="sp-drop" style={{ left: shown.x, top: shown.y, width: shown.w, height: shown.h }} /> : null}
+      {drag?.on && drag.out ? <div className="sp-drop sp-drop-out" style={{ left: 0, right: 0, top: stripBottom - 36, height: 32 }}><span className="caps">New tab</span></div> : null}
+      {drag?.on ? <div className="sp-ghost" style={{ left: drag.x + 12, top: drag.y + 10 }}>{labelOf(drag.id).name}</div> : null}
+    </div>
+  );
+}

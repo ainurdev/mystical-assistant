@@ -128,6 +128,10 @@ _Avoid_: overlay, floating panel
 The one pinned message in the Telegram chat that shows every session running right now and everything that **Needs you**, and keeps itself up to date. It appears by itself when a turn starts and none is there; `/status` brings a fresh one down to where you're reading.
 _Avoid_: status card, status message, widget (Telegram's word for what it's built on)
 
+**Standing by**:
+What a machine does while another of your machines answers the same Telegram bot: it reads nothing from the bot and sends nothing to it, and takes the bot over when the other goes quiet. `/machine` or **Hand over** moves the bot between them.
+_Avoid_: offline, passive, secondary
+
 **Capture**:
 Someone else's text that you selected in another app and sent to Mystical; it arrives unsent in a fresh Communication session, to be answered and never obeyed.
 _Avoid_: forward, clip, paste
@@ -161,6 +165,36 @@ _Avoid_: second time zone, extra clock, city clock
 **Limit reset**:
 The moment a login's usage window (the 5-hour one or the weekly one) rolls over and its allowance refills.
 _Avoid_: refill, renewal
+
+## Tabs
+
+**Main area**:
+The middle of the dashboard, between the sidebar and the right rail: the strip of **Tabs** along its top and the open tab below it.
+_Avoid_: work area, chat area, centre, canvas
+
+**Tab**:
+One thing open in the **Main area**: a **Session** shown as its chat, an item (a file, a document, a commit, a design board, a view, a picture), or a **Split** of several. Opening a session from anywhere (the sidebar, a notification, ⌘K) opens its tab next to the one you're on, or brings forward the tab it already has: a session never has two places in the strip. A helper's chat opens inside its session's tab. The strip holds tabs from every workspace and is the same in every window of the **Install**, though each window shows its own open tab. A tab stays until you close it, through reloads, restarts and quitting the app, unless its session is archived, marked done or abandoned, or deleted: then it goes at once.
+_Avoid_: chat tab, session tab, editor
+
+**Split**:
+A **Tab** that holds several **Panes** side by side or one above another, each its own size. You make one by dragging a tab off the strip, a file or a commit from the right sidebar, or a session or a helper from the sidebar onto the tab on screen. A session or item dropped in leaves the tab or split it was in. A **Helper** can only join a split in its own session's tab.
+_Avoid_: split view, layout, group
+
+**Pane**:
+One thing inside a **Split**, under a one-line title bar you drag it by. A pane can be folded down to its title bar; the last open one can't.
+_Avoid_: panel, split, window
+
+**Tab strip**:
+The row along the top of the **Main area** that holds its **Tabs**, in the order you drag them into. It comes in three looks you pick in Settings ▸ Appearance, each drawn for every theme: Joined (the open tab and the area below are one shape; the default), Cards and Bare.
+_Avoid_: tab bar, tab row, header
+
+**Pinned tab**:
+A **Tab** you pinned from its menu. It sits at the start of the strip, before every unpinned tab, and stays open when you close tabs in bulk (Close all tabs, Close others, Close to the right); you close it only on its own. A tab you pin moves to the end of the pinned ones; dragging never pins or unpins.
+_Avoid_: starred tab, saved tab, favourite
+
+**Star**:
+The ★ on a **Session**'s row in the sidebar, which keeps that row at the top of its list. It has nothing to do with **Tabs**.
+_Avoid_: pin, favourite
 
 ## Settings
 

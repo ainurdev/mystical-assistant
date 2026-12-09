@@ -1,11 +1,14 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { lazyRouteComponent, useRouter, useRouterState } from "@tanstack/react-router";
 import { pathOf, placeOf, type Place } from "./lib/routes";
 import { closePopup, extrasNow, hashSearch, openPopup, setExtras } from "./lib/nav";
 import { code, main, queryClient, rail, reread, runningHints, settings as setq } from "./lib/queries";
+import { defaultNode, deviceChoices, mergeProjects, remoteKey, splitRemoteKey, type NodesInfo } from "./lib/nodes";
+import { isRemoteProject, setChatRoute } from "./lib/machine";
 import { ListChecks, BookOpen, Timer, Palette, Bookmark,
   Activity, FolderTree, Gauge, GitBranch, GitFork, GraduationCap, House, Scale, Users,
+  ChartColumn, GitCommitHorizontal, Image as ImageIcon, SquareTerminal,
 } from "lucide-react";
 import {
   api,
@@ -13,6 +16,7 @@ import {
   AUTH_REQUIRED,
   TOKEN,
   type CardAnswer,
+  type Teammate,
   type CouncilBrief,
   type DashState,
   type EffortLevel,
@@ -22,6 +26,7 @@ import {
   type Lifecycle,
   type ModelId,
   type RunPick,
+  type ProjectMark,
   type SessionBrief,
   type SessionStatus,
   type AccountInfo,
@@ -34,10 +39,11 @@ import {
   type NewProjectBody,
   type NewProjectNote,
   type Transcript,
+  type TermList,
 } from "./api";
 import { modelOptions, latestPerFamily, runPicks, snapModel, DEFAULT_SLOT, loginUsage, spendingSlot, chipWindow, loginWindows } from "./models";
 import type { ProfilesInfo } from "./lib/profiles";
-import { agentLabel, agentPickers, NO_PICKS, sendPicks, setAgentLabels } from "./lib/agents";
+import { agentLabel, agentPickers, NO_PICKS, sendPicks, setAgentLabels, machineName, setMachineNames } from "./lib/agents";
 import { latestActivity } from "./lib/multi";
 import { multi, useExperimental, useHelperBrief, useTreeWant, type HandoffPreview } from "./lib/multistore";
 import { OPEN_SUBAGENT, type OpenSubagent } from "./lib/multiopen";
@@ -48,11 +54,13 @@ import { TalkingPill } from "./components/MultiRows";
 import { SwitchDialog } from "./components/SwitchDialog";
 import { activeOf, mergeDelta, type Turn } from "./chat";
 import { ckId, turnRows } from "./lib/checkpoints";
+import { cachedChat, keepChat } from "./lib/chatcache";
+import type { Launch, LaunchTask } from "./components/FreshLaunch";
 import type { TranscriptNav } from "./components/Transcript";
 import { useTelemetry } from "./lib/telemetry";
 import { isJob, jobGroup, JOBS_NAME, JOBS_REL, oneShot } from "./lib/jobs";
-import { isOutside, OUTSIDE_NAME, OUTSIDE_REL } from "./lib/outside";
-import { ago, fmtReset, forgetLegacyTints, legacyTints, projectMark, projectName, putProjectMark, setProjectMarks, setProjectNames, setSelfProject,
+import { APP_NAME, APP_REL, isClaudeApp } from "./lib/outside";
+import { ago, fmtReset, forgetLegacyTints, legacyTints, projectMark, projectName, putProjectMark, setProjectMarks, setProjectNames, setRemoteProjects, setSelfProject,
          useProjectTints } from "./lib/surfaces";
 import { noteStyling } from "./lib/stylerun";
 import { offerUsageSharing } from "./components/hud/UsageOffer";
@@ -84,7 +92,7 @@ import { useAiFeatures } from "./lib/ai";
 import { carryPresets } from "./lib/flowruns";
 import { changeFlows } from "./lib/flowsettings";
 import { useIntegrations } from "./lib/integrations";
-import { useSessionPins, useStickyObj, useStickySet } from "./lib/prefs";
+import { useSessionStars, useStickyObj, useStickySet } from "./lib/prefs";
 import { SHOW_ALL, shows } from "./lib/sessionfilter";
 import type { Show } from "./lib/sessionfilter";
 import { nearBottom, stickOnResize, stickToBottom } from "./lib/stick";
@@ -96,8 +104,12 @@ import { needsFetch, syncBadge, syncOf } from "./lib/gitsync";
 import { chime, pushGranted } from "./lib/push";
 import { isLinuxApp, isMacApp, isNativeApp, linuxWindow, macAppearance, macDrag, useMacSettings } from "./lib/mac";
 import { watchWco } from "./lib/wco";
-import { switchWorkspace, useWorkspaces, workspaceOf } from "./lib/workspaces";
-import { WorkspaceButton } from "./components/hud/WorkspaceButton";
+import { DEFAULT_WS, saveNodeWorkspaces, saveWorkspaces, switchNodeWorkspace, switchWorkspace, useNodeWorkspaces, useWorkspaces, workspaceOf } from "./lib/workspaces";
+import { HIDDEN_WS, sessionWorkspace } from "./lib/folderrules";
+import { projectPath } from "./lib/projectpath";
+import { ALL, HERE, keyOfNode, keyThere, scoped, scopedSessions, scopeNode, setNodeScope, useNodeScope } from "./lib/nodescope";
+import { NodeScopeRow } from "./components/hud/NodeScopeRow";
+import { WorkspaceButton, type WsNews } from "./components/hud/WorkspaceButton";
 import { TicketMapCard } from "./components/hud/TicketMap";
 import { chatToMarkdown } from "./lib/chatmd";
 import { ChatImagesScope } from "./lib/chatimages";
@@ -112,7 +124,7 @@ import { SuggestNewSessionCard } from "./components/SuggestNewSessionCard";
 import { CommandPalette, type Command } from "./components/CommandPalette";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { chord } from "./lib/chord";
-import { inField, nextNeed, pressed, SHORTCUTS, typing } from "./lib/shortcuts";
+import { inField, inTerminal, isMac, nextNeed, pressed, SHORTCUTS, termLets, typing } from "./lib/shortcuts";
 import { Brand, LinuxClose, LinuxRailHead, RightCap, Strip } from "./components/hud/Strip";
 import { HomePanel, HomeSky } from "./components/hud/HomePanel";
 import { skyFor } from "./lib/home";
@@ -128,6 +140,8 @@ import { ProjectPick } from "./components/ProjectPick";
 import { setLightboxSend } from "./components/ImageLightbox";
 import type { ProjectGroup } from "./components/hud/ProjectsPanel";
 import { FilesPanel, requestFileFind } from "./components/hud/FilesPanel";
+import { TerminalsPanel, termTitle } from "./components/hud/TerminalsPanel";
+import { goneTerms, shortWhere, termMachines } from "./lib/termtabs";
 import { BranchesPanel, branchMenu, type BranchView } from "./components/hud/BranchesPanel";
 import { useAutoClean, useBranches } from "./components/hud/useBranches";
 import { branchActivity, branchTree, landable, shownRows } from "./lib/branchrows";
@@ -140,13 +154,24 @@ import { AutomationsPanel } from "./components/AutomationsPanel";
 import { WorkPanel } from "./components/WorkPanel";
 import { codeWords } from "./lib/completewords";
 import { DocsPanel } from "./components/DocsPanel";
+import { SyncCard } from "./components/SyncCard";
+import { OPEN_ITEM, fileLabel, isItem, itemId, itemOf, type Item, type OpenItem } from "./lib/itemtabs";
+import type { ItemView, SplitDrop } from "./components/hud/TabStrip";
+import { ITEM_DRAG, dragId, dragSays, type ItemDrag } from "./lib/itemdrag";
+import { placePane, joinable, titleHeight, closePane, detachPane, evenPair, has as inTree, hit, hostOf, layout, leaves, move as moveLeaf, remove as removeLeaf, resize as resizeSplit, setTree, splitTab, toggleFold, treeOf, type Node as SplitNode, type Rect, type Side } from "./lib/splits";
+import { SplitFrame, type PaneLabel } from "./components/hud/SplitFrame";
+import { ChatPane, type PaneChat } from "./components/hud/ChatPane";
+import { ProjectTile } from "./components/ui/ProjectTile";
+import type { Jump } from "./components/hud/ItemPanes";
+import { FileIcon } from "./lib/fileicon";
 import { GitPanel } from "./components/hud/GitPanel";
 import { CouncilPanel, councilRead } from "./components/hud/CouncilPanel";
 import { hero as councilHero, railTile, tileKey } from "./lib/council";
 import { LANE_WORD, resolve, SessionsPanel, type PromptFlag } from "./components/hud/SessionsPanel";
 import { Terminal } from "./components/hud/Terminal";
 import type { View } from "./components/hud/ViewTabs";
-import { rbody, rightBodyW, shellCols } from "./lib/shell";
+import { lbody, rbody, rightBodyW, shellCols } from "./lib/shell";
+import { sideDrag } from "./lib/sidegrip";
 import { notify, PillHost, setLinks, setNeeds, setNoticeEnv, setNoticeSound, useNeeds } from "./components/hud/Notifications";
 import { MoveDock } from "./components/hud/MoveDock";
 import { openSettings } from "./lib/opensettings";
@@ -158,6 +183,7 @@ import { BootIntro } from "./components/hud/BootIntro";
 import { count as bootCount, initialBootSteps, markStep, type BootKey } from "./lib/bootsteps";
 import type { Tab as SettingsTab } from "./components/hud/SettingsModal";
 import { AskDialog, askConfirm, askPrompt } from "./components/ui/Ask";
+import { SortFolders } from "./components/hud/SortFolders";
 import { confirmLeave, leavePending, leavingOnPurpose, setLeavePending } from "./lib/leaveGuard";
 import { RestartIntro, restartBridge } from "./lib/restart";
 import { sessionEdits } from "./lib/sessionedits";
@@ -181,6 +207,10 @@ import { lastCheckOf } from "./lib/kinds";
 import { markStartup } from "./lib/reports";
 import { Spinner } from "./components/ui";
 import { useStableFn } from "./lib/stablefn";
+import { boardIn, chatIn, closeAll, closeOthers, closeRight, closeTab, dropPlace, forward, hasTab, isDriven, landing, lastTab, neighbour, noteClosed, notePlace, noteShown, moveBefore, openShown, pinTab, prune, putBack, reopen, tabOf, unpinTab, isLive, type Tab, type TabOp } from "./lib/maintabs";
+import { changeTabs, closedTabs, seenTabs, setClosedTabs, setSeenTabs, setTabPlaces, tabPlaces, tabsNow, useMainTabs, useTabBriefs, useTabPlaces } from "./lib/maintabsstore";
+import { rowView } from "./lib/lanes";
+import { TabStrip } from "./components/hud/TabStrip";
 
 
 // One size for every right-rail icon — the rail's buttons are 38px. At 15px
@@ -299,6 +329,7 @@ interface HeldPrompt {
 // once when a newer build deleted the piece; a second miss is the root route's
 // error screen. Each render sits in its own <Suspense>, or loading one would
 // suspend the whole app.
+const ItemPanes = lazyRouteComponent(() => import("./components/hud/ItemPanes"), "ItemPanes");
 const SettingsModal = lazyRouteComponent(() => import("./components/hud/SettingsModal"), "SettingsModal");
 const AnalyzeModal = lazyRouteComponent(() => import("./components/hud/AnalyzeModal"), "AnalyzeModal");
 
@@ -344,11 +375,11 @@ export function App() {
   const plugins = useIntegrations();
   const [statusMap, setStatusMap] = useState<Map<string, SessionStatus>>(new Map());
   const [doneIds, setDoneIds] = useState<Set<string>>(loadDone);
-  const [pins, togglePin] = useSessionPins();
+  const [stars, toggleStar] = useSessionStars();
   // The sidebar's filter, owned here because the workspace switch counts by it too.
   const [showKinds, setShowKinds] = useStickyObj<Show>("hud-sessions-show", SHOW_ALL);
   // Owned here because the LEARN tab's badge counts what the LEARN panel marks —
-  // two copies of the read set would drift apart (same reason as pins).
+  // two copies of the read set would drift apart (same reason as stars).
   const [lessonsRead, setLessonsRead] = useStickySet(READ_KEY);
   const [gitBadges, setGitBadges] = useState<Map<string, GitBadge>>(new Map());
   // Bumped by the GIT tab's ops (commit, push, fetch) — a 10s poll is too slow to watch a row you
@@ -516,12 +547,6 @@ export function App() {
   // a send() awaiting its relevance check must know whether you're still here.
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
-  // ⌃Tab's way back: the last two sessions opened, newest first. A fresh screen
-  // in between isn't one, so A → B → fresh → B still goes back to A.
-  const recent = useRef<string[]>([]);
-  if (sessionId && sessionId !== recent.current[0]) {
-    recent.current = [sessionId, ...recent.current.filter((x) => x !== sessionId)].slice(0, 2);
-  }
   // NEEDS YOU as the last poll had it, newest first, for ⌘J.
   const needsRef = useRef<Need[]>([]);
   // A pick: shown now, remembered as this browser's default, and saved to the
@@ -569,13 +594,17 @@ export function App() {
   const multiOn = experimental.enabled;
   // The design-chat view: the chat beside a board. Left panes step aside, the transcript and the
   // composer stay exactly where they are, so a turn in progress carries on. ?design= opens it.
-  const [designBoard, setDesignBoard] = useState<string | null>(() => new URLSearchParams(location.search).get("design"));
+  // The board belongs to the tab it opened in (lib/maintabs TabPlace, this window's own):
+  // it hides when you switch away and comes back with the tab. `looseBoard` is one just
+  // asked for (?design=, the event), held until the open chat's tab is known to take it.
+  const [looseBoard, setLooseBoard] = useState<string | null>(() => new URLSearchParams(location.search).get("design"));
+  const places = useTabPlaces();
   const [designChat, setDesignChat] = useState(() => {
     const saved = Number(localStorage.getItem("design-chat-width"));
     return saved >= 320 ? saved : 480;
   });
   useEffect(() => {
-    const open = (e: Event) => setDesignBoard((e as CustomEvent<{ board: string }>).detail.board);
+    const open = (e: Event) => setLooseBoard((e as CustomEvent<{ board: string }>).detail.board);
     window.addEventListener("mystical:design", open);
     return () => window.removeEventListener("mystical:design", open);
   }, []);
@@ -591,12 +620,29 @@ export function App() {
     bar.addEventListener("pointermove", move);
     bar.addEventListener("pointerup", up);
   };
-  const inDesign = multiOn && !!designBoard;
   const openHelper = useHelperBrief(sessionId, sessions, multiOn);
   const selected = sessions.find((s) => s.id === sessionId) ?? openHelper;
+  const placeTab = selected && selected.id === sessionId ? tabOf(selected) : null;   // never a brief still in for the last chat
+  const designBoard = placeTab ? boardIn(places, placeTab) ?? looseBoard : looseBoard;
+  const inDesign = multiOn && !!designBoard;
+  useEffect(() => {
+    if (!placeTab || !looseBoard) return;
+    setTabPlaces(notePlace(tabPlaces(), placeTab, { board: looseBoard }));
+    setLooseBoard(null);
+  }, [placeTab, looseBoard]);
+  // The chat each tab last showed (its own, or a helper's), so it comes back with the tab.
+  useEffect(() => {
+    if (placeTab && sessionId) setTabPlaces(notePlace(tabPlaces(), placeTab, { chat: sessionId }));
+  }, [placeTab, sessionId]);
+  const closeBoard = () => {
+    if (placeTab) setTabPlaces(notePlace(tabPlaces(), placeTab, { board: null }));
+    setLooseBoard(null);
+  };
   const chatId = selected?.parent_session ?? sessionId;
   useTreeWant("open", chatId ? [chatId] : [], true);
-  const briefOf = (id: string) => sessions.find((s) => s.id === id) ?? (openHelper?.id === id ? openHelper : undefined);
+  // A Tab whose session is too old for the list reads its own brief (TabStrip).
+  const tabBriefs = useTabBriefs(booted ? sessions : null);
+  const briefOf = (id: string) => sessions.find((s) => s.id === id) ?? (openHelper?.id === id ? openHelper : undefined) ?? tabBriefs.get(id) ?? undefined;
   // The profile picker's provider change, waiting on its dialog (SwitchDialog).
   const [switching, setSwitching] = useState<{ sid: string; pid: string; preview: HandoffPreview } | null>(null);
   // The open session runs on another agent: its pickers are that agent's own
@@ -685,8 +731,11 @@ export function App() {
   }, []);
   const baseFont = settings.baseFont || autoBaseFont(vp.w, vp.h);
   // One knob for the whole type scale: index.css derives every --tNN from --fs.
+  // A split pane's title bar grows with it too: the layout (lib/splits) and the CSS read the same number.
+  const SPLIT_TITLE = titleHeight(baseFont), SPLIT_BAR = 5;
   useEffect(() => {
     document.documentElement.style.setProperty("--fs", `${baseFont}px`);
+    document.documentElement.style.setProperty("--sp-title-h", `${titleHeight(baseFont)}px`);
   }, [baseFont]);
 
   // Ambient widgets.
@@ -805,6 +854,8 @@ export function App() {
     // Corner radius is per theme and otherwise only on the wrapper: a portal needs it too.
     root.style.setProperty("--prad", themePrad(settings.theme) || "0px");
     root.dataset.fam = family(settings.theme);
+    // The Tab strip's look, for the small tab rows inside rail panels (PanelTabs).
+    root.dataset.strip = settings.strip;
     // Themes override the design tokens on :root (not just the themed wrapper)
     // so the DERIVED tokens (--primary/--card/--border/--ac-*, defined via
     // var() in :root) re-resolve to the palette too.
@@ -868,17 +919,35 @@ export function App() {
 
   // A changed file opens on the GIT tab (diff view) — an editor buffer hides
   // which lines actually changed. Clean files still open in the editor.
+  // FILES opens a file in a Main-area tab of its own (lib/itemtabs), its diff first when it has changes.
+  function openFileSplit(path: string, side: "right" | "bottom") {
+    if (sessionProject) openItemSplit({ kind: "file", project: sessionProject, branch: sessionBranch || undefined, path }, side);
+  }
   function openFileFromPanel(path: string, changed: boolean, line?: number) {
-    if (sessionProject) openAnalyze(sessionProject, { path, branch: sessionBranch, line }, changed ? "changes" : undefined);
+    if (sessionProject) openItem({ kind: "file", project: sessionProject, branch: sessionBranch || undefined, path }, { line, mode: changed && !line ? "changes" : undefined });
   }
 
   // A session opened from outside the sidebar (a notification, ⌘K, NEXT UP,
   // the tray) brings its workspace on screen, so its row is in the list you
   // see. Read-only runs never do: they list in no workspace's projects.
   function revealWorkspace(s: SessionBrief | undefined) {
-    if (!s || !ws.set || isReadOnly(s.origin)) return;
-    const id = workspaceOf(ws.set, jobGroup(s));
-    if (id !== ws.cur) switchWorkspace(id);
+    if (!s) return;
+    // One the sidebar's machine doesn't list (a chat of this machine's while it is on a
+    // node, say): the sidebar goes to ALL, where every chat is (lib/nodescope).
+    let v = scoped(s, scope, mergedKey);
+    if (!v) {
+      setNodeScope(ALL);
+      v = scoped(s, ALL, mergedKey);
+      if (!v || !localWs.set || isReadOnly(v.origin)) return;
+      const id = sessionWorkspace(localWs.set, v, jobGroup(v));
+      if (id !== localWs.cur && id !== HIDDEN_WS) switchWorkspace(id);
+      return;
+    }
+    if (!ws.set || isReadOnly(v.origin)) return;
+    const id = sessionWorkspace(ws.set, v, onNode ? keyThere(jobGroup(v), onNode) : jobGroup(v));
+    if (id !== ws.cur && id !== HIDDEN_WS) {
+      if (onNode) switchNodeWorkspace(onNode, id); else switchWorkspace(id);
+    }
   }
 
   // `fresh`: a session just made, so there are no turns to wait for — the
@@ -904,8 +973,18 @@ export function App() {
     restorePages.current = 0;
     stickRef.current = !restoreTo.current;
     setAtBottom(stickRef.current);
-    staleTurns.current = true;
-    setLoadingSession(!fresh);
+    // A chat this window had on screen a moment ago (the other pane of a split, most often)
+    // comes back as it was, and its first read is a delta from there (lib/chatcache).
+    const kept = fresh ? undefined : cachedChat(id);
+    if (kept) {
+      seqRef.current = kept.cursor;
+      putOlder(kept.older);
+      setTurns(kept.turns);
+      setBoot(kept.boot ?? null);
+      setSavers(kept.savers ?? []);
+    }
+    staleTurns.current = !kept;
+    setLoadingSession(!fresh && !kept);
     setBlankIn(null);
     setSessionId(id);
     setDoneIds((d) => { if (!d.has(id)) return d; const n = new Set(d); n.delete(id); return n; });
@@ -920,11 +999,16 @@ export function App() {
     void api.select(rel).catch(() => { const s = queryClient.getQueryData(main.state().queryKey); if (s) setState(s); });
   }
 
-  function selectSession(s: SessionBrief) {
+  function selectSession(row: SessionBrief) {
+    // The sidebar on a node lists a chat under that node's keys (lib/nodescope): the chat
+    // itself is the list's, by its id.
+    const s = sessions.find((x) => x.id === row.id) ?? row;
     openSession(s.id);  // instant — the transcript keys off the id, not the active project
     // A teammate's device run sits in "/", no project of yours: opening it
-    // leaves the bridge's active project (Telegram's too) where it was.
-    if (s.project !== activeProject && !isReadOnly(s.origin)) selectProjectBg(s.project);
+    // leaves the bridge's active project (Telegram's too) where it was. Nor
+    // another machine's chat in a project only it has.
+    if (s.project !== activeProject && !isReadOnly(s.origin) && !(s.mirror && s.project.startsWith("@")))
+      selectProjectBg(s.project);
   }
 
   // The native app's menu bar or tray opens a session here in place, the way a
@@ -937,6 +1021,429 @@ export function App() {
       return true;
     };
   });
+
+  // The Main area's Tab strip (lib/maintabs, ADR 0008): the bridge keeps one for
+  // the Install, and this window shows one of its tabs, its address. Every way
+  // the window's place becomes a session (the sidebar, ⌘K, a notification,
+  // WAITING ON YOU, a link, back and forward, the boot's reopen, a new session)
+  // ends in setSessionId, so the one point that opens a tab is the session on
+  // screen changing, below: there is no caller to forget.
+  const mainTabs = useMainTabs();
+  const drivenPage = useMemo(isDriven, []);
+  // A file or document tab (lib/itemtabs) this window shows in place of the chat:
+  // its own, like the session on screen, kept across a reload of this window.
+  const [pane, setPaneRaw] = useState<string | null>(() => { try { return sessionStorage.getItem("hud-pane"); } catch { return null; } });
+  const setPane = (id: string | null) => {
+    setPaneRaw(id);
+    try { if (id) sessionStorage.setItem("hud-pane", id); else sessionStorage.removeItem("hud-pane"); } catch { /* private mode */ }
+  };
+  // A line (or the diff) asked for in a file tab; `n` makes asking again for the same line count.
+  const [paneJumps, setPaneJumps] = useState<Record<string, Jump>>({});
+  // The item tabs this window has shown, newest last: kept mounted so unsaved edits survive a switch.
+  const [paneMounted, setPaneMounted] = useState<string[]>([]);
+  // Leaving for a session (the sidebar, ⌘K, a notification) leaves the item tab too.
+  const paneSid = useRef<string | null>(null);
+  useEffect(() => {
+    if (paneSid.current && sessionId && paneSid.current !== sessionId) setPane(null);
+    if (sessionId) paneSid.current = sessionId;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- setPane is stable in effect
+  }, [sessionId]);
+  // The tab the chat on screen lives in, known once its brief is: a Helper's is its session's.
+  const tabFor = selected ? tabOf(selected) : null;
+  const tabBrief = tabFor ? briefOf(tabFor) : undefined;
+  // A hidden session (archived, done: opened from HISTORY) shows loose, without a tab.
+  const tabLive = isLive(tabBrief);
+  // The tab this window showed last: a new tab opens right after it.
+  const shownTab = useRef<string | null>(null);
+  useEffect(() => {
+    if (!tabFor || !tabLive) return;
+    const after = shownTab.current;
+    shownTab.current = tabFor;
+    setSeenTabs(noteShown(seenTabs(), tabFor));   // ⌃Tab's way back, this window's own
+    // A chat in another tab's split is already on the strip, in that tab.
+    if (!hostOf(tabsNow().tabs, tabFor)) changeTabs((t) => openShown(t, tabFor, tabLive, after));
+  }, [tabFor, tabLive]);
+  // The strip as drawn: the bridge prunes a tab whose session left, and this
+  // drops it at once from a window whose list already says so. Before the
+  // first list, every tab draws from this browser's copy.
+  const stripTabs = useMemo(() => prune(mainTabs.strip.tabs, (id) => {
+    if (isItem(id)) return true;      // a file or a document: it stays until you close it
+    const b = briefOf(id);
+    // No brief: before the list, or while its own brief is still being read, it draws.
+    return b ? !b.archived && !b.lifecycle : !booted || !tabBriefs.has(id);
+  }, (id) => isItem(id) || !briefOf(id)?.parent_session),   // a helper sits in its session's split, never names a tab
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- briefOf reads sessions, openHelper and tabBriefs
+  [mainTabs.strip, sessions, openHelper, booted, tabBriefs]);
+  // The item on screen, its own tab or a pane of a split; the tab on screen is the one holding it (lib/splits hostOf).
+  const paneId = pane && hostOf(stripTabs, pane) ? pane : null;
+  const openTabId = hostOf(stripTabs, paneId)?.session ?? hostOf(stripTabs, tabFor)?.session ?? null;
+
+  // ---- splits: the tab on screen may hold several panes side by side (lib/splits) ----
+  const hostTab = openTabId ? stripTabs.find((t) => t.session === openTabId) : undefined;
+  // A bar being dragged: the layout as it stands mid-drag, saved to the tab on release.
+  const [liveTree, setLiveTree] = useState<SplitNode | null>(null);
+  useEffect(() => { setLiveTree(null); }, [openTabId]);
+  const tree = hostTab?.split ? liveTree ?? treeOf(hostTab) : null;
+  const splitIds = tree ? leaves(tree) : [];
+  // The stage under the strip, measured: the panes are laid out in it.
+  // Watched from whenever the element mounts, not from App's mount: behind the boot
+  // screen the Main area isn't there yet, and a stage never measured lays out nothing.
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
+  const stageAt = useCallback((el: HTMLDivElement | null) => { stageRef.current = el; setStageEl(el); }, []);
+  const [stage, setStage] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = stageEl;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const m = () => setStage((s) => (s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight }));
+    const ro = new ResizeObserver(m);
+    ro.observe(el);
+    m();
+    return () => ro.disconnect();
+  }, [stageEl]);
+  const lay = useMemo(() => (tree && stage.w ? layout(tree, stage.w, stage.h, SPLIT_TITLE, SPLIT_BAR) : null), [tree, stage, SPLIT_TITLE]);
+  /** Where a pane's content sits in the Main area (under its title bar), or null when it's folded or not on screen. */
+  const paneBox = (id: string): CSSProperties | null => {
+    const p = lay?.panes.find((q) => q.id === id);
+    if (!p || p.folded) return null;
+    // The stage starts under the strip (--cap-h): read from CSS, not measured, so a strip that changes height can't leave the panes behind.
+    return { position: "absolute", left: p.x, top: `calc(var(--cap-h) + ${p.y + SPLIT_TITLE}px)`, width: p.w, height: Math.max(0, p.h - SPLIT_TITLE) };
+  };
+  const chatPlace = tree && sessionId && splitIds.includes(sessionId) ? paneBox(sessionId) : null;
+  const focusLeaf = tree ? (paneId && splitIds.includes(paneId) ? paneId : sessionId && splitIds.includes(sessionId) ? sessionId : null) : null;
+  // Which pane each split tab had last, so coming back to the tab comes back to it (this window's own).
+  const splitFocus = useRef<Record<string, string>>({});
+  useEffect(() => { if (openTabId && focusLeaf) splitFocus.current[openTabId] = focusLeaf; }, [openTabId, focusLeaf]);
+  // A tab dragged down off the strip: where it would land, drawn live.
+  const [tabDrop, setTabDrop] = useState<Rect | null>(null);
+
+  // Terminal tabs (lib/termtabs): the lists of the machines they're on name each one (what runs
+  // in it, where) and close a tab whose terminal is gone: one that ended while no window showed
+  // it, or every one after the bridge restarted. One on screen closes itself (XtermPane).
+  const termIds = useMemo(() => stripTabs.flatMap((t) => leaves(treeOf(t))).filter((id) => itemOf(id)?.kind === "term"), [stripTabs]);
+  const termTabbed = useMemo(() => new Set(termIds), [termIds]);
+  const termNodes = useMemo(() => termMachines(termIds), [termIds]);
+  const localTermsQ = useQuery({ ...code.terminals({}), enabled: termNodes.includes("") });
+  const nodeTermsQ = useQueries({ queries: termNodes.filter(Boolean).map((id) => code.nodeTerminals({ id })) });
+  const termLists: Record<string, TermList | undefined> = { "": localTermsQ.data };
+  termNodes.filter(Boolean).forEach((id, i) => { termLists[id] = nodeTermsQ[i]?.data; });
+  const termMissing = useRef(new Map<string, number>());
+  const termCheck = useRef<() => void>(() => {});
+  termCheck.current = () => {
+    const { gone, missing } = goneTerms(termIds, termLists, termMissing.current, Date.now());
+    termMissing.current = missing;
+    for (const id of gone) endTermTab(id);
+  };
+  const termSig = JSON.stringify([termIds, Object.entries(termLists).map(([k, l]) => [k, l?.v, l?.terminals.map((t) => t.id)])]);
+  useEffect(() => {
+    termCheck.current();
+    if (!termIds.length) return;
+    const iv = setInterval(() => termCheck.current(), 5000);
+    return () => clearInterval(iv);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- termSig is what they read
+  }, [termSig]);
+
+  useEffect(() => {
+    setPaneMounted((m) => {
+      const kept = m.filter((id) => hostOf(stripTabs, id));
+      // Every item in the split on screen is mounted, as is the item tab you're on.
+      const want = [...splitIds.filter(isItem), ...(paneId ? [paneId] : [])].filter((id) => !kept.includes(id));
+      const next = want.length ? [...kept, ...new Set(want)].slice(-Math.max(12, splitIds.length)) : kept;
+      return next.length === m.length && next.every((x, i) => x === m[i]) ? m : next;
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- splitIds follows the tree
+  }, [paneId, stripTabs, tree]);
+
+  /** Open an item (a file, a document, a commit, a board, a view, a picture) in a tab of
+   *  its own, after the tab on screen, and show it. `label` is what its tab says, kept by
+   *  this browser (an id holds what finds the item, not what it's called). */
+  function nameItem(id: string, name: string | undefined) {
+    if (!name) return;
+    try { localStorage.setItem("hud-doc-tab-names", JSON.stringify({ ...JSON.parse(localStorage.getItem("hud-doc-tab-names") || "{}"), [id]: name })); } catch { /* private mode */ }
+  }
+  function openItem(item: Item, jump?: { line?: number; mode?: "changes" }, label?: string) {
+    const id = itemId(item);
+    nameItem(id, label || (item.kind === "doc" ? item.name : undefined));
+    if (!hostOf(tabsNow().tabs, id)) changeTabs((t) => openShown(t, id, true, openTabId));
+    if (jump?.line || jump?.mode) setPaneJumps((j) => ({ ...j, [id]: { ...jump, n: (j[id]?.n ?? 0) + 1 } }));
+    toChat();
+    setPane(id);
+  }
+  /** Open an item as a pane of the tab on screen, on `side` of the pane `target` (the one you're in,
+   *  by default). One already open elsewhere, in its own tab or a split, moves here (lib/splits
+   *  placePane). With no tab on screen to split, it opens as openItem does. */
+  function openItemSplit(item: Item, side: Side, target?: string, label?: string) {
+    const id = itemId(item);
+    const host = openTabId;
+    if (!host) { openItem(item, undefined, label); return; }
+    nameItem(id, label);
+    changeTabs((t) => placePane(t, host, target ?? focusLeaf ?? host, id, side));
+    toChat();
+    setPane(id);
+  }
+  // A file or a commit dragged out of a sidebar, or a session or helper out of the left one
+  // (lib/itemdrag): over the Main area it shows where it would land, and lands there as a pane
+  // of the tab on screen, leaving wherever it was. A helper joins only its own session's tab:
+  // over any other there's no preview, the ghost says where it can go, and letting go does nothing.
+  const itemDropRef = useRef<(d: ItemDrag) => void>(() => {});
+  itemDropRef.current = (d) => {
+    if (d.phase === "end") { setTabDrop(null); dragSays(null); return; }
+    const el = stageRef.current;
+    const r = el?.getBoundingClientRect();
+    const over = !!r && d.x >= r.left && d.x <= r.right && d.y >= r.top && d.y <= r.bottom;
+    const item = d.item;
+    const chat = item.kind === "chat" ? item : null;
+    const may = chat && over && openTabId
+      ? joinable(stripTabs, openTabId, { id: chat.id, parent: chat.parent, parentTitle: chat.parent ? briefOf(chat.parent)?.title ?? undefined : undefined })
+      : { ok: true as const };
+    const why = may.ok ? null : may.why;
+    const h = over && !why ? dropHit(d.x, d.y, dragId(d.item)) : null;
+    if (d.phase === "move") { setTabDrop(h?.preview ?? null); dragSays(why); return; }
+    setTabDrop(null);
+    dragSays(null);
+    if (why) return;
+    if (chat) {
+      if (h && openTabId) { const host = openTabId; changeTabs((t) => placePane(t, host, h.id, chat.id, h.side)); showLeaf(chat.id); }
+      else if (over && !openTabId && !chat.parent) showLeaf(chat.id);
+      return;
+    }
+    if (item.kind === "chat") return;
+    if (h) openItemSplit(item, h.side, h.id, d.label);
+    else if (over && !openTabId) openItem(item, undefined, d.label);
+  };
+  useEffect(() => {
+    const on = (e: Event) => itemDropRef.current((e as CustomEvent<ItemDrag>).detail);
+    window.addEventListener(ITEM_DRAG, on);
+    return () => window.removeEventListener(ITEM_DRAG, on);
+  }, []);
+  // Anything in the window (GIT's commit rows, a board, a chart's TAB, the picture viewer) opens a tab this way.
+  const openItemRef = useRef(openItem);
+  openItemRef.current = openItem;
+  useEffect(() => {
+    const on = (e: Event) => { const d = (e as CustomEvent<OpenItem>).detail; if (d?.item) openItemRef.current(d.item, undefined, d.label); };
+    window.addEventListener(OPEN_ITEM, on);
+    return () => window.removeEventListener(OPEN_ITEM, on);
+  }, []);
+  /** How an item's tab looks in the strip. */
+  const itemView = (id: string): ItemView | null => {
+    const it = itemOf(id);
+    if (!it) return null;
+    if (it.kind === "file") {
+      const l = fileLabel(it);
+      return { name: l.name, sub: l.sub, icon: <FileIcon name={l.name} size={16} />, hint: `${it.path}${it.branch ? ` · ⎇ ${it.branch}` : ""}` };
+    }
+    let names: Record<string, string> = {};
+    try { names = JSON.parse(localStorage.getItem("hud-doc-tab-names") || "{}"); } catch { /* private mode */ }
+    const proj = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
+    if (it.kind === "commit") {
+      const short = it.sha.slice(0, 8);
+      return { name: names[id] || short, sub: `${short} · ${proj(it.project)}`, icon: <GitCommitHorizontal size={15} strokeWidth={1.8} />, hint: `Commit ${short}${names[id] ? ` · ${names[id]}` : ""}` };
+    }
+    if (it.kind === "design") return { name: names[id] || "Design board", sub: "design", icon: <Palette size={15} strokeWidth={1.8} />, hint: `Design board ${names[id] ?? it.board}` };
+    if (it.kind === "view") return { name: names[id] || "View", sub: "chart · table", icon: <ChartColumn size={15} strokeWidth={1.8} />, hint: names[id] || it.id };
+    if (it.kind === "term") {
+      const t = termLists[it.node]?.terminals.find((x) => x.id === it.id);
+      const name = t ? termTitle(t) : names[id] || "terminal";
+      const on = it.node ? queryClient.getQueryData<NodesInfo>(main.nodes().queryKey)?.remotes.find((r) => r.id === it.node)?.name || "another machine" : "";
+      return { name, sub: [on, shortWhere(t?.where)].filter(Boolean).join(" · ") || "terminal", icon: <SquareTerminal size={15} strokeWidth={1.8} />,
+        hint: `${name}${t?.where ? ` · ${t.where}` : ""}${on ? ` · on ${on}` : ""}` };
+    }
+    if (it.kind === "image") {
+      const name = it.name || names[id] || it.src.split(/[/?=&]/).filter(Boolean).pop() || "Picture";
+      return { name, sub: "picture", icon: <ImageIcon size={15} strokeWidth={1.8} />, hint: name };
+    }
+    const where = it.key.slice(it.key.indexOf(":") + 1);
+    const name = names[id] || where.split("/").pop() || where;
+    const folder = it.key.startsWith("page:") ? "wiki" : where.includes("/") ? where.slice(0, where.lastIndexOf("/")) : "docs";
+    return { name, sub: folder, icon: <BookOpen size={15} strokeWidth={1.8} />, hint: `${name} · ${where}` };
+  };
+
+  /** Bring a tab forward: what opening its session from the sidebar does (the
+   *  scroll it was left at, its done mark cleared, the bridge's project, its
+   *  workspace in the sidebar). */
+  function showTab(id: string) {
+    // A split tab comes back to the pane you were in.
+    const t = stripTabs.find((x) => x.session === id);
+    const f = splitFocus.current[id];
+    showLeaf(t?.split && f && inTree(treeOf(t), f) ? f : id);
+  }
+  /** Make one thing the one on screen: an item (its tab, or its pane in a split), or a chat. */
+  /** A press inside a split's other chat: that chat becomes the one you're working in, so the right
+   *  sidebar and every panel in it (files, git, branches, docs, the session's own) switch to its
+   *  project, branch and machine, as the title bar's press does. It takes the pane's place in the
+   *  Main area, so the pressed element is gone after: a press that only reads (a text selection) is
+   *  left alone, a click lands first (it runs inside this same event), and a press in the composer's
+   *  box hands the caret to the main composer, which is that chat's now. */
+  const wantCaret = useRef(false);
+  function pressInChatPane(id: string, e: { target: EventTarget }, down: boolean) {
+    const t = e.target as Element;
+    const typing = !!t.closest("textarea, input, [contenteditable]");
+    // A press goes down first and clicks after: typing takes the focus on the way down,
+    // everything else on the click, so a button there still does what it says.
+    if (down !== typing) return;
+    if (id === focusLeaf) return;
+    if (!down && (window.getSelection()?.toString() ?? "") !== "") return;
+    if (typing) wantCaret.current = true;
+    showLeaf(id);
+  }
+  useEffect(() => {
+    if (!wantCaret.current) return;
+    wantCaret.current = false;
+    window.dispatchEvent(new Event("ask:focus"));
+  }, [sessionId]);
+  function showLeaf(id: string) {
+    toChat();
+    if (isItem(id)) { setPane(id); return; }
+    setPane(null);
+    // The chat the tab last showed in this window: its own, or one of its helpers'.
+    const want = chatIn(tabPlaces(), id);
+    if (want === sessionIdRef.current) return;
+    const s = briefOf(id);
+    if (want !== id) {
+      openSession(want);
+      if (s && s.project !== activeProject && !isReadOnly(s.origin)) selectProjectBg(s.project);
+    } else if (s) selectSession(s); else openSession(id);
+  }
+  /** × on a tab (and a middle-click, Ctrl+W, its menu's Close). Closing the one
+   *  on screen brings its right neighbour forward, else its left; closing the
+   *  last shows the new-session screen in its project. */
+  /** A board's feedback (DesignPane), for the open chat: into the running turn when there is
+   *  one, the way the composer's SEND does. A question waiting on you is answered by it: the
+   *  card goes, and the agent reads the feedback as its answer. A steer would sit behind
+   *  the card until you answered it. */
+  function designFeedback(text: string) {
+    const ask = active?.pending.find((p) => p.kind === "question");
+    const steer = () => { void queue.steer(text, []).then((ok) => { if (!ok) void send(text, [], { force: true }); }, () => void send(text, [], { force: true })); };
+    if (!ask) return steer();
+    const answers = (ask.questions ?? []).map((q, i) => ({ header: q.header, labels: [], notes: i === 0 ? text : undefined }));
+    void respond(ask.request_id, { answers }).then((ok) => { if (ok === false) steer(); });
+  }
+  /** A terminal's tab or pane, its terminal ended (its shell exited, it was killed, it's gone):
+   *  out of the strip as the strip is now, since two terminals in one split can end at once. */
+  function endTermTab(id: string) {
+    const now = tabsNow().tabs;
+    const host = hostOf(now, id);
+    if (!host) return;
+    const rest = host.split ? leaves(removeLeaf(treeOf(host), id)) : [];
+    if (!rest.length) { closeMainTab(host.session, now); return; }
+    changeTabs((t) => closePane(t, host.session, id));
+    if (focusLeaf === id) showLeaf(rest[0]);
+  }
+  /** × on a pane: out of its tab (the last pane closes the tab). The pane you were in going, the next one takes over. */
+  function closeLeaf(id: string) {
+    const host = hostOf(stripTabs, id);
+    if (!host) return;
+    const rest = host.split ? leaves(removeLeaf(treeOf(host), id)) : [];
+    if (!rest.length) return closeMainTab(host.session);
+    changeTabs((t) => closePane(t, host.session, id));
+    if (focusLeaf === id) showLeaf(rest[0]);
+  }
+  /** A tab dragged down off the strip into the Main area: it splits the tab on screen there. */
+  const dropHit = (x: number, y: number, dragged: string) => {
+    const el = stageRef.current;
+    if (!el || !openTabId || dragged === openTabId) return null;
+    const r = el.getBoundingClientRect();
+    const lone = { id: openTabId, x: 0, y: 0, w: r.width, h: r.height, folded: false, dir: null };
+    return hit(lay?.panes ?? [lone], x - r.left, y - r.top);
+  };
+  const splitDrop: SplitDrop = {
+    hover: (id, x, y) => { const h = dropHit(x, y, id); setTabDrop(h?.preview ?? null); return !!h; },
+    drop: (id, x, y) => {
+      const h = dropHit(x, y, id);
+      setTabDrop(null);
+      if (h && openTabId) changeTabs((t) => splitTab(t, openTabId, h.id, id, h.side));
+    },
+    leave: () => setTabDrop(null),
+  };
+  /** What a pane's title bar says: an item as its tab would, a chat by its title and project. */
+  const paneLabel = (id: string): PaneLabel => {
+    const v = itemView(id);
+    if (v) return { name: v.name, icon: v.icon, hint: v.hint };
+    const b = briefOf(id);
+    return { name: b?.title || "untitled session", icon: b ? <ProjectTile project={b.project} /> : null, hint: b ? `${b.title} · ${b.project}` : id };
+  };
+  function closeMainTab(id: string, tabs: Tab[] = stripTabs) {
+    closeMainTabs((t) => closeTab(t, id), tabs);
+  }
+  /** A close of one tab or many (the tab menu's Close others, Close to the
+   *  right, Close all tabs: lib/maintabs, which keep pinned tabs). Each tab that
+   *  goes is noted on this window's closed list, right to left, so Ctrl+Shift+T
+   *  brings them back left to right, each at its old index. When the open tab
+   *  goes, the nearest survivor to its right comes forward, else the last one,
+   *  else the new-session screen in its project. */
+  function closeMainTabs(op: TabOp, tabs: Tab[] = stripTabs) {
+    const rest = op(tabs);
+    const gone = tabs.filter((t) => !hasTab(rest, t.session)).map((t) => t.session);
+    if (!gone.length) return;
+    let closed = closedTabs(), cur = tabs, places = tabPlaces();
+    for (const id of [...gone].reverse()) {
+      closed = noteClosed(closed, cur, id);     // for Ctrl+Shift+T, this window's own
+      cur = closeTab(cur, id);
+      places = dropPlace(places, id);           // a closed tab forgets its helper and board
+    }
+    setClosedTabs(closed);
+    changeTabs(op);
+    setTabPlaces(places);
+    const onScreen = openTabId;
+    if (!onScreen || !gone.includes(onScreen)) return;
+    const next = forward(tabs, onScreen, rest);
+    if (paneId) {
+      // An item on screen: the next tab comes forward, else the chat under it.
+      setPane(null);
+      if (next) showTab(next);
+      return;
+    }
+    shownTab.current = next;
+    if (next) showTab(next);
+    else openBlank(briefOf(tabFor!)?.project ?? undefined);
+  }
+  /** + and Ctrl+N: a new session in the open tab's project, in a tab of its own after this one. */
+  function newTabSession() {
+    const p = (selected?.parent_session && !selected.project ? null : selected?.project) ?? activeProject;
+    if (p) void newSession(p);
+  }
+  /** Ctrl+Shift+T: this window's newest closed tab back in its old place, with
+   *  its pin; one whose session has since left (archived, finished, deleted) is skipped. */
+  function reopenMainTab() {
+    const { tab, closed } = reopen(stripTabs, closedTabs(), (id) => {
+      if (isItem(id)) return true;
+      const b = briefOf(id);
+      return !!b && !b.archived && !b.lifecycle && !b.parent_session;
+    });
+    setClosedTabs(closed);
+    if (!tab) return;
+    changeTabs((t) => putBack(t, tab));
+    showTab(tab.session);
+  }
+
+  /** The Composer of a chat in a split pane that isn't the one you're in (ChatPane): the main
+   *  one's, for that pane's session. It sends through the same send() with that session and its
+   *  own picks (force: a relevance hold would show its card in the main chat, not here), and
+   *  leaves out what belongs to the chat you work in: the ask dock, held cards, flows, file drops. */
+  function paneComposer(c: PaneChat, b: SessionBrief | undefined) {
+    const pick = agentPickers(b?.agent, b?.account, acp);
+    const say = (t: string, i: string[]) => void send(t, i, { sessionId: c.id, picks: c.picks, force: true }).then(c.kick);
+    return (
+      <Composer secondary sessionId={c.id} running={c.running} disabled={false}
+        model={c.picks.model as ModelId} models={composerModels} usage={spentUsage} effort={c.picks.effort as EffortLevel | ""}
+        perm={c.picks.perm} accounts={accounts} agentPick={pick} profile={b?.profile_id ?? ""} overrides={b?.overrides}
+        onModel={(m) => c.pick("model", m)} onEffort={(e) => c.pick("effort", e)} onPerm={(p) => c.pick("permission_mode", p)}
+        ponytail={ponytail} onPonytail={setPonytail} showPonytail={false}
+        draft={drafts[c.id] ?? ""} onDraft={(t) => setDrafts((d) => (t ? { ...d, [c.id]: t } : omit(d, c.id)))}
+        images={trays[c.id] || NO_FILES} onImages={setTray}
+        contextTokens={b?.ctx_tokens ?? undefined} contextWindow={b?.ctx_window}
+        onSend={(t, i) => say(t, i)}
+        onSteer={(t, i) => void c.queue.steer(t, i).then((ok) => { if (!ok) say(t, i); })}
+        onStop={() => { if (c.activeId) void api.interrupt(c.activeId).then(c.kick, () => {}); }}
+        onCompact={(instr) => say(instr ? `/compact ${instr}` : "/compact", [])}
+        queued={c.queue.queued.map((q) => ({ id: q.id, text: q.text }))}
+        paused={c.queue.paused} onTogglePause={c.queue.togglePause} onCancelQueued={(id) => c.queue.remove(id)}
+        // No PROFILE chip in a pane (profiles left out): switching provider is a dialog of the main chat's.
+        onProfile={() => {}}
+        project={b?.project} onAccounts={loadAccounts} helper={!!b?.parent_session}
+        placeholder={b?.parent_session ? `message ${b.title || "this helper"}…` : `message ${b?.title || "this chat"}…`} />
+    );
+  }
 
   // The native app mirrors the page title into the window's (and so ⌘-Tab and
   // Mission Control, the taskbar and Alt-Tab): the open session when SESSION IN
@@ -957,7 +1464,7 @@ export function App() {
     const bar = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--mac-titlebar")) || 0;
     const down = (e: MouseEvent) => {
       if (e.button !== 0 || e.clientY > bar) return;
-      if ((e.target as Element).closest("button,a,input,textarea,select,[role=button],[contenteditable],.mscroll")) return;
+      if ((e.target as Element).closest("button,a,input,textarea,select,[role=button],[role=tab],[contenteditable],.mscroll")) return;
       macDrag();
     };
     window.addEventListener("mousedown", down);
@@ -1036,6 +1543,49 @@ export function App() {
     }
   }, [projectsQ.data, projectsQ.status, markBoot]);
 
+  // Nodes (lib/nodes): the machines this one paired with, and every project each has, merged
+  // with this machine's own into one row per project.
+  const nodesInfo = useQuery(main.nodes()).data;
+  const pairedNodes = nodesInfo?.remotes ?? [];
+  const nodeProjectsQ = useQuery({ ...main.nodeProjects(), enabled: pairedNodes.length > 0 });
+  const mergedProjects = useMemo(
+    () => (pairedNodes.length ? mergeProjects(projectsQ.data, nodeProjectsQ.data?.nodes) : []),
+    [pairedNodes.length, projectsQ.data, nodeProjectsQ.data],
+  );
+  // A project only a node has lists as "name · that node".
+  const remoteOnly = useMemo(() => new Map(mergedProjects.filter((p) => p.key.startsWith("@")).map((p) => {
+    const at = splitRemoteKey(p.key)?.node ?? "";
+    return [p.key, `${p.name} · ${pairedNodes.find((r) => r.id === at)?.name ?? "node"}`] as const;
+  })), [mergedProjects, pairedNodes]);
+  const nodeName = (id?: string | null) => (id ? pairedNodes.find((r) => r.id === id)?.name : undefined);
+  // A turn that ran on another machine says which (lib/agents runtimeBadge).
+  useEffect(() => { if (nodesInfo) setMachineNames([nodesInfo.self, ...nodesInfo.remotes]); }, [nodesInfo]);
+  // The merged row a project key stands for: its own, or the row a node's "@<node>/<path>"
+  // key merged into (the sidebar on a node lists that node's keys, lib/nodescope).
+  const rowOf = (key: string) => mergedProjects.find((p) => p.key === key) ?? (() => {
+    const r = splitRemoteKey(key);
+    return r ? mergedProjects.find((p) => p.on[r.node] === r.rel) : undefined;
+  })();
+  // Every node's project names and marks, under this machine's keys for them (lib/surfaces):
+  // a project only a node has reads the way that node names it, with its logo.
+  useEffect(() => {
+    const names: Record<string, string> = {};
+    const marks: Record<string, ProjectMark> = {};
+    for (const [id, n] of Object.entries(nodeProjectsQ.data?.nodes ?? {})) {
+      names[`@${id}`] = n.name;   // its projects root
+      for (const [rel, name] of Object.entries(n.names ?? {})) names[remoteKey(id, rel)] = name;
+      for (const [rel, m] of Object.entries(n.marks ?? {})) marks[remoteKey(id, rel)] = m.logo ? { ...m, logo: `@${id}:${m.logo}` } : m;
+    }
+    setRemoteProjects(names, marks);
+  }, [nodeProjectsQ.data]);
+
+  // The sidebar's machine (the row above the cap, lib/nodescope): ALL, this one, or a node.
+  const scope = useNodeScope(nodesInfo ? pairedNodes.map((r) => r.id) : null);
+  const onNode = scopeNode(scope);
+  const nodeInfo = onNode ? nodeProjectsQ.data?.nodes?.[onNode] : undefined;
+  // Where a node's project merged on ALL: this machine's key for it, else the first node's.
+  const mergedKey = useCallback((node: string, rel: string) => mergedProjects.find((p) => p.on[node] === rel)?.key ?? null, [mergedProjects]);
+
   const sessionsQ = useQuery(main.sessions());
   useEffect(() => {
     const list = sessionsQ.data?.sessions;
@@ -1054,6 +1604,28 @@ export function App() {
     });
     markBoot("sessions", "ok", bootCount(list.length, "CHAT"));
   }, [sessionsQ.data, sessionsQ.status, markBoot]);
+  // The open tab's session finished somewhere else (another window, Telegram, an
+  // agent): the bridge drops its tab, and this window brings the neighbour
+  // forward the way a close does (right, else left, else the new-session
+  // screen), from the strip the tab was last seen in. A tab another window
+  // closed by hand leaves its live session on screen, loose.
+  const heldTab = useRef<{ id: string; tabs: Tab[] } | null>(null);
+  useEffect(() => {
+    const tabs = mainTabs.strip.tabs;
+    if (!tabFor) { heldTab.current = null; return; }
+    if (hasTab(tabs, tabFor)) { heldTab.current = { id: tabFor, tabs }; return; }
+    const held = heldTab.current;
+    if (held?.id !== tabFor) return;
+    const list = sessionsQ.data?.sessions;
+    // Still live: closed by hand, or the list hasn't caught up yet (its next poll runs this again).
+    if (!list || isLive(list.find((x) => x.id === tabFor))) return;
+    heldTab.current = null;
+    const next = forward(held.tabs, tabFor, tabs);
+    shownTab.current = next;
+    if (next) showTab(next);
+    else openBlank(briefOf(tabFor)?.project ?? undefined);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- showTab, openBlank and briefOf read this render
+  }, [mainTabs.strip, sessionsQ.data, tabFor]);
   /** Read the list again now (after a change), and answer with it. */
   const loadSessions = useCallback(async () => {
     await reread(main.sessions().queryKey);
@@ -1065,7 +1637,8 @@ export function App() {
   const listed = sessionsQ.status !== "pending";
   const askedAtLoad = useRef(place.kind === "session" ? place.id : null);
   useEffect(() => {
-    if (!listed) return;
+    // #/ lands on a tab: wait for the strip's first answer too (or its failure, an older bridge).
+    if (!listed || !mainTabs.settled) return;
     const ss = queryClient.getQueryData(main.sessions().queryKey)?.sessions ?? [];
     {
       if (!sessionId) {
@@ -1082,8 +1655,14 @@ export function App() {
         const asked = askedAtLoad.current;
         // Kept while the list is empty (a failed first answer): the next run still opens it.
         if (ss.length) askedAtLoad.current = null;
-        const was = ss.find((s) => s.id === asked) ?? ss.find((s) => s.id === lastOpen())
-          ?? ss.find((s) => s.project === projectRel) ?? ss[0];
+        // Else the strip's (lib/maintabs landing): the last tab this browser
+        // showed, else the first tab, else the new-session screen. A strip the
+        // bridge never saved (version 0, empty: the first load after tabs
+        // came) takes the chat you had open, as before, and it gets the first tab.
+        const strip = tabsNow();
+        const live = prune(strip.tabs, (id) => ss.some((s) => s.id === id && !s.archived && !s.lifecycle));
+        const lands = strip.version === 0 && !strip.tabs.length ? lastOpen() : landing(live, lastOpen());
+        const was = ss.find((s) => s.id === asked) ?? ss.find((s) => s.id === lands);
         // Reopening what you had open keeps the workspace you picked last; a
         // URL that names a session brings that session's workspace.
         if (was) {
@@ -1102,7 +1681,7 @@ export function App() {
     }
   // The list's own answers don't re-run it: only the first, a session closing, or the project moving.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listed, projectRel, sessionId, markBoot]);
+  }, [listed, mainTabs.settled, projectRel, sessionId, markBoot]);
 
   // The open session is the URL: opening one adds a history entry. One that
   // follows no session (the load, the fresh screen, an archived chat's successor)
@@ -1228,6 +1807,13 @@ export function App() {
     setLoadingSession(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once per failed read
   }, [liveQ.errorUpdatedAt]);
+
+  // What's on screen, for coming back to it at once (lib/chatcache): not while it's
+  // still the session left's (staleTurns) or the open one hasn't landed.
+  useEffect(() => {
+    if (!sessionId || staleTurns.current || loadingSession) return;
+    keepChat(sessionId, { turns, cursor: seqRef.current, older: olderRef.current, boot, savers });
+  }, [sessionId, turns, older, boot, savers, loadingSession]);
 
   // Fetch the page of turns before the oldest loaded one and prepend it.
   // mergeDelta does the prepending for free: older turns already exist in the
@@ -1640,10 +2226,13 @@ export function App() {
   async function pickProfile(pid: string) {
     const sid = sessionIdRef.current;
     if (!sid) return;
+    // A chat on a paired node picks among that node's profiles; the node binds its own
+    // session to it at the next turn (bridge/node_run.py set_node_profile), so no handoff here.
+    const onNodeNow = sessions.find((s) => s.id === sid)?.node;
     // With multi-agent chats on, a change that moves history asks first. A change
     // that doesn't (a Claude account, or a chat with no turns yet) goes straight
     // through as it always did, so a refusal only speaks when it would apply.
-    if (multiOn) {
+    if (multiOn && !onNodeNow) {
       try {
         const preview = await multi.handoff(sid, pid);
         if (preview.needs_dialog) {
@@ -1744,6 +2333,8 @@ export function App() {
   const shortcutKeys = useRef<(e: KeyboardEvent) => void>(() => {});
   shortcutKeys.current = (e) => {
     if (e.defaultPrevented || analyzeProject || !(e.metaKey || e.ctrlKey || e.altKey)) return;
+    // In a terminal the shell's keys are its own: Ctrl+W deletes a word there (lib/shortcuts termLets).
+    if (inTerminal(e.target) && !termLets(e, isMac())) return;
     const c = chord(e);
     const act = (fn: () => void) => { e.preventDefault(); fn(); };
     // Always taken: unhandled, a Mac turns ⌘. into Cancel, which leaves full screen.
@@ -1753,12 +2344,14 @@ export function App() {
     }
     if (covered()) return;
     if (pressed(c, SHORTCUTS.needs.keys)) return act(jumpToNeeds);
-    if (pressed(c, SHORTCUTS.last.keys)) return act(() => {
-      // From a session: the one before it. From a fresh screen: the one you just left.
-      const s = sessions.find((x) => x.id === recent.current[sessionId ? 1 : 0]);
-      if (s) selectSession(s);
-    });
-    if (pressed(c, SHORTCUTS.newSession.keys)) return act(() => { if (activeProject) void newSession(activeProject); });
+    // The tab keys (lib/maintabs): the app windows get them; a browser tab keeps them.
+    const go = (id: string | null) => { if (id) showTab(id); };
+    if (pressed(c, SHORTCUTS.last.keys)) return act(() => go(lastTab(stripTabs, seenTabs(), openTabId)));
+    if (pressed(c, SHORTCUTS.prevTab.keys)) return act(() => go(neighbour(stripTabs, openTabId, -1)));
+    if (pressed(c, SHORTCUTS.nextTab.keys)) return act(() => go(neighbour(stripTabs, openTabId, 1)));
+    if (pressed(c, SHORTCUTS.closeTab.keys)) return act(() => { if (openTabId) closeMainTab(openTabId); });
+    if (pressed(c, SHORTCUTS.reopenTab.keys)) return act(reopenMainTab);
+    if (pressed(c, SHORTCUTS.newSession.keys)) return act(newTabSession);
     if (pressed(c, SHORTCUTS.sidebar.keys)) return act(toggleLeft);
     if (pressed(c, SHORTCUTS.panel.keys)) return act(toggleRight);
     // ⌘1–9 and ⌘↵ go to the live Ask (ui/Keys useAskKeys); ⌘↵ only from the empty
@@ -2084,8 +2677,15 @@ export function App() {
   /** A path the model mentioned, opened in the editor — at the line it named,
    *  if it named one. Routed through the same call the file browser uses, so it
    *  lands on the session's own branch. `reveal`: shown in the OS file manager instead. */
-  async function openFileRef(path: string, line?: number, at?: { x: number; y: number }, reveal = false) {
+  async function openFileRef(path: string, line?: number, at?: { x: number; y: number }, reveal = false, elsewhere?: string) {
     if (!sessionProject) { notify("info", "No project open for this session."); return; }
+    if (elsewhere) {
+      // A file in another project of the chat's machine (bridge/chat_files.py `elsewhere`): that
+      // project's tab, on that machine when the chat is on another one. Its path is exact.
+      const node = splitRemoteKey(sessionProject)?.node;
+      openItem({ kind: "file", project: node ? remoteKey(node, elsewhere) : elsewhere, path }, { line });
+      return;
+    }
     // The path came out of prose, so check it against the tree we're about to
     // open it in — a file the model invented, or named from another directory,
     // would otherwise open an empty editor.
@@ -2117,14 +2717,21 @@ export function App() {
       target = hit;
     } catch { /* tree unreachable: open anyway, the editor reports its own error */ }
     if (reveal) void revealFile(root && `${root}/${target}`);
-    else openAnalyze(sessionProject, { path: target, branch: sessionBranch, line });
+    // A Main-area tab of its own, as FILES opens one, and FILES shows where it is
+    // (`shownFile`). For a chat on another machine the project is that machine's key,
+    // so the tab reads the file there (lib/machine).
+    else {
+      openItem({ kind: "file", project: sessionProject, branch: sessionBranch || undefined, path: target }, { line });
+      // An open right sidebar turns to FILES to show it; a closed one stays closed (a narrow window).
+      if (settings.rightOpen && settings.rightTab !== "files") patchSettings({ rightTab: "files" });
+    }
   }
   // One identity for the transcript: Markdown is memoized, and a fresh function
   // each render would re-parse every file-linked reply on every poll.
   const openFileRefNow = useRef(openFileRef);
   openFileRefNow.current = openFileRef;
-  const onOpenFile = useCallback((p: string, line?: number, at?: { x: number; y: number }) =>
-    void openFileRefNow.current(p, line, at), []);
+  const onOpenFile = useCallback((p: string, line?: number, at?: { x: number; y: number }, project?: string) =>
+    void openFileRefNow.current(p, line, at, false, project), []);
 
   /** A line of the model's prose → a markdown blockquote in the prompt box, the
    *  way you'd quote a mail. Appended, not substituted: you quote a sentence
@@ -2258,10 +2865,24 @@ export function App() {
    *  waits in its composer, unsent (the RIVENDELL tab's WORK ON IT). */
   /** A new session in `project` (the new session's id, or null when it couldn't be made).
    *  `cwd` names the checkout outright: BRANCHES' detached one has no branch to name it by. */
-  async function newSession(project: string, draft?: string, branch?: string, title?: string, cwd?: string): Promise<string | null> {
+  async function newSession(project: string, draft?: string, branch?: string, title?: string, cwd?: string,
+                            node?: { node: string; always: boolean }): Promise<string | null> {
     openBlank(project);
     try {
-      const { session } = await api.createSession(project, cwd, title, branch);
+      // A node's own key (the sidebar on that node) for a project this machine has too: the
+      // chat files under this machine's key for it, as one started from ALL does, so ALL
+      // lists it in that project's one row; on this machine it starts in its checkout, on
+      // a node in that node's (`node_project`).
+      const row = node && rowOf(project);
+      if (row && "" in row.on) project = row.on[""];
+      if (node?.always) {
+        // Its answer is the Nodes state: NEW SESSION's default device reads the new pick now,
+        // not at the next poll.
+        const info = await api.nodesAction({ action: "pref", project, node: node.node, node_project: row?.on[node.node] });
+        if (info.self) queryClient.setQueryData(main.nodes().queryKey, info);
+      }
+      const { session } = await api.createSession(project, cwd, title, branch,
+        node ? { node: node.node, node_project: row?.on[node.node] } : undefined);
       setSessions((prev) => [session, ...prev]);
       if (draft) setDrafts((d) => ({ ...d, [session.id]: draft }));
       openSession(session.id, true);
@@ -2428,6 +3049,13 @@ export function App() {
   }
 
   async function worktreeSession(rel: string, branch: string, create: boolean, parent?: string) {
+    // From a node's list (lib/nodescope) a worktree is cut here, in this machine's copy;
+    // NewSessionPop offers one only for a chat that starts on this machine.
+    if (rel.startsWith("@")) {
+      const here = rowOf(rel)?.on[""];
+      if (here === undefined) { notify("error", "This project isn't on this machine: a worktree starts on the machine that has it."); return; }
+      rel = here;
+    }
     openBlank(rel);
     // `git worktree add` checks out the whole tree — seconds on a big repo, spent
     // on a blank chat that says nothing about what it's waiting for. Same boot
@@ -2452,7 +3080,15 @@ export function App() {
     if (!r.project) return null;
     try {
       void refreshProjects();
-      await selectProject(r.project.rel);
+      if (body.node) {
+        // Another machine's project ("@<node>/<path>"): its list is the nodes poll, and
+        // there's no folder here to make active (the chat runs there).
+        void reread(main.nodeProjects().queryKey);
+      } else {
+        await selectProject(r.project.rel);
+      }
+      // Made while a workspace other than DEFAULT is open: it belongs there, so it stays in view.
+      if (ws.cur !== DEFAULT_WS) await putInWorkspace(r.project.rel, ws.cur).catch((e) => notify("error", (e as Error).message));
       await loadSessions();
       if (r.session && r.job_id) markWorking(r.session.id);
       if (r.session) openSession(r.session.id);
@@ -2460,6 +3096,18 @@ export function App() {
       for (const n of r.notes ?? []) notify("info", n);
     } catch (e) { notify("error", (e as Error).message); }
     return null;
+  }
+
+  /** A sidebar group key into workspace `id`, in the set the sidebar shows (a node's own
+   *  on that node's list, keyed by its own path there). DEFAULT is having no assignment. */
+  async function putInWorkspace(key: string, id: string) {
+    const set = ws.set;
+    if (!set) return;
+    const k = onNode ? keyThere(key, onNode) : key;
+    const assign = { ...set.assign };
+    if (id === DEFAULT_WS) delete assign[k]; else assign[k] = id;
+    if (onNode) await saveNodeWorkspaces(onNode, set.workspaces, assign);
+    else await saveWorkspaces(set.workspaces, assign);
   }
 
   function openFromHistory(s: EnrichedSession) {
@@ -2506,25 +3154,41 @@ export function App() {
 
   // TODO(phase2-data): local-only import — no bridge endpoint to attach a repo yet.
   // --- derived ---
+  // The chats the sidebar lists on its machine (lib/nodescope): every machine's on ALL, each
+  // as it lists there; on a node, its chats under its own project keys.
+  const viewSessions = useMemo(() => scopedSessions(sessions, scope, mergedKey), [sessions, scope, mergedKey]);
+  // On a node: what that node hides, under this machine's keys for its projects.
+  const scopeHidden = useMemo<Record<string, boolean>>(() => (onNode
+    ? Object.fromEntries((nodeInfo?.hidden ?? []).map((rel) => [keyOfNode(onNode, rel), true]))
+    : hiddenProjects), [onNode, nodeInfo?.hidden, hiddenProjects]);
   const projectGroups = useMemo<ProjectGroup[]>(() => {
     const byProj = new Map<string, SessionBrief[]>();
     // Every session a Rivendell job started lists under one group, wherever it
     // ran (lib/jobs), so a folder that only ever held jobs is no project. Every
     // session a teammate sent lists under Shared the same way, and every one
-    // found running outside your projects under Outside projects (lib/outside).
-    for (const s of sessions) {
+    // the Claude app started in no project under Claude app (lib/outside).
+    for (const s of viewSessions) {
       if (isDeviceRun(s.origin)) continue;   // a teammate's run, in "/": no project of yours
       const key = jobGroup(s);
       const arr = byProj.get(key) ?? [];
       arr.push(s);
       byProj.set(key, arr);
     }
-    // Opening a job, or a session from outside your projects, selects the folder
-    // it ran in; that is no reason to list it.
-    if (activeProject && !byProj.has(activeProject)
-        && !(selected && (isJob(selected) || isOutside(selected)) && selected.project === activeProject))
-      byProj.set(activeProject, []);
-    for (const rel of discovered) if (!byProj.has(rel)) byProj.set(rel, []);
+    if (onNode) {
+      // On a node: every project it lists, as its own sidebar would.
+      for (const rel of nodeInfo?.projects ?? []) {
+        const key = keyOfNode(onNode, rel);
+        if (!byProj.has(key)) byProj.set(key, []);
+      }
+    } else {
+      // Opening a job, or a session from outside your projects, selects the folder
+      // it ran in; that is no reason to list it.
+      if (activeProject && !byProj.has(activeProject)
+          && !(selected && (isJob(selected) || isClaudeApp(selected)) && selected.project === activeProject))
+        byProj.set(activeProject, []);
+      for (const rel of discovered) if (!byProj.has(rel)) byProj.set(rel, []);
+      if (scope === ALL) for (const key of remoteOnly.keys()) if (!byProj.has(key)) byProj.set(key, []);
+    }
     const groups: ProjectGroup[] = [];
     for (const [rel, ss] of byProj) {
       ss.sort((a, b) => b.updated - a.updated);
@@ -2536,7 +3200,10 @@ export function App() {
         // The name you gave the project, else its basename — the PROJECTS panel
         // groups rows under a parent-path header, so the org context lives on
         // the group, not the row.
-        rel, name: rel === JOBS_REL ? JOBS_NAME : rel === SHARED_REL ? SHARED_NAME : rel === OUTSIDE_REL ? OUTSIDE_NAME : projectName(rel),
+        // A node's project on ALL says whose it is; on that node's own list it needs no saying.
+        rel, name: rel === JOBS_REL ? JOBS_NAME : rel === SHARED_REL ? SHARED_NAME : rel === APP_REL ? APP_NAME
+          : onNode ? projectName(rel)
+          : remoteOnly.get(rel) ?? (rel.startsWith("@") ? `${projectName(rel)} · ${nodeName(splitRemoteKey(rel)?.node) ?? "node"}` : projectName(rel)),
         badge: gitBadges.get(rel), sessions: ss.slice(0, 3), sessionCount: ss.length, running,
         missing: ss.length > 0 && ss.every((s) => s.missing),
       });
@@ -2546,13 +3213,44 @@ export function App() {
     // order, so selecting a project moved it (and others) under the cursor.
     groups.sort((a, b) => a.rel.localeCompare(b.rel));
     return groups;
-  }, [sessions, gitBadges, statusMap, activeProject, discovered, labelVersion, selected]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- nodeName reads pairedNodes, listed
+  }, [viewSessions, gitBadges, statusMap, activeProject, discovered, labelVersion, selected, remoteOnly, onNode, nodeInfo, scope, pairedNodes]);
 
   // The sidebar shows one workspace (lib/workspaces): a group key assigned
   // elsewhere is out of every tab, PLUGINS included, so it is filtered here
   // rather than by HIDE, which PLUGINS deliberately ignores.
-  const ws = useWorkspaces();
-  const inWs = useCallback((key: string) => workspaceOf(ws.set, key) === ws.cur, [ws]);
+  // On a node: its workspaces, keyed by its own paths (lib/nodescope keyThere).
+  const localWs = useWorkspaces();
+  const nodeWs = useNodeWorkspaces(onNode);
+  const ws = onNode ? nodeWs : localWs;
+  // The bridge says where each session lists (bridge/workspaces.resolve); a group goes
+  // where its sessions do, one with none yet by the listing (lib/folderrules). A folder
+  // ruled Hidden joins HIDE's map below: out of the sidebar, still in PLUGINS.
+  const wsOf = useCallback((s: SessionBrief) => sessionWorkspace(ws.set, s, onNode ? keyThere(jobGroup(s), onNode) : jobGroup(s)), [ws, onNode]);
+  const groupWs = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const s of viewSessions) { const k = jobGroup(s); if (!m.has(k)) m.set(k, wsOf(s)); }
+    return m;
+  }, [viewSessions, wsOf]);
+  const keyWs = useCallback((key: string) => groupWs.get(key) ?? workspaceOf(ws.set, onNode ? keyThere(key, onNode) : key), [groupWs, ws, onNode]);
+  const inWs = useCallback((key: string) => { const id = keyWs(key); return id === ws.cur || id === HIDDEN_WS; }, [keyWs, ws.cur]);
+  const hiddenAll = useMemo<Record<string, boolean>>(() => {
+    const out = { ...scopeHidden };
+    for (const [k, id] of groupWs) if (id === HIDDEN_WS) out[k] = true;
+    return out;
+  }, [scopeHidden, groupWs]);
+  // A project key's folder on disk. On a node's list an outside folder keeps its "~" key (keyOfNode): that node's home.
+  const projectDirOf = useCallback((key: string) =>
+    projectPath(onNode && key.startsWith("~") ? `@${onNode}/${key}` : key, projectsQ.data, nodeProjectsQ.data?.nodes),
+  [onNode, projectsQ.data, nodeProjectsQ.data]);
+  // A project head's hover: its folder, and on ALL which machine it's on, by name. Never the
+  // "@<node id>" key: a node too old to say where its projects folder is shows its own path.
+  const projectHoverOf = useCallback((key: string) => {
+    const r = splitRemoteKey(onNode && key.startsWith("~") ? `@${onNode}/${key}` : key);
+    const dir = projectDirOf(key) ?? (r ? r.rel.replace(/^\/~/, "~") : key);
+    return r && !onNode ? `${dir}\non ${nodeName(r.node) ?? "another machine"}` : dir;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- nodeName reads pairedNodes
+  }, [projectDirOf, onNode, pairedNodes]);
   // A spin-off's way back: the chat whose card started it (bridge/spinoffs.py), as the sessions list has it now.
   const spunFrom = useMemo(() => {
     const from = selected?.spun_from;
@@ -2560,7 +3258,7 @@ export function App() {
     const chat = sessions.find((x) => x.id === from.session);
     return { id: from.session, title: chat?.title || "its chat", project: chat?.project ?? "", keys: from.keys ?? [] };
   }, [selected?.spun_from, sessions]);
-  const sidebarSessions = useMemo(() => sessions.filter((s) => !s.parent_session && !s.ticket_of && inWs(jobGroup(s))), [sessions, inWs]);
+  const sidebarSessions = useMemo(() => viewSessions.filter((s) => !s.parent_session && !s.ticket_of && [ws.cur, HIDDEN_WS].includes(wsOf(s))), [viewSessions, wsOf, ws.cur]);
   // Ticket and merge sessions fold under their super session's row instead of listing on their own.
   const ticketKids = useMemo(() => {
     const m = new Map<string, SessionBrief[]>();
@@ -2572,7 +3270,7 @@ export function App() {
   // itself, as PLUGINS still lists the runs of a hidden folder or group.
   const mysticalProjects = useMemo(() => projectGroups.filter((g) => g.rel.startsWith("/"))
     .map((g) => ({ rel: g.rel, name: g.name })).sort((a, b) => a.name.localeCompare(b.name)), [projectGroups]);
-  const visibleGroups = projectGroups.filter((g) => !hiddenProjects[g.rel] && inWs(g.rel));
+  const visibleGroups = projectGroups.filter((g) => !hiddenAll[g.rel] && inWs(g.rel));
 
   // Prompt state the session list flags, so work you left mid-flight is visible
   // from anywhere: a check still running, a card waiting on you, unsent text.
@@ -2585,32 +3283,49 @@ export function App() {
     return m;
   }, [drafts, trays, heldMap, checkingMap]);
 
-  // What's new in the workspaces you aren't looking at: per workspace, its chats
-  // the sidebar would flag (DONE, finished and unopened; ASK, waiting on you),
-  // so the switch can say a hidden one wants you. Read-only runs and what you
-  // hid never count, as in the sidebar's own lanes; nor does a finish the filter
-  // keeps out of them, unless a pin or a prompt of yours keeps it in.
+  // What's going on in the workspaces you aren't looking at: per workspace, its
+  // chats the sidebar would flag (ASK, waiting on you; DONE, finished and
+  // unopened) and the ones running (WORK), so the switch can say a hidden one
+  // wants you or is busy. Read-only runs and what you hid never count, as in the
+  // sidebar's own lanes; nor does a finish the filter keeps out of them, unless
+  // a star or a prompt of yours keeps it in.
   const wsNews = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const s of sessions) {
-      if (isReadOnly(s.origin) || hiddenProjects[s.project] || hiddenProjects[jobGroup(s)]) continue;
-      const id = workspaceOf(ws.set, jobGroup(s));
-      if (id === ws.cur) continue;
+    const m = new Map<string, WsNews>();
+    for (const s of viewSessions) {
+      if (isReadOnly(s.origin) || hiddenAll[s.project] || hiddenAll[jobGroup(s)]) continue;
+      const id = wsOf(s);
+      if (id === ws.cur || id === HIDDEN_WS) continue;
       const lane = resolve(statusMap.get(s.id), doneIds.has(s.id), promptFlags.get(s.id)).lane;
-      const listed = shows(showKinds, s) || pins.has(s.id) || promptFlags.has(s.id);
-      if (lane === "ask" || (lane === "done" && listed)) m.set(id, (m.get(id) ?? 0) + 1);
+      const listed = shows(showKinds, s) || stars.has(s.id) || promptFlags.has(s.id);
+      const k = lane === "ask" ? "ask" : lane === "work" ? "work" : lane === "done" && listed ? "done" : null;
+      if (!k) continue;
+      const n = m.get(id) ?? { ask: 0, done: 0, work: 0 };
+      n[k] += 1;
+      m.set(id, n);
     }
     return m;
-  }, [sessions, ws, hiddenProjects, statusMap, doneIds, promptFlags, showKinds, pins]);
+  }, [viewSessions, ws, wsOf, hiddenAll, statusMap, doneIds, promptFlags, showKinds, stars]);
 
   // The open session's working tree — its worktree branch when it has one.
   // A helper whose chat isn't in the list has no project of its own to report.
-  const sessionProject = (selected?.parent_session && !selected.project ? null : selected?.project) ?? activeProject;
+  // A chat on another machine (one that machine listed here, or one of ours that runs there):
+  // the right sidebar shows that machine's copy of its project, by its key there (lib/machine
+  // sends every read and write for it through the node proxy).
+  const remoteAt = selected?.node && selected.node_project ? remoteKey(selected.node, selected.node_project) : null;
+  const sessionProject = remoteAt ?? ((selected?.parent_session && !selected.project ? null : selected?.project) ?? activeProject);
+  // The file on screen in the Main area, when it is this chat's project's: FILES marks it.
+  const shownItem = paneId ? itemOf(paneId) : null;
+  const shownFile = shownItem?.kind === "file" && shownItem.project === sessionProject ? shownItem.path : null;
+  // The chats on other machines, by their id there: DOCS, DESIGN, VIEWS, WORK, COUNCIL and the
+  // SESSION meter of one read that machine's (lib/machine).
+  useEffect(() => {
+    for (const s of sessions) setChatRoute(s.id, s.node && s.node_session ? s.node : null, s.node_session);
+  }, [sessions]);
   // What SKILL ROUTER reads besides the composer's text (Composer routeCtx), rebuilt when the
   // turns change rather than per keystroke. None while a session loads: its turns are still the last one's.
   // The cwd is the session's checkout, whose tickets a worktree session works on; a turn you
   // stopped reads "done" but its flow step never finished, so it is "stopped" here.
-  const routeCwd = selected?.work_cwd || selected?.cwd || undefined;
+  const routeCwd = remoteAt ? undefined : selected?.work_cwd || selected?.cwd || undefined;
   const routeCtx = useMemo(() => {
     const last = turns.at(-1);
     return sessionProject && !loadingSession ? {
@@ -2618,7 +3333,8 @@ export function App() {
       lastStatus: last?.events.some((e) => e.type === "stopped") ? "stopped" : last?.status, first: turns.length === 0,
     } : undefined;
   }, [sessionProject, routeCwd, loadingSession, turns]);
-  const sessionBranch = selected?.branch;
+  // This machine's git reads a chat on a node at the wrong checkout: its main checkout there.
+  const sessionBranch = remoteAt ? undefined : selected?.branch;
   // What the session wrote, for FILES' ✦ marks, relative to the tree FILES shows:
   // the worktree its shell moved into, else its run dir.
   const filesEdits = useMemo(() => sessionEdits(turns, selected?.work_cwd || selected?.cwd),
@@ -2638,12 +3354,17 @@ export function App() {
     const since = Date.now() / 1000 - 1800;
     return new Set(sessions.filter((s) => s.project === sessionProject && s.branch && s.updated > since).map((s) => s.branch!));
   }, [sessions, sessionProject]);
-  useAutoClean(settings.autoClean, sessionProject, branchView?.rows ?? null, recentBranches, branchData.load);
+  // Never on another machine's repo: its own dashboard cleans up its branches.
+  useAutoClean(settings.autoClean && !remoteAt, sessionProject, branchView?.rows ?? null, recentBranches, branchData.load);
   // The MAP chip and the window's MAP tab show only where the repo's own switch
   // (SETTINGS ▸ Projects ▸ Project map) is on; re-read when SETTINGS closes.
   const [mapOn, setMapOn] = useState(false);
+  // Not for a project on another machine: MAP's page is a frame of this machine's.
   useEffect(() => {
-    if (!ai.graph || !sessionProject || settingsOpen) { if (!ai.graph || !sessionProject) setMapOn(false); return; }
+    if (!ai.graph || !sessionProject || isRemoteProject(sessionProject) || settingsOpen) {
+      if (!ai.graph || !sessionProject || isRemoteProject(sessionProject)) setMapOn(false);
+      return;
+    }
     let live = true;
     void queryClient.fetchQuery(code.graphState({ project: sessionProject })).then((g) => { if (live) setMapOn(g.repo_on !== false); })
       .catch(() => { if (live) setMapOn(false); });
@@ -2763,7 +3484,8 @@ export function App() {
   // TEAM (bridge/team.py, components/hud/TeamPanel): the roster, what teammates
   // sent here and what you sent. Polled while Rivendell is linked, since the rail
   // badge, the session menu's Send to teammate and the lightbox read it too.
-  const [sendWhat, setSendWhat] = useState<{ what: SendWhat; to?: string } | null>(null);
+  // after: who it went to, for whoever asked (a doc comment records it).
+  const [sendWhat, setSendWhat] = useState<{ what: SendWhat; to?: string; after?: (t: Teammate) => void } | null>(null);
   // A share coming in has a bar (TeamPanel): each second until it's in, the 30 s look otherwise.
   const teamQ = useQuery({ ...rail.team(), enabled: rivendellOn,
     refetchInterval: (q) => (q.state.data?.receiving?.length ? 1000 : 30000) });
@@ -2887,7 +3609,8 @@ export function App() {
       render: () => (
         <FilesPanel
           project={treeKnown ? sessionProject : null} branch={sessionBranch}
-          onOpenFile={openFileFromPanel}
+          shown={shownFile}
+          onOpenFile={openFileFromPanel} onOpenSplit={openFileSplit}
           onSendFile={teammates.length && sessionProject
             ? (file) => setSendWhat({ what: { kind: "file", project: sessionProject, branch: sessionBranch || undefined, file } })
             : undefined}
@@ -2901,6 +3624,18 @@ export function App() {
             window.dispatchEvent(new Event("ask:focus"));
           }}
         />
+      ),
+    },
+    // TERMINALS: every terminal here and on the paired machines; one opens as a tab (lib/itemtabs).
+    {
+      id: "terminals", short: "TERMINALS", label: "Terminals", icon: <SquareTerminal {...RAIL} />, ownScroll: true, group: "session",
+      hint: termIds.length ? `${termIds.length} in tabs` : undefined,
+      render: () => (
+        <TerminalsPanel project={treeKnown ? sessionProject : null} branch={sessionBranch} merged={mergedProjects}
+          nodes={pairedNodes} selfName={nodesInfo?.self.name}
+          onOpen={(node, id, label) => openItem({ kind: "term", node, id }, undefined, label)}
+          onKilled={(node, id) => endTermTab(itemId({ kind: "term", node, id }))}
+          shown={paneId && itemOf(paneId)?.kind === "term" ? paneId : null} tabbed={termTabbed} />
       ),
     },
     {
@@ -2956,8 +3691,13 @@ export function App() {
     },
     // The project's docs, generated or found (components/DocsPanel).
     ...(multiOn ? [{
-      id: "docs", short: "DOCS", label: "Docs", icon: <BookOpen {...RAIL} />, scope: "project" as const, group: "project",
-      render: () => <DocsPanel onAsk={(text) => { void send(text, [], { force: true }); }} />,
+      id: "docs", short: "DOCS", label: "Docs", icon: <BookOpen {...RAIL} />, scope: "project" as const, group: "project", ownScroll: true,
+      render: () => <DocsPanel onAsk={(text) => { void send(text, [], { force: true }); }}
+        onOpenDoc={(sid, d) => openItem({ kind: "doc", session: sid, key: d.key, name: d.name })}
+        // A comment goes to a teammate with the document it's on (team.py kind "file").
+        onSend={teammates.length && sessionProject
+          ? (file, note, done) => setSendWhat({ what: { kind: "file", project: sessionProject, branch: sessionBranch || undefined, file, note }, after: done })
+          : undefined} />,
     }] : []),
     // The project's tasks (components/WorkPanel). Keyed by chat: plans and Bring in are the chat's.
     ...(multiOn ? [{
@@ -3043,13 +3783,95 @@ export function App() {
 
   const spentUsage = spendSlot === DEFAULT_SLOT ? usage : spender ? loginUsage(spender) : null;
   // Model picker options — the live list served from /local/state (Models API).
-  const modelOpts = useMemo(() => modelOptions(state?.models), [state?.models]);
+  // The machine the open chat runs on, the machines that have its project, and that machine's
+  // own models: its logins decide what there is.
+  const sessionNode = selected?.node ?? "";
+  const nodeStateQ = useQuery({ ...main.nodeState({ id: sessionNode }), enabled: !!sessionNode });
+  // Its turns run on that machine's logins, so its PROFILE menu lists that machine's profiles
+  // and logins (expired ones included), not this one's. A node that won't say (an older
+  // bridge, "run" access for accounts) leaves the menu without meters, never with ours.
+  const nodeProfilesQ = useQuery({ ...main.nodeProfiles({ id: sessionNode }), enabled: !!sessionNode });
+  const nodeAccountsQ = useQuery({ ...main.nodeAccounts({ id: sessionNode }), enabled: !!sessionNode, retry: false });
+  const loadNodeAccounts = useCallback(async (fresh?: number) => {
+    if (!sessionNode) return;
+    const key = main.nodeAccounts({ id: sessionNode }).queryKey;
+    if (fresh === undefined) { await reread(key); return; }
+    try { queryClient.setQueryData(key, await queryClient.fetchQuery({ ...main.nodeAccounts({ id: sessionNode, fresh }), staleTime: 0, gcTime: 0 })); }
+    catch { /* the next poll */ }
+  }, [sessionNode]);
+  // The machine it's on now is always a choice (lib/nodes deviceChoices): a node that went
+  // offline, or was unpaired, must not take the way back here with it.
+  const nodeChoices = useMemo(() => {
+    if (!selected || (!pairedNodes.length && !sessionNode)) return undefined;
+    const row = mergedProjects.find((p) => p.key === selected.project);
+    return deviceChoices(selected.project, row, pairedNodes, sessionNode, nodesInfo?.self.name ?? "this machine");
+  }, [selected, sessionNode, mergedProjects, pairedNodes, nodesInfo?.self.name]);
+  // NEW SESSION's DEVICE row: the machines that have a project, and where its new chats start.
+  const devicesFor = (rel: string) => {
+    const row = rowOf(rel);
+    return row ? deviceChoices(rel, row, pairedNodes, "", nodesInfo?.self.name ?? "this machine") : [];
+  };
+  // On a node's list (lib/nodescope), a new chat starts on that node when it has the project.
+  const deviceFor = (rel: string) => {
+    const row = rowOf(rel);
+    if (onNode && row && onNode in row.on) return onNode;
+    if (onNode && !row && splitRemoteKey(rel)?.node === onNode) return onNode;
+    return defaultNode(row, nodesInfo?.prefs, pairedNodes.map((r) => r.id));
+  };
+  const pickNode = async (id: string) => {
+    if (!selected) return;
+    const row = mergedProjects.find((p) => p.key === selected.project);
+    try {
+      await api.setSessionNode(selected.id, id, row?.on[id]);
+      await loadSessions();
+    } catch (e) {
+      notify("error", (e as Error).message);
+    }
+  };
+  // The new-session screen's setup rows (components/FreshLaunch): the machine, the checkout,
+  // and the project's open tasks to start from. Only an empty chat is ever on that screen, so
+  // moving it to another worktree has nothing to rewrite.
+  const freshLaunch: Launch | undefined = selected ? {
+    machines: nodeChoices ? { choices: nodeChoices, current: sessionNode, onPick: (id) => void pickNode(id) } : undefined,
+    checkout: sessionNode || isRemoteProject(selected.project) ? undefined : {
+      onPick: async (branch) => {
+        await api.relocateSession(selected.id, selected.project, branch);
+        await loadSessions();
+      },
+      onNew: async (branch) => {
+        const wt = await api.worktreeAdd(selected.project, branch, undefined, true);
+        if (!wt.ok) throw new Error(wt.output?.trim() || "git refused the worktree");
+        await api.relocateSession(selected.id, selected.project, wt.branch || branch);
+        await loadSessions();
+      },
+    },
+    tasks: multiOn ? {
+      items: ((workQ.data as { items?: LaunchTask[] } | undefined)?.items ?? []),
+      onDraft: (text) => feed([text]),
+      onOpenList: () => patchSettings({ rightTab: "work", rightOpen: true }),
+    } : undefined,
+  } : undefined;
+  const modelOpts = useMemo(
+    () => modelOptions(sessionNode ? nodeStateQ.data?.models ?? state?.models : state?.models),
+    [state?.models, sessionNode, nodeStateQ.data?.models],
+  );
   // The composer lists one model per family unless settings says otherwise;
   // SettingsModal keeps the full list so it can offer the SHOW ALL switch.
   const composerModels = useMemo(
     () => (settings.allModels ? modelOpts : latestPerFamily(modelOpts, model)),
     [modelOpts, settings.allModels, model],
   );
+  // What a Tab shows of its session without opening it (TabStrip): its state by
+  // the sidebar row's rule, and its model and mode as the composer would pick
+  // them (runPicks: its own, else its Profile's, else this device's).
+  const tabView = (s: SessionBrief) => rowView(s, statusMap, doneIds, promptFlags, ticketKids.get(s.id)).v;
+  const tabPicks = (s: SessionBrief) => {
+    if (s.agent && s.agent !== "claude") return { model: s.model || agentLabel(s.agent), perm: s.permission_mode || "" };
+    const r = runPicks(s, { model: settings.model, perm: settings.perm, effort: settings.effort },
+                       profiles?.profiles.find((p) => p.id === s.profile_id) ?? null);
+    const m = modelOptions(state?.models).find((o) => o.id === r.model);
+    return { model: m ? m.label.replace(/^Claude /, "") : r.model, perm: r.perm };
+  };
   // A pick the server's list doesn't offer (aliases while the Models API cache
   // is cold, full ids once it warms) moves to its family's model — on screen
   // only: neither the session nor settings is rewritten. Nothing snaps before
@@ -3207,9 +4029,31 @@ export function App() {
           onClick: () => patchSettings({ rightOrder: [], rightHidden: [], rightStart: "", railNames: true, railReadouts: true, railRules: true }) });
       items.push({ divider: true });   // the Dashboard ▸ tail that follows isn't part of LOOK
     }
+    if (ctxMenu.type === "tab") {
+      // The Tab strip's own menu (ticket 05): the bulk closes leave pinned tabs
+      // open, and dim rather than vanish when they'd close nothing.
+      const id = ctxMenu.id;
+      const tab = stripTabs.find((t) => t.session === id);
+      if (tab) {
+        const at = stripTabs.indexOf(tab);
+        const loose = (ts: Tab[]) => ts.some((t) => !t.pinned);
+        items.push(tab.pinned
+          ? { icon: "⚲", label: "Unpin tab", hint: "first of the unpinned", onClick: () => changeTabs((t) => unpinTab(t, id)) }
+          : { icon: "⚲", label: "Pin tab", hint: "leads the strip, stays on close all", onClick: () => changeTabs((t) => pinTab(t, id)) });
+        items.push({ divider: true },
+          { icon: "×", label: "Close", hint: id === tabFor ? SHORTCUTS.closeTab.keys : undefined, onClick: () => closeMainTab(id) },
+          { icon: "⊟", label: "Close others", disabled: !loose(stripTabs.filter((t) => t.session !== id)),
+            onClick: () => closeMainTabs((t) => closeOthers(t, id)) },
+          { icon: "⇥", label: "Close to the right", disabled: !loose(stripTabs.slice(at + 1)),
+            onClick: () => closeMainTabs((t) => closeRight(t, id)) },
+          { icon: "⊠", label: "Close all tabs", hint: loose(stripTabs) && stripTabs.some((t) => t.pinned) ? "pinned stay" : undefined,
+            disabled: !loose(stripTabs), onClick: () => closeMainTabs(closeAll) },
+          { divider: true });
+      }
+    }
     if (ctxMenu.type === "session") {
       const s = sessions.find((x) => x.id === ctxMenu.id);
-      const pinned = pins.has(ctxMenu.id);
+      const starred = stars.has(ctxMenu.id);
       // One exit, not a taxonomy — done/backlog sounded useful and weren't, so
       // a single Abandon replaces the lifecycle submenu. Its flip side shows
       // only for a hidden row (seeded back into `sessions` by openFromHistory).
@@ -3230,8 +4074,8 @@ export function App() {
         : { icon: "↺", label: "Reopen session",
             hint: "unhide — back in the sidebar, untagged",
             onClick: () => void setLifecycle(ctxMenu.id, null) });
-      items.push({ icon: pinned ? "★" : "☆", label: pinned ? "Unpin session" : "Pin session",
-        hint: "TOP", onClick: () => togglePin(ctxMenu.id) });
+      items.push({ icon: starred ? "★" : "☆", label: starred ? "Unstar session" : "Star session",
+        hint: "TOP", onClick: () => toggleStar(ctxMenu.id) });
       if (!readOnly) items.push({ icon: "✎", label: "Rename session…",
         hint: "your own name for it",
         onClick: () => void renameSession(ctxMenu.id, s?.title ?? "") });
@@ -3327,6 +4171,23 @@ export function App() {
       if (plugins.design)
         items.push({ icon: "◇", label: "Design system", hint: "link · pull · sync",
           onClick: () => openSettings("projects", ctxMenu.id) });
+      // Where it lives: copied, opened in this machine's file manager (a node's folder isn't
+      // on this desktop), and moved between the sidebar's workspaces.
+      const dir = projectDirOf(ctxMenu.id);
+      const remote = !!onNode || ctxMenu.id.startsWith("@");
+      if (dir) items.push({ icon: "⧉", label: "Copy path", hint: dir, onClick: () => { copy(dir); notify("info", `Copied ${dir}`); } });
+      if (!remote) items.push({ icon: "↗", label: "Open on computer", hint: "in the file manager",
+        onClick: () => void api.openProject(ctxMenu.id).catch((e) => notify("error", (e as Error).message)) });
+      if (ws.set && ws.set.workspaces.length > 1) {
+        const at = workspaceOf(ws.set, onNode ? keyThere(ctxMenu.id, onNode) : ctxMenu.id);
+        const key = ctxMenu.id, label = ctxMenu.label || ctxMenu.id;
+        items.push({ icon: "⇄", label: "Move to workspace", children: ws.set.workspaces.map((w) => ({
+          icon: w.id === at ? "●" : "○", label: w.name, disabled: w.id === at, hint: w.id === at ? "it's here" : undefined,
+          onClick: () => void putInWorkspace(key, w.id).then(
+            () => notify("info", `Moved “${label}” to ${w.name}.`),
+            (e) => notify("error", (e as Error).message)),
+        })) });
+      }
       items.push({ icon: "◉", label: "Select as active", onClick: () => void selectProject(ctxMenu.id) });
       items.push({ icon: "+", label: "New session here", onClick: () => void newSession(ctxMenu.id) });
       // SETTINGS ▸ Projects' sidebar switch, flipped from here; the pill says where it flips back.
@@ -3442,9 +4303,9 @@ export function App() {
       items.push({ divider: true }, { icon: "⌾", label: "Browser", children: nativeCtx.page });
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctxMenu, nativeCtx, sessions, turns, pins, analyzeProject, activeProject, selected, relocTargets, ai, plugins, hiddenProjects,
+  }, [ctxMenu, nativeCtx, sessions, turns, stars, analyzeProject, activeProject, selected, relocTargets, ai, plugins, hiddenProjects,
       settings.rightHidden, settings.rightOrder, settings.rightStart, settings.railNames, settings.railReadouts, settings.railRules,
-      settings.rightTab, railKeys]);
+      settings.rightTab, railKeys, stripTabs, tabFor]);
 
   /** Your own name for a session. */
   async function renameSession(id: string, current: string) {
@@ -3563,13 +4424,20 @@ export function App() {
     void api.setSessionTools(id, rules).then(() => void loadSessions()).catch(() => void loadSessions());
   }
 
-  // MERGED ▸ ARCHIVE SESSION (PrChip). Unlike setLifecycle this keeps the
-  // chat on the session: the popover's REMOVE WORKTREE is the other half of
-  // the cleanup, and loadSessions keeps the open session listed until you
-  // leave it.
+  /** A session just left the active list (archived, done, abandoned, backlog):
+   *  its tab goes through the close path, now, in this window (the bridge drops
+   *  it too, for the others). On screen, the neighbour comes forward. */
+  function letGo(id: string) {
+    closeMainTab(id);
+    if (sessionIdRef.current === id && tabFor !== id) setSessionId(null);
+  }
+
+  // MERGED ▸ ARCHIVE SESSION (PrChip). Its tab goes like any other's: PrChip's
+  // "Remove its worktree too" (ticket 03) is the rest of the cleanup.
   async function archiveOpen(id: string) {
     try {
       await api.archiveSession(id);
+      letGo(id);
       await loadSessions();
       notify("info", "Archived. HISTORY keeps it.");
     } catch (e) { notify("error", (e as Error).message); }
@@ -3578,8 +4446,9 @@ export function App() {
   async function setLifecycle(id: string, state: Lifecycle | null) {
     try {
       await api.setLifecycle(id, state);
-      // Only let go of the session if it just left the active list.
-      if (state !== null && sessionId === id) setSessionId(null);
+      // Only let go of the session if it just left the active list. Un-archiving
+      // (null) adds no tab: it gets one when you open it.
+      if (state !== null) letGo(id);
       await loadSessions();
     } catch { /* ignore */ }
   }
@@ -3595,10 +4464,14 @@ export function App() {
 
   const td = themeDef(settings.theme);
   const homeOpen = settings.rightTab === "home" && rightShown;
+  // The open chat's work is on another machine: the right column reads that machine's files,
+  // git and docs (lib/machine), so it says whose, above the clock, and wears a frame (data-away).
+  const awayMachine = remoteAt && selected?.node ? machineName(selected.node) : null;
   // One cluster, two homes: the right column's cap while the panel is open,
   // the chat header's end while it's folded to the rail (see Strip.tsx).
   const strip = (
-    <Strip clock={tele.clock} weather={weather} accounts={accounts} clocks={settings.clocks} hideClock={homeOpen} openAlmanac={almanacAsk} />
+    <Strip clock={tele.clock} weather={weather} accounts={accounts} clocks={settings.clocks} hideClock={homeOpen} openAlmanac={almanacAsk}
+      machine={awayMachine} />
   );
 
   return (
@@ -3645,35 +4518,73 @@ export function App() {
               data-rbare={rightShown ? undefined : ""}
               data-rnone={rightShown && !inDesign ? undefined : ""}
               style={{ gridTemplateColumns: inDesign ? `0 ${designChat}px 7px minmax(0,1fr)` : shellCols(settings.rightOpen, settings.leftOpen), gridTemplateRows: "minmax(0,1fr)", minWidth: 0,
-                       ...(settings.rightW ? { "--rbody": rbody(settings.rightW) } : {}) } as CSSProperties}
+                       ...(settings.rightW ? { "--rbody": rbody(settings.rightW) } : {}),
+                       ...(settings.leftW ? { "--lbody": lbody(settings.leftW) } : {}) } as CSSProperties}
             >
               {/* LEFT — no scroller here: SessionsPanel owns the only scroll. */}
-              <div className="shellcol flex min-h-0 min-w-0 flex-col" hidden={inDesign} style={{ display: inDesign ? "none" : undefined, borderRight: "1px solid var(--border)" }}>
+              <div className="shellcol flex min-h-0 min-w-0 flex-col" hidden={inDesign} style={{ display: inDesign ? "none" : undefined, borderRight: "1px solid var(--border)", position: "relative" }}>
+                {/* Its right seam: drag to size it, under its floor it folds to the project rail; double-click resets. */}
+                <div className="lpane-grip" role="separator" aria-orientation="vertical" aria-label="Sessions width"
+                  title="drag to resize · double-click to reset"
+                  onDoubleClick={() => patchSettings({ leftW: 0, leftOpen: true })}
+                  onPointerDown={(e) => sideDrag(e, "left", {
+                    width: e.currentTarget.parentElement?.getBoundingClientRect().width ?? 0, other: settings.rightOpen,
+                    onDone: (r) => patchSettings(r.fold ? { leftOpen: false } : { leftOpen: true, leftW: r.w }),
+                  })} />
+                {/* The machine row (lib/nodescope): above the cap, with a node paired. */}
+                {settings.leftOpen && pairedNodes.length > 0 && (
+                  <NodeScopeRow scope={scope} selfName={nodesInfo?.self.name ?? ""} onPick={setNodeScope}
+                    // The machines poll (10 s, each answer at most 20 s old) is fresher than the projects one (60 s).
+                    nodes={pairedNodes.map((r) => ({ id: r.id, name: r.name,
+                      state: r.refused ? "removed" : (r.online ?? nodeProjectsQ.data?.nodes?.[r.id]?.online) === undefined ? "unknown"
+                        : (r.online ?? nodeProjectsQ.data?.nodes?.[r.id]?.online) ? "online" : "offline" }))} />
+                )}
                 <Brand folded={!settings.leftOpen} onFold={toggleLeft}
-                  workspace={<WorkspaceButton news={wsNews} onManage={() => showSettings("workspaces")} />} />
+                  workspace={onNode
+                    // A node's own workspaces, switched here and managed there.
+                    ? <WorkspaceButton news={wsNews} snap={nodeWs} machine={nodeName(onNode)}
+                        onSwitch={(id) => switchNodeWorkspace(onNode, id)} />
+                    : <WorkspaceButton news={wsNews} onManage={() => showSettings("workspaces")} />} />
                 <SessionsPanel
-                  folded={!settings.leftOpen} onUnfold={() => patchSettings({ leftOpen: true })} workspace={ws.cur}
-                  sessions={sidebarSessions} ticketKids={ticketKids} groups={visibleGroups} hidden={hiddenProjects} status={statusMap} done={doneIds}
+                  folded={!settings.leftOpen} onUnfold={() => patchSettings({ leftOpen: true })} workspace={onNode ? `${onNode}:${ws.cur}` : ws.cur}
+                  sessions={sidebarSessions} ticketKids={ticketKids} groups={visibleGroups} hidden={hiddenAll} status={statusMap} done={doneIds}
                   show={showKinds} onShow={setShowKinds}
-                  flags={promptFlags} pins={pins}
+                  flags={promptFlags} stars={stars}
                   selectedSessionId={sessionId} booting={!booted}
-                  activeProject={activeProject}
-                  onTogglePin={togglePin}
+                  // On a node, this machine's active project as that node's key for it, when it has one.
+                  activeProject={onNode ? (() => { const r = activeProject ? rowOf(activeProject) : undefined; return r && onNode in r.on ? keyOfNode(onNode, r.on[onNode]) : null; })() : activeProject}
+                  onToggleStar={toggleStar}
                   onSelectSession={(s) => void selectSession(s)}
                   onAnalyze={(rel) => openAnalyze(rel)}
-                  onNewSession={(rel) => void newSession(rel)}
+                  onNewSession={(rel, node) => void newSession(rel, undefined, undefined, undefined, undefined, node)}
+                  devices={pairedNodes.length ? devicesFor : undefined} deviceFor={pairedNodes.length ? deviceFor : undefined}
                   onWorktreeSession={(rel, branch, create, parent) => void worktreeSession(rel, branch, create, parent)}
-                  onCreateProject={createProject}
+                  // On another machine's list it is made on that machine, its chat running there.
+                  onCreateProject={onNode ? (b) => createProject({ ...b, node: onNode }) : createProject}
+                  pathOf={projectHoverOf}
                 />
               </div>
 
-              {/* CENTER */}
+              {/* CENTER: the Main area, its Tab strip over the open tab's box, in
+                  the look Settings ▸ Appearance picked (index.css .mainarea[data-look]). */}
+              {/* data-pane hides the chat under an item; in a split the chat stands in its own pane
+                  (--sx…--sh, from the layout) or, when it isn't one of the panes, is hidden too. */}
+              <div className="mainarea" data-look={settings.strip}
+                data-pane={(tree ? !chatPlace : !!paneId) ? "" : undefined} data-split={tree ? "" : undefined}
+                style={chatPlace ? { "--sx": `${chatPlace.left}px`, "--sy": chatPlace.top, "--sw": `${chatPlace.width}px`, "--sh": `${chatPlace.height}px` } as CSSProperties : undefined}
+                // In a split, a press in the chat's own pane makes it the one you're working in (a file or
+                // board focused until now steps back); the tab strip above it isn't the pane.
+                onPointerDownCapture={tree && paneId && chatPlace ? (e) => { if (!(e.target as Element).closest(".mtabs")) setPane(null); } : undefined}>
+              <TabStrip tabs={stripTabs} open={openTabId} briefOf={briefOf} viewOf={tabView} picksOf={tabPicks} keep={!drivenPage} itemView={itemView}
+                onShow={showTab} onClose={(id) => closeMainTab(id)} onNew={newTabSession} split={splitDrop}
+                onMove={(id, before) => changeTabs((t) => moveBefore(t, id, before))} />
               <Terminal
                 view={view} onView={setView} selected={selected} sessionId={sessionId} activeProject={blankIn ?? activeProject}
+                machineProject={remoteAt}
                 // "Your N turns" only on your own session sent back: anywhere else the hop's `from` is the sender's word.
                 teamMe={team?.inbox.find((r) => r.id === selected?.team?.share)?.relation === "back"
                   ? team?.outbox.find((o) => !o.queued)?.from.id ?? null : null}
-                branch={selected?.branch} model={model} turnCount={turns.length} turns={turns}
+                branch={sessionBranch} model={model} turnCount={turns.length} turns={turns}
                 activeId={active?.id ?? null} onRespond={onRespondT}
                 scrollRef={scrollRef} contentRef={contentRef}
                 atBottom={atBottom} onJumpBottom={jumpToBottom}
@@ -3690,7 +4601,8 @@ export function App() {
                 // The fresh screen's LOCAL rows open their session; a starter goes in
                 // front of the draft and focuses the box — it never sends.
                 freshLocal={{ sessions, status: statusMap, done: doneIds, onOpen: openSession,
-                              onStart: (clause, open) => feed([startWith(clause, open, draft)]) }}
+                              onStart: (clause, open) => feed([startWith(clause, open, draft)]),
+                              launch: freshLaunch }}
                 liveTurns={liveTurns.current}
                 trailingWorking={openWorking && !running} loading={loadingSession || !booted} hud={settings}
                 boot={boot}
@@ -3766,6 +4678,13 @@ export function App() {
                     ) : (
                     <>
                     {sessionId && <TicketMapCard key={sessionId} sessionId={selected?.ticket_of ?? sessionId} except={selected?.ticket_of ? sessionId : undefined} status={statusMap} onOpenSession={(id) => openSession(id)} />}
+                    {/* A chat whose work is on another machine: that work, brought here to try (bridge/node_sync.py). */}
+                    {selected?.node && selected.node_project && (
+                      <SyncCard key={selected.id} node={selected.node} nodeName={machineName(selected.node)}
+                        project={selected.node_project} session={selected.node_session}
+                        onOpen={(project, branch) => void api.createSession(project, undefined, undefined, branch)
+                          .then((r) => openSession(r.session.id), (e: Error) => notify("error", e.message))} />
+                    )}
                     <Composer
                       words={chatWords}
                       pills={
@@ -3803,13 +4722,17 @@ export function App() {
                           bind={setAskMode} stashed={!!sessionId && sessionId in stashedDrafts.current} />
                       ) : undefined}
                       ask={dock ? askMode : null} model={model} models={composerModels} usage={spentUsage} effort={effort}
+                      node={sessionNode} nodes={nodeChoices} onNode={(id) => void pickNode(id)}
                       // Only a chat you drive takes a style (bridge/outputstyles.py): a Part's or a helper's never would.
                       style={style} onStyle={selected?.takes_style ? setStyle : undefined}
-                      accounts={accounts} agentPick={agentPick} profile={selected?.profile_id ?? ""}
+                      accounts={sessionNode ? nodeAccountsQ.data?.accounts : accounts} agentPick={agentPick}
+                      profile={sessionNode ? selected?.node_profile || nodeProfilesQ.data?.default || "" : selected?.profile_id ?? ""}
                       // A helper stays on the provider it was started on.
-                      profiles={profilesAvailable && !selected?.parent_session ? profiles?.profiles : undefined} onProfile={(id) => void pickProfile(id)}
+                      profiles={selected?.parent_session ? undefined : sessionNode ? nodeProfilesQ.data?.profiles : profilesAvailable ? profiles?.profiles : undefined}
+                      onProfile={(id) => void pickProfile(id)}
                       multi={composerMulti}
-                      defaultProfile={profiles?.default} onDefaultProfile={(id) => void setDefaultProfile(id)}
+                      // The DEFAULT pin is this machine's; a node's default is set on that node.
+                      defaultProfile={sessionNode ? undefined : profiles?.default} onDefaultProfile={(id) => void setDefaultProfile(id)}
                       overrides={selected?.overrides}
                       injectedText={inject.text} injectNonce={inject.nonce} sessionId={sessionId}
                       draft={draft} onDraft={setDraft} images={tray} onImages={setTray}
@@ -3836,7 +4759,7 @@ export function App() {
                       project={sessionProject}
                       onOpenMap={ai.graph && mapOn && sessionProject ? () => openAnalyze(sessionProject, undefined, "map") : undefined}
                       fileSink={composerFiles}
-                      bg={openBg} onAccounts={loadAccounts}
+                      bg={openBg} onAccounts={sessionNode ? loadNodeAccounts : loadAccounts}
                       routing={ai.router} flowQueued={flowQueued(queue.items)} smartZone={boxChip?.opts.smartzone.on ?? ai.smartzone} routeCtx={routeCtx} helper={!!selected?.parent_session}
                       flowChip={boxChip} runningFlow={runningFlow(boxFlow)} designPack={boxPack} onFlow={(a) => void flowAct(a).catch((e) => notify("error", (e as Error).message))}
                       onRouteFresh={sessionProject ? (t) => void newSession(sessionProject, t, selected?.branch, undefined, routeCwd) : undefined}
@@ -3850,6 +4773,66 @@ export function App() {
                   </>
                 )}
               />
+              {paneMounted.length > 0 && (
+                <Suspense fallback={null}>
+                  <ItemPanes ids={paneMounted} active={paneId} jumps={paneJumps}
+                    place={tree ? paneBox : undefined} onFocusPane={showLeaf}
+                    editedIn={(p) => (p === sessionProject ? filesEdits.edited : undefined)}
+                    onOpenFile={(project, branch, path, line) => openItem({ kind: "file", project, branch, path }, { line })}
+                    onClose={(id) => (itemOf(id)?.kind === "term" ? endTermTab(id) : closeLeaf(id))}
+                    designSend={(sid, text) => {
+                      if (sid === sessionId) return designFeedback(text);
+                      // Another chat's board: into its running turn, else its queue.
+                      void api.queueOp("steer", { session_id: sid, text }).catch(() =>
+                        api.queueEnqueue({ session_id: sid, text, prompt: text, surface: "dashboard" }).catch((e: Error) => notify("error", `Couldn't send it: ${e.message}`)));
+                    }}
+                    onAsk={(text, close) => {
+                      setDraft(draft.trim() ? `${draft.replace(/\s+$/, "")}\n\n${text}` : text);
+                      if (!close) return;
+                      setPane(null);
+                      toChat();
+                      window.dispatchEvent(new Event("ask:focus"));
+                    }}
+                    sendDocFor={(sid) => {
+                      const project = briefOf(sid)?.project ?? sessionProject;
+                      return teammates.length && project
+                        ? (file, note, done) => setSendWhat({ what: { kind: "file", project, branch: undefined, file, note }, after: done })
+                        : undefined;
+                    }} />
+                </Suspense>
+              )}
+              {/* The other chats of a split: each its own transcript and the same Composer, for its own session (ChatPane). */}
+              {tree && splitIds.filter((id) => !isItem(id) && id !== sessionId).map((id) => {
+                const at = paneBox(id);
+                const b = briefOf(id) ?? undefined;
+                return at ? (
+                  <div key={id} className="mtab-pane" data-kind="chat" data-split="" style={at}
+                    onPointerDownCapture={(e) => pressInChatPane(id, e, true)} onClickCapture={(e) => pressInChatPane(id, e, false)}>
+                    <ChatPane id={id} project={b?.project} hud={settings} brief={b} composer={(c) => paneComposer(c, b)} />
+                  </div>
+                ) : null;
+              })}
+              {/* The stage under the strip: a split's title bars and bars, and where a drop would land. */}
+              <div className="mstage" ref={stageAt}>
+                {tree && lay ? (
+                  <SplitFrame panes={lay.panes} bars={lay.bars} focus={focusLeaf} labelOf={paneLabel} preview={tabDrop}
+                    stripBottom={0}
+                    onFocus={(id) => { if (id !== focusLeaf) showLeaf(id); }}
+                    onClose={closeLeaf}
+                    onFold={(id) => openTabId && changeTabs((t) => setTree(t, openTabId, (n) => toggleFold(n, id)))}
+                    onMove={(id, target, side) => openTabId && changeTabs((t) => setTree(t, openTabId, (n) => moveLeaf(n, id, target, side)))}
+                    onDetach={(id) => { if (!openTabId) return; changeTabs((t) => detachPane(t, openTabId, id, null)); showLeaf(id); }}
+                    onResize={(b, d, done) => {
+                      if (!hostTab || !b.len) return;
+                      const next = resizeSplit(treeOf(hostTab), b.path, b.i, d / b.len);
+                      if (!done) return setLiveTree(next);
+                      setLiveTree(null);
+                      if (openTabId) changeTabs((t) => setTree(t, openTabId, () => next));
+                    }}
+                    onEven={(b) => openTabId && changeTabs((t) => setTree(t, openTabId, (n) => evenPair(n, b.path, b.i)))} />
+                ) : tabDrop ? <div className="sp-stage"><div className="sp-drop" style={{ left: tabDrop.x, top: tabDrop.y, width: tabDrop.w, height: tabDrop.h }} /></div> : null}
+              </div>
+              </div>
 
               {/* RIGHT — activity bar of icons; clicking the active one collapses
                   the body and unmounts the panel (which stops its polling). The
@@ -3858,33 +4841,27 @@ export function App() {
               {inDesign && designBoard ? (
                 <>
                   <div className="dg-resize" role="separator" aria-orientation="vertical" aria-label="Resize the chat" onPointerDown={resizeDesign} />
-                  <DesignPane key={designBoard} board={designBoard} onClose={() => setDesignBoard(null)}
+                  <DesignPane key={designBoard} board={designBoard} onClose={closeBoard}
                     chrome={isLinuxApp() ? <LinuxClose /> : undefined}
                     // Into the running turn when there is one, the way the composer's SEND does.
                     // A question waiting on you is answered by your feedback: the card goes, and the agent
                     // reads the feedback as its answer. A steer would sit behind the card until you answered it.
-                    onSend={(text) => {
-                      const ask = active?.pending.find((p) => p.kind === "question");
-                      const steer = () => { void queue.steer(text, []).then((ok) => { if (!ok) void send(text, [], { force: true }); }, () => void send(text, [], { force: true })); };
-                      if (!ask) return steer();
-                      const answers = (ask.questions ?? []).map((q, i) => ({ header: q.header, labels: [], notes: i === 0 ? text : undefined }));
-                      void respond(ask.request_id, { answers }).then((ok) => { if (ok === false) steer(); });
-                    }} />
+                    onSend={designFeedback} />
                 </>
               ) : (
-              <div style={{ display: "grid", gridTemplateRows: "auto minmax(0,1fr)", minHeight: 0, minWidth: 0,
+              <div className="rcol" data-away={awayMachine ? "" : undefined} style={{ display: "grid", gridTemplateRows: "auto minmax(0,1fr)", minHeight: 0, minWidth: 0,
                 // Moving, the column is a window onto the open layout pinned to
                 // the rail: cap and panel keep their open width, the edge sweeps,
                 // nothing inside slides or reflows. Only then — the strip's
                 // popovers hang past this column at rest, so it can't clip always.
-                ...(rightMoving && { gridTemplateColumns: `calc(${rightBodyW} + 48px)`, justifyContent: "end", overflow: "hidden" }) }}>
-                <RightCap onOpenSettings={() => setSettingsOpen(true)} railTop={isLinuxApp() ? <LinuxClose /> : undefined} sky={homeOpen ? <HomeSky sky={homeSky} top={0} /> : undefined}>
+                ...(rightMoving && { gridTemplateColumns: `calc(${rightBodyW} + var(--rail-w))`, justifyContent: "end", overflow: "hidden" }) }}>
+                <RightCap onOpenSettings={() => setSettingsOpen(true)} railTop={isLinuxApp() ? <LinuxClose /> : undefined} sky={homeOpen ? <HomeSky sky={homeSky} /> : undefined}>
                   {rightShown && strip}
                 </RightCap>
                 <RightPanel
                   tabs={railTabs} activeId={settings.rightTab}
                   onReorder={(ids) => patchSettings({ rightOrder: ids })}
-                  onResize={(w) => patchSettings({ rightW: w })}
+                  onResize={(w, fold) => patchSettings(fold ? { rightOpen: false } : { rightW: w })} leftOpen={settings.leftOpen}
                   names={settings.railNames} readouts={settings.railReadouts} rules={settings.railRules}
                   open={settings.rightOpen} shown={rightShown} onTab={pickRightTab}
                   project={sessionProject} branch={sessionBranch}
@@ -3903,6 +4880,7 @@ export function App() {
                 // project, different file) remounts on that file.
                 key={`${analyzeProject}:${analyzeFile?.path ?? ""}:${analyzeFile?.line ?? ""}:${analyzeTab ?? ""}:${analyzeCommand ?? ""}`}
                 project={analyzeProject} badge={gitBadges.get(analyzeProject)}
+                machine={nodeName(splitRemoteKey(analyzeProject)?.node)}
                 initialFile={analyzeFile?.path} initialBranch={analyzeFile?.branch}
                 initialLine={analyzeFile?.line}
                 initialTab={analyzeTab} initialCommand={analyzeCommand}
@@ -3993,6 +4971,8 @@ export function App() {
             {/* every plain title="" in here, drawn in the HUD's own type */}
             <NativeTips />
             <AskDialog />
+            {/* Sort your folders: shows itself while a top folder has no workspace yet */}
+            <SortFolders />
             {switching && (
               <SwitchDialog preview={switching.preview} running={running && sessionId === switching.sid}
                 onSend={confirmSwitch} onCancel={() => setSwitching(null)} />
@@ -4001,6 +4981,7 @@ export function App() {
               <TeamSendSheet what={sendWhat.what} to={sendWhat.to} teammates={teammates} outbox={team?.outbox ?? []}
                 onClose={() => setSendWhat(null)}
                 onSent={(share, t) => {
+                  sendWhat.after?.(t);
                   setSendWhat(null);
                   notify("info", share.queued ? `It goes to ${t.name} when this turn ends.`
                     : t.online ? `Sent to ${t.name}.` : `Sent. It waits in Rivendell until ${t.name} is back.`);

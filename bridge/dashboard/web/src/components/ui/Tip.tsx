@@ -14,6 +14,8 @@ function Bubble({ text, keys, inner, width = 300 }: { text: ReactNode; keys?: st
   return (
     <span ref={inner} style={{ display: keys ? "flex" : "block", alignItems: "center", gap: 12,
                    width: "max-content", maxWidth: width, whiteSpace: "pre-line",
+                   // a path or a URL has no spaces to wrap at: break it anywhere rather than run past the box
+                   overflowWrap: "anywhere",
                    border: "1px solid color-mix(in srgb, var(--acc) 35%, transparent)",
                    background: "color-mix(in srgb, var(--panel2) 98%, transparent)",
                    boxShadow: "0 -8px 26px var(--shadow-pop)", animation: "mpop .12s ease",

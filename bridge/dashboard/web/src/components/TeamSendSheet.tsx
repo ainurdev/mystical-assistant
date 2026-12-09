@@ -10,7 +10,7 @@ import { Avatar } from "./hud/TeamPanel";
 export type SendWhat =
   | { kind: "session"; session: string; title: string }
   | { kind: "picture"; path: string; url: string; name: string; title?: string }
-  | { kind: "file"; project: string; branch?: string; file: string };
+  | { kind: "file"; project: string; branch?: string; file: string; note?: string };   // note: what NOTE starts with (a doc comment)
 
 const UI = "var(--ui-font, inherit)";
 const MONO = "var(--mono)";
@@ -76,7 +76,7 @@ export function TeamSendSheet({ what, teammates, outbox = [], to: first, onClose
   const h12 = useClock12();
   const roster = [...teammates].sort(byPresence);
   const [to, setTo] = useState(first ?? roster[0]?.id ?? "");
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(what.kind === "file" ? what.note ?? "" : "");
   const [pictures, setPictures] = useState(true);
   const [code, setCode] = useState(false);
   const [when, setWhen] = useState<"end" | "now">("end");

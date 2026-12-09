@@ -8,7 +8,8 @@
    tab is refused here as well as in the menu: a rail with nothing on it has
    no tile to right-click and bring them back. */
 
-export const RIGHT_W = { min: 230, max: 520 } as const;
+// The panel's floor; its ceiling is a share of the window (lib/shell SIDES), so the stored px only has to be sane.
+export const RIGHT_W = { min: 230, max: 2400 } as const;
 
 export function arrange<T extends { id: string }>(tabs: T[], order: string[], hidden: string[]): T[] {
   const out = tabs.filter((t) => order.includes(t.id)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));

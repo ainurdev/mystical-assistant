@@ -14,6 +14,8 @@
    list without the parser), so an image in one still draws in the composer. Add it if
    someone actually writes prompts that way; the sent message renders it as code. */
 
+import { routeFor } from "./machine.ts";
+
 export type Embed = {
   from: number;
   to: number;
@@ -163,7 +165,8 @@ export function imageSrc(address: string, scope: ImageScope): string | null {
   const q = new URLSearchParams({ path: a });
   if (scope.session) q.set("session", scope.session);
   if (scope.project) q.set("project", scope.project);
-  return `/local/chat-images/file?${q}`;
+  // A chat on another machine names that machine's files: read there (lib/machine).
+  return routeFor(`/local/chat-images/file?${q}`).path;
 }
 
 /** The text an address takes in the markdown. */

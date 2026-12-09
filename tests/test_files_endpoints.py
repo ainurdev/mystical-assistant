@@ -199,6 +199,25 @@ def test_read_endpoint_opens_typescript_as_text_not_video():
     assert box["obj"]["mime"] == "video/mp2t" and box["obj"]["media"].startswith("data:video/mp2t;base64,"), box["obj"]
 
 
+def test_a_transport_stream_opens_as_video_whatever_the_machine_calls_ts(monkeypatch):
+    # Some machines' mime tables call `.ts` Qt Linguist text; the bytes decide instead.
+    import mimetypes
+    real = mimetypes.guess_type
+    monkeypatch.setattr(mimetypes, "guess_type", lambda p, *a, **k: ("text/vnd.trolltech.linguist", None)
+                        if str(p).endswith(".ts") else real(p, *a, **k))
+    name, d = _mkproject("proj_ts_any_table")
+    packet = b"\x47\x40\x00\x10" + b"\xff" * 184
+    with open(os.path.join(d, "clip.ts"), "wb") as f:
+        f.write(packet * 3)
+    with open(os.path.join(d, "b.ts"), "w") as f:
+        f.write("let y = 2;\n")
+    h, box = _handler()
+    h._get_api("/local/files/read", {"project": [name], "path": ["clip.ts"], "branch": [""]})
+    assert box["obj"]["mime"] == "video/mp2t" and box["obj"]["media"].startswith("data:video/mp2t;base64,"), box["obj"]
+    h._get_api("/local/files/read", {"project": [name], "path": ["b.ts"], "branch": [""]})
+    assert box["obj"]["content"] == "let y = 2;\n" and "media" not in box["obj"], box["obj"]
+
+
 def test_read_endpoint_caps_oversized_media():
     name, d = _mkproject("proj_media_cap")
     with open(os.path.join(d, "huge.pdf"), "wb") as f:
@@ -403,3 +422,57 @@ def test_head_endpoint_reads_the_committed_version():
     subprocess.run(["git", "init", "-q", os.path.join(BASE, "proj_head_empty")], check=True)
     h._get_api("/local/files/head", {"project": ["proj_head_empty"], "path": ["a.txt"], "branch": [""]})
     assert box["obj"] == {"ok": True, "path": "a.txt", "exists": False, "content": ""}, box
+
+
+def test_grep_works_when_git_recurses_into_submodules(monkeypatch):
+    # submodule.recurse=true in someone's ~/.gitconfig made `git grep --untracked`
+    # refuse to run ("not supported with --recurse-submodules"): every search came back empty.
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "submodule.recurse")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+    name, _ = _mkproject("proj_grep_recurse")
+    assert _grep_hits(name, "hello", "") == {("a.txt", 1)}
+
+
+def _scope_project(name):
+    name, d = _mkproject(name)
+    files = {
+        ".gitignore": "build/\nnode_modules/\n",
+        "src/a.ts": "needle\n",
+        ".github/ci.yml": "needle\n",
+        ".env.example": "needle\n",
+        "build/out.js": "needle\n",
+        "node_modules/x/i.js": "needle\n",
+        "vendor/lib.go": "needle\n",
+    }
+    for p, text in files.items():
+        os.makedirs(os.path.join(d, os.path.dirname(p)), exist_ok=True)
+        with open(os.path.join(d, p), "w") as f:
+            f.write(text)
+    _git(d, "add", "-A")
+    _git(d, "commit", "-qm", "scope")
+    return name
+
+
+def _scope_hits(name, **flags):
+    h, box = _handler()
+    qs = {"project": [name], "q": ["needle"], "branch": [""]}
+    qs.update({k: ["1" if v else "0"] for k, v in flags.items()})
+    h._get_api("/local/files/grep", qs)
+    assert box["code"] == 200, box
+    return {x["path"] for x in box["obj"]["hits"]}
+
+
+def test_grep_scope_defaults_skip_ignored_and_dependencies_keep_hidden():
+    name = _scope_project("proj_grep_scope_defaults")
+    assert _scope_hits(name) == {"src/a.ts", ".github/ci.yml", ".env.example"}
+
+
+def test_grep_scope_flags_each_widen_or_narrow_the_search():
+    name = _scope_project("proj_grep_scope_flags")
+    assert _scope_hits(name, hidden=False) == {"src/a.ts"}
+    # gitignored in, dependencies still out: build/ comes in, node_modules stays out
+    assert _scope_hits(name, ignored=True) == {"src/a.ts", ".github/ci.yml", ".env.example", "build/out.js"}
+    assert _scope_hits(name, ignored=True, deps=True) == {
+        "src/a.ts", ".github/ci.yml", ".env.example", "build/out.js", "node_modules/x/i.js", "vendor/lib.go"}
+    assert _scope_hits(name, deps=True) == {"src/a.ts", ".github/ci.yml", ".env.example", "vendor/lib.go"}

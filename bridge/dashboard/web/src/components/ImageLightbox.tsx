@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Send } from "lucide-react";
+import { Check, Send, SquareArrowOutUpRight } from "lucide-react";
+import { openItemTab } from "../lib/itemtabs";
 import { FIT, clampPan, zoomAt, type View } from "../lib/imgzoom";
 import { markShotSeen, shotUnseen, useSeenShots } from "../lib/seenshots";
 
@@ -184,6 +185,13 @@ export function ImageLightbox({ src, all, onClose, action }: {
           onClick={() => { const p = uploadPath(cur); if (p) sendPicture?.({ path: p, url: cur.src, name: cur.name || p.split("/").pop() || "picture" }); }}
           style={{ position: "fixed", top: 12, right: 96, zIndex: 96, appearance: "none", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 7, border: "1px solid color-mix(in srgb, var(--acc) 25%, transparent)", background: "color-mix(in srgb, var(--panel3) 70%, transparent)", color: "var(--txm)", fontFamily: "inherit", fontSize: "var(--t95)", letterSpacing: 1.5, padding: "6px 12px" }}>
           <Send size={11} strokeWidth={2} aria-hidden />SEND
+        </button>, document.body)}
+      {/* A picture with an address of its own opens as a Main-area tab (a blob or data URL dies with the page). */}
+      {!isVideo(cur.src) && /^(\/|https?:)/.test(cur.src) && createPortal(
+        <button type="button" title="Open this picture in a Main-area tab"
+          onClick={() => { openItemTab({ kind: "image", src: cur.src, name: cur.name || uploadPath(cur)?.split("/").pop() || undefined }); onClose(); }}
+          style={{ position: "fixed", top: 12, right: sendPicture && uploadPath(cur) ? 180 : 96, zIndex: 96, appearance: "none", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 7, border: "1px solid color-mix(in srgb, var(--acc) 25%, transparent)", background: "color-mix(in srgb, var(--panel3) 70%, transparent)", color: "var(--txm)", fontFamily: "inherit", fontSize: "var(--t95)", letterSpacing: 1.5, padding: "6px 12px" }}>
+          <SquareArrowOutUpRight size={11} strokeWidth={2} aria-hidden />TAB
         </button>, document.body)}
       {/* Top centre: clear of the picture, the strip, SEND and the close. */}
       {act && createPortal(

@@ -128,3 +128,16 @@ for (const [a, b] of [["abc", "abc"], ["", "x"], ["x", ""], ["aXb", "aYb"], ["aa
 }
 
 console.log("embeds ok");
+
+// A chat on another machine: a picture its messages name is read there, by its id there.
+{
+  const { setChatRoute } = await import("./machine.ts");
+  setChatRoute("here-id", "homelab", "there-id");
+  const u = imageSrc("docs/diagram.png", { session: "here-id", project: "@homelab/homelab-only" }) ?? "";
+  ok(u.startsWith("/local/nodes/homelab/api/chat-images/file?"), "another machine's chat reads its pictures there");
+  const q = new URLSearchParams(u.split("?")[1]);
+  ok(q.get("session") === "there-id" && q.get("project") === "/homelab-only" && q.get("path") === "docs/diagram.png",
+    "with its id and path there");
+  ok(imageSrc("docs/diagram.png", { session: "mine" })?.startsWith("/local/chat-images/file?") === true, "this machine's chat reads here");
+  setChatRoute("here-id", null);
+}

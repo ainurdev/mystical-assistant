@@ -6,6 +6,7 @@ import { code } from "../../lib/queries";
 import { useAiFeatures } from "../../lib/ai";
 import { isMacApp } from "../../lib/mac";
 import { projectName } from "../../lib/surfaces";
+import { isRemoteProject } from "../../lib/machine";
 import { ProjectTile } from "../ui/ProjectTile";
 import { EditorTab, type BranchOpt } from "./EditorTab";
 import { MapTab } from "./MapTab";
@@ -32,6 +33,9 @@ export type Tab = "changes" | "editor" | "terminal" | "map";
 
 interface Props {
   project: string;
+  /** The machine a project key "@<node>/<path>" is on, by its name (lib/machine): its
+   *  files and git come from there; its terminals can't. */
+  machine?: string;
   badge?: GitBadge;
   sessions: SessionBrief[];
   status: Map<string, SessionStatus>;
@@ -59,6 +63,7 @@ interface Props {
 
 export function AnalyzeModal(props: Props) {
   const { project, badge } = props;
+  const remote = isRemoteProject(project) ? props.machine || "another machine" : "";
   const [hov, setHov] = useState("");
   const hp = (k: string) => ({ onMouseEnter: () => setHov(k), onMouseLeave: () => setHov("") });
 
@@ -182,8 +187,13 @@ export function AnalyzeModal(props: Props) {
         <EditorTab project={project} branch={selectedBranch || cur}
           initialFile={props.initialFile} initialLine={props.initialLine} initialMode={props.initialTab}
           bus={bus} edited={props.edited} onAsk={props.onAsk} onOpenGit={props.onOpenGit} onFile={props.onFile}
-          mapView={mapOn ? <MapTab project={project} /> : undefined}
-          drawer={term === "none" ? undefined : (
+          mapView={mapOn && !remote ? <MapTab project={project} /> : undefined}
+          drawer={term === "none" ? undefined : remote ? (
+            // A terminal is a live stream, which never crosses to another machine (lib/machine).
+            <div className="termdrawer-away" role="note">
+              Terminals and dev servers for {projectName(project)} run on {remote}: open them on that machine.
+            </div>
+          ) : (
             <TermDrawer project={project} worktrees={worktrees} branch={cur || defaultBranch} onCount={setTermCount}
               initialCommand={props.initialCommand} open={term === "open"} onHide={() => setTerm("hidden")} />
           )}

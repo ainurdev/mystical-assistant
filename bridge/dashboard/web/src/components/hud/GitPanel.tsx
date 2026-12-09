@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type R
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, ExternalLink, FileDiff, GitMerge,
-  GitPullRequest, Laptop, LoaderCircle, Minus, Plus, RefreshCw, RotateCcw, Send, Sparkles, SquarePen, TriangleAlert, Undo2, X,
+  GitPullRequest, Laptop, LoaderCircle, Minus, Plus, RefreshCw, RotateCcw, Send, Sparkles, SquareArrowOutUpRight, SquarePen, TriangleAlert, Undo2, X,
 } from "lucide-react";
 import { api, type CompareFile, type GitFile, type GitStatus, type LedgerCommit } from "../../api";
 import { code, queryClient, reread } from "../../lib/queries";
@@ -24,11 +24,13 @@ import { TaskLine } from "./TaskChip";
 import { TabKick } from "./TabKick";
 import { commentsMessage, failureMessage, stateLine } from "../../lib/prchip";
 import { diffColor } from "../../lib/resultfields";
+import { openItemTab } from "../../lib/itemtabs";
+import { itemDrag } from "../../lib/itemdrag";
 
 /* GIT — the right rail's one git tab, and the dashboard's only git status: a
    kicker (branch, how fresh, ⟳ fetch), then the STATUS CARD (/design-first
    git-calm, A · PIPE, 2026-11-19): a headline that says the situation, three
-   stops (this Mac, committed, origin) with what sits at each, and the one move,
+   stops (local, committed, origin) with what sits at each, and the one move,
    amber when it needs you (lib/gitcard.ts decides which). The commit message
    sits in the card beside Commit, drafted up front from the diff; Commit and
    Push stay two presses (the user's pick). Under the card, plain lists: CHANGES
@@ -82,7 +84,9 @@ const FAILED: Record<OpKind, string> = { push: "Push refused", publish: "Publish
 const ST_COLOR = (s: string) => (s === "A" || s === "?" ? "var(--ok)" : s === "D" ? "var(--err)" : "var(--txl)");
 const ROWS = 3;      // a list's commits before "N more"
 const IN_ROWS = 3;   // origin's incoming stays short: the buttons are the point
-const STOPS = ["This Mac", "Committed", "Origin"];
+// "Local", not "This Mac": the bridge runs on Linux and Windows too, and the card is read from a
+// phone. One word, as "This computer" wrapped to two lines at a big font and knocked the stops out of line.
+const STOPS = ["Local", "Committed", "Origin"];
 const STOP_IC: Record<Stop["icon"], typeof Check> = { laptop: Laptop, check: Check, up: ArrowUp, down: ArrowDown, cloud: Cloud, pr: GitPullRequest };
 const byPath = (a: GitFile, b: GitFile) => a.path.localeCompare(b.path);
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -659,9 +663,14 @@ export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpen
     : null;
   const crow = (c: LedgerCommit, undo: boolean) => (
     <Fragment key={c.sha}>
-      <button type="button" className="gl-c" aria-expanded={openSha === c.sha} title={c.subject} onClick={() => openCommit(c.sha)}>
-        <span>{c.subject}</span><em>{ago(c.ts)}</em>
-      </button>
+      <div className="gl-crow">
+        <button type="button" className="gl-c" aria-expanded={openSha === c.sha} title={c.subject} onClick={() => openCommit(c.sha)}
+          onPointerDown={project ? (e) => itemDrag(e, { kind: "commit", project, branch: branch || undefined, sha: c.sha }, c.subject) : undefined}>
+          <span>{c.subject}</span><em>{ago(c.ts)}</em>
+        </button>
+        {project && <button type="button" className="gg-tab" title="Open this commit in a tab" aria-label={`Open ${c.subject} in a tab`}
+          onClick={() => openItemTab({ kind: "commit", project, branch: branch || undefined, sha: c.sha }, c.subject)}><SquareArrowOutUpRight size={12} strokeWidth={2.2} /></button>}
+      </div>
       {openSha === c.sha && (
         <div className="gl-open">
           <div className="gl-meta">{c.sha}{shown ? ` · ${plural(shown.files.length, "file")} · +${shown.add} −${shown.del}` : " · reading…"}</div>
@@ -847,7 +856,9 @@ export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpen
             {grOpen && (
               <div className="gl-graph">
                 <div className="gp-fh">
-                  <b>Graph</b>
+                  <button type="button" className="gl-gfold" aria-expanded title="Collapse the graph" onClick={() => setGrOpen(false)}>
+                    <ChevronDown size={11} strokeWidth={2.4} aria-hidden /><b>Graph</b>
+                  </button>
                   <span className="gp-acts">
                     <button className="gp-filter" title={branchOnly ? "showing this branch — click for every branch" : "showing every branch — click for this branch only"}
                       onClick={() => setBranchOnly((v) => !v)}>

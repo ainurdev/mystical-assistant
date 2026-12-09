@@ -1,5 +1,5 @@
 import {
-  Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore,
+  Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type ReactNode,
 } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -11,7 +11,7 @@ import {
   Monitor, Moon, Network, Palette, Play, Plug, Puzzle, Wrench,
   Power, ScanLine, ScrollText, Search, Server, 
   SlidersHorizontal, Sparkles, SquareTerminal, TriangleAlert, Type,
-  Upload, Waypoints, RotateCw, Send, type LucideIcon,
+  Upload, Waypoints, RotateCw, Send, RadioTower, type LucideIcon,
   ChevronDown, ChevronRight, FileArchive, FolderGit2, Layers, HardDrive, HardDriveDownload, HardDriveUpload, 
   ListChecks, Package, PackageOpen, Truck, AppWindow, AppWindowMac, Pin, Clock3, GitFork, Plus, GripVertical,
 } from "lucide-react";
@@ -38,10 +38,13 @@ import { openSession } from "../../lib/devicerun";
 import { ChatImagesSection } from "./ChatImagesSection";
 import { ProfilePick, ProjectsSettings, type ProjectsSettingsProps } from "./ProjectsSettings";
 import { WorkspacesSettings } from "./WorkspacesSettings";
+import { TabStripPreview } from "./TabStripPreview";
+import { NodesPanel } from "./NodesPanel";
+import { isSettingsRoute, setSettingsNode, settingsNode, type NodeRemote, type NodesInfo } from "../../lib/nodes";
 import { Mark } from "./CouncilPanel";
 import { agentName, benchNames, reviewerName, who } from "../../lib/council";
 import {
-  api,
+  api, req,
   type AccountInfo,
   type CouncilAccount,
   type CouncilSettings,
@@ -59,6 +62,7 @@ import {
   type RivendellStatus,
   type Saver,
   type StartupState,
+  type TelegramHold,
   type UpdateInfo,
   type VideoTools,
   type MoveFile,
@@ -98,7 +102,7 @@ import { notify } from "./Notifications";
 import { NYAN_MODES, nyanLabel, nyanThumb, type NyanSound } from "../../lib/nyan";
 import { useAiFeatures } from "../../lib/ai";
 import { useIntegrations } from "../../lib/integrations";
-import { main, queryClient, rail, reread, settings as setq } from "../../lib/queries";
+import { main, queryClient, rail, reread, settings as setq, type NoticesAnswer } from "../../lib/queries";
 import { askConfirm } from "../ui/Ask";
 import { TONES, chime, push, pushGranted, pushSupported, requestPush, type ToneKey } from "../../lib/push";
 import { isNativeApp, isWinApp, macRebuild, macSet, useMacSettings, type MacSwitch } from "../../lib/mac";
@@ -107,7 +111,7 @@ import { changeFlows, useFlowSettings } from "../../lib/flowsettings";
 import { latestPerFamily, modelRows } from "../../models";
 import { UpdateButton, type Feed } from "./UpdateButton";
 import { restartBridge } from "../../lib/restart";
-import { takeSettingsFocus } from "../../lib/opensettings";
+import { takeSettingsFocus, takeSettingsNode } from "../../lib/opensettings";
 import { testText } from "../../lib/rivendelltasks";
 import { PromptBubble } from "../PromptBubble";
 import { FinalResult } from "../RunStream";
@@ -197,8 +201,8 @@ export function normalizeTab(t: string | undefined): { tab: Tab | undefined; sec
 // `lede` is the page head's one line (2026-11-06, LIVE RAIL): `about` ran two or three
 // lines on every page and pushed its first block below the fold; it now waits behind the ⓘ.
 const TABS: { key: Tab; label: string; hint: string; lede: string; about: string; icon: LucideIcon; group: string }[] = [
-  { key: "appearance", label: "APPEARANCE", hint: "theme · type", lede: "How the dashboard looks: theme, typeface, size.", icon: Palette, group: "THE HUD",
-    about: "How the dashboard looks: its theme and colour, its typeface and size." },
+  { key: "appearance", label: "APPEARANCE", hint: "theme · type", lede: "How the dashboard looks: theme, tabs, typeface, size.", icon: Palette, group: "THE HUD",
+    about: "How the dashboard looks: its theme and colour, the look of its tabs, its typeface and size." },
   { key: "transcript", label: "TRANSCRIPT", hint: "how a session draws", lede: "How a session reads, and what shows while it works.", icon: ScrollText, group: "THE HUD",
     about: "How a session reads: the chat layout, the composer's send key, the ground every turn is drawn on, whether results start open, and what shows while it works." },
   { key: "notifications", label: "NOTIFY", hint: "events · quiet · sound", lede: "What interrupts you, and where.", icon: Bell, group: "THE HUD",
@@ -234,6 +238,10 @@ const TABS: { key: Tab; label: string; hint: string; lede: string; about: string
     about: "What each agent can reach and who said so: MCP servers, skills, built-in and Mystical tools, at the machine, a project or a chat. Rules and hooks for what should happen when they run." },
   { key: "integrations", label: "INTEGRATIONS", hint: "installed · available", lede: "Other systems the bridge does work for.", icon: Waypoints, group: "THE WORK",
     about: "Other systems the bridge does work for. Each one ships with Mystical but stays silent until you install it: no tab, no card, no rows, no worker." },
+  // Other machines running Mystical: this one as a node, the nodes it paired with, and
+  // the way to the settings of one with no screen (bridge/node_api.py).
+  { key: "nodes", label: "NODES", hint: "devices · pairing · access", lede: "Run chats on your other machines, and let them run here.", icon: Network, group: "THE WORK",
+    about: "Your other machines running Mystical. Pair one and a chat can run its turns there, with that machine's logins and its copy of the project, while you keep the chat here. Set who can reach this machine and from where; every answer starts at the safest one. A node you manage gets its own settings from here: pick it in the MACHINE menu above the rail." },
   { key: "system", label: "SYSTEM", hint: "storage · bridge · updates", lede: "The bridge itself: startup, storage, updates, environment.", icon: Server, group: "THE WORK",
     about: "The bridge itself: what its sessions left on disk, its address, starting at login, the API inspector, updates, and every setting it reads from its environment." },
   { key: "move", label: "MOVE", hint: "export · import", lede: "Carry this bridge to another machine in one file.", icon: Truck, group: "THE WORK",
@@ -244,6 +252,14 @@ const RAIL = TABS.filter((t) => t.key !== "mac" || isNativeApp());
  *  fold; off, nothing here changes. */
 const railFor = (multi: boolean) => RAIL.filter((t) => t.key !== (multi ? "skills" : "agenttools"))
   .map((t) => (multi && t.key === "aimgmt" ? { ...t, hint: "accounts · agents · extras" } : t));
+/** The pages that are another machine's own when the MACHINE menu is on one: who runs its
+ *  sessions, its integrations, the bridge itself and its nodes. The look, projects and
+ *  workspaces stay this device's. */
+/** The pages a managed node's settings show (lib/nodes SETTINGS_ROUTES carries their reads and
+ *  writes there). Not APPEARANCE and TRANSCRIPT, this browser's look, nor the MAC APP, this
+ *  machine's window. */
+const REMOTE_PAGES = new Set<Tab>(["notifications", "projects", "workspaces", "aimgmt", "skills", "agenttools",
+  "integrations", "nodes", "system", "move"]);
 /** Sections AGENT TOOLS holds while the switch is on, wherever the index files them. */
 const AT_SECS = new Set(["MCP SERVERS", "ADD A SERVER", "SKILLS"]);
 
@@ -255,8 +271,11 @@ const AT_SECS = new Set(["MCP SERVERS", "ADD A SERVER", "SKILLS"]);
 // the bridge, so search fetches that registry the first time you type and folds
 // it in row by row, which also means nobody has to keep a copy of them here.
 const INDEX: { tab: Tab; sec: string; terms: string }[] = [
+  { tab: "nodes", sec: "THIS MACHINE", terms: "node nodes pair pairing code tailscale tailnet local network lan wifi device machine home server headless access reach guest friend telegram managed" },
+  { tab: "nodes", sec: "FIND NODES", terms: "discover find scan pair node address mdns tailscale" },
   { tab: "appearance", sec: "THEME", terms: "colour color palette scheme aurora claude flint phosphor dark light day bright" },
   { tab: "appearance", sec: "CRT EFFECTS", terms: "scanlines scan sweep text glow bloom raster" },
+  { tab: "appearance", sec: "TAB STRIP", terms: "tab strip tabs look joined cards bare open sessions row main area" },
   { tab: "appearance", sec: "TYPE", terms: "font typeface monospace family text size zoom bigger smaller scale px auto base preview" },
   { tab: "appearance", sec: "CLOCK & WEATHER", terms: "clock time format 12h 24h am pm almanac calendar weather city location place celsius fahrenheit units temperature world clock time zone timezone header pin" },
   { tab: "appearance", sec: "LOADING SCREEN", terms: "loading screen boot intro splash startup restart scene emblem gandalf balrog you shall not pass khazad-dum bridge durin door moria mellon speak friend enter shuffle random lord of the rings lotr middle-earth" },
@@ -443,6 +462,7 @@ const SEC_ICONS: Record<string, LucideIcon> = {
   STARTUP: Power,
   "HTTP INSPECTOR": Activity,
   PLATFORM: GitBranch,
+  "WHICH MACHINE": RadioTower,
   // …and the environment registry's own groups, which arrive from the bridge.
   ACCESS: Lock,
   PROJECTS: FolderTree,
@@ -489,6 +509,7 @@ const SEC_DESC: Record<string, string> = {
   STARTUP: "Install the dashboard as its own app, and start it when you log in.",
   "HTTP INSPECTOR": "Watch every API request a run makes, live.",
   PLATFORM: "The bridge's version, and updating it in place.",
+  "WHICH MACHINE": "Which of your machines answers the bot, when more than one uses its token.",
   // …and the environment registry's groups, as they arrive from the bridge.
   ACCESS: "Who may drive this bridge: the bot token, allowed chats, the dashboard's gate.",
   PROJECTS: "Where the project browser starts, and the project a new chat opens in.",
@@ -1282,16 +1303,20 @@ const NOTIFY_ROWS: { head: string; ask?: boolean; rows: [string, string, string?
 const SOUND_OPTS = ["none", ...Object.keys(TONES)] as ("none" | ToneKey)[];
 const ROUTE_OPTS = ["off", "away", "always"] as const;
 
-function NotifyPanel({ settings, onPatch }: { settings: HudSettings; onPatch: (p: Partial<HudSettings>) => void }) {
+/** `node`: a managed node's (SETTINGS' MACHINE menu): its prefs, read and saved there, and
+ *  its Telegram; the browser rows stay this browser's. The bell's feed stays this machine's. */
+function NotifyPanel({ settings, onPatch, node }: { settings: HudSettings; onPatch: (p: Partial<HudSettings>) => void; node?: string | null }) {
   const plugins = useIntegrations();   // Rivendell's rows only while it's installed
   // The bell's own read: the prefs ride with its notices. A POST invalidates it.
-  const notices = rail.notices();
+  const notices = node ? main.nodeNotices({ id: node }) : rail.notices();
   const noticesQ = useQuery(notices);
   const prefs: NoticePrefs | null = noticesQ.data?.prefs ?? null;
   const tg = noticesQ.data?.telegram ?? true;
   const old = !noticesQ.data && noticesQ.isError;   // a bridge started before the feed: the route 404s
   const save = (p: NoticePrefsPatch) =>
-    void api.noticePrefs(p).then((r) => queryClient.setQueryData(notices.queryKey, (d) => d && { ...d, prefs: r.prefs }),
+    void (node
+      ? req<{ prefs: NoticePrefs }>(`/local/nodes/${encodeURIComponent(node)}/api/notices`, { method: "POST", body: { op: "prefs", patch: p } })
+      : api.noticePrefs(p)).then((r) => queryClient.setQueryData<NoticesAnswer>(notices.queryKey, (d) => d && { ...d, prefs: r.prefs }),
       (e: Error) => notify("error", e.message));
   const q = prefs?.quiet;
   // Where news can reach you comes first (2026-11-06, A · CHANNELS + GRID): this
@@ -1501,6 +1526,61 @@ function MacPanel() {
         </div>
       </Section>
     </>
+  );
+}
+
+/** SYSTEM ▸ Telegram: which machine answers the bot when more than one uses its token
+ *  (bridge/tghold.py), and moving it either way. Nothing without a bot token. */
+function TelegramHoldSection() {
+  const key = setq.telegramHold();
+  const st: TelegramHold | null = useQuery(key).data ?? null;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!st || st.role === "off") return null;
+
+  async function act(action: "take" | "hand") {
+    setBusy(true);
+    setErr(null);
+    try {
+      queryClient.setQueryData(key.queryKey, await api.setTelegramHold(action));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const holding = st.role === "holding";
+  const said = st.webhook
+    ? "A webhook is set on this bot, so no machine can poll it. Delete it (deleteWebhook) to use the bot here."
+    : holding
+      ? !st.shared
+        ? "Answers the bot. No other machine has used its token."
+        : st.other_lately
+          ? "Answers the bot. Another machine with its token stands by, and takes over if this one goes quiet."
+          : "Answers the bot. Your other machine with its token hasn't been seen lately."
+      : st.handing
+        ? "Handed over. If no other machine answers within two minutes, this one takes the bot back."
+        : !st.checked
+          ? "Looking whether another machine answers the bot…"
+          : "Standing by: another machine answers the bot, so this one sends nothing to Telegram. It takes over when that one goes quiet.";
+  const refused = st.refused ? " That machine runs an older Mystical that keeps the bot: update it there." : "";
+
+  return (
+    <Section
+      title="WHICH MACHINE"
+      top
+      info="Telegram gives a bot's messages to one machine at a time. With the same token on two machines, one answers and the other stands by: it sends nothing to Telegram, so no button lands on the wrong machine, and it takes over within about a minute once the first goes quiet (asleep, off or offline). /machine in Telegram hands it over from your phone."
+    >
+      <div style={CARD}>
+        <Row first label="THIS MACHINE" desc={said + refused}>
+          {holding
+            ? st.shared && st.other_lately && <MiniBtn disabled={busy} onClick={() => void act("hand")}>Hand over</MiniBtn>
+            : <MiniBtn disabled={busy} onClick={() => void act("take")}>Answer here</MiniBtn>}
+        </Row>
+      </div>
+      {err && <div style={{ ...NOTE, color: "var(--bad, #ff6b6b)" }}>{err}</div>}
+    </Section>
   );
 }
 
@@ -4767,8 +4847,8 @@ export function SettingsModal(props: SettingsModalProps) {
     onProfilesChanged,
     onAccountsChanged,
     onOpenInspector,
-    projects,
-    project,
+    projects: projectsHere,
+    project: projectHere,
     startTab,
     onTab,
     weather,
@@ -4791,6 +4871,44 @@ export function SettingsModal(props: SettingsModalProps) {
     if (t) setTab(t);
   }, [startTab]);
   const [sysTab, setSysTab] = useState<SysTab>(() => sysTabOf(start.sec));
+  // The MACHINE menu (lib/nodes): which machine's settings this dialog reads and writes.
+  // The nodes listed are the ones this machine manages (admin), read while it's on this machine.
+  // The machines it can switch to, read before a start on a node drops this machine's
+  // /local/nodes from the cache (it's a settings route) and while on none.
+  const [managed, setManaged] = useState<NodeRemote[]>(() =>
+    (queryClient.getQueryData<NodesInfo>(main.nodes().queryKey)?.remotes ?? []).filter((r) => r.level === "admin"));
+  // Opened for a node's chat (openSettings' node: an expired login there), it starts on that
+  // machine, with this machine's cached settings reads dropped so none of them shows as its.
+  const [nodeOn, setNodeOn] = useState<string | null>(() => {
+    let n = takeSettingsNode();
+    if (n && !managed.some((r) => r.id === n)) {
+      // Its settings are only reachable from here when this machine manages it (admin).
+      notify("error", "This machine can't manage that machine's logins: sign in again on that machine (SETTINGS ▸ AI MANAGEMENT ▸ ACCOUNTS there).");
+      n = null;
+    }
+    if (n) {
+      setSettingsNode(n);
+      queryClient.removeQueries({ predicate: (qy) => typeof qy.queryKey[0] === "string" && isSettingsRoute(qy.queryKey[0] as string) });
+    }
+    return n;
+  });
+  const hereNodes = useQuery({ ...main.nodes(), enabled: nodeOn === null }).data;
+  useEffect(() => {
+    if (nodeOn === null && hereNodes?.remotes) setManaged(hereNodes.remotes.filter((r) => r.level === "admin"));
+  }, [hereNodes, nodeOn]);
+  const pickNode = (id: string | null) => {
+    setSettingsNode(id);
+    queryClient.removeQueries({ predicate: (qy) => typeof qy.queryKey[0] === "string" && isSettingsRoute(qy.queryKey[0] as string) });
+    setNodeOn(id);
+    if (id) setTab("nodes");
+  };
+  // Closing the dialog puts every read back on this machine.
+  useEffect(() => () => {
+    if (settingsNode()) {
+      setSettingsNode(null);
+      queryClient.removeQueries({ predicate: (qy) => typeof qy.queryKey[0] === "string" && isSettingsRoute(qy.queryKey[0] as string) });
+    }
+  }, []);
   // SETTINGS ▸ Skills' repo: Projects ▸ a project ▸ Skills ▸ Open… picks it; else the session's.
   const [skillsFor, setSkillsFor] = useState<string | null>(null);
   const aiFeatures = useAiFeatures();   // the PONYTAIL level hides with its switch
@@ -4809,7 +4927,7 @@ export function SettingsModal(props: SettingsModalProps) {
   if (!plugins.rivendell) hidden.add("ADD AN INSTANCE");
   const multiOn = useMultiOn();
   const hits = search(q, env.filter((s) => !tunesOff(s.key, aiFeatures)), hidden, multiOn);
-  const readouts = useRailReadouts(settings, props.projects.groups.length, plugins, project);
+  const readouts = useRailReadouts(settings, props.projects.groups.length, plugins, projectHere);
   // The search sits at the top of the rail now; ⌘F (Ctrl+F) lands in it from anywhere in the dialog.
   const searchBox = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -4820,7 +4938,36 @@ export function SettingsModal(props: SettingsModalProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   // The switch moves pages under an open dialog: a name for the other half lands on its twin.
-  const page: Tab = multiOn && tab === "skills" ? "agenttools" : !multiOn && tab === "agenttools" ? "system" : tab;
+  const page0: Tab = multiOn && tab === "skills" ? "agenttools" : !multiOn && tab === "agenttools" ? "system" : tab;
+  // On another machine (the MACHINE menu), only the pages that are that machine's own.
+  const page: Tab = nodeOn && !REMOTE_PAGES.has(page0) ? "nodes" : page0;
+  // On another machine, its pages list its projects (its own /local/projects): no chats of
+  // this machine's, nothing open there, and its hiding, names and default profiles saved there.
+  const nodeList = useQuery({ ...main.nodeProjectList({ id: nodeOn ?? "" }), enabled: !!nodeOn }).data;
+  const nodeProfiles = useQuery({ ...main.nodeProfiles({ id: nodeOn ?? "" }), enabled: !!nodeOn }).data;
+  const projects: ProjectsSettingsProps = useMemo(() => {
+    if (!nodeOn) return projectsHere;
+    const again = () => void queryClient.invalidateQueries({ queryKey: main.nodeProjectList({ id: nodeOn }).queryKey });
+    const names = nodeList?.names ?? {};
+    return {
+      groups: (nodeList?.projects ?? []).map((rel) => ({
+        rel, name: names[rel] || rel.replace(/\/+$/, "").split("/").pop() || rel, sessions: [], sessionCount: 0, running: false,
+      })),
+      hidden: Object.fromEntries((nodeList?.hidden ?? []).map((rel) => [rel, true])),
+      remotes: nodeList?.remotes ?? {},
+      onSetHidden: (rels: string[], hide: boolean) => void Promise.all(rels.map((rel) =>
+        api.setProjectSettings({ project: rel }, { hidden: hide }).catch(() => null))).then(again),
+      onRename: (rel: string, name: string) => void api.setProjectSettings({ project: rel }, { name }).catch(() => null).then(again),
+      profiles: nodeProfiles,
+      onSetProfile: async (rel: string, pid: string) => {
+        await api.setProjectProfile(rel, pid);
+        await queryClient.invalidateQueries({ queryKey: main.nodeProfiles({ id: nodeOn }).queryKey });
+      },
+      // Claude Design's buttons feed a chat here: not for another machine's repos.
+      onDesign: undefined,
+    };
+  }, [nodeOn, nodeList, nodeProfiles, projectsHere]);
+  const project = nodeOn ? null : projectHere;
   const shown: Tab | "search" = q.trim() ? "search" : page;
   // Named for Claude's MCP fold, which AGENT TOOLS holds while the switch is on. Only the
   // ask that opened this dialog: the rail still reaches AI MANAGEMENT itself.
@@ -4995,7 +5142,17 @@ export function SettingsModal(props: SettingsModalProps) {
               />
               <kbd aria-hidden>⌘F</kbd>
             </label>
-            {railFor(multiOn).map((t, i, rail) => (
+            {managed.length > 0 && (
+              <label className="set-railnode" style={{ display: "flex", flexDirection: "column", gap: 4, margin: "6px 0 10px", fontSize: "var(--t85)", letterSpacing: 1.5, color: "var(--txl)" }}>
+                MACHINE
+                <select value={nodeOn ?? ""} onChange={(e) => pickNode(e.target.value || null)} aria-label="Whose settings"
+                  style={{ ...field, fontSize: "var(--t10)" }}>
+                  <option value="">This machine</option>
+                  {managed.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </select>
+              </label>
+            )}
+            {railFor(multiOn).filter((t) => !nodeOn || REMOTE_PAGES.has(t.key)).map((t, i, rail) => (
               <Fragment key={t.key}>
                 {t.group !== rail[i - 1]?.group && <div className="setgroup">{sentence(t.group)}</div>}
                 <button
@@ -5012,7 +5169,8 @@ export function SettingsModal(props: SettingsModalProps) {
                       {t.hint}
                     </div>
                   </div>
-                  {readouts[t.key] && (
+                  {/* This machine's counts and states: none beside another machine's pages. */}
+                  {!nodeOn && readouts[t.key] && (
                     <span className="set-railro" data-want={readouts[t.key]!.want || undefined}>
                       {readouts[t.key]!.want && <i aria-hidden />}{readouts[t.key]!.text}
                     </span>
@@ -5026,7 +5184,7 @@ export function SettingsModal(props: SettingsModalProps) {
           <div ref={pane} className={`mscroll setpane${shown === "projects" ? " prj-fill" : ""}`} style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
             {/* Keyed on the page, so a new category remounts and its entrance
                 runs again (.setpage in index.css). Search is a page too. */}
-            <div key={shown} className="setpage">
+            <div key={`${shown}:${nodeOn ?? ""}`} className="setpage">
             {shown !== "search" && <PageHead tab={TABS.find((t) => t.key === shown)!} />}
             {shown === "search" && (
               <Section icon={Search} title={`SEARCH · ${hits.length} MATCH${hits.length === 1 ? "" : "ES"}`}>
@@ -5082,6 +5240,17 @@ export function SettingsModal(props: SettingsModalProps) {
                     <CrtToggles settings={settings} onToggle={onToggle} />
                   </Section>
                 )}
+
+                {/* The Main area's Tab strip (TabStrip.tsx): its look is
+                    drawn from the theme, so it holds in every one. */}
+                <Section
+                  title="TAB STRIP"
+                  top
+                  info="The row of open sessions over the chat. JOINED makes the open tab and the chat below it one shape. CARDS sets every tab on a card of its own, the open one lit with your colour. BARE has no surfaces at all: only type and the ring, the open tab bright over a line in your colour."
+                >
+                  {/* Each look drawn live by the strip itself, in this theme (TabStripPreview). */}
+                  <TabStripPreview value={settings.strip} onPick={(strip) => onPatch({ strip })} />
+                </Section>
 
                 {/* One block, not two: a section heading and a fold-out
                     paragraph each, for one control each, spent more of the tab
@@ -5337,7 +5506,7 @@ export function SettingsModal(props: SettingsModalProps) {
 
 
 
-            {shown === "notifications" && <NotifyPanel settings={settings} onPatch={onPatch} />}
+            {shown === "notifications" && <NotifyPanel settings={settings} onPatch={onPatch} node={nodeOn} />}
 
             {shown === "projects" && <ProjectsPage projects={projects} current={project} onAccountsChanged={onAccountsChanged}
               onOpenSkills={(rel) => { setSkillsFor(rel); setTab("skills"); }} />}
@@ -5347,7 +5516,7 @@ export function SettingsModal(props: SettingsModalProps) {
                   .sort((a, b) => a.name.localeCompare(b.name))} />
             )}
             {shown === "agenttools" && (
-              <AgentToolsPage currentProject={project} sessionId={props.sessionId ?? null} chatInfo={props.chatInfo ?? (() => undefined)}
+              <AgentToolsPage currentProject={project} sessionId={nodeOn ? null : props.sessionId ?? null} chatInfo={props.chatInfo ?? (() => undefined)}
                 startProject={skillsFor} openSec={jump?.sec ?? (tab === "skills" ? "SKILLS" : startSec)}
                 onOpenChat={openSession}
                 projects={projects.groups.filter((g) => g.rel.startsWith("/"))
@@ -5355,15 +5524,18 @@ export function SettingsModal(props: SettingsModalProps) {
                   .sort((a, b) => a.name.localeCompare(b.name))} />
             )}
 
-            {shown === "workspaces" && <WorkspacesSettings groups={projects.groups} />}
+            {shown === "workspaces" && <WorkspacesSettings groups={projects.groups} node={nodeOn} />}
 
             {shown === "aimgmt" && (
               <AiManagementPanel settings={settings} onPatch={onPatch} models={models} sessionTools={sessionTools}
-                profiles={profiles} profilesAvailable={profilesAvailable} profilesError={profilesError}
-                onProfilesChanged={onProfilesChanged} onAccountsChanged={onAccountsChanged}
+                // On another machine its own profiles: this machine's list is App's, read here.
+                profiles={nodeOn ? nodeProfiles ?? null : profiles} profilesAvailable={profilesAvailable} profilesError={nodeOn ? null : profilesError}
+                onProfilesChanged={nodeOn ? () => void queryClient.invalidateQueries({ queryKey: main.nodeProfiles({ id: nodeOn }).queryKey }) : onProfilesChanged}
+                onAccountsChanged={onAccountsChanged}
                 openSec={jump?.sec ?? startSec} projects={projects} />
             )}
             {shown === "integrations" && <IntegrationsPanel />}
+            {shown === "nodes" && <NodesPanel onOpenNode={pickNode} />}
             {shown === "move" && <MovePanel />}
             {shown === "mac" && <MacPanel />}
 
@@ -5378,6 +5550,9 @@ export function SettingsModal(props: SettingsModalProps) {
 
                 {sysTab === "overview" && (
                   <>
+                    {/* This page's address, and the pull-and-restart button whose restart it watches:
+                        this machine's own, so not while the MACHINE menu is on a node. */}
+                    {!nodeOn && (<>
                     <Section title="BRIDGE">
                       <div style={CARD}>
                         <Row first label="HOST">
@@ -5397,10 +5572,13 @@ export function SettingsModal(props: SettingsModalProps) {
                     >
                       <UpdatePanel onFeed={onFeed} />
                     </Section>
+                    </>)}
                     <StartupSection />
                     <UsageSharingSection />
-                    {/* IMAGES and EXPERIMENTAL: sysTabOf files any section it doesn't name here. */}
-                    <ChatImagesSection />
+                    {/* IMAGES and EXPERIMENTAL: sysTabOf files any section it doesn't name here.
+                        IMAGES reads and writes /local/chat-images, which isn't a settings route
+                        (its upload is the composer's): this machine's, so not while on a node. */}
+                    {!nodeOn && <ChatImagesSection />}
                     <ExperimentalSection top onOpenAgentTools={() => setTab("agenttools")} />
                   </>
                 )}
@@ -5420,6 +5598,8 @@ export function SettingsModal(props: SettingsModalProps) {
                     </div>
                   </Section>
                 )}
+
+                {sysTab === "telegram" && <TelegramHoldSection />}
 
                 {/* Everything config.py reads from the environment, split by the tab it belongs to. */}
                 {SYS_ENV[sysTab].length > 0 && <EnvPanel key={sysTab} only={SYS_ENV[sysTab]} />}

@@ -1,0 +1,145 @@
+/* What an item tab (lib/itemtabs) shows in the Main area, in place of the chat:
+ * a file in the editor, alone (EditorTab `single`: FILES in the rail is its
+ * explorer, the strip its tabs); a document beside your comments on it (DocsPanel
+ * DocTab); a commit told in full (CommitTab); a design board (DesignPane, as the
+ * chat's side view draws it); a chart, table or diagram (DataView, as EXPAND
+ * draws it, read back from the project's saved views); a picture; a terminal
+ * (XtermPane, TERMINALS' rows), whose tab closes itself when its shell ends.
+ * A terminal unmounted (past the cap, or a reload) shows its screen again from
+ * the bridge's replay when it comes back.
+ *
+ * Every item tab this window has shown stays mounted, hidden while another tab
+ * is up, so what you were doing survives switching tabs: an edit you haven't
+ * saved, a board's page, tool and comments, a diagram's pan and zoom, a table's
+ * filter and sort, a commit's open files. App caps how many (the oldest shown
+ * goes first). A line asked for again (FILES' search, a hit in a file already
+ * open) goes to the mounted editor through its bus rather than remounting it. */
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { itemOf } from "../../lib/itemtabs";
+import { ChatImagesScope } from "../../lib/chatimages";
+import { listViews } from "../../lib/readapi";
+import { DocTab, type DocSend } from "../DocsPanel";
+import { DesignPane } from "../DesignPane";
+import { DataView } from "../DataView";
+import { CommitTab } from "./CommitTab";
+import { EditorTab } from "./EditorTab";
+import { XtermPane } from "./XtermPane";
+import { code, main, reread } from "../../lib/queries";
+
+export type Jump = { line?: number; mode?: "changes"; n: number };
+
+function FilePane({ id, project, branch, path, jump, edited, onOpenOther, onAsk }: {
+  id: string; project: string; branch?: string; path: string; jump?: Jump; edited?: Set<string>;
+  onOpenOther: (path: string, line?: number) => void; onAsk?: (text: string, close?: boolean) => void;
+}) {
+  const bus = useRef<{ palette?: () => void; goto?: (path: string, line?: number) => void }>({});
+  const first = useRef(jump);
+  const seen = useRef(jump?.n ?? 0);
+  useEffect(() => {
+    if (!jump || jump.n === seen.current) return;
+    seen.current = jump.n;
+    bus.current.goto?.(path, jump.line);
+  }, [jump, path]);
+  return (
+    <EditorTab key={id} single project={project} branch={branch ?? ""} initialFile={path} initialLine={first.current?.line}
+      initialMode={first.current?.mode} bus={bus} edited={edited} onAsk={onAsk} onOpenOther={onOpenOther} />
+  );
+}
+
+/** A saved view, read back by its id from the chat's project (bridge/saved_views). */
+function ViewPane({ session, id }: { session: string; id: string }) {
+  const q = useQuery({ queryKey: ["saved-views", session], queryFn: () => listViews(session) });
+  const v = q.data?.views.find((x) => x.id === id)?.view;
+  if (q.isPending) return <div className="ct-note">Reading the view…</div>;
+  if (q.isError) return <div className="ct-note">Couldn't read the project's views: {q.error.message}</div>;
+  if (!v) return <div className="ct-note">This view was removed from the project's saved views.</div>;
+  return <DataView ev={v} savedId={id} inTab />;
+}
+
+/** A picture, fit to the pane; a click shows it at its own size, scrolling. */
+function ImagePane({ src, name }: { src: string; name?: string }) {
+  const [fit, setFit] = useState(true);
+  const [size, setSize] = useState("");
+  const [bad, setBad] = useState(false);
+  return (
+    <div className="it-img">
+      <div className="it-img-bar">
+        <b title={name ?? src}>{name ?? src.split(/[/?=]/).filter(Boolean).pop()}</b>
+        {size ? <span>{size}</span> : null}
+        <span className="ct-grow" />
+        <button type="button" className="ct-btn" onClick={() => setFit((f) => !f)}>{fit ? "Actual size" : "Fit"}</button>
+        <a className="ct-btn" href={src} target="_blank" rel="noreferrer" style={{ display: "inline-grid", placeItems: "center", textDecoration: "none" }}>Open</a>
+      </div>
+      <div className="it-img-stage" data-fit={fit || undefined}>
+        {bad ? <p className="ct-note">This picture is gone (uploads are cleared after a while).</p>
+          : <img src={src} alt={name ?? ""} onClick={() => setFit((f) => !f)} onError={() => setBad(true)}
+              onLoad={(e) => setSize(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)} />}
+      </div>
+    </div>
+  );
+}
+
+/** A terminal: its shell's own screen. Closing the tab leaves the shell running (TERMINALS ends
+ *  it); the shell ending closes the tab, and its list is read again at once. */
+function TermPane({ node, id, shown, focus, onEnded }: { node: string; id: string; shown: boolean; focus: boolean; onEnded: () => void }) {
+  const machine = useQuery({ ...main.nodes(), enabled: !!node, select: (d) => d.remotes.find((r) => r.id === node)?.name }).data;
+  return (
+    <div className="it-term">
+      <div className="it-term-box">
+        <XtermPane id={id} node={node} machine={machine} active={shown} focus={focus}
+          onEnded={() => { void reread([node ? code.nodeTerminals.route : code.terminals.route]); onEnded(); }} />
+      </div>
+    </div>
+  );
+}
+
+export function ItemPanes({ ids, active, jumps, editedIn, onOpenFile, onAsk, sendDocFor, designSend, onClose, place, onFocusPane }: {
+  ids: string[]; active: string | null; jumps: Record<string, Jump>;
+  /** This session's writes, for the project they're in (✦ in the editor). */
+  editedIn: (project: string) => Set<string> | undefined;
+  onOpenFile: (project: string, branch: string | undefined, path: string, line?: number) => void;
+  onAsk?: (text: string, close?: boolean) => void;
+  /** Sending a document read through this chat to a teammate, while there's someone to send to. */
+  sendDocFor?: (session: string) => DocSend | undefined;
+  /** A board's feedback, into the chat it belongs to. */
+  designSend: (session: string, text: string) => void;
+  onClose: (id: string) => void;
+  /** In a split tab (lib/splits): where each pane sits, or null for one not on screen. Absent: one at a time, `active`. */
+  place?: (id: string) => CSSProperties | null;
+  /** A press inside a pane of a split makes it the one you're working in. */
+  onFocusPane?: (id: string) => void;
+}) {
+  return (
+    <>
+      {ids.map((id) => {
+        const it = itemOf(id);
+        if (!it) return null;
+        const at = place?.(id);
+        return (
+          <div key={id} className="mtab-pane" hidden={place ? !at : id !== active} data-kind={it.kind} style={at ?? undefined}
+            data-split={place ? "" : undefined} onPointerDownCapture={place && id !== active ? () => onFocusPane?.(id) : undefined}>
+            {it.kind === "file" ? (
+              <FilePane id={id} project={it.project} branch={it.branch} path={it.path} jump={jumps[id]} edited={editedIn(it.project)}
+                onOpenOther={(p, line) => onOpenFile(it.project, it.branch, p, line)} onAsk={onAsk} />
+            ) : it.kind === "doc" ? (
+              <DocTab session={it.session} docKey={it.key} onSend={sendDocFor?.(it.session)} />
+            ) : it.kind === "commit" ? (
+              <CommitTab project={it.project} branch={it.branch} sha={it.sha} />
+            ) : it.kind === "design" ? (
+              <ChatImagesScope session={it.session}>
+                <DesignPane board={it.board} inTab onClose={() => onClose(id)} onSend={(text) => designSend(it.session, text)} />
+              </ChatImagesScope>
+            ) : it.kind === "view" ? (
+              <ChatImagesScope session={it.session}><ViewPane session={it.session} id={it.id} /></ChatImagesScope>
+            ) : it.kind === "term" ? (
+              <TermPane node={it.node} id={it.id} shown={place ? !!at : id === active} focus={id === active} onEnded={() => onClose(id)} />
+            ) : (
+              <ImagePane src={it.src} name={it.name} />
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}

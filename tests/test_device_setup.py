@@ -141,9 +141,11 @@ def test_set_up_refuses_a_folder_anyone_but_root_could_change_as_the_helper_does
     assert _root_only("/tmp/helper").startswith("/tmp ")
     world = os.path.realpath("/tmp")   # root's own, but anyone can write in it
     assert _root_only(world + "/helper").startswith(world + " can be changed by someone other than root")
-    # The temp dir is yours: the first folder on the way down that isn't root's is named.
+    # The temp dir is yours: the first folder on the way down that isn't root's alone is
+    # named (yours under the Mac's /var/folders; /tmp itself, world-writable, on Linux).
     culprit = _root_only(str(tmp_path)).split(" ")[0]
-    assert culprit != "ok" and str(tmp_path).startswith(culprit) and os.stat(culprit).st_uid != 0
+    st = os.stat(culprit)
+    assert culprit != "ok" and str(tmp_path).startswith(culprit) and (st.st_uid != 0 or st.st_mode & 0o022)
 
 
 @pytest.mark.parametrize("script", ["setup.sh", "remove.sh"])
