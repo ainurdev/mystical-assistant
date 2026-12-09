@@ -13,7 +13,7 @@ TLS and the signature are what hold the line meanwhile.
 What a paired device can reach is the node's own dashboard API, forwarded to
 127.0.0.1 with the dashboard's token, and only the paths its level allows
 (ALLOW below): "run" starts and follows turns, "work" adds the project's files,
-git, terminals, dev servers and the reads a sync of its work needs (node_sync.py), "admin" everything (settings and accounts
+git, terminals, NEW PROJECT (a folder, a clone; no more than its shell can), dev servers and the reads a sync of its work needs (node_sync.py), "admin" everything (settings and accounts
 included). The dashboard's other own-token routes (gateway, hook, run API) and
 its streams are never forwarded. The one stream this port carries is a
 terminal's, at "work": GET /node/term/<id>, a signed websocket upgrade pumped
@@ -67,7 +67,8 @@ _WORK = [
     ),
     (
         "POST",
-        r"(files|git|github)/.*|terminals(/.*)?|shell(/kill)?|server|preview/detect",
+        r"(files|git|github)/.*|terminals(/.*)?|shell(/kill)?|server|preview/detect"
+        r"|projects/create",
     ),
 ]
 _NEVER = re.compile(r"(gateway|hook|runs)(/.*)?|stream/.*|ws/.*")

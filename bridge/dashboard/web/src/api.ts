@@ -49,6 +49,7 @@ export interface NewProjectBody {
   url?: string;       // clone
   prompt: string;
   confirmed: boolean; // the notices were shown and accepted
+  node?: string;       // made on this paired machine, its chat running there
 }
 /** Something the bridge won't do without a yes: git init in your folder, or working outside the projects folder. */
 export interface NewProjectNote { kind: "init" | "outside"; text: string }
@@ -480,6 +481,8 @@ export interface ProjectsListing {
   self?: string; // the bridge's own checkout, when it sits under BASE_PATH
   roots?: string[]; // folders outside BASE_PATH you allowed (bridge/roots.py); absent on an older bridge
   chats?: string; // the rel chat projects live under
+  base?: string; // the projects folder on disk (lib/projectpath); absent on an older bridge
+  home?: string; // home on disk, what a "~/x" rel is under
 }
 
 /** What a project's tile shows and the colour it wears (bridge/projectmarks.py).
@@ -2754,6 +2757,8 @@ export const api = {
       "/local/projects/create",
       { method: "POST", body },
     ),
+  /** A project's folder in this machine's file manager (OPEN ON COMPUTER). */
+  openProject: (project: string) => req<{ ok: boolean }>("/local/projects/open", { method: "POST", body: { project } }),
   /** Stop allowing a folder outside the projects folder. Nothing on disk changes. */
   removeRoot: (project: string) => req<{ ok: boolean; roots: string[] }>("/local/roots/remove", { method: "POST", body: { project } }),
   // --- prompt queue (per session) ---

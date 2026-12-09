@@ -57,6 +57,8 @@ export interface NodeProjects {
     /** What it hides from its sidebar, and its projects' marks (logos by its own names).
      *  Absent from an older bridge. */
     hidden?: string[]; marks?: Record<string, ProjectMark>;
+    /** Its projects folder and home there (lib/projectpath). Absent from an older bridge. */
+    base?: string | null; home?: string | null;
   }>;
 }
 

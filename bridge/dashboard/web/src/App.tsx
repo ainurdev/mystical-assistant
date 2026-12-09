@@ -104,8 +104,9 @@ import { needsFetch, syncBadge, syncOf } from "./lib/gitsync";
 import { chime, pushGranted } from "./lib/push";
 import { isLinuxApp, isMacApp, isNativeApp, linuxWindow, macAppearance, macDrag, useMacSettings } from "./lib/mac";
 import { watchWco } from "./lib/wco";
-import { switchNodeWorkspace, switchWorkspace, useNodeWorkspaces, useWorkspaces, workspaceOf } from "./lib/workspaces";
+import { DEFAULT_WS, saveNodeWorkspaces, saveWorkspaces, switchNodeWorkspace, switchWorkspace, useNodeWorkspaces, useWorkspaces, workspaceOf } from "./lib/workspaces";
 import { HIDDEN_WS, sessionWorkspace } from "./lib/folderrules";
+import { projectPath } from "./lib/projectpath";
 import { ALL, HERE, keyOfNode, keyThere, scoped, scopedSessions, scopeNode, setNodeScope, useNodeScope } from "./lib/nodescope";
 import { NodeScopeRow } from "./components/hud/NodeScopeRow";
 import { WorkspaceButton, type WsNews } from "./components/hud/WorkspaceButton";
@@ -3079,7 +3080,15 @@ export function App() {
     if (!r.project) return null;
     try {
       void refreshProjects();
-      await selectProject(r.project.rel);
+      if (body.node) {
+        // Another machine's project ("@<node>/<path>"): its list is the nodes poll, and
+        // there's no folder here to make active (the chat runs there).
+        void reread(main.nodeProjects().queryKey);
+      } else {
+        await selectProject(r.project.rel);
+      }
+      // Made while a workspace other than DEFAULT is open: it belongs there, so it stays in view.
+      if (ws.cur !== DEFAULT_WS) await putInWorkspace(r.project.rel, ws.cur).catch((e) => notify("error", (e as Error).message));
       await loadSessions();
       if (r.session && r.job_id) markWorking(r.session.id);
       if (r.session) openSession(r.session.id);
@@ -3087,6 +3096,18 @@ export function App() {
       for (const n of r.notes ?? []) notify("info", n);
     } catch (e) { notify("error", (e as Error).message); }
     return null;
+  }
+
+  /** A sidebar group key into workspace `id`, in the set the sidebar shows (a node's own
+   *  on that node's list, keyed by its own path there). DEFAULT is having no assignment. */
+  async function putInWorkspace(key: string, id: string) {
+    const set = ws.set;
+    if (!set) return;
+    const k = onNode ? keyThere(key, onNode) : key;
+    const assign = { ...set.assign };
+    if (id === DEFAULT_WS) delete assign[k]; else assign[k] = id;
+    if (onNode) await saveNodeWorkspaces(onNode, set.workspaces, assign);
+    else await saveWorkspaces(set.workspaces, assign);
   }
 
   function openFromHistory(s: EnrichedSession) {
@@ -3218,6 +3239,18 @@ export function App() {
     for (const [k, id] of groupWs) if (id === HIDDEN_WS) out[k] = true;
     return out;
   }, [scopeHidden, groupWs]);
+  // A project key's folder on disk. On a node's list an outside folder keeps its "~" key (keyOfNode): that node's home.
+  const projectDirOf = useCallback((key: string) =>
+    projectPath(onNode && key.startsWith("~") ? `@${onNode}/${key}` : key, projectsQ.data, nodeProjectsQ.data?.nodes),
+  [onNode, projectsQ.data, nodeProjectsQ.data]);
+  // A project head's hover: its folder, and on ALL which machine it's on, by name. Never the
+  // "@<node id>" key: a node too old to say where its projects folder is shows its own path.
+  const projectHoverOf = useCallback((key: string) => {
+    const r = splitRemoteKey(onNode && key.startsWith("~") ? `@${onNode}/${key}` : key);
+    const dir = projectDirOf(key) ?? (r ? r.rel.replace(/^\/~/, "~") : key);
+    return r && !onNode ? `${dir}\non ${nodeName(r.node) ?? "another machine"}` : dir;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- nodeName reads pairedNodes
+  }, [projectDirOf, onNode, pairedNodes]);
   // A spin-off's way back: the chat whose card started it (bridge/spinoffs.py), as the sessions list has it now.
   const spunFrom = useMemo(() => {
     const from = selected?.spun_from;
@@ -4138,6 +4171,23 @@ export function App() {
       if (plugins.design)
         items.push({ icon: "◇", label: "Design system", hint: "link · pull · sync",
           onClick: () => openSettings("projects", ctxMenu.id) });
+      // Where it lives: copied, opened in this machine's file manager (a node's folder isn't
+      // on this desktop), and moved between the sidebar's workspaces.
+      const dir = projectDirOf(ctxMenu.id);
+      const remote = !!onNode || ctxMenu.id.startsWith("@");
+      if (dir) items.push({ icon: "⧉", label: "Copy path", hint: dir, onClick: () => { copy(dir); notify("info", `Copied ${dir}`); } });
+      if (!remote) items.push({ icon: "↗", label: "Open on computer", hint: "in the file manager",
+        onClick: () => void api.openProject(ctxMenu.id).catch((e) => notify("error", (e as Error).message)) });
+      if (ws.set && ws.set.workspaces.length > 1) {
+        const at = workspaceOf(ws.set, onNode ? keyThere(ctxMenu.id, onNode) : ctxMenu.id);
+        const key = ctxMenu.id, label = ctxMenu.label || ctxMenu.id;
+        items.push({ icon: "⇄", label: "Move to workspace", children: ws.set.workspaces.map((w) => ({
+          icon: w.id === at ? "●" : "○", label: w.name, disabled: w.id === at, hint: w.id === at ? "it's here" : undefined,
+          onClick: () => void putInWorkspace(key, w.id).then(
+            () => notify("info", `Moved “${label}” to ${w.name}.`),
+            (e) => notify("error", (e as Error).message)),
+        })) });
+      }
       items.push({ icon: "◉", label: "Select as active", onClick: () => void selectProject(ctxMenu.id) });
       items.push({ icon: "+", label: "New session here", onClick: () => void newSession(ctxMenu.id) });
       // SETTINGS ▸ Projects' sidebar switch, flipped from here; the pill says where it flips back.
@@ -4509,8 +4559,9 @@ export function App() {
                   onNewSession={(rel, node) => void newSession(rel, undefined, undefined, undefined, undefined, node)}
                   devices={pairedNodes.length ? devicesFor : undefined} deviceFor={pairedNodes.length ? deviceFor : undefined}
                   onWorktreeSession={(rel, branch, create, parent) => void worktreeSession(rel, branch, create, parent)}
-                  // On another machine's list a new project would be this machine's: not offered there.
-                  onCreateProject={onNode ? undefined : createProject}
+                  // On another machine's list it is made on that machine, its chat running there.
+                  onCreateProject={onNode ? (b) => createProject({ ...b, node: onNode }) : createProject}
+                  pathOf={projectHoverOf}
                 />
               </div>
 
