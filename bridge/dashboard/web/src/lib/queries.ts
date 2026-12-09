@@ -38,6 +38,7 @@ import type { HandoffPreview, SkillShareRow } from "./multistore.ts";
 import type { ProfilesInfo } from "./profiles.ts";
 import type { NodeProjects, NodesInfo } from "./nodes.ts";
 import type { TabStrip } from "./maintabs.ts";
+import type { GitLevelState } from "./gitlevel.ts";
 import type { CriticProblem, DesignBoard, DesignComment } from "./designframe.ts";
 import type {
   CouncilBrief, InspectorState, LiveInfo, Meter, RivendellDevice, RivendellQueueItem, RivendellTaskDetail, RivendellTasks,
@@ -149,6 +150,8 @@ export const main = {
   chatSearch: read<{ hits: { turn: string; kind: string; seq: number | null; snippet: string; at?: number }[] }, { session: string; q: string }>("/local/chat-search"),
   // The sidebar search's IN TRANSCRIPTS (lib/sidesearch): one row per chat, its newest hit.
   chatsSearch: read<{ hits: { session_id: string; title: string; project: string; at: number; snippet: string }[] }, { q: string; limit?: number }>("/local/chats-search"),
+  // The session popover's GIT row (bridge/gitlevel.py): the level in force and each scope's pick.
+  gitLevel: read<GitLevelState, { session?: string; project?: string }>("/local/git-level"),
   chatReport: read<{ text: string }, { session: string; path: string }>("/local/chat-report"),
   history: read<{ sessions: EnrichedSession[] }, { archived?: 1 }>("/local/history", { ms: 5000 }),
   // The Main area's Tab strip, one for the Install (bridge/tabs.py, lib/maintabsstore): every
@@ -315,6 +318,7 @@ export const CHANGES: Record<string, string[]> = {
   "/local/tabs": [main.tabs.route],
   "/local/session/profile": [main.sessions.route],
   "/local/session/settings": [main.sessions.route],
+  "/local/git-level": [main.gitLevel.route],
   "/local/profiles": [main.profiles.route],
   "/local/project/profile": [main.profiles.route, main.projects.route],
   "/local/next": [main.next.route],

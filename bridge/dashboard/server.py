@@ -35,7 +35,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import html
 import re
 
-from bridge import (acp_agents, acp_setup, agents, attribution, browser, config, folderscan, multi_api,
+from bridge import (acp_agents, acp_setup, agents, attribution, browser, config, folderscan, gitlevel, multi_api,
                     device_ask, device_setup, device_share, device_side, device_view,
                     devserver, fmt, git,
                     github, graphmap, httpgz, integrations, logostyle,
@@ -761,6 +761,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/workspaces/discover":
             # The Sort your folders card: every project with sessions, under its top folder.
             return self._json(folderscan.discover(chat))
+        if path == "/local/git-level":
+            # The model menu's GIT switch (bridge/gitlevel.py): the level in force for a
+            # chat (its project read from the row) or a project, and each scope's pick.
+            sid = (qs.get("session") or [""])[0] or None
+            row = store.get_session(sid) if sid else None
+            project = (row or {}).get("project") or (qs.get("project") or [""])[0] or None
+            return self._json({**gitlevel.state(sid if row else None, project), "project_key": project})
         if path == "/local/workspaces":
             # The sidebar's workspaces, and the bridge's answer for every discovered
             # project (`projects`), so a group with no session yet still files right.
@@ -2476,6 +2483,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(e), **e.current}, 409)
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
+        if path == "/local/git-level":
+            # One scope's pick: {scope: machine|project|chat, key, level (null clears)}.
+            try:
+                gitlevel.put(str(body.get("scope") or ""), body.get("key"), body.get("level"))
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+            sid = body.get("session") or None
+            row = store.get_session(sid) if sid else None
+            project = (row or {}).get("project") or body.get("project") or None
+            return self._json({**gitlevel.state(sid if row else None, project), "project_key": project})
         if path == "/local/workspaces/prefs":
             # A window switched workspace, or the switch's look changed.
             try:
