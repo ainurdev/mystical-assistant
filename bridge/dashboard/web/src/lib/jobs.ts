@@ -5,7 +5,7 @@
 // GIT; the group is only where the row is listed. The facts come from the session's
 // `job` (bridge/rivendell_jobs.py).
 import type { RivendellJob } from "../api";
-import { isOutside, OUTSIDE_REL } from "./outside.ts";
+import { APP_REL, isClaudeApp } from "./outside.ts";
 import { isTeam, SHARED_REL } from "./team.ts";
 
 /** The group's key in the PROJECTS tree. Not a path (those start with "/"), so it
@@ -40,10 +40,10 @@ export const isJob = (s: Listed): boolean => {
 };
 
 /** The PROJECTS group a session lists under: Shared for one a teammate sent,
- *  Rivendell jobs, Outside projects for one found running outside your
- *  projects root, else its folder. */
+ *  Rivendell jobs, Claude app for the desktop app's scratch sessions (lib/outside),
+ *  else its project: a repo outside your projects root is one too. */
 export const jobGroup = (s: Listed): string =>
-  (isTeam(s.origin) ? SHARED_REL : isJob(s) ? JOBS_REL : isOutside(s) ? OUTSIDE_REL : s.project);
+  (isTeam(s.origin) ? SHARED_REL : isJob(s) ? JOBS_REL : isClaudeApp(s) ? APP_REL : s.project);
 
 /** A job whose answer is the whole point: it gets the job bar instead of the
  *  composer. IMPLEMENT is real work you carry on, so it keeps the composer, and

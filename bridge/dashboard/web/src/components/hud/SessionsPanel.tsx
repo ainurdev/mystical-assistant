@@ -19,7 +19,7 @@ import { useIntegrations } from "../../lib/integrations";
 import { useStickyObj } from "../../lib/prefs";
 import { isDeviceRun, rowAge } from "../../lib/devicerun";
 import { isTeam, readOnly, shareFacts, SHARED_REL } from "../../lib/team";
-import { isOutside, OUTSIDE_REL, outsideLabel } from "../../lib/outside";
+import { APP_NAME, APP_REL, isClaudeApp } from "../../lib/outside";
 import { chatOpenedAt, markChatOpened, shotUnseen, useSeenShots } from "../../lib/seenshots";
 import { isOnlyMine, KINDS, kindsOf, offSay, onlyMine, sameShow, SHOW_ALL, shows } from "../../lib/sessionfilter";
 import type { Kind, Show } from "../../lib/sessionfilter";
@@ -149,7 +149,7 @@ const JOB_TINT: ProjectTint = {
   faint: "color-mix(in srgb, var(--purple) 30%, var(--txd))",
 };
 
-/** Outside projects (lib/outside) is no project of yours: grey, not a project's hue. */
+/** The Claude app group (lib/outside) is no project of yours: grey, not a project's hue. */
 const OUTSIDE_TINT: ProjectTint = {
   color: "var(--txl)",
   border: "color-mix(in srgb, var(--txl) 45%, transparent)",
@@ -157,7 +157,7 @@ const OUTSIDE_TINT: ProjectTint = {
   faint: "color-mix(in srgb, var(--txl) 60%, var(--txd))",
 };
 
-/** Outside projects' tile: a folder, in grey, where a project shows its mark. */
+/** The Claude app group's tile: a folder, in grey, where a project shows its mark. */
 function OutsideTile() {
   return <b className="ptile" data-kind="icon" aria-hidden style={{ ["--pc" as string]: "var(--txl)" }}><Folder size={11} strokeWidth={2.2} /></b>;
 }
@@ -280,8 +280,8 @@ function SessionRow({
   // A session a teammate sent: theirs, so it wears Shared's purple and says whose it is.
   const team = isTeam(s.origin) ? s.team : null;
   const theirProj = team ? shareFacts("session", team.meta).project : undefined;
-  // Found running outside your projects: it says where instead of naming a project.
-  const outside = !job && !team && !dev && isOutside(s);
+  // A Claude app scratch session: it has no project to name (lib/outside).
+  const outside = !job && !team && !dev && isClaudeApp(s);
   const tint = job || team ? JOB_TINT : outside ? OUTSIDE_TINT : { ...projectTint(s.project), ...(dev && { color: "var(--info)", dim: "var(--info)" }) };
   const now = Date.now() / 1000;
   const age = dev ? rowAge(s, pulse, now) : null;
@@ -365,7 +365,7 @@ function SessionRow({
       data-ctx-type="session" data-ctx-id={s.id} data-ctx-label={s.title || "session"}
       title={job ? `${s.title || "untitled session"} · ${jobLabel(s.job).toLowerCase()}${target ? ` ${target}` : ""} · from Rivendell · ${v.t}`
         : team ? `${s.title || "untitled session"} · from ${team.from.name}${theirProj ? ` · ${theirProj}` : ""} · read only`
-        : [s.title || "untitled session", outside ? outsideLabel(s) : projectName(s.project), branch, v.t].filter(Boolean).join(" · ")}
+        : [s.title || "untitled session", outside ? APP_NAME : projectName(s.project), branch, v.t].filter(Boolean).join(" · ")}
       style={{
         // Two grid rows: the dot, title and state centre on line 1, line 2 and
         // the picture tag on line 2, so the tag sits under the time on any row.
@@ -424,7 +424,7 @@ function SessionRow({
               <span className="sessproj" style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: tint.dim }}>
                 {job ? <>{tiles && <JobsTile />}{jobLabel(s.job).toLowerCase()}{target ? ` ${target}` : ""}</>
                   : team ? <>{tiles && <TeamTile />}from {team.from.name}{theirProj ? ` · ${theirProj}` : ""}</>
-                  : <>{tiles && <OutsideTile />}{outsideLabel(s)}</>}
+                  : <>{tiles && <OutsideTile />}{APP_NAME}</>}
               </span>
             )}
             {projShown && (
@@ -880,7 +880,7 @@ export function SessionsPanel(props: Props) {
   // Shared lists what teammates sent, which `mine` keeps out of every other group.
   const rowsOf = (g: ProjectGroup) => (g.rel === SHARED_REL ? sorted.filter(listed) : mine).filter((s) => jobGroup(s) === g.rel);
   // The jobs and Shared groups aren't folders: with nothing left to list, they go.
-  const gs = groups.filter((g) => (g.rel !== JOBS_REL && g.rel !== SHARED_REL && g.rel !== OUTSIDE_REL) || rowsOf(g).length > 0);
+  const gs = groups.filter((g) => (g.rel !== JOBS_REL && g.rel !== SHARED_REL && g.rel !== APP_REL) || rowsOf(g).length > 0);
 
   // PROJECTS: the tree. By default a project ranks the way its rows do: one with
   // a turn the bridge holds over the ones at rest, then by your last prompt in it.
@@ -897,8 +897,8 @@ export function SessionsPanel(props: Props) {
   // CUSTOM: dragged positions first (sort is stable, so anything you never
   // dragged keeps its most-recent order behind them).
   const rank = (rel: string) => { const i = customOrder.indexOf(rel); return i < 0 ? Infinity : i; };
-  // Outside projects is no project of yours: it closes the list, unless you dragged it somewhere.
-  const last = (g: ProjectGroup) => Number(g.rel === OUTSIDE_REL && !(order === "custom" && customOrder.includes(g.rel)));
+  // Claude app is no project of yours: it closes the list, unless you dragged it somewhere.
+  const last = (g: ProjectGroup) => Number(g.rel === APP_REL && !(order === "custom" && customOrder.includes(g.rel)));
   const ps = (
     order === "alpha" ? [...gs].sort((a, b) => a.name.localeCompare(b.name))
       : order === "biggest" ? [...gs].sort((a, b) => b.sessionCount - a.sessionCount)
@@ -1107,7 +1107,7 @@ export function SessionsPanel(props: Props) {
       flyT.current = window.setTimeout(() => setFly(null), 220);
     };
     const tile = (g: ProjectGroup) =>
-      g.rel === JOBS_REL ? <JobsTile /> : g.rel === SHARED_REL ? <TeamTile /> : g.rel === OUTSIDE_REL ? <OutsideTile /> : <ProjectTile project={g.rel} />;
+      g.rel === JOBS_REL ? <JobsTile /> : g.rel === SHARED_REL ? <TeamTile /> : g.rel === APP_REL ? <OutsideTile /> : <ProjectTile project={g.rel} />;
     const flyG = fly && ps.find((g) => g.rel === fly.rel);
     const flyRows = flyG ? rowsOf(flyG) : [];
     const flyVis = capped(flyRows);
@@ -1403,7 +1403,7 @@ export function SessionsPanel(props: Props) {
             {tree.map(({ g, f, isShut, vis, rest, n }) => {
               const jobs = g.rel === JOBS_REL;
               const shared = g.rel === SHARED_REL;    // no folder of yours: no project menu, no New
-              const outside = g.rel === OUTSIDE_REL;  // nor here: each session has its own
+              const outside = g.rel === APP_REL;  // nor here: each session has its own
               const tint = jobs || shared ? JOB_TINT : outside ? OUTSIDE_TINT : projectTint(g.rel);
               // The head's one action: + New opens this project's popover; Rivendell
               // started the jobs, so that head's All opens the whole log instead.

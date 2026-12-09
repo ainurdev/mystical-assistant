@@ -870,12 +870,15 @@ def current_branch(cwd: str) -> str:
     name = out.strip() if rc == 0 else ""
     if name != "HEAD":
         return name
-    rc, out, _ = _run(cwd, "for-each-ref", "--points-at", "HEAD", "--count=1",
-                      "--exclude=refs/remotes/*/HEAD",
+    # refs/remotes/*/HEAD is skipped here and not with --exclude, which
+    # for-each-ref only has from git 2.42 (macOS ships 2.39, and refuses it).
+    rc, out, _ = _run(cwd, "for-each-ref", "--points-at", "HEAD",
                       "--format=%(refname)\x1f%(refname:short)",
                       "refs/heads", "refs/remotes", "refs/tags")
-    if rc == 0 and out.strip():
-        full, _, short = out.strip().splitlines()[0].partition("\x1f")
+    for line in (out.splitlines() if rc == 0 else []):
+        full, _, short = line.partition("\x1f")
+        if full.startswith("refs/remotes/") and full.endswith("/HEAD"):
+            continue
         return short.split("/", 1)[1] if full.startswith("refs/remotes/") else short
     rc, out, _ = _run(cwd, "name-rev", "--name-only", "--refs=refs/heads/*", "HEAD")
     name = out.strip() if rc == 0 else ""

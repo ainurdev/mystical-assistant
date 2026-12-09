@@ -35,7 +35,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import html
 import re
 
-from bridge import (acp_agents, acp_setup, agents, attribution, browser, config, multi_api,
+from bridge import (acp_agents, acp_setup, agents, attribution, browser, config, folderscan, multi_api,
                     device_ask, device_setup, device_share, device_side, device_view,
                     devserver, fmt, git,
                     github, graphmap, httpgz, integrations, logostyle,
@@ -220,8 +220,7 @@ def _sessions_payload(chat, project) -> dict:
     # tab exists to show must not be filtered into invisibility.
     # A real project that moved or was deleted keeps its sessions listed,
     # marked missing (browser.gone), for MOVE TO PROJECT.
-    # Home is no project, but one started there lists: the sidebar files it under
-    # Outside projects (web lib/outside), so it opens no phantom "~" group.
+    # Home is no project, but one started there lists, as "~".
     # Each project's folder is looked at once a build: per session it was half the build.
     exists, gone = functools.cache(browser.project_exists), functools.cache(browser.gone)
     rows = [r for r in rows if integrations.is_plugin_origin(r.get("origin"))
@@ -231,7 +230,12 @@ def _sessions_payload(chat, project) -> dict:
     from bridge import tickets
     of, counts = tickets.owners()
     dt = store.default_disabled_tools()
-    return {"sessions": [{**b, **({"ticket_of": of[b["id"]]} if b["id"] in of else {}),
+    # The workspace each lists in (bridge/workspaces.resolve): the sidebar filters
+    # on this, so every surface and machine agrees. One read of the set per list.
+    wsd = workspaces.listing()
+    wsof = {r["id"]: workspaces.row_workspace(r, wsd) for r in rows}
+    return {"sessions": [{**b, "workspace": wsof.get(b["id"], workspaces.DEFAULT),
+                          **({"ticket_of": of[b["id"]]} if b["id"] in of else {}),
                           **({"tickets": counts[b["id"]]} if b["id"] in counts else {})}
                          for b in (_session_brief(r, dt, gone) for r in rows)]}
 
@@ -754,9 +758,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/tabs":
             # The Main area's Tab strip, one for the Install (bridge/tabs.py).
             return self._json(tabs.listing(_chat()))
+        if path == "/local/workspaces/discover":
+            # The Sort your folders card: every project with sessions, under its top folder.
+            return self._json(folderscan.discover(chat))
         if path == "/local/workspaces":
-            # The sidebar's workspaces and which projects each holds (bridge/workspaces.py).
-            return self._json(workspaces.listing())
+            # The sidebar's workspaces, and the bridge's answer for every discovered
+            # project (`projects`), so a group with no session yet still files right.
+            return self._json({**workspaces.listing(), "projects": folderscan.project_map(chat)})
         if path.startswith("/local/workspaces/image/"):
             got = workspaces.image(path[len("/local/workspaces/image/"):])
             if got is None:
@@ -2471,14 +2479,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/workspaces/prefs":
             # A window switched workspace, or the switch's look changed.
             try:
-                return self._json(workspaces.set_prefs(body.get("last"), body.get("display")))
+                return self._json(workspaces.set_prefs(body.get("last"), body.get("display"),
+                                                       body.get("snoozed")))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
         if path == "/local/workspaces":
             # The WORKSPACES settings tab saves the whole set at once.
             try:
                 return self._json(workspaces.save(body.get("workspaces"), body.get("assign"),
-                                                  body.get("images")))
+                                                  body.get("images"), body.get("folders")))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
         if path == "/local/project-mark/pick":

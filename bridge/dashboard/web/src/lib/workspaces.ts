@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, req, type Workspace, type WorkspaceDisplay, type WorkspaceSet } from "../api";
+import { api, req, type FolderRule, type Workspace, type WorkspaceDisplay, type WorkspaceSet } from "../api";
 import { main, queryClient, settings } from "./queries";
+import { DEFAULT_WS, groupWorkspace } from "./folderrules";
 
 /** The sidebar's workspaces (bridge/workspaces.py), and which one this window
  *  shows.
@@ -17,8 +18,9 @@ import { main, queryClient, settings } from "./queries";
  *  yet listed nothing until the bridge answered.
  *
  *  A group key (a project rel, or a group the sidebar makes: Rivendell jobs,
- *  Shared) is in the workspace `assign` names, else in DEFAULT. */
-export const DEFAULT_WS = "default";
+ *  Shared) is in the workspace `assign` names, else where a folder rule puts it
+ *  (lib/folderrules), else in DEFAULT. */
+export { DEFAULT_WS };
 const CUR_KEY = "hud-workspace";
 const CACHE_KEY = "hud-workspaces-cache";
 
@@ -80,14 +82,19 @@ export async function setWorkspaceDisplay(display: WorkspaceDisplay): Promise<vo
   queryClient.setQueryData(key(), await api.workspacePrefs({ display }));   // the effect keeps it (take)
 }
 
-/** Save the whole set and adopt what the bridge kept. Throws the bridge's reason. */
-export async function saveWorkspaces(workspaces: Workspace[], assign: Record<string, string>,
-                                     images?: Record<string, string>): Promise<WorkspaceSet> {
-  return adoptWorkspaces(await api.saveWorkspaces({ workspaces, assign, images }));
+/** The top folders the Sort your folders card was put off on (LATER): it stays away
+ *  until a top folder turns up that isn't one of these. */
+export async function setWorkspacePrefs(prefs: { snoozed: string[] }): Promise<void> {
+  queryClient.setQueryData(key(), await api.workspacePrefs(prefs));
 }
 
-export const workspaceOf = (set: WorkspaceSet | null, key: string): string =>
-  set?.assign[key] ?? DEFAULT_WS;
+/** Save the whole set and adopt what the bridge kept. Throws the bridge's reason. */
+export async function saveWorkspaces(workspaces: Workspace[], assign: Record<string, string>,
+                                     images?: Record<string, string>, folders?: FolderRule[]): Promise<WorkspaceSet> {
+  return adoptWorkspaces(await api.saveWorkspaces({ workspaces, assign, images, ...(folders ? { folders } : {}) }));
+}
+
+export const workspaceOf = (set: WorkspaceSet | null, key: string): string => groupWorkspace(set, key);
 
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 
@@ -118,11 +125,11 @@ function readNodeCur(node: string, set: WorkspaceSet | null): string {
 /** Save a node's whole set there (SETTINGS ▸ WORKSPACES on that machine), its pictures named
  *  as it names them, and keep its answer as the node's listing. */
 export async function saveNodeWorkspaces(node: string, workspaces: Workspace[], assign: Record<string, string>,
-                                         images?: Record<string, string>): Promise<WorkspaceSet> {
+                                         images?: Record<string, string>, folders?: FolderRule[]): Promise<WorkspaceSet> {
   const own = `@${node}:`;
   const plain = workspaces.map((w) => ({ ...w, image: w.image?.startsWith(own) ? w.image.slice(own.length) : w.image }));
   const set = await req<WorkspaceSet>(`/local/nodes/${encodeURIComponent(node)}/api/workspaces`,
-    { method: "POST", body: { workspaces: plain, assign, ...(images ? { images } : {}) } });
+    { method: "POST", body: { workspaces: plain, assign, ...(images ? { images } : {}), ...(folders ? { folders } : {}) } });
   queryClient.setQueryData(main.nodeWorkspaces({ id: node }).queryKey, set);
   return set;
 }

@@ -95,6 +95,9 @@ export interface SessionBrief {
   id: string;
   title: string | null;
   project: string;
+  /** The workspace the bridge resolved for it, or "hidden" (bridge/workspaces.resolve);
+   *  missing from an older bridge. */
+  workspace?: string;
   // The paired node its next turn runs on ("" = this machine; bridge/node_run.py). Absent from an older bridge.
   node?: string;
   // While it runs on a node: its project's path there, and its own session there (the
@@ -506,7 +509,15 @@ export interface Workspace { id: string; name: string; image: string | null }
  *  window, the one a new window opens on. `display`: the switch as one button
  *  and a menu, or a row of buttons. */
 export type WorkspaceDisplay = "menu" | "row";
-export interface WorkspaceSet { workspaces: Workspace[]; assign: Record<string, string>; last: string; display: WorkspaceDisplay }
+/** Every project in folder `path` (~-collapsed) lists in workspace `ws`, or nowhere
+ *  when `ws` is "hidden" (bridge/workspaces.py). */
+export interface FolderRule { path: string; ws: string }
+/** `folders`, `projects` (the bridge's answer per discovered project) and `snoozed`
+ *  are missing from an older bridge's answer. */
+export interface WorkspaceSet {
+  workspaces: Workspace[]; assign: Record<string, string>; folders?: FolderRule[];
+  projects?: Record<string, string>; snoozed?: string[]; last: string; display: WorkspaceDisplay;
+}
 /** Where a workspace's picture is served; named by its hash, like a logo. */
 /** A picture or logo named "@<node>:<name>" is another machine's (lib/surfaces setRemoteProjects,
  *  lib/workspaces' node sets): served from there through this bridge (node_api.image). */
@@ -2586,10 +2597,13 @@ export const api = {
       method: "POST",
       body: { ...ctx, ...patch },
     }),
-  workspacePrefs: (body: { last?: string; display?: WorkspaceDisplay }) =>
+  workspacePrefs: (body: { last?: string; display?: WorkspaceDisplay; snoozed?: string[] }) =>
     req<WorkspaceSet>("/local/workspaces/prefs", { method: "POST", body }),
+  /** Every project with sessions, under its top folder (bridge/folderscan.discover):
+   *  the Sort your folders card. An older bridge 404s: no card. */
+  discoverFolders: <T,>() => req<T>("/local/workspaces/discover"),
   /** The whole set at once. `images`: {workspace id: base64} for pictures picked in this edit. */
-  saveWorkspaces: (body: { workspaces: Workspace[]; assign: Record<string, string>; images?: Record<string, string> }) =>
+  saveWorkspaces: (body: { workspaces: Workspace[]; assign: Record<string, string>; images?: Record<string, string>; folders?: FolderRule[] }) =>
     req<WorkspaceSet>("/local/workspaces", { method: "POST", body }),
   /** The Main area's whole Tab strip, on the version it was read at (bridge/tabs.py): a stale
    *  base throws with `status` 409 and the current strip as `data`. */

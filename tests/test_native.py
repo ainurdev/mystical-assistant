@@ -179,11 +179,23 @@ def test_rescan_heals_native_origin_but_not_bridge():
     assert store.get_by_claude_session_id("uuid-bridge")["origin"] == "dashboard"
 
 
-def test_scan_skips_session_outside_base():
-    outside = tempfile.mkdtemp()                      # not under _BASE
-    _write_native("uuid-outside", os.path.join(outside, "x"))
+def test_scan_indexes_a_transcript_outside_base():
+    repo = os.path.realpath(tempfile.mkdtemp())
+    _repo(repo)
+    _write_native("uuid-old-out", repo)
     native.scan(chat_id=OWNER)
-    assert store.get_by_claude_session_id("uuid-outside") is None
+    row = store.get_by_claude_session_id("uuid-old-out")
+    assert row is not None and row["project"] == repo
+
+
+def test_scan_indexes_a_transcript_whose_folder_is_gone():
+    base = tempfile.mkdtemp()
+    cwd = os.path.join(base, "removed")   # parent exists, cwd does not
+    _write_native("uuid-gone-out", cwd)
+    native.scan(chat_id=OWNER)
+    row = store.get_by_claude_session_id("uuid-gone-out")
+    assert row is not None and row["project"] == cwd
+    assert browser.gone(row["project"]) is True
 
 
 def test_scan_skips_transcript_without_recoverable_cwd():
@@ -197,8 +209,11 @@ def test_scan_skips_internal_oneshot():
     cwd = os.path.join(_BASE, "oneshot")
     first = native.INTERNAL_ONESHOT_TAG + "\nWrite a single git commit message..."
     _write_native("uuid-oneshot", cwd, first_user=first)
+    outside = os.path.realpath(tempfile.mkdtemp())
+    _write_native("uuid-oneshot-out", outside, first_user=first)
     native.scan(chat_id=OWNER)
     assert store.get_by_claude_session_id("uuid-oneshot") is None
+    assert store.get_by_claude_session_id("uuid-oneshot-out") is None
 
 
 def test_scan_skips_legacy_untagged_oneshot():
@@ -244,12 +259,12 @@ def test_an_untitled_outside_session_is_titled_once_it_stops_running():
     row = store.get_by_claude_session_id("uuid-was-live")
     assert row["title"] is None
     os.remove(os.path.join(machine.SESSIONS_DIR, "uuid-was-live.json"))   # it ended
-    _write_native("uuid-was-live", outside, first_user="install the mcp server")
+    path = _write_native("uuid-was-live", outside, first_user="install the mcp server")
     before = store.get_session(row["id"])["updated"]
     native.scan(chat_id=OWNER)
     after = store.get_session(row["id"])
     assert after["title"] == "install the mcp server"
-    assert after["updated"] == before, "naming it doesn't move it up the list"
+    assert after["updated"] == max(before, os.path.getmtime(path))
 
 
 if __name__ == "__main__":
@@ -265,3 +280,48 @@ if __name__ == "__main__":
             print(f"FAIL {fn.__name__}: {type(e).__name__}: {e}")
     print(f"\n{len(fns) - failed}/{len(fns)} passed")
     raise SystemExit(1 if failed else 0)
+
+
+# --- an outside session lists under its repo, not its folder -----------------
+
+def _repo(path):
+    import subprocess
+    os.makedirs(path, exist_ok=True)
+    run = lambda *a: subprocess.run(["git", "-C", path, *a], capture_output=True)
+    subprocess.run(["git", "init", "-q", path], capture_output=True)
+    run("config", "user.email", "t@t"), run("config", "user.name", "t")
+    open(os.path.join(path, "a.txt"), "w").write("x\n")
+    run("add", "-A"), run("commit", "-qm", "init")
+    return run
+
+
+def test_an_outside_worktree_session_lists_under_its_repo():
+    # Orca puts each task in a worktree of its own folder: the repo is the project.
+    top = os.path.realpath(tempfile.mkdtemp())
+    repo, wt = os.path.join(top, "Work", "Khadang"), os.path.join(top, "orca", "Khadang", "call-booking")
+    _repo(repo)("worktree", "add", "-q", "-b", "call", wt)
+    _write_registry("uuid-outside-wt", wt)
+    native.scan(chat_id=OWNER)
+    row = store.get_by_claude_session_id("uuid-outside-wt")
+    assert row["project"] == repo and row["cwd"] == wt
+
+
+def test_an_outside_session_in_a_subfolder_lists_under_the_repo():
+    repo = os.path.realpath(os.path.join(tempfile.mkdtemp(), "segmentation"))
+    _repo(repo)
+    sub = os.path.join(repo, "notebooks")
+    os.makedirs(sub)
+    _write_registry("uuid-outside-sub", sub)
+    native.scan(chat_id=OWNER)
+    assert store.get_by_claude_session_id("uuid-outside-sub")["project"] == repo
+
+
+def test_stored_outside_rows_move_to_their_repo_without_running():
+    # Rows indexed before this, labelled with their folder, heal on the next scan.
+    top = os.path.realpath(tempfile.mkdtemp())
+    repo, wt = os.path.join(top, "ranker"), os.path.join(top, "ws", "investigation")
+    _repo(repo)("worktree", "add", "-q", "-b", "inv", wt)
+    row = store.upsert_native_session("uuid-old-outside", OWNER, wt, wt, origin="terminal")
+    native._healed = False
+    native.scan(chat_id=OWNER)
+    assert store.get_by_claude_session_id("uuid-old-outside")["project"] == repo, row

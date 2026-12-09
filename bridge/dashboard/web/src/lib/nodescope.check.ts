@@ -19,7 +19,7 @@ same(scopedSessions(all, HERE, merged).map((x) => x.id), ["mine", "mineThere"], 
 same(scopedSessions(all, ALL, merged).map((x) => x.id), all.map((x) => x.id), "all: every chat");
 same(scoped(shared, ALL, merged)?.project, "/me/app", "all: a project both machines have lists once, under this machine's key");
 same(scoped(theirs, ALL, merged)?.origin, "automation", "all: another machine's chat keeps the origin it has there");
-same(scoped(home, ALL, merged)?.project, "~", "all: one in its home lists under Outside projects, not under its id");
+same(scoped(home, ALL, merged)?.project, "~", "all: one in its home lists as ~, not under its id");
 same(scoped(job, ALL, merged)?.origin, "rivendell:prod", "all: a Rivendell job there is a Rivendell job here");
 
 const lab = scopedSessions(all, "lab", merged);

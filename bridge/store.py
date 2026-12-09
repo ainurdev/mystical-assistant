@@ -424,6 +424,34 @@ def upsert_native_session(claude_sid: str, chat_id: int, project: str, cwd: str,
 LIST_MAX_AGE_SECS = 30 * 86400
 
 
+def native_rows() -> "list[dict]":
+    """Every native (VS Code/terminal) session's id, project and cwd, for
+    native._heal_outside."""
+    with closing(_connect()) as c:
+        cur = c.execute("SELECT id, project, cwd FROM sessions WHERE origin IN ('vscode','terminal')")
+        return [dict(r) for r in cur.fetchall()]
+
+
+def set_native_project(session_id: str, project: str) -> None:
+    """Relabel a native row's project (native._heal_outside); a bridge-run row is never touched."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE sessions SET project=? WHERE id=? AND origin IN ('vscode','terminal')",
+                  (project, session_id))
+
+
+def remap_projects(fix) -> int:
+    """Rewrite every session row's project key through fix(key) (bridge/rebase.py,
+    when BASE_PATH moved). Returns how many rows changed."""
+    with closing(_connect()) as c:
+        keys = [r["project"] for r in c.execute("SELECT DISTINCT project FROM sessions")]
+        n = 0
+        for k in keys:
+            to = fix(k)
+            if to != k:
+                n += c.execute("UPDATE sessions SET project=? WHERE project=?", (to, k)).rowcount
+        return n
+
+
 def list_sessions(chat_id: int, project: str, include_archived: bool = False,
                   max_age_secs: float | None = LIST_MAX_AGE_SECS) -> list[dict]:
     # A helper (bridge/channel.py) lists under its chat, never as a chat of its own.

@@ -283,7 +283,7 @@ before it changes anything, and a second pass only asks for what's still missing
    `/newbot` → paste the token. Setup checks the token against Telegram and
    prints your bot's `t.me` link, so a typo fails here instead of at first run.
    A new token also gets the mystical logo set as the bot's profile picture.
-2. **Projects root.** The folder your repos live in (default `~/projects`).
+2. **Projects root.** The folder Mystical finds your repos under (default: your home folder, so it sees every repo you have; pick a narrower one to limit it). Change it later and your sessions, project settings and workspaces follow (`bridge/rebase.py`).
 3. **Permission posture.** Whether sessions you start from the dashboard or phone
    ask before running commands (default) or run with full autonomy. There is no
    silent default: it decides what Claude may do on your machine unwatched.
