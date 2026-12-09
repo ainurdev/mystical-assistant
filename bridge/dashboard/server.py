@@ -2497,7 +2497,7 @@ class Handler(BaseHTTPRequestHandler):
             # A window switched workspace, or the switch's look changed.
             try:
                 return self._json(workspaces.set_prefs(body.get("last"), body.get("display"),
-                                                       body.get("snoozed")))
+                                                       body.get("snoozed"), body.get("declined")))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
         if path == "/local/workspaces":

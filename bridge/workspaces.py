@@ -49,6 +49,8 @@ and sorting the sidebar needs nothing of it.
 
 `snoozed`: the top folders the Sort your folders card was put off with
 (bridge/folderscan.py); it comes back when one appears that isn't among them.
+`declined`: its NO THANKS, for good on this machine: the card never offers itself
+again, and Settings ▸ Workspaces' SORT FOLDERS still opens it by hand.
 """
 
 import base64
@@ -117,7 +119,7 @@ def _shown(d: dict) -> dict:
                if isinstance(r, dict) and isinstance(r.get("path"), str) and r.get("ws") in ids | {HIDDEN}]
     snoozed = [p for p in d.get("snoozed") or [] if isinstance(p, str)]
     return {"workspaces": out, "assign": assign, "folders": folders, "snoozed": snoozed,
-            "last": last, "display": display}
+            "declined": bool(d.get("declined")), "last": last, "display": display}
 
 
 def _folder(path) -> str:
@@ -234,7 +236,7 @@ def row_workspace(row: dict, d: "dict | None" = None) -> str:
     return resolve(key, project_folder(key, row.get("cwd")), d)
 
 
-def set_prefs(last=None, display=None, snoozed=None) -> dict:
+def set_prefs(last=None, display=None, snoozed=None, declined=None) -> dict:
     """The last workspace picked, how the switch draws, and the top folders the
     Sort your folders card was put off with. Any may be left out. An unknown
     workspace or display is refused, so a stale window can't point every other
@@ -253,6 +255,10 @@ def set_prefs(last=None, display=None, snoozed=None) -> dict:
             if not isinstance(snoozed, list) or not all(isinstance(p, str) for p in snoozed):
                 raise ValueError("snoozed must be a list of folders")
             d["snoozed"] = list(dict.fromkeys(p for p in snoozed if p))[:FOLDERS_MAX]
+        if declined is not None:
+            if not isinstance(declined, bool):
+                raise ValueError("declined must be true or false")
+            d["declined"] = declined
         _save(d)
         return _shown(d)
 

@@ -9,7 +9,8 @@ import { saveWorkspaces, setWorkspacePrefs, useWorkspaces } from "../../lib/work
  *  workspace (lib/sortfolders). One answer per top folder places everything inside it,
  *  repos added later included; a row inside can be sent elsewhere as an exception.
  *  SAVE writes the rules in one POST; LATER snoozes the card until a top folder turns
- *  up that wasn't on it. The bridge decides from the rules (bridge/workspaces.resolve),
+ *  up that wasn't on it; NO THANKS turns it off on this machine for good (`declined`:
+ *  a new worktree folder or a scratch dir brought LATER's card back every few days). The bridge decides from the rules (bridge/workspaces.resolve),
  *  so what this saves is what the sidebar shows.
  *
  *  `open`: shown by Settings ▸ Workspaces' SORT FOLDERS whatever the snooze says.
@@ -37,7 +38,7 @@ export function SortFolders({ open, onClose }: { open?: boolean; onClose?: () =>
     api.discoverFolders<Discovery>().then((d) => { if (live) setFound(d); }).catch(() => {});
     return () => { live = false; };
   }, [open]);
-  const wanted = !!found && found.tops.length > 0 && (open || (found.unplaced > 0 && !found.snoozed_hit));
+  const wanted = !!found && found.tops.length > 0 && (open || (!set?.declined && found.unplaced > 0 && !found.snoozed_hit));
   useEffect(() => { if (found && set) setRows(propose(found, set)); }, [found, set]);
   const targets = useMemo(() => {
     const news = [...new Set(rows.flatMap((r) => [r, ...r.children]).map((r) => r.target).filter((t) => t.startsWith("new:")))];
@@ -68,6 +69,10 @@ export function SortFolders({ open, onClose }: { open?: boolean; onClose?: () =>
       close();
     } catch (e) { setErr(e instanceof Error ? e.message : "couldn't save"); }
     finally { setBusy(false); }
+  }
+  async function decline() {
+    try { await setWorkspacePrefs({ declined: true }); } catch { /* shown again next time */ }
+    close();
   }
   async function later() {
     try { await setWorkspacePrefs({ snoozed: found!.tops.map((t) => t.path) }); } catch { /* shown again next time */ }
@@ -123,7 +128,11 @@ export function SortFolders({ open, onClose }: { open?: boolean; onClose?: () =>
           })}
         </div>
         {err && <div style={{ padding: "0 18px", fontSize: "var(--t11)", color: "var(--err)" }}>{err}</div>}
-        <div style={{ padding: "12px 18px 16px", display: "flex", justifyContent: "flex-end", gap: 9 }}>
+        <div style={{ padding: "12px 18px 16px", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 9 }}>
+          {!open && (
+            <button className="act-alt neutral caps" style={{ marginRight: "auto" }} onClick={() => void decline()}
+              title="Don't suggest sorting folders on this machine again. Settings ▸ Workspaces ▸ Sort folders still opens it.">No thanks</button>
+          )}
           <button className="act-alt neutral caps" onClick={() => void later()}>Later</button>
           <button className="act-pri caps" disabled={busy} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
         </div>

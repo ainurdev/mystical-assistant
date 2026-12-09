@@ -516,7 +516,7 @@ export interface FolderRule { path: string; ws: string }
  *  are missing from an older bridge's answer. */
 export interface WorkspaceSet {
   workspaces: Workspace[]; assign: Record<string, string>; folders?: FolderRule[];
-  projects?: Record<string, string>; snoozed?: string[]; last: string; display: WorkspaceDisplay;
+  projects?: Record<string, string>; snoozed?: string[]; declined?: boolean; last: string; display: WorkspaceDisplay;
 }
 /** Where a workspace's picture is served; named by its hash, like a logo. */
 /** A picture or logo named "@<node>:<name>" is another machine's (lib/surfaces setRemoteProjects,
@@ -2597,7 +2597,7 @@ export const api = {
       method: "POST",
       body: { ...ctx, ...patch },
     }),
-  workspacePrefs: (body: { last?: string; display?: WorkspaceDisplay; snoozed?: string[] }) =>
+  workspacePrefs: (body: { last?: string; display?: WorkspaceDisplay; snoozed?: string[]; declined?: boolean }) =>
     req<WorkspaceSet>("/local/workspaces/prefs", { method: "POST", body }),
   /** Every project with sessions, under its top folder (bridge/folderscan.discover):
    *  the Sort your folders card. An older bridge 404s: no card. */
