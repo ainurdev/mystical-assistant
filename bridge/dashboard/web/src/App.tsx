@@ -141,7 +141,7 @@ import { setLightboxSend } from "./components/ImageLightbox";
 import type { ProjectGroup } from "./components/hud/ProjectsPanel";
 import { FilesPanel, requestFileFind } from "./components/hud/FilesPanel";
 import { TerminalsPanel, termTitle } from "./components/hud/TerminalsPanel";
-import { goneTerms, shortWhere, termMachines } from "./lib/termtabs";
+import { goneTerms, projectOn, shortWhere, termMachines } from "./lib/termtabs";
 import { BranchesPanel, branchMenu, type BranchView } from "./components/hud/BranchesPanel";
 import { useAutoClean, useBranches } from "./components/hud/useBranches";
 import { branchActivity, branchTree, landable, shownRows } from "./lib/branchrows";
@@ -1168,6 +1168,20 @@ export function App() {
     if (jump?.line || jump?.mode) setPaneJumps((j) => ({ ...j, [id]: { ...jump, n: (j[id]?.n ?? 0) + 1 } }));
     toChat();
     setPane(id);
+  }
+  /** Ctrl+`: a new terminal in the open chat's working tree (its worktree's branch when it has
+   *  one, the way TERMINALS' NEW TERMINAL places one), on the chat's machine, as a split below
+   *  the pane you're in. No project: one in the home folder. No tab on screen: a tab of its own. */
+  async function openTermBelow() {
+    const key = sessionProject;
+    const node = (key ? splitRemoteKey(key)?.node : null) ?? "";
+    const project = projectOn(node, key, mergedProjects);
+    const where = project ? { project, ...(!node && sessionBranch ? { branch: sessionBranch } : {}) } : { home: true as const };
+    try {
+      const t = await api.openTerminal(node, where);
+      if (t.error || !t.id) { notify("error", t.error || "Couldn't open a terminal."); return; }
+      openItemSplit({ kind: "term", node, id: t.id }, "bottom", undefined, t.shell || "terminal");
+    } catch (e) { notify("error", `Couldn't open a terminal: ${(e as Error).message}`); }
   }
   /** Open an item as a pane of the tab on screen, on `side` of the pane `target` (the one you're in,
    *  by default). One already open elsewhere, in its own tab or a split, moves here (lib/splits
@@ -2305,7 +2319,8 @@ export function App() {
         if (!leavePending()) return;
         e.preventDefault();
         void confirmLeave().then((ok) => ok && location.reload());
-      } else if (e.ctrlKey && !e.metaKey && e.key === "`") {
+      } else if (e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && e.code === "Backquote") {
+        // The project window's terminal drawer (Ctrl+` is a new terminal below, shortcutKeys).
         const rel = selected?.project ?? activeProject;
         if (!analyzeProject && rel) { e.preventDefault(); openAnalyze(rel, undefined, "terminal"); }
       } else if (e.key === "Escape") {
@@ -2343,6 +2358,9 @@ export function App() {
       return act(() => { setPaletteOpen(false); setSheetOpen((v) => !v); });
     }
     if (covered()) return;
+    // A new terminal in this chat's checkout, as a split below the pane you're in (openTermBelow).
+    // Taken here, in the capture phase, so a terminal you're typing in opens another too.
+    if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "Backquote") return act(() => void openTermBelow());
     if (pressed(c, SHORTCUTS.needs.keys)) return act(jumpToNeeds);
     // The tab keys (lib/maintabs): the app windows get them; a browser tab keeps them.
     const go = (id: string | null) => { if (id) showTab(id); };

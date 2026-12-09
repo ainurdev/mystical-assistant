@@ -89,3 +89,6 @@ ok(termLets(key("KeyW", "w", { meta: true }), true) && termLets(key("KeyK", "k",
 ok(!termLets(key("KeyW", "w", { ctrl: true }), true) && !termLets(key("KeyT", "T", { ctrl: true, shift: true }), true),
   "and Control is the shell's there, ⌃⇧T included");
 ok(termLets(key("Tab", "Tab", { ctrl: true }), true), "⌃Tab still switches tabs on a Mac");
+ok(termLets(key("Backquote", "`", { ctrl: true }), false) && termLets(key("Backquote", "`", { ctrl: true }), true),
+  "Ctrl+` opens another terminal below, from inside one too");
+ok(!termLets(key("Backquote", "~", { ctrl: true, shift: true }), false), "Ctrl+Shift+` stays the shell's in a terminal");
