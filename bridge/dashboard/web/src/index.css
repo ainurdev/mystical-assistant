@@ -9679,6 +9679,18 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
   border-radius: var(--f-rad-s, 0); cursor: pointer; opacity: .6; }
 .sp-title:hover .sp-x, .sp-title[data-focus] .sp-x { opacity: 1; }
 .sp-x:hover { color: var(--txh); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+/* a pane holding tabs (the files pane): its tabs in the title bar, the one it shows lit */
+.sp-title:has(.sp-tabs) { padding: 0; }
+.sp-tabs { flex: 1; min-width: 0; height: 100%; display: flex; align-items: stretch; overflow-x: auto; scrollbar-width: none; }
+.sp-tabs::-webkit-scrollbar { display: none; }
+.sp-tab { flex: 0 1 auto; min-width: 64px; max-width: 200px; display: flex; align-items: center; gap: 5px; padding: 0 2px 0 8px;
+  box-shadow: inset -1px 0 0 var(--mt-line); color: var(--txd); cursor: pointer; }
+.sp-tab:hover { color: var(--txb); background: color-mix(in srgb, var(--acc) 5%, transparent); }
+.sp-tab[data-on] { color: var(--txb); background: color-mix(in srgb, var(--acc) 9%, transparent); }
+.sp-title[data-focus] .sp-tab[data-on] { box-shadow: inset 0 2px 0 var(--acc), inset -1px 0 0 var(--mt-line); }
+.sp-tab .sp-x { width: 18px; height: 18px; opacity: 0; }
+.sp-tab:hover .sp-x, .sp-tab[data-on] .sp-x { opacity: 1; }
+.sp-title[data-focus] .sp-tab:not([data-on]) .sp-ic { color: var(--txm); }
 /* folded in a row: the pane is a thin column, its name running down it */
 .sp-title[data-tall] { flex-direction: column; padding: 6px 0; gap: 8px; }
 .sp-title[data-tall] .sp-name { writing-mode: vertical-rl; flex: 1; }

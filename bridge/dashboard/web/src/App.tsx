@@ -158,7 +158,7 @@ import { SyncCard } from "./components/SyncCard";
 import { OPEN_ITEM, fileLabel, isItem, itemId, itemOf, type Item, type OpenItem } from "./lib/itemtabs";
 import type { ItemView, SplitDrop } from "./components/hud/TabStrip";
 import { ITEM_DRAG, dragId, dragSays, type ItemDrag } from "./lib/itemdrag";
-import { placePane, joinable, titleHeight, closePane, detachPane, evenPair, has as inTree, hit, hostOf, layout, leaves, move as moveLeaf, remove as removeLeaf, resize as resizeSplit, setTree, splitTab, toggleFold, treeOf, type Node as SplitNode, type Rect, type Side } from "./lib/splits";
+import { placePane, joinable, titleHeight, closePane, detachPane, evenPair, has as inTree, hit, hostOf, layout, leaves, activate as activateTab, afterClose, openDocked, paneOf, move as moveLeaf, remove as removeLeaf, resize as resizeSplit, setTree, splitTab, toggleFold, treeOf, type Node as SplitNode, type Rect, type Side } from "./lib/splits";
 import { SplitFrame, type PaneLabel } from "./components/hud/SplitFrame";
 import { ChatPane, type PaneChat } from "./components/hud/ChatPane";
 import { ProjectTile } from "./components/ui/ProjectTile";
@@ -1164,7 +1164,12 @@ export function App() {
   function openItem(item: Item, jump?: { line?: number; mode?: "changes" }, label?: string) {
     const id = itemId(item);
     nameItem(id, label || (item.kind === "doc" ? item.name : undefined));
-    if (!hostOf(tabsNow().tabs, id)) changeTabs((t) => openShown(t, id, true, openTabId));
+    const host = openTabId;
+    if (hostOf(tabsNow().tabs, id)) bringForward(id);
+    // A file (FILES, CHANGES, a path in the chat) opens in the tab on screen's files pane: a
+    // split on the right the first time, a tab of that pane after (lib/splits openDocked).
+    else if (item.kind === "file" && host) changeTabs((t) => setTree(t, host, (n) => openDocked(n, id)));
+    else changeTabs((t) => openShown(t, id, true, openTabId));
     if (jump?.line || jump?.mode) setPaneJumps((j) => ({ ...j, [id]: { ...jump, n: (j[id]?.n ?? 0) + 1 } }));
     toChat();
     setPane(id);
@@ -1291,7 +1296,15 @@ export function App() {
     wantCaret.current = false;
     window.dispatchEvent(new Event("ask:focus"));
   }, [sessionId]);
+  /** A tab behind others in its pane (lib/splits `tabs`), brought to the front of it. */
+  function bringForward(id: string) {
+    const host = hostOf(tabsNow().tabs, id);
+    if (!host?.split) return;
+    const p = paneOf(treeOf(host), id);
+    if (p && p.id !== id) changeTabs((t) => setTree(t, host.session, (n) => activateTab(n, id)));
+  }
   function showLeaf(id: string) {
+    bringForward(id);
     toChat();
     if (isItem(id)) { setPane(id); return; }
     setPane(null);
@@ -1326,8 +1339,9 @@ export function App() {
     if (!host) return;
     const rest = host.split ? leaves(removeLeaf(treeOf(host), id)) : [];
     if (!rest.length) { closeMainTab(host.session, now); return; }
+    const next = afterClose(treeOf(host), id);
     changeTabs((t) => closePane(t, host.session, id));
-    if (focusLeaf === id) showLeaf(rest[0]);
+    if (focusLeaf === id) showLeaf(next ?? rest[0]);
   }
   /** × on a pane: out of its tab (the last pane closes the tab). The pane you were in going, the next one takes over. */
   function closeLeaf(id: string) {
@@ -1335,15 +1349,17 @@ export function App() {
     if (!host) return;
     const rest = host.split ? leaves(removeLeaf(treeOf(host), id)) : [];
     if (!rest.length) return closeMainTab(host.session);
+    // Its pane's next tab takes over there (lib/splits afterClose), else the next pane.
+    const next = afterClose(treeOf(host), id);
     changeTabs((t) => closePane(t, host.session, id));
-    if (focusLeaf === id) showLeaf(rest[0]);
+    if (focusLeaf === id) showLeaf(next ?? rest[0]);
   }
   /** A tab dragged down off the strip into the Main area: it splits the tab on screen there. */
   const dropHit = (x: number, y: number, dragged: string) => {
     const el = stageRef.current;
     if (!el || !openTabId || dragged === openTabId) return null;
     const r = el.getBoundingClientRect();
-    const lone = { id: openTabId, x: 0, y: 0, w: r.width, h: r.height, folded: false, dir: null };
+    const lone = { id: openTabId, x: 0, y: 0, w: r.width, h: r.height, folded: false, dir: null, tabs: [openTabId], dock: false };
     return hit(lay?.panes ?? [lone], x - r.left, y - r.top);
   };
   const splitDrop: SplitDrop = {
