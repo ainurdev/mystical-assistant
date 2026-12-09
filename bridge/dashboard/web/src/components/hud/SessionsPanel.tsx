@@ -29,6 +29,8 @@ import { DeviceTile } from "../DeviceRunPlate";
 import type { ProjectGroup } from "./ProjectsPanel";
 import { RivendellQueue } from "./RivendellQueue";
 import { NewSessionPop } from "./NewSessionPop";
+import { SearchSuggest, useSuggestions, type Suggestion } from "./SearchSuggest";
+import { chatMatches, projectHay, stepPick } from "../../lib/sidesearch";
 import { Spinner } from "../ui";
 import { keyAttrs, SHORTCUTS } from "../../lib/shortcuts";
 import { BUSY_NOW, resolve, rowView, SV, type LaneKey, type PromptFlag, type StateView, type TicketCount } from "../../lib/lanes";
@@ -696,6 +698,10 @@ export function SessionsPanel(props: Props) {
   // on scroll too, and those must not — hence a flag, not an always-on entrance.
   const [fresh, setFresh] = useState(true);
   const [sessionQ, setSessionQ] = useState("");
+  // The suggestions under the search box (SearchSuggest): shown while it has focus and text,
+  // shut by Esc or a pick until you type again.
+  const [sugOpen, setSugOpen] = useState(false);
+  const [sugAt, setSugAt] = useState(-1);
   // One hover key for every small control — the rows manage their own.
   const [hov, setHov] = useState("");
   // Folded: the project whose rows hang beside its tile, and where its tile sits.
@@ -771,6 +777,19 @@ export function SessionsPanel(props: Props) {
   const branchFor = (s: SessionBrief) => s.branch || branchOf.get(s.project) || "";
 
   const sq = sessionQ.trim().toLowerCase();
+  // A project's name, key and folder (lib/sidesearch): typing any of them finds the project
+  // and lists its chats.
+  const hayOf = new Map(groups.map((g) => [g.rel, projectHay(g.name, g.rel, pathOf?.(g.rel))]));
+  const projHay = (s: SessionBrief) => hayOf.get(jobGroup(s)) ?? hayOf.get(s.project) ?? projectHay("", s.project);
+  const groupHit = (g: ProjectGroup) => !!sq && (hayOf.get(g.rel) ?? "").includes(sq);
+  const nameOfRel = useCallback((rel: string) => groups.find((g) => g.rel === rel)?.name ?? projectName(rel), [groups]);
+  const sug = useSuggestions(sessionQ, sugOpen, groups, sessions, pathOf, nameOfRel);
+  const pickSug = (x: Suggestion) => {
+    setSugOpen(false);
+    setSugAt(-1);
+    if (x.k === "project") setSessionQ(x.g.name);
+    else onSelectSession(x.s);
+  };
   // A turn the bridge holds is a touch happening now: its row goes over the ones
   // at rest, so a session at work never sits under one that finished, and it
   // rejoins them when the turn ends. Not native "working": it lasts
@@ -787,7 +806,7 @@ export function SessionsPanel(props: Props) {
   // its project's rows alike — and the search applied here reaches every mode
   // from one place.
   const sorted = [...sessions]
-    .filter((s) => !sq || `${s.title ?? ""} ${branchFor(s)}`.toLowerCase().includes(sq))
+    .filter((s) => chatMatches(sq, s.title, branchFor(s), projHay(s)))
     .sort((a, b) => {
       const x = rankOf(a), y = rankOf(b);
       return Number(stars.has(b.id)) - Number(stars.has(a.id)) || Number(y.busy) - Number(x.busy) || y.asked - x.asked;
@@ -933,7 +952,8 @@ export function SessionsPanel(props: Props) {
   const tree = mode !== "projects" ? [] : ps.flatMap((g) => {
     if (drilled && !open.has(g.rel)) return [];
     const f = rowsOf(g);
-    if (sq && f.length === 0) return [];
+    // A head whose name or folder matches stays, chats or none: it is what was searched for.
+    if (sq && f.length === 0 && !groupHit(g)) return [];
     // Nothing to show is nothing to expand — an empty project is collapsed,
     // whatever the header was last clicked to.
     const isShut = !f.length || (shut.has(g.rel) && !sq);
@@ -1237,12 +1257,35 @@ export function SessionsPanel(props: Props) {
             </svg>
             <input
               ref={searchRef}
-              value={sessionQ} onChange={(e) => setSessionQ(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Escape") { setSessionQ(""); e.currentTarget.blur(); } }}
-              placeholder="Search title or branch"
+              value={sessionQ} onChange={(e) => { setSessionQ(e.target.value); setSugOpen(true); setSugAt(-1); }}
+              onFocus={() => setSugOpen(true)} onBlur={() => { setSugOpen(false); setSugAt(-1); }}
+              onKeyDown={(e) => {
+                const shown = sugOpen && !!sessionQ.trim();
+                if (e.key === "Escape") {
+                  // First Esc shuts the suggestions, the next clears the box.
+                  if (shown && sug.items.length) { setSugOpen(false); setSugAt(-1); return; }
+                  setSessionQ(""); e.currentTarget.blur(); return;
+                }
+                if (!shown || !sug.items.length) return;
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSugAt((a) => stepPick(a, sug.items.length, e.key === "ArrowDown" ? 1 : -1));
+                } else if (e.key === "Enter" && sugAt >= 0 && sug.items[sugAt]) {
+                  e.preventDefault();
+                  pickSug(sug.items[sugAt]);
+                } else if (e.key === "Tab" && !e.shiftKey) {
+                  // Complete to the highlighted row (the first, with none): a project's name, a chat's title.
+                  const x = sug.items[Math.max(0, sugAt)];
+                  if (x && x.k !== "said") { e.preventDefault(); setSessionQ(x.label); setSugAt(-1); }
+                }
+              }}
+              role="combobox" aria-expanded={sugOpen && !!sessionQ.trim()} aria-autocomplete="list"
+              aria-activedescendant={sugAt >= 0 ? `sug-${sugAt}` : undefined}
+              placeholder="Search chats, projects, transcripts"
               style={{ flex: 1, minWidth: 0, height: "100%", border: 0, outline: "none", background: "transparent", fontFamily: "'JetBrains Mono',monospace", fontSize: "var(--t115)", color: "var(--txb)" }}
             />
             <span title="Press / to jump here" style={{ flex: "none", fontSize: "var(--t9)", color: "var(--txl)" }}>/</span>
+            {sugOpen && !!sessionQ.trim() && <SearchSuggest sug={sug} at={sugAt} onHover={setSugAt} onPick={pickSug} />}
             {/* Job rows print no project, branch or worktree and never list agents, so PLUGINS has no row details to pick,
                 and it lists every job and share whatever the filter says. */}
             {mode !== "plugins" && <span style={{ flex: "none", width: 1, height: 14, background: "color-mix(in srgb, var(--acc) 10%, transparent)" }} />}
