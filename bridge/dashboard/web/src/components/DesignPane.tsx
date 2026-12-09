@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AppWindow, Columns2, RotateCw, Eraser, MessageSquare, Monitor, MousePointer2, Pencil, Smartphone, SlidersHorizontal, SquareArrowOutUpRight, Tablet, X } from "lucide-react";
+import { AppWindow, Columns2, Maximize2, RotateCw, Eraser, MessageSquare, Monitor, MousePointer2, Pencil, Smartphone, SlidersHorizontal, SquareArrowOutUpRight, Tablet, X } from "lucide-react";
 import { openItemTab } from "../lib/itemtabs";
 import {
   ASPECTS, SCRIPT, commentsMessage, critiqueMessage, frameDoc, remixMessage,
@@ -338,6 +338,14 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
     <section className="dg" aria-label="Design">
       <header className="dg-bar">
         <button type="button" className="dg-btn dg-close" title={inTab ? "Close this tab" : "Back to the chat"} onClick={onClose}><X size={15} aria-hidden /><span>Close</span></button>
+        {inTab ? (
+          // The board beside the chat with nothing else on screen (App's design view): the side
+          // panels step aside. This tab closes; that view's Tab button brings it back as one.
+          <button type="button" className="dg-btn" title="Focus: the board beside the chat, the side panels out of the way"
+            aria-label="Focus" onClick={() => { window.dispatchEvent(new CustomEvent("mystical:design", { detail: { board: boardId } })); onClose(); }}>
+            <Maximize2 size={14} aria-hidden /><span>Focus</span>
+          </button>
+        ) : null}
         {!inTab && session ? (
           <button type="button" className="dg-btn" title="Open this board in a tab of its own, beside the chat's: it keeps its page, comments and place while you switch away"
             aria-label="Open in a tab" onClick={() => { openItemTab({ kind: "design", session, board: boardId }, meta?.title); onClose(); }}>
@@ -555,6 +563,13 @@ function Editor({ editing, onDone, onDrop }: { editing: Editing; onDone: (text: 
   );
 }
 
+/** A board opens as a tab of the files pane beside the chat (App openItem docks it there). With
+ *  no chat to tie it to, the design view takes it, as before. */
+const openBoard = (session: string | null | undefined, board: string, title?: string) => {
+  if (session) openItemTab({ kind: "design", session, board }, title);
+  else window.dispatchEvent(new CustomEvent("mystical:design", { detail: { board } }));
+};
+
 /** A board in the chat: the button that opens it. */
 export function DesignCard({ board, title, pages }: { board: string; title: string; pages: string[] }) {
   const session = useRefSession();
@@ -564,9 +579,8 @@ export function DesignCard({ board, title, pages }: { board: string; title: stri
         <b>{title}</b>
         <small>{pages.length > 1 ? `${pages.length} pages: ${pages.join(", ")}` : pages[0]}</small>
       </div>
-      {session ? <button type="button" className="dg-btn" title="Open the board in a Main-area tab of its own"
-        onClick={() => openItemTab({ kind: "design", session, board }, title)}><SquareArrowOutUpRight size={13} aria-hidden /><span>Open in tab</span></button> : null}
-      <button type="button" className="dg-send" onClick={() => window.dispatchEvent(new CustomEvent("mystical:design", { detail: { board } }))}>Preview design</button>
+      {/* Into the files pane beside the chat, as a tab (App openItem); its header's Focus gives it the whole window. */}
+      <button type="button" className="dg-send" onClick={() => openBoard(session, board, title)}>Preview design</button>
     </div>
   );
 }
@@ -615,7 +629,7 @@ export function DesignBoards({ onAsk, view }: { onAsk?: (text: string) => void; 
     <DesignSystem onAsk={onAsk} view={view} />
     <h4 className="dg-boards-h">Designs</h4>
     <div className="dg-boards">
-      <form className="dg-open" onSubmit={(e) => { e.preventDefault(); if (session && address.trim()) void designCall<{ board: string }>(session, "design-url", { url: address }).then((r) => { setAddress(""); load(); window.dispatchEvent(new CustomEvent("mystical:design", { detail: { board: r.board } })); }, (err) => setBad(err instanceof Error ? err.message : "Couldn't open it.")); }}>
+      <form className="dg-open" onSubmit={(e) => { e.preventDefault(); if (session && address.trim()) void designCall<{ board: string }>(session, "design-url", { url: address }).then((r) => { setAddress(""); load(); openBoard(session, r.board); }, (err) => setBad(err instanceof Error ? err.message : "Couldn't open it.")); }}>
         <input value={address} placeholder="Open an address to point at" aria-label="Open an address" spellCheck={false} onChange={(e) => { setAddress(e.target.value); setBad(""); }} />
         <button type="submit" className="dg-btn" disabled={!address.trim()}>Open</button>
       </form>
@@ -627,7 +641,7 @@ export function DesignBoards({ onAsk, view }: { onAsk?: (text: string) => void; 
             <b>{b.title}</b>
             <small>{b.pages.length} {b.pages.length === 1 ? "page" : "pages"}{b.open ? `, ${b.open} unsent` : ""}</small>
           </div>
-          <button type="button" className="dg-btn" onClick={() => window.dispatchEvent(new CustomEvent("mystical:design", { detail: { board: b.id } }))}>Open</button>
+          <button type="button" className="dg-btn" onClick={() => openBoard(session, b.id, b.title)}>Open</button>
           {confirm === b.id ? (
             <button type="button" className="dg-btn dg-danger" onClick={() => { setConfirm(""); void designCall(session ?? "", "design-delete", { board: b.id }).then(load); }}>Really delete</button>
           ) : <button type="button" className="dg-btn" onClick={() => setConfirm(b.id)}>Delete</button>}

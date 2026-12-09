@@ -731,8 +731,11 @@ export function Transcript({
           return el ? domRows(el).find((r) => r.key === turnId)?.start ?? null : null;
         const i = rowIndex(turnId);
         if (i < 0) return null;
-        const off = virtualizer.getOffsetForIndex(i, "start");
-        return off ? off[0] : null;
+        // The row's own start, the frame anchor() reads. getOffsetForIndex takes off
+        // scrollPaddingStart (it's a jump's aim), so a restore landed 24px higher on
+        // every switch away and back.
+        virtualizer.getTotalSize();
+        return virtualizer.measurementsCache[i]?.start ?? null;
       },
       anchor: () => {
         const el = scrollRef?.current;

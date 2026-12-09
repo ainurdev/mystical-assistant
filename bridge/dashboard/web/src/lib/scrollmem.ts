@@ -68,3 +68,14 @@ export function remember(id: string, a: Anchor) {
 export function recall(id: string): Anchor | undefined {
   return all()[id];
 }
+
+/** Forget a session's place: it opens on its latest next time (a chat opened
+ *  into a new tab or pane starts at the end, not where an old visit left it). */
+export function forget(id: string) {
+  const s = all();
+  if (!(id in s)) return;
+  const next = { ...s };
+  delete next[id];
+  cache = next;
+  if (!flushT) flushT = window.setTimeout(flush, 300);
+}

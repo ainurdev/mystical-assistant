@@ -96,7 +96,7 @@ import { useSessionStars, useStickyObj, useStickySet } from "./lib/prefs";
 import { SHOW_ALL, shows } from "./lib/sessionfilter";
 import type { Show } from "./lib/sessionfilter";
 import { nearBottom, stickOnResize, stickToBottom } from "./lib/stick";
-import { recall, remember, type Anchor } from "./lib/scrollmem";
+import { forget, recall, remember, type Anchor } from "./lib/scrollmem";
 import { lastOpen, rememberOpen } from "./lib/lastopen";
 import { branchForSession } from "./lib/issuebranch";
 import { pushFailedDraft } from "./lib/pushfailed";
@@ -966,6 +966,11 @@ export function App() {
     // and the held frame visibly jumps. The landing fetch resets it.
     // Back to where you were reading this session, if we know — otherwise the
     // bottom, which is where a session you've never opened starts.
+    // A chat in no tab or pane yet is opening into a new one: it starts on its latest, not
+    // where a visit days ago left it. Not the boot's reopen (reveal off), whose tab the
+    // strip may not have loaded yet.
+    const parent = sessions.find((s) => s.id === id)?.parent_session;
+    if (reveal && !hostOf(tabsNow().tabs, id) && !(parent && hostOf(tabsNow().tabs, parent))) forget(id);
     const was = recall(id);
     restoreTo.current = was && was !== "bottom" ? was : null;
     window.clearTimeout(restoreT.current);
@@ -1075,7 +1080,9 @@ export function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- briefOf reads sessions, openHelper and tabBriefs
   [mainTabs.strip, sessions, openHelper, booted, tabBriefs]);
   // The item on screen, its own tab or a pane of a split; the tab on screen is the one holding it (lib/splits hostOf).
-  const paneId = pane && hostOf(stripTabs, pane) ? pane : null;
+  // The design view (inDesign) is the chat beside a board: the tab's split and the item it
+  // shows step aside for it, untouched, and are back as they were when the board closes.
+  const paneId = pane && !inDesign && hostOf(stripTabs, pane) ? pane : null;
   const openTabId = hostOf(stripTabs, paneId)?.session ?? hostOf(stripTabs, tabFor)?.session ?? null;
 
   // ---- splits: the tab on screen may hold several panes side by side (lib/splits) ----
@@ -1083,8 +1090,14 @@ export function App() {
   // A bar being dragged: the layout as it stands mid-drag, saved to the tab on release.
   const [liveTree, setLiveTree] = useState<SplitNode | null>(null);
   useEffect(() => { setLiveTree(null); }, [openTabId]);
-  const tree = hostTab?.split ? liveTree ?? treeOf(hostTab) : null;
+  const tree = hostTab?.split && !inDesign ? liveTree ?? treeOf(hostTab) : null;
   const splitIds = tree ? leaves(tree) : [];
+  // Every chat some tab held as of the last render: one a split shows that wasn't among
+  // them just joined it, and opens on its latest (ChatPane `fresh`).
+  const heldBefore = useRef<Set<string> | null>(null);
+  const heldNow = () => new Set(tabsNow().tabs.flatMap((t) => [t.session, ...(t.split ? leaves(treeOf(t)) : [])]));
+  heldBefore.current ??= heldNow();
+  useEffect(() => { heldBefore.current = heldNow(); });
   // The stage under the strip, measured: the panes are laid out in it.
   // Watched from whenever the element mounts, not from App's mount: behind the boot
   // screen the Main area isn't there yet, and a stage never measured lays out nothing.
@@ -1169,7 +1182,9 @@ export function App() {
     // A file (FILES, CHANGES, a path in the chat) opens in the tab on screen's files pane: a
     // split on the right the first time, a tab of that pane after. A terminal (Ctrl+`,
     // TERMINALS) the same way in the terminals pane, along the bottom (lib/splits openDocked).
-    else if ((item.kind === "file" || item.kind === "term") && host)
+    // A design board joins the files pane too, as a tab beside the files (its header's Focus
+    // gives it the whole window: the design view).
+    else if ((item.kind === "file" || item.kind === "term" || item.kind === "design") && host)
       changeTabs((t) => setTree(t, host, (n) => openDocked(n, id, item.kind === "term" ? "terminals" : "files")));
     else changeTabs((t) => openShown(t, id, true, openTabId));
     if (jump?.line || jump?.mode) setPaneJumps((j) => ({ ...j, [id]: { ...jump, n: (j[id]?.n ?? 0) + 1 } }));
@@ -1955,6 +1970,25 @@ export function App() {
     // transcript virtualizer (shouldAdjustScrollPositionOnItemSizeChange in
     // Transcript.tsx) — a row above you re-measuring adjusts scroll there.
     // What remains here is the follow policy: when to stick to the bottom.
+    // Your hand on the scroller: a wheel, a touch, a press (the scrollbar is the scroller's own),
+    // a scrolling key. Only a move of yours stops following the latest. The browser moves the
+    // view by itself too: a chat opening swaps the last one's tall transcript for rows still on
+    // their estimates, the content shrinks, the scroll clamps upward and fires a scroll event.
+    // Read as you scrolling up, that dropped follow, and the rows measuring to their real height
+    // then left the chat wherever the clamp had put it: the top, or anywhere, by the heights.
+    let handAt = 0, pressed = false;
+    const hand = () => { handAt = performance.now(); };
+    const press = () => { pressed = true; hand(); };
+    const lift = () => { if (pressed) { pressed = false; hand(); } };
+    const keyHand = (e: KeyboardEvent) => {
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) hand();
+    };
+    el.addEventListener("wheel", hand, { passive: true });
+    el.addEventListener("touchmove", hand, { passive: true });
+    el.addEventListener("pointerdown", press);
+    window.addEventListener("pointerup", lift);
+    window.addEventListener("keydown", keyHand);
+    const yours = () => pressed || performance.now() - handAt < 600;
     const sync = () => {
       // Keep `prev` fresh through a glide or a restore, or the first flick up
       // afterwards still reads as "scrolled down" against a stale mark.
@@ -1962,7 +1996,8 @@ export function App() {
       // move there must not flip stick or be remembered under the new id.
       if (glideRef.current || restoreTo.current || staleTurns.current) { prev = el.scrollTop; return; }
       if (correctingRef.current) { correctingRef.current = false; prev = el.scrollTop; return; }
-      const stick = stickToBottom(el, prev, stickRef.current);
+      // Not yours: it can re-arm follow by landing on the end (stickOnResize), never drop it.
+      const stick = yours() ? stickToBottom(el, prev, stickRef.current) : stickOnResize(el, stickRef.current);
       prev = el.scrollTop;
       stickRef.current = stick;
       setAtBottom(stick);           // no-op re-render-wise unless it flipped
@@ -2053,6 +2088,11 @@ export function App() {
     el.addEventListener("answer-landed", landed);
     if (stickRef.current) requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
     return () => {
+      el.removeEventListener("wheel", hand);
+      el.removeEventListener("touchmove", hand);
+      el.removeEventListener("pointerdown", press);
+      window.removeEventListener("pointerup", lift);
+      window.removeEventListener("keydown", keyHand);
       el.removeEventListener("scroll", sync);
       el.removeEventListener("click", reading);
       el.removeEventListener("keydown", reading);
@@ -4851,7 +4891,7 @@ export function App() {
                 return at ? (
                   <div key={id} className="mtab-pane" data-kind="chat" data-split="" style={at}
                     onPointerDownCapture={(e) => pressInChatPane(id, e, true)} onClickCapture={(e) => pressInChatPane(id, e, false)}>
-                    <ChatPane id={id} project={b?.project} hud={settings} brief={b} composer={(c) => paneComposer(c, b)} />
+                    <ChatPane id={id} fresh={!heldBefore.current?.has(id)} project={b?.project} hud={settings} brief={b} composer={(c) => paneComposer(c, b)} />
                   </div>
                 ) : null;
               })}
