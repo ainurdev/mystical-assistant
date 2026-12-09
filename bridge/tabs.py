@@ -64,6 +64,7 @@ MAX_TABS = 1000
 MAX_ID = 4096
 ITEM_PREFIXES = ("file:", "doc:", "commit:", "design:", "view:", "image:", "term:")
 MAX_SPLIT = 64 * 1024  # a split tree's JSON, bytes
+MAX_PANE_TABS = 64     # tabs in one pane of a split
 MAX_DEPTH = 12
 
 
@@ -99,13 +100,18 @@ def _version(d: dict) -> int:
 
 
 def _tree_ok(n, depth: int = 0) -> bool:
-    """A tab's split (the dashboard's lib/splits): a leaf {t: "leaf", id, folded?}
-    or a split {t: "split", dir: row|col, kids: [2+ nodes], sizes: [a number each]}."""
+    """A tab's split (the dashboard's lib/splits): a leaf {t: "leaf", id, folded?,
+    tabs?: [ids, id among them], dock?: "files"} or a split {t: "split", dir: row|col,
+    kids: [2+ nodes], sizes: [a number each]}. A leaf's `tabs` is what that pane holds
+    (an editor group), `id` the one it shows."""
     if not isinstance(n, dict) or depth > MAX_DEPTH:
         return False
     if n.get("t") == "leaf":
-        i = n.get("id")
-        return isinstance(i, str) and 0 < len(i) <= MAX_ID and isinstance(n.get("folded", False), bool)
+        i, tabs = n.get("id"), n.get("tabs")
+        return (isinstance(i, str) and 0 < len(i) <= MAX_ID and isinstance(n.get("folded", False), bool)
+                and n.get("dock") in (None, "files")
+                and (tabs is None or (isinstance(tabs, list) and 0 < len(tabs) <= MAX_PANE_TABS and i in tabs
+                                      and all(isinstance(x, str) and 0 < len(x) <= MAX_ID for x in tabs))))
     kids, sizes = n.get("kids"), n.get("sizes")
     return (
         n.get("t") == "split"
@@ -152,7 +158,8 @@ def _check(tabs) -> list:
 
 
 def _leaves(n: dict) -> list:
-    return [n["id"]] if n["t"] == "leaf" else [i for k in n["kids"] for i in _leaves(k)]
+    """Everything a tree holds: every pane's tabs, the ones behind included."""
+    return (n.get("tabs") or [n["id"]]) if n["t"] == "leaf" else [i for k in n["kids"] for i in _leaves(k)]
 
 
 def _cut(n: dict, gone: set):
@@ -160,7 +167,21 @@ def _cut(n: dict, gone: set):
     their neighbours, a split left with one child is that child, a child split the
     same way as its parent joins it. None when nothing is left."""
     if n["t"] == "leaf":
-        return None if n["id"] in gone else n
+        tabs = n.get("tabs") or [n["id"]]
+        keep = [i for i in tabs if i not in gone]
+        if not keep:
+            return None
+        if keep == tabs:
+            return n
+        at = tabs.index(n["id"])
+        # The tab it showed gone: the next one still there, else the nearest before it (lib/splits remove).
+        after = [i for i in tabs[at + 1:] if i in keep]
+        shown = n["id"] if n["id"] in keep else (after[0] if after else keep[-1])
+        out = {k: v for k, v in n.items() if k != "tabs"}
+        out["id"] = shown
+        if len(keep) > 1 or n.get("dock"):
+            out["tabs"] = keep
+        return out
     kids, sizes = [], []
     for k, size in zip(n["kids"], n["sizes"]):
         c = _cut(k, gone)
@@ -207,7 +228,7 @@ def _pruned(tabs: list, chat_id: int) -> list:
             continue
         tab = {k: v for k, v in t.items() if k != "split"}
         tab["session"] = name
-        if tree["t"] == "split":
+        if tree["t"] == "split" or len(tree.get("tabs") or []) > 1:
             tab["split"] = tree
         out.append(tab)
     return out

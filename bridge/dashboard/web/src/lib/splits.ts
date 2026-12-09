@@ -9,9 +9,18 @@
  *
  * A drop on a pane splits it on the side nearest the pointer (dropSide): the
  * drop preview and the drop itself both read it, so what you see is what you
- * get. Pure, for splits.check.ts; App and SplitView hold the state. */
+ * get. Pure, for splits.check.ts; App and SplitView hold the state.
+ *
+ * A pane can hold tabs of its own, like a VS Code editor group: `tabs` is everything it
+ * holds, `id` the one it shows. Layout, focus and the panes on screen go by `id`; what a
+ * tab holds (`leaves`) counts every tab, so a file in the background of a pane is still
+ * open, still found (hostOf) and still pruned. Closing a pane's tab shows its neighbour;
+ * the last one closes the pane. A pane with no `tabs` holds just its `id`, as before.
+ *
+ * `dock: "files"` marks the pane files open in (openDocked): the first file opened in a tab
+ * splits it on the right, the next ones are tabs of that pane, whichever pane you're in. */
 
-export type Leaf = { t: "leaf"; id: string; folded?: boolean };
+export type Leaf = { t: "leaf"; id: string; folded?: boolean; tabs?: string[]; dock?: "files" };
 export type Split = { t: "split"; dir: "row" | "col"; kids: Node[]; sizes: number[] };
 export type Node = Leaf | Split;
 export type Side = "left" | "right" | "top" | "bottom";
@@ -21,10 +30,81 @@ export const MIN_SHARE = 0.08;
 
 export const leaf = (id: string): Leaf => ({ t: "leaf", id });
 
-/** Every pane's id, in reading order. */
+/** What a pane holds: its tabs, or just the one thing it shows. */
+export const tabsOf = (l: Leaf): string[] => (l.tabs?.length ? l.tabs : [l.id]);
+const holds = (n: Node, id: string) => n.t === "leaf" && tabsOf(n).includes(id);
+
+/** Everything a tree holds, in reading order: every pane's tabs, the ones behind included. */
 export function leaves(n: Node | null | undefined): string[] {
   if (!n) return [];
-  return n.t === "leaf" ? [n.id] : n.kids.flatMap(leaves);
+  return n.t === "leaf" ? tabsOf(n) : n.kids.flatMap(leaves);
+}
+
+/** What the panes show, one id each, in reading order. */
+export function shown(n: Node | null | undefined): string[] {
+  if (!n) return [];
+  return n.t === "leaf" ? [n.id] : n.kids.flatMap(shown);
+}
+
+/** The pane holding `id`. */
+export function paneOf(n: Node | null | undefined, id: string): Leaf | null {
+  if (!n) return null;
+  if (n.t === "leaf") return holds(n, id) ? n : null;
+  for (const k of n.kids) { const r = paneOf(k, id); if (r) return r; }
+  return null;
+}
+
+/** Every pane, in reading order. */
+const panesOf = (n: Node): Leaf[] => (n.t === "leaf" ? [n] : n.kids.flatMap(panesOf));
+
+/** The tree with the pane holding `id` changed by `f`. */
+function onPane(root: Node, id: string, f: (l: Leaf) => Leaf): Node {
+  const walk = (n: Node): Node => (n.t === "leaf" ? (holds(n, id) ? f(n) : n) : { ...n, kids: n.kids.map(walk) });
+  return walk(root);
+}
+
+/** A pane with these tabs, showing `id`: no `tabs` when it holds one thing and isn't the files pane. */
+function withTabs(l: Leaf, tabs: string[], id: string): Leaf {
+  const { tabs: _t, ...rest } = l;
+  void _t;
+  return tabs.length > 1 || l.dock ? { ...rest, id, tabs } : { ...rest, id };
+}
+
+/** Show `id` in the pane that holds it (a tab behind brought forward). */
+export function activate(root: Node, id: string): Node {
+  return onPane(root, id, (l) => (l.id === id ? l : { ...l, id }));
+}
+
+/** Add `id` as a tab of the pane holding `target`, after the one it shows, and show it. */
+export function addTab(root: Node, target: string, id: string): Node {
+  const base = has(root, id) && !holds(paneOf(root, target) ?? leaf(""), id) ? remove(root, id) ?? root : root;
+  return onPane(base, target, (l) => {
+    const t = tabsOf(l);
+    if (t.includes(id)) return { ...l, id };
+    const at = t.indexOf(l.id) + 1;
+    return withTabs(l, [...t.slice(0, at), id, ...t.slice(at)], id);
+  });
+}
+
+/** Open `id` in the files pane: a tab there when the tree has one, else a new pane on the
+ *  right of everything. Already in the tree: shown where it is. */
+export function openDocked(root: Node | null, id: string): Node {
+  if (!root) return { t: "leaf", id, tabs: [id], dock: "files" };
+  if (has(root, id)) return activate(root, id);
+  const dock = panesOf(root).find((l) => l.dock === "files");
+  if (dock) return addTab(root, dock.id, id);
+  return splitAt(root, "", { t: "leaf", id, tabs: [id], dock: "files" }, "right");
+}
+
+/** Which tab a pane shows once `id` closes in it: the next one, else the one before. null: `id`
+ *  was the pane's only tab, or isn't the one it shows. */
+export function afterClose(root: Node | null, id: string): string | null {
+  const l = paneOf(root, id);
+  if (!l || l.id !== id) return null;
+  const t = tabsOf(l);
+  if (t.length < 2) return null;
+  const i = t.indexOf(id);
+  return t[i + 1] ?? t[i - 1] ?? null;
 }
 
 export const has = (n: Node | null | undefined, id: string) => leaves(n).includes(id);
@@ -56,10 +136,10 @@ export function splitAt(root: Node | null, target: string, id: string | Node, si
   if (!root) return add;
   const place = (n: Node): Node => {
     if (n.t === "leaf") {
-      if (n.id !== target) return n;
+      if (!holds(n, target)) return n;
       return { t: "split", dir, kids: before ? [add, n] : [n, add], sizes: [0.5, 0.5] };
     }
-    const i = n.kids.findIndex((k) => k.t === "leaf" && k.id === target);
+    const i = n.kids.findIndex((k) => holds(k, target));
     if (i >= 0 && n.dir === dir) {
       const kids = [...n.kids], sizes = [...n.sizes];
       const half = sizes[i] / 2;
@@ -78,7 +158,13 @@ export function splitAt(root: Node | null, target: string, id: string | Node, si
 export function remove(root: Node | null, id: string): Node | null {
   if (!root) return null;
   const cut = (n: Node): Node | null => {
-    if (n.t === "leaf") return n.id === id ? null : n;
+    if (n.t === "leaf") {
+      if (!holds(n, id)) return n;
+      const t = tabsOf(n).filter((x) => x !== id);
+      if (!t.length) return null;
+      const i = tabsOf(n).indexOf(id);
+      return withTabs(n, t, n.id !== id ? n.id : t[Math.min(i, t.length - 1)]);
+    }
     const kids: Node[] = [], sizes: number[] = [];
     n.kids.forEach((k, i) => { const c = cut(k); if (c) { kids.push(c); sizes.push(n.sizes[i]); } });
     if (!kids.length) return null;
@@ -99,7 +185,8 @@ export function move(root: Node, id: string, target: string, side: Side): Node {
 export function replace(root: Node, id: string, next: string): Node {
   if (id === next) return root;
   const r = has(root, next) ? remove(root, next) ?? leaf(next) : root;
-  const swap = (n: Node): Node => (n.t === "leaf" ? (n.id === id ? { ...n, id: next } : n) : { ...n, kids: n.kids.map(swap) });
+  const swap = (n: Node): Node => (n.t === "leaf" ? (holds(n, id) ? withTabs(n, tabsOf(n).map((x) => (x === id ? next : x)), n.id === id ? next : n.id) : n)
+    : { ...n, kids: n.kids.map(swap) });
   return swap(r);
 }
 
@@ -137,7 +224,7 @@ export function pathOf(root: Node, id: string): { path: number[]; i: number } | 
     if (n.t !== "split") return null;
     for (let i = 0; i < n.kids.length; i++) {
       const k = n.kids[i];
-      if (k.t === "leaf" && k.id === id) return { path, i };
+      if (holds(k, id)) return { path, i };
       const r = walk(k, [...path, i]);
       if (r) return r;
     }
@@ -193,7 +280,12 @@ export function previewRect(side: Side): { left: number; top: number; width: num
 export function parseTree(v: unknown, depth = 0): Node | null {
   if (!v || typeof v !== "object" || depth > 12) return null;
   const o = v as Record<string, unknown>;
-  if (o.t === "leaf") return typeof o.id === "string" && o.id ? { t: "leaf", id: o.id, ...(o.folded ? { folded: true } : {}) } : null;
+  if (o.t === "leaf") {
+    if (typeof o.id !== "string" || !o.id) return null;
+    const l: Leaf = { t: "leaf", id: o.id, ...(o.folded ? { folded: true } : {}), ...(o.dock === "files" ? { dock: "files" as const } : {}) };
+    const tabs = Array.isArray(o.tabs) ? [...new Set(o.tabs.filter((x): x is string => typeof x === "string" && !!x))] : [];
+    return withTabs(l, tabs.includes(o.id) ? tabs : [...tabs, o.id], o.id);
+  }
   if (o.t !== "split" || (o.dir !== "row" && o.dir !== "col") || !Array.isArray(o.kids) || !Array.isArray(o.sizes)) return null;
   const kids = o.kids.map((k) => parseTree(k, depth + 1));
   if (kids.length < 2 || kids.some((k) => !k) || o.sizes.length !== kids.length || !o.sizes.every((s) => typeof s === "number" && s >= 0)) return null;
@@ -236,8 +328,11 @@ function withTree<X extends T>(t: X, tree: Node | null): X | null {
   const session = ids.includes(t.session) ? t.session : ids[0];
   const { split: _s, ...rest } = t;
   void _s;
-  return (tree.t === "leaf" ? { ...rest, session } : { ...rest, session, split: tree }) as X;
+  return (lone(tree) ? { ...rest, session } : { ...rest, session, split: tree }) as X;
 }
+
+/** A tree that is one pane holding one thing: a plain tab. A lone pane with tabs stays a split. */
+const lone = (n: Node) => n.t === "leaf" && tabsOf(n).length < 2;
 
 /** Drop tab `dragged` (and everything it holds) into tab `host`, beside pane `target` on `side`. */
 export function splitTab<X extends T>(tabs: X[], host: string, target: string, dragged: string, side: Side): X[] {
@@ -320,7 +415,7 @@ export function pruneTab<X extends T>(t: X, live: (id: string) => boolean, canNa
   if (!session) return null;
   const { split: _s, ...rest } = t;
   void _s;
-  return (n.t === "leaf" ? { ...rest, session } : { ...rest, session, split: n }) as X;
+  return (lone(n) ? { ...rest, session } : { ...rest, session, split: n }) as X;
 }
 
 // ---- where everything goes on screen ----
@@ -331,7 +426,7 @@ export const titleHeight = (fontPx: number): number => Math.max(26, Math.round((
 
 export type Rect = { x: number; y: number; w: number; h: number };
 /** A pane's box: its title bar along the top (or, folded in a row, the whole of a thin column). */
-export type PaneAt = Rect & { id: string; folded: boolean; dir: "row" | "col" | null };
+export type PaneAt = Rect & { id: string; folded: boolean; dir: "row" | "col" | null; tabs: string[]; dock: boolean };
 /** The bar between children i and i+1 of the split at `path`: drag it to resize. `len`: that split's length along its axis. */
 export type BarAt = Rect & { path: number[]; i: number; dir: "row" | "col"; len: number };
 
@@ -340,7 +435,7 @@ export type BarAt = Rect & { path: number[]; i: number; dir: "row" | "col"; len:
 export function layout(root: Node, w: number, h: number, title: number, bar: number): { panes: PaneAt[]; bars: BarAt[] } {
   const panes: PaneAt[] = [], bars: BarAt[] = [];
   const walk = (n: Node, r: Rect, path: number[], dir: "row" | "col" | null) => {
-    if (n.t === "leaf") { panes.push({ ...r, id: n.id, folded: !!n.folded, dir }); return; }
+    if (n.t === "leaf") { panes.push({ ...r, id: n.id, folded: !!n.folded, dir, tabs: tabsOf(n), dock: n.dock === "files" }); return; }
     const row = n.dir === "row";
     const L = row ? r.w : r.h;
     const folded = n.kids.map((k) => k.t === "leaf" && !!k.folded);

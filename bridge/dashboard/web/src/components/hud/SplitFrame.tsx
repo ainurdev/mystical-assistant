@@ -13,6 +13,9 @@
  * - A bar drags to resize the two panes on either side, live; it lands in the
  *   tab on release. A double-click shares the two evenly again.
  * - × closes the pane (the last one closes the tab).
+ * - A pane holding tabs (lib/splits `tabs`: the files pane, or anything added as a tab of
+ *   it) draws them in its title bar instead of one name: a press shows that tab, its ×
+ *   closes it (the pane's next tab shows), and a drag moves that one tab like a pane.
  * Pointer events throughout (WebKitGTK carries no HTML5 drag and drop). */
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
@@ -119,10 +122,31 @@ export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onCl
             title={`${l.hint ?? l.name}\nDrag to move · double-click to ${p.folded ? "unfold" : "fold"}`}
             onPointerDown={(e) => startPane(e, p.id)}
             onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest(".sp-x")) onFold(p.id); }}>
-            <span className="sp-ic" aria-hidden>{l.icon}</span>
-            <span className="sp-name">{l.name}</span>
-            <button type="button" className="sp-x" title="Close this pane" aria-label={`Close ${l.name}`}
-              onClick={(e) => { e.stopPropagation(); onClose(p.id); }}><X size={13} strokeWidth={2.2} /></button>
+            {(p.tabs.length > 1 || p.dock) && !tall ? (
+              <div className="sp-tabs" role="tablist" aria-label={p.dock ? "Files" : "Tabs in this pane"}>
+                {p.tabs.map((id) => {
+                  const t = labelOf(id);
+                  return (
+                    <div key={id} className="sp-tab" role="tab" aria-selected={id === p.id} data-on={id === p.id || undefined}
+                      title={`${t.hint ?? t.name}\nDrag to move`}
+                      onPointerDown={(e) => { e.stopPropagation(); startPane(e, id); }}
+                      onAuxClick={(e) => { if (e.button === 1) { e.stopPropagation(); onClose(id); } }}>
+                      <span className="sp-ic" aria-hidden>{t.icon}</span>
+                      <span className="sp-name">{t.name}</span>
+                      <button type="button" className="sp-x" title="Close this tab" aria-label={`Close ${t.name}`}
+                        onClick={(e) => { e.stopPropagation(); onClose(id); }}><X size={12} strokeWidth={2.2} /></button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <>
+                <span className="sp-ic" aria-hidden>{l.icon}</span>
+                <span className="sp-name">{l.name}</span>
+                <button type="button" className="sp-x" title="Close this pane" aria-label={`Close ${l.name}`}
+                  onClick={(e) => { e.stopPropagation(); onClose(p.id); }}><X size={13} strokeWidth={2.2} /></button>
+              </>
+            )}
           </div>
         );
       })}

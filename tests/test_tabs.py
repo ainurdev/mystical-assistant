@@ -214,3 +214,32 @@ def test_a_helper_alone_never_holds_a_tab():
                                  permission_mode=None, member={"name": "h"})["id"]
     got = dpost({"base": dget()["obj"]["version"], "tabs": [tab(helper)]})
     assert got["obj"]["tabs"] == []
+
+
+def test_a_pane_with_tabs_is_kept_and_its_gone_tab_shows_the_next():
+    a, b, c = new(), new(), new()
+    fa, fb = 'file:["/p","","a.py"]', 'file:["/p","","b.py"]'
+    files = {"t": "leaf", "id": b, "tabs": [fa, b, c, fb], "dock": "files"}
+    tree = {"t": "split", "dir": "row", "sizes": [0.5, 0.5], "kids": [{"t": "leaf", "id": a}, files]}
+    dpost({"base": dget()["obj"]["version"], "tabs": [{**tab(a), "split": tree}]})
+    assert dget()["obj"]["tabs"][0]["split"] == tree
+    store.archive(b)       # the tab it showed goes: the next one still there shows
+    got = dget()["obj"]["tabs"][0]["split"]["kids"][1]
+    assert got == {"t": "leaf", "id": c, "tabs": [fa, c, fb], "dock": "files"}
+    store.archive(c)
+    store.archive(a)       # one pane left, holding two files: still a split
+    assert dget()["obj"]["tabs"] == [{"session": fa, "pinned": False,
+                                      "split": {"t": "leaf", "id": fb, "tabs": [fa, fb], "dock": "files"}}]
+
+
+@pytest.mark.parametrize("leaf", [
+    {"t": "leaf", "id": "x", "tabs": ["y"]},              # what it shows isn't among its tabs
+    {"t": "leaf", "id": "x", "tabs": []},
+    {"t": "leaf", "id": "x", "tabs": ["x", 3]},
+    {"t": "leaf", "id": "x", "dock": "sideways"},
+])
+def test_a_broken_pane_of_tabs_is_refused(leaf):
+    a = new()
+    tree = {"t": "split", "dir": "row", "sizes": [0.5, 0.5], "kids": [{"t": "leaf", "id": a}, leaf]}
+    got = dpost({"base": dget()["obj"]["version"], "tabs": [{**tab(a), "split": tree}]})
+    assert got["code"] == 400
