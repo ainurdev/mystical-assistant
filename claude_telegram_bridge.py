@@ -42,6 +42,7 @@ _STARTED = time.monotonic()   # start-up is timed from here (bridge/reports.py p
 import json
 import os
 import signal
+import threading
 import sys
 
 from bridge import dotenv  # noqa: E402  before config: a ⟳ (os.execv) keeps the old environment
@@ -73,13 +74,46 @@ def _setup_miniapp():
               "    (the panel will return 503 until then)")
     miniapp.start()
     proc, url = tunnel.open_panel_tunnel(config.MINIAPP_PORT)
+    threading.Thread(target=_keep_tunnel, name="panel-tunnel", daemon=True).start()
     if not url:
-        print("⚠️  Mini App tunnel failed (is the tunnel client installed?). "
-              "Panel reachable only on localhost.")
+        print("⚠️  Mini App tunnel failed (is the tunnel client installed? is Cloudflare "
+              "reachable?). Retrying every minute; panel on localhost until then.")
         return
     state.miniapp_url = url
     state.miniapp_tunnel_proc = proc
     print(f"Mini App live: {url}")
+
+
+_TUNNEL_CHECK = 60.0
+
+
+def _keep_tunnel():
+    """Bring the panel's tunnel back when it fails at start or its client dies.
+    Before this a failed start left the panel off until the next restart, and
+    Telegram's button on the last run's dead address (ERR_NAME_NOT_RESOLVED on the
+    phone, 2026-12-10). A new address goes on the chats' button at once when this
+    machine answers the bot."""
+    while True:
+        time.sleep(_TUNNEL_CHECK)
+        if state.shutting_down:
+            return
+        proc = state.miniapp_tunnel_proc
+        if proc is not None and proc.poll() is None:
+            continue
+        proc, url = tunnel.open_panel_tunnel(config.MINIAPP_PORT)
+        if not url:
+            continue
+        state.miniapp_tunnel_proc, state.miniapp_url = proc, url
+        print(f"Mini App live again: {url}")
+        if tghold._role == tghold.HOLDING:
+            _panel_buttons()
+
+
+def _panel_buttons():
+    """Every allowed chat's menu button on this machine's Mini App."""
+    for chat in config.ALLOWED_CHAT_IDS:
+        tg("setChatMenuButton", chat_id=chat, menu_button=json.dumps(
+            {"type": "web_app", "text": "🛠 Open Panel", "web_app": {"url": state.miniapp_url}}))
 
 
 def _on_hold(note: str):
@@ -96,10 +130,9 @@ def _on_hold(note: str):
     else:
         print("⚠️  Telegram unreachable — check token/network; "
               "retrying via long-poll.", file=sys.stderr)
+    if state.miniapp_url:
+        _panel_buttons()
     for chat in config.ALLOWED_CHAT_IDS:
-        if state.miniapp_url:
-            tg("setChatMenuButton", chat_id=chat, menu_button=json.dumps(
-                {"type": "web_app", "text": "🛠 Open Panel", "web_app": {"url": state.miniapp_url}}))
         if note:
             send(chat, note)
 

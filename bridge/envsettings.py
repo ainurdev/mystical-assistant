@@ -245,6 +245,11 @@ SETTINGS = (
      "group": "DEV SERVER", "label": "TUNNEL BINARY", "hint": "the tunnel client executable",
      "about": "Bare name resolves on PATH. Set an absolute path if it lives somewhere "
               "a non-login shell won't find."},
+    {"key": "CLOUDFLARED_PROTOCOL", "type": "enum", "live": True, "choices": ("http2", "quic", "auto"),
+     "group": "DEV SERVER", "label": "TUNNEL PROTOCOL", "hint": "how the tunnel reaches Cloudflare",
+     "about": "http2 runs over TCP 443 and gets through networks that drop UDP; quic is "
+              "the client's faster default where UDP works; auto lets the client choose. "
+              "Takes effect when the tunnel next opens."},
 
     # --- uploads ------------------------------------------------------------
     {"key": "UPLOAD_MAX_MB", "type": "int", "live": True, "min": 1, "max": 512, "unit": "MB",
