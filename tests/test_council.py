@@ -236,6 +236,13 @@ def test_a_branch_cut_from_a_release_branch_reads_against_it(tmp_path):
     assert len(council.material(str(c))["commits"]) == 3     # no base: the push base, as before
 
 
+def test_a_base_branch_found_nowhere_is_an_error_not_nothing_to_review(tmp_path):
+    c = _clone(tmp_path)
+    (c / "a.txt").write_text("changed\n")
+    with pytest.raises(RuntimeError, match="base branch release/gone"):
+        council.material(str(c), "release/gone")
+
+
 def test_a_recorded_base_wins_over_the_reflog(tmp_path):
     c = _released(tmp_path)
     assert git.base_branch(str(c), recorded="main")[0] == "main"

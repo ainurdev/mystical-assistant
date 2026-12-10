@@ -328,6 +328,7 @@ def counts(cwd: str, base: str = "") -> "dict | None":
     if rc != 0:
         return None
     head = head.strip()
+    given = base
     cands = [base, f"origin/{base}"] if base else []
     base = ""
     rc, _, _ = git._run(cwd, "rev-parse", "--verify", "-q", "@{upstream}")
@@ -344,6 +345,8 @@ def counts(cwd: str, base: str = "") -> "dict | None":
         if rc == 0 and out.strip():
             base = out.strip()
             break
+    if given and not base:  # a wrong or deleted Base branch must not read as "nothing to review"
+        raise RuntimeError(f"base branch {given} is not here or on origin")
     base = base or head     # shortcut: no base found reviews only uncommitted work
     log = _out(cwd, "log", "--format=%h%x00%s", f"{base}..HEAD")
     commits = [l.split("\0", 1) for l in log.splitlines() if "\0" in l]
