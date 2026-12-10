@@ -121,8 +121,8 @@ final class DashboardWindow: NSWindowController, NSWindowDelegate, WKNavigationD
             load(url)
             return
         }
-        // One missed poll is a restart's first second; two is down.
-        guard bridge.misses >= 2 || !(bridge.status?.answering ?? false) else { return }
+        // A missed poll or two is a restart's first seconds, or a busy machine.
+        guard bridge.misses >= Bridge.downAfter || !(bridge.status?.answering ?? false) else { return }
         cover(bridge.status?.running == true ? .waiting : .stopped)
     }
 
