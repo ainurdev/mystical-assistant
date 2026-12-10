@@ -1682,7 +1682,7 @@ class Worker:
         resp = self._claim("implementation-requests", request_id)
         if resp is None:
             return
-        prompt = resp["prompt"]
+        prompt = resp["prompt"] + _GOLDFISH_NOTE
         slug = resp.get("repositoryFullName") or slug
         with self._notes_lock:                   # implement() may still be filing it
             note = self._notes.pop(request_id, None)
@@ -3482,6 +3482,32 @@ def work_create(path: str, title: str, description: str = "", board: str = "") -
 
 
 _NOTE_HEAD = "\n\n---\nA note from the operator who started this run:\n\n"
+# Goldfish spec review (R1 of .mystical/docs/reports/AI dev workflow benchmark.md): before an
+# implementation run codes, two fresh subagents read only the task's text, as a naive reader
+# and as a design critic, with Google's Elephant-Goldfish personas (bridge/skills/goldfish,
+# read its README). The run is unattended, so nobody answers a question mid-run: what the code
+# settles is settled, the rest is a stated assumption, and both go in the PR description,
+# where the person who merges reads them. It sits before the operator's note, which stays last.
+# shortcut: single-task runs only. A batch (_run_batch_queue) runs Rivendell's step prompts as
+# they are: ten tasks would be ten reviews (~60k tokens each) nobody asked for yet.
+_GOLDFISH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills", "goldfish")
+_GOLDFISH_NOTE = (
+    "\n\n---\nBefore you change any code, give the task above a goldfish review: two fresh "
+    "reviewers that see only its text. Dispatch both in one message as parallel general-purpose "
+    "subagents (Agent tool). Each brief holds the task as written above (its title and description, "
+    "verbatim, not the instructions on how to work) and only this: no repo paths, no plan of yours, "
+    "no hint of what to look for.\n"
+    f"- Comprehension: \"Read {_GOLDFISH_DIR}/comprehension.md; it is your persona. Mode: REVIEW. "
+    "The target document is the text below. Read no other file.\"\n"
+    f"- Design critic: \"Read {_GOLDFISH_DIR}/design_critic.md; it is your persona. Mode: REVIEW. "
+    f"The target document is the text below; the Target Standard is {_GOLDFISH_DIR}/feature-spec-standard.md. "
+    "Read no other file. A missing section is at most a Nit unless it hides a real risk.\"\n"
+    "Then triage each Blocker and Major finding against the code: settle what the code answers; "
+    "for the rest pick the smallest reading that fits the task and keep to it. Nobody is watching "
+    "this run, so don't stop to ask. Put a short \"Spec review\" section in the PR description: "
+    "the open questions and the assumptions you made. Skip the review only for a one-line change "
+    "whose meaning is obvious (a typo, a version bump), and say so there.\n"
+)
 _REVIEW_NOTE = ("\n\n---\nRead the pull request without changing this checkout: no checkout, no new "
                 "branch, no worktree. `gh pr diff <number>` shows the diff; `git fetch origin "
                 "pull/<number>/head` leaves its files at FETCH_HEAD.\n")

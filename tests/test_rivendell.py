@@ -2839,7 +2839,7 @@ def test_run_implementation_appends_the_operators_note(monkeypatch):
     assert w._notes == {}, "a note is used once"
 
 
-def test_run_implementation_without_a_note_runs_rivendells_prompt_as_is(monkeypatch):
+def test_run_implementation_without_a_note_adds_only_the_goldfish_review(monkeypatch):
     w = _worker()
     started = []
     monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid:
@@ -2848,7 +2848,27 @@ def test_run_implementation_without_a_note_runs_rivendells_prompt_as_is(monkeypa
     monkeypatch.setattr(w, "_post_result", lambda *a: None)
     monkeypatch.setattr(w, "_start_run", lambda prompt, *a, **k: started.append(prompt))
     w._run_implementation("r1", "acme/app")
-    assert started == ["Implement T26."]
+    assert started == ["Implement T26." + rivendell._GOLDFISH_NOTE]
+
+
+def test_run_implementation_reviews_the_task_with_two_goldfish_first(monkeypatch):
+    # R1 of the AI dev workflow benchmark: two fresh doc-only reviewers read the
+    # task before any code, and the operator's note still comes last.
+    w = _worker()
+    w._notes["r1"] = "Copy the TeamLeader module."
+    started = []
+    monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid:
+                        {"prompt": "Implement T26.", "repositoryFullName": "acme/app"})
+    monkeypatch.setattr(w, "_find_checkout", lambda slug: "/tmp")
+    monkeypatch.setattr(w, "_post_result", lambda *a: None)
+    monkeypatch.setattr(w, "_start_run", lambda prompt, *a, **k: started.append(prompt))
+    w._run_implementation("r1", "acme/app")
+    p = started[0]
+    assert p.index("Implement T26.") < p.index("goldfish") < p.index("Copy the TeamLeader module.")
+    for f in ("comprehension.md", "design_critic.md", "feature-spec-standard.md"):
+        path = os.path.join(rivendell._GOLDFISH_DIR, f)
+        assert path in p and os.path.isfile(path), f
+    assert "PR description" in p, "unattended: open questions go where a person reads them"
 
 
 # --- offered jobs: a teammate's request never runs without a tap -------------
