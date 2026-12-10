@@ -78,7 +78,7 @@ def test_the_registry_covers_every_model_call_the_bridge_makes():
                          "rvtrack", "changelog", "logostyle",
                          "router", "autopick", "nextstep",
                          "smartzone", "grillcards", "ticketruns", "ticketapprove", "mergereview",
-                         "translate", "explain", "design_critic", "refine"}
+                         "translate", "explain", "design_critic", "refine", "autosetup"}
 
 
 def test_state_carries_the_parent_of_a_sub_switch():
@@ -106,7 +106,7 @@ def test_shipped_defaults_are_off_for_anything_automatic():
                "DREAM_ENABLE": "0",
                "PONYTAIL_ENABLE": "1", "DESIGN_PACK_ENABLE": "0", "GRAPH_ENABLE": "1",
                "RIVENDELL_TRACK": "1", "CHANGELOG_ENABLE": "1",
-               "LOGO_STYLE_AI": "1",
+               "LOGO_STYLE_AI": "1", "AUTO_SETUP_AI": "1",
                "ROUTER_ENABLE": "0", "ROUTER_AUTO": "1",
                "ROUTER_NEXT": "1", "ROUTER_ZONE": "1",
                "GRILL_CARDS": "0", "TICKET_RUNS": "0", "TICKET_APPROVE": "0",

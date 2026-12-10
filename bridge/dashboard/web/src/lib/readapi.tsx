@@ -45,8 +45,17 @@ export async function saveView(session: string, view: DataEv): Promise<string> {
   return r.id ?? "";
 }
 
+/** A saved view; `session` and `chat` (its title now, null once gone) name the chat it was saved
+ *  from, on one saved since the bridge kept that (bridge/saved_views). */
+export type SavedView = { id: string; view: DataEv; session?: string; chat?: string | null };
 export const listViews = (session: string) =>
-  req<{ views: { id: string; view: DataEv }[] }>(`/local/saved-views?session=${encodeURIComponent(session)}`);
+  req<{ views: SavedView[] }>(`/local/saved-views?session=${encodeURIComponent(session)}`);
+
+/** Every view a chat drew (its show_data events), saved or not: `seq` names it in the chat, and
+ *  `saved` is the saved view that holds it ("" for none). bridge/saved_views.drawn. */
+export type DrawnView = { seq: number; turn: string; at: number; view: DataEv; saved: string };
+export const chatViews = (session: string) =>
+  req<{ views: DrawnView[] }>("/local/chat/views", { method: "POST", body: { session_id: session } });
 
 export const removeView = (session: string, id: string) =>
   req("/local/saved-views/delete", { method: "POST", body: { session_id: session, id } });

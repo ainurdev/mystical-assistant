@@ -46,7 +46,10 @@ import { itemDrag } from "../../lib/itemdrag";
    (onGitChanged) instead of running a second one. The commit box lives outside
    this component (lib/commitdraft.ts): the rail rebuilds the panel on every
    tab/session switch, and a GENERATE in flight outlives that. Styles under
-   GIT LEDGER and GIT STATUS CARD in index.css. */
+   GIT LEDGER and GIT STATUS CARD in index.css.
+   REVIEW (was the COUNCIL tab, spec right-rail-rework) sits right under TO
+   PUSH: App hands it in whole (`review`, hud/ReviewSection), with the one line
+   the card says when its findings block the push (`reviewWarn`). */
 
 interface Props {
   project: string | null;
@@ -70,6 +73,10 @@ interface Props {
   onHandOff?: (project: string, branch: string | null | undefined, draft: string) => void;
   // To this session's chat: the task line's "link one".
   onSend?: (text: string) => void;
+  // GIT ▸ Review (hud/ReviewSection), drawn under TO PUSH.
+  review?: ReactNode;
+  // The card's warning when the review's findings block the push (lib/council blockLine); "" for none.
+  reviewWarn?: string;
 }
 
 type OpKind = "push" | "publish" | "pull" | "fetch" | "merge";
@@ -207,7 +214,7 @@ function ChangeList({ items, render }: { items: ChangeItem[]; render: (it: Chang
   );
 }
 
-export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpenFile, onReveal, onHandOff, onSend }: Props) {
+export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpenFile, onReveal, onHandOff, onSend, review, reviewWarn }: Props) {
   const files = git?.files ?? [];
   // A file is staged when the index half of porcelain's pair moved, and
   // unstaged when the working-tree half did. An old backend sends neither, so
@@ -815,6 +822,7 @@ export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpen
                 </div>
               )}
               {buttons && <div className="gs-btns">{buttons}</div>}
+              {reviewWarn && (localN > 0 || dirty > 0) && <div className="gs-gate"><TriangleAlert size={12} strokeWidth={2.2} /><span title={reviewWarn}>{reviewWarn}</span></div>}
               {step === "sync" && chk && <div className={`gl-chk ${chk.tone}`}>{chk.tone === "ok" ? <Check size={12} strokeWidth={2.4} /> : <TriangleAlert size={12} strokeWidth={2.2} />}<span title={chk.text}>{chk.text}</span></div>}
               {prForm && led?.base && (
                 <div className="gl-form gs-form">
@@ -857,6 +865,7 @@ export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpen
             </>)}
 
             {localN > 0 && (<>{sec("To push", localN)}{stretch("local", local, localN)}</>)}
+            {review}
 
             {prInfo && (<>
               {sec("Pull request", `#${prInfo.number}`, <>

@@ -531,7 +531,7 @@ export function SessionPanel({
         : <span className="ss-nm">flow complete · {v.total} {v.total === 1 ? "step" : "steps"}</span>}
       {nxt?.key === "review" && flow.next?.station === "review" && (
         <button type="button" className="ss-auto caps" onClick={skipReview}
-          title="go on to RETRO with the work as it stands, without the council's pass">
+          title="go on to RETRO with the work as it stands, without Review's pass">
           <SkipForward size={11} strokeWidth={2.2} aria-hidden /> Skip
         </button>
       )}

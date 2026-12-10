@@ -216,3 +216,17 @@ def test_routes_are_behind_the_switch_and_the_owner(repo, kit, monkeypatch, tmp_
     experimental.set_enabled(False)
     assert multi_api.post("chat/design-system", body, chat)[1] == 409
     json.dumps(ds.discover(repo, {"project": ""}))
+
+
+def test_the_feel_and_avoid_words_come_from_the_design_doc(repo):
+    # PROJECT ▸ Design language shows them as chips; no doc, none
+    assert ds.discover(repo, {"project": ""})["feel"] == [] == ds.discover(repo, {"project": ""})["avoid"]
+    open(os.path.join(repo, "DESIGN.md"), "w").write(ds.build_doc({**SPEC, "feel": ["calm", "technical"]}))
+    got = ds.discover(repo, {"project": ""})
+    assert got["feel"] == ["calm", "technical"] and got["avoid"] == ["gradients", "bad things"]
+
+
+def test_doc_words_read_feel_and_dont_sections():
+    text = "# Kit\n\n## Voice\n- Dense\n- **Dense**\n\n## Don'ts\n* no emoji UI\n* purple gradients\n\n## Tokens\n- not a word\n"
+    assert ds.doc_words(text) == {"feel": ["Dense"], "avoid": ["no emoji UI", "purple gradients"]}
+    assert ds.doc_words("Feel: calm and quiet.") == {"feel": ["calm", "quiet"], "avoid": []}

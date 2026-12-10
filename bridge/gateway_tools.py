@@ -435,7 +435,8 @@ def _show_design(s: dict, job, a: dict) -> dict:
     if job is None:
         return _text("No turn is running to show this in.", error=True)
     try:
-        meta = design_board.put(_design_root(s), s.get("cwd"), a)
+        # the chat the user sees, not a helper inside it: the board links back to it
+        meta = design_board.put(_design_root(s), s.get("cwd"), a, s.get("parent_session") or s.get("id") or "")
     except (design_board.Refused, OSError) as e:
         return _text(str(e), error=True)
     ref = _next_ref(job)

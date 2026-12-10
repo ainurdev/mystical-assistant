@@ -1168,6 +1168,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "invalid project"}, 400)
             # FILES' search scope (git.grep): absent, its defaults
             scope = {k: qs[k][0] == "1" for k in ("hidden", "ignored", "deps") if qs.get(k)}
+            # PROJECT ▸ Docs' Text search: only these files, one per line (git.grep paths)
+            if qs.get("paths"):
+                scope["paths"] = qs["paths"][0].split("\n")
             return self._json({"hits": git.grep(cwd, (qs.get("q", [""])[0] or "")[:200],
                                                 mode=qs.get("mode", [""])[0], **scope)})
         if path == "/local/github/issues":
