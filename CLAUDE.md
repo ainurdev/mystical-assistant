@@ -32,7 +32,9 @@ the user at it rather than restarting. Details: the **bridge-ship** skill.
 ## Tests
 
 ```sh
-python3 -m pytest tests/ -q -n 6   # backend; ~2 min on 6 workers (pytest-xdist), 7-10 min without -n
+PATH=$HOME/.cache/mystical-test-venv/bin:$PATH python3 -m pytest tests/ -q -n 6
+                                   # backend; ~2 min on 6 workers (pytest-xdist), 7-10 min without -n;
+                                   # the venv holds pytest (the Mac's Homebrew python3 has none)
 npm run check                      # in bridge/dashboard/web or bridge/miniapp/web: tsc + every *.check.ts
 ```
 
