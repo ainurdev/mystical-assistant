@@ -24,7 +24,7 @@ export function UsageSharingSection() {
       title="USAGE SHARING"
       top
       desc="Help improve Mystical by sharing how you use the dashboard."
-      info="Off until you say yes, once per install. Shared: where you click, and screen recordings with every letter, picture and token blanked out, sent to Mystical's PostHog project in the EU under a random id, with no name or email. Never your code, chats or files, and nothing from the Telegram bot or the Mini App."
+      info="Off until you say yes, once per install. Shared: where you click, with every letter and token blanked out, sent to Mystical's PostHog project in the EU under a random id, with no name or email. Never your code, chats or files, and nothing from the Telegram bot or the Mini App."
     >
       <div style={CARD}>
         <Row first label="SHARE USAGE" desc={share === "old" ? "Restart the bridge to change this." : WHAT}>

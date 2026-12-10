@@ -45,6 +45,7 @@ assert.equal(CONFIG.enable_recording_console_log, false);
 assert.equal(CONFIG.capture_performance, false);
 assert.equal(CONFIG.capture_exceptions, false);
 assert.equal(CONFIG.capture_heatmaps, false);
+assert.equal(CONFIG.disable_session_recording, true);   // its recorder cost ~300 ms a chat switch
 assert.equal(CONFIG.session_recording.maskTextSelector, "*");
 assert.equal(CONFIG.session_recording.maskCapturedNetworkRequestFn({ name: page }).name, "https://mystical.local/");
 

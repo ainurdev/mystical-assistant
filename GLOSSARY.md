@@ -235,7 +235,7 @@ One thing a watch or a retro suggests changing, with its evidence and how often 
 _Avoid_: insight, issue, suggestion, recommendation, RED
 
 **Click log**:
-The dashboard's own record of the controls you press and where, kept on this machine. Usage sharing is the other source: masked clicks and replays sent to PostHog.
+The dashboard's own record of the controls you press and where, kept on this machine. Usage sharing is the other source: masked clicks sent to PostHog.
 _Avoid_: telemetry, analytics, tracking
 
 ## Reports

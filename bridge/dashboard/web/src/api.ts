@@ -2133,6 +2133,9 @@ export interface SpinRow {
 /** `startable`: how many rows the phone's Start all would start (the bridge's one rule for it). */
 export interface SpinCard { id: string; rows: SpinRow[]; startable: number }
 
+/** How long the composer's file and symbol lists answer from the cache (api.mentionFiles). */
+const COMPLETIONS_FOR = 5 * 60_000;
+
 export const api = {
   state: () => req<DashState>("/local/state"),
   applyUpdate: () =>
@@ -2541,10 +2544,12 @@ export const api = {
   /** What the composer completes from disk (bridge/complete.py). */
   completePaths: (project: string | null, prefix: string) =>
     fetchFresh(main.paths({ project: project ?? "", prefix })),
-  completeSymbols: (project: string) => fetchFresh(main.symbols({ project })),
+  // The composer's two lists, read once you type (Composer) and kept a few minutes: on a big
+  // repo on a paired machine they are 2 MB and 0.6 MB, and every chat switch used to read both.
+  completeSymbols: (project: string) => queryClient.fetchQuery({ ...main.symbols({ project }), staleTime: COMPLETIONS_FOR }),
   filesTree: (project: string, branch?: string) => fetchFresh(main.filesTree({ project, branch: branch || undefined })),
   // What git doesn't ignore, as Claude Code's own @ picker: ./ and ~/ paths still reach the rest.
-  mentionFiles: (project: string) => fetchFresh(main.filesTree({ project, ignored: 0 })),
+  mentionFiles: (project: string) => queryClient.fetchQuery({ ...main.filesTree({ project, ignored: 0 }), staleTime: COMPLETIONS_FOR }),
   fileWrite: (project: string, path: string, content: string, branch?: string) =>
     req<{ ok: boolean; error?: string }>("/local/files/write", {
       method: "POST",

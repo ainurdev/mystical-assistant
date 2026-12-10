@@ -13,13 +13,14 @@ const NO_PRS: Record<string, BranchPr> = {};
  *  invalidates them (lib/queries). The PRs come a beat later (gh is slower than
  *  git); the first time they name a base the bridge hadn't measured against,
  *  the branches are read once more (bridge prstatus.cached_bases). */
-export function useBranches(project: string | null, open: boolean) {
+export function useBranches(project: string | null, open: boolean, ready = true) {
   const every = open ? 30000 : 60000;
-  const bq = useQuery({ ...code.branchStatus({ project: project ?? "" }), enabled: !!project, refetchInterval: every });
+  // `ready`: off while a chat switch draws (App); what the cache holds still shows.
+  const bq = useQuery({ ...code.branchStatus({ project: project ?? "" }), enabled: !!project && ready, refetchInterval: every });
   const data = project ? bq.data ?? null : null;
   // gh only for a repo with something pushed: a local-only one has no PRs to find
   const pushed = !!data?.branches.some((b) => b.upstream && b.name !== data.base);
-  const pq = useQuery({ ...code.branchPrs({ project: project ?? "" }), enabled: pushed, refetchInterval: every });
+  const pq = useQuery({ ...code.branchPrs({ project: project ?? "" }), enabled: pushed && ready, refetchInterval: every });
   const prs = (pushed && pq.data?.prs) || NO_PRS;
   const again = useRef("");   // the project already read again for its PR bases
   useEffect(() => {

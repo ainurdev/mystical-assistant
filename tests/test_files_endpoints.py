@@ -77,6 +77,39 @@ def test_tree_lists_ignored_files_and_flags_them():
     assert ".gitignore" in box["obj"]["files"] and "ignored" not in box["obj"], box["obj"]
 
 
+def test_tree_reads_one_level_at_a_time():
+    """FILES opens a folder by asking for that level alone: bare names, folders apart
+    from files, an untracked ignored folder as one entry without its contents."""
+    name, d = _mkproject("proj_levels")
+    os.makedirs(os.path.join(d, "src", "deep"), exist_ok=True)
+    for p in ("src/x.ts", "src/deep/y.ts"):
+        with open(os.path.join(d, p), "w") as f:
+            f.write("1\n")
+    _git(d, "add", "-A")
+    _git(d, "commit", "-qm", "src")
+    with open(os.path.join(d, ".gitignore"), "w") as f:
+        f.write("scratch/\n")
+    os.makedirs(os.path.join(d, "scratch", "many"), exist_ok=True)
+    os.makedirs(os.path.join(d, "node_modules", "left"), exist_ok=True)
+    for p in ("scratch/many/1.png", "node_modules/left/i.js"):
+        with open(os.path.join(d, p), "w") as f:
+            f.write("1\n")
+    h, box = _handler()
+    h._get_api("/local/files/tree", {"project": [name], "branch": [""], "dir": ["/"]})
+    root = box["obj"]
+    assert root["dirs"] == ["scratch", "src"], root      # node_modules skipped, as in the full tree
+    assert root["leaves"] == [".gitignore", "a.txt"], root
+    assert "scratch/" in root["ignored"] and root["dir"] == "" and "files" not in root
+    h._get_api("/local/files/tree", {"project": [name], "branch": [""], "dir": ["src"]})
+    assert (box["obj"]["dirs"], box["obj"]["leaves"], box["obj"]["dir"]) == (["deep"], ["x.ts"], "src")
+    h._get_api("/local/files/tree", {"project": [name], "branch": [""], "dir": ["scratch"]})
+    assert (box["obj"]["dirs"], box["obj"]["leaves"]) == (["many"], [])
+    h._get_api("/local/files/tree", {"project": [name], "branch": [""], "dir": ["../.."]})
+    assert box["code"] == 400
+    h._get_api("/local/files/tree", {"project": [name], "branch": [""], "dir": [".git"]})
+    assert box["code"] == 400
+
+
 def test_read_endpoint_returns_content():
     name, _ = _mkproject("proj_read")
     h, box = _handler()

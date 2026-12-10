@@ -1118,6 +1118,12 @@ class Handler(BaseHTTPRequestHandler):
                                 (qs.get("branch", [""])[0] or "").strip())
             if cwd is None:
                 return self._json({"error": "invalid project"}, 400)
+            if "dir" in qs:     # FILES, a level at a time (git.list_dir); "/" is the root
+                level = git.list_dir(cwd, qs["dir"][0])
+                if level is None:
+                    return self._json({"error": "invalid dir"}, 400)
+                return self._json({**level, "dir": qs["dir"][0].strip("/"),
+                                   "ignored": git.ignored_paths(cwd), "root": cwd})
             if qs.get("ignored", [""])[0] == "0":     # the composer's @ list
                 return self._json({"files": git.list_tree(cwd, ignored=False), "root": cwd})
             return self._json({"files": git.list_tree(cwd),

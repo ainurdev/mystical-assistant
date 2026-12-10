@@ -338,6 +338,59 @@ def list_tree(cwd: str, ignored: bool = True) -> list[str]:
                   if _TREE_SKIP.isdisjoint(p.split("/")[:-1]))
 
 
+def list_dir(cwd: str, rel: str) -> dict | None:
+    """One level of `list_tree`: the folders and files directly inside `rel`
+    ("" or "/" for the repo root), each a bare name, sorted. FILES reads the tree
+    a level at a time, the open folders only (dashboard lib/lazytree), so a chat
+    switch into a 23k-path repo moves a few KB, not 1.9 MB of paths the browser
+    then sorts. `--directory` keeps git from walking a folder nothing in is
+    tracked (an ignored scratch dir, a build output): it comes back as one `dir/`
+    entry, which is all a level needs. None if `rel` leaves the repo."""
+    rel = rel.strip("/")
+    if rel:
+        safe = _safe_path(cwd, rel)
+        if safe is None or safe == "." or safe.split(os.sep)[0] == ".git":
+            return None
+        rel = safe.replace(os.sep, "/")
+    if not is_repo(cwd):
+        return {"dirs": [], "leaves": []}
+    rc, out, _ = _run(cwd, "-c", "core.quotePath=false", "ls-files", "-z", "--cached", "--others",
+                      "--directory", "--no-empty-directory", "--", f"{rel}/" if rel else ".",
+                      *(f":(exclude,glob)**/{d}/**" for d in sorted(_TREE_SKIP)))
+    if rc != 0:
+        return {"dirs": [], "leaves": []}
+    cut = len(rel) + 1 if rel else 0
+    dirs: set[str] = set()
+    leaves: set[str] = set()
+    paths = _ztokens(out)
+    if rel and paths == [rel + "/"]:
+        # The folder asked for is one git didn't walk: nothing in it is tracked, so
+        # everything in it is an untracked file list_tree would list. Its own entries
+        # are the level. (An empty subfolder shows here, which git can't see.)
+        try:
+            with os.scandir(os.path.join(os.path.realpath(cwd), rel)) as it:
+                for e in it:
+                    if e.is_dir(follow_symlinks=False):
+                        if e.name not in _TREE_SKIP:
+                            dirs.add(e.name)
+                    else:
+                        leaves.add(e.name)
+        except OSError:
+            pass
+        return {"dirs": sorted(dirs), "leaves": sorted(leaves)}
+    for p in paths:
+        if cut and not p.startswith(rel + "/"):
+            continue
+        parts = p[cut:].split("/")
+        if not parts[0] or not _TREE_SKIP.isdisjoint(parts[:-1]):
+            continue
+        if len(parts) > 1:      # deeper, or "name/" for a folder git didn't walk
+            dirs.add(parts[0])
+        else:
+            leaves.add(parts[0])
+    return {"dirs": sorted(dirs), "leaves": sorted(leaves - dirs)}
+
+
 def ignored_paths(cwd: str) -> list[str]:
     """Which of `list_tree`'s paths .gitignore covers — the editor dims those rows
     the way VS Code does, it never drops them. `--directory` collapses a wholly

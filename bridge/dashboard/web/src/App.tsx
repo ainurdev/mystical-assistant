@@ -3461,9 +3461,27 @@ export function App() {
   // the worktree its shell moved into, else its run dir.
   const filesEdits = useMemo(() => sessionEdits(turns, selected?.work_cwd || selected?.cwd),
     [turns, selected?.work_cwd, selected?.cwd]);
+  // A chat switch draws the chat first. Reads that only feed the rail's counts and the
+  // background fetch wait until its transcript has landed and the page is idle (at most
+  // 1.5 s more): on a repo on a paired machine the branch read alone was 74 KB, read twice
+  // because the fetch it set off re-read it, all inside the switch.
+  const [settledFor, setSettledFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!sessionId || loadingSession) return;
+    const id = sessionId;
+    if (typeof window.requestIdleCallback !== "function") {   // Safari's web views
+      const t = window.setTimeout(() => setSettledFor(id), 300);
+      return () => window.clearTimeout(t);
+    }
+    const h = window.requestIdleCallback(() => setSettledFor(id), { timeout: 1500 });
+    return () => window.cancelIdleCallback(h);
+  }, [sessionId, loadingSession]);
+  const settled = !sessionId || settledFor === sessionId;
   // BRANCHES (lib/branchrows): one read of the open repo's branches feeds the tab,
-  // the rail tile's LAND n and auto clean-up (the tab header's broom).
-  const branchData = useBranches(sessionProject, settings.rightOpen && settings.rightTab === "branches");
+  // the rail tile's LAND n and auto clean-up (the tab header's broom). Read at once
+  // with the tab open, else once the chat has settled (above).
+  const branchesOpen = settings.rightOpen && settings.rightTab === "branches";
+  const branchData = useBranches(sessionProject, branchesOpen, settled || branchesOpen);
   const branchView = useMemo<BranchView | null>(() => {
     if (!branchData.data) return null;
     const who = branchActivity(sessions, statusMap, sessionProject);
@@ -3571,7 +3589,7 @@ export function App() {
   const [autoFetch, setAutoFetch] = useState<{ project: string; at: number; busy: boolean; error?: string } | null>(null);
   const fetchTried = useRef(new Map<string, number>());
   useEffect(() => {
-    if (!sessionProject || document.hidden) return;
+    if (!sessionProject || document.hidden || !settled) return;
     const at = Date.now() / 1000;
     if (!needsFetch(sessionGit, at, fetchTried.current.get(sessionProject))) return;
     fetchTried.current.set(sessionProject, at);
@@ -3583,7 +3601,7 @@ export function App() {
         setAutoFetch((cur) => (cur?.project !== project || cur.at !== at ? cur : error ? { project, at, busy: false, error } : null));
         setGitNonce((n) => n + 1);
       });
-  }, [sessionGit]);
+  }, [sessionGit, settled]);
   const treeFetch = autoFetch?.project === sessionProject ? autoFetch : null;
 
   // Unread lessons, for the LEARN tab's badge — the whole reason to open a tab

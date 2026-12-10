@@ -246,6 +246,10 @@ export const code = {
   commit: read<CommitInfo, { project: string; branch?: string; sha: string; info: 1 }>("/local/git/show"),
   pr: read<PrStatus, { project: string; branch: string }>("/local/github/pr/status", { ms: 60000 }, () => prHints),
   tree: read<{ files: string[]; ignored?: string[]; root?: string }, Tree>("/local/files/tree"),
+  // FILES, one folder's level at a time ("/" the root; lib/lazytree). The same route, so a
+  // save or a file op re-reads it with the rest. A bridge older than that answers with `files`.
+  treeLevel: read<{ dirs: string[]; leaves: string[]; ignored?: string[]; root?: string } | { files: string[]; ignored?: string[]; root?: string; dirs?: undefined; leaves?: undefined },
+    Tree & { dir: string }>("/local/files/tree"),
   file: read<FileContent, Tree & { path: string }>("/local/files/read"),
   head: read<{ ok: boolean; exists?: boolean; content?: string; error?: string }, Tree & { path: string }>("/local/files/head"),
   grep: read<{ hits: GrepHit[] }, Tree & { q: string; mode?: "word" | "def"; hidden?: "1" | "0"; ignored?: "1" | "0"; deps?: "1" | "0" }>("/local/files/grep"),
