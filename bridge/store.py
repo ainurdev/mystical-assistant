@@ -898,6 +898,14 @@ def set_spun_from(session_id: str, meta: dict) -> None:
         c.execute("UPDATE sessions SET spun_from=? WHERE id=?", (json.dumps(meta), session_id))
 
 
+def spun_off_from(session_id: str) -> list:
+    """The ids of every session spun off from `session_id` (its spun_from names it), oldest first."""
+    with closing(_connect()) as c:
+        return [r[0] for r in c.execute(
+            "SELECT id FROM sessions WHERE spun_from IS NOT NULL AND json_extract(spun_from, '$.session')=? "
+            "ORDER BY created", (session_id,)).fetchall()]
+
+
 def delete_session(session_id: str) -> None:
     """A session and everything under it: its events, turns and shares, then the
     row. For a device run past its week (device_view.prune), whose view can hold

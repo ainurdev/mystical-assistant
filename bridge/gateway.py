@@ -217,6 +217,12 @@ SPIN_OFF = _t("spin_off", "Offer work this chat isn't doing as spin-offs: a card
                   "after": {"type": "integer", "description": "The number of an earlier item (1 is the first) that must be done "
                             "before this one starts, for a change across repos."}}}}},
               ["items"])
+SPINOFF_STATUS = _t("spinoff_status", "How the spin-offs started from this chat stand: per spin-off its state (working, needs "
+                    "the user, parked on a limit, done, failed), what it asks, branch and checkout, commits ahead of the base "
+                    "branch, PR and checks, and the end of its last message. Use it to answer \"what's the update?\" instead of "
+                    "reading other sessions by hand.",
+                    {"which": {"type": "string", "description": "Only the spin-offs whose title or session id contains this, "
+                               "or a state (working, needs, parked, done, failed). Leave out for all."}}, [])
 CHAT_PLAN = _t("chat_plan", "Your plan for this chat's work, which the user sees in the Work list as a timeline. For work in several "
                "steps, set it before you start, then mark each step as you go with update: it keeps you on track, and they see "
                "\"step 5 of 10\" without reading back. A step can have a Markdown description, sub-steps and a note on what you "
@@ -274,7 +280,7 @@ def tools_for(s: dict) -> list:
         if node_helpers.refusal(s) is None:
             out += [SPAWN_NODE]
     if not s.get("parent_session"):
-        out += [WORK_LIST, CHAT_PLAN] + ([SPIN_OFF] if experimental.enabled() else [])   # its card's taps are experimental
+        out += [WORK_LIST, CHAT_PLAN] + ([SPIN_OFF, SPINOFF_STATUS] if experimental.enabled() else [])   # its card's taps are experimental
     if caps["system_prompt"]:              # Claude: the only runtime with background tasks to wait on
         out += [BG_WAIT]
     if not caps["system_prompt"]:          # an agent: what Claude has natively
@@ -516,6 +522,9 @@ def _call(s: dict, name: str, a: dict) -> dict:
     if name == "spin_off":
         from bridge import spinoffs
         return spinoffs.offer(s, job, a)
+    if name == "spinoff_status":
+        from bridge import spinoff_follow
+        return _text(spinoff_follow.tool(s, a))
     if name == "chat_plan":
         from bridge import chatplan
         try:

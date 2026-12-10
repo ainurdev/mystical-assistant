@@ -1,5 +1,5 @@
 // The Spin-off card's arithmetic (components/SpinOffCard; bridge/spinoffs.py). Pure, for its check.
-import type { SpinRow } from "../api.ts";
+import type { SpinLive, SpinRow } from "../api.ts";
 
 /** The place a row with no checkout goes when you pick Clone & start, as the bridge's tap names it. */
 export const CLONE = "clone";
@@ -49,4 +49,26 @@ export function counts(rows: readonly SpinRow[], ticked: ReadonlySet<number>, pl
   const on = rows.filter((r) => ticked.has(r.n) && tappable(r));
   const placed = on.filter((r) => placeOf(r));
   return { start: placed.length, park: placed.filter((r) => placeOf(r) !== CLONE).length };
+}
+
+/** A started row's state as its live line says it. */
+export const LIVE_WORD: Record<SpinLive["state"], string> = {
+  working: "Working", needs: "Needs you", parked: "Parked on a limit", done: "Done", failed: "Failed",
+};
+
+/** Still moving: the card polls while one is. */
+export const moving = (r: SpinRow): boolean => !!r.live && (r.live.state === "working" || r.live.state === "parked");
+
+/** A PR's checks in a word: failed wins, then pending, then passed; "" with none. */
+export function checksWord(c: { passed: number; failed: number; pending: number }): string {
+  if (c.failed) return `${c.failed} failing`;
+  if (c.pending) return `${c.pending} running`;
+  return c.passed ? "checks green" : "";
+}
+
+/** What the live line warns about: work on the default branch, or in a checkout another session shares. */
+export function liveWarn(l: SpinLive): string {
+  if (l.branch && l.branch === l.base) return `on ${l.base}`;
+  if (l.own_checkout === false) return "shared checkout";
+  return "";
 }

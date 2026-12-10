@@ -1,7 +1,7 @@
 // Run: node bridge/dashboard/web/src/lib/spinoffs.check.ts
 // The Spin-off card's arithmetic: which rows start ticked, what the counts say, how keys shorten.
-import type { SpinRow } from "../api.ts";
-import { counts, gone, placeCount, shortKeys, sourceCount, spinCardsOf, tickedAtFirst } from "./spinoffs.ts";
+import type { SpinLive, SpinRow } from "../api.ts";
+import { counts, gone, placeCount, shortKeys, sourceCount, spinCardsOf, tickedAtFirst, checksWord, liveWarn, moving } from "./spinoffs.ts";
 
 const ok = (cond: boolean, what: string) => {
   if (!cond) throw new Error(`FAIL: ${what}`);
@@ -39,3 +39,16 @@ eq(shortKeys(["#12", "#14"]), ["#12", "#14"], "keys with no dash stay whole");
 eq(sourceCount([{ kind: "sentry", ref: "A-1", url: "" }, { kind: "sentry", ref: "A-2", url: "" }]), "2 issues", "tracker sources are issues");
 eq(sourceCount([{ kind: "notes", ref: "", url: "https://x" }]), "1 source", "anything else is a source");
 eq(sourceCount([]), "", "a row from no source says nothing");
+
+const live = (o: Partial<SpinLive> = {}): SpinLive =>
+  ({ state: "working", branch: "feat/x", base: "main", ahead: 2, own_checkout: true, line: "", asks: "", pr: null, ...o });
+ok(moving(row(8, { state: "started", live: live() })) && moving(row(9, { state: "started", live: live({ state: "parked" }) })),
+  "a working or limit-parked spin-off keeps the card polling");
+ok(!moving(row(10, { state: "started", live: live({ state: "needs" }) })) && !moving(row(11)), "one waiting on you, or not started, doesn't");
+eq(checksWord({ passed: 3, failed: 1, pending: 2 }), "1 failing", "a failing check wins");
+eq(checksWord({ passed: 3, failed: 0, pending: 2 }), "2 running", "then a running one");
+eq(checksWord({ passed: 3, failed: 0, pending: 0 }), "checks green", "all passed");
+eq(checksWord({ passed: 0, failed: 0, pending: 0 }), "", "no checks say nothing");
+eq(liveWarn(live({ branch: "main" })), "on main", "work on the default branch is flagged");
+eq(liveWarn(live({ own_checkout: false })), "shared checkout", "so is a checkout another session shares");
+eq(liveWarn(live()), "", "its own branch in its own worktree is fine");
