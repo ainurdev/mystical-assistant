@@ -236,6 +236,29 @@ def test_a_branch_cut_from_a_release_branch_reads_against_it(tmp_path):
     assert len(council.material(str(c))["commits"]) == 3     # no base: the push base, as before
 
 
+def test_a_flow_review_says_what_it_read_and_which_commits_are_pushed(tmp_path):
+    """efasone/app 12-10: a round read 12 pushed commits against the Base branch,
+    the fix prompt called them "what a push would send", and a finding asked to reword them."""
+    c = _clone(tmp_path)
+    _git(c, "checkout", "-qb", "feat/z")
+    for s in ("pushed one", "local one"):
+        (c / "z.txt").write_text(s + "\n")
+        _git(c, "add", "."); _git(c, "commit", "-qm", s)
+        if s == "pushed one":
+            _git(c, "push", "-q", "-u", "origin", "feat/z")
+    m = council.material(str(c), "main")
+    assert [s for _, s in m["commits"]] == ["local one", "pushed one"]
+    assert [s for sha, s in m["commits"] if sha in m["pushed"]] == ["pushed one"]
+    p = council.review_prompt(m, [], [], "main")
+    assert "(pushed) pushed one" in p and "(pushed) local one" not in p
+    assert "only a force-push" in p
+    c2 = {"round": 1, "max_rounds": 3, "bar": 9.0, "base": "main",
+          "rounds": [{"score": 7.0, "seats": {}, "findings": []}]}
+    assert "the work since this branch left `main`" in council.fix_prompt(c2)
+    assert "push would send" not in council.fix_prompt(c2)
+    assert "push would send" in council.fix_prompt({**c2, "base": ""})
+
+
 def test_a_base_branch_found_nowhere_is_an_error_not_nothing_to_review(tmp_path):
     c = _clone(tmp_path)
     (c / "a.txt").write_text("changed\n")

@@ -54,6 +54,9 @@ Design choices (the why):
   gets the prompt as one argv string, which Linux caps at 128 KiB.
 - A flow's review passes its Base branch (git.base_branch): the work since the
   branch left it, never what a push would send (ADR 0008). The tab passes none.
+  Those commits can be on the upstream already: the reviewers see them marked
+  (pushed) and are told not to flag their messages, and the fix prompt names the
+  base, so a session isn't asked to reword what only a force-push could change.
 - Every prompt carries the repo's CODING_STANDARDS.md when there is one, cut at
   STANDARDS_CAP with a note; what it takes comes out of the diff's DIFF_CAP.
 
@@ -297,8 +300,9 @@ def _line(n: int, f: dict, ran: int) -> str:
 
 def fix_prompt(c: dict) -> str:
     last = c["rounds"][-1]
+    what = f"the work since this branch left `{c['base']}`" if c.get("base") else "what a push would send"
     lines = [f"[council {c['round']}/{c['max_rounds']}] {last['score']:.1f} of {c['bar']:.1f}",
-             "The council reviewed what a push would send, and it isn't ready yet. "
+             f"The council reviewed {what}, and it isn't ready yet. "
              "Fix each finding below. If one is wrong, answer it on its own line as "
              '"<number>. NO: <why>". Don\'t push; when you finish, the council reviews again.',
              ""]
@@ -350,13 +354,18 @@ def counts(cwd: str, base: str = "") -> "dict | None":
     base = base or head     # shortcut: no base found reviews only uncommitted work
     log = _out(cwd, "log", "--format=%h%x00%s", f"{base}..HEAD")
     commits = [l.split("\0", 1) for l in log.splitlines() if "\0" in l]
+    # Read against a Base branch, some commits may be on the upstream already: only a force-push rewords them.
+    local = None
+    if given and git._run(cwd, "rev-parse", "-q", "--verify", "@{upstream}")[0] == 0:
+        local = set(_out(cwd, "log", "--format=%h", "@{upstream}..HEAD").split())
+    pushed = [sha for sha, _ in commits if local is not None and sha not in local]
     stat = _out(cwd, "diff", "--numstat", base, timeout=60, errors="replace")
     nums = [l.split("\t", 2) for l in stat.splitlines() if l.count("\t") == 2]
     un = _out(cwd, "ls-files", "--others", "--exclude-standard", errors="replace")
     untracked = [u for u in un.splitlines() if u]
     if not (commits or nums or untracked):
         return None
-    return {"base": base, "head": head, "commits": commits, "files": len(nums),
+    return {"base": base, "head": head, "commits": commits, "pushed": pushed, "files": len(nums),
             "add": sum(int(n[0]) for n in nums if n[0].isdigit()),
             "del": sum(int(n[1]) for n in nums if n[1].isdigit()), "untracked": untracked}
 
@@ -418,7 +427,12 @@ def review_prompt(m: dict, settled: list, answered: list, base: str = "", rules:
     if answered:
         out += ["", "The author answered these last round; raise one again only if the answer is wrong:",
                 *answered]
-    out += ["", "Commits:", *(_few([f"{sha} {subj}" for sha, subj in m["commits"]]) or ["(none)"])]
+    pushed = set(m.get("pushed") or ())
+    out += ["", "Commits:", *(_few([f"{sha} {'(pushed) ' * (sha in pushed)}{subj}"
+                                    for sha, subj in m["commits"]]) or ["(none)"])]
+    if pushed:
+        out.append("Commits marked (pushed) are on the remote already, and only a force-push "
+                   "can change them: don't flag their messages.")
     if m["untracked"]:
         out += ["", "Untracked files (not in the diff; read them):", *_few(m["untracked"])]
     out += ["", "Diff:", m["diff"]]
