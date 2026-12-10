@@ -514,7 +514,8 @@ def start(
     elif skip_pack:
         # runner's skip_pack: untrusted text for a run with no tools. The node's run
         # route always has tools, so it never goes there.
-        job.refusal = "A turn with no tools doesn't run on another machine."
+        # A locked run comes here as skip_pack too: the node's run has no sandbox.
+        job.refusal = "A turn with no tools, or a locked-down one, doesn't run on another machine."
     runner._register(job)
     store.start_turn(
         session["id"],

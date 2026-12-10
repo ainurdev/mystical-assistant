@@ -255,6 +255,7 @@ import uuid
 from datetime import datetime
 from urllib.parse import quote, urlsplit
 
+from bridge import rivendell_fixes
 from bridge import (config, device_ask, device_share, device_side, device_view, git, integrations,
                     notices, reports, rivendell_jobs, team, transcript_page, wsutil)
 
@@ -689,7 +690,7 @@ class Worker:
             return None
 
     def _post_result(self, kind_path: str, request_id: str, ok: bool, text: str,
-                     error: "str | None" = None) -> "str | None":
+                     error: "str | None" = None, extra: "dict | None" = None) -> "str | None":
         """Report the outcome. The run was expensive, so a network or server
         failure is retried with backoff; a 4xx is Rivendell refusing this very
         body, which waiting can't change, so it isn't. A Rivendell whose hello
@@ -703,7 +704,8 @@ class Worker:
         COMPLETED result: a brief that is not one) is the failure it is. Returns
         Rivendell's reason when it refused the result (a 4xx), else None: the
         request is then still open, and a caller that cannot leave it so ends it
-        FAILED (_run_design_build)."""
+        FAILED (_run_design_build). `extra` rides along (an implementation's
+        fixRounds and needsPerson); a 400 sends the result again without it."""
         payload = {
             "status": "COMPLETED" if ok else "FAILED",
             ("result" if ok else "error"): text if ok else text[:_ERROR_MAX],
@@ -711,6 +713,7 @@ class Worker:
         }
         if ok and error:
             payload["error"] = error[:_ERROR_MAX]
+        payload.update(extra or {})
         if "result-details" in self.features:
             try:
                 if (details := self._result_details(request_id)):
@@ -724,6 +727,10 @@ class Worker:
                 break
             except Exception as e:  # noqa: BLE001 — retried; loud on final failure
                 code = e.code if isinstance(e, urllib.error.HTTPError) else None
+                if code == 400 and extra and [payload.pop(k) for k in list(extra) if k in payload]:
+                    print(f"rivendell[{self.name}]: {sorted(extra)} refused for {request_id} "
+                          f"({e}); resending the result without them")
+                    continue
                 if code == 400 and payload.pop("details", None) is not None:
                     print(f"rivendell[{self.name}]: details refused for {request_id} "
                           f"({e}); resending the result without them")
@@ -1608,7 +1615,7 @@ class Worker:
             return False, "run finished without producing any result text"
         return False, job.error_msg or job.result or "run errored"
 
-    def _new_session(self, workdir: str, title: "str | None" = None) -> str:
+    def _new_session(self, workdir: str, title: "str | None" = None, untrusted: bool = False) -> str:
         """A fresh store session in `workdir` for one autonomous run. Pre-created:
         ensure_session with an unknown id would silently fall back to the
         project's LATEST session and resume the previous run. Bound to the
@@ -1625,11 +1632,15 @@ class Worker:
         store.set_run_settings(session["id"], model=self.model)
         if title:
             store.rename(session["id"], title)   # manual: the titler leaves a given name alone
+        if untrusted:
+            # Before its first turn: boot recovery must never resume it with more than it had.
+            store.set_job(session["id"], {"untrusted": True})
         return session["id"]
 
     def _start_run(self, prompt: str, workdir: str, hang_timeout: "float | None" = None,
                    mcp_on: "str | None" = None, image_paths: "list[str] | None" = None,
-                   title: "str | None" = None, tools_off: bool = False):
+                   title: "str | None" = None, tools_off: bool = False,
+                   locked: bool = False, session_id: "str | None" = None):
         """One autonomous Claude run in `workdir` through the normal runner.
         `hang_timeout` is the silence the watchdog allows it (the kind's own
         timeout for a review or an implementation). `mcp_on` names an MCP
@@ -1639,14 +1650,19 @@ class Worker:
         (a video's kind and file) where the prompt's first line would not.
         `tools_off` gives the run no tools and no MCP servers at all (the
         runner's internal one-shot mode, skip_pack): for a prompt that carries
-        untrusted text and needs no tools.
+        untrusted text and needs no tools. `locked` keeps the tools but runs them
+        sandboxed with no network, MCP or secrets (the runner's locked mode), for a
+        job made from a client's words. Both mark the session untrusted, so boot
+        recovery leaves it alone. `session_id` runs a further turn of an earlier
+        run's session (a fix round) instead of a fresh one.
         Returns the job, or None if a run could not be started."""
         from bridge import runner                # local import: heavy module
+        sid = session_id or self._new_session(workdir, title, untrusted=tools_off or locked)
         return runner.start_streaming_job(
             config.DASH_CHAT_ID, prompt, image_paths or [], project=workdir,
-            model=self.model, permission_mode="bypassPermissions",
-            session_id=self._new_session(workdir, title), origin=self.origin,
-            mcp_on=mcp_on, hang_timeout=hang_timeout, skip_pack=tools_off)
+            model=self.model, permission_mode="dontAsk" if locked else "bypassPermissions",
+            session_id=sid, origin=self.origin,
+            mcp_on=mcp_on, hang_timeout=hang_timeout, skip_pack=tools_off, locked=locked)
 
     def _run_review(self, request_id: str, slug: "str | None") -> None:
         resp = self._claim("review-requests", request_id)
@@ -1682,7 +1698,11 @@ class Worker:
         resp = self._claim("implementation-requests", request_id)
         if resp is None:
             return
-        prompt = resp["prompt"] + _GOLDFISH_NOTE
+        # A task made from a client's comment: run locked, push from here (rivendell_fixes).
+        untrusted = bool(resp.get("untrusted"))
+        # shortcut: no goldfish review on a locked run. Its personas live in this repo, which
+        # a locked run can't read (runner.locked_settings); inline them if those runs need one.
+        prompt = resp["prompt"] + ("" if untrusted else _GOLDFISH_NOTE)
         slug = resp.get("repositoryFullName") or slug
         with self._notes_lock:                   # implement() may still be filing it
             note = self._notes.pop(request_id, None)
@@ -1702,13 +1722,15 @@ class Worker:
             return
 
         steps = resp.get("steps") or []
-        if steps:
+        if steps and not untrusted:
+            # A locked batch runs as the one turn `prompt` holds: the queue has no locked mode.
             self._run_batch_queue(request_id, resp, steps, workdir)
             return
 
         print(f"rivendell[{self.name}]: implementation {request_id} "
-              f"running in {workdir}")
-        job = self._start_run(prompt, workdir, hang_timeout=self.inst.get("impl_timeout", 10800))
+              f"running in {workdir}{' locked down' if untrusted else ''}")
+        job = self._start_run(prompt, workdir, hang_timeout=self.inst.get("impl_timeout", 10800),
+                              **({"locked": True} if untrusted else {}))
         if job is None:  # can't happen for a fresh session; never hang the queue
             self._post_result("implementation-requests", request_id, False,
                               "could not start a Claude run (session busy)")
@@ -1717,13 +1739,77 @@ class Worker:
         batch = resp.get("batch") or {}
         self._track(request_id, "impl", slug, job.store_session_id,
                     label=batch.get("name"), link=batch.get("url"))
+        extra: dict = {}
         try:
             ok, text = self._wait_job(job, self.inst.get("impl_timeout", 10800))
+            if ok:
+                ok, text, extra = self._after_implementation(
+                    job.store_session_id, workdir, text, untrusted, resp.get("fixRounds"))
         finally:
             self._untrack(request_id)
         print(f"rivendell[{self.name}]: implementation {request_id} "
               f"{'completed' if ok else 'failed'}")
-        self._post_result("implementation-requests", request_id, ok, text)
+        self._post_result("implementation-requests", request_id, ok, text, **({"extra": extra} if extra else {}))
+
+    def _after_implementation(self, sid: str, workdir: str, text: str, locked: bool,
+                              cap: "int | None") -> tuple:
+        """After a run that went well: publish a locked run's branch, then watch
+        the pull request's checks and give the session at most `cap` fix rounds
+        (rivendell_fixes). -> (ok, text, extra), `extra` the result's fixRounds and
+        needsPerson. `cap` None is a Rivendell that predates fix rounds: nothing is
+        watched and nothing extra is sent."""
+        timeout = self.inst.get("impl_timeout", 10800)
+        if locked:
+            ok, where = rivendell_fixes.publish(workdir, self._session_title(sid), text + _LOCKED_PR_NOTE)
+            if not ok:
+                return False, where, {}
+            if where not in text:
+                text = f"{text}\n\nPull request: {where}"
+        if cap is None:
+            return True, text, {}
+        from bridge import github               # local import: subprocess-heavy
+        pr = github.pr_ref(text)
+        if pr is None:
+            return True, text, {"fixRounds": 0}  # no pull request named: nothing to watch
+        rounds, stale = 0, None
+        while True:
+            state = rivendell_fixes.wait_checks(pr["url"], stale, self._stop, self.inst.get("ci_wait", 1800))
+            if state == "pending":
+                return True, f"{text}\n\nIts checks were still running when Mystical stopped watching.", \
+                    {"fixRounds": rounds}
+            if state not in ("fail", "unchanged"):
+                return True, text, {"fixRounds": rounds}
+            evidence = github.failing_checks(pr["url"])
+            if state == "unchanged":
+                evidence = f"Fix round {rounds} pushed no new commit.\n\n{evidence}"
+            if rounds >= cap:
+                return False, rivendell_fixes.needs_person(rounds, pr["url"], evidence), \
+                    {"fixRounds": rounds, "needsPerson": True}
+            rounds += 1
+            stale = github.pr_status(pr["url"])[0]
+            print(f"rivendell[{self.name}]: {pr['url']} checks failed, fix round {rounds} of {cap}")
+            job = self._start_run(rivendell_fixes.fix_prompt(rounds, cap, pr["url"], evidence, locked),
+                                  workdir, hang_timeout=timeout, locked=locked, session_id=sid)
+            ok, out = self._wait_job(job, timeout) if job is not None else (False, "session busy")
+            if not ok:
+                return False, rivendell_fixes.needs_person(
+                    rounds, pr["url"], f"Fix round {rounds} did not finish: {out}\n\n{evidence}"), \
+                    {"fixRounds": rounds, "needsPerson": True}
+            text = f"{text}\n\nFix round {rounds}: {out}"
+            if locked:
+                ok, where = rivendell_fixes.publish(workdir, self._session_title(sid), "")
+                if not ok:
+                    return False, where, {"fixRounds": rounds}
+
+    @staticmethod
+    def _session_title(sid: str) -> str:
+        """The job's title as filed on its session (rivendell_jobs), for a pull request."""
+        try:
+            from bridge import store             # local import: heavy module
+            sess = store.get_session(sid) or {}
+            return (store.parse_job(sess.get("job")) or {}).get("title") or sess.get("title") or "Implementation"
+        except Exception:  # noqa: BLE001 — a title never fails a push
+            return "Implementation"
 
     def _run_conflict(self, request_id: str, slug: "str | None") -> None:
         """A PR's merge conflicts: Rivendell's prompt names both branches and says
@@ -1831,6 +1917,9 @@ class Worker:
             print(f"rivendell[{self.name}]: implementation {request_id} queued as "
                   f"{len(steps)} turns in session {sid}")
             ok, text = self._wait_queue(sid, ref, self.inst.get("impl_timeout", 10800))
+            extra: dict = {}
+            if ok:
+                ok, text, extra = self._after_implementation(sid, workdir, text, False, resp.get("fixRounds"))
         finally:
             self._untrack(request_id)
         if ok is None:
@@ -1839,7 +1928,7 @@ class Worker:
             return
         print(f"rivendell[{self.name}]: implementation {request_id} "
               f"{'completed' if ok else 'failed'}")
-        self._post_result("implementation-requests", request_id, ok, text)
+        self._post_result("implementation-requests", request_id, ok, text, **({"extra": extra} if extra else {}))
 
     def _wait_queue(self, sid: str, ref: str, timeout: float) -> tuple:
         """Block until every turn tagged `ref` in session `sid` is over (or the
@@ -2389,9 +2478,11 @@ class Worker:
             # session named after it, once: a batch re-attached after a restart
             # (_reattach) keeps its facts and any name you gave it since. A device
             # run is a teammate's, filed apart.
-            if kind != "device-run" and session_id and not (store.get_session(session_id) or {}).get("job"):
-                job = rivendell_jobs.facts(kind, request_id, self.id, self._job_src.pop(request_id, None),
-                                           self._job_claim.pop(request_id, None))
+            filed = store.parse_job((store.get_session(session_id) or {}).get("job")) or {} if session_id else {}
+            if kind != "device-run" and session_id and not filed.get("kind"):
+                # An untrusted mark set before the run (_new_session) stays.
+                job = {**filed, **rivendell_jobs.facts(kind, request_id, self.id, self._job_src.pop(request_id, None),
+                                                       self._job_claim.pop(request_id, None))}
                 store.set_job(session_id, job)
                 if (name := rivendell_jobs.title(job)):
                     store.rename(session_id, name)
@@ -3508,6 +3599,9 @@ _GOLDFISH_NOTE = (
     "the open questions and the assumptions you made. Skip the review only for a one-line change "
     "whose meaning is obvious (a typo, a version bump), and say so there.\n"
 )
+# Under the summary of a pull request the bridge opened for a locked run (rivendell_fixes.publish).
+_LOCKED_PR_NOTE = ("\n\n---\nOpened by Mystical for a locked-down run: its task came from a client's "
+                   "comment, so the agent worked with no network, no MCP and no secrets.")
 _REVIEW_NOTE = ("\n\n---\nRead the pull request without changing this checkout: no checkout, no new "
                 "branch, no worktree. `gh pr diff <number>` shows the diff; `git fetch origin "
                 "pull/<number>/head` leaves its files at FETCH_HEAD.\n")

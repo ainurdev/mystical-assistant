@@ -400,6 +400,49 @@ def _one_settings(cmd: list[str]) -> list[str]:
     return out if merged is None else out + ["--settings", json.dumps(merged)]
 
 
+# --- locked runs (start_streaming_job's locked) -------------------------------
+# A Rivendell job made from what a client wrote: it needs tools, so it can't be a
+# skip_pack run, but its text may try to steer the agent. It loses the outbound leg
+# of the "lethal trifecta": no network (the sandbox's proxy refuses every host), no
+# web tools, no MCP, and no secrets in its env. The bridge pushes for it afterwards.
+# Checked on claude 2.1.341: under bypassPermissions the sandbox lets a request to a
+# host outside allowedDomains through, under dontAsk it refuses it, so the mode is
+# dontAsk and the tools it may use are allowed by name.
+
+_LOCKED_DENIED_TOOLS = ("WebFetch", "WebSearch")
+LOCKED_ON_AGENT = "A locked-down run needs Claude Code's sandbox, and this session runs another agent."
+_SECRET_PATHS = ("~/.ssh", "~/.aws", "~/.config/gh", "~/.config/gcloud", "~/.docker", "~/.kube",
+                 "~/.gnupg", "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.git-credentials")
+LOCKED_SETTINGS = {
+    "sandbox": {
+        "enabled": True,
+        "failIfUnavailable": True,          # no sandbox on this machine: the run fails, never runs open
+        "autoAllowBashIfSandboxed": True,
+        "allowUnsandboxedCommands": False,  # no dangerouslyDisableSandbox way out
+        "network": {"allowedDomains": []},
+        "filesystem": {"denyRead": list(_SECRET_PATHS)},
+    },
+    "permissions": {
+        "allow": ["Bash", "Edit", "Write", "MultiEdit", "Read", "Glob", "Grep", "NotebookEdit",
+                  "TodoWrite", "Task"],
+        # The Read tool runs outside the sandbox: the same paths, closed to it too.
+        "deny": [f"Read({p}/**)" for p in _SECRET_PATHS] + list(_LOCKED_DENIED_TOOLS),
+    },
+}
+# What a locked run's env keeps: the shell's basics, and what claude itself needs to
+# run on the right login (accounts.env_for, _run_env). Everything else (tokens, keys,
+# the bridge's own settings) stays out of reach of the commands it runs.
+_LOCKED_ENV = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "LANG", "TZ",
+               "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"}
+
+
+def _locked_env(env: dict) -> dict:
+    """`env` cut down to _LOCKED_ENV, the locale's LC_* and Claude Code's own
+    CLAUDE_CODE_* switches (the ones _run_env sets for every run)."""
+    return {k: v for k, v in env.items()
+            if k in _LOCKED_ENV or k.startswith(("LC_", "CLAUDE_CODE_"))}
+
+
 # --- ponytail (per-run code-minimalism intensity) ----------------------------
 # The ponytail plugin's SessionStart hook reads PONYTAIL_DEFAULT_MODE from the
 # child's env; absent means the plugin's own default (full). One env var is the
@@ -690,8 +733,13 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
               autocompact: str | None = None, gateway: "dict | None" = None,
               rule_hooks: "dict | None" = None, policy_denied: "list | None" = None,
               computer: "str | None" = None, policy_on: tuple = (),
-              run_mcp: "dict | None" = None, git_level: "tuple | None" = None) -> list[str]:
+              run_mcp: "dict | None" = None, git_level: "tuple | None" = None,
+              locked: bool = False) -> list[str]:
     """Build the `claude` argv.
+
+    locked (start_streaming_job's locked) keeps the tools but drops everything a
+    skip_pack run drops besides them (packs, MCP, hooks), and adds LOCKED_SETTINGS:
+    Claude Code's sandbox with no network, and no web tools.
 
     interactive=True (Mini App chat) drives Claude over the stream-json control
     protocol: the prompt is delivered on stdin (not as an arg), permissions are
@@ -714,7 +762,8 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
     is there to answer a card. Nothing else is allowed by it.
     """
     fmt = "stream-json" if stream else "json"
-    chrome = bool(config.CHROME_ACCESS and interactive and claude_session_id and not skip_pack)
+    bare = skip_pack or locked      # nothing beyond the run itself: no pack, MCP, hooks
+    chrome = bool(config.CHROME_ACCESS and interactive and claude_session_id and not bare)
     cmd = [claude_bin(), "-p"]
     if not interactive:
         cmd.append(prompt)  # text input as an arg
@@ -725,7 +774,7 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
         cmd += ["--input-format", "stream-json",
                 "--permission-mode", permission_mode or config.MINIAPP_PERMISSION_MODE,
                 "--permission-prompt-tool", "stdio"]
-        if os.getuid() != 0 or os.environ.get("IS_SANDBOX") == "1":
+        if not locked and (os.getuid() != 0 or os.environ.get("IS_SANDBOX") == "1"):
             # Bypass on offer, not on: this flag only permits a switch to
             # bypassPermissions. The mode above is what runs until the user
             # picks another mid-turn (Job.set_run_settings), and claude
@@ -737,7 +786,7 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
             # the opt-out), so the flag would fail every turn — a root
             # install just can't switch a running turn to Bypass.
             cmd.append("--allow-dangerously-skip-permissions")
-        if claude_session_id and not skip_pack:
+        if claude_session_id and not bare:
             # Goal + verify tools, on interactive runs only, alongside whichever
             # external servers this session left switched on — re-declared here
             # so --strict-mcp-config can drop everything else. Internal one-shots
@@ -776,7 +825,7 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
             # Duplicated session: resume the source transcript but let claude
             # mint a new id, so the original is never appended to.
             cmd.append("--fork-session")
-    if skip_pack:
+    if bare:
         graph = ""
     elif claude_session_id and claude_session_id in _session_packs:
         graph = _session_packs[claude_session_id]
@@ -791,11 +840,11 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
     _ensure_mystical(cwd)
     # Only runs that get the goals server (below) can act on the note.
     rv_note = (_rivendell_note_for(chat_id, claude_session_id, cwd)
-               if interactive and claude_session_id and not skip_pack else "")
-    pp = paths.pack_for(claude_session_id) if interactive and claude_session_id and not skip_pack else ""
+               if interactive and claude_session_id and not bare else "")
+    pp = paths.pack_for(claude_session_id) if interactive and claude_session_id and not bare else ""
     cmd += ["--append-system-prompt", _compose_system_prompt(graph, rv_note, pp, chrome)]
     hooks = {}
-    if interactive and not skip_pack:
+    if interactive and not bare:
         # bridge/askhook.py: options offered in prose go back once to be asked
         # as a card. Only where AskUserQuestion can be answered: the bot's
         # plain-text path has no permission host, and internal one-shots ask nobody.
@@ -804,13 +853,17 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
         hooks["Stop"] = [{"hooks": [{"type": "command", "command": ask}]}]
     if rv_note:
         hooks.update(_push_gate(cwd or state.project_dir(chat_id)) or {})
-    if git_level and interactive and not skip_pack:
+    if git_level and interactive and not bare:
         # bridge/gitlevel.py layer 1: (store session id, project), read live on every Bash call.
         hooks["PreToolUse"] = hooks.get("PreToolUse", []) + [_git_level_hook(*git_level)]
     for event, rows in (rule_hooks or {}).items():
         hooks[event] = hooks.get(event, []) + rows       # bridge/rules.py, beside ours
     if hooks:
         cmd += ["--settings", json.dumps({"hooks": hooks})]
+    if locked:
+        # No MCP server at all, no web tools, and the sandbox (merged with the rest by _one_settings).
+        cmd += ["--strict-mcp-config", "--disallowedTools", ",".join(_LOCKED_DENIED_TOOLS),
+                "--settings", json.dumps(LOCKED_SETTINGS)]
     if skip_pack and not (permission_mode and not interactive):
         # Internal one-shots (titler/commit-msg) are pure text transforms
         # whose prompts embed untrusted conversation text. No tools and no
@@ -1030,6 +1083,9 @@ class Job:
         # A run whose prompt carries untrusted text (start_streaming_job's skip_pack):
         # no tools, no MCP servers, and never resumed (_maybe_auto_resume).
         self.skip_pack = False
+        # Untrusted text with tools (start_streaming_job's locked): sandboxed, no
+        # network, no MCP, a scrubbed env, and never resumed either.
+        self.locked = False
         # A lit flow's Output style for this turn (start_streaming_job); None = the session's
         # own, which _run_streaming resolves as claude starts.
         self.style: str | None = None
@@ -2177,8 +2233,8 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
                 always=job.tg_live)
         job.told = True
         return False
-    if job.skip_pack:
-        return False                              # tools-off: a resume would run with tools
+    if job.skip_pack or job.locked:
+        return False                              # tools-off or locked: a resume would run with more
     if not config.AUTO_RESUME or state.shutting_down:
         return False                              # shutdown → boot recovery's job
     if limits.is_limit_error(job.result or job.error_msg):
@@ -3553,7 +3609,7 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             return
         full_prompt = job.prefix + _with_images(prompt, image_paths)
         gateway_def, rule_hooks, policy_denied, policy_on = None, None, None, ()
-        if experimental.enabled() and job.store_session_id and not job.skip_pack:
+        if experimental.enabled() and job.store_session_id and not (job.skip_pack or job.locked):
             from bridge import gateway, rules, tool_policy
             sess_row = store.get_session(job.store_session_id)
             if gateway.eligible(sess_row):
@@ -3580,7 +3636,7 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             from bridge import tool_policy
             denied = [r for r in denied if tool_policy.lookup(
                 "tool", r, "claude", sess_row.get("project"), sess_row)[0] is not True]
-        git_level = None if job.skip_pack else _git_level_of(job.store_session_id)
+        git_level = None if job.skip_pack or job.locked else _git_level_of(job.store_session_id)
         cmd = _base_cmd(full_prompt, job.chat_id, stream=True, interactive=True,
                         model=model, effort=effort, permission_mode=permission_mode,
                         claude_session_id=job.resume_id, cwd=cwd,
@@ -3589,29 +3645,29 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                         if job.store_session_id else None,
                         skip_pack=job.skip_pack, gateway=gateway_def, rule_hooks=rule_hooks,
                         policy_denied=policy_denied, computer=_computer_session(job), policy_on=policy_on,
-                        run_mcp=job.mcp_servers, git_level=git_level)
+                        run_mcp=job.mcp_servers, git_level=git_level, locked=job.locked)
         if "--mcp-config" in cmd:
             # Its file holds tokens (see _mcp_config); it goes with the child.
             mcp_dir = os.path.dirname(cmd[cmd.index("--mcp-config") + 1])
         # Savers (bridge/savers.py): every ON one, and each TRIAL this session drew.
-        saving = set() if job.skip_pack else savers.for_run(job.store_session_id)
+        saving = set() if job.skip_pack or job.locked else savers.for_run(job.store_session_id)
         # Its Output style (bridge/outputstyles.py): a lit flow's, else the session's own as it
         # is now, and only in a chat you drive. shortcut: a limit park's resume and a login
         # handover run the session's own, not a lit flow's; carry job.style there if that bites.
         sess = store.get_session(job.store_session_id) if job.store_session_id else None
         style = ((job.style or profiles.effective(sess)["style"])
-                 if sess and outputstyles.attended(sess) and not job.skip_pack else None)
+                 if sess and outputstyles.attended(sess) and not (job.skip_pack or job.locked) else None)
+        env = {**_run_env(ponytail, job.account_slot, resume_cut=job.native_resume),
+               **savers.env(saving),
+               **(gateway_hook_env(job) if rule_hooks else {}),
+               **(_git_level_env(git_level))}
         cmd = _one_settings(cmd + job.extra_args + savers.settings_args(saving)
                             + (["--settings", json.dumps({"outputStyle": style})] if style else []))
         try:
             proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     text=True, bufsize=1,
-                                    env={**_run_env(ponytail, job.account_slot,
-                                                    resume_cut=job.native_resume),
-                                         **savers.env(saving),
-                                         **(gateway_hook_env(job) if rule_hooks else {}),
-                                         **(_git_level_env(git_level))})
+                                    env=_locked_env(env) if job.locked else env)
         except FileNotFoundError:
             job.add({"type": "error", "message": "`claude` not found on PATH."})
             job.status = "error"
@@ -3918,6 +3974,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                         extra_args: list[str] | None = None,
                         hang_timeout: float | None = None,
                         skip_pack: bool = False,
+                        locked: bool = False,
                         native_resume: bool = False,
                         flow: str | None = None, flow_by: str | None = None, bold: bool = False,
                         sent_by: str | None = None, sent_why: str | None = None,
@@ -3958,6 +4015,14 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
     (a Rivendell meeting's notes). Such a turn that dies is not resumed: the resume
     would run with tools, and its caller has already taken the failure.
 
+    locked is for a prompt that carries untrusted text and needs tools (a Rivendell
+    job made from a client's comment): the tools in LOCKED_SETTINGS' allow list in
+    permission mode dontAsk, inside Claude Code's sandbox with no network, no MCP,
+    no packs or hooks, and an env with nothing but what the run needs (_locked_env).
+    bypassPermissions is never used for it: under it the sandbox lets any network
+    request through. Only Claude Code has the sandbox, so a session on another agent,
+    or on a paired machine, refuses the run. Never resumed, like skip_pack.
+
     Claims only THIS session's run slot, so a run in another project/session keeps
     going; returns None only if this very session already has an in-flight turn,
     or once the bridge is going down."""
@@ -3982,9 +4047,9 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                 chat_id, session, prompt, image_paths, job_id=job_id,
                 model=model or session.get("model"), effort=effort or session.get("effort"),
                 permission_mode=permission_mode or session.get("permission_mode"),
-                sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack)
+                sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack or locked)
         session, cwd, perm = _finalize_run_context(
-            session, project_dir, permission_mode=permission_mode, origin=origin)
+            session, project_dir, permission_mode="dontAsk" if locked else permission_mode, origin=origin)
         gone = cwd is None
         if gone:
             cwd = config.BASE_PATH      # bookkeeping only (the turn's sha): a refused run spawns nothing
@@ -4017,6 +4082,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         if account_slot is not None:
             profiles.follow_account(session, account_slot)
         is_acp = (runtime or "").startswith("acp:")
+        if locked and is_acp and not refusal:
+            refusal = LOCKED_ON_AGENT
         job = (AcpJob if is_acp else Job)(job_id or uuid.uuid4().hex, chat_id, session["id"])
         job.model = model
         job.refusal = refusal
@@ -4036,6 +4103,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         job.mcp_on, job.extra_args = mcp_on, list(extra_args or [])
         job.mcp_servers = dict(mcp_servers or {})
         job.skip_pack = skip_pack
+        job.locked = locked
         job.style = style
         job.native_resume = native_resume and not is_acp
         if runtime is None and account_slot and account_slot != accounts.DEFAULT_SLOT:

@@ -127,3 +127,27 @@ this machine when Mystical next starts.
 
 Off macOS the panel shows only how many shared devices are on and free right
 now.
+
+## Implementation jobs: locked runs and fix rounds
+
+Why, and what was weighed: [ADR 0009](adr/0009-jobs-on-a-clients-words-run-locked-down.md).
+
+**Locked runs.** When Rivendell's claim says `untrusted` (a task of the job was
+made from a client's comment), the run goes through the runner's `locked` mode:
+permission mode `dontAsk` with its tools allowed by name, Claude Code's sandbox
+with no network (`failIfUnavailable`, so no sandbox means no run), no WebFetch or
+WebSearch, no MCP servers, no packs or hooks, and an env with only PATH, HOME, the
+locale and what `claude` needs to run on its login. Credential folders (`~/.ssh`,
+`~/.aws`, `~/.config/gh`…) are closed to its shell and its Read tool. The prompt
+tells it to commit on a feature branch and not push; then
+`rivendell_fixes.publish` pushes that branch and opens the pull request, unless
+the branch adds an ignored file or one named like a secret.
+
+**Fix rounds.** With `fixRounds` on the claim, `Worker._after_implementation`
+waits for the pull request's checks (`rivendell_fixes.wait_checks`, every 30 s,
+up to the instance's `ci_wait`, 1800 s by default). Red, it resumes the same
+session with `gh pr checks` and the failed steps' log tail, at most `fixRounds`
+times. Still red, the result is FAILED with `needsPerson: true`, `fixRounds` and
+that evidence as its `error`. No checks within two minutes, or none named, ends
+the job as it is.
+

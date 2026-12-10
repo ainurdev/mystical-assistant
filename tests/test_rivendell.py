@@ -1051,7 +1051,7 @@ def test_run_project_summary_runs_with_no_tools_in_workdir_and_posts_the_text(mo
                                                 "repositories": []})
     monkeypatch.setattr(w, "_find_checkout",
                         lambda slug: (_ for _ in ()).throw(AssertionError("no checkout for summaries")))
-    monkeypatch.setattr(w, "_new_session", lambda workdir, title=None: "sess-1")
+    monkeypatch.setattr(w, "_new_session", lambda workdir, title=None, **kw: "sess-1")
     monkeypatch.setattr(runner, "start_streaming_job",
                         lambda chat, prompt, images, **kw:
                         ran.append((prompt, kw["project"], kw["skip_pack"])) or _StubJob("done", result="Two tasks shipped.\n"))
@@ -1076,7 +1076,7 @@ def test_run_meeting_brief_runs_with_no_tools_in_workdir_and_posts_the_answer(mo
                                                 "repositories": []})
     monkeypatch.setattr(w, "_find_checkout",
                         lambda slug: (_ for _ in ()).throw(AssertionError("no checkout for briefs")))
-    monkeypatch.setattr(w, "_new_session", lambda workdir, title=None: "sess-1")
+    monkeypatch.setattr(w, "_new_session", lambda workdir, title=None, **kw: "sess-1")
     monkeypatch.setattr(runner, "start_streaming_job",
                         lambda chat, prompt, images, **kw:
                         ran.append((prompt, kw["project"], kw["skip_pack"])) or _StubJob("done", result=answer))
@@ -2466,7 +2466,7 @@ def _queue_worker(monkeypatch, claim, **inst):
     monkeypatch.setattr(rivendell, "_POLL_INTERVAL", 0.01)
     monkeypatch.setattr(w, "_claim", lambda kind_path, rid: claim)
     monkeypatch.setattr(w, "_find_checkout", lambda slug: "/repo")
-    monkeypatch.setattr(w, "_new_session", lambda workdir, title=None: "sess-1")
+    monkeypatch.setattr(w, "_new_session", lambda workdir, title=None, **kw: "sess-1")
     monkeypatch.setattr(w, "_start_run",
                         lambda prompt, workdir, hang_timeout=None: (_ for _ in ()).throw(AssertionError("queue mode starts no single turn")))
     monkeypatch.setattr(w, "_post_result",
