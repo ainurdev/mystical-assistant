@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { code, reread } from "../../lib/queries";
 import { AtSign, ChevronRight, Copy, Diff, Files, Folder, FolderOpen, FoldVertical, GitCompare, ListTree, RotateCw, Search, Sparkle, Waypoints } from "lucide-react";
 import { api, type GitFile } from "../../api";
-import { buildRows, dirsOf } from "../../lib/filetree";
+import { foldersAbove, mayExist } from "../../lib/lazytree";
+import { useLazyTree, useWholeTree } from "./useLazyTree";
 import { ContextMenu, type CtxItem } from "./ContextMenu";
 import { itemDrag } from "../../lib/itemdrag";
 import { askConfirm } from "../ui/Ask";
@@ -40,6 +41,12 @@ import { MapTab } from "./MapTab";
    files too, and every folder of this repo open is ~90k rows. Collapse-all
    stays, dimmed while no folder is open.
 
+   The tree is read a level at a time (lib/lazytree, bridge git.list_dir): the
+   root's, then the levels of the folders you left open, kept per project and
+   branch, the outermost first. A chat switch reads a few KB instead of the
+   whole path list (1.9 MB on a big repo on a paired machine). The whole list
+   is read only for the find field, once you type in it.
+
    Under its head, the file window's side views as tabs (PanelTabs), always
    there without opening the window: EXPLORER (the tree, above), SEARCH in
    files, CHANGES (the window's own list), OUTLINE of the file you last opened
@@ -58,7 +65,6 @@ const LAST_KEY = "hud-files-last";
 // mounted (the rail was on another tab): the request waits here until it has.
 let findWanted = false;
 const NO_FILES: GitFile[] = [];
-const NO_PATHS: string[] = [];
 
 export function requestFileFind(): void {
   findWanted = true;
@@ -91,8 +97,6 @@ interface Props {
   shown?: string | null;
 }
 
-type Row = { key: string; dir: boolean; depth: number; name: string; path: string };
-
 const ST_COLOR = (s: string) => (s === "A" || s === "?" ? "var(--ok)" : s === "D" ? "var(--err)" : "var(--warn)");
 
 const IND = 14;   // indent per level; the guide of level i runs down its chevron
@@ -122,21 +126,11 @@ function countAbove(paths: Iterable<string>): Map<string, number> {
 }
 
 export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFile, edited, editing, onAddToPrompt, turns, cwd, onOpenMystical, shown }: Props) {
-  // The working tree's files, the editor's read too (lib/queries): a save or a file op anywhere re-reads it.
-  const treeKey = code.tree({ project: project ?? "", branch: branch || undefined });
-  const treeQ = useQuery({ ...treeKey, enabled: !!project });
-  const tree = project && !treeQ.isError ? treeQ.data : undefined;
-  const paths = tree?.files ?? NO_PATHS;
-  // .gitignore'd paths, as prefixes — listed like everything else, just dimmed.
-  const ignored = tree?.ignored ?? NO_PATHS;
-  const root = tree?.root ?? "";   // the tree's absolute dir, for Show in Finder
-  // Folders start closed — a repo tree is thousands of rows in a 358px column.
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  // Has the tree read come back yet? An empty list before the first answer
-  // means "not read yet", not "nothing here" — the tree read is ~1s on a big
-  // repo, and the panel used to spend it claiming the project was not a git
-  // repo, because [] renders the same either way.
-  const treeReady = !!project && !treeQ.isPending;
+  // The tree a level at a time (useLazyTree): the root's, then each open folder's once its
+  // parent's has come back. The folders you leave open are kept per project and branch.
+  const treeId = `${project}\n${branch ?? ""}`;
+  const lazy = useLazyTree(project, branch);
+  const { open, setOpen, levels, rows, ignored, root, ready: treeReady } = lazy;
   const [note, setNote] = useState("");
   const [ctx, setCtx] = useState<{ x: number; y: number; path: string; dir: boolean } | null>(null);
   // A long tree scrolls the top out of reach — hence the back-to-top button.
@@ -170,26 +164,17 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
     return () => window.removeEventListener("files:find", focus);
   }, []);
 
-  const loadTree = () => reread(treeKey.queryKey);
-  // Folders start closed once per tree; a re-read keeps the ones you opened. Set while
-  // rendering, not in an effect: one frame of a whole repo expanded is thousands of rows.
-  const [shutFor, setShutFor] = useState("");
-  const treeId = `${project}\n${branch ?? ""}`;
-  if (tree && shutFor !== treeId) { setShutFor(treeId); setCollapsed(new Set(dirsOf(tree.files))); }
+  // Every level read again (the route's every key: the find list's whole tree too).
+  const loadTree = () => reread([code.treeLevel.route]);
   // The file on screen: its folders open, once per file shown (closing one again is yours).
-  // Set while rendering, as above, so the row is there for the scroll below.
+  // Set while rendering, so the reads of its folders start in this pass.
   const [unfoldedFor, setUnfoldedFor] = useState("");
-  const shownId = shown && tree ? `${treeId}\n${shown}` : "";
-  if (shownId && unfoldedFor !== shownId && shutFor === treeId) {
+  const shownId = shown && project ? `${treeId}\n${shown}` : "";
+  if (shownId && unfoldedFor !== shownId) {
     setUnfoldedFor(shownId);
-    const above = [...countAbove([shown!]).keys()];
-    if (above.some((d) => collapsed.has(d))) setCollapsed((c) => { const n = new Set(c); for (const d of above) n.delete(d); return n; });
+    const above = foldersAbove(shown!);
+    if (above.some((d) => !open.has(d))) setOpen((o) => new Set([...o, ...above]));
   }
-  useEffect(() => {
-    if (!shownId) return;
-    const t = requestAnimationFrame(() => listRef.current?.querySelector("[data-shown]")?.scrollIntoView({ block: "nearest" }));
-    return () => cancelAnimationFrame(t);
-  }, [shownId]);
 
   // Working-tree status, the GIT tab's read too (lib/queries), on the same cadence as the git badges.
   const gitKey = code.git({ project: project ?? "", branch: branch || undefined });
@@ -200,29 +185,35 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
   const changed = useMemo(
     () => new Map(files.map((f) => [f.path, f.status])), [files]);
 
-  const rows: Row[] = useMemo(() => buildRows(paths, collapsed), [paths, collapsed]);
   const isIgnored = useMemo(() => ignoredMatcher(ignored), [ignored]);
   const finding = q.trim() !== "";
+  // Finding looks through every path, so the whole tree is read then, and only then.
+  const { paths, pending: listing } = useWholeTree(lazy, finding);
   const found = useMemo(() => findFiles(paths, q, 60, isIgnored), [paths, q, isIgnored]);
   // The picked match stays in view while ↑/↓ walk past the list's edge.
   useEffect(() => { listRef.current?.querySelector("[data-sel]")?.scrollIntoView({ block: "nearest" }); }, [sel]);
+  // The shown file's row, scrolled to once it is there: its folders' levels may land a beat apart.
+  const scrolledFor = useRef("");
+  useEffect(() => {
+    if (!shownId || scrolledFor.current === shownId || !rows.some((r) => !r.dir && r.path === shown)) return;
+    scrolledFor.current = shownId;
+    const t = requestAnimationFrame(() => listRef.current?.querySelector("[data-shown]")?.scrollIntoView({ block: "nearest" }));
+    return () => cancelAnimationFrame(t);
+  }, [shownId, shown, rows]);
   const changedDirs = useMemo(() => countAbove(changed.keys()), [changed]);
-  // Marks only for files the tree still has: an edit of a since-deleted file has no row.
-  const here = useMemo(() => new Set(paths), [paths]);
-  const mine = useMemo(() => new Set([...(edited ?? [])].filter((p) => here.has(p))), [edited, here]);
+  // Marks only for files the tree may still have: an edit of a since-deleted file has no row.
+  const mine = useMemo(() => new Set([...(edited ?? [])].filter((p) => mayExist(levels, p))), [edited, levels]);
   const mineDirs = useMemo(() => countAbove(mine), [mine]);
   const live = editing && mine.has(editing) ? editing : null;
   const liveDirs = useMemo(() => countAbove(live ? [live] : []), [live]);
-  const dirs = useMemo(() => dirsOf(paths), [paths]);
-  // Checked against the folders that exist now: `collapsed` keeps deleted ones, so its size can't tell.
-  const allCollapsed = useMemo(() => dirs.every((d) => collapsed.has(d)), [dirs, collapsed]);
+  const allCollapsed = open.size === 0;
 
   const toggleDir = (p: string) =>
-    setCollapsed((c) => { const n = new Set(c); if (n.has(p)) n.delete(p); else n.add(p); return n; });
+    setOpen((o) => { const n = new Set(o); if (n.has(p)) n.delete(p); else n.add(p); return n; });
 
   // Expand only what's needed to show every changed and every edited file.
   const revealChanges = () =>
-    setCollapsed((c) => { const n = new Set(c); for (const d of [...changedDirs.keys(), ...mineDirs.keys()]) n.delete(d); return n; });
+    setOpen((o) => new Set([...o, ...changedDirs.keys(), ...mineDirs.keys()]));
 
   async function gitOp(op: "stage" | "unstage" | "discard", paths: string[]) {
     if (!project || !paths.length) return;
@@ -293,7 +284,7 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
 
   const tools: { k: string; g: React.ReactNode; t: string; on: () => void; off?: boolean }[] = [
     { k: "chg", g: <Diff size={13} />, t: "open the folders with changes", on: revealChanges },
-    { k: "col", g: <FoldVertical size={13} />, t: "collapse all", off: allCollapsed, on: () => setCollapsed(new Set(dirs)) },
+    { k: "col", g: <FoldVertical size={13} />, t: "collapse all", off: allCollapsed, on: () => setOpen(() => new Set()) },
     { k: "ref", g: <RotateCw size={13} />, t: "refresh", on: () => void loadTree() },
   ];
 
@@ -331,7 +322,7 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
   const results = (
     <div className="swapin">
       <div style={{ display: "flex", gap: 8, padding: "2px 9px 6px", fontSize: "var(--t9)", letterSpacing: ".4px", color: "var(--txd)" }}>
-        <span>{found.total ? `${found.total} file${found.total === 1 ? "" : "s"}` : "No file matches."}</span>
+        <span>{listing ? "Reading the file list…" : found.total ? `${found.total} file${found.total === 1 ? "" : "s"}` : "No file matches."}</span>
         <span style={{ flex: 1 }} />
         {found.total > 0 && <span>↵ open · esc clear</span>}
       </div>
@@ -443,8 +434,13 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
         <div className="vskip-row swapin">
         {rows.map((r) => {
           const st = r.dir ? undefined : changed.get(r.path);
-          const open = r.dir && !collapsed.has(r.path);
-          const nMine = r.dir && !open ? mineDirs.get(r.path) : undefined;
+          if (r.loading) return (
+            <div key={r.key} aria-busy aria-label={`Reading ${r.path}`} style={{ height: 24, display: "flex", alignItems: "center", paddingLeft: 7 + r.depth * IND + 18 }}>
+              <Skeleton className="h-[11px] rounded-none" style={{ width: "40%", background: "color-mix(in srgb, var(--acc) 13%, transparent)" }} />
+            </div>
+          );
+          const isOpen = r.dir && open.has(r.path);
+          const nMine = r.dir && !isOpen ? mineDirs.get(r.path) : undefined;
           const nChg = r.dir ? changedDirs.get(r.path) : undefined;
           const row = (
             <button key={r.key} className="trow" onClick={() => (r.dir ? toggleDir(r.path) : openFile(r.path, !!st))}
@@ -466,12 +462,12 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
               ))}
               {r.dir ? (
                 <>
-                  <ChevronRight size={12} strokeWidth={2.4} style={{ flex: "none", color: "var(--txl)", transform: open ? "rotate(90deg)" : undefined }} />
-                  {open ? <FolderOpen size={15} strokeWidth={1.8} style={{ flex: "none", color: "var(--txm)" }} />
+                  <ChevronRight size={12} strokeWidth={2.4} style={{ flex: "none", color: "var(--txl)", transform: isOpen ? "rotate(90deg)" : undefined }} />
+                  {isOpen ? <FolderOpen size={15} strokeWidth={1.8} style={{ flex: "none", color: "var(--txm)" }} />
                     : <Folder size={15} strokeWidth={1.8} style={{ flex: "none", color: "var(--txd)" }} />}
                   <span style={{ color: "var(--txh)", fontWeight: 600, flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{r.name}</span>
                   {/* An open folder's files carry their own marks; a closed one counts them. */}
-                  {open ? (nChg ? <span style={{ flex: "none", width: 5, height: 5, borderRadius: "50%", background: "var(--warn)", opacity: 0.7 }} /> : null) : (
+                  {isOpen ? (nChg ? <span style={{ flex: "none", width: 5, height: 5, borderRadius: "50%", background: "var(--warn)", opacity: 0.7 }} /> : null) : (
                     <>
                       {liveDirs.has(r.path) && pulse}
                       {!!nMine && (

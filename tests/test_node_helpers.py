@@ -233,3 +233,48 @@ def test_list_agents_shows_each_machines_load(tmp_path, monkeypatch):
     assert "Machines for spawn_on_node:" in out
     assert "homelab: online, CPU 12%, RAM 3.1/32.0 GB (10%), load 0.4; readers and writers" in out
     assert "buildbox: online" in out and "readers only" in out
+
+
+# ---- a chat that runs on a node: its agents, from there (agent_tree.trees) ----
+
+def _on_lab(tmp_path):
+    """A chat of this machine's whose turns run on LAB, where it is session r1."""
+    s = _chat(tmp_path)
+    node_run.set_node(s, LAB["id"])
+    node_run.remember_remote(s["id"], LAB["id"], "r1")
+    return store.get_session(s["id"])
+
+def test_a_chat_on_a_node_lists_the_agents_it_has_there(tmp_path, monkeypatch):
+    from bridge import agent_tree
+    s = _on_lab(tmp_path)
+    here = _chat(tmp_path)
+    asked = []
+
+    def api(node, method, path, body=None, timeout=15, query=""):
+        asked.append((node, method, path, query))
+        return {"trees": {"r1": [
+            {"key": "r1:agent-1", "kind": "subagent", "name": "Audit", "session_id": "r1", "agent_id": "agent-1", "detail": True},
+            {"key": "h9", "kind": "member", "name": "helper", "session_id": "h9", "detail": True},
+        ]}}
+    monkeypatch.setattr(node_client, "api", api)
+    got = agent_tree.trees([s["id"], here["id"]], CHAT)
+    assert asked == [(LAB["id"], "GET", "/local/tree", "ids=r1")], "one read per node, by its ids there"
+    rows = got[s["id"]]
+    assert [(r["name"], r["session_id"], r["detail"]) for r in rows] == [("Audit", s["id"], True), ("helper", None, False)], \
+        "a subagent opens under this machine's chat; a helper there has nothing here to open"
+    assert here["id"] not in got, "a chat here with no agents lists none"
+
+
+def test_a_node_that_wont_answer_costs_its_rows_not_the_read(tmp_path, monkeypatch):
+    from bridge import agent_tree
+    s = _on_lab(tmp_path)
+
+    def down(*a, **k):
+        raise node_client.NodeError("not answering")
+    monkeypatch.setattr(node_client, "api", down)
+    assert agent_tree.trees([s["id"]], CHAT) == {}
+
+
+def test_a_work_device_may_read_a_chats_agents():
+    for sub in ("tree", "agents", "agents/activity"):
+        assert node_peer.allowed("work", "GET", sub) and not node_peer.allowed("run", "GET", sub)

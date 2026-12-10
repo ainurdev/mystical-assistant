@@ -420,3 +420,12 @@ li[data-unwritten] > .dc-page { color: var(--txd); }
 .so-bar-rows li { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .so-bar-rows button { all: unset; display: inline-flex; align-items: center; gap: 4px; color: var(--acc); cursor: pointer; overflow-wrap: anywhere; }
 .so-bar-rows small { display: inline-flex; align-items: center; gap: 4px; color: var(--txl); }
+
+/* The design browser on the phone (components/PolledStage.tsx): the streamed page as pictures. */
+.ps { position: absolute; inset: 0; display: flex; flex-direction: column; background: #fff; }
+.ps-box { position: relative; flex: 1; min-height: 0; overflow: hidden; user-select: none; -webkit-user-select: none; }
+.ps-img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: top left; pointer-events: none; }
+.ps-note { position: absolute; left: 8px; top: 8px; padding: 4px 9px; font-size: 11px; color: #fff; background: rgba(0, 0, 0, 0.7); border-radius: 4px; }
+.ps-err { top: auto; bottom: 8px; background: rgba(150, 30, 30, 0.85); }
+.ps-type { display: flex; gap: 4px; padding: 6px; background: var(--panel, #111); border-top: 1px solid var(--border, #333); }
+.ps-type input { flex: 1; min-width: 0; font-size: 16px; padding: 6px 8px; }

@@ -17,7 +17,11 @@
  *   it) draws them in its title bar instead of one name: a press shows that tab, its ×
  *   closes it (the pane's next tab shows), and a drag moves that one tab like a pane.
  * - A tab or pane dropped on a pane's title bar joins that pane's tabs where it lands (a
- *   tab dropped in its own pane's bar reorders it); the bar shows where with a line.
+ *   tab dropped in its own pane's bar reorders it); the bar shows where with a line. A tab
+ *   from the strip, or a file, commit, change or chat from a sidebar, lands the same way
+ *   (App reads where through tabLandAt).
+ * - A title bar keeps its element while its pane shows another of its tabs (keyed by its first
+ *   tab), so pressing a tab behind and dragging it doesn't lose the drag to a remount.
  * Pointer events throughout (WebKitGTK carries no HTML5 drag and drop). */
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
@@ -27,7 +31,22 @@ export type PaneLabel = { name: string; icon: ReactNode; hint?: string };
 
 const DRAG_PX = 5;
 
-type TabLand = { pane: string; index: number; rect: Rect };
+export type TabLand = { pane: string; index: number; rect: Rect };
+
+/** Over a pane's title bar (inside `stage`): which pane, and before which of its tabs (by the
+ *  tabs' middles), with the line that shows it, in `stage`'s coordinates. */
+export function tabLandAt(stage: HTMLElement | null, cx: number, cy: number): TabLand | null {
+  const title = document.elementsFromPoint(cx, cy)
+    .map((el) => el.closest<HTMLElement>(".sp-title")).find((el): el is HTMLElement => !!el && !!stage?.contains(el));
+  if (!stage || !title || title.dataset.tall !== undefined || !title.dataset.pane) return null;
+  const sr = stage.getBoundingClientRect(), tr = title.getBoundingClientRect();
+  const tabs = [...title.querySelectorAll<HTMLElement>(".sp-tab")].map((t) => t.getBoundingClientRect());
+  if (!tabs.length) return { pane: title.dataset.pane, index: 1, rect: { x: tr.left - sr.left, y: tr.top - sr.top, w: tr.width, h: tr.height } };
+  const i = tabs.findIndex((r) => cx < r.left + r.width / 2);
+  const index = i < 0 ? tabs.length : i;
+  const x = (i < 0 ? tabs[tabs.length - 1].right : tabs[i].left) - sr.left;
+  return { pane: title.dataset.pane, index, rect: { x: x - 1, y: tr.top - sr.top, w: 3, h: tr.height } };
+}
 
 export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onClose, onFold, onMove, onTab, onDetach, onResize, onEven, stripBottom }: {
   panes: PaneAt[];
@@ -68,20 +87,7 @@ export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onCl
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
 
-  /** Over a pane's title bar: which pane, and before which of its tabs (by the tabs' middles). */
-  const tabLand = (ev: { clientX: number; clientY: number }): TabLand | null => {
-    const st = stage.current;
-    const title = document.elementsFromPoint(ev.clientX, ev.clientY)
-      .map((el) => el.closest<HTMLElement>(".sp-title")).find((el): el is HTMLElement => !!el && !!st?.contains(el));
-    if (!st || !title || title.dataset.tall !== undefined || !title.dataset.pane) return null;
-    const sr = st.getBoundingClientRect(), tr = title.getBoundingClientRect();
-    const tabs = [...title.querySelectorAll<HTMLElement>(".sp-tab")].map((t) => t.getBoundingClientRect());
-    if (!tabs.length) return { pane: title.dataset.pane, index: 1, rect: { x: tr.left - sr.left, y: tr.top - sr.top, w: tr.width, h: tr.height } };
-    const i = tabs.findIndex((r) => ev.clientX < r.left + r.width / 2);
-    const index = i < 0 ? tabs.length : i;
-    const x = (i < 0 ? tabs[tabs.length - 1].right : tabs[i].left) - sr.left;
-    return { pane: title.dataset.pane, index, rect: { x: x - 1, y: tr.top - sr.top, w: 3, h: tr.height } };
-  };
+  const tabLand = (ev: { clientX: number; clientY: number }) => tabLandAt(stage.current, ev.clientX, ev.clientY);
 
   const startPane = (e: RPointerEvent<HTMLDivElement>, id: string) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest(".sp-x")) return;
@@ -139,7 +145,7 @@ export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onCl
         const l = labelOf(p.id);
         const tall = p.folded && p.dir === "row";
         return (
-          <div key={p.id} className="sp-title" data-pane={p.id} data-focus={p.id === focus || undefined} data-folded={p.folded || undefined} data-tall={tall || undefined}
+          <div key={p.tabs[0] ?? p.id} className="sp-title" data-pane={p.id} data-focus={p.id === focus || undefined} data-folded={p.folded || undefined} data-tall={tall || undefined}
             data-dragged={drag?.on && drag.id === p.id ? "" : undefined}
             style={{ left: p.x, top: p.y, width: p.w, height: tall ? p.h : undefined }}
             title={`${l.hint ?? l.name}\nDrag to move · double-click to ${p.folded ? "unfold" : "fold"}`}

@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types src/lib/splits.check.ts  (from web/)
 //
 // Splits in a tab: where a drop goes, what closing leaves, resizing and folding.
-import { hit, layout, addPane, placePane, joinable, pruneTab, titleHeight, closePane, detachPane, hostOf, setTree, splitTab, treeOf, dropSide, leaves, move, parseTree, pathOf, remove, replace, resize, splitAt, tabSummary, toggleFold, type Node } from "./splits.ts";
+import { hit, layout, addPane, placePane, placeTab, tabInto, tabsOf, paneOf, joinable, pruneTab, titleHeight, closePane, detachPane, hostOf, setTree, splitTab, treeOf, dropSide, leaves, move, parseTree, pathOf, remove, replace, resize, splitAt, tabSummary, toggleFold, type Node } from "./splits.ts";
 
 const ok = (cond: boolean, what: string) => {
   if (!cond) throw new Error(`FAIL: ${what}`);
@@ -116,6 +116,29 @@ eq(hit(lay.panes, 190, 50, "b"), null, "a pane can't be dropped on itself");
   eq(joinable(ts, "s2", { id: "h1", parent: "s1", parentTitle: "Fix login" }), { ok: false, why: "Only in Fix login's tab" }, "and no other, saying where it can go");
   eq(joinable([two("file:a", "s1")], "file:a", { id: "h1", parent: "s1" }), { ok: true }, "its session's tab, even one a file names");
   eq(joinable(ts, "s2", { id: "s5" }), { ok: true }, "a session joins anywhere");
+}
+
+// ---- dropped on a pane's title bar: a tab of that pane (placeTab, tabInto) ----
+{
+  type Tb = { session: string; pinned: boolean; split?: unknown };
+  const two = (a: string, b: string): Tb => ({ session: a, pinned: false, split: splitAt(splitAt(null, a, a, "right"), a, b, "right") });
+  const tabsIn = (t: Tb | undefined, id: string) => { const l = t && paneOf(treeOf(t), id); return l ? [l.id, tabsOf(l)] : null; };
+  let ts: Tb[] = [two("s1", "file:a"), { session: "s2", pinned: false }, two("s3", "s4")];
+  let r = placeTab(ts, "s1", "file:a", "file:b", 0);
+  eq(tabsIn(r[0], "file:a"), ["file:b", ["file:b", "file:a"]], "an item from a sidebar joins the pane's tabs where it's dropped, and shows");
+  r = placeTab(ts, "s1", "file:a", "s2", 1);
+  eq([r.map((t) => t.session), tabsIn(r[0], "s2")], [["s1", "s3"], ["s2", ["file:a", "s2"]]], "a session with its own tab joins as a tab; its tab goes");
+  r = placeTab(ts, "s1", "file:a", "s4", 1);
+  eq([r[2]?.split, tabsIn(r[0], "s4")], [undefined, ["s4", ["file:a", "s4"]]], "out of another split: that split closes the gap");
+  r = placeTab(ts, "s1", "file:a", "s1", 0);
+  eq([leaves(treeOf(r[0])), tabsIn(r[0], "s1")], [["s1", "file:a"], ["s1", ["s1", "file:a"]]], "a pane of the same tab dropped on another's bar joins its tabs");
+  ts = [{ session: "s1", pinned: false, split: setTree<Tb>([{ session: "s1", pinned: false }], "s1", (n) => splitAt(n, "s1", { t: "leaf", id: "x", tabs: ["x", "y", "z"] }, "right"))[0].split }];
+  eq(tabsIn(placeTab(ts, "s1", "x", "z", 0)[0], "x"), ["z", ["z", "x", "y"]], "a tab dragged within its own bar reorders");
+  eq(placeTab(ts, "s1", "nope", "q", 0), ts, "no such pane: nothing changes");
+  ts = [two("s1", "file:a"), two("s5", "file:c")];
+  r = tabInto(ts, "s1", "file:a", "s5", 1);
+  eq([r.length, tabsIn(r[0], "file:a")], [1, ["file:c", ["file:a", "s5", "file:c"]]], "a whole strip tab dropped on a bar: all it holds joins, in order");
+  eq(tabInto(ts, "s1", "file:a", "s1", 0), ts, "onto itself: nothing changes");
 }
 
 // ---- pruning a split (pruneTab), and how a helper is counted (tabSummary) ----

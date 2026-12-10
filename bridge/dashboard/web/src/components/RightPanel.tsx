@@ -2,7 +2,6 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEve
 import { rightBodyW } from "../lib/shell";
 import { sideDrag } from "../lib/sidegrip";
 import { clampRightW, moveTo } from "../lib/rail";
-import { keyAttrs } from "../lib/shortcuts";
 
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -108,7 +107,7 @@ export function scopeKey(tab: PanelTab, project?: string | null, branch?: string
  *
  *  The rail is live but quiet (/design-first right-rail-shell): a tile prints
  *  under its icon only what wants you (ASK, ↑4, 2 new, !), in that thing's
- *  tone; every other number waits in the tooltip, with the tab's ⌥ key. Short
+ *  tone; every other number waits in the tooltip. Short
  *  rules split the tabs that follow the session from the project's and yours.
  *  Tiles drag to a new order and the panel's left seam drags to a new width;
  *  App keeps both (lib/rail). */
@@ -304,7 +303,6 @@ export function RightPanel({
                 onPointerUp={dragEnd}
                 onPointerCancel={dragEnd}
                 title={[t.label, t.hint, on ? "click to collapse" : ""].filter(Boolean).join("\n")}
-                {...(i < 9 ? keyAttrs(`Alt+${i + 1}`) : {})}
                 aria-label={t.hint ? `${t.label}, ${t.hint}` : t.label}
                 aria-current={on}
                 // No fill, no plate: hover tints the glyph, and the open tile is a bar on the

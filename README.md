@@ -501,8 +501,8 @@ past you runs as you too.
   tunnel. Unauthenticated requests get 401 (signed `initData` required).
 - **Usage sharing is opt-in.** The dashboard asks once whether to share anonymous
   usage with Mystical's PostHog project (EU). Nothing loads or sends until you say
-  yes. A yes shares clicks and screen recordings with every letter, picture and the
-  login token blanked out, under a random id: never your code, chats or files, and
+  yes. A yes shares clicks, with every letter and the login token blanked out,
+  under a random id (no screen recordings): never your code, chats or files, and
   nothing from the bot or the Mini App. Change it in Settings › System. What gets
   scrubbed is in `bridge/dashboard/web/src/lib/usage.ts`.
 - **Read-only where it counts.** The parts that watch your existing sessions only

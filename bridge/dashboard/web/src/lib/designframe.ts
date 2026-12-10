@@ -19,7 +19,8 @@ const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-i
 export const SCRIPT = String.raw`(function () {
   if (window.__mysticalFrame) return;
   window.__mysticalFrame = 1;
-  var post = function (m) { m.mystical = 1; parent.postMessage(m, "*"); };
+  // In the design browser (bridge/design_browser.py) the page is the top window, with a channel of its own.
+  var post = function (m) { m.mystical = 1; if (window.__mysticalPost) window.__mysticalPost(JSON.stringify(m)); else parent.postMessage(m, "*"); };
   var tool = "cursor", marks = [], tweaks = [];
   var host = document.createElement("div");
   host.setAttribute("data-mystical", "");

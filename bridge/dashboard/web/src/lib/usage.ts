@@ -1,19 +1,24 @@
-import type { BeforeSendFn, PostHog, PostHogConfig, Properties } from "posthog-js/dist/module.full.no-external";
+import type { BeforeSendFn, PostHog, PostHogConfig, Properties } from "posthog-js/dist/module.no-external";
 
 /* Opt-in usage sharing: what PostHog may see once an install says yes
  * (bridge/usagesharing.py keeps the answer, hud/UsageSharing.tsx asks).
  *
  * PostHog loads only after that yes, as its own chunk, and from the build that
- * never fetches code: the recorder ships in the bundle (module.full.no-external)
- * and external loading is off. This page can drive Claude on this machine, so
- * nothing from outside the repo runs in it.
+ * never fetches code (module.no-external) with external loading off. This page
+ * can drive Claude on this machine, so nothing from outside the repo runs in it.
  *
- * What it may see is the feature: clicks and replays, never words. Every text
- * node and input is masked, pictures are blocked, attributes survive only where
- * they draw the page, and every URL loses its host, query and hash: the login
- * token rides in `?token=` (api.ts). Console logs, network timing and
+ * What it may see is the feature: clicks, never words. Element text is masked
+ * and attributes dropped, and every URL loses its host, query and hash: the
+ * login token rides in `?token=` (api.ts). Console logs, network timing and
  * exceptions stay off whatever the PostHog project says, because each of them
  * carries paths and text.
+ *
+ * No session replay (2026-12-10): its recorder serialised every DOM change, and
+ * a chat switch swaps most of the page, so it cost ~300 ms of main thread per
+ * switch (measured, .mystical/docs/apex-slow-tab-switch.md). The build without
+ * the recorder is loaded and replay is off even if the PostHog project turns it
+ * on. The masks under session_recording stay as a second lock should it come
+ * back.
  *
  * Kept free of runtime imports so tools/usage.check.mjs can run it under node. */
 
@@ -97,6 +102,7 @@ export const CONFIG: Partial<PostHogConfig> = {
   capture_heatmaps: false,                // PostHog draws them over the live site, which a localhost dashboard isn't
   enable_recording_console_log: false,
   before_send: scrubEvent,
+  disable_session_recording: true,
   session_recording: {
     maskAllInputs: true,
     maskTextSelector: "*",
@@ -115,10 +121,9 @@ let ph: PostHog | null = null;
 export async function startUsage(): Promise<void> {
   if (ph) {
     ph.opt_in_capturing();
-    ph.startSessionRecording();
     return;
   }
-  const { default: posthog } = await import("posthog-js/dist/module.full.no-external");
+  const { default: posthog } = await import("posthog-js/dist/module.no-external");
   posthog.init(KEY, CONFIG);
   if (posthog.has_opted_out_capturing()) posthog.opt_in_capturing();   // switched off, then on, in an earlier page
   ph = posthog;
@@ -126,6 +131,5 @@ export async function startUsage(): Promise<void> {
 
 /** Stop at once in this page; the next load doesn't load PostHog at all. */
 export function stopUsage(): void {
-  ph?.stopSessionRecording();
   ph?.opt_out_capturing();
 }

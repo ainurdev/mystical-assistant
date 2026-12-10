@@ -18,6 +18,7 @@ public sealed class App : ApplicationContext
     public SynchronizationContext Ui { get; }
     public Bridge Bridge { get; }
     public Notifier Notifier { get; }
+    public BrowserViews Views { get; }
     public DashboardForm Dashboard { get; }
     public Tray Tray { get; }
     public FloatingPanel Panel { get; }
@@ -43,12 +44,14 @@ public sealed class App : ApplicationContext
         Bridge = new Bridge(stamp, dataDir);
         Notifier = new Notifier(prefs, prefsPath, stamp.Version);
         Dashboard = new DashboardForm(Bridge, prefs, prefsPath);
+        Views = new BrowserViews(Dashboard, stamp.Version);
         // The shim goes in before the first navigation; the permission it was
         // seeded with is corrected after each load.
         Dashboard.OnCoreReady = async core =>
         {
             await core.AddScriptToExecuteOnDocumentCreatedAsync(Shim.Source(Notifier.Permission));
             Notifier.Attach(core);
+            Views.Attach(core);
         };
         Dashboard.OnPageLoaded = async () =>
         {

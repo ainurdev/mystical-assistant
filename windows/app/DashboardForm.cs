@@ -45,6 +45,14 @@ public sealed class DashboardForm : Form
     public string? PageUrl => ready && web.CoreWebView2 is { } c ? c.Source : loaded?.ToString();
     public bool FullScreen { get; private set; }
     public CoreWebView2? Core => ready ? web.CoreWebView2 : null;
+    /// Device px per dashboard CSS px (the page's devicePixelRatio): BrowserViews
+    /// lays its views over the page with it.
+    public double CssScale => DeviceDpi / 96.0 * (ready ? web.ZoomFactor : 1);
+    /// The page is about to go (reload, a new load, the placeholder, a dead
+    /// browser process): views laid over it go with it.
+    public event Action? PageLeaving;
+    /// CssScale changed (zoom, or the window moved to another DPI).
+    public event Action? PageScaleChanged;
     bool webFailed;
 
     public DashboardForm(Bridge bridge, Prefs prefs, string prefsPath)
@@ -151,7 +159,10 @@ public sealed class DashboardForm : Form
         };
         core.ContainsFullScreenElementChanged += (_, _) => SetFullScreen(core.ContainsFullScreenElement);
         web.ZoomFactor = prefs.Zoom > 0 ? prefs.Zoom : 1;
-        web.ZoomFactorChanged += (_, _) => { prefs.Zoom = web.ZoomFactor; prefs.Save(prefsPath); };
+        web.ZoomFactorChanged += (_, _) => { prefs.Zoom = web.ZoomFactor; prefs.Save(prefsPath); PageScaleChanged?.Invoke(); };
+        // A new document only: hash routes and pushState never fire this, so a
+        // view survives the dashboard switching chats, not a reload.
+        core.ContentLoading += (_, _) => PageLeaving?.Invoke();
         // F11 from the page: the WinForms control exposes no accelerator event,
         // so a keydown listener posts a web message with no id — the shim's
         // posts all carry one (Notifier leaves these alone).
@@ -179,6 +190,7 @@ public sealed class DashboardForm : Form
     /// while it starts, and the page loads again from the next Sync.
     void RecreateWeb()
     {
+        PageLeaving?.Invoke();
         ready = false;
         showingPage = false;
         pendingLoad = null;
@@ -236,6 +248,7 @@ public sealed class DashboardForm : Form
 
     void Cover(Placeholder.State state)
     {
+        if (showingPage) PageLeaving?.Invoke();
         showingPage = false;
         placeholder.Show(state, bridge.Stamp);
         placeholder.Visible = true;
@@ -334,6 +347,13 @@ public sealed class DashboardForm : Form
         hotkeyOn = Native.RegisterHotKey(Handle, HotkeyId, Native.ModWin | Native.ModControl | Native.ModNoRepeat, 0x41);
         App.Log($"hotkey Win+Ctrl+A registered: {hotkeyOn}");
         return hotkeyOn;
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        // After the controls have rescaled.
+        BeginInvoke(() => PageScaleChanged?.Invoke());
     }
 
     protected override void WndProc(ref Message m)

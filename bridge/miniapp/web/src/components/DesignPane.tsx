@@ -7,6 +7,7 @@ import {
 } from "../lib/designframe";
 import { designCall, uploadImage, useRefSession } from "../lib/readapi";
 import { DesignSystem } from "./DesignSystem";
+import { PolledStage } from "./PolledStage";
 
 // The right half of the design-chat view (bridge/design_board.py): the page in its sandboxed frame
 // (lib/designframe), the tools for pointing at it, and what you've said so far. It polls, so an
@@ -367,10 +368,15 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome }: {
         <div className="dg-stage" ref={stage}>
           {error ? <div className="dg-note">{error}{live ? <> {browserBtn}</> : null}</div> : null}
           {missing ? <div className="dg-note">This page's file is gone.</div> : null}
-          {live && !local ? <div className="dg-note">A page at an address opens on the computer running Mystical, not here.</div> : null}
+          {live && !local && !session ? <div className="dg-note">A page at an address opens on the computer running Mystical, not here.</div> : null}
           {silent ? <div className="dg-note">The page stopped answering, so the tools can't reach it. It may have navigated away (a sign-in often does): switch pages to reload it, or {browserBtn}</div> : null}
           {!meta && !error ? <div className="dg-note">Opening…</div> : null}
           <div className="dg-sheet" style={w ? { width: w } : undefined}>
+            {live && !local && session ? (
+              // The phone can't reach this machine's loopback, but the design browser's streamed engine
+              // runs there: the same tab the desktop and the agents see, as pictures (PolledStage).
+              <PolledStage session={session} url={live} onState={(b) => { if (/^https?:/.test(b.url)) setBar(b.url); }} />
+            ) : null}
             {live && src ? (
               // Its own origin (bridge/design_proxy.py), so same-origin here gives it nothing of ours.
               <iframe ref={frame} key={`${page}-${reload}`} title={page} className="dg-frame" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads" src={src} />

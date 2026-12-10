@@ -974,28 +974,27 @@ export function Composer({
   }, [running]);
 
   // --- @-mentions ----------------------------------------------------------
-  // The project's file list, fetched once per project and kept for the session.
-  // Without what git ignores: a few thousand short strings, where the full tree
-  // was 85k (7.7 MB) on a repo with a big ignored scratch folder.
+  // The project's file list and the names its code defines (bridge/complete.py), for
+  // completing as you type. Read once you type in this project, not when a chat opens: on a
+  // big repo on a paired machine the two are 2.6 MB, and a chat switch read them every time
+  // for a box you may not touch. api.ts keeps them a few minutes, so typing in a project you
+  // were just in answers at once. The file list is without what git ignores: a few thousand
+  // short strings, where the full tree was 85k (7.7 MB) on a repo with a big ignored folder.
+  const [typedIn, setTypedIn] = useState<string | null>(null);
+  const wantLists = !!project && typedIn === project;
   const [tree, setTree] = useState<string[]>([]);
+  const [symbols, setSymbols] = useState<{ name: string; file: string }[]>([]);
   useEffect(() => {
-    if (!project) { setTree([]); return; }
+    setTree([]);
+    setSymbols([]);
+    if (!project || !wantLists) return;
     let live = true;
     void api.mentionFiles(project)
       .then((r) => { if (live) setTree(r.files); })
       .catch(() => { if (live) setTree([]); });
-    return () => { live = false; };
-  }, [project]);
-
-  // Names the project's code defines, for completing as you type (bridge/complete.py). Once per
-  // project: the bridge caches them until the repo's index changes.
-  const [symbols, setSymbols] = useState<{ name: string; file: string }[]>([]);
-  useEffect(() => {
-    if (!project) { setSymbols([]); return; }
-    let live = true;
     void api.completeSymbols(project).then((r) => { if (live) setSymbols(r.symbols); }).catch(() => { if (live) setSymbols([]); });
     return () => { live = false; };
-  }, [project]);
+  }, [project, wantLists]);
   const diskPaths = useCallback((prefix: string) => api.completePaths(project ?? null, prefix).then((r) => r.paths), [project]);
 
   const [caret, setCaret] = useState(0);
@@ -2103,7 +2102,7 @@ export function Composer({
       files={tree}
       symbols={symbols}
       diskPaths={diskPaths}
-      onChange={(t, c) => { setText(t); setCaret(c); }}
+      onChange={(t, c) => { setText(t); setCaret(c); if (typedIn !== project) setTypedIn(project ?? null); }}
       onCaret={setCaret}
       ghost={ghost}
       onCmdClick={shown ? openFits : undefined}

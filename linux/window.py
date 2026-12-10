@@ -43,14 +43,32 @@ Why it is shaped like this:
 - **Its own storage** under ~/.local/share/mystical/webkit: localStorage and
   cookies are this window's, apart from any browser's. What has to agree
   across them (the workspaces, the last one picked) is the bridge's already.
+- **The design browser's native view** (docs/superpowers/specs/design-browser.md,
+  "Page ↔ shell"). The page asks over a second handler, `mysticalView`, for a
+  second WebKitWebView laid over the design pane; the window answers through
+  window.__mysticalView. The dashboard view sits in a Gtk.Overlay and each
+  view is an overlay child placed by margins + a size request at the page's
+  rect (CSS px times the dashboard's zoom). Each project profile gets its own
+  WebsiteDataManager under DATA/views/<profile> (cookies in a sqlite file
+  there), so sign-ins survive restarts and two projects never share a jar.
+  The view is a browser: every navigation stays in it, popups load in it, and
+  only what it can't show becomes a download (the window's own handling).
+  A dashboard load (reload, the placeholder) detaches every view: the page
+  that placed them is gone. While a view has focus, F5/Ctrl+R, the zoom keys
+  and Ctrl+Shift+I act on it, not the dashboard. Message parsing, profile ids
+  and rect math are pure and tested; the GTK half was checked on a private
+  broadwayd display + dbus-run-session (no Xvfb on the dev box).
 
 GTK is imported in main(), so the pure helpers import on a box without it.
 """
 from __future__ import annotations
 
 import argparse
+import base64
+import io
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.parse
@@ -147,6 +165,80 @@ LINKS = """(() => {
 })();""" % HANDLER
 
 
+# --- pure: the design browser's native view ---------------------------------------
+VIEW_HANDLER = "mysticalView"          # dashboard → window
+VIEW_PAGE_HANDLER = "mysticalViewPage"  # the view's page → window
+VIEW_OPS = ("hello", "attach", "rect", "visible", "navigate", "back", "forward", "reload",
+            "stop", "eval", "snapshot", "clear", "detach")
+VIEW_PROTOCOL = 1
+# Defined before the page's own script in every view: what the design tools
+# script calls to talk to the dashboard ({view, ev:"frame", m}).
+VIEW_PRELUDE = ("window.__mysticalPost = (m) => window.webkit.messageHandlers.%s"
+                ".postMessage(JSON.stringify(m));" % VIEW_PAGE_HANDLER)
+
+
+def profile_id(raw) -> str:
+    """A page-given profile id as a directory name: [a-z0-9-] only, never empty."""
+    s = re.sub(r"[^a-z0-9-]+", "-", str(raw or "").lower()).strip("-")[:64].strip("-")
+    return s or "default"
+
+
+def place(rect, zoom: float = 1.0) -> tuple[int, int, int, int]:
+    """The page's rect (CSS px in the dashboard's viewport) as GTK px (x, y, w, h)
+    over the dashboard view: times its zoom, never negative. ValueError if it
+    isn't a rect."""
+    if not isinstance(rect, dict):
+        raise ValueError("rect must be {x, y, w, h}")
+    try:
+        x, y, w, h = (float(rect[k]) for k in ("x", "y", "w", "h"))
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("rect must be {x, y, w, h} numbers") from None
+    if any(v != v or v in (float("inf"), float("-inf")) for v in (x, y, w, h)):
+        raise ValueError("rect must be finite")
+    z = zoom if zoom and zoom > 0 else 1.0
+    return (max(0, round(x * z)), max(0, round(y * z)), max(1, round(w * z)), max(1, round(h * z)))
+
+
+def view_message(raw) -> dict:
+    """A dashboard message: a dict, or its JSON text (the Windows shim's way).
+    ValueError, with the reason, if it isn't one the window can answer; the
+    reason goes back as the error when the message had an id."""
+    msg = raw
+    if isinstance(msg, str):
+        try:
+            msg = json.loads(msg)
+        except ValueError:
+            raise ValueError("not JSON") from None
+    if not isinstance(msg, dict):
+        raise ValueError("not an object")
+    op = msg.get("op")
+    if not isinstance(op, str) or not op:
+        raise ValueError("no op")
+    if op == "cdp":
+        raise ValueError("unsupported here")
+    if op not in VIEW_OPS:
+        raise ValueError(f"unknown op {op}")
+    if op not in ("hello", "clear") and not (isinstance(msg.get("view"), str) and msg["view"]):
+        raise ValueError("no view")
+    return msg
+
+
+def page_message(raw):
+    """What a view's page posted through __mysticalPost: JSON text (the prelude
+    stringifies), or the value itself if something posted an object."""
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return raw
+    return raw
+
+
+def to_page(payload: dict) -> str:
+    """The script that hands `payload` to the dashboard."""
+    return "window.__mysticalView && window.__mysticalView(%s);" % json.dumps(payload)
+
+
 def page_url(port: int, start_url: str | None, session: str | None = None) -> str:
     """The dashboard with the manifest's query (the token), and a session to open."""
     parts = [q for q in [(start_url or "").partition("?")[2]] if q]
@@ -218,7 +310,295 @@ def run(argv) -> int:
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     gi.require_version("WebKit2", "4.1")
+    try:
+        gi.require_foreign("cairo")  # the native view's snapshot is a cairo surface
+    except ImportError:
+        pass
     from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
+
+    class Views:
+        """The design browser's native views over the dashboard (module docstring).
+        One WebKitWebView per page-given view id, one WebContext per profile."""
+
+        def __init__(self, win: "Window"):
+            self.w = win
+            self.views: dict = {}      # view id -> {web, profile, ucm, rect, pending}
+            self.contexts: dict = {}   # profile -> WebContext
+
+        # the dashboard's side ----------------------------------------------------
+        def send(self, payload: dict):
+            self.w.web.evaluate_javascript(to_page(payload), -1, None, None, None, None, None)
+
+        def on_message(self, _ucm, value):
+            js = value.get_js_value() if hasattr(value, "get_js_value") else value
+            try:
+                raw = json.loads(js.to_json(0))
+            except (ValueError, AttributeError, TypeError) as e:
+                log(f"view: unreadable message ({e})")
+                return
+            mid = raw.get("id") if isinstance(raw, dict) else None
+            try:
+                msg = view_message(raw)
+                mid = msg.get("id")
+                getattr(self, "op_" + msg["op"])(msg, lambda result=None, error=None, _id=mid: self.answer(_id, result, error))
+            except ValueError as e:
+                if isinstance(raw, dict):
+                    self.answer(mid, error=str(e))
+            except Exception as e:  # noqa: BLE001 — an op that breaks still answers
+                log(f"view: {raw.get('op') if isinstance(raw, dict) else '?'} failed: {e!r}")
+                self.answer(mid, error=f"{type(e).__name__}: {e}")
+
+        def answer(self, mid, result=None, error=None):
+            self.send({"id": mid, "error": error} if error is not None else {"id": mid, "result": result})
+
+        def view(self, msg) -> dict:
+            v = self.views.get(msg["view"])
+            if v is None:
+                raise ValueError(f"no view {msg['view']}")
+            return v
+
+        # storage -------------------------------------------------------------------
+        def context(self, profile: str):
+            ctx = self.contexts.get(profile)
+            if ctx is None:
+                data = os.path.join(DATA, "views", profile)
+                cache = os.path.join(CACHE, "views", profile)
+                os.makedirs(data, exist_ok=True)
+                os.makedirs(cache, exist_ok=True)
+                mgr = WebKit2.WebsiteDataManager(base_data_directory=data, base_cache_directory=cache)
+                ctx = WebKit2.WebContext.new_with_website_data_manager(mgr)
+                ctx.get_cookie_manager().set_persistent_storage(
+                    os.path.join(data, "cookies.sqlite"), WebKit2.CookiePersistentStorage.SQLITE)
+                ctx.connect("download-started", self.w.on_download)
+                self.contexts[profile] = ctx
+            return ctx
+
+        # geometry ------------------------------------------------------------------
+        def put(self, v: dict):
+            x, y, w, h = place(v["rect"], self.w.web.get_zoom_level())
+            web = v["web"]
+            web.set_margin_start(x)
+            web.set_margin_top(y)
+            web.set_size_request(w, h)
+            web.queue_resize()
+
+        def replace_all(self):
+            for v in self.views.values():
+                self.put(v)
+
+        # state out -----------------------------------------------------------------
+        def changed(self, vid: str):
+            v = self.views.get(vid)
+            if v is None or v["pending"]:
+                return
+            v["pending"] = True
+
+            def flush():
+                v["pending"] = False
+                if self.views.get(vid) is not v:
+                    return False
+                web = v["web"]
+                self.send({"view": vid, "ev": "state", "url": web.get_uri() or "", "title": web.get_title() or "",
+                           "canBack": web.can_go_back(), "canForward": web.can_go_forward(),
+                           "loading": web.is_loading()})
+                return False
+            GLib.idle_add(flush)
+
+        def on_page_message(self, vid: str, value):
+            js = value.get_js_value() if hasattr(value, "get_js_value") else value
+            try:
+                m = page_message(json.loads(js.to_json(0)))
+            except (ValueError, AttributeError, TypeError) as e:
+                log(f"view {vid}: unreadable page message ({e})")
+                return
+            self.send({"view": vid, "ev": "frame", "m": m})
+
+        # a view --------------------------------------------------------------------
+        def make(self, vid: str, profile: str) -> dict:
+            ucm = WebKit2.UserContentManager()
+            ucm.register_script_message_handler(VIEW_PAGE_HANDLER)
+            ucm.connect(f"script-message-received::{VIEW_PAGE_HANDLER}", lambda _u, val: self.on_page_message(vid, val))
+            web = WebKit2.WebView(web_context=self.context(profile), user_content_manager=ucm)
+            s = web.get_settings()
+            s.set_enable_developer_extras(True)
+            s.set_javascript_can_open_windows_automatically(True)
+            web.set_halign(Gtk.Align.START)
+            web.set_valign(Gtk.Align.START)
+            web.connect("decide-policy", self.on_policy)
+            web.connect("create", self.on_create)
+            for sig in ("load-changed", "notify::title", "notify::uri", "notify::is-loading"):
+                web.connect(sig, lambda *_: self.changed(vid))
+            web.get_back_forward_list().connect("changed", lambda *_: self.changed(vid))
+            v = {"web": web, "profile": profile, "ucm": ucm, "rect": {"x": 0, "y": 0, "w": 1, "h": 1}, "pending": False}
+            self.views[vid] = v
+            self.w.overlay.add_overlay(web)
+            web.show()
+            return v
+
+        def drop(self, vid: str):
+            v = self.views.pop(vid, None)
+            if v is None:
+                return
+            web = v["web"]
+            if web.has_focus():
+                self.w.web.grab_focus()
+            self.w.overlay.remove(web)
+            web.destroy()
+
+        def drop_all(self):
+            if self.views:
+                log(f"dashboard loading: detaching {len(self.views)} view(s)")
+            for vid in list(self.views):
+                self.drop(vid)
+
+        def on_policy(self, web, decision, kind):
+            if kind == WebKit2.PolicyDecisionType.RESPONSE:
+                if not decision.is_mime_type_supported():
+                    decision.download()
+                    return True
+                return False
+            uri = decision.get_navigation_action().get_request().get_uri() or ""
+            scheme = urllib.parse.urlsplit(uri).scheme.lower()
+            if scheme in ("mailto", "tel"):
+                decision.ignore()
+                self.w.to_browser(uri)
+                return True
+            if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
+                # shortcut: popups load in the same view, so window.opener flows
+                # (some OAuth) break here; the spec's "Not built" names it.
+                decision.ignore()
+                if uri and uri != "about:blank":
+                    web.load_uri(uri)
+                return True
+            return False
+
+        def on_create(self, web, action):
+            uri = action.get_request().get_uri() or ""
+            if uri and uri != "about:blank":
+                web.load_uri(uri)
+            return None
+
+        # ops -----------------------------------------------------------------------
+        def op_hello(self, _msg, done):
+            done({"engine": "webkitgtk", "ops": list(VIEW_OPS), "protocol": VIEW_PROTOCOL,
+                  "version": f"{WebKit2.get_major_version()}.{WebKit2.get_minor_version()}.{WebKit2.get_micro_version()}"})
+
+        def op_attach(self, msg, done):
+            vid, profile = msg["view"], profile_id(msg.get("profile"))
+            rect = msg.get("rect")
+            place(rect)  # a bad rect is an error before anything is made
+            v = self.views.get(vid)
+            if v is not None and v["profile"] != profile:
+                self.drop(vid)  # a view's data store is fixed when it's made
+                v = None
+            if v is None:
+                v = self.make(vid, profile)
+                log(f"view {vid}: attached, profile {profile}")
+            v["ucm"].remove_all_scripts()
+            script = msg.get("script")
+            v["ucm"].add_script(WebKit2.UserScript.new(
+                VIEW_PRELUDE + "\n" + (script if isinstance(script, str) else ""),
+                WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
+            v["rect"] = rect
+            self.put(v)
+            v["web"].show()
+            url = msg.get("url")
+            if isinstance(url, str) and url:
+                v["web"].load_uri(url)
+            done(True)
+            self.changed(vid)
+
+        def op_rect(self, msg, done):
+            v = self.view(msg)
+            place(msg.get("rect"))
+            v["rect"] = msg["rect"]
+            self.put(v)
+            done(True)
+
+        def op_visible(self, msg, done):
+            v = self.view(msg)
+            if msg.get("on"):
+                v["web"].show()
+            else:
+                if v["web"].has_focus():
+                    self.w.web.grab_focus()
+                v["web"].hide()
+            done(True)
+
+        def op_navigate(self, msg, done):
+            v = self.view(msg)
+            url = msg.get("url")
+            if not isinstance(url, str) or not url:
+                raise ValueError("no url")
+            v["web"].load_uri(url)
+            done(True)
+
+        def op_back(self, msg, done):
+            self.view(msg)["web"].go_back()
+            done(True)
+
+        def op_forward(self, msg, done):
+            self.view(msg)["web"].go_forward()
+            done(True)
+
+        def op_reload(self, msg, done):
+            self.view(msg)["web"].reload()
+            done(True)
+
+        def op_stop(self, msg, done):
+            self.view(msg)["web"].stop_loading()
+            done(True)
+
+        def op_eval(self, msg, done):
+            web = self.view(msg)["web"]
+            js = msg.get("js")
+            if not isinstance(js, str):
+                raise ValueError("no js")
+
+            def fin(w, res):
+                try:
+                    val = w.evaluate_javascript_finish(res)
+                except GLib.Error as e:
+                    done(error=e.message)
+                    return
+                done(None if val is None or val.is_null() or val.is_undefined() else val.to_string())
+            web.evaluate_javascript(js, -1, None, None, None, fin)
+
+        def op_snapshot(self, msg, done):
+            web = self.view(msg)["web"]
+
+            def fin(w, res):
+                try:
+                    surface = w.get_snapshot_finish(res)
+                    buf = io.BytesIO()
+                    surface.write_to_png(buf)
+                except (GLib.Error, Exception) as e:  # noqa: BLE001 — cairo's errors aren't GLib's
+                    done(error=getattr(e, "message", None) or str(e))
+                    return
+                done("data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii"))
+            web.get_snapshot(WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None, fin)
+
+        def op_clear(self, msg, done):
+            prof = msg.get("profile")
+            if prof is None and isinstance(msg.get("view"), str) and msg["view"] in self.views:
+                prof = self.views[msg["view"]]["profile"]
+            if prof is None:
+                raise ValueError("no profile")
+            mgr = self.context(profile_id(prof)).get_website_data_manager()
+
+            def fin(m, res):
+                try:
+                    m.clear_finish(res)
+                except GLib.Error as e:
+                    done(error=e.message)
+                    return
+                done(True)
+            mgr.clear(WebKit2.WebsiteDataTypes.ALL, 0, None, fin)
+
+        def op_detach(self, msg, done):
+            self.drop(msg["view"])
+            log(f"view {msg['view']}: detached")
+            done(True)
 
     class Window:
         def __init__(self, app: Gtk.Application, a: argparse.Namespace):
@@ -240,6 +620,9 @@ def run(argv) -> int:
             ucm.add_script(WebKit2.UserScript.new(
                 LINKS, WebKit2.UserContentInjectedFrames.TOP_FRAME,
                 WebKit2.UserScriptInjectionTime.START, None, None))
+            self.views = Views(self)
+            ucm.register_script_message_handler(VIEW_HANDLER)
+            ucm.connect(f"script-message-received::{VIEW_HANDLER}", self.views.on_message)
             self.web = WebKit2.WebView(web_context=ctx, user_content_manager=ucm)
             s = self.web.get_settings()
             s.set_user_agent(f"{s.get_user_agent()} {UA_TAG}")
@@ -287,7 +670,10 @@ def run(argv) -> int:
                 Gtk.StyleContext.add_provider_for_screen(
                     Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
                 self.win.set_titlebar(bar)
-            self.win.add(self.web)
+            # The dashboard under the design browser's native views (Views).
+            self.overlay = Gtk.Overlay()
+            self.overlay.add(self.web)
+            self.win.add(self.overlay)
             self.win.connect("configure-event", self.on_configure)
             self.win.connect("window-state-event", self.on_window_state)
             self.win.connect("key-press-event", self.on_key)
@@ -342,6 +728,8 @@ def run(argv) -> int:
             return False
 
         def on_load_changed(self, web, event):
+            if event == WebKit2.LoadEvent.STARTED:
+                self.views.drop_all()  # the page that placed them is going
             if event == WebKit2.LoadEvent.COMMITTED:
                 self.win.set_title(web.get_title() or "mystical//assistant")
                 log(f"loaded {bare(web.get_uri())}")
@@ -467,12 +855,26 @@ def run(argv) -> int:
             ctrl = ev.state & Gdk.ModifierType.CONTROL_MASK
             shift = ev.state & Gdk.ModifierType.SHIFT_MASK
             k = Gdk.keyval_name(ev.keyval) or ""
+            # A native view with focus takes reload, zoom and the inspector;
+            # the rest (fullscreen, quit) stay the window's.
+            # shortcut: the dashboard's own page shortcuts (its JS keydown
+            # handlers) don't fire while a view has focus; a click back on the
+            # dashboard returns them. Forwarding keys would need a list of which.
+            child = self.win.get_focus()
+            if child is self.web or not isinstance(child, WebKit2.WebView):
+                child = None
             if k == "F5" or (ctrl and k.lower() == "r"):
-                self.load() if not self.showing else self.web.reload()
+                if child:
+                    child.reload()
+                else:
+                    self.load() if not self.showing else self.web.reload()
             elif k == "F11":
                 self.win.unfullscreen() if self.state.get("full") else self.win.fullscreen()
             elif ctrl and shift and k.lower() == "i":
-                self.web.get_inspector().show()
+                (child or self.web).get_inspector().show()
+            elif child and ctrl and k in ("plus", "equal", "KP_Add", "minus", "KP_Subtract", "0", "KP_0"):
+                z = 1.0 if k in ("0", "KP_0") else child.get_zoom_level() + (0.1 if k in ("plus", "equal", "KP_Add") else -0.1)
+                child.set_zoom_level(round(min(3.0, max(0.5, z)), 2))
             elif ctrl and k in ("plus", "equal", "KP_Add"):
                 self.zoom(self.web.get_zoom_level() + 0.1)
             elif ctrl and k in ("minus", "KP_Subtract"):
@@ -488,6 +890,7 @@ def run(argv) -> int:
         def zoom(self, z: float):
             z = round(min(3.0, max(0.5, z)), 2)
             self.web.set_zoom_level(z)
+            self.views.replace_all()  # their rects are CSS px of the dashboard
             self.state["zoom"] = z
             save_state(self.state)
 

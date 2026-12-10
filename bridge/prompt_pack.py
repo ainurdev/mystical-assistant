@@ -53,6 +53,8 @@ SHOW = (
     "which failures are new. In a repo with several projects, pass `command`, like `cd apps/apex/src && go test ./...`. "
     "To check a page in a browser, call drive_page instead of writing a Playwright or Puppeteer script: it clicks and "
     "types, and gives back screenshots and console errors. "
+    "To open and test the app you're building, use the browser tool rather than drive_page: it's the same "
+    "browser the user sees in the design view, keeping its sign-ins. "
     "To show the user a picture as proof, call show_image with a one-line caption saying what it proves. A "
     "picture you only read to check something stays in your work log, out of their way. find_tools lists the "
     "rest of the mystical tools. Whatever you're "

@@ -37,6 +37,14 @@
       });
     },
   };
+  // The design browser's handler (Mac: a WKScriptMessageHandler): fire and
+  // forget, wrapped as {mysticalView: msg} — no root id, so Notifier leaves it
+  // alone — for BrowserViews, which answers through window.__mysticalView.
+  window.webkit.messageHandlers.mysticalView = {
+    postMessage(msg) {
+      if (bridge) bridge.postMessage({ mysticalView: msg });
+    },
+  };
   const post = (msg) => {
     try { return window.webkit.messageHandlers.mysticalNotify.postMessage(msg); }
     catch (e) { return Promise.resolve(null); }

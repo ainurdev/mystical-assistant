@@ -6,7 +6,7 @@ import { multi, useChannel } from "../lib/multistore";
 import { openAgentRow } from "../lib/multiopen";
 import { openSession } from "../lib/devicerun";
 import { fmtClock } from "../lib/subagents";
-import { SPIN } from "./AgentsModal";
+import { SPIN } from "./AgentRun";
 import { AgentGlyph, rowClock } from "./hud/AgentTree";
 import { RowTag } from "./MultiRows";
 import { askConfirm } from "./ui/Ask";

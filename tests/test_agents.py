@@ -358,3 +358,42 @@ def test_background_agent_runs_until_its_task_notification():
         assert status() == ("done", 1)
     finally:
         transcript_jsonl.PROJECTS_DIR = orig
+
+
+def test_a_background_agent_ends_on_a_queued_task_notification():
+    """Newer Claude Code (seen 2026-10) queues the <task-notification> instead of
+    writing it as a user message: a queue-operation record carries it, then a
+    queued_command attachment. Read as a user message only, a finished background
+    agent stayed "working" as long as its chat was open (1578 h, 2026-12-10)."""
+    root, sid = _fixture()
+    proj = os.path.join(root, "-tmp-proj")
+    main = os.path.join(proj, sid + ".jsonl")
+    with open(os.path.join(proj, sid, "subagents", "agent-a4.meta.json"), "w") as f:
+        json.dump({"agentType": "general-purpose", "description": "final review",
+                   "toolUseId": "T4", "spawnDepth": 1, "requestShape": "background"}, f)
+    with open(os.path.join(proj, sid, "subagents", "agent-a4.jsonl"), "w") as f:
+        f.write(json.dumps({"type": "assistant", "isSidechain": True, "message": {
+            "role": "assistant", "content": [{"type": "text", "text": "reviewing"}]}}) + "\n")
+    note = ("<task-notification>\n<task-id>a4</task-id>\n<tool-use-id>T4</tool-use-id>\n"
+            "<status>completed</status>\n</task-notification>")
+
+    def append(rec):
+        with open(main, "a") as f:
+            f.write(json.dumps(rec) + "\n")
+
+    def status(agent_id):
+        roster = agents.session_agents({"claude_session_id": sid})
+        return {a["agent_id"]: a["status"] for a in roster["agents"]}[agent_id]
+
+    orig = transcript_jsonl.PROJECTS_DIR
+    transcript_jsonl.PROJECTS_DIR = root
+    try:
+        append({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "T4", "content": "Async agent launched successfully."}]}})
+        assert status("agent-a4") == "running"
+        append({"type": "queue-operation", "operation": "enqueue", "content": note})
+        append({"type": "queue-operation", "operation": "remove", "content": note})
+        append({"type": "attachment", "attachment": {"type": "queued_command", "prompt": note}})
+        assert status("agent-a4") == "done"
+    finally:
+        transcript_jsonl.PROJECTS_DIR = orig

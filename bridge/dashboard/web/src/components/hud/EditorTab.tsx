@@ -20,7 +20,8 @@ import { ImageLightbox } from "../ImageLightbox";
 import { ContextMenu, type CtxItem } from "./ContextMenu";
 import { chord } from "../../lib/chord";
 import { inTerminal } from "../../lib/shortcuts";
-import { buildRows, dirsOf, type TreeRow } from "../../lib/filetree";
+import { foldersAbove } from "../../lib/lazytree";
+import { useLazyTree, useWholeTree, wholeTree } from "./useLazyTree";
 import { nextFocus, previewTabs, remapPaths, tabLabels, underPath } from "../../lib/tabs";
 import { langFor } from "../../lib/langfor";
 import { FileIcon } from "../../lib/fileicon";
@@ -359,22 +360,18 @@ const crtTheme = EditorView.theme({
   "&.cm-diff-gutter .cm-changedLine": { backgroundColor: "transparent" },
 }, { dark: true });
 
-const NO_PATHS: string[] = [];
 const NO_GIT_FILES: GitFile[] = [];
 
 export function EditorTab({ project, branch, initialFile, initialLine, initialMode, bus, edited, onAsk, onOpenGit, onFile, mapView, drawer, onToggleTerm, single, onOpenOther }: Props) {
   const [hov, setHov] = useState("");
   const hp = (k: string) => ({ onMouseEnter: () => setHov(k), onMouseLeave: () => setHov("") });
 
-  // The working tree's files, FILES' read too (lib/queries). The modal unmounts this tab on
-  // every switch; the cached tree paints straight away while the fresh walk runs.
+  // The working tree a level at a time, FILES' reads too (useLazyTree): the root's level,
+  // then each open folder's, the open ones shared with FILES. The whole path list is read
+  // only for what needs every path: quick-open, and resolving an import to a file.
   const treeArgs = { project, branch: branch || undefined };
-  const treeQ = useQuery(code.tree(treeArgs));
-  const tree = treeQ.isError ? undefined : treeQ.data;
-  const paths = tree?.files ?? NO_PATHS;
-  // .gitignore'd paths, as prefixes — listed like everything else, just dimmed.
-  const ignored = tree?.ignored ?? NO_PATHS;
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const lazy = useLazyTree(project, branch);
+  const { open: openDirs, setOpen: setOpenDirs, rows, ignored, root: treeRoot } = lazy;
   const [tabs, setTabs] = useState<string[]>([]);             // open buffers, left to right
   const [peek, setPeek] = useState<string | null>(null);      // the preview tab, if any (see peekTab)
   const [open, setOpen] = useState<string | null>(null);      // path being edited
@@ -465,12 +462,12 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
   }
   useEffect(() => () => { if (noteT.current) clearTimeout(noteT.current); }, []);
 
-  const loadTree = () => reread(code.tree(treeArgs).queryKey);
+  // Every level read again (the route's every key: the quick-open list too).
+  const loadTree = () => reread([code.treeLevel.route]);
 
   // A row's absolute path, for Show in Finder: the tree's dir comes with its file list.
   const abs = (p: string) => {
-    const root = tree?.root;
-    return root && (p ? `${root}/${p}` : root);
+    return treeRoot && (p ? `${treeRoot}/${p}` : treeRoot);
   };
 
   // Load the file list whenever the project/branch changes. An `initialFile`
@@ -485,22 +482,20 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
     setOpen(initialFile ?? null); setMeta(null);
     jumpRef.current = initialLine ?? 0;
   }, [project, branch, initialFile, initialLine]);
-  // Closed by default — a repo tree fully expanded is thousands of rows to
-  // scroll past before reaching anything. Once per opening: a re-read keeps folders you opened.
-  // Set while rendering, not in an effect: one frame of a whole repo expanded is thousands of rows.
-  const [shutFor, setShutFor] = useState("");
+  // Folders stay as you left them (kept per project and branch); the file it opens on gets
+  // its folders opened, once per opening, so its row is there. Set while rendering, so
+  // the reads of those folders start in this pass.
+  const [unfoldFor, setUnfoldFor] = useState("");
   const openingId = `${project}\n${branch}\n${initialFile ?? ""}\n${initialLine ?? ""}`;
-  if (tree && shutFor !== openingId) {
-    setShutFor(openingId);
-    setCollapsed(new Set(dirsOf(tree.files).filter((d) => !initialFile || !underPath(d, initialFile))));
+  if (unfoldFor !== openingId) {
+    setUnfoldFor(openingId);
+    const above = initialFile ? foldersAbove(initialFile) : [];
+    if (above.some((d) => !openDirs.has(d))) setOpenDirs((o) => new Set([...o, ...above]));
   }
 
   const isIgnored = useMemo(() => ignoredMatcher(ignored), [ignored]);
   const labels = useMemo(() => tabLabels(tabs), [tabs]);
-  const rows = useMemo(() => buildRows(paths, collapsed), [paths, collapsed]);
-  const dirs = useMemo(() => dirsOf(paths), [paths]);
-  // Checked against the folders that exist now: `collapsed` keeps deleted ones, so its size can't tell.
-  const allCollapsed = useMemo(() => dirs.every((d) => collapsed.has(d)), [dirs, collapsed]);
+  const allCollapsed = openDirs.size === 0;
 
   // Keep the open file's row visible when it's opened from the palette.
   useEffect(() => { rowRef.current?.scrollIntoView({ block: "nearest" }); }, [open, rows]);
@@ -805,7 +800,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
       const best = [...mine].reverse().find((x) => x.from <= pos) ?? mine[0];
       return { hits: [{ path: open, line: best.line, text: v.state.doc.line(best.line).text.trim() }], sure: true };
     }
-    const source = importSource(v.state.doc.toString(), word, open, paths);
+    const source = importSource(v.state.doc.toString(), word, open, await wholeTree(lazy));
     let hits = rankDefs(await grepOf("def", word), open, source);
     if (hits[0]?.path === open) {
       // Several in this file (a `const x` per function): the nearest one above wins.
@@ -1087,16 +1082,8 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
 
   // Expand every ancestor of `path` so its row is actually rendered.
   function reveal(path: string) {
-    setCollapsed((c) => {
-      const n = new Set(c);
-      const parts = path.split("/");
-      let prefix = "";
-      for (let i = 0; i < parts.length - 1; i++) {
-        prefix = prefix ? `${prefix}/${parts[i]}` : parts[i];
-        n.delete(prefix);
-      }
-      return n;
-    });
+    const above = foldersAbove(path);
+    setOpenDirs((o) => (above.every((d) => o.has(d)) ? o : new Set([...o, ...above])));
   }
 
   function openFile(path: string, line?: number) {
@@ -1113,6 +1100,8 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
 
   const palMode = palQ === null ? "" : palQ.startsWith("@") ? "@" : palQ.startsWith(">") ? ">" : "p";
   const palTerm = palMode === "p" ? (palQ ?? "") : (palQ ?? "").slice(1);
+  // Quick-open's file list: every path, read when the palette opens on files and kept after.
+  const { paths, pending: palListing } = useWholeTree(lazy, palMode === "p");
 
   // SEARCH view — `git grep` on the bridge, debounced so typing isn't a search
   // per keystroke.
@@ -1181,7 +1170,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
     ...(mapView ? [{ label: mapOpen ? "Back to the Code" : "Show Project Map", run: () => setMapOpen((o) => !o) }] : []),
     { label: "Toggle Side Bar", key: "Ctrl+B", run: () => setSideOpen((o) => !o) },
     { label: "Collapse Folders in Explorer", off: allCollapsed,
-      run: () => { showView("explorer"); setCollapsed(new Set(dirs)); } },
+      run: () => { showView("explorer"); setOpenDirs(() => new Set()); } },
     { label: "Refresh Explorer", run: () => void loadTree() },
     { label: preview !== null ? "Back to the Editor" : isSvg ? "Open SVG Preview" : "Open Markdown Preview",
       off: !editable || !canPreview,
@@ -1499,7 +1488,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
           ) : (
           <>
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px 8px", flex: "none" }}>
-            <span className="caps" style={{ fontSize: "var(--t85)", letterSpacing: 1.5, color: "var(--txl)", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>Explorer · {paths.length}</span>
+            <span className="caps" style={{ fontSize: "var(--t85)", letterSpacing: 1.5, color: "var(--txl)", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>Explorer</span>
           </div>
           {/* explorer toolbar — VS Code's own four: new file · new folder ·
               refresh · collapse all. Everything else is in Ctrl-Shift-P. */}
@@ -1508,7 +1497,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
               { k: "nf", I: FilePlus, t: "New File… · Alt-N", on: () => startNew("new", "", true) },
               { k: "nd", I: FolderPlus, t: "New Folder… · Shift-Alt-N", on: () => startNew("newdir", "", true) },
               { k: "ref", I: RefreshCw, t: "Refresh Explorer", on: () => void loadTree() },
-              { k: "col", I: ChevronsDownUp, t: "Collapse Folders", on: () => setCollapsed(new Set(dirs)) },
+              { k: "col", I: ChevronsDownUp, t: "Collapse Folders", on: () => setOpenDirs(() => new Set()) },
             ] as const).map(({ k, I, t, on }) => {
               // aria-disabled, not disabled: a disabled button may miss its mouseleave and keep `hov`.
               const off = k === "col" && allCollapsed;
@@ -1541,12 +1530,17 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
                 hover in CSS (.trow) — tracking the hovered one in state re-rendered
                 all of them on every mouse move. */}
             <div className="vskip-row">
-            {rows.map((r) => r.dir ? (
-              <button key={r.key} className="trow" onClick={() => setCollapsed((c) => { const n = new Set(c); if (n.has(r.path)) n.delete(r.path); else n.add(r.path); return n; })}
+            {rows.map((r) => r.loading ? (
+              // An open folder whose level is on its way.
+              <div key={r.key} aria-busy aria-label={`Reading ${r.path}`} style={{ height: 24, display: "flex", alignItems: "center", paddingLeft: 8 + r.depth * 12 + 21 }}>
+                <span style={{ width: "40%", height: 9, background: "color-mix(in srgb, var(--acc) 13%, transparent)" }} />
+              </div>
+            ) : r.dir ? (
+              <button key={r.key} className="trow" onClick={() => setOpenDirs((o) => { const n = new Set(o); if (n.has(r.path)) n.delete(r.path); else n.add(r.path); return n; })}
                 onContextMenu={(e) => onRowCtx(e, r.path, true)} title={isIgnored(r.path) ? `${r.path} — git-ignored` : r.path}
                 {...dragSourceProps(r.path)} {...dragTargetProps(r.path)}
                 style={{ width: "100%", appearance: "none", border: 0, background: dropDir === r.path ? "color-mix(in srgb, var(--acc) 16%, transparent)" : undefined, opacity: drag === r.path ? 0.45 : isIgnored(r.path) ? 0.5 : 1, cursor: "pointer", fontFamily: "'JetBrains Mono',monospace", textAlign: "left", display: "flex", alignItems: "center", gap: 5, padding: "4px 8px", paddingLeft: 8 + r.depth * 12 }}>
-                <span style={{ fontSize: "var(--t8)", color: "var(--txd)", width: 9, flex: "none", textAlign: "center" }}>{collapsed.has(r.path) ? "▸" : "▾"}</span>
+                <span style={{ fontSize: "var(--t8)", color: "var(--txd)", width: 9, flex: "none", textAlign: "center" }}>{openDirs.has(r.path) ? "▾" : "▸"}</span>
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" style={{ flex: "none", color: "var(--txd)" }}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
                 <span style={{ fontSize: "var(--t11)", color: "var(--txh)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{r.name}</span>
               </button>
@@ -1655,7 +1649,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
               <div className="mscroll" style={{ maxHeight: 300, overflowY: "auto" }}>
                 {palRows.length === 0 && (
                   <div style={{ fontSize: "var(--t105)", color: "var(--txl)", padding: "10px 12px", fontFamily: "'JetBrains Mono',monospace" }}>
-                    {palMode === "@" && !open ? "Open a file first — @ lists its functions." : "No matches."}
+                    {palMode === "@" && !open ? "Open a file first — @ lists its functions." : palMode === "p" && palListing ? "Reading the file list…" : "No matches."}
                   </div>
                 )}
                 {palRows.map((it, i) => (

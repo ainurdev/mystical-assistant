@@ -14,6 +14,23 @@ import json
 CATEGORIES = ("development", "design", "writing", "testing", "workflow", "other")
 
 CATALOG = [
+    # -------------------------------------------------------------- testing (Mystical's own)
+    {
+        "id": "design-browser",
+        "category": "testing",
+        "name": "Test in the design browser",
+        "description": "Use when testing a web app you're building in Mystical with the browser tool — the same browser the user sees in the design view — and when a page misbehaves in it (CORS, a sign-in that won't stick, ignored input).",
+        "steps": [
+            "Start the dev server with run_project, then browser action open with its address; the design view card in the chat lets the user watch.",
+            "Read before you act: action read gives the page as text with refs ([e12]); click and type by ref, text=…, /regex/ or a CSS selector.",
+            "After each click, type or key you get the page text back; pass screenshot: true only when the look matters, and show_image what the user should see.",
+            "Check action console and action network after each flow: a test that clicked through with errors there hasn't passed.",
+            "Storage persists per project, so a signed-in session carries over between turns and chats; don't clear_storage unless the user asks or the test needs a clean start, and say you did.",
+            "stream (Chromium on this machine) sends real input; native (the desktop app's own web view) is what the user sees directly but takes script events only, which some sites ignore.",
+            "If a page fails in one mode — CORS, a sign-in loop, input that doesn't land — switch with action mode and a one-line why; each mode has its own sign-ins, so you may need to sign in again.",
+            "Native only runs while the user has this chat's design view open in the desktop app; otherwise calls run streamed and say so.",
+        ],
+    },
     # -------------------------------------------------------------- development
     {
         "id": "api-design",

@@ -44,6 +44,39 @@ def test_panel_falls_back_to_quick(monkeypatch, tmp_path):
     assert url == "https://demo.example-tunnel.com"
 
 
+def _fake_client(tmp_path, monkeypatch, *lines, stay=False):
+    """A stand-in tunnel client: records its argv, prints `lines`, then exits (or stays)."""
+    argv = tmp_path / "argv"
+    script = tmp_path / "cloudflared"
+    body = "".join(f"echo '{l}'\n" for l in lines)
+    script.write_text(f'#!/bin/sh\necho "$@" > {argv}\n{body}' + ("sleep 30\n" if stay else ""))
+    script.chmod(0o755)
+    monkeypatch.setattr(config, "CLOUDFLARED_BIN", str(script))
+    return argv
+
+
+def test_an_address_without_a_connection_is_not_handed_out(tmp_path, monkeypatch):
+    """With UDP dropped the client prints its hostname but never registers (QUIC
+    times out): publishing it put a dead address on Telegram's button (2026-12-10)."""
+    _fake_client(tmp_path, monkeypatch,
+                 "INF |  https://dead-end-host.trycloudflare.com  |",
+                 'ERR Failed to dial a quic connection error="timeout"')
+    assert tunnel.open_quick_tunnel(8787) == (None, None)
+
+
+def test_a_registered_quick_tunnel_runs_over_http2(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CLOUDFLARED_PROTOCOL", "http2")
+    argv = _fake_client(tmp_path, monkeypatch,
+                        "INF |  https://live-host.trycloudflare.com  |",
+                        "INF Registered tunnel connection connIndex=0 protocol=http2", stay=True)
+    proc, url = tunnel.open_quick_tunnel(8787)
+    try:
+        assert url == "https://live-host.trycloudflare.com"
+        assert "--protocol http2" in argv.read_text(), "TCP: gets through where UDP is dropped"
+    finally:
+        proc.terminate()
+
+
 if __name__ == "__main__":
     import subprocess
     raise SystemExit(subprocess.call(["pytest", "-q", os.path.abspath(__file__)]))

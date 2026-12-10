@@ -458,3 +458,86 @@ private func row(_ subject: String, at: Double = 1) -> WaitingSession {
     #expect(ComputerCore.token(from: URL(string: "http://127.0.0.1:8790/?token=abc")) == "abc")
     #expect(ComputerCore.token(from: URL(string: "http://127.0.0.1:8790/")) == nil)
 }
+
+// MARK: native design browser
+
+@Test func aProfileAlwaysGetsTheSameStore() {
+    let a = BrowserView.storeID(profile: "/home/me/proj")
+    #expect(a == BrowserView.storeID(profile: "/home/me/proj"))
+    // Pinned: a change here moves every project's cookies to an empty store.
+    #expect(a.uuidString == "878D11FD-5305-8383-A8EF-BD6390B51574")
+    #expect(a != BrowserView.storeID(profile: "/home/me/other"))
+    // RFC 9562 version 8, variant 10.
+    #expect(a.uuid.6 >> 4 == 8)
+    #expect(a.uuid.8 >> 6 == 2)
+}
+
+@Test func aRectFromThePageNeedsFourNumbers() {
+    #expect(BrowserView.Rect(["x": 10, "y": 20.5, "w": 300, "h": 200]) == BrowserView.Rect(x: 10, y: 20.5, w: 300, h: 200))
+    #expect(BrowserView.Rect(["x": 10, "y": 20, "w": 300]) == nil)
+    #expect(BrowserView.Rect(["x": "10", "y": 20, "w": 300, "h": 200] as [String: Any]) == nil)
+    #expect(BrowserView.Rect(nil) == nil)
+    // A negative size (a pane collapsing mid-resize) is no size.
+    #expect(BrowserView.Rect(["x": 0, "y": 0, "w": -4, "h": 10])?.w == 0)
+}
+
+@Test func aRectLandsInAppKitCoordinates() {
+    let host = CGRect(x: 0, y: 0, width: 1000, height: 800)
+    let r = BrowserView.Rect(x: 100, y: 50, w: 400, h: 300)
+    // Not flipped: the top 50 px of the page is the top of the container.
+    #expect(BrowserView.frame(r, host: host, zoom: 1, flipped: false) == CGRect(x: 100, y: 450, width: 400, height: 300))
+    #expect(BrowserView.frame(r, host: host, zoom: 1, flipped: true) == CGRect(x: 100, y: 50, width: 400, height: 300))
+    // Zoomed 125%: CSS px are 1.25 points.
+    #expect(BrowserView.frame(r, host: host, zoom: 1.25, flipped: false) == CGRect(x: 125, y: 362.5, width: 500, height: 375))
+    // A host that doesn't start at the origin.
+    let inset = CGRect(x: 10, y: 20, width: 1000, height: 800)
+    #expect(BrowserView.frame(r, host: inset, zoom: 1, flipped: false) == CGRect(x: 110, y: 470, width: 400, height: 300))
+}
+
+@Test func ordersParseFromAnObjectOrJSON() throws {
+    let o = try #require(BrowserView.Order.parse(["op": "attach", "id": 7, "view": "s1", "url": "http://x/",
+                                                  "visible": true, "rect": ["x": 1, "y": 2, "w": 3, "h": 4]] as [String: Any]))
+    #expect(o.op == "attach" && o.view == "s1")
+    #expect((o.id as? NSNumber)?.intValue == 7)
+    #expect(o.string("url") == "http://x/")
+    #expect(o.bool("visible") == true)
+    #expect(o.rect == BrowserView.Rect(x: 1, y: 2, w: 3, h: 4))
+    let s = try #require(BrowserView.Order.parse(#"{"op":"back","id":"a","view":"s2"}"#))
+    #expect(s.op == "back" && s.view == "s2")
+    #expect(s.id as? String == "a")
+    // No id still parses (the reply echoes null); no op doesn't.
+    #expect(BrowserView.Order.parse(["op": "hello"])?.id is NSNull)
+    #expect(BrowserView.Order.parse(["id": 1]) == nil)
+    #expect(BrowserView.Order.parse("not json") == nil)
+}
+
+@Test func repliesReachThePagesReceiver() throws {
+    let ctx = JSContext()!
+    ctx.evaluateScript("var window = this; var got = [];")
+    // No receiver yet (an older dist): nothing throws.
+    ctx.evaluateScript(try #require(BrowserView.deliver(BrowserView.reply(1, result: "ok"))))
+    #expect(ctx.exception == nil)
+    ctx.evaluateScript("window.__mysticalView = function (m) { got.push(m); };")
+    ctx.evaluateScript(try #require(BrowserView.deliver(BrowserView.reply(2, result: "a\u{2028}b\"</script>"))))
+    ctx.evaluateScript(try #require(BrowserView.deliver(BrowserView.reply("x", error: "no view"))))
+    ctx.evaluateScript(try #require(BrowserView.deliver(BrowserView.reply(3, result: nil))))
+    let got = ctx.objectForKeyedSubscript("got").toArray() as? [[String: Any]] ?? []
+    #expect(got.count == 3)
+    #expect(got[0]["result"] as? String == "a\u{2028}b\"</script>")
+    #expect(got[1]["error"] as? String == "no view")
+    #expect(got[2]["result"] is NSNull)
+}
+
+@Test func thePagePostsThroughThePrelude() throws {
+    let ctx = JSContext()!
+    ctx.evaluateScript("var window = this; var sent = [];")
+    ctx.evaluateScript("window.webkit = { messageHandlers: { mysticalViewPage: { postMessage: function (s) { sent.push(s); } } } };")
+    ctx.evaluateScript(BrowserView.pageScript("window.__mysticalPost({ t: 'ready', n: 2 });"))
+    let sent = ctx.objectForKeyedSubscript("sent").toArray() as? [String] ?? []
+    #expect(sent.count == 1)
+    let m = try #require(BrowserView.frameMessage(try #require(sent.first)) as? [String: Any])
+    #expect(m["t"] as? String == "ready")
+    #expect((m["n"] as? NSNumber)?.intValue == 2)
+    // Not JSON: passed through as the string.
+    #expect(BrowserView.frameMessage("{oops") as? String == "{oops")
+}

@@ -122,6 +122,9 @@ MCP_SERVERS = os.environ.get("MCP_SERVERS", "")
 AI_BROWSER_HEADLESS = os.environ.get("AI_BROWSER_HEADLESS", "1").lower() not in ("0", "false", "no", "")
 AI_BROWSER_EXECUTABLE = os.path.expanduser(os.environ.get("AI_BROWSER_EXECUTABLE", ""))
 AI_BROWSER_PROFILE = os.path.expanduser(os.environ.get("AI_BROWSER_PROFILE", ""))
+# The design view's browser (bridge/design_browser.py): stream (Chromium here, drawn as frames,
+# every surface) or native (a web view inside the desktop app). The default; a view can switch.
+DESIGN_BROWSER = os.environ.get("DESIGN_BROWSER", "stream").strip().lower()
 
 # Session runs get Claude Code's --chrome: the Claude in Chrome extension, reached
 # through Anthropic's relay as the account the run is on. Off until asked for.
@@ -149,6 +152,11 @@ NOTIFY_ENABLE = os.environ.get("NOTIFY_ENABLE", "1").lower() not in ("0", "false
 PREVIEW_PORT = int(os.environ.get("PREVIEW_PORT", "3000"))    # default dev port
 START_CMD = os.environ.get("START_CMD", "npm run dev")        # default /server cmd
 CLOUDFLARED_BIN = os.environ.get("CLOUDFLARED_BIN", "cloudflared")
+# How the tunnel client reaches Cloudflare. http2 runs over TCP 443, which gets through
+# networks that drop UDP; the client's own default (quic, then http2) timed out on QUIC
+# there and published a panel address that never worked (2026-12-10). "auto" or
+# "quic" for the client's choice.
+CLOUDFLARED_PROTOCOL = os.environ.get("CLOUDFLARED_PROTOCOL", "http2").strip()
 # The `claude` launcher. Left as a bare name so it resolves on PATH; the runner
 # additionally falls back to known install dirs so a stripped PATH (systemd,
 # cron, a non-login shell) can't make it vanish. Set to an absolute path to pin.

@@ -13,6 +13,8 @@ final class DashboardWindow: NSWindowController, NSWindowDelegate, WKNavigationD
     private let placeholder = Placeholder()
     private let bridge: Bridge
     private let notifier: Notifier
+    /// The design view's native browser views, laid over this one (BrowserViews).
+    let views: BrowserViews
     /// The dashboard URL last loaded, and whether that load is showing.
     private var loaded: URL?
     private var showingPage = false
@@ -29,13 +31,16 @@ final class DashboardWindow: NSWindowController, NSWindowDelegate, WKNavigationD
         config.mediaTypesRequiringUserActionForPlayback = []  // chimes need no click
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1"
         config.applicationNameForUserAgent = "MysticalMac/\(version)"
+        views = BrowserViews(version: version)
         let ucc = config.userContentController
         ucc.addScriptMessageHandler(notifier, contentWorld: .page, name: NotificationShim.handlerName)
+        ucc.add(views, contentWorld: .page, name: BrowserView.handlerName)
         ucc.addUserScript(WKUserScript(source: NotificationShim.source(permission: notifier.permission),
                                        injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = WKWebView(frame: .zero, configuration: config)
         webView.isInspectable = true
         webView.allowsBackForwardNavigationGestures = false
+        views.host = webView
         let zoom = UserDefaults.standard.double(forKey: "pageZoom")
         webView.pageZoom = zoom > 0 ? zoom : 1
 
@@ -261,6 +266,12 @@ final class DashboardWindow: NSWindowController, NSWindowDelegate, WKNavigationD
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse,
                  didBecome download: WKDownload) { download.delegate = self }
 
+    /// A new page (a reload, the bridge back): the one that placed the native
+    /// views is gone, so they go too. Hash routes are same-document and don't land here.
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        views.detachAll()
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // The script was seeded at creation; the answer may have changed since.
         Task {
@@ -293,38 +304,22 @@ final class DashboardWindow: NSWindowController, NSWindowDelegate, WKNavigationD
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo) async {
-        _ = alert(message, buttons: ["OK"]).runModal()
+        PagePanels.alert(message)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo) async -> Bool {
-        alert(message, buttons: ["OK", "Cancel"]).runModal() == .alertFirstButtonReturn
+        PagePanels.confirm(message)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
                  defaultText: String?, initiatedByFrame frame: WKFrameInfo) async -> String? {
-        let a = alert(prompt, buttons: ["OK", "Cancel"])
-        let field = NSTextField(string: defaultText ?? "")
-        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
-        a.accessoryView = field
-        a.window.initialFirstResponder = field
-        return a.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+        PagePanels.prompt(prompt, defaultText: defaultText)
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.canChooseDirectories = parameters.allowsDirectories
-        panel.canChooseFiles = true
-        return panel.runModal() == .OK ? panel.urls : nil
-    }
-
-    private func alert(_ text: String, buttons: [String]) -> NSAlert {
-        let a = NSAlert()
-        a.messageText = text
-        buttons.forEach { a.addButton(withTitle: $0) }
-        return a
+        PagePanels.open(parameters)
     }
 
     // MARK: WKDownloadDelegate
@@ -345,6 +340,43 @@ final class DashboardWindow: NSWindowController, NSWindowDelegate, WKNavigationD
 
     func downloadDidFinish(_ download: WKDownload) {
         if let url = download.progress.fileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
+}
+
+/// alert()/confirm()/prompt() and file pickers, which a bare web view drops:
+/// the dashboard's and the design browser's views (BrowserViews) both ask here.
+@MainActor
+enum PagePanels {
+    static func alert(_ text: String) {
+        _ = panel(text, buttons: ["OK"]).runModal()
+    }
+
+    static func confirm(_ text: String) -> Bool {
+        panel(text, buttons: ["OK", "Cancel"]).runModal() == .alertFirstButtonReturn
+    }
+
+    static func prompt(_ text: String, defaultText: String?) -> String? {
+        let a = panel(text, buttons: ["OK", "Cancel"])
+        let field = NSTextField(string: defaultText ?? "")
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        a.accessoryView = field
+        a.window.initialFirstResponder = field
+        return a.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+    }
+
+    static func open(_ parameters: WKOpenPanelParameters) -> [URL]? {
+        let picker = NSOpenPanel()
+        picker.allowsMultipleSelection = parameters.allowsMultipleSelection
+        picker.canChooseDirectories = parameters.allowsDirectories
+        picker.canChooseFiles = true
+        return picker.runModal() == .OK ? picker.urls : nil
+    }
+
+    private static func panel(_ text: String, buttons: [String]) -> NSAlert {
+        let a = NSAlert()
+        a.messageText = text
+        buttons.forEach { a.addButton(withTitle: $0) }
+        return a
     }
 }
 

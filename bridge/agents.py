@@ -146,10 +146,18 @@ def _finished_marks(session: dict) -> set[str]:
                     continue
                 msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}
                 content = msg.get("content")
-                if rec.get("type") == "user":
-                    for txt in _texts(content):
-                        if "<task-notification>" in txt:
-                            done.update("agent-" + t for t in _TASK_DONE_RE.findall(txt))
+                # Where the CLI puts the notification: a user message (older), or
+                # queued, as a queue-operation's content and a queued_command
+                # attachment's prompt (seen 2026-10). Missing the queued form left
+                # a finished background agent "working" while its chat was open.
+                kind = rec.get("type")
+                att = rec.get("attachment") if isinstance(rec.get("attachment"), dict) else {}
+                notes = (_texts(content) if kind == "user"
+                         else [rec.get("content")] if kind == "queue-operation"
+                         else [att.get("prompt")] if kind == "attachment" else [])
+                for txt in notes:
+                    if isinstance(txt, str) and "<task-notification>" in txt:
+                        done.update("agent-" + t for t in _TASK_DONE_RE.findall(txt))
                 if isinstance(content, list):
                     for b in content:
                         if isinstance(b, dict) and b.get("type") == "tool_result":

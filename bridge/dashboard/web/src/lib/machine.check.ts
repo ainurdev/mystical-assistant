@@ -25,6 +25,9 @@ same(routeFor("/local/chat/design-boards", { session_id: "here1" }),
   { path: "/local/nodes/lab/api/chat/design-boards", body: { session_id: "there1" } }, "DESIGN's body too");
 same(routeFor("/local/sessions/here1/meter").path, "/local/nodes/lab/api/sessions/there1/meter", "the SESSION meter");
 same(routeFor("/local/council/here1").path, "/local/nodes/lab/api/council/there1", "COUNCIL");
+same(routeFor("/local/agents?session=here1").path, "/local/nodes/lab/api/agents?session=there1", "its Claude subagents (the agents pill)");
+same(routeFor("/local/agents/activity?session=here1&agent=a1").path, "/local/nodes/lab/api/agents/activity?session=there1&agent=a1", "an agent's run (its pane)");
+same(routeFor("/local/tree?ids=here1").path, "/local/tree?ids=here1", "the sidebar's tree stays here: the bridge asks the nodes");
 same(routeFor("/local/council/settings").path, "/local/council/settings", "the council's settings aren't a chat");
 same(routeFor("/local/worklist?session=here1&project=@lab/src/app").path,
   "/local/nodes/lab/api/worklist?session=there1&project=%2Fsrc%2Fapp", "WORK: the chat and its project, both theirs");
