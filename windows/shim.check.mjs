@@ -54,6 +54,13 @@ function page(permission, reply = "granted", top = true) {
   await assert.rejects(p, /unknown setting/, "an error reply rejects");
 }
 {
+  const { window, sent } = page("granted");
+  const r = window.webkit.messageHandlers.mysticalView.postMessage({ op: "hello", id: 1, view: "s1" });
+  assert.equal(r, undefined, "a view post is fire and forget: the answer comes through __mysticalView");
+  assert.deepEqual(sent, [{ mysticalView: { op: "hello", id: 1, view: "s1" } }], "a view post rides chrome.webview, wrapped");
+  assert.equal("id" in sent[0], false, "with no root id, so Notifier never answers it");
+}
+{
   const { window } = page("granted", "granted", false);  // an iframe: the preview pane
   assert.equal(window.Notification, undefined, "the shim installs in the top frame only");
   assert.equal(window.webkit, undefined);

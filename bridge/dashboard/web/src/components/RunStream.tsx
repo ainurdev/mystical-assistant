@@ -3011,6 +3011,12 @@ export const RunStream = memo(function RunStream({
         return mx && !ended ? <DesignCard key={i} board={event.board} title={event.title} pages={event.pages} /> : null;
       case "browser":
         return mx && !ended ? <BrowserCard key={i} session={sessionId} url={event.url} profile={event.profile} /> : null;
+      case "browser_mode":
+        return mx ? (
+          <div key={i} className="dg-moderow" role="note">
+            Browser switched to {event.mode === "native" ? "the desktop app's own view" : "the streamed browser"}{event.why ? `: ${event.why}` : ""}. Each keeps its own sign-ins.
+          </div>
+        ) : null;
       case "report":
         return mx && !ended ? <ReportCard key={i} ev={event} session={sessionId} /> : null;
       case "secret_request": {

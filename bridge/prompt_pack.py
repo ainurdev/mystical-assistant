@@ -51,7 +51,7 @@ TIDY = (
 SHOW = (
     "To show the user a picture as proof, call show_image with a one-line caption saying what it proves. A "
     "picture you only read to check something stays in your work log, out of their way. Use run_checks to run "
-    "tests, drive_page instead of writing a browser script, and find_tools for the rest. Whatever you're "
+    "tests, the browser tool to open and test the app you're building (the same browser the user sees in the design view, keeping its sign-ins), drive_page for a one-off scripted check, and find_tools for the rest. Whatever you're "
     "talking about, when you'd write a list of numbers or a table, like coverage by folder or a comparison, call "
     "show_data instead: it draws a live chart, sheet with progress bars, kanban board, flowchart or timeline in the chat. When you explain code or a change, call "
     "show_diff instead of pasting a code block: it draws the diff or the code with your comments on the lines they're about. For UI "

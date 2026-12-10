@@ -213,6 +213,14 @@ SETTINGS = (
               "running browser holds, so pointing this at your Chrome or Arc data fails. "
               "Logins the AI makes persist here between sessions. One folder serves one "
               "browser at a time — two sessions browsing at once need it empty."},
+    {"key": "DESIGN_BROWSER", "type": "enum", "live": True, "choices": ("stream", "native"),
+     "group": "BROWSER", "label": "DESIGN VIEW BROWSER", "hint": "the browser a live page opens in, in the design view",
+     "about": "stream: Chromium on this machine, shown as a live picture you click and type into. It works "
+              "everywhere, the phone included, and agents send it real clicks and keys. native: a real web view "
+              "inside the desktop app, laid over the design view; only in Mystical.app, Mystical.exe and the Linux "
+              "window. Both keep each project's sign-ins and storage until you press Clear, but separately: "
+              "switching shows the other one's. A chat's view and its agents can switch for one page that "
+              "won't work; this is where every new view starts."},
     {"key": "CHROME_ACCESS", "type": "bool", "live": True,
      "group": "BROWSER", "label": "CLAUDE IN CHROME", "hint": "sessions use your Chrome through the Claude in Chrome extension",
      "about": "Session runs start with Claude Code's --chrome. The browser tools reach the "

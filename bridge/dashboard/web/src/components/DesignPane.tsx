@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AppWindow, Columns2, Maximize2, RotateCw, Eraser, MessageSquare, Monitor, MousePointer2, Pencil, Smartphone, SlidersHorizontal, SquareArrowOutUpRight, Tablet, X } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowRight, Columns2, Trash2, Maximize2, RotateCw, Eraser, MessageSquare, Monitor, MousePointer2, Pencil, Smartphone, SlidersHorizontal, SquareArrowOutUpRight, Tablet, X } from "lucide-react";
 import { openItemTab } from "../lib/itemtabs";
 import {
   ASPECTS, SCRIPT, commentsMessage, critiqueMessage, frameDoc, remixMessage,
@@ -10,6 +10,7 @@ import { designCall, uploadImage, useRefSession } from "../lib/readapi";
 import { useQuery } from "@tanstack/react-query";
 import { main, reread, type DesignCritique, type DesignRead } from "../lib/queries";
 import { DesignSystem } from "./DesignSystem";
+import { BrowserStage, type BrowserHandle, type BrowserState } from "./BrowserStage";
 
 // The right half of the design-chat view (bridge/design_board.py): the page in its sandboxed frame
 // (lib/designframe), the tools for pointing at it, and what you've said so far. It polls, so an
@@ -90,6 +91,14 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
   const [reload, setReload] = useState(0);
   // A phone can't reach this machine's loopback, where those are served.
   const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  // A page at an address opens in the design browser (BrowserStage, bridge/design_browser.py): a real
+  // browser on the page's own origin. The proxy (`legacy`) is only for a machine with no Chromium.
+  const liveRef = useRef<BrowserHandle>(null);
+  const [bst, setBst] = useState<BrowserState | null>(null);
+  const [legacy, setLegacy] = useState(false);
+  const [sure, setSure] = useState(false);
+  const useBrowser = !!live && !legacy && !!session;
+  const barFocused = useRef(false);
 
   const tell = useCallback((text: string) => {
     setSaid(text);
@@ -131,15 +140,20 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
 
   const doc = useMemo(() => (html === null ? "" : frameDoc(html)), [html]);
   useEffect(() => {
-    if (!live || !local || !session) { setSrc(""); return; }
+    if (!live || !local || !session || !legacy) { setSrc(""); if (live) setBar((b) => b || live); return; }
     setBar(live);
     call<{ src: string }>("design-live", { page, script: SCRIPT }).then((r) => setSrc(r.src), (e) => setError(e instanceof Error ? e.message : "Couldn't open it."));
-  }, [live, page, local, session, call]);
+  }, [live, page, local, session, call, legacy]);
   const go = (typed: string) => {
     if (!typed.trim()) return;
     call<{ board: string; page: string }>("design-url", { url: typed, board: boardId, name: live && page ? page : undefined })
       .then((r) => {
         if (r.page !== page) goTo(r.page);
+        if (useBrowser) {
+          const t = typed.trim();
+          liveRef.current?.nav(/^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `${/^(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(t) ? "http" : "https"}://${t}`);
+          return;
+        }
         setLive(null);       // reopens through the effect, at the new address
         setReload((n) => n + 1);
       }, (e) => tell(e instanceof Error ? e.message : "Couldn't open it."));
@@ -147,7 +161,12 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
   const beforeDoc = useMemo(() => (before === null ? "" : frameDoc(before)), [before]);
 
   // ---- talking to the frame -------------------------------------------------------------
-  const post = (m: Record<string, unknown>, to = frame.current) => to?.contentWindow?.postMessage({ mystical: 1, ...m }, "*");
+  const post = (m: Record<string, unknown>, to?: HTMLIFrameElement | null) => {
+    if (to === undefined && useBrowser) { liveRef.current?.post(m); return; }
+    (to === undefined ? frame.current : to)?.contentWindow?.postMessage({ mystical: 1, ...m }, "*");
+  };
+  /** Where the page is drawn, whichever way it's shown. */
+  const stageBox = () => (useBrowser ? liveRef.current?.rect() : frame.current?.getBoundingClientRect()) ?? undefined;
   // On a real app a comment belongs to the screen it was made on, and shows there.
   const mine = useMemo(() => comments.filter((c) => c.page === page), [comments, page]);
   const shown = useMemo(() => (live ? mine.filter((c) => !c.path || c.path === screen) : mine), [mine, live, screen]);
@@ -168,12 +187,14 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
   }, [call]);
 
   const openEditor = useCallback((comment: DesignComment, cx: number, cy: number, fresh: boolean) => {
-    const box = frame.current?.getBoundingClientRect();
-    const scale = box && frame.current ? box.width / (frame.current.offsetWidth || box.width) : 1;
+    const box = stageBox();
+    const scale = box && frame.current && !useBrowser ? box.width / (frame.current.offsetWidth || box.width) : 1;
     const left = Math.max(8, Math.min((box?.left ?? 0) + cx * scale + 10, window.innerWidth - 300));
     const top = Math.max(8, Math.min((box?.top ?? 0) + cy * scale + 10, window.innerHeight - 190));
     setEditing({ comment, left, top, fresh });
-  }, []);
+  }, [useBrowser]);
+  // A native view sits above everything the page draws: step it aside while the editor is up.
+  useEffect(() => { if (bst?.nativeShown) liveRef.current?.cover(!!editing); }, [editing, bst?.nativeShown]);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -184,11 +205,20 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
         return;
       }
       if (e.source !== frame.current?.contentWindow) return;
+      fromPage.current(m);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  });
+  // What the design tools in the page say, from the frame or from the design browser.
+  const fromPage = useRef<(m: Record<string, unknown> & { el?: Picked }) => void>(() => undefined);
+  fromPage.current = (m) => {
+    {
       answered.current = Date.now();
       setSilent(false);
       if (m.t === "location") {
         setScreen(String(m.path ?? ""));
-        if (live) { try { setBar(new URL(String(m.path ?? ""), live).href); } catch { /* as it was */ } }
+        if (live && !useBrowser) { try { setBar(new URL(String(m.path ?? ""), live).href); } catch { /* as it was */ } }
       } else if (m.t === "ready") {
         if (m.path) setScreen(String(m.path));
         setVars((m.vars as Record<string, string>) ?? {});
@@ -217,10 +247,8 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
         const hit = meta?.pages.find((p) => p.name === href || p.file.endsWith(href.replace(/^\.\//, "")));
         if (hit) goTo(hit.name); else tell(`That link goes to ${href.slice(0, 60)}, which isn't a page on this board.`);
       }
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  });
+    }
+  };
 
   // A page that left for somewhere else stops answering.
   const loaded = () => {
@@ -359,10 +387,37 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
           </select>
         </label>
         <form className="dg-url" onSubmit={(e) => { e.preventDefault(); go(bar); }}>
-          <input value={bar} placeholder="Open an address: localhost:5173" aria-label="Address" spellCheck={false} onChange={(e) => setBar(e.target.value)} />
-          {live ? <button type="button" className="dg-btn" title="Reload" aria-label="Reload" onClick={() => setReload((n) => n + 1)}><RotateCw size={14} aria-hidden /></button> : null}
+          <input value={bar} placeholder="Open an address: localhost:5173" aria-label="Address" spellCheck={false} onChange={(e) => setBar(e.target.value)}
+            onFocus={() => { barFocused.current = true; }} onBlur={() => { barFocused.current = false; }} />
+          {useBrowser ? <button type="button" className="dg-btn" title="Back" aria-label="Back" onClick={() => liveRef.current?.back()}><ArrowLeft size={14} aria-hidden /></button> : null}
+          {useBrowser ? <button type="button" className="dg-btn" title="Forward" aria-label="Forward" onClick={() => liveRef.current?.forward()}><ArrowRight size={14} aria-hidden /></button> : null}
+          {live ? <button type="button" className="dg-btn" title="Reload" aria-label="Reload" onClick={() => (useBrowser ? liveRef.current?.reload() : setReload((n) => n + 1))}><RotateCw size={14} aria-hidden /></button> : null}
           {live ? <button type="button" className="dg-btn" title="Open in the Mystical browser: a real window, for a site whose sign-in or security won't load here" aria-label="Open in Mystical browser" onClick={inBrowser}><AppWindow size={14} aria-hidden /></button> : null}
         </form>
+        {useBrowser && bst ? (
+          <div className="dg-group" role="radiogroup" aria-label="Browser">
+            {(["stream", "native"] as const).map((m) => (
+              <button key={m} type="button" role="radio" aria-checked={bst.mode === m} className="dg-btn dg-mode"
+                disabled={m === "native" && !bst.nativeHere && bst.mode !== "native"}
+                title={m === "stream"
+                  ? `Streamed: Chromium on the computer running Mystical, drawn here. Real input; its own sign-ins.${bst.default === "stream" ? " (The default.)" : ""}`
+                  : bst.nativeHere ? `Native: the desktop app's own web view. Its own sign-ins.${bst.default === "native" ? " (The default.)" : ""}`
+                    : "Native: only in the desktop app (Mystical.app, Mystical.exe or the Linux window). Here the page streams."}
+                onClick={() => { if (bst.mode !== m) { liveRef.current?.setMode(m); tell(`Switched to ${m === "native" ? "the native view" : "the streamed browser"}: it keeps its own sign-ins.`); } }}>
+                {m === "stream" ? "Stream" : "Native"}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {useBrowser ? (
+          sure ? (
+            <span className="dg-group">
+              <button type="button" className="dg-btn dg-danger" onClick={() => { setSure(false); liveRef.current?.clear(bst?.mode ?? "stream"); tell("Clearing this project's cookies and storage…"); }}>Clear {bst?.mode === "native" ? "native" : "streamed"}</button>
+              <button type="button" className="dg-btn dg-danger" onClick={() => { setSure(false); liveRef.current?.clear("both"); tell("Clearing both browsers' cookies and storage…"); }}>Both</button>
+              <button type="button" className="dg-btn" onClick={() => setSure(false)}>Keep</button>
+            </span>
+          ) : <button type="button" className="dg-btn" title="Clear storage: sign this project out of the browser (cookies, local storage, cache). Nothing else clears it." aria-label="Clear storage" onClick={() => setSure(true)}><Trash2 size={14} aria-hidden /></button>
+        ) : null}
         <div className="dg-group" role="radiogroup" aria-label="Tool">
           {tools.map((t) => (
             <button key={t.id} type="button" role="radio" aria-checked={tool === t.id} className="dg-btn" title={t.label} aria-label={t.label}
@@ -394,11 +449,17 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
         <div className="dg-stage" ref={stage}>
           {error ? <div className="dg-note">{error}{live ? <> {browserBtn}</> : null}</div> : null}
           {missing ? <div className="dg-note">This page's file is gone.</div> : null}
-          {live && !local ? <div className="dg-note">A page at an address opens on the computer running Mystical, not here.</div> : null}
+          {live && !local && !useBrowser ? <div className="dg-note">A page at an address opens on the computer running Mystical, not here.</div> : null}
           {silent ? <div className="dg-note">The page stopped answering, so the tools can't reach it. It may have navigated away (a sign-in often does): switch pages to reload it, or {browserBtn}</div> : null}
           {!meta && !error ? <div className="dg-note">Opening…</div> : null}
           <div className="dg-sheet" style={w ? { width: w } : undefined}>
-            {live && src ? (
+            {useBrowser && live ? (
+              <BrowserStage ref={liveRef} session={session!} url={live} script={SCRIPT}
+                onMessage={(m) => fromPage.current(m as Record<string, unknown> & { el?: Picked })}
+                onState={(b) => { setBst(b); if (!barFocused.current && b.url && /^https?:/.test(b.url)) setBar(b.url); if (b.connected) { answered.current = Date.now(); setSilent(false); } }}
+                onError={(e) => { if (/No Chromium/.test(e)) setLegacy(true); tell(e); }} />
+            ) : null}
+            {live && src && !useBrowser ? (
               // Its own origin (bridge/design_proxy.py), so same-origin here gives it nothing of ours.
               <iframe ref={frame} key={`${page}-${reload}`} title={page} className="dg-frame" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads" src={src} />
             ) : null}
@@ -430,7 +491,7 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
                       {mine.map((c, i) => (
                         <li key={c.id} data-sent={c.status === "sent" || undefined}>
                           <button type="button" className="dg-item" onClick={() => {
-                            const box = frame.current?.getBoundingClientRect();
+                            const box = stageBox();
                             setEditing({ comment: c, left: Math.max(8, (box?.right ?? 320) - 300), top: Math.min((box?.top ?? 60) + 40 + i * 8, window.innerHeight - 190), fresh: false });
                           }}>
                             <span className="dg-n">{c.kind === "tweak" ? "≈" : mine.filter((x) => x.kind !== "tweak").indexOf(c) + 1}</span>

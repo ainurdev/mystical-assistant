@@ -143,6 +143,53 @@ catch (FileNotFoundException)
     Console.WriteLine("skip  shim.js not embedded yet");
 }
 
+// --- design browser views (BrowserViews) ---------------------------------------
+var order = ViewProtocol.Parse("""{"mysticalView":{"op":"attach","id":7,"view":"s1","profile":"/home/me/proj","rect":{"x":1,"y":2.5,"w":3,"h":4}}}""");
+Check(order is { Op: "attach", IdJson: "7", View: "s1" } && ViewProtocol.Rect.Parse(order.Body) == new ViewProtocol.Rect(1, 2.5, 3, 4),
+      "view: an order parses out of the shim's wrapper, id kept as raw JSON");
+Check(ViewProtocol.Parse("""{"mysticalView":{"op":"back","id":"a"}}""") is { IdJson: "\"a\"", View: "" }
+      && ViewProtocol.Parse("""{"mysticalView":{"op":"hello"}}""") is { IdJson: null },
+      "view: a string id or no id parses");
+Check(ViewProtocol.Parse("""{"id":1,"op":"show"}""") == null && ViewProtocol.Parse("""{"op":"fullscreen"}""") == null
+      && ViewProtocol.Parse("""{"mysticalView":{"id":1}}""") == null && ViewProtocol.Parse("nope") == null,
+      "view: Notifier's and F11's messages, no op, and garbage are not orders");
+Check(ViewProtocol.Rect.Parse(J("""{"rect":{"x":1,"y":2,"w":3}}""")) == null && ViewProtocol.Rect.Parse(J("""{"rect":{"x":"1","y":2,"w":3,"h":4}}""")) == null,
+      "view: a rect needs four numbers");
+Check(new ViewProtocol.Rect(100, 50, 400, 300).Scale(1.5) == (150, 75, 600, 450)
+      && new ViewProtocol.Rect(0.5, 0, 10.4, 10).Scale(1.25) == (1, 0, 13, 13)
+      && new ViewProtocol.Rect(0, 0, -4, 10).Scale(1) == (0, 0, 0, 10)
+      && new ViewProtocol.Rect(10, 10, 10, 10).Scale(0) == (10, 10, 10, 10),
+      "view: CSS px scale to device px by edge, a negative size is none, no scale is 1");
+var p1 = ViewProtocol.Profile("/home/me/proj");
+Check(p1 == ViewProtocol.Profile("/home/me/proj") && p1 != ViewProtocol.Profile("/home/me/other")
+      && p1 != ViewProtocol.Profile("/HOME/me/proj") && p1.Length <= 64 && p1.StartsWith("v-"),
+      "view: a profile id maps to a stable name, distinct per id even by case");
+Check(ViewProtocol.Profile("abc-123_x") == "v-abc-123_x" && ViewProtocol.Profile(null) == "v-default" && ViewProtocol.Profile("") == "v-default",
+      "view: a plain id keeps its name; none is the default");
+var longProfile = ViewProtocol.Profile(new string('é', 200) + ". ");
+Check(longProfile.Length <= 64 && longProfile.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') && !longProfile.EndsWith('.'),
+      "view: any id is a legal WebView2 profile name");
+Check(ViewProtocol.Deliver(ViewProtocol.Reply("7", "ok", null)) == """window.__mysticalView && window.__mysticalView({"id":7,"result":"ok"})"""
+      && ViewProtocol.Deliver(ViewProtocol.Reply("\"a\"", null, "no view")) == """window.__mysticalView && window.__mysticalView({"id":"a","error":"no view"})"""
+      && ViewProtocol.Deliver(ViewProtocol.Reply(null, null, null)) == """window.__mysticalView && window.__mysticalView({"id":null,"result":null})""",
+      "view: replies carry the id back as it came, result or error");
+Check(!ViewProtocol.Deliver(ViewProtocol.Reply("1", "</script> ", null)).Contains("</script>"),
+      "view: a result can't close a script tag");
+Check(ViewProtocol.EvalResult("\"a \\\"b\\\"\"")!.GetValue<string>() == "a \"b\"" && ViewProtocol.EvalResult("null") == null
+      && ViewProtocol.EvalResult("{\"n\":1}")!["n"]!.GetValue<int>() == 1,
+      "view: eval's JSON string comes back as the plain string, anything else as its JSON");
+var frameM = ViewProtocol.Frame(JsonSerializer.Serialize("""{"__mysticalFrame":1,"m":{"t":"ready"}}"""), out var frameOk);
+Check(frameOk && frameM!["t"]!.GetValue<string>() == "ready"
+      && new System.Text.Json.Nodes.JsonObject { ["m"] = frameM }.ToJsonString() == """{"m":{"t":"ready"}}""",
+      "view: __mysticalPost's string unwraps to m, free to re-parent");
+ViewProtocol.Frame("\"hello\"", out var notOurs1);
+ViewProtocol.Frame("""{"m":1}""", out var notOurs2);
+Check(!notOurs1 && !notOurs2, "view: a page's own posts are not frame messages");
+var prelude = ViewProtocol.Prelude("x() // trailing comment");
+Check(prelude.StartsWith("window.__mysticalPost = ") && prelude.Contains("if (window.top === window) {\nx() // trailing comment\n}"),
+      "view: the prelude defines __mysticalPost, then the script in the top frame only");
+Check(ViewProtocol.Ops.Length == 14 && ViewProtocol.Ops.Contains("cdp"), "view: hello lists every op, cdp included");
+
 // --- launcher timeouts ---------------------------------------------------------
 Check(Launcher.TimeoutSeconds("status") == 30 && Launcher.TimeoutSeconds("start") == 600
       && Launcher.TimeoutSeconds("stop") == 600 && Launcher.TimeoutSeconds("restart") == 600,

@@ -383,3 +383,18 @@ def test_drive_page_clicks_and_reports_errors(tmp_path):
     assert "nothing on the page matches" in t
     assert any(b["type"] == "image" for b in res["content"])
     assert gt.call(s, None, "drive_page", {"url": "file:///etc/passwd"}).get("isError")
+
+
+# ---- browser (bridge/design_browser.py) -------------------------------------------------------
+
+def test_browser_is_listed_and_refuses_what_it_cant_do(tmp_path, monkeypatch):
+    from bridge import design_browser
+    monkeypatch.setattr(design_browser, "_views", {})
+    s, _ = _session(tmp_path)
+    assert "browser" in gateway.tool_names(s)
+    assert gt.call(s, None, "browser", {"action": "dance"}).get("isError")
+    res = gt.call(s, None, "browser", {"action": "mode", "mode": "native", "why": "CORS"})
+    assert "native" in text(res) and "storage is separate" in text(res)
+    job = FakeJob(s["id"])
+    gt.call(s, job, "browser", {"action": "mode", "mode": "stream", "why": "back"})
+    assert job.events[-1] == {"type": "browser_mode", "mode": "stream", "why": "back"}

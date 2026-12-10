@@ -368,6 +368,8 @@ export type RunEvent =
   | { type: "design"; board: string; title: string; pages: string[]; ref?: string }
   // open_site: the Mystical browser it opened (bridge/site_browser.py), and that card's buttons.
   | { type: "browser"; url: string; profile: string }
+  /** An agent switched the chat's design browser (bridge/design_browser.py). */
+  | { type: "browser_mode"; mode: "stream" | "native"; why?: string }
   // offer_review: a review the agent offers, with a button after its final answer (OfferCard).
   | { type: "offer"; kind: string; title: string; detail: string; rounds: number; prompt: string }
   // spin_off: the card of found work under the answer (SpinOffCard); its rows are read live (main.spinoffs).

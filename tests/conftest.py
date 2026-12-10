@@ -186,6 +186,13 @@ def _plugins_installed(monkeypatch, tmp_path):
 
 
 from bridge import flowsettings  # noqa: E402
+from bridge import pushgate  # noqa: E402
+
+# bridge/pushgate.ensure() writes the hooks every Mystical git command runs, naming this process's
+# python. Pinned here, at import, so child processes that import conftest (tests/reports_child.py)
+# are covered too: under `uv run` that python is a temporary one, and every live session's commit
+# failed once the suite had rewritten ~/.mystical/githooks with it (2026-12-10).
+pushgate._DIR = os.path.join(_TMP_ROOT, "githooks")
 
 
 @pytest.fixture(autouse=True)
@@ -194,7 +201,6 @@ def _fresh_flow_settings(monkeypatch, tmp_path):
     (the engine and the scheduler read a flow's NEXT and TICKETS, seeded once from them)."""
     monkeypatch.setattr(flowsettings, "_file", lambda: str(tmp_path / "conftest-flow_settings.json"))
     monkeypatch.setattr(flowsettings, "_cache", {})
-
 
 # An empty selection is not a failure. pytest counts session.testscollected AFTER
 # -k/-m deselection (_pytest/main.py:870), so a filter that matches nothing lands

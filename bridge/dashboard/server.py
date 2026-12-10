@@ -611,6 +611,8 @@ class Handler(BaseHTTPRequestHandler):
                                                 self.headers.get("X-Run-Token")))
             if path == "/local/ws/terminal":
                 return self._terminal_ws(qs)
+            if path == "/local/ws/browser":
+                return self._browser_ws(qs)
             if path.startswith("/local/stream/"):
                 return self._stream(path[len("/local/stream/"):], qs)
             if path.startswith("/local/"):
@@ -3430,6 +3432,35 @@ class Handler(BaseHTTPRequestHandler):
         if node:
             return term_stream.relay(self.rfile, self.connection, node, tid, replay)
         term_stream.serve(tid, self.rfile, self.connection, replay=replay)
+
+    def _browser_ws(self, qs):
+        """The design browser's socket (bridge/design_browser.py): frames and input for the
+        streamed engine, orders and answers for a native view. Same gate as the terminal's."""
+        if self.headers.get("Upgrade", "").lower() != "websocket":
+            return self._json({"error": "expected websocket"}, 400)
+        if not _ws_authorized(self.headers.get("Host", ""), self.headers.get("Origin", ""),
+                              qs.get("token", [""])[0]):
+            return self._json({"error": "unauthorized"}, 401)
+        sid = qs.get("session", [""])[0]
+        s = store.get_session(sid) if re.fullmatch(r"[\w-]{4,80}", sid) else None
+        from bridge import chat_images
+        root = chat_images.root_of(s.get("cwd")) if s else None
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        if not root or not key:
+            return self._json({"error": "no such chat"}, 404)
+        self.close_connection = True
+        self.protocol_version = "HTTP/1.1"
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", wsutil.accept_key(key))
+        self.end_headers()
+        try:
+            self.wfile.flush()
+        except OSError:
+            return
+        from bridge import design_browser
+        design_browser.serve(s.get("parent_session") or sid, root, self.rfile, self.connection)
 
     # --- SSE live streams (?token= gated) ---
     def _stream(self, rest, qs):

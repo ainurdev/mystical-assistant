@@ -216,8 +216,37 @@ DIFF = {"name": "show_diff", "description": (
         "comments": _COMMENTS,
         "files": {"type": "array", "items": {"type": "object"}, "description":
                   "Several files instead: [{path, language, old, new, code, old_start, new_start, comments}]. Up to 20."}}}}
+BROWSER = {"name": "browser", "description": (
+    "Drive this chat's browser: the one the user sees in the design view, on the page's real origin, keeping the "
+    "project's sign-ins and storage between turns until someone clears it. Use it to test the app you're building: "
+    "open, read the page as text with refs, click and type, check console and failed requests, screenshot. Actions "
+    "after open, click, type and key return the page as text; pass screenshot: true to also see it. Targets: a ref "
+    "from read (e12), text=Sign in, /regex/, or a CSS selector. mode: stream (Chromium here, real input, the default "
+    "unless the user set native) or native (the desktop app's own web view, which the user sees directly; script "
+    "events only). Each mode has its own storage. If a page misbehaves in one (CORS, a sign-in that won't stick, "
+    "input it ignores), try action mode to switch, and tell the user why. clear_storage signs the project out; only "
+    "when the user asks or a test needs a clean start."),
+    "inputSchema": {"type": "object", "required": ["action"], "properties": {
+        "action": {"type": "string", "enum": ["open", "read", "click", "type", "select", "key", "scroll", "screenshot",
+                                              "eval", "back", "forward", "reload", "tabs", "tab", "console", "network",
+                                              "clear_storage", "mode"]},
+        "url": {"type": "string", "description": "open: the address, like localhost:5173/login."},
+        "target": {"type": "string", "description": "click, type, select, scroll: e12, text=…, /regex/ or a CSS selector."},
+        "text": {"type": "string", "description": "type: what to type. Replaces the field's text unless clear is false."},
+        "clear": {"type": "boolean"}, "submit": {"type": "boolean", "description": "type: press Enter after."},
+        "value": {"type": "string", "description": "select: the option's value or label."},
+        "key": {"type": "string", "description": "key: Enter, Escape, Tab, ArrowDown, a character, or a combo like Control+a."},
+        "dy": {"type": "integer", "description": "scroll: pixels down (negative for up). Default 600."},
+        "js": {"type": "string", "description": "eval: an expression; its value comes back as JSON."},
+        "id": {"type": "string", "description": "tab: the id tabs listed."},
+        "mode": {"type": "string", "enum": ["stream", "native"], "description": "Run this call in that engine; with action mode, switch the chat's browser."},
+        "why": {"type": "string", "description": "mode: one line for the user on why you switched."},
+        "both": {"type": "boolean", "description": "clear_storage: both engines' storage, not just the current one."},
+        "full": {"type": "boolean", "description": "screenshot: the whole page, not just what's on screen."},
+        "screenshot": {"type": "boolean", "description": "Also return a screenshot."},
+        "read": {"type": "boolean", "description": "false: don't return the page text after an action."}}}}
 # Listed for every session that gets the gateway.
-CORE_ALL = (SHOW, DATA, DIFF, DESIGN, OFFER, CHECKS, DRIVE, OPEN_SITE)
+CORE_ALL = (SHOW, DATA, DIFF, DESIGN, OFFER, CHECKS, DRIVE, OPEN_SITE, BROWSER)
 # Reached through find_tools: rarely used, so they don't cost every turn.
 DESIGN_CONTEXT = _t("design_context", "What's already decided in this project: its DESIGN.md, CSS variables, components, "
                     "the references the user keeps and existing boards. Read it before designing, and reuse what's there.", {}, [])
@@ -436,6 +465,40 @@ def _open_site(s: dict, job, a: dict) -> dict:
         job.add({"type": "browser", "url": got["url"], "profile": got["profile"]})
     return _text(f"Opened {got['url']} in the Mystical browser. Each time they press Send, their comments start a new chat "
                  "on this project, so nothing comes back here and there's nothing to wait for.")
+
+
+def _browser(s: dict, job, a: dict) -> dict:
+    """The chat's design browser (bridge/design_browser.py). It can wait on a page, so it runs within
+    the MCP timeout by keeping each wait short there."""
+    import base64
+    from bridge import cdp, design_browser
+    try:
+        root = _design_root(s)
+    except OSError as e:
+        return _text(str(e), error=True)
+    sid = s.get("parent_session") or s["id"]
+    try:
+        got = design_browser.act(sid, root, a)
+    except (design_browser.Refused, cdp.CDPError) as e:
+        return _text(str(e), error=True)
+    if job is not None and a.get("action") == "open" and not getattr(job, "browser_card", False):
+        # Once a turn: the card that opens the design view on this chat's browser.
+        try:
+            from bridge import design_board
+            r, _code = design_board.live(root, {"url": got.get("url") or a.get("url"), "board": f"browser-{sid[:8]}",
+                                                "name": "Browser"})
+            meta = design_board.load(root, r["board"])
+            job.add({"type": "design", "board": meta["id"], "title": meta.get("title") or "Browser",
+                     "pages": [p["name"] for p in meta["pages"]], "ref": _next_ref(job)})
+            job.browser_card = True
+        except Exception:  # noqa: BLE001 - a private address can't be a board page; the browser still works
+            pass
+    if job is not None and got.get("switched"):
+        job.add({"type": "browser_mode", "mode": got["mode"], "why": str(a.get("why") or "")[:200]})
+    blocks = [{"type": "text", "text": got["text"]}]
+    if got.get("image"):
+        blocks.append({"type": "image", "data": base64.b64encode(got["image"]).decode(), "mimeType": "image/png"})
+    return {"content": blocks}
 
 
 def _design_context(s: dict, job, a: dict) -> dict:
@@ -913,7 +976,7 @@ def _record(s: dict, job, a: dict) -> dict:
 
 
 _FUNCS = {
-    "show_image": _show_image, "show_data": _show_data, "show_diff": _show_diff, "show_design": _show_design, "open_site": _open_site, "docs_outline": _docs_outline, "doc_page": _doc_page, "read_docs": _read_docs, "offer_review": _offer_review, "design_context": _design_context,
+    "show_image": _show_image, "show_data": _show_data, "show_diff": _show_diff, "show_design": _show_design, "open_site": _open_site, "browser": _browser, "docs_outline": _docs_outline, "doc_page": _doc_page, "read_docs": _read_docs, "offer_review": _offer_review, "design_context": _design_context,
     "inspect_ui": _inspect_ui, "critique_design": _critique_design, "grab_style": _grab_style, "compare_images": _compare, "run_checks": _run_checks, "drive_page": _drive,
     "show_report": _report, "search_chats": _search, "read_chat": _read_chat, "message_chat": _message_chat, "wait_for": _wait_for,
     "wait_for_session": _wait_session, "notify_me": _notify, "server_logs": _logs, "usage_left": _usage,

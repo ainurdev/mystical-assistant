@@ -122,6 +122,9 @@ MCP_SERVERS = os.environ.get("MCP_SERVERS", "")
 AI_BROWSER_HEADLESS = os.environ.get("AI_BROWSER_HEADLESS", "1").lower() not in ("0", "false", "no", "")
 AI_BROWSER_EXECUTABLE = os.path.expanduser(os.environ.get("AI_BROWSER_EXECUTABLE", ""))
 AI_BROWSER_PROFILE = os.path.expanduser(os.environ.get("AI_BROWSER_PROFILE", ""))
+# The design view's browser (bridge/design_browser.py): stream (Chromium here, drawn as frames,
+# every surface) or native (a web view inside the desktop app). The default; a view can switch.
+DESIGN_BROWSER = os.environ.get("DESIGN_BROWSER", "stream").strip().lower()
 
 # Session runs get Claude Code's --chrome: the Claude in Chrome extension, reached
 # through Anthropic's relay as the account the run is on. Off until asked for.

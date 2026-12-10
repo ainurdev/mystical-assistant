@@ -364,6 +364,15 @@ def post(path: str, body: dict, chat_id: int) -> "tuple[dict, int] | None":
         return chat_aside.explain(body, chat_id, s.get("cwd"))
     if path == "chat/browser":
         return _post_browser(body, chat)
+    if path == "chat/design-browser":
+        from bridge import design_browser
+        root = chat_images.root_of(s.get("cwd"))
+        if not root:
+            return {"error": "This chat has no project folder."}, 400
+        try:
+            return design_browser.route(s.get("parent_session") or s["id"], root, body)
+        except design_browser.Refused as e:
+            return {"error": str(e)}, 400
     if path.startswith("chat/design"):
         return _post_design(path, body, s, chat_id)
     if path in ("chat/docs", "chat/doc-read", "chat/doc-comments"):
