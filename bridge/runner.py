@@ -1939,6 +1939,8 @@ def notify_awaiting(chat_id: int | None, session_id: str | None, kind: str,
     `body` is what it asks — the command, or the question — for the bell, and
     `request_id` the card it belongs to, so a button answers that card only."""
     what = "has a question" if kind == "question" else "needs your approval"
+    from bridge import spinoff_follow     # lazy: runner<->* cycle
+    spinoff_follow.asked(session_id, body)   # a spin-off's Ask: the chat it came from hears
     job = get_job(job_id) if job_id else None
     who = "Claude"
     if experimental.enabled() and session_id:
@@ -3799,6 +3801,9 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
         # on, unless something above already starts the next turn.
         from bridge import carry_on  # local import: runner<->* cycle
         resumed = carry_on.after_turn(job, resumed or restart_killed) or resumed
+        if not restart_killed:
+            from bridge import spinoff_follow  # local import: runner<->* cycle
+            spinoff_follow.turn_ended(job, resumed)   # a spin-off that stopped: its source chat hears
         if not job.interrupted and job.status == "done" and job.store_session_id:
             _graph_refresh_after_turn(job.chat_id, cwd)
         if not job.interrupted and not resumed and not restart_killed:

@@ -23,6 +23,11 @@ clone, and the phone's Start all leaves it, as it leaves its blocker. A later ro
 unchained: ticked without its earlier row (one that hasn't gone), the tap is refused, and when the
 earlier one fails to go, the later one stays on the card saying so.
 
+A started row is followed (bridge/spinoff_follow.py): its session carries this card's id in
+`spun_from`, the card draws it live (state, branch, PR, last line: _live), and when it stops this chat
+gets one short turn to check it and tell you, unless the card's `follow` is off. Each spin-off runs on
+a branch in its own worktree (worklist._launch), never in a checkout another session shares.
+
 Kept in the bridge's state folder, one file per chat that offered cards (spinoffs/<session>.json): a chat
 with no project has cards too. A row keeps only which Task it became; that Task's own list says what
 became of it (view). A clone runs in a thread of this process, so one a restart cut off reads as failed
@@ -286,7 +291,7 @@ def _file(s: dict, card: dict, row: dict, rel: str, root: str, flow: str, start:
     sources = row.get("sources") or []
     if not row.get("task"):
         item = worklist.file(root, {"title": row["title"], "detail": row.get("brief") or "", "source": sources[0] if sources else None},
-                             s["id"], {"session": s["id"], "keys": _keys(row)}, sources, _blocker(card, row))
+                             s["id"], {"session": s["id"], "keys": _keys(row), "card": card["id"]}, sources, _blocker(card, row))
         row["task"] = {"root": root, "id": item["id"], "project": rel}
     row.update(flow=flow, note="", start=start)
     row.pop("state", None)
@@ -432,6 +437,38 @@ def phone(sid: str, cid: str) -> "tuple[str, int]":
             len(_startable(card)))
 
 
+_MARK = {"working": "◌ working", "needs": "❓ needs you", "parked": "⏸ parked on a limit", "done": "✓ done", "failed": "✗ failed"}
+
+
+def status_text(sid: str, cid: str) -> str:
+    """The phone's live card: one line per row that went, with its state, branch, PR and last line."""
+    try:
+        card = next((c for c in view(sid)["cards"] if c["id"] == str(cid)), None)
+    except Refused:
+        card = None
+    if not card:
+        return "That card is gone."
+    out = []
+    for r in card["rows"]:
+        live = r.get("live")
+        if not live:
+            word = {"waiting": "waits for the one before", "parked": "parked on its work list", "cloning": "cloning",
+                    "failed": "didn't start"}.get(r["state"])
+            if word:
+                out.append(f"• {r['title']} — {word}")
+            continue
+        bits = [_MARK.get(live["state"], live["state"])]
+        if live.get("branch"):
+            bits.append(live["branch"] + (" (default branch!)" if live["branch"] == live.get("base") else ""))
+        pr = live.get("pr")
+        if pr:
+            c = pr["checks"]
+            bits.append(f"PR #{pr['number']}" + (" ✗ checks" if c["failed"] else " ⧗ checks" if c["pending"] else " ✓ checks" if c["passed"] else ""))
+        said = live.get("asks") or live.get("line")
+        out.append(f"• {r['title']} — {' · '.join(bits)}" + (f"\n   {said[:160]}" if said else ""))
+    return "⑂ Spin-offs\n" + ("\n".join(out) if out else "Nothing has gone from this card yet.")
+
+
 def pop_line(sid: str) -> str:
     """One line for this chat's next prompt naming what you spun off from it since its last turn, so
     its agent doesn't do that work too. Taken off the card file as it's read: said once. Every turn
@@ -452,7 +489,7 @@ def pop_line(sid: str) -> str:
     how = {"started": "started", "waiting": "waiting for the one before it", "parked": "parked on its work list",
            "failed": "filed on its work list, but its session didn't start"}
     said = "; ".join(f"“{t['title']}” in {worklist.name_of(t['project'])} ({t['flow']}, {how.get(t['how'], t['how'])})" for t in told)
-    return f"[mystical] Since your last turn the user spun off from this chat: {said}. Each runs in its own session: don't do it here."
+    return f"[mystical] Since your last turn the user spun off from this chat: {said}. Each runs in its own session: don't do it here. You hear when each stops; spinoff_status says how they stand."
 
 
 # ------- what the surfaces read ----------------------------------------------------
@@ -481,23 +518,55 @@ def _row_view(row: dict, lists: dict) -> dict:
     return out
 
 
+def _live(rows: list, chat_id) -> list:
+    """Each started row with its session's state, branch, PR and last line (bridge/spinoff_follow.py):
+    the card's live line. gh is never waited on here: a PR shows on the next read."""
+    from bridge import runner, spinoff_follow
+    started = [r for r in rows if r.get("session")]
+    if not started:
+        return rows
+    try:
+        status = runner.bridge_status(chat_id) if chat_id is not None else {}
+    except Exception:  # noqa: BLE001 — the card still draws without it
+        status = {}
+    for r in started:
+        try:
+            f = spinoff_follow.facts(r["session"], wait=False, live=status.get(r["session"]) or {})
+        except Exception as e:  # noqa: BLE001
+            print(f"[spinoffs] live {r['session'][:8]}: {e!r}", file=sys.stderr)
+            f = None
+        if f:
+            r["live"] = {k: f[k] for k in ("state", "branch", "base", "ahead", "own_checkout", "pr", "line", "asks")}
+    return rows
+
+
 def view(sid: str) -> dict:
-    """Every card this chat offered, each row as it stands and how many the phone's Start all would
-    start, and the chat's own project (`here`)."""
+    """Every card this chat offered, each row as it stands (a started one live: _live) and how many
+    the phone's Start all would start, whether the chat follows the card's spin-offs (`follow`), and
+    the chat's own project (`here`)."""
     lists: dict = {}
-    return {"cards": [{"id": c["id"], "rows": [_row_view(r, lists) for r in c["rows"]], "startable": len(_startable(c))}
+    me = store.get_session(sid) or {}
+    return {"cards": [{"id": c["id"], "rows": _live([_row_view(r, lists) for r in c["rows"]], me.get("chat_id")),
+                       "startable": len(_startable(c)), "follow": c.get("follow", True) is not False}
                       for c in _load(sid)["cards"]],
-            "here": (store.get_session(sid) or {}).get("project") or ""}
+            "here": me.get("project") or ""}
+
+
+def follow(s: dict, cid: str, on: bool) -> None:
+    """The card's follow switch: whether this chat hears when its spin-offs stop (spinoff_follow)."""
+    _mutate(s["id"], lambda data: _card(data, cid).update(follow=bool(on)))
 
 
 def api(path: str, body: dict, s: "dict | None") -> "tuple[dict, int]":
     """POST spinoffs/*: the card's taps, from a chat already checked as yours."""
     if not s:
         return {"error": "No such chat."}, 404
-    if path not in ("spinoffs/start", "spinoffs/park", "spinoffs/start-all"):
+    if path not in ("spinoffs/start", "spinoffs/park", "spinoffs/start-all", "spinoffs/follow"):
         return {"error": "No such route."}, 404
     try:
-        if path == "spinoffs/start-all":
+        if path == "spinoffs/follow":
+            follow(s, str(body.get("card") or ""), body.get("on") is not False)
+        elif path == "spinoffs/start-all":
             start_all(s, str(body.get("card") or ""))
         else:
             tap(s, str(body.get("card") or ""), body.get("rows"), path == "spinoffs/start")

@@ -570,3 +570,28 @@ li[data-unwritten] > .dc-page { color: var(--txd); }
 .bs-x:hover { opacity: 1; }
 .dg-mode { font-size: var(--t105, 10.5px); padding-inline: 7px; }
 .dg-moderow { margin: 4px 0 4px var(--rail, 0); padding: 5px 10px; font-size: var(--t115, 11.5px); color: var(--txb); border-left: 2px solid var(--acc); background: var(--panel); }
+/* A started spin-off's live line (SpinOffCard LiveRow; bridge/spinoff_follow.py). */
+.so .so-follow { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border-radius: 999px; color: var(--txl); font-size: var(--t115); cursor: pointer; }
+.so .so-follow[aria-pressed="true"] { color: var(--txm); }
+.so .so-follow:hover { color: var(--txh); }
+.so .so-follow:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.so-live { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.so-lv { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; row-gap: 3px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel2); font-size: var(--t12); }
+.so-lv-st { display: inline-flex; align-items: center; gap: 6px; color: var(--txm); font-weight: 700; white-space: nowrap; }
+.so-lv-st i { width: 7px; height: 7px; border-radius: 50%; background: var(--txl); }
+.so-lv[data-state="working"] .so-lv-st i { background: var(--acc); animation: so-pulse 1.6s ease-in-out infinite; }
+.so-lv[data-state="needs"] .so-lv-st { color: var(--ask); }
+.so-lv[data-state="needs"] .so-lv-st i, .so-lv[data-state="parked"] .so-lv-st i { background: var(--ask); }
+.so-lv[data-state="done"] .so-lv-st i { background: var(--ok); }
+.so-lv[data-state="failed"] .so-lv-st { color: var(--err); }
+.so-lv[data-state="failed"] .so-lv-st i { background: var(--err); }
+.so .so-lv-t { justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txh); font-weight: 600; text-decoration: none; }
+.so-lv-m { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--txm); }
+.so-lv-m > span, .so-lv-m > a { display: inline-flex; align-items: center; gap: 4px; }
+.so-lv-m a { color: var(--txm); text-decoration: none; }
+.so-lv-m a:hover { color: var(--txh); text-decoration: underline; }
+.so-lv-m a[data-checks="fail"] { color: var(--err); }
+.so-lv-m a[data-checks="ok"] { color: var(--ok); }
+.so-lv-l { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txl); }
+@keyframes so-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .so-lv[data-state="working"] .so-lv-st i { animation: none; } }

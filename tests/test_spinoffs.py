@@ -150,9 +150,10 @@ def test_start_files_each_row_on_its_own_projects_list_and_opens_its_session_the
     assert (task["title"], task["state"], task["source"]["ref"]) == ("Board sync reads a card with no list", "doing", "RIVENDELL-4Q2")
     spun = store.get_session(task["session_id"])
     assert (spun["project"], spun["origin"], spun["title"]) == ("/ainur/rivendell", "work", "Board sync reads a card with no list")
-    assert store.parse_json(spun["spun_from"]) == {"session": world.s["id"], "keys": ["RIVENDELL-4Q2", "RIVENDELL-4Q5"]}
+    came = {"session": world.s["id"], "keys": ["RIVENDELL-4Q2", "RIVENDELL-4Q5"], "card": "c1"}
+    assert store.parse_json(spun["spun_from"]) == came
     from bridge.miniapp import server as ms
-    assert ms._session_brief(spun)["spun_from"] == {"session": world.s["id"], "keys": ["RIVENDELL-4Q2", "RIVENDELL-4Q5"]}
+    assert ms._session_brief(spun)["spun_from"] == came
     assert ms._session_brief(world.s)["spun_from"] is None       # what both apps' lists carry
     first = runs[0]
     assert first["sid"] == spun["id"] and first["flow"] == "fix" and first["sent_by"] == "mystical:spinoff"
@@ -339,7 +340,8 @@ def test_start_all_from_telegram_is_yours_only_and_the_button_goes(world, runs, 
     press(999)
     assert said == [""] and not runs and not marks                # someone else in a group: nothing
     press(CHAT)
-    assert said[-1] == "Spun off 3: each in its own session." and len(runs) == 3
+    assert said[-1] == "Spun off 3: each in its own session. This chat hears when they stop." and len(runs) == 3
+    assert marks[-1]["inline_keyboard"][0] == [{"text": "⑂ How they're doing", "callback_data": f"sos:{world.s['id']}:c1"}]
     press(CHAT)
     assert said[-1] == "Nothing on the card is left to start." and len(runs) == 3
 
