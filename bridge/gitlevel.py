@@ -6,6 +6,8 @@ Four levels, each a step up from the last:
           permission prompt, which Mystical draws as a card in the chat and on Telegram).
   commit  commits go through; a push asks.
   push    both go through.
+Only commits and pushes are held. Switching and making branches, worktrees, fetch,
+pull and stash are never gated: an agent that can't change branch can't do the work.
 The nearest level that says anything wins: the chat's, else its project's, else the
 machine's, else DEFAULT. You, by hand, are never held: the dashboard's commit and push
 buttons and your own terminal don't pass through any of this.
@@ -51,9 +53,12 @@ DEFAULT = "ask"
 SCOPES = ("machine", "project", "chat")
 _lock = threading.Lock()
 
-# git subcommands that make or move commits on a branch. `rebase` and `reset` are
-# history edits CLAUDE.md already forbids; rebase is here because it writes commits.
-_COMMITS = {"commit", "merge", "cherry-pick", "revert", "am", "rebase", "pull"}
+# git subcommands that write commits. The level holds commits and pushes, nothing else:
+# switching and making branches, worktrees, fetch, stash and pull are the agent's to do.
+# Not pull: one that fast-forwards writes no commit of its own, and one that would make a
+# merge commit is still held at OFF by layer 2 (pre-merge-commit). `rebase` writes
+# commits, so it's here; `reset` is a history edit CLAUDE.md already forbids.
+_COMMITS = {"commit", "merge", "cherry-pick", "revert", "am", "rebase"}
 _SEP = re.compile(r"&&|\|\||[;|&\n()]")
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _SHELLS = {"sh", "bash", "zsh", "dash", "fish"}

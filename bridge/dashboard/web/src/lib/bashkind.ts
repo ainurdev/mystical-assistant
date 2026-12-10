@@ -67,7 +67,7 @@ const WRAP = new Set(["sudo", "time", "command", "exec", "nohup", "nice", "ionic
 const NEUTRAL = new Set(["cd", "pushd", "popd", "export", "set", "unset", "source", ".", "sleep", "true", "false", "echo", "printf", "wait", "alias", "trap", ":", "exit", "fi", "done", "}", "esac", "for", "case", "local", "read"]);
 
 /** The command under its env prefixes and wrappers. */
-function unwrap(words: string[]): string[] {
+export function unwrap(words: string[]): string[] {
   let w = words;
   for (;;) {
     while (w.length && /^[A-Za-z_]\w*\+?=/.test(w[0])) w = w.slice(1);

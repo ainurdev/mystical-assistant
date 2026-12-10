@@ -39,6 +39,8 @@ import { AnswerParts, DataView } from "./DataView";
 import { BrowserCard, DesignCard } from "./DesignPane";
 import { OfferCard, offerOf } from "./OfferCard";
 import { SpinOffCard } from "./SpinOffCard";
+import { GitActs } from "./GitActs";
+import { gitActsOf } from "../lib/gitacts";
 import { spinCardsOf } from "../lib/spinoffs";
 import { stripViews, viewsNamed } from "../lib/dataview";
 import { TurnReceipt } from "./TurnReceipt";
@@ -3539,6 +3541,10 @@ export const RunStream = memo(function RunStream({
   const spins = multiOn && ended && !unfinished && sessionId
     ? spinCardsOf(events).map((c) => <SpinOffCard key={`so${c}`} session={sessionId} card={c} />) : [];
   if (spins.length && !mx) rows.push(<Fragment key="turn-spins">{spins}</Fragment>);
+  // What it did with git, always in view (never folded into WORK): under a finished turn's answer
+  // with the rest of what it did, at the foot of a running one as each action happens.
+  const gitActs = gitActsOf(events, ended);
+  if (gitActs.length && !(mx && ended)) rows.push(<GitActs key="turn-git" acts={gitActs} onJump={revealAt} />);
   // What a finished turn did, around its answer: what it showed you above it, its receipt below.
   if (mx && ended) {
     const receipt = unfinished ? null : receiptOf(events, { elapsed, tokens, runtime, started: turnStarted });
@@ -3549,6 +3555,7 @@ export const RunStream = memo(function RunStream({
     }, -1);
     rows.splice(answerZone >= 0 ? answerZone + 1 : rows.length, 0,
       <Fragment key="turn-end">
+        <GitActs acts={gitActs} onJump={revealAt} />
         {reports}
         {spins}
         {!unfinished && onAnswer && answerZone >= 0 && offerOf(events) ? (

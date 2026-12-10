@@ -58,6 +58,16 @@ def test_bad_puts_say_why(bad):
     ("sh -c \"cd x; git commit -m y\"", "commit"),
     ("echo 'git push is denied'", None),
     ("grep -rn 'git commit' docs/", None),
+    # the level holds commits and pushes only: branch work is the agent's
+    ("git pull", None),
+    ("git pull --rebase origin main", None),
+    ("git fetch --all", None),
+    ("git switch -c feat/x", None),
+    ("git checkout -b feat/x", None),
+    ("git checkout main", None),
+    ("git branch feat/y", None),
+    ("git worktree add ../wt -b feat/z", None),
+    ("git stash && git pull && git stash pop", None),
 ])
 def test_what_a_command_needs(cmd, need):
     assert gitlevel.needs(cmd)[0] == need
@@ -79,6 +89,9 @@ def test_the_levels_answer():
     assert gitlevel.hook_answer("commit", "git push")[0] == "ask"
     assert gitlevel.hook_answer("push", "git push") is None
     assert gitlevel.hook_answer("off", "git status") is None
+    assert gitlevel.hook_answer("off", "git pull") is None
+    assert gitlevel.hook_answer("off", "git switch -c feat/x") is None
+    assert gitlevel.hook_answer("off", "git pull --no-verify")[0] == "deny"
     assert gitlevel.hook_answer("commit", "git commit --no-verify -m x")[0] == "deny"
     assert gitlevel.hook_answer("push", "git commit --no-verify -m x") is None
 
