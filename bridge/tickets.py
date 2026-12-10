@@ -1000,7 +1000,7 @@ def review_here(sid: str) -> bool:
     sess = store.get_session(sid) or {}
     co = flowbranch._checkout(sess)  # noqa: SLF001
     if not any(v["state"] == "on" for v in council.seats_for(sess, council.settings()).values()):
-        why = "no reviewer can read now (Settings ▸ Council)"
+        why = "no reviewer can read now (Settings ▸ Review)"
     else:
         base = git.base_branch(co, (paths.get(sid) or {}).get("base") or "")[0]
         try:
