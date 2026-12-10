@@ -13,7 +13,8 @@
  * in the query's meta, and two observers of one key would share it. Every
  * 1.5 s while a turn runs, every 6 s otherwise, nothing while the page is
  * hidden. A question or permission waiting is answered from here too. */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { anchorAt, forget, recall, remember, type Anchor } from "../../lib/scrollmem";
 import { api, req, type SessionBrief, type Transcript as Read } from "../../api";
 import { useSessionQueue } from "../design/useSessionQueue";
 import { activeOf, mergeDelta, type Turn } from "../../chat";
@@ -43,8 +44,10 @@ export type PaneChat = {
   kick: () => void;
 };
 
-export function ChatPane({ id, project, hud, brief, composer }: {
+export function ChatPane({ id, fresh, project, hud, brief, composer }: {
   id: string; project?: string | null; hud?: HudSettings; brief?: SessionBrief;
+  /** Just joined the split: it opens on its latest rather than where it was left. */
+  fresh?: boolean;
   composer: (c: PaneChat) => ReactNode;
 }) {
   // Started from what this window last had of the chat (lib/chatcache): the Main area's
@@ -96,12 +99,45 @@ export function ChatPane({ id, project, hud, brief, composer }: {
     if (read) keepChat(id, { turns, cursor: cursor.current, older: older.current });
   }, [id, turns, read]);
 
+  // Where you were reading, kept in the same place the main chat keeps it (lib/scrollmem): a
+  // pane is remounted every time its tab of the split is shown again, and the chat swaps
+  // between this pane and the Main area's as you move between them. Back on the turn at the
+  // top of the pane, as far into it as you were; the latest when that's where you were, or
+  // when the chat has only just joined the split.
+  const [place] = useState<Anchor | undefined>(() => { if (fresh) forget(id); return fresh ? undefined : recall(id); });
+  const pending = useRef(place && place !== "bottom" ? place : null);
   // Stuck to the bottom while you're there, as the main chat is.
-  const atEnd = useRef(true);
-  useEffect(() => {
+  const atEnd = useRef(!pending.current);
+  useLayoutEffect(() => {
     const el = scroll.current;
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const a = pending.current;
+    if (a) {
+      const row = el.querySelector<HTMLElement>(`[data-key="${CSS.escape(a.turn)}"]`);
+      if (!row) return;
+      el.scrollTop = row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop + a.off;
+      pending.current = null;
+      return;
+    }
+    if (atEnd.current) el.scrollTop = el.scrollHeight;
   }, [turns]);
+  const keep = useRef(0);
+  const onScroll = (el: HTMLDivElement) => {
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    if (pending.current || keep.current) return;
+    keep.current = requestAnimationFrame(() => {
+      keep.current = 0;
+      if (atEnd.current) { remember(id, "bottom"); return; }
+      const origin = el.getBoundingClientRect().top - el.scrollTop;
+      const rows = [...el.querySelectorAll<HTMLElement>("[data-key]")].map((r) => {
+        const b = r.getBoundingClientRect();
+        return { key: r.getAttribute("data-key") ?? "", start: b.top - origin, end: b.bottom - origin };
+      });
+      const a = anchorAt(rows, el.scrollTop);
+      if (a) remember(id, a);
+    });
+  };
+  useEffect(() => () => cancelAnimationFrame(keep.current), []);
 
   const respond = (requestId: string, opts: { behavior?: "allow" | "deny"; answers?: unknown[] }) => {
     if (!active) return;
@@ -144,7 +180,7 @@ export function ChatPane({ id, project, hud, brief, composer }: {
         {/* data-style, data-isle: the main chat's transcript look (index.css and spine.css key it off the scroller) */}
         <div className="cpane-scroll mscroll mscroll-bare" data-style="dossier" data-isle="bar" ref={scroll}
           style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: "var(--t13)", lineHeight: 1.6, overflowWrap: "break-word" }}
-          onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
+          onScroll={(e) => onScroll(e.currentTarget)}>
           {err && !turns.length ? <p className="cpane-note">{err}</p> : null}
           {!err && !read ? <p className="cpane-note">Reading the chat…</p> : null}
           <Transcript turns={turns} activeId={active?.id ?? null} onRespond={respond} hud={hud} sessionKey={id} project={project} />

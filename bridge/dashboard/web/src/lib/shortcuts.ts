@@ -89,7 +89,8 @@ export const SHORTCUTS = {
   rail: { keys: "Alt+1…9", label: "A right-rail tab", where: "Anywhere" },
   file: { keys: "Ctrl+P", label: "Find a file", where: "Anywhere" },
   search: { keys: "/", label: "Search the sessions", where: "Anywhere" },
-  terminal: { keys: "Control+`", label: "The project's terminal", where: "Anywhere" },
+  terminal: { keys: "Control+`", label: "New terminal below, in this chat's checkout", where: "Anywhere" },
+  projectTerminal: { keys: "Control+Shift+`", label: "The project window's terminal", where: "Anywhere" },
   prompts: { keys: "Alt+ArrowUp Alt+ArrowDown", label: "Previous / next prompt", where: "Chat" },
   stop: { keys: "Ctrl+.", label: "Stop the turn", where: "Chat" },
   type: { keys: "A…Z", label: "Typing anywhere writes here", where: "Message box" },
@@ -141,6 +142,8 @@ export const inTerminal = (t: EventTarget | null) => !!(t as Element | null)?.cl
  *  keeps Ctrl+Shift+T too, which a shell never sees. */
 export function termLets(e: ChordEvent, mac: boolean): boolean {
   if (mac && e.metaKey && !e.ctrlKey) return true;
+  // Ctrl+`: another terminal below, from inside one, as in VS Code (a shell reads it as NUL, unused).
+  if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "Backquote") return true;
   const c = chord(e);
   if ([SHORTCUTS.last, SHORTCUTS.prevTab, SHORTCUTS.nextTab].some((s) => pressed(c, s.keys))) return true;
   return !mac && !e.metaKey && pressed(c, SHORTCUTS.reopenTab.keys);

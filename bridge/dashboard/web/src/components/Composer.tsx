@@ -26,6 +26,7 @@ import type { FlowAct } from "../lib/useFlow";
 import { Tip } from "./ui/Tip";
 import { Switch } from "./ui/Switch";
 import { notify } from "./hud/Notifications";
+import { GitLevelRow } from "./GitLevelRow";
 import { changeFlows, refreshFlowSettings, useFlowSettings } from "../lib/flowsettings";
 import { useAiFeatures } from "../lib/ai";
 import { promptSteps, runs, STEP_DOES } from "../lib/flowsteps";
@@ -2266,6 +2267,8 @@ export function Composer({
       )}
       {/* The chat's helper limits are the session's, not a kind's: they stay with its own picks. */}
       {!kind && helpersRow}
+      {/* Whether the agent may commit or push here (bridge/gitlevel.py): the chat's, not a kind's. */}
+      {!kind && sessionId && <GitLevelRow sessionId={sessionId} />}
     </div>
   );
   const presetBtn = (

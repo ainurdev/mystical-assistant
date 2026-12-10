@@ -14,7 +14,8 @@
  * filter and sort, a commit's open files. App caps how many (the oldest shown
  * goes first). A line asked for again (FILES' search, a hit in a file already
  * open) goes to the mounted editor through its bus rather than remounting it. */
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useKeepScroll } from "../../lib/keepscroll";
 import { useQuery } from "@tanstack/react-query";
 import { itemOf } from "../../lib/itemtabs";
 import { ChatImagesScope } from "../../lib/chatimages";
@@ -94,6 +95,20 @@ function TermPane({ node, id, shown, focus, onEnded }: { node: string; id: strin
   );
 }
 
+/** One item's box: hidden while another tab of its pane shows, its scroll kept for when it's back (lib/keepscroll). */
+function PaneBox({ hidden, kind, style, split, onPress, children }: {
+  hidden: boolean; kind: string; style?: CSSProperties; split: boolean; onPress?: () => void; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useKeepScroll(ref, !hidden);
+  return (
+    <div ref={ref} className="mtab-pane" hidden={hidden} data-kind={kind} style={style}
+      data-split={split ? "" : undefined} onPointerDownCapture={onPress}>
+      {children}
+    </div>
+  );
+}
+
 export function ItemPanes({ ids, active, jumps, editedIn, onOpenFile, onAsk, sendDocFor, designSend, onClose, place, onFocusPane }: {
   ids: string[]; active: string | null; jumps: Record<string, Jump>;
   /** This session's writes, for the project they're in (✦ in the editor). */
@@ -117,8 +132,8 @@ export function ItemPanes({ ids, active, jumps, editedIn, onOpenFile, onAsk, sen
         if (!it) return null;
         const at = place?.(id);
         return (
-          <div key={id} className="mtab-pane" hidden={place ? !at : id !== active} data-kind={it.kind} style={at ?? undefined}
-            data-split={place ? "" : undefined} onPointerDownCapture={place && id !== active ? () => onFocusPane?.(id) : undefined}>
+          <PaneBox key={id} hidden={place ? !at : id !== active} kind={it.kind} style={at ?? undefined}
+            split={!!place} onPress={place && id !== active ? () => onFocusPane?.(id) : undefined}>
             {it.kind === "file" ? (
               <FilePane id={id} project={it.project} branch={it.branch} path={it.path} jump={jumps[id]} edited={editedIn(it.project)}
                 onOpenOther={(p, line) => onOpenFile(it.project, it.branch, p, line)} onAsk={onAsk} />
@@ -137,7 +152,7 @@ export function ItemPanes({ ids, active, jumps, editedIn, onOpenFile, onAsk, sen
             ) : (
               <ImagePane src={it.src} name={it.name} />
             )}
-          </div>
+          </PaneBox>
         );
       })}
     </>

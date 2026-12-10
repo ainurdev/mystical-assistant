@@ -84,7 +84,7 @@ export async function setWorkspaceDisplay(display: WorkspaceDisplay): Promise<vo
 
 /** The top folders the Sort your folders card was put off on (LATER): it stays away
  *  until a top folder turns up that isn't one of these. */
-export async function setWorkspacePrefs(prefs: { snoozed: string[] }): Promise<void> {
+export async function setWorkspacePrefs(prefs: { snoozed?: string[]; declined?: boolean }): Promise<void> {
   queryClient.setQueryData(key(), await api.workspacePrefs(prefs));
 }
 

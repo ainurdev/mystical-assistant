@@ -58,7 +58,7 @@ PERSONAL = {"id": "w-pers1", "name": "Personal", "image": None}
 def test_nothing_stored_is_one_default_workspace_and_no_assignments():
     assert workspaces.listing() == {
         "workspaces": [{"id": "default", "name": "Default", "image": None}], "assign": {},
-        "folders": [], "snoozed": [], "last": "default", "display": "menu"}
+        "folders": [], "snoozed": [], "declined": False, "last": "default", "display": "menu"}
 
 
 def test_a_workspace_takes_projects_and_default_stays_first():
@@ -267,3 +267,13 @@ def test_snoozed_is_kept():
     assert workspaces.set_prefs(snoozed=["~/Work", "~/Work"])["snoozed"] == ["~/Work"]
     with pytest.raises(ValueError, match="snoozed"):
         workspaces.set_prefs(snoozed="~/Work")
+
+
+def test_no_thanks_is_kept_and_can_be_taken_back():
+    assert workspaces.listing()["declined"] is False
+    assert workspaces.set_prefs(declined=True)["declined"] is True
+    assert workspaces.listing()["declined"] is True
+    assert workspaces.set_prefs(snoozed=["~/x"])["declined"] is True, "another pref leaves it alone"
+    assert workspaces.set_prefs(declined=False)["declined"] is False
+    with pytest.raises(ValueError):
+        workspaces.set_prefs(declined="yes")

@@ -184,6 +184,18 @@ def get(path: str, qs: dict, chat_id: int) -> "tuple[dict, int] | None":
             return {"error": "not found"}, 404
         from bridge.miniapp.server import _session_brief   # lazy: that server imports this
         return {"session": _session_brief(s)}, 200
+    if path == "chats-search":
+        # The sidebar search's IN TRANSCRIPTS: one row per chat, its newest hit. Under three
+        # letters it answers nothing: a two-letter grep matches nearly every chat. Not
+        # behind EXPERIMENTAL: the sidebar's search is no experiment.
+        q = _one(qs, "q").strip()
+        if len(q) < 3:
+            return {"hits": []}, 200
+        try:
+            limit = max(1, min(40, int(_one(qs, "limit") or 12)))
+        except ValueError:
+            limit = 12
+        return {"hits": chat_search.search(chat_id, q[:200], limit=limit)}, 200
     if path not in ("tree", "channel", "session/handoff", "project/helper",
                     "mcp-share", "skill-share", "agent-tools", "rules", "rules/log", "mystical-dir",
                     "mystical-dir/read", "chat-search", "chat-report", "hooks"):
