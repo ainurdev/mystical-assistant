@@ -14,7 +14,8 @@ import { notify } from "./Notifications";
  *  (review loop B/C, docs/superpowers/specs/review-loop.md).
  *
  *  It reads GET /local/github/pr/status on the key the GIT tab shares
- *  (lib/queries: every 60s while the page is visible), and forced a few
+ *  (lib/queries: every 60s while the page is visible), and forced when the
+ *  page comes back (the tab shown again, the window focused) and a few
  *  seconds after any dashboard push (api.ts fires PUSHED_EVENT): the bridge
  *  caches it, and only `force` reads past that. Every failure is silent. A bridge still on pre-restart code
  *  404s the route, and gh may be missing or signed out. Neither draws a chip
@@ -54,16 +55,27 @@ export function PrChip({ project, branch, sessionId, title, inWorktree, busy, on
   useEffect(() => {
     setOpen(false);
     let later = 0;
+    // The forced read lands in the shared key, so GIT's card moves with the chip.
+    const fresh = () => void api.prStatus(project, branch, sessionId, true)
+      .then((s) => queryClient.setQueryData(key.queryKey, s), () => {});
+    // Nothing polled while the page was hidden: the chip is as old as the time away (a PR whose
+    // base moved meanwhile still says READY), and a plain read answers with it once more.
+    const onVisible = () => { if (document.visibilityState === "visible") fresh(); };
     const onPushed = (e: Event) => {
       const d = (e as CustomEvent<{ project: string; branch: string }>).detail;
       if (d.project !== project || (d.branch && d.branch !== branch)) return;
       window.clearTimeout(later);
-      // The forced read lands in the shared key, so GIT's card moves with the chip.
-      later = window.setTimeout(() => void api.prStatus(project, branch, sessionId, true)
-        .then((s) => queryClient.setQueryData(key.queryKey, s), () => {}), AFTER_PUSH_MS);
+      later = window.setTimeout(fresh, AFTER_PUSH_MS);
     };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
     window.addEventListener(PUSHED_EVENT, onPushed);
-    return () => { window.clearTimeout(later); window.removeEventListener(PUSHED_EVENT, onPushed); };
+    return () => {
+      window.clearTimeout(later);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+      window.removeEventListener(PUSHED_EVENT, onPushed);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, branch, sessionId]);
 

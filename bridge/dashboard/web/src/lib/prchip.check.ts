@@ -1,4 +1,5 @@
 // Run: node bridge/dashboard/web/src/lib/prchip.check.ts
+import { readFileSync } from "node:fs";
 import type { PrInfo } from "../api.ts";
 import {
   archiveAfterWorktree, chipLabel, commentsMessage, conflictsMessage, duration, failureMessage, popPlace, reviewItems, stateLine,
@@ -103,3 +104,14 @@ void (async () => {
   ok(log.join() === "remove" && thrown?.text.includes("bridge unreachable") === true, "a failed call is a failed removal: nothing is archived");
   console.log("\nall archive-with-worktree checks passed");
 })();
+
+// --- the chip reads again when the page comes back ----------------------------
+// No poll runs while the page is hidden, so the chip is as old as the time away, and a plain read
+// answers with the bridge's cached one once more: a PR whose base had moved 20 minutes before still
+// said READY (2026-12-10). The forced read on return went missing when the chip moved onto the query
+// client (4ff5a58b). A component's effect has no pure seam, so this reads its source.
+{
+  const src = readFileSync(new URL("../components/hud/PrChip.tsx", import.meta.url), "utf8");
+  ok(/document\.addEventListener\("visibilitychange",/.test(src) && /window\.addEventListener\("focus",/.test(src),
+    "the chip reads again, forced, when the tab is shown or the window focused");
+}
