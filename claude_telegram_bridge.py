@@ -44,6 +44,10 @@ import os
 import signal
 import sys
 
+from bridge import dotenv  # noqa: E402  before config: a ⟳ (os.execv) keeps the old environment
+
+dotenv.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+
 from bridge import (acp_setup, automations, config, devserver, dream, envsettings, landing, limits,
                     native_activity, notices, onboard, profiles, pubsub, queue_manager, rebase, recovery,
                     report, reports, rivendell, run_api, runner, selfupdate, state, store,

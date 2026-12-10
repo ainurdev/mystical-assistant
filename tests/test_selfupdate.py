@@ -385,3 +385,19 @@ if __name__ == "__main__":
             print(f"FAIL {fn.__name__}: {type(e).__name__}: {e}")
     print(f"\n{len(fns) - failed}/{len(fns)} passed")
     raise SystemExit(1 if failed else 0)
+
+
+def test_a_restart_reads_env_again(tmp_path, monkeypatch):
+    """exec keeps the old environment: a ⟳ after an .env edit ran the old BASE_PATH."""
+    from bridge import dotenv
+    env = tmp_path / ".env"
+    env.write_text('# comment\nBASE_PATH="/new/home"\nexport MINIAPP_ENABLE=0\n'
+                   "DASH_TOKEN='a b'\nEXTRA=x # trailing note\nnot a line\n", encoding="utf-8")
+    for k in ("BASE_PATH", "MINIAPP_ENABLE", "DASH_TOKEN", "EXTRA"):
+        monkeypatch.setenv(k, "old")
+    dotenv.load(str(env))
+    import os
+    assert (os.environ["BASE_PATH"], os.environ["MINIAPP_ENABLE"], os.environ["DASH_TOKEN"],
+            os.environ["EXTRA"]) == ("/new/home", "0", "a b", "x")
+    dotenv.load(str(tmp_path / "missing"))     # no .env: nothing changes
+    assert os.environ["BASE_PATH"] == "/new/home"

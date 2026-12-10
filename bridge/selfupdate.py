@@ -162,7 +162,8 @@ def run_claude_update() -> None:
 
 
 def exec_self() -> None:
-    """Replace this process with a fresh one — same interpreter, argv, env, cwd."""
+    """Replace this process with a fresh one — same interpreter, argv, env, cwd.
+    The new process reads .env again before its config (bridge/dotenv.py)."""
     os.execv(sys.executable, [sys.executable, os.path.abspath(sys.argv[0])])
 
 
