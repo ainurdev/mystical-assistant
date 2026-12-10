@@ -3040,7 +3040,7 @@ export const RunStream = memo(function RunStream({
       case "merge":
         return <MergeLine key={i} name={event.name} state={event.state} />;
       case "plan":
-        return <PlanLine key={i} ev={event} onOpen={() => window.dispatchEvent(new CustomEvent("hud:rail", { detail: "work" }))} />;
+        return <PlanLine key={i} ev={event} onOpen={() => window.dispatchEvent(new CustomEvent("hud:rail", { detail: "project:plan" }))} />;
       case "steer": {
         // A ⇄ steer is the channel delivering another agent's message, not you.
         const frame = parseFrame(event.text);

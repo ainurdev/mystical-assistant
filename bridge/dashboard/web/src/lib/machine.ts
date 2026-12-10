@@ -34,7 +34,7 @@ import { splitRemoteKey } from "./nodes.ts";
 /** Routes about a project, by its `project` parameter (query or body). */
 const PROJECT_ROUTE = /^\/local\/(files|git|github|complete|commands|skills|project\/settings)(\/|$)/;
 /** Routes about a chat, by its id: in the path, or as `session` / `session_id`. */
-const CHAT_ROUTE = /^\/local\/(agents(\/activity)?|chat\/(docs|doc-comments|doc-read|design-boards|design-url|design-delete|design|design-critique|browser|file-refs)|chat-images\/(file|upload)|saved-views(\/delete)?|worklist(\/.*)?|flow|council\/[^/?]+|sessions\/[^/?]+\/meter)$/;
+const CHAT_ROUTE = /^\/local\/(agents(\/activity)?|chat\/(docs|doc-comments|doc-read|design-boards|views|design-url|design-delete|design|design-critique|browser|file-refs)|chat-images\/(file|upload)|saved-views(\/delete)?|worklist(\/.*)?|flow|council\/[^/?]+|sessions\/[^/?]+\/meter)$/;
 
 const chats = new Map<string, { node: string; id: string }>();
 

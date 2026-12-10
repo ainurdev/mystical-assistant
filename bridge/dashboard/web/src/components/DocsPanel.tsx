@@ -27,14 +27,16 @@ import { TabKick } from "./hud/TabKick";
  * on (team.py, kind "file", the comment as its note), and remembers who it went to.
  *
  * Asking for pages goes to the chat you're in, so you can watch and steer it.
- * The Mini App keeps the earlier one-list Docs tab (miniapp/web/src/components/DocsPanel.tsx). */
+ * The Mini App keeps the earlier one-list Docs tab (miniapp/web/src/components/DocsPanel.tsx).
+ * The dashboard's PROJECT ▸ Docs page (components/project/DocsPage.tsx) is built from the parts
+ * exported here; DocTab is what a document opens in. */
 
-type Gen = { title: string; folder: string; hidden: boolean; pages: DocPage[] };
-type Listing = { found: FoundDoc[]; generated: Gen | null };
+export type Gen = { title: string; folder: string; hidden: boolean; pages: DocPage[] };
+export type Listing = { found: FoundDoc[]; generated: Gen | null };
 export type DocComment = { id: string; doc: string; text: string; quote: string; at: number; edited?: number; sent: { to: string; name: string; at: number }[] };
-type Tab = Shelf | "notes";
+export type Tab = Shelf | "notes";
 
-const ICON: Record<Tab, React.ReactNode> = {
+export const ICON: Record<Tab, React.ReactNode> = {
   wiki: <BookMarked size={13} strokeWidth={1.8} />, guides: <Compass size={13} strokeWidth={1.8} />, specs: <FileText size={13} strokeWidth={1.8} />,
   plans: <ListChecks size={13} strokeWidth={1.8} />, decisions: <Scale size={13} strokeWidth={1.8} />, changes: <History size={13} strokeWidth={1.8} />,
   releases: <Package size={13} strokeWidth={1.8} />, other: <Folder size={13} strokeWidth={1.8} />, notes: <MessageSquare size={13} strokeWidth={1.8} />,
@@ -46,7 +48,7 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 /** Send a document to a teammate with a note; `done` hears who it went to. */
 export type DocSend = (path: string, note: string, done: (to: { id: string; name: string }) => void) => void;
 
-function useComments(session: string | null) {
+export function useComments(session: string | null) {
   const qc = useQueryClient();
   const key = ["doc-comments", session] as const;
   const q = useQuery({ queryKey: key, queryFn: () => designCall<{ comments: DocComment[] }>(session ?? "", "doc-comments"), enabled: !!session, refetchInterval: 15000 });
@@ -214,7 +216,7 @@ export function DocsPanel({ onAsk, onSend, onOpenDoc }: { onAsk?: (text: string)
   );
 }
 
-function GenerateDialog({ onClose, onGo }: { onClose: () => void; onGo: (where: string) => void }) {
+export function GenerateDialog({ onClose, onGo }: { onClose: () => void; onGo: (where: string) => void }) {
   const [where, setWhere] = useState<"hidden" | "project">("hidden");
   const [folder, setFolder] = useState("docs");
   return (

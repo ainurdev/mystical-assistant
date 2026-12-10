@@ -98,6 +98,34 @@ def _guess(tokens: dict) -> dict:
                               "ink": find("foreground", "--ink", "--text", "--tx"), "radius": px or None, "font": font.strip()}.items() if v}
 
 
+_FEEL = re.compile(r"^\W*(?:it should feel|feel(?:s| like)?)\s*[:\-–]\s*(.+)$", re.I)
+_LIST_HEAD = re.compile(r"^#{1,4}\s*(feel|tone|voice|avoid|don'?ts?|never)\b", re.I)
+
+
+def doc_words(text: str) -> dict:
+    """The feel and avoid words a DESIGN.md says, for the PROJECT pane's Design language: an
+    "It should feel: a, b." line (build_doc's) or a Feel section's bullets, and an Avoid (or
+    Don't) section's bullets. Short, as chips: what doesn't fit one is cut, never reworded."""
+    feel, avoid, under = [], [], ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        head = _LIST_HEAD.match(line)
+        if head:
+            under = "feel" if head.group(1).lower() in ("feel", "tone", "voice") else "avoid"
+            continue
+        if line.startswith("#"):
+            under = ""
+            continue
+        m = _FEEL.match(line)
+        if m and not feel:
+            feel += [w.strip(" .*_`") for w in re.split(r",|\band\b", m.group(1)) if w.strip(" .*_`")]
+        elif under and re.match(r"^[-*+]\s+", line):
+            word = re.sub(r"^[-*+]\s+", "", line).strip(" .*_`")
+            (feel if under == "feel" else avoid).append(word)
+    cut = lambda ws: [w[:40] for w in dict.fromkeys(w for w in ws if w)][:8]
+    return {"feel": cut(feel), "avoid": cut(avoid)}
+
+
 def discover(root: str, s: dict) -> dict:
     """POST chat/design-system"""
     files = _files(root)
@@ -152,7 +180,10 @@ def discover(root: str, s: dict) -> dict:
     links = [{k: v for k, v in x.items() if k != "root"} for x in _links().get(root, [])]
     return {"systems": systems, "links": links, "css": css[:60], "css_total": len(css), "components": components[:300],
             "components_total": len(components), "tokens_total": len(tokens), "colors": colors, "guess": _guess(tokens),
-            "has_doc": any(s_["kind"] == "doc" for s_ in systems)}
+            "has_doc": any(s_["kind"] == "doc" for s_ in systems),
+            # the first written design doc's feel and avoid words (PROJECT ▸ Design language)
+            **next((doc_words(_read(os.path.join(root, x["path"]), 60000)) for x in systems if x["kind"] == "doc"),
+                   {"feel": [], "avoid": []})}
 
 
 # ---- something from elsewhere ------------------------------------------------------------

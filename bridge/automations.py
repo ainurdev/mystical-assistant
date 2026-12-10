@@ -24,6 +24,23 @@ by firing, by being missed past CATCH_UP_S, or by its time going by while switch
 on it stays off until it's given a later time, which also turns it back on. So "on" always means there
 is a run to come. It gets one attempt: a retry on a refused start would leave a new empty chat each go.
 
+A "times a day" can be kept to some weekdays (`days`, 0 is Monday); none means every day. An
+automation can name a model; none means the CLI's default. Neither is in the Mini App's form, so a
+save that leaves either key out keeps what the row had rather than clearing it.
+
+The listing also says what's coming: `upcoming` is each run due in the next UPCOMING_S, worked out
+here from the trigger so every surface agrees (a timer from its last check, a slot from the clock),
+and `preview` does the same for a trigger that isn't saved yet. A path or a command has no times.
+Each run, once it ends, keeps the first line of what it said and the tokens it used (from the job;
+none when the job reported none, which isn't zero). Tokens, not dollars: the CLI prices runs at API
+list rate while they go through a subscription, the reason 9f612a4 took dollar readouts out. A run
+that stopped to ask you is marked `asked`, and an automation waiting on you now is `waiting`.
+
+"Set it up" (`parse`) turns one sentence into settings: bridge/autoparse.py's rules first, as they
+are free and cover the common phrasings, and a haiku one-shot only for a sentence they found no time
+in, behind the AUTO SETUP switch (aifeatures "autosetup"). "Try" runs a draft once without saving
+it, in a chat of its own, so a new automation can be tested before it exists.
+
 ponytail: paths are polled, as stdlib has no file events, so a change lands within POLL_S and a
 tree over MAX_WATCH entries is only watched that far. It's also why this is JSON beside the database:
 a few dozen rows, read on every tick, and readable when the store is mid-migration.
@@ -51,6 +68,8 @@ CATCH_UP_S = 12 * 3600
 MAX_WATCH = 20000
 PATH_RUNS_PER_HOUR = 12
 KEEP_RUNS = 20
+UPCOMING_S = 24 * 3600
+MAX_UPCOMING = 48
 _IGNORE = {".git", "node_modules", ".mystical", "__pycache__", "dist", "build", ".next", ".venv", "venv", ".cache"}
 _lock = threading.RLock()
 _mem: dict = {}          # id -> what isn't worth saving: running job, watched snapshot, checks in flight
@@ -152,7 +171,18 @@ def _clean_trigger(raw: dict, cwd: str) -> dict:
         start, end = _hhmm(raw.get("start"), "09:00"), _hhmm(raw.get("end"), "18:00")
         if count > 1 and _mins(end) <= _mins(start):
             raise Refused("The last time has to be after the first.")
-        return {"kind": kind, "count": count, "start": start, "end": end}
+        out = {"kind": kind, "count": count, "start": start, "end": end}
+        days = raw.get("days")
+        if isinstance(days, list):
+            try:
+                days = sorted({int(d) for d in days})
+            except (TypeError, ValueError):
+                raise Refused("Days are 0 (Monday) to 6 (Sunday).") from None
+            if any(d < 0 or d > 6 for d in days):
+                raise Refused("Days are 0 (Monday) to 6 (Sunday).")
+            if days and len(days) < 7:
+                out["days"] = days
+        return out
     if kind == "once":
         at = str(raw.get("at") or "").strip().replace(" ", "T")
         if not at:
@@ -196,9 +226,46 @@ def _local_day_start(now: float) -> float:
 def due_slot(trigger: dict, last: float, now: float) -> "float | None":
     """The newest slot that has gone by since `last`, within reach: at most one, however many passed."""
     day = _local_day_start(now)
-    times = [day - 86400 + m * 60 for m in slots(trigger)] + [day + m * 60 for m in slots(trigger)]
+    times = [t for base in (_local_day_start(day - 43200), day) if _runs_on(trigger, base) for t in (base + m * 60 for m in slots(trigger))]
     gone = [t for t in times if last < t <= now and now - t <= CATCH_UP_S]
     return gone[-1] if gone else None
+
+
+def _runs_on(trigger: dict, day_start: float) -> bool:
+    """Does a "times a day" run on the local day starting at `day_start`? No `days` is every day."""
+    days = trigger.get("days")
+    return not days or time.localtime(day_start + 3600).tm_wday in days
+
+
+def _day_after(day_start: float) -> float:
+    """The next local midnight: a day isn't always 86400 s, the clocks change."""
+    return _local_day_start(day_start + 36 * 3600)
+
+
+def times_between(a: dict, start: float, end: float, limit: int = MAX_UPCOMING) -> list:
+    """Every run the trigger has due in (start, end], at most `limit`: what the next-24-h strip and the
+    preview's next runs draw. Only what a clock decides; a timer's check can still say no."""
+    t = a["trigger"]
+    out: list = []
+    if t["kind"] == "timer":
+        step = t["every"] * 60
+        at = max(a.get("last_check", start) + step, start)
+        if a.get("last_check") is None:
+            at = start + step
+        while at <= end and len(out) < limit:
+            out.append(at)
+            at += step
+    elif t["kind"] == "daily":
+        day = _local_day_start(start)
+        while day <= end and len(out) < limit:
+            if _runs_on(t, day):
+                out += [day + m * 60 for m in slots(t) if start < day + m * 60 <= end]
+            day = _day_after(day)
+    elif t["kind"] == "once" and a.get("spent") != t["at"]:
+        at = once_at(t)
+        if start < at <= end:
+            out.append(at)
+    return out[:limit]
 
 
 def once_at(trigger: dict) -> float:
@@ -221,28 +288,40 @@ def next_at(a: dict, now: "float | None" = None) -> "float | None":
     if t["kind"] == "timer":
         return max(now, a.get("last_check", 0) + t["every"] * 60)
     if t["kind"] == "daily":
-        day = _local_day_start(now)
-        for base in (day, day + 86400):
-            for m in slots(t):
-                if base + m * 60 > now:
-                    return base + m * 60
+        got = times_between(a, now, now + 8 * 86400, 1)
+        return got[0] if got else None
     if t["kind"] == "once" and a.get("spent") != t["at"]:
         return max(now, once_at(t))
     return None
 
 
-def public(a: dict) -> dict:
-    return {**a, "next_at": next_at(a), "running": bool(_mem.get(a["id"], {}).get("job"))}
+def _waiting(job) -> bool:
+    """A run stopped on a question or an approval only you can answer."""
+    return bool(job is not None and getattr(job, "status", "") == "running" and getattr(job, "pending", None))
+
+
+def public(a: dict, now: "float | None" = None) -> dict:
+    now = now or time.time()
+    job = _mem.get(a["id"], {}).get("job")
+    return {**a, "next_at": next_at(a, now), "running": bool(job), "waiting": _waiting(job),
+            "upcoming": times_between(a, now, now + UPCOMING_S) if a.get("enabled") else []}
+
+
+def models() -> list:
+    """The model aliases a run can name; "" is the CLI's default. Aliases, not the live list
+    (bridge/models.py): this is read every few seconds and mustn't wait on an API."""
+    return list(config.MINIAPP_MODELS)
 
 
 def listed() -> dict:
     from bridge import browser
-    return {"automations": [public(a) for a in _load()], "projects": browser.list_projects(),
-            "modes": list(MODES), "kinds": list(KINDS)}
+    now = time.time()
+    return {"automations": [public(a, now) for a in _load()], "projects": browser.list_projects(),
+            "modes": list(MODES), "kinds": list(KINDS), "models": models(), "now": now}
 
 
-def save(body: dict) -> dict:
-    """Create or update. What the run needs comes from the form; what's happened so far stays."""
+def _clean(body: dict) -> dict:
+    """What a run needs, from the form, checked. Raises Refused with what to change."""
     name = " ".join(str(body.get("name") or "").split())[:80]
     prompt = str(body.get("prompt") or "").strip()[:8000]
     if not name:
@@ -253,11 +332,29 @@ def save(body: dict) -> dict:
     mode = body.get("mode") if body.get("mode") in MODES else "acceptEdits"
     chat = body.get("chat") if body.get("chat") in ("new", "same") else "new"
     trigger = _clean_trigger(body.get("trigger") if isinstance(body.get("trigger"), dict) else {}, cwd)
+    out = {"name": name, "prompt": prompt, "project": str(body["project"]), "mode": mode, "chat": chat, "trigger": trigger}
+    if "model" in body:
+        model = str(body.get("model") or "").strip()
+        if model and model not in models():
+            raise Refused(f"{model} isn't a model it can run with.")
+        out["model"] = model
+    return out
+
+
+def save(body: dict) -> dict:
+    """Create or update. What the run needs comes from the form; what's happened so far stays."""
+    clean = _clean(body)
+    name, prompt, mode, chat, trigger = clean["name"], clean["prompt"], clean["mode"], clean["chat"], clean["trigger"]
     with _lock:
         rows = _load()
         if trigger["kind"] == "telegram" and any(a["trigger"].get("command") == trigger["command"] and a["id"] != body.get("id") for a in rows):
             raise Refused(f"Another automation already uses /{trigger['command']}.")
         cur = next((a for a in rows if a["id"] == body.get("id")), None)
+        # The Mini App's form knows neither weekdays nor models: a save without them keeps the row's.
+        if cur and trigger["kind"] == "daily" and cur["trigger"].get("kind") == "daily" and cur["trigger"].get("days") \
+                and "days" not in (body.get("trigger") or {}):
+            trigger["days"] = cur["trigger"]["days"]
+        model = clean["model"] if "model" in clean else (cur or {}).get("model", "")
         # Only a time being set has to be ahead: a finished one can still have its prompt or name edited.
         if trigger["kind"] == "once" and not (cur and cur["trigger"] == trigger) and once_at(trigger) <= time.time():
             raise Refused("That time has already gone by. Pick a later one.")
@@ -266,11 +363,14 @@ def save(body: dict) -> dict:
                 del cur["spent"]
                 cur["note"] = ""
                 cur["enabled"] = trigger["kind"] == "once"      # it switched itself off: a new time undoes that
-            cur.update(name=name, prompt=prompt, project=str(body["project"]), mode=mode, chat=chat, trigger=trigger)
-            _mem.pop(cur["id"], None)
+            cur.update(name=name, prompt=prompt, project=str(body["project"]), mode=mode, chat=chat, trigger=trigger, model=model)
+            # What it watched or checked starts afresh; a run under way stays known, or a second could start beside it.
+            job = _mem.pop(cur["id"], {}).get("job")
+            if job:
+                _mem[cur["id"]] = {"job": job}
         else:
             cur = {"id": uuid.uuid4().hex[:12], "name": name, "prompt": prompt, "project": str(body["project"]), "mode": mode, "chat": chat,
-                   "trigger": trigger, "enabled": body.get("enabled") is not False, "created": time.time(), "last_check": time.time(), "last_fire": time.time(), "runs": [], "note": ""}
+                   "trigger": trigger, "model": model, "enabled": body.get("enabled") is not False, "created": time.time(), "last_check": time.time(), "last_fire": time.time(), "runs": [], "note": ""}
             rows.append(cur)
         _save(rows)
     return public(cur)
@@ -368,7 +468,7 @@ def fire(a: dict, why: str, context: str = "") -> "str | None":
     if context:
         prompt += f"\n\n{context}"
     prompt += f"\n\n(This is the automation \"{a['name']}\", which ran because of: {why}. Nobody is watching this chat as it runs.)"
-    job = runner.start_streaming_job(chat_id, prompt, [], project=a["project"], permission_mode=a["mode"], session_id=sid, origin="automation",
+    job = runner.start_streaming_job(chat_id, prompt, [], project=a["project"], model=a.get("model") or None, permission_mode=a["mode"], session_id=sid, origin="automation",
                                      sent_by="mystical:automation", sent_why=f"the automation \"{a['name']}\" ran because of: {why}")
     if job is None or getattr(job, "refusal", None):
         _update(a["id"], note="It couldn't start: that chat is busy." if job is None else f"It couldn't start: {job.refusal}")
@@ -390,9 +490,13 @@ def fire(a: dict, why: str, context: str = "") -> "str | None":
 
 def _watch(aid: str, name: str, job, sid: str) -> None:
     """See the run to its end, say so, and let the next one go."""
+    asked = False
     while getattr(job, "status", "done") == "running":
+        asked = asked or _waiting(job)
         time.sleep(WATCH_S)
     status = job.status
+    first = next((ln.strip() for ln in str(getattr(job, "result", "") or "").splitlines() if ln.strip()), "")
+    tokens = getattr(job, "tokens", None)
     with _lock:
         mem = _mem.setdefault(aid, {})
         mem["job"] = None
@@ -400,11 +504,17 @@ def _watch(aid: str, name: str, job, sid: str) -> None:
         rows = _load()
         for r in rows:
             if r["id"] == aid and r.get("runs"):
-                r["runs"][-1]["status"] = status
+                run = r["runs"][-1]
+                run["status"] = status
+                if asked:
+                    run["asked"] = True
+                if first:
+                    run["said"] = first[:300]
+                if isinstance(tokens, dict):
+                    run["tokens"] = int(sum(v for v in tokens.values() if isinstance(v, (int, float))))
         _save(rows)
     if config.TOKEN:
         from bridge import telegram
-        first = next((ln.strip() for ln in str(getattr(job, "result", "") or "").splitlines() if ln.strip()), "")
         said = f"⏱ {name}: " + (first[:600] if first and status == "done" else "finished" if status == "done" else "it failed. See its chat.")
         try:
             telegram.send(config.DASH_CHAT_ID, said, markdown=False)
@@ -583,6 +693,36 @@ def test(body: dict) -> dict:
     return run_check({"project": body["project"], "trigger": trigger})
 
 
+def preview(body: dict) -> dict:
+    """When a trigger that isn't saved yet would run: the next three times, from now."""
+    raw = body.get("trigger") if isinstance(body.get("trigger"), dict) else {}
+    try:
+        cwd = project_dir(body.get("project"))
+    except Refused:
+        cwd = config.BASE_PATH      # a draft may not have a project yet; the times don't depend on it
+    trigger = _clean_trigger(raw, cwd)
+    now = time.time()
+    return {"next": times_between({"trigger": trigger, "last_check": now}, now, now + 400 * 86400, 3), "now": now}
+
+
+def try_run(body: dict) -> dict:
+    """Run a draft once, now, without saving it: a chat of its own, and nothing kept here."""
+    a = {**_clean(body), "id": f"try-{uuid.uuid4().hex[:8]}", "chat": "new"}
+    sid = fire(a, "you pressed Run it once now, before saving it")
+    if not sid:
+        raise Refused("It couldn't start. Look at the note, or try again.")
+    return {"session_id": sid}
+
+
+def parse(body: dict) -> dict:
+    """One sentence into a draft's settings (bridge/autoparse.py); `project` is where you came from."""
+    from bridge import autoparse, browser
+    text = str(body.get("text") or "").strip()[:4000]
+    if not text:
+        raise Refused("Say what should run, and when.")
+    return autoparse.setup(text, browser.list_projects(), str(body.get("project") or ""), models())
+
+
 def _loop() -> None:
     while True:
         try:
@@ -615,6 +755,12 @@ def api(path: str, body: dict, chat_id: int) -> "tuple[dict, int]":
             return {**run_now(str(body.get("id"))), **listed()}, 200
         elif path == "automations/test":
             return test(body), 200
+        elif path == "automations/preview":
+            return preview(body), 200
+        elif path == "automations/parse":
+            return parse(body), 200
+        elif path == "automations/try":
+            return try_run(body), 200
         elif path == "automations/script":
             return write_script(body), 200
         else:

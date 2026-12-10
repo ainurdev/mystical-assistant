@@ -14,6 +14,10 @@ The HTML is agent-written and runs, so the client frames it with sandbox="allow-
 same-origin, under a strict CSP (lib/designframe). What the frame can't fetch, this inlines:
 a local image in a page becomes a data URL at read time, within the project, images only.
 
+A board remembers the chat that made it (`session` in board.json, set when it's created), and the
+listing names that chat as it's titled now, so the PROJECT pane can say "From ‹chat›" and open it.
+A board from before that has no chat, and shows none: nothing is guessed from dates.
+
 Stdlib only.
 """
 
@@ -28,7 +32,7 @@ import threading
 import time
 import urllib.parse
 
-from bridge import chat_images, config, devserver
+from bridge import chat_images, config, devserver, store
 
 DIR = os.path.join(".mystical", "design")
 MAX_PAGES = 12
@@ -86,8 +90,12 @@ def _allowed_file(path: str, root: str, cwd: "str | None") -> "str | None":
     return real if inside and os.path.isfile(real) and real.lower().endswith((".html", ".htm")) else None
 
 
-def put(root: str, cwd: "str | None", spec: dict) -> dict:
-    """Create or update a board from show_design's arguments. Returns its metadata."""
+def put(root: str, cwd: "str | None", spec: dict, session: str = "") -> dict:
+    """Create or update a board from show_design's arguments. Returns its metadata.
+
+    `session` is the chat that made it (the one you see, never a helper inside it), kept on a new
+    board only: the PROJECT pane's Design page links a board back to it. A board made before this
+    was recorded has none, and an update by another chat doesn't claim it."""
     title = " ".join(str(spec.get("title") or "").split())[:120]
     raw = spec.get("pages")
     board = spec.get("board") or _slug(title)
@@ -106,6 +114,8 @@ def put(root: str, cwd: "str | None", spec: dict) -> dict:
             if not title:
                 raise Refused("Give the board a title: what's being designed.")
             meta = {"id": os.path.basename(d), "title": title, "pages": [], "created": time.time()}
+            if session:
+                meta["session"] = str(session)[:64]
         if title:
             meta["title"] = title
         pages = {p["name"]: p for p in meta["pages"]}
@@ -288,7 +298,8 @@ def _public(meta: dict, root: str) -> dict:
         file = p["file"]
         pages.append({"name": p["name"], "direction": p.get("direction", ""),
                       "file": os.path.relpath(file, root) if file.startswith(root + os.sep) else file})
-    return {"id": meta["id"], "title": meta["title"], "pages": pages, "updated": meta.get("updated", 0)}
+    return {"id": meta["id"], "title": meta["title"], "pages": pages, "updated": meta.get("updated", 0),
+            **({"session": meta["session"]} if meta.get("session") else {})}
 
 
 def poll(root: str, body: dict) -> "tuple[dict, int]":
@@ -318,7 +329,9 @@ def poll(root: str, body: dict) -> "tuple[dict, int]":
 
 
 def listed(root: "str | None") -> "tuple[dict, int]":
-    """GET design-boards: this project's boards, newest first."""
+    """GET design-boards: this project's boards, newest first. A board that knows the chat that
+    made it carries `session` and `chat`, that chat's title now ("" untitled, None when the chat
+    is gone); one from before boards kept that carries neither."""
     d = os.path.join(root, DIR) if root else ""
     boards = []
     try:
@@ -331,6 +344,10 @@ def listed(root: "str | None") -> "tuple[dict, int]":
             pub = _public(meta, root)
             pub["open"] = sum(1 for c in comments(root, name) if c.get("status") != "sent")
             boards.append(pub)
+    titles = store.titles_of([b["session"] for b in boards if b.get("session")])
+    for b in boards:
+        if b.get("session"):
+            b["chat"] = titles.get(b["session"])
     return {"boards": sorted(boards, key=lambda b: -b["updated"])}, 200
 
 
@@ -392,7 +409,7 @@ def edit_comments(root: str, body: dict) -> "tuple[dict, int]":
     return {"comments": rows}, 200
 
 
-def live(root: str, body: dict) -> "tuple[dict, int]":
+def live(root: str, body: dict, session: str = "") -> "tuple[dict, int]":
     """POST chat/design-url: put an address on a board, a new one when none is given."""
     from bridge import design_proxy
     url = design_proxy.check(body.get("url"))
@@ -400,7 +417,7 @@ def live(root: str, body: dict) -> "tuple[dict, int]":
     board = body.get("board")
     name = " ".join(str(body.get("name") or "").split())[:80] or host
     meta = put(root, None, {"board": board or f"live-{_slug(host)}", "title": f"Live: {host}" if not board else "",
-                             "pages": [{"name": name, "url": url}]})
+                             "pages": [{"name": name, "url": url}]}, session)
     return {"board": meta["id"], "page": name}, 200
 
 

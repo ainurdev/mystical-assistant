@@ -15,6 +15,9 @@ in a task must not be able to set work going. A task after another (depends_on) 
 only once you pressed its Start (`armed`), when the one it waits on is done; a dependency an agent
 added alone never starts anything.
 
+A task remembers the chat it was added from (`added_in`, by hand or by that chat's agent), so the
+PROJECT pane can show a chat the tasks it added ("Mine"). One added before that has none.
+
 A task another chat's Spin-off card filed (bridge/spinoffs.py, file) is the same task with three
 fields only a card sets: `from` (that chat and the source keys, so its session links back),
 `sources` (every source a row covered, which a repeat is matched by), and `after`, a blocker that
@@ -132,6 +135,8 @@ def _new(data: dict, row: dict, session: "str | None") -> dict:
     item = {"id": f"w{data['next']}", "title": title, "detail": _text(row.get("detail"), MAX_DETAIL), "source": _source(row.get("source")),
             "depends_on": _deps(row.get("depends_on"), {i["id"] for i in data["items"]}), "state": "todo", "note": _text(row.get("note"), MAX_NOTE),
             "created": now, "updated": now}
+    if session:
+        item["added_in"] = session   # the chat it was added from: the PROJECT pane's "Mine"
     data["next"] += 1
     data["items"].append(item)
     if row.get("state") in SET_BY_HAND and row["state"] != "todo":

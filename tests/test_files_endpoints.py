@@ -509,3 +509,20 @@ def test_grep_scope_flags_each_widen_or_narrow_the_search():
     assert _scope_hits(name, ignored=True, deps=True) == {
         "src/a.ts", ".github/ci.yml", ".env.example", "build/out.js", "node_modules/x/i.js", "vendor/lib.go"}
     assert _scope_hits(name, deps=True) == {"src/a.ts", ".github/ci.yml", ".env.example", "vendor/lib.go"}
+
+
+def test_grep_paths_limit_the_search_to_those_files():
+    # PROJECT ▸ Docs' Text search: only the docs, a gitignored one included when asked
+    name = _scope_project("proj_grep_paths")
+    h, box = _handler()
+    qs = {"project": [name], "q": ["needle"], "branch": [""], "ignored": ["1"], "paths": ["src/a.ts\nbuild/out.js"]}
+    h._get_api("/local/files/grep", qs)
+    assert {x["path"] for x in box["obj"]["hits"]} == {"src/a.ts", "build/out.js"}
+    # a path out of the tree is dropped; with nothing left, nothing is found
+    qs["paths"] = ["../outside.md\n/etc/passwd"]
+    h._get_api("/local/files/grep", qs)
+    assert box["obj"]["hits"] == []
+    # a glob is a name, not a pattern
+    qs["paths"] = ["src/*"]
+    h._get_api("/local/files/grep", qs)
+    assert box["obj"]["hits"] == []

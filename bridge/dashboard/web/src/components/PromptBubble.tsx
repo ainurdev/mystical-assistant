@@ -80,7 +80,7 @@ function parseNudge(text: string): { n?: string; max?: string; title?: string; o
 /** What you said — a prompt, or a steer sent into a turn already running. A
  *  node on the session's spine (spine.css, .mystical/design-drafts/session-one-feel,
  *  C · SPINE) and a bubble: one header line — who (You, Steer, Goal,
- *  Council, a teammate's name), where you sent it from (via Telegram), the /command it ran, the account or agent when it
+ *  Review, a teammate's name), where you sent it from (via Telegram), the /command it ran, the account or agent when it
  *  wasn't the default (lib/agents runtimeBadge), the model · effort · permission
  *  the turn ran with, and when; a Savers trial's saver says so ("Trim tests · trial").
  *  A value that moved since the turn before is lit; a turn from before turns
@@ -113,8 +113,8 @@ export function PromptBubble({ text, at, runtime, run, prev, steer, who, via, co
   const nudge = steer ? null : parseNudge(text);
   // The council's own prompts (bridge/council.py): stamped like a goal's re-prompt.
   const council = steer || nudge ? null : parseCouncilPrompt(text);
-  const councilTag = !council ? "" : "advice" in council ? "Council · advice"
-    : `Council ${council.round}/${council.max} · ${"fix" in council ? "fix" : `${council.score.toFixed(1)} of ${council.bar.toFixed(1)}`}`;
+  const councilTag = !council ? "" : "advice" in council ? "Review · advice"
+    : `Review ${council.round}/${council.max} · ${"fix" in council ? "fix" : `${council.score.toFixed(1)} of ${council.bar.toFixed(1)}`}`;
   const [brief, setBrief] = useState(false);
   const purple = nudge || council ? { color: "var(--acc)" } : undefined;
   const glyph = steer ? "↳" : nudge ? "◎" : council ? "⚖" : null;
@@ -176,7 +176,7 @@ export function PromptBubble({ text, at, runtime, run, prev, steer, who, via, co
               <>
                 <div className="md">
                   <button className="pgoal-line" aria-expanded={brief} onClick={() => setBrief((b) => !b)}>
-                    <span><span className="pgoal-k">{"advice" in council ? "Council advice" : "fix" in council ? "Fix this" : "Fix the findings"}</span> — {("score" in council && sevCount(council.body)) || council.body.split("\n")[0]}</span>
+                    <span><span className="pgoal-k">{"advice" in council ? "Review advice" : "fix" in council ? "Fix this" : "Fix the findings"}</span> — {("score" in council && sevCount(council.body)) || council.body.split("\n")[0]}</span>
                     <span className="pgoal-t">{brief ? "prompt ▴" : "prompt ▾"}</span>
                   </button>
                 </div>

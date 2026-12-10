@@ -481,6 +481,16 @@ def latest_session(chat_id: int, project: str) -> dict | None:
     return next((r for r in rows if not (r["origin"] or "").startswith(("device-run:", "team:", "ticket", "node:", "mirror:"))), None)
 
 
+def projects_by_recency(chat_id: int) -> list[str]:
+    """Every project key this chat has a session in, newest activity first,
+    archived ones included (NEW PROJECT's path hints: a folder you worked in is
+    one you may want again, and one you never did is "not added yet")."""
+    with closing(_connect()) as c:
+        return [r["project"] for r in c.execute(
+            "SELECT project, MAX(updated) AS u FROM sessions WHERE chat_id=? "
+            "GROUP BY project ORDER BY u DESC", (chat_id,))]
+
+
 def list_sessions_all(chat_id: int, include_archived: bool = False,
                       max_age_secs: float | None = LIST_MAX_AGE_SECS) -> list[dict]:
     """Every session for a chat across all projects (dashboard sidebar tree)."""
@@ -620,6 +630,39 @@ def projects_of(ids) -> dict[str, tuple[str, str]]:
             for r in c.execute("SELECT t.id, s.project, s.id AS sid FROM turns t JOIN sessions s "
                                f"ON s.id=t.session_id WHERE t.id IN ({marks})", part):
                 out[r["id"]] = (r["project"], r["sid"])
+    return out
+
+
+def titles_of(ids) -> "dict[str, str]":
+    """{session id: its title now ("" while untitled)} for each id in `ids` that still exists.
+    A link from something a chat made (a design board, a saved view) names the chat with it."""
+    ids = list(dict.fromkeys(i for i in ids if isinstance(i, str) and i))
+    out: dict[str, str] = {}
+    with closing(_connect()) as c:
+        for i in range(0, len(ids), 500):   # under SQLite's old 999-parameter ceiling
+            part = ids[i:i + 500]
+            marks = ",".join("?" * len(part))
+            for r in c.execute(f"SELECT id, title FROM sessions WHERE id IN ({marks})", part):
+                out[r["id"]] = r["title"] or ""
+    return out
+
+
+def data_events(session_id: str, types: tuple = ("data",)) -> "list[dict]":
+    """A chat's events of `types`, oldest first, each with the seq that names it in the chat
+    and when it landed: the views (show_data) and boards (show_design) a chat drew."""
+    types = tuple(t for t in types if isinstance(t, str)) or ("data",)
+    with closing(_connect()) as c:
+        rows = c.execute(
+            f"SELECT seq, turn_id, payload, ts FROM events WHERE session_id=? AND type IN ({','.join('?' * len(types))}) "
+            "ORDER BY seq", (session_id, *types)).fetchall()
+    out = []
+    for r in rows:
+        try:
+            ev = json.loads(r["payload"])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(ev, dict):
+            out.append({"seq": r["seq"], "turn": r["turn_id"], "ts": r["ts"], "ev": ev})
     return out
 
 

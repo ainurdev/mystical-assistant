@@ -7,7 +7,14 @@ a snapshot, with its date. The folder is plain files so that you, or an agent, c
 
 Sending covers Export on the phone (a Telegram webview drops downloads without a word) and Share
 everywhere: the client makes the PNG or spreadsheet, as only it has the theme's fonts and colours.
-It goes to you, the bot's owner, and nowhere else. Stdlib only.
+It goes to you, the bot's owner, and nowhere else.
+
+A view saved from a chat remembers which (`saved_from`, the chat you see, kept in the file beside
+the event), and the listing names that chat as it's titled now, so the PROJECT pane's Views page
+can say "Saved from ‹chat›" and open it. A view saved before this has none and says nothing: no
+guessing from dates. `drawn` lists every view a chat drew (its show_data events), saved or not,
+for the pane's "In this chat" strip; one counts as saved when a view saved from that chat holds
+the same event. Stdlib only.
 """
 
 import base64
@@ -32,12 +39,24 @@ def _folder(root: str) -> str:
     return d
 
 
-def save(root: "str | None", view) -> "tuple[dict, int]":
-    """POST chat/view-save"""
+_FROM = "saved_from"
+
+
+def _same(a: dict, b: dict) -> bool:
+    """One event, whatever was added beside it on saving."""
+    strip = lambda v: {k: x for k, x in v.items() if k != _FROM}
+    return json.dumps(strip(a), sort_keys=True) == json.dumps(strip(b), sort_keys=True)
+
+
+def save(root: "str | None", view, session: str = "") -> "tuple[dict, int]":
+    """POST chat/view-save. `session` is the chat it was saved from."""
     if not root:
         return {"error": "This chat has no project folder to keep it in."}, 400
     if not isinstance(view, dict) or view.get("type") != "data" or view.get("view") not in data_views.VIEWS:
         return {"error": "That isn't a view."}, 400
+    view = {k: v for k, v in view.items() if k != _FROM}
+    if session:
+        view[_FROM] = str(session)[:64]
     raw = json.dumps(view, ensure_ascii=False)
     if len(raw) > data_views.MAX_BYTES * 2:
         return {"error": "That view is too big to keep."}, 400
@@ -54,7 +73,9 @@ def save(root: "str | None", view) -> "tuple[dict, int]":
 
 
 def listed(root: "str | None") -> "tuple[dict, int]":
-    """GET saved-views: newest first. A file that isn't a view is left alone and left out."""
+    """GET saved-views: newest first. A file that isn't a view is left alone and left out.
+    One that knows its chat carries `session` and `chat`, that chat's title now ("" untitled,
+    None once the chat is gone); `view` is the event as drawn, without that note."""
     views = []
     d = os.path.join(root, DIR) if root else ""
     try:
@@ -68,8 +89,27 @@ def listed(root: "str | None") -> "tuple[dict, int]":
         except (OSError, ValueError):
             continue
         if isinstance(ev, dict) and ev.get("view") in data_views.VIEWS:
-            views.append({"id": name[:-5], "view": ev})
+            sid = ev.pop(_FROM, None)
+            views.append({"id": name[:-5], "view": ev, **({"session": sid} if isinstance(sid, str) and sid else {})})
+    titles = store.titles_of([v["session"] for v in views if v.get("session")])
+    for v in views:
+        if v.get("session"):
+            v["chat"] = titles.get(v["session"])
     return {"views": views}, 200
+
+
+def drawn(root: "str | None", session: str) -> "tuple[dict, int]":
+    """POST chat/views: every view this chat drew, oldest first, by the seq that names it in
+    the chat, each with `saved` (the id of a view saved from this chat that holds it, or "")."""
+    kept = [v for v in listed(root)[0]["views"] if v.get("session") == session] if root else []
+    out = []
+    for row in store.data_events(session):
+        ev = row["ev"]
+        if ev.get("view") not in data_views.VIEWS:
+            continue
+        hit = next((v["id"] for v in kept if _same(v["view"], ev)), "")
+        out.append({"seq": row["seq"], "turn": row["turn"], "at": row["ts"], "view": ev, "saved": hit})
+    return {"views": out}, 200
 
 
 def delete(root: "str | None", vid) -> "tuple[dict, int]":

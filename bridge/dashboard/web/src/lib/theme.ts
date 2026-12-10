@@ -24,6 +24,7 @@ import { TONES, type ToneKey } from "./push";
 import { toChatBg, type ChatBg } from "./toolwidget";
 import { RIGHT_W, startTab } from "./rail";
 import { SIDES } from "./shell";
+import { toPage, TOOK_IN } from "./projectpane";
 
 export type ThemeKey =
   | "aqua" | "green" | "amber" | "magenta" | "blueprint" | "void"
@@ -346,7 +347,9 @@ export const THEME_TOKEN_KEYS: string[] = Array.from(
 ).map((k) => `--${k}`);
 
 // docs/automations/design/views joined 2026-11-16 so "Open here on start" (and a reload) can land on them.
-export const RIGHT_TABS = ["home", "session", "files", "git", "council", "branches", "learn", "rivendell", "usage", "work", "docs", "automations", "design", "views"] as const;
+// council left 2026-12-11: it is GIT ▸ Review now (INTO below).
+// branches/work/docs/design/views left 2026-12-11: they are PROJECT's pages now (INTO below, lib/projectpane).
+export const RIGHT_TABS = ["home", "session", "files", "git", "project", "learn", "rivendell", "usage", "automations"] as const;
 export type RightTab = (typeof RIGHT_TABS)[number];
 
 export { INDICATORS, type Indicator } from "./indicator";
@@ -417,6 +420,10 @@ export interface HudSettings {
   // BRANCHES: landed branches nothing holds any more clean up by themselves
   // (lib/branchrows autoClean); the broom in the tab's header turns it off.
   autoClean: boolean;
+  // PROJECT (components/project): the page it's on ("" = the overview, lib/projectpane ProjectPage),
+  // so a reload comes back to it, and whether BRANCHES' "How branches land" is open.
+  projectPage: string;
+  branchHelp: boolean;
   // SETTINGS ▸ APPEARANCE ▸ TAB STRIP: how the Main area's Tab strip is drawn
   // (index.css .mainarea[data-look]). Joined in every theme until you pick.
   strip: StripLook;
@@ -453,7 +460,7 @@ const DEFAULTS: HudSettings = {
   model: "opus", allModels: false, effort: "", perm: "", ponytail: "",
   push: false, pushSound: true,
   pushTone: "blip", pushVolume: 0.6, chatBg: "none",
-  layout: "default", head: HEAD_DEFAULT, kindPresets: {}, sendKey: "enter", clocks: [], autoClean: true,
+  layout: "default", head: HEAD_DEFAULT, kindPresets: {}, sendKey: "enter", clocks: [], autoClean: true, projectPage: "", branchHelp: false,
   strip: "joined",
 };
 
@@ -510,7 +517,12 @@ const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is st
 
 // Tabs another took in: TURNS and FLOW went into SESSION (2026-11-08), TEAM into RIVENDELL (2026-11-10).
 // A stored order or hide list names the one that took them in once, where the first of them stood.
-const TOOK: Record<string, RightTab> = { turns: "session", flow: "session", team: "rivendell" };
+// Tabs that became a section of another: COUNCIL is GIT ▸ Review (2026-12-11, spec right-rail-rework).
+// Its place in a stored order, and COUNCIL open or pinned, go to GIT like TOOK's; but hiding COUNCIL
+// never hides GIT, so it leaves the hide list. lib/rail arrange() drops any other id it doesn't know.
+// BRANCH, WORK, DOCS, DESIGN and VIEWS are PROJECT's pages (same day); the page each was is projectPage.
+const INTO: Record<string, RightTab> = { council: "git", branches: "project", work: "project", docs: "project", design: "project", views: "project" };
+const TOOK: Record<string, RightTab> = { turns: "session", flow: "session", team: "rivendell", ...INTO };
 const tookIn = (ids: string[]) => [...new Set(ids.map((id) => TOOK[id] ?? id))];
 
 export function loadSettings(): HudSettings {
@@ -532,7 +544,7 @@ export function loadSettings(): HudSettings {
           (p.rightTab as string) === "changes" ? "git" : TOOK[p.rightTab as string]
           ?? (RIGHT_TABS.includes(p.rightTab as RightTab) ? (p.rightTab as RightTab) : "files"), RIGHT_TABS),
         rightOrder: tookIn(strs(p.rightOrder)),
-        rightHidden: tookIn(strs(p.rightHidden)),
+        rightHidden: tookIn(strs(p.rightHidden).filter((id) => !(id in INTO))),
         rightW: typeof p.rightW === "number" && p.rightW >= RIGHT_W.min && p.rightW <= RIGHT_W.max ? p.rightW : 0,
         leftW: typeof p.leftW === "number" && p.leftW >= SIDES.left.min && p.leftW <= RIGHT_W.max ? p.leftW : 0,
         rightStart,
@@ -575,6 +587,9 @@ export function loadSettings(): HudSettings {
         sendKey: p.sendKey === "ctrl-enter" ? "ctrl-enter" : "enter",
         clocks: toClocks(p.clocks),
         autoClean: p.autoClean !== false,
+        // A tile PROJECT took in, left open, opens PROJECT on its page.
+        projectPage: toPage(TOOK_IN[p.rightTab as string] ?? p.projectPage),
+        branchHelp: p.branchHelp === true,
         strip: STRIP_LOOKS.includes(p.strip as StripLook) ? (p.strip as StripLook) : "joined",
         layout: urlLayout() ?? (CHAT_LAYOUTS.includes(p.layout as ChatLayout) ? (p.layout as ChatLayout) : "default"),
         head: toHead(p.head),

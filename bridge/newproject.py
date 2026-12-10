@@ -151,8 +151,10 @@ def _new(body: dict) -> dict:
     return _done(dest, dest, [_init(dest)])
 
 
-def _folder(body: dict) -> dict:
-    dest = _resolve(str(body.get("path") or ""))
+def _folder_plan(raw: str) -> dict:
+    """What FOLDER would do with a path, touching nothing: shared by `_folder` and
+    `describe`, so the hint under the field and the notices can't disagree."""
+    dest = _resolve(raw)
     if dest == config.BASE_PATH:
         raise Refused("that is your projects folder itself: name a folder inside it")
     if os.path.exists(dest) and not os.path.isdir(dest):
@@ -177,6 +179,14 @@ def _folder(body: dict) -> dict:
                 "untracked until you commit them.",
             }
         )
+    return {"dest": dest, "exists": exists, "repo": repo, "project_dir": project_dir, "confirm": confirm}
+
+
+def _folder(body: dict) -> dict:
+    plan = _folder_plan(str(body.get("path") or ""))
+    dest, exists, repo, project_dir, confirm = (
+        plan["dest"], plan["exists"], plan["repo"], plan["project_dir"], plan["confirm"]
+    )
     if confirm and not body.get("confirmed"):
         return {"confirm": confirm, "path": dest}
     notes: "list[str]" = []

@@ -547,7 +547,7 @@ const WHY_TICKETS = (
 
 /** Why a switched-on step may still not run: PONYTAIL is off. "" when it runs as set. */
 const ponyNote = (st: FlowStep) => st.ponytail_off === true ? "PONYTAIL is off: this step doesn't run"
-  : st.ponytail_off ? "PONYTAIL is off: no REVIEW after a here build (the council's after the parts merge still runs)" : "";
+  : st.ponytail_off ? "PONYTAIL is off: no REVIEW after a here build (Review after the parts merge still runs)" : "";
 
 const flowName = (id: string) => KINDS[id as KindId]?.name ?? id.toUpperCase();
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();

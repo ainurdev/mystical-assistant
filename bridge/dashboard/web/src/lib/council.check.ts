@@ -1,10 +1,11 @@
 // Run: node bridge/dashboard/web/src/lib/council.check.ts
-// How the COUNCIL tab reads a run: the rail tile, the chart's columns, the two
-// pass rules and the hero's pill (design: council-tab, A · SCOREBOARD).
+// How the dashboard reads a review run: GIT's rail tile, the chart's columns, the
+// two pass rules, the hero's pill (design: council-tab, A · SCOREBOARD) and GIT's
+// compact Review section (spec right-rail-rework).
 import type { CouncilBrief, CouncilFinding, CouncilRound, CouncilSeat } from "../api.ts";
 import {
-  agreed, answered, benchNames, coin, coinName, columns, hero, parseCouncilPrompt, railTile, reviewerName, reviewers, rollWhy,
-  rules, sevCount, tileKey, who,
+  advicePrompt, agreed, answered, benchNames, blockLine, coin, coinName, columns, hero, parseCouncilPrompt, railTile, reviewerName,
+  reviewers, reviewLine, reviewSplit, rollWhy, rules, sevCount, tileKey, who,
 } from "./council.ts";
 
 const ok = (cond: boolean, what: string) => {
@@ -40,6 +41,8 @@ eq(railTile(null), { busy: false }, "no brief yet: a calm tile");
 ok(tileKey(running) === tileKey({ ...running, elapsed: 999, fixed: running.to_fix, material: null }),
   "a poll where only the clock, the rows or the material moved keeps App's brief");
 ok(tileKey(running) !== tileKey({ ...running, round: 4 }), "a new round re-renders");
+ok(tileKey(running) !== tileKey({ ...running, to_fix: [{ id: "x", sev: "must", file: "a", line: 1, title: "x", by: [], state: "open", answer: "", blocking: true }] }),
+  "a finding that now blocks the push re-renders (GIT's warning line)");
 ok(tileKey(running) !== tileKey({ ...running, status: "stopped" }), "a new status re-renders");
 ok(tileKey({ ...running, seats: { claude: { state: "running", score: null, summary: "", error: "" } } })
   !== tileKey({ ...running, seats: { claude: { state: "done", score: 8, summary: "", error: "" } } }), "a seat that finished re-renders");
@@ -130,15 +133,37 @@ eq(rollWhy(brief({ status: "reviewing", seats: { "claude:1": seat("running", mai
 "the line names only who sat out or failed, and why");
 eq(rollWhy(brief({ seats: { claude: seat("sign-in"), codex: seat("not-allowed") } })).odd.map((o) => o.text),
   ["sat out: not signed in", "sat out: not allowed here"], "an old run's sign-in and not-allowed read as sitting out");
-eq(rollWhy(brief({ seats: { "claude:1": seat("on", main) } })).note, "1 reviewer · add more in Settings ▸ Council", "one reviewer");
+eq(rollWhy(brief({ seats: { "claude:1": seat("on", main) } })).note, "1 reviewer · add more in Settings ▸ Review", "one reviewer");
 eq(rollWhy(brief({ seats: { "claude:1": seat("on", main), "codex:": seat("on", codex) } })).note, "2 reviewers ready", "ready");
 eq(rollWhy(brief({ status: "reviewing", seats: { "claude:1": seat("running", main), "codex:": seat("done", codex) } })).note,
   "2 reviewers reading", "a round being read");
 eq(rollWhy(brief({ status: "passed", seats: { "claude:1": seat("done", main), "codex:": seat("done", codex) } })).note,
   "2 reviewers · all answered", "a round read");
-eq(rollWhy(brief({ seats: {} })).note, "No reviewer is on · add one in Settings ▸ Council", "nobody on");
+eq(rollWhy(brief({ seats: {} })).note, "No reviewer is on · add one in Settings ▸ Review", "nobody on");
 
 eq([coin(seat("running"), false), coin(seat("done", { score: 8.44 }), false), coin(seat("done", { score: 9.1 }), true),
   coin(seat("error"), false), coin(seat("out"), false), coin(seat("sign-in"), false), coin(seat("on"), false), coin(seat("stopped"), false)],
 [{ cls: "busy", mid: "spin" }, { cls: "", mid: "8.4" }, { cls: "ok", mid: "9.1" }, { cls: "err", mid: "!" },
   { cls: "off", mid: "–" }, { cls: "off", mid: "–" }, { cls: "", mid: "–" }, { cls: "", mid: "–" }], "each coin's look and what it holds");
+
+// --- GIT's Review section ----------------------------------------------------------
+const fd = (id: string, over: Partial<CouncilFinding> = {}): CouncilFinding =>
+  ({ id, sev: "should", file: "a.ts", line: 3, title: id, by: ["claude:1"], state: "open", answer: "", ...over });
+const ledger = { to_fix: [fd("b", { sev: "must", blocking: true }), fd("a"), fd("gone", { sev: "must", blocking: true, dismissed: true })] };
+eq(reviewSplit(ledger).blocks.map((f) => f.id), ["b"], "blocks: the agreed must-fixes still open");
+eq(reviewSplit(ledger).advice.map((f) => f.id), ["a"], "advice: the rest; one you sided with the session on is neither");
+eq(reviewSplit(null), { blocks: [], advice: [] }, "no run: nothing");
+eq(blockLine(brief({ status: "stopped", ...ledger })), "Review: 1 finding blocks this push", "the push card's warning, one");
+eq(blockLine(brief({ status: "fixing", to_fix: [fd("x", { blocking: true }), fd("y", { blocking: true })] })),
+  "Review: 2 findings block this push", "the push card's warning, many");
+eq(blockLine(brief({ status: "passed", to_fix: [fd("a")] })), "", "a passed run blocks nothing");
+eq(blockLine(brief({ status: "stopped", to_fix: [fd("a")] })), "", "advice alone blocks nothing");
+eq(blockLine(null), "", "no run, no warning");
+eq(advicePrompt([fd("b", { sev: "must", by: ["claude:1", "codex:"] }), fd("a", { line: null })], 2),
+  "[council advice]\n1. MUST · a.ts:3 · 2 of 2 · b\n2. SHOULD · a.ts · 1 of 2 · a", "Send all: council.py's advice lines");
+ok(parseCouncilPrompt(advicePrompt([fd("a")], 1))?.body === "1. SHOULD · a.ts:3 · 1 of 1 · a", "and the chat stamps it as advice");
+eq(reviewLine(brief({ seats: { "claude:1": seat("on", main), "codex:": seat("on", codex) } })),
+  "Claude · main and Codex read this branch's diff and score it; the session fixes what they find, up to 5 rounds, until it clears 9.0.",
+  "not run: who reads, and the bar");
+eq(reviewLine(brief({ seats: { "claude:1": seat("on", main) } })).slice(0, 37), "Claude · main reads this branch's dif", "one reviewer reads");
+eq(reviewLine(brief({})).slice(0, 24), "Your reviewers read this", "nobody on yet");

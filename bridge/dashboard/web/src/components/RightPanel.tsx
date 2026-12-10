@@ -39,7 +39,7 @@ export function RailRing({ left }: { left: number }) {
 
 export interface PanelTab {
   id: string;
-  short: string; // the name printed under the icon, one word (BRANCH, COUNCIL)
+  short: string; // the name printed under the icon, one word (FILES, GIT)
   label: string; // the tab's name; what it says right now goes in `hint`
   icon: ReactNode;
   // The rail prints under a tile's icon only what wants you (/design-first
@@ -58,7 +58,7 @@ export interface PanelTab {
   // Something runs for this tab unasked (the GIT tab's auto-fetch): an orbit
   // around the icon, the user's own working-indicator shape.
   busy?: boolean;
-  // The tile's tone, said outright, over the one derived above (COUNCIL: the
+  // The tile's tone, said outright, over the one derived above (GIT, for its Review: the
   // accent while a run goes, ok once it passed, ask once it stopped and waits on you).
   tone?: "ok" | "ask" | "acc";
   // "session" | "project" | "you": a short rule where the rail moves from one

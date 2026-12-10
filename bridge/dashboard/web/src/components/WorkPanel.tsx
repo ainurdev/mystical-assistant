@@ -6,7 +6,9 @@ import { wordDiff } from "../lib/worddiff";
 import { Markdown } from "./Markdown";
 
 // The project's work: tasks (bridge/worklist.py), each built by a flow in a session of its own, in
-// parts. Same file in both apps.
+// parts. The Mini App's copy is this file as it was before the dashboard's PROJECT pane
+// (components/project) took its pieces: the plan and tasks pages there are built from the parts
+// exported here, so both read and act alike.
 //
 // One row per task, grouped by what it needs from you: Needs you, Building, Up next, Done (folded).
 // Line 1 is a dot, the title and a bar per part; line 2 what it does now, or the question a part asks
@@ -18,23 +20,24 @@ import { Markdown } from "./Markdown";
 // a box that scrolls, even at its end, so a box that scrolls inside a list leaves the list stuck under
 // the pointer (fitBox).
 
-type Source = { kind?: string; ref?: string; url?: string } | null;
+export type Source = { kind?: string; ref?: string; url?: string } | null;
 type Message = { role: "user" | "agent" | "error"; text: string; options?: string[]; proposal?: { title: string; detail: string }; used?: boolean };
 type Part = { n: string; title: string; status: string; session_id: string };
 type Flow = "build" | "fix" | "design";
-type Item = {
+export type Item = {
   id: string; title: string; detail: string; source: Source; depends_on: string[]; state: string; note: string; group: string;
   session_id?: string; refining?: boolean; refine?: { messages: Message[] };
   kind?: Flow; branch?: string; armed?: boolean; now?: string; parts?: Part[]; sessions?: string[];
+  added_in?: string; done_at?: number; updated?: number;
 };
 /** A question waiting on you (the dashboard's Needs you list): its session, and what it asks. */
 export type Asking = { subject: string; body: string };
-type PlanStatus = "pending" | "in_progress" | "completed" | "skipped";
-type PlanStep = { id: string; title: string; status: PlanStatus; detail?: string; note?: string; substeps?: { title: string; status: PlanStatus }[]; started_at?: number; done_at?: number };
-type Plan = { steps: PlanStep[]; pending: { at: number; step: string; summary: string }[]; source: string; started?: number | null; updated?: number | null };
-type Listing = { items: Item[]; project: string; plan?: Plan | null };
-type Screen = { k: "plan-change"; step: string } | { k: "plan-ask"; step: string } | { k: "plan-whole" } | { k: "list" } | { k: "refine"; id: string } | { k: "edit"; id: string } | { k: "add"; tab: "write" | "bring" };
-type Call = (path: string, body: Record<string, unknown>) => Promise<boolean>;
+export type PlanStatus = "pending" | "in_progress" | "completed" | "skipped";
+export type PlanStep = { id: string; title: string; status: PlanStatus; detail?: string; note?: string; substeps?: { title: string; status: PlanStatus }[]; started_at?: number; done_at?: number };
+export type Plan = { steps: PlanStep[]; pending: { at: number; step: string; summary: string }[]; source: string; started?: number | null; updated?: number | null };
+export type Listing = { items: Item[]; project: string; plan?: Plan | null };
+export type Screen = { k: "plan-change"; step: string } | { k: "plan-ask"; step: string } | { k: "plan-whole" } | { k: "list" } | { k: "refine"; id: string } | { k: "edit"; id: string } | { k: "add"; tab: "write" | "bring" };
+export type Call = (path: string, body: Record<string, unknown>) => Promise<boolean>;
 
 const STATE: Record<string, { label: string }> = {
   blocked: { label: "Needs you" }, doing: { label: "Working" }, review: { label: "In review" },
@@ -42,7 +45,7 @@ const STATE: Record<string, { label: string }> = {
 };
 const GROUPS = [["needs", "Needs you"], ["building", "Building"], ["next", "Up next"], ["done", "Done"]] as const;
 // A bridge still running code from before tasks started flows has no worklist/start: say how to make this live.
-const errorOf = (e: unknown) => (e instanceof Error ? (e.message === "No such route." ? "The bridge runs older code. Press ⟳ to make this live." : e.message) : "That didn't work.");
+export const errorOf = (e: unknown) => (e instanceof Error ? (e.message === "No such route." ? "The bridge runs older code. Press ⟳ to make this live." : e.message) : "That didn't work.");
 
 /** As tall as its text, so it never scrolls. */
 const fitBox = (el: HTMLTextAreaElement | null) => {
@@ -51,7 +54,7 @@ const fitBox = (el: HTMLTextAreaElement | null) => {
   el.style.height = `${el.scrollHeight + 2}px`;
 };
 
-function Head({ title, onBack }: { title: string; onBack: () => void }) {
+export function Head({ title, onBack }: { title: string; onBack: () => void }) {
   return <div className="wl-sheet-h"><button type="button" className="wl-ic" aria-label="Back to the list" onClick={onBack}><ChevronLeft size={16} aria-hidden /></button><b>{title}</b></div>;
 }
 
@@ -105,8 +108,10 @@ function Start({ item, items, call, close }: { item: Item; items: Item[]; call: 
   );
 }
 
-function Row({ item, group, ask, items, canUp, canDown, onOpen, call, go, onMove }: {
+export function Row({ item, group, ask, items, canUp, canDown, onOpen, call, go, onMove, mine }: {
   item: Item; group: string; ask?: Asking; items: Item[]; canUp: boolean; canDown: boolean; onOpen?: (id: string) => void; call: Call; go: (s: Screen) => void; onMove: (up: boolean) => void;
+  /** It was added from the chat you're in (worklist added_in): the row says so. */
+  mine?: boolean;
 }) {
   const [open, setOpen] = useState<"" | "start" | "more">("");
   const [sure, setSure] = useState(false);
@@ -132,7 +137,7 @@ function Row({ item, group, ask, items, canUp, canDown, onOpen, call, go, onMove
       </div>
       <div className={ask ? "wl-l2 wl-asks" : "wl-l2"}>
         {ask ? <span className="wl-w">{asker ? <em>#{asker.n} </em> : null}{ask.body}</span>
-          : <span className={item.note && !item.now ? "wl-w wl-warn" : "wl-w"}>{item.now ?? (item.note || [item.id, source?.ref ? `${source.kind ?? ""} ${source.ref}`.trim() : "", item.armed && waits.length ? whenDone(waits) : ""].filter(Boolean).join(" · "))}</span>}
+          : <span className={item.note && !item.now ? "wl-w wl-warn" : "wl-w"}>{item.now ?? (item.note || [item.id, source?.ref ? `${source.kind ?? ""} ${source.ref}`.trim() : "", item.armed && waits.length ? whenDone(waits) : "", mine ? "added from this chat" : ""].filter(Boolean).join(" · "))}</span>}
         {ask && onOpen ? <button type="button" className="dg-btn wl-ans" onClick={() => onOpen(ask.subject)}>Answer</button> : null}
       </div>
       {open === "start" ? <Start item={item} items={items} call={call} close={() => setOpen("")} /> : null}
@@ -171,7 +176,7 @@ function Count({ subs }: { subs: { status: PlanStatus }[] }) {
   return <span className="pl-cnt" aria-label={`${done} of ${subs.length} sub-steps done`}><i><b style={{ width: `${(100 * done) / subs.length}%` }} /></i>{done} of {subs.length}</span>;
 }
 
-function PlanStepRow({ step, n, waiting, onPlan }: { step: PlanStep; n: number; waiting: string[]; onPlan: (kind: string, step: PlanStep) => void }) {
+export function PlanStepRow({ step, n, waiting, onPlan }: { step: PlanStep; n: number; waiting: string[]; onPlan: (kind: string, step: PlanStep) => void }) {
   const [open, setOpen] = useState(step.status === "in_progress");
   const [menu, setMenu] = useState(false);
   const [sure, setSure] = useState(false);
@@ -255,7 +260,7 @@ function PlanView({ plan, call, go }: { plan: Plan; call: Call; go: (s: Screen) 
 
 const PLAN_NOTE = "The agent owns its plan, so this goes to it as a message from you, and the plan changes when it writes it again.";
 
-function PlanChange({ step, n, call, back }: { step: PlanStep; n: number; call: Call; back: () => void }) {
+export function PlanChange({ step, n, call, back }: { step: PlanStep; n: number; call: Call; back: () => void }) {
   const [title, setTitle] = useState(step.title);
   const [detail, setDetail] = useState(step.detail ?? "");
   const [subs, setSubs] = useState(() => (step.substeps ?? []).map((x) => ({ ...x })));
@@ -294,7 +299,7 @@ function PlanChange({ step, n, call, back }: { step: PlanStep; n: number; call: 
   );
 }
 
-function PlanAsk({ step, n, call, back }: { step?: PlanStep; n?: number; call: Call; back: () => void }) {
+export function PlanAsk({ step, n, call, back }: { step?: PlanStep; n?: number; call: Call; back: () => void }) {
   const [text, setText] = useState("");
   return (
     <form className="wl-sheet" onSubmit={async (e) => { e.preventDefault(); if (await call(step ? "plan/ask" : "plan/whole", { step: step?.id, text })) back(); }}>
@@ -315,7 +320,7 @@ function Diff({ before, after }: { before: string; after: string }) {
   return <>{wordDiff(before, after).map((p, i) => (p.kind === "add" ? <ins key={i}>{p.text}</ins> : p.kind === "del" ? <del key={i}>{p.text}</del> : <span key={i}>{p.text}</span>))}</>;
 }
 
-function Refine({ item, call, back }: { item: Item; call: Call; back: () => void }) {
+export function Refine({ item, call, back }: { item: Item; call: Call; back: () => void }) {
   const [text, setText] = useState("");
   const [talking, setTalking] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -388,7 +393,7 @@ function After({ items, self, value, onChange }: { items: Item[]; self?: string;
   );
 }
 
-function Edit({ item, items, call, back }: { item: Item; items: Item[]; call: Call; back: () => void }) {
+export function Edit({ item, items, call, back }: { item: Item; items: Item[]; call: Call; back: () => void }) {
   const [title, setTitle] = useState(item.title);
   const [detail, setDetail] = useState(item.detail);
   const [deps, setDeps] = useState(item.depends_on);
@@ -408,7 +413,7 @@ function Edit({ item, items, call, back }: { item: Item; items: Item[]; call: Ca
   );
 }
 
-function Add({ tab, items, session, call, onAsk, back, setTab }: { tab: "write" | "bring"; items: Item[]; session: string | null; call: Call; onAsk?: (text: string) => void; back: () => void; setTab: (t: "write" | "bring") => void }) {
+export function Add({ tab, items, session, call, onAsk, back, setTab }: { tab: "write" | "bring"; items: Item[]; session: string | null; call: Call; onAsk?: (text: string) => void; back: () => void; setTab: (t: "write" | "bring") => void }) {
   const [title, setTitle] = useState("");
   const [detail, setDetail] = useState("");
   const [deps, setDeps] = useState<string[]>([]);
@@ -462,6 +467,29 @@ function Add({ tab, items, session, call, onAsk, back, setTab }: { tab: "write" 
       </div>
     </form>
   );
+}
+
+/** The work list and this chat's plan, read and changed (bridge/worklist.py, chatplan.py): the
+ *  PROJECT pane's overview, plan page and tasks page share this, as WorkPanel does. `fast` polls
+ *  quicker while a refine talks. */
+export function useWork(chat: string | null, project: string | null | undefined, fast = false) {
+  const read = workRead<Listing>(chat, project);
+  const q = useQuery({ ...read, refetchInterval: fast ? 1500 : 3000 });
+  const qc = useQueryClient();
+  const [error, setError] = useState("");
+  useEffect(() => setError(""), [q.dataUpdatedAt]);
+  const call: Call = async (path, body) => {
+    try {
+      const r = await workCall<Listing>(path, chat, project, body);
+      qc.setQueryData<Listing>(read.queryKey, (d) => (path.startsWith("plan/") ? (d ? { ...d, plan: r.plan ?? null } : d) : r));
+      setError("");
+      return true;
+    } catch (e) {
+      setError(errorOf(e));
+      return false;
+    }
+  };
+  return { data: q.data ?? null, call, error: error || (q.error ? errorOf(q.error) : "") };
 }
 
 export function WorkPanel({ project, chat, asking = [], onAsk, onOpen }: { project?: string | null; chat?: string | null; asking?: Asking[]; onAsk?: (text: string) => void; onOpen?: (sessionId: string) => void }) {

@@ -5,10 +5,13 @@
  *  The bridge decides what needs a yes. A folder that isn't a repo, or one
  *  outside your projects folder, comes back as notices with nothing done; the
  *  form shows them and the button becomes the yes. Change a field and the yes
- *  is asked again, since it was given for another folder. */
+ *  is asked again, since it was given for another folder. The FOLDER and
+ *  clone-into fields are PathInput: completion, and a line saying what the
+ *  bridge will find there. */
 import { useState } from "react";
 import type { CSSProperties } from "react";
 import type { NewProjectBody, NewProjectKind, NewProjectNote } from "../../api";
+import { PathInput } from "./PathInput";
 
 interface Props {
   /** Resolves to the notices that wait for a yes, or null once it is made.
@@ -113,12 +116,12 @@ export function NewProjectForm({ onCreate, onClose }: Props) {
         <input value={url} onChange={(e) => edit(setUrl)(e.target.value)} placeholder="https://github.com/owner/repo.git" aria-label="Git URL" autoFocus spellCheck={false} style={field} />
       )}
       {kind === "folder" && (
-        <input value={path} onChange={(e) => edit(setPath)(e.target.value)} spellCheck={false} autoFocus
-               placeholder="~/path/to/folder" aria-label="Folder" style={field} />
+        <PathInput value={path} onChange={edit(setPath)} kind="folder" autoFocus
+                   placeholder="~/path/to/folder" ariaLabel="Folder" style={field} />
       )}
       {kind === "clone" && (
-        <input value={into} onChange={(e) => edit(setInto)(e.target.value)} spellCheck={false}
-               placeholder="clone into… (optional)" aria-label="Clone into" style={{ ...field, marginTop: 8 }} />
+        <PathInput value={into} onChange={edit(setInto)} kind="clone"
+                   placeholder="clone into… (optional)" ariaLabel="Clone into" style={field} wrapStyle={{ marginTop: 8 }} />
       )}
       <textarea
         value={prompt} onChange={(e) => setPrompt(e.target.value)} aria-label="Starting prompt"

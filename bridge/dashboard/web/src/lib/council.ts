@@ -1,16 +1,20 @@
 import type { CouncilAccount, CouncilBrief, CouncilFinding, CouncilSeat } from "../api";
 
-/* How the COUNCIL tab reads a run (bridge/council.py brief(); design:
-   .mystical/design-drafts/council-tab, A · SCOREBOARD): the rail tile, the
-   chart's columns, the two pass rules and the hero's words. `round` is the
-   round being read while reviewing, else the last one read; `rounds` holds
-   only the rounds that scored. Pure, so council.check.ts can pin it. */
+/* How the dashboard reads a review run (bridge/council.py brief(); design:
+   .mystical/design-drafts/council-tab, A · SCOREBOARD): the GIT tile's tone,
+   the chart's columns, the two pass rules and the hero's words, and GIT's
+   compact Review section (reviewSplit, reviewLine; spec right-rail-rework,
+   "Git ▸ Review"). `round` is the round being read while reviewing, else the
+   last one read; `rounds` holds only the rounds that scored. Pure, so
+   council.check.ts can pin it.
+   The user sees "Review" (2026-12-11, right-rail-rework); the code, the
+   endpoints and the prompts the session reads keep "council". */
 
 /** A run that is still going: its reviewers are reading, or the session is fixing. */
 export const live = (c: Pick<CouncilBrief, "status">) => c.status === "reviewing" || c.status === "fixing";
 const f1 = (n: number) => n.toFixed(1);
 
-/** The rail tile: the round while a run is on, the score once it passed or stopped. */
+/** GIT's rail tile, as COUNCIL's was: the round while a run is on, the score once it passed or stopped. */
 export function railTile(c: CouncilBrief | null): { badge?: string; tone?: "ok" | "ask" | "acc"; busy: boolean } {
   if (c && live(c)) return { badge: `R${c.round}`, tone: "acc", busy: true };
   if (c?.status === "passed") return { badge: c.score == null ? undefined : f1(c.score), tone: "ok", busy: false };
@@ -19,11 +23,12 @@ export function railTile(c: CouncilBrief | null): { badge?: string; tone?: "ok" 
 }
 
 /** What the rail tile and its tooltip read off a brief (railTile, hero's pill), plus
- *  the seats. App keeps the brief it holds while this stays put, so a poll that
- *  changes nothing on the rail (a run's `elapsed` ticking) doesn't re-render App. */
+ *  the seats and how many findings block the push (GIT's card, blockLine). App keeps
+ *  the brief it holds while this stays put, so a poll that changes nothing it shows
+ *  (a run's `elapsed` ticking) doesn't re-render App. */
 export function tileKey(c: CouncilBrief): string {
   return JSON.stringify([c.status, c.round, c.max_rounds, c.score, c.reason, c.rounds.length,
-    Object.entries(c.seats).map(([k, s]) => `${k}:${s.state}`)]);
+    Object.entries(c.seats).map(([k, s]) => `${k}:${s.state}`), reviewSplit(c).blocks.length]);
 }
 
 /** A column per round the run may use: scored, being read (now), the last of a
@@ -93,8 +98,8 @@ export function rollWhy(c: CouncilBrief): { odd: { name: string; text: string }[
   });
   const n = seats.length;
   const note = odd.length ? ""
-    : n === 0 ? "No reviewer is on · add one in Settings ▸ Council"
-    : n === 1 ? "1 reviewer · add more in Settings ▸ Council"
+    : n === 0 ? "No reviewer is on · add one in Settings ▸ Review"
+    : n === 1 ? "1 reviewer · add more in Settings ▸ Review"
     : seats.some(([, s]) => s.state === "running") ? `${n} reviewers reading`
     : seats.every(([, s]) => s.state === "done") ? `${n} reviewers · all answered`
     : `${n} reviewers ready`;
@@ -139,6 +144,37 @@ export function hero(c: CouncilBrief): { pill: string; tone: "dim" | "acc" | "ok
     };
   }
   return { pill: "NOT REVIEWED", tone: "dim", l1: "Ready when you are", l2: `bar ${bar} · ${c.max_rounds} rounds` };
+}
+
+/** GIT's Review section: what's still to fix in the run, split as the push sees it.
+ *  Blocks: the agreed must-fixes (council.py ledger's `blocking`), which hold a pass
+ *  back. Advice: the rest. A finding you sided with the session on is neither. */
+export function reviewSplit(c: Pick<CouncilBrief, "to_fix"> | null): { blocks: CouncilFinding[]; advice: CouncilFinding[] } {
+  const open = (c?.to_fix ?? []).filter((f) => !f.dismissed);
+  return { blocks: open.filter((f) => f.blocking), advice: open.filter((f) => !f.blocking) };
+}
+
+/** The push card's one warning line, or "" when no finding blocks the push. */
+export function blockLine(c: Pick<CouncilBrief, "to_fix" | "status"> | null): string {
+  if (!c || c.status === "idle" || c.status === "passed") return "";
+  const n = reviewSplit(c).blocks.length;
+  return n ? `Review: ${n} finding${n === 1 ? " blocks" : "s block"} this push` : "";
+}
+
+/** One finding as the session reads it (council.py _line): what Send and Send all write. */
+export const findingLine = (n: number, f: CouncilFinding, ran: number) =>
+  `${n}. ${f.sev.toUpperCase()} · ${f.line == null ? f.file : `${f.file}:${f.line}`} · ${f.by.length} of ${ran} · ${f.title}`;
+/** Findings as one advice prompt (parseCouncilPrompt stamps it). */
+export const advicePrompt = (fs: CouncilFinding[], ran: number) =>
+  ["[council advice]", ...fs.map((f, i) => findingLine(i + 1, f, ran))].join("\n");
+
+/** The not-run line: who reads, what they do, and the bar. */
+export function reviewLine(c: CouncilBrief): string {
+  const names = reviewers(c).map(([k, s]) => reviewerName(who(k, s)));
+  const lead = names.length === 0 ? "Your reviewers" : names.length === 1 ? names[0]
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `${lead} read${names.length === 1 ? "s" : ""} this branch's diff and score${names.length === 1 ? "s" : ""} it; `
+    + `the session fixes what they find, up to ${c.max_rounds} rounds, until it clears ${f1(c.bar)}.`;
 }
 
 /** The three prompts bridge/council.py writes into the session, so the chat can

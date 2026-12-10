@@ -51,6 +51,12 @@ export interface NewProjectBody {
   confirmed: boolean; // the notices were shown and accepted
   node?: string;       // made on this paired machine, its chat running there
 }
+/** GET /local/paths (bridge/pathhints.py): NEW PROJECT's path field. `path` keeps the form typed (~/…, relative). */
+export interface PathHint { name: string; path: string; git: boolean; branch: string }
+/** The line under the field, from newproject's own plan. level: ok | warn | new (will be made) | err (refused). */
+export interface PathStatus { exists: boolean; git: boolean; branch: string; inside: boolean; note: string; level: "ok" | "warn" | "new" | "err" | "" }
+export interface PathList { dir: string; items: PathHint[]; status: PathStatus }
+export interface PathSuggest { recent: PathHint[]; fresh: PathHint[] }
 /** Something the bridge won't do without a yes: git init in your folder, or working outside the projects folder. */
 export interface NewProjectNote { kind: "init" | "outside"; text: string }
 // Why a session is out of the active list. null = still active.
@@ -2764,6 +2770,11 @@ export const api = {
       "/local/projects/create",
       { method: "POST", body },
     ),
+  /** Subfolders of what is typed, and what the create call would find there. */
+  paths: (q: string, kind: "folder" | "clone") =>
+    req<PathList>(`/local/paths?q=${encodeURIComponent(q)}&kind=${kind}`),
+  /** An empty path field's offer: recent project folders, then repos with no session yet. */
+  pathSuggest: () => req<PathSuggest>("/local/paths?mode=suggest"),
   /** A project's folder in this machine's file manager (OPEN ON COMPUTER). */
   openProject: (project: string) => req<{ ok: boolean }>("/local/projects/open", { method: "POST", body: { project } }),
   /** Stop allowing a folder outside the projects folder. Nothing on disk changes. */

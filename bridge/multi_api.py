@@ -111,7 +111,7 @@ def _post_design(path: str, body: dict, s: dict, chat_id: int) -> "tuple[dict, i
         if path == "chat/design-boards":
             return design_board.listed(root)
         if path == "chat/design-url":
-            return design_board.live(root, body)
+            return design_board.live(root, body, s.get("parent_session") or s.get("id") or "")
         if path == "chat/design-live":
             return design_board.proxied(root, body)
         if path == "chat/design-delete":
@@ -383,7 +383,10 @@ def post(path: str, body: dict, chat_id: int) -> "tuple[dict, int] | None":
             return project_docs.doc_comments(root, body)
         return (project_docs.listed(root), 200) if path == "chat/docs" else project_docs.read(root, body)
     if path == "chat/view-save":
-        return saved_views.save(chat_images.root_of(s.get("cwd")), body.get("view"))
+        return saved_views.save(chat_images.root_of(s.get("cwd")), body.get("view"), chat["id"])
+    if path == "chat/views":
+        # the PROJECT pane's "In this chat" views (saved_views.drawn): the chat you see, not a helper
+        return saved_views.drawn(chat_images.root_of(s.get("cwd")), chat["id"]) if experimental.enabled() else _OFF
     if path == "chat/config":
         try:
             return {"ok": True, "config": channel.set_config(chat, body.get("config") or {})}, 200
