@@ -604,8 +604,9 @@ def _run_checks_now(s: dict, job, cmd: str, root: str, baseline: bool, cwd: str)
         known, fresh = set(got["failures"]), []
     data["command"] = cmd
     _write_checks(root, data)
-    log = os.path.join(root, ".mystical", "checks-last.log")
     try:
+        # Where the command ran, so a worktree keeps its own log; absolute, so any folder can open it.
+        log = os.path.join(devserver.mystical_dir(cwd), "checks-last.log")
         with open(log, "w", encoding="utf-8") as f:
             f.write(out)
     except OSError:
@@ -613,7 +614,7 @@ def _run_checks_now(s: dict, job, cmd: str, root: str, baseline: bool, cwd: str)
     ok = code == 0 or (bool(got["failures"]) and not fresh)
     return {"type": "checks", "command": cmd, "ok": ok, "code": code, "ms": int((time.time() - t0) * 1000),
             "passed": got["passed"], "failed": got["failed"], "skipped": got["skipped"], "new": fresh[:40],
-            "known": sorted(known & set(got["failures"]))[:40], "log": os.path.relpath(log, root) if log else "",
+            "known": sorted(known & set(got["failures"]))[:40], "log": log,
             "tail": out[-1500:]}
 
 
