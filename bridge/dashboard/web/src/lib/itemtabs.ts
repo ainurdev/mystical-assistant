@@ -26,11 +26,14 @@ export type ImageItem = { kind: "image"; src: string; name?: string };
 /** A terminal (bridge/terminals.py) by its id, on this machine (node "") or a paired one.
  *  The tab is a view of it: closing the tab leaves the shell running; TERMINALS ends it. */
 export type TermItem = { kind: "term"; node: string; id: string };
-export type Item = FileItem | DocItem | CommitItem | DesignItem | ViewItem | ImageItem | TermItem;
+/** One of Claude's own sub-agents of a chat (AgentRunPane), by its roster key (lib/subagents
+ *  rosterSections: the agent id, or "<run>::<agent>" for a workflow's). */
+export type AgentItem = { kind: "agent"; session: string; agent: string };
+export type Item = FileItem | DocItem | CommitItem | DesignItem | ViewItem | ImageItem | TermItem | AgentItem;
 export type ItemKind = Item["kind"];
 
 // bridge/tabs.py ITEM_PREFIXES knows these too: a tab under any other prefix is pruned as a missing session.
-const PREFIX = { file: "file:", doc: "doc:", commit: "commit:", design: "design:", view: "view:", image: "image:", term: "term:" } as const;
+const PREFIX = { file: "file:", doc: "doc:", commit: "commit:", design: "design:", view: "view:", image: "image:", term: "term:", agent: "agent:" } as const;
 const KINDS = Object.keys(PREFIX) as ItemKind[];
 
 const parts = (it: Item): string[] => {
@@ -42,6 +45,7 @@ const parts = (it: Item): string[] => {
     case "view": return [it.session, it.id];
     case "image": return [it.src, it.name ?? ""];
     case "term": return [it.node, it.id];
+    case "agent": return [it.session, it.agent];
   }
 };
 
@@ -68,6 +72,7 @@ export function itemOf(id: string): Item | null {
     case "image": return x ? { kind, src: x, ...(y ? { name: y } : {}) } : null;
     // The ids bridge/terminals.py makes, on a node the dashboard's socket would take (server.py _terminal_ws).
     case "term": return x !== undefined && /^[0-9a-zA-Z]*$/.test(x) && y && /^[0-9a-f]{6,32}$/.test(y) ? { kind, node: x, id: y } : null;
+    case "agent": return x && y ? { kind, session: x, agent: y } : null;
   }
 }
 

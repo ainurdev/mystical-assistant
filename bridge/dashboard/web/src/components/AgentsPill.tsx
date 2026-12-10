@@ -4,19 +4,20 @@ import { main, reread } from "../lib/queries";
 import { useMultiOn } from "../lib/multistore";
 import type { AgentsInfo, SessionStatus } from "../api";
 import type { HudSettings } from "../lib/theme";
-import { OPEN_AGENT, setRoster } from "../lib/subagents";
+import { openAgent, rosterSections, setRoster } from "../lib/subagents";
 import { bgView } from "../lib/clisignals";
-import { AgentsModal, SPIN, fmtSince } from "./AgentsModal";
+import { SPIN, fmtSince } from "./AgentRun";
 import { Spinner } from "./ui";
 
 /** The subagent readout above the composer: how many are working, on what, and
- *  how far through the fan-out this turn is. Click to open the roster. Nothing
+ *  how far through the fan-out this turn is. Click to open a run. Nothing
  *  here is live-state — the roster is derived from the files Claude Code writes,
  *  and an agent only counts as running while its session's process is alive.
  *  Once the turn has answered with tasks still running in the background
  *  (status `background`), it counts those instead, shells too, from Claude
- *  Code's own list: how many, the newest, the bar, the oldest's age. The
- *  roster it opens lists them too: an idle session's shells left it empty. */
+ *  Code's own list: how many, the newest, the bar, the oldest's age. A click
+ *  opens an agent's run as a pane beside the chat (components/AgentRun): the
+ *  newest one working, else the newest one; with only shells, they're its tooltip. */
 export function AgentsPill({
   sessionId,
   running,
@@ -29,14 +30,9 @@ export function AgentsPill({
   /** The open session's status; only `background` reads here. */
   bg?: SessionStatus | null;
 }) {
-  // false = shut; true = open on the first agent; a string = open on that agent.
   const multiOn = useMultiOn();
-  const [open, setOpen] = useState<boolean | string>(false);
   const [hov, setHov] = useState(false);
   const [data, setData] = useState<AgentsInfo | null>(null);
-  // Whose roster `data` is: opened from a sidebar row, the modal waits for the
-  // session it was opened on instead of drawing the last one's agents under it.
-  const [dataFor, setDataFor] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const runningRef = useRef(running);
   runningRef.current = running;
@@ -56,20 +52,11 @@ export function AgentsPill({
     const d = q.data;
     if (!d || !sessionId) return;
     setData(d);
-    setDataFor(sessionId);
-    setOpen((o) => (typeof o === "string" && d.total === 0 ? false : o));  // nothing to open it on
     setRoster(d);            // the transcript's AGENT plates read it (lib/subagents)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.data]);
 
   useEffect(() => () => setRoster(null), [sessionId]);
-
-  // An AGENT plate's open ↗ (lib/subagents openAgent).
-  useEffect(() => {
-    const onOpen = (e: Event) => setOpen((e as CustomEvent<string>).detail);
-    window.addEventListener(OPEN_AGENT, onOpen);
-    return () => window.removeEventListener(OPEN_AGENT, onOpen);
-  }, []);
 
   // Spinner frame + live elapsed, only while something is actually working.
   const working = (data?.running ?? 0) > 0;
@@ -80,9 +67,6 @@ export function AgentsPill({
   }, [working]);
 
   const back = bgView(bg);
-  // Nothing left to show: shut the modal too, or it pops open again when the pill comes back.
-  const gone = dataFor === sessionId && !back && !data?.total;
-  useEffect(() => { if (gone) setOpen(false); }, [gone]);
   if (!sessionId || (!back && (!data || data.total === 0))) return null;
   const all = data ? [...data.agents, ...(data.workflows ?? []).flatMap((w) => w.agents)] : [];
   const live = all.filter((a) => a.status === "running");
@@ -94,11 +78,17 @@ export function AgentsPill({
   const newest = live.reduce<typeof live[number] | null>(
     (m, a) => (!m || a.started_at > m.started_at ? a : m), null);
   const busy = working || !!back;
+  // What a click opens: the newest agent working, else the newest one (rosterSections' order).
+  const qd = q.data;
+  const pick = qd ? (() => {
+    const items = rosterSections(qd.agents, qd.workflows ?? [], "").flatMap((x) => x.items);
+    return [...items].reverse().find((i) => i.a.status === "running") ?? items.find((i) => i.a.status !== "running") ?? items[0];
+  })() : undefined;
   const tint = busy ? "var(--ok)" : "var(--txd)";
   return (
     <>
       <button
-        onClick={() => setOpen(true)}
+        onClick={() => { if (pick) openAgent(pick.key, sessionId, pick.a.description || pick.a.agent_type); }}
         onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
         title={back ? bg!.bg!.map((t) => `▶ ${t.desc || t.type}`).join("\n")
           : all.map((a) => `${a.status === "running" ? "▶" : "✓"} ${a.description || a.agent_type}`)
@@ -156,17 +146,6 @@ export function AgentsPill({
                    color: "var(--acc)", fontFamily: "inherit", fontSize: "var(--t11)", letterSpacing: 0.5, padding: "4px 12px", borderRadius: 999 }}>
           Agents view ↗
         </button>
-      )}
-      {open && dataFor === sessionId && (
-        <AgentsModal
-          sessionId={sessionId}
-          agents={data?.agents ?? []}
-          workflows={data?.workflows ?? []}
-          background={back ? bg!.bg : undefined}
-          initial={typeof open === "string" ? open : null}
-          hud={hud}
-          onClose={() => setOpen(false)}
-        />
       )}
     </>
   );

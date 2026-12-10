@@ -6,7 +6,8 @@
  * draws it, read back from the project's saved views); a picture; a terminal
  * (XtermPane, TERMINALS' rows), whose tab closes itself when its shell ends.
  * A terminal unmounted (past the cap, or a reload) shows its screen again from
- * the bridge's replay when it comes back.
+ * the bridge's replay when it comes back. A sub-agent's run (AgentRunPane), as the
+ * chat draws a turn.
  *
  * Every item tab this window has shown stays mounted, hidden while another tab
  * is up, so what you were doing survives switching tabs: an edit you haven't
@@ -24,6 +25,8 @@ import { DocTab, type DocSend } from "../DocsPanel";
 import { DesignPane } from "../DesignPane";
 import { DataView } from "../DataView";
 import { CommitTab } from "./CommitTab";
+import { AgentRunPane } from "../AgentRun";
+import type { HudSettings } from "../../lib/theme";
 import { EditorTab } from "./EditorTab";
 import { XtermPane } from "./XtermPane";
 import { code, main, reread } from "../../lib/queries";
@@ -109,8 +112,10 @@ function PaneBox({ hidden, kind, style, split, onPress, children }: {
   );
 }
 
-export function ItemPanes({ ids, active, jumps, editedIn, onOpenFile, onAsk, sendDocFor, designSend, onClose, place, onFocusPane }: {
+export function ItemPanes({ ids, active, jumps, hud, editedIn, onOpenFile, onAsk, sendDocFor, designSend, onClose, place, onFocusPane }: {
   ids: string[]; active: string | null; jumps: Record<string, Jump>;
+  /** How the chat is drawn: a sub-agent's run reads it, as the transcript does. */
+  hud?: HudSettings;
   /** This session's writes, for the project they're in (✦ in the editor). */
   editedIn: (project: string) => Set<string> | undefined;
   onOpenFile: (project: string, branch: string | undefined, path: string, line?: number) => void;
@@ -147,6 +152,8 @@ export function ItemPanes({ ids, active, jumps, editedIn, onOpenFile, onAsk, sen
               </ChatImagesScope>
             ) : it.kind === "view" ? (
               <ChatImagesScope session={it.session}><ViewPane session={it.session} id={it.id} /></ChatImagesScope>
+            ) : it.kind === "agent" ? (
+              <ChatImagesScope session={it.session}><AgentRunPane sessionId={it.session} agentKey={it.agent} hud={hud} /></ChatImagesScope>
             ) : it.kind === "term" ? (
               <TermPane node={it.node} id={it.id} shown={place ? !!at : id === active} focus={id === active} onEnded={() => onClose(id)} />
             ) : (

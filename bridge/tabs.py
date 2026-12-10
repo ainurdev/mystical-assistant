@@ -62,7 +62,7 @@ _PATH = os.path.join(os.path.dirname(config.BRIDGE_DB), "tabs.json")
 
 MAX_TABS = 1000
 MAX_ID = 4096
-ITEM_PREFIXES = ("file:", "doc:", "commit:", "design:", "view:", "image:", "term:")
+ITEM_PREFIXES = ("file:", "doc:", "commit:", "design:", "view:", "image:", "term:", "agent:")
 MAX_SPLIT = 64 * 1024  # a split tree's JSON, bytes
 MAX_PANE_TABS = 64     # tabs in one pane of a split
 MAX_DEPTH = 12

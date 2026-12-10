@@ -86,7 +86,7 @@ export const SHORTCUTS = {
   newSession: { keys: "Ctrl+N", label: "New session in a new tab, in this project", where: "Anywhere", app: true },
   sidebar: { keys: "Ctrl+B", label: "Fold the sidebar", where: "Anywhere" },
   panel: { keys: "Ctrl+Alt+B", label: "Fold the right panel", where: "Anywhere" },
-  rail: { keys: "Alt+1…9", label: "A right-rail tab", where: "Anywhere" },
+  tabN: { keys: "Alt+1…9", label: "Tab 1–8, or the last tab", where: "Anywhere" },
   file: { keys: "Ctrl+P", label: "Find a file", where: "Anywhere" },
   search: { keys: "/", label: "Search the sessions", where: "Anywhere" },
   terminal: { keys: "Control+`", label: "New terminal below, in this chat's checkout", where: "Anywhere" },

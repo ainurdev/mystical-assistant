@@ -5,7 +5,7 @@ import { useTreeRows } from "../../lib/multistore";
 import { openAgentRow } from "../../lib/multiopen";
 import { itemDrag } from "../../lib/itemdrag";
 import { useStickyStr } from "../../lib/prefs";
-import { SPIN } from "../AgentsModal";
+import { SPIN } from "../AgentRun";
 import { RowTag } from "../MultiRows";
 
 /* A chat's agents, beneath its row in the sidebar (plan §6): Mystical's helpers,

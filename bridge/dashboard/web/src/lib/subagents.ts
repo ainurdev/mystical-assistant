@@ -3,7 +3,8 @@
 // polled it, keyed by the Agent call that launched each one. The transcript's
 // AGENT plates read that: a background agent's own tool_result is only its
 // launch receipt ("6 lines"), so what it did, and whether it is still at it,
-// lives here. openAgent() asks the pill to open the modal on one of them.
+// lives here. openAgent() asks App to open one of them as a pane beside the chat
+// (components/AgentRun AgentRunPane, lib/itemtabs `agent`).
 
 import { useSyncExternalStore } from "react";
 import type { AgentInfo, AgentsInfo, WorkflowAgentInfo, WorkflowInfo } from "../api";
@@ -57,10 +58,12 @@ export function fmtClock(s: number): string {
 export const modelName = (m: string | null | undefined) => (m ? m[0].toUpperCase() + m.slice(1) : "");
 
 let byCall = new Map<string, AgentInfo>();
+let byKey = new Map<string, string>();
 const subs = new Set<() => void>();
 
 export function setRoster(d: AgentsInfo | null): void {
   byCall = new Map((d?.agents ?? []).filter((a) => a.tool_use_id).map((a) => [a.tool_use_id, a]));
+  byKey = new Map(d ? rosterSections(d.agents, d.workflows ?? [], "").flatMap((s) => s.items).map((i) => [i.key, i.a.description || i.a.agent_type]) : []);
   subs.forEach((fn) => fn());
 }
 
@@ -72,7 +75,12 @@ export function useAgentFor(callId?: string): AgentInfo | undefined {
   );
 }
 
+/** What an agent's pane is called: its description, as the open session's roster last said it. */
+export const subagentLabel = (key: string): string | undefined => byKey.get(key);
+
 export const OPEN_AGENT = "hud:agent";
-/** Open the AGENTS modal on one agent (AgentsPill listens). */
-export const openAgent = (agentId: string) =>
-  window.dispatchEvent(new CustomEvent(OPEN_AGENT, { detail: agentId }));
+/** An agent to open: its roster key, the chat that ran it (absent: the open one), its pane's name. */
+export type OpenAgent = { agent: string; session?: string; label?: string };
+/** Open one agent's run as a pane beside the chat, the way a file opens (App listens). */
+export const openAgent = (agent: string, session?: string, label?: string) =>
+  window.dispatchEvent(new CustomEvent<OpenAgent>(OPEN_AGENT, { detail: { agent, session, label } }));

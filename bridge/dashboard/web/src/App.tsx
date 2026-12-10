@@ -8,7 +8,7 @@ import { defaultNode, deviceChoices, mergeProjects, remoteKey, splitRemoteKey, t
 import { isRemoteProject, setChatRoute } from "./lib/machine";
 import { ListChecks, BookOpen, Timer, Palette, Bookmark,
   Activity, FolderTree, Gauge, GitBranch, GitFork, GraduationCap, House, Scale, Users,
-  ChartColumn, GitCommitHorizontal, Image as ImageIcon, SquareTerminal,
+  Bot, ChartColumn, GitCommitHorizontal, Image as ImageIcon, SquareTerminal,
 } from "lucide-react";
 import {
   api,
@@ -47,7 +47,7 @@ import { agentLabel, agentPickers, NO_PICKS, sendPicks, setAgentLabels, machineN
 import { latestActivity } from "./lib/multi";
 import { multi, useExperimental, useHelperBrief, useTreeWant, type HandoffPreview } from "./lib/multistore";
 import { OPEN_SUBAGENT, type OpenSubagent } from "./lib/multiopen";
-import { openAgent } from "./lib/subagents";
+import { OPEN_AGENT, subagentLabel, openAgent, type OpenAgent } from "./lib/subagents";
 import type { MainCard } from "./components/AgentGrid";
 import type { ComposerMulti } from "./components/Composer";
 import { TalkingPill } from "./components/MultiRows";
@@ -158,8 +158,8 @@ import { SyncCard } from "./components/SyncCard";
 import { OPEN_ITEM, fileLabel, isItem, itemId, itemOf, type Item, type OpenItem } from "./lib/itemtabs";
 import type { ItemView, SplitDrop } from "./components/hud/TabStrip";
 import { ITEM_DRAG, dragId, dragSays, type ItemDrag } from "./lib/itemdrag";
-import { placePane, joinable, titleHeight, closePane, detachPane, evenPair, has as inTree, hit, hostOf, layout, leaves, activate as activateTab, afterClose, moveTab, openDocked, paneOf, move as moveLeaf, remove as removeLeaf, resize as resizeSplit, setTree, splitTab, toggleFold, treeOf, type Node as SplitNode, type Rect, type Side } from "./lib/splits";
-import { SplitFrame, type PaneLabel } from "./components/hud/SplitFrame";
+import { placePane, joinable, titleHeight, closePane, detachPane, evenPair, has as inTree, hit, hostOf, layout, leaves, activate as activateTab, afterClose, moveTab, openDocked, paneOf, placeTab as placePaneTab, tabInto, move as moveLeaf, remove as removeLeaf, resize as resizeSplit, setTree, splitTab, toggleFold, treeOf, type Node as SplitNode, type Rect, type Side } from "./lib/splits";
+import { SplitFrame, tabLandAt, type PaneLabel } from "./components/hud/SplitFrame";
 import { ChatPane, type PaneChat } from "./components/hud/ChatPane";
 import { ProjectTile } from "./components/ui/ProjectTile";
 import type { Jump } from "./components/hud/ItemPanes";
@@ -848,7 +848,7 @@ export function App() {
     if (isLight(settings.theme)) root.dataset.light = "";
     else delete root.dataset.light;
     // Mirrored on <html> so menus portalled to <body> (ContextMenu, the
-    // lightbox, AgentsModal) sit under the same [data-theme]/[data-fam] rules
+    // lightbox, the dialogs) sit under the same [data-theme]/[data-fam] rules
     // as the container they were opened from — a FLINT context menu is a FLINT one.
     root.dataset.theme = settings.theme;
     // Corner radius is per theme and otherwise only on the wrapper: a portal needs it too.
@@ -1183,8 +1183,8 @@ export function App() {
     // split on the right the first time, a tab of that pane after. A terminal (Ctrl+`,
     // TERMINALS) the same way in the terminals pane, along the bottom (lib/splits openDocked).
     // A design board joins the files pane too, as a tab beside the files (its header's Focus
-    // gives it the whole window: the design view).
-    else if ((item.kind === "file" || item.kind === "term" || item.kind === "design") && host)
+    // gives it the whole window: the design view), and so does a sub-agent's run.
+    else if ((item.kind === "file" || item.kind === "term" || item.kind === "design" || item.kind === "agent") && host)
       changeTabs((t) => setTree(t, host, (n) => openDocked(n, id, item.kind === "term" ? "terminals" : "files")));
     else changeTabs((t) => openShown(t, id, true, openTabId));
     if (jump?.line || jump?.mode) setPaneJumps((j) => ({ ...j, [id]: { ...jump, n: (j[id]?.n ?? 0) + 1 } }));
@@ -1234,11 +1234,20 @@ export function App() {
       ? joinable(stripTabs, openTabId, { id: chat.id, parent: chat.parent, parentTitle: chat.parent ? briefOf(chat.parent)?.title ?? undefined : undefined })
       : { ok: true as const };
     const why = may.ok ? null : may.why;
-    const h = over && !why ? dropHit(d.x, d.y, dragId(d.item)) : null;
-    if (d.phase === "move") { setTabDrop(h?.preview ?? null); dragSays(why); return; }
+    // Over a pane's title bar it becomes one of that pane's tabs; anywhere else in a pane, a split.
+    const l = over && !why ? tabHit(d.x, d.y) : null;
+    const h = over && !why && !l ? dropHit(d.x, d.y, dragId(d.item)) : null;
+    if (d.phase === "move") { setTabDrop(l?.rect ?? h?.preview ?? null); dragSays(why); return; }
     setTabDrop(null);
     dragSays(null);
     if (why) return;
+    if (l && openTabId) {
+      const host = openTabId, id = dragId(item);
+      if (item.kind !== "chat") nameItem(id, d.label);
+      changeTabs((t) => placePaneTab(t, host, l.pane, id, l.index));
+      showLeaf(id);
+      return;
+    }
     if (chat) {
       if (h && openTabId) { const host = openTabId; changeTabs((t) => placePane(t, host, h.id, chat.id, h.side)); showLeaf(chat.id); }
       else if (over && !openTabId && !chat.parent) showLeaf(chat.id);
@@ -1258,8 +1267,17 @@ export function App() {
   openItemRef.current = openItem;
   useEffect(() => {
     const on = (e: Event) => { const d = (e as CustomEvent<OpenItem>).detail; if (d?.item) openItemRef.current(d.item, undefined, d.label); };
+    // A sub-agent (an AGENT plate's open ↗, the agents pill, a sidebar row): its run as a pane
+    // beside the chat, docked the way a file opens (components/AgentRun).
+    const onAgent = (e: Event) => {
+      const d = (e as CustomEvent<OpenAgent>).detail;
+      const session = d?.session || sessionIdRef.current;
+      if (!d?.agent || !session) return;
+      openItemRef.current({ kind: "agent", session, agent: d.agent }, undefined, d.label || subagentLabel(d.agent));
+    };
     window.addEventListener(OPEN_ITEM, on);
-    return () => window.removeEventListener(OPEN_ITEM, on);
+    window.addEventListener(OPEN_AGENT, onAgent);
+    return () => { window.removeEventListener(OPEN_ITEM, on); window.removeEventListener(OPEN_AGENT, onAgent); };
   }, []);
   /** How an item's tab looks in the strip. */
   const itemView = (id: string): ItemView | null => {
@@ -1284,6 +1302,10 @@ export function App() {
       const on = it.node ? queryClient.getQueryData<NodesInfo>(main.nodes().queryKey)?.remotes.find((r) => r.id === it.node)?.name || "another machine" : "";
       return { name, sub: [on, shortWhere(t?.where)].filter(Boolean).join(" · ") || "terminal", icon: <SquareTerminal size={15} strokeWidth={1.8} />,
         hint: `${name}${t?.where ? ` · ${t.where}` : ""}${on ? ` · on ${on}` : ""}` };
+    }
+    if (it.kind === "agent") {
+      const name = names[id] || subagentLabel(it.agent) || "Agent";
+      return { name, sub: "agent", icon: <Bot size={15} strokeWidth={1.8} />, hint: `Agent · ${name}` };
     }
     if (it.kind === "image") {
       const name = it.name || names[id] || it.src.split(/[/?=&]/).filter(Boolean).pop() || "Picture";
@@ -1394,12 +1416,21 @@ export function App() {
     const lone = { id: openTabId, x: 0, y: 0, w: r.width, h: r.height, folded: false, dir: null, tabs: [openTabId], dock: false };
     return hit(lay?.panes ?? [lone], x - r.left, y - r.top);
   };
+  /** Over a pane's title bar in the tab on screen (a split's): the drop joins that pane's tabs. */
+  const tabHit = (x: number, y: number) => (openTabId && lay ? tabLandAt(stageRef.current, x, y) : null);
   const splitDrop: SplitDrop = {
-    hover: (id, x, y) => { const h = dropHit(x, y, id); setTabDrop(h?.preview ?? null); return !!h; },
+    hover: (id, x, y) => {
+      const l = id !== openTabId ? tabHit(x, y) : null;
+      const h = l ? null : dropHit(x, y, id);
+      setTabDrop(l?.rect ?? h?.preview ?? null);
+      return !!(l || h);
+    },
     drop: (id, x, y) => {
-      const h = dropHit(x, y, id);
+      const l = id !== openTabId ? tabHit(x, y) : null;
+      const h = l ? null : dropHit(x, y, id);
       setTabDrop(null);
-      if (h && openTabId) changeTabs((t) => splitTab(t, openTabId, h.id, id, h.side));
+      if (l && openTabId) { changeTabs((t) => tabInto(t, openTabId, l.pane, id, l.index)); showLeaf(id); }
+      else if (h && openTabId) changeTabs((t) => splitTab(t, openTabId, h.id, id, h.side));
     },
     leave: () => setTabDrop(null),
   };
@@ -2426,6 +2457,14 @@ export function App() {
     if (pressed(c, SHORTCUTS.last.keys)) return act(() => go(lastTab(stripTabs, seenTabs(), openTabId)));
     if (pressed(c, SHORTCUTS.prevTab.keys)) return act(() => go(neighbour(stripTabs, openTabId, -1)));
     if (pressed(c, SHORTCUTS.nextTab.keys)) return act(() => go(neighbour(stripTabs, openTabId, 1)));
+    // ⌥1–8: the strip's tabs in its order, ⌥9 the last one (as a browser's ⌘1–9). Not inside a
+    // text field, where ⌥+digit types a character (¡™£, or a bracket on some keyboard layouts):
+    // the empty message box excepted, as for ⌥↑.
+    const nth = /^Alt\+([1-9])$/.exec(c)?.[1];
+    if (nth && !typing(e.target)) {
+      const t = nth === "9" ? stripTabs[stripTabs.length - 1] : stripTabs[Number(nth) - 1];
+      if (t) return act(() => go(t.session));
+    }
     if (pressed(c, SHORTCUTS.closeTab.keys)) return act(() => { if (openTabId) closeMainTab(openTabId); });
     if (pressed(c, SHORTCUTS.reopenTab.keys)) return act(reopenMainTab);
     if (pressed(c, SHORTCUTS.newSession.keys)) return act(newTabSession);
@@ -2501,15 +2540,15 @@ export function App() {
       openSession(id);
       toChat();
     };
-    // A Claude subagent's sidebar row: its session, then AGENTS on it (AgentsPill
-    // waits for that session's roster).
+    // A Claude subagent's sidebar row: its session, then its run as a pane beside it
+    // (openAgent, once that session's tab is the one on screen).
     const openSub = (e: Event) => {
-      const { session, agent } = (e as CustomEvent<OpenSubagent>).detail;
+      const { session, agent, label } = (e as CustomEvent<OpenSubagent>).detail;
       closeSettings(session);
       const same = sessionIdRef.current === session;
       openSession(session);
       toChat();
-      window.setTimeout(() => openAgent(agent), same ? 0 : 80);
+      window.setTimeout(() => openAgent(agent, session, label), same ? 0 : 80);
     };
     window.addEventListener("hud:open-session", open);
     window.addEventListener(OPEN_SUBAGENT, openSub);
@@ -3846,23 +3885,6 @@ export function App() {
   // changelog Open ›) never lands on some other tab.
   const railTabs = arrange(rightTabs, settings.rightOrder, settings.rightHidden.filter((id) => id !== settings.rightTab));
   const railKeys = railTabs.map((t) => t.id).join();
-  // ⌥1–9: the rail's tabs in its own order, as a click on the tile (the open one
-  // shuts). Not inside a text field, where ⌥+digit types a character (¡™£, or a
-  // bracket on some keyboard layouts) — the empty message box excepted, as for ⌥↑.
-  useEffect(() => {
-    const ids = railKeys.split(",");
-    const onKey = (e: KeyboardEvent) => {
-      if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || !/^Digit[1-9]$/.test(e.code)) return;
-      if (e.defaultPrevented || typing(e.target)) return;
-      const id = ids[Number(e.code.slice(5)) - 1];
-      if (!id) return;
-      e.preventDefault();
-      pickRightTab(id);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- pickRightTab is a setter
-  }, [railKeys]);
 
   const spentUsage = spendSlot === DEFAULT_SLOT ? usage : spender ? loginUsage(spender) : null;
   // Model picker options — the live list served from /local/state (Models API).
@@ -4858,7 +4880,7 @@ export function App() {
               />
               {paneMounted.length > 0 && (
                 <Suspense fallback={null}>
-                  <ItemPanes ids={paneMounted} active={paneId} jumps={paneJumps}
+                  <ItemPanes ids={paneMounted} active={paneId} jumps={paneJumps} hud={settings}
                     place={tree ? paneBox : undefined} onFocusPane={showLeaf}
                     editedIn={(p) => (p === sessionProject ? filesEdits.edited : undefined)}
                     onOpenFile={(project, branch, path, line) => openItem({ kind: "file", project, branch, path }, { line })}

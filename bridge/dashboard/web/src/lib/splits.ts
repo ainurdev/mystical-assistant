@@ -430,6 +430,28 @@ export function placePane<X extends T>(tabs: X[], host: string, target: string, 
   return addPane(out, host, target, id, side);
 }
 
+/** Tab `dragged` (and everything it holds) dropped on a title bar of tab `host`: its panes join
+ *  the tabs of the pane holding `target`, in their order, before its tab at `index`. */
+export function tabInto<X extends T>(tabs: X[], host: string, target: string, dragged: string, index: number): X[] {
+  const h = tabs.find((t) => t.session === host), d = tabs.find((t) => t.session === dragged);
+  if (!h || !d || host === dragged || !has(treeOf(h), target)) return tabs;
+  const tree = leaves(treeOf(d)).reduce((n, id, k) => moveTab(n, id, target, index + k), treeOf(h));
+  const next = withTree(h, tree)!;
+  return tabs.filter((t) => t.session !== dragged).map((t) => (t.session === host ? next : t));
+}
+
+/** placePane's twin for a title bar: `id`, from anywhere (a sidebar row, a file, another tab's
+ *  split), becomes a tab of the pane holding `target` in tab `host`, before its tab at `index`,
+ *  and leaves wherever it was. Already in `host`: moved there (reordered, in its own pane). */
+export function placeTab<X extends T>(tabs: X[], host: string, target: string, id: string, index: number): X[] {
+  const h = tabs.find((t) => t.session === host);
+  if (!h || !has(treeOf(h), target)) return tabs;
+  if (has(treeOf(h), id)) return setTree(tabs, host, (n) => moveTab(n, id, target, index));
+  const from = hostOf(tabs, id);
+  const out = !from ? tabs : leaves(treeOf(from)).length > 1 ? closePane(tabs, from.session, id) : tabs.filter((t) => t !== from);
+  return setTree(out, host, (n) => moveTab(n, id, target, index));
+}
+
 /** What's dragged into a split: a session, or a helper (`parent`: its session). */
 export type Dragged = { id: string; parent?: string | null; parentTitle?: string };
 /** May `d` join tab `host`? A session anywhere. A helper only in its session's tab (the tab
