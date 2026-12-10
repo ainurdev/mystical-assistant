@@ -10,8 +10,9 @@
  *
  * A file is its project, branch and path; a document is the chat its Docs tab
  * read it through (the bridge resolves the project from that chat) and its
- * key (project_docs._doc_key: path:<path> or page:<id>). Pure, for
- * itemtabs.check.ts. */
+ * key (project_docs._doc_key: path:<path> or page:<id>). A review report
+ * (GIT ▸ Review's Full report) is only its chat: the run is the chat's. Pure,
+ * for itemtabs.check.ts. */
 
 export type FileItem = { kind: "file"; project: string; branch?: string; path: string };
 export type DocItem = { kind: "doc"; session: string; key: string; name?: string };
@@ -19,7 +20,8 @@ export type DocItem = { kind: "doc"; session: string; key: string; name?: string
 export type CommitItem = { kind: "commit"; project: string; branch?: string; sha: string };
 /** A design board (show_design) of a chat: DesignPane, in a tab of its own. */
 export type DesignItem = { kind: "design"; session: string; board: string };
-/** A chart, table or diagram (show_data), by the saved view that holds it (bridge/saved_views). */
+/** A chart, table or diagram (show_data), by the saved view that holds it (bridge/saved_views), or
+ *  `seq:<n>` for one the chat drew and nobody saved, by the seq that names it in the chat. */
 export type ViewItem = { kind: "view"; session: string; id: string };
 /** A picture from the chat, by the address it loads from. */
 export type ImageItem = { kind: "image"; src: string; name?: string };
@@ -29,11 +31,15 @@ export type TermItem = { kind: "term"; node: string; id: string };
 /** One of Claude's own sub-agents of a chat (AgentRunPane), by its roster key (lib/subagents
  *  rosterSections: the agent id, or "<run>::<agent>" for a workflow's). */
 export type AgentItem = { kind: "agent"; session: string; agent: string };
-export type Item = FileItem | DocItem | CommitItem | DesignItem | ViewItem | ImageItem | TermItem | AgentItem;
+/** A chat's review run in full (CouncilPanel): GIT ▸ Review's "Full report ↗". */
+export type CouncilItem = { kind: "council"; session: string };
+/** An automation (bridge/automations.py) in its editor, or "new" for the New tab (lib/autos keeps their drafts). */
+export type AutoItem = { kind: "auto"; id: string };
+export type Item = FileItem | DocItem | CommitItem | DesignItem | ViewItem | ImageItem | TermItem | AgentItem | CouncilItem | AutoItem;
 export type ItemKind = Item["kind"];
 
 // bridge/tabs.py ITEM_PREFIXES knows these too: a tab under any other prefix is pruned as a missing session.
-const PREFIX = { file: "file:", doc: "doc:", commit: "commit:", design: "design:", view: "view:", image: "image:", term: "term:", agent: "agent:" } as const;
+const PREFIX = { file: "file:", doc: "doc:", commit: "commit:", design: "design:", view: "view:", image: "image:", term: "term:", agent: "agent:", council: "council:", auto: "auto:" } as const;
 const KINDS = Object.keys(PREFIX) as ItemKind[];
 
 const parts = (it: Item): string[] => {
@@ -46,6 +52,8 @@ const parts = (it: Item): string[] => {
     case "image": return [it.src, it.name ?? ""];
     case "term": return [it.node, it.id];
     case "agent": return [it.session, it.agent];
+    case "council": return [it.session];
+    case "auto": return [it.id];
   }
 };
 
@@ -73,6 +81,8 @@ export function itemOf(id: string): Item | null {
     // The ids bridge/terminals.py makes, on a node the dashboard's socket would take (server.py _terminal_ws).
     case "term": return x !== undefined && /^[0-9a-zA-Z]*$/.test(x) && y && /^[0-9a-f]{6,32}$/.test(y) ? { kind, node: x, id: y } : null;
     case "agent": return x && y ? { kind, session: x, agent: y } : null;
+    case "council": return x ? { kind, session: x } : null;
+    case "auto": return x && /^(?:new|[0-9a-f]{6,32})$/.test(x) ? { kind, id: x } : null;
   }
 }
 

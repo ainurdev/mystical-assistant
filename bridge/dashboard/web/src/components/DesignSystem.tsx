@@ -7,18 +7,22 @@ import { FileRef } from "./FileRef";
 
 // The top of the design tab (bridge/design_system.py): what this project has, and how to get a
 // design system, by making one, linking one or importing one. Agents read the same things through
-// design_context, so what's listed here is what they work from. Same file in both apps.
+// design_context, so what's listed here is what they work from. The Mini App's copy is this file
+// without the exports; the dashboard's PROJECT ▸ Design page (components/project/DesignPage.tsx)
+// lays the same things out as its Design language block, with these dialogs.
 
-type System = { kind: string; name: string; path: string; note: string };
-type Link = { id: string; name: string; source: string; url: boolean };
-type Found = {
+export type System = { kind: string; name: string; path: string; note: string };
+export type Link = { id: string; name: string; source: string; url: boolean };
+export type Found = {
   systems: System[]; links: Link[]; css: { path: string; vars: number; lines: number }[]; css_total: number;
   components: { name: string; path: string }[]; components_total: number; tokens_total: number;
   colors: { name: string; value: string }[]; guess: { accent?: string; ground?: string; ink?: string; radius?: number; font?: string }; has_doc: boolean;
+  /** DESIGN.md's feel and avoid words (bridge/design_system.doc_words); absent from an older bridge. */
+  feel?: string[]; avoid?: string[];
 };
 type Preview = { name: string; source: string; docs: string[]; tokens: number; components: number; files: number; url: boolean; colors: string[]; useful: boolean };
 
-const KIND: Record<string, string> = { doc: "DOC", tailwind: "TW", shadcn: "UI", tokens: "TOK", storybook: "SB", skill: "SK", imported: "IMP", claude: "CD" };
+export const KIND: Record<string, string> = { doc: "DOC", tailwind: "TW", shadcn: "UI", tokens: "TOK", storybook: "SB", skill: "SK", imported: "IMP", claude: "CD" };
 const errorOf = (e: unknown) => (e instanceof Error ? e.message : "That didn't work.");
 
 export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
@@ -36,7 +40,7 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
     </div>, document.body);
 }
 
-function Create({ session, guess, hasDoc, onDone, onClose }: { session: string; guess: Found["guess"]; hasDoc: boolean; onDone: (said: string) => void; onClose: () => void }) {
+export function Create({ session, guess, hasDoc, onDone, onClose }: { session: string; guess: Found["guess"]; hasDoc: boolean; onDone: (said: string) => void; onClose: () => void }) {
   const fromCode = !!(guess.accent || guess.ground);
   const [spec, setSpec] = useState<Spec>(() => {
     const base = FEELS.Calm;
@@ -116,7 +120,7 @@ function Create({ session, guess, hasDoc, onDone, onClose }: { session: string; 
 
 const contrastDark = (hex: string) => parseInt(hex.slice(1, 3), 16) < 90;
 
-function Bring({ session, onDone, onClose }: { session: string; onDone: (said: string) => void; onClose: () => void }) {
+export function Bring({ session, onDone, onClose }: { session: string; onDone: (said: string) => void; onClose: () => void }) {
   const [source, setSource] = useState("");
   const [seen, setSeen] = useState<Preview | null>(null);
   const [busy, setBusy] = useState("");
@@ -161,7 +165,7 @@ function Bring({ session, onDone, onClose }: { session: string; onDone: (said: s
   );
 }
 
-const DRAFT = "Read design_context and this project's CSS and components, then write a short DESIGN.md at the project's root from what's really there: the tokens in use, type, spacing, what it should feel like and what to avoid. Show me what you found before writing it, and point out anything inconsistent.";
+export const DRAFT = "Read design_context and this project's CSS and components, then write a short DESIGN.md at the project's root from what's really there: the tokens in use, type, spacing, what it should feel like and what to avoid. Show me what you found before writing it, and point out anything inconsistent.";
 
 export function DesignSystem({ onAsk, view }: { onAsk?: (text: string) => void; view?: (path: string, line?: number, at?: { x: number; y: number }) => void }) {
   const session = useRefSession();

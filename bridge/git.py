@@ -548,7 +548,8 @@ DEP_DIRS = ("node_modules", "bower_components", "jspm_packages", ".pnpm-store", 
 
 
 def grep(cwd: str, query: str, limit: int | None = None, mode: str = "",
-         hidden: bool = True, ignored: bool = False, deps: bool = False) -> list[dict]:
+         hidden: bool = True, ignored: bool = False, deps: bool = False,
+         paths: "list[str] | None" = None) -> list[dict]:
     """EDITOR search-in-files: case-insensitive fixed-string search over the
     working tree (tracked + untracked, binaries skipped) → [{path, line, text}].
     `-e` keeps a query starting with `-` from being read as a flag. rc 1 just
@@ -566,7 +567,12 @@ def grep(cwd: str, query: str, limit: int | None = None, mode: str = "",
     mode="word" is find-references: case-sensitive, whole word. mode="def" is
     go-to-definition: `query` must be an identifier (else [] — no regex is ever
     built from raw input), tried against _DEF_PATTERNS. Each mode has its own
-    per-file cap and default `limit`."""
+    per-file cap and default `limit`.
+
+    `paths` limits the search to those files, each matched literally (no glob,
+    no magic), as the PROJECT pane's Docs text search does with the docs'
+    paths; one that leaves the tree is dropped. Given and all dropped, it finds
+    nothing rather than searching everything."""
     if not query or not is_repo(cwd):
         return []
     if mode == "word":
@@ -579,6 +585,12 @@ def grep(cwd: str, query: str, limit: int | None = None, mode: str = "",
     else:
         args, cap, top = ["-i", "-F", "-e", query], "20", 200
     spec = []
+    if paths is not None:
+        inside = [p for p in (str(x).strip() for x in paths)
+                  if p and not os.path.isabs(p) and ".." not in p.replace("\\", "/").split("/")]
+        if not inside:
+            return []
+        spec += [f":(literal){p}" for p in inside[:500]]
     if not hidden:
         spec += [":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**"]
     if not deps:

@@ -136,7 +136,7 @@ export function flowView(flow: Flow | null, turns: Turn[], set: FlowSet | null =
     : set?.status === "merging" ? "one session merges the tickets"
     : set?.status === "fix" ? "the merge needs a fix"
     : set?.status === "stopped" ? `stopped: ${set.error || "the set couldn't build"}`
-    : council?.status === "reviewing" ? `council round ${council.round} of ${council.max_rounds}`
+    : council?.status === "reviewing" ? `review round ${council.round} of ${council.max_rounds}`
     : council?.status === "fixing" ? `fixing round ${council.round}'s findings`
     : council?.status === "stopped" ? `stopped: ${council.reason}` : undefined;
   const tools = running?.events.filter((e) => e.type === "tool") ?? [];

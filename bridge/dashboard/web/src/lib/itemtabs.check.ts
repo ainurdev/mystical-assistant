@@ -40,11 +40,16 @@ const round: Item[] = [
   { kind: "image", src: "https://x.test/a.png" },
   { kind: "term", node: "", id: "3f2a9c01d4e5" },
   { kind: "term", node: "a1b2c3", id: "3f2a9c01d4e5" },
+  { kind: "council", session: "s1" },
 ];
 for (const it of round) eq(itemOf(itemId(it)), it, `a ${it.kind} tab's id gives it back`);
 ok(round.every((it) => isItem(itemId(it))), "every kind is an item");
 eq(itemOf('commit:["/p","","--upload-pack=x"]'), null, "a commit needs a sha that looks like one");
 eq(itemOf('design:["s1",""]'), null, "a design tab needs its board");
 eq(itemOf('image:[1,2]'), null, "parts are strings");
+eq(itemOf('council:[""]'), null, "a review tab needs its chat");
 eq(itemOf('term:["","../x"]'), null, "a terminal needs an id that looks like one");
 eq(itemOf('term:["a/b","3f2a9c01d4e5"]'), null, "and a machine id the socket would take");
+eq(itemOf(itemId({ kind: "auto", id: "3f2a9c01d4e5" })), { kind: "auto", id: "3f2a9c01d4e5" }, "an automation's editor tab gives its id back");
+eq(itemOf(itemId({ kind: "auto", id: "new" })), { kind: "auto", id: "new" }, "and the New tab is one tab");
+eq(itemOf('auto:["../x"]'), null, "an automation tab needs an id the bridge makes");

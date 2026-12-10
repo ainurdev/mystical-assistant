@@ -96,7 +96,7 @@ const atReview: Flow = { ...flow("feature", ["grill", "spec", "tickets", "build"
 const council = (status: string, round: number, reason = "") => ({ status: "merged", tickets: {}, review: { status, reason, round, max_rounds: 5 } });
 console.assert(flowView(atReview, []).total === 7 && flowView(atReview, []).stations[5].key === "review", "the bridge's steps are the ones drawn");
 const reading = flowView(atReview, [], council("reviewing", 2));
-console.assert(reading.stations[5].state === "now" && reading.note === "council round 2 of 5", `reviewing: ${reading.stations[5].state}, ${reading.note}`);
+console.assert(reading.stations[5].state === "now" && reading.note === "review round 2 of 5", `reviewing: ${reading.stations[5].state}, ${reading.note}`);
 const fixing = flowView(atReview, [], council("fixing", 1));
 console.assert(fixing.stations[5].state === "now" && fixing.note === "fixing round 1's findings", `fixing: ${fixing.stations[5].state}, ${fixing.note}`);
 const halted = flowView(atReview, [run], council("stopped", 2, "round 2 didn't raise the score"));

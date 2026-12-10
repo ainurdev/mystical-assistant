@@ -6,7 +6,7 @@ import { closePopup, extrasNow, hashSearch, openPopup, setExtras } from "./lib/n
 import { code, main, queryClient, rail, reread, runningHints, settings as setq } from "./lib/queries";
 import { defaultNode, deviceChoices, mergeProjects, remoteKey, splitRemoteKey, type NodesInfo } from "./lib/nodes";
 import { isRemoteProject, setChatRoute } from "./lib/machine";
-import { ListChecks, BookOpen, Timer, Palette, Bookmark,
+import { BookOpen, Timer, Palette, LayoutGrid,
   Activity, FolderTree, Gauge, GitBranch, GitFork, GraduationCap, House, Scale, Users,
   Bot, ChartColumn, GitCommitHorizontal, Image as ImageIcon, SquareTerminal,
 } from "lucide-react";
@@ -148,14 +148,14 @@ import { branchActivity, branchTree, landable, shownRows } from "./lib/branchrow
 import { LearnPanel, READ_KEY } from "./components/hud/LearnTab";
 import { RailRing, RightPanel, useSettling, type PanelTab } from "./components/RightPanel";
 import { arrange, moveTo, toggleHidden } from "./lib/rail";
-import { SavedViews } from "./components/SavedViews";
-import { DesignBoards, DesignPane } from "./components/DesignPane";
+import { DesignPane } from "./components/DesignPane";
 import { AutomationsPanel } from "./components/AutomationsPanel";
-import { WorkPanel } from "./components/WorkPanel";
+import { ProjectPanel } from "./components/project/ProjectPanel";
+import { projectTile, railTarget, toPage } from "./lib/projectpane";
 import { codeWords } from "./lib/completewords";
-import { DocsPanel } from "./components/DocsPanel";
 import { SyncCard } from "./components/SyncCard";
 import { OPEN_ITEM, fileLabel, isItem, itemId, itemOf, type Item, type OpenItem } from "./lib/itemtabs";
+import { dirtyIds, useAutoDrafts, type Listing as AutoListing } from "./lib/autos";
 import type { ItemView, SplitDrop } from "./components/hud/TabStrip";
 import { ITEM_DRAG, dragId, dragSays, type ItemDrag } from "./lib/itemdrag";
 import { placePane, joinable, titleHeight, closePane, detachPane, evenPair, has as inTree, hit, hostOf, layout, leaves, activate as activateTab, afterClose, moveTab, openDocked, paneOf, placeTab as placePaneTab, tabInto, move as moveLeaf, remove as removeLeaf, resize as resizeSplit, setTree, splitTab, toggleFold, treeOf, type Node as SplitNode, type Rect, type Side } from "./lib/splits";
@@ -166,7 +166,8 @@ import type { Jump } from "./components/hud/ItemPanes";
 import { FileIcon } from "./lib/fileicon";
 import { GitPanel } from "./components/hud/GitPanel";
 import { CouncilPanel, councilRead } from "./components/hud/CouncilPanel";
-import { hero as councilHero, railTile, tileKey } from "./lib/council";
+import { blockLine, hero as councilHero, railTile, tileKey } from "./lib/council";
+import { ReviewSection } from "./components/hud/ReviewSection";
 import { LANE_WORD, resolve, SessionsPanel, type PromptFlag } from "./components/hud/SessionsPanel";
 import { Terminal } from "./components/hud/Terminal";
 import type { View } from "./components/hud/ViewTabs";
@@ -333,11 +334,6 @@ const ItemPanes = lazyRouteComponent(() => import("./components/hud/ItemPanes"),
 const SettingsModal = lazyRouteComponent(() => import("./components/hud/SettingsModal"), "SettingsModal");
 const AnalyzeModal = lazyRouteComponent(() => import("./components/hud/AnalyzeModal"), "AnalyzeModal");
 
-/** The WORK panel with the Needs you list, so a task whose part asks shows the question. */
-function WorkTab(props: Omit<Parameters<typeof WorkPanel>[0], "asking">) {
-  const needs = useNeeds();
-  return <WorkPanel {...props} asking={needs} />;
-}
 
 export function App() {
   const labelVersion = useProjectTints(); // re-render on saved project name/colour edits
@@ -1279,6 +1275,8 @@ export function App() {
     window.addEventListener(OPEN_AGENT, onAgent);
     return () => { window.removeEventListener(OPEN_ITEM, on); window.removeEventListener(OPEN_AGENT, onAgent); };
   }, []);
+  // Automation tabs holding unsaved work (lib/autos): their tab shows a dot, kept current as you type.
+  const autoDirty = dirtyIds(useAutoDrafts());
   /** How an item's tab looks in the strip. */
   const itemView = (id: string): ItemView | null => {
     const it = itemOf(id);
@@ -1302,6 +1300,18 @@ export function App() {
       const on = it.node ? queryClient.getQueryData<NodesInfo>(main.nodes().queryKey)?.remotes.find((r) => r.id === it.node)?.name || "another machine" : "";
       return { name, sub: [on, shortWhere(t?.where)].filter(Boolean).join(" · ") || "terminal", icon: <SquareTerminal size={15} strokeWidth={1.8} />,
         hint: `${name}${t?.where ? ` · ${t.where}` : ""}${on ? ` · on ${on}` : ""}` };
+    }
+    if (it.kind === "auto") {
+      // An automation's editor by its name now, or the New tab; ● while something isn't saved.
+      const a = it.id === "new" ? null : queryClient.getQueryData<AutoListing>(rail.automations().queryKey)?.automations?.find((x) => x.id === it.id);
+      const name = it.id === "new" ? "New automation" : a?.name || names[id] || "Automation";
+      return { name: `${autoDirty.has(it.id) ? "● " : ""}${name}`, sub: "automation", icon: <Timer size={15} strokeWidth={1.8} />,
+        hint: `${name}${autoDirty.has(it.id) ? " · not saved yet" : ""}` };
+    }
+    if (it.kind === "council") {
+      // GIT ▸ Review's Full report: the chat it reviews, by its title.
+      const title = sessions.find((x) => x.id === it.session)?.title || "a chat";
+      return { name: names[id] || "Review", sub: title, icon: <Scale size={15} strokeWidth={1.8} />, hint: `Review · ${title}` };
     }
     if (it.kind === "agent") {
       const name = names[id] || subagentLabel(it.agent) || "Agent";
@@ -2518,11 +2528,14 @@ export function App() {
   useEffect(() => {
     const show = (e: Event) => {
       const was = (e as CustomEvent<unknown>).detail;
-      const tab = was === "turns" || was === "flow" ? "session" : was === "team" ? "rivendell" : was;   // tabs another took in
+      const said = was === "turns" || was === "flow" ? "session" : was === "team" ? "rivendell" : String(was);   // tabs another took in
       if (was === "team" || was === "rivendell") setRvLens(was === "team" ? "team" : "tasks");
+      // PROJECT took in BRANCH, WORK, DOCS, DESIGN and VIEWS (lib/projectpane railTarget); "project:plan" names a page.
+      const [id, named] = said.split(":");
+      const { tab, page } = railTarget(id);
       if (!RIGHT_TABS.includes(tab as RightTab)) return;
       setSettingsOpen(false);
-      patchSettings({ rightTab: tab as RightTab, rightOpen: true });
+      patchSettings({ rightTab: tab as RightTab, rightOpen: true, ...(tab === "project" ? { projectPage: toPage(named ?? page ?? "") } : {}) });
     };
     window.addEventListener("hud:rail", show);
     return () => window.removeEventListener("hud:rail", show);
@@ -2629,7 +2642,7 @@ export function App() {
     // this only records what the session is for.
     // `/work` opens the WORK panel; a task starts from its row there (bridge/worklist.py).
     if (multiOn && /^\/work\s*$/.test(text.trim())) {
-      patchSettings({ rightTab: "work", rightOpen: true });
+      patchSettings({ rightTab: "project", rightOpen: true, projectPage: "tasks" });
       return true;
     }
     const goalCmd = /^\/goal\b\s*([\s\S]*)$/.exec(text.trim());
@@ -3480,7 +3493,7 @@ export function App() {
   // BRANCHES (lib/branchrows): one read of the open repo's branches feeds the tab,
   // the rail tile's LAND n and auto clean-up (the tab header's broom). Read at once
   // with the tab open, else once the chat has settled (above).
-  const branchesOpen = settings.rightOpen && settings.rightTab === "branches";
+  const branchesOpen = settings.rightOpen && settings.rightTab === "project" && settings.projectPage === "branches";
   const branchData = useBranches(sessionProject, branchesOpen, settled || branchesOpen);
   const branchView = useMemo<BranchView | null>(() => {
     if (!branchData.data) return null;
@@ -3562,16 +3575,17 @@ export function App() {
   // status above: the session's newest check.
   const lastCheck = useMemo(() => lastCheckOf(turns), [turns]);
 
-  // The open session's council run, for the COUNCIL tile (lib/council railTile):
-  // a light read (no git), every 3 s while it reviews or fixes, else every 15 s.
-  // Held by session, so a switch never shows the last one's. While the tab is
-  // open this reads the panel's key (CouncilPanel councilRead): one poller, not
-  // two. A read that changes nothing on the rail (lib/council tileKey) keeps the
-  // brief held, so it doesn't re-render App. A bridge from before the council: the tile stays calm.
+  // The open session's review run (bridge/council.py), for the GIT tile's tone (lib/council
+  // railTile; COUNCIL's own tile left the rail for GIT ▸ Review, 2026-12-11) and GIT's push
+  // warning: a light read (no git), every 3 s while it reviews or fixes, else every 15 s.
+  // Held by session, so a switch never shows the last one's. While GIT is open this reads
+  // Review's key (CouncilPanel councilRead): one poller, not two. A read that changes nothing
+  // App shows (lib/council tileKey) keeps the brief held, so it doesn't re-render App. A bridge
+  // from before the council: the tile stays calm.
   const councilHeld = useRef<{ sid: string; c: CouncilBrief } | null>(null);
   const heldCouncil = councilHeld.current?.sid === sessionId ? councilHeld.current.c : null;
   const councilLive = heldCouncil?.status === "reviewing" || heldCouncil?.status === "fixing";
-  const councilOpen = settings.rightOpen && settings.rightTab === "council";
+  const councilOpen = settings.rightOpen && settings.rightTab === "git";
   const council = useQuery({ ...councilRead(sessionId ?? "", councilOpen && !councilLive), select: (c: CouncilBrief) => {
     const p = councilHeld.current;
     if (!p || p.sid !== sessionId || tileKey(p.c) !== tileKey(c)) councilHeld.current = { sid: sessionId ?? "", c };
@@ -3695,15 +3709,15 @@ export function App() {
   // (chipWindow), printed as a number only once it runs low.
   const usageWin = chipWindow(loginWindows(spender));
 
-  // A run starting in this chat, from anywhere, opens the work list once, so you can watch it.
-  // Its open items are the rail's badge.
-  const [workOpen, setWorkOpen] = useState(0);
-  // The rail tile counts the tasks being built (bridge/worklist.py groups them).
+  // PROJECT's tile (lib/projectpane projectTile): what needs you, the tasks that wait on you
+  // (bridge/worklist.py groups them; one whose chat asks you something counts too) and the
+  // branches ready to land, each named in its tooltip.
   const workQ = useQuery({ ...main.worklist({ session: sessionId ?? "", project: "" }), refetchInterval: 4000, enabled: multiOn && !!sessionId });
-  const workItems = (workQ.data as { items?: { group: string }[] } | undefined)?.items;
-  useEffect(() => {
-    setWorkOpen(multiOn && sessionId && !workQ.isError ? (workItems ?? []).filter((i) => i.group === "building" || i.group === "needs").length : 0);
-  }, [multiOn, sessionId, workItems, workQ.isError]);
+  const workItems = (workQ.data as { items?: { group: string; sessions?: string[] }[] } | undefined)?.items;
+  const askingNow = useNeeds();
+  const workNeeds = multiOn && sessionId && !workQ.isError
+    ? (workItems ?? []).filter((i) => i.group === "needs" || askingNow.some((a) => i.sessions?.includes(a.subject))).length : 0;
+  const projectTileNow = projectTile(workNeeds, landCount);
 
   // The chat's code-like words, for the composer to complete. Only on a new turn or a finished one:
   // a streamed chunk doesn't change what's worth offering.
@@ -3779,11 +3793,15 @@ export function App() {
       ),
     },
     {
+      // GIT wears the review's tone (lib/council railTile, COUNCIL's tile until 2026-12-11): ok when
+      // it passed, ask when it stopped on you, the accent while a run goes; its badge when git has none.
       id: "git", short: "GIT", label: "Git", group: "session",
-      hint: [dirtyFiles ? `${dirtyFiles} changed` : "", gitSync ?? "", treeFetch?.busy ? "checking origin" : ""]
+      hint: [dirtyFiles ? `${dirtyFiles} changed` : "", gitSync ?? "", treeFetch?.busy ? "checking origin" : "",
+        council && council.status !== "idle" ? `review ${councilHero(council).pill.toLowerCase()}` : ""]
         .filter(Boolean).join(" · ") || undefined,
       icon: <GitBranch {...RAIL} />, ownScroll: true, scope: "worktree",
-      badge: dirtyFiles ? dirtyFiles > 9 ? railCount(dirtyFiles) : `${dirtyFiles} EDITS` : gitSync, busy: !!treeFetch?.busy,
+      badge: (dirtyFiles ? dirtyFiles > 9 ? railCount(dirtyFiles) : `${dirtyFiles} EDITS` : gitSync) || councilTile.badge,
+      tone: councilTile.tone, busy: !!treeFetch?.busy || councilTile.busy,
       render: () => (
         <GitPanel
           project={sessionProject} branch={sessionBranch} git={sessionGit} autoFetch={treeFetch}
@@ -3793,72 +3811,53 @@ export function App() {
           onSend={(text) => void send(text, [], { force: true })}
           // A "commit message ready" click lands back here: this session, this tab.
           onReveal={() => { if (selected) selectSession(selected); patchSettings({ rightTab: "git", rightOpen: true }); }}
+          // Review (was the COUNCIL tab): under TO PUSH; Full report ↗ is CouncilPanel in a tab (councilTab below).
+          reviewWarn={blockLine(council)}
+          review={sessionId ? (
+            <ReviewSection key={sessionId} sid={sessionId} busy={running || openWorking} initial={council}
+              onSend={(text) => void send(text, [], { force: true })}
+              onFull={() => openItem({ kind: "council", session: sessionId }, undefined, "Review")} />
+          ) : null}
         />
       ),
     },
-    // The council on the open session's work (lib/council): its round while a run goes, its score once it passed or stopped.
+    // PROJECT (components/project): the open chat's plan and the project's tasks, branches, docs,
+    // design and views, each a page under the overview. It took in BRANCH, WORK, DOCS, DESIGN and VIEWS.
     {
-      id: "council", short: "COUNCIL", label: "Council", group: "session",
-      hint: council && council.status !== "idle" ? councilHero(council).pill.toLowerCase() : undefined,
-      icon: <Scale {...RAIL} />, ownScroll: true,
-      badge: councilTile.badge, tone: councilTile.tone, busy: councilTile.busy,
+      id: "project", short: "PROJECT", label: "Project", icon: <LayoutGrid {...RAIL} />, ownScroll: true, scope: "project", group: "session",
+      ...projectTileNow,
       render: () => (
-        // The session's own project, never activeProject: its push must not land in another repo.
-        <CouncilPanel key={sessionId ?? ""} sid={sessionId} project={selected?.project ?? null} branch={sessionBranch}
-          busy={running || openWorking} initial={council}
-          onOpenChat={() => { toChat(); jumpToBottom(); }}
-          onSend={(text) => void send(text, [], { force: true })}
-          onPushed={() => setGitNonce((n) => n + 1)} />
+        <ProjectPanel chat={sessionId} chatTitle={selected?.title} project={sessionProject} branch={sessionBranch} multi={multiOn}
+          page={toPage(settings.projectPage)} onPage={(pg) => patchSettings({ projectPage: pg })}
+          branchHelp={settings.branchHelp} onBranchHelp={(on) => patchSettings({ branchHelp: on })} landCount={landCount}
+          branches={
+            // Every branch under the branch it goes into, and its next step (lib/branchrows); ⋯ and right-click hold the rest.
+            <BranchesPanel project={sessionProject} view={branchView} err={branchData.err} onReload={() => void branchData.load()}
+              autoClean={settings.autoClean} onAutoClean={(on) => patchSettings({ autoClean: on })}
+              onOpen={(s) => { selectSession(s); toChat(); }}
+              // a checkout gets a session in it; a branch without one gets a worktree first
+              onNew={(r) => { if (!sessionProject) return;
+                if (!r.worktree) void worktreeSession(sessionProject, r.name, false);
+                else void newSession(sessionProject, undefined, r.name || undefined, undefined, r.name ? undefined : r.worktree); }}
+              onNewBranch={(name, from) => { if (sessionProject) void worktreeSession(sessionProject, name, true, from); }}
+              // ✦ steps: a fresh session in that checkout, the step's prompt first (as RESOLVE IN A NEW SESSION does)
+              onAsk={(prompt, cwd) => { if (sessionProject) void startIn(sessionProject, prompt, { cwd, force: true }); }} />
+          }
+          onAsk={(text) => { void send(text, [], { force: true }); }}
+          onOpenChat={(id) => { openSession(id); toChat(); }}
+          onOpenDoc={(sid, d) => openItem({ kind: "doc", session: sid, key: d.key, name: d.name })}
+          onOpenFile={(path, line) => openFileFromPanel(path, false, line)}
+          onView={(path, line) => openFileFromPanel(path, false, line)}
+          // A comment goes to a teammate with the document it's on (team.py kind "file").
+          onSendDoc={teammates.length && sessionProject
+            ? (file, note, done) => setSendWhat({ what: { kind: "file", project: sessionProject, branch: sessionBranch || undefined, file, note }, after: done })
+            : undefined} />
       ),
     },
-    // Every branch under the branch it goes into, and its next step (lib/branchrows); ⋯ and right-click hold the rest.
-    {
-      id: "branches", short: "BRANCH", label: "Branches", icon: <GitFork {...RAIL} />, ownScroll: true, scope: "project", group: "project",
-      hint: landCount ? `${landCount} ready to land` : undefined,
-      badge: landCount ? `LAND ${landCount}` : undefined,
-      render: () => (
-        <BranchesPanel project={sessionProject} view={branchView} err={branchData.err} onReload={() => void branchData.load()}
-          autoClean={settings.autoClean} onAutoClean={(on) => patchSettings({ autoClean: on })}
-          onOpen={(s) => { selectSession(s); toChat(); }}
-          // a checkout gets a session in it; a branch without one gets a worktree first
-          onNew={(r) => { if (!sessionProject) return;
-            if (!r.worktree) void worktreeSession(sessionProject, r.name, false);
-            else void newSession(sessionProject, undefined, r.name || undefined, undefined, r.name ? undefined : r.worktree); }}
-          onNewBranch={(name, from) => { if (sessionProject) void worktreeSession(sessionProject, name, true, from); }}
-          // ✦ steps: a fresh session in that checkout, the step's prompt first (as RESOLVE IN A NEW SESSION does)
-          onAsk={(prompt, cwd) => { if (sessionProject) void startIn(sessionProject, prompt, { cwd, force: true }); }} />
-      ),
-    },
-    // The project's docs, generated or found (components/DocsPanel).
-    ...(multiOn ? [{
-      id: "docs", short: "DOCS", label: "Docs", icon: <BookOpen {...RAIL} />, scope: "project" as const, group: "project", ownScroll: true,
-      render: () => <DocsPanel onAsk={(text) => { void send(text, [], { force: true }); }}
-        onOpenDoc={(sid, d) => openItem({ kind: "doc", session: sid, key: d.key, name: d.name })}
-        // A comment goes to a teammate with the document it's on (team.py kind "file").
-        onSend={teammates.length && sessionProject
-          ? (file, note, done) => setSendWhat({ what: { kind: "file", project: sessionProject, branch: sessionBranch || undefined, file, note }, after: done })
-          : undefined} />,
-    }] : []),
-    // The project's tasks (components/WorkPanel). Keyed by chat: plans and Bring in are the chat's.
-    ...(multiOn ? [{
-      id: "work", short: "WORK", label: "Work", icon: <ListChecks {...RAIL} />, scope: "project" as const, group: "project", badge: workOpen ? String(workOpen) : null,
-      render: () => <WorkTab key={sessionId ?? ""} chat={sessionId} project={sessionProject} onAsk={(text) => { void send(text, [], { force: true }); }} onOpen={(id) => { openSession(id); toChat(); }} />,
-    }] : []),
     // Your timers, listeners and commands that run agents (components/AutomationsPanel).
     ...(multiOn ? [{
       id: "automations", short: "AUTO", label: "Automations", icon: <Timer {...RAIL} />, group: "project",
       render: () => <AutomationsPanel project={sessionProject} onOpen={(id) => { openSession(id); toChat(); }} />,
-    }] : []),
-    // What agents designed in this project (components/DesignPane).
-    ...(multiOn ? [{
-      id: "design", short: "DESIGN", label: "Design", icon: <Palette {...RAIL} />, scope: "project" as const, group: "project",
-      // A little scrolling of its own, like the other tabs. Files open in the editor beside it.
-      render: () => <DesignBoards view={openFileRef} onAsk={(text) => { void send(text, [], { force: true }); }} />,
-    }] : []),
-    // What you pressed SAVE on in this project's chats (components/SavedViews).
-    ...(multiOn ? [{
-      id: "views", short: "VIEWS", label: "Saved views", icon: <Bookmark {...RAIL} />, scope: "project" as const, group: "project",
-      render: () => <SavedViews />,
     }] : []),
     // Hidden while LESSONS is off — nothing is being written.
     ...(ai.learn ? [{
@@ -3971,7 +3970,7 @@ export function App() {
     tasks: multiOn ? {
       items: ((workQ.data as { items?: LaunchTask[] } | undefined)?.items ?? []),
       onDraft: (text) => feed([text]),
-      onOpenList: () => patchSettings({ rightTab: "work", rightOpen: true }),
+      onOpenList: () => patchSettings({ rightTab: "project", rightOpen: true, projectPage: "tasks" }),
     } : undefined,
   } : undefined;
   const modelOpts = useMemo(
@@ -4903,6 +4902,23 @@ export function App() {
                     editedIn={(p) => (p === sessionProject ? filesEdits.edited : undefined)}
                     onOpenFile={(project, branch, path, line) => openItem({ kind: "file", project, branch, path }, { line })}
                     onClose={(id) => (itemOf(id)?.kind === "term" ? endTermTab(id) : closeLeaf(id))}
+                    // GIT ▸ Review's Full report: the run in full. Its pushes and sends are that chat's own,
+                    // never the open one's: its project and branch, its composer or its queue.
+                    councilTab={(sid) => {
+                      const row = sessions.find((x) => x.id === sid);
+                      const here = sid === sessionId;
+                      return (
+                        <CouncilPanel sid={sid} project={row?.project ?? null} branch={here ? sessionBranch : row?.branch}
+                          busy={here ? running || openWorking : statusMap.get(sid)?.state === "working"}
+                          onOpenChat={() => { if (here) { toChat(); jumpToBottom(); } else { openSession(sid); toChat(); } }}
+                          onSend={(text) => {
+                            if (here) return void send(text, [], { force: true });
+                            void api.queueOp("steer", { session_id: sid, text }).catch(() =>
+                              api.queueEnqueue({ session_id: sid, text, prompt: text, surface: "dashboard" }).catch((e: Error) => notify("error", `Couldn't send it: ${e.message}`)));
+                          }}
+                          onPushed={() => setGitNonce((n) => n + 1)} />
+                      );
+                    }}
                     designSend={(sid, text) => {
                       if (sid === sessionId) return designFeedback(text);
                       // Another chat's board: into its running turn, else its queue.

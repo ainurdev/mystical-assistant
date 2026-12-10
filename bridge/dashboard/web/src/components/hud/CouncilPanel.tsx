@@ -9,7 +9,7 @@ import { notify } from "./Notifications";
 import { FRAME, RULE } from "./SessionPanel";
 import { rail } from "../../lib/queries";
 
-/* The COUNCIL tab (docs/superpowers/specs/council-tab.md; design:
+/* The review run in full (docs/superpowers/specs/council-tab.md; design:
    .mystical/design-drafts/council-tab, A · SCOREBOARD). The score leads: a
    230px board with the number, a column per round climbing to the bar's dashed
    line, and the two pass rules. The reviewers sit under it as a roll call
@@ -21,21 +21,25 @@ import { rail } from "../../lib/queries";
    first. Its one or two moves are pinned under it.
    It polls bridge/council.py's brief() (councilRead): every 3 s while a run
    reviews or fixes, every 15 s otherwise, and only then `full`, whose git read
-   is what RUN would review and what PUSH would send. App's rail tile reads the
-   same key while the tab is open, so one poll feeds both. Styles under COUNCIL
-   TAB in index.css. */
+   is what RUN would review and what PUSH would send. App's GIT tile and GIT ▸
+   Review (hud/ReviewSection) read the same key, so one poll feeds them all.
+   It was the rail's COUNCIL tab until 2026-12-11 (spec right-rail-rework): now
+   GIT ▸ Review's "Full report ↗" opens it as a main-area tab (lib/itemtabs
+   "council"), and the user reads "Review" where it said Council; the code, the
+   endpoints and the prompts keep "council". Styles under COUNCIL TAB in
+   index.css. */
 
 const STALE = /^(HTTP 404|not found)$/i;     // a bridge from before the council
 const SAY: Record<string, string> = {
   running: "The session is running. Try again when its turn ends.",
-  busy: "The council is already running.",
+  busy: "The review is already running.",
   nothing: "Nothing to review: no commits or changes ahead of origin.",
-  action: "The council has moved on, so that can't be done now.",
+  action: "The review has moved on, so that can't be done now.",
 };
 const SEV = { must: "MUST", should: "SHOULD", nit: "NIT" } as const;
 const H = 72;   // px a 10 reaches in the chart
 const LINE = { fill: "none", stroke: "currentColor", strokeLinecap: "round", strokeLinejoin: "round" } as const;
-// Claude's mark is simple-icons' (as the PROFILE chip's); Codex's is the mockup's hexagon prompt. Settings' Council fold wears them through Mark.
+// Claude's mark is simple-icons' (as the PROFILE chip's); Codex's is the mockup's hexagon prompt. Settings' Review fold and GIT ▸ Review wear them through Mark.
 // shortcut: Gemini's, Kimi's and opencode's are the mockup's stand-in glyphs; swap in their own once the icon set has them.
 const MARK: Record<string, ReactNode> = {
   claude: <svg viewBox="0 0 24 24" width={12} height={12} aria-hidden dangerouslySetInnerHTML={{ __html: ICON_BODY["si:claude"] }} />,
@@ -55,7 +59,7 @@ const NOTE = <>Each round your reviewers read it fresh. <b>The session that wrot
 
 const live = (c: CouncilBrief | null) => c?.status === "reviewing" || c?.status === "fixing";
 
-/** The run as this tab and App's COUNCIL tile read it: `full` only while the tab shows a run
+/** The run as this panel, GIT ▸ Review and App's GIT tile read it: `full` only while the tab shows a run
  *  that rests. gcTime 0: a key nobody shows leaves the cache, so a switch between light and
  *  full never shows the other's older answer. An interval never starts a read while one is
  *  out, so a slow full read never stacks a second git run. */
@@ -131,7 +135,7 @@ export function CouncilPanel({ sid, project, branch, busy, initial = null, onOpe
       land(await api.councilAct(sid, action, key));
     } catch (e) {
       const m = (e as Error).message;
-      notify("error", STALE.test(m) ? "Restart the bridge to use the council." : SAY[m] ?? m);
+      notify("error", STALE.test(m) ? "Restart the bridge to use Review." : SAY[m] ?? m);
     } finally { setDoing(""); }
   };
   const n = c?.material?.commits.length ?? 0;
@@ -154,10 +158,10 @@ export function CouncilPanel({ sid, project, branch, busy, initial = null, onOpe
   const frame = (body: ReactNode) => (
     <div className="panel gp cn" style={FRAME}>
       <div className="gp-head">
-        <span className="gp-title">COUNCIL</span>
+        <span className="gp-title">REVIEW</span>
         {branch && <span className="gp-branch" title={branch}><i>⎇</i><span>{branch}</span></span>}
         {on && c && <span className="cn-pill acc">R{c.round}/{c.max_rounds}</span>}
-        <button className="gp-ib" title="council settings" aria-label="council settings" onClick={() => openSettings("aimgmt")}>
+        <button className="gp-ib" title="Review settings" aria-label="Review settings" onClick={() => openSettings("aimgmt")}>
           <Settings size={13} />
         </button>
       </div>
@@ -166,8 +170,8 @@ export function CouncilPanel({ sid, project, branch, busy, initial = null, onOpe
     </div>
   );
   if (!sid) return frame(<div className="cn-none">Open a session to review its work.</div>);
-  if (STALE.test(fail)) return frame(<div className="cn-none">Restart the bridge to use the council.</div>);
-  if (!c) return frame(<div className="cn-none">{fail ? `Couldn't read the council — ${fail}` : "Reading…"}</div>);
+  if (STALE.test(fail)) return frame(<div className="cn-none">Restart the bridge to use Review.</div>);
+  if (!c) return frame(<div className="cn-none">{fail ? `Couldn't read the review — ${fail}` : "Reading…"}</div>);
 
   const h = hero(c);
   const r = rules(c);
@@ -330,7 +334,7 @@ export function CouncilPanel({ sid, project, branch, busy, initial = null, onOpe
     </>
   ) : (
     <button className="cn-btn pri grow" disabled={dis || !!runHint} title={runHint || undefined} onClick={() => void act("run")}>
-      <Play size={12} fill="currentColor" />Run council
+      <Play size={12} fill="currentColor" />Run review
     </button>
   );
 

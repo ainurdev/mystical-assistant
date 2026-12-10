@@ -23,6 +23,8 @@ ok(ids(arrange(T("flow", "turns"), ["turns"], [])) === "flow turns", "an unseen 
 ok(ids(arrange(app, [], ["branches", "team"])) === "turns files git usage", "hidden tabs drop out");
 ok(ids(arrange(app, [], app.map((t) => t.id))) === ids(app), "hiding every tab is refused");
 ok(ids(arrange(app, ["gone", "git"], [])) === ids(app), "a stale id in the order costs nothing");
+ok(ids(arrange(T("files", "git", "usage"), ["usage", "council", "git", "files"], ["council"])) === "usage git files",
+  "a tab that left the rail (COUNCIL, now GIT ▸ Review) in a saved order or hide list is dropped");
 
 ok(moveTo(["a", "b", "c", "d"], 0, 2).join("") === "bcad", "move down");
 ok(moveTo(["a", "b", "c", "d"], 3, 0).join("") === "dabc", "move to the top");

@@ -302,6 +302,10 @@ RIVENDELL_TRACK = os.environ.get("RIVENDELL_TRACK", "1").lower() \
 # visible and stoppable.
 COMMIT_MSG_AI = os.environ.get("COMMIT_MSG_AI", "1").lower() \
     not in ("0", "false", "no", "")
+# AUTO SETUP: the New automation tab's "Set it up" asks haiku once, on a press, for a
+# sentence bridge/autoparse.py's rules found no time in.
+AUTO_SETUP_AI = os.environ.get("AUTO_SETUP_AI", "1").lower() \
+    not in ("0", "false", "no", "")
 # STYLE WITH AI (SETTINGS ▸ Projects): one sonnet call, with a picture, per press.
 LOGO_STYLE_AI = os.environ.get("LOGO_STYLE_AI", "1").lower() \
     not in ("0", "false", "no", "")

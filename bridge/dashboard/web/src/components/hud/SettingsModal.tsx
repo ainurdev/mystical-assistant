@@ -295,7 +295,7 @@ const INDEX: { tab: Tab; sec: string; terms: string }[] = [
   { tab: "aimgmt", sec: "MODEL-SPENDING EXTRAS", terms: "ai features extras titles guard next-up scout summaries lessons dreaming cost tokens spending" },
   { tab: "aimgmt", sec: "FLOWS", terms: "flows flow steps grill design build refactor fix ship ask review retro audit tickets parts guess compact wait go on" },
   { tab: "aimgmt", sec: "SAVERS", terms: "savers cheaper turns cost tokens subagent effort trim test output pytest vitest jest cache one-shot trial coin flip experiment" },
-  { tab: "aimgmt", sec: "COUNCIL", terms: "council review reviewers codex claude bar score pass rounds stop early origin push code-review" },
+  { tab: "aimgmt", sec: "REVIEW", terms: "council review reviewers codex claude bar score pass rounds stop early origin push code-review" },
   { tab: "aimgmt", sec: "MCP SERVERS", terms: "mcp server tool connect authenticate auth oauth token expired reconnect logout remove playwright github notion figma" },
   { tab: "aimgmt", sec: "ADD A SERVER", terms: "mcp add new server url command stdio http sse scope install connector" },
   { tab: "aimgmt", sec: "ACCOUNTS", terms: "policy wait switch fallback reset quota account add sign in oauth profile login agent acp codex opencode gemini kimi moonshot api key install test other agent" },
@@ -3534,7 +3534,7 @@ function CouncilFold({ openSec, projects, onSignIn }: { openSec: string | null; 
   useEffect(() => {
     const r = councilQ.data;
     if (latest.current) return;
-    if (councilQ.isError) return setErr("Couldn't read the council's settings.");
+    if (councilQ.isError) return setErr("Couldn't read Review's settings.");
     if (!r) return;
     if (!Array.isArray(r.reviewers)) return setErr("Restart the bridge to pick reviewers per account.");
     latest.current = confirmed.current = r;
@@ -3597,7 +3597,7 @@ function CouncilFold({ openSec, projects, onSignIn }: { openSec: string | null; 
     );
   };
   return (
-    <AimFold id="council" title="Council" secs={["COUNCIL"]} openSec={openSec} hint="reviews a session's work before origin"
+    <AimFold id="council" title="Review" secs={["REVIEW"]} openSec={openSec} hint="reviews a session's work before origin"
       count={s ? `${s.bar.toFixed(1)} · ${s.max_rounds} rounds · ${benchNames(s.reviewers, rows)}` : null}
       right={<span className="aim-chip">NEW</span>}>
       {err && <div className="aim-xerr">{err}</div>}
@@ -3640,7 +3640,7 @@ function CouncilFold({ openSec, projects, onSignIn }: { openSec: string | null; 
                     <Mark agent={w.agent} />
                     <b>{agentName(w.agent)}</b>
                     {w.label && <span className="cr-acc">{w.label}</span>}
-                    <button type="button" className="cr-x" aria-label={`Take ${reviewerName(w)} off the council`} onClick={() => toggle(k)}>×</button>
+                    <button type="button" className="cr-x" aria-label={`Take ${reviewerName(w)} off the reviewers`} onClick={() => toggle(k)}>×</button>
                   </span>
                 );
               })}

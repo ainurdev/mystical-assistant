@@ -1,0 +1,155 @@
+/* AUTO's pane (AutomationsPanel) and its main-area tabs (AutoTab): the New tab and the editor.
+   Theme tokens only, so every theme wears it. Ticks and dots: --ok ran, --ask (else --warn) stopped
+   to ask you, --err failed. The older list rules (.au-list, .au-switch...) are in design.css. */
+
+/* --- the pane --- */
+.au2 { padding-bottom: 12px; }
+.au2 .au-head { margin-bottom: 6px; }
+.au-lab { font-family: var(--mono); font-size: var(--t105, 10.5px); letter-spacing: 0.08em; color: var(--txd); }
+.au-new { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 2px 9px; }
+.au-day { margin: 2px 0 10px; padding: 8px 9px 6px; border: 1px solid var(--border); border-radius: var(--dg-r); background: var(--ac-03, transparent); }
+.au-day-h { display: flex; justify-content: space-between; font-family: var(--mono); font-size: var(--t10, 10px); letter-spacing: 0.06em; color: var(--txd); }
+.au-tl { position: relative; height: 18px; margin: 6px 0 3px; border-bottom: 1px solid var(--border-bright); }
+.au-now { position: absolute; left: 0; top: 0; bottom: -4px; width: 2px; background: var(--acc); }
+.au-ev { position: absolute; bottom: -5px; width: 9px; height: 9px; margin-left: -4px; padding: 0; border: 0; border-radius: 50%; background: var(--acc); cursor: pointer; box-shadow: 0 0 0 2px var(--panel); }
+.au-ev:hover, .au-ev:focus-visible { outline: none; transform: scale(1.35); }
+.au-tlx { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 9.5px; color: var(--txl); }
+.au-grp { margin: 0 0 6px; }
+.au-grp-h { display: flex; justify-content: space-between; padding: 6px 0 4px; border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: var(--t10, 10px); letter-spacing: 0.06em; color: var(--txd); }
+.au-grp[data-group="needs"] .au-grp-h span:first-child { color: var(--ask, var(--warn)); }
+.au-rows { list-style: none; margin: 0; padding: 0; }
+.au-rows li { border-bottom: 1px solid color-mix(in srgb, var(--txl) 20%, transparent); }
+.au-row2 { display: flex; gap: 8px; width: 100%; padding: 8px 2px; appearance: none; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.au-row2:hover, .au-row2:focus-visible { background: var(--ac-06, transparent); outline: none; }
+.au-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.au-tx b { font-weight: 500; color: var(--txb); overflow-wrap: anywhere; }
+.au-tx small { color: var(--txd); line-height: 1.4; overflow-wrap: anywhere; }
+.au-grp[data-group="off"] .au-tx b, .au-grp[data-group="off"] .au-tx small { opacity: 0.6; }
+.au-chip { display: inline-block; padding: 0 5px; border: 1px solid var(--border); border-radius: var(--dg-r); font-size: var(--t10, 10px); color: var(--txm); vertical-align: 1px; }
+.au-hist { display: flex; align-items: center; gap: 2px; margin-top: 3px; }
+.au-hist i { width: 7px; height: 10px; border-radius: 1px; background: var(--ok); }
+.au-hist i[data-t="asked"] { background: var(--ask, var(--warn)); }
+.au-hist i[data-t="failed"] { background: var(--err); }
+.au-hist i[data-t="running"] { background: var(--acc); }
+.au-hist i[data-t="none"] { background: color-mix(in srgb, var(--txl) 28%, transparent); }
+.au-hist em { margin-left: 5px; font-style: normal; font-size: 9.5px; color: var(--txl); }
+.au-nx { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-family: var(--mono); font-size: var(--t11, 11px); color: var(--acc); text-align: right; }
+.au-nx small { color: var(--txd); font-size: var(--t10, 10px); }
+.au-nx[data-k="ask"] { color: var(--ask, var(--warn)); }
+.au-nx[data-k="off"] { color: var(--txl); }
+
+/* --- the tabs --- */
+.au-tab { height: 100%; overflow-y: auto; color: var(--tx); font-family: var(--ui-font, var(--page-font, var(--font-sans, inherit))); font-size: var(--t12, 12px); --dg-r: var(--prad, 0px); background: var(--canvas); }
+.au-tab *, .au-tab *::before { box-sizing: border-box; }
+.au-tab input, .au-tab select, .au-tab textarea { background: var(--panel2); color: var(--tx); border: 1px solid var(--border); border-radius: var(--dg-r); font: inherit; min-height: 30px; padding: 4px 7px; min-width: 0; }
+.au-tab input:focus, .au-tab select:focus, .au-tab textarea:focus { outline: none; border-color: var(--border-bright); }
+.au-tab textarea { width: 100%; resize: vertical; line-height: 1.5; }
+.au-tab .ds-f > input, .au-tab .ds-f > select, .au-tab .ds-f > textarea { width: 100%; }
+.au-tab .ds-f > span { display: block; margin-bottom: 4px; color: var(--txm); }
+.au-pad { padding: 24px; }
+.au-grow { flex: 1; }
+.au-hint { display: block; margin-top: 4px; color: var(--txd); line-height: 1.45; }
+.au-hint[data-warn] { color: var(--warn); }
+.au-link { padding: 0; background: none; border: 0; color: var(--acc); font: inherit; cursor: pointer; }
+.au-link:hover { text-decoration: underline; }
+.au-center { max-width: 860px; margin: 0 auto; padding: 28px 24px 40px; }
+.au-ask { margin: 0; font-size: var(--t18, 18px); font-weight: 500; color: var(--txb); }
+.au-asksub { margin: 4px 0 14px; color: var(--txm); line-height: 1.5; max-width: 640px; }
+.au-big { border: 1px solid var(--border-bright); border-radius: var(--dg-r); background: var(--panel); }
+.au-big textarea { border: 0; background: none; min-height: 96px; padding: 12px 14px; font-size: var(--t13, 13px); }
+.au-row2b { display: flex; align-items: center; gap: 6px; padding: 6px 8px 8px 14px; }
+.au-row2b .au-hint { margin: 0; }
+.au-parse { margin-top: 18px; padding: 12px; border: 1px solid var(--border); border-radius: var(--dg-r); background: var(--panel); }
+.au-parse h6 { margin: 0 0 8px; font-family: var(--mono); font-size: var(--t10, 10px); font-weight: 500; letter-spacing: 0.08em; color: var(--txd); }
+.au-parse h6 span { color: var(--txl); }
+.au-notes { margin: 0 0 10px; padding: 7px 10px 7px 26px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: var(--dg-r); color: var(--warn); line-height: 1.45; }
+.au-pvg { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.au-box { padding: 10px; border: 1px solid var(--border); border-radius: var(--dg-r); background: var(--panel2); min-width: 0; }
+.au-box h5 { margin: 0 0 7px; font-family: var(--mono); font-size: var(--t10, 10px); font-weight: 500; letter-spacing: 0.08em; color: var(--txd); }
+.au-runs { display: flex; flex-direction: column; gap: 4px; font-family: var(--mono); font-size: var(--t115, 11.5px); color: var(--txm); }
+.au-full { width: 100%; }
+.au-est { display: block; margin-top: 6px; color: var(--txl); line-height: 1.4; }
+.au-box .au-link { display: block; margin-top: 6px; }
+.au-named { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; }
+.au-named > span { flex: 0 0 52px; padding-top: 6px; color: var(--txd); }
+.au-named > input, .au-named > textarea { flex: 1; width: auto; }
+.au-end { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.au-or { margin: 26px 0 8px; font-family: var(--mono); font-size: var(--t10, 10px); letter-spacing: 0.08em; color: var(--txd); }
+.au-gal { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.au-gc { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px; appearance: none; background: var(--panel); border: 1px solid var(--border); border-radius: var(--dg-r); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.au-gc:hover, .au-gc:focus-visible { border-color: var(--border-bright); outline: none; }
+.au-gc[data-blank] { border-style: dashed; }
+.au-gc b { font-weight: 500; color: var(--txb); }
+.au-gc small { color: var(--txd); line-height: 1.4; }
+.au-gi { color: var(--acc); margin-bottom: 2px; }
+.au-w { margin-top: 3px; font-family: var(--mono); font-size: var(--t10, 10px); color: var(--txl); }
+.au-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.au-bar b { font-size: var(--t15, 15px); font-weight: 500; color: var(--txb); }
+.au-form2 { max-width: 620px; }
+
+/* the sentence of tokens */
+.au-sentence { margin: 0; line-height: 2.05; color: var(--txm); font-size: var(--t13, 13px); }
+.au-tok { display: inline-block; width: auto !important; height: auto !important; min-height: 0 !important; line-height: 1.45; vertical-align: baseline; padding: 1px 7px !important; appearance: none; border: 1px solid var(--border-bright) !important; border-radius: var(--dg-r); background: var(--ac-08, transparent) !important; color: var(--txb) !important; font: inherit; cursor: pointer; }
+.au-tok:hover, .au-tok:focus-visible { border-color: var(--acc) !important; outline: none; }
+.au-tok[data-warn] { border-color: color-mix(in srgb, var(--warn) 70%, transparent) !important; color: var(--warn) !important; }
+select.au-tok { padding-right: 7px !important; }
+select.au-tok option { background: var(--panel); color: var(--tx); }
+.au-pop { margin-top: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--dg-r); background: var(--panel2); }
+.au-when { display: flex; flex-direction: column; gap: 8px; }
+.au-when .ds-f { margin: 0; }
+.au-tab .au-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.au-tab .au-row > span { flex: none; margin: 0 !important; color: var(--txm); }
+.au-tab .au-row input[type="number"] { width: 70px; }
+.au-dayc { min-width: 40px; }
+.au-check { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px; }
+.au-check .ds-f { width: 100%; margin: 0; }
+.au-acts2 { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.au-tested { width: 100%; margin: 0; padding: 7px 9px; max-height: 180px; overflow: auto; white-space: pre-wrap; background: var(--panel2); border: 1px solid var(--border); border-radius: var(--dg-r); font-family: var(--mono); font-size: var(--t11, 11px); color: var(--txm); }
+
+/* the editor */
+.au-ed { display: grid; grid-template-columns: minmax(0, 1fr) 300px; align-items: start; }
+.au-edl { padding: 24px 28px 40px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.au-ename { display: flex; align-items: center; gap: 10px; }
+.au-h2 { flex: 1; min-width: 0; background: none !important; border-color: transparent !important; padding: 2px 4px !important; margin-left: -5px; font-size: var(--t20, 20px) !important; font-weight: 500; color: var(--txb) !important; }
+.au-h2:hover, .au-h2:focus { border-color: var(--border) !important; }
+.au-ed .au-note { margin: 0; color: var(--warn); line-height: 1.45; }
+.au-pbox { border: 1px solid var(--border-bright); border-radius: var(--dg-r); background: var(--panel); }
+.au-pbox textarea { min-height: 220px; border: 0; background: none; padding: 12px 14px; font-size: var(--t13, 13px); }
+.au-pf { display: flex; align-items: center; gap: 6px; padding: 4px 12px 8px; }
+.au-pf .ds-err { margin: 0; }
+.au-saved { color: var(--txd); font-size: var(--t115, 11.5px); }
+.au-gate { padding: 10px 12px; border: 1px dashed var(--border-bright); border-radius: var(--dg-r); }
+.au-gate[data-on] { border-style: solid; background: var(--panel); }
+.au-gt { display: flex; align-items: center; gap: 6px; color: var(--txb); font-weight: 500; }
+.au-gt svg { color: var(--acc); }
+.au-switch:disabled { opacity: 0.4; cursor: default; }
+.au-edr { position: sticky; top: 0; padding: 24px 18px; border-left: 1px solid var(--border); min-height: 100%; background: var(--panel); }
+.au-h5 { display: flex; justify-content: space-between; align-items: center; margin: 14px 0 7px; font-family: var(--mono); font-size: var(--t10, 10px); letter-spacing: 0.08em; color: var(--txd); }
+.au-h5:first-child { margin-top: 0; }
+.au-h5 .au-link { font-family: var(--mono); font-size: var(--t10, 10px); }
+.au-wk { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; text-align: center; font-family: var(--mono); font-size: 9.5px; color: var(--txl); }
+.au-wk i { display: flex; align-items: flex-end; height: 34px; margin-top: 3px; background: color-mix(in srgb, var(--txl) 14%, transparent); border-radius: 1px; }
+.au-wk b { display: block; width: 100%; background: var(--ok); border-radius: 1px; }
+.au-wk b[data-t="asked"] { background: var(--ask, var(--warn)); }
+.au-wk b[data-t="failed"] { background: var(--err); }
+.au-wk b[data-t="running"] { background: var(--acc); }
+.au-lruns { list-style: none; margin: 0; padding: 0; }
+.au-lruns button { display: grid; grid-template-columns: 8px auto minmax(0, 1fr) auto; align-items: center; gap: 7px; width: 100%; padding: 5px 2px; appearance: none; background: none; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--txl) 18%, transparent); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.au-lruns button:hover, .au-lruns button:focus-visible { background: var(--ac-06, transparent); outline: none; }
+.au-s { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.au-s[data-t="asked"] { background: var(--ask, var(--warn)); }
+.au-s[data-t="failed"] { background: var(--err); }
+.au-s[data-t="running"] { background: var(--acc); }
+.au-t { font-family: var(--mono); font-size: var(--t105, 10.5px); color: var(--txd); white-space: nowrap; }
+.au-lruns .au-w { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: inherit; font-size: var(--t115, 11.5px); color: var(--txm); }
+.au-c { font-family: var(--mono); font-size: var(--t105, 10.5px); color: var(--txl); }
+.au-use { margin: 0; color: var(--txm); }
+.au-two { display: flex; gap: 8px; margin-top: 18px; }
+.au-two .dg-btn { flex: 1; }
+.au-del { color: var(--err); }
+
+@media (max-width: 900px) {
+  .au-pvg { grid-template-columns: 1fr; }
+  .au-ed { grid-template-columns: 1fr; }
+  .au-edr { position: static; border-left: 0; border-top: 1px solid var(--border); }
+}

@@ -427,3 +427,113 @@ def test_a_finished_once_turned_into_a_timer_is_a_clean_timer(world, clock):
     got = make(id=a["id"], trigger=timer())
     assert "spent" not in got and not got["enabled"]
     assert au.toggle(a["id"], True)["enabled"]
+
+
+# --- The pane's data: weekdays, what's coming, what each run said and used -------------------
+
+def _day_with(wday):
+    """A local midnight that falls on weekday `wday` (0 is Monday), within the coming week."""
+    day = au._local_day_start(time.time())
+    while time.localtime(day + 3600).tm_wday != wday:
+        day = au._day_after(day)
+    return day
+
+
+def test_a_times_a_day_can_keep_to_some_weekdays(world):
+    a = make(trigger={"kind": "daily", "count": 1, "start": "09:00", "end": "09:00", "days": [4, 0, 0]})
+    assert a["trigger"]["days"] == [0, 4]
+    monday = _day_with(0)
+    tuesday = au._day_after(monday)
+    t = a["trigger"]
+    assert au.due_slot(t, monday, monday + 9 * 3600 + 60) == monday + 9 * 3600
+    assert au.due_slot(t, tuesday, tuesday + 9 * 3600 + 60) is None
+    assert make(trigger={"kind": "daily", "count": 1, "start": "09:00", "days": list(range(7))})["trigger"].get("days") is None
+    with pytest.raises(au.Refused, match="Monday"):
+        make(trigger={"kind": "daily", "count": 1, "start": "09:00", "days": [7]})
+
+
+def test_the_mini_apps_save_keeps_the_weekdays_and_model_it_doesnt_know(world):
+    a = make(trigger={"kind": "daily", "count": 1, "start": "09:00", "days": [0, 1]}, model="haiku")
+    again = au.save({"id": a["id"], "name": "W", "prompt": "p", "project": "/shop", "trigger": {"kind": "daily", "count": 2, "start": "09:00", "end": "10:00"}})
+    assert again["trigger"]["days"] == [0, 1] and again["model"] == "haiku"
+    cleared = au.save({"id": a["id"], "name": "W", "prompt": "p", "project": "/shop", "model": "", "trigger": {"kind": "daily", "count": 1, "start": "09:00", "days": []}})
+    assert "days" not in cleared["trigger"] and cleared["model"] == ""
+
+
+def test_a_model_has_to_be_one_it_can_run_and_goes_on_the_run(world):
+    with pytest.raises(au.Refused, match="model"):
+        make(model="gpt-9")
+    a = make(model="haiku")
+    au.fire(a, "x")
+    assert world["runs"][0]["model"] == "haiku"
+    finish(world)
+    au.fire(make(), "x")
+    assert world["runs"][1]["model"] is None
+    finish(world)
+
+
+def test_upcoming_lists_the_next_days_runs_from_the_trigger(world):
+    a = make(trigger=timer(every=360))
+    now = time.time()
+    got = au.public(au._load()[0], now)["upcoming"]
+    assert len(got) == 4 and all(b - x == 21600 for x, b in zip(got, got[1:])) and now < got[0] <= now + 21600 + 5
+    d = au.times_between({"trigger": {"kind": "daily", "count": 3, "start": "09:00", "end": "18:00"}}, now, now + 86400)
+    assert len(d) == 3 and all(now < x <= now + 86400 for x in d)
+    assert au.public(a)["upcoming"] and not au.public({**a, "enabled": False})["upcoming"]
+    assert au.times_between({"trigger": {"kind": "path", "paths": ["x"]}}, now, now + 86400) == []
+    assert "models" in au.listed() and au.listed()["automations"][0]["upcoming"]
+
+
+def test_a_run_keeps_what_it_said_what_it_used_and_that_it_asked(world):
+    a = make()
+    au.fire(a, "x")
+    job = world["runs"][0]["job"]
+    job.pending = [{"id": "q"}]
+    assert au.public(au._load()[0])["waiting"] is True
+    time.sleep(0.05)
+    job.tokens = {"in": 100, "out": 20, "cache_w": 0, "cache_r": 1000}
+    job.pending = []
+    finish(world)
+    run = au._load()[0]["runs"][-1]
+    assert run["said"] == "All good." and run["tokens"] == 1120 and run["asked"] is True and run["status"] == "done"
+
+
+def test_a_run_that_reported_no_usage_has_no_tokens_rather_than_zero(world):
+    au.fire(make(), "x")
+    finish(world)
+    assert "tokens" not in au._load()[0]["runs"][-1]
+
+
+def test_an_edit_while_it_runs_doesnt_let_a_second_run_start(world):
+    a = make()
+    au.fire(a, "x")
+    au.save({**a, "prompt": "Check it again"})
+    assert au.fire(au._load()[0], "y") is None and len(world["runs"]) == 1
+    finish(world)
+
+
+def test_preview_says_the_next_three_times_of_a_draft(world):
+    got, code = au.api("automations/preview", {"trigger": timer(every=60)}, config.DASH_CHAT_ID)
+    assert code == 200 and len(got["next"]) == 3 and got["next"][1] - got["next"][0] == 3600
+    got, code = au.api("automations/preview", {"project": "/shop", "trigger": {"kind": "telegram", "command": "zzz"}}, config.DASH_CHAT_ID)
+    assert code == 200 and got["next"] == []
+    got, code = au.api("automations/preview", {"trigger": {"kind": "daily", "count": 0}}, config.DASH_CHAT_ID)
+    assert code == 400
+
+
+def test_try_runs_a_draft_once_without_saving_it(world):
+    got, code = au.api("automations/try", {"name": "Draft", "prompt": "Do it", "project": "/shop", "trigger": timer(), "chat": "same"}, config.DASH_CHAT_ID)
+    assert code == 200 and got["session_id"] and au._load() == []
+    assert "Do it" in world["runs"][0]["prompt"]
+    finish(world)
+    got, code = au.api("automations/try", {"name": "", "prompt": "Do it", "project": "/shop", "trigger": timer()}, config.DASH_CHAT_ID)
+    assert code == 400 and "name" in got["error"]
+
+
+def test_parse_is_the_owners_and_answers_with_a_draft(world, monkeypatch):
+    from bridge import aifeatures
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
+    got, code = au.api("automations/parse", {"text": "every 2 hours check the deploy", "project": "/shop"}, config.DASH_CHAT_ID)
+    assert code == 200 and got["draft"]["trigger"]["every"] == 120 and got["draft"]["project"] == "/shop" and got["by"] == "rules"
+    assert au.api("automations/parse", {"text": ""}, config.DASH_CHAT_ID)[1] == 400
+    assert au.api("automations/parse", {"text": "x"}, 999)[1] == 403

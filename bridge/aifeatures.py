@@ -195,6 +195,15 @@ FEATURES = (
               "unlike the extras above it ships ON — the switch is here so the "
               "spend is visible and stoppable. Off, the generate button is hidden "
               "and SHIP commits with a plain list of what changed."},
+    {"key": "autosetup", "env": "AUTO_SETUP_AI", "label": "AUTO SETUP",
+     "hint": "reads a new automation's sentence when the rules can't",
+     "cost": "1 haiku call per press the rules can't read",
+     "tokens": "~33k tokens",
+     "about": "A new automation starts from a sentence, and Set it up turns it into "
+              "settings. Common phrasings (every weekday at 9, every 2 hours, when src/ "
+              "changes) are read by rules for free; only a sentence they find no time in "
+              "goes to this call. It only runs when you press Set it up. Off, the preview "
+              "says what it couldn't read and you fill it in."},
     {"key": "logostyle", "env": "LOGO_STYLE_AI", "label": "STYLE WITH AI",
      "hint": "picks each project's logo, background and colour",
      "cost": "1 sonnet call per press",

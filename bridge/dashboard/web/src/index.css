@@ -9054,6 +9054,49 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
 .gs-graph { margin-left: auto; flex: none; font-weight: 600; color: var(--txl); }
 @media (prefers-reduced-motion: reduce) { .gs-msg textarea, .gs-stn .o { transition: none; } }
 
+/* === GIT ▸ REVIEW (hud/ReviewSection; spec right-rail-rework, mockup sidebar-panes/2-git-review)
+   The COUNCIL tab as a section of GIT, under TO PUSH: a bordered box with a head
+   (REVIEW, the score, a state chip, ⚙), the reviewers as chips against the bar,
+   findings as Blocks (--ask) and Advice (quiet), and a foot of moves. The push
+   card's one warning line is .gs-gate. Theme tokens only. */
+.rv { --cn-acc2: color-mix(in srgb, var(--acc) 72%, var(--txb)); --cn-ok2: color-mix(in srgb, var(--ok) 72%, var(--txb));
+  --cn-err2: color-mix(in srgb, var(--err) 72%, var(--txb));
+  margin: 10px 10px 4px; border-radius: calc(var(--r) * 2 + 4px); box-shadow: inset 0 0 0 1px var(--l2); overflow: hidden; }
+.rv-h { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 6px 0 12px; background: var(--panel2, var(--panel)); }
+.rv-k { font: 800 var(--t105)/1 var(--f); letter-spacing: .14em; color: var(--txm); }
+.rv-sp { flex: 1; }
+.rv-score { font: 700 var(--t13)/1 var(--m); color: var(--txb); font-variant-numeric: tabular-nums; }
+.rv-score em { font-style: normal; font-weight: 400; color: var(--txl); }
+.rv-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 5px; flex: none; white-space: nowrap;
+  font: 700 var(--t10)/1 var(--m); color: var(--txm); box-shadow: inset 0 0 0 1px var(--l2); }
+.rv-chip.ok { color: var(--ok); } .rv-chip.ask { color: var(--ask); } .rv-chip.acc { color: var(--cn-acc2); }
+.rv-tip { padding: 9px 12px 10px; font: 400 var(--t12)/1.45 var(--f); color: var(--txd); }
+.rv-tip b { color: var(--txh); font-weight: 600; }
+.rv-who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 9px 12px 4px; }
+.rv-rv { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px 0 3px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--l2);
+  font: 700 var(--t105)/1 var(--m); color: var(--txm); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rv-rv .cn-mk { width: 16px; height: 16px; border-radius: 4px; font-size: var(--t8); }
+.rv-rv.ok { color: var(--ok); } .rv-rv.low { color: var(--ask); } .rv-rv.run { color: var(--cn-acc2); } .rv-rv.off { color: var(--txl); }
+.rv-bar { font: 600 var(--t105)/1 var(--m); color: var(--txl); }
+.rv-fd { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px 7px 12px; min-width: 0; }
+.rv-m { flex: none; margin-top: 1px; padding: 2px 5px; border-radius: 4px; font: 700 var(--t9)/1.1 var(--m); letter-spacing: .04em; }
+.rv-m.blocks { color: var(--ask); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ask) 50%, transparent); }
+.rv-m.advice { color: var(--txl); box-shadow: inset 0 0 0 1px var(--l2); }
+.rv-tx { flex: 1; min-width: 0; }
+.rv-tx b { display: block; font: 600 var(--t12)/1.35 var(--f); color: var(--txb); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-tx small { display: block; font: 400 var(--t11)/1.35 var(--f); color: var(--txl); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-fd .gl-b { margin-top: 1px; }
+.rv .gl-c.more { height: 24px; }
+.rv-f { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 10px 10px 12px; border-top: 1px solid var(--l2); }
+.rv-f .gs-btn { flex: 0 1 auto; height: 28px; }
+.rv-f .gs-btn.pri, .rv-f .gs-btn.dark { flex: 1 1 auto; }
+.rv-f > .gl-b.q { margin-left: auto; }
+.gs-gate { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding-top: 8px; min-width: 0; font: 700 var(--t105)/1.25 var(--f); color: var(--ask); }
+.gs-gate svg { flex: none; } .gs-gate span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Full report ↗: CouncilPanel in a main-area tab, at the width it was drawn for. */
+.mtab-pane[data-kind="council"] { background: var(--panel2); }
+.rv-tab { display: flex; flex-direction: column; width: min(100%, 460px); height: 100%; margin: 0 auto; padding: 10px 0; box-sizing: border-box; }
+
 /* The rail's one release button (ChangelogButton): GO LIVE / UPDATE / SHIP pinned in the changelog list. */
 .gl-pill.ok { background: var(--ok); }
 .gl-dot.warn { background: var(--warn); }

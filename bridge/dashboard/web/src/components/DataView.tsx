@@ -760,8 +760,13 @@ function ToolMenu({ label, items }: { label: string; items: Item[] }) {
   );
 }
 
-function Frame({ ev, savedId, onRemove, inTab }: { ev: DataEv; savedId?: string; onRemove?: (id: string) => void; inTab?: boolean }) {
+/** An action run once, on mount, by its menu label ("PNG image", "Send to Telegram"): a row that
+ *  doesn't draw the view (PROJECT ▸ Views) mounts one out of sight for it, and hears how it went. */
+export type RunOnce = { label: string; done: (said: string) => void };
+
+function Frame({ ev, savedId, onRemove, inTab, run }: { ev: DataEv; savedId?: string; onRemove?: (id: string) => void; inTab?: boolean; run?: RunOnce }) {
   const session = useRefSession();
+  const ran = useRef(run);
   const [expanded, setFull] = useState(false);
   // A tab is EXPAND's room without leaving the window: the same full body, in the pane.
   const full = expanded || !!inTab;
@@ -779,6 +784,7 @@ function Frame({ ev, savedId, onRemove, inTab }: { ev: DataEv; savedId?: string;
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded]);
   const tell = useCallback((text: string, stay = false) => {
+    if (!stay && ran.current) { const r = ran.current; ran.current = undefined; r.done(text); }
     setSaid(text);
     if (!stay) window.setTimeout(() => setSaid((s) => (s === text ? "" : s)), 3500);
   }, []);
@@ -866,6 +872,12 @@ function Frame({ ev, savedId, onRemove, inTab }: { ev: DataEv; savedId?: string;
     openItemTab({ kind: "view", session, id }, ev.title);
     return "Opened in a tab (kept in this project's views)";
   });
+  useEffect(() => {
+    if (!run) return;
+    const it = [...exportItems, ...shareItems].find((x) => x.label === run.label);
+    if (it) void it.run(); else tell("That can't be done with this view.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount
+  }, []);
   const tabular = ev.view === "table" || (ev.view === "chart" && asTable);
   const panel = (
     <section className="dv" data-view={ev.view} data-full={full || undefined} data-tab={inTab || undefined}>
@@ -906,6 +918,6 @@ export function AnswerParts({ text, views, draw }: { text: string; views?: Map<s
   return <>{splitViews(text).map((p, i) => (typeof p === "string" ? draw(p, i) : <div key={i} className="dv-inline">{views.get(p.ref) ?? null}</div>))}</>;
 }
 
-export function DataView({ ev, savedId, onRemove, inTab }: { ev: DataEv; savedId?: string; onRemove?: (id: string) => void; inTab?: boolean }) {
-  return <Quiet title={ev.title}><Frame ev={ev} savedId={savedId} onRemove={onRemove} inTab={inTab} /></Quiet>;
+export function DataView({ ev, savedId, onRemove, inTab, run }: { ev: DataEv; savedId?: string; onRemove?: (id: string) => void; inTab?: boolean; run?: RunOnce }) {
+  return <Quiet title={ev.title}><Frame ev={ev} savedId={savedId} onRemove={onRemove} inTab={inTab} run={run} /></Quiet>;
 }
