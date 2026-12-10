@@ -1496,7 +1496,7 @@ def reviewed(make_set, monkeypatch):
     s.finish("01")                                 # BUILD done: the merge session opens
     r = SimpleNamespace(s=s, merge=s.state["merge_session"], queued=[], kinds=[], said=[])
     monkeypatch.setattr(council, "_spawn", lambda fn, *a: fn(*a))
-    monkeypatch.setattr(council, "settings", lambda: dict(council.DEFAULTS))
+    monkeypatch.setattr(council, "settings", lambda: dict(council.DEFAULTS, refute=False, severity_gate=False))   # the loop before R2
     monkeypatch.setattr(council, "seats_for",
                         lambda session, st: {"claude:1": dict(council._seat("on"), agent="claude", label="")})
     monkeypatch.setattr(council, "seat_claude", lambda *a, **k: r.said.pop(0))

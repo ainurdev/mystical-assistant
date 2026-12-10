@@ -98,6 +98,36 @@ The loop: start -> _round -> fixing -> after_turn -> _round ...
   once MERGE ends (tickets.start_review), and a pass there ends that step
   (_ended, tickets.council_passed). Nothing else differs for such a run.
 
+Find, refute, gate, post (R2 of the 2026-12 workflow benchmark; evidence in
+.mystical/docs/research_notes/AI dev workflow benchmark/review_qa.md):
+- Another model reads (cross_family). Model families agree with themselves, so a
+  reviewer from the author's family shares its blind spots; Codex reviewing had
+  the best precision in Entelligence's 2026 table. While a reviewer of another
+  family is on, ones of the author's family sit the round out and say so. With
+  none on, they read: some review beats none. opencode counts as its own family.
+- Every finding must survive a refutation (refute; Refute-or-Promote, arXiv
+  2604.19049). The seats that answered get the merged findings in one fresh
+  prompt and try to refute each by reading the code. A finding is judged by the
+  seats that didn't raise it (by all, when each did), and goes only when more
+  than half of those that judged it refute it: a tie keeps it. A refuted one
+  stays on the round, marked, out of blocking, fix prompts and advice, as a
+  dismissed one is. One prompt per seat, not one per finding: a round costs two
+  reads per seat, never 1+N. A seat that fails the refute read doesn't judge;
+  with none left, every finding stands (shortcut: unrefuted, not refuted).
+- Only P0/P1 block (severity_gate). "must" is P0/P1. A pass is no blocking must
+  left; the score stays on screen but no longer gates, should and nit are
+  advice, and a fix prompt sends only the blocking ones. A run stalls when a
+  round leaves as many blocking as the one before. Off, the bar gates as before.
+- The verdict lands on the PR as a GitHub review (post_review, off by default:
+  it writes on GitHub as you, and client repos have outside readers). When a run
+  ends with a round read and the branch has an open PR: REQUEST_CHANGES with
+  blocking findings, else COMMENT; never APPROVE (an agent's approval mustn't
+  count). Blocking findings go inline when the PR's head is the reviewed HEAD,
+  the rest fold into the body's one <details>. GitHub refuses REQUEST_CHANGES on
+  your own PR and inline lines outside the diff (422), so it steps down to
+  COMMENT, then to no inline comments. One post per verdict (since, rounds,
+  status); you stopping the run posts nothing.
+
 Not built: a chairman model, a push gate (RUN and a flow's REVIEW step are the
 only starts), a model per reviewer, live updates over SSE, the Mini App and the bot; cancelling a
 reviewer still reading when you Stop (its answer is dropped), and
@@ -112,9 +142,13 @@ import threading
 import time
 import types
 
-from . import accounts, acp, acp_agents, git, limits, native, profiles, queue_manager, runner, state, store, usage, waits
+from . import accounts, acp, acp_agents, git, github, limits, native, profiles, queue_manager, runner, state, store, usage, waits
 
-DEFAULTS = {"bar": 9.0, "max_rounds": 5, "stop_early": True, "reviewers": [], "projects": {}}
+DEFAULTS = {"bar": 9.0, "max_rounds": 5, "stop_early": True, "reviewers": [], "projects": {},
+            "cross_family": True, "refute": True, "severity_gate": True, "post_review": False}
+_SWITCHES = ("stop_early", "cross_family", "refute", "severity_gate", "post_review")
+# shortcut: by agent, not model. opencode runs whatever its preset names, so it is its own family.
+_FAMILY = {"claude": "Anthropic", "codex": "OpenAI", "gemini": "Google", "kimi": "Moonshot"}
 NEAR = 3
 SEAT_TIMEOUT = 900
 DIFF_CAP = 100_000      # bytes: the whole prompt stays under ~120 KB (see the docstring)
@@ -156,8 +190,9 @@ def save_settings(patch: dict) -> dict:
         s["max_rounds"] = min(10, max(1, int(patch["max_rounds"])))
     except (KeyError, TypeError, ValueError, OverflowError):
         pass
-    if "stop_early" in patch:
-        s["stop_early"] = bool(patch["stop_early"])
+    for k in _SWITCHES:
+        if k in patch:
+            s[k] = bool(patch[k])
     if isinstance(patch.get("reviewers"), list):
         s["reviewers"] = [k for k in dict.fromkeys(patch["reviewers"]) if isinstance(k, str) and _exists(k)]
     if isinstance(patch.get("projects"), dict):
@@ -213,9 +248,31 @@ def parse_review(text: str) -> "dict | None":
         findings.append({"sev": f.get("sev") if f.get("sev") in _SEV else "should",
                          "file": str(f.get("file") or ""),
                          "line": line if isinstance(line, int) and not isinstance(line, bool) else None,
-                         "title": str(f["title"])})
+                         "title": str(f["title"]), "why": str(f.get("why") or "")[:400]})
     return {"score": round(float(score), 1), "summary": str(last.get("summary") or ""),
             "findings": findings}
+
+
+def parse_verdicts(text: str) -> "dict | None":
+    """A refute read's answer: {"verdicts": {n: {"holds", "why"}}}, the last JSON
+    object with a verdicts list. One without a boolean holds is no verdict."""
+    dec, last, i = json.JSONDecoder(), None, text.find("{")
+    while i != -1:
+        try:
+            obj, _ = dec.raw_decode(text, i)
+            if isinstance(obj, dict) and isinstance(obj.get("verdicts"), list):
+                last = obj
+        except (ValueError, RecursionError):
+            pass
+        i = text.find("{", i + 1)
+    if last is None:
+        return None
+    out = {}
+    for v in last["verdicts"]:
+        n = v.get("n") if isinstance(v, dict) else None
+        if isinstance(n, int) and not isinstance(n, bool) and isinstance(v.get("holds"), bool):
+            out[n] = {"holds": v["holds"], "why": str(v.get("why") or "")[:300]}
+    return {"verdicts": out}
 
 
 def same(a: dict, b: dict) -> bool:
@@ -241,7 +298,7 @@ def merge(by_seat: dict) -> list:
                 # A line-less finding's id carries its title (same() tells them apart by it), so siding against one leaves the rest.
                 fid = f"{f['file']}:{f['line']}" if f["line"] is not None else f"{f['file']}:0:{f['title'].lower()}"
                 out.append({"id": fid, "sev": f["sev"],
-                            "file": f["file"], "line": f["line"], "title": f["title"],
+                            "file": f["file"], "line": f["line"], "title": f["title"], "why": f.get("why") or "",
                             "by": [seat], "state": "open", "answer": ""})
     out.sort(key=lambda f: (_SEV.index(f["sev"]), f["file"], f["line"] or 0))
     return out
@@ -260,24 +317,37 @@ def _gone(f: dict, dismissed: list) -> bool:
 def blocking(findings: list, ran: list, dismissed: list) -> list:
     """The must-fixes more than half of the reviewers that answered flag: 1 of 1, 2 of 2, 2 of 3, 3 of 4."""
     return [f for f in findings
-            if f["sev"] == "must" and 2 * sum(s in f["by"] for s in ran) > len(ran) and not _gone(f, dismissed)]
+            if f["sev"] == "must" and not f.get("refuted") and 2 * sum(s in f["by"] for s in ran) > len(ran) and not _gone(f, dismissed)]
+
+
+def _sev_gate(c: dict) -> bool:
+    return c.get("gate") == "severity"      # a run from before R2 has no gate: the bar
+
+
+def passes(c: dict, rnd: dict) -> bool:
+    return not rnd["blocking"] and (_sev_gate(c) or rnd["score"] >= c["bar"])
 
 
 def decide(c: dict) -> str:
     last = c["rounds"][-1]
-    if last["score"] >= c["bar"] and not last["blocking"]:
+    if passes(c, last):
         return "passed"
     if c["round"] >= c["max_rounds"]:
         return "stopped:max_rounds"
-    if c["stop_early"] and len(c["rounds"]) > 1 and last["score"] <= c["rounds"][-2]["score"]:
+    if c["stop_early"] and len(c["rounds"]) > 1 and (
+            last["blocking"] >= c["rounds"][-2]["blocking"] if _sev_gate(c)
+            else last["score"] <= c["rounds"][-2]["score"]):
         return "stopped:stalled"
     return "fixing"
 
 
-def _todo(rnd: dict) -> list:
-    """(index, finding) for what a fix prompt sends: open, and not one you dismissed."""
+def _todo(rnd: dict, c: "dict | None" = None) -> list:
+    """(index, finding) for what a fix prompt sends: open, and not one you dismissed
+    or a refute read threw out. Under the severity gate, only the blocking ones."""
+    keep = [id(f) for f in _blocks(c, rnd)] if c and _sev_gate(c) else None
     return [(i, f) for i, f in enumerate(rnd["findings"])
-            if f.get("state") == "open" and not f.get("dismissed")]
+            if f.get("state") == "open" and not f.get("dismissed") and not f.get("refuted")
+            and (keep is None or id(f) in keep)]
 
 
 def _at(f: dict) -> str:
@@ -296,7 +366,7 @@ def fix_prompt(c: dict) -> str:
              "Fix each finding below. If one is wrong, answer it on its own line as "
              '"<number>. NO: <why>". Don\'t push; when you finish, the council reviews again.',
              ""]
-    lines += [_line(n, f, len(_ran(last))) for n, (_, f) in enumerate(_todo(last), 1)]
+    lines += [_line(n, f, len(_ran(last))) for n, (_, f) in enumerate(_todo(last, c), 1)]
     return "\n".join(lines)
 
 
@@ -380,38 +450,61 @@ def review_prompt(m: dict, settled: list, answered: list) -> str:
            "from 1 to 10 and list what is wrong.",
            "Score: 10 = ship as is; 9 = nits only; 7-8 = should-fix issues; "
            "5-6 = a must-fix; below 5 = several must-fix, or broken.",
-           "Severity: must = a real bug, data loss, a security hole or broken behaviour "
+           "Severity: must = P0/P1: a real bug, data loss, a security hole or broken behaviour "
            "you can point to at a line; should = worth fixing before the push; nit = taste.",
+           "For each finding, say in why the concrete case that breaks: the input, the path, what goes wrong. "
+           "Another reviewer will try to refute each one by reading the code.",
            "Reply with ONLY this JSON, in a ```json block, and nothing after it:",
            '{"score": n, "summary": "<one line, your words>", '
-           '"findings": [{"sev": "must|should|nit", "file": "<path>", "line": n, "title": "<what is wrong>"}]}']
+           '"findings": [{"sev": "must|should|nit", "file": "<path>", "line": n, "title": "<what is wrong>", '
+           '"why": "<the case that breaks>"}]}']
     if settled:
         out += ["", "Settled by the user, do not raise:", *settled]
     if answered:
         out += ["", "The author answered these last round; raise one again only if the answer is wrong:",
                 *answered]
-    out += ["", "Commits:", *(_few([f"{sha} {subj}" for sha, subj in m["commits"]]) or ["(none)"])]
+    return "\n".join(out + _work(m))
+
+
+def _work(m: dict) -> list:
+    """The commits, untracked files and diff, as every prompt shows them."""
+    out = ["", "Commits:", *(_few([f"{sha} {subj}" for sha, subj in m["commits"]]) or ["(none)"])]
     if m["untracked"]:
         out += ["", "Untracked files (not in the diff; read them):", *_few(m["untracked"])]
     out += ["", "Diff:", m["diff"]]
     if m["truncated"]:
         out.append("The diff was cut for size. Left out, read these yourself: " + ", ".join(_few(m["left_out"])))
-    return "\n".join(out)
+    return out
 
 
-def _result(text: str, err: bool) -> dict:
-    r = None if err else parse_review(text or "")
+def refute_prompt(m: dict, found: list) -> str:
+    """The refute read: every merged finding, numbered, against the same work."""
+    out = [native.INTERNAL_ONESHOT_TAG,
+           "Other reviewers raised the findings below on the work that follows, which a push would send. "
+           "Try to refute each one. Read the code it points at and what calls it. Refute it when the code "
+           "doesn't do what it claims, the case can't happen, something else already handles it, or it is "
+           "taste dressed as a bug. It holds only when you can confirm the problem is real and reachable.",
+           "Reply with ONLY this JSON, in a ```json block, and nothing after it, one verdict per finding:",
+           '{"verdicts": [{"n": 1, "holds": true|false, "why": "<one line: what you checked>"}]}', "", "Findings:"]
+    out += [f"{n}. {f['sev'].upper()} · {_at(f)} · {f['title']}" + (f" — {f['why']}" if f.get("why") else "")
+            for n, f in enumerate(found, 1)]
+    return "\n".join(out + _work(m))
+
+
+def _result(text: str, err: bool, parse=parse_review) -> dict:
+    r = None if err else parse(text or "")
     if r:
         return {"ok": True, **r}
-    return {"ok": False, "error": (text or "failed")[:300] if err else "no score in the reviewer's answer"}
+    return {"ok": False, "error": (text or "failed")[:300] if err else
+            "no score in the reviewer's answer" if parse is parse_review else "no verdicts in the reviewer's answer"}
 
 
-def seat_claude(prompt: str, cwd: str, chat_id: int, slot) -> dict:
+def seat_claude(prompt: str, cwd: str, chat_id: int, slot, parse=parse_review) -> dict:
     try:
         text, _sid, _cost, err = runner.run_blocking(
             chat_id, prompt, cwd=cwd, timeout=SEAT_TIMEOUT, skip_pack=True,
             permission_mode="plan", new_session=True, account_slot=slot)
-        return _result(text, err)
+        return _result(text, err, parse)
     except Exception as e:  # noqa: BLE001 - a seat never raises into the round
         return {"ok": False, "error": str(e)}
 
@@ -445,14 +538,14 @@ def _ask(agent: str, acct: str) -> "dict | None":
     return {"permission_mode": mode, "must": ("permission_mode",)} if mode else None
 
 
-def seat_agent(agent: str, acct: str, prompt: str, cwd: str, timeout: float = SEAT_TIMEOUT) -> dict:
+def seat_agent(agent: str, acct: str, prompt: str, cwd: str, timeout: float = SEAT_TIMEOUT, parse=parse_review) -> dict:
     try:
-        return _seat_agent(agent, acct, prompt, cwd, timeout)
+        return _seat_agent(agent, acct, prompt, cwd, timeout, parse)
     except Exception as e:  # noqa: BLE001 - a seat never raises into the round
         return {"ok": False, "error": str(e)}
 
 
-def _seat_agent(agent: str, acct: str, prompt: str, cwd: str, timeout: float) -> dict:
+def _seat_agent(agent: str, acct: str, prompt: str, cwd: str, timeout: float, parse=parse_review) -> dict:
     p, opts = acp_agents.preset(agent), _ask(agent, acct)
     if opts is None:
         return {"ok": False, "error": f"{p['label']} has no read-only mode yet: run TEST on it in Settings", "out": True}
@@ -486,7 +579,7 @@ def _seat_agent(agent: str, acct: str, prompt: str, cwd: str, timeout: float) ->
         done.set()
     if cut:
         return {"ok": False, "error": "timed out"}
-    r = _result(job.error_msg if job.status != "done" else job.result, job.status != "done")
+    r = _result(job.error_msg if job.status != "done" else job.result, job.status != "done", parse)
     # The prompt never went (its mode wouldn't take hold, no login, no start): it sat out, it didn't fail a read.
     return r if r["ok"] else dict(r, out=not getattr(job.turn, "sid", None))
 
@@ -553,7 +646,23 @@ def seats_for(session: dict, s: dict) -> dict:
         if agent != "claude" and project not in s["projects"].get(agent, []):
             why = "this project isn't on its list"
         out[key] = dict(_seat("out" if why else "on", error=why), agent=agent, label=label)
+    if s.get("cross_family") and session:
+        return _other_family(out, profiles.effective(session)["agent"])
     return out
+
+
+def family(agent: str) -> str:
+    return _FAMILY.get(agent, agent)
+
+
+def _other_family(seats: dict, author: str) -> dict:
+    """While a reviewer of another model family is on, those of the author's sit out."""
+    mine = family(author)
+    if not any(v["state"] == "on" and family(v["agent"]) != mine for v in seats.values()):
+        return seats
+    why = f"same model family as the author ({mine}): another reads"
+    return {k: dict(v, state="out", error=why) if v["state"] == "on" and family(v["agent"]) == mine else v
+            for k, v in seats.items()}
 
 
 def candidates(on: list) -> list:
@@ -652,7 +761,7 @@ def _fix(sid: str, c: dict, text: str = "", sent: "list | None" = None) -> None:
     after_turn. Under _lock. "fixing" is saved before the enqueue, so
     after_turn's unlocked first look sees it even for a turn that ends at once."""
     c.update(status="fixing", reason="", item=None, boot=_BOOT, at=time.time(),
-             sent=[i for i, _ in _todo(c["rounds"][-1])] if sent is None else sent)
+             sent=[i for i, _ in _todo(c["rounds"][-1], c)] if sent is None else sent)
     store.set_council(sid, c)
     try:
         c["item"] = _enqueue(sid, text or fix_prompt(c))
@@ -675,6 +784,7 @@ def start(session: dict, cwd: str) -> dict:
     s, now = settings(), time.time()
     c = {"status": "reviewing", "round": 1, "rounds": [], "boot": _BOOT, "cwd": cwd,
          "bar": s["bar"], "max_rounds": s["max_rounds"], "stop_early": s["stop_early"],
+         "gate": "severity" if s["severity_gate"] else "score", "refute": s["refute"], "post": s["post_review"],
          "dismissed": [], "item": None, "since": now, "at": now, "seats": _seats(session, s)}
     with _lock:
         if _busy(_settle(sid)):
@@ -712,12 +822,12 @@ def _told(c: dict) -> tuple:
     return settled, [f"{_at(f)} · {f['title']} — {f['answer']}" for f in last if f["state"] == "answered"]
 
 
-def _sit(on: list, prompt: str, cwd: str, session: dict) -> dict:
+def _sit(on: list, prompt: str, cwd: str, session: dict, parse=parse_review) -> dict:
     """Every seat at once, against one deadline: one still reading at it timed out."""
     def read(key):
         agent, _, acct = key.partition(":")
-        return (seat_claude(prompt, cwd, session.get("chat_id"), int(acct)) if agent == "claude"
-                else seat_agent(agent, acct, prompt, cwd))
+        return (seat_claude(prompt, cwd, session.get("chat_id"), int(acct), parse=parse) if agent == "claude"
+                else seat_agent(agent, acct, prompt, cwd, parse=parse))
     got = {}
     ts = [threading.Thread(target=lambda k=k: got.update({k: read(k)}), daemon=True) for k in on]
     for t in ts:
@@ -726,6 +836,18 @@ def _sit(on: list, prompt: str, cwd: str, session: dict) -> dict:
     for t in ts:
         t.join(max(0.0, end - time.monotonic()))
     return {k: got.get(k) or {"ok": False, "error": "timed out"} for k in on}
+
+
+def refute(found: list, got: dict) -> None:
+    """Mark each finding the refute reads threw out (f["refuted"] = why). `got` is
+    each seat's read; a seat judges the findings it didn't raise, or all when it
+    raised each one, and a finding goes when more than half of its judges refute it."""
+    ok = [k for k, r in got.items() if r.get("ok")]
+    for n, f in enumerate(found, 1):
+        said = [v for v in (got[k]["verdicts"].get(n) for k in [k for k in ok if k not in f["by"]] or ok) if v]
+        no = [v for v in said if not v["holds"]]
+        if said and 2 * len(no) > len(said):
+            f["refuted"] = no[0]["why"] or "refuted"
 
 
 def _round(sid: str) -> None:
@@ -752,6 +874,10 @@ def _round(sid: str) -> None:
             why = next((v["error"] for v in seats.values() if v["error"]), "")
             return _land(sid, key, seats=seats, stop=f"no reviewer answered: {why}" if why else "no reviewer is switched on")
         findings = merge({k: got[k] for k in ran})
+        live = [f for f in findings if not _gone(f, c["dismissed"])]
+        if c.get("refute") and live:
+            _land(sid, key, seats=seats, phase="refuting")
+            refute(live, _sit(ran, refute_prompt(m, live), c["cwd"], session, parse_verdicts))
         with _lock:
             c = _mine(sid, key)
             if not c:
@@ -762,9 +888,9 @@ def _round(sid: str) -> None:
             c["rounds"].append({"n": key[1], "score": round(sum(got[k]["score"] for k in ran) / len(ran), 1),
                                 "blocking": len(blocking(findings, ran, c["dismissed"])),
                                 "seats": seats, "findings": findings, "at": time.time()})
-            c["seats"] = seats
+            c["seats"], c["phase"] = seats, ""
             v = decide(c)
-            if v == "fixing" and not _todo(c["rounds"][-1]):
+            if v == "fixing" and not _todo(c["rounds"][-1], c):
                 _stop(c, "under the bar, but they listed nothing to fix")     # never an empty fix prompt
             elif v == "fixing":
                 _fix(sid, c)
@@ -850,7 +976,7 @@ def _act(sid: str, action: str, key: str) -> tuple:
         if _busy(c):
             raise ValueError("busy")
         blocked = _blocks(c, last) if last else []
-        tips = [f for f in last["findings"] if f not in blocked and not f.get("dismissed")] if last else []
+        tips = [f for f in last["findings"] if f not in blocked and not f.get("dismissed") and not f.get("refuted")] if last else []
         if not tips:
             raise ValueError("nothing")
         _enqueue(sid, "\n".join(["[council advice]"] + [_line(n, f, len(_ran(last))) for n, f in enumerate(tips, 1)]))
@@ -859,7 +985,7 @@ def _act(sid: str, action: str, key: str) -> tuple:
         raise ValueError("action")
     elif action == "more":
         c["max_rounds"] += 2
-        if last and _todo(last):
+        if last and _todo(last, c):
             _fix(sid, c)            # its findings were never sent: send them, then read again
         else:
             c.update(status="reviewing", reason="", round=c["round"] + 1, boot=_BOOT)
@@ -874,7 +1000,7 @@ def _act(sid: str, action: str, key: str) -> tuple:
                 if _gone(f, c["dismissed"]):
                     f["dismissed"] = True
             last["blocking"] = len(_blocks(c, last))
-            if last["score"] >= c["bar"] and not last["blocking"]:
+            if passes(c, last):
                 c.update(status="passed", reason="")
                 then = "tell"
         else:
@@ -918,7 +1044,7 @@ def ledger(c: dict) -> dict:
             if any(same(f, g) for g in seen):
                 continue
             seen.append(f)
-            k = ("answered" if f.get("dismissed") or f["state"] == "answered" else "fixed" if f["state"] == "fixed"
+            k = ("answered" if f.get("dismissed") or f.get("refuted") or f["state"] == "answered" else "fixed" if f["state"] == "fixed"
                  else "to_fix" if r is rs[-1] else None)
             if k:
                 out[k].append(dict(f, round=r["n"], blocking=f in blocked))
@@ -937,11 +1063,13 @@ def brief(sid: str, cwd: "str | None" = None, full: bool = False) -> dict:
                "max_rounds": c["max_rounds"], "bar": c["bar"], "score": last["score"] if last else None,
                "rounds": [{"n": r["n"], "score": r["score"], "blocking": r["blocking"], "ran": _ran(r)} for r in rs],
                "seats": c["seats"], "stuck": _stuck(c), **ledger(c),
-               "advice_sent": bool(c.get("advice_sent")),
+               "advice_sent": bool(c.get("advice_sent")), "gate": "severity" if _sev_gate(c) else "score",
+               "phase": c.get("phase") or "", "posted": c.get("posted"),
                "elapsed": int((time.time() if _busy(c) else c["at"]) - c["since"])}
     else:
         s = settings()
         out = {"status": "idle", "reason": "", "round": 0, "max_rounds": s["max_rounds"], "bar": s["bar"],
+               "gate": "severity" if s["severity_gate"] else "score", "phase": "", "posted": None,
                "score": None, "rounds": [], "stuck": None, "to_fix": [], "fixed": [], "answered": [],
                "advice_sent": False, "elapsed": 0, "seats": seats_for(store.get_session(sid) or {}, s)}
     if full and cwd:
@@ -974,6 +1102,11 @@ def _ended(sid: str, c: dict, wake: bool = True) -> None:
                            kind="council_stopped", sid=sid, body=c["reason"], meta={"score": score})
     except Exception as e:  # noqa: BLE001 - the verdict stands either way
         print(f"[council] notice failed: {e}", file=sys.stderr)
+    if c.get("post"):
+        try:
+            post_review(sid, c)
+        except Exception as e:  # noqa: BLE001 - the verdict stands either way
+            print(f"[council] review post failed: {e}", file=sys.stderr)
     if passed:
         try:
             from . import tickets  # local import: tickets reaches back here (start_review)
@@ -988,3 +1121,99 @@ def _ended(sid: str, c: dict, wake: bool = True) -> None:
                                                  texts=[], elapsed=int(time.time() - c["since"])))
     except Exception as e:  # noqa: BLE001
         print(f"[council] wake failed: {e}", file=sys.stderr)
+
+
+# --- the verdict as a GitHub review ----------------------------------------
+
+def _name(seat: dict) -> str:
+    agent = seat.get("agent") or ""
+    return agent.capitalize() + (f" ({seat['label']})" if seat.get("label") else "")
+
+
+def review_body(c: dict) -> tuple:
+    """(event, body, inline) for the run's last round: blocking findings inline
+    and listed, everything else folded into one <details>."""
+    last = c["rounds"][-1]
+    blocked = _blocks(c, last)
+    rest = [f for f in last["findings"] if f not in blocked and not f.get("dismissed") and not f.get("refuted")]
+    refuted = [f for f in last["findings"] if f.get("refuted")]
+    ran = [_name(c["seats"].get(k) or last["seats"][k]) for k in _ran(last)]
+    rounds = f"{len(c['rounds'])} round{'s' * (len(c['rounds']) != 1)}"
+    head = (f"**Council: passed** · {last['score']:.1f} · {rounds}" if c.get("status") == "passed"
+            else f"**Council: needs work** · {last['score']:.1f} · {rounds} · {c.get('reason') or ''}".rstrip(" ·"))
+    item = lambda f: f"- **{f['sev'].upper()}** `{_at(f)}` {f['title']}" + (f" — {f['why']}" if f.get("why") else "")
+    out = [head, ""]
+    if blocked:
+        out += [f"### Blocking (P0/P1) · {len(blocked)}", *map(item, blocked), ""]
+    if rest:
+        out += [f"<details><summary>Advisory · {len(rest)}</summary>", "", *map(item, rest), "", "</details>", ""]
+    if not blocked and not rest:
+        out += ["Nothing left to raise.", ""]
+    out.append(f"<sub>Reviewed by {', '.join(ran) or 'no one'}"
+               + (f" · {len(refuted)} finding{'s' * (len(refuted) != 1)} refuted before posting" if refuted else "")
+               + " · posted by the Mystical council</sub>")
+    inline = [{"path": f["file"], "line": f["line"], "side": "RIGHT", "body": item(f)[2:]}
+              for f in blocked if f["file"] and f["line"]]
+    return ("REQUEST_CHANGES" if blocked else "COMMENT"), "\n".join(out), inline
+
+
+def _gh_post(slug: str, number: int, payload: dict) -> "tuple[int, str, str]":
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+        json.dump(payload, fh)
+    try:
+        return github._run("gh", "api", "-X", "POST", f"repos/{slug}/pulls/{number}/reviews",
+                           "--input", fh.name, timeout=30)
+    finally:
+        os.unlink(fh.name)
+
+
+def post_review(sid: str, c: dict) -> "dict | None":
+    """Post the run's verdict on the branch's open PR, once per verdict. What
+    happened lands on the run as `posted` ({url} or {error}); None when there was
+    nothing to post to (no round, your stop, no GitHub remote, no open PR)."""
+    if not c.get("rounds") or c.get("reason") == "you stopped it" or not _ran(c["rounds"][-1]):
+        return None
+    mark = [c.get("since"), len(c["rounds"]), c.get("status")]
+    if (c.get("posted") or {}).get("mark") == mark:
+        return None
+    cwd = c["cwd"]
+    branch = git.current_branch(cwd)
+    slug = github.remote_slug(cwd) if branch and branch != git.default_branch(cwd) else None
+    if not slug or re.fullmatch(r"#?\+?\d+", branch):    # gh reads "59" as PR 59 (prstatus._slug_for)
+        return None
+    rc, out, _ = github._run("gh", "pr", "view", "-R", slug, "--json", "number,state,headRefOid,url", "--", branch, timeout=20)
+    try:
+        pr = json.loads(out) if rc == 0 else None
+    except ValueError:
+        pr = None
+    if not pr or pr.get("state") != "OPEN":
+        return None
+    event, body, inline = review_body(c)
+    rc, head, _ = git._run(cwd, "rev-parse", "HEAD")
+    head = head.strip() if rc == 0 else ""
+    if head != pr.get("headRefOid"):
+        inline = []         # the lines read are not the PR's: no inline comment could land right
+        body += f"\n<sub>Read at local {head[:7] or '?'}; the PR's head is {str(pr.get('headRefOid'))[:7]}.</sub>"
+    tries = [(event, inline), ("COMMENT", inline), ("COMMENT", [])]
+    err = ""
+    for ev, com in [t for i, t in enumerate(tries) if t not in tries[:i]]:
+        payload = {"event": ev, "body": body, **({"commit_id": head, "comments": com} if com else {})}
+        rc, out, e = _gh_post(slug, pr["number"], payload)
+        if rc == 0:
+            try:
+                url = json.loads(out).get("html_url") or pr.get("url")
+            except ValueError:
+                url = pr.get("url")
+            res = {"mark": mark, "url": url, "event": ev, "number": pr["number"]}
+            break
+        err = (e or out).strip()[:300]
+    else:
+        res = {"mark": mark, "error": err or "gh failed", "number": pr["number"]}
+    with _lock:
+        cur = store.get_council(sid)
+        if cur and cur.get("since") == c.get("since"):
+            cur["posted"] = res
+            store.set_council(sid, cur)
+    c["posted"] = res
+    return res
