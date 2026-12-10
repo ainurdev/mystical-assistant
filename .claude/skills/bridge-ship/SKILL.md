@@ -152,7 +152,7 @@ For frontend changes, look at the pixels — see the **bridge-eyes** skill.
 
 ## Order of operations
 
-1. `python3 -m pytest tests/ -q` — green before you restart anything.
+1. `PATH=$HOME/.cache/mystical-test-venv/bin:$PATH python3 -m pytest tests/ -q` — green before you restart anything.
 2. Commit.
 3. Merged on master: tell the user to press ⟳ (above). Only when shipping it yourself:
 4. `mystical build` if any `web/` or `site/` source changed.
