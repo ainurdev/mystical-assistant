@@ -25,6 +25,7 @@ app's web dir. Tests and docs need nothing.
 
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -100,11 +101,42 @@ def _build(name: str, web: str) -> tuple[bool, str]:
                                    capture_output=True, text=True, timeout=300)
                 if p.returncode != 0:
                     return False, "npm install failed:\n" + (p.stdout + p.stderr).strip()[-2000:]
-            p = subprocess.run(["npm", "run", "build"], cwd=web,
-                               capture_output=True, text=True, timeout=300)
+            # Into dist.next, swapped in only once whole: vite empties its outDir
+            # first, so a build killed by the timeout on a busy machine (load 40,
+            # 7 min, 2026-12-11) left dist/ empty and the app on "waiting for the
+            # bridge" until someone rebuilt by hand.
+            fresh = os.path.join(web, _NEXT)
+            shutil.rmtree(fresh, ignore_errors=True)
+            p = subprocess.run(["npm", "run", "build", "--", "--outDir", _NEXT, "--emptyOutDir"],
+                               cwd=web, capture_output=True, text=True, timeout=_BUILD_TIMEOUT)
+            if p.returncode == 0 and not _swap_in(web, fresh):
+                return False, "the build finished but wrote no bundle; the running one stays"
+            shutil.rmtree(fresh, ignore_errors=True)
     except (OSError, subprocess.TimeoutExpired) as e:
+        shutil.rmtree(os.path.join(web, _NEXT), ignore_errors=True)
         return False, str(e)
     return p.returncode == 0, (p.stdout + p.stderr).strip()[-2000:]
+
+
+_NEXT = "dist.next"
+# A cold build took 7 min under load (2026-12-11); the old 5 failed it. dist/
+# stays served meanwhile, so waiting longer costs nothing but the wait.
+_BUILD_TIMEOUT = 1200
+
+
+def _swap_in(web: str, fresh: str) -> bool:
+    """Make the finished build dist/: two renames, so the server is never left
+    without a bundle for longer than between them. No index.html in it: nothing
+    moves, and False."""
+    if not os.path.isfile(os.path.join(fresh, "index.html")):
+        return False
+    dist, old = os.path.join(web, "dist"), os.path.join(web, "dist.old")
+    shutil.rmtree(old, ignore_errors=True)
+    if os.path.isdir(dist):
+        os.rename(dist, old)
+    os.rename(fresh, dist)
+    shutil.rmtree(old, ignore_errors=True)
+    return True
 
 
 def update() -> tuple[bool, str, bool]:

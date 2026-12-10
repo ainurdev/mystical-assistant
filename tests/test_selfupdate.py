@@ -235,7 +235,11 @@ def _npm(code=0, err=""):
     ran = []
 
     def run(argv, **kw):
-        ran.append(argv[1:])
+        ran.append(argv[1:3])
+        if argv[1:3] == ["run", "build"] and code == 0:      # vite writes its bundle
+            out = os.path.join(kw["cwd"], argv[argv.index("--outDir") + 1])
+            os.makedirs(out, exist_ok=True)
+            open(os.path.join(out, "index.html"), "w").close()
         return subprocess.CompletedProcess(argv, code, "", err)
     return ran, run
 
@@ -401,3 +405,30 @@ def test_a_restart_reads_env_again(tmp_path, monkeypatch):
             os.environ["EXTRA"]) == ("/new/home", "0", "a b", "x")
     dotenv.load(str(tmp_path / "missing"))     # no .env: nothing changes
     assert os.environ["BASE_PATH"] == "/new/home"
+
+
+def test_a_build_cut_off_keeps_the_running_bundle(monkeypatch):
+    """vite empties its outDir before it writes: a go-live build the timeout killed
+    on a busy machine (load 40, 7 min, 2026-12-11) left dist/ empty, and the app
+    sat on "waiting for the bridge". It builds beside dist/ now."""
+    web = _web()
+    dist = os.path.join(web, "dist")
+    os.makedirs(dist)
+    open(os.path.join(dist, "index.html"), "w").write("running")
+
+    def slow(argv, **kw):
+        if argv[1:3] == ["run", "build"]:
+            os.makedirs(os.path.join(kw["cwd"], "dist.next"), exist_ok=True)   # emptied, half written
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    monkeypatch.setattr(selfupdate.subprocess, "run", slow)
+    ok, _ = selfupdate._build("dashboard", web)
+    assert ok is False
+    assert open(os.path.join(dist, "index.html")).read() == "running"
+    assert not os.path.exists(os.path.join(web, "dist.next"))
+
+    ran, run = _npm()
+    monkeypatch.setattr(selfupdate.subprocess, "run", run)
+    assert selfupdate._build("dashboard", web)[0] is True
+    assert open(os.path.join(dist, "index.html")).read() == "", "the new bundle swapped in"
+    assert sorted(os.listdir(web)) == ["dist", "node_modules", "package-lock.json"]
