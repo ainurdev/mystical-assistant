@@ -3709,15 +3709,15 @@ export function App() {
   // (chipWindow), printed as a number only once it runs low.
   const usageWin = chipWindow(loginWindows(spender));
 
-  // PROJECT's tile (lib/projectpane projectTile): what needs you, the tasks that wait on you
-  // (bridge/worklist.py groups them; one whose chat asks you something counts too) and the
-  // branches ready to land, each named in its tooltip.
+  // PROJECT's tile (lib/projectpane projectTile): the tasks that wait on you (bridge/worklist.py
+  // groups them; one whose chat asks you something counts too). Branches ready to land show on
+  // the overview's Branches row, not here.
   const workQ = useQuery({ ...main.worklist({ session: sessionId ?? "", project: "" }), refetchInterval: 4000, enabled: multiOn && !!sessionId });
   const workItems = (workQ.data as { items?: { group: string; sessions?: string[] }[] } | undefined)?.items;
   const askingNow = useNeeds();
   const workNeeds = multiOn && sessionId && !workQ.isError
     ? (workItems ?? []).filter((i) => i.group === "needs" || askingNow.some((a) => i.sessions?.includes(a.subject))).length : 0;
-  const projectTileNow = projectTile(workNeeds, landCount);
+  const projectTileNow = projectTile(workNeeds);
 
   // The chat's code-like words, for the composer to complete. Only on a new turn or a finished one:
   // a streamed chunk doesn't change what's worth offering.

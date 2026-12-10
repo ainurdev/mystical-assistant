@@ -24,12 +24,12 @@ export function railTarget(id: string): { tab: string; page?: ProjectPage } {
   return id in TOOK_IN ? { tab: "project", page: TOOK_IN[id] } : { tab: id };
 }
 
-/** The tile's badge and tooltip: what needs you, each count named. */
-export function projectTile(needs: number, land: number): { badge: string | null; hint?: string } {
-  const parts = [needs ? `${needs} ${needs === 1 ? "task needs" : "tasks need"} you` : "",
-    land ? `${land} ${land === 1 ? "branch" : "branches"} ready to land` : ""].filter(Boolean);
-  const n = needs + land;
-  return { badge: n ? (n > 99 ? "99+" : String(n)) : null, hint: parts.join(" · ") || undefined };
+/** The tile's badge and tooltip: the tasks that need you, and nothing else. Branches ready to land
+ *  show on the overview's Branches row only: a bare number on the tile, standing for branches,
+ *  read as noise (2026-12-11). */
+export function projectTile(needs: number): { badge: string | null; hint?: string } {
+  return { badge: needs ? (needs > 99 ? "99+" : String(needs)) : null,
+    hint: needs ? `${needs} ${needs === 1 ? "task needs" : "tasks need"} you` : undefined };
 }
 
 const words = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean);

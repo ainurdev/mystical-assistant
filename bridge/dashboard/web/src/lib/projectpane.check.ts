@@ -17,9 +17,9 @@ ok(railTarget("branches").page === "branches" && railTarget("views").page === "v
 ok(railTarget("git").tab === "git" && railTarget("git").page === undefined, "a tab that stayed is itself");
 ok(toPage("docs") === "docs" && toPage("bogus") === "" && toPage(3) === "", "a stored page that isn't one is the overview");
 
-ok(projectTile(0, 0).badge === null && projectTile(0, 0).hint === undefined, "nothing needs you: a calm tile");
-ok(projectTile(2, 1).badge === "3" && projectTile(2, 1).hint === "2 tasks need you · 1 branch ready to land", "the tooltip names each count");
-ok(projectTile(1, 0).hint === "1 task needs you", "one task, said in the singular");
+ok(projectTile(0).badge === null && projectTile(0).hint === undefined, "nothing needs you: a calm tile");
+ok(projectTile(2).badge === "2" && projectTile(2).hint === "2 tasks need you", "the tile counts the tasks that need you");
+ok(projectTile(1).hint === "1 task needs you", "one task, said in the singular");
 
 // ---- a plan of 142 steps
 const st = (i: number, status: PlanStep["status"], phase?: string): PlanStep =>

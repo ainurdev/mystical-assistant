@@ -897,8 +897,8 @@ export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpen
                   <span>{led.base}</span><ChevronDown size={10} strokeWidth={2.6} />
                 </button>
                 {led.behind > 0 && <>
-                  <em>moved {led.behind}</em>
-                  <button type="button" className="gl-b q" disabled={busy} title={`Merge ${led.ref} into ${branchName} (a merge commit, never a rebase)`} onClick={() => void updateBase()}>Update</button>
+                  <em title={`${led.base} has ${led.behind} ${led.behind === 1 ? "commit" : "commits"} this branch doesn't`}>{led.behind} new {led.behind === 1 ? "commit" : "commits"}</em>
+                  <button type="button" className="gl-b q" disabled={busy} title={`Merge ${led.ref} into ${branchName} so this branch has them too (a merge commit, never a rebase)`} onClick={() => void updateBase()}>Merge in</button>
                 </>}
               </>)}
               <button type="button" className="gs-graph" aria-expanded={grOpen} onClick={() => setGrOpen((v) => !v)}>
