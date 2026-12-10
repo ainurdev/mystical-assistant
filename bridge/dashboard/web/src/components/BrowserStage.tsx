@@ -117,10 +117,26 @@ export const BrowserStage = forwardRef<BrowserHandle, {
     const r = box.current?.getBoundingClientRect();
     return { w: Math.round(r?.width || 1280), h: Math.round(r?.height || 800), dpr: Math.min(window.devicePixelRatio || 1, 2) };
   };
-  const place = () => {
-    const r = box.current?.getBoundingClientRect();
-    return r ? { x: r.left, y: r.top, w: r.width, h: r.height } : { x: 0, y: 0, w: 0, h: 0 };
+  // A native view is drawn over the whole window, so it is told only the part of the stage a
+  // user can see: clipped by every scrolling or clipping ancestor and the window, and null when
+  // the stage is hidden (a tab in the background, display: none) or clipped away.
+  const place = (): { x: number; y: number; w: number; h: number } | null => {
+    const el = box.current;
+    if (!el || !el.isConnected) return null;
+    const vis = (el as HTMLElement & { checkVisibility?: (o?: Record<string, boolean>) => boolean }).checkVisibility;
+    if (vis && !vis.call(el, { visibilityProperty: true, opacityProperty: true })) return null;
+    const r = el.getBoundingClientRect();
+    let [l, t, rr, b] = [r.left, r.top, r.right, r.bottom];
+    for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX === "visible" && cs.overflowY === "visible" && cs.clipPath === "none" && cs.contain.indexOf("paint") < 0) continue;
+      const q = p.getBoundingClientRect();
+      l = Math.max(l, q.left); t = Math.max(t, q.top); rr = Math.min(rr, q.right); b = Math.min(b, q.bottom);
+    }
+    l = Math.max(l, 0); t = Math.max(t, 0); rr = Math.min(rr, window.innerWidth); b = Math.min(b, window.innerHeight);
+    return rr - l >= 2 && b - t >= 2 ? { x: l, y: t, w: rr - l, h: b - t } : null;
   };
+  const seen = useRef(true);
 
   // ---- native view ------------------------------------------------------------------------
   // The design tools need the document, which a script injected at document start runs before.
@@ -129,8 +145,10 @@ export const BrowserStage = forwardRef<BrowserHandle, {
     if (shown.current || !setup.current || !shell()) return;
     shown.current = true;
     try {
-      await ask("attach", { view: session, profile: setup.current.profile, url: stRef.current.url || latest.current.url, rect: place(), script: pageScript() });
-      if (covered.current) await ask("visible", { view: session, on: false });
+      const r = place();
+      seen.current = !!r;
+      await ask("attach", { view: session, profile: setup.current.profile, url: stRef.current.url || latest.current.url, rect: r ?? { x: 0, y: 0, w: 1, h: 1 }, script: pageScript() });
+      if (covered.current || !r) await ask("visible", { view: session, on: false });
       send({ t: "attached", on: true });
       update({ nativeShown: true });
     } catch (e) {
@@ -169,8 +187,13 @@ export const BrowserStage = forwardRef<BrowserHandle, {
     let raf = 0;
     const tick = () => {
       const r = place();
-      const k = `${r.x},${r.y},${r.w},${r.h}`;
-      if (k !== last) { last = k; void ask("rect", { view: session, rect: r }).catch(() => undefined); }
+      if (!r) {
+        if (seen.current) { seen.current = false; void ask("visible", { view: session, on: false }).catch(() => undefined); }
+      } else {
+        const k = `${r.x},${r.y},${r.w},${r.h}`;
+        if (k !== last) { last = k; void ask("rect", { view: session, rect: r }).catch(() => undefined); }
+        if (!seen.current) { seen.current = true; if (!covered.current) void ask("visible", { view: session, on: true }).catch(() => undefined); }
+      }
       raf = window.setTimeout(tick, 120) as unknown as number;
     };
     tick();
@@ -279,7 +302,7 @@ export const BrowserStage = forwardRef<BrowserHandle, {
     clear: (which) => send({ t: "clear", which }),
     cover: (on) => {
       covered.current = on;
-      if (shown.current) void ask("visible", { view: session, on: !on }).catch(() => undefined);
+      if (shown.current) void ask("visible", { view: session, on: !on && seen.current }).catch(() => undefined);
     },
   }), [session]);
 
