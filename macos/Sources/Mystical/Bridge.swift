@@ -24,6 +24,12 @@ final class Bridge {
     private(set) var turns: [String: String]?
     /// Consecutive failed polls — one blip (a restart's first second) is not "down".
     private(set) var misses = 0
+    /// Polls missed in a row before the bridge counts as down. A bridge that is
+    /// only slow (load 40+ on 2026-12-11 made /local/running take 1-8 s) must
+    /// not swap the dashboard for the waiting screen; a stopped one refuses at
+    /// once, so three misses is ~9 s.
+    static let downAfter = 3
+    private var polling = false
     var onChange: (() -> Void)?
 
     private var timer: Timer?
@@ -38,7 +44,7 @@ final class Bridge {
 
     var launcher: String { (repo as NSString).appendingPathComponent("bin/mystical") }
     var repoMissing: Bool { !FileManager.default.isExecutableFile(atPath: launcher) }
-    var up: Bool { misses == 0 && status?.answering == true }
+    var up: Bool { misses < Bridge.downAfter && status?.answering == true }
 
     func start() {
         Task { await refreshStatus(); await poll() }
@@ -60,9 +66,13 @@ final class Bridge {
     }
 
     private func poll() async {
+        // A slow poll outlives the 3 s timer: never stack them.
+        guard !polling else { return }
+        polling = true
+        defer { polling = false }
         let port = status?.dashboard?.port ?? 8790
         var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/local/running")!)
-        req.timeoutInterval = 2.5
+        req.timeoutInterval = 10
         let wasUp = up
         if let (data, resp) = try? await URLSession.shared.data(for: req),
            (resp as? HTTPURLResponse)?.statusCode == 200,
