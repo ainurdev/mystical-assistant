@@ -323,6 +323,18 @@ function VideoLightbox({ src, name, title, strip, clip, onClose }: { src: string
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  // Unload on close: WebKit can keep a closed viewer's <video>, and a GPU-process restart reloads it,
+  // so autoplay ran again, out loud with the sound you turned on and nothing on screen to stop it.
+  useEffect(() => {
+    const v = vid.current;
+    return () => {
+      if (!v || v.isConnected) return;   // still on the page: StrictMode's dev rehearsal, not a close
+      v.pause();
+      v.removeAttribute("src");
+      v.load();
+    };
+  }, []);
+
   const seek = (t: number) => {
     const v = vid.current;
     if (!v) return;
