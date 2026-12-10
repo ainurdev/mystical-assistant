@@ -8,13 +8,13 @@ def test_parse_review_reads_the_last_json_block():
     t = 'Looks fine.\n```json\n{"score": 3}\n```\nFinal:\n```json\n{"score": 7.46, "summary": "one race", "findings": [{"sev": "must", "file": "bridge/git.py", "line": 584, "title": "push() hides exit 1"}]}\n```'
     r = council.parse_review(t)
     assert r["score"] == 7.5 and r["summary"] == "one race"
-    assert r["findings"] == [{"sev": "must", "file": "bridge/git.py", "line": 584, "title": "push() hides exit 1"}]
+    assert r["findings"] == [{"sev": "must", "file": "bridge/git.py", "line": 584, "title": "push() hides exit 1", "why": ""}]
 
 def test_parse_review_rejects_junk_and_bad_scores():
     assert council.parse_review("no json here") is None
     assert council.parse_review('{"score": 14}') is None
     r = council.parse_review('{"score": 8, "findings": [{"sev": "huge", "file": "a.py", "line": "x", "title": "t"}, {"sev": "nit", "file": "b.py"}]}')
-    assert r["findings"] == [{"sev": "should", "file": "a.py", "line": None, "title": "t"}]
+    assert r["findings"] == [{"sev": "should", "file": "a.py", "line": None, "title": "t", "why": ""}]
 
 def test_merge_joins_near_lines_and_keeps_the_higher_severity():
     by = {"claude": {"score": 7, "findings": [{"sev": "must", "file": "git.py", "line": 584, "title": "A"}]},
@@ -279,7 +279,7 @@ def test_seats_for(monkeypatch):
             ("kimi", ""): {"signed_in": False}, ("gemini", "a_g"): {"signed_in": True}}
     _bench(monkeypatch, opts)
     on = ["claude:1", "claude:2", "claude:3", "claude:4", "codex:", "kimi:", "opencode:", "gemini:a_g"]
-    s = dict(council.DEFAULTS, reviewers=on, projects={a: ["p"] for a in ("codex", "kimi", "opencode", "gemini")})
+    s = dict(council.DEFAULTS, cross_family=False, reviewers=on, projects={a: ["p"] for a in ("codex", "kimi", "opencode", "gemini")})
     got = council.seats_for({"project": "p"}, s)
     assert got["claude:2"]["error"].startswith("out of usage · back at ")
     got["claude:2"]["error"] = "out of usage"
@@ -426,7 +426,8 @@ def rig(monkeypatch):
     r = SimpleNamespace(queued=[], items=[{"id": "item-1", "status": "done", "job_id": None}], removed=[],
                         kinds=[], woke=[], mat=_MAT, claude=[], codex=[])
     monkeypatch.setattr(council, "_spawn", lambda fn, *a: fn(*a))
-    monkeypatch.setattr(council, "settings", lambda: dict(council.DEFAULTS))
+    # The loop as it was before R2; the R2 tests turn each switch on.
+    monkeypatch.setattr(council, "settings", lambda: dict(council.DEFAULTS, refute=False, severity_gate=False, post_review=False))
     monkeypatch.setattr(queue_manager, "enqueue", lambda sid, **kw: r.queued.append(kw) or "item-1")
     monkeypatch.setattr(queue_manager, "snapshot", lambda sid: {"items": list(r.items)})
     monkeypatch.setattr(queue_manager, "remove", lambda sid, iid: r.removed.append(iid))
@@ -476,7 +477,7 @@ def test_each_account_reviews_and_more_than_half_must_agree(rig, monkeypatch):
     answered, a must-fix blocks at 2 of 3, and the one that sat out keeps its reason."""
     monkeypatch.setattr(council, "seats_for", lambda session, s: _on("claude:1", "claude:2", "codex:", kimi_="out of usage"))
     said, slots = {1: _said(7.0, ("must", "a.py", 1), ("must", "b.py", 5)), 2: _said(8.0, ("must", "a.py", 2))}, []
-    monkeypatch.setattr(council, "seat_claude", lambda prompt, cwd, chat, slot: slots.append(slot) or said[slot])
+    monkeypatch.setattr(council, "seat_claude", lambda prompt, cwd, chat, slot, **k: slots.append(slot) or said[slot])
     rig.codex = [_said(9.0)]
     b = council.start(rig.session, "/tmp")
     assert sorted(slots) == [1, 2]                                    # each login reads on its own account
@@ -890,3 +891,167 @@ def test_an_objection_anywhere_in_the_fix_turn_is_recorded(rig):
     council.after_turn(_job(rig, "j1", result=texts[-1], texts=texts))
     f = council.get(rig.sid)["rounds"][0]["findings"]
     assert [(x["state"], x["answer"]) for x in f] == [("answered", "not a bug, see runner.py:271"), ("fixed", "")]
+
+
+# --- R2: another model, find then refute, P0/P1 gate, post as a review -------
+import json
+
+
+def test_another_family_reads_while_one_is_on():
+    seats = _on("claude:1", "claude:2", "codex:")
+    got = council._other_family(seats, "claude")
+    assert [k for k, v in got.items() if v["state"] == "on"] == ["codex:"]
+    assert got["claude:1"]["error"] == "same model family as the author (Anthropic): another reads"
+    assert council._other_family(_on("claude:1"), "claude") == _on("claude:1")      # none other on: Claude reads
+    assert council._other_family(_on("claude:1", codex_="not signed in"), "claude")["claude:1"]["state"] == "on"
+    assert [k for k, v in council._other_family(seats, "codex").items() if v["state"] == "on"] == ["claude:1", "claude:2"]
+
+
+def test_parse_verdicts():
+    t = 'thinking {"verdicts": []}\n```json\n{"verdicts": [{"n": 1, "holds": false, "why": "guarded at L3"}, {"n": 2, "holds": "yes"}, {"n": true, "holds": true}, 7]}\n```'
+    assert council.parse_verdicts(t) == {"verdicts": {1: {"holds": False, "why": "guarded at L3"}}}
+    assert council.parse_verdicts('{"score": 8}') is None
+    assert council._result("nope", False, council.parse_verdicts)["error"] == "no verdicts in the reviewer's answer"
+
+
+def _v(*holds):
+    return {"ok": True, "verdicts": {n: {"holds": h, "why": f"why {n}"} for n, h in enumerate(holds, 1) if h is not None}}
+
+
+def test_a_finding_is_judged_by_the_seats_that_did_not_raise_it():
+    a = {"by": ["claude:1"]}                        # judged by codex alone
+    b = {"by": ["claude:1", "codex:"]}              # raised by both: both judge, 1 of 2 refuting keeps it
+    c = {"by": ["codex:"]}                          # claude says nothing on it: no judge, it stands
+    council.refute([a, b, c], {"claude:1": _v(True, False, None), "codex:": _v(False, True, False),
+                               "kimi:": {"ok": False, "error": "timed out"}})
+    assert a["refuted"] == "why 1" and "refuted" not in b and "refuted" not in c
+
+
+def _r2(monkeypatch, **kw):
+    monkeypatch.setattr(council, "settings", lambda: dict(council.DEFAULTS, **kw))
+
+
+def test_a_refuted_must_fix_does_not_block_and_the_run_passes(rig, monkeypatch):
+    _r2(monkeypatch)
+    rig.claude = [_said(6.0, ("must", "x.py", 5)), _v(False)]
+    rig.codex = [_said(6.5, ("must", "x.py", 5)), _v(False)]
+    b = council.start(rig.session, "/tmp")
+    assert b["status"] == "passed" and b["gate"] == "severity" and not rig.queued      # a 6.3 passes: nothing P0/P1 left
+    assert [(f["id"], f["refuted"]) for f in b["answered"]] == [("x.py:5", "why 1")] and b["to_fix"] == []
+
+
+def test_under_the_severity_gate_only_blocking_findings_go_to_the_fix_turn(rig, monkeypatch):
+    _r2(monkeypatch)
+    rig.claude = [_said(6.0, ("must", "x.py", 5), ("should", "y.py", 9)), _v(True, True)]
+    rig.codex = [_said(7.0, ("must", "x.py", 5)), _v(True, True)]
+    b = council.start(rig.session, "/tmp")
+    assert b["status"] == "fixing"
+    p = rig.queued[0]["prompt"]
+    assert "MUST · x.py:5" in p and "y.py" not in p
+    assert store.get_council(rig.sid)["sent"] == [0]
+
+
+def test_no_refute_read_when_there_is_nothing_to_refute(rig, monkeypatch):
+    _r2(monkeypatch)
+    rig.claude, rig.codex = [_said(9.0)], [_said(8.0)]      # a second read would pop an empty list
+    assert council.start(rig.session, "/tmp")["status"] == "passed"
+
+
+def test_a_refute_read_that_fails_leaves_the_findings_standing(rig, monkeypatch):
+    _r2(monkeypatch)
+    rig.claude = [_said(6.0, ("must", "x.py", 5)), {"ok": False, "error": "timed out"}]
+    rig.codex = [_said(6.5, ("must", "x.py", 5)), {"ok": False, "error": "no verdicts in the reviewer's answer"}]
+    assert council.start(rig.session, "/tmp")["status"] == "fixing"
+
+
+def test_severity_gate_decides_on_blocking_not_score():
+    base = {"bar": 9.0, "max_rounds": 3, "stop_early": True, "gate": "severity"}
+    r = lambda s, b=0: {"score": s, "blocking": b}
+    assert council.decide({**base, "round": 1, "rounds": [r(5.0)]}) == "passed"
+    assert council.decide({**base, "round": 2, "rounds": [r(5.0, 2), r(4.0, 1)]}) == "fixing"     # fewer blocking: progress
+    assert council.decide({**base, "round": 2, "rounds": [r(5.0, 1), r(8.0, 1)]}) == "stopped:stalled"
+
+
+def _run_for_review(status="stopped", reason="it used all 5 rounds"):
+    f = lambda sev, file, line, **kw: {"id": f"{file}:{line}", "sev": sev, "file": file, "line": line, "title": f"{sev} here",
+                                        "why": "on empty input", "by": ["codex:"], "state": "open", "answer": "", **kw}
+    seats = {"codex:": {"state": "done", "agent": "codex", "label": ""}, "claude:1": {"state": "out", "agent": "claude", "label": ""}}
+    return {"status": status, "reason": reason, "since": 1.0, "cwd": "/repo", "dismissed": [], "seats": seats, "bar": 9.0,
+            "gate": "severity", "rounds": [{"n": 1, "score": 6.0, "seats": seats, "findings": [
+                f("must", "a.py", 3), f("should", "b.py", 7), f("must", "c.py", 1, refuted="handled in caller")]}]}
+
+
+def test_review_body_blocks_on_p0_p1_and_folds_the_rest():
+    ev, body, inline = council.review_body(_run_for_review())
+    assert ev == "REQUEST_CHANGES"
+    assert "### Blocking (P0/P1) · 1\n- **MUST** `a.py:3` must here — on empty input" in body
+    assert "<details><summary>Advisory · 1</summary>" in body and "c.py" not in body
+    assert "1 finding refuted before posting" in body and "Reviewed by Codex" in body
+    assert inline == [{"path": "a.py", "line": 3, "side": "RIGHT", "body": "**MUST** `a.py:3` must here — on empty input"}]
+    c = _run_for_review("passed", "")
+    c["rounds"][0]["findings"] = c["rounds"][0]["findings"][1:]
+    ev, body, inline = council.review_body(c)
+    assert ev == "COMMENT" and body.startswith("**Council: passed** · 6.0 · 1 round") and inline == []
+
+
+@pytest.fixture
+def gh(monkeypatch):
+    """gh answers: an open PR on branch feat/x whose head is the local HEAD; a post
+    succeeds unless `refuse` names its event (with inline comments: "inline")."""
+    r = SimpleNamespace(posts=[], refuse=set(), head="abc123")
+    monkeypatch.setattr(council.git, "current_branch", lambda cwd: "feat/x")
+    monkeypatch.setattr(council.git, "default_branch", lambda cwd: "master")
+    monkeypatch.setattr(council.git, "_run", lambda cwd, *a, **k: (0, "abc123\n", ""))
+    monkeypatch.setattr(council.github, "remote_slug", lambda cwd: "o/r")
+
+    def run(*a, **k):
+        assert a[:3] == ("gh", "pr", "view")
+        return 0, json.dumps({"number": 7, "state": "OPEN", "headRefOid": r.head, "url": "u/7"}), ""
+    monkeypatch.setattr(council.github, "_run", run)
+
+    def post(slug, n, payload):
+        r.posts.append(payload)
+        if payload["event"] in r.refuse or ("inline" in r.refuse and payload.get("comments")):
+            return 1, "", "HTTP 422: Can not request changes on your own pull request"
+        return 0, json.dumps({"html_url": "u/7#review-1"}), ""
+    monkeypatch.setattr(council, "_gh_post", post)
+    return r
+
+
+def test_post_review_steps_down_to_a_comment_on_your_own_pr_and_posts_once(gh):
+    store_sid = store.create_session(556, "/counciltest", origin="dashboard")["id"]
+    c = _run_for_review()
+    store.set_council(store_sid, c)
+    gh.refuse = {"REQUEST_CHANGES"}
+    res = council.post_review(store_sid, c)
+    assert [p["event"] for p in gh.posts] == ["REQUEST_CHANGES", "COMMENT"]
+    assert gh.posts[1]["comments"][0]["path"] == "a.py" and gh.posts[1]["commit_id"] == "abc123"
+    assert res["url"] == "u/7#review-1" and store.get_council(store_sid)["posted"]["event"] == "COMMENT"
+    assert council.post_review(store_sid, c) is None and len(gh.posts) == 2        # the same verdict: once
+
+
+def test_post_review_drops_inline_comments_that_cannot_land(gh):
+    gh.refuse = {"REQUEST_CHANGES", "inline"}
+    res = council.post_review("nosuch", _run_for_review())
+    assert [(p["event"], bool(p.get("comments"))) for p in gh.posts] == [
+        ("REQUEST_CHANGES", True), ("COMMENT", True), ("COMMENT", False)] and res["event"] == "COMMENT"
+    gh.posts.clear()
+    gh.head = "def456"          # the PR's head isn't what was read: no inline at all
+    c = _run_for_review(reason="round 2 didn't raise the score")
+    council.post_review("nosuch", c)
+    assert all("comments" not in p for p in gh.posts) and "the PR's head is def456" in gh.posts[0]["body"]
+
+
+def test_post_review_posts_nothing_when_you_stopped_it_or_there_is_no_pr(gh, monkeypatch):
+    assert council.post_review("nosuch", _run_for_review(reason="you stopped it")) is None
+    monkeypatch.setattr(council.git, "current_branch", lambda cwd: "master")
+    assert council.post_review("nosuch", _run_for_review()) is None and gh.posts == []
+
+
+def test_a_run_that_ends_posts_its_review_when_the_switch_is_on(rig, monkeypatch):
+    _r2(monkeypatch, post_review=True)
+    got = []
+    monkeypatch.setattr(council, "post_review", lambda sid, c: got.append(c["status"]))
+    rig.claude, rig.codex = [_said(9.0)], [_said(8.0)]
+    council.start(rig.session, "/tmp")
+    assert got == ["passed"]

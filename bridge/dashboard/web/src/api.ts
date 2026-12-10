@@ -2075,6 +2075,10 @@ export interface CouncilFinding {
   answer: string;
   blocking?: boolean;
   dismissed?: boolean;
+  /** The concrete case that breaks, as the reviewer gave it. */
+  why?: string;
+  /** A refute read threw it out: what it checked. Out of blocking, fixes and advice. */
+  refuted?: string;
   /** The round it stands at, in the brief's lists. */
   round?: number;
 }
@@ -2109,6 +2113,12 @@ export interface CouncilBrief {
   /** The session said no, or you sided with it (dismissed). */
   answered: CouncilFinding[];
   advice_sent: boolean;
+  /** "severity": a pass is no P0/P1 (must) left, the score only shown; "score": the bar gates. */
+  gate?: "severity" | "score";
+  /** "refuting" while the seats try to refute the round's findings. */
+  phase?: string;
+  /** The verdict posted on the branch's PR as a GitHub review, or why it couldn't be. */
+  posted?: { url?: string; event?: string; number: number; error?: string } | null;
   elapsed: number;
   material?: { commits: string[][]; files: number; add: number; del: number } | null;
 }
@@ -2116,6 +2126,14 @@ export interface CouncilSettings {
   bar: number;
   max_rounds: number;
   stop_early: boolean;
+  /** While a reviewer of another model family is on, ones of the author's sit out. */
+  cross_family: boolean;
+  /** Each finding must survive a refute read before it counts. */
+  refute: boolean;
+  /** Only P0/P1 (must) findings block; the bar no longer gates. */
+  severity_gate: boolean;
+  /** Post the verdict on the branch's open PR as a GitHub review. */
+  post_review: boolean;
   /** Who reviews: "claude:<slot>", "<agent>:<account id>", "<agent>:" for its machine login. */
   reviewers: string[];
   /** The projects each outside agent may read; Claude logins read every one. */
