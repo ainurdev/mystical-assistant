@@ -718,6 +718,15 @@ class Handler(BaseHTTPRequestHandler):
                 "dev_port": config.PREVIEW_PORT,
                 "permission_mode": config.MINIAPP_PERMISSION_MODE,
                 "models": models.get_models()})
+        if path == "/local/paths":
+            # NEW PROJECT's path field (bridge/pathhints.py): ?mode=suggest for an
+            # empty field, else ?q=<typed>&kind=folder|clone.
+            from bridge import pathhints
+            if qs.get("mode", [""])[0] == "suggest":
+                dirs = [d for k in store.projects_by_recency(chat) if (d := _project_dir(k))]
+                return self._json(pathhints.suggest(dirs))
+            kind = "clone" if qs.get("kind", [""])[0] == "clone" else "folder"
+            return self._json(pathhints.complete(qs.get("q", [""])[0][:4096], kind))
         if path == "/local/projects":
             relp = (qs.get("dir", [""])[0] or "").strip()
             cur = config.BASE_PATH if relp in ("", "/") else os.path.realpath(
