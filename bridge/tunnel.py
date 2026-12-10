@@ -34,6 +34,12 @@ def _cf_env() -> dict:
     return {k: v for k, v in os.environ.items() if not k.startswith("TUNNEL_")}
 
 
+def _protocol() -> list:
+    """The client's --protocol flag (config.CLOUDFLARED_PROTOCOL), none for its own default."""
+    p = config.CLOUDFLARED_PROTOCOL
+    return ["--protocol", p] if p and p != "auto" else []
+
+
 def _spawn_tunnel(port: int):
     """Start the tunnel client, return (proc, url) or (None, None) on failure.
 
@@ -42,7 +48,7 @@ def _spawn_tunnel(port: int):
     """
     try:
         proc = subprocess.Popen(
-            [config.CLOUDFLARED_BIN, "tunnel", "--url", f"http://localhost:{port}"],
+            [config.CLOUDFLARED_BIN, "tunnel", *_protocol(), "--url", f"http://localhost:{port}"],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
             env=_cf_env())
     except FileNotFoundError:
@@ -51,22 +57,29 @@ def _spawn_tunnel(port: int):
     # wait with an Event (mirrors _spawn_named). A blocking readline() here would
     # ignore the deadline until the client prints, so a silent or hung client
     # would wedge startup instead of falling through.
-    found = {"url": None}
+    # Ready means both: the client printed its hostname AND registered a connection
+    # to the edge. The hostname comes first, from an HTTPS call; with the edge
+    # unreachable (UDP dropped, QUIC) it still comes, and handing it out put a dead
+    # address on Telegram's panel button (2026-12-10).
+    found = {"url": None, "up": False}
     ready = threading.Event()
 
     def _watch():
         assert proc.stdout is not None
         for line in proc.stdout:
-            m = _TRYCF_RE.search(line)
-            if m and not ready.is_set():
-                found["url"] = m.group(0)
-                ready.set()
-        ready.set()   # stdout closed (process exited) without a URL — unblock
+            if not ready.is_set():
+                if m := _TRYCF_RE.search(line):
+                    found["url"] = found["url"] or m.group(0)
+                if _REGISTERED_RE.search(line):
+                    found["up"] = True
+                if found["url"] and found["up"]:
+                    ready.set()
+        ready.set()   # stdout closed (process exited) before it was up — unblock
 
     threading.Thread(target=_watch, daemon=True).start()
-    ready.wait(timeout=30)
+    ready.wait(timeout=45)
     url = found["url"]
-    if not url:
+    if not (url and found["up"]) or proc.poll() is not None:
         proc.terminate()
         return None, None
     return proc, url
@@ -119,7 +132,7 @@ def _spawn_named(port: int):
     cfg = _write_config(port)
     try:
         proc = subprocess.Popen(
-            [config.CLOUDFLARED_BIN, "tunnel", "--config", cfg, "run"],
+            [config.CLOUDFLARED_BIN, "tunnel", *_protocol(), "--config", cfg, "run"],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
             env=_cf_env())
     except FileNotFoundError:
