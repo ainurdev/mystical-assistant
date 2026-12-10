@@ -10,6 +10,15 @@ Three kinds, one row shape:
     so plainly instead of pretending to know more. No Kimi sub-agent has been seen in
     use yet (none in 37 real turns), so this is built from the folder layout alone.
 
+A chat whose turns run on a paired node (bridge/node_run.py; another machine's chat
+listed here, bridge/node_mirror.py, too) has its agents on that machine, under its own
+session there: Claude's files, its helpers and its runs are all there, and here it has
+no Claude session at all. trees() asks each such node once per read for all its chats
+(its own /local/tree, through node_client), with a short timeout so a slow or offline
+machine costs the sidebar its rows, never the read, and puts this machine's chat id back
+on what comes home. A helper there is a session this machine doesn't have, so its row
+can't open here: it comes back flat, saying so.
+
 Sorting and the three-row fold are the client's: it holds the user's sort, and the
 order changes as often as the status does. Read per poll, so nothing here starts a
 process, and a Claude session's scan is agents.py's own, memoized by file stamp.
@@ -18,12 +27,15 @@ process, and a Claude session's scan is agents.py's own, memoized by file stamp.
 import glob
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 from bridge import agents, handoff, profiles, rules, store
 
 _KIMI_HOME = "~/.kimi-code"
 _RECENT_S = 120
 MAX_IDS = 40
+# A node's answer has this long: the sidebar polls every 3 s and waits on the slowest.
+_NODE_TIMEOUT = 3
 
 
 def _member_row(m: dict) -> dict:
@@ -140,14 +152,63 @@ def tree(chat: dict) -> list:
     return rows
 
 
+def _on_node(s: dict) -> "tuple[str, str] | None":
+    """(node, its session there) for a chat whose turns run on a paired node."""
+    from bridge import node_run
+    nid = node_run.current(s)
+    rsid = node_run.meta(s)["remote"].get(nid) if nid else None
+    return (nid, str(rsid)) if nid and rsid else None
+
+
+def _from_node(rows: list, local: str, there: str) -> list:
+    """A node's rows for its session `there`, as rows of this machine's chat `local`."""
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        r = dict(r)
+        if r.get("kind") == "member":
+            # Its helper is a session on that machine only: nothing here to open.
+            r.update(detail=False, session_id=None)
+        elif r.get("session_id") == there:
+            r["session_id"] = local
+        r["key"] = f"{local}:node:{r.get('key')}"
+        out.append(r)
+    return out
+
+
+def _node_trees(node: str, pairs: list) -> dict:
+    """{local id: rows} for these (local id, id there) chats on `node`, or {} when it won't say."""
+    from bridge import node_client
+    try:
+        if not node_client.online(node):
+            return {}
+        got = node_client.api(node, "GET", "/local/tree", timeout=_NODE_TIMEOUT,
+                              query="ids=" + ",".join(there for _, there in pairs)).get("trees") or {}
+    except Exception as e:  # noqa: BLE001 - offline, refused, an older bridge: no rows
+        print(f"[agent_tree] node {node[:8]}: {e!r}", file=sys.stderr)
+        return {}
+    return {local: _from_node(got.get(there) or [], local, there) for local, there in pairs}
+
+
 def trees(ids: list, chat_id: int) -> dict:
     """chat id -> rows, for the chats a sidebar shows. Only chats with something to list."""
     out = {}
+    remote: "dict[str, list]" = {}
     for sid in ids[:MAX_IDS]:
         s = store.get_session(sid)
         if not s or s["chat_id"] != chat_id or s.get("parent_session"):
             continue
         rows = tree(s)
+        at = _on_node(s)
+        if at:
+            remote.setdefault(at[0], []).append((sid, at[1]))
         if rows:
             out[sid] = rows
+    if remote:
+        with ThreadPoolExecutor(max_workers=min(4, len(remote))) as pool:
+            for got in pool.map(lambda kv: _node_trees(*kv), remote.items()):
+                for sid, rows in got.items():
+                    if rows:
+                        out[sid] = out.get(sid, []) + rows
     return out

@@ -63,6 +63,7 @@ _WORK = [
     (
         "GET",
         r"(files|complete|git|github)(/.*)?|sessions(/.*)?|terminals|servers|logs|shell"
+        r"|tree|agents(/activity)?"
         r"|sync/(status|snapshot|bundle|part|manifest|blob|patch)",
     ),
     (
