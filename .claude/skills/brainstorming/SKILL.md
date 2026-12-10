@@ -100,7 +100,8 @@ your path and complete them in order.
 6. **Write design doc** — save to `docs/superpowers/specs/<topic>-design.md` and commit
 7. **Spec self-review** — quick inline check for placeholders, contradictions, ambiguity, scope (see below)
 8. **User reviews written spec** — ask user to review the spec file before proceeding
-9. **Transition to implementation** — invoke writing-plans skill to create implementation plan
+9. **Goldfish review** — invoke the spec-goldfish skill: two fresh doc-only reviewers, fix what you can, ask what you can't
+10. **Transition to implementation** — invoke writing-plans skill to create implementation plan
 
 ## Process Flow
 
@@ -121,6 +122,7 @@ digraph brainstorming {
     "Write design doc" [shape=box];
     "Spec self-review\n(fix inline)" [shape=box];
     "User reviews spec?" [shape=diamond];
+    "Goldfish review\n(spec-goldfish)" [shape=box];
     "Invoke writing-plans skill" [shape=doublecircle];
     "Hidden complexity? Upgrade path" [shape=box];
 
@@ -142,12 +144,13 @@ digraph brainstorming {
     "Write design doc" -> "Spec self-review\n(fix inline)";
     "Spec self-review\n(fix inline)" -> "User reviews spec?";
     "User reviews spec?" -> "Write design doc" [label="changes requested"];
-    "User reviews spec?" -> "Invoke writing-plans skill" [label="approved"];
+    "User reviews spec?" -> "Goldfish review\n(spec-goldfish)" [label="approved"];
+    "Goldfish review\n(spec-goldfish)" -> "Invoke writing-plans skill";
 }
 ```
 
 **Terminal states are path-bound.** Architectural: the ONLY skill you
-invoke after brainstorming is writing-plans — never frontend-design,
+invoke after brainstorming is spec-goldfish, then writing-plans — never frontend-design,
 mcp-builder, or any other implementation skill. Bounded: after
 approval, implementation proceeds directly through the normal
 development workflow; no plan document. Spike: the terminal state is a
@@ -225,10 +228,15 @@ After the spec review loop passes, ask the user to review the written spec befor
 
 Wait for the user's response. If they request changes, make them and re-run the spec review loop. Only proceed once the user approves.
 
+**Goldfish Review:**
+Once the user approves the spec, invoke the spec-goldfish skill. Two fresh
+reviewers read only the spec file and find what the conversation filled in for
+you. Fix the spec with what you can settle; ask the user what you can't.
+
 **Implementation:**
 
 - Invoke the writing-plans skill to create a detailed implementation plan
-- Do NOT invoke any other skill. writing-plans is the next step.
+- Do NOT invoke any other skill. spec-goldfish, then writing-plans, are the next steps.
 
 ## Visual Companion
 
