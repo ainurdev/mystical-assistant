@@ -418,7 +418,9 @@ export function Terminal({
               ? <span className="ma-crumb-p">· <ProjectTile project={spunFrom.project} />{projectName(spunFrom.project)}</span> : null}
           </button>
           {(spunFrom.sibs?.length ?? 0) > 1 && spunFrom.at != null && spunFrom.at >= 0 && (
-            <span className="ma-spin-sib" role="group" aria-label="Spin-offs from the same chat">
+            // Every open spin-off of the source, across projects: a sidebar head counts only its own project's.
+            <span className="ma-spin-sib" role="group" aria-label="Spin-offs from the same chat"
+                  title={`${spunFrom.sibs!.length} open spin-offs from ${spunFrom.title}, across every project`}>
               <button type="button" aria-label="Previous spin-off" disabled={spunFrom.at === 0}
                       onClick={() => openAgentSession(spunFrom.sibs![spunFrom.at! - 1])}>‹</button>
               <span>{spunFrom.at + 1} of {spunFrom.sibs!.length}</span>
