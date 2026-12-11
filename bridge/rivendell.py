@@ -658,6 +658,9 @@ class Worker:
             headers={
                 "Authorization": f"Bearer {self.token}",
                 "Content-Type": "application/json",
+                # This bridge runs a job made from a client's words locked down (ADR 0009):
+                # Rivendell hands such a job to no bridge that doesn't say so.
+                "X-Mystical-Locked-Runs": "1",
                 **(headers or {}),
             },
             method="POST" if payload is not None else "GET",
@@ -1744,7 +1747,7 @@ class Worker:
             ok, text = self._wait_job(job, self.inst.get("impl_timeout", 10800))
             if ok:
                 ok, text, extra = self._after_implementation(
-                    job.store_session_id, workdir, text, untrusted, resp.get("fixRounds"))
+                    job.store_session_id, workdir, text, untrusted, resp.get("fixRounds"), slug)
         finally:
             self._untrack(request_id)
         print(f"rivendell[{self.name}]: implementation {request_id} "
@@ -1752,23 +1755,27 @@ class Worker:
         self._post_result("implementation-requests", request_id, ok, text, **({"extra": extra} if extra else {}))
 
     def _after_implementation(self, sid: str, workdir: str, text: str, locked: bool,
-                              cap: "int | None") -> tuple:
+                              cap: "int | None", repo: "str | None" = None) -> tuple:
         """After a run that went well: publish a locked run's branch, then watch
         the pull request's checks and give the session at most `cap` fix rounds
         (rivendell_fixes). -> (ok, text, extra), `extra` the result's fixRounds and
         needsPerson. `cap` None is a Rivendell that predates fix rounds: nothing is
-        watched and nothing extra is sent."""
+        watched and nothing extra is sent. The pull request watched is the one the
+        bridge opened for a locked run, else the first the answer names in `repo`
+        (the job's repository): never another one the agent's text points at."""
         timeout = self.inst.get("impl_timeout", 10800)
+        opened = None
         if locked:
-            ok, where = rivendell_fixes.publish(workdir, self._session_title(sid), text + _LOCKED_PR_NOTE)
+            ok, opened = rivendell_fixes.publish(workdir, self._session_title(sid), text + _LOCKED_PR_NOTE)
             if not ok:
-                return False, where, {}
-            if where not in text:
-                text = f"{text}\n\nPull request: {where}"
+                return False, opened, {}
+            branch = rivendell_fixes.current_branch(workdir)
+            if opened not in text:
+                text = f"{text}\n\nPull request: {opened}"
         if cap is None:
             return True, text, {}
         from bridge import github               # local import: subprocess-heavy
-        pr = github.pr_ref(text)
+        pr = {"url": opened} if opened else rivendell_fixes.pr_in(text, repo)
         if pr is None:
             return True, text, {"fixRounds": 0}  # no pull request named: nothing to watch
         rounds, stale = 0, None
@@ -1785,8 +1792,12 @@ class Worker:
             if rounds >= cap:
                 return False, rivendell_fixes.needs_person(rounds, pr["url"], evidence), \
                     {"fixRounds": rounds, "needsPerson": True}
-            rounds += 1
             stale = github.pr_status(pr["url"])[0]
+            if stale is None:                    # a fix's new head couldn't be told from this one
+                return False, rivendell_fixes.needs_person(
+                    rounds, pr["url"], f"GitHub would not say which commit the pull request is at.\n\n{evidence}"), \
+                    {"fixRounds": rounds, "needsPerson": True}
+            rounds += 1
             print(f"rivendell[{self.name}]: {pr['url']} checks failed, fix round {rounds} of {cap}")
             job = self._start_run(rivendell_fixes.fix_prompt(rounds, cap, pr["url"], evidence, locked),
                                   workdir, hang_timeout=timeout, locked=locked, session_id=sid)
@@ -1797,9 +1808,10 @@ class Worker:
                     {"fixRounds": rounds, "needsPerson": True}
             text = f"{text}\n\nFix round {rounds}: {out}"
             if locked:
-                ok, where = rivendell_fixes.publish(workdir, self._session_title(sid), "")
+                ok, where = rivendell_fixes.publish(workdir, self._session_title(sid), "", branch=branch)
                 if not ok:
-                    return False, where, {"fixRounds": rounds}
+                    return False, rivendell_fixes.needs_person(rounds, pr["url"], where), \
+                        {"fixRounds": rounds, "needsPerson": True}
 
     @staticmethod
     def _session_title(sid: str) -> str:
@@ -1919,7 +1931,8 @@ class Worker:
             ok, text = self._wait_queue(sid, ref, self.inst.get("impl_timeout", 10800))
             extra: dict = {}
             if ok:
-                ok, text, extra = self._after_implementation(sid, workdir, text, False, resp.get("fixRounds"))
+                ok, text, extra = self._after_implementation(sid, workdir, text, False, resp.get("fixRounds"),
+                                                             resp.get("repositoryFullName"))
         finally:
             self._untrack(request_id)
         if ok is None:

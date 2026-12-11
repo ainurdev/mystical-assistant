@@ -133,21 +133,28 @@ now.
 Why, and what was weighed: [ADR 0009](adr/0009-jobs-on-a-clients-words-run-locked-down.md).
 
 **Locked runs.** When Rivendell's claim says `untrusted` (a task of the job was
-made from a client's comment), the run goes through the runner's `locked` mode:
-permission mode `dontAsk` with its tools allowed by name, Claude Code's sandbox
-with no network (`failIfUnavailable`, so no sandbox means no run), no WebFetch or
-WebSearch, no MCP servers, no packs or hooks, and an env with only PATH, HOME, the
-locale and what `claude` needs to run on its login. Credential folders (`~/.ssh`,
-`~/.aws`, `~/.config/gh`…) are closed to its shell and its Read tool. The prompt
+made from a client's comment), the run goes through the runner's `locked` mode,
+and every later turn of that session does too (`start_streaming_job` reads the
+session's `untrusted` mark). `locked_settings(cwd)` gives it permission mode
+`dontAsk` with Read and Edit allowed only inside the checkout, Claude Code's
+sandbox with no network (`failIfUnavailable`, so no sandbox means no run) whose
+shell reads nothing in home or BASE_PATH but the checkout, git's config,
+Mystical's commit hooks and the toolchain folders, no WebFetch or WebSearch, no
+MCP servers, packs or hooks of any kind, and `_locked_env`: PATH, HOME, the locale
+and what `claude` needs to run on its profile. Every `.env*` in the checkout,
+credential folders and the bridge's own state are closed to both. The prompt
 tells it to commit on a feature branch and not push; then
-`rivendell_fixes.publish` pushes that branch and opens the pull request, unless
-the branch adds an ignored file or one named like a secret.
+`rivendell_fixes.publish` pushes that branch as a new one on GitHub and opens the
+pull request (see ADR 0009 for what it refuses). Every call the bridge makes to
+Rivendell sends `X-Mystical-Locked-Runs: 1`; without it Rivendell refuses an
+untrusted job.
 
 **Fix rounds.** With `fixRounds` on the claim, `Worker._after_implementation`
 waits for the pull request's checks (`rivendell_fixes.wait_checks`, every 30 s,
 up to the instance's `ci_wait`, 1800 s by default). Red, it resumes the same
 session with `gh pr checks` and the failed steps' log tail, at most `fixRounds`
-times. Still red, the result is FAILED with `needsPerson: true`, `fixRounds` and
-that evidence as its `error`. No checks within two minutes, or none named, ends
-the job as it is.
+times. The pull request watched is the one the bridge opened, or the first the
+answer names in the job's own repository. Still red, the result is FAILED with `needsPerson: true`, `fixRounds` and
+that evidence as its `error`. No checks within five minutes, or no pull request
+named, ends the job as it is.
 

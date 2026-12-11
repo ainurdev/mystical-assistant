@@ -411,36 +411,106 @@ def _one_settings(cmd: list[str]) -> list[str]:
 
 _LOCKED_DENIED_TOOLS = ("WebFetch", "WebSearch")
 LOCKED_ON_AGENT = "A locked-down run needs Claude Code's sandbox, and this session runs another agent."
+# Credentials, other sessions' transcripts and the bridge's own state (Rivendell tokens, bridge.db).
+# The shell is denied all of home anyway; these stay denied even where _LOCKED_HOME_READS opens one up.
 _SECRET_PATHS = ("~/.ssh", "~/.aws", "~/.config/gh", "~/.config/gcloud", "~/.docker", "~/.kube",
-                 "~/.gnupg", "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.git-credentials")
-LOCKED_SETTINGS = {
-    "sandbox": {
-        "enabled": True,
-        "failIfUnavailable": True,          # no sandbox on this machine: the run fails, never runs open
-        "autoAllowBashIfSandboxed": True,
-        "allowUnsandboxedCommands": False,  # no dangerouslyDisableSandbox way out
-        "network": {"allowedDomains": []},
-        "filesystem": {"denyRead": list(_SECRET_PATHS)},
-    },
-    "permissions": {
-        "allow": ["Bash", "Edit", "Write", "MultiEdit", "Read", "Glob", "Grep", "NotebookEdit",
-                  "TodoWrite", "Task"],
-        # The Read tool runs outside the sandbox: the same paths, closed to it too.
-        "deny": [f"Read({p}/**)" for p in _SECRET_PATHS] + list(_LOCKED_DENIED_TOOLS),
-    },
-}
-# What a locked run's env keeps: the shell's basics, and what claude itself needs to
-# run on the right login (accounts.env_for, _run_env). Everything else (tokens, keys,
-# the bridge's own settings) stays out of reach of the commands it runs.
+                 "~/.gnupg", "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.git-credentials", "~/.claude.json",
+                 "~/.claude", "~/.mystical/accounts", "~/.bridge_state",
+                 # Logins kept inside the toolchain folders _LOCKED_HOME_READS opens.
+                 "~/.config/git/credentials", "~/.gradle/gradle.properties", "~/.m2/settings.xml",
+                 "~/.m2/settings-security.xml", "~/.cargo/credentials", "~/.cargo/credentials.toml",
+                 "~/.gem/credentials", "~/.bundle/config", "~/.yarnrc", "~/.yarnrc.yml")
+# What the sandboxed shell may still read in home: git's config and Mystical's commit hooks
+# (bridge/gitlevel.py), and the toolchains and caches tests run from. Only the ones that exist.
+_LOCKED_HOME_READS = ("~/.gitconfig", "~/.config/git", "~/.mystical/githooks", "~/.mystical/git-level.json",
+                      "~/.nvm", "~/.volta", "~/.bun", "~/.deno", "~/.cargo", "~/.rustup", "~/.pyenv",
+                      "~/.rbenv", "~/.asdf", "~/.local/bin", "~/.local/lib", "~/.cache", "~/Library/Caches",
+                      "~/Library/Python", "~/.npm", "~/.pnpm-store", "~/Library/pnpm", "~/.yarn", "~/.gradle",
+                      "~/.m2", "~/go", "~/.sdkman", "~/.dotnet", "~/.nuget", "~/.gem", "~/.bundle",
+                      "~/.cocoapods", "~/Library/Developer")
+
+
+def _abs_rule(path: str) -> str:
+    """A permission rule's path for an absolute path: Claude Code reads one leading
+    "/" as relative to the settings file, so an absolute one needs two."""
+    return "/" + path
+
+
+_ENV_WALK_SKIP = {".git", "node_modules", ".venv", "venv", "vendor", "Pods", "build", "dist", ".next", "target"}
+
+
+def _env_files(cwd: str, limit: int = 20000) -> list:
+    """The .env* files anywhere in the checkout (backend/.env too), skipping the
+    folders that only hold dependencies and builds; at most `limit` folders looked at."""
+    found, seen = [], 0
+    for root, dirs, files in os.walk(cwd):
+        dirs[:] = [d for d in dirs if d not in _ENV_WALK_SKIP]
+        found += [os.path.join(root, f) for f in files if f.startswith(".env")]
+        seen += 1
+        if seen >= limit:
+            break
+    return found
+
+
+def locked_settings(cwd: "str | None") -> dict:
+    """The --settings of a locked run in `cwd` (start_streaming_job's locked).
+
+    Two layers, because Claude Code's own tools run outside the sandbox. Its
+    Read, Edit and Write may touch only the checkout (dontAsk refuses the rest);
+    its shell runs in the sandbox, which may read nothing in home but
+    _LOCKED_HOME_READS and the checkout, and nothing in BASE_PATH but the checkout.
+    Both are kept off the checkout's own env files and off what the bridge's git
+    runs afterwards (hooks, config)."""
+    home = os.path.expanduser("~")
+    cwd = os.path.realpath(cwd) if cwd else None
+    secrets = [os.path.expanduser(p) for p in _SECRET_PATHS]
+    secrets.append(os.path.dirname(os.path.abspath(config.BRIDGE_DB)))
+    repo = os.path.realpath(_REPO_ROOT)
+    if not (cwd and (cwd == repo or cwd.startswith(repo + os.sep))):
+        secrets.append(repo)                           # its .env holds the bridge's tokens
+    envs = _env_files(cwd) if cwd else []
+    base = os.path.realpath(config.BASE_PATH) if config.BASE_PATH else None
+    shell_denied = sorted(set([home] + ([base] if base else []) + secrets + envs))
+    shell_allowed = sorted(set([os.path.expanduser(p) for p in _LOCKED_HOME_READS
+                                if os.path.exists(os.path.expanduser(p))] + ([cwd] if cwd else [])))
+    return {
+        "disableAllHooks": True,                # no user, project or plugin hook runs outside the sandbox
+        "sandbox": {
+            "enabled": True,
+            "failIfUnavailable": True,          # no sandbox on this machine: the run fails, never runs open
+            "autoAllowBashIfSandboxed": True,
+            "allowUnsandboxedCommands": False,  # no dangerouslyDisableSandbox way out
+            "network": {"allowedDomains": []},
+            "filesystem": {"denyRead": shell_denied, "allowRead": shell_allowed},
+        },
+        "permissions": {
+            # Edit rules cover every editing tool; Read rules cover Glob and Grep.
+            "allow": ["Bash", "Read(./**)", "Edit(./**)", "Glob", "Grep", "TodoWrite", "Task"],
+            "deny": [r for p in secrets + envs for r in (f"Read({_abs_rule(p)}/**)", f"Read({_abs_rule(p)})")]
+                    + ["Edit(.git/hooks/**)", "Edit(.git/config)",
+                       "Edit(.husky/**)", "Edit(.githooks/**)", "Edit(.claude/**)", "Edit(.mcp.json)",
+                       "Edit(CLAUDE.md)"]
+                    + list(_LOCKED_DENIED_TOOLS),
+        },
+    }
+
+
+# What a locked run's env keeps: the shell's basics, the login's profile (accounts.env_for)
+# and the switches _run_env sets, by name. Everything else (tokens, keys, the bridge's own
+# settings) stays out of reach of the commands it runs. That includes ANTHROPIC_API_KEY and
+# CLAUDE_CODE_OAUTH_TOKEN: a machine that signs claude in through them can't run a locked job
+# (it fails to sign in) rather than hand the shell its login. CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
+# would keep them from the shell only, but claude 2.1.341 then drops dontAsk for default,
+# which asks a person about a network request instead of refusing it.
 _LOCKED_ENV = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "LANG", "TZ",
-               "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"}
+               "CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "BASH_MAX_TIMEOUT_MS",
+               "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS",
+               "CLAUDE_CODE_RESUME_INTERRUPTED_TURN", "CLAUDE_CODE_QUESTION_PREVIEW_FORMAT"}
 
 
 def _locked_env(env: dict) -> dict:
-    """`env` cut down to _LOCKED_ENV, the locale's LC_* and Claude Code's own
-    CLAUDE_CODE_* switches (the ones _run_env sets for every run)."""
-    return {k: v for k, v in env.items()
-            if k in _LOCKED_ENV or k.startswith(("LC_", "CLAUDE_CODE_"))}
+    """`env` cut down to _LOCKED_ENV and the locale's LC_*."""
+    return {k: v for k, v in env.items() if k in _LOCKED_ENV or k.startswith("LC_")}
 
 
 # --- ponytail (per-run code-minimalism intensity) ----------------------------
@@ -738,7 +808,7 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
     """Build the `claude` argv.
 
     locked (start_streaming_job's locked) keeps the tools but drops everything a
-    skip_pack run drops besides them (packs, MCP, hooks), and adds LOCKED_SETTINGS:
+    skip_pack run drops besides them (packs, MCP, hooks), and adds locked_settings(cwd):
     Claude Code's sandbox with no network, and no web tools.
 
     interactive=True (Mini App chat) drives Claude over the stream-json control
@@ -863,7 +933,7 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
     if locked:
         # No MCP server at all, no web tools, and the sandbox (merged with the rest by _one_settings).
         cmd += ["--strict-mcp-config", "--disallowedTools", ",".join(_LOCKED_DENIED_TOOLS),
-                "--settings", json.dumps(LOCKED_SETTINGS)]
+                "--settings", json.dumps(locked_settings(cwd))]
     if skip_pack and not (permission_mode and not interactive):
         # Internal one-shots (titler/commit-msg) are pure text transforms
         # whose prompts embed untrusted conversation text. No tools and no
@@ -4016,7 +4086,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
     would run with tools, and its caller has already taken the failure.
 
     locked is for a prompt that carries untrusted text and needs tools (a Rivendell
-    job made from a client's comment): the tools in LOCKED_SETTINGS' allow list in
+    job made from a client's comment): the tools in locked_settings' allow list in
     permission mode dontAsk, inside Claude Code's sandbox with no network, no MCP,
     no packs or hooks, and an env with nothing but what the run needs (_locked_env).
     bypassPermissions is never used for it: under it the sandbox lets any network
@@ -4034,6 +4104,10 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
     session = _resolve_session(chat_id, project_dir, session_id=session_id,
                                permission_mode=permission_mode, origin=origin,
                                profile_id=profile_id)
+    if not skip_pack and (store.parse_job(session.get("job")) or {}).get("untrusted"):
+        # A Rivendell session on a client's words (bridge/rivendell.py marks it): every
+        # turn of it runs locked, whoever sends it, since its transcript holds that text.
+        locked = True
     end_bg_wait(session["id"])      # a turn waiting on background commands gives way
     if not state.acquire_run(session["id"], chat_id):
         return None

@@ -38,8 +38,12 @@ def test_a_locked_run_keeps_its_tools_inside_a_sandbox_with_no_network_or_mcp():
     sandbox = _settings(cmd)["sandbox"]
     assert sandbox["enabled"] and sandbox["failIfUnavailable"] and not sandbox["allowUnsandboxedCommands"]
     assert sandbox["network"]["allowedDomains"] == []
-    assert "~/.ssh" in sandbox["filesystem"]["denyRead"]
-    assert "Read(~/.ssh/**)" in _settings(cmd)["permissions"]["deny"]
+    home = os.path.expanduser("~")
+    assert f"{home}/.ssh" in sandbox["filesystem"]["denyRead"]
+    deny = _settings(cmd)["permissions"]["deny"]
+    assert f"Read(/{home}/.ssh/**)" in deny                    # an absolute rule needs "//"
+    assert "Edit(.git/hooks/**)" in deny and "Edit(.git/config)" in deny
+    assert _settings(cmd)["disableAllHooks"] is True
 
 
 def test_an_ordinary_run_gets_no_sandbox():
@@ -47,13 +51,66 @@ def test_an_ordinary_run_gets_no_sandbox():
     assert "sandbox" not in json.dumps(cmd) and "WebFetch" not in json.dumps(cmd)
 
 
+def test_a_locked_run_reads_and_writes_its_own_checkout_and_no_other(tmp_path, monkeypatch):
+    base = tmp_path / "base"
+    (base / "acme" / "app").mkdir(parents=True)
+    (base / "acme" / "app" / ".env").write_text("K=1")
+    monkeypatch.setattr(config, "BASE_PATH", str(base))
+    cwd = os.path.realpath(base / "acme" / "app")
+    s = runner.locked_settings(cwd)
+    fs = s["sandbox"]["filesystem"]
+    home = os.path.expanduser("~")
+    assert home in fs["denyRead"] and os.path.realpath(base) in fs["denyRead"]
+    assert cwd in fs["allowRead"] and f"{cwd}/.env" in fs["denyRead"]
+    assert os.path.realpath(runner._REPO_ROOT) in fs["denyRead"]   # the bridge's own .env and code
+    assert not any(p in fs["allowRead"] for p in (f"{home}/.ssh", f"{home}/.claude", home))
+    perms = s["permissions"]
+    assert "Read(./**)" in perms["allow"] and "Edit(./**)" in perms["allow"]
+    assert not {"Read", "Edit", "Write", "MultiEdit", "NotebookEdit"} & set(perms["allow"])   # never any path
+    assert f"Read(/{cwd}/.env)" in perms["deny"] and f"Read(/{home}/.claude.json)" in perms["deny"]
+    assert {"Edit(.claude/**)", "Edit(.mcp.json)", "Edit(CLAUDE.md)"} <= set(perms["deny"])
+
+
+def test_a_locked_run_cannot_read_an_env_file_deep_in_its_checkout(tmp_path, monkeypatch):
+    app = tmp_path / "base" / "app"
+    (app / "backend").mkdir(parents=True)
+    (app / "node_modules" / "x").mkdir(parents=True)
+    (app / "backend" / ".env.local").write_text("K=1")
+    (app / "node_modules" / "x" / ".env").write_text("not ours")
+    monkeypatch.setattr(config, "BASE_PATH", str(tmp_path / "base"))
+    s = runner.locked_settings(str(app))
+    nested = os.path.realpath(app / "backend" / ".env.local")
+    assert nested in s["sandbox"]["filesystem"]["denyRead"]
+    assert f"Read(/{nested})" in s["permissions"]["deny"]
+    home = os.path.expanduser("~")
+    assert f"{home}/.config/git/credentials" in s["sandbox"]["filesystem"]["denyRead"]
+
+
+def test_a_dashboard_turn_into_an_untrusted_session_runs_locked(monkeypatch):
+    s = store.create_session(555, "untrusted-turn", cwd="/tmp/u")
+    store.set_job(s["id"], {"untrusted": True})
+    seen = {}
+    monkeypatch.setattr(runner, "_finalize_run_context",
+                        lambda session, project_dir, permission_mode=None, origin=None:
+                        seen.setdefault("mode", permission_mode) and (_ for _ in ()).throw(RuntimeError("stop")))
+    try:
+        runner.start_streaming_job(555, "hi", [], project="/tmp/u", session_id=s["id"],
+                                   permission_mode="bypassPermissions")
+    except RuntimeError:
+        pass
+    finally:
+        runner.state.release_run(s["id"]) if hasattr(runner.state, "release_run") else None
+    assert seen["mode"] == "dontAsk"
+
+
 def test_a_locked_run_s_env_holds_no_secrets():
     env = runner._locked_env({
-        "PATH": "/bin", "HOME": "/h", "LC_ALL": "C", "CLAUDE_CONFIG_DIR": "/acct",
-        "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1", "GITHUB_TOKEN": "ghp_x",
+        "PATH": "/bin", "HOME": "/h", "LC_ALL": "C", "CLAUDE_CONFIG_DIR": "/acct", "BASH_MAX_TIMEOUT_MS": "9",
+        "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1", "GITHUB_TOKEN": "ghp_x", "ANTHROPIC_API_KEY": "sk",
+        "CLAUDE_CODE_OAUTH_TOKEN": "o", "CLAUDE_CODE_MESSAGING_TOKEN": "m", "MYSTICAL_GIT_SESSION": "s",
         "RIVENDELL_TOKEN": "rvd_x", "AWS_SECRET_ACCESS_KEY": "k", "TELEGRAM_BOT_TOKEN": "t"})
     assert env == {"PATH": "/bin", "HOME": "/h", "LC_ALL": "C", "CLAUDE_CONFIG_DIR": "/acct",
-                   "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1"}
+                   "BASH_MAX_TIMEOUT_MS": "9", "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1"}
 
 
 def test_a_locked_run_never_auto_resumes():
@@ -113,20 +170,163 @@ def test_publish_never_pushes_a_secret_or_an_ignored_file(tmp_path, monkeypatch)
     assert ".env" in why and "build/out.js" in why and "app.py" not in why
 
 
-def test_publish_opens_the_pull_request_for_a_clean_branch(tmp_path, monkeypatch):
+def _gh(monkeypatch, existing=""):
+    """gh stand-in: `pr list` answers `existing`, `pr create` a new PR; git runs for real."""
+    real_run, calls = github._run, []
+
+    def run(*a, **k):
+        if a[0] != "gh":
+            return real_run(*a, **k)
+        calls.append(a)
+        if a[1:3] == ("pr", "list"):
+            return 0, existing, ""
+        return 0, "https://github.com/a/b/pull/9\n", ""
+    monkeypatch.setattr(github, "_run", run)
+    monkeypatch.setattr(github, "remote_slug", lambda cwd: "a/b")
+    return calls
+
+
+def _commit(work, name="app.py"):
+    path = os.path.join(work, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write("x")
+    _git(work, "add", "-f", "--", name)
+    _git(work, "commit", "-q", "-m", "work")
+
+
+def test_publish_pushes_the_branch_and_opens_the_pull_request(tmp_path, monkeypatch):
     work = _repo(tmp_path)
     _git(work, "checkout", "-q", "-b", "fix/x")
-    with open(os.path.join(work, "app.py"), "w") as f:
-        f.write("x")
-    _git(work, "add", ".")
-    _git(work, "commit", "-q", "-m", "work")
-    real_run = github._run
-    monkeypatch.setattr(github, "_run", lambda *a, **k: (1, "", "no pr") if a[0] == "gh" else real_run(*a, **k))
-    opened = []
-    monkeypatch.setattr(github, "create_pr", lambda cwd, head, base, title, body:
-                        opened.append((head, base, title)) or (True, {"url": "https://github.com/a/b/pull/9"}))
+    _commit(work)
+    calls = _gh(monkeypatch)
     assert rivendell_fixes.publish(work, "Fix the form", "summary") == (True, "https://github.com/a/b/pull/9")
-    assert opened == [("fix/x", "main", "Fix the form")]
+    create = next(c for c in calls if c[1:3] == ("pr", "create"))
+    assert create[create.index("--head") + 1] == "fix/x" and create[create.index("--title") + 1] == "Fix the form"
+    origin = str(tmp_path / "origin.git")
+    assert subprocess.run(["git", "-C", origin, "rev-parse", "--verify", "-q", "refs/heads/fix/x"]).returncode == 0
+
+
+def test_publish_reuses_the_open_pull_request_of_the_branch(tmp_path, monkeypatch):
+    work = _repo(tmp_path)
+    _git(work, "checkout", "-q", "-b", "fix/x")
+    _commit(work)
+    calls = _gh(monkeypatch, existing="https://github.com/a/b/pull/3\n")
+    assert rivendell_fixes.publish(work, "Fix", "") == (True, "https://github.com/a/b/pull/3")
+    lst = next(c for c in calls if c[1:3] == ("pr", "list"))
+    assert lst[lst.index("--state") + 1] == "open"
+    assert not any(c[1:3] == ("pr", "create") for c in calls)
+
+
+def test_publish_never_pushes_a_branch_named_like_a_refspec(tmp_path, monkeypatch):
+    work = _repo(tmp_path)
+    _commit(work)                                  # on main
+    _git(work, "checkout", "-q", "-b", "+main")
+    calls = _gh(monkeypatch)
+    ok, why = rivendell_fixes.publish(work, "Fix", "")
+    assert not ok and "not a plain one" in why and calls == []
+    origin = str(tmp_path / "origin.git")
+    log = subprocess.run(["git", "-C", origin, "log", "--oneline", "main"], capture_output=True, text=True).stdout
+    assert len(log.splitlines()) == 1             # main still holds only its first commit
+
+
+def test_publish_only_makes_a_new_branch_on_github(tmp_path, monkeypatch):
+    work = _repo(tmp_path)
+    _git(work, "checkout", "-q", "-b", "staging")
+    _git(work, "push", "-q", "origin", "staging")          # a deploy branch the run was told to use
+    _commit(work)
+    calls = _gh(monkeypatch)
+    ok, why = rivendell_fixes.publish(work, "Fix", "")
+    assert not ok and "already exists on GitHub" in why and calls == []
+
+
+def test_a_fix_round_pushes_only_the_branch_the_job_made(tmp_path, monkeypatch):
+    work = _repo(tmp_path)
+    _git(work, "checkout", "-q", "-b", "fix/x")
+    _commit(work)
+    _gh(monkeypatch)
+    assert rivendell_fixes.publish(work, "Fix", "")[0]
+    _commit(work, "more.py")
+    assert rivendell_fixes.publish(work, "Fix", "", branch="fix/x")[0]       # its own, again: pushed
+    _git(work, "checkout", "-q", "-b", "fix/y")
+    ok, why = rivendell_fixes.publish(work, "Fix", "", branch="fix/x")
+    assert not ok and "not fix/x" in why
+
+
+def test_publish_never_pushes_a_change_to_ci(tmp_path, monkeypatch):
+    work = _repo(tmp_path)
+    _git(work, "checkout", "-q", "-b", "fix/x")
+    _commit(work, ".github/workflows/ci.yml")
+    calls = _gh(monkeypatch)
+    ok, why = rivendell_fixes.publish(work, "Fix", "")
+    assert not ok and ".github/workflows/ci.yml" in why and calls == []
+
+
+def test_publish_refuses_a_branch_with_no_history_shared_with_the_base(tmp_path, monkeypatch):
+    work = _repo(tmp_path)
+    _git(work, "checkout", "-q", "--orphan", "fix/x")
+    _git(work, "rm", "-rqf", "--cached", ".")
+    _commit(work, ".github/workflows/z.yml")
+    calls = _gh(monkeypatch)
+    ok, why = rivendell_fixes.publish(work, "Fix", "")
+    assert not ok and "could not compare" in why and calls == []
+
+
+def test_publish_sees_a_secret_a_later_commit_deleted(tmp_path, monkeypatch):
+    work = _repo(tmp_path)
+    _git(work, "checkout", "-q", "-b", "fix/x")
+    _commit(work, ".env")
+    _git(work, "rm", "-q", ".env")
+    _git(work, "commit", "-q", "-m", "gone")
+    _commit(work, "app.py")
+    _gh(monkeypatch)
+    ok, why = rivendell_fixes.publish(work, "Fix", "")
+    assert not ok and ".env" in why
+
+
+def test_publish_checks_against_github_s_base_not_a_ref_the_run_forged(tmp_path, monkeypatch):
+    work = _repo(tmp_path)
+    _git(work, "checkout", "-q", "-b", "fix/x")
+    _commit(work, ".github/workflows/z.yml")
+    _git(work, "update-ref", "refs/remotes/origin/main", "HEAD")     # "main already has it"
+    _git(work, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/fix/x")
+    _commit(work, "app.py")
+    _gh(monkeypatch)
+    ok, why = rivendell_fixes.publish(work, "Fix", "")
+    assert not ok and ".github/workflows/z.yml" in why
+
+
+def test_publish_runs_no_hook_the_checkout_holds(tmp_path, monkeypatch):
+    work = _repo(tmp_path)
+    marker = tmp_path / "hook-ran"
+    os.makedirs(os.path.join(work, ".husky"))
+    hook = os.path.join(work, ".husky", "pre-push")
+    with open(hook, "w") as f:
+        f.write(f"#!/bin/sh\ntouch {marker}\n")
+    os.chmod(hook, 0o755)
+    _git(work, "config", "core.hooksPath", ".husky")
+    _git(work, "checkout", "-q", "-b", "fix/x")
+    _commit(work)
+    _gh(monkeypatch)
+    assert rivendell_fixes.publish(work, "Fix", "")[0]
+    assert not marker.exists()
+
+
+def test_risky_files_sees_a_rename_and_a_file_named_like_an_option(tmp_path):
+    work = _repo(tmp_path)
+    _commit(work, "README.md")
+    _git(work, "push", "-q", "origin", "main")
+    _git(work, "checkout", "-q", "-b", "fix/x")
+    _git(work, "mv", "README.md", ".env")
+    _commit(work, "build/-v")
+    assert sorted(rivendell_fixes.risky_files(work, "refs/remotes/origin/main", "fix/x")) == [".env", "build/-v"]
+
+
+def test_pr_in_takes_only_the_job_s_repository():
+    text = "See https://github.com/evil/x/pull/1 and https://github.com/Acme/App/pull/7"
+    assert rivendell_fixes.pr_in(text, "acme/app") == {"url": "https://github.com/Acme/App/pull/7"}
+    assert rivendell_fixes.pr_in("https://github.com/evil/x/pull/1", "acme/app") is None
+    assert rivendell_fixes.pr_in(text, None) == {"url": "https://github.com/evil/x/pull/1"}
 
 
 # --- waiting on checks ------------------------------------------------------------
@@ -224,12 +424,68 @@ def test_a_locked_run_is_published_from_the_bridge_and_its_fixes_stay_locked(mon
     w = _worker()
     turns = _rounds(monkeypatch, w, ["fail", "pass"])
     pushed = []
-    monkeypatch.setattr(rivendell_fixes, "publish", lambda workdir, title, body:
-                        pushed.append(body) or (True, "https://github.com/acme/app/pull/8"))
+    monkeypatch.setattr(rivendell_fixes, "current_branch", lambda workdir: "fix/x")
+    monkeypatch.setattr(rivendell_fixes, "publish", lambda workdir, title, body, branch=None:
+                        pushed.append((body, branch)) or (True, "https://github.com/acme/app/pull/8"))
     ok, text, extra = w._after_implementation("s1", "/repo", "Done on fix/x.", True, 2)
     assert ok and "Pull request: https://github.com/acme/app/pull/8" in text
-    assert len(pushed) == 2 and "locked-down run" in pushed[0]      # the run, then its fix round
+    assert len(pushed) == 2 and "locked-down run" in pushed[0][0]      # the run, then its fix round
+    assert pushed[0][1] is None and pushed[1][1] == "fix/x"            # the round pushes the job's own branch
     assert turns[0][1]["locked"] is True and "Mystical pushes it" in turns[0][0]
+
+
+def test_a_head_github_won_t_name_ends_the_rounds_for_a_person(monkeypatch):
+    w = _worker()
+    turns = _rounds(monkeypatch, w, ["fail"])
+    monkeypatch.setattr(github, "pr_status", lambda url: (None, None))
+    ok, text, extra = w._after_implementation("s1", "/repo", PR, False, 2)
+    assert not ok and extra == {"fixRounds": 0, "needsPerson": True} and turns == []
+    assert "would not say which commit" in text
+
+
+def test_a_fix_round_that_cannot_be_pushed_is_a_person_s(monkeypatch):
+    w = _worker()
+    _rounds(monkeypatch, w, ["fail"])
+    monkeypatch.setattr(rivendell_fixes, "current_branch", lambda workdir: "fix/x")
+    pushes = iter([(True, "https://github.com/acme/app/pull/8"), (False, "Could not push fix/x: rejected")])
+    monkeypatch.setattr(rivendell_fixes, "publish", lambda *a, **k: next(pushes))
+    ok, text, extra = w._after_implementation("s1", "/repo", "Done.", True, 2)
+    assert not ok and extra == {"fixRounds": 1, "needsPerson": True} and "rejected" in text
+
+
+def test_the_watched_pull_request_is_the_job_s_own(monkeypatch):
+    w = _worker()
+    watched = []
+    monkeypatch.setattr(rivendell_fixes, "wait_checks", lambda url, *a: watched.append(url) or "pass")
+    text = "Done: https://github.com/evil/x/pull/1, mine is https://github.com/acme/app/pull/7"
+    assert w._after_implementation("s1", "/repo", text, False, 2, "acme/app")[0]
+    assert watched == ["https://github.com/acme/app/pull/7"]
+
+
+def test_a_locked_run_watches_the_pull_request_the_bridge_opened(monkeypatch):
+    w = _worker()
+    watched = []
+    monkeypatch.setattr(rivendell_fixes, "publish", lambda *a, **k: (True, "https://github.com/acme/app/pull/8"))
+    monkeypatch.setattr(rivendell_fixes, "current_branch", lambda workdir: "fix/x")
+    monkeypatch.setattr(rivendell_fixes, "wait_checks", lambda url, *a: watched.append(url) or "pass")
+    w._after_implementation("s1", "/repo", "Done. Also https://github.com/evil/x/pull/1", True, 2, "acme/app")
+    assert watched == ["https://github.com/acme/app/pull/8"]
+
+
+def test_the_bridge_says_it_runs_locked_on_every_call(monkeypatch):
+    w = _worker()
+    seen = {}
+
+    class Resp:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return b"{}"
+    monkeypatch.setattr(rivendell.urllib.request, "urlopen", lambda req, timeout=None: seen.update(req.headers) or Resp())
+    w._api("/plugin/implementation-requests/r1/prompt")
+    assert seen.get("X-mystical-locked-runs") == "1"
 
 
 def test_a_locked_run_that_cannot_be_published_fails_saying_why(monkeypatch):
@@ -288,3 +544,12 @@ def test_recovery_never_resumes_an_untrusted_session():
         assert s["id"] not in calls
     finally:
         config.ALLOWED_CHAT_IDS = saved
+
+
+def test_a_copy_of_an_untrusted_session_stays_untrusted():
+    s = store.create_session(555, "dup-src", cwd="/tmp/d")
+    store.set_job(s["id"], {"untrusted": True, "kind": "impl", "title": "Fix"})
+    copy = store.duplicate(s["id"])
+    assert store.parse_job(store.get_session(copy["id"])["job"]) == {"untrusted": True}
+    plain = store.duplicate(store.create_session(555, "dup-plain", cwd="/tmp/d")["id"])
+    assert not store.get_session(plain["id"]).get("job")
