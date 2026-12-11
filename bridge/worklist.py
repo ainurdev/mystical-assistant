@@ -205,7 +205,7 @@ def holding(root: str, sources: list) -> "dict | None":
 
 def file(root: str, row: dict, session: "str | None", came: dict, sources: list, after: "dict | None" = None) -> dict:
     """A Task a chat's spin-off card files here (bridge/spinoffs.py), with what only a card sets: the
-    chat it came from (`from`: {session, keys}), every source it covers, and the Task it waits on
+    chat it came from (`from`: {session, keys, card}), every source it covers, and the Task it waits on
     (`after`: {root, id}), in this list or another project's. That one is told (`then`), so its end
     starts this one wherever it is (sync)."""
     def go(data: dict) -> dict:
@@ -404,7 +404,11 @@ def _launch(root: str, item: dict) -> None:
     try:
         prefix, slug = KINDS[kind], flowbranch.title_slug(item["title"])
         branch, cwd = f"{prefix}/{slug}", root
-        if kind == "fix":   # FIX fixes in its first step: it gets its branch before it, never the default one
+        came = item.get("from")
+        if kind == "fix" or came:
+            # FIX fixes in its first step: it gets its branch before it, never the default one. A
+            # spin-off too, whatever its flow: rows on one repo run side by side, and in one shared
+            # checkout they committed on each other's branches and on main (2026-12-10).
             branch, cwd = flowbranch.ensure_feature_branch({"cwd": root}, slug, prefix)
         project = browser.rel(root)   # the key every session files under, as the sidebar groups them
         pid = profiles.claude_default(project)   # Claude, never an agent: flows are Claude's
@@ -412,9 +416,9 @@ def _launch(root: str, item: dict) -> None:
                                  permission_mode=None if pid else config.NEW_SESSION_PERMISSION_MODE, profile_id=pid)
         sid = s["id"]
         store.rename(sid, item["title"])
-        came = item.get("from")
         if came:   # a spin-off: it links back to the chat whose card started it (bridge/spinoffs.py)
-            store.set_spun_from(sid, {"session": came.get("session") or "", "keys": list(came.get("keys") or [])})
+            store.set_spun_from(sid, {"session": came.get("session") or "", "keys": list(came.get("keys") or []),
+                                      "card": came.get("card") or ""})
         mutate(root, lambda data: _find(data, item["id"]).update(session_id=sid, branch=branch, note=""))
         prompt = item["title"] + (f"\n\n{item['detail']}" if item.get("detail") else "") + _came_from(item) + \
             _follows(item) + f"\n\nThis is task {item['id']} on the project's work list."

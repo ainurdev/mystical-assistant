@@ -69,3 +69,16 @@ Reviewers per account, 2026-11-17: grilled, then designed. Settings ▸ Council 
 - Live updates over SSE: the tab polls, every 3 s while a run is active and every 15 s otherwise.
 - A model or effort per reviewer.
 - Real marks for Gemini, Kimi and opencode: the tab and Settings wear the mockup's stand-in glyphs.
+
+## R2: find, refute, gate, post (2026-12-10)
+
+From the AI dev workflow benchmark (rec R2). Four switches in Settings ▸ Council, all saved with the rest:
+
+| Switch | Default | What it does |
+|---|---|---|
+| Another model reviews (`cross_family`) | on | While a reviewer of another model family than the session's agent is on, ones of the author's family sit the round out. With none on, they read. |
+| Refute each finding (`refute`) | on | After the merge, every seat that answered gets the findings in one fresh prompt and tries to refute each by reading the code. A finding is judged by the seats that didn't raise it; more than half refuting throws it out (a tie keeps it). |
+| Block only on P0/P1 (`severity_gate`) | on | A pass is no agreed, unrefuted must-fix left. The score is shown, not gated; the fix turn gets only the blocking ones, the rest is advice. A run stalls when the blocking count doesn't drop. Off: the bar gates as before. |
+| Post to the PR (`post_review`) | off | When a run ends with a round read, the verdict goes on the branch's open PR as a GitHub review: REQUEST_CHANGES with blocking findings (inline when the PR head is the reviewed HEAD), else COMMENT; never APPROVE. Steps down to COMMENT and then to no inline comments on GitHub's 422s. |
+
+Rationale and the design's why are in `bridge/council.py`'s docstring.

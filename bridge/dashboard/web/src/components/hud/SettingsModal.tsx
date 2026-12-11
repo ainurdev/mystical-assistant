@@ -295,7 +295,7 @@ const INDEX: { tab: Tab; sec: string; terms: string }[] = [
   { tab: "aimgmt", sec: "MODEL-SPENDING EXTRAS", terms: "ai features extras titles guard next-up scout summaries lessons dreaming cost tokens spending" },
   { tab: "aimgmt", sec: "FLOWS", terms: "flows flow steps grill design build refactor fix ship ask review retro audit tickets parts guess compact wait go on" },
   { tab: "aimgmt", sec: "SAVERS", terms: "savers cheaper turns cost tokens subagent effort trim test output pytest vitest jest cache one-shot trial coin flip experiment" },
-  { tab: "aimgmt", sec: "REVIEW", terms: "council review reviewers codex claude bar score pass rounds stop early origin push code-review" },
+  { tab: "aimgmt", sec: "REVIEW", terms: "council review reviewers codex claude bar score pass rounds stop early origin push code-review refute severity p0 p1 model family github pr post" },
   { tab: "aimgmt", sec: "MCP SERVERS", terms: "mcp server tool connect authenticate auth oauth token expired reconnect logout remove playwright github notion figma" },
   { tab: "aimgmt", sec: "ADD A SERVER", terms: "mcp add new server url command stdio http sse scope install connector" },
   { tab: "aimgmt", sec: "ACCOUNTS", terms: "policy wait switch fallback reset quota account add sign in oauth profile login agent acp codex opencode gemini kimi moonshot api key install test other agent" },
@@ -3598,14 +3598,30 @@ function CouncilFold({ openSec, projects, onSignIn }: { openSec: string | null; 
   };
   return (
     <AimFold id="council" title="Review" secs={["REVIEW"]} openSec={openSec} hint="reviews a session's work before origin"
-      count={s ? `${s.bar.toFixed(1)} · ${s.max_rounds} rounds · ${benchNames(s.reviewers, rows)}` : null}
+      count={s ? `${s.severity_gate ? "P0/P1" : s.bar.toFixed(1)} · ${s.max_rounds} rounds · ${benchNames(s.reviewers, rows)}` : null}
       right={<span className="aim-chip">NEW</span>}>
       {err && <div className="aim-xerr">{err}</div>}
       {s && (
         <div className="aim-vfields" style={{ gridTemplateColumns: "1fr" }}>
           <div className="aim-vfield row">
+            <div><b>Block only on P0/P1</b><span>a pass is no must-fix left; should and nit become advice, and the score is only shown</span></div>
+            <Switch on={s.severity_gate} label="Block only on P0/P1" onClick={() => void save((c) => ({ severity_gate: !c.severity_gate }))} />
+          </div>
+          {!s.severity_gate && <div className="aim-vfield row">
             <div><b>Pass at</b><span>the average your reviewers have to reach, out of 10</span></div>
             <Stepper label="the bar" text={s.bar.toFixed(1)} onStep={(d) => void save((c) => ({ bar: c.bar + d * 0.5 }))} />
+          </div>}
+          <div className="aim-vfield row">
+            <div><b>Refute each finding</b><span>reviewers try to refute what was found, reading the code, before it counts · two reads per reviewer a round</span></div>
+            <Switch on={s.refute} label="Refute each finding" onClick={() => void save((c) => ({ refute: !c.refute }))} />
+          </div>
+          <div className="aim-vfield row">
+            <div><b>Another model reviews</b><span>while a reviewer from another model family is on, ones from the author's family sit out</span></div>
+            <Switch on={s.cross_family} label="Another model reviews" onClick={() => void save((c) => ({ cross_family: !c.cross_family }))} />
+          </div>
+          <div className="aim-vfield row">
+            <div><b>Post to the PR</b><span>the verdict lands on the branch's open PR as a GitHub review, as you · never an approval</span></div>
+            <Switch on={s.post_review} label="Post to the PR" onClick={() => void save((c) => ({ post_review: !c.post_review }))} />
           </div>
           <div className="aim-vfield row">
             <div><b>Rounds at most</b><span>a round is one review from each reviewer, then one fix turn in the session</span></div>

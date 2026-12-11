@@ -25,6 +25,7 @@ app's web dir. Tests and docs need nothing.
 
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -100,11 +101,42 @@ def _build(name: str, web: str) -> tuple[bool, str]:
                                    capture_output=True, text=True, timeout=300)
                 if p.returncode != 0:
                     return False, "npm install failed:\n" + (p.stdout + p.stderr).strip()[-2000:]
-            p = subprocess.run(["npm", "run", "build"], cwd=web,
-                               capture_output=True, text=True, timeout=300)
+            # Into dist.next, swapped in only once whole: vite empties its outDir
+            # first, so a build killed by the timeout on a busy machine (load 40,
+            # 7 min, 2026-12-11) left dist/ empty and the app on "waiting for the
+            # bridge" until someone rebuilt by hand.
+            fresh = os.path.join(web, _NEXT)
+            shutil.rmtree(fresh, ignore_errors=True)
+            p = subprocess.run(["npm", "run", "build", "--", "--outDir", _NEXT, "--emptyOutDir"],
+                               cwd=web, capture_output=True, text=True, timeout=_BUILD_TIMEOUT)
+            if p.returncode == 0 and not _swap_in(web, fresh):
+                return False, "the build finished but wrote no bundle; the running one stays"
+            shutil.rmtree(fresh, ignore_errors=True)
     except (OSError, subprocess.TimeoutExpired) as e:
+        shutil.rmtree(os.path.join(web, _NEXT), ignore_errors=True)
         return False, str(e)
     return p.returncode == 0, (p.stdout + p.stderr).strip()[-2000:]
+
+
+_NEXT = "dist.next"
+# A cold build took 7 min under load (2026-12-11); the old 5 failed it. dist/
+# stays served meanwhile, so waiting longer costs nothing but the wait.
+_BUILD_TIMEOUT = 1200
+
+
+def _swap_in(web: str, fresh: str) -> bool:
+    """Make the finished build dist/: two renames, so the server is never left
+    without a bundle for longer than between them. No index.html in it: nothing
+    moves, and False."""
+    if not os.path.isfile(os.path.join(fresh, "index.html")):
+        return False
+    dist, old = os.path.join(web, "dist"), os.path.join(web, "dist.old")
+    shutil.rmtree(old, ignore_errors=True)
+    if os.path.isdir(dist):
+        os.rename(dist, old)
+    os.rename(fresh, dist)
+    shutil.rmtree(old, ignore_errors=True)
+    return True
 
 
 def update() -> tuple[bool, str, bool]:
@@ -286,11 +318,12 @@ def build(key: str) -> dict:
     return {"ok": ok, "output": "" if ok else out, "seconds": round(time.time() - t)}
 
 
-def go(still=lambda: True) -> tuple[bool, str, str]:
+def go(still=lambda: True, ready=lambda: True) -> tuple[bool, str, str]:
     """Build every app that's behind, then restart if the bridge is. This is how a wait
     ends; the rail's own REBUILD & RESTART runs the same steps as separate requests, so
     each one reports. The first failure stops it: (False, its name, its output).
-    `still()` is asked before each step, so a cancel stops it short of the restart."""
+    `still()` is asked before each step, so a cancel stops it short of the restart;
+    `ready()` only before the restart, so a turn that starts under the builds holds that alone."""
     if restart_requested:
         return True, "", ""
     parts = live()["parts"]
@@ -301,16 +334,21 @@ def go(still=lambda: True) -> tuple[bool, str, str]:
             r = build(p["key"])
             if not r["ok"]:
                 return False, p["name"], r["output"]
-    if still() and any(p["act"] == "restart" for p in parts):
+    if still() and ready() and any(p["act"] == "restart" for p in parts):
         restart()
     return True, "", ""
 
 
+def _running() -> list[tuple[str, str]]:
+    """Every turn running now, as (job id, session id)."""
+    return [(j.id, s) for s in state.running_sessions() if (j := runner.live_job(s))]
+
+
 def after(cancel: bool = False) -> None:
-    """Go live once the turns running now have ended (the rail's AFTER N TURNS). It waits
-    on those turns only. One that starts meanwhile, even in the same session, stops for
-    the restart and resumes, as in any restart. CANCEL and CLOSE send `cancel`, which
-    also drops a failed wait's error."""
+    """Go live once nothing is running (the rail's AFTER ALL TURNS). It waits on every
+    turn, not just the ones running at the press: a turn that starts meanwhile, in any
+    session, holds it up too, so a restart never cuts one. CANCEL and CLOSE send
+    `cancel`, which also drops a failed wait's error."""
     with _live_lock:
         if cancel:
             _after.clear()
@@ -319,36 +357,46 @@ def after(cancel: bool = False) -> None:
         if _after:
             return
         token = object()
-        _after.update(token=token, jobs=[(j.id, s) for s in state.running_sessions() if (j := runner.live_job(s))])
+        _after.update(token=token, jobs=_running())
         _error.clear()
     threading.Thread(target=_wait, args=(token,), daemon=True, name="go-live-after").start()
 
 
 def _wait(token: object) -> None:
     """One armed wait, known by its token: a cancel, or a newer wait armed after one,
-    leaves this thread holding a token that's no longer there, and it stops."""
+    leaves this thread holding a token that's no longer there, and it stops.
+
+    Idle means no turn on two looks in a row, so a session's queued next message,
+    which starts a beat after its turn ends, isn't mistaken for the end. The builds
+    take a minute; a turn that starts during them stops the restart short (go's
+    `still`), and the wait goes back to waiting for idle, the builds already done."""
     def mine() -> bool:
         with _live_lock:
             return _after.get("token") is token
     while True:
+        quiet = 0
+        while quiet < 2:
+            with _live_lock:
+                if _after.get("token") is not token:
+                    return
+                _after["jobs"] = _running()
+                quiet = 0 if _after["jobs"] else quiet + 1
+            if quiet < 2:
+                time.sleep(_AFTER_EVERY)
+        try:
+            ok, name, out = go(mine, lambda: not _running())
+        except Exception as e:  # noqa: BLE001 — a wait must not die silently with ⟳ still clocked
+            ok, name, out = False, "Going live", str(e)
+        if ok and not restart_requested and mine() and _running() \
+                and any(p["act"] == "restart" for p in live()["parts"]):
+            continue                   # a turn started under the builds: wait for it too
         with _live_lock:
             if _after.get("token") is not token:
                 return
-            _after["jobs"] = [(jid, s) for jid, s in _after["jobs"]
-                              if (j := runner.get_job(jid)) and j.status == "running"]
-            if not _after["jobs"]:
-                break
-        time.sleep(_AFTER_EVERY)
-    try:
-        ok, name, out = go(mine)
-    except Exception as e:  # noqa: BLE001 — a wait must not die silently with ⟳ still clocked
-        ok, name, out = False, "Going live", str(e)
-    with _live_lock:
-        if _after.get("token") is not token:
-            return
-        if ok and restart_requested:
-            _after["restarting"] = True   # held until the exec, so the page's next poll meets the restart
-        else:
-            _after.clear()
-            if not ok:
-                _error.update(name=name, output=out)
+            if ok and restart_requested:
+                _after["restarting"] = True   # held until the exec, so the page's next poll meets the restart
+            else:
+                _after.clear()
+                if not ok:
+                    _error.update(name=name, output=out)
+        return

@@ -141,7 +141,7 @@ export function LiveReader({ info, reload, onFeed, onBusy, onClose }: {
   const going = !!info.queued && (!!info.queued.restarting || !info.queued.turns.length);   // the wait is over: too late to cancel
   const age = (t: number) => { const a = ago(t, now); return a === "now" ? "" : a; };
   const title = view === "failed" ? "Didn't go live" : view === "going" ? "Going live"
-    : view === "queued" ? "Going live after the turns"
+    : view === "queued" ? "Going live when all turns end"
     : info.commits ? `${plural(info.commits, "commit")} ${info.commits === 1 ? "isn't" : "aren't"} running` : "Edits on disk aren't running";
 
   // The stage: each part that's behind, then the page's reload when there is one.
@@ -202,7 +202,7 @@ export function LiveReader({ info, reload, onFeed, onBusy, onClose }: {
         {(view === "going" || (view === "failed" && run)) && run && <div className="gl-steps">{run.steps.map(stepRow)}</div>}
         {view === "queued" && info.queued && <>
           <div className="x">{!going
-            ? <>Rebuilds and restarts once {info.queued.turns.length === 1 ? "this turn ends" : `these ${info.queued.turns.length} turns end`}; nothing is cut.</>
+            ? <>Rebuilds and restarts once every turn is done, including ones started from now on; nothing is cut.</>
             : <>The turns are done. Going live…</>}</div>
           <div className="gl-wl">
             {info.queued.turns.map((t) => (
@@ -220,7 +220,7 @@ export function LiveReader({ info, reload, onFeed, onBusy, onClose }: {
       <div className="clg-acts">
         {view === "peek" && <>
           <button className="pri" onClick={() => void goLive()}><RefreshCw size={14} strokeWidth={2} />{waitable ? "Go live now" : cap(verb(parts))}</button>
-          {waitable && <button onClick={() => void wait()}>After {plural(turns.length, "turn")}</button>}
+          {waitable && <button onClick={() => void wait()}>When all turns end</button>}
         </>}
         {view === "going" && <button className="pri" disabled>
           <LoaderCircle size={12} strokeWidth={1.8} className="gl-spin" />{run?.steps.some((s) => s.act === "restart" && s.state === "now") ? "Restarting…" : "Building…"}</button>}

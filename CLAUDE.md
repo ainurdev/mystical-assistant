@@ -40,19 +40,9 @@ A push runs both of these on what it sends (`.githooks/pre-push`, on with
 `git config core.hooksPath .githooks`; ~5 min, so give an agent's push a 10-minute timeout)
 and refuses a red one.
 
-Anything red is your change, on macOS too, with one check first: run a red test alone.
-Two time real threads and fail when the machine is busy (both pass alone):
-`test_rivendell_channel.py::test_a_question_nobody_answers_fails_the_run` and
-`test_logostyle.py::test_a_failed_call_says_why_and_keeps_what_landed`. If the suite hangs on macOS at
-`test_device_setup.py::test_a_wall_the_hidden_user_gets_through_comes_down_and_set_up_fails_closed[8787]`
-(it did twice on 2026-10-20; cause not found, and the test opens no port), `--deselect` it.
-
-`tests/conftest.py` pins the environment **before** `bridge.config` is imported,
-because config freezes every setting into module constants at import time. A
-test that imports `bridge.config` (directly or transitively) before conftest's
-pins would run against your real `~/.bridge_state` DB, your real accounts, and
-your real chat-id allow-list. Never add env setup inside a test module's
-preamble — put it in conftest, above the first bridge import.
+Anything red is your change: run a red test alone first, then check the **bridge-tests**
+skill for the few known to flake or hang. Test env is pinned in `tests/conftest.py`, never
+in a test module (`tests/test_conventions.py` enforces it).
 
 ## Conventions
 
@@ -76,4 +66,5 @@ preamble — put it in conftest, above the first bridge import.
 - **bridge-ship** — build, restart, and confirm a change is actually live.
 - **bridge-feature-slice** — wiring a capability across all three surfaces.
 - **bridge-eyes** — screenshotting/driving the UIs headlessly to verify frontend work.
+- **bridge-tests** — known flaky/hanging tests, and why test env lives in conftest.
 - **mystical-assistant-design** — the CRT-HUD brand system, tokens, components.

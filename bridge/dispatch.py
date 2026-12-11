@@ -235,8 +235,9 @@ def _ask_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
 
 def _spinoff_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
     """▶ Start all under a reply that offered spin-offs (bridge/spinoffs.py): every open row with a
-    project starts on its guessed flow, and the button goes. Only an allowed user, in the chat the
-    session is in."""
+    project starts on its guessed flow, and the button gives way to ⑂ How they're doing: the phone's
+    live card (spinoffs.status_text), sent as its own message with ⟳ to redraw it. Only an allowed
+    user, in the chat the session is in."""
     from bridge import experimental, spinoffs
     parts = data.split(":")
     s = store.get_session(parts[1]) if len(parts) == 3 else None
@@ -246,13 +247,24 @@ def _spinoff_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
     if not experimental.enabled():
         answer_cb(cb["id"], "Spin-offs are experimental. Turn them on in the dashboard's Settings.")
         return
+    status = [[{"text": "⑂ How they're doing", "callback_data": f"sos:{s['id']}:{parts[2]}"}]]
+    if data.startswith(("sos:", "sor:")):   # the live card: sent once, then ⟳ redraws it in place
+        text = spinoffs.status_text(s["id"], parts[2])
+        again = {"inline_keyboard": [[{"text": "⟳ Refresh", "callback_data": f"sor:{s['id']}:{parts[2]}"}]]}
+        answer_cb(cb["id"])
+        if data.startswith("sor:"):
+            edit(chat_id, msg_id, text, again)
+        else:
+            send(chat_id, text, again, markdown=False)
+        return
     try:
         n = spinoffs.start_all(s, parts[2])
     except spinoffs.Refused as e:
         answer_cb(cb["id"], str(e))
     else:
-        answer_cb(cb["id"], f"Spun off {n}: each in its own session.")
-    edit_markup(chat_id, msg_id, panel_kb(chat_id, s["id"], s.get("project"), "Open session ↗"))
+        answer_cb(cb["id"], f"Spun off {n}: each in its own session. This chat hears when they stop.")
+    kb = panel_kb(chat_id, s["id"], s.get("project"), "Open session ↗") or {}
+    edit_markup(chat_id, msg_id, {"inline_keyboard": status + list(kb.get("inline_keyboard") or [])})
 
 
 def on_stop(update: dict) -> None:
@@ -805,7 +817,7 @@ def handle_callback(cb: dict):
         threading.Thread(target=_ask_callback,
                          args=(cb, chat_id, msg_id, data), daemon=True).start()
 
-    elif data.startswith("so:"):
+    elif data.startswith(("so:", "sos:", "sor:")):
         threading.Thread(target=_spinoff_callback,
                          args=(cb, chat_id, msg_id, data), daemon=True).start()
 

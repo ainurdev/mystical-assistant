@@ -182,7 +182,7 @@ def test_live_names_the_turns_a_restart_would_stop(repo, monkeypatch):
     assert [t["title"] for t in turns] == ["session s1", "session s2"] and turns[0]["started"] < turns[1]["started"]
 
 
-def test_after_waits_for_the_turns_running_now_then_goes_live(repo, monkeypatch):
+def test_after_waits_until_nothing_runs_then_goes_live(repo, monkeypatch):
     turns = _Turns(monkeypatch)
     built, restarts = [], []
     monkeypatch.setattr(selfupdate, "_build", lambda name, web: (built.append(name), (True, ""))[1])
@@ -194,12 +194,40 @@ def test_after_waits_for_the_turns_running_now_then_goes_live(repo, monkeypatch)
     selfupdate.after()
     assert [t["title"] for t in selfupdate.live()["queued"]["turns"]] == ["session s1", "session s2"]
     turns.end("s1")
-    turns.start("s1", "j3")                            # s1's next turn doesn't hold it up
-    assert _wait_for(lambda: [t["title"] for t in selfupdate.live()["queued"]["turns"]] == ["session s2"])
+    turns.start("s1", "j3")                            # s1's next turn, started after the press, holds it up too
+    turns.start("s3", "j4")                            # and so does a new chat
+    turns.end("s2")
+    assert _wait_for(lambda: [t["title"] for t in selfupdate.live()["queued"]["turns"]] == ["session s1", "session s3"])
+    time.sleep(0.1)
     assert built == [] and restarts == []
-    turns.end("s2")                                    # the last of the turns running at the press
+    turns.end("s1"); turns.end("s3")                   # now nothing runs
     assert _wait_for(lambda: restarts == [True])
     assert built == ["Dashboard"] and selfupdate.live()["queued"] is None
+
+
+def test_a_turn_that_starts_under_the_builds_holds_the_restart(repo, monkeypatch):
+    turns = _Turns(monkeypatch)
+    built, restarts = [], []
+
+    def build(name, web):              # a new chat starts while the dashboard builds
+        built.append(name)
+        turns.start("s3", "j3")
+        return True, ""
+    monkeypatch.setattr(selfupdate, "_build", build)
+    monkeypatch.setattr(selfupdate, "restart", lambda *a, **k: restarts.append(True))
+    _commit(repo, "bridge/x.py", "X = 11\n", "py")
+    _commit(repo, "bridge/dashboard/web/src/b.ts", "export const b = 11;\n", "web")
+    os.makedirs(os.path.join(repo, "bridge/dashboard/web/node_modules"))
+    real_built = selfupdate._built
+    monkeypatch.setattr(selfupdate, "_built", lambda web: (selfupdate.snapshot(), 2.0) if built and "dashboard" in web else real_built(web))
+    selfupdate.after()
+    turns.end("s1"); turns.end("s2")
+    assert _wait_for(lambda: built == ["Dashboard"])
+    assert _wait_for(lambda: [t["title"] for t in (selfupdate.live()["queued"] or {}).get("turns", [])] == ["session s3"])
+    assert restarts == []
+    turns.end("s3")
+    assert _wait_for(lambda: restarts == [True])
+    assert built == ["Dashboard"]                      # built once; the second pass only restarts
 
 
 def test_after_cancelled_goes_nowhere(repo, monkeypatch):

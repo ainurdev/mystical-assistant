@@ -58,6 +58,9 @@ export function rules(c: CouncilBrief): { avg: boolean | null; shared: boolean |
   return { avg: last.score >= c.bar, shared: last.blocking === 0 };
 }
 
+/** Under the severity gate (council.py, R2) only an agreed P0/P1 blocks: the bar is not a rule. */
+export const sevGate = (c: CouncilBrief) => c.gate === "severity";
+
 /* Reviewers per account (design: .mystical/design-drafts/council-reviewers, B · ROLL
    CALL and B · ON THE BENCH). A reviewer's key is "<agent>:<account>"; its seat
    names it. A run saved before then keys its seats "claude"/"codex" and names none. */
@@ -118,12 +121,15 @@ export function coin(s: CouncilSeat, passed: boolean): { cls: "" | "busy" | "ok"
 export function hero(c: CouncilBrief): { pill: string; tone: "dim" | "acc" | "ok" | "ask"; l1: string; l2: string } {
   const bar = f1(c.bar);
   const scored = c.rounds.filter((r) => r.score != null) as { n: number; score: number }[];
+  const sev = sevGate(c);
   if (live(c)) {
     const gap = c.score == null ? 0 : c.bar - c.score;
+    const left = c.rounds[c.rounds.length - 1]?.blocking ?? 0;
     return {
       pill: `ROUND ${c.round} OF ${c.max_rounds}`, tone: "acc",
-      l1: c.status === "fixing" ? "Fixing the findings" : c.round > 1 ? "Reviewing the fixes" : "Reviewing the work",
-      l2: `needs ${bar}${gap > 0 ? ` · ${f1(gap)} to go` : ""}`,
+      l1: c.status === "fixing" ? "Fixing the findings" : c.phase === "refuting" ? "Refuting the findings"
+        : c.round > 1 ? "Reviewing the fixes" : "Reviewing the work",
+      l2: sev ? `needs no P0/P1${left ? ` · ${left} left` : ""}` : `needs ${bar}${gap > 0 ? ` · ${f1(gap)} to go` : ""}`,
     };
   }
   if (c.status === "passed") {
@@ -140,10 +146,10 @@ export function hero(c: CouncilBrief): { pill: string; tone: "dim" | "acc" | "ok
     return {
       pill: "STOPPED · NEEDS YOU", tone: "ask",
       l1: why ? why[0].toUpperCase() + why.slice(1) : "Stopped",
-      l2: best ? `best ${f1(best.score)} in round ${best.n} · bar ${bar}` : `bar ${bar}`,
+      l2: sev ? `${c.rounds[c.rounds.length - 1]?.blocking ?? 0} P0/P1 left` : best ? `best ${f1(best.score)} in round ${best.n} · bar ${bar}` : `bar ${bar}`,
     };
   }
-  return { pill: "NOT REVIEWED", tone: "dim", l1: "Ready when you are", l2: `bar ${bar} · ${c.max_rounds} rounds` };
+  return { pill: "NOT REVIEWED", tone: "dim", l1: "Ready when you are", l2: `${sev ? "blocks on P0/P1" : `bar ${bar}`} · ${c.max_rounds} rounds` };
 }
 
 /** GIT's Review section: what's still to fix in the run, split as the push sees it.

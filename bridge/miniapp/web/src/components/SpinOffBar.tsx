@@ -7,11 +7,23 @@ import { useChat } from "../lib/chat";
 type Row = {
   n: number; title: string; project: string; clone: string; state: string; session: string;
   repeat: { project: string; session: string; title: string } | null;
+  /** A started row's session as it stands (bridge/spinoff_follow.py); absent from an older bridge. */
+  live?: { state: "working" | "needs" | "parked" | "done" | "failed"; branch: string; base: string; line: string; asks: string;
+    pr: { number: number; url: string; checks: { passed: number; failed: number; pending: number } } | null };
 };
+const LIVE: Record<string, string> = { working: "working", needs: "needs you", parked: "parked on a limit", done: "done", failed: "failed" };
+/** A started row's live words: state, branch (flagged when it is the default one), PR and its checks. */
+const liveText = (l: NonNullable<Row["live"]>) => [
+  LIVE[l.state] ?? l.state,
+  l.branch ? (l.branch === l.base ? `on ${l.base}!` : l.branch) : "",
+  l.pr ? `PR #${l.pr.number}${l.pr.checks.failed ? " ✗" : l.pr.checks.pending ? " …" : l.pr.checks.passed ? " ✓" : ""}` : "",
+].filter(Boolean).join(" · ");
 type Cards = { cards: { id: string; rows: Row[]; startable: number }[] };
 
 const read = (session: string) =>
-  queryOptions({ queryKey: ["/api/spinoffs", session], queryFn: () => request<Cards>(`/api/spinoffs?session=${encodeURIComponent(session)}`) });
+  queryOptions({ queryKey: ["/api/spinoffs", session], queryFn: () => request<Cards>(`/api/spinoffs?session=${encodeURIComponent(session)}`),
+    // while one is still working, so its line keeps up
+    refetchInterval: (q) => (q.state.data?.cards.some((c) => c.rows.some((r) => r.live?.state === "working")) ? 15000 : false) });
 const name = (rel: string) => rel.replace(/\/+$/, "").split("/").pop() || rel;
 const GONE = new Set(["started", "waiting", "parked"]);
 
@@ -57,7 +69,7 @@ export function SpinOffBar({ session, card }: { session: string; card: string })
           {rows.map((r) => {
             const sid = r.session || r.repeat?.session || "";
             const where = r.project || r.repeat?.project || "";
-            const state = r.repeat ? "already in a session" : r.state === "open" ? (r.project ? "" : r.clone ? "no checkout: on the dashboard" : "no project: on the dashboard")
+            const state = r.live ? liveText(r.live) : r.repeat ? "already in a session" : r.state === "open" ? (r.project ? "" : r.clone ? "no checkout: on the dashboard" : "no project: on the dashboard")
               : r.state === "waiting" ? "waits for the one before" : r.state === "parked" ? "parked" : r.state === "started" ? "" : r.state;
             return (
               <li key={r.n}>
@@ -68,6 +80,9 @@ export function SpinOffBar({ session, card }: { session: string; card: string })
                   {where ? name(where) : ""}{where && state ? " · " : ""}
                   {r.state === "waiting" ? <Clock size={11} aria-hidden /> : r.state === "parked" ? <ListPlus size={11} aria-hidden /> : null}{state}
                 </small>
+                {r.live && (r.live.state === "needs" ? r.live.asks : r.live.line) ? (
+                  <small className="so-bar-line" data-state={r.live.state}>{r.live.state === "needs" ? r.live.asks : r.live.line}</small>
+                ) : null}
               </li>
             );
           })}

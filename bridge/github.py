@@ -215,6 +215,49 @@ def pr_checks(url: str) -> "str | None":
         return None
 
 
+def pr_status(url: str) -> "tuple[str | None, str | None]":
+    """(head commit sha, checks_state) of the PR at `url`; (None, None) when gh
+    can't say. The sha tells a fresh push's checks from the last commit's."""
+    rc, out, _ = _run("gh", "pr", "view", url, "--json", "headRefOid,statusCheckRollup")
+    if rc != 0:
+        return None, None
+    try:
+        d = json.loads(out or "{}")
+    except ValueError:
+        return None, None
+    return d.get("headRefOid") or None, checks_state(d.get("statusCheckRollup"))
+
+
+_RUN_ID_RE = re.compile(r"/actions/runs/(\d+)")
+
+
+def failing_checks(url: str, log_lines: int = 60, runs: int = 2) -> str:
+    """What failed on the PR at `url`, for a person or an agent to act on: each
+    failing check's name and link, then the tail of the failed steps' log of up to
+    `runs` GitHub Actions runs among them. Empty when gh can't say."""
+    rc, out, _ = _run("gh", "pr", "checks", url, "--json", "name,bucket,link")
+    if rc not in (0, 1, 8):              # gh pr checks exits 1 on a failure, 8 while pending
+        return ""
+    try:
+        rows = [c for c in json.loads(out or "[]") if c.get("bucket") in ("fail", "cancel")]
+    except ValueError:
+        return ""
+    lines = [f"- {c.get('name') or '?'}: {c.get('link') or ''}".rstrip(": ") for c in rows]
+    seen: list[str] = []
+    for c in rows:
+        m = _RUN_ID_RE.search(c.get("link") or "")
+        if m and m.group(1) not in seen and len(seen) < runs:
+            seen.append(m.group(1))
+    slug = _parse_slug(url.split("/pull/")[0]) if "/pull/" in url else None
+    for run_id in seen:
+        args = ["gh", "run", "view", run_id, "--log-failed"] + (["-R", slug] if slug else [])
+        rc, log, _ = _run(*args, timeout=60)
+        if rc == 0 and log.strip():
+            tail = "\n".join(log.rstrip().splitlines()[-log_lines:])
+            lines.append(f"\nLog of run {run_id}, its last {log_lines} lines:\n{tail}")
+    return "\n".join(lines)
+
+
 def create_pr(cwd: str, head: str, base: str, title: str,
               body: str = "") -> tuple[bool, dict]:
     """Push `head` and open a PR into `base`. Returns (ok, {url, number, output})."""

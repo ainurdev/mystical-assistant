@@ -58,7 +58,7 @@ all three add-ons: wait for turns, pop when it lights, sessions point at it. The
      four commits, and "+ N uncommitted file(s)".
    - A `--warn` line appears when a restart would stop running turns.
    - The footer is LATER plus the verb: REBUILD, RESTART, or REBUILD & RESTART.
-   - With turns running and a restart needed, the footer is instead LATER, AFTER N TURNS,
+   - With turns running and a restart needed, the footer is instead LATER, WHEN ALL TURNS END,
      and NOW.
 5. **Going live runs from the page, one request per step, so every step ticks.**
    1. Each app that's behind gets `POST /local/live/build {ui}` (`selfupdate.build`). It is
@@ -72,10 +72,12 @@ all three add-ons: wait for turns, pop when it lights, sessions point at it. The
    4. The first failure stops the run. The card shows the failed step and the tail of its
       output, and nothing restarts. FIX WITH CLAUDE starts a session in the bridge's checkout
       with the error.
-6. **AFTER N TURNS** is `POST /local/live/after` (`selfupdate.after`).
-   - It notes the job ids running at the press, and a thread waits for those jobs alone.
-     A turn that starts meanwhile, even in the same session, doesn't hold it up.
-   - When they end, the thread runs `go()`: the same builds, then the restart.
+6. **WHEN ALL TURNS END** is `POST /local/live/after` (`selfupdate.after`).
+   - A thread waits until no turn runs in any session, counting turns that start after
+     the press. Idle means none on two looks in a row, so a session's queued next
+     message isn't taken for the end.
+   - Then it runs `go()`: the same builds, then the restart. A turn that starts under the
+     builds holds the restart, and the thread goes back to waiting; the builds stay done.
    - The page meets the restart with the boot screen when its poll fails.
    - `{cancel: true}` (CANCEL, CLOSE) drops the wait and any failed wait's error.
 7. **The pop.** A commit that isn't live and is newer than any ⟳ has seen pops out of the

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { ArrowUp, Check, MessageSquare, Play, RotateCw, Send, Settings, Square, X } from "lucide-react";
 import { api, type CouncilBrief, type CouncilFinding } from "../../api";
-import { agreed, answered, coin, coinName, columns, hero, reviewerName, reviewers, rollWhy, rules, who } from "../../lib/council";
+import { agreed, answered, coin, coinName, columns, hero, reviewerName, reviewers, rollWhy, rules, sevGate, who } from "../../lib/council";
 import { ICON_BODY } from "../../lib/fileicons.gen";
 import { openSettings } from "../../lib/opensettings";
 import { notify } from "./Notifications";
@@ -70,7 +70,8 @@ export const councilRead = (sid: string, full: boolean) => queryOptions({
 const at = (f: CouncilFinding) => (f.line == null ? f.file : `${f.file}:${f.line}`);
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 // A finding you sided with the session on never blocks again: it reads settled.
-const stateOf = (f: CouncilFinding) => (f.dismissed ? "settled" : f.state);
+// One a refute read threw out reads refuted, with what the refuter checked.
+const stateOf = (f: CouncilFinding) => (f.dismissed ? "settled" : f.refuted ? "refuted" : f.state);
 
 /** A finding: its marks, one per reviewer that answered (lit for those that flagged it), and "2/3". */
 function Finding({ f, ran, seats, right }: { f: CouncilFinding; ran: string[]; seats: CouncilBrief["seats"]; right?: ReactNode }) {
@@ -89,9 +90,10 @@ function Finding({ f, ran, seats, right }: { f: CouncilFinding; ran: string[]; s
           </span>}
         </div>
         {f.answer && <div className="cn-ans">Session: {f.answer}</div>}
+        {f.refuted && <div className="cn-ans">Refuted: {f.refuted}</div>}
       </div>
       {/* in the run's list the group says the state: the row says its round (green ✓ fixed, yellow still open) */}
-      {right ?? <span className="cn-fst" data-st={st}>{st === "fixed" && <Check size={12} strokeWidth={2.8} />}{f.round == null ? st : st === "settled" ? `settled · R${f.round}` : `R${f.round}`}</span>}
+      {right ?? <span className="cn-fst" data-st={st}>{st === "fixed" && <Check size={12} strokeWidth={2.8} />}{f.round == null ? st : st === "settled" || st === "refuted" ? `${st} · R${f.round}` : `R${f.round}`}</span>}
     </div>
   );
 }
@@ -183,6 +185,7 @@ export function CouncilPanel({ sid, project, branch, busy, initial = null, onOpe
   const dis = !!doing;
   const runHint = busy ? "Waits for this session's turn to end." : m === null ? SAY.nothing : "";
   const bar = c.bar.toFixed(1);
+  const sev = sevGate(c);               // the bar is no rule then: no bar line, no average rule
 
   const board = (
     <section className={`cn-sb ${{ dim: "idle", acc: "", ok: "ok", ask: "ask" }[h.tone]}`}>
@@ -201,7 +204,7 @@ export function CouncilPanel({ sid, project, branch, busy, initial = null, onOpe
       </div>
       <div className="cn-chart" role="img"
         aria-label={`bar ${bar}: ${cols.map((k) => `${k.n} ${k.v?.toFixed(1) ?? (k.cls === "now" ? "reviewing" : "not run")}`).join(", ")}`}>
-        <span className="cn-bl" style={{ bottom: 15 + (c.bar / 10) * H }}><span>BAR {bar}</span></span>
+        {!sev && <span className="cn-bl" style={{ bottom: 15 + (c.bar / 10) * H }}><span>BAR {bar}</span></span>}
         {cols.map((k) => (
           <div key={k.n} className={`cn-c ${k.cls}`}>
             <b>{k.v != null ? k.v.toFixed(1) : k.cls === "now" ? "…" : " "}</b>
@@ -211,13 +214,13 @@ export function CouncilPanel({ sid, project, branch, busy, initial = null, onOpe
         ))}
       </div>
       <div className="cn-rule">
-        <span className={r.avg == null ? "" : r.avg ? "y" : "no"}>
+        {!sev && <span className={r.avg == null ? "" : r.avg ? "y" : "no"}>
           {r.avg === false ? <X size={11} strokeWidth={2.6} /> : <Check size={11} strokeWidth={2.6} />}
           <em>{r.avg == null ? `average ≥ ${bar}` : `average ${c.score?.toFixed(1)}`}</em>
-        </span>
+        </span>}
         <span className={r.shared == null ? "" : r.shared ? "y" : "no"}>
           {r.shared === false ? <X size={11} strokeWidth={2.6} /> : <Check size={11} strokeWidth={2.6} />}
-          <em>{r.shared === false ? `${last?.blocking} agreed must-fix` : "no agreed must-fix"}</em>
+          <em>{r.shared === false ? `${last?.blocking} agreed ${sev ? "P0/P1" : "must-fix"}` : `no agreed ${sev ? "P0/P1" : "must-fix"}`}</em>
         </span>
       </div>
     </section>
@@ -343,6 +346,9 @@ export function CouncilPanel({ sid, project, branch, busy, initial = null, onOpe
       {board}
       {needs || seats}
       <div className="cn-list mscroll">{list}</div>
+      {c.posted && (c.posted.url
+        ? <div className="cn-note">Posted on <a href={c.posted.url} target="_blank" rel="noreferrer">PR #{c.posted.number}</a> as a GitHub review{c.posted.event === "REQUEST_CHANGES" ? " asking for changes" : ""}.</div>
+        : <div className="cn-note">Couldn't post on PR #{c.posted.number}: {c.posted.error}</div>)}
       <div className="cn-foot">{foot}</div>
     </>,
   );

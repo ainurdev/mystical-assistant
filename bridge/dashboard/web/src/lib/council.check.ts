@@ -91,6 +91,14 @@ eq(hero(stopped), { pill: "STOPPED · NEEDS YOU", tone: "ask", l1: "No gain in r
 eq(hero(brief({ status: "stopped", round: 1, reason: "you stopped it" })), { pill: "STOPPED · NEEDS YOU", tone: "ask",
   l1: "You stopped it", l2: "bar 9.0" }, "stopped before a score: any other reason as it is, and just the bar");
 
+// Under the severity gate (R2) the bar is no rule: what is left is P0/P1.
+eq(hero(brief({ gate: "severity" })).l2, "blocks on P0/P1 · 5 rounds", "severity gate, idle");
+eq(hero(brief({ gate: "severity", status: "reviewing", round: 2, rounds: [{ n: 1, score: 6, blocking: 2 }], score: 6 })).l2,
+  "needs no P0/P1 · 2 left", "severity gate, reading again: the P0/P1 still open, not a gap to the bar");
+eq(hero(brief({ gate: "severity", status: "reviewing", round: 1, phase: "refuting" })).l1, "Refuting the findings", "the refute read");
+eq(hero(brief({ gate: "severity", status: "stopped", round: 2, reason: "it used all 5 rounds", rounds: [{ n: 2, score: 7, blocking: 1 }] })).l2,
+  "1 P0/P1 left", "severity gate, stopped");
+
 // --- the prompts the council writes into the chat ----------------------------------
 eq(parseCouncilPrompt("[council 2/5] 8.1 of 9.0\nFix the null check in save()."),
   { round: 2, max: 5, score: 8.1, bar: 9, body: "Fix the null check in save()." }, "a round's fix prompt");

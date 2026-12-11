@@ -429,3 +429,5 @@ li[data-unwritten] > .dc-page { color: var(--txd); }
 .ps-err { top: auto; bottom: 8px; background: rgba(150, 30, 30, 0.85); }
 .ps-type { display: flex; gap: 4px; padding: 6px; background: var(--panel, #111); border-top: 1px solid var(--border, #333); }
 .ps-type input { flex: 1; min-width: 0; font-size: 16px; padding: 6px 8px; }
+.so-bar-rows small.so-bar-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.so-bar-rows small.so-bar-line[data-state="needs"] { color: var(--ask, var(--txm)); }

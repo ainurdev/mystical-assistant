@@ -1,11 +1,11 @@
 import { createContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Check, ChevronDown, Clock, CornerDownRight, Download, ListPlus, Play, Search, Split } from "lucide-react";
+import { ArrowUpRight, Bell, BellOff, Check, ChevronDown, Clock, CornerDownRight, Download, GitBranch, GitPullRequest, ListPlus, Play, Search, Split } from "lucide-react";
 import { api, type SpinRow } from "../api";
 import { main } from "../lib/queries";
 import { openSession } from "../lib/devicerun";
 import { ago, projectName } from "../lib/surfaces";
-import { CLONE, counts, gone, placeCount, shortKeys, sourceCount, tappable, tickedAtFirst } from "../lib/spinoffs";
+import { CLONE, checksWord, counts, gone, LIVE_WORD, liveWarn, moving, placeCount, shortKeys, sourceCount, tappable, tickedAtFirst } from "../lib/spinoffs";
 import { ProjectTile } from "./ui/ProjectTile";
 import { Markdown } from "./Markdown";
 import { FLOW_ICON } from "./Composer";
@@ -25,12 +25,16 @@ const SHOWN = 8;   // projects the menu lists before "n more": the search finds 
  *  node, never in Needs you. */
 export function SpinOffCard({ session, card }: { session: string; card: string }) {
   const read = main.spinoffs({ session });
-  // Polled only while a row is on its way: a clone, or a chain's later row waiting for the one before.
-  const q = useQuery({ ...read, refetchInterval: (qq) =>
-    qq.state.data?.cards.some((c) => c.id === card && c.rows.some((r) => r.state === "cloning" || r.state === "waiting")) ? 5000 : false });
+  // Polled while a row is on its way (a clone, or a chain's later row waiting for the one before), and
+  // slower while a started one is still working, so its live line keeps up.
+  const q = useQuery({ ...read, refetchInterval: (qq) => {
+    const c = qq.state.data?.cards.find((x) => x.id === card);
+    return c?.rows.some((r) => r.state === "cloning" || r.state === "waiting") ? 5000 : c?.rows.some(moving) ? 15000 : false;
+  } });
   const projectsQ = useQuery(main.projects());
   const qc = useQueryClient();
-  const rows = useMemo(() => q.data?.cards.find((c) => c.id === card)?.rows ?? [], [q.data, card]);
+  const shown = q.data?.cards.find((c) => c.id === card);
+  const rows = useMemo(() => shown?.rows ?? [], [shown]);
   const here = q.data?.here ?? "";
   // null until the rows land; then the rows that can go as they are start ticked.
   const [ticked, setTicked] = useState<Set<number> | null>(null);
@@ -48,6 +52,15 @@ export function SpinOffCard({ session, card }: { session: string; card: string }
   const placeOf = (r: SpinRow) => (gone(r) ? r.project : placed[r.n] ?? (r.project || (r.clone ? CLONE : "")));
   const flowOf = (r: SpinRow) => flows[r.n] ?? r.flow;
   const went = rows.filter(gone);
+  const live = went.filter((r) => r.live);
+  const follow = async () => {
+    setError("");
+    try {
+      qc.setQueryData(read.queryKey, await api.spinoffFollow(session, card, shown?.follow === false));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   const rest = rows.filter((r) => !gone(r));
   const n = counts(rest, ticks, placeOf);
   const listing = projectsQ.data;
@@ -79,9 +92,18 @@ export function SpinOffCard({ session, card }: { session: string; card: string }
       {went.length ? (
         <div className="so-fold" role="group" aria-label="Spun off">
           <span className="so-done"><Check size={15} strokeWidth={2.4} aria-hidden />Spun off {went.length}</span>
-          {went.map((r) => <Chip key={r.n} r={r} />)}
+          {went.filter((r) => !r.live).map((r) => <Chip key={r.n} r={r} />)}
+          {live.length && shown?.follow !== undefined ? (
+            <button type="button" className="so-follow" aria-pressed={shown.follow} onClick={() => void follow()}
+              title={shown.follow ? "This chat gets a turn to check each spin-off when it stops. Click to stop following."
+                : "Not following: this chat won't hear when they stop. Click to follow."}>
+              {shown.follow ? <Bell size={13} aria-hidden /> : <BellOff size={13} aria-hidden />}{shown.follow ? "Following" : "Not following"}
+            </button>
+          ) : null}
         </div>
       ) : null}
+      {live.length ? <ul className="so-live" aria-label="How the spin-offs stand">{live.map((r) => <LiveRow key={r.n} r={r} />)}</ul> : null}
+      {!rest.length && error ? <p className="so-err" role="alert">{error}</p> : null}
       {rest.length ? (
         <div className="so-card" role="group" aria-label="Spin-offs">
           <div className="so-h">
@@ -147,6 +169,34 @@ function Chip({ r }: { r: SpinRow }) {
   ) : (
     <span className="so-chip" data-state={r.state}
       title={r.state === "waiting" ? `${r.title}: starts in ${where} once the one before it is done` : `${r.title}: parked on the work list of ${where}`}>{inner}</span>
+  );
+}
+
+/** A started spin-off as it stands: state, title (its session), branch, PR and checks, and its last line,
+ *  or what it asks when it waits on you. A branch that is the default one, or a checkout another session
+ *  shares, is flagged: each spin-off should be on its own. */
+function LiveRow({ r }: { r: SpinRow }) {
+  const l = r.live!;
+  const warn = liveWarn(l);
+  const checks = l.pr ? checksWord(l.pr.checks) : "";
+  const said = l.state === "needs" && l.asks ? l.asks : l.line;
+  return (
+    <li className="so-lv" data-state={l.state}>
+      <span className="so-lv-st"><i aria-hidden />{LIVE_WORD[l.state]}</span>
+      <button type="button" className="so-link so-lv-t" title={`${r.title}, in ${projectName(r.project)}`} onClick={() => openSession(r.session)}>{r.title}</button>
+      <span className="so-lv-m">
+        <ProjectTile project={r.project} />
+        {l.branch ? <span className="so-mono" title={l.ahead ? `${l.ahead} commit${l.ahead === 1 ? "" : "s"} ahead of ${l.base}` : undefined}>
+          <GitBranch size={12} aria-hidden />{l.branch}{l.ahead ? ` +${l.ahead}` : ""}</span> : null}
+        {warn ? <span className="so-warn">{warn}</span> : null}
+        {l.pr ? (
+          <a href={l.pr.url} target="_blank" rel="noreferrer noopener" data-checks={l.pr.checks.failed ? "fail" : l.pr.checks.pending ? "run" : "ok"}>
+            <GitPullRequest size={12} aria-hidden />#{l.pr.number}{l.pr.state !== "open" ? ` ${l.pr.state}` : ""}{checks ? ` · ${checks}` : ""}
+          </a>
+        ) : null}
+      </span>
+      {said ? <span className="so-lv-l" title={said}>{said}</span> : null}
+    </li>
   );
 }
 

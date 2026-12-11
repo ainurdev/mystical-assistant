@@ -40,7 +40,7 @@ import { BrowserCard, DesignCard } from "./DesignPane";
 import { OfferCard, offerOf } from "./OfferCard";
 import { SpinOffCard } from "./SpinOffCard";
 import { GitActs } from "./GitActs";
-import { gitActsOf } from "../lib/gitacts";
+import { gitActsOf, type GitAct } from "../lib/gitacts";
 import { spinCardsOf } from "../lib/spinoffs";
 import { stripViews, viewsNamed } from "../lib/dataview";
 import { TurnReceipt } from "./TurnReceipt";
@@ -3538,19 +3538,37 @@ export const RunStream = memo(function RunStream({
   const retried = retries(events);
   // The words in the flow, the work under a row each (lib/segments) — or, in
   // DOSSIER, under one WORK zone per stretch (lib/dossier).
-  const rows = dossier
-    ? zones.map((z, i) =>
-        z.kind === "top" ? renderEvent(z.segs[0].idx[0]) : z.kind === "said" ? said(z, i)
-          : workZone(z.segs, i === zones.length - 1, i === zones.map((x) => x.kind).lastIndexOf("work")))
-    : segs.map((seg) => (seg.kind === "prose" ? renderEvent(seg.idx[0]) : stepsFold(seg)));
+  // What it did with git, always in view (never folded into WORK): each action right under the
+  // WORK zone (or steps fold) its command ran in, so a commit sits by the work it came from, not
+  // after the answer. One the zones don't hold goes to the turn's foot.
+  const gitActs = gitActsOf(events, ended);
+  const gitPlaced = new Set<GitAct>();
+  // Git rows go in as siblings, so a zone keeps its element and key when its first one lands;
+  // rowAt maps a zone to its row for the answer's place below.
+  const gitUnder = (held: Seg[], key: string): ReactNode[] => {
+    const acts = gitActs.filter((a) => !gitPlaced.has(a) && holds(held, a.i));
+    for (const a of acts) gitPlaced.add(a);
+    return acts.length ? [<GitActs key={key} acts={acts} onJump={revealAt} />] : [];
+  };
+  const rowAt: number[] = [];
+  const rows: ReactNode[] = [];
+  if (dossier) zones.forEach((z, i) => {
+    rowAt[i] = rows.length;
+    if (z.kind === "top") rows.push(renderEvent(z.segs[0].idx[0]));
+    else if (z.kind === "said") rows.push(said(z, i));
+    else rows.push(workZone(z.segs, i === zones.length - 1, i === zones.map((x) => x.kind).lastIndexOf("work")),
+      ...gitUnder(z.segs, `git${z.segs[0].start}`));
+  });
+  else for (const seg of segs) {
+    if (seg.kind === "prose") rows.push(renderEvent(seg.idx[0]));
+    else rows.push(stepsFold(seg), ...gitUnder([seg], `git${seg.start}`));
+  }
+  const gitLeft = gitActs.filter((a) => !gitPlaced.has(a));
   // Work it turned up for other chats (spin_off): a card under the answer that stays, on every turn that offered one.
   const spins = multiOn && ended && !unfinished && sessionId
     ? spinCardsOf(events).map((c) => <SpinOffCard key={`so${c}`} session={sessionId} card={c} />) : [];
   if (spins.length && !mx) rows.push(<Fragment key="turn-spins">{spins}</Fragment>);
-  // What it did with git, always in view (never folded into WORK): under a finished turn's answer
-  // with the rest of what it did, at the foot of a running one as each action happens.
-  const gitActs = gitActsOf(events, ended);
-  if (gitActs.length && !(mx && ended)) rows.push(<GitActs key="turn-git" acts={gitActs} onJump={revealAt} />);
+  if (gitLeft.length && !(mx && ended)) rows.push(<GitActs key="turn-git" acts={gitLeft} onJump={revealAt} />);
   // What a finished turn did, around its answer: what it showed you above it, its receipt below.
   if (mx && ended) {
     const receipt = unfinished ? null : receiptOf(events, { elapsed, tokens, runtime, started: turnStarted });
@@ -3559,9 +3577,10 @@ export const RunStream = memo(function RunStream({
       const j = z.kind === "top" ? z.segs[0].idx[0] : -1;
       return j >= 0 && (j === lastResult || j === finalText) ? k : m;
     }, -1);
-    rows.splice(answerZone >= 0 ? answerZone + 1 : rows.length, 0,
+    const answerRow = answerZone >= 0 ? rowAt[answerZone] : -1;
+    rows.splice(answerRow >= 0 ? answerRow + 1 : rows.length, 0,
       <Fragment key="turn-end">
-        <GitActs acts={gitActs} onJump={revealAt} />
+        <GitActs acts={gitLeft} onJump={revealAt} />
         {reports}
         {spins}
         {!unfinished && onAnswer && answerZone >= 0 && offerOf(events) ? (
@@ -3576,7 +3595,7 @@ export const RunStream = memo(function RunStream({
       : e.type === "design" ? [<DesignCard key={`design${i}`} board={e.board} title={e.title} pages={e.pages} />]
       : e.type === "browser" ? [<BrowserCard key={`browser${i}`} session={sessionId} url={e.url} profile={e.profile} />] : []));
     if (above.length || dataAbove.length) {
-      rows.splice(answerZone >= 0 ? answerZone : rows.length, 0,
+      rows.splice(answerRow >= 0 ? answerRow : rows.length, 0,
         <Fragment key="turn-shown">
           {above.length ? <ProofBlock items={above} all={proofs} turn={turnWord} /> : null}
           {dataAbove}
