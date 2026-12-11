@@ -1054,6 +1054,19 @@ def test_a_refute_read_that_fails_leaves_the_findings_standing(rig, monkeypatch)
     assert council.start(rig.session, "/tmp")["status"] == "fixing"
 
 
+def test_the_refute_read_judges_the_same_base_and_standards(rig, monkeypatch, tmp_path):
+    _r2(monkeypatch)
+    c = _clone(tmp_path)
+    (c / "CODING_STANDARDS.md").write_text("RULE ONE\n")
+    seen = []
+    monkeypatch.setattr(council, "seat_claude", lambda p, *a, **k: seen.append(p) or rig.claude.pop(0))
+    rig.claude = [_said(6.0, ("must", "x.py", 5)), _v(True)]
+    rig.codex = [_said(6.5, ("must", "x.py", 5)), _v(True)]
+    assert council.start(rig.session, str(c), base="release/x")["status"] == "fixing"
+    assert "Other reviewers raised" in seen[1] and "since it left `release/x`" in seen[1]
+    assert "push would send" not in seen[1] and "RULE ONE" in seen[1]
+
+
 def test_severity_gate_decides_on_blocking_not_score():
     base = {"bar": 9.0, "max_rounds": 3, "stop_early": True, "gate": "severity"}
     r = lambda s, b=0: {"score": s, "blocking": b}

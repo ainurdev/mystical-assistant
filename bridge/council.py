@@ -505,10 +505,11 @@ def _work(m: dict) -> list:
     return out
 
 
-def refute_prompt(m: dict, found: list) -> str:
+def refute_prompt(m: dict, found: list, base: str = "", rules: str = "") -> str:
     """The refute read: every merged finding, numbered, against the same work."""
+    what = f"the work since it left `{base}`" if base else "which a push would send"
     out = [native.INTERNAL_ONESHOT_TAG,
-           "Other reviewers raised the findings below on the work that follows, which a push would send. "
+           f"Other reviewers raised the findings below on the work that follows, {what}. "
            "Try to refute each one. Read the code it points at and what calls it. Refute it when the code "
            "doesn't do what it claims, the case can't happen, something else already handles it, or it is "
            "taste dressed as a bug. It holds only when you can confirm the problem is real and reachable.",
@@ -516,6 +517,8 @@ def refute_prompt(m: dict, found: list) -> str:
            '{"verdicts": [{"n": 1, "holds": true|false, "why": "<one line: what you checked>"}]}', "", "Findings:"]
     out += [f"{n}. {f['sev'].upper()} · {_at(f)} · {f['title']}" + (f" — {f['why']}" if f.get("why") else "")
             for n, f in enumerate(found, 1)]
+    if rules:
+        out += ["", "This repo's coding standards (CODING_STANDARDS.md); a break of one is a finding:", rules]
     return "\n".join(out + _work(m))
 
 
@@ -907,7 +910,7 @@ def _round(sid: str) -> None:
         live = [f for f in findings if not _gone(f, c["dismissed"])]
         if c.get("refute") and live:
             _land(sid, key, seats=seats, phase="refuting")
-            refute(live, _sit(ran, refute_prompt(m, live), c["cwd"], session, parse_verdicts))
+            refute(live, _sit(ran, refute_prompt(m, live, base, rules), c["cwd"], session, parse_verdicts))
         with _lock:
             c = _mine(sid, key)
             if not c:
