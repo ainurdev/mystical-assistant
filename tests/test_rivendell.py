@@ -4370,3 +4370,16 @@ def test_a_design_build_with_no_session_is_still_heard_in_the_bell(monkeypatch, 
     assert [(r["kind"], r["verb"], r["title"], r["body"], r["meta"].get("job_kind")) for r in rows] == [
         ("rv_failed" if not ok else "rv_done", verb, f"Rivendell job {rid[:8]}", body, kind)]
     assert sent == [] and rid not in w._designs
+
+
+def test_a_locked_run_gets_no_goldfish_review(monkeypatch):
+    # Its personas live in this repo, which a locked run can't read (runner.locked_settings).
+    w = _worker()
+    started = []
+    monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid:
+                        {"prompt": "Implement T26.", "repositoryFullName": "acme/app", "untrusted": True})
+    monkeypatch.setattr(w, "_find_checkout", lambda slug: "/tmp")
+    monkeypatch.setattr(w, "_post_result", lambda *a, **k: None)
+    monkeypatch.setattr(w, "_start_run", lambda prompt, *a, **k: started.append((prompt, k.get("locked"))))
+    w._run_implementation("r1", "acme/app")
+    assert started == [("Implement T26.", True)]

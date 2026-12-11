@@ -4,18 +4,9 @@ boot recovery leaving an untrusted session alone."""
 import json
 import os
 import subprocess
-import sys
-import tempfile
 import threading
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-os.environ.setdefault("BASE_PATH", tempfile.mkdtemp())
-os.environ.setdefault("TELEGRAM_BOT_TOKEN", "12345:TESTTOKEN")
-os.environ.setdefault("ALLOWED_CHAT_IDS", "555")
-os.environ.setdefault("BRIDGE_DB", os.path.join(tempfile.mkdtemp(), "t.db"))
-
-from bridge import config, github, recovery, rivendell, rivendell_fixes, runner, store  # noqa: E402
+from bridge import config, github, recovery, rivendell, rivendell_fixes, runner, store  # conftest pins the env
 
 store.init()
 
