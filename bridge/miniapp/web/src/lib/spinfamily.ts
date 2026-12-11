@@ -32,7 +32,9 @@ export function sourceOf(s: SpunRow, all: readonly SpunRow[]): Source | null {
 
 export type FamItem<T> = { k: "row"; s: T } | { k: "fam"; src: Source; rows: T[] };
 
-/** `rows` in their order, with each source's spin-offs gathered at its first one's place. */
+/** `rows` in their order, with each source's spin-offs gathered at its first one's place, or right
+ *  under their source chat's own row when the list has it (a same-project spin-off): the family
+ *  reads as the chat's, and each row is still its own session, not an agent nested in it. */
 export function families<T extends SpunRow>(rows: readonly T[], all: readonly SpunRow[]): FamItem<T>[] {
   const out: FamItem<T>[] = [];
   const at = new Map<string, Extract<FamItem<T>, { k: "fam" }>>();
@@ -45,7 +47,23 @@ export function families<T extends SpunRow>(rows: readonly T[], all: readonly Sp
     at.set(src.id, nf);
     out.push(nf);
   }
+  for (const f of [...at.values()]) {
+    const src = out.findIndex((x) => x.k === "row" && x.s.id === f.src.id);
+    if (src < 0) continue;
+    out.splice(out.indexOf(f), 1);
+    out.splice(out.findIndex((x) => x.k === "row" && x.s.id === f.src.id) + 1, 0, f);
+  }
   return out;
+}
+
+/** How many open spin-offs each source chat has, across every project: its row says so. */
+export function spinCounts(all: readonly SpunRow[]): Map<string, number> {
+  const n = new Map<string, number>();
+  for (const s of all) {
+    const id = s.spun_from?.session;
+    if (id && s.lifecycle == null) n.set(id, (n.get(id) ?? 0) + 1);
+  }
+  return n;
 }
 
 /** The open spin-offs of `s`'s source, oldest first, and where `s` sits among them. */
