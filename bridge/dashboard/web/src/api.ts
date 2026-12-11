@@ -79,7 +79,7 @@ export interface Goal {
  *  facts()). Only `kind` is near-certain; every other fact is there when Rivendell
  *  sent it. An older session read back from its prompt may have no kind at all. */
 export interface RivendellJob {
-  kind?: "review" | "impl" | "taskdesc" | "todolist" | "changelog" | "news" | "deck" | "video" | "meeting-notes" | "project-summary" | "meeting-brief" | "conflict" | "design-build";
+  kind?: "review" | "impl" | "taskdesc" | "todolist" | "changelog" | "news" | "deck" | "video" | "meeting-notes" | "project-summary" | "meeting-brief" | "conflict" | "design-build" | "spec-draft";
   instance?: string;          // the Rivendell connection it came from
   request?: string;           // its request id there
   step?: string;              // todolist: recommendations | todolist; video: transcribe | ask; meeting: text | recording
@@ -826,9 +826,9 @@ export interface RivendellQueueItem {
   instance_id: string;     // which worker holds it
   instance: string;        // that instance's display name
   key: string;             // "<kind>:<request_id>" — the accept/reject handle
-  kind: "review" | "impl" | "todolist" | "taskdesc" | "changelog" | "news" | "deck" | "video" | "meeting-notes" | "project-summary" | "meeting-brief" | "conflict" | "design-build";
+  kind: "review" | "impl" | "todolist" | "taskdesc" | "changelog" | "news" | "deck" | "video" | "meeting-notes" | "project-summary" | "meeting-brief" | "conflict" | "design-build" | "spec-draft";
   request_id: string;
-  slug: string | null;     // repo (review/impl/design-build), project (todolist/changelog/project-summary), task (taskdesc), reader (news), deck title (deck) or meeting name (meeting-notes/meeting-brief)
+  slug: string | null;     // repo (review/impl/design-build), project (todolist/changelog/project-summary), task (taskdesc), reader (news), deck title (deck), meeting name (meeting-notes/meeting-brief) or board name (spec-draft)
   /** A todolist's step: task recommendations first, then the todolist itself.
    *  Null when rivendell-api did not say (older API). */
   step?: "recommendations" | "todolist" | null;

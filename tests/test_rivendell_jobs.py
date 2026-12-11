@@ -511,3 +511,14 @@ def test_backfill_files_a_design_build_by_its_prompt_and_by_its_title():
     assert store.get_session(kept)["title"] == "Student card · design build"
     assert store.parse_job(store.get_session(moved)["job"]) == {"kind": "design-build"}
     assert store.get_session(moved)["title"] == DESIGN_PROMPT[:60]
+
+
+def test_a_spec_draft_is_named_and_classified_by_its_board():
+    frame = {"type": "spec-draft-request", "requestId": "d1",
+             "board": {"id": "b1", "name": "Harbor app", "url": "https://r.example/task-management/projects/b1/specs/d1"}}
+    job = rivendell_jobs.facts("spec-draft", "d1", "t1", frame)
+    assert (job["title"], job["url"]) == ("Harbor app", "https://r.example/task-management/projects/b1/specs/d1")
+    assert rivendell_jobs.facts("spec-draft", "d1", "t1", {"boardName": "Harbor app"})["title"] == "Harbor app"
+    assert rivendell_jobs.title(job) == "Harbor app · spec"
+    prompt = 'You are turning a brief into a spec and agent-ready tickets for the board "Harbor app".\nYou work for'
+    assert rivendell_jobs.classify(prompt) == {"kind": "spec-draft", "title": "Harbor app"}
