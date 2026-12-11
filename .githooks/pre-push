@@ -16,10 +16,10 @@ while read -r _lref lsha _rref _rsha; do
   case " $shas " in *" $lsha "*) ;; *) shas="$shas $lsha" ;; esac
 done
 [ -n "$shas" ] || exit 0
-# Known to fail only when the machine is busy (CLAUDE.md "Tests"): both time real threads.
+# Known to fail only when the machine is busy (bridge-tests skill): both time real threads.
 deselect="--deselect tests/test_rivendell_channel.py::test_a_question_nobody_answers_fails_the_run
   --deselect tests/test_logostyle.py::test_a_failed_call_says_why_and_keeps_what_landed"
-# Hung twice on macOS with no cause found (CLAUDE.md "Tests").
+# Hung twice on macOS with no cause found (bridge-tests skill).
 [ "$(uname)" = Darwin ] && deselect="$deselect --deselect
   tests/test_device_setup.py::test_a_wall_the_hidden_user_gets_through_comes_down_and_set_up_fails_closed[8787]"
 workers=""

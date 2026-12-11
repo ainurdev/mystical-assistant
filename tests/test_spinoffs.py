@@ -334,7 +334,7 @@ def test_start_all_from_telegram_is_yours_only_and_the_button_goes(world, runs, 
         n = len(said)
         dispatch.handle_callback({"id": "cb", "data": f"so:{world.s['id']}:c1", "from": {"id": by},
                                   "message": {"chat": {"id": CHAT}, "message_id": 7}})
-        end = time.time() + 5
+        end = time.time() + 20      # start_all takes ~5 s on a busy machine (load 40+)
         while len(said) == n and time.time() < end:
             time.sleep(0.01)
     press(999)
