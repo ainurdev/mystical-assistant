@@ -1625,6 +1625,7 @@ a.flc-path { color: var(--txh); text-decoration: none; border-bottom: 1px solid 
 .sb-famn { margin-left: auto; flex: none; font-family: var(--mono, monospace); font-size: 11px; font-weight: 500; opacity: .75; }
 .sb-famrail { margin: 0 0 4px 4px; padding-left: 6px; border-left: 2px solid color-mix(in srgb, var(--info) 45%, transparent); }
 .sb-fam[data-closed] .sb-famrail { border-left-color: color-mix(in srgb, var(--txd, #888) 25%, transparent); }
+.sb-mfrom { flex: none; display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--info); }
 .sb-rail { margin-left: 12px; padding-left: 8px; border-left: 1px solid var(--line2, var(--border)); }
 
 .sb-lane { display: flex; gap: 8px; align-items: baseline; padding: 0 2px 6px; font: 600 10.5px var(--ui-font, inherit); letter-spacing: .1em; color: var(--lt); }

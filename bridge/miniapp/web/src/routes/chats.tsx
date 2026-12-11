@@ -12,7 +12,7 @@ import { usePersistentState } from "../lib/persistentState";
 import { telegramBack } from "../lib/telegram";
 import { FolderNavigator } from "../components/FolderNavigator";
 import { SurfaceBadge } from "../components/SurfaceBadge";
-import { families } from "../lib/spinfamily";
+import { families, sourceOf } from "../lib/spinfamily";
 import { AgentTree } from "../components/AgentTree";
 import { SubagentModal } from "../components/SubagentModal";
 import { Skeleton } from "../components/ui";
@@ -228,6 +228,7 @@ function ChatsPage() {
     return (
       <Fragment key={s.id}>
         <Row s={s} v={view(s)} on={s.id === sessionId} proj={showProj ? nameOf(s.project) : ""}
+          from={showProj && s.spun_from?.session ? sourceOf(s, all.data?.sessions ?? [])?.title ?? "" : ""}
           tint={marks[s.project]?.color || hashTint(s.project)} label={status[s.id]?.label ?? null} onOpen={openChat} />
         {agents?.length ? (
           <AgentTree rows={agents} sort={sort} onSort={setSort} openId={sessionId}
@@ -421,8 +422,8 @@ function Empty({ children }: { children: React.ReactNode }) {
 
 /** One chat: its state dot, title, and where it is — project (in the lanes,
  *  which mix repos), branch, worktree — with how long since it moved. */
-function Row({ s, v, on, proj, tint, label, onOpen }: {
-  s: SessionBrief; v: (typeof SV)[SessionState]; on: boolean; proj: string; tint: string;
+function Row({ s, v, on, proj, from, tint, label, onOpen }: {
+  s: SessionBrief; v: (typeof SV)[SessionState]; on: boolean; proj: string; from?: string; tint: string;
   label: string | null; onOpen: (s: SessionBrief) => void;
 }) {
   const wt = s.worktree && s.worktree !== s.branch ? s.worktree : "";
@@ -434,6 +435,7 @@ function Row({ s, v, on, proj, tint, label, onOpen }: {
       <span className="min-w-0 flex-1">
         <span className="sb-title">{s.title || "New chat"}</span>
         <span className="sb-meta">
+          {from && <span className="sb-mfrom" title={`Spun off from ${from}`}><GitFork size={11} aria-hidden />{from}</span>}
           {proj && <span className="sb-mproj">{proj}</span>}
           {s.branch && <span>⎇ {s.branch.split("/").pop()}</span>}
           {wt && <span>⧉ {wt}</span>}
