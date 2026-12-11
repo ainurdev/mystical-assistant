@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AgentTree } from "./AgentTree";
@@ -6,7 +7,7 @@ import { itemDrag } from "../../lib/itemdrag";
 import { useMultiOn, useTreeWant } from "../../lib/multistore";
 import { ProjectTile } from "../ui/ProjectTile";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { BellRing, Folder, FolderTree, Hand, History, Hourglass, Image as ImageIcon, ListFilter, PanelLeftOpen, Plus, Puzzle, Search, Server } from "lucide-react";
+import { BellRing, Folder, FolderTree, GitFork, Hand, History, Hourglass, Image as ImageIcon, ListFilter, PanelLeftOpen, Plus, Puzzle, Search, Server } from "lucide-react";
 import { machineName } from "../../lib/agents";
 import type { LucideIcon } from "lucide-react";
 import type { NewProjectBody, NewProjectNote, SessionBrief, SessionStatus } from "../../api";
@@ -27,6 +28,7 @@ import { TeamTile } from "../TeamBar";
 import { Avatar } from "./TeamPanel";
 import { DeviceTile } from "../DeviceRunPlate";
 import type { ProjectGroup } from "./ProjectsPanel";
+import { families, type Source } from "../../lib/spinfamily";
 import { RivendellQueue } from "./RivendellQueue";
 import { NewSessionPop } from "./NewSessionPop";
 import { SearchSuggest, useSuggestions, type Suggestion } from "./SearchSuggest";
@@ -429,6 +431,13 @@ function SessionRow({
                   : <>{tiles && <OutsideTile />}{APP_NAME}</>}
               </span>
             )}
+            {!showDot && s.spun_from?.session && (
+              // A lane mixes every project, so no family head gathers a spin-off there: its ⑂ says so (lib/spinfamily).
+              <span title={`Spun off from ${s.spun_from.title || "another chat"}`} aria-label="spin-off"
+                    style={{ flex: "none", display: "inline-flex", color: "var(--info)" }}>
+                <GitFork size={11} strokeWidth={2.2} aria-hidden />
+              </span>
+            )}
             {projShown && (
               <span className="sessproj" style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: tint.color }}>
                 <ProjectTile project={s.project} />{projectName(s.project)}
@@ -617,6 +626,26 @@ function ShowMenu({ show, onShow, counts, pluginsTab }: {
       {pluginsTab && away && (
         <div style={{ padding: "6px 8px 4px", fontSize: "var(--t85)", color: "var(--txf)", letterSpacing: ".04em" }}>hidden {away} stay in PLUGINS</div>
       )}
+    </div>
+  );
+}
+
+/** A spin-off family's head and rail (lib/spinfamily): ⑂ and the chat whose card started
+ *  these rows, in provenance cyan, a link back to it; then the rows on a cyan rail. Each row
+ *  stays its own session: this only gathers what the project already lists. A closed source
+ *  keeps its last title, in grey, and is no link. */
+function SpinFamily({ src, n, onOpen, children }: { src: Source; n: number; onOpen: () => void; children: ReactNode }) {
+  const c = src.closed ? "var(--txd)" : "var(--info)";
+  return (
+    <div className="spinfam">
+      <button type="button" className="spinfam-h" disabled={src.closed} onClick={onOpen}
+              title={src.closed ? `Spun off from ${src.title}, which is closed` : `Spun off from ${src.title}: open it`}
+              style={{ color: c }}>
+        <GitFork size={11} strokeWidth={2.2} aria-hidden />
+        <span className="spinfam-t">{src.title}{src.closed ? " · closed" : ""}</span>
+        <span className="spinfam-n" aria-label={`${n} spin-off${n === 1 ? "" : "s"}`}>{n}</span>
+      </button>
+      <div className="spinfam-rail" style={{ borderLeftColor: `color-mix(in srgb, ${c} ${src.closed ? 25 : 45}%, transparent)` }}>{children}</div>
     </div>
   );
 }
@@ -1556,7 +1585,11 @@ export function SessionsPanel(props: Props) {
                           const cut = i === 0 || d !== dayLabel(vis[i - 1].created ?? vis[i - 1].updated);
                           return cut ? [<DayCut key={`day:${d}`} label={d} />, rowFor(s, true, false, i)] : [rowFor(s, true, false, i)];
                         })
-                      : vis.map((s, i) => rowFor(s, true, false, i))}</div>}
+                      : families(vis, sessions).map((it, i) => it.k === "row" ? rowFor(it.s, true, false, i)
+                        : <SpinFamily key={`fam:${it.src.id}`} src={it.src} n={it.rows.length}
+                            onOpen={() => { const c = sessions.find((x) => x.id === it.src.id); if (c) onSelectSession(c); }}>
+                            {it.rows.map((s) => rowFor(s, true, false, i))}
+                          </SpinFamily>)}</div>}
                     {!isShut && !sq && (rest > 0 || (open.has(g.rel) && f.length > 2)) && (
                       <button
                         onClick={() => setOpen((c) => {
