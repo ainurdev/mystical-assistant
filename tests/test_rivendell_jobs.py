@@ -513,6 +513,20 @@ def test_backfill_files_a_design_build_by_its_prompt_and_by_its_title():
     assert store.get_session(moved)["title"] == DESIGN_PROMPT[:60]
 
 
+def test_code_wiki_facts_title_and_classify():
+    frame = {"type": "code-wiki-request", "requestId": "w1", "mode": "ask",
+             "project": {"id": "p1", "name": "Apex", "url": "https://rv.example/projects/p1/wiki"},
+             "repository": {"fullName": "ainurdev/apex"}, "branch": "main"}
+    job = rivendell_jobs.facts("code-wiki", "w1", "i1", src=frame)
+    assert job["title"] == "Apex" and job["step"] == "ask" and job["repo"] == "ainurdev/apex"
+    assert job["url"] == "https://rv.example/projects/p1/wiki" and job["project_id"] == "p1"
+    assert rivendell_jobs.title(job) == "Apex · question"
+    assert rivendell_jobs.title({**job, "step": "write"}) == "Apex · code wiki"
+    write = 'You are writing the code wiki of the project "Apex" for the team.\n\nThe repository is `ainurdev/apex`, and this folder'
+    assert rivendell_jobs.classify(write) == {"kind": "code-wiki", "step": "write", "title": "Apex", "repo": "ainurdev/apex"}
+    ask = 'You are answering a question about the code of the project "Apex" for the team.\n\nThe repository is `ainurdev/apex`.'
+    assert rivendell_jobs.classify(ask)["step"] == "ask"
+
 def test_a_spec_draft_is_named_and_classified_by_its_board():
     frame = {"type": "spec-draft-request", "requestId": "d1",
              "board": {"id": "b1", "name": "Harbor app", "url": "https://r.example/task-management/projects/b1/specs/d1"}}

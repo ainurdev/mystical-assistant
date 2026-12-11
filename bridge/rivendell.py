@@ -29,6 +29,7 @@ by refusing it (below):
     spec-draft-request                 |
     pr-conflict-request                |
     design-build-request               |
+    code-wiki-request                  |
     deck-request                       v  ACCEPT (dashboard PLUGINS tab / Telegram)
           -> GET  /plugin/<kind>-requests/<id>/prompt
           (the GET claims the request: PENDING -> IN_PROGRESS)
@@ -60,8 +61,10 @@ in markdown). The bridge runs both the same way and posts the answer verbatim �
 rivendell-api parses it by the request's kind — and only uses the step to label
 the request in the log, the Telegram ping and the dashboard queue.
 
-Reviews, implementations, merge conflicts and design builds need a local
-checkout of the named repository (a conflicts job merges the PR's base into its
+Reviews, implementations, merge conflicts, design builds and code wikis need a local
+checkout of the named repository (a code wiki reads the default branch from
+origin and writes the project's wiki pages, or answers a question about the
+code, changing nothing; a conflicts job merges the PR's base into its
 branch, fixes the conflicts, runs the tests and pushes; a design build builds a
 prototype page, below; like an implementation neither falls back to another
 folder, and a bridge without the checkout refuses them);
@@ -116,6 +119,14 @@ read as Rivendell reads it (_report_json), so the bridge finds a report exactly
 when Rivendell does. Any other answer is posted as it is: Rivendell judges the
 answer, the bridge only carries the file.
 Why and what was left out: docs/superpowers/specs/design-builds.md.
+
+A single-task implementation that isn't locked is also told to screenshot what it changes,
+before and after, into <checkout>/.mystical/evidence/<request id>/ (rivendell_evidence). When
+its run ends well, the bridge uploads them to Rivendell's task images (public links, the token
+owner's write on the board) and shows them in the pull request's description and in a comment
+on the task (_attach_evidence), so a reviewer or a client sees the change without checking out
+the branch. A screenshot that can't go up is said in the result, never a failed job.
+Why and what was left out: docs/superpowers/specs/implementation-evidence.md.
 
 Each request names its repository (owner/repo); _find_checkout maps that to a
 local checkout under BASE_PATH by matching git origin remotes (the scan is
@@ -266,7 +277,7 @@ import uuid
 from datetime import datetime
 from urllib.parse import quote, urlsplit
 
-from bridge import rivendell_fixes
+from bridge import rivendell_evidence, rivendell_fixes
 from bridge import (config, device_ask, device_share, device_side, device_view, git, integrations,
                     notices, reports, rivendell_jobs, team, transcript_page, wsutil)
 
@@ -1134,6 +1145,11 @@ class Worker:
         except Exception as e:  # noqa: BLE001 — catch-up is best-effort
             print(f"rivendell[{self.name}]: conflict catch-up failed: {e}")
         try:
+            for item in self._api("/plugin/code-wiki-requests"):
+                self._apply_policy(self._enqueue("code-wiki", item["id"], item.get("repositoryFullName"), offered=bool(item.get("offered")), src=item))
+        except Exception as e:  # noqa: BLE001 — catch-up is best-effort
+            print(f"rivendell[{self.name}]: code wiki catch-up failed: {e}")
+        try:
             for item in self._api("/plugin/design-build-requests"):
                 self._apply_policy(self._enqueue("design-build", item["id"], item.get("repositoryFullName"), offered=bool(item.get("offered")), src=item))
         except Exception as e:  # noqa: BLE001 — catch-up is best-effort
@@ -1249,12 +1265,13 @@ class Worker:
             if not busy:
                 self.accept(key)
             return
-        if item.get("kind") in ("impl", "conflict", "design-build") and self._find_checkout(item["slug"]) is None:
+        if item.get("kind") in ("impl", "conflict", "design-build", "code-wiki") and self._find_checkout(item["slug"]) is None:
             kind = item["kind"]
             with self._q_lock:
                 self._pending.pop(key, None)
             rid = item["request_id"]
-            what = {"impl": "Implementation", "conflict": "Merge conflicts", "design-build": "Design build"}[kind]
+            what = {"impl": "Implementation", "conflict": "Merge conflicts", "design-build": "Design build",
+                    "code-wiki": "Code wiki"}[kind]
             print(f"rivendell[{self.name}]: {what.lower()} {rid} refused: no "
                   f"local checkout for {item['slug']!r} under {config.BASE_PATH}")
             if not item.get("offered"):      # a teammate's job you never took is not your news
@@ -1422,6 +1439,11 @@ class Worker:
             print(f"rivendell[{self.name}]: merge conflicts sent for "
                   f"{pr.get('repositoryFullName', '?')}#{pr.get('number', '?')}")
             return self._enqueue("conflict", obj["requestId"], pr.get("repositoryFullName"), offered=offered, src=obj)
+        if obj.get("type") == "code-wiki-request" and obj.get("requestId"):
+            repo, project = obj.get("repository") or {}, obj.get("project") or {}
+            print(f"rivendell[{self.name}]: code wiki {obj.get('mode') or 'write'} requested for "
+                  f"{project.get('name', '?')} ({repo.get('fullName', '?')})")
+            return self._enqueue("code-wiki", obj["requestId"], repo.get("fullName"), offered=offered, src=obj)
         if obj.get("type") == "design-build-request" and obj.get("requestId"):
             design, repo = obj.get("design") or {}, obj.get("repository") or {}
             print(f"rivendell[{self.name}]: design build requested in "
@@ -1757,8 +1779,6 @@ class Worker:
         slug = resp.get("repositoryFullName") or slug
         with self._notes_lock:                   # implement() may still be filing it
             note = self._notes.pop(request_id, None)
-        if note:
-            prompt += _NOTE_HEAD + note
 
         # No fallback here, unlike reviews: an autonomous bypassPermissions run
         # that WRITES code must never land in an unrelated directory. The claim
@@ -1773,6 +1793,12 @@ class Worker:
             return
 
         steps = resp.get("steps") or []
+        if not untrusted and not steps:
+            # Before/after screenshots for the PR and the task (rivendell_evidence); a locked
+            # run has no app to drive. The operator's note stays last.
+            prompt += rivendell_evidence.note(workdir, request_id)
+        if note:
+            prompt += _NOTE_HEAD + note
         if steps and not untrusted:
             # A locked batch runs as the one turn `prompt` holds: the queue has no locked mode.
             self._run_batch_queue(request_id, resp, steps, workdir)
@@ -1796,6 +1822,7 @@ class Worker:
             if ok:
                 ok, text, extra = self._after_implementation(
                     job.store_session_id, workdir, text, untrusted, resp.get("fixRounds"), slug)
+                text = self._attach_evidence(job.store_session_id, workdir, request_id, text, slug)
         finally:
             self._untrack(request_id)
         print(f"rivendell[{self.name}]: implementation {request_id} "
@@ -1861,6 +1888,51 @@ class Worker:
                     return False, rivendell_fixes.needs_person(rounds, pr["url"], where), \
                         {"fixRounds": rounds, "needsPerson": True}
 
+    def _attach_evidence(self, sid: str, workdir: str, request_id: str, text: str,
+                         repo: "str | None") -> str:
+        """Upload the screenshots the run left (rivendell_evidence) to Rivendell's task images
+        and show them in the pull request's description and in a comment on the task. Returns
+        the result text, with the section added only when the comment could not be posted, so
+        the task still shows them (Rivendell renders the result). Nothing here fails the job:
+        a step that fails is logged and said in the result."""
+        shots, skipped = rivendell_evidence.collect(workdir, request_id)
+        if not shots:
+            return text
+        try:
+            from bridge import store             # local import: heavy module
+            task_id = (store.parse_job((store.get_session(sid) or {}).get("job")) or {}).get("task_id")
+            if not task_id:
+                raise TasksError("the job names no task")
+            board = (self._api(f"/task-management/tasks/{task_id}") or {}).get("projectId")
+            if not board:
+                raise TasksError("Rivendell did not say which board the task is on")
+            linked = []
+            for name, data, mime in shots:
+                body, ctype = rivendell_evidence.multipart("file", name, data, mime)
+                linked.append((name, self._api_upload(f"/task-management/projects/{board}/images",
+                                                      body, ctype)["url"]))
+        except Exception as e:  # noqa: BLE001 — screenshots never fail a job
+            print(f"rivendell[{self.name}]: {request_id}: screenshots not uploaded: {e}")
+            return f"{text}\n\nIts screenshots could not be attached: {e}"
+        sec = rivendell_evidence.section(linked, skipped)
+        if (pr := rivendell_fixes.pr_in(text, repo)) is not None:
+            if why := rivendell_evidence.update_pr(pr["url"], sec):
+                print(f"rivendell[{self.name}]: {request_id}: screenshots not put on {pr['url']}: {why}")
+        try:
+            self._api(f"/task-management/tasks/{task_id}/comments", {"body": sec})
+        except Exception as e:  # noqa: BLE001
+            print(f"rivendell[{self.name}]: {request_id}: screenshots not commented on the task: {e}")
+            return f"{text}\n\n{sec}"
+        return text
+
+    def _api_upload(self, path: str, body: bytes, content_type: str) -> dict:
+        """One multipart POST against this instance (a task image), its JSON answer."""
+        req = urllib.request.Request(
+            self.api_url + path, data=body, method="POST",
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": content_type})
+        with reports.outside(), urllib.request.urlopen(req, timeout=120) as resp:
+            return json.loads(resp.read().decode() or "{}")
+
     @staticmethod
     def _session_title(sid: str) -> str:
         """The job's title as filed on its session (rivendell_jobs), for a pull request."""
@@ -1901,6 +1973,40 @@ class Worker:
             self._untrack(request_id)
         print(f"rivendell[{self.name}]: merge conflicts {request_id} {'completed' if ok else 'failed'}")
         self._post_result("conflict-requests", request_id, ok, text)
+
+    def _run_code_wiki(self, request_id: str, slug: "str | None") -> None:
+        """A project's code wiki, or a question about its code: Rivendell's prompt
+        says to read the default branch from origin and change nothing, and the
+        answer (the pages as JSON, or the answer in Markdown) is posted verbatim:
+        rivendell-api parses it by the request's mode. It reads the repository, so
+        like a conflicts job it runs only in that checkout. A write reads the whole
+        codebase and gets an implementation's clock; a question a review's."""
+        resp = self._claim("code-wiki-requests", request_id)
+        if resp is None:
+            return
+        prompt = resp["prompt"]
+        slug = resp.get("repositoryFullName") or slug
+        mode = resp.get("mode") or "write"
+        workdir = self._find_checkout(slug)
+        if workdir is None:
+            print(f"rivendell[{self.name}]: code wiki {request_id}: no checkout for {slug!r}")
+            self._post_result("code-wiki-requests", request_id, False,
+                              f"no local checkout for {slug!r} under {config.BASE_PATH}")
+            return
+        timeout = self.inst.get("impl_timeout", 10800) if mode == "write" else self.inst.get("review_timeout", 3600)
+        print(f"rivendell[{self.name}]: code wiki {mode} {request_id} running in {workdir}")
+        job = self._start_run(prompt, workdir, hang_timeout=timeout)
+        if job is None:  # can't happen for a fresh session; never hang the queue
+            self._post_result("code-wiki-requests", request_id, False,
+                              "could not start a Claude run (session busy)")
+            return
+        self._track(request_id, "code-wiki", slug, job.store_session_id, label=None, link=None)
+        try:
+            ok, text = self._wait_job(job, timeout)
+        finally:
+            self._untrack(request_id)
+        print(f"rivendell[{self.name}]: code wiki {request_id} {'completed' if ok else 'failed'}")
+        self._post_result("code-wiki-requests", request_id, ok, text)
 
     def _run_design_build(self, request_id: str, slug: "str | None") -> None:
         """A design's page, built from its repository: Rivendell's prompt says how (find the
@@ -2444,7 +2550,7 @@ class Worker:
         "device-run": "device-run-requests",
         "conflict": "conflict-requests",
         "design-build": "design-build-requests",
-        "spec-draft": "spec-draft-requests",
+        "code-wiki": "code-wiki-requests", "spec-draft": "spec-draft-requests",
     }
 
     # -- Telegram ping for queued (non-auto-accepted) requests --
@@ -2463,7 +2569,7 @@ class Worker:
         "device-run": "Device run",
         "conflict": "merge conflicts",
         "design-build": "design build",
-        "spec-draft": "spec draft",
+        "code-wiki": "code wiki", "spec-draft": "spec draft",
     }
 
     def _label(self, item: dict) -> str:
@@ -2692,6 +2798,8 @@ class Worker:
                 self._run_conflict(request_id, slug)
             elif kind == "design-build":
                 self._run_design_build(request_id, slug)
+            elif kind == "code-wiki":
+                self._run_code_wiki(request_id, slug)
             else:
                 self._run_review(request_id, slug)
         except Exception as e:  # noqa: BLE001 — worker must outlive any run
