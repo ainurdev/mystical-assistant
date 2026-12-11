@@ -116,6 +116,14 @@ when Rivendell does. Any other answer is posted as it is: Rivendell judges the
 answer, the bridge only carries the file.
 Why and what was left out: docs/superpowers/specs/design-builds.md.
 
+A single-task implementation that isn't locked is also told to screenshot what it changes,
+before and after, into <checkout>/.mystical/evidence/<request id>/ (rivendell_evidence). When
+its run ends well, the bridge uploads them to Rivendell's task images (public links, the token
+owner's write on the board) and shows them in the pull request's description and in a comment
+on the task (_attach_evidence), so a reviewer or a client sees the change without checking out
+the branch. A screenshot that can't go up is said in the result, never a failed job.
+Why and what was left out: docs/superpowers/specs/implementation-evidence.md.
+
 Each request names its repository (owner/repo); _find_checkout maps that to a
 local checkout under BASE_PATH by matching git origin remotes (the scan is
 BASE_PATH-wide, so it is shared across workers; each worker's own WORKDIR still
@@ -265,7 +273,7 @@ import uuid
 from datetime import datetime
 from urllib.parse import quote, urlsplit
 
-from bridge import rivendell_fixes
+from bridge import rivendell_evidence, rivendell_fixes
 from bridge import (config, device_ask, device_share, device_side, device_view, git, integrations,
                     notices, reports, rivendell_jobs, team, transcript_page, wsutil)
 
@@ -1746,8 +1754,6 @@ class Worker:
         slug = resp.get("repositoryFullName") or slug
         with self._notes_lock:                   # implement() may still be filing it
             note = self._notes.pop(request_id, None)
-        if note:
-            prompt += _NOTE_HEAD + note
 
         # No fallback here, unlike reviews: an autonomous bypassPermissions run
         # that WRITES code must never land in an unrelated directory. The claim
@@ -1762,6 +1768,12 @@ class Worker:
             return
 
         steps = resp.get("steps") or []
+        if not untrusted and not steps:
+            # Before/after screenshots for the PR and the task (rivendell_evidence); a locked
+            # run has no app to drive. The operator's note stays last.
+            prompt += rivendell_evidence.note(workdir, request_id)
+        if note:
+            prompt += _NOTE_HEAD + note
         if steps and not untrusted:
             # A locked batch runs as the one turn `prompt` holds: the queue has no locked mode.
             self._run_batch_queue(request_id, resp, steps, workdir)
@@ -1785,6 +1797,7 @@ class Worker:
             if ok:
                 ok, text, extra = self._after_implementation(
                     job.store_session_id, workdir, text, untrusted, resp.get("fixRounds"), slug)
+                text = self._attach_evidence(job.store_session_id, workdir, request_id, text, slug)
         finally:
             self._untrack(request_id)
         print(f"rivendell[{self.name}]: implementation {request_id} "
@@ -1849,6 +1862,51 @@ class Worker:
                 if not ok:
                     return False, rivendell_fixes.needs_person(rounds, pr["url"], where), \
                         {"fixRounds": rounds, "needsPerson": True}
+
+    def _attach_evidence(self, sid: str, workdir: str, request_id: str, text: str,
+                         repo: "str | None") -> str:
+        """Upload the screenshots the run left (rivendell_evidence) to Rivendell's task images
+        and show them in the pull request's description and in a comment on the task. Returns
+        the result text, with the section added only when the comment could not be posted, so
+        the task still shows them (Rivendell renders the result). Nothing here fails the job:
+        a step that fails is logged and said in the result."""
+        shots, skipped = rivendell_evidence.collect(workdir, request_id)
+        if not shots:
+            return text
+        try:
+            from bridge import store             # local import: heavy module
+            task_id = (store.parse_job((store.get_session(sid) or {}).get("job")) or {}).get("task_id")
+            if not task_id:
+                raise TasksError("the job names no task")
+            board = (self._api(f"/task-management/tasks/{task_id}") or {}).get("projectId")
+            if not board:
+                raise TasksError("Rivendell did not say which board the task is on")
+            linked = []
+            for name, data, mime in shots:
+                body, ctype = rivendell_evidence.multipart("file", name, data, mime)
+                linked.append((name, self._api_upload(f"/task-management/projects/{board}/images",
+                                                      body, ctype)["url"]))
+        except Exception as e:  # noqa: BLE001 — screenshots never fail a job
+            print(f"rivendell[{self.name}]: {request_id}: screenshots not uploaded: {e}")
+            return f"{text}\n\nIts screenshots could not be attached: {e}"
+        sec = rivendell_evidence.section(linked, skipped)
+        if (pr := rivendell_fixes.pr_in(text, repo)) is not None:
+            if why := rivendell_evidence.update_pr(pr["url"], sec):
+                print(f"rivendell[{self.name}]: {request_id}: screenshots not put on {pr['url']}: {why}")
+        try:
+            self._api(f"/task-management/tasks/{task_id}/comments", {"body": sec})
+        except Exception as e:  # noqa: BLE001
+            print(f"rivendell[{self.name}]: {request_id}: screenshots not commented on the task: {e}")
+            return f"{text}\n\n{sec}"
+        return text
+
+    def _api_upload(self, path: str, body: bytes, content_type: str) -> dict:
+        """One multipart POST against this instance (a task image), its JSON answer."""
+        req = urllib.request.Request(
+            self.api_url + path, data=body, method="POST",
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": content_type})
+        with reports.outside(), urllib.request.urlopen(req, timeout=120) as resp:
+            return json.loads(resp.read().decode() or "{}")
 
     @staticmethod
     def _session_title(sid: str) -> str:

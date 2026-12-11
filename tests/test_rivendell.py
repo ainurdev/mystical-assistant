@@ -2366,7 +2366,7 @@ def test_implement_explains_a_refusal_in_rivendells_words(workers):
     assert str(e.value) == "No repository is linked to this task's project."
 
 
-def test_run_implementation_names_its_session_only_while_it_runs(monkeypatch):
+def test_run_implementation_names_its_session_only_while_it_runs(monkeypatch, tmp_path):
     """OPEN SESSION needs request -> session while the run is live; once the
     result is posted the card shows DONE/FAILED and the entry is gone."""
     w = _worker()
@@ -2376,7 +2376,7 @@ def test_run_implementation_names_its_session_only_while_it_runs(monkeypatch):
         store_session_id = "sess-9"
 
     monkeypatch.setattr(w, "_fetch_prompt", lambda kp, rid: {"prompt": "do it"})
-    monkeypatch.setattr(w, "_find_checkout", lambda slug: "/tmp")
+    monkeypatch.setattr(w, "_find_checkout", lambda slug: str(tmp_path))
     monkeypatch.setattr(w, "_start_run", lambda prompt, workdir, hang_timeout=None: _Job())
     monkeypatch.setattr(w, "_wait_job",
                         lambda job, timeout: (seen.append(w.running_snapshot()), (True, "ok"))[1])
@@ -2390,7 +2390,7 @@ def test_run_implementation_names_its_session_only_while_it_runs(monkeypatch):
                                        ("_run_taskdesc", "taskdesc"), ("_run_changelog", "changelog"),
                                        ("_run_deck", "deck"), ("_run_project_summary", "project-summary"),
                                        ("_run_meeting_brief", "meeting-brief")])
-def test_every_kind_is_listed_in_flight_only_while_it_runs(monkeypatch, run, kind):
+def test_every_kind_is_listed_in_flight_only_while_it_runs(monkeypatch, run, kind, tmp_path):
     """The QUEUE tab lists every accepted run, not only implementations."""
     w = _worker()
     seen = []
@@ -2399,7 +2399,7 @@ def test_every_kind_is_listed_in_flight_only_while_it_runs(monkeypatch, run, kin
         store_session_id = "sess-9"
 
     monkeypatch.setattr(w, "_fetch_prompt", lambda kp, rid: {"prompt": "do it"})
-    monkeypatch.setattr(w, "_find_checkout", lambda slug: "/tmp")
+    monkeypatch.setattr(w, "_find_checkout", lambda slug: str(tmp_path))
     monkeypatch.setattr(w, "_start_run", lambda prompt, workdir, hang_timeout=None, tools_off=False: _Job())
     monkeypatch.setattr(w, "_wait_job",
                         lambda job, timeout: (seen.append(w.running_snapshot()), (True, "ok"))[1])
@@ -2822,13 +2822,13 @@ def test_implement_without_a_note_files_nothing(workers):
     assert w._notes == {}
 
 
-def test_run_implementation_appends_the_operators_note(monkeypatch):
+def test_run_implementation_appends_the_operators_note(monkeypatch, tmp_path):
     w = _worker()
     w._notes["r1"] = "Copy the TeamLeader module."
     started = []
     monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid:
                         {"prompt": "Implement T26.", "repositoryFullName": "acme/app"})
-    monkeypatch.setattr(w, "_find_checkout", lambda slug: "/tmp")
+    monkeypatch.setattr(w, "_find_checkout", lambda slug: str(tmp_path))
     monkeypatch.setattr(w, "_post_result", lambda *a: None)
     monkeypatch.setattr(w, "_start_run", lambda prompt, *a, **k: started.append(prompt))
     w._run_implementation("r1", "acme/app")
@@ -2839,19 +2839,20 @@ def test_run_implementation_appends_the_operators_note(monkeypatch):
     assert w._notes == {}, "a note is used once"
 
 
-def test_run_implementation_without_a_note_adds_only_the_goldfish_review(monkeypatch):
+def test_run_implementation_without_a_note_adds_the_goldfish_review_and_the_screenshots(monkeypatch, tmp_path):
     w = _worker()
     started = []
     monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid:
                         {"prompt": "Implement T26.", "repositoryFullName": "acme/app"})
-    monkeypatch.setattr(w, "_find_checkout", lambda slug: "/tmp")
+    monkeypatch.setattr(w, "_find_checkout", lambda slug: str(tmp_path))
     monkeypatch.setattr(w, "_post_result", lambda *a: None)
     monkeypatch.setattr(w, "_start_run", lambda prompt, *a, **k: started.append(prompt))
     w._run_implementation("r1", "acme/app")
-    assert started == ["Implement T26." + rivendell._GOLDFISH_NOTE]
+    assert started == ["Implement T26." + rivendell._GOLDFISH_NOTE
+                       + rivendell.rivendell_evidence.note(str(tmp_path), "r1")]
 
 
-def test_run_implementation_reviews_the_task_with_two_goldfish_first(monkeypatch):
+def test_run_implementation_reviews_the_task_with_two_goldfish_first(monkeypatch, tmp_path):
     # R1 of the AI dev workflow benchmark: two fresh doc-only reviewers read the
     # task before any code, and the operator's note still comes last.
     w = _worker()
@@ -2859,7 +2860,7 @@ def test_run_implementation_reviews_the_task_with_two_goldfish_first(monkeypatch
     started = []
     monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid:
                         {"prompt": "Implement T26.", "repositoryFullName": "acme/app"})
-    monkeypatch.setattr(w, "_find_checkout", lambda slug: "/tmp")
+    monkeypatch.setattr(w, "_find_checkout", lambda slug: str(tmp_path))
     monkeypatch.setattr(w, "_post_result", lambda *a: None)
     monkeypatch.setattr(w, "_start_run", lambda prompt, *a, **k: started.append(prompt))
     w._run_implementation("r1", "acme/app")
