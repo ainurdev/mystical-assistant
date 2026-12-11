@@ -2,6 +2,7 @@
 import os
 import stat
 import subprocess
+import threading
 import time
 
 import pytest
@@ -488,9 +489,18 @@ def test_a_run_keeps_what_it_said_what_it_used_and_that_it_asked(world):
     a = make()
     au.fire(a, "x")
     job = world["runs"][0]["job"]
-    job.pending = [{"id": "q"}]
+    seen = threading.Event()
+
+    class Asking(list):   # the watcher's check sets `seen`: wait on that, not on a fixed sleep a busy machine outlasts
+        def __bool__(self):
+            seen.set()
+            return True
+
+    job.pending = Asking([{"id": "q"}])
     assert au.public(au._load()[0])["waiting"] is True
-    time.sleep(0.05)
+    assert seen.wait(3)
+    seen.clear()
+    assert seen.wait(3)   # a whole watch round saw it, not only public()
     job.tokens = {"in": 100, "out": 20, "cache_w": 0, "cache_r": 1000}
     job.pending = []
     finish(world)

@@ -28,7 +28,7 @@ import { TeamTile } from "../TeamBar";
 import { Avatar } from "./TeamPanel";
 import { DeviceTile } from "../DeviceRunPlate";
 import type { ProjectGroup } from "./ProjectsPanel";
-import { families, type Source } from "../../lib/spinfamily";
+import { families, sourceOf, spinCounts, type Source } from "../../lib/spinfamily";
 import { RivendellQueue } from "./RivendellQueue";
 import { NewSessionPop } from "./NewSessionPop";
 import { SearchSuggest, useSuggestions, type Suggestion } from "./SearchSuggest";
@@ -257,9 +257,11 @@ const ATTN: { k: LaneKey; c: string; say: (n: number) => string }[] = [
 ];
 
 function SessionRow({
-  s, i, on, v, st, flag, wait, shots, branch, starred, showDot, showProj, detail, pulse, onStar, onAttach, tk,
+  s, i, on, v, st, flag, wait, shots, branch, starred, showDot, showProj, detail, pulse, onStar, onAttach, tk, spunFrom, spins,
 }: {
   s: SessionBrief;
+  spunFrom?: string;  // a spin-off's source chat title (lib/spinfamily): lane rows name it, as no family head does there
+  spins?: number;     // a source chat's open spin-offs, across projects
   tk?: { asks: number; done: number; total: number }; // a super session's tickets
   st?: SessionStatus;
   wait?: WaitLine;
@@ -431,15 +433,24 @@ function SessionRow({
                   : <>{tiles && <OutsideTile />}{APP_NAME}</>}
               </span>
             )}
-            {!showDot && s.spun_from?.session && (
-              // A lane mixes every project, so no family head gathers a spin-off there: its ⑂ says so (lib/spinfamily).
-              <span title={`Spun off from ${s.spun_from.title || "another chat"}`} aria-label="spin-off"
-                    style={{ flex: "none", display: "inline-flex", color: "var(--info)" }}>
-                <GitFork size={11} strokeWidth={2.2} aria-hidden />
+            {!showDot && spunFrom && (
+              // A lane mixes every project, so no family head gathers a spin-off there: ⑂ and its source say so (lib/spinfamily).
+              <span title={`Spun off from ${spunFrom}`} aria-label={`spun off from ${spunFrom}`}
+                    style={{ flex: "0 0 auto", maxWidth: "45%", minWidth: 0, display: "inline-flex", alignItems: "center", gap: 4, color: "var(--info)" }}>
+                <GitFork size={11} strokeWidth={2.2} aria-hidden style={{ flex: "none" }} />
+                <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{spunFrom}</span>
+              </span>
+            )}
+            {!!spins && (
+              // A source chat: how many open spin-offs it started, wherever they run.
+              <span title={`${spins} open spin-off${spins === 1 ? "" : "s"} from this chat, across every project`}
+                    style={{ flex: "none", display: "inline-flex", alignItems: "center", gap: 3, color: "var(--info)", fontFamily: "var(--mono)" }}>
+                <GitFork size={11} strokeWidth={2.2} aria-hidden />{spins}
               </span>
             )}
             {projShown && (
-              <span className="sessproj" style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: tint.color }}>
+              // never narrower than its tile: a row that names its source runs short of room
+              <span className="sessproj" style={{ flex: "0 1 auto", minWidth: 24, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: tint.color }}>
                 <ProjectTile project={s.project} />{projectName(s.project)}
               </span>
             )}
@@ -851,6 +862,7 @@ export function SessionsPanel(props: Props) {
     if (r.tk) tkOf.set(s.id, r.tk);
   }
   const laneOf = (s: SessionBrief) => views.get(s.id)?.lane ?? "idle";
+  const spins = spinCounts(sessions);
   // The open chat (a new one is empty until prompted), a star, a draft and a
   // question waiting on you list whatever the filter says.
   const passes = (s: SessionBrief) =>
@@ -1019,6 +1031,7 @@ export function SessionsPanel(props: Props) {
       branch={branchFor(s)}
       starred={stars.has(s.id)} onStar={() => onToggleStar(s.id)}
       onAttach={() => onSelectSession(s)} tk={tkOf.get(s.id)}
+      spunFrom={s.spun_from?.session ? sourceOf(s, sessions)?.title : undefined} spins={spins.get(s.id)}
     />
     {detail.agents && <AgentTree chatId={s.id} selectedId={selectedSessionId} />}
     {detail.tickets && props.ticketKids?.get(s.id) && (

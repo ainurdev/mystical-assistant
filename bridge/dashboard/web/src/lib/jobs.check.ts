@@ -23,6 +23,7 @@ console.assert(jobTarget({ kind: "conflict", repo: "ainurdev/rivendell", number:
 console.assert(oneShot({ kind: "conflict" }), "a conflicts job's report is the point: the job bar, not the composer");
 console.assert(jobLabel({ kind: "design-build" }) === "DESIGN", "a design build reads DESIGN");
 console.assert(jobTarget({ kind: "design-build", repo: "ainurdev/nr-kantoor" }) === "nr-kantoor", "a design build is about its repository");
+console.assert(jobLabel({ kind: "code-wiki" }) === "WIKI", "a code wiki reads WIKI");
 console.assert(oneShot({ kind: "design-build" }), "a build's answer is the point: the job bar, not the composer");
 console.assert(jobLabel({ kind: "meeting-brief" }) === "BRIEF", "a meeting brief reads BRIEF");
 console.assert(jobLabel({ kind: "todolist", step: "recommendations" }) === "RECOMMEND", "step 1 reads as what it is");

@@ -1,7 +1,7 @@
 // Run: node bridge/dashboard/web/src/lib/spinfamily.check.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { families, siblings, sourceOf, type SpunRow } from "./spinfamily.ts";
+import { families, siblings, sourceOf, spinCounts, type SpunRow } from "./spinfamily.ts";
 
 const src: SpunRow = { id: "S", title: "AI dev workflow benchmark" };
 const kid = (id: string, created: number, from = "S", extra: Partial<SpunRow> = {}): SpunRow =>
@@ -13,6 +13,15 @@ test("a source's spin-offs gather at the first one's place, other rows keep thei
   const f = families([all[1], all[2], all[3], all[5]], all);
   assert.deepEqual(f.map((x) => (x.k === "row" ? x.s.id : `${x.src.id}:${x.rows.map((r) => r.id).join("")}`)),
     ["S:ab", "plain", "GONE:z"]);
+});
+
+test("in the source's own project, its family sits right under the source's row", () => {
+  const f = families([all[1], { id: "x", title: "other" }, src, all[3]], all);
+  assert.deepEqual(f.map((x) => (x.k === "row" ? x.s.id : `fam:${x.rows.map((r) => r.id).join("")}`)), ["x", "S", "fam:ab"]);
+});
+
+test("each source counts its open spin-offs", () => {
+  assert.deepEqual([...spinCounts(all)], [["S", 2], ["GONE", 1]]);
 });
 
 test("a source that's gone keeps the title it had, marked closed", () => {
