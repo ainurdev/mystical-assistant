@@ -671,6 +671,7 @@ def test_catch_up_queues_meeting_notes_requests(monkeypatch):
     ("project-summary", "project-summary-requests", "_run_project_summary"),
     ("meeting-brief", "meeting-brief-requests", "_run_meeting_brief"),
     ("spec-draft", "spec-draft-requests", "_run_spec_draft"),
+    ("feedback-triage", "feedback-triage-requests", "_run_feedback_triage"),
     ("device-run", "device-run-requests", "_run_device_run"),
 ])
 def test_each_kind_is_routed_by_its_own_path_never_the_review_fallback(monkeypatch, kind, path, runner):
@@ -4530,3 +4531,26 @@ def test_queued_message_names_a_code_wiki():
     item = {"key": "code-wiki:w1", "kind": "code-wiki", "request_id": "w1", "slug": "ainurdev/apex", "created_at": 0.0}
     text, _kb = _worker()._queued_message(item, "tok")
     assert "Rivendell code wiki queued — ainurdev/apex" in text
+
+
+def test_run_feedback_triage_runs_with_no_tools_in_its_own_folder(monkeypatch):
+    """A triage's prompt quotes what a client's people wrote: the run gets no tools, and no checkout."""
+    w = _worker()
+    seen = []
+    monkeypatch.setattr(w, "_run_in_workdir", lambda *a, **kw: seen.append((a, kw)))
+    w._run_feedback_triage("t1", "NR Kantoor")
+    assert seen == [(("feedback triage", "feedback-triage", "t1", "NR Kantoor"), {"tools_off": True})]
+
+
+def test_feedback_triage_is_caught_up_by_its_project(monkeypatch):
+    w = _worker()
+    monkeypatch.setattr(w, "_apply_policy", lambda key: None)
+
+    def api(path, payload=None):
+        if path == "/plugin/feedback-triage-requests":
+            return [{"id": "t1", "projectId": "p1", "projectName": "NR Kantoor",
+                     "url": "https://r.example/projects/p1/staging-feedback", "createdAt": "2026-12-11T09:00:00.000Z"}]
+        return []
+    monkeypatch.setattr(w, "_api", api)
+    w._catch_up()
+    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("feedback-triage:t1", "NR Kantoor")]
