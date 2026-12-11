@@ -639,11 +639,11 @@ function SpinFamily({ src, n, onOpen, children }: { src: Source; n: number; onOp
   return (
     <div className="spinfam">
       <button type="button" className="spinfam-h" disabled={src.closed} onClick={onOpen}
-              title={src.closed ? `Spun off from ${src.title}, which is closed` : `Spun off from ${src.title}: open it`}
+              title={`${n} in this project spun off from ${src.title}${src.closed ? ", which is closed" : ": open it"}`}
               style={{ color: c }}>
         <GitFork size={11} strokeWidth={2.2} aria-hidden />
         <span className="spinfam-t">{src.title}{src.closed ? " · closed" : ""}</span>
-        <span className="spinfam-n" aria-label={`${n} spin-off${n === 1 ? "" : "s"}`}>{n}</span>
+        <span className="spinfam-n" aria-label={`${n} spin-off${n === 1 ? "" : "s"} in this project`}>{n}</span>
       </button>
       <div className="spinfam-rail" style={{ borderLeftColor: `color-mix(in srgb, ${c} ${src.closed ? 25 : 45}%, transparent)` }}>{children}</div>
     </div>

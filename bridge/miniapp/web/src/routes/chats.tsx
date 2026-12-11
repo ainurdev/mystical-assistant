@@ -334,7 +334,7 @@ function ChatsPage() {
                         aria-label={it.src.closed ? `Spun off from ${it.src.title}, which is closed` : `Spun off from ${it.src.title}: open it`}>
                         <GitFork size={12} aria-hidden />
                         <span className="sb-famt">{it.src.title}{it.src.closed ? " · closed" : ""}</span>
-                        <span className="sb-famn">{it.rows.length}</span>
+                        <span className="sb-famn" title="in this project">{it.rows.length}</span>
                       </button>
                       <div className="sb-famrail">{it.rows.map((s) => row(s, false))}</div>
                     </div>
