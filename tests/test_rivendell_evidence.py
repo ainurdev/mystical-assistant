@@ -92,6 +92,16 @@ def test_the_pr_section_is_replaced_not_stacked():
     assert again.startswith("Did the thing.")
 
 
+def test_a_mark_quoted_in_the_text_is_not_the_section():
+    # Found on PR #26: its description named the mark in prose ("between `<!-- mystical:evidence -->`
+    # marks"), and a second run replaced everything from there to the section's end.
+    body = rivendell_evidence.with_section(
+        f"Puts it between `{rivendell_evidence.OPEN}` marks.\n\n## Tests\n- all green", "A")
+    again = rivendell_evidence.with_section(body, "B")
+    assert again.startswith(f"Puts it between `{rivendell_evidence.OPEN}` marks.\n\n## Tests\n- all green\n\n")
+    assert "\nB\n" in again and "\nA\n" not in again
+
+
 def test_update_pr_edits_the_body_through_gh(monkeypatch):
     calls, written = [], []
 
