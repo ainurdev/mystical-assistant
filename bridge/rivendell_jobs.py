@@ -36,7 +36,7 @@ import time
 
 # A kind's tag in the dashboard is the PLUGINS queue's word for it (RivendellQueue.tsx).
 KINDS = ("review", "impl", "taskdesc", "todolist", "changelog", "news", "deck", "video", "meeting-notes",
-         "project-summary", "meeting-brief", "conflict", "design-build")
+         "project-summary", "meeting-brief", "conflict", "design-build", "code-wiki")
 
 
 def _pick(*vals):
@@ -61,6 +61,8 @@ def facts(kind: str, request_id: str, instance_id: str,
         step = str(_pick(s.get("kind"), c.get("kind")) or "").lower() or None
     elif kind == "meeting-notes":
         step = str(_pick(s.get("source"), c.get("source")) or "").lower() or None
+    elif kind == "code-wiki":
+        step = str(_pick(s.get("mode"), c.get("mode")) or "").lower() or None
     title = {
         "review": _pick(pr.get("title"), s.get("pullRequestTitle")),
         "conflict": _pick(pr.get("title"), s.get("pullRequestTitle")),
@@ -69,6 +71,7 @@ def facts(kind: str, request_id: str, instance_id: str,
         "todolist": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "changelog": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "project-summary": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
+        "code-wiki": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "deck": _pick((s.get("site") or {}).get("title"), s.get("siteTitle")),
         "video": _pick(file.get("name"), s.get("fileName")),
         "meeting-notes": _pick(meeting.get("name"), s.get("meetingName")),
@@ -81,7 +84,7 @@ def facts(kind: str, request_id: str, instance_id: str,
                       s.get("repositoryFullName"), c.get("repositoryFullName")),
         "number": _pick(pr.get("number"), s.get("pullRequestNumber")),
         "html_url": _pick(pr.get("htmlUrl"), s.get("pullRequestHtmlUrl"), task.get("htmlUrl")),
-        "url": _pick(s.get("url"), design.get("url"), c.get("url"), pr.get("url"), batch.get("url"), meeting.get("url")),
+        "url": _pick(s.get("url"), design.get("url"), project.get("url"), c.get("url"), pr.get("url"), batch.get("url"), meeting.get("url")),
         # A brief's meeting start, for its view's date and countdown (JobViews).
         "starts": _pick(meeting.get("startsAt"), s.get("startsAt"), c.get("startsAt")),
         "date": _pick(s.get("editionDate"), c.get("editionDate")),
@@ -116,6 +119,8 @@ def title(job: dict) -> "str | None":
         return f"Conflicts · {job['repo']} #{job['number']}" if job.get("repo") and job.get("number") else None
     if kind == "design-build":
         return f"{name} · design build" if name else None
+    if kind == "code-wiki":
+        return f"{name} · {'question' if job.get('step') == 'ask' else 'code wiki'}" if name else None
     if not name or kind in ("video", "meeting-notes"):
         return None
     if kind == "todolist":
@@ -151,6 +156,8 @@ _MARKS = (
     ("meeting-brief", "You are preparing a brief for the meeting"),
     ("project-summary", "You are writing a short summary of what happened in the project"),
     ("design-build", "You are building a design version"),
+    ("code-wiki", "You are writing the code wiki of the project"),
+    ("code-wiki", "You are answering a question about the code of the project"),
     ("review", "performing a code review"),
     ("impl", "implementing a task"),
     ("impl", "implementing a batch of related tasks"),
@@ -179,6 +186,8 @@ _TITLE_MARKS = (
     ("meeting-brief", "You are preparing a brief for the meeting"),
     ("conflict", "You are resolving a pull request's merge confl"),
     ("design-build", "You are building a design version for the team"),
+    ("code-wiki", "You are writing the code wiki of the project"),
+    ("code-wiki", "You are answering a question about the code o"),
     ("video", "You are given the transcript of a recording"),
 )
 
@@ -222,6 +231,10 @@ def classify(prompt: "str | None") -> "dict | None":
         job["title"] = _line(r'in the project "(.+?)"\.', head)
     elif kind == "meeting-brief":
         job["title"] = _line(r'for the meeting "(.+?)"\.', head)
+    elif kind == "code-wiki":
+        job["step"] = "ask" if "answering a question" in head else "write"
+        job["title"] = _line(r'the project "(.+?)" for the team\.', head)
+        job["repo"] = _line(r"^The repository is `([^`]+)`", p)
     elif kind == "design-build":
         job["title"] = _line(r'the web prototype "(.+?)" of the project', head)
         job["repo"] = _line(r"^Repository: (\S+)", p)

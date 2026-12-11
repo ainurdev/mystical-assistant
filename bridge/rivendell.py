@@ -28,6 +28,7 @@ by refusing it (below):
     meeting-brief-request              |
     pr-conflict-request                |
     design-build-request               |
+    code-wiki-request                  |
     deck-request                       v  ACCEPT (dashboard PLUGINS tab / Telegram)
           -> GET  /plugin/<kind>-requests/<id>/prompt
           (the GET claims the request: PENDING -> IN_PROGRESS)
@@ -59,8 +60,10 @@ in markdown). The bridge runs both the same way and posts the answer verbatim �
 rivendell-api parses it by the request's kind — and only uses the step to label
 the request in the log, the Telegram ping and the dashboard queue.
 
-Reviews, implementations, merge conflicts and design builds need a local
-checkout of the named repository (a conflicts job merges the PR's base into its
+Reviews, implementations, merge conflicts, design builds and code wikis need a local
+checkout of the named repository (a code wiki reads the default branch from
+origin and writes the project's wiki pages, or answers a question about the
+code, changing nothing; a conflicts job merges the PR's base into its
 branch, fixes the conflicts, runs the tests and pushes; a design build builds a
 prototype page, below; like an implementation neither falls back to another
 folder, and a bridge without the checkout refuses them);
@@ -1128,6 +1131,11 @@ class Worker:
         except Exception as e:  # noqa: BLE001 — catch-up is best-effort
             print(f"rivendell[{self.name}]: conflict catch-up failed: {e}")
         try:
+            for item in self._api("/plugin/code-wiki-requests"):
+                self._apply_policy(self._enqueue("code-wiki", item["id"], item.get("repositoryFullName"), offered=bool(item.get("offered")), src=item))
+        except Exception as e:  # noqa: BLE001 — catch-up is best-effort
+            print(f"rivendell[{self.name}]: code wiki catch-up failed: {e}")
+        try:
             for item in self._api("/plugin/design-build-requests"):
                 self._apply_policy(self._enqueue("design-build", item["id"], item.get("repositoryFullName"), offered=bool(item.get("offered")), src=item))
         except Exception as e:  # noqa: BLE001 — catch-up is best-effort
@@ -1243,12 +1251,13 @@ class Worker:
             if not busy:
                 self.accept(key)
             return
-        if item.get("kind") in ("impl", "conflict", "design-build") and self._find_checkout(item["slug"]) is None:
+        if item.get("kind") in ("impl", "conflict", "design-build", "code-wiki") and self._find_checkout(item["slug"]) is None:
             kind = item["kind"]
             with self._q_lock:
                 self._pending.pop(key, None)
             rid = item["request_id"]
-            what = {"impl": "Implementation", "conflict": "Merge conflicts", "design-build": "Design build"}[kind]
+            what = {"impl": "Implementation", "conflict": "Merge conflicts", "design-build": "Design build",
+                    "code-wiki": "Code wiki"}[kind]
             print(f"rivendell[{self.name}]: {what.lower()} {rid} refused: no "
                   f"local checkout for {item['slug']!r} under {config.BASE_PATH}")
             if not item.get("offered"):      # a teammate's job you never took is not your news
@@ -1411,6 +1420,11 @@ class Worker:
             print(f"rivendell[{self.name}]: merge conflicts sent for "
                   f"{pr.get('repositoryFullName', '?')}#{pr.get('number', '?')}")
             return self._enqueue("conflict", obj["requestId"], pr.get("repositoryFullName"), offered=offered, src=obj)
+        if obj.get("type") == "code-wiki-request" and obj.get("requestId"):
+            repo, project = obj.get("repository") or {}, obj.get("project") or {}
+            print(f"rivendell[{self.name}]: code wiki {obj.get('mode') or 'write'} requested for "
+                  f"{project.get('name', '?')} ({repo.get('fullName', '?')})")
+            return self._enqueue("code-wiki", obj["requestId"], repo.get("fullName"), offered=offered, src=obj)
         if obj.get("type") == "design-build-request" and obj.get("requestId"):
             design, repo = obj.get("design") or {}, obj.get("repository") or {}
             print(f"rivendell[{self.name}]: design build requested in "
@@ -1890,6 +1904,40 @@ class Worker:
             self._untrack(request_id)
         print(f"rivendell[{self.name}]: merge conflicts {request_id} {'completed' if ok else 'failed'}")
         self._post_result("conflict-requests", request_id, ok, text)
+
+    def _run_code_wiki(self, request_id: str, slug: "str | None") -> None:
+        """A project's code wiki, or a question about its code: Rivendell's prompt
+        says to read the default branch from origin and change nothing, and the
+        answer (the pages as JSON, or the answer in Markdown) is posted verbatim:
+        rivendell-api parses it by the request's mode. It reads the repository, so
+        like a conflicts job it runs only in that checkout. A write reads the whole
+        codebase and gets an implementation's clock; a question a review's."""
+        resp = self._claim("code-wiki-requests", request_id)
+        if resp is None:
+            return
+        prompt = resp["prompt"]
+        slug = resp.get("repositoryFullName") or slug
+        mode = resp.get("mode") or "write"
+        workdir = self._find_checkout(slug)
+        if workdir is None:
+            print(f"rivendell[{self.name}]: code wiki {request_id}: no checkout for {slug!r}")
+            self._post_result("code-wiki-requests", request_id, False,
+                              f"no local checkout for {slug!r} under {config.BASE_PATH}")
+            return
+        timeout = self.inst.get("impl_timeout", 10800) if mode == "write" else self.inst.get("review_timeout", 3600)
+        print(f"rivendell[{self.name}]: code wiki {mode} {request_id} running in {workdir}")
+        job = self._start_run(prompt, workdir, hang_timeout=timeout)
+        if job is None:  # can't happen for a fresh session; never hang the queue
+            self._post_result("code-wiki-requests", request_id, False,
+                              "could not start a Claude run (session busy)")
+            return
+        self._track(request_id, "code-wiki", slug, job.store_session_id, label=None, link=None)
+        try:
+            ok, text = self._wait_job(job, timeout)
+        finally:
+            self._untrack(request_id)
+        print(f"rivendell[{self.name}]: code wiki {request_id} {'completed' if ok else 'failed'}")
+        self._post_result("code-wiki-requests", request_id, ok, text)
 
     def _run_design_build(self, request_id: str, slug: "str | None") -> None:
         """A design's page, built from its repository: Rivendell's prompt says how (find the
@@ -2386,6 +2434,7 @@ class Worker:
         "device-run": "device-run-requests",
         "conflict": "conflict-requests",
         "design-build": "design-build-requests",
+        "code-wiki": "code-wiki-requests",
     }
 
     # -- Telegram ping for queued (non-auto-accepted) requests --
@@ -2404,6 +2453,7 @@ class Worker:
         "device-run": "Device run",
         "conflict": "merge conflicts",
         "design-build": "design build",
+        "code-wiki": "code wiki",
     }
 
     def _label(self, item: dict) -> str:
@@ -2630,6 +2680,8 @@ class Worker:
                 self._run_conflict(request_id, slug)
             elif kind == "design-build":
                 self._run_design_build(request_id, slug)
+            elif kind == "code-wiki":
+                self._run_code_wiki(request_id, slug)
             else:
                 self._run_review(request_id, slug)
         except Exception as e:  # noqa: BLE001 — worker must outlive any run
