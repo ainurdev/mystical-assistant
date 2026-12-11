@@ -239,6 +239,14 @@ plan, or a round of the requester's comments on the pull request's diff
 and it is free, else in a fresh one. A `planOnly` claim only plans: its answer
 is posted as the result, and no pull request is watched.
 
+Rivendell's reconcile loop sends `task-implementation-stop` (requestId, sessionId,
+reason "done" | "gone") every 30 s for a single-task implementation whose task went
+done or off the board, until its result lands. The bridge interrupts the run (and
+any CI wait or fix round after it), posts FAILED, which Rivendell records as
+CANCELLED because it asked, and removes the run's worktree when nothing in it is
+unpushed (stop_implementation, _drop_worktree). A stop for a run not here (the
+bridge restarted under it) is answered FAILED at once.
+
 A broken link is a *break*: it opens at the first failure, ends only when the
 link proves itself (a frame arrives, or a quiet interval passes with no close —
 _recovered), and is flagged once: one Telegram message, plus alert_at on the
@@ -320,6 +328,12 @@ class _AuthError(Exception):
     """The token was rejected (handshake 401/403, or a 4401/4403 close). Distinct
     from a transient fault: the worker must stop dialing until the token changes,
     not back off and retry the same doomed credential."""
+
+
+def _stopped_text(reason: str) -> str:
+    """The result a run stopped by Rivendell posts (stop_implementation)."""
+    return ("Stopped: the task left the board." if reason == "gone"
+            else "Stopped: the task is done.")
 
 
 def _refused(e: Exception) -> bool:
@@ -450,6 +464,10 @@ class Worker:
         # Request id -> the design a design build is about ({title, url}: its Rivendell page),
         # for the done ping to tell. Memory only, like the conflicts'.
         self._designs: "dict[str, dict]" = {}
+        # Request id -> a single-task implementation this worker is running ({halt, reason,
+        # sid}), from its first line to its result, so a task-implementation-stop finds it
+        # even before its session exists (stop_implementation). Memory only.
+        self._impls: "dict[str, dict]" = {}
         self._sock: socket.socket | None = None    # so stop() can unblock reads
         self._listen_thread: threading.Thread | None = None
         self._progress_thread: threading.Thread | None = None
@@ -1464,6 +1482,11 @@ class Worker:
             print(f"rivendell[{self.name}]: {(obj.get('requester') or {}).get('name', '?')} asks this "
                   f"device for a run of {obj.get('repository', '?')}")
             return self._enqueue("device-run", obj["requestId"], obj.get("repository"))
+        if obj.get("type") == "task-implementation-stop" and obj.get("requestId"):
+            # Its task went done or off the board. Interrupting and git run: off the listener.
+            threading.Thread(target=self.stop_implementation, args=(obj["requestId"], obj.get("reason")),
+                             name=f"rivendell-impl-stop-{self.id}", daemon=True).start()
+            return None
         if obj.get("type") == "device-run-cancel" and obj.get("requestId"):
             # The helper's stop waits on the run's process group: off the listener.
             threading.Thread(target=device_side.stop, args=(obj["requestId"],),
@@ -1779,8 +1802,22 @@ class Worker:
         self._post_result("review-requests", request_id, ok, text)
 
     def _run_implementation(self, request_id: str, slug: "str | None") -> None:
+        """One implementation, filed in _impls while it runs so a stop finds it."""
+        with self._q_lock:
+            self._impls[request_id] = {"halt": threading.Event(), "reason": None, "sid": None}
+        try:
+            self._implement(request_id, slug)
+        finally:
+            with self._q_lock:
+                self._impls.pop(request_id, None)
+
+    def _implement(self, request_id: str, slug: "str | None") -> None:
         resp = self._claim("implementation-requests", request_id)
         if resp is None:
+            return
+        live = self._impls.get(request_id) or {"halt": threading.Event(), "reason": None}
+        if live["reason"]:                       # stopped while it was being claimed
+            self._post_result("implementation-requests", request_id, False, _stopped_text(live["reason"]))
             return
         # A task made from a client's comment: run locked, push from here (rivendell_fixes).
         untrusted = bool(resp.get("untrusted"))
@@ -1838,6 +1875,10 @@ class Worker:
                               "could not start a Claude run (session busy)")
             return
         self._report_session(request_id, job.store_session_id)
+        with self._q_lock:
+            live["sid"] = job.store_session_id
+        if live["reason"]:                       # the stop came before the session did
+            job.interrupt()
 
         batch = resp.get("batch") or {}
         self._track(request_id, "impl", slug, job.store_session_id,
@@ -1845,12 +1886,17 @@ class Worker:
         extra: dict = {}
         try:
             ok, text = self._wait_job(job, self.inst.get("impl_timeout", 10800))
-            if ok and not plan_only:
+            if ok and not plan_only and not live["reason"]:
                 ok, text, extra = self._after_implementation(
-                    job.store_session_id, workdir, text, untrusted, resp.get("fixRounds"), slug)
-                text = self._attach_evidence(job.store_session_id, workdir, request_id, text, slug)
+                    job.store_session_id, workdir, text, untrusted, resp.get("fixRounds"), slug, live["halt"])
+                if not live["reason"]:
+                    text = self._attach_evidence(job.store_session_id, workdir, request_id, text, slug)
         finally:
             self._untrack(request_id)
+        if live["reason"]:
+            # FAILED is the word; Rivendell records it CANCELLED, because it asked for the stop.
+            ok, extra = False, {}
+            text = _stopped_text(live["reason"]) + self._drop_worktree(workdir, job.store_session_id)
         print(f"rivendell[{self.name}]: implementation {request_id} "
               f"{'completed' if ok else 'failed'}")
         self._post_result("implementation-requests", request_id, ok, text, **({"extra": extra} if extra else {}))
@@ -1867,6 +1913,59 @@ class Worker:
         except Exception:  # noqa: BLE001 — a lookup never fails a run
             return None
 
+    def stop_implementation(self, request_id: str, reason: "str | None") -> None:
+        """Rivendell's task-implementation-stop: the run's task went done ("done") or off
+        the board ("gone"). Re-sent every 30 s until the result lands, so only the first
+        acts. A run here is interrupted, and _implement posts FAILED once it ends, removing
+        its worktree if nothing in it is unpushed. One not running here (the bridge
+        restarted under it) is answered FAILED straight away, and dropped if it was waiting
+        in the queue; Rivendell only sends a stop for a run it saw claimed."""
+        reason = reason if reason in ("done", "gone") else "done"
+        with self._q_lock:
+            live = self._impls.get(request_id)
+            if live is not None:
+                if live["reason"]:
+                    return                           # already stopping
+                live["reason"] = reason
+                live["halt"].set()
+                sid = live["sid"]
+            else:
+                self._pending.pop(f"impl:{request_id}", None)
+        if live is None:
+            print(f"rivendell[{self.name}]: implementation {request_id} stopped (task {reason}), not running here")
+            self._post_result("implementation-requests", request_id, False, _stopped_text(reason))
+            return
+        print(f"rivendell[{self.name}]: implementation {request_id}: task {reason}, stopping the run")
+        from bridge import runner                # local import: heavy module
+        job = runner.live_job(sid) if sid else None
+        if job is not None:
+            job.interrupt()
+
+    def _drop_worktree(self, checkout: str, sid: "str | None") -> str:
+        """Remove the worktree a stopped run worked in, when nothing in it is unpushed:
+        no uncommitted change and no commit missing from the remote. -> a line for the
+        result saying what was done with it, "" when the run used no worktree. The main
+        checkout is never one (git.worktree_holding), and a tree another run is in stays."""
+        try:
+            from bridge import store             # local import: heavy module
+            cwd = (store.get_session(sid) or {}).get("work_cwd") if sid else None
+            wt = git.worktree_holding(checkout, cwd) if cwd else ""
+            if not wt:
+                return ""
+            st = git.status(wt)
+            # On no remote branch: its commits must all be on some remote (unpublished 0);
+            # no origin, or a detached head git.status can't count, keeps the tree.
+            unpushed = st.get("ahead", 0) > 0 if st.get("upstream") else st.get("unpublished") != 0
+            if st.get("dirty") or unpushed:
+                return f"\n\nIts worktree {wt} was kept: it has unpushed work."
+            if store.running_in(wt):
+                return f"\n\nIts worktree {wt} was kept: another run is working in it."
+            ok, out = git.worktree_remove(checkout, wt, force=False)
+            return f"\n\nIts worktree {wt} was removed." if ok else \
+                f"\n\nIts worktree {wt} could not be removed: {out}"
+        except Exception as e:  # noqa: BLE001 — cleanup never holds up the result
+            return f"\n\nIts worktree could not be checked: {e}"
+
     def _report_session(self, request_id: str, sid: "str | None") -> None:
         """Tell Rivendell the session this implementation runs in, and a link
         that opens it here: its continuations (an approved plan's build, a review
@@ -1882,14 +1981,16 @@ class Worker:
             print(f"rivendell[{self.name}]: could not report the session of {request_id}: {_reason(e)}")
 
     def _after_implementation(self, sid: str, workdir: str, text: str, locked: bool,
-                              cap: "int | None", repo: "str | None" = None) -> tuple:
+                              cap: "int | None", repo: "str | None" = None,
+                              halt: "threading.Event | None" = None) -> tuple:
         """After a run that went well: publish a locked run's branch, then watch
         the pull request's checks and give the session at most `cap` fix rounds
         (rivendell_fixes). -> (ok, text, extra), `extra` the result's fixRounds and
         needsPerson. `cap` None is a Rivendell that predates fix rounds: nothing is
         watched and nothing extra is sent. The pull request watched is the one the
         bridge opened for a locked run, else the first the answer names in `repo`
-        (the job's repository): never another one the agent's text points at."""
+        (the job's repository): never another one the agent's text points at.
+        `halt` ends the wait on checks early (the worker stopping, or the task's stop)."""
         timeout = self.inst.get("impl_timeout", 10800)
         opened = None
         if locked:
@@ -1907,7 +2008,7 @@ class Worker:
             return True, text, {"fixRounds": 0}  # no pull request named: nothing to watch
         rounds, stale = 0, None
         while True:
-            state = rivendell_fixes.wait_checks(pr["url"], stale, self._stop, self.inst.get("ci_wait", 1800))
+            state = rivendell_fixes.wait_checks(pr["url"], stale, halt or self._stop, self.inst.get("ci_wait", 1800))
             if state == "pending":
                 return True, f"{text}\n\nIts checks were still running when Mystical stopped watching.", \
                     {"fixRounds": rounds}
@@ -1924,6 +2025,8 @@ class Worker:
                 return False, rivendell_fixes.needs_person(
                     rounds, pr["url"], f"GitHub would not say which commit the pull request is at.\n\n{evidence}"), \
                     {"fixRounds": rounds, "needsPerson": True}
+            if halt is not None and halt.is_set():
+                return False, f"Mystical stopped before fix round {rounds + 1}.\n\n{evidence}", {"fixRounds": rounds}
             rounds += 1
             print(f"rivendell[{self.name}]: {pr['url']} checks failed, fix round {rounds} of {cap}")
             job = self._start_run(rivendell_fixes.fix_prompt(rounds, cap, pr["url"], evidence, locked),
@@ -2940,6 +3043,9 @@ class Worker:
 
     def stop(self) -> None:
         self._stop.set()
+        with self._q_lock:
+            for live in self._impls.values():
+                live["halt"].set()  # a CI wait ends as it did on self._stop; reason stays None
         self._wake.set()            # release a listener parked on a bad token
         self._set_status("off", "stopped")
         self._drop_connection()
