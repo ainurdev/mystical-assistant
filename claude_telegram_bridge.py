@@ -50,7 +50,7 @@ from bridge import dotenv  # noqa: E402  before config: a ⟳ (os.execv) keeps t
 dotenv.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 from bridge import (acp_setup, automations, config, devserver, dream, envsettings, landing, limits,
-                    native_activity, notices, onboard, profiles, pubsub, queue_manager, rebase, recovery,
+                    native_activity, notices, onboard, panellink, profiles, pubsub, queue_manager, rebase, recovery,
                     report, reports, rivendell, run_api, runner, selfupdate, state, store,
                     tgboard, tghold, tgtopics, tickets, toolsets, tunnel, whatsnew)
 from bridge.dispatch import handle_callback, menu, on_message, on_stop
@@ -85,21 +85,37 @@ def _setup_miniapp():
 
 
 _TUNNEL_CHECK = 60.0
+# Checks in a row the public address must fail (with this machine online) before
+# the tunnel is reopened: one slow answer is not a dead tunnel.
+_TUNNEL_MISSES = 3
 
 
 def _keep_tunnel():
-    """Bring the panel's tunnel back when it fails at start or its client dies.
-    Before this a failed start left the panel off until the next restart, and
-    Telegram's button on the last run's dead address (ERR_NAME_NOT_RESOLVED on the
-    phone, 2026-12-10). A new address goes on the chats' button at once when this
-    machine answers the bot."""
+    """Bring the panel's tunnel back when it fails at start, its client dies, or
+    its address stops answering. Before this a failed start left the panel off
+    until the next restart, and Telegram's button on the last run's dead address
+    (ERR_NAME_NOT_RESOLVED on the phone, 2026-12-10). A client that outlived a
+    network drop kept running on an address that no longer answered (2026-12-11),
+    so the public address is checked too (bridge/panellink.py). A new address goes
+    on the chats' button, and in a fresh message, when this machine answers the bot."""
+    misses = 0
     while True:
         time.sleep(_TUNNEL_CHECK)
         if state.shutting_down:
             return
         proc = state.miniapp_tunnel_proc
         if proc is not None and proc.poll() is None:
-            continue
+            if not state.miniapp_url or panellink.answers(state.miniapp_url):
+                misses = 0
+                continue
+            if not panellink.online():
+                continue               # this machine is offline: not the tunnel's fault
+            misses += 1
+            if misses < _TUNNEL_MISSES:
+                continue
+            print(f"Mini App address stopped answering: {state.miniapp_url}; reopening the tunnel")
+            proc.terminate()
+        misses = 0
         proc, url = tunnel.open_panel_tunnel(config.MINIAPP_PORT)
         if not url:
             continue
@@ -107,6 +123,7 @@ def _keep_tunnel():
         print(f"Mini App live again: {url}")
         if tghold._role == tghold.HOLDING:
             _panel_buttons()
+            panellink.announce(url)
 
 
 def _panel_buttons():
@@ -132,6 +149,7 @@ def _on_hold(note: str):
               "retrying via long-poll.", file=sys.stderr)
     if state.miniapp_url:
         _panel_buttons()
+        panellink.announce(state.miniapp_url)
     for chat in config.ALLOWED_CHAT_IDS:
         if note:
             send(chat, note)

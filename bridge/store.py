@@ -1576,6 +1576,24 @@ def today(chat_id: int, since: float) -> dict:
     return {"turns": r["turns"], "tokens": r["tokens"], "cost": r["cost"]}
 
 
+def job_spend(session_id: str) -> "dict | None":
+    """What one job's run spent, for the report Rivendell keeps per job: the
+    four token counters and the CLI's cost, summed over the session's turns and
+    its helpers' (sessions whose parent_session is it — their spend is the job's
+    too). Each sum is NULL when no turn reported that counter: unknown, not
+    free, as in history(). `cost` is the CLI's total_cost_usd, the API list
+    price of the tokens, so on a subscription it is an equivalent, not a bill.
+    None when no turn ran."""
+    with closing(_connect()) as c:
+        r = c.execute(
+            "SELECT COUNT(t.id) AS turns, SUM(t.tok_in) AS tok_in, SUM(t.tok_out) AS tok_out, "
+            "SUM(t.tok_cache_w) AS tok_cache_w, SUM(t.tok_cache_r) AS tok_cache_r, "
+            "SUM(t.cost) AS cost "
+            "FROM turns t JOIN sessions s ON s.id = t.session_id "
+            "WHERE s.id=? OR s.parent_session=?", (session_id, session_id)).fetchone()
+    return dict(r) if r["turns"] else None
+
+
 def week_failures(chat_id: int, since: float, until: float) -> list[dict]:
     """Every failed turn in [since, until) with its outcome, for the weekly
     report. Signals are gathered per session so the events read stays on the

@@ -948,6 +948,75 @@ def test_result_details_ride_only_a_rivendell_that_asked(workers):
     assert d["dashboardUrl"].endswith(f"/?s={sid}") and d["outcome"] is None
 
 
+# --- R10: what an implementation cost ---------------------------------------------------
+
+def _costed_turn(sid, tokens, cost):
+    tid = _turn(sid, result="PR https://github.com/acme/app/pull/9", tokens=tokens)
+    store.finish_turn(tid, "done", cost, 60)
+    return tid
+
+
+def test_usage_rides_only_an_implementation_to_a_rivendell_that_asked(workers):
+    """Old Rivendell 400s any field it doesn't know, and the new one takes usage
+    on an implementation's result only."""
+    sid = _session()
+    rid = uuid.uuid4().hex
+    store.set_ref(sid, f"ch:{rid}")
+    _costed_turn(sid, {"in": 10, "out": 5, "cache_w": 100, "cache_r": 1000}, 0.25)
+    _costed_turn(sid, {"in": 20, "out": 7, "cache_w": 0, "cache_r": 3000}, 0.5)
+    helper = store.create_member(store.get_session(sid), name="helper", cwd="/tmp", profile_id=None,
+                                 permission_mode=None, member={"name": "helper"})
+    _costed_turn(helper["id"], {"in": 1, "out": 1, "cache_w": 0, "cache_r": 0}, 0.01)
+    w = _worker()
+    sent = []
+    w._api = lambda path, payload=None: sent.append(payload) or {}
+    w._post_result("implementation-requests", rid, True, "summary")
+    assert "usage" not in sent[-1], "no hello, today's traffic"
+    w.features = frozenset({"implementation-usage"})
+    w._post_result("review-requests", rid, True, "review")
+    assert "usage" not in sent[-1], "a review's result does not take it"
+    w._post_result("implementation-requests", rid, False, "it broke")
+    assert sent[-1]["usage"] == {"tokensIn": 31, "tokensOut": 13, "tokensCacheWrite": 100,
+                                 "tokensCacheRead": 4000, "costUsd": 0.76}, "a failed run cost too; helpers count"
+
+
+def test_usage_says_unknown_rather_than_free(workers):
+    """A turn that reported no cost (or no tokens) leaves that counter null; a
+    request that never ran here carries no usage at all."""
+    sid = _session()
+    rid = uuid.uuid4().hex
+    store.set_ref(sid, f"ch:{rid}")
+    _turn(sid, result="done")
+    w = _worker()
+    w.features = frozenset({"implementation-usage"})
+    sent = []
+    w._api = lambda path, payload=None: sent.append(payload) or {}
+    w._post_result("implementation-requests", rid, True, "summary")
+    assert sent[-1]["usage"] == {"tokensIn": None, "tokensOut": None, "tokensCacheWrite": None,
+                                 "tokensCacheRead": None, "costUsd": None}
+    w._post_result("implementation-requests", uuid.uuid4().hex, False, "prompt fetch failed")
+    assert "usage" not in sent[-1]
+
+
+def test_refused_usage_is_dropped_and_the_result_resent_at_once(quiet, workers, monkeypatch):
+    rid = _ran_here()
+    clock = _Clock()
+    monkeypatch.setattr(rivendell, "time", clock)
+    sent = []
+
+    def api(path, payload=None):
+        sent.append(dict(payload))
+        if "usage" in payload or "details" in payload:
+            raise _http_error(400)
+        return {}
+    w = _worker()
+    w.features = frozenset({"result-details", "implementation-usage"})
+    w._api = api
+    w._post_result("implementation-requests", rid, True, "summary")
+    assert [sorted(k for k in p if k in ("details", "usage")) for p in sent] == [["details", "usage"], []]
+    assert clock.slept == [] and len(_done_pings(quiet)) == 1
+
+
 # --- Task 17: the ping job kind ------------------------------------------------------
 
 def test_a_ping_job_is_answered_without_claude():
