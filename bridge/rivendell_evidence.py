@@ -30,6 +30,7 @@ Rivendell's step prompts as they are, and one PR's section for ten tasks wants a
 """
 
 import os
+import re
 import stat
 import tempfile
 import uuid
@@ -40,6 +41,7 @@ _CLIPS = (".webm", ".mp4", ".mov")
 MAX_BYTES = 10 * 1024 * 1024          # Rivendell's limit on a task image
 MAX_FILES = 12                         # a PR description, not an album
 OPEN, CLOSE = "<!-- mystical:evidence -->", "<!-- /mystical:evidence -->"
+_SECTION = re.compile(rf"^{re.escape(OPEN)}[ \t]*\r?\n.*?^{re.escape(CLOSE)}[ \t]*$", re.M | re.S)
 
 
 def folder(workdir: str, request_id: str) -> str:
@@ -154,12 +156,14 @@ def section(linked: list, skipped: "list | None" = None) -> str:
 
 
 def with_section(body: str, sec: str) -> str:
-    """`body` with its evidence section replaced by `sec`, or `sec` added at the end."""
+    """`body` with its evidence section replaced by `sec`, or `sec` added at the end. A section
+    is the marks on lines of their own, as written here: a mark quoted in the text (PR #26's
+    description named it in prose) is text, never the start of what gets replaced."""
     block = f"{OPEN}\n{sec}\n{CLOSE}"
     body = body or ""
-    i, j = body.find(OPEN), body.find(CLOSE)
-    if i != -1 and j > i:
-        return body[:i] + block + body[j + len(CLOSE):]
+    m = _SECTION.search(body)
+    if m:
+        return body[:m.start()] + block + body[m.end():]
     return f"{body.rstrip()}\n\n{block}\n" if body.strip() else f"{block}\n"
 
 
