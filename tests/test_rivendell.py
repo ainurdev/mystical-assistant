@@ -1051,7 +1051,7 @@ def test_run_project_summary_runs_with_no_tools_in_workdir_and_posts_the_text(mo
                                                 "repositories": []})
     monkeypatch.setattr(w, "_find_checkout",
                         lambda slug: (_ for _ in ()).throw(AssertionError("no checkout for summaries")))
-    monkeypatch.setattr(w, "_new_session", lambda workdir, title=None: "sess-1")
+    monkeypatch.setattr(w, "_new_session", lambda workdir, title=None, **kw: "sess-1")
     monkeypatch.setattr(runner, "start_streaming_job",
                         lambda chat, prompt, images, **kw:
                         ran.append((prompt, kw["project"], kw["skip_pack"])) or _StubJob("done", result="Two tasks shipped.\n"))
@@ -1076,7 +1076,7 @@ def test_run_meeting_brief_runs_with_no_tools_in_workdir_and_posts_the_answer(mo
                                                 "repositories": []})
     monkeypatch.setattr(w, "_find_checkout",
                         lambda slug: (_ for _ in ()).throw(AssertionError("no checkout for briefs")))
-    monkeypatch.setattr(w, "_new_session", lambda workdir, title=None: "sess-1")
+    monkeypatch.setattr(w, "_new_session", lambda workdir, title=None, **kw: "sess-1")
     monkeypatch.setattr(runner, "start_streaming_job",
                         lambda chat, prompt, images, **kw:
                         ran.append((prompt, kw["project"], kw["skip_pack"])) or _StubJob("done", result=answer))
@@ -2466,7 +2466,7 @@ def _queue_worker(monkeypatch, claim, **inst):
     monkeypatch.setattr(rivendell, "_POLL_INTERVAL", 0.01)
     monkeypatch.setattr(w, "_claim", lambda kind_path, rid: claim)
     monkeypatch.setattr(w, "_find_checkout", lambda slug: "/repo")
-    monkeypatch.setattr(w, "_new_session", lambda workdir, title=None: "sess-1")
+    monkeypatch.setattr(w, "_new_session", lambda workdir, title=None, **kw: "sess-1")
     monkeypatch.setattr(w, "_start_run",
                         lambda prompt, workdir, hang_timeout=None: (_ for _ in ()).throw(AssertionError("queue mode starts no single turn")))
     monkeypatch.setattr(w, "_post_result",
@@ -4370,3 +4370,16 @@ def test_a_design_build_with_no_session_is_still_heard_in_the_bell(monkeypatch, 
     assert [(r["kind"], r["verb"], r["title"], r["body"], r["meta"].get("job_kind")) for r in rows] == [
         ("rv_failed" if not ok else "rv_done", verb, f"Rivendell job {rid[:8]}", body, kind)]
     assert sent == [] and rid not in w._designs
+
+
+def test_a_locked_run_gets_no_goldfish_review(monkeypatch):
+    # Its personas live in this repo, which a locked run can't read (runner.locked_settings).
+    w = _worker()
+    started = []
+    monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid:
+                        {"prompt": "Implement T26.", "repositoryFullName": "acme/app", "untrusted": True})
+    monkeypatch.setattr(w, "_find_checkout", lambda slug: "/tmp")
+    monkeypatch.setattr(w, "_post_result", lambda *a, **k: None)
+    monkeypatch.setattr(w, "_start_run", lambda prompt, *a, **k: started.append((prompt, k.get("locked"))))
+    w._run_implementation("r1", "acme/app")
+    assert started == [("Implement T26.", True)]

@@ -66,6 +66,10 @@ def recover(*, run=None, notify=None) -> int:
             continue
         if queue_manager.owns_session(sid):
             continue                                  # a Rivendell batch's queue resumes it, not a nudge
+        if (store.parse_job((store.get_session(sid) or {}).get("job")) or {}).get("untrusted"):
+            # A Rivendell run on a client's words (tools off, or locked down): a resume
+            # here would run with every tool and the network. Its job ends with the claim.
+            continue
         resumed_sessions.add(sid)
         try:
             # An agent turn: no slot or runtime from here, so the session's own

@@ -1417,6 +1417,9 @@ def duplicate(session_id: str) -> dict | None:
                   (title, "manual", src.get("claude_session_id"),
                    src.get("fallback_policy"), src.get("model"), src.get("effort"),
                    src.get("style"), _node_copy(src.get("node")), now, copy["id"]))
+        if (parse_job(src.get("job")) or {}).get("untrusted"):
+            # A Rivendell run on a client's words: its copy holds the same text, so it runs locked too.
+            c.execute("UPDATE sessions SET job=? WHERE id=?", (json.dumps({"untrusted": True}), copy["id"]))
         # New turn ids so the two sessions' turns never collide; events follow
         # their turn through the same map.
         idmap = {}
