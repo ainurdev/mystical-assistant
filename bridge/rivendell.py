@@ -208,6 +208,16 @@ reset per connection). The deployed Rivendell sends no hello and 400s unknown
 result fields (forbidNonWhitelisted), so it keeps getting exactly today's
 traffic. Frames from Rivendell this bridge doesn't know are ignored, as ever.
 
+One of those features is "implementation-usage": an implementation's result
+then carries `usage`, what the run spent (tokens in, out, cache writes, cache
+reads, and the CLI's cost in dollars), summed over the job's session and its
+helpers. Rivendell keeps it on the job for its owner's view of what agent work
+costs per client. The dollars are the API list price of those tokens, not a
+bill: the runs go through teammates' subscriptions, so it is a relative signal,
+which is why the rest of this bridge shows no dollars. Only implementations
+carry it, because that is the only result Rivendell accepts it on; a 400 drops
+it and resends at once, as with details.
+
 A broken link is a *break*: it opens at the first failure, ends only when the
 link proves itself (a frame arrives, or a quiet interval passes with no close —
 _recovered), and is flagged once: one Telegram message, plus alert_at on the
@@ -700,8 +710,9 @@ class Worker:
         said "result-details" also gets `details` (_result_details); if it
         refuses them (400), the plain result goes again at once without them —
         the result is what counts, and the deployed API 400s any field it
-        doesn't know. `error` is cut to Rivendell's _ERROR_MAX; with `ok` it
-        rides beside the result (a video's transcript landed, its summary did
+        doesn't know. One whose hello said "implementation-usage" also gets an
+        implementation's `usage` (_usage), dropped the same way. `error` is cut
+        to Rivendell's _ERROR_MAX; with `ok` it rides beside the result (a video's transcript landed, its summary did
         not, and the viewer says why). Only a result that landed gets the
         "job done" ping, and one Rivendell answers FAILED (it could not use a
         COMPLETED result: a brief that is not one) is the failure it is. Returns
@@ -723,6 +734,12 @@ class Worker:
                     payload["details"] = details
             except Exception as e:  # noqa: BLE001 — the plain result still goes
                 print(f"rivendell[{self.name}]: result details failed for {request_id}: {e}")
+        if kind_path == "implementation-requests" and "implementation-usage" in self.features:
+            try:
+                if (usage := self._usage(request_id)):
+                    payload["usage"] = usage
+            except Exception as e:  # noqa: BLE001 — the plain result still goes
+                print(f"rivendell[{self.name}]: usage failed for {request_id}: {e}")
         delays = iter(_RESULT_RETRIES)
         while True:
             try:
@@ -734,8 +751,11 @@ class Worker:
                     print(f"rivendell[{self.name}]: {sorted(extra)} refused for {request_id} "
                           f"({e}); resending the result without them")
                     continue
-                if code == 400 and payload.pop("details", None) is not None:
-                    print(f"rivendell[{self.name}]: details refused for {request_id} "
+                extras = [k for k in ("details", "usage") if k in payload]
+                if code == 400 and extras:
+                    for k in extras:
+                        del payload[k]
+                    print(f"rivendell[{self.name}]: {' and '.join(extras)} refused for {request_id} "
                           f"({e}); resending the result without them")
                     continue
                 refused = code is not None and 400 <= code < 500 and code not in (408, 429)
@@ -890,6 +910,23 @@ class Worker:
                 "wallSeconds": round(b["wall"]),
                 "activeSeconds": round(max(0.0, b["wall"] - b["waiting_s"])),
                 "tokens": res.get("tokens")}
+
+    def _usage(self, request_id: str) -> "dict | None":
+        """What the run spent, for the owner's cost view in Rivendell: the four
+        token counters and the API-price equivalent in dollars, summed over the
+        job's session and its helpers (store.job_spend). A counter no turn
+        reported is null, so Rivendell can tell unknown from free. None when no
+        run happened here. Wire names are camelCase, as Rivendell's DTOs are."""
+        from bridge import store                     # local import: heavy module
+        ref = f"{self.id}:{request_id}"
+        sid = store.sessions_for_refs([ref]).get(ref)
+        spend = store.job_spend(sid) if sid else None
+        if spend is None:
+            return None
+        cost = spend["cost"]
+        return {"tokensIn": spend["tok_in"], "tokensOut": spend["tok_out"],
+                "tokensCacheWrite": spend["tok_cache_w"], "tokensCacheRead": spend["tok_cache_r"],
+                "costUsd": None if cost is None else round(max(0.0, cost), 4)}
 
     def _ping_done(self, request_id: str, ok: bool, text: str,
                    kind_path: "str | None" = None) -> None:

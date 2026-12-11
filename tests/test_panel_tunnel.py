@@ -77,6 +77,45 @@ def test_a_registered_quick_tunnel_runs_over_http2(tmp_path, monkeypatch):
         proc.terminate()
 
 
+# --- panellink: the phone's way back in after the address changes ------------
+
+def _tg_log(monkeypatch, tmp_path):
+    from bridge import panellink
+    calls = []
+    monkeypatch.setattr(panellink, "_STATE", str(tmp_path / "panel_link.json"))
+    monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", [42])
+    monkeypatch.setattr(panellink, "panel_kb", lambda chat: {"inline_keyboard": [[
+        {"text": "🛠 Open Panel", "web_app": {"url": "https://stale.example"}}]]})
+    monkeypatch.setattr(panellink, "tg", lambda m, **kw: calls.append((m, kw)))
+    n = iter(range(100, 200))
+    monkeypatch.setattr(panellink, "send", lambda chat, text, kb, **kw: (
+        calls.append(("send", {"chat": chat, "kb": kb, **kw})), {"message_id": next(n)})[1])
+    return panellink, calls
+
+
+def test_a_new_address_gets_one_fresh_button_and_the_old_one_goes(monkeypatch, tmp_path):
+    """Telegram on the phone kept the old address on its menu button, and older
+    messages' buttons pointed at a dead hostname (2026-12-11)."""
+    panellink, calls = _tg_log(monkeypatch, tmp_path)
+    panellink.announce("https://one.trycloudflare.com")
+    (m, sent), = calls
+    assert m == "send" and sent["silent"] is True
+    assert sent["kb"]["inline_keyboard"][0][0]["web_app"]["url"] == "https://one.trycloudflare.com"
+    calls.clear()
+    panellink.announce("https://one.trycloudflare.com")
+    assert calls == [], "the same address is announced once"
+    panellink.announce("https://two.trycloudflare.com")
+    assert calls[0] == ("deleteMessage", {"chat_id": 42, "message_id": 100})
+    assert calls[1][1]["kb"]["inline_keyboard"][0][0]["web_app"]["url"] == "https://two.trycloudflare.com"
+
+
+def test_a_dead_address_is_one_cloudflare_errors_or_nothing_answers(monkeypatch):
+    from bridge import panellink
+    for code, ok in ((200, True), (404, True), (530, False), (502, False), (None, False)):
+        monkeypatch.setattr(panellink, "_get", lambda url, t, c=code: c)
+        assert panellink.answers("https://x.trycloudflare.com") is ok, code
+
+
 if __name__ == "__main__":
     import subprocess
     raise SystemExit(subprocess.call(["pytest", "-q", os.path.abspath(__file__)]))

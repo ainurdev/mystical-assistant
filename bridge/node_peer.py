@@ -57,7 +57,7 @@ _RUN = [
         "GET",
         r"projects|state|run/[0-9a-f]{8,64}|attachment|profiles|acp/agents|sysinfo",
     ),
-    ("POST", r"run|run/[0-9a-f]{8,64}/(respond|interrupt)|sessions"),
+    ("POST", r"run|run/[0-9a-f]{8,64}/(respond|interrupt|steer)|sessions"),
 ]
 _WORK = [
     (

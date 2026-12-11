@@ -199,6 +199,7 @@ def test_reset_closes_and_forgets_but_keeps_telegram():
         ("run", "POST", "run", True),
         ("run", "GET", "run/0123456789abcdef", True),
         ("run", "POST", "run/0123456789abcdef/respond", True),
+        ("run", "POST", "run/0123456789abcdef/steer", True),
         ("run", "GET", "projects", True),
         ("run", "GET", "files/read", False),
         ("run", "POST", "accounts", False),
@@ -1239,6 +1240,101 @@ def test_a_failed_answer_leaves_the_card_waiting(monkeypatch):
     assert "q1" not in job.resolved and job.pending, "still there to answer"
     assert job.interrupt()
     assert job.exited.wait(5)
+
+
+def test_a_steer_here_goes_to_the_nodes_turn_and_is_stored_once(monkeypatch):
+    """Steering a chat whose turn runs on a node: runner.steer forwards it to the
+    node's job, and the steer row is the node's echo, not a second one here."""
+    fake = FakeNode()
+    steered = []
+
+    def api(node, method, path, body=None, timeout=15, query=""):
+        if path == "/local/run/remotejob1/steer":
+            steered.append(body)
+            return {"ok": True}
+        snap = fake.api(node, method, path, body, timeout, query)
+        if path == "/local/run/remotejob1" and steered and isinstance(snap, dict):
+            # The node's journal with the steer it took, after the question.
+            evs = [{"type": "text", "text": "working on it"},
+                   {"type": "question", "request_id": "q1", "questions": [{"question": "Which?"}]},
+                   {"type": "steer", "text": steered[0]["text"], "images": []}]
+            if fake.answered:
+                evs += [{"type": "question_answered", "request_id": "q1", "answers": []},
+                        {"type": "result", "result": "done there"}]
+            cursor = int(query.split("=")[1])
+            snap = {**snap, "events": evs[cursor:], "next_cursor": len(evs)}
+        return snap
+
+    _homelab()
+    s = _following(monkeypatch, api)
+    job = runner.start_streaming_job(
+        CHAT, "do the thing", [], session_id=s["id"], origin="dashboard"
+    )
+    deadline = time.time() + 5
+    while not job.pending and time.time() < deadline:
+        time.sleep(0.01)
+    assert runner.steer(s["id"], "go left instead") is True
+    assert steered == [{"text": "go left instead"}]
+    deadline = time.time() + 5
+    while not any(e.get("type") == "steer" for e in job.events) and time.time() < deadline:
+        time.sleep(0.01)
+    assert job.respond("q1", answers=[])
+    assert job.exited.wait(5)
+    steers = [e for e in job.events if e.get("type") == "steer"]
+    assert [e["text"] for e in steers] == ["go left instead"], "stored once, from the node"
+    assert runner.steer(s["id"], "too late") is False, "the turn is over"
+    assert len(steered) == 1
+
+
+def test_a_steer_the_node_refuses_is_reported(monkeypatch):
+    fake = FakeNode()
+
+    def api(node, method, path, body=None, timeout=15, query=""):
+        if path.endswith("/steer"):
+            raise node_client.NodeError("nothing running", status=409)
+        return fake.api(node, method, path, body, timeout, query)
+
+    _homelab()
+    s = _following(monkeypatch, api)
+    job = runner.start_streaming_job(
+        CHAT, "do the thing", [], session_id=s["id"], origin="dashboard"
+    )
+    deadline = time.time() + 5
+    while not job.pending and time.time() < deadline:
+        time.sleep(0.01)
+    assert runner.steer(s["id"], "go left") is False
+    assert job.respond("q1", answers=[])
+    assert job.exited.wait(5)
+
+
+def test_the_nodes_steer_route_steers_only_its_own_running_job(monkeypatch):
+    """POST /local/run/<job>/steer on the node: into that job's turn, by the
+    device that owns the chat; 404 for another's, 409 once it's over."""
+    from bridge.dashboard import server as dash
+
+    mine = store.create_session(CHAT, "/tmp/p", origin="node:dev1")
+    job = runner.Job("nodesteerjob1", CHAT, mine["id"])
+    job.status = "running"
+    calls = []
+    monkeypatch.setattr(runner, "get_job", lambda jid: job if jid == job.id else None)
+    monkeypatch.setattr(runner, "steer", lambda sid, text, paths=None: (calls.append((sid, text)), True)[1])
+    h = dash.Handler.__new__(dash.Handler)
+    box = {}
+    h._json = lambda obj, code=200: box.update(obj=obj, code=code)
+    monkeypatch.setattr(dash, "_via", lambda handler: box.get("via"))
+
+    box["via"] = "dev1"
+    h._steer_job(job.id, {"text": "go left"})
+    assert box["code"] == 200 and calls == [(mine["id"], "go left")]
+    box["via"] = "dev2"
+    h._steer_job(job.id, {"text": "go left"})
+    assert box["code"] == 404
+    box["via"] = "dev1"
+    h._steer_job(job.id, {"text": "  "})
+    assert box["code"] == 400
+    job.status = "done"
+    h._steer_job(job.id, {"text": "go left"})
+    assert box["code"] == 409 and len(calls) == 1
 
 
 def test_the_certificate_is_made_once_when_two_ask_at_once():
