@@ -229,6 +229,15 @@ which is why the rest of this bridge shows no dollars. Only implementations
 carry it, because that is the only result Rivendell accepts it on; a 400 drops
 it and resends at once, as with details.
 
+Another is "agent-sessions": an implementation tells Rivendell the session it
+runs in (PUT …/session, with a dashboard link), so Rivendell can send its
+continuations back into that session. A claim's `resumeSessionId` names it:
+a failed run's retry, the build after the requester approved a plan-first run's
+plan, or a round of the requester's comments on the pull request's diff
+(`reviewRound`). The run goes on in that session when this machine still has it
+and it is free, else in a fresh one. A `planOnly` claim only plans: its answer
+is posted as the result, and no pull request is watched.
+
 A broken link is a *break*: it opens at the first failure, ends only when the
 link proves itself (a frame arrives, or a quiet interval passes with no close —
 _recovered), and is flagged once: one Telegram message, plus alert_at on the
@@ -670,9 +679,11 @@ class Worker:
         return self.inst.get("workdir") or config.BASE_PATH
 
     # -- HTTP to this rivendell-api --
-    def _api(self, path: str, payload: "dict | None" = None, headers: "dict | None" = None):
-        """One JSON call against this instance (GET, or POST with payload), with
-        any extra headers (a device's calls add X-Mystical-Device-Id)."""
+    def _api(self, path: str, payload: "dict | None" = None, headers: "dict | None" = None,
+             method: "str | None" = None):
+        """One JSON call against this instance (GET, or POST with payload, or
+        `method` with it: PUT), with any extra headers (a device's calls add
+        X-Mystical-Device-Id)."""
         req = urllib.request.Request(
             self.api_url + path,
             data=json.dumps(payload).encode() if payload is not None else None,
@@ -684,7 +695,7 @@ class Worker:
                 "X-Mystical-Locked-Runs": "1",
                 **(headers or {}),
             },
-            method="POST" if payload is not None else "GET",
+            method=method or ("POST" if payload is not None else "GET"),
         )
         with reports.outside(), urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
             return json.loads(resp.read().decode() or "{}")
@@ -1762,9 +1773,16 @@ class Worker:
             return
         # A task made from a client's comment: run locked, push from here (rivendell_fixes).
         untrusted = bool(resp.get("untrusted"))
+        # Plan first: this turn only plans; the plan is the result, and no pull request is watched.
+        plan_only = bool(resp.get("planOnly"))
+        # A continuation (an approved plan's build, a review round, a retry) runs on in the
+        # session it names, when this machine still has it (_resumable).
+        resume = self._resumable(resp.get("resumeSessionId"))
         # shortcut: no goldfish review on a locked run. Its personas live in this repo, which
         # a locked run can't read (runner.locked_settings); inline them if those runs need one.
-        prompt = resp["prompt"] + ("" if untrusted else _GOLDFISH_NOTE)
+        # Nor on a review round or a resumed session: the task was reviewed when it began.
+        goldfish = not (untrusted or resume or resp.get("reviewRound"))
+        prompt = resp["prompt"] + (_GOLDFISH_NOTE if goldfish else "")
         slug = resp.get("repositoryFullName") or slug
         with self._notes_lock:                   # implement() may still be filing it
             note = self._notes.pop(request_id, None)
@@ -1796,11 +1814,19 @@ class Worker:
         print(f"rivendell[{self.name}]: implementation {request_id} "
               f"running in {workdir}{' locked down' if untrusted else ''}")
         job = self._start_run(prompt, workdir, hang_timeout=self.inst.get("impl_timeout", 10800),
-                              **({"locked": True} if untrusted else {}))
+                              **({"locked": True} if untrusted else {}),
+                              **({"session_id": resume} if resume else {}))
+        if job is None and resume:
+            # The session is busy (a turn of the operator's own): go on in a fresh one.
+            print(f"rivendell[{self.name}]: implementation {request_id}: session {resume} busy, starting fresh")
+            job = self._start_run(prompt + (_GOLDFISH_NOTE if not untrusted and not resp.get("reviewRound") else ""),
+                                  workdir, hang_timeout=self.inst.get("impl_timeout", 10800),
+                                  **({"locked": True} if untrusted else {}))
         if job is None:  # can't happen for a fresh session; never hang the queue
             self._post_result("implementation-requests", request_id, False,
                               "could not start a Claude run (session busy)")
             return
+        self._report_session(request_id, job.store_session_id)
 
         batch = resp.get("batch") or {}
         self._track(request_id, "impl", slug, job.store_session_id,
@@ -1808,7 +1834,7 @@ class Worker:
         extra: dict = {}
         try:
             ok, text = self._wait_job(job, self.inst.get("impl_timeout", 10800))
-            if ok:
+            if ok and not plan_only:
                 ok, text, extra = self._after_implementation(
                     job.store_session_id, workdir, text, untrusted, resp.get("fixRounds"), slug)
                 text = self._attach_evidence(job.store_session_id, workdir, request_id, text, slug)
@@ -1817,6 +1843,32 @@ class Worker:
         print(f"rivendell[{self.name}]: implementation {request_id} "
               f"{'completed' if ok else 'failed'}")
         self._post_result("implementation-requests", request_id, ok, text, **({"extra": extra} if extra else {}))
+
+    @staticmethod
+    def _resumable(sid: "str | None") -> "str | None":
+        """The session a continuation names, if this machine still has it; else
+        None, and the run starts fresh (the prompt carries what it needs)."""
+        if not sid:
+            return None
+        try:
+            from bridge import store             # local import: heavy module
+            return sid if store.get_session(str(sid)) else None
+        except Exception:  # noqa: BLE001 — a lookup never fails a run
+            return None
+
+    def _report_session(self, request_id: str, sid: "str | None") -> None:
+        """Tell Rivendell the session this implementation runs in, and a link
+        that opens it here: its continuations (an approved plan's build, a review
+        round from the pull request's page, a retry) are then sent back into it.
+        Only to a Rivendell whose hello said "agent-sessions"; best-effort."""
+        if not sid or "agent-sessions" not in self.features:
+            return
+        try:
+            self._api(f"/plugin/implementation-requests/{request_id}/session",
+                      {"sessionId": sid, "url": f"http://127.0.0.1:{config.DASH_PORT}/?s={sid}"},
+                      method="PUT")
+        except Exception as e:  # noqa: BLE001 — the run goes on without it
+            print(f"rivendell[{self.name}]: could not report the session of {request_id}: {_reason(e)}")
 
     def _after_implementation(self, sid: str, workdir: str, text: str, locked: bool,
                               cap: "int | None", repo: "str | None" = None) -> tuple:
