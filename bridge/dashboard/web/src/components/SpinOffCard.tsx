@@ -11,7 +11,9 @@ import { Markdown } from "./Markdown";
 import { FLOW_ICON } from "./Composer";
 
 /** The chat a spin-off came from, for its way back: the header's crumb and its first line (Terminal provides it). */
-export interface SpunFromInfo { id: string; title: string; project: string; keys: string[] }
+/** `sibs` is the source's open spin-offs, oldest first, and `at` this one's place in them
+ *  (lib/spinfamily siblings): the header steps through them. */
+export interface SpunFromInfo { id: string; title: string; project: string; keys: string[]; closed?: boolean; sibs?: string[]; at?: number }
 export const SpunFrom = createContext<SpunFromInfo | null>(null);
 
 type Flow = SpinRow["flow"];

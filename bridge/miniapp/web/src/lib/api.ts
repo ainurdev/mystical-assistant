@@ -112,6 +112,8 @@ export interface SessionBrief {
   helpers?: HelpersConfig;
   parent_session?: string | null; // set on a helper: the chat it works under
   member?: MemberInfo | null; // a helper's facts (store.parse_member)
+  // A spin-off names the chat whose card started it, and that chat's title then (bridge/spinoffs.py).
+  spun_from?: { session: string; keys: string[]; title?: string } | null;
 }
 
 /** What this session's agent can do (bridge/agent_caps.py). The UI reads this

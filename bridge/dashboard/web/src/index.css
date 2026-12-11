@@ -450,6 +450,17 @@ body {
    lag at any duration. A composited scaleY snaps. And, unlike a negative
    offset, it survives the paint containment `content-visibility` puts on
    .vskip-card rows, so PROJECTS marks the open session like the lanes do. */
+/* A spin-off family (SessionsPanel SpinFamily, lib/spinfamily): ⑂ head naming the source chat, rows on its rail. */
+.spinfam-h { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 6px 8px 3px;
+  background: none; border: 0; cursor: pointer; font: inherit; font-size: var(--t95); font-weight: 600; text-align: left; }
+.spinfam-h:disabled { cursor: default; }
+.spinfam-h:not(:disabled):hover .spinfam-t { text-decoration: underline; text-underline-offset: 3px; }
+.spinfam-h:focus-visible { outline: 1px solid var(--info); outline-offset: -1px; border-radius: 6px; }
+.spinfam-h svg { flex: none; }
+.spinfam-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spinfam-n { flex: none; margin-left: auto; font-family: var(--mono); font-size: var(--t9); font-weight: 500; color: var(--txf, var(--txl)); }
+.spinfam-rail { margin: 0 0 4px 6px; border-left: 2px solid; }
+
 .sessrow::before {
   content: "";
   position: absolute;
@@ -5371,6 +5382,21 @@ a.flc-path:hover { color: var(--acc); border-bottom-color: var(--acc); }
 .pb-tabs .np-tile + .np-title-btn { padding-left: 6px !important; border-left: 0 !important; }
 /* COMPACT: a ticket's (or a helper's) way back in the chat header, its part count after the name */
 [data-layout="compact"] .isle .ma-crumb { display: inline-flex; align-items: center; gap: 5px; max-width: 260px; font-size: var(--t12); font-weight: 700; }
+/* A spin-off's header line (Terminal, lib/spinfamily): ⑂ from ‹source› in provenance cyan, then ‹ n of m ›. */
+.ma-spin { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; }
+.ma-crumb.ma-spin-src { display: inline-flex; align-items: center; gap: 4px; color: var(--info); }
+.ma-crumb.ma-spin-src svg { flex: none; }
+.ma-crumb.ma-spin-src .ma-crumb-t { white-space: nowrap; }
+.ma-crumb.ma-spin-src:hover:not(:disabled) .ma-crumb-t { text-decoration: underline; text-underline-offset: 3px; }
+.ma-crumb.ma-spin-src:disabled { color: var(--txd); cursor: default; }
+.ma-spin-w { color: var(--txd); }
+.ma-spin-sib { flex: none; display: inline-flex; align-items: center; gap: 2px; font-family: var(--mono, monospace); font-size: var(--t9); color: var(--txf, var(--txl)); white-space: nowrap; }
+.ma-spin-sib span { padding: 0 4px; }
+.ma-spin-sib button { appearance: none; width: 22px; height: 22px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--txd) 30%, transparent);
+  background: var(--panel3, transparent); color: var(--txm); cursor: pointer; font: 600 12px/1 var(--mono, monospace); }
+.ma-spin-sib button:hover:not(:disabled) { color: var(--txb); border-color: var(--info); }
+.ma-spin-sib button:disabled { opacity: .35; cursor: default; }
+.ma-spin-sib button:focus-visible { outline: 1px solid var(--info); outline-offset: 1px; }
 .ma-crumb-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* a spin-off's way back names the chat's project too, when it's another one */
 .ma-crumb-p { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-left: 4px; font-weight: 400; color: var(--txd); white-space: nowrap; }

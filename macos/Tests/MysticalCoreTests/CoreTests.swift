@@ -535,7 +535,8 @@ private func row(_ subject: String, at: Double = 1) -> WaitingSession {
     ctx.evaluateScript(BrowserView.pageScript("window.__mysticalPost({ t: 'ready', n: 2 });"))
     let sent = ctx.objectForKeyedSubscript("sent").toArray() as? [String] ?? []
     #expect(sent.count == 1)
-    let m = try #require(BrowserView.frameMessage(try #require(sent.first)) as? [String: Any])
+    let first = try #require(sent.first)
+    let m = try #require(BrowserView.frameMessage(first) as? [String: Any])
     #expect(m["t"] as? String == "ready")
     #expect((m["n"] as? NSNumber)?.intValue == 2)
     // Not JSON: passed through as the string.

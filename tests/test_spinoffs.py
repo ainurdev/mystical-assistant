@@ -150,7 +150,9 @@ def test_start_files_each_row_on_its_own_projects_list_and_opens_its_session_the
     assert (task["title"], task["state"], task["source"]["ref"]) == ("Board sync reads a card with no list", "doing", "RIVENDELL-4Q2")
     spun = store.get_session(task["session_id"])
     assert (spun["project"], spun["origin"], spun["title"]) == ("/ainur/rivendell", "work", "Board sync reads a card with no list")
-    came = {"session": world.s["id"], "keys": ["RIVENDELL-4Q2", "RIVENDELL-4Q5"], "card": "c1"}
+    # ...with its source chat's title, so its ⑂ head names it once that chat is gone
+    came = {"session": world.s["id"], "keys": ["RIVENDELL-4Q2", "RIVENDELL-4Q5"], "card": "c1",
+            "title": store.get_session(world.s["id"])["title"] or ""}
     assert store.parse_json(spun["spun_from"]) == came
     from bridge.miniapp import server as ms
     assert ms._session_brief(spun)["spun_from"] == came

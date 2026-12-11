@@ -417,8 +417,10 @@ def _launch(root: str, item: dict) -> None:
         sid = s["id"]
         store.rename(sid, item["title"])
         if came:   # a spin-off: it links back to the chat whose card started it (bridge/spinoffs.py)
+            # ...and keeps that chat's title, so its ⑂ head still names it once the chat is gone.
+            src = store.get_session(came.get("session") or "") or {}
             store.set_spun_from(sid, {"session": came.get("session") or "", "keys": list(came.get("keys") or []),
-                                      "card": came.get("card") or ""})
+                                      "card": came.get("card") or "", "title": src.get("title") or ""})
         mutate(root, lambda data: _find(data, item["id"]).update(session_id=sid, branch=branch, note=""))
         prompt = item["title"] + (f"\n\n{item['detail']}" if item.get("detail") else "") + _came_from(item) + \
             _follows(item) + f"\n\nThis is task {item['id']} on the project's work list."
