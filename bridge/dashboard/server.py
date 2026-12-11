@@ -1571,6 +1571,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._respond(path[len("/local/run/"):-len("/respond")], body)
         if path.startswith("/local/run/") and path.endswith("/interrupt"):
             return self._interrupt(path[len("/local/run/"):-len("/interrupt")], body)
+        if path.startswith("/local/run/") and path.endswith("/steer"):
+            return self._steer_job(path[len("/local/run/"):-len("/steer")], body)
         if path == "/local/graph/update":
             abs_p = _abs_project(body.get("project"))
             if abs_p is None:
@@ -3238,6 +3240,32 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "not found"}, 404)
         if not job.interrupt():
             return self._json({"error": "not running"}, 409)
+        self._json(job.snapshot(_cursor(body)))
+
+    def _steer_job(self, job_id, body):
+        """A steer into one job's running turn, by job id: how a hub whose chat
+        runs here steers it (node_run's RemoteJob.steer). The queue's op=steer is
+        by session, which a hub at "run" access can't reach and needn't know."""
+        job = runner.get_job(job_id)
+        if not job or not _via_owns(_via(self), job.store_session_id):
+            return self._json({"error": "not found"}, 404)
+        text = (body.get("text") or "").strip()
+        if not text:
+            return self._json({"error": "empty prompt"}, 400)
+        images = body.get("images") or []
+        if not isinstance(images, list) or len(images) > config.UPLOAD_MAX_COUNT:
+            return self._json({"error": f"too many images (max {config.UPLOAD_MAX_COUNT})"}, 413)
+        shot_id = uuid.uuid4().hex
+        try:
+            paths = _save_images(shot_id, images) if images else []
+        except ValueError as e:
+            runner._cleanup_uploads(shot_id)
+            return self._json({"error": str(e)}, 413)
+        # runner.steer finds the session's live job: only while this one runs, so
+        # it lands in the turn the hub is following.
+        if job.status != "running" or not runner.steer(job.store_session_id, text, paths):
+            runner._cleanup_uploads(shot_id)
+            return self._json({"error": "nothing running"}, 409)
         self._json(job.snapshot(_cursor(body)))
 
     def _queue(self, op, chat, body):

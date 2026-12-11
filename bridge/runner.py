@@ -1660,6 +1660,8 @@ def steer(session_id: str, text: str, image_paths: list[str] | None = None) -> b
     so a steer sent at the very end simply runs as a follow-up turn on the same
     process. Same job either way — nothing to clean up.
 
+    A turn on another node (node_run's RemoteJob) forwards it there.
+
     An agent turn (AcpJob) can't take one: ACP has no mid-turn message, so the
     client queues instead. With the EXPERIMENTAL switch on it can come close
     (acp.soft_steer): the running tool finishes, the turn is cancelled, and the same
@@ -1671,6 +1673,10 @@ def steer(session_id: str, text: str, image_paths: list[str] | None = None) -> b
         # and the commands keep running.
         job = next((j for j in _jobs.values() if j.store_session_id == session_id
                     and (j.status == "running" or j.bg_waiting())), None)
+    from bridge import node_run  # local import: node_run reaches this module
+    if node_run._JOB_CLS is not None and isinstance(job, node_run._JOB_CLS):
+        # A turn on a paired node: the node's job takes it.
+        return job.steer(text, list(image_paths or []))
     if isinstance(job, AcpJob) and experimental.enabled():
         if not acp.soft_steer(job, chat_images.note(text, job.cwd) + _with_images(text, image_paths)):
             return False

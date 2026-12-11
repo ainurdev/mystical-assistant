@@ -20,7 +20,8 @@ How a turn goes:
   4. Then poll the node's GET /local/run/<job>?cursor=N (its Job.snapshot), and add
      each new event to a RemoteJob registered here, which journals and publishes it
      like any turn's. Its pending cards become this job's pending cards: answering
-     one here forwards it (RemoteJob.respond), Stop forwards an interrupt.
+     one here forwards it (RemoteJob.respond), Stop forwards an interrupt, and a
+     steer goes to the node's job (RemoteJob.steer; its steer event comes back).
   5. When the node's job stops running, finish the turn here: store.finish_turn,
      the run slot, the queue, and the DONE/FAILED ping (runner._announce_end).
      Not while it waits there on a background command that can wake it (its
@@ -456,6 +457,28 @@ def _job_class():
                         **shots,
                     }
                 )
+            return True
+
+        def steer(self, text: str, images: "list | None" = None) -> bool:
+            """runner.steer for a turn on a node: the message goes to the node's
+            job, which folds it into its child's turn. Only while the turn runs
+            there: a turn done here but waiting or lingering there would take it
+            as a new turn there that this one no longer follows. No steer event
+            is added here: the node's own comes back on _follow's next poll, so
+            it is stored once."""
+            if not self.remote_job or self.status != "running" or self.stop_asked:
+                return False
+            body = {"text": text}
+            if images:
+                body["images"] = [_data_url(p) for p in images if os.path.isfile(p)]
+            try:
+                node_client.api(
+                    self.node, "POST", f"/local/run/{self.remote_job}/steer", body,
+                    timeout=60,
+                )
+            except node_client.NodeError as e:
+                print(f"[node_run] steer: {e}", file=sys.stderr)
+                return False
             return True
 
         def set_run_settings(self, model=None, permission_mode=None) -> bool:
