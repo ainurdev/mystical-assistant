@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } fr
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
-  BellRing, ChevronDown, ChevronLeft, ChevronRight, FolderOpen, FolderTree, History, Plus, Puzzle, Search, SquarePen, X,
+  BellRing, ChevronDown, ChevronLeft, ChevronRight, FolderOpen, FolderTree, GitFork, History, Plus, Puzzle, Search, SquarePen, X,
 } from "lucide-react";
 import { rootRoute } from "./root";
 import { api, type ProjectMark, type SessionBrief, type SessionState, type TreeRow } from "../lib/api";
@@ -12,6 +12,7 @@ import { usePersistentState } from "../lib/persistentState";
 import { telegramBack } from "../lib/telegram";
 import { FolderNavigator } from "../components/FolderNavigator";
 import { SurfaceBadge } from "../components/SurfaceBadge";
+import { families } from "../lib/spinfamily";
 import { AgentTree } from "../components/AgentTree";
 import { SubagentModal } from "../components/SubagentModal";
 import { Skeleton } from "../components/ui";
@@ -325,7 +326,19 @@ function ChatsPage() {
                   </button>
                 </div>
                 <div className="sb-rail">
-                  {rows.map((s) => row(s, false))}
+                  {families(rows, all.data?.sessions ?? []).map((it) => it.k === "row" ? row(it.s, false) : (
+                    // A spin-off family: ⑂ the chat whose card started these, then them (lib/spinfamily).
+                    <div key={`fam:${it.src.id}`} className="sb-fam" data-closed={it.src.closed ? "" : undefined}>
+                      <button type="button" className="sb-famh" disabled={it.src.closed}
+                        onClick={() => { const c = (all.data?.sessions ?? []).find((x) => x.id === it.src.id); if (c) openChat(c); }}
+                        aria-label={it.src.closed ? `Spun off from ${it.src.title}, which is closed` : `Spun off from ${it.src.title}: open it`}>
+                        <GitFork size={12} aria-hidden />
+                        <span className="sb-famt">{it.src.title}{it.src.closed ? " · closed" : ""}</span>
+                        <span className="sb-famn">{it.rows.length}</span>
+                      </button>
+                      <div className="sb-famrail">{it.rows.map((s) => row(s, false))}</div>
+                    </div>
+                  ))}
                   {!list.length && <div className="sb-none">No chats yet — the pen starts one.</div>}
                   {more > 0 && (
                     <button type="button" className="sb-more" onClick={() => setOpen((o) => new Set(o).add(rel))}>

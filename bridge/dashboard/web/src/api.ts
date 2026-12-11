@@ -146,7 +146,7 @@ export interface SessionBrief {
   ticket_of?: string;
   tickets?: { done: number; total: number; status: string; yours?: string[] };
   // A spin-off names the chat whose card started it and the source keys it came with (bridge/spinoffs.py).
-  spun_from?: { session: string; keys: string[] } | null;
+  spun_from?: { session: string; keys: string[]; title?: string } | null;
   lifecycle?: Lifecycle | null; // null = active; anything else is why it's hidden
   // What the session's next run gets (bridge profiles.brief): a knob set by
   // hand in it, else its profile's, else the default. Loaded into the

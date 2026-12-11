@@ -162,6 +162,7 @@ import { placePane, joinable, titleHeight, closePane, detachPane, evenPair, has 
 import { SplitFrame, tabLandAt, type PaneLabel } from "./components/hud/SplitFrame";
 import { ChatPane, type PaneChat } from "./components/hud/ChatPane";
 import { ProjectTile } from "./components/ui/ProjectTile";
+import { siblings, sourceOf } from "./lib/spinfamily";
 import type { Jump } from "./components/hud/ItemPanes";
 import { FileIcon } from "./lib/fileicon";
 import { GitPanel } from "./components/hud/GitPanel";
@@ -3389,10 +3390,13 @@ export function App() {
   // A spin-off's way back: the chat whose card started it (bridge/spinoffs.py), as the sessions list has it now.
   const spunFrom = useMemo(() => {
     const from = selected?.spun_from;
-    if (!from?.session) return null;
+    if (!selected || !from?.session) return null;
     const chat = sessions.find((x) => x.id === from.session);
-    return { id: from.session, title: chat?.title || "its chat", project: chat?.project ?? "", keys: from.keys ?? [] };
-  }, [selected?.spun_from, sessions]);
+    const src = sourceOf(selected, sessions)!;
+    const sib = siblings(selected, sessions);
+    return { id: from.session, title: src.title, closed: src.closed, project: chat?.project ?? "", keys: from.keys ?? [],
+             sibs: sib.list.map((x) => x.id), at: sib.i };
+  }, [selected, sessions]);
   const sidebarSessions = useMemo(() => viewSessions.filter((s) => !s.parent_session && !s.ticket_of && [ws.cur, HIDDEN_WS].includes(wsOf(s))), [viewSessions, wsOf, ws.cur]);
   // Ticket and merge sessions fold under their super session's row instead of listing on their own.
   const ticketKids = useMemo(() => {

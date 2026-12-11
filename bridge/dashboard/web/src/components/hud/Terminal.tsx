@@ -7,6 +7,7 @@ import { openSession as openAgentSession } from "../../lib/devicerun";
 import { promptLabel } from "../../lib/multi";
 import { useMultiOn, useTreeRows } from "../../lib/multistore";
 import { ProjectTile } from "../ui/ProjectTile";
+import { GitFork } from "lucide-react";
 import { SpunFrom, type SpunFromInfo } from "../SpinOffCard";
 import { type AccountInfo, type CardAnswer, type DevServerInfo, type EnrichedSession, type NextItem, type SessionBrief, type SessionStatus } from "../../api";
 import type { Turn } from "../../chat";
@@ -405,12 +406,27 @@ export function Terminal({
         </button>
       )}
       {spunFrom && (
-        // A spin-off's way back: the chat whose card started it, and that chat's project when it isn't this one's.
-        <button type="button" className="ma-crumb" title={`Back to ${spunFrom.title}, where it was spun off`} onClick={() => openAgentSession(spunFrom.id)}>
-          <span aria-hidden>‹</span> <span className="ma-crumb-t">{spunFrom.title}</span>
-          {spunFrom.project && spunFrom.project !== selected?.project
-            ? <span className="ma-crumb-p">· <ProjectTile project={spunFrom.project} />{projectName(spunFrom.project)}</span> : null}
-        </button>
+        // A spin-off's way back: ⑂ the chat whose card started it (and its project when it isn't this one's),
+        // then ‹ n of m › through that chat's open spin-offs (lib/spinfamily, C · FAMILY).
+        <span className="ma-spin">
+          <button type="button" className="ma-crumb ma-spin-src" disabled={spunFrom.closed}
+                  title={spunFrom.closed ? `Spun off from ${spunFrom.title}, which is closed` : `Back to ${spunFrom.title}, where it was spun off`}
+                  onClick={() => openAgentSession(spunFrom.id)}>
+            <GitFork size={11} strokeWidth={2.2} aria-hidden /> <span className="ma-spin-w">from</span>{" "}
+            <span className="ma-crumb-t">{spunFrom.title}{spunFrom.closed ? " · closed" : ""}</span>
+            {spunFrom.project && spunFrom.project !== selected?.project
+              ? <span className="ma-crumb-p">· <ProjectTile project={spunFrom.project} />{projectName(spunFrom.project)}</span> : null}
+          </button>
+          {(spunFrom.sibs?.length ?? 0) > 1 && spunFrom.at != null && spunFrom.at >= 0 && (
+            <span className="ma-spin-sib" role="group" aria-label="Spin-offs from the same chat">
+              <button type="button" aria-label="Previous spin-off" disabled={spunFrom.at === 0}
+                      onClick={() => openAgentSession(spunFrom.sibs![spunFrom.at! - 1])}>‹</button>
+              <span>{spunFrom.at + 1} of {spunFrom.sibs!.length}</span>
+              <button type="button" aria-label="Next spin-off" disabled={spunFrom.at === spunFrom.sibs!.length - 1}
+                      onClick={() => openAgentSession(spunFrom.sibs![spunFrom.at! + 1])}>›</button>
+            </span>
+          )}
+        </span>
       )}
     </>
   ) : null;
