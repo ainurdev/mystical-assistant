@@ -36,7 +36,8 @@ import time
 
 # A kind's tag in the dashboard is the PLUGINS queue's word for it (RivendellQueue.tsx).
 KINDS = ("review", "impl", "taskdesc", "todolist", "changelog", "news", "deck", "video", "meeting-notes",
-         "project-summary", "meeting-brief", "conflict", "design-build", "code-wiki", "spec-draft")
+         "project-summary", "meeting-brief", "conflict", "design-build", "code-wiki", "spec-draft",
+         "feedback-triage")
 
 
 def _pick(*vals):
@@ -72,6 +73,7 @@ def facts(kind: str, request_id: str, instance_id: str,
         "todolist": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "changelog": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "project-summary": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
+        "feedback-triage": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "code-wiki": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "deck": _pick((s.get("site") or {}).get("title"), s.get("siteTitle")),
         "video": _pick(file.get("name"), s.get("fileName")),
@@ -135,6 +137,8 @@ def title(job: dict) -> "str | None":
         return f"{name} · brief"
     if kind == "spec-draft":
         return f"{name} · spec"
+    if kind == "feedback-triage":
+        return f"{name} · triage"
     return name
 
 
@@ -160,6 +164,7 @@ _MARKS = (
     ("meeting-brief", "You are preparing a brief for the meeting"),
     ("spec-draft", "You are turning a brief into a spec and agent-ready tickets"),
     ("project-summary", "You are writing a short summary of what happened in the project"),
+    ("feedback-triage", "You are triaging client feedback for the project"),
     ("design-build", "You are building a design version"),
     ("code-wiki", "You are writing the code wiki of the project"),
     ("code-wiki", "You are answering a question about the code of the project"),
@@ -188,6 +193,7 @@ _TITLE_MARKS = (
     ("changelog", "You are a release manager writing the changelog"),
     ("meeting-notes", "You are writing the notes of a meeting"),
     ("project-summary", "You are writing a short summary of what happened"),
+    ("feedback-triage", "You are triaging client feedback for the projec"),
     ("meeting-brief", "You are preparing a brief for the meeting"),
     ("spec-draft", "You are turning a brief into a spec and agent-r"),
     ("conflict", "You are resolving a pull request's merge confl"),
@@ -235,6 +241,8 @@ def classify(prompt: "str | None") -> "dict | None":
         job["title"] = _line(r"^Meeting: (.+)$", p)
     elif kind == "project-summary":
         job["title"] = _line(r'in the project "(.+?)"\.', head)
+    elif kind == "feedback-triage":
+        job["title"] = _line(r'client feedback for the project "(.+?)"\.', head)
     elif kind == "meeting-brief":
         job["title"] = _line(r'for the meeting "(.+?)"\.', head)
     elif kind == "code-wiki":

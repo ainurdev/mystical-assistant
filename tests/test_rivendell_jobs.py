@@ -536,3 +536,28 @@ def test_a_spec_draft_is_named_and_classified_by_its_board():
     assert rivendell_jobs.title(job) == "Harbor app · spec"
     prompt = 'You are turning a brief into a spec and agent-ready tickets for the board "Harbor app".\nYou work for'
     assert rivendell_jobs.classify(prompt) == {"kind": "spec-draft", "title": "Harbor app"}
+
+
+def test_a_feedback_triage_event_ends_up_on_its_session_named_for_its_project(monkeypatch):
+    monkeypatch.setattr(rivendell.Worker, "_ack", lambda self, key, state: None)
+    w = _worker()
+    frame = {"type": "feedback-triage-request", "requestId": "t1",
+             "project": {"id": "p1", "name": "NR Kantoor", "url": "https://r.example/projects/p1/staging-feedback"}}
+    assert w._handle_message(json.dumps(frame).encode()) == "feedback-triage:t1"
+    monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid: {
+        "requestId": "t1", "status": "IN_PROGRESS", "prompt": "triage it", "projectName": "NR Kantoor",
+        "url": "https://r.example/projects/p1/staging-feedback", "repositories": []})
+    assert w._claim("feedback-triage-requests", "t1")["prompt"] == "triage it"
+    store.init()
+    sid = store.create_session(next(_chat), "/", origin="rivendell:t1")["id"]
+    w._track("t1", "feedback-triage", "NR Kantoor", sid, label=None, link=None)
+    s = store.get_session(sid)
+    job = store.parse_job(s["job"])
+    assert (job["kind"], job["title"], job["project_id"], job["url"]) == (
+        "feedback-triage", "NR Kantoor", "p1", "https://r.example/projects/p1/staging-feedback")
+    assert s["title"] == "NR Kantoor · triage"
+
+
+def test_a_feedback_triage_prompt_is_known_by_its_first_line():
+    prompt = 'You are triaging client feedback for the project "NR Kantoor".\nThese are comments the client\'s people left'
+    assert rivendell_jobs.classify(prompt) == {"kind": "feedback-triage", "title": "NR Kantoor"}

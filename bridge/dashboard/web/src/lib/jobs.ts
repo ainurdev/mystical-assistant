@@ -17,7 +17,7 @@ export const JOBS_NAME = "Rivendell jobs";
 export const JOB_LABEL: Record<NonNullable<RivendellJob["kind"]>, string> = {
   review: "REVIEW", impl: "IMPLEMENT", todolist: "TODOLIST", taskdesc: "TASK DESC",
   changelog: "CHANGELOG", news: "NEWSPAPER", deck: "DECK", video: "VIDEO", "meeting-notes": "MEETING NOTES",
-  "project-summary": "SUMMARY", "meeting-brief": "BRIEF", conflict: "CONFLICTS", "design-build": "DESIGN", "code-wiki": "WIKI", "spec-draft": "SPEC",
+  "project-summary": "SUMMARY", "meeting-brief": "BRIEF", conflict: "CONFLICTS", "design-build": "DESIGN", "code-wiki": "WIKI", "spec-draft": "SPEC", "feedback-triage": "TRIAGE",
 };
 
 export const jobLabel = (job: RivendellJob | null | undefined): string =>
