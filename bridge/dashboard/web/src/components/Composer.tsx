@@ -1,10 +1,10 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { code, main, queryClient, reread } from "../lib/queries";
-import { Blocks, Brain, Bug, ChevronDown, ChevronRight, ChevronsRight, DraftingCompass, Feather, Flame, Gauge, GitMerge, Hammer, Hand, Lock, Merge, MessageCircleQuestionMark, Monitor, Paperclip, Pause, Pin, Play, RotateCcw, Route as RouteIcon, Scissors, Settings, SkipForward, SlidersHorizontal, Square, TriangleAlert, UserRound, Users, Zap, type LucideIcon } from "lucide-react";
+import { Blocks, Brain, Bug, ChevronDown, ChevronRight, ChevronsRight, DraftingCompass, Boxes, Cloud, Compass, Cpu, Database, Feather, Flame, FlaskConical, GitBranch, Layers, Network, Rocket, Server, Shield, Sparkles, Workflow, Gauge, GitMerge, Hammer, Hand, Lock, Merge, MessageCircleQuestionMark, Monitor, Paperclip, Pause, Pin, Play, RotateCcw, Route as RouteIcon, Scissors, Settings, SkipForward, SlidersHorizontal, Square, TriangleAlert, UserRound, Users, Zap, type LucideIcon } from "lucide-react";
 import { ModeIcon } from "./ui/ModeIcon";
 import { api, type AccountInfo, type FlowChange, type FlowSetting, type FlowSettings, type FlowStep, type EffortLevel, type GitStatus, type GraphState, type ModelId, type Route, type SlashCommand, type UsageInfo } from "../api";
-import { KINDS, KIND_ORDER, boldShows, kindFacts, nextKind, presetFor, sendPlan, shownKind, type Fact, type KindId, type KindPick, type KindRun, type LastCheck } from "../lib/kinds";
+import { ASK_FIRST, KIND_ORDER, boldShows, kindFacts, kindOf, skillKinds, nextKind, presetFor, sendPlan, shownKind, type Fact, type KindId, type KindPick, type KindRun, type LastCheck } from "../lib/kinds";
 import { chipWindow, deadLogin, loginSlot, loginWindows, modelName, modelRows, type Window } from "../models";
 import { describe, slotHue, type Profile } from "../lib/profiles";
 import type { AgentPickers } from "../lib/agents";
@@ -86,7 +86,13 @@ const COMPACT_SUGGEST = 0.75;
 // Unset ("auto"/null, claude's own trigger near the window's end) reads as 1M.
 const AUTOCOMPACT_AT: [string, string][] = [["150000", "150K"], ["500000", "500K"], ["1000000", "1M"]];
 // The prompt box's kinds of work (lib/kinds), each with its glyph on the rail.
-const KIND_ICON: Record<KindId, LucideIcon> = { design: DraftingCompass, build: Hammer, refactor: Blocks, fix: Bug, ship: GitMerge, ask: MessageCircleQuestionMark };
+const KIND_ICON: Record<string, LucideIcon> = { design: DraftingCompass, build: Hammer, refactor: Blocks, fix: Bug, ship: GitMerge, ask: MessageCircleQuestionMark };
+// The glyphs a skill flow may name in its SKILL.md (bridge/skillflows.py ICONS); anything else draws Sparkles.
+const SKILL_ICON: Record<string, LucideIcon> = { network: Network, server: Server, database: Database, workflow: Workflow,
+  layers: Layers, boxes: Boxes, cloud: Cloud, cpu: Cpu, rocket: Rocket, shield: Shield, "git-branch": GitBranch,
+  sparkles: Sparkles, compass: Compass, flask: FlaskConical };
+/** A flow's glyph: a built-in's own, a skill flow's named one, else Sparkles. */
+const flowIcon = (id: string, icon?: string): LucideIcon => KIND_ICON[id] ?? SKILL_ICON[icon ?? ""] ?? Sparkles;
 // The FLOW chip's and the FLOWS sheet's glyph per flow id (lib/flowview flowOf), looked up by plain string.
 export const FLOW_ICON: Record<string, LucideIcon> = KIND_ICON;
 // The FLOWS sheet's line beside the picked flow's name.
@@ -95,6 +101,7 @@ const FLOW_ABOUT: Record<string, string> = {
   refactor: "improve, then build in parts", fix: "find the cause, fix it, then review",
   ship: "merge, check, clean up", ask: "an answer, nothing changed",
 };
+const flowAbout = (f: FlowSetting) => FLOW_ABOUT[f.id] ?? f.about ?? "";
 // PRESET names a run's fields as the box does; the bridge's flow settings as they do (lib/flowruns).
 const RUN_KEY: Record<keyof KindRun, string> = { model: "model", perm: "mode", effort: "effort", ponytail: "trim", style: "style" };
 // What a blank STYLE means: in a session nothing goes, so the folder's own setting holds
@@ -549,7 +556,7 @@ const WHY_TICKETS = (
 const ponyNote = (st: FlowStep) => st.ponytail_off === true ? "PONYTAIL is off: this step doesn't run"
   : st.ponytail_off ? "PONYTAIL is off: no REVIEW after a here build (Review after the parts merge still runs)" : "";
 
-const flowName = (id: string) => KINDS[id as KindId]?.name ?? id.toUpperCase();
+const flowName = (id: string) => kindOf(id)?.name ?? id.toUpperCase();
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 
 /** One flows editor's state: the bridge's settings, the picked flow (or "general"), the last refusal. */
@@ -595,7 +602,7 @@ function FlowDetail({ f, change, models, runsOpen, onRuns, flat }: { f: FlowSett
           {f.steps.map((st, i) => (
             <li key={st.step} className="fs-st" data-off={runs(st) ? undefined : ""} data-pony={st.ponytail_off ? "" : undefined}
               title={ponyNote(st) || undefined}>
-              <i>{i + 1}</i><b className="caps">{titleCase(st.step)}</b><span>{STEP_DOES[st.step] ?? ""}</span>
+              <i>{i + 1}</i><b className="caps">{titleCase(st.step)}</b><span>{st.does ?? STEP_DOES[st.step] ?? ""}</span>
               {st.fixed
                 ? <em title={`${name} always runs ${st.step.toUpperCase()}`} aria-label={`${st.step}: always runs`}><Lock size={11} strokeWidth={2.2} aria-hidden /></em>
                 : <Switch on={st.on} label={[st.step, ponyNote(st)].filter(Boolean).join(". ")}
@@ -636,7 +643,7 @@ export function FlowsSheet({ initial, models }: { initial?: string | null;
   const { cfg, sel, f, runsOpen, setRunsOpen, err, change, pick } = useFlowsEdit(initial ?? "build");
   if (!cfg || !f) return null;
   const general = sel === "general";
-  const Glyph = FLOW_ICON[f.id] ?? RouteIcon;
+  const Glyph = flowIcon(f.id, f.icon);
   const pickName = flowName(f.id);
   return (
     <div className="pb-pp fs-sheet" role="dialog" aria-label="Flows" style={{ overflow: "visible" }}>
@@ -645,7 +652,7 @@ export function FlowsSheet({ initial, models }: { initial?: string | null;
       <div className="fs-body">
         <div className="fs-list" role="group" aria-label="Flows">
           {cfg.flows.map((x) => {
-            const Icon = FLOW_ICON[x.id] ?? RouteIcon;
+            const Icon = flowIcon(x.id, x.icon);
             return (
               // The name is the row's button (a row holding the switch can't be one); a click anywhere else picks it too.
               <div key={x.id} className="fs-row" data-sel={!general && x.id === f.id ? "" : undefined}
@@ -672,7 +679,7 @@ export function FlowsSheet({ initial, models }: { initial?: string | null;
               {generalRows(cfg, change).map(([t, h, c]) => <div key={t} className="fs-g"><div><b>{t}</b><span>{h}</span></div>{c}</div>)}
             </div>
           </> : <>
-            <div className="fs-dh"><Glyph size={13} strokeWidth={2} aria-hidden />{pickName}<span>{FLOW_ABOUT[f.id]}</span></div>
+            <div className="fs-dh"><Glyph size={13} strokeWidth={2} aria-hidden />{pickName}<span>{flowAbout(f)}</span></div>
             <FlowDetail f={f} change={change} models={models} runsOpen={runsOpen} onRuns={() => setRunsOpen((o) => !o)} />
           </>}
         </div>
@@ -702,7 +709,7 @@ export function FlowsSettings({ models }: { models: DropOption<string>[] }) {
       <div className="fss-body">
         <div className="fss-list" role="group" aria-label="Flows">
           {cfg.flows.map((x) => {
-            const Icon = FLOW_ICON[x.id] ?? RouteIcon;
+            const Icon = flowIcon(x.id, x.icon);
             const name = titleCase(flowName(x.id));
             return (
               <div key={x.id} className="fss-fr" data-sel={x.id === f.id ? "" : undefined} data-off={x.on ? undefined : ""} onClick={() => pick(x.id)}>
@@ -717,7 +724,7 @@ export function FlowsSettings({ models }: { models: DropOption<string>[] }) {
           })}
         </div>
         <div className="fss-det">
-          <div className="fss-dh"><b>{titleCase(flowName(f.id))}</b><span className="aim-hint">{FLOW_ABOUT[f.id]}</span>
+          <div className="fss-dh"><b>{titleCase(flowName(f.id))}</b><span className="aim-hint">{flowAbout(f)}</span>
             <button type="button" className="aim-xbtn" onClick={() => change({ reset: f.id })}><RotateCcw size={11} strokeWidth={2} aria-hidden />Reset</button>
           </div>
           <FlowDetail f={f} change={change} models={models} runsOpen={false} onRuns={() => {}} flat />
@@ -1214,15 +1221,22 @@ export function Composer({
   const flowsOn = flowCfg ? flowCfg.on : !!routing;
   const flowsOff = useMemo(() => flowCfg?.flows.filter((f) => !f.on).map((f) => f.id) ?? [], [flowCfg]);
   const kindsOn = shelled && flowsOn && !onAgent && !helper && !ask?.send && !leadsSlash;
-  const pick = kindPick && kindPick !== "plain" && flowsOff.includes(kindPick) ? null : kindPick;
+  // The six, then the flows skills declare (bridge/skillflows.py), as the FLOWS settings list them.
+  const extraKinds = useMemo(() => skillKinds(flowCfg?.flows), [flowCfg]);
+  const kindOrder = useMemo(() => [...KIND_ORDER, ...extraKinds.map((k) => k.id)], [extraKinds]);
+  const K = (id: KindId) => kindOf(id, extraKinds) ?? { id, name: id.toUpperCase(), verb: id, starter: "", preset: presetFor("build") };
+  const skillOf = (id: KindId | null) => (id && flowCfg?.flows.find((f) => f.id === id)?.skill) || null;
+  const pick = kindPick && kindPick !== "plain" && (flowsOff.includes(kindPick) || !kindOrder.includes(kindPick)) ? null : kindPick;
   const { kind, how: kindHow } = kindsOn ? shownKind(pick, typed, { start: routeCtx?.first === true, design: !!plugins.design, off: flowsOff, hand: flowCfg?.guess === "hand" }) : { kind: null, how: "none" as const };
   // BOLD (design-drafts/bold-toggle, B · FLAME): beside a lit DESIGN while the design pack is on; one send.
   const [bold, setBold] = useState(false);
   const boldOn = boldShows(kind, kindsOn, !!designPack);
   useEffect(() => { setBold(false); }, [boldOn, sessionId]);   // one send, in the chat it was lit in
-  const run = kind ? presetFor(kind, flowRuns(flowCfg?.flows), runEdits[sessionId ?? ""]?.[kind]) : null;
+  const run = kind ? presetFor(kind, flowRuns(flowCfg?.flows), runEdits[sessionId ?? ""]?.[kind], extraKinds) : null;
   // A kind you picked on an empty box shows its starter there (the placeholder; Tab writes it).
-  const starter = kindHow === "picked" && blank && kind ? KINDS[kind].starter : null;
+  const starter = kindHow === "picked" && blank && kind ? K(kind).starter : null;
+  // A skill flow picked on an empty box still sends: its skill asks what to work on.
+  const bareSkill = kindHow === "picked" && blank && !!skillOf(kind) && !ask?.send;
   // ghostFor: never over a /command, nor for an auto pick that isn't in the text.
   // A flow step already queued is the next step: its ghost would offer it twice.
   // A starter on show wins: the kind you picked outranks a suggestion.
@@ -1311,8 +1325,8 @@ export function Composer({
     if (e.key === "Tab" && starter && !e.shiftKey) setText(starter);
     else if (e.key === "Tab" && !blank) {
       const dir = e.shiftKey ? -1 : 1;
-      let n = nextKind(kind, dir, flowsOff);
-      if (n === "design" && !plugins.design) n = nextKind(n, dir, flowsOff);   // no Claude Design, no DESIGN kind
+      let n = nextKind(kind, dir, flowsOff, kindOrder);
+      if (n === "design" && !plugins.design) n = nextKind(n, dir, flowsOff, kindOrder);   // no Claude Design, no DESIGN kind
       setKindPick(n ?? "plain");
     }
     else if (e.key === "Escape" && kind) setKindPick(blank ? null : "plain");
@@ -1457,9 +1471,9 @@ export function Composer({
       if (t || (ask.ready && !ask.needsText)) ask.send(t);
       return;
     }
-    if (!t || disabled) return;
+    if (!(t || bareSkill) || disabled) return;
     // The kind on show sends its preset with the prompt, and the flow when the prompt starts one.
-    const plan = sendPlan({ kind, how: kindHow, text: t, running: runningFlow, flows: flowsOn,
+    const plan = sendPlan({ kind, how: kindHow, text: t || ASK_FIRST, running: runningFlow, flows: flowsOn,
                             answering: !!ask?.send, agent: onAgent, run, bold: boldOn && bold });
     onSend(plan.text, images, noPath || undefined, plan.run, t,
       plan.flow && plan.by && { id: plan.flow, by: plan.by, bold: plan.bold });
@@ -1829,7 +1843,7 @@ export function Composer({
         <button className="act-alt caps" onClick={steer} disabled={!text.trim()} title={steerTip}>
           Steer <SteerIcon />{softSteer && <span className="ma-soft">{STEER_SOFT_WORDS}</span>}</button>
       )}
-      <button className="act-pri queue caps" onClick={submit} disabled={disabled || !text.trim()}
+      <button className="act-pri queue caps" onClick={submit} disabled={disabled || !(text.trim() || bareSkill)}
         title="QUEUE — run this prompt after the current turn (Enter)">
         Queue <ChevronsRight size={13} strokeWidth={1.8} aria-hidden /></button>
     </>
@@ -1837,8 +1851,8 @@ export function Composer({
     <>
       {withDesign && designBtn}
       {/* COMPACT's key says the kind it sends as; DEFAULT has no kind, so it always reads Send. */}
-      <button className="act-pri caps" onClick={submit} disabled={disabled || !text.trim()} title={`${kind ? KINDS[kind].name : "SEND"} (Enter)`}>
-        {kind ? KINDS[kind].verb : "Send"} <ChevronRight size={13} strokeWidth={1.8} aria-hidden /></button>
+      <button className="act-pri caps" onClick={submit} disabled={disabled || !(text.trim() || bareSkill)} title={`${kind ? K(kind).name : "SEND"} (Enter)`}>
+        {kind ? K(kind).verb : "Send"} <ChevronRight size={13} strokeWidth={1.8} aria-hidden /></button>
     </>
   );
   const actionCluster = (<>{fileInput}{paperclip}{actions(true)}</>);
@@ -1934,7 +1948,7 @@ export function Composer({
         <button className="act-pri caps" onClick={steer} disabled={!text.trim()} title={`${steerTip} (Enter)`}>
           Steer <SteerIcon />{softSteer && <span className="ma-soft">{STEER_SOFT_WORDS}</span>}<span className="pb-enter" aria-hidden>⏎</span></button>
       ) : (
-        <button className="act-pri queue caps" onClick={submit} disabled={disabled || !text.trim()}
+        <button className="act-pri queue caps" onClick={submit} disabled={disabled || !(text.trim() || bareSkill)}
           title={`QUEUE — run this prompt after the current turn (Enter${onSteer ? `; ${otherKey} steers` : ""})`}>
           Queue <ChevronsRight size={13} strokeWidth={1.8} aria-hidden /><span className="pb-enter" aria-hidden>⏎</span></button>
       )}
@@ -2184,7 +2198,7 @@ export function Composer({
   // kind's is its preset (lib/kinds presetFor), and a pick here is this session's edit of it. With
   // no kind it is the session's own picks, and a pick sets them.
   const pre = run ?? { model, perm, effort, ponytail, style };
-  const PreGlyph = kind ? KIND_ICON[kind] : SlidersHorizontal;
+  const PreGlyph = kind ? flowIcon(kind, flowCfg?.flows.find((f) => f.id === kind)?.icon) : SlidersHorizontal;
   const trimOn = showPonytail && !onAgent;
   const optLabel = (opts: DropOption<string>[], id: string) => { const o = opts.find((x) => x.id === id); return o && (o.short ?? o.label); };
   const preModel = optLabel(modelOpts, pre.model) ?? (agentPick && !kind && !pre.model ? agentPick.label : modelName(pre.model));
@@ -2248,9 +2262,9 @@ export function Composer({
   );
   const presetPop = openDrop === "preset" && (
     // overflow: the select lists hang out of it (FLINT's popover rule would clip them).
-    <div className="pb-pp" role="dialog" aria-label={kind ? `${KINDS[kind].verb}'s preset` : "This session's run"}
+    <div className="pb-pp" role="dialog" aria-label={kind ? `${K(kind).verb}'s preset` : "This session's run"}
       style={{ ["--pp-at" as string]: `${ppAt}px`, overflow: "visible" }}>
-      <h4><PreGlyph size={10} strokeWidth={2.2} aria-hidden />{kind ? `${KINDS[kind].verb} preset` : "This session"}<span>{kind ? "for this session" : "prompts with no kind"}</span></h4>
+      <h4><PreGlyph size={10} strokeWidth={2.2} aria-hidden />{kind ? `${K(kind).verb} preset` : "This session"}<span>{kind ? "for this session" : "prompts with no kind"}</span></h4>
       {!kind && preNode}
       {modelOpts.length > 0 && preSel("model", "Model", modelOpts, preModel)}
       {permOpts.length > 0 && preSel("perm", "Mode", permOpts, pre.perm ? optLabel(permOpts, pre.perm) ?? modeRow(pre.perm).label : "Session")}
@@ -2261,7 +2275,7 @@ export function Composer({
       {trimOn && preSeg("ponytail", "Trim", PONYTAILS)}
       {kind && (
         <div className="pb-pf">A change here wins in this session.
-          <button type="button" onClick={() => { void saveFlowRun(kind, run!); setOpenDrop(""); }}>Save as {KINDS[kind].verb}'s preset</button>
+          <button type="button" onClick={() => { void saveFlowRun(kind, run!); setOpenDrop(""); }}>Save as {K(kind).verb}'s preset</button>
         </div>
       )}
       {/* The chat's helper limits are the session's, not a kind's: they stay with its own picks. */}
@@ -2272,7 +2286,7 @@ export function Composer({
   );
   const presetBtn = (
     <button type="button" className="pb-run" aria-haspopup="dialog" aria-expanded={openDrop === "preset"}
-      title={`${kind ? `${KINDS[kind].verb}'s preset` : "This session's picks"}: ${[preModel, preRest, nodeOn && `on ${nodeLabel}`].filter(Boolean).join(" · ")}`}
+      title={`${kind ? `${K(kind).verb}'s preset` : "This session's picks"}: ${[preModel, preRest, nodeOn && `on ${nodeLabel}`].filter(Boolean).join(" · ")}`}
       onClick={(e) => {
         setPpAt(e.currentTarget.closest(".pb-card")!.getBoundingClientRect().right - e.currentTarget.getBoundingClientRect().right);
         setOpenDrop((d) => (d === "preset" ? "" : "preset"));
@@ -2297,7 +2311,7 @@ export function Composer({
   const saveFlowRun = async (fl: string, r: KindRun) => {
     // One change, all or nothing; PRESET has closed by then, so a refusal is a pill.
     try { await changeFlows(saveRun(fl, r)); }
-    catch (e) { notify("error", `${KINDS[fl as KindId]?.name ?? fl.toUpperCase()}'s preset not saved: ${(e as Error).message}`); }
+    catch (e) { notify("error", `${fl.toUpperCase()}'s preset not saved: ${(e as Error).message}`); }
   };
   // The gear: the FLOWS sheet (FlowsSheet below), hung from the card's left edge.
   const gear = (
@@ -2322,8 +2336,8 @@ export function Composer({
         </div>
       ) :
       <div className="pb-seg pb-kinds" role="group" aria-label="Kind of work" data-dim={kindsOn ? undefined : ""}>
-        {KIND_ORDER.filter((id) => !flowsOff.includes(id)).map((id) => {
-          const Icon = KIND_ICON[id];
+        {kindOrder.filter((id) => !flowsOff.includes(id)).map((id) => {
+          const Icon = flowIcon(id, flowCfg?.flows.find((f) => f.id === id)?.icon);
           const lit = id === kind;
           const off = !kindsOn || (id === "design" && !plugins.design);   // no Claude Design, no DESIGN kind
           // The editor keeps the focus (and the caret) through a tap.
@@ -2332,10 +2346,10 @@ export function Composer({
             <button type="button" className={lit ? "pb-kind" : "pb-kg"} data-how={lit ? kindHow : undefined} data-bold={lit && boldOn ? "" : undefined}
               data-run={id === runningFlow ? "" : undefined}
               disabled={off} aria-pressed={lit && kindHow === "picked"}
-              title={lit ? `${KINDS[id].name} — ${blank ? "click to go back to guessing" : "click to send as typed"}` : KINDS[id].name}
+              title={lit ? `${K(id).name} — ${blank ? "click to go back to guessing" : "click to send as typed"}` : [K(id).name, flowCfg?.flows.find((f) => f.id === id)?.about].filter(Boolean).join(" — ")}
               onMouseDown={(e) => e.preventDefault()} onClick={() => setKindPick(lit ? (blank ? null : "plain") : id)}>
               <Icon size={lit ? 11 : 12} strokeWidth={2} aria-hidden />
-              {lit && <><span>{KINDS[id].verb}</span>{kindHow === "auto" && <i>auto</i>}</>}
+              {lit && <><span>{K(id).verb}</span>{kindHow === "auto" && <i>auto</i>}</>}
             </button>
             {lit && boldOn && (
               <button type="button" className="pb-bold" aria-pressed={bold} aria-label="Bold"

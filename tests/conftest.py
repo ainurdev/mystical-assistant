@@ -139,6 +139,13 @@ acp_agents.ACCOUNTS_FILE = os.path.join(_acp_tmp, "agent-accounts.json")
 acp_agents.OPTIONS_FILE = os.path.join(_acp_tmp, "acp-options.json")
 acp_agents.HOMES = os.path.join(_acp_tmp, "agent-homes")
 
+# bridge/skillflows.py lists a flow for every skill in the real ~/.claude/skills that
+# declares one, so the FLOWS a test sees would depend on the developer's skills. None here:
+# tests/test_skillflows.py points it at a folder of its own.
+from bridge import skillflows  # noqa: E402
+_no_skills = tempfile.mkdtemp()
+skillflows.roots = lambda: [_no_skills]
+
 # The Bot API never answers a test: the token above is fake, and the "waiting on
 # you" ping every question or approval card sends went to the real Telegram (13
 # tests on 2026-11-06). Set once and never undone, so a thread a test leaves

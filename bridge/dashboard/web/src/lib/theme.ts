@@ -15,7 +15,7 @@
 // `data-theme` names the colouring and `data-fam` the family; CRT effects
 // (scanlines / sweep / glow) belong to AURORA and default on when you pick it.
 
-import type { KindId, KindRun } from "./kinds";
+import type { BuiltInKind, KindRun } from "./kinds";
 import { toIndicator, type Indicator } from "./indicator";
 import { toIntro, type Intro } from "./intro";
 import { HEAD_DEFAULT, toHead, type HeadLook } from "./headlook";
@@ -411,7 +411,7 @@ export interface HudSettings {
   // SETTINGS ▸ CHAT ▸ HEADER: the header island's shape, fade and glass (lib/headlook).
   head: HeadLook;
   // Per-kind overrides of the prompt box's run knobs (lib/kinds); a kind not here uses its own defaults.
-  kindPresets?: Partial<Record<KindId, Partial<KindRun>>>;
+  kindPresets?: Partial<Record<BuiltInKind, Partial<KindRun>>>;
   // Which key sends from the composer. "enter": Enter sends, Shift+Enter is a
   // newline. "ctrl-enter": Enter is a newline, Ctrl/Cmd+Enter sends.
   sendKey: SendKey;

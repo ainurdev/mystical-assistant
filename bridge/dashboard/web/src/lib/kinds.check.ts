@@ -1,5 +1,5 @@
 // Run: node bridge/dashboard/web/src/lib/kinds.check.ts
-import { KINDS, KIND_ORDER, boldShows, guessKind, kindFacts, lastCheckOf, nextKind, presetFor, sendPlan, shownKind } from "./kinds.ts";
+import { ASK_FIRST, KINDS, KIND_ORDER, kindOf, skillKinds, boldShows, guessKind, kindFacts, lastCheckOf, nextKind, presetFor, sendPlan, shownKind } from "./kinds.ts";
 import type { FactsCtx, LastCheck } from "./kinds.ts";
 import type { GitStatus } from "../api.ts";
 import type { Turn } from "../chat.ts";
@@ -161,3 +161,18 @@ console.assert(mapped === "read-only, changes nothing · map built 2h ago", `ask
 const fresh = text("ask", ctx({ mapBuiltAt: Date.now() / 1000 }));
 console.assert(fresh === "read-only, changes nothing · map built just now", `ask with a fresh map: ${fresh}`);
 console.assert(KINDS.fix.verb === "Fix", "verbs");
+
+// Skill flows (bridge/skillflows.py): kinds from the FLOWS settings, after the six; never guessed.
+{
+  const run = { model: "claude-opus-5-5", mode: "", effort: "max", trim: "", style: "" };
+  const extra = skillKinds([{ id: "build", run }, { id: "system", label: "SYSTEM", about: "design a system", skill: "system-design-flow", run }]);
+  console.assert(extra.length === 1 && extra[0].name === "SYSTEM" && extra[0].verb === "System", "only skill rows, label as the name");
+  console.assert(extra[0].preset.effort === "max" && presetFor("system", undefined, undefined, extra).effort === "max", "its run is the preset");
+  console.assert(kindOf("system", extra)?.starter === "what /system-design-flow should work on" && kindOf("design")?.name === "DESIGN", "kindOf: built-in or skill flow");
+  const order = [...KIND_ORDER, "system"];
+  console.assert(nextKind("ask", 1, [], order) === "system" && nextKind("system", 1, [], order) === null, "Tab reaches it after ASK");
+  console.assert(nextKind("ask", 1, ["system"], order) === null, "off: skipped");
+  console.assert(guessKind("design the payments platform end to end", { start: true, design: true }) !== "system", "never guessed");
+  console.assert(same(sendPlan({ kind: "system", how: "picked", text: ASK_FIRST, running: null, flows: true, answering: false, agent: false, run: null }),
+    { text: ASK_FIRST, run: null, flow: "system", by: "you" }), "an empty box still starts the flow");
+}
