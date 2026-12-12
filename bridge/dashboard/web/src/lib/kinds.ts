@@ -113,6 +113,18 @@ export function sendPlan(o: { kind: KindId | null; how: "auto" | "picked" | "pla
   return { text: o.text, run: o.run, flow: o.kind, by, ...(o.bold && o.kind === "design" ? { bold: true as const } : {}) };
 }
 
+/** A custom flow (SETTINGS ▸ FLOWS, bridge/flowsettings.py custom) hands the job to its command's
+ *  skill: the text goes after the command, or the command alone from an empty box. No run, no flow
+ *  record: the skill runs its own phases, so the bridge's step engine has nothing to track. */
+export const customText = (command: string, text: string) => `/${command} ${text.trim()}`.trimEnd();
+
+/** The custom flows on show in a session of `project`: on, and for every project or this one
+ *  (its folder or a folder inside it, such as a worktree kept under it). */
+export function customFor<T extends { on: boolean; scope: string }>(flows: readonly T[] | undefined, project: string | null | undefined): T[] {
+  const p = (project ?? "").replace(/\/+$/, "");
+  return (flows ?? []).filter((f) => f.on && (!f.scope || p === f.scope || p.startsWith(f.scope + "/")));
+}
+
 /** BOLD shows beside a lit DESIGN while the kinds are live and the DESIGN PACK gate is open. */
 export const boldShows = (kind: KindId | null, kindsOn: boolean, pack: boolean) => kind === "design" && kindsOn && pack;
 

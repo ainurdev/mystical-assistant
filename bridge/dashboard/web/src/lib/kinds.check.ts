@@ -1,5 +1,5 @@
 // Run: node bridge/dashboard/web/src/lib/kinds.check.ts
-import { KINDS, KIND_ORDER, boldShows, guessKind, kindFacts, lastCheckOf, nextKind, presetFor, sendPlan, shownKind } from "./kinds.ts";
+import { KINDS, KIND_ORDER, customFor, customText, boldShows, guessKind, kindFacts, lastCheckOf, nextKind, presetFor, sendPlan, shownKind } from "./kinds.ts";
 import type { FactsCtx, LastCheck } from "./kinds.ts";
 import type { GitStatus } from "../api.ts";
 import type { Turn } from "../chat.ts";
@@ -161,3 +161,13 @@ console.assert(mapped === "read-only, changes nothing · map built 2h ago", `ask
 const fresh = text("ask", ctx({ mapBuiltAt: Date.now() / 1000 }));
 console.assert(fresh === "read-only, changes nothing · map built just now", `ask with a fresh map: ${fresh}`);
 console.assert(KINDS.fix.verb === "Fix", "verbs");
+
+// Custom flows: the command in front of the text, alone from an empty box; shown by scope.
+console.assert(customText("system-design-flow", "  a ledger service ") === "/system-design-flow a ledger service", "command, then the text");
+console.assert(customText("system-design-flow", "  ") === "/system-design-flow", "empty box: the command alone");
+{
+  const fl = [{ id: "a", on: true, scope: "" }, { id: "b", on: true, scope: "/p/one" }, { id: "c", on: false, scope: "" }];
+  const ids = (p: string | null) => customFor(fl, p).map((f) => f.id).join();
+  console.assert(ids("/p/one") === "a,b" && ids("/p/one/sub") === "a,b", "global and this project's; off hidden");
+  console.assert(ids("/p/onetwo") === "a" && ids(null) === "a", "a look-alike folder is not the project");
+}
