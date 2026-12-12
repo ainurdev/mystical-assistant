@@ -287,6 +287,9 @@ def _session_brief(s: dict, default_tools: "list | None" = None, gone=None) -> d
             # A spin-off's way back: the chat whose card started it, and the keys it came with (None = not one).
             "spun_from": store.parse_json(s.get("spun_from")) or None,
             "lifecycle": s.get("lifecycle"),
+            # How its newest turn ended — "failed", "interrupted" or None (store.ending):
+            # the row's chip and edge until the next turn.
+            "ended": store.ending(s),
             "work_cwd": wt if wt_branch else None,
             "worktree": git.worktree_name(work),
             "branch": wt_branch or (git.current_branch_cached(cwd) if cwd else "")}

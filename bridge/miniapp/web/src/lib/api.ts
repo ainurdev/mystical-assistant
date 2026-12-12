@@ -114,6 +114,8 @@ export interface SessionBrief {
   member?: MemberInfo | null; // a helper's facts (store.parse_member)
   // A spin-off names the chat whose card started it, and that chat's title then (bridge/spinoffs.py).
   spun_from?: { session: string; keys: string[]; title?: string } | null;
+  /** How its newest turn ended, until the next one (store.ending); absent from an older bridge. */
+  ended?: "failed" | "interrupted" | null;
 }
 
 /** What this session's agent can do (bridge/agent_caps.py). The UI reads this

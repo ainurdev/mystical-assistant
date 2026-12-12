@@ -1640,6 +1640,17 @@ a.flc-path { color: var(--txh); text-decoration: none; border-bottom: 1px solid 
 .sb-row[data-on] { background: color-mix(in oklab, var(--pc) 9%, transparent); box-shadow: inset 2px 0 0 color-mix(in oklab, var(--pc) 70%, var(--txd)); }
 .sb-dot { flex: none; width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; border: 1.5px solid; box-sizing: border-box; }
 .sb-dot[data-work] { animation: mpulse 1.6s ease-out infinite; }
+/* MONITORING: a radar sweep inside the dot (dashboard .sessdot[data-watch]) */
+.sb-dot[data-watch] { position: relative; overflow: hidden; }
+.sb-dot[data-watch]::after { content: ""; position: absolute; inset: -2px; border-radius: 50%;
+  background: conic-gradient(from 0deg, color-mix(in srgb, #000 60%, transparent) 0 70deg, transparent 70deg); animation: sb-sweep 2.4s linear infinite; }
+@keyframes sb-sweep { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sb-dot[data-watch]::after { animation: none; } }
+.sb-titlerow { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sb-titlerow .sb-title { min-width: 0; }
+.sb-end { flex: none; font: 700 11px/1 var(--ui-font, inherit); padding: 2px 6px; border-radius: 5px; }
+.sb-end[data-end="failed"] { color: color-mix(in srgb, var(--err) 70%, var(--txb)); background: color-mix(in srgb, var(--err) 15%, transparent); }
+.sb-end[data-end="interrupted"] { color: var(--txm); background: color-mix(in srgb, var(--txl) 18%, transparent); }
 .sb-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 14px var(--ui-font, inherit); color: var(--txb); }
 :root[data-fam="aurora"] .sb-title { font-weight: 400; font-size: 13px; }
 .sb-meta { display: flex; flex-wrap: wrap; gap: 0 9px; margin-top: 2px; font-size: 11.5px; color: var(--txl); }

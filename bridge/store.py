@@ -357,7 +357,41 @@ def create_session(chat_id: int, project: str, *, session_id: str | None = None,
 # A session row also says when its last prompt went in (`asked`, None before
 # the first): `updated` moves again when the turn ends and when the scanner sees
 # its JSONL, so a list that means "what you touched last" sorts by this.
-_COLS = "sessions.*, (SELECT MAX(turns.started) FROM turns WHERE turns.session_id=sessions.id) AS asked"
+_COLS = ("sessions.*, (SELECT MAX(turns.started) FROM turns WHERE turns.session_id=sessions.id) AS asked, "
+         # How the newest turn ended, for ending(): its status, and whether a stop
+         # closed it (runner adds `stopped` as the turn's last event). The last few
+         # events by the primary key, so a long session costs no scan.
+         "(SELECT t.status FROM turns t WHERE t.session_id=sessions.id ORDER BY t.seq DESC LIMIT 1) AS last_status, "
+         "EXISTS(SELECT 1 FROM (SELECT type, turn_id FROM events e WHERE e.session_id=sessions.id "
+         "ORDER BY e.seq DESC LIMIT 3) x WHERE x.type='stopped' AND x.turn_id="
+         "(SELECT t.id FROM turns t WHERE t.session_id=sessions.id ORDER BY t.seq DESC LIMIT 1)) AS last_stopped")
+
+# Outcome codes (bridge/outcomes.py) a row reads as "stopped": a stop, or the
+# bridge going down mid-turn. `delivered` is an answer, so no ending; limit and
+# credits own their states (parked, credits), so neither reads FAILED.
+_STOP_CODES = {"stopped", "interrupted", "restarted"}
+_NO_END_CODES = {"delivered", "limit", "credits"}
+
+
+def ending(s: dict) -> "str | None":
+    """How a session's newest turn ended, as its sidebar row shows it until the
+    next turn: "failed", "interrupted" (a stop, yours or a restart's), or None
+    (answered, running, or never run). Read off _COLS' two columns; only an error
+    turn pays for its outcome, and those are few."""
+    st = s.get("last_status")
+    if st == "running" or st is None:
+        return None
+    if s.get("last_stopped"):
+        return "interrupted"
+    if st != "error":
+        return None
+    try:
+        code = ((last_turn(s["id"]) or {}).get("outcome") or {}).get("code")
+    except Exception:  # noqa: BLE001 - a list must still answer
+        code = None
+    if code in _NO_END_CODES:
+        return None
+    return "interrupted" if code in _STOP_CODES else "failed"
 
 
 def get_session(session_id: str) -> dict | None:

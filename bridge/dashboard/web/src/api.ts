@@ -148,6 +148,8 @@ export interface SessionBrief {
   // A spin-off names the chat whose card started it and the source keys it came with (bridge/spinoffs.py).
   spun_from?: { session: string; keys: string[]; title?: string } | null;
   lifecycle?: Lifecycle | null; // null = active; anything else is why it's hidden
+  /** How its newest turn ended, until the next one (store.ending); absent from an older bridge. */
+  ended?: "failed" | "interrupted" | null;
   // What the session's next run gets (bridge profiles.brief): a knob set by
   // hand in it, else its profile's, else the default. Loaded into the
   // composer. Absent from a bridge older than these fields.

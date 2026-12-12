@@ -1845,7 +1845,7 @@ def _background_view(j: "Job") -> "dict | None":
     tasks = sorted(bg.items(), key=lambda kv: kv[1]["since"])
     n = len(tasks)
     return {"state": "background", "kind": None, "source": "bridge",
-            "label": f"answered — {n} in background",
+            "label": f"monitoring {n} background task{'s' if n > 1 else ''}",
             "bg": [{"id": tid, **t} for tid, t in tasks],
             "peak": max(j.bg_peak, n), "since": j.answered_at}
 
