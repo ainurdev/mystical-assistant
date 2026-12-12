@@ -219,6 +219,20 @@ def test_a_slow_check_reports_back_as_a_message(tmp_path, monkeypatch):
     assert got and "3 passed" in got[0] and got[0].startswith("⧖")
 
 
+def test_a_worktree_session_gets_a_log_it_can_open(tmp_path, monkeypatch):
+    r = _repo(tmp_path / "proj")
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "-C", str(r), "worktree", "add", "-q", str(wt)], check=True)
+    s = store.create_session(CHAT, "/wt", cwd=str(wt))
+    job = FakeJob(s["id"])
+    monkeypatch.setattr(runner, "live_job", lambda sid: job)
+    monkeypatch.chdir(wt)  # the session resolves the reported path from its own folder
+    out = text(gt.call(s, job, "run_checks", {"command": "echo from-the-worktree; echo 1 passed"}))
+    log = out.split("Full output: ")[1].split("\n")[0]
+    assert os.path.isfile(log) and "from-the-worktree" in open(log).read()
+    assert not (r / ".mystical" / "checks-last.log").exists()  # another worktree's log stays its own
+
+
 def test_no_command_says_so(tmp_path):
     s, _ = _session(tmp_path)
     assert "can't tell" in text(gt.call(s, FakeJob(s["id"]), "run_checks", {}))
