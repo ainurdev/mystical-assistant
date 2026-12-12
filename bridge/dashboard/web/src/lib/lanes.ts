@@ -13,10 +13,14 @@ import type { SessionBrief, SessionStatus } from "../api";
  *  waiting on your answer. */
 export type PromptFlag = "draft" | "checking" | "held";
 
-/** The six lanes ATTENTION sorts every session into. */
-export type LaneKey = "ask" | "work" | "wait" | "parked" | "done" | "idle";
+/** The seven lanes ATTENTION sorts every session into. */
+export type LaneKey = "ask" | "work" | "watch" | "wait" | "parked" | "done" | "idle";
 
-export type StateView = { lane: LaneKey; c: string; fill: boolean; t: string; chip?: string }; // chip: an ask's verb other than Answer
+/** How a session's newest turn ended, until its next turn (store.ending): its
+ *  row wears a chip and an edge for it, whatever lane it rests in. */
+export type Ending = "failed" | "interrupted";
+
+export type StateView = { lane: LaneKey; c: string; fill: boolean; t: string; chip?: string; end?: Ending }; // chip: an ask's verb other than Answer
 
 // Server state → lane, dot colour, filled?, tooltip. The dot's grammar: filled
 // means the bridge holds a turn here — running, blocked on you, or parked until
@@ -31,9 +35,10 @@ export const SV: Record<string, StateView> = {
   live: { lane: "idle", c: "var(--info)", fill: false, t: "live in another window" },
   parked: { lane: "parked", c: "var(--info)", fill: true, t: "parked — resumes on its own" },
   waiting: { lane: "wait", c: "var(--purple)", fill: true, t: "waiting on another session — wakes when it finishes" },
-  // Answered, with background tasks still running in its process: the turn is
-  // done, so it rests (DONE when unopened); line 2's tag says what still runs.
-  background: { lane: "idle", c: "var(--txl)", fill: false, t: "answered — background tasks still running" },
+  // MONITORING: answered, with background tasks still running in its process.
+  // Busy, not resting (Orca's monitoring, 2026-12-12 · B LOOKOUT): a prompt now
+  // queues behind them, and what they print may need the agent. Its own lane.
+  background: { lane: "watch", c: "var(--info)", fill: true, t: "monitoring — background tasks still running" },
   // Stopped on credits_required: no reset fixes it, so it is yours, not parked.
   credits: { lane: "ask", c: "var(--warn)", fill: true, t: "stopped — its login needs extra-usage credits", chip: "Credits" },
   idle: { lane: "idle", c: "var(--txl)", fill: false, t: "idle" },
@@ -41,14 +46,14 @@ export const SV: Record<string, StateView> = {
 export const SV_DONE: StateView = { lane: "done", c: "var(--acc)", fill: false, t: "finished a turn — not opened yet" };
 
 /** The states the bridge holds a turn in: a session in one is at work now. */
-export const BUSY_NOW = ["working", "awaiting", "asking", "checking", "parked", "waiting", "credits"];
+export const BUSY_NOW = ["working", "awaiting", "asking", "checking", "parked", "waiting", "credits", "background"];
 
 /** A state's word where there is room for one (the composer's wait pill). */
 export const LANE_WORD: Record<LaneKey, string> = {
-  ask: "needs you", work: "working", wait: "waiting", parked: "parked", done: "idle", idle: "idle",
+  ask: "needs you", work: "working", watch: "monitoring", wait: "waiting", parked: "parked", done: "idle", idle: "idle",
 };
 
-export function resolve(st: SessionStatus | undefined, isDone: boolean, flag?: PromptFlag): StateView {
+export function resolve(st: SessionStatus | undefined, isDone: boolean, flag?: PromptFlag, ended?: Ending | null): StateView {
   // DONE (finished, unopened) outranks idle/live, but never a state it's in
   // *now* — working, awaiting you, asking you, or having a prompt checked.
   const state = st?.state ?? "idle";
@@ -61,6 +66,10 @@ export function resolve(st: SessionStatus | undefined, isDone: boolean, flag?: P
   // warn ring, not fill: nothing is running, a prompt of yours is parked on it.
   if (flag === "held" && (v.lane === "idle" || v.lane === "done"))
     v = { ...v, lane: "ask", c: "var(--warn)" };
+  // A turn that failed or was stopped: the row rests where it would (DONE, IDLE),
+  // with the ending as a chip and an edge until the next turn starts.
+  if (ended && (v.lane === "idle" || v.lane === "done"))
+    v = { ...v, end: ended, t: ended === "failed" ? `${v.t} — the last turn failed` : `${v.t} — the last turn was stopped` };
   return v;
 }
 
@@ -77,7 +86,7 @@ export function rowView(
   s: SessionBrief, status: Map<string, SessionStatus>, done: Set<string>, flags: Map<string, PromptFlag>,
   kids?: SessionBrief[],
 ): { v: StateView; tk?: TicketCount } {
-  let v = resolve(status.get(s.id), done.has(s.id), flags.get(s.id));
+  let v = resolve(status.get(s.id), done.has(s.id), flags.get(s.id), s.ended);
   if (s.tickets?.status === "approve") {
     const n = s.tickets.total;
     if (v.lane !== "ask") v = { ...SV.asking, t: `${n} part${n === 1 ? " waits" : "s wait"} for your approval`, chip: "Approve" };

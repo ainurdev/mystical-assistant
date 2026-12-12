@@ -36,11 +36,12 @@ import { Skeleton } from "../components/ui";
    dashboard already lays out well. */
 
 type Mode = "attention" | "projects" | "plugins" | "history";
-type Lane = "ask" | "work" | "wait" | "parked" | "idle";
+type Lane = "ask" | "work" | "watch" | "wait" | "parked" | "idle";
 
 const LANES: { k: Lane; label: string; tint: string }[] = [
   { k: "ask", label: "NEEDS YOU", tint: "var(--warn)" },
   { k: "work", label: "WORKING", tint: "var(--ok)" },
+  { k: "watch", label: "WATCHING", tint: "var(--info)" },
   { k: "wait", label: "WAITING", tint: "var(--purple)" },
   { k: "parked", label: "PARKED", tint: "var(--info)" },
   { k: "idle", label: "IDLE", tint: "var(--txd)" },
@@ -56,7 +57,8 @@ const SV: Record<SessionState, { lane: Lane; c: string; fill: boolean; t: string
   live: { lane: "idle", c: "var(--info)", fill: false, t: "live in another window" },
   parked: { lane: "parked", c: "var(--info)", fill: true, t: "parked — resumes on its own" },
   waiting: { lane: "wait", c: "var(--purple)", fill: true, t: "waiting on another session" },
-  background: { lane: "idle", c: "var(--txl)", fill: false, t: "answered — background tasks still running" },
+  // MONITORING: answered, its background tasks still live — busy, its own lane (dashboard lib/lanes).
+  background: { lane: "watch", c: "var(--info)", fill: true, t: "monitoring — background tasks still running" },
   credits: { lane: "ask", c: "var(--warn)", fill: true, t: "needs extra-usage credits" },
   idle: { lane: "idle", c: "var(--txl)", fill: false, t: "" },
 };
@@ -430,10 +432,14 @@ function Row({ s, v, on, proj, from, tint, label, onOpen }: {
   return (
     <button type="button" className="sb-row" data-on={on ? "" : undefined} onClick={() => onOpen(s)}
       style={{ "--pc": tint } as CSSProperties}>
-      <span className="sb-dot" data-work={v.lane === "work" ? "" : undefined}
+      <span className="sb-dot" data-work={v.lane === "work" ? "" : undefined} data-watch={v.lane === "watch" ? "" : undefined}
         style={{ background: v.fill ? v.c : "transparent", borderColor: v.c }} title={v.t} />
       <span className="min-w-0 flex-1">
-        <span className="sb-title">{s.title || "New chat"}</span>
+        <span className="sb-titlerow">
+          <span className="sb-title">{s.title || "New chat"}</span>
+          {/* the last turn failed or was stopped (store.ending): marked until the next turn */}
+          {s.ended && v.lane === "idle" && <span className="sb-end" data-end={s.ended}>{s.ended === "failed" ? "Failed" : "Stopped"}</span>}
+        </span>
         <span className="sb-meta">
           {from && <span className="sb-mfrom" title={`Spun off from ${from}`}><GitFork size={11} aria-hidden />{from}</span>}
           {proj && <span className="sb-mproj">{proj}</span>}

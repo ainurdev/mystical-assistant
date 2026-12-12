@@ -7,7 +7,7 @@ import { itemDrag } from "../../lib/itemdrag";
 import { useMultiOn, useTreeWant } from "../../lib/multistore";
 import { ProjectTile } from "../ui/ProjectTile";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { BellRing, Folder, FolderTree, GitFork, Hand, History, Hourglass, Image as ImageIcon, ListFilter, PanelLeftOpen, Plus, Puzzle, Search, Server } from "lucide-react";
+import { BellRing, Folder, FolderTree, GitFork, Hand, History, Hourglass, Image as ImageIcon, ListFilter, PanelLeftOpen, Plus, Puzzle, Radar, Search, Server } from "lucide-react";
 import { machineName } from "../../lib/agents";
 import type { LucideIcon } from "lucide-react";
 import type { NewProjectBody, NewProjectNote, SessionBrief, SessionStatus } from "../../api";
@@ -33,7 +33,6 @@ import { RivendellQueue } from "./RivendellQueue";
 import { NewSessionPop } from "./NewSessionPop";
 import { SearchSuggest, useSuggestions, type Suggestion } from "./SearchSuggest";
 import { chatMatches, projectHay, stepPick } from "../../lib/sidesearch";
-import { Spinner } from "../ui";
 import { keyAttrs, SHORTCUTS } from "../../lib/shortcuts";
 import { BUSY_NOW, resolve, rowView, SV, type LaneKey, type PromptFlag, type StateView, type TicketCount } from "../../lib/lanes";
 
@@ -215,6 +214,8 @@ function loadPrefs(): Prefs {
 const LANES: { k: LaneKey; label: string; tint: string }[] = [
   { k: "ask", label: "NEEDS YOU", tint: "var(--warn)" },
   { k: "work", label: "WORKING", tint: "var(--ok)" },
+  // MONITORING (status `background`): answered, its background tasks still live (B · LOOKOUT).
+  { k: "watch", label: "WATCHING", tint: "var(--info)" },
   { k: "wait", label: "WAITING", tint: "var(--purple)" },
   { k: "parked", label: "PARKED", tint: "var(--info)" },
   { k: "done", label: "DONE — NOT OPENED", tint: "var(--acc)" },
@@ -321,9 +322,11 @@ function SessionRow({
   // Code carries on a turn a restart cut), the two states that are yours to act
   // on, the age at rest (since you asked).
   const since = st?.since;
+  const endC = v.end === "failed" ? "var(--err)" : v.end === "interrupted" ? "var(--txl)" : null;
   const edge = v.lane === "work" ? (st?.retry
       ? <span style={{ color: "var(--warn)" }}>↻ retry {st.retry.attempt}{st.retry.max ? `/${st.retry.max}` : ""}</span>
       : <span style={{ color: "var(--ok)" }}>{st?.resumed ? "↪ " : ""}{since ? lasted(now - since) : "now"}</span>)
+    : v.lane === "watch" ? <span style={{ color: "var(--info)" }}>{since ? lasted(now - since) : "now"}</span>
     : v.lane === "ask" ? edgeChip("var(--warn)", v.chip ?? "Answer")
     : v.lane === "done" ? edgeChip("var(--acc)", "New")
     : v.lane === "wait" ? (
@@ -353,8 +356,8 @@ function SessionRow({
   // rests in DONE or IDLE, and this says what still runs in its process.
   const bgN = st?.state === "background" ? st.bg?.length ?? 0 : 0;
   const bgTag = bgN > 0 && (
-    <span className="sess-bg" title={`answered — ${bgN} background task${bgN === 1 ? "" : "s"} still running`}>
-      <Spinner className="h-[9px] w-[9px] border-[1.5px] opacity-100" />{bgN} bg
+    <span className="sess-bg" title={`monitoring ${bgN} background task${bgN === 1 ? "" : "s"}`}>
+      <Radar size={10} strokeWidth={2.2} aria-hidden />{bgN} watching
     </span>
   );
   const tags = (shotTag || bgTag) && (
@@ -379,7 +382,9 @@ function SessionRow({
         alignItems: "center", padding: one ? "6px 8px" : "8px 8px 9px", position: "relative",
         // Lane rows wear their state on the left edge; PROJECTS rows carry a
         // dot instead and the .sessrow bar (--openbar) marks the open one.
-        borderLeft: showDot ? undefined : `2px solid ${on ? tint.dim : `color-mix(in srgb, ${v.c} 32%, transparent)`}`,
+        // A turn that failed or was stopped wears it on that edge, in red or grey, until the next turn.
+        borderLeft: showDot ? undefined : `2px solid ${endC ?? (on ? tint.dim : `color-mix(in srgb, ${v.c} 32%, transparent)`)}`,
+        boxShadow: showDot && endC ? `inset 2px 0 0 ${endC}` : undefined,
         background: on ? `color-mix(in srgb, ${tint.color} 7%, transparent)` : hov ? "color-mix(in srgb, var(--acc) 4%, transparent)" : "transparent",
         cursor: "pointer", transition: "background .13s ease",
         // Rows cascade in when the list they sit in is rebuilt — a tab switch, a
@@ -392,7 +397,7 @@ function SessionRow({
     >
       {showDot && (
         <span
-          className="sessdot" data-work={pulse} title={v.t}
+          className="sessdot" data-work={pulse} data-watch={v.lane === "watch" || undefined} title={v.t}
           style={{ width: 8, height: 8, borderRadius: "50%", boxSizing: "border-box",
                    background: v.fill ? v.c : "transparent", border: v.fill ? 0 : `1.5px solid ${v.c}`,
                    boxShadow: v.fill ? `0 0 7px color-mix(in srgb, ${v.c} 40%, transparent)` : "none" }}
@@ -400,10 +405,13 @@ function SessionRow({
       )}
       {/* contents: the title and line 2 are the row grid's own cells */}
       <div style={{ display: "contents" }}>
-        <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-                       fontSize: showDot ? "var(--t12)" : "var(--t125)", lineHeight: 1.3,
-                       fontWeight: on ? 600 : 500, color: on ? "var(--txb)" : "var(--txh)" }}>
-          {s.title || "untitled session"}
+        <span style={{ minWidth: 0, display: "flex", alignItems: "center", gap: 6 }}>
+          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                         fontSize: showDot ? "var(--t12)" : "var(--t125)", lineHeight: 1.3,
+                         fontWeight: on ? 600 : 500, color: on ? "var(--txb)" : "var(--txh)" }}>
+            {s.title || "untitled session"}
+          </span>
+          {v.end && <span className="sess-end" data-end={v.end}>{v.end === "failed" ? "Failed" : "Stopped"}</span>}
         </span>
         {dev ? (
           // Who asked, in the run's blue, then the repo and its PR: short of

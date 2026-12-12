@@ -114,3 +114,17 @@ export function nyanTrack(mode: NyanMode, sound: NyanSound): string | null {
   if (sound === "off") return null;
   return `${BASE}/music/${sound === "match" ? mode : sound}.mp3`;
 }
+
+// ---- the lookout's binoculars -------------------------------------------------
+// Where a cat's eyes sit in its GIF, as fractions of the image (x from the left,
+// y from the top), so the MONITORING scene's binoculars land on its face
+// (components/hud/LookoutScene). Every cat faces right with its face at the far
+// end; the GIFs differ in how much tart, ship or trail sits behind it.
+// shortcut: measured on original, pirate and gb only (2026-12-12); the rest use
+// the original's anchor, which lands on or near the face. A cat that looks off
+// gets its own line here.
+const EYES: Partial<Record<NyanMode, [number, number]>> = {
+  gb: [0.74, 0.6],
+  pirate: [0.82, 0.55],
+};
+export const nyanEye = (m: NyanMode): [number, number] => EYES[m] ?? [0.83, 0.53];

@@ -27,6 +27,7 @@ by refusing it (below):
     project-summary-request            |
     meeting-brief-request              |
     spec-draft-request                 |
+    feedback-triage-request            |
     pr-conflict-request                |
     design-build-request               |
     code-wiki-request                  |
@@ -184,7 +185,7 @@ comes back into the queue for a fresh accept rather than sticking IN_PROGRESS
 forever — except a queue-mode batch, which re-attaches to its persisted turns
 instead (below). In-process duplicates are prevented by each worker's _seen set (keys
 "review:<id>" / "impl:<id>" / "todolist:<id>" / "taskdesc:<id>" / "changelog:<id>" / "deck:<id>" /
-"project-summary:<id>" / "meeting-brief:<id>" / "spec-draft:<id>", since the request kinds have separate id
+"project-summary:<id>" / "meeting-brief:<id>" / "spec-draft:<id>" / "feedback-triage:<id>", since the request kinds have separate id
 spaces). A refused request leaves
 _seen (catch-up no longer lists it, so that costs no rescan per reconnect);
 on an older API a dismissed one is claimed+FAILED, so catch-up never
@@ -1169,6 +1170,11 @@ class Worker:
         except Exception as e:  # noqa: BLE001 — catch-up is best-effort; an older API 404s it
             print(f"rivendell[{self.name}]: spec-draft catch-up failed: {e}")
         try:
+            for item in self._api("/plugin/feedback-triage-requests"):
+                self._apply_policy(self._enqueue("feedback-triage", item["id"], item.get("projectName"), offered=bool(item.get("offered")), src=item))
+        except Exception as e:  # noqa: BLE001 — catch-up is best-effort; an older API 404s it
+            print(f"rivendell[{self.name}]: feedback-triage catch-up failed: {e}")
+        try:
             for item in self._api("/plugin/conflict-requests"):
                 self._apply_policy(self._enqueue("conflict", item["id"], item.get("repositoryFullName"), offered=bool(item.get("offered")), src=item))
         except Exception as e:  # noqa: BLE001 — catch-up is best-effort
@@ -1453,6 +1459,11 @@ class Worker:
             print(f"rivendell[{self.name}]: project summary requested for project "
                   f"{project.get('name', '?')}")
             return self._enqueue("project-summary", obj["requestId"], project.get("name"), offered=offered, src=obj)
+        if obj.get("type") == "feedback-triage-request" and obj.get("requestId"):
+            project = obj.get("project") or {}
+            print(f"rivendell[{self.name}]: feedback triage requested for project "
+                  f"{project.get('name', '?')}")
+            return self._enqueue("feedback-triage", obj["requestId"], project.get("name"), offered=offered, src=obj)
         if obj.get("type") == "spec-draft-request" and obj.get("requestId"):
             board = obj.get("board") or {}
             print(f"rivendell[{self.name}]: spec draft requested for board "
@@ -2393,6 +2404,14 @@ class Worker:
         run gets none. The text returned is the summary, shown as it is."""
         self._run_in_workdir("project summary", "project-summary", request_id, project, tools_off=True)
 
+    def _run_feedback_triage(self, request_id: str, project: "str | None") -> None:
+        """A triage of a project's open client feedback (group, dedupe, prioritise,
+        route) — no checkout (see _run_in_workdir). Its prompt quotes what the
+        client's people wrote, and the answer needs no tools, so the run gets
+        none. Rivendell reads the JSON answer against the refs it listed and keeps
+        the groups for a person to apply."""
+        self._run_in_workdir("feedback triage", "feedback-triage", request_id, project, tools_off=True)
+
     def _run_spec_draft(self, request_id: str, board: "str | None") -> None:
         """A brief turned into a spec and proposed tickets for a board — no checkout
         (see _run_in_workdir). The brief is often a client's text and the answer
@@ -2706,6 +2725,7 @@ class Worker:
         "conflict": "conflict-requests",
         "design-build": "design-build-requests",
         "code-wiki": "code-wiki-requests", "spec-draft": "spec-draft-requests",
+        "feedback-triage": "feedback-triage-requests",
     }
 
     # -- Telegram ping for queued (non-auto-accepted) requests --
@@ -2725,6 +2745,7 @@ class Worker:
         "conflict": "merge conflicts",
         "design-build": "design build",
         "code-wiki": "code wiki", "spec-draft": "spec draft",
+        "feedback-triage": "feedback triage",
     }
 
     def _label(self, item: dict) -> str:
@@ -2947,6 +2968,8 @@ class Worker:
                 self._run_meeting_brief(request_id, slug)
             elif kind == "spec-draft":
                 self._run_spec_draft(request_id, slug)
+            elif kind == "feedback-triage":
+                self._run_feedback_triage(request_id, slug)
             elif kind == "device-run":
                 self._run_device_run(item)
             elif kind == "conflict":

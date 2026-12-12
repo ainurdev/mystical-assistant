@@ -18,7 +18,7 @@ const want: [string, string, string][] = [
   ["working", "work", "var(--ok)"], ["checking", "work", "var(--ok)"],
   ["awaiting", "ask", "var(--warn)"], ["asking", "ask", "var(--warn)"], ["credits", "ask", "var(--warn)"],
   ["waiting", "wait", "var(--purple)"], ["parked", "parked", "var(--info)"],
-  ["live", "idle", "var(--info)"], ["background", "idle", "var(--txl)"], ["idle", "idle", "var(--txl)"],
+  ["live", "idle", "var(--info)"], ["background", "watch", "var(--info)"], ["idle", "idle", "var(--txl)"],
 ];
 for (const [s, lane, c] of want) {
   const v = resolve(st(s), false);
@@ -31,7 +31,7 @@ ok(resolve(st("nonsense"), false).lane === "idle", "a state the dashboard doesn'
 ok(resolve(st("idle"), true) === SV_DONE, "finished and not opened is DONE, in the accent");
 ok(resolve(undefined, true).c === "var(--acc)", "done with no status is still DONE");
 ok(resolve(st("live"), true).lane === "done", "done outranks live elsewhere");
-for (const s of ["working", "awaiting", "asking", "checking", "parked", "waiting", "credits"])
+for (const s of ["working", "awaiting", "asking", "checking", "parked", "waiting", "credits", "background"])
   ok(resolve(st(s), true).lane !== "done", `done never hides a session that is ${s} now`);
 
 // --- words ------------------------------------------------------------------------
@@ -39,6 +39,17 @@ ok(resolve(st("working"), false).t === "working now", "working's words");
 ok(resolve(st("parked", { label: "usage limit — resuming ~14:00" }), false).t === "usage limit — resuming ~14:00", "a parked turn says when it comes back");
 ok(resolve(st("waiting", { label: "waiting on Fix CI", then: "merge" }), false).t === "waiting on Fix CI — then merge", "a wait says on what, and then what");
 ok(LANE_WORD.ask === "needs you" && LANE_WORD.work === "working", "a lane's one word");
+
+// --- monitoring and endings (B · LOOKOUT) ---------------------------------------
+ok(resolve(st("background"), false).fill && LANE_WORD.watch === "monitoring", "monitoring is busy: a filled dot, its own word");
+const failed = resolve(st("idle"), false, undefined, "failed");
+ok(failed.lane === "idle" && failed.end === "failed" && /failed/.test(failed.t), "a failed turn rests in IDLE wearing its ending");
+ok(resolve(st("idle"), true, undefined, "interrupted").lane === "done" && resolve(st("idle"), true, undefined, "interrupted").end === "interrupted",
+  "a stopped turn not opened yet is DONE, still marked stopped");
+ok(resolve(st("working"), false, undefined, "failed").end === undefined, "a new turn at work drops the last one's ending");
+ok(resolve(st("idle"), false, undefined, null).end === undefined, "no ending, no mark");
+ok(rowView({ id: "x", title: "x", project: "p", ended: "failed" } as SessionBrief, new Map(), new Set(), new Map()).v.end === "failed",
+  "a row reads its ending off the session");
 
 // --- a held card ------------------------------------------------------------------
 const held = resolve(st("idle"), true, "held");

@@ -524,7 +524,7 @@ def test_session_brief_shape(monkeypatch):
     b = _session_brief(s)
     assert set(b) == {"id", "title", "project", "missing", "node", "created", "updated", "asked", "archived",
                       "origin", "cwd", "branch", "fallback_policy", "goal", "job", "device", "team",
-                      "spun_from", "lifecycle", "disabled_tools",
+                      "spun_from", "lifecycle", "ended", "disabled_tools",
                       "ctx_tokens", "ctx_window", "autocompact", "work_cwd",
                       "worktree", "model", "permission_mode",
                       "profile_id", "agent", "account", "effort", "style", "takes_style", "overrides", "slot"}
@@ -539,6 +539,7 @@ def test_session_brief_shape(monkeypatch):
     assert b["device"] is None            # not a teammate's device run
     assert b["team"] is None              # nor a session a teammate sent
     assert b["spun_from"] is None         # nor a spin-off of another chat
+    assert b["ended"] is None             # and no turn yet, so no ending to mark
 
 
 def test_store_list_sessions_all():

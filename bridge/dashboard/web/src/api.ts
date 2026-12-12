@@ -79,7 +79,7 @@ export interface Goal {
  *  facts()). Only `kind` is near-certain; every other fact is there when Rivendell
  *  sent it. An older session read back from its prompt may have no kind at all. */
 export interface RivendellJob {
-  kind?: "review" | "impl" | "taskdesc" | "todolist" | "changelog" | "news" | "deck" | "video" | "meeting-notes" | "project-summary" | "meeting-brief" | "conflict" | "design-build" | "code-wiki" | "spec-draft";
+  kind?: "review" | "impl" | "taskdesc" | "todolist" | "changelog" | "news" | "deck" | "video" | "meeting-notes" | "project-summary" | "meeting-brief" | "conflict" | "design-build" | "code-wiki" | "spec-draft" | "feedback-triage";
   instance?: string;          // the Rivendell connection it came from
   request?: string;           // its request id there
   step?: string;              // todolist: recommendations | todolist; video: transcribe | ask; meeting: text | recording
@@ -148,6 +148,8 @@ export interface SessionBrief {
   // A spin-off names the chat whose card started it and the source keys it came with (bridge/spinoffs.py).
   spun_from?: { session: string; keys: string[]; title?: string } | null;
   lifecycle?: Lifecycle | null; // null = active; anything else is why it's hidden
+  /** How its newest turn ended, until the next one (store.ending); absent from an older bridge. */
+  ended?: "failed" | "interrupted" | null;
   // What the session's next run gets (bridge profiles.brief): a knob set by
   // hand in it, else its profile's, else the default. Loaded into the
   // composer. Absent from a bridge older than these fields.
@@ -826,7 +828,7 @@ export interface RivendellQueueItem {
   instance_id: string;     // which worker holds it
   instance: string;        // that instance's display name
   key: string;             // "<kind>:<request_id>" — the accept/reject handle
-  kind: "review" | "impl" | "todolist" | "taskdesc" | "changelog" | "news" | "deck" | "video" | "meeting-notes" | "project-summary" | "meeting-brief" | "conflict" | "design-build" | "code-wiki" | "spec-draft";
+  kind: "review" | "impl" | "todolist" | "taskdesc" | "changelog" | "news" | "deck" | "video" | "meeting-notes" | "project-summary" | "meeting-brief" | "conflict" | "design-build" | "code-wiki" | "spec-draft" | "feedback-triage";
   request_id: string;
   slug: string | null;     // repo (review/impl/design-build), project (todolist/changelog/project-summary), task (taskdesc), reader (news), deck title (deck), meeting name (meeting-notes/meeting-brief) or board name (spec-draft)
   /** A todolist's step: task recommendations first, then the todolist itself.
