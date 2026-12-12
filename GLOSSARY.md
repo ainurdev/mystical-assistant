@@ -108,6 +108,14 @@ _Avoid_: parent session, child session, sub-session, offshoot
 The card a session leaves in its chat after a turn that turned up work it isn't doing: one row per item, or per cause when several share one, each with its project, **Flow** and brief, to START as **Spin-offs** or PARK on their projects' work lists. It is an offer that stays in the chat, not an **Ask**, and never part of **Needs you**.
 _Avoid_: fan-out card, triage card, offer
 
+**Source**:
+The **Session** whose **Spin-off card** started a **Spin-off**. A source can have many spin-offs, and keeps them after it is closed.
+_Avoid_: parent, parent session, origin chat
+
+**Follow turn**:
+The **Turn** a **Source** gets when one or more of its **Spin-offs** stop, so it can check them and tell you how they stand. You can switch it off per **Spin-off card**.
+_Avoid_: follow-up (that's a meeting promise), check-in, report turn
+
 **To-do**:
 Something only you can do, that no session can do for you: turn a setting on, add a file, give someone what their message asked for. A reply lists its to-dos in one box at its very top, and a reply with none has no box; a choice the session needs from you is an **Ask**, not a to-do.
 _Avoid_: action item, task, highlight, important part
