@@ -53,7 +53,7 @@ forgetting* is the failure. State which rows you're skipping and why.
 
 ## Verify
 
-1. `python3 -m pytest tests/ -q` — green.
+1. `PATH=$HOME/.cache/mystical-test-venv/bin:$PATH python3 -m pytest tests/ -q` — green.
 2. Both routes answer: `curl -s 127.0.0.1:8790/local/<x>` (the Mini App needs
    forged init-data — see **bridge-eyes**).
 3. Both UIs render it — **bridge-eyes** for the screenshots.

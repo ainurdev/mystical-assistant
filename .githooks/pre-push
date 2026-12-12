@@ -7,6 +7,8 @@
 # Runs in Claude Code's shells (CLAUDECODE=1) and in a terminal; not for the bridge's own pushes
 # (bridge/git.py push gives git 30 s, and has no terminal). Skip once: git push --no-verify.
 [ "$CLAUDECODE" = 1 ] || [ -t 2 ] || exit 0
+# The Mac's python3 (Homebrew) has no pytest; the test venv does. No venv: python3 as found.
+[ -x "$HOME/.cache/mystical-test-venv/bin/python3" ] && PATH="$HOME/.cache/mystical-test-venv/bin:$PATH"
 root=$(git rev-parse --show-toplevel)
 main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)   # a worktree borrows the main checkout's node_modules
 zero=0000000000000000000000000000000000000000
@@ -47,7 +49,7 @@ for sha in $shas; do
   if ! (cd "$tmp" && python3 -m pytest tests/ -q -p no:cacheprovider $workers $deselect >"$tmp/pytest.log" 2>&1); then
     grep -E "^(FAILED|ERROR)" "$tmp/pytest.log" >&2
     tail -n 3 "$tmp/pytest.log" >&2
-    echo "pre-push: the backend tests fail (full log: run python3 -m pytest tests/ -q); fix them and push again" >&2
+    echo "pre-push: the backend tests fail (full log: run $HOME/.cache/mystical-test-venv/bin/python3 -m pytest tests/ -q); fix them and push again" >&2
     exit 1
   fi
   rm -rf "$tmp"
