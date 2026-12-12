@@ -1862,12 +1862,18 @@ export interface FlowSetting {
 export interface FlowSettings {
   on: boolean; autopick: boolean; smartzone: boolean; guess: "auto" | "hand"; nokind: "claude" | "typed";
   presets: boolean; flows: FlowSetting[];
+  /** Flows the user added (bridge/flowsettings.py custom): a label that sends `/<command> <text>`. Absent on an older bridge. */
+  custom?: CustomFlow[];
 }
+/** scope "" = every project, else one project's folder. */
+export interface CustomFlow { id: string; label: string; command: string; about: string; scope: string; on: boolean }
 export type FlowChange =
   | { key: string; value: boolean | string }
   | { flow: string; key: string; value: boolean | string | Record<string, string>; step?: string }
   | { reset: string }
-  | { presets: Record<string, Record<string, string>> };
+  | { presets: Record<string, Record<string, string>> }
+  | { custom: Omit<CustomFlow, "id">; was?: string }
+  | { uncustom: string };
 
 export interface RunBody {
   prompt: string;

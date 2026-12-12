@@ -21,6 +21,14 @@ answers until then. Reset puts a flow back to those seeds.
 
 Readers are the step engine (paths), the ticket scheduler and the dashboard; tickets 04
 to 08 of flow-gear wire their own keys in. Stdlib only.
+
+Custom flows (`custom`): flows the user adds from the sheet, each a label, a command, a
+line about it and a scope (every project, or one project's folder). Pressed in the prompt
+box, one sends `/<command> <what was typed>` (the command alone from an empty box) and
+nothing more. Why not rows in FLOWS: those are step engines the bridge drives (paths.PATHS,
+StepDone, tickets); a custom flow hands the whole job to its skill, which runs its own
+phases and gates, so the bridge records no flow for it and the step engine never sees it.
+That ceiling is deliberate: a custom flow has no steps, NEXT or run preset of its own.
 """
 
 import copy
@@ -73,6 +81,11 @@ _BOOLS = ("on", "next", "tickets", "approve")
 # A browser's saved kind preset names its fields as the box does (lib/kinds KindRun).
 _BROWSER = {"model": "model", "perm": "mode", "effort": "effort", "ponytail": "trim", "style": "style"}
 
+# A custom flow's fields. Its id is its label, lowercased, so a label is unique per bridge.
+_LABEL = re.compile(r"[A-Z0-9][A-Z0-9 _-]{0,11}")
+_COMMAND = re.compile(r"[A-Za-z0-9][\w.:-]{0,79}")
+_ABOUT_MAX = 300
+
 _lock = threading.Lock()
 _cache: dict = {}   # emptied by tests to simulate a reload
 
@@ -104,6 +117,7 @@ def _load_locked() -> dict:
     saved = raw.get("flows") if isinstance(raw.get("flows"), dict) else {}
     _cache.update({k: raw[k] if raw.get(k) in c else c[0] for k, c in CHOICES.items()})
     _cache["presets"] = bool(raw.get("presets"))
+    _cache["custom"] = [c for c in raw.get("custom") or [] if isinstance(c, dict) and _valid_custom(c)]
     _cache["flows"] = {}
     for fl in FLOWS:
         own = saved.get(fl) if isinstance(saved.get(fl), dict) else {}
@@ -207,6 +221,7 @@ def state() -> dict:
         c = _load_locked()
         out = {k: c[k] for k in CHOICES}
         out["presets"] = c["presets"]
+        out["custom"] = copy.deepcopy(c["custom"])
         flows = [{"id": fl, **{k: v for k, v in f.items() if k not in ("steps", "run")},
                   "run": {**BUILT_IN[fl], **(f.get("run") or {})}, "run_saved": "run" in f,
                   "steps": [{"step": st, "fixed": fixed, "on": fixed or f["steps"][st],
@@ -224,11 +239,24 @@ def change(body: dict) -> None:
       {"flow": f, "key": "run", "value": {model, mode, effort, trim, style}}  all of them, or none
       {"flow": f, "key": "step", "step": s, "value": b}  an optional step on or off
       {"reset": f}                                     back to its seeds, its run unset
+      {"custom": {label, command, about, scope, on}, "was"?: id}  add a custom flow, or replace `was`
+      {"uncustom": id}                                 remove a custom flow
       {"presets": {<kind>: {model, perm, effort, ponytail, style}}}  a browser's, taken once"""
     if not isinstance(body, dict):
         raise ValueError("the body must be an object")
     if "presets" in body:
         return _take_presets(body["presets"])
+    if "custom" in body:
+        return _put_custom(body["custom"], body.get("was"))
+    if "uncustom" in body:
+        with _lock:
+            c = _load_locked()
+            left = [x for x in c["custom"] if x["id"] != body["uncustom"]]
+            if len(left) == len(c["custom"]):
+                raise ValueError(f"no custom flow {body['uncustom']!r}")
+            c["custom"] = left
+            _save_locked()
+        return
     if "reset" in body:
         fl = body["reset"]
         if fl not in FLOWS:
@@ -316,3 +344,61 @@ def _take_presets(presets) -> None:
                 c["flows"][fl]["run"] = {**BUILT_IN[fl], **r}
         c["presets"] = True
         _save_locked()
+
+
+# --- custom flows --------------------------------------------------------------
+
+def _valid_custom(c: dict) -> bool:
+    try:
+        _clean_custom(c)
+        return True
+    except ValueError:
+        return False
+
+
+def _clean_custom(c) -> dict:
+    """The custom flow as stored, or ValueError saying which field is wrong."""
+    if not isinstance(c, dict):
+        raise ValueError("a custom flow must be an object")
+    label = str(c.get("label") or "").strip().upper()
+    if not _LABEL.fullmatch(label):
+        raise ValueError("the label takes 1 to 12 letters, digits, spaces, - or _")
+    fid = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
+    if fid in FLOWS:
+        raise ValueError(f"{label} is a built-in flow")
+    command = str(c.get("command") or "").strip().lstrip("/")
+    if not _COMMAND.fullmatch(command):
+        raise ValueError("the command is a skill or slash command name, like system-design-flow")
+    about = str(c.get("about") or "").strip()
+    if len(about) > _ABOUT_MAX:
+        raise ValueError(f"the description takes at most {_ABOUT_MAX} characters")
+    scope = str(c.get("scope") or "").strip()
+    if scope and not os.path.isabs(scope):
+        raise ValueError("the scope is every project, or a project's full path")
+    on = c.get("on", True)
+    if not isinstance(on, bool):
+        raise ValueError("on takes true or false")
+    return {"id": fid, "label": label, "command": command, "about": about,
+            "scope": scope.rstrip("/") if scope != "/" else scope, "on": on}
+
+
+def _put_custom(c, was) -> None:
+    new = _clean_custom(c)
+    with _lock:
+        flows = _load_locked()["custom"]
+        if any(x["id"] == new["id"] and x["id"] != was for x in flows):
+            raise ValueError(f"there is a flow named {new['label']} already")
+        i = next((k for k, x in enumerate(flows) if x["id"] == was), None) if was else None
+        if was and i is None:
+            raise ValueError(f"no custom flow {was!r}")
+        if i is None:
+            flows.append(new)
+        else:
+            flows[i] = new
+        _save_locked()
+
+
+def custom() -> list:
+    """The custom flows, in the order they were added."""
+    with _lock:
+        return copy.deepcopy(_load_locked()["custom"])

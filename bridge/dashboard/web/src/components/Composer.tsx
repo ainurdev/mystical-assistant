@@ -1,10 +1,10 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { code, main, queryClient, reread } from "../lib/queries";
-import { Blocks, Brain, Bug, ChevronDown, ChevronRight, ChevronsRight, DraftingCompass, Feather, Flame, Gauge, GitMerge, Hammer, Hand, Lock, Merge, MessageCircleQuestionMark, Monitor, Paperclip, Pause, Pin, Play, RotateCcw, Route as RouteIcon, Scissors, Settings, SkipForward, SlidersHorizontal, Square, TriangleAlert, UserRound, Users, Zap, type LucideIcon } from "lucide-react";
+import { Blocks, Brain, Bug, ChevronDown, ChevronRight, ChevronsRight, DraftingCompass, Feather, Flame, Gauge, GitMerge, Hammer, Hand, Lock, Merge, MessageCircleQuestionMark, Monitor, Paperclip, Pause, Pin, Play, RotateCcw, Route as RouteIcon, Scissors, Settings, SkipForward, Sparkles, SlidersHorizontal, Square, TriangleAlert, UserRound, Users, Zap, type LucideIcon } from "lucide-react";
 import { ModeIcon } from "./ui/ModeIcon";
 import { api, type AccountInfo, type FlowChange, type FlowSetting, type FlowSettings, type FlowStep, type EffortLevel, type GitStatus, type GraphState, type ModelId, type Route, type SlashCommand, type UsageInfo } from "../api";
-import { KINDS, KIND_ORDER, boldShows, kindFacts, nextKind, presetFor, sendPlan, shownKind, type Fact, type KindId, type KindPick, type KindRun, type LastCheck } from "../lib/kinds";
+import { KINDS, KIND_ORDER, boldShows, customFor, customText, kindFacts, nextKind, presetFor, sendPlan, shownKind, type Fact, type KindId, type KindPick, type KindRun, type LastCheck } from "../lib/kinds";
 import { chipWindow, deadLogin, loginSlot, loginWindows, modelName, modelRows, type Window } from "../models";
 import { describe, slotHue, type Profile } from "../lib/profiles";
 import type { AgentPickers } from "../lib/agents";
@@ -25,6 +25,7 @@ import type { FlowChip, FlowOption } from "../lib/flowview";
 import type { FlowAct } from "../lib/useFlow";
 import { Tip } from "./ui/Tip";
 import { Switch } from "./ui/Switch";
+import { CustomFlows } from "./hud/CustomFlows";
 import { notify } from "./hud/Notifications";
 import { GitLevelRow } from "./GitLevelRow";
 import { changeFlows, refreshFlowSettings, useFlowSettings } from "../lib/flowsettings";
@@ -723,6 +724,7 @@ export function FlowsSettings({ models }: { models: DropOption<string>[] }) {
           <FlowDetail f={f} change={change} models={models} runsOpen={false} onRuns={() => {}} flat />
         </div>
       </div>
+      <CustomFlows flows={cfg.custom} change={change} />
     </div>
   );
 }
@@ -1156,6 +1158,7 @@ export function Composer({
   const [dropped, setDropped] = useState(false);                // no auto pick for this draft: one was taken out, or it wasn't typed fresh here
   const [hidden, setHidden] = useState(false);                  // Esc on the route on show, until the box empties or fills
   const [noPath, setNoPath] = useState(false);                 // Esc took an auto pick out of this draft: its send says "no path"
+  const [customPick, setCustomPick] = useState<string | null>(null);   // a custom flow's id, tapped; null = none
   const [kindPick, setKindPick] = useState<KindPick>(null);     // COMPACT: the kind you tapped or Tabbed to; null = guess it from the text
   // PRESET's edits to a kind's run, per session; they win over the flow's bridge default (lib/kinds presetFor).
   // shortcut: in memory, a reload drops them; persist per session if that's missed
@@ -1197,7 +1200,7 @@ export function Composer({
   useEffect(() => { setHidden(false); if (blank) { setApplied(null); setDropped(false); setNoPath(false); setKindPick(null); } }, [blank]);
   // Another session's draft, or one restored after a reload, wasn't typed fresh here: it gets no auto pick.
   useEffect(() => {
-    setApplied(null); setHidden(false); setNoPath(false); setDropped(text.trim() !== ""); setKindPick(null);
+    setApplied(null); setHidden(false); setNoPath(false); setDropped(text.trim() !== ""); setKindPick(null); setCustomPick(null);
     // PRESET edits made before a session existed (the blank screen) belong to no session: they go.
     setRunEdits((m) => { if (!("" in m)) return m; const next = { ...m }; delete next[""]; return next; });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1214,8 +1217,13 @@ export function Composer({
   const flowsOn = flowCfg ? flowCfg.on : !!routing;
   const flowsOff = useMemo(() => flowCfg?.flows.filter((f) => !f.on).map((f) => f.id) ?? [], [flowCfg]);
   const kindsOn = shelled && flowsOn && !onAgent && !helper && !ask?.send && !leadsSlash;
+  // Custom flows (SETTINGS ▸ FLOWS ▸ Your flows): this project's and every project's, after the built-ins.
+  // Lit, one sends `/<command> <text>` (lib/kinds customText), the command alone from an empty box;
+  // it stays lit when the box empties, since tapping it first and typing after is the usual order.
+  const customs = useMemo(() => customFor(flowCfg?.custom, project), [flowCfg, project]);
+  const custom = kindsOn ? customs.find((c) => c.id === customPick) ?? null : null;
   const pick = kindPick && kindPick !== "plain" && flowsOff.includes(kindPick) ? null : kindPick;
-  const { kind, how: kindHow } = kindsOn ? shownKind(pick, typed, { start: routeCtx?.first === true, design: !!plugins.design, off: flowsOff, hand: flowCfg?.guess === "hand" }) : { kind: null, how: "none" as const };
+  const { kind, how: kindHow } = kindsOn && !custom ? shownKind(pick, typed, { start: routeCtx?.first === true, design: !!plugins.design, off: flowsOff, hand: flowCfg?.guess === "hand" }) : { kind: null, how: "none" as const };
   // BOLD (design-drafts/bold-toggle, B · FLAME): beside a lit DESIGN while the design pack is on; one send.
   const [bold, setBold] = useState(false);
   const boldOn = boldShows(kind, kindsOn, !!designPack);
@@ -1315,6 +1323,7 @@ export function Composer({
       if (n === "design" && !plugins.design) n = nextKind(n, dir, flowsOff);   // no Claude Design, no DESIGN kind
       setKindPick(n ?? "plain");
     }
+    else if (e.key === "Escape" && custom) setCustomPick(null);
     else if (e.key === "Escape" && kind) setKindPick(blank ? null : "plain");
     else return false;
     e.preventDefault();
@@ -1455,6 +1464,13 @@ export function Composer({
       // The ask clears the box itself: a stepper hands it the next page's note. It reads
       // the tray as it reads the text; what went with the answer leaves it (App.respond).
       if (t || (ask.ready && !ask.needsText)) ask.send(t);
+      return;
+    }
+    if (custom && !disabled) {
+      onSend(customText(custom.command, t), images, undefined, null, t);   // a /command: no path line, no preset
+      setCustomPick(null);
+      setText("");
+      setImages(() => []);
       return;
     }
     if (!t || disabled) return;
@@ -1829,7 +1845,7 @@ export function Composer({
         <button className="act-alt caps" onClick={steer} disabled={!text.trim()} title={steerTip}>
           Steer <SteerIcon />{softSteer && <span className="ma-soft">{STEER_SOFT_WORDS}</span>}</button>
       )}
-      <button className="act-pri queue caps" onClick={submit} disabled={disabled || !text.trim()}
+      <button className="act-pri queue caps" onClick={submit} disabled={disabled || !(text.trim() || custom)}
         title="QUEUE — run this prompt after the current turn (Enter)">
         Queue <ChevronsRight size={13} strokeWidth={1.8} aria-hidden /></button>
     </>
@@ -1837,8 +1853,8 @@ export function Composer({
     <>
       {withDesign && designBtn}
       {/* COMPACT's key says the kind it sends as; DEFAULT has no kind, so it always reads Send. */}
-      <button className="act-pri caps" onClick={submit} disabled={disabled || !text.trim()} title={`${kind ? KINDS[kind].name : "SEND"} (Enter)`}>
-        {kind ? KINDS[kind].verb : "Send"} <ChevronRight size={13} strokeWidth={1.8} aria-hidden /></button>
+      <button className="act-pri caps" onClick={submit} disabled={disabled || !(text.trim() || custom)} title={`${custom ? `${custom.label} — sends /${custom.command}` : kind ? KINDS[kind].name : "SEND"} (Enter)`}>
+        {custom ? custom.label : kind ? KINDS[kind].verb : "Send"} <ChevronRight size={13} strokeWidth={1.8} aria-hidden /></button>
     </>
   );
   const actionCluster = (<>{fileInput}{paperclip}{actions(true)}</>);
@@ -1934,7 +1950,7 @@ export function Composer({
         <button className="act-pri caps" onClick={steer} disabled={!text.trim()} title={`${steerTip} (Enter)`}>
           Steer <SteerIcon />{softSteer && <span className="ma-soft">{STEER_SOFT_WORDS}</span>}<span className="pb-enter" aria-hidden>⏎</span></button>
       ) : (
-        <button className="act-pri queue caps" onClick={submit} disabled={disabled || !text.trim()}
+        <button className="act-pri queue caps" onClick={submit} disabled={disabled || !(text.trim() || custom)}
           title={`QUEUE — run this prompt after the current turn (Enter${onSteer ? `; ${otherKey} steers` : ""})`}>
           Queue <ChevronsRight size={13} strokeWidth={1.8} aria-hidden /><span className="pb-enter" aria-hidden>⏎</span></button>
       )}
@@ -2333,7 +2349,7 @@ export function Composer({
               data-run={id === runningFlow ? "" : undefined}
               disabled={off} aria-pressed={lit && kindHow === "picked"}
               title={lit ? `${KINDS[id].name} — ${blank ? "click to go back to guessing" : "click to send as typed"}` : KINDS[id].name}
-              onMouseDown={(e) => e.preventDefault()} onClick={() => setKindPick(lit ? (blank ? null : "plain") : id)}>
+              onMouseDown={(e) => e.preventDefault()} onClick={() => { setCustomPick(null); setKindPick(lit ? (blank ? null : "plain") : id); }}>
               <Icon size={lit ? 11 : 12} strokeWidth={2} aria-hidden />
               {lit && <><span>{KINDS[id].verb}</span>{kindHow === "auto" && <i>auto</i>}</>}
             </button>
@@ -2345,6 +2361,18 @@ export function Composer({
               </button>
             )}
             </Fragment>
+          );
+        })}
+        {customs.map((c) => {
+          const lit = c.id === custom?.id;
+          return (
+            <button key={c.id} type="button" className={lit ? "pb-kind" : "pb-kg pb-kc"} data-how={lit ? "picked" : undefined}
+              disabled={!kindsOn} aria-pressed={lit}
+              title={`${c.label} — ${c.about || `sends /${c.command}`}${lit ? " (click to drop it)" : ""}`}
+              onMouseDown={(e) => e.preventDefault()} onClick={() => { setCustomPick(lit ? null : c.id); if (!lit) setKindPick("plain"); }}>
+              <Sparkles size={lit ? 11 : 12} strokeWidth={2} aria-hidden />
+              {lit ? <span>{c.label}</span> : <span className="pb-kcl">{c.label}</span>}
+            </button>
           );
         })}
         {gear}

@@ -210,3 +210,46 @@ def test_a_reset_carries_ticket_sets_on_as_switching_tickets_on_does(api, monkey
     monkeypatch.setattr(tickets, "boot", booted.set)
     api.post({"reset": "build"})                                       # re-seeds TICKETS, maybe back on
     assert booted.wait(2)
+
+
+# --- custom flows ----------------------------------------------------------------
+
+SYSTEM = {"label": "system", "command": "/system-design-flow", "about": "Design a system end to end", "scope": ""}
+
+
+def test_custom_flow_added_read_back_and_kept(api):
+    out, code = api.post({"custom": SYSTEM})
+    assert code == 200
+    assert out["custom"] == [{"id": "system", "label": "SYSTEM", "command": "system-design-flow",
+                              "about": "Design a system end to end", "scope": "", "on": True}]
+    flowsettings._cache.clear()   # a restart
+    assert [c["id"] for c in flowsettings.custom()] == ["system"]
+    assert [f["id"] for f in api.get()["flows"]] == list(flowsettings.FLOWS)   # the built-ins untouched
+
+
+def test_custom_flow_edited_in_place_and_removed(api):
+    api.post({"custom": SYSTEM})
+    api.post({"custom": {**SYSTEM, "label": "ARCHITECT", "scope": "/tmp/x/"}, "was": "system"})
+    assert [(c["id"], c["scope"]) for c in flowsettings.custom()] == [("architect", "/tmp/x")]
+    out, code = api.post({"uncustom": "architect"})
+    assert code == 200 and out["custom"] == []
+
+
+@pytest.mark.parametrize("bad,says", [
+    ({**SYSTEM, "label": "DESIGN"}, "built-in"),
+    ({**SYSTEM, "label": "A VERY LONG LABEL"}, "label"),
+    ({**SYSTEM, "command": "rm -rf /"}, "command"),
+    ({**SYSTEM, "scope": "relative/path"}, "scope"),
+    ({**SYSTEM, "about": "x" * 301}, "description"),
+])
+def test_custom_flow_refused(api, bad, says):
+    out, code = api.post({"custom": bad})
+    assert code == 400 and says in out["error"]
+    assert flowsettings.custom() == []
+
+
+def test_custom_flow_label_is_unique(api):
+    api.post({"custom": SYSTEM})
+    out, code = api.post({"custom": {**SYSTEM, "command": "other"}})
+    assert code == 400 and "already" in out["error"]
+    assert api.post({"uncustom": "nope"})[1] == 400
