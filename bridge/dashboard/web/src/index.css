@@ -450,16 +450,21 @@ body {
    lag at any duration. A composited scaleY snaps. And, unlike a negative
    offset, it survives the paint containment `content-visibility` puts on
    .vskip-card rows, so PROJECTS marks the open session like the lanes do. */
-/* A spin-off family (SessionsPanel SpinFamily, lib/spinfamily): ⑂ head naming the source chat, rows on its rail. */
+/* A Source's spin-off tray (SessionsPanel SpinTray, lib/spinsource; MYS-13 B · TRAY): grey, inset under the Source's row so each dot
+   sits under its dot; a ⑂ head only where the Source isn't listed; idle ones on one foot line. */
 .spinfam-h { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 6px 8px 3px;
-  background: none; border: 0; cursor: pointer; font: inherit; font-size: var(--t95); font-weight: 600; text-align: left; }
-.spinfam-h:disabled { cursor: default; }
+  background: none; border: 0; cursor: pointer; font: inherit; font-size: var(--t95); font-weight: 600; text-align: left; color: var(--txl); }
+.spinfam-h:disabled { color: var(--txd); cursor: default; }
 .spinfam-h:not(:disabled):hover .spinfam-t { text-decoration: underline; text-underline-offset: 3px; }
-.spinfam-h:focus-visible { outline: 1px solid var(--info); outline-offset: -1px; border-radius: 6px; }
+.spinfam-h:focus-visible { outline: 1px solid var(--txl); outline-offset: -1px; border-radius: 6px; }
 .spinfam-h svg { flex: none; }
 .spinfam-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spinfam-n { flex: none; margin-left: auto; font-family: var(--mono); font-size: var(--t9); font-weight: 500; color: var(--txf, var(--txl)); }
-.spinfam-rail { margin: 0 0 4px 6px; border-left: 2px solid; }
+.spinfam-tray { margin: 2px 6px 8px 0; padding: 2px 0; border-radius: 8px; background: var(--panel2); }
+.spinfam-idle { display: block; width: 100%; padding: 3px 8px 7px 26px; border: 0; background: none; cursor: pointer; text-align: left;
+  font: inherit; font-size: var(--t95); letter-spacing: .1em; color: var(--txl); }
+.spinfam-idle:hover { color: var(--acc); }
+.spinfam-idle:focus-visible { outline: 1px solid var(--txl); outline-offset: -1px; border-radius: 6px; }
 
 .sessrow::before {
   content: "";
@@ -2190,6 +2195,13 @@ input {
 }
 .res-meta { margin-left: auto; display: flex; align-items: center; gap: 8px;
   letter-spacing: 1px; color: var(--txd); }
+/* A Follow turn's spin-off tags (Transcript, lib/spinsource): grey outline pills by the label, each opens its spin-off. */
+.res-spin { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 7px; border-radius: 999px; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--txl) 30%, transparent); background: transparent; color: var(--txl);
+  font-family: var(--mono); font-size: var(--t10); font-weight: 500; letter-spacing: 0; white-space: nowrap; }
+.res-spin:hover { color: var(--txh); border-color: color-mix(in srgb, var(--txl) 55%, transparent); }
+.res-spin:focus-visible { outline: 1px solid var(--txl); outline-offset: 1px; }
+.res-spin svg { flex: none; }
 .res-body { padding: 10px 12px; }
 .res-fade { pointer-events: none; position: absolute; left: 0; right: 0; bottom: 0;
   height: 80px; background: linear-gradient(to bottom, transparent, var(--background)); }

@@ -11,6 +11,9 @@ import type { HudSettings } from "../lib/theme";
 import { RunStream, TURN_TAIL } from "./RunStream";
 import { MysticalNote, PromptBubble } from "./PromptBubble";
 import { mysticalNote, viaTag } from "../lib/sender";
+import { followed } from "../lib/spinsource";
+import { openSession } from "../lib/devicerun";
+import { GitFork } from "lucide-react";
 import { JobPlate } from "./JobPlate";
 import { Markdown, type OpenFile } from "./Markdown";
 import { ImageLightbox, MediaThumb, ZoomButton } from "./ImageLightbox";
@@ -291,6 +294,18 @@ function TurnBlock({
   // The bridge's own prompts (lib/sender): a Mystical note, not your plate. A Claude
   // continuation (CONTINUED) has its seam and a Rivendell job its plate instead.
   const note = !seam && !nudge && !job ? mysticalNote(turn) : null;
+  // A Follow turn (bridge/spinoff_follow.py, sent_by mystical:spinoff-follow): the Source checking
+  // its spin-offs. Its prompt is the bridge's, so it never draws; its work is reading them, so
+  // once it has answered only the Answer draws, tagged with each spin-off it covers (MYS-13).
+  const follow = note?.kind === "spinoff-follow";
+  const spinTags = useMemo(() => {
+    const spins = follow ? followed(turn.prompt) : [];
+    return spins.length ? spins.map((k) => (
+      <button key={k.id} type="button" className="res-spin" title={`Open ${k.label}`} onClick={() => openSession(k.id)}>
+        <GitFork size={11} strokeWidth={2.2} aria-hidden />{k.label} stopped
+      </button>
+    )) : undefined;
+  }, [follow, turn.prompt]);
   // ⇄: the channel handing this turn another agent's words (lib/multi parseFrame).
   const frame = parseFrame(turn.prompt);
   // Notes get their own tier only on another agent's turn, whatever the session
@@ -299,13 +314,15 @@ function TurnBlock({
   const saidTier = multiOn && (turn.runtime ? turn.runtime.startsWith("acp:")
     : turn.status === "running" && !!agentSession);
   const events = useMemo(() => {
+    if (follow && turn.status !== "running" && turn.events.some((e) => e.type === "result"))
+      return turn.events.filter((e) => e.type === "result");
     if (!limitHit && !credits) return turn.events;
     // The CLI's sentence comes as the error result, and often as a text event too.
     const said = new Set(turn.events.flatMap((e) => (e.type === "result" && e.is_error ? [e.result.trim()] : [])));
     return turn.events.filter((e) => !(e.type === "result" && e.is_error)
       && !(e.type === "error" && (/limit/i.test(e.message) || (credits && /credit|extra usage/i.test(e.message))))
       && !(e.type === "text" && said.has(e.text.trim())));
-  }, [turn.events, limitHit, credits]);
+  }, [turn.events, turn.status, follow, limitHit, credits]);
   const ending = isLast && !limitHit && !credits && !carriedOn && !who ? turnEnding(turn) : null;
   return (
     // data-ctx-*: the dashboard's right-click menu reads the nearest one of
@@ -322,7 +339,7 @@ function TurnBlock({
       data-ctx-label={promptLabel(turn.prompt || "reply").replace(/\s+/g, " ").slice(0, 60)}>
       <div className="dprompt" data-job={job ? "" : undefined} data-who={who ? "" : undefined}
         style={sent ? { animation: "streamIn .34s cubic-bezier(.2,.8,.2,1) backwards" } : undefined}>
-        {turn.prompt && !nudge && !seam && (
+        {turn.prompt && !nudge && !seam && !follow && (
           <div data-prompt-idx={promptIdx}>
             {note ? <MysticalNote note={note} text={dropNoPath(turn.prompt)} at={turn.started} />
               : job ? <JobPlate job={job} prompt={turn.prompt} at={turn.started} title={jobTitle} />
@@ -373,6 +390,7 @@ function TurnBlock({
               turnNo={promptIdx + 1}
               runtime={turn.runtime}
               elapsed={turn.elapsed}
+              answerTag={spinTags}
             />
           )}
         </div>

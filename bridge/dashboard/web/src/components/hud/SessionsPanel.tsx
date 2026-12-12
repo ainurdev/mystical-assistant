@@ -29,6 +29,7 @@ import { Avatar } from "./TeamPanel";
 import { DeviceTile } from "../DeviceRunPlate";
 import type { ProjectGroup } from "./ProjectsPanel";
 import { families, sourceOf, spinCounts, type Source } from "../../lib/spinfamily";
+import { tray } from "../../lib/spinsource";
 import { RivendellQueue } from "./RivendellQueue";
 import { NewSessionPop } from "./NewSessionPop";
 import { SearchSuggest, useSuggestions, type Suggestion } from "./SearchSuggest";
@@ -193,6 +194,9 @@ type Rank = { busy: boolean; asked: number };
 // Which mode you were on, how PROJECTS is ordered, and your hand-dragged order.
 // ponytail: localStorage = per-browser, like every other HUD pref (see lib/surfaces.ts).
 const PREFS_KEY = "hud-sessions-prefs";
+// The Sources whose tray shows its idle spin-offs (SpinTray).
+// shortcut: a closed Source's id stays in the stored set; prune if the set ever grows big.
+const TRAYS_KEY = "hud-spin-trays";
 type Prefs = { mode: Mode; order: OrderMode; custom: string[]; shut: string[] };
 
 function loadPrefs(): Prefs {
@@ -258,9 +262,10 @@ const ATTN: { k: LaneKey; c: string; say: (n: number) => string }[] = [
 ];
 
 function SessionRow({
-  s, i, on, v, st, flag, wait, shots, branch, starred, showDot, showProj, detail, pulse, onStar, onAttach, tk, spunFrom, spins,
+  s, i, on, v, st, flag, wait, shots, branch, starred, showDot, showProj, detail, pulse, onStar, onAttach, tk, spunFrom, spins, lean,
 }: {
   s: SessionBrief;
+  lean?: boolean;     // in a Source's spin-off tray: one line, its branch and worktree in the hover title (lib/spinsource)
   spunFrom?: string;  // a spin-off's source chat title (lib/spinfamily): lane rows name it, as no family head does there
   spins?: number;     // a source chat's open spin-offs, across projects
   tk?: { asks: number; done: number; total: number }; // a super session's tickets
@@ -316,7 +321,7 @@ function SessionRow({
   // Where the chat's work is, when that isn't this machine (a node it runs on, or the node a
   // mirrored chat lives on): named first on its line, before the project and the branch.
   const away = !dev && s.node ? machineName(s.node) : null;
-  const one = !dev && !away && !tiles && !detail.branch && !detail.wt;
+  const one = lean || (!dev && !away && !tiles && !detail.branch && !detail.wt);
   // The state where the age used to be: how long a turn has run or waited
   // (the CLI's retry in its place while it retries, ↪ before it while Claude
   // Code carries on a turn a restart cut), the two states that are yours to act
@@ -374,7 +379,7 @@ function SessionRow({
       data-ctx-type="session" data-ctx-id={s.id} data-ctx-label={s.title || "session"}
       title={job ? `${s.title || "untitled session"} · ${jobLabel(s.job).toLowerCase()}${target ? ` ${target}` : ""} · from Rivendell · ${v.t}`
         : team ? `${s.title || "untitled session"} · from ${team.from.name}${theirProj ? ` · ${theirProj}` : ""} · read only`
-        : [s.title || "untitled session", outside ? APP_NAME : projectName(s.project), branch, v.t].filter(Boolean).join(" · ")}
+        : [s.title || "untitled session", outside ? APP_NAME : projectName(s.project), branch, lean && wtTitle, v.t].filter(Boolean).join(" · ")}
       style={{
         // Two grid rows: the dot, title and state centre on line 1, line 2 and
         // the picture tag on line 2, so the tag sits under the time on any row.
@@ -444,7 +449,7 @@ function SessionRow({
             {!showDot && spunFrom && (
               // A lane mixes every project, so no family head gathers a spin-off there: ⑂ and its source say so (lib/spinfamily).
               <span title={`Spun off from ${spunFrom}`} aria-label={`spun off from ${spunFrom}`}
-                    style={{ flex: "0 0 auto", maxWidth: "45%", minWidth: 0, display: "inline-flex", alignItems: "center", gap: 4, color: "var(--info)" }}>
+                    style={{ flex: "0 0 auto", maxWidth: "45%", minWidth: 0, display: "inline-flex", alignItems: "center", gap: 4, color: "var(--txl)" }}>
                 <GitFork size={11} strokeWidth={2.2} aria-hidden style={{ flex: "none" }} />
                 <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{spunFrom}</span>
               </span>
@@ -452,7 +457,7 @@ function SessionRow({
             {!!spins && (
               // A source chat: how many open spin-offs it started, wherever they run.
               <span title={`${spins} open spin-off${spins === 1 ? "" : "s"} from this chat, across every project`}
-                    style={{ flex: "none", display: "inline-flex", alignItems: "center", gap: 3, color: "var(--info)", fontFamily: "var(--mono)" }}>
+                    style={{ flex: "none", display: "inline-flex", alignItems: "center", gap: 3, color: "var(--txl)", fontFamily: "var(--mono)" }}>
                 <GitFork size={11} strokeWidth={2.2} aria-hidden />{spins}
               </span>
             )}
@@ -649,22 +654,34 @@ function ShowMenu({ show, onShow, counts, pluginsTab }: {
   );
 }
 
-/** A spin-off family's head and rail (lib/spinfamily): ⑂ and the chat whose card started
- *  these rows, in provenance cyan, a link back to it; then the rows on a cyan rail. Each row
- *  stays its own session: this only gathers what the project already lists. A closed source
- *  keeps its last title, in grey, and is no link. */
-function SpinFamily({ src, n, onOpen, children }: { src: Source; n: number; onOpen: () => void; children: ReactNode }) {
-  const c = src.closed ? "var(--txd)" : "var(--info)";
+/** A Source's spin-offs in this project (lib/spinfamily, lib/spinsource; MYS-13, B · TRAY): a soft
+ *  inset tray of one-line rows whose dots sit under the Source's own, then one `n idle ↓` line for
+ *  the rest. Grey, not provenance cyan: a mark, not a state. Right under the Source's row it needs
+ *  no head; in a list without that row (another project, a closed chat) a ⑂ head names it and links
+ *  back. Each row stays its own session, and only this project's: the idle line also gathers the
+ *  open ones the list's cap left out, so it counts them all. */
+function SpinTray({ src, head, n, idle, open, onIdle, onOpen, children }: {
+  src: Source; head: boolean; n: number; idle: number; open: boolean; onIdle: () => void; onOpen: () => void; children: ReactNode;
+}) {
   return (
     <div className="spinfam">
-      <button type="button" className="spinfam-h" disabled={src.closed} onClick={onOpen}
-              title={`${n} in this project spun off from ${src.title}${src.closed ? ", which is closed" : ": open it"}`}
-              style={{ color: c }}>
-        <GitFork size={11} strokeWidth={2.2} aria-hidden />
-        <span className="spinfam-t">{src.title}{src.closed ? " · closed" : ""}</span>
-        <span className="spinfam-n" aria-label={`${n} spin-off${n === 1 ? "" : "s"} in this project`}>{n}</span>
-      </button>
-      <div className="spinfam-rail" style={{ borderLeftColor: `color-mix(in srgb, ${c} ${src.closed ? 25 : 45}%, transparent)` }}>{children}</div>
+      {head && (
+        <button type="button" className="spinfam-h" disabled={src.closed} onClick={onOpen}
+                title={`${n} in this project spun off from ${src.title}${src.closed ? ", which is closed" : ": open it"}`}>
+          <GitFork size={11} strokeWidth={2.2} aria-hidden />
+          <span className="spinfam-t">{src.title}{src.closed ? " · closed" : ""}</span>
+          <span className="spinfam-n" aria-label={`${n} spin-off${n === 1 ? "" : "s"} in this project`}>{n}</span>
+        </button>
+      )}
+      <div className="spinfam-tray">
+        {children}
+        {idle > 0 && (
+          <button type="button" className="spinfam-idle" aria-expanded={open} onClick={onIdle}
+                  title={open ? "Fold the idle spin-offs back" : `${idle} more spin-off${idle === 1 ? "" : "s"} from ${src.title}, idle`}>
+            {open ? "show less ↑" : `${idle} idle ↓`}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -773,6 +790,11 @@ export function SessionsPanel(props: Props) {
     try { localStorage.setItem(PREFS_KEY, JSON.stringify({ mode: picked, order, custom: customOrder, shut: [...shut] })); }
     catch { /* ignore */ }
   }, [picked, order, customOrder, shut]);
+  const [trays, setTrays] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem(TRAYS_KEY) || "[]") as string[]); } catch { return new Set(); }
+  });
+  useEffect(() => { try { localStorage.setItem(TRAYS_KEY, JSON.stringify([...trays])); } catch { /* ignore */ } }, [trays]);
+  const flipTray = (id: string) => setTrays((c) => { const n = new Set(c); if (!n.delete(id)) n.add(id); return n; });
 
   // "/" jumps to the search box — the hint badge in it promises this. Folded,
   // there is no box until the panel unfolds, so it unfolds first.
@@ -1010,9 +1032,13 @@ export function SessionsPanel(props: Props) {
       // Opened, the jobs group reads as a log: newest job first, one kind at a time.
       ? (g.rel === JOBS_REL ? f.filter((s) => !jobKind || (s.job?.kind ?? "") === jobKind).sort(byCreated) : f)
       : capped(f);
-    // What the filter hides is no "more" to open, so not sessionCount.
-    const rest = Math.max(0, f.length - vis.length);
-    return [{ g, f, isShut, vis, rest, n: tallyOf(f) }];
+    // What the filter hides is no "more" to open, so not sessionCount; nor is an open
+    // spin-off a tray's idle line already counts (lib/spinsource tray).
+    const listedIds = new Set(vis.map((s) => s.id));
+    const trayed = new Set(vis.flatMap((s) => (s.spun_from?.session ? [s.spun_from.session] : [])));
+    const pulled = f.filter((s) => !listedIds.has(s.id) && s.lifecycle == null && trayed.has(s.spun_from?.session ?? "")).length;
+    const rest = Math.max(0, f.length - vis.length - pulled);
+    return [{ g, f, isShut, vis, rest, listedIds, n: tallyOf(f) }];
   });
 
   // A WAITING row's hourglass turns amber when the session it waits on waits on you.
@@ -1025,10 +1051,11 @@ export function SessionsPanel(props: Props) {
     return { needs: t.lane === "ask" };
   };
 
-  const rowFor = (s: SessionBrief, showDot: boolean, showProj: boolean, i?: number) => {
+  const rowFor = (s: SessionBrief, showDot: boolean, showProj: boolean, i?: number, lean?: boolean) => {
     // AGENTS unticked: no list under a row and no poll for one, a helper that
-    // waits on you included (hidden means hidden).
-    if (detail.agents) drawn.current.push(s.id);
+    // waits on you included (hidden means hidden). A tray row draws none either (SpinTray).
+    const agents = detail.agents && !lean;
+    if (agents) drawn.current.push(s.id);
     return (
     <Fragment key={s.id}>
     <SessionRow
@@ -1039,9 +1066,9 @@ export function SessionsPanel(props: Props) {
       branch={branchFor(s)}
       starred={stars.has(s.id)} onStar={() => onToggleStar(s.id)}
       onAttach={() => onSelectSession(s)} tk={tkOf.get(s.id)}
-      spunFrom={s.spun_from?.session ? sourceOf(s, sessions)?.title : undefined} spins={spins.get(s.id)}
+      spunFrom={s.spun_from?.session ? sourceOf(s, sessions)?.title : undefined} spins={spins.get(s.id)} lean={lean}
     />
-    {detail.agents && <AgentTree chatId={s.id} selectedId={selectedSessionId} />}
+    {agents && <AgentTree chatId={s.id} selectedId={selectedSessionId} />}
     {detail.tickets && props.ticketKids?.get(s.id) && (
       <TicketKids kids={props.ticketKids.get(s.id)!} selectedId={selectedSessionId} onOpen={onSelectSession}
                   views={(k) => resolve(status.get(k.id), done.has(k.id), flags.get(k.id))} />
@@ -1493,7 +1520,7 @@ export function SessionsPanel(props: Props) {
           </div>
         ) : (
           <>
-            {tree.map(({ g, f, isShut, vis, rest, n }) => {
+            {tree.map(({ g, f, isShut, vis, rest, listedIds, n }) => {
               const jobs = g.rel === JOBS_REL;
               const shared = g.rel === SHARED_REL;    // no folder of yours: no project menu, no New
               const outside = g.rel === APP_REL;  // nor here: each session has its own
@@ -1606,11 +1633,19 @@ export function SessionsPanel(props: Props) {
                           const cut = i === 0 || d !== dayLabel(vis[i - 1].created ?? vis[i - 1].updated);
                           return cut ? [<DayCut key={`day:${d}`} label={d} />, rowFor(s, true, false, i)] : [rowFor(s, true, false, i)];
                         })
-                      : families(vis, sessions).map((it, i) => it.k === "row" ? rowFor(it.s, true, false, i)
-                        : <SpinFamily key={`fam:${it.src.id}`} src={it.src} n={it.rows.length}
+                      : families(vis, sessions).map((it, i) => {
+                        if (it.k === "row") return rowFor(it.s, true, false, i);
+                        // Working, asking, done or open: a row. Idle: the tray's foot line, till you open it.
+                        const t = tray(it.rows, f, it.src.id, (s) => laneOf(s) === "idle" && s.id !== selectedSessionId);
+                        const opened = trays.has(it.src.id);
+                        return (
+                          <SpinTray key={`fam:${it.src.id}`} src={it.src} head={!listedIds.has(it.src.id)} n={t.shown.length + t.idle.length}
+                            idle={t.idle.length} open={opened} onIdle={() => flipTray(it.src.id)}
                             onOpen={() => { const c = sessions.find((x) => x.id === it.src.id); if (c) onSelectSession(c); }}>
-                            {it.rows.map((s) => rowFor(s, true, false, i))}
-                          </SpinFamily>)}</div>}
+                            {[...t.shown, ...(opened ? t.idle : [])].map((s) => rowFor(s, true, false, i, true))}
+                          </SpinTray>
+                        );
+                      })}</div>}
                     {!isShut && !sq && (rest > 0 || (open.has(g.rel) && f.length > 2)) && (
                       <button
                         onClick={() => setOpen((c) => {

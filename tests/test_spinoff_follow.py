@@ -77,6 +77,7 @@ def test_children_that_stop_close_together_make_one_follow_turn_with_their_facts
     assert "1 commit ahead of" in text and "PR #12 open (3 passed, 1 failed)" in text
     assert "tell the user in one short line" in text
     assert "Its last message ends: Pushed it. Tests pass." in text
+    assert f"session {a} " in text and f"session {b} " in text   # whole ids: the dashboard's tags open them
     sf._queue(a, "again")
     follow.fire()
     assert len(follow.sent) == 1                       # the same stop is told once

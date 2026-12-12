@@ -202,7 +202,7 @@ def describe(f: dict) -> str:
         head += f". It asks: {f['asks'][:600]}"
     if f.get("outcome") and f["state"] == "failed":
         head += f" ({f['outcome']})"
-    bits = [f"session {f['session'][:8]}"]
+    bits = [f"session {f['session']}"]   # whole: the dashboard reads it to tag the answer (lib/spinsource followed)
     if f.get("branch"):
         where = "its own worktree" if f.get("own_checkout") else "the project's main checkout"
         on = f"branch {f['branch']}" + (f" (the default branch, {f['base']})" if f["branch"] == f.get("base") else "")

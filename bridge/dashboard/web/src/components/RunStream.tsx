@@ -2422,7 +2422,10 @@ export const RunStream = memo(function RunStream({
   turnNo,
   runtime,
   elapsed,
+  answerTag,
 }: {
+  /** Drawn by the answer's label: a Follow turn's spin-off tags (Transcript). */
+  answerTag?: ReactNode;
   /** The session it's in, for what a card reads back (a report). */
   sessionId?: string | null;
   /** Its place in the chat, 1-based, said in the lightbox. */
@@ -3068,6 +3071,7 @@ export const RunStream = memo(function RunStream({
             views={i === lastResult ? placedViews : undefined}
             result={event.result}
             update={lastResult >= 0 && i !== lastResult}
+            tag={lastResult >= 0 && i !== lastResult ? undefined : answerTag}
             // A stored event knows when it landed; a live one doesn't carry
             // `at` yet, so the turn's own start plus its wall time says it.
             at={event.at ?? (turnStarted && event.elapsed ? turnStarted + event.elapsed : undefined)}
@@ -3742,7 +3746,10 @@ export function FinalResult({
   view,
   askDocked = false,
   update = false,
+  tag,
 }: {
+  /** Beside the label: a Follow turn's spin-off tags. */
+  tag?: ReactNode;
   /** The turn's views the answer names, to draw where it names them. */
   views?: Map<string, ReactNode>;
   result: string;
@@ -3808,6 +3815,7 @@ export function FinalResult({
       <div ref={boxRef} className="res group/res" data-land={land ? "" : undefined} data-bare={drawn == null && body ? undefined : ""}>
         <div className="res-head">
           <span className="res-lab caps">{update ? "Update" : label ?? (dossier ? (bad ? "Answer · error" : "Answer") : `RESULT // ${bad ? "ERROR" : "OK"}`)}</span>
+          {tag}
           {/* how long the turn took sits by the label; the right side says done and when */}
           {typeof elapsed === "number" && elapsed > 0 && (
             <span className="res-dur" title="wall time">{wall(elapsed)}</span>
