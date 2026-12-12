@@ -46,6 +46,7 @@ import { stripViews, viewsNamed } from "../lib/dataview";
 import { TurnReceipt } from "./TurnReceipt";
 import { PromptBubble } from "./PromptBubble";
 import { WorkingIndicator } from "./hud/WorkingIndicator";
+import { LookoutScene } from "./hud/LookoutScene";
 import { nowOf } from "../lib/workstate";
 import { retries, retrying, retryLine, type Retry } from "../lib/clisignals";
 import { Spinner } from "./ui";
@@ -2415,6 +2416,7 @@ export const RunStream = memo(function RunStream({
   askDocked = false,
   bgN = 0,
   bgSince,
+  bgDesc,
   saidTier = false,
   sessionId,
   turnNo,
@@ -2478,9 +2480,11 @@ export const RunStream = memo(function RunStream({
   view?: JobViewInput | null;
   /** The turn answered and Claude Code still runs this many background tasks in
    *  its process (status `background`, since `bgSince`): no indicator draws,
-   *  one quiet line where it sat says so (BgLine). */
+   *  the lookout plays where it sat (LookoutScene). */
   bgN?: number;
   bgSince?: number;
+  /** The newest background task's description, for the lookout's beam to light. */
+  bgDesc?: string;
 }) {
   // An ask is drawn by its question card and by nothing else. A live run also
   // emits it as a tool: the bridge answers the control request with a `deny`
@@ -3630,29 +3634,10 @@ export const RunStream = memo(function RunStream({
       {boot && !blank ? <BootRow text={boot} /> : null}
       {rows}
       {working && !carried && !dossier ? <WorkingIndicator hud={hud} events={events} boot={boot} started={turnStarted} /> : null}
-      {bgN ? <BgLine n={bgN} since={bgSince} /> : null}
+      {bgN ? <LookoutScene kind="monitoring" hud={hud} n={bgN} since={bgSince} tasks={bgDesc ? [bgDesc] : []} /> : null}
     </div>
   );
 });
-
-/** Where the working indicator sat, once the turn has answered with background
- *  tasks still running in its process (status `background`): one quiet line,
- *  how many and how long since the answer, whichever indicator you picked. It
- *  goes when they finish. */
-function BgLine({ n, since }: { n: number; since?: number }) {
-  const [at, setAt] = useState(() => Date.now() / 1000);
-  useEffect(() => {
-    const id = setInterval(() => setAt(Date.now() / 1000), 1000);
-    return () => clearInterval(id);
-  }, []);
-  return (
-    <div className="dbgline">
-      <Spinner className="h-[9px] w-[9px] flex-none border-[1.5px] opacity-100" />
-      <span><b>{n} background task{n === 1 ? "" : "s"}</b> still running</span>
-      {since ? <><span className="sep" aria-hidden>·</span><span className="tm">{clock(Math.max(0, Math.floor(at - since)))}</span></> : null}
-    </div>
-  );
-}
 
 /** "A · TOKEN" (lib/askback's lettered options) wears its key as a badge, the
  *  same one the question card's rows carry. */

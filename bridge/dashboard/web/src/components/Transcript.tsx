@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { LookoutScene } from "./hud/LookoutScene";
+import { turnEnding } from "../lib/ending";
 import { useQuery } from "@tanstack/react-query";
 import { main } from "../lib/queries";
 import { flushSync } from "react-dom";
@@ -212,8 +214,9 @@ function TurnBlock({
   bg, session, onSend, savers,
 }: {
   /** The last turn answered and Claude Code still runs background tasks in its
-   *  process (lib/clisignals bgView): it rests, and a quiet line says so. */
-  bg?: { n: number; since: number } | null;
+   *  process (lib/clisignals bgView): MONITORING, the lookout plays where the
+   *  working indicator sat (LookoutScene). */
+  bg?: { n: number; since: number; desc: string } | null;
   /** The open session: a credits card's Run now hands its work over. */
   session?: string | null;
   /** Send a prompt the composer's way: a declined seam's Carry on. */
@@ -303,6 +306,7 @@ function TurnBlock({
       && !(e.type === "error" && (/limit/i.test(e.message) || (credits && /credit|extra usage/i.test(e.message))))
       && !(e.type === "text" && said.has(e.text.trim())));
   }, [turn.events, limitHit, credits]);
+  const ending = isLast && !limitHit && !credits && !carriedOn && !who ? turnEnding(turn) : null;
   return (
     // data-ctx-*: the dashboard's right-click menu reads the nearest one of
     // these off the target chain, so a click anywhere inside a turn resolves to
@@ -363,6 +367,7 @@ function TurnBlock({
               view={view}
               bgN={bg?.n}
               bgSince={bg?.since}
+              bgDesc={bg?.desc}
               saidTier={saidTier}
               sessionId={sessionId}
               turnNo={promptIdx + 1}
@@ -372,6 +377,11 @@ function TurnBlock({
           )}
         </div>
       )}
+      {/* The newest turn's ending, in the look you picked for the work (LookoutScene):
+          an SOS for a failure, the lights out for a stop. Only the last turn: it
+          is the session's state until the next one, and the row marks it too. */}
+      {ending && <LookoutScene kind={ending} hud={hud} at={turn.elapsed ?? undefined}
+        detail={turn.outcome ? sentenceCase(turn.outcome.label) : undefined} />}
       {limitHit ? <LimitBlock turn={turn} next={next} live={limit} logins={logins} />
         : credits ? <LimitCredits turn={turn} next={next} session={session} logins={logins} />
         : turn.outcome && !carriedOn && <OutcomeBadge outcome={turn.outcome} />}
@@ -492,7 +502,7 @@ export function Transcript({
 }) {
   const cmds = useCommands(project);
   const back = bgView(status);
-  const bg = useMemo(() => (back ? { n: back.n, since: back.since } : null), [back?.n, back?.since]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bg = useMemo(() => (back ? { n: back.n, since: back.since, desc: back.desc } : null), [back?.n, back?.since, back?.desc]); // eslint-disable-line react-hooks/exhaustive-deps
   // Tail loading: turns always ship whole but only the last few carry events.
   // Turns before the cut would render as prompt bubbles with missing bodies —
   // worse than absent — so they hide behind the "load older" control.
