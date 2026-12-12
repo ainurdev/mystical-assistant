@@ -21,7 +21,9 @@ jobs, device runs) never get the pack or the plugin: nobody is there to answer a
 grill or press a step button, so a path would stall.
 
 The paths are the six Flows (ADR 0003): DESIGN, BUILD, REFACTOR, FIX, SHIP and ASK,
-plus `one` for a single skill and for ticket and merge sessions. DESIGN and BUILD each
+plus `one` for a single skill and for ticket and merge sessions. A skill flow
+(bridge/skillflows.py, declared in a skill's own SKILL.md) is none of these: start_flow
+sends its skill once with its FLOWS settings written out, and records nothing. DESIGN and BUILD each
 come as tickets (the flow's id) or here (`-here`), and the grill's StepDone choice
 picks, as feature and feature-here did. DESIGN's design step is /design-first, told
 that building is the next step's job, so its Approve is a StepDone. While the DESIGN PACK
@@ -693,7 +695,7 @@ def flow_refusal(flow: str, by: str, prompt: str, agent: str, bold: bool = False
         return "bold goes with the DESIGN flow alone"
     if not on():
         return "flows are off: FLOWS is off in the prompt box's gear"
-    if flow not in FLOWS:
+    if flow not in flowsettings.all_flows():
         return f"unknown flow {flow!r}"
     if not flowsettings.flow_on(flow):
         return f"{flow.upper()} is switched off in FLOWS"
@@ -716,9 +718,11 @@ def start_flow(session_id: str, flow: str, by: str, prompt: str, bold: bool = Fa
     its own (as the here build after a grill does), never the default branch. `bold`
     (BOLD lit) is kept on the record, so the design step carries the Bold-run note
     whether it runs now or after the grill."""
-    from bridge import flowsettings   # local import: flowsettings reads PATHS
+    from bridge import flowsettings, skillflows   # local import: flowsettings reads PATHS
     if not on() or not flowsettings.flow_on(flow):
         return prompt
+    if (sk := skillflows.get(flow)):   # its skill runs its own steps: sent once, with the settings, nothing recorded
+        return skillflows.text(sk, prompt, flowsettings.steps(flow), flowsettings.next_auto(flow))
     f = get(session_id)
     if f and f["path"].removesuffix("-here") == flow and any(st[0] not in f["done"] for st in f["stations"]):
         if bold:   # BOLD lit mid-flow (answering the grill): its design step still goes bold
