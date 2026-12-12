@@ -21,8 +21,11 @@ import type { Turn } from "../chat.ts";
 import { checksLine } from "./receipt.ts";
 import { ago, hhmm } from "./surfaces.ts";
 
-export type KindId = "design" | "build" | "refactor" | "fix" | "ship" | "ask";
-export const KIND_ORDER: KindId[] = ["design", "build", "refactor", "fix", "ship", "ask"];
+export type BuiltInKind = "design" | "build" | "refactor" | "fix" | "ship" | "ask";
+/** A built-in kind, or a skill flow's id (bridge/skillflows.py: a flow a skill declares in its
+ *  SKILL.md). Skill flows come from the bridge's FLOWS settings, after the six, and are never guessed. */
+export type KindId = BuiltInKind | (string & {});
+export const KIND_ORDER: BuiltInKind[] = ["design", "build", "refactor", "fix", "ship", "ask"];
 
 /** style "" = the session's own Output style, as perm "" is its own mode. */
 export interface KindRun { model: string; perm: string; effort: string; ponytail: string; style: string }
@@ -34,7 +37,7 @@ const k = (id: KindId, name: string, verb: string, starter: string, model: strin
 
 // perm "" = the session's own mode. A guess must never make a Bypass session ask: plan raised a
 // plan card plus an Allow/Deny card per Bash call even after approval; acceptEdits asks per Bash call.
-export const KINDS: Record<KindId, Kind> = {
+export const KINDS: Record<BuiltInKind, Kind> = {
   design: k("design", "DESIGN", "Design", "screens · states · what must not change", OPUS, "", "high"),
   build: k("build", "BUILD", "Build", "what · why · done when", OPUS, "bypassPermissions", "max"),
   refactor: k("refactor", "REFACTOR", "Refactor", "what's tangled · what must not change", OPUS, "bypassPermissions", "max"),
@@ -42,6 +45,27 @@ export const KINDS: Record<KindId, Kind> = {
   ship: k("ship", "SHIP", "Ship", "merge this branch, then clean up", OPUS, "bypassPermissions", "high"),
   ask: k("ask", "ASK", "Ask", "ask about the code, a branch, a decision…", SONNET, "", "medium"),
 };
+
+/** What the FLOWS settings say of a skill flow (api FlowSetting): enough to make it a kind. */
+export interface SkillFlowRow { id: string; label?: string; about?: string; skill?: string;
+  run: { model: string; mode: string; effort: string; trim: string; style: string } }
+
+/** The skill flows among the bridge's flows, as kinds: the label is the name, the verb its title case. */
+export function skillKinds(flows: readonly SkillFlowRow[] | undefined): Kind[] {
+  return (flows ?? []).filter((f) => f.skill).map((f) => {
+    const name = f.label || f.id.toUpperCase();
+    return { id: f.id, name, verb: name[0] + name.slice(1).toLowerCase(), starter: `what /${f.skill} should work on`,
+      preset: { model: f.run.model, perm: f.run.mode, effort: f.run.effort, ponytail: f.run.trim, style: f.run.style } };
+  });
+}
+
+/** A built-in kind, else the skill flow of that id. */
+export function kindOf(id: KindId, extra: readonly Kind[] = []): Kind | undefined {
+  return (KINDS as Record<string, Kind>)[id] ?? extra.find((k) => k.id === id);
+}
+
+/** What a skill flow sends from an empty box: the bridge needs a prompt, the skill then asks. */
+export const ASK_FIRST = "Ask me what to work on.";
 
 /** null = guessing; "plain" = the user dropped the kind. */
 export type KindPick = KindId | "plain" | null;
@@ -89,14 +113,15 @@ export function shownKind(pick: KindPick, text: string, c: GuessCtx): { kind: Ki
 }
 
 /** Tab order: design … ask, then plain (null), then round again; flows switched off are skipped. */
-export function nextKind(from: KindId | null, dir: 1 | -1, off: readonly string[] = []): KindId | null {
-  const ring: (KindId | null)[] = [null, ...KIND_ORDER.filter((k) => k === from || !off.includes(k))];
+export function nextKind(from: KindId | null, dir: 1 | -1, off: readonly string[] = [], order: readonly KindId[] = KIND_ORDER): KindId | null {
+  const ring: (KindId | null)[] = [null, ...order.filter((k) => k === from || !off.includes(k))];
   return ring[(ring.indexOf(from) + dir + ring.length) % ring.length];
 }
 
 /** Default, then what the browser saved for the kind, then this session's own edits. */
-export function presetFor(kind: KindId, saved?: Partial<Record<KindId, Partial<KindRun>>>, session?: Partial<KindRun>): KindRun {
-  return { ...KINDS[kind].preset, ...saved?.[kind], ...session };
+export function presetFor(kind: KindId, saved?: Partial<Record<KindId, Partial<KindRun>>>, session?: Partial<KindRun>,
+  extra: readonly Kind[] = []): KindRun {
+  return { ...(kindOf(kind, extra)?.preset ?? KINDS.build.preset), ...saved?.[kind], ...session };
 }
 
 /** What a send carries. The bridge starts the flow and puts its first step's command in front
@@ -111,18 +136,6 @@ export function sendPlan(o: { kind: KindId | null; how: "auto" | "picked" | "pla
   const by = o.how === "picked" ? "you" : o.running ? null : "guess";
   if (!o.flows || !by) return { text: o.text, run: o.run };
   return { text: o.text, run: o.run, flow: o.kind, by, ...(o.bold && o.kind === "design" ? { bold: true as const } : {}) };
-}
-
-/** A custom flow (SETTINGS ▸ FLOWS, bridge/flowsettings.py custom) hands the job to its command's
- *  skill: the text goes after the command, or the command alone from an empty box. No run, no flow
- *  record: the skill runs its own phases, so the bridge's step engine has nothing to track. */
-export const customText = (command: string, text: string) => `/${command} ${text.trim()}`.trimEnd();
-
-/** The custom flows on show in a session of `project`: on, and for every project or this one
- *  (its folder or a folder inside it, such as a worktree kept under it). */
-export function customFor<T extends { on: boolean; scope: string }>(flows: readonly T[] | undefined, project: string | null | undefined): T[] {
-  const p = (project ?? "").replace(/\/+$/, "");
-  return (flows ?? []).filter((f) => f.on && (!f.scope || p === f.scope || p.startsWith(f.scope + "/")));
 }
 
 /** BOLD shows beside a lit DESIGN while the kinds are live and the DESIGN PACK gate is open. */
@@ -172,6 +185,8 @@ export function kindFacts(kind: KindId, c: FactsCtx): Fact[] {
       if (g && !(g.ahead || g.behind || g.unpublished)) out.push({ text: "in sync" });
       return out;
     }
+    default:   // a skill flow: its steps lead the facts (lib/flowsteps), nothing more
+      return [];
     case "ask":
       return [...(c.askPerm === "plan" ? [{ text: "read-only, changes nothing" }] : []), ...(c.mapBuiltAt ? [{ text: `map built ${ago(c.mapBuiltAt) === "now" ? "just now" : `${ago(c.mapBuiltAt)} ago`}` }] : [])];
   }

@@ -1853,27 +1853,24 @@ const pushed = (project: string, branch?: string) => <T extends { ok: boolean }>
 /** GET /local/flows (bridge/flowsettings.py state): every flow setting, bridge-wide. */
 /** ponytail_off: PONYTAIL is off and the step is its plugin's, so it won't run; "here": only in a here
  *  build (DESIGN's and BUILD's REVIEW, the council's after tickets merge). */
-export interface FlowStep { step: string; fixed: boolean; on: boolean; ponytail_off: boolean | "here" }
+export interface FlowStep { step: string; fixed: boolean; on: boolean; ponytail_off: boolean | "here";
+  /** A skill flow's line for the step, from its SKILL.md (bridge/skillflows.py). */ does?: string }
 export interface FlowRunDefaults { model: string; mode: string; effort: string; trim: string; style: string }
 export interface FlowSetting {
   id: string; on: boolean; next: boolean; tickets?: boolean; approve?: boolean;
   run: FlowRunDefaults; run_saved: boolean; steps: FlowStep[];
+  /** A skill flow (bridge/skillflows.py): the skill it sends, its name, line and glyph from its SKILL.md. */
+  skill?: string; label?: string; about?: string; icon?: string;
 }
 export interface FlowSettings {
   on: boolean; autopick: boolean; smartzone: boolean; guess: "auto" | "hand"; nokind: "claude" | "typed";
   presets: boolean; flows: FlowSetting[];
-  /** Flows the user added (bridge/flowsettings.py custom): a label that sends `/<command> <text>`. Absent on an older bridge. */
-  custom?: CustomFlow[];
 }
-/** scope "" = every project, else one project's folder. */
-export interface CustomFlow { id: string; label: string; command: string; about: string; scope: string; on: boolean }
 export type FlowChange =
   | { key: string; value: boolean | string }
   | { flow: string; key: string; value: boolean | string | Record<string, string>; step?: string }
   | { reset: string }
-  | { presets: Record<string, Record<string, string>> }
-  | { custom: Omit<CustomFlow, "id">; was?: string }
-  | { uncustom: string };
+  | { presets: Record<string, Record<string, string>> };
 
 export interface RunBody {
   prompt: string;
