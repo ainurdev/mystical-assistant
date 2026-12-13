@@ -19,7 +19,7 @@ lives in the runner's mid-run auto-resume (runner.AUTO_RESUME_MAX).
 
 import sys
 
-from bridge import config, ladder, notices, queue_manager, runner, store, telegram
+from bridge import config, ladder, node_run, notices, queue_manager, runner, store, telegram
 
 NUDGE = (
     "⏮ You were interrupted mid-task by a bridge restart — not by the user. "
@@ -38,6 +38,17 @@ def recover(*, run=None, notify=None) -> int:
     notify = notify or telegram.send
 
     orphaned = store.claim_orphaned_turns()          # also flips them to 'error'
+    # A turn another machine ran for a chat here kept running there through this
+    # restart: follow it again (bridge/node_run.py reattach). Nothing runs here, so
+    # not behind AUTO_RESUME.
+    for t in orphaned:
+        if (t["runtime"] or "").startswith("node:"):
+            try:
+                if node_run.reattach(t):
+                    # A queued prompt sent it: it follows this turn, not sent again.
+                    queue_manager.adopt(t["session_id"], t["turn_id"], t["turn_id"])
+            except Exception as e:  # noqa: BLE001
+                print(f"[recovery] reattach failed for {t['session_id']}: {e!r}", file=sys.stderr)
     if not config.AUTO_RESUME:
         return 0
 
@@ -48,10 +59,10 @@ def recover(*, run=None, notify=None) -> int:
         if sid in resumed_sessions:
             continue                                  # one in-flight turn per session
         if (t["runtime"] or "").startswith("node:"):
-            # A turn another machine ran for this chat (bridge/node_run.py): it may
-            # still be running there, and resuming it would send that node CONTINUED
-            # as a prompt. The claim above marked it an error; the next turn there
-            # resumes the node's own session and sees what it did.
+            # A turn another machine ran for this chat (bridge/node_run.py): followed
+            # again above when it can be. Resuming it would send that node CONTINUED
+            # as a prompt; one that couldn't be followed stays an error, and the next
+            # turn there resumes the node's own session and sees what it did.
             continue
         if str((store.get_session(sid) or {}).get("origin") or "").startswith("node:"):
             # The other side of that: a turn a paired device sent here. The device

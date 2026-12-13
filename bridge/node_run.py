@@ -40,9 +40,21 @@ and saved beside this job's uploads, so the transcript shows them.
 A node that stops answering mid-turn is retried for NODE_GRACE seconds (a laptop
 lid, a Wi-Fi blip), then the turn ends here as an error. The node's turn may still
 finish there: the next turn on that node resumes its session and sees it.
-shortcut: a hub restart mid-turn leaves the node's turn running and this turn
-marked as an error by boot recovery; following a remote turn across a hub restart
-is not done.
+
+This machine going down mid-turn doesn't stop the node's turn: it is the node's own
+job, and nothing there waits on being followed. So the follow survives it: the
+turn's row keeps `follow` {node, job, cursor} (its own column: the session's node
+meta has other writers, and a read-modify-write there would lose their changes), the
+cursor saved on the journal thread past events already stored (runner.journal_then),
+and boot recovery
+calls reattach() for a turn it claimed with one: the turn reads running again, takes
+its slot, and _follow picks up at that cursor. What the node said meanwhile lands
+then, the turn ends here as it ended there, and its DONE ping goes out. A node that
+no longer has the job (it restarted too, or evicted it) ends the turn as an error
+that says so; its next turn there still resumes the node's session.
+Not followed across: a card that waited there while this machine was down was
+answerable only from the node; Stop pressed here before the restart that the node
+never got.
 """
 
 from __future__ import annotations
@@ -694,6 +706,7 @@ def _run(
             raise node_client.NodeError(
                 str(r.get("error") or "the node didn't start the turn")
             )
+        _keep(job, 0)
         # Another machine's chat listed here (bridge/node_mirror.py): its copy must
         # not bring this turn in a second time.
         from bridge import node_mirror
@@ -706,11 +719,72 @@ def _run(
         msg = f"The node didn't run this turn: {e}"
         if e.status == 409:
             msg = "That machine is already running a turn in this chat. Try again when it's done."
-        job.add({"type": "error", "message": msg})
-        job.status, job.error_msg = "error", msg
+        _failed(job, msg)
     except Exception as e:  # noqa: BLE001
-        job.add({"type": "error", "message": str(e)})
-        job.status, job.error_msg = "error", str(e)
+        _failed(job, str(e))
+    finally:
+        _finish(job, runner)
+
+
+def _failed(job, msg: str) -> None:
+    job.add({"type": "error", "message": msg})
+    job.status, job.error_msg = "error", msg
+
+
+# ── across a restart here ────────────────────────────────────────────────────
+
+
+def _keep(job, cursor: "int | None") -> None:
+    """Remember where this turn's follow is, for reattach() after a restart here;
+    None forgets it. On the journal thread, behind the events already queued: the
+    saved cursor never runs ahead of what the store has."""
+    follow = None if cursor is None else {"node": job.node, "job": job.remote_job, "cursor": cursor}
+    _runner().journal_then(lambda: store.set_turn_follow(job.id, follow))
+
+
+def reattach(turn: dict) -> bool:
+    """Boot recovery: follow again a turn on a node that this machine's restart cut
+    (`turn` is a store.claim_orphaned_turns row). False when there's nothing to
+    follow: no `follow` for that turn, the node unpaired, or the slot taken."""
+    sid = turn["session_id"]
+    try:
+        f = json.loads(turn.get("follow") or "null")
+    except ValueError:
+        f = None
+    if not isinstance(f, dict):
+        return False
+    node, rjob = str(f.get("node") or ""), str(f.get("job") or "")
+    if not node or not rjob or not node_trust.remote(node):
+        return False
+    s = store.get_session(sid)
+    if not state.acquire_run(sid, turn["chat_id"]):
+        return False
+    store.reopen_turn(turn["turn_id"])
+    runner = _runner()
+    job = _job_class()(turn["turn_id"], turn["chat_id"], sid, node=node)
+    job.runtime = turn.get("runtime") or f"node:{node}"
+    job.model = turn.get("model")
+    job.remote_job = rjob
+    job.remote_sid = meta(s)["remote"].get(node)
+    runner._register(job)
+    runner._ensure_journal_thread()
+    threading.Thread(target=_resume, args=(job, int(f.get("cursor") or 0)),
+                     daemon=True, name=f"node-follow-{job.id[:8]}").start()
+    return True
+
+
+def _resume(job, cursor: int) -> None:
+    runner = _runner()
+    try:
+        _follow(job, cursor)
+    except node_client.NodeError as e:
+        msg = f"Lost this turn on the node: {e}"
+        if e.status == 404:
+            msg = ("This machine restarted while the turn ran there, and the node no longer "
+                   "has it to show the rest. The next turn there resumes its session and sees what it did.")
+        _failed(job, msg)
+    except Exception as e:  # noqa: BLE001
+        _failed(job, str(e))
     finally:
         _finish(job, runner)
 
@@ -731,8 +805,8 @@ def _new_remote_session(job, sid: str, project: str) -> str:
     return rsid
 
 
-def _follow(job) -> None:
-    cursor, down_since = 0, None
+def _follow(job, cursor: int = 0) -> None:
+    down_since = None
     seen_pending: "set[str]" = set()
     blank = 0
     while True:
@@ -747,7 +821,7 @@ def _follow(job) -> None:
             down_since = None
         except node_client.NodeError as e:
             if e.status == 404:
-                raise node_client.NodeError("the node lost this turn (it restarted?)")
+                raise node_client.NodeError("the node lost this turn (it restarted?)", 404)
             if e.status in (401, 403, 495):
                 raise
             if job.stop_asked:
@@ -773,7 +847,9 @@ def _follow(job) -> None:
             if out.get("type") == "text" and out.get("text"):
                 job.texts.append(out["text"])
             job.add(out)
-        cursor = int(snap.get("next_cursor") or cursor + len(events))
+        was, cursor = cursor, int(snap.get("next_cursor") or cursor + len(events))
+        if cursor != was:
+            _keep(job, cursor)
         pend = [
             p
             for p in (snap.get("pending") or [])
@@ -859,6 +935,11 @@ def _awaiting(job, p: dict) -> None:
 
 
 def _finish(job, runner) -> None:
+    if state.shutting_down and job.remote_job:
+        # This machine is going down, not the turn: it stays running here, its
+        # `follow` kept, and boot recovery follows it again (reattach).
+        return
+    _keep(job, None)
     if job.elapsed is None:
         job.elapsed = int(time.time() - job.started)
     if job.status == "running":

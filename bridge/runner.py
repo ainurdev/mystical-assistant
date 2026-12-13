@@ -42,13 +42,19 @@ from bridge.telegram import panel_kb, send
 # Journaling: persist + publish run events OFF the hot stdout loop
 # ---------------------------------------------------------------------------
 
-_journal_q: "queue.Queue[tuple[str, str, dict]]" = queue.Queue()
+_journal_q: "queue.Queue[tuple]" = queue.Queue()
 _journal_thread: threading.Thread | None = None
 _journal_lock = threading.Lock()
 
 
-def _journal_one(item: tuple[str, str, dict]) -> None:
+def _journal_one(item: tuple) -> None:
     session_id, turn_id, ev = item
+    if session_id is None:                       # journal_then's callback
+        try:
+            ev()
+        except Exception as e:  # noqa: BLE001
+            print(f"[journal] callback failed: {e!r}", file=sys.stderr)
+        return
     try:
         seq = store.append_event(session_id, turn_id, ev)
         pubsub.publish(f"session:{session_id}", {**ev, "seq": seq})
@@ -67,6 +73,13 @@ def _ensure_journal_thread() -> None:
         if _journal_thread is None:
             _journal_thread = threading.Thread(target=_journal_worker, daemon=True)
             _journal_thread.start()
+
+
+def journal_then(fn) -> None:
+    """Run `fn` on the journal thread once every event queued before it is written:
+    a remote turn's cursor (bridge/node_run.py) is saved only past events that are in
+    the store, so a reattach after a restart neither skips nor repeats any."""
+    _journal_q.put((None, None, fn))
 
 
 def _drain_journal() -> None:

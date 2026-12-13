@@ -72,7 +72,8 @@ CREATE TABLE IF NOT EXISTS turns (
   effort      TEXT,
   permission_mode TEXT,
   sent_by     TEXT,
-  sent_why    TEXT
+  sent_why    TEXT,
+  follow      TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_turns_session ON turns(session_id, seq);
 CREATE INDEX IF NOT EXISTS ix_turns_status ON turns(status);
@@ -311,6 +312,11 @@ def init() -> None:
         for col in ("sent_by", "sent_why"):
             if col not in cols:
                 c.execute(f"ALTER TABLE turns ADD COLUMN {col} TEXT")
+        # A turn running on another machine: where this machine's follow of it is
+        # ({node, job, cursor}, bridge/node_run.py), so boot recovery can pick it up
+        # again after a restart here. NULL = not one, or it ended.
+        if "follow" not in cols:
+            c.execute("ALTER TABLE turns ADD COLUMN follow TEXT")
         # (Old DBs may carry a dead last_auto_resume column from the retired
         # auto-resume cooldown — harmless, never read.)
         # Multi-agent chats (bridge/channel.py): a helper's link to its chat and
@@ -1851,7 +1857,7 @@ def claim_orphaned_turns() -> list[dict]:
     with closing(_connect()) as c:
         c.execute("BEGIN IMMEDIATE")
         rows = c.execute(
-            "SELECT t.id AS turn_id, t.session_id, t.prompt, t.model, t.runtime, "
+            "SELECT t.id AS turn_id, t.session_id, t.prompt, t.model, t.runtime, t.follow, "
             "s.chat_id, s.cwd, s.project, s.claude_session_id, s.agent_session_id "
             "FROM turns t JOIN sessions s ON s.id=t.session_id "
             "WHERE t.status='running' AND COALESCE(s.origin, '') NOT LIKE 'device-run:%' "
@@ -1860,6 +1866,21 @@ def claim_orphaned_turns() -> list[dict]:
                   "(SELECT id FROM sessions WHERE origin LIKE 'device-run:%')")
         c.execute("COMMIT")
     return [dict(r) for r in rows]
+
+
+def set_turn_follow(turn_id: str, follow: "dict | None") -> None:
+    """Where this machine's follow of a turn on another machine is; None forgets it."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE turns SET follow=? WHERE id=?",
+                  (json.dumps(follow) if follow else None, turn_id))
+
+
+def reopen_turn(turn_id: str) -> bool:
+    """Put a turn claim_orphaned_turns flipped to 'error' back to 'running': a turn on
+    another machine that boot recovery follows again (node_run.reattach)."""
+    with closing(_connect()) as c:
+        return c.execute("UPDATE turns SET status='running' WHERE id=? AND status='error'",
+                         (turn_id,)).rowcount > 0
 
 
 def _outcome_signals(c, session_id: str, turn_ids: set) -> dict:
