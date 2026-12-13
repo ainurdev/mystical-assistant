@@ -19,7 +19,7 @@ lives in the runner's mid-run auto-resume (runner.AUTO_RESUME_MAX).
 
 import sys
 
-from bridge import config, ladder, node_run, notices, queue_manager, runner, store, telegram
+from bridge import config, ladder, node_run, notices, profiles, queue_manager, runner, store, telegram
 
 NUDGE = (
     "⏮ You were interrupted mid-task by a bridge restart — not by the user. "
@@ -85,7 +85,10 @@ def recover(*, run=None, notify=None) -> int:
         try:
             # An agent turn: no slot or runtime from here, so the session's own
             # profile picks the agent and account, with its owner check (rule 6).
-            slot, runtime = (None, None) if agent else ladder.same_agent(t["runtime"])
+            # A Claude turn goes back to its login, unless a PROFILE pick made while
+            # it ran moved the chat to another (profiles.resume_login).
+            slot, runtime = (None, None) if agent else profiles.resume_login(
+                store.get_session(sid), *ladder.same_agent(t["runtime"]))
             # model=None: the session's own, read when the run starts, so a pick
             # made while the turn ran (a live switch) survives the restart.
             # A Claude turn carries itself on (no prompt); an agent's gets the nudge.

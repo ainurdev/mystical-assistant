@@ -2402,11 +2402,12 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
     sess = store.get_session(sid)
     if not sess or not sess.get("claude_session_id"):
         return False                              # died before init — nothing to resume
+    slot, runtime = profiles.resume_login(sess, job.account_slot, job.runtime)
     try:
         job2 = start_streaming_job(
             job.chat_id, ECHO_NUDGE if echoed else TIMEOUT_NUDGE if job.timed_out else RESUME_NUDGE, [],
             project=cwd, session_id=sid, model=model, effort=effort, style=job.style,
-            account_slot=job.account_slot, runtime=job.runtime, sent_by="mystical:resume",
+            account_slot=slot, runtime=runtime, sent_by="mystical:resume",
             sent_why="the turn stopped on a repeated system reminder" if echoed
             else "the turn went silent and the watchdog restarted it" if job.timed_out
             else "an error cut the turn off")
@@ -2543,10 +2544,11 @@ def resume_after_login(slot: "int | None") -> bool:
     sess = store.get_session(e["sid"])
     if not sess or not sess.get("claude_session_id"):
         return False                              # died before init — nothing to resume
+    on, _ = profiles.resume_login(sess, e["slot"])
     try:
         job = start_streaming_job(e["chat_id"], AUTH_NUDGE, [], project=e["cwd"],
                                   session_id=e["sid"], model=e["model"],
-                                  effort=e["effort"], account_slot=e["slot"],
+                                  effort=e["effort"], account_slot=on,
                                   sent_by="mystical:resume", sent_why="you signed in again")
     except Exception as ex:  # noqa: BLE001
         print(f"[reauth] resume failed for {e['sid']}: {ex}", file=sys.stderr)

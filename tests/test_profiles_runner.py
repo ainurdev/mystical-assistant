@@ -216,3 +216,101 @@ def test_a_profile_with_no_account_is_the_ambient_login(monkeypatch):
     s = store.create_session(CHAT, "/pr-ambient", cwd=config.BASE_PATH, profile_id=p["id"])
     _start(monkeypatch, session_id=s["id"], account_slot=accounts.DEFAULT_SLOT)
     assert store.get_session(s["id"])["profile_id"] == ambient["id"]
+
+
+# A pick made while a turn runs is the account from then on. A resume of that
+# turn (a restart's, an error's, a refilled limit's, a sign-in's) used to go back
+# to the turn's own login, and following that login rebound the chat to the
+# profile you had just left: the PROFILE chip snapped back (2026-12-13).
+
+def _mid_turn(path, pick=True):
+    """A chat on account 2 with a turn running there, switched to account 1 mid-turn
+    unless `pick` is False. Returns its id and both profiles."""
+    two = _profile(name="two", account="2", model="", mode="", effort="")
+    one = _profile(name="one", account="1", model="", mode="", effort="")
+    s = store.create_session(CHAT, path, cwd=config.BASE_PATH, profile_id=two["id"])
+    store.set_claude_session_id(s["id"], f"csid{path}")
+    store.start_turn(s["id"], f"{s['id']}-cut", "deploy it", [], runtime="claude:2")
+    if pick:
+        assert profiles.bind(store.get_session(s["id"]), one["id"])[1] == 200
+    return s["id"], one, two
+
+
+def _resumes(monkeypatch, sid):
+    """start_streaming_job as it is, spawning nothing, for this chat only (the DB is
+    shared suite-wide): every resume path below reaches it through the module."""
+    from bridge import titler
+    monkeypatch.setattr(runner, "_jobs", {})
+    monkeypatch.setattr(runner, "_notify", lambda *a, **k: None)
+    monkeypatch.setattr(titler, "kick", lambda *a, **k: None)
+    monkeypatch.setattr(runner, "_run_streaming", lambda *a, **k: None)
+    monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", {CHAT})
+    monkeypatch.setattr(config, "AUTO_RESUME", True)
+    jobs, real = [], runner.start_streaming_job
+
+    def run(chat_id, prompt, images, **kw):
+        if kw.get("session_id") != sid:
+            return None
+        jobs.append(real(chat_id, prompt, images, **kw))
+        state.release_run(sid)
+        return jobs[-1]
+    monkeypatch.setattr(runner, "start_streaming_job", run)
+    return run, jobs
+
+
+def _on(sid, profile, jobs):
+    return store.get_session(sid)["profile_id"] == profile["id"] and [j.account_slot for j in jobs]
+
+
+def test_a_pick_made_mid_turn_outlives_the_restart_that_resumes_it(monkeypatch):
+    from bridge import recovery
+    sid, one, _ = _mid_turn("/pr-pick-restart")
+    run, jobs = _resumes(monkeypatch, sid)
+    recovery.recover(run=run, notify=lambda *a, **k: None)
+    assert _on(sid, one, jobs) == [1]
+
+
+def test_a_pick_made_mid_turn_outlives_the_resume_after_an_error(monkeypatch):
+    sid, one, _ = _mid_turn("/pr-pick-error")
+    _, jobs = _resumes(monkeypatch, sid)
+    job = runner.Job("j-pick-error", CHAT, sid)
+    job.status, job.error_msg, job.account_slot, job.runtime = "error", "stream broke", 2, "claude:2"
+    assert runner._maybe_auto_resume(job, config.BASE_PATH, None, None) is True
+    assert _on(sid, one, jobs) == [1] and jobs[0].runtime is None
+
+
+def test_a_pick_made_mid_turn_outlives_the_resume_when_the_limit_refills(monkeypatch):
+    from bridge import limits
+    sid, one, _ = _mid_turn("/pr-pick-limit")
+    run, jobs = _resumes(monkeypatch, sid)
+    monkeypatch.setattr(limits, "_save_locked", lambda: None)
+    monkeypatch.setattr(limits, "_arm_locked", lambda at: None)
+    monkeypatch.setattr(limits, "_pending", {sid: {
+        "chat_id": CHAT, "cwd": config.BASE_PATH, "model": None, "effort": None, "tries": 1,
+        "since": 0, "at": 0, "kind": "limit", "slot": 2}})
+    limits._fire(run=run, notify=lambda *a, **k: None)
+    assert _on(sid, one, jobs) == [1]
+
+
+def test_a_pick_made_mid_turn_outlives_the_resume_after_signing_in(monkeypatch):
+    sid, one, _ = _mid_turn("/pr-pick-login")
+    _, jobs = _resumes(monkeypatch, sid)
+    monkeypatch.setitem(runner._auth_dead, 2, {"sid": sid, "chat_id": CHAT, "cwd": config.BASE_PATH,
+                                               "model": None, "effort": None, "slot": 2})
+    assert runner.resume_after_login(2) is True
+    assert _on(sid, one, jobs) == [1]
+
+
+def test_with_no_pick_a_resume_stays_on_the_turns_login(monkeypatch):
+    """The binding agrees with the turn (a handover moved it there): resumed there."""
+    from bridge import recovery
+    sid, _, two = _mid_turn("/pr-no-pick", pick=False)
+    run, jobs = _resumes(monkeypatch, sid)
+    recovery.recover(run=run, notify=lambda *a, **k: None)
+    assert _on(sid, two, jobs) == [2]
+
+
+def test_a_pick_whose_login_is_gone_resumes_on_the_turns_login(monkeypatch):
+    sid, one, _ = _mid_turn("/pr-pick-gone")
+    monkeypatch.setattr(accounts, "list_accounts", lambda: [{"slot": 2, "disabled": False}])
+    assert profiles.resume_login(store.get_session(sid), 2, "claude:2") == (2, "claude:2")
