@@ -826,7 +826,7 @@ function NowLine({ now, secs, gone, onGone }: { now: NowData; secs: number; gone
       </span>
       <span ref={tx} className="now-tx">
         <span key={now.key} className="now-line" data-st={st} data-m={m}>
-          <b className="now-v">{now.verb}</b>
+          <b className="now-v">{now.verb}{think && <span className="shim" aria-hidden><span>{now.verb}</span></span>}</b>
           {r ? <><span className="now-o">{r.what}</span><span className="now-note">{r.note}</span></>
             : think ? (now.what ? <q className="now-q">{now.what}</q> : null) : (
             <>

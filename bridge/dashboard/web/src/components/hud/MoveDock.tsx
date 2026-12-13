@@ -100,7 +100,8 @@ export function Bar({ style, pct, color, h, cells = 32, chars = 28, motion = tru
         className={style === "sweep" && motion ? "movesweep" : undefined}
         style={{
           position: "absolute", left: 0, top: 0, bottom: 0, width: `${p}%`, transition: "width .4s ease",
-          background: style === "sweep"
+          // still, the sheen stands where it was; moving, it is the .movesweep layer
+          background: style === "sweep" && !motion
             ? `linear-gradient(90deg, ${color} 0%, ${color} 35%, color-mix(in srgb, ${color} 35%, #fff) 50%, ${color} 65%, ${color} 100%) 40% 0 / 300% 100%`
             : color,
           boxShadow: `0 0 8px color-mix(in srgb, ${color} 45%, transparent)`,

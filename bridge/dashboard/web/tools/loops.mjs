@@ -5,8 +5,9 @@
 // on the display: a spinner 4.2% of a core stepped, 2.5% smooth, 1.9% with nothing running). Blinks
 // (steps(1), step-start/end) are on/off by design. A loop on anything else (box-shadow,
 // background-position, a custom property, an SVG shape's transform) makes WebKit redraw 60 times a
-// second (17-21% of a core at rest, 2026-11-23 study), so it is stepped (an indicator, about 8 updates
-// a second), a listed scene that the still rule pauses (lib/still.ts sets :root[data-still]), the
+// second (17-21% of a core at rest, 2026-11-23 study), so it moves onto a layer (a pseudo-element or
+// child that scales, fades or slides: the session dot's ring, 5.7% stepped, 2.4% on a layer), is listed
+// in STEPPED with why it can't, a listed scene that the still rule pauses (lib/still.ts sets :root[data-still]), the
 // nyan cat's sky, or part of the boot intro. A one-shot animation that holds its end (`forwards` or
 // `both`) costs a restyle every frame for as long as it holds, so an entrance ends on the element's
 // own resting style and fills `backwards`. tools/loops.check.mjs runs it on fixtures and the real tree.
@@ -35,6 +36,10 @@ export const SCENES_INLINE = [
   ["components/hud/Strip.tsx", "introspin"],       // the caption's emblem ring
   ["components/hud/RuneSpirit.tsx", "twinkle"],    // the rune spirit
 ];
+// Paint loops with no layer version, stepped (about 8 updates a second), by keyframe and why.
+export const STEPPED = {
+  tmflow: "an SVG path's moving dash (TicketMap): SVG shapes get no layer",
+};
 // The nyan cat keeps its exact glide (the user's call, 2026-11-23): smooth, never paused.
 export const NYAN = [".nyan-ride", ".nyan-trail", ".nyan-star", ".nyan-sky"];
 // The boot intro is untouched: its files, and its scenes' CSS prefixes.
@@ -189,6 +194,9 @@ export function audit(files) {
   const onLayer = (l, where) => {
     if (l.stepped) bad.push(`${where}: "${l.text}" steps a loop on transform/opacity, which takes it off the compositor; give it its easing back`);
   };
+  const paint = (l, where) => {
+    if (!(l.name in STEPPED)) bad.push(`${where}: "${l.text}" repaints at every step; move it onto a layer (transform/opacity) or list it in STEPPED`);
+  };
   const smooth = l => `endless smooth loop "${l.text}" repaints every frame; move it onto transform/opacity, step it (steps(duration × 8)) or list it as a scene`;
   for (const l of cssLoops) {
     const where = `${l.path}:${l.line} ${l.selector}`;
@@ -200,7 +208,8 @@ export function audit(files) {
       continue;
     }
     if (composited(keyframes[l.name])) { onLayer(l, where); continue; }
-    if (l.stepped || NYAN.includes(l.selector)) continue;
+    if (NYAN.includes(l.selector)) continue;
+    if (l.stepped) { paint(l, where); continue; }
     bad.push(`${where}: ${smooth(l)}`);
   }
   for (const [path, text] of Object.entries(files)) {
@@ -213,7 +222,7 @@ export function audit(files) {
       if (blink(l.text)) continue;
       // first, as an inline scene is known by file + keyframe only: an indicator on the same keyframe is no scene
       if (composited(keyframes[l.name]) && !SVG_SHAPE.test(l.tag)) { onLayer(l, `${path}:${l.line}`); continue; }
-      if (l.stepped) continue;
+      if (l.stepped) { paint(l, `${path}:${l.line}`); continue; }
       if (SCENES_INLINE.some(([f, n]) => f === path && n === l.name)) {
         if (!/\bstill-scene\b/.test(l.tag)) bad.push(`${path}:${l.line}: listed scene "${l.name}" without the still-scene class`);
         continue;

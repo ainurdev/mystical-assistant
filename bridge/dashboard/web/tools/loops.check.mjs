@@ -28,11 +28,18 @@ test("the longhand and the endless Web Animation fail too", () => {
   assert.equal(run({ "components/X.tsx": "el.animate(k, { duration: 900, iterations: Infinity });" }).length, 1);
 });
 
-test("a smooth loop on transform or opacity passes, and a stepped one that repaints", () => {
+test("a smooth loop on transform or opacity passes, and a listed stepped one that repaints", () => {
   assert.deepEqual(run({
-    "x.css": ".a { animation: spin 1s linear infinite; } .b { animation: fade 2s ease-in-out infinite, glow 1s steps(8) infinite; }",
-    "components/X.tsx": "<i style={{ animation: `spin .9s linear ${d}s infinite` }} /><i style={{ animation: `glow .9s steps(7) ${d}s infinite` }} />",
+    "x.css": "@keyframes tmflow { to { stroke-dashoffset: -10; } }\n.a { animation: spin 1s linear infinite; } .b { animation: fade 2s ease-in-out infinite, tmflow .9s steps(7) infinite; }",
+    "components/X.tsx": "<i style={{ animation: `spin .9s linear ${d}s infinite` }} /><i style={{ animation: `tmflow .9s steps(7) ${d}s infinite` }} />",
   }), []);
+});
+
+test("a stepped loop that repaints fails unless it is listed: it moves onto a layer", () => {
+  const bad = run({ "x.css": ".a { animation: glow 1s steps(8) infinite; }", "components/X.tsx": '<i style={{ animation: "glow 2s steps(16) infinite" }} />' });
+  assert.equal(bad.length, 2);
+  assert.match(bad[0], /x\.css:1 \.a: "glow 1s steps\(8\) infinite" repaints at every step; move it onto a layer/);
+  assert.match(bad[1], /components\/X\.tsx:1: "glow 2s steps\(16\) infinite" repaints/);
 });
 
 test("a stepped loop on transform or opacity fails: stepping takes it off the compositor", () => {

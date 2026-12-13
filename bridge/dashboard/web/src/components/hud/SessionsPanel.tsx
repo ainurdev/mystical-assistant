@@ -497,11 +497,11 @@ function SessionRow({
         {s.goal && (
           // Active goals pulse; a blocked one is the row that wants you.
           <span
+            className={s.goal.state === "active" ? "mpulse" : undefined}
             title={`goal (${s.goal.state}): ${s.goal.objective}`}
             style={{ fontSize: "var(--t9)",
                      color: s.goal.state === "blocked" ? "var(--warn)"
-                          : s.goal.state === "active" ? "var(--acc)" : "var(--txf)",
-                     animation: s.goal.state === "active" ? "mpulse 2.4s steps(19) infinite" : "none" }}
+                          : s.goal.state === "active" ? "var(--acc)" : "var(--txf)" }}
           >◎</span>
         )}
         {JobIcon && <span title={jobLabel(s.job).toLowerCase()} style={{ display: "inline-flex", color: "var(--purple)" }}><JobIcon size={12} strokeWidth={2.1} aria-hidden /></span>}

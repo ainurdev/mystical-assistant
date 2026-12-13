@@ -691,8 +691,8 @@ body {
 @keyframes boot { 0% { transform: translateY(10px) scale(0.997); filter: brightness(2.6) saturate(0.5); } 55% { filter: brightness(1.25); } 100% { transform: none; filter: none; } }
 @keyframes flicker { 0% { filter: brightness(0.35); } 9% { filter: brightness(2.2); } 13% { filter: brightness(0.6); } 22% { filter: brightness(1.5); } 100% { filter: none; } }
 @keyframes drawline { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-@keyframes mpulse { 0% { box-shadow: 0 0 0 0 rgba(143, 217, 168, 0.55); } 70% { box-shadow: 0 0 0 6px rgba(143, 217, 168, 0); } 100% { box-shadow: 0 0 0 0 rgba(143, 217, 168, 0); } }
-/* mpulse's ring on a layer (.sessdot[data-work]::before, -6px all round): from the dot's size out to 6px past it, fading by 70%. */
+/* a ring on a layer (::before, -6px all round): from the host's size out to 6px past it, fading by 70%.
+   A box-shadow ring repaints every frame; this one the compositor runs (.sessdot[data-work], .mpulse). */
 @keyframes workpulse { from { transform: scale(.4); opacity: 1; } 70%, to { transform: none; opacity: 0; } }
 @keyframes mfadeup { from { transform: translateY(8px); filter: brightness(1.6); } to { transform: none; filter: none; } }
 /* the fresh screen lifting off as the first turn lands under it (Terminal FreshState) */
@@ -1091,6 +1091,24 @@ body {
 @keyframes eyeblink { 0%, 90%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.12); } }
 @keyframes caretbreath { 0%, 100% { opacity: 0.25; box-shadow: 0 0 0 rgb(var(--accent-rgb) / 0); } 50% { opacity: 1; box-shadow: 0 0 9px rgb(var(--accent-rgb) / 0.8); } }
 @keyframes awaitsweep { to { background-position: 200% 0; } }
+/* the ASK card's top line (App.tsx): awaitsweep on a layer, the gradient's tiles four lines wide sliding one
+   tile (two lines) left, a transform the compositor runs */
+.awaitline { position: absolute; top: 0; left: 0; right: 0; height: 2px; overflow: hidden; pointer-events: none; }
+.awaitline::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 400%;
+  background: linear-gradient(90deg, transparent, var(--purple), transparent) 0 0 / 50% 100%;
+  animation: awaitslide 1.4s linear infinite; }
+@keyframes awaitslide { to { transform: translateX(-50%); } }
+/* A light passing through text, on layers: the window (.shim, 60% of the text wide, soft-edged) slides
+   across while the bright copy inside it slides back as far, so the copy stays over the text. Both are
+   transforms the compositor runs, where a background-clip: text gradient repaints. The host is
+   position: relative + overflow: hidden and the copy's colour is the host's to set. The light crosses
+   in the first 55% and waits off the text for the rest. */
+.shim { position: absolute; top: 0; bottom: 0; left: 0; width: 60%; overflow: hidden; pointer-events: none; user-select: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 50%, transparent); mask-image: linear-gradient(90deg, transparent, #000 50%, transparent);
+  animation: shimwin 2.1s linear infinite; }
+.shim > span { position: absolute; top: 0; left: 0; width: 166.667%; animation: shimtxt 2.1s linear infinite; animation-duration: inherit; }
+@keyframes shimwin { 0% { transform: translateX(-100%); } 55%, 100% { transform: translateX(166.667%); } }
+@keyframes shimtxt { 0% { transform: translateX(60%); } 55%, 100% { transform: translateX(-100%); } }
 @keyframes quotein { 0% { opacity: 0; transform: translateY(9px); filter: blur(7px); } 60% { opacity: 1; } 100% { opacity: 1; transform: translateY(0); filter: blur(0); } }
 @keyframes quoteglow { 0%, 100% { text-shadow: 0 0 0 rgb(var(--accent-rgb) / 0); } 50% { text-shadow: 0 0 14px rgb(var(--accent-rgb) / 0.25); } }
 /* New streamed line: phosphor write-on — rises in with a quick brightness flash. */
@@ -1387,11 +1405,9 @@ input {
 .goal-pill:hover, .goal-pill[data-open] { background: color-mix(in srgb, var(--gc) 14%, transparent); border-color: color-mix(in srgb, var(--gc) 55%, transparent); }
 .goal-pill .pill-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txm); }
 .goal-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.goal-pill[data-phase="working"] .goal-dot { animation: mpulse 2.4s steps(19) infinite; }
 .goal-pips { flex: none; display: inline-flex; align-items: center; gap: 2px; }
 .goal-pips i { display: block; width: 3px; height: 9px; border-radius: 1.5px; background: color-mix(in srgb, var(--txd) 26%, transparent); }
 .goal-pips i[data-on] { background: currentColor; }
-.goal-pips i[data-live] { animation: mpulse 1.6s steps(13) infinite; }
 .goal-sheet { position: fixed; z-index: 80; width: 456px; max-width: calc(100vw - 16px); padding: 13px 16px 12px; overflow-y: auto;
   border: 1px solid var(--line2, var(--border-bright)); border-radius: var(--f-rad, 0); background: var(--panel); color: var(--tx);
   box-shadow: var(--f-pop-shadow, 0 12px 34px var(--shadow-pop)); animation: mslide .16s ease backwards; font-family: var(--ui-font); }
@@ -1400,7 +1416,6 @@ input {
 .gs-lbl { font-size: var(--t95); letter-spacing: .18em; text-transform: uppercase; color: var(--txl); }
 .gs-st { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; font-size: var(--t12); font-weight: 700; color: var(--gc); }
 .gs-st > i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.goal-sheet[data-phase="working"] .gs-st > i { animation: mpulse 2.4s steps(19) infinite; }
 .gs-m { font-weight: 600; color: var(--txd); white-space: pre; }
 .gs-t { margin-top: 8px; font-size: 16px; font-weight: 700; line-height: 22px; color: var(--txb); }
 .gs-b { appearance: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; width: 100%;
@@ -1420,7 +1435,19 @@ input {
 .goal-sheet[data-phase="met"] .gs-bar:not([data-empty]) i { background: var(--ok); }
 .gs-bar[data-first] i { opacity: .5; }
 .gs-bar[data-last] i { background: var(--warn); }
-.gs-bar[data-live] i { background: repeating-linear-gradient(-45deg, var(--acc) 0 3px, color-mix(in srgb, var(--acc) 45%, transparent) 3px 6px); animation: mpulse 1.6s steps(13) infinite; }
+.gs-bar[data-live] i { background: repeating-linear-gradient(-45deg, var(--acc) 0 3px, color-mix(in srgb, var(--acc) 45%, transparent) 3px 6px); }
+/* The live pulse: a green ring ripples out of the host on its own layer (workpulse); ::after, a copy of the
+   host, keeps its middle covered, and isolation keeps the ring under the host's own text (the ◎ glyph). */
+:is(.goal-pill[data-phase="working"] .goal-dot, .goal-pips i[data-live], .goal-sheet[data-phase="working"] .gs-st > i, .gs-bar[data-live] i, .mpulse) {
+  position: relative; isolation: isolate; }
+:is(.goal-pill[data-phase="working"] .goal-dot, .goal-pips i[data-live], .goal-sheet[data-phase="working"] .gs-st > i, .gs-bar[data-live] i, .mpulse)::before,
+:is(.goal-pill[data-phase="working"] .goal-dot, .goal-pips i[data-live], .goal-sheet[data-phase="working"] .gs-st > i, .gs-bar[data-live] i, .mpulse)::after {
+  content: ""; position: absolute; border-radius: inherit; pointer-events: none; }
+:is(.goal-pill[data-phase="working"] .goal-dot, .goal-pips i[data-live], .goal-sheet[data-phase="working"] .gs-st > i, .gs-bar[data-live] i, .mpulse)::before {
+  inset: -6px; z-index: -1; background: rgba(143, 217, 168, 0.55); opacity: 0; animation: workpulse 2.4s ease-out infinite; }
+:is(.goal-pill[data-phase="working"] .goal-dot, .goal-pips i[data-live], .goal-sheet[data-phase="working"] .gs-st > i, .gs-bar[data-live] i, .mpulse)::after {
+  inset: 0; background: inherit; }
+:is(.goal-pips i[data-live], .gs-bar[data-live] i)::before { animation-duration: 1.6s; }
 .gs-bar[data-empty] i { width: 4px; height: 4px; border-radius: 50%; background: color-mix(in srgb, var(--txd) 25%, transparent); }
 .gs-bar em { font-style: normal; font-size: 9.5px; line-height: 1; height: 10px; color: var(--txl); font-variant-numeric: tabular-nums; }
 .gs-a { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
@@ -3200,13 +3227,9 @@ input {
   grid-column: 3; justify-self: end; padding-right: 2px;
   font-family: var(--mono); font-size: var(--t105); color: var(--txf); font-variant-numeric: tabular-nums;
 }
-/* a light passes through the word while the model thinks */
-[data-style="dossier"] .now-line[data-st="think"] .now-v {
-  background: linear-gradient(100deg, var(--mc) 0 38%, color-mix(in oklab, var(--mc) 35%, #fff) 50%, var(--mc) 62% 100%) 0 0 / 280% 100%;
-  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
-  animation: nowshim 2.1s steps(17) infinite;
-}
-@keyframes nowshim { from { background-position: 100% 0; } to { background-position: -80% 0; } }
+/* a light passes through the word while the model thinks (.shim) */
+[data-style="dossier"] .now-v:has(> .shim) { position: relative; overflow: hidden; }
+[data-style="dossier"] .now-v > .shim > span { color: color-mix(in oklab, var(--mc) 35%, #fff); }
 /* the CLI retrying a request (NowLine retry): the verb in warn, the node a ring
    draining toward the next try (--f, what's left of the wait) with its seconds in it */
 [data-style="dossier"] .dwork [data-m="retry"] { --m: var(--warn); }
@@ -3227,7 +3250,7 @@ input {
 @media (prefers-reduced-motion: reduce) {
   [data-style="dossier"] :is(.now-ring::after, .now-caret, .dwork-now > .now-ic::after) { animation: none; }
   [data-style="dossier"] .dwork-now > .now-ic::after { display: none; }
-  [data-style="dossier"] .now-line[data-st="think"] .now-v { animation: none; }
+  [data-style="dossier"] .now-v > .shim { display: none; }
 }
 /* unseen pictures: the plate lights, and the count is a badge you cannot miss
    (the family's border colour is outranked in THE FAMILIES) */
@@ -4986,10 +5009,14 @@ a.flc-path:hover { color: var(--acc); border-bottom-color: var(--acc); }
 :root[data-light] .ptile { color: color-mix(in oklab, var(--pc) 72%, black); background: color-mix(in oklab, var(--pc) 16%, var(--panel));
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pc) 40%, transparent); }
 
-/* MOVE dock (components/hud/MoveDock.tsx): the SWEEP bar's running sheen. */
-.movesweep { animation: movesweep 2.2s steps(18) infinite; }
-@keyframes movesweep { from { background-position: 100% 0; } to { background-position: -50% 0; } }
-@media (prefers-reduced-motion: reduce) { .movesweep { animation: none; } }
+/* MOVE dock (components/hud/MoveDock.tsx): the SWEEP bar's running sheen, a white band on a layer three
+   bars wide sliding across it (a transform, so the compositor runs it; it was a background-position). */
+.movesweep { overflow: hidden; }
+.movesweep::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 300%; pointer-events: none;
+  background: linear-gradient(90deg, transparent 35%, rgb(255 255 255 / .65) 50%, transparent 65%);
+  animation: movesweep 2.2s linear infinite; }
+@keyframes movesweep { from { transform: translateX(-66.667%); } to { transform: translateX(33.333%); } }
+@media (prefers-reduced-motion: reduce) { .movesweep::after { animation: none; transform: translateX(-26.667%); } }   /* the still sheen at 40% */
 
 /* ── COMPACT composer shell (.mystical/design-drafts/prompt-box/SPEC.md). The composer
    carries data-pb="tabs" in COMPACT. Terminal hands the
@@ -5723,8 +5750,6 @@ a.flc-path:hover { color: var(--acc); border-bottom-color: var(--acc); }
 /* STYLE WITH AI (LogoStylist.tsx): the button runs a turning accent ring while it works, the strip
    grows a progress line, and each row of the list waits, is weighed (its candidates fanned, a lens on
    one) or lands (its tile flips to the new mark, a ring in its new colour). */
-@property --st-a { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
-@keyframes st-turn { to { --st-a: 360deg; } }
 @keyframes st-spin { to { transform: rotate(360deg); } }
 @keyframes st-breathe { 0%, 100% { opacity: .26; } 50% { opacity: .5; } }
 @keyframes st-flip { 0% { transform: perspective(80px) rotateY(90deg); } 100% { transform: perspective(80px) rotateY(0); } }
@@ -5741,9 +5766,14 @@ a.flc-path:hover { color: var(--acc); border-bottom-color: var(--acc); }
 .st-logins { top: 40px; width: 448px; }
 .st-logins .pm-row { border-radius: 7px; }
 .st-logins .pm-row:disabled { cursor: default; background: none; }
-.st-btn[data-run] { color: var(--txm); opacity: 1; border-color: transparent; animation: st-turn 1.6s steps(13) infinite;
-  background: linear-gradient(var(--panel2), var(--panel2)) padding-box,
-    conic-gradient(from var(--st-a), color-mix(in oklab, var(--acc) 8%, transparent), var(--acc) 18%, color-mix(in oklab, var(--acc) 30%, white) 24%, color-mix(in oklab, var(--acc) 8%, transparent) 48%) border-box; }
+.st-btn[data-run] { position: relative; isolation: isolate; color: var(--txm); opacity: 1; border-color: transparent; background: none; }
+/* the ring on a layer: a conic square turns (a transform the compositor runs) under a cover in the button's
+   fill, clipped to the button's border box; turning the gradient's angle repainted the button every frame */
+.st-ring { position: absolute; inset: -1px; z-index: -1; border-radius: inherit; overflow: hidden; pointer-events: none; }
+.st-ring > i { position: absolute; left: 50%; top: 50%; width: 150%; aspect-ratio: 1; translate: -50% -50%;
+  background: conic-gradient(color-mix(in oklab, var(--acc) 8%, transparent), var(--acc) 18%, color-mix(in oklab, var(--acc) 30%, white) 24%, color-mix(in oklab, var(--acc) 8%, transparent) 48%);
+  animation: st-spin 1.6s linear infinite; }
+.st-ring::after { content: ""; position: absolute; inset: 1px; border-radius: inherit; background: var(--panel2); }
 .st-spin { width: 13px; height: 13px; flex: none; border-radius: 50%; border: 2px solid color-mix(in oklab, var(--acc) 22%, transparent);
   border-top-color: var(--acc); border-right-color: var(--acc); animation: st-spin .75s linear infinite; }
 .prj .ps-riv.st-strip { position: relative; overflow: hidden; animation: st-fade .35s ease-out backwards; }
@@ -9066,9 +9096,15 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
 .cu-pill { align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; max-width: 100%; height: 24px; box-sizing: border-box;
   padding: 0 3px 0 9px; border-radius: 999px; white-space: nowrap; font-size: var(--t105); color: var(--acc);
   border: 1px solid color-mix(in srgb, var(--acc) 55%, transparent); background: color-mix(in srgb, var(--acc) 10%, transparent); }
-.cu-pulse { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 18%, transparent); animation: cupulse 1.6s steps(13) infinite; }
-@keyframes cupulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--acc) 5%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .cu-pulse { animation: none; } }
+/* the halo breathes from 3px to 5px past the dot on its own layer (::before, scaled + faded: the compositor
+   runs it); ::after, a copy of the dot, keeps its middle covered */
+.cu-pulse { flex: none; position: relative; isolation: isolate; width: 7px; height: 7px; border-radius: 50%; background: var(--acc); }
+.cu-pulse::before, .cu-pulse::after { content: ""; position: absolute; border-radius: 50%; pointer-events: none; }
+.cu-pulse::before { inset: -5px; z-index: -1; background: color-mix(in srgb, var(--acc) 18%, transparent); transform: scale(.765);
+  animation: cupulse 1.6s ease-in-out infinite; }
+.cu-pulse::after { inset: 0; background: inherit; }
+@keyframes cupulse { 50% { transform: none; opacity: .28; } }
+@media (prefers-reduced-motion: reduce) { .cu-pulse::before { animation: none; } }
 .cu-dl { flex: none; font-weight: 800; letter-spacing: .14em; }
 .cu-chip { flex: none; padding: 1px 6px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--acc) 25%, transparent); color: var(--txh); }
 .cu-stop { appearance: none; cursor: pointer; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 18px; padding: 0 8px; border-radius: 999px;
