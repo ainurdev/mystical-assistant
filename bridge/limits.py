@@ -386,16 +386,19 @@ def _fire(run=None, notify=None) -> None:
     if notify is None:
         from bridge import telegram
         notify = telegram.send
+    from bridge import profiles, store   # lazy, like runner above
     for sid, e in entries.items():
         if not config.is_owner(e.get("chat_id")):
             continue
         _last_tries[sid] = e.get("tries", 1)
         server = e.get("kind") == "server"
+        # The login it was parked on, unless the chat was moved to another meanwhile.
+        slot, _ = profiles.resume_login(store.get_session(sid), e.get("slot"))
         try:
             job = run(e["chat_id"], SERVER_NUDGE if server else NUDGE, [],
                       project=e.get("cwd"), session_id=sid,
                       model=e.get("model"), effort=e.get("effort"),
-                      account_slot=e.get("slot"))
+                      account_slot=slot)
         except Exception as ex:  # noqa: BLE001
             print(f"[limits] resume failed for {sid}: {ex}", file=sys.stderr)
             continue
