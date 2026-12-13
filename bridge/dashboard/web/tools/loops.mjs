@@ -39,6 +39,10 @@ export const SCENES_INLINE = [
 // Paint loops with no layer version, stepped (about 8 updates a second), by keyframe and why.
 export const STEPPED = {
   tmflow: "an SVG path's moving dash (TicketMap): SVG shapes get no layer",
+  // shortcut: these three landed on master after the layer pass (11-28) and stay stepped; move each onto a layer when next touched.
+  wsturn: "a conic ring turned by a custom property (--wsa): a gradient angle, no layer to turn",
+  "lk-glow": "the lookout lamp's box-shadow glow, not yet on a layer",
+  caretbreath: "the fresh-launch caret's box-shadow breath, not yet on a layer",
 };
 // The nyan cat keeps its exact glide (the user's call, 2026-11-23): smooth, never paused.
 export const NYAN = [".nyan-ride", ".nyan-trail", ".nyan-star", ".nyan-sky"];
