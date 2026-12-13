@@ -295,3 +295,63 @@ def test_with_no_turn_there_to_join_the_busy_error_stands(monkeypatch):
     s = _chat()
     job = runner.start_streaming_job(CHAT, "hello", [], session_id=s["id"], origin="dashboard")
     assert job.exited.wait(5) and job.status == "error"
+
+
+# ── following a turn the node started in our chat ───────────────────────────
+
+
+class FollowUpNode(Node):
+    """The node runs a Butler follow-up of its own in our chat, which asks a question."""
+
+    def __init__(self):
+        super().__init__()
+        self.answered = None
+
+    def api(self, node, method, path, body=None, timeout=15, query=""):
+        self.calls.append((method, path, body))
+        if path == "/local/running":
+            return {"status": {"remote-fu": {"state": "awaiting", "kind": "question"}},
+                    "jobs": [{"session_id": "remote-fu", "job_id": "followup1"}]}
+        if path == "/local/sessions/remote-fu":
+            return {"turns": [{"id": "followup1", "prompt": "Task #8 stopped.", "sent_by": "mystical:butler-follow"}]}
+        if path == "/local/run/followup1/respond":
+            self.answered = body
+            return {"ok": True}
+        if path.startswith("/local/run/followup1"):
+            evs = [{"type": "text", "text": "Task #8 is done."},
+                   {"type": "question", "request_id": "q1", "questions": [{"header": "5-min run", "question": "?"}]}]
+            if self.answered:
+                evs += [{"type": "question_answered", "request_id": "q1", "answers": self.answered["answers"]},
+                        {"type": "result", "result": "Staying at 30."}]
+                return {"status": "done", "events": evs, "next_cursor": len(evs), "pending": [], "result": "Staying at 30."}
+            return {"status": "running", "events": evs, "next_cursor": len(evs),
+                    "pending": [{"request_id": "q1", "kind": "question",
+                                 "questions": [{"header": "5-min run", "question": "?"}]}]}
+        return super().api(node, method, path, body, timeout, query)
+
+
+def test_a_turn_the_node_started_in_our_chat_is_followed_here_and_answered_from_here(monkeypatch):
+    from bridge import node_mirror
+    node = FollowUpNode()
+    monkeypatch.setattr(node_client, "api", node.api)
+    monkeypatch.setattr(node_run, "POLL_FAST", 0.01)
+    monkeypatch.setattr(node_run, "POLL_SLOW", 0.01)
+    monkeypatch.setattr(runner, "notify_awaiting", lambda *a, **k: None)
+    announced = []
+    monkeypatch.setattr(runner, "_announce_end", lambda job: announced.append(job.id))
+    s = _chat()
+    store.set_node(s["id"], {**node_run.meta(s), "remote": {"homelab": "remote-fu"}})
+    node_mirror._ask_status("homelab")
+    job = runner._jobs.get("followup1")
+    assert job is not None and job.adopted and job.store_session_id == s["id"]
+    assert _until(lambda: job.pending), "its question is this chat's card"
+    assert job.respond("q1", answers=[{"header": "5-min run", "labels": ["Keep 30 minutes"]}])
+    assert node.answered["answers"][0]["labels"] == ["Keep 30 minutes"]
+    assert job.exited.wait(5) and job.status == "done"
+    texts = [e.get("text") for e in store.events_of_turn(s["id"], "followup1")]
+    assert "Task #8 is done." in texts
+    t = [t for t in store.transcript(s["id"])["turns"] if t["id"] == "followup1"][0]
+    assert t["prompt"] == "Task #8 stopped." and t["sent_by"] == "mystical:butler-follow"
+    assert announced == [], "the node pings for a turn it started"
+    node_mirror._ask_status("homelab")
+    assert runner._jobs.get("followup1") is job, "never followed twice"

@@ -1009,6 +1009,93 @@ def reattach(turn: dict) -> bool:
     return True
 
 
+ADOPT_MAX = 16                     # turns of the nodes' own followed here at once
+_followed: "dict[str, float]" = {}   # node job ids a RemoteJob here follows or followed
+_adopt_lock = threading.Lock()
+
+
+def _note_followed(remote_job: "str | None") -> None:
+    if not remote_job:
+        return
+    with _adopt_lock:
+        _followed[remote_job] = time.time()
+        if len(_followed) > 2000:
+            for k, _ in sorted(_followed.items(), key=lambda kv: kv[1])[:500]:
+                _followed.pop(k, None)
+
+
+def adopt(sid: str, node: str, rsid: str, rjob: str) -> bool:
+    """Follow, as a turn of this chat here, a turn the node runs in it that this machine
+    didn't send: a Butler's own follow-up there, a task its Butler started there, a turn
+    sent from the node's own dashboard. Its events land here as they happen, its question
+    and permission cards are this chat's cards (answering one forwards it, RemoteJob.respond),
+    Stop and a steer forward, and the chat reads busy. False when it's followed already,
+    this machine is running a turn in the chat, or the run slot is taken.
+
+    2026-12-14: a Butler on arda asked a question in a turn of its own; this machine showed
+    nothing (only turns it sent were followed), and the person couldn't see or answer it.
+
+    A listed chat (bridge/node_mirror.py) may have copied part of the turn already: the
+    follow picks up after the events it has, into the same turn row. No DONE ping from
+    here (_finish): the node pings for a turn it started."""
+    from bridge import node_mirror
+    s = store.get_session(sid)
+    if not s or not rjob or not node_trust.remote(node):
+        return False
+    runner = _runner()
+    with _adopt_lock:
+        if rjob in _followed or sum(1 for j in list(runner._jobs.values())
+                                    if getattr(j, "adopted", False) and j.status == "running") >= ADOPT_MAX:
+            return False
+        if runner.live_job(sid) or state.is_running(sid):
+            return False
+        if not state.acquire_run(sid, s["chat_id"]):
+            return False
+        _followed[rjob] = time.time()
+    try:
+        prompt, sent_by, sent_why, model = _their_turn(node, rsid, rjob)
+        have = store.turn_session(rjob)
+        if have and have != sid:
+            raise RuntimeError("that turn id belongs to another chat here")
+        cursor = 0
+        if have:
+            cursor = len(store.events_of_turn(sid, rjob))
+            store.set_turn_running(rjob)
+        else:
+            store.start_turn(sid, rjob, prompt, [], model=model, runtime=f"node:{node}",
+                             sent_by=sent_by, sent_why=sent_why)
+        job = _job_class()(rjob, s["chat_id"], sid, node=node)
+        job.runtime = f"node:{node}"
+        job.model = model
+        job.remote_job = rjob
+        job.remote_sid = rsid
+        job.adopted = True
+        runner._register(job)
+        node_mirror.link(sid, rjob)
+    except Exception as e:  # noqa: BLE001
+        print(f"[node_run] adopt {rjob[:8]} in {sid[:8]}: {e!r}", file=sys.stderr)
+        state.release_run(sid)
+        return False
+    runner._ensure_journal_thread()
+    threading.Thread(target=_resume, args=(job, cursor), daemon=True,
+                     name=f"node-adopt-{job.id[:8]}").start()
+    return True
+
+
+def _their_turn(node: str, rsid: str, rjob: str) -> tuple:
+    """(prompt, sent_by, sent_why, model) of a turn the node runs, as its chat there says."""
+    name = (node_trust.remote(node) or {}).get("name") or node[:8]
+    try:
+        d = node_client.api(node, "GET", f"/local/sessions/{rsid}", query="tail=3", timeout=15)
+        t = next((t for t in (d or {}).get("turns") or [] if t.get("id") == rjob), None)
+        if t:
+            return (t.get("prompt") or f"(a turn {name} started)", t.get("sent_by") or f"node:{name}",
+                    t.get("sent_why") or f"started on {name}", t.get("model"))
+    except node_client.NodeError:
+        pass
+    return f"(a turn {name} started)", f"node:{name}", f"started on {name}", None
+
+
 def _resume(job, cursor: int) -> None:
     runner = _runner()
     try:
@@ -1044,6 +1131,7 @@ def _new_remote_session(job, sid: str, project: str) -> str:
 
 
 def _follow(job, cursor: int = 0) -> None:
+    _note_followed(job.remote_job)   # adopt() never follows it a second time
     down_since = None
     seen_pending: "set[str]" = set()
     blank = 0
@@ -1230,5 +1318,5 @@ def _finish(job, runner) -> None:
             titler.kick(job.chat_id, session, job.id)
     except Exception as e:  # noqa: BLE001
         print(f"[node_run] title: {e!r}", file=sys.stderr)
-    if not job.interrupted:
+    if not job.interrupted and not getattr(job, "adopted", False):
         threading.Thread(target=runner._announce_end, args=(job,), daemon=True).start()

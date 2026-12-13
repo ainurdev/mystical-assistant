@@ -184,7 +184,7 @@ def live_states() -> dict:
     now = time.time()
     out: dict = {}
     with _lock:
-        nodes = [n for n in _listed]
+        nodes = list({*_listed, *(r["id"] for r in _nodes())})
         for nid in nodes:
             when, st = _status.get(nid, (0.0, {}))
             if now - when < STATUS_STALE:
@@ -214,11 +214,56 @@ def _ask_status(node: str) -> None:
                     keep[here]["label"] = "waiting on you there: send a message to answer"
         with _lock:
             _status[node] = (time.time(), keep)
+        _adopt_theirs(node, got, keep)
     except Exception as e:  # noqa: BLE001 — a node that doesn't answer keeps its last read till stale
         print(f"[node_mirror] running of {node[:8]}: {e!r}", file=sys.stderr)
     finally:
         with _lock:
             _status_asking.discard(node)
+
+
+WATCH_EVERY = 5.0
+_watching = False
+
+
+def watch() -> None:
+    """At boot: ask the paired nodes what they run every WATCH_EVERY seconds, so a turn a
+    node starts in a chat of ours is followed here (node_run.adopt) with no dashboard open,
+    for Telegram too. The dashboard's running poll asks through live_states as well; the
+    two share its STATUS_EVERY pace."""
+    global _watching
+    with _lock:
+        if _watching:
+            return
+        _watching = True
+
+    def loop():
+        while True:
+            time.sleep(WATCH_EVERY)
+            try:
+                if _nodes():
+                    live_states()
+            except Exception as e:  # noqa: BLE001 — never ends the loop
+                print(f"[node_mirror] watch: {e!r}", file=sys.stderr)
+
+    threading.Thread(target=loop, daemon=True, name="node-watch").start()
+
+
+def _adopt_theirs(node: str, got: dict, keep: dict) -> None:
+    """Every turn the node runs in a chat listed or kept here that nobody here follows:
+    followed from now as a turn of that chat here (node_run.adopt), cards and all."""
+    from bridge import node_run
+    for j in (got or {}).get("jobs") or []:
+        if not isinstance(j, dict) or not j.get("job_id") or not j.get("session_id"):
+            continue
+        rid = str(j["session_id"])
+        row = store.get_session(rid)
+        here = rid if row and mirror_of(row) == node else _ours_there(node, rid)
+        if here:
+            try:
+                node_run.adopt(here, node, rid, str(j["job_id"]))
+            except Exception as e:  # noqa: BLE001
+                print(f"[node_mirror] adopt {rid[:8]}: {e!r}", file=sys.stderr)
 
 
 def _ours_there(node: str, rid: str) -> "str | None":

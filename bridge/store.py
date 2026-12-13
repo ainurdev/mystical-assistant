@@ -1927,6 +1927,19 @@ def set_turn_follow(turn_id: str, follow: "dict | None") -> None:
                   (json.dumps(follow) if follow else None, turn_id))
 
 
+def turn_session(turn_id: str) -> "str | None":
+    """The session a turn row belongs to, or None when there's no such turn."""
+    with closing(_connect()) as c:
+        row = c.execute("SELECT session_id FROM turns WHERE id=?", (turn_id,)).fetchone()
+    return row["session_id"] if row else None
+
+
+def set_turn_running(turn_id: str) -> None:
+    """A copied turn another machine still runs, followed live from here (node_run.adopt)."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE turns SET status='running' WHERE id=?", (turn_id,))
+
+
 def reopen_turn(turn_id: str) -> bool:
     """Put a turn claim_orphaned_turns flipped to 'error' back to 'running': a turn on
     another machine that boot recovery follows again (node_run.reattach)."""
