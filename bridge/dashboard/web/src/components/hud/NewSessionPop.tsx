@@ -8,7 +8,7 @@
  *  Design: .mystical/design-drafts/new-session (A · LIST). */
 import { useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, FolderPlus, GitBranch, Monitor, Plus, Search } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ConciergeBell, Copy, CornerDownLeft, FolderPlus, GitBranch, Monitor, Plus, Search } from "lucide-react";
 import type { SessionBrief, SessionStatus } from "../../api";
 import { api } from "../../api";
 import { ago } from "../../lib/surfaces";
@@ -42,6 +42,8 @@ interface Props {
   devices?: (rel: string) => { id: string; label: string; offline?: boolean }[];
   deviceFor?: (rel: string) => string;
   onWorktree: (rel: string, branch: string, create: boolean, parent?: string) => void;
+  /** NEW BUTLER (bridge/butler.py): a Butler chat in the row's project. Absent while experimental features are off. */
+  onButler?: (rel: string) => void;
   /** Absent while the sidebar is on another machine (lib/nodescope): a new project is this one's. */
   onNewProject?: () => void;
   onClose: () => void;
@@ -86,7 +88,7 @@ function Running({ n }: { n: number }) {
   );
 }
 
-export function NewSessionPop({ groups, sessions, status, here, mine, scoped, onNew, onWorktree, onNewProject, onClose, devices, deviceFor }: Props) {
+export function NewSessionPop({ groups, sessions, status, here, mine, scoped, onNew, onWorktree, onButler, onNewProject, onClose, devices, deviceFor }: Props) {
   // DEVICE: a pick for the project in the row you're on; null = its default (deviceFor).
   const [dev, setDev] = useState<{ rel: string; id: string } | null>(null);
   const [always, setAlways] = useState(false);
@@ -294,6 +296,22 @@ export function NewSessionPop({ groups, sessions, status, here, mine, scoped, on
               <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />always
             </label>
           </div>
+        );
+      })()}
+      {(() => {
+        // NEW BUTLER: a chat that runs the work you give it as tasks, in the row's project, on its checkout.
+        const rel = page ?? hits[at]?.rel;
+        if (!onButler || !rel) return null;
+        const nm = groups.find((g) => g.rel === rel)?.name ?? rel;
+        return (
+          <button type="button" className="nsp-butler" onClick={() => { onButler(rel); close.current(); }}
+                  title="A Butler: it runs the work you give it as tasks, each in a session of its own"
+                  style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", height: 30, padding: "0 10px", margin: "0 0 4px", border: 0,
+                           borderRadius: "var(--f-rad-s, 0px)", background: "transparent", cursor: "pointer", fontFamily: "inherit",
+                           fontSize: "var(--t11)", fontWeight: 600, color: "var(--txm)", textAlign: "left" }}>
+            <ConciergeBell size={13} strokeWidth={2} aria-hidden style={{ flex: "none", color: "var(--acc)" }} />
+            <span style={clip}>New Butler in {nm}</span>
+          </button>
         );
       })()}
       <div style={{ height: 1, margin: "0 4px 2px", background: "var(--line, color-mix(in srgb, var(--acc) 14%, transparent))" }} />

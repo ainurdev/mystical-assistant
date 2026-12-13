@@ -7,7 +7,7 @@ import { itemDrag } from "../../lib/itemdrag";
 import { useMultiOn, useTreeWant } from "../../lib/multistore";
 import { ProjectTile } from "../ui/ProjectTile";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { BellRing, Folder, FolderTree, GitFork, Hand, History, Hourglass, Image as ImageIcon, ListFilter, PanelLeftOpen, Plus, Puzzle, Radar, Search, Server } from "lucide-react";
+import { BellRing, ConciergeBell, Folder, FolderTree, GitFork, Hand, History, Hourglass, Image as ImageIcon, ListFilter, PanelLeftOpen, Plus, Puzzle, Radar, Search, Server } from "lucide-react";
 import { machineName } from "../../lib/agents";
 import type { LucideIcon } from "lucide-react";
 import type { NewProjectBody, NewProjectNote, SessionBrief, SessionStatus } from "../../api";
@@ -70,6 +70,8 @@ interface Props {
   /** What a project head's hover says first: its folder on disk, and the machine when it isn't this one. */
   pathOf?: (rel: string) => string | null;
   onNewSession: (rel: string, node?: { node: string; always: boolean }) => void;
+  /** NEW BUTLER in a project (bridge/butler.py); absent while experimental features are off. */
+  onNewButler?: (rel: string) => void;
   /** NEW SESSION's DEVICE row (NewSessionPop). */
   devices?: (rel: string) => { id: string; label: string; offline?: boolean }[];
   deviceFor?: (rel: string) => string;
@@ -85,6 +87,8 @@ interface Props {
   workspace?: string;
   /** Ticket and merge sessions by their super session: off the list, folded under that row. */
   ticketKids?: Map<string, SessionBrief[]>;
+  /** ticketKids plus a Butler's task chats: what lifts a row's lane (lib/lanes.ts rowView). */
+  liftKids?: Map<string, SessionBrief[]>;
 }
 
 type Mode = "attention" | "projects" | "plugins" | "recent";
@@ -261,6 +265,20 @@ const ATTN: { k: LaneKey; c: string; say: (n: number) => string }[] = [
   { k: "work", c: "var(--ok)", say: (n) => `${n} running` },
 ];
 
+/** A Butler chat's 🛎, with the cards its tasks wait on when its board is already read (the open
+ *  Butler's, ButlerBoard): never a read of its own, so a long list costs nothing. */
+function ButlerMark({ id }: { id: string }) {
+  const board = useQuery({ ...main.butler({ session: id }), enabled: false, refetchInterval: false }).data;
+  const needs = board?.needs ?? 0;
+  return (
+    <span className="sess-butler" title={needs ? `Butler · ${needs} waiting on you` : "Butler: it runs your work as tasks"}
+          style={{ flex: "none", display: "inline-flex", alignItems: "center", gap: 3, color: needs ? "var(--ask, var(--warn))" : "var(--butler, var(--acc))",
+                   fontSize: "var(--t9)", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
+      <ConciergeBell size={11} strokeWidth={2.2} aria-label="Butler" />{needs ? needs : null}
+    </span>
+  );
+}
+
 function SessionRow({
   s, i, on, v, st, flag, wait, shots, branch, starred, showDot, showProj, detail, pulse, onStar, onAttach, tk, spunFrom, spins, lean,
 }: {
@@ -374,7 +392,7 @@ function SessionRow({
       onClick={onAttach}
       // Drag it onto the Main area to put it in a split there (lib/itemdrag); a press that doesn't move is the click.
       onPointerDown={(e) => itemDrag(e, { kind: "chat", id: s.id, parent: s.parent_session }, s.title || undefined)}
-      className="sessrow" data-on={showDot && on} data-one={one}
+      className="sessrow" data-on={showDot && on} data-one={one} data-butler={s.butler || undefined}
       onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
       data-ctx-type="session" data-ctx-id={s.id} data-ctx-label={s.title || "session"}
       title={job ? `${s.title || "untitled session"} · ${jobLabel(s.job).toLowerCase()}${target ? ` ${target}` : ""} · from Rivendell · ${v.t}`
@@ -416,6 +434,7 @@ function SessionRow({
                          fontWeight: on ? 600 : 500, color: on ? "var(--txb)" : "var(--txh)" }}>
             {s.title || "untitled session"}
           </span>
+          {s.butler && <ButlerMark id={s.id} />}
           {v.end && <span className="sess-end" data-end={v.end}>{v.end === "failed" ? "Failed" : "Stopped"}</span>}
         </span>
         {dev ? (
@@ -708,7 +727,7 @@ export function SessionsPanel(props: Props) {
   useTreeWant("sidebar", treeChats);
   const {
     sessions, groups, hidden, show, onShow, status, done, flags, stars, selectedSessionId, activeProject, booting,
-    onToggleStar, onSelectSession, onNewSession, onWorktreeSession, onCreateProject, folded: asRail, onUnfold, devices, deviceFor,
+    onToggleStar, onSelectSession, onNewSession, onNewButler, onWorktreeSession, onCreateProject, folded: asRail, onUnfold, devices, deviceFor,
     workspace = "", pathOf,
   } = props;
 
@@ -866,7 +885,7 @@ export function SessionsPanel(props: Props) {
   // 3 s after each write, so a terminal row lifted on it would bounce mid-turn.
   const ownBusy = (s: SessionBrief) => { const st = status.get(s.id); return st?.source === "bridge" && BUSY_NOW.includes(st.state); };
   // A super session is at work while one of its parts is: their sessions are off the list.
-  const busy = (s: SessionBrief) => ownBusy(s) || !!props.ticketKids?.get(s.id)?.some(ownBusy);
+  const busy = (s: SessionBrief) => ownBusy(s) || !!(props.liftKids ?? props.ticketKids)?.get(s.id)?.some(ownBusy);
   const rankOf = (s: SessionBrief): Rank => held?.get(s.id) ?? { busy: busy(s), asked: askedAt(s) };
   // The ranks on screen now, kept while the pointer is over the sidebar. A
   // session started since has none, so it ranks live: new ones still show.
@@ -887,7 +906,7 @@ export function SessionsPanel(props: Props) {
   const views = new Map<string, StateView>();
   const tkOf = new Map<string, TicketCount>();
   for (const s of sorted) {
-    const r = rowView(s, status, done, flags, props.ticketKids?.get(s.id));
+    const r = rowView(s, status, done, flags, (props.liftKids ?? props.ticketKids)?.get(s.id));
     views.set(s.id, r.v);
     if (r.tk) tkOf.set(s.id, r.tk);
   }
@@ -1112,7 +1131,7 @@ export function SessionsPanel(props: Props) {
     <NewSessionPop
       groups={groups} sessions={sessions} status={status} here={activeProject}
       mine={sessions.find((s) => s.id === selectedSessionId)} scoped={scoped}
-      onNew={onNewSession} onWorktree={onWorktreeSession} devices={devices} deviceFor={deviceFor}
+      onNew={onNewSession} onWorktree={onWorktreeSession} devices={devices} deviceFor={deviceFor} onButler={onNewButler}
       onNewProject={onCreateProject ? () => { setNsAt(null); setNpOpen(true); } : undefined} onClose={() => setNsAt(null)}
     />
   );

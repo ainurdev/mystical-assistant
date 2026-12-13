@@ -524,7 +524,7 @@ def test_session_brief_shape(monkeypatch):
     b = _session_brief(s)
     assert set(b) == {"id", "title", "project", "missing", "node", "created", "updated", "asked", "archived",
                       "origin", "cwd", "branch", "fallback_policy", "goal", "job", "device", "team",
-                      "spun_from", "lifecycle", "ended", "disabled_tools",
+                      "spun_from", "lifecycle", "ended", "disabled_tools", "butler",
                       "ctx_tokens", "ctx_window", "autocompact", "work_cwd",
                       "worktree", "model", "permission_mode",
                       "profile_id", "agent", "account", "effort", "style", "takes_style", "overrides", "slot"}

@@ -12,6 +12,8 @@
 // picks the dashboard keeps in HudSettings — the HEADER and the LAYOUT — set on
 // :root, where index.css (THE FAMILIES) reads them.
 
+import { butlerTone } from "./butlertone";
+
 // ---- COPIED FROM bridge/dashboard/web/src/lib/theme.ts ------------------------
 export type ThemeKey =
   | "aqua" | "green" | "amber" | "magenta" | "blueprint" | "void"
@@ -223,6 +225,7 @@ export const THEMES: ThemeDef[] = FAMILIES.flatMap((fam) => {
   const { rows, font, prad, fx } = FAMILY[fam];
   return rows.map(([key, name, feel, ground, roles]): ThemeDef => {
     const pal: Record<string, string> = { ...ground, ...roles, "accent-rgb": rgbTriplet(roles.acc) };
+    pal.butler = butlerTone(pal);   // a Butler chat's own colour, kept off acc and ask (lib/butlertone)
     return { key, fam, name, feel, sw: roles.acc, canvas: pal.canvas, font: font || HUD_FONT, prad, crt: fx, pal };
   });
 });

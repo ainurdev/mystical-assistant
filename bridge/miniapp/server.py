@@ -232,6 +232,21 @@ def _mirror_brief(s: dict) -> dict:
             "project": m["project"].get(node) or ""}
 
 
+def _butler_of(sid: str) -> "dict | None":
+    from bridge import butler
+    t = butler.task_of(sid)
+    if not t:
+        return None
+    b = store.get_session(t["butler"]) or {}
+    return {"butler": t["butler"], "title": b.get("title") or "Butler", "task": t["id"], "seq": t["seq"]}
+
+
+def _mirror_butler_of(s: dict) -> "dict | None":
+    mi = _node_run.meta(s).get("mirror")
+    bo = mi.get("butler_of") if isinstance(mi, dict) else None
+    return bo if isinstance(bo, dict) else None
+
+
 def _session_brief(s: dict, default_tools: "list | None" = None, gone=None) -> dict:
     # A list passes default_tools, read once: per session it was a SQLite connection each.
     # And its browser.gone, which looks at each project's folder once.
@@ -263,6 +278,13 @@ def _session_brief(s: dict, default_tools: "list | None" = None, gone=None) -> d
             # there, for the lists: grouped and named the way that machine does.
             **({"mirror": _mirror_brief(s)}
                if str(s.get("origin") or "").startswith("mirror:") else {}),
+            # A Butler chat (bridge/butler.py): the board shows above its transcript. A Butler's
+            # task carries its Butler, so its chat links back. Looked up for those only.
+            "butler": bool(s.get("butler")),
+            **({"butler_of": _butler_of(s["id"])} if s.get("origin") == "butler" else {}),
+            # Another machine's task chat (bridge/node_mirror.py): its Butler as that machine said.
+            **({"butler_of": _mirror_butler_of(s)} if str(s.get("origin") or "").startswith("mirror:")
+               and '"butler_of"' in str(s.get("node") or "") else {}),
             "created": s.get("created"), "updated": s["updated"], "archived": s["archived"],
             "asked": s.get("asked"),           # its last prompt's time; None before the first
             "origin": s.get("origin"), "cwd": cwd,
@@ -782,10 +804,20 @@ class Handler(BaseHTTPRequestHandler):
                    state.project_dir(chat_id))
         # The project's default profile, with no seeded mode (as the dashboard's).
         pid = profiles.project_default(project)
+        if body.get("butler"):
+            from bridge import butler
+            if (why := butler.refusal({"id": "", "origin": "miniapp"})):
+                return self._json({"error": why}, 400)
         s = store.create_session(chat_id, project, origin="miniapp", cwd=cwd,
                                  permission_mode=None if pid else config.NEW_SESSION_PERMISSION_MODE,
                                  profile_id=pid)
-        self._json({"session": _session_brief(_pre_title(s, body.get("title")))})
+        s = _pre_title(s, body.get("title"))
+        if body.get("butler"):   # a Butler chat (bridge/butler.py), picked on the new-chat screen
+            from bridge import butler
+            butler.elevate(s, by="you")
+            butler.placeholder(s)
+            s = store.get_session(s["id"]) or s
+        self._json({"session": _session_brief(s)})
 
     def _api_session_get(self, chat_id: int, rest: str, qs):
         sid = rest.split("/")[0]

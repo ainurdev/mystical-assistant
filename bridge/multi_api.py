@@ -167,6 +167,13 @@ def get(path: str, qs: dict, chat_id: int) -> "tuple[dict, int] | None":
             return _OFF
         s = _owned(chat_id, _one(qs, "session"))
         return (spinoffs.view(s["id"]), 200) if s else ({"error": "No such chat."}, 404)
+    if path == "butler":
+        # A Butler's board (bridge/butler.py). One on another machine (a mirror here) is
+        # asked there: that machine holds its tasks, so this one can restart and lose nothing.
+        if not experimental.enabled():
+            return _OFF
+        from bridge import butler
+        return butler.get(_owned(chat_id, _one(qs, "session")))
     if path == "saved-views":
         if not experimental.enabled():
             return _OFF
@@ -316,6 +323,11 @@ def post(path: str, body: dict, chat_id: int) -> "tuple[dict, int] | None":
             from bridge import workrefine
             return workrefine.api(path, body, root, chat, chat_id)
         return worklist.api(path, body, root, chat)
+    if path.startswith("butler/"):
+        if not experimental.enabled():
+            return _OFF
+        from bridge import butler
+        return butler.post(path, body, _owned(chat_id, str(body.get("session_id") or "")))
     if path.startswith("spinoffs/"):
         if not experimental.enabled():
             return _OFF

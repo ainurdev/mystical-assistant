@@ -27,7 +27,7 @@ import type {
   DashState, EnrichedSession, EnvSetting, FileContent, FlowSettings, GitBadge, GitCommit, GitLedger, GitStatus,
   GraphInstall, GraphState, GrepHit, HostStats, Integration, Lesson, McpInfo, MoveFile, MoveJob, MovePlan, MoveRead,
   NextBoard, Notice, NoticePrefs, Place, PluginsInfo, PrStatus, ProjectSettings, ProjectsListing, QueueSnapshot,
-  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, StartupState, TelegramHold,
+  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, ButlerBoard, StartupState, TelegramHold,
   StorageScan, TermList, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
 } from "../api.ts";
 import type { AgentDetail, Team } from "./agentteam.ts";
@@ -119,6 +119,9 @@ export const main = {
   worklist: read<unknown, { session: string; project: string }>("/local/worklist", { ms: 2500 }),
   // A chat's Spin-off cards: polled only while a row is on its way (a clone, a chain's wait); a tap re-reads it.
   spinoffs: read<{ cards: SpinCard[]; here: string }, { session: string }>("/local/spinoffs", { ms: 5000 }),
+  // A Butler's board (ButlerBoard): about every 4 s while its chat is shown. No SSE carries its
+  // pubsub topic (butler:<id>) to the page, so it polls; a move on the board re-reads it.
+  butler: read<ButlerBoard, { session: string }>("/local/butler", { ms: 4000 }),
   commands: read<{ commands: SlashCommand[] }, { project?: string }>("/local/commands"),
   accounts: read<AccountsInfo, { fresh?: number }>("/local/accounts", { ms: 60000 }),
   // Nodes (lib/nodes): this machine and the ones it paired with, every node's projects, and a
@@ -362,6 +365,7 @@ export const CHANGES: Record<string, string[]> = {
   "/local/roots/remove": [main.projects.route],
   "/local/worklist/*": [main.worklist.route],
   "/local/spinoffs/*": [main.spinoffs.route, main.worklist.route],
+  "/local/butler/*": [main.butler.route, main.sessions.route],
   "/local/graph/*": [code.graphState.route, settings.graphInstall.route],
   "/local/git/*": GIT,
   "/local/git/checkout": FILES,

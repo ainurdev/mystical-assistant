@@ -98,7 +98,13 @@ export function rowView(
   if (!kids?.length) return { v };
   const kv = kids.map((k) => resolve(status.get(k.id), false, flags.get(k.id)));
   const asks = kv.filter((x) => x.lane === "ask").length;
-  if (asks && v.lane !== "ask") v = { ...SV.asking, t: `${asks} part${asks === 1 ? "" : "s"} asking you` };
-  else if (v.lane !== "ask" && v.lane !== "work" && kv.some((x) => x.lane === "work")) v = { ...SV.working, t: "its parts are working" };
+  // A Butler's tasks lift its row the same way: it rests by design, they do the work.
+  const part = s.butler ? "task" : "part";
+  if (asks && v.lane !== "ask") v = { ...SV.asking, t: `${asks} ${part}${asks === 1 ? "" : "s"} asking you` };
+  else if (v.lane !== "ask" && v.lane !== "work") {
+    const working = kv.filter((x) => x.lane === "work" || x.lane === "watch" || (s.butler && x.lane === "wait")).length;
+    if (working) v = { ...SV.working, t: s.butler ? `${working} task${working === 1 ? "" : "s"} working` : "its parts are working" };
+  }
+  if (s.butler) return { v };   // its board counts its tasks; the row carries no parts tag
   return { v, tk: { asks, done: s.tickets?.done ?? 0, total: s.tickets?.total ?? kids.length } };
 }

@@ -4,7 +4,7 @@ import { lazyRouteComponent, useRouter, useRouterState } from "@tanstack/react-r
 import { pathOf, placeOf, type Place } from "./lib/routes";
 import { closePopup, extrasNow, hashSearch, openPopup, setExtras } from "./lib/nav";
 import { code, main, queryClient, rail, reread, runningHints, settings as setq } from "./lib/queries";
-import { defaultNode, deviceChoices, mergeProjects, remoteKey, splitRemoteKey, type NodesInfo } from "./lib/nodes";
+import { defaultNode, deviceChoices, holds, mergeProjects, remoteKey, splitRemoteKey, type NodesInfo } from "./lib/nodes";
 import { isRemoteProject, setChatRoute } from "./lib/machine";
 import { BookOpen, Timer, Palette, LayoutGrid,
   Activity, FolderTree, Gauge, GitBranch, GitFork, GraduationCap, House, Scale, Users,
@@ -111,6 +111,7 @@ import { ALL, HERE, keyOfNode, keyThere, scoped, scopedSessions, scopeNode, setN
 import { NodeScopeRow } from "./components/hud/NodeScopeRow";
 import { WorkspaceButton, type WsNews } from "./components/hud/WorkspaceButton";
 import { TicketMapCard } from "./components/hud/TicketMap";
+import { ButlerBoard } from "./components/ButlerBoard";
 import { chatToMarkdown } from "./lib/chatmd";
 import { ChatImagesScope } from "./lib/chatimages";
 import { distinctDirs, fileRefCandidates, resolveFileRef } from "./lib/filepath";
@@ -1654,7 +1655,7 @@ export function App() {
   // key merged into (the sidebar on a node lists that node's keys, lib/nodescope).
   const rowOf = (key: string) => mergedProjects.find((p) => p.key === key) ?? (() => {
     const r = splitRemoteKey(key);
-    return r ? mergedProjects.find((p) => p.on[r.node] === r.rel) : undefined;
+    return r ? mergedProjects.find((p) => holds(p, r.node, r.rel)) : undefined;
   })();
   // Every node's project names and marks, under this machine's keys for them (lib/surfaces):
   // a project only a node has reads the way that node names it, with its logo.
@@ -1674,7 +1675,7 @@ export function App() {
   const onNode = scopeNode(scope);
   const nodeInfo = onNode ? nodeProjectsQ.data?.nodes?.[onNode] : undefined;
   // Where a node's project merged on ALL: this machine's key for it, else the first node's.
-  const mergedKey = useCallback((node: string, rel: string) => mergedProjects.find((p) => p.on[node] === rel)?.key ?? null, [mergedProjects]);
+  const mergedKey = useCallback((node: string, rel: string) => mergedProjects.find((p) => holds(p, node, rel))?.key ?? null, [mergedProjects]);
 
   const sessionsQ = useQuery(main.sessions());
   useEffect(() => {
@@ -2996,7 +2997,7 @@ export function App() {
   /** A new session in `project` (the new session's id, or null when it couldn't be made).
    *  `cwd` names the checkout outright: BRANCHES' detached one has no branch to name it by. */
   async function newSession(project: string, draft?: string, branch?: string, title?: string, cwd?: string,
-                            node?: { node: string; always: boolean }): Promise<string | null> {
+                            node?: { node: string; always: boolean }, butler?: boolean): Promise<string | null> {
     openBlank(project);
     try {
       // A node's own key (the sidebar on that node) for a project this machine has too: the
@@ -3012,12 +3013,25 @@ export function App() {
         if (info.self) queryClient.setQueryData(main.nodes().queryKey, info);
       }
       const { session } = await api.createSession(project, cwd, title, branch,
-        node ? { node: node.node, node_project: row?.on[node.node] } : undefined);
+        node ? { node: node.node, node_project: row?.on[node.node] } : undefined, butler);
       setSessions((prev) => [session, ...prev]);
       if (draft) setDrafts((d) => ({ ...d, [session.id]: draft }));
       openSession(session.id, true);
       return session.id;
     } catch { setLoadingSession(false); return null; }
+  }
+
+  /** Make a chat the Butler, or have it step down (bridge/butler.py). The lists re-read on it (lib/queries
+   *  CHANGES); the open chat's brief is patched now so its board comes or goes at once. A bridge from
+   *  before the route 404s: say to restart it. */
+  async function butlerSwitch(id: string, on: boolean) {
+    try {
+      await (on ? api.butlerElevate(id) : api.butlerStepDown(id));
+      setSessions((prev) => prev.map((x) => (x.id === id ? { ...x, butler: on } : x)));
+    } catch (e) {
+      const m = (e as Error).message;
+      notify("error", /^(HTTP 404|not found)$/i.test(m) ? "Restart the bridge (⟳) to use the Butler." : m);
+    }
   }
 
   /** A push button's HANDLE IN A NEW SESSION: a session on the branch that
@@ -3404,6 +3418,15 @@ export function App() {
     for (const s of sessions) if (s.ticket_of) m.set(s.ticket_of, [...(m.get(s.ticket_of) ?? []), s]);
     return m;
   }, [sessions]);
+  // A Butler's task chats: they lift its row (working, needs you) though they list on their own.
+  const liftKids = useMemo(() => {
+    const m = new Map(ticketKids);
+    for (const s of sessions) {
+      const b = s.butler_of?.butler;
+      if (b && !s.ticket_of) m.set(b, [...(m.get(b) ?? []), s]);
+    }
+    return m;
+  }, [sessions, ticketKids]);
 
   // HIDE keeps a project out of the sidebar. SessionsPanel drops its sessions
   // itself, as PLUGINS still lists the runs of a hidden folder or group.
@@ -3971,6 +3994,8 @@ export function App() {
         await loadSessions();
       },
     },
+    butler: multiOn && !selected.parent_session && !selected.ticket_of && !selected.butler_of && !isJob(selected)
+      && !isReadOnly(selected.origin) ? { on: !!selected.butler, onPick: (on) => butlerSwitch(selected.id, on) } : undefined,
     tasks: multiOn ? {
       items: ((workQ.data as { items?: LaunchTask[] } | undefined)?.items ?? []),
       onDraft: (text) => feed([text]),
@@ -3990,7 +4015,7 @@ export function App() {
   // What a Tab shows of its session without opening it (TabStrip): its state by
   // the sidebar row's rule, and its model and mode as the composer would pick
   // them (runPicks: its own, else its Profile's, else this device's).
-  const tabView = (s: SessionBrief) => rowView(s, statusMap, doneIds, promptFlags, ticketKids.get(s.id)).v;
+  const tabView = (s: SessionBrief) => rowView(s, statusMap, doneIds, promptFlags, liftKids.get(s.id)).v;
   const tabPicks = (s: SessionBrief) => {
     if (s.agent && s.agent !== "claude") return { model: s.model || agentLabel(s.agent), perm: s.permission_mode || "" };
     const r = runPicks(s, { model: settings.model, perm: settings.perm, effort: settings.effort },
@@ -4205,6 +4230,13 @@ export function App() {
       if (!readOnly) items.push({ icon: "✎", label: "Rename session…",
         hint: "your own name for it",
         onClick: () => void renameSession(ctxMenu.id, s?.title ?? "") });
+      // A Butler (bridge/butler.py): any top-level chat of yours can become one, and step down. Not a
+      // helper, a Part or a Butler's own task: those answer to another chat already.
+      if (multiOn && s && !readOnly && !onAgent && !s.parent_session && !s.ticket_of && !s.butler_of && !isJob(s))
+        items.push(s.butler
+          ? { icon: "🛎", label: "Stop being the Butler", hint: "its tasks keep running", onClick: () => void butlerSwitch(s.id, false) }
+          : { icon: "🛎", label: "Make this chat the Butler", hint: "it runs your work as tasks, in sessions of their own",
+              onClick: () => void butlerSwitch(s.id, true) });
       // TEAM (bridge/team.py): who's on first, an away teammate's waits for them.
       if (!readOnly && s && teammates.length) {
         const on = teammates.filter((t) => t.online).length;
@@ -4316,6 +4348,9 @@ export function App() {
       }
       items.push({ icon: "◉", label: "Select as active", onClick: () => void selectProject(ctxMenu.id) });
       items.push({ icon: "+", label: "New session here", onClick: () => void newSession(ctxMenu.id) });
+      // A Butler (bridge/butler.py): a chat that runs the work you give it in sessions of their own.
+      if (multiOn) items.push({ icon: "🛎", label: "New Butler here", hint: "a chat that runs your work as tasks",
+        onClick: () => void newSession(ctxMenu.id, undefined, undefined, undefined, undefined, undefined, true) });
       // SETTINGS ▸ Projects' sidebar switch, flipped from here; the pill says where it flips back.
       if (!hiddenProjects[ctxMenu.id])
         items.push({ icon: "⊖", label: "Hide project", hint: "from the sidebar", onClick: () => {
@@ -4431,7 +4466,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctxMenu, nativeCtx, sessions, turns, stars, analyzeProject, activeProject, selected, relocTargets, ai, plugins, hiddenProjects,
       settings.rightHidden, settings.rightOrder, settings.rightStart, settings.railNames, settings.railReadouts, settings.railRules,
-      settings.rightTab, railKeys, stripTabs, tabFor]);
+      settings.rightTab, railKeys, stripTabs, tabFor, multiOn]);
 
   /** Your own name for a session. */
   async function renameSession(id: string, current: string) {
@@ -4673,7 +4708,7 @@ export function App() {
                     : <WorkspaceButton news={wsNews} onManage={() => showSettings("workspaces")} />} />
                 <SessionsPanel
                   folded={!settings.leftOpen} onUnfold={() => patchSettings({ leftOpen: true })} workspace={onNode ? `${onNode}:${ws.cur}` : ws.cur}
-                  sessions={sidebarSessions} ticketKids={ticketKids} groups={visibleGroups} hidden={hiddenAll} status={statusMap} done={doneIds}
+                  sessions={sidebarSessions} ticketKids={ticketKids} liftKids={liftKids} groups={visibleGroups} hidden={hiddenAll} status={statusMap} done={doneIds}
                   show={showKinds} onShow={setShowKinds}
                   flags={promptFlags} stars={stars}
                   selectedSessionId={sessionId} booting={!booted}
@@ -4683,6 +4718,7 @@ export function App() {
                   onSelectSession={(s) => void selectSession(s)}
                   onAnalyze={(rel) => openAnalyze(rel)}
                   onNewSession={(rel, node) => void newSession(rel, undefined, undefined, undefined, undefined, node)}
+                  onNewButler={multiOn ? (rel) => void newSession(rel, undefined, undefined, undefined, undefined, undefined, true) : undefined}
                   devices={pairedNodes.length ? devicesFor : undefined} deviceFor={pairedNodes.length ? deviceFor : undefined}
                   onWorktreeSession={(rel, branch, create, parent) => void worktreeSession(rel, branch, create, parent)}
                   // On another machine's list it is made on that machine, its chat running there.
@@ -4696,6 +4732,8 @@ export function App() {
               {/* data-pane hides the chat under an item; in a split the chat stands in its own pane
                   (--sx…--sh, from the layout) or, when it isn't one of the panes, is hidden too. */}
               <div className="mainarea" data-look={settings.strip}
+                // A Butler chat wears its own colour (theme --butler, lib/butlertone; butler.css).
+                data-butler={multiOn && selected?.butler && !openHelper ? "" : undefined}
                 data-pane={(tree ? !chatPlace : !!paneId) ? "" : undefined} data-split={tree ? "" : undefined}
                 style={chatPlace ? { "--sx": `${chatPlace.left}px`, "--sy": chatPlace.top, "--sw": `${chatPlace.width}px`, "--sh": `${chatPlace.height}px` } as CSSProperties : undefined}
                 // In a split, a press in the chat's own pane makes it the one you're working in (a file or
@@ -4803,6 +4841,8 @@ export function App() {
                       />
                     ) : (
                     <>
+                    {/* A Butler chat's board: its tasks, their steps and the cards they wait on (components/ButlerBoard). */}
+                    {multiOn && sessionId && selected?.butler && <ButlerBoard key={`butler:${sessionId}`} session={sessionId} />}
                     {sessionId && <TicketMapCard key={sessionId} sessionId={selected?.ticket_of ?? sessionId} except={selected?.ticket_of ? sessionId : undefined} status={statusMap} onOpenSession={(id) => openSession(id)} />}
                     {/* A chat whose work is on another machine: that work, brought here to try (bridge/node_sync.py). */}
                     {selected?.node && selected.node_project && (

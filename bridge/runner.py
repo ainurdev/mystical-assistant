@@ -42,13 +42,19 @@ from bridge.telegram import panel_kb, send
 # Journaling: persist + publish run events OFF the hot stdout loop
 # ---------------------------------------------------------------------------
 
-_journal_q: "queue.Queue[tuple[str, str, dict]]" = queue.Queue()
+_journal_q: "queue.Queue[tuple]" = queue.Queue()
 _journal_thread: threading.Thread | None = None
 _journal_lock = threading.Lock()
 
 
-def _journal_one(item: tuple[str, str, dict]) -> None:
+def _journal_one(item: tuple) -> None:
     session_id, turn_id, ev = item
+    if session_id is None:                       # journal_then's callback
+        try:
+            ev()
+        except Exception as e:  # noqa: BLE001
+            print(f"[journal] callback failed: {e!r}", file=sys.stderr)
+        return
     try:
         seq = store.append_event(session_id, turn_id, ev)
         pubsub.publish(f"session:{session_id}", {**ev, "seq": seq})
@@ -67,6 +73,13 @@ def _ensure_journal_thread() -> None:
         if _journal_thread is None:
             _journal_thread = threading.Thread(target=_journal_worker, daemon=True)
             _journal_thread.start()
+
+
+def journal_then(fn) -> None:
+    """Run `fn` on the journal thread once every event queued before it is written:
+    a remote turn's cursor (bridge/node_run.py) is saved only past events that are in
+    the store, so a reattach after a restart neither skips nor repeats any."""
+    _journal_q.put((None, None, fn))
 
 
 def _drain_journal() -> None:
@@ -277,7 +290,7 @@ _SESSION_DENIED = ("Workflow", "ReportFindings")
 
 
 def _compose_system_prompt(graph: str = "", rivendell: str = "", paths_pack: str = "",
-                           chrome: bool = False) -> str:
+                           chrome: bool = False, butler: bool = False) -> str:
     """ASK prompt + the dev-log and push notes (+ the Rivendell note for a
     session that gets it), then the nightly digest.
 
@@ -293,6 +306,11 @@ def _compose_system_prompt(graph: str = "", rivendell: str = "", paths_pack: str
                          _CHROME_NOTE if chrome else "",
                          _GRILL_NOTE if aifeatures.enabled("grillcards") else "",
                          rivendell, paths_pack, graph.strip()) if p]
+    if butler:
+        # bridge/butler.py: a chat that manages the others. Its own line, last, so the
+        # rest of the prompt stays byte-identical to an ordinary chat's up to it.
+        from bridge import butler as _butler
+        parts.append(_butler.NOTE)
     return "\n\n".join(parts)
 
 
@@ -808,7 +826,7 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
               rule_hooks: "dict | None" = None, policy_denied: "list | None" = None,
               computer: "str | None" = None, policy_on: tuple = (),
               run_mcp: "dict | None" = None, git_level: "tuple | None" = None,
-              locked: bool = False) -> list[str]:
+              locked: bool = False, butler: bool = False) -> list[str]:
     """Build the `claude` argv.
 
     locked (start_streaming_job's locked) keeps the tools but drops everything a
@@ -916,7 +934,7 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
     rv_note = (_rivendell_note_for(chat_id, claude_session_id, cwd)
                if interactive and claude_session_id and not bare else "")
     pp = paths.pack_for(claude_session_id) if interactive and claude_session_id and not bare else ""
-    cmd += ["--append-system-prompt", _compose_system_prompt(graph, rv_note, pp, chrome)]
+    cmd += ["--append-system-prompt", _compose_system_prompt(graph, rv_note, pp, chrome, butler=butler)]
     hooks = {}
     if interactive and not bare:
         # bridge/askhook.py: options offered in prose go back once to be asked
@@ -2045,7 +2063,15 @@ def _session_label(session_id: str | None) -> str:
         return "your session"
     title = sess.get("title") or sess["id"][:8]
     proj = sess.get("project")
-    return f"{title}{f' · {proj}' if proj else ''}"
+    label = f"{title}{f' · {proj}' if proj else ''}"
+    if sess.get("origin") == "butler":
+        # A Butler's task (bridge/butler.py): say whose, so a card's ping names both.
+        from bridge import butler  # local: butler reaches runner lazily
+        t = butler.task_of(session_id)
+        b = store.get_session(t["butler"]) if t else None
+        if t and b:
+            label += f" · task #{t['seq']} of {b.get('title') or 'Butler'}"
+    return label
 
 
 def _session_kb(chat_id: int | None, session_id: str | None,
@@ -2075,8 +2101,9 @@ def notify_awaiting(chat_id: int | None, session_id: str | None, kind: str,
     `body` is what it asks — the command, or the question — for the bell, and
     `request_id` the card it belongs to, so a button answers that card only."""
     what = "has a question" if kind == "question" else "needs your approval"
-    from bridge import spinoff_follow     # lazy: runner<->* cycle
+    from bridge import butler, spinoff_follow     # lazy: runner<->* cycle
     spinoff_follow.asked(session_id, body)   # a spin-off's Ask: the chat it came from hears
+    butler.asked(session_id, kind, body)     # a Butler's task: its board shows the card, the Butler hears
     job = get_job(job_id) if job_id else None
     who = "Claude"
     if experimental.enabled() and session_id:
@@ -2393,11 +2420,12 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
     sess = store.get_session(sid)
     if not sess or not sess.get("claude_session_id"):
         return False                              # died before init — nothing to resume
+    slot, runtime = profiles.resume_login(sess, job.account_slot, job.runtime)
     try:
         job2 = start_streaming_job(
             job.chat_id, ECHO_NUDGE if echoed else TIMEOUT_NUDGE if job.timed_out else RESUME_NUDGE, [],
             project=cwd, session_id=sid, model=model, effort=effort, style=job.style,
-            account_slot=job.account_slot, runtime=job.runtime, sent_by="mystical:resume",
+            account_slot=slot, runtime=runtime, sent_by="mystical:resume",
             sent_why="the turn stopped on a repeated system reminder" if echoed
             else "the turn went silent and the watchdog restarted it" if job.timed_out
             else "an error cut the turn off")
@@ -2534,10 +2562,11 @@ def resume_after_login(slot: "int | None") -> bool:
     sess = store.get_session(e["sid"])
     if not sess or not sess.get("claude_session_id"):
         return False                              # died before init — nothing to resume
+    on, _ = profiles.resume_login(sess, e["slot"])
     try:
         job = start_streaming_job(e["chat_id"], AUTH_NUDGE, [], project=e["cwd"],
                                   session_id=e["sid"], model=e["model"],
-                                  effort=e["effort"], account_slot=e["slot"],
+                                  effort=e["effort"], account_slot=on,
                                   sent_by="mystical:resume", sent_why="you signed in again")
     except Exception as ex:  # noqa: BLE001
         print(f"[reauth] resume failed for {e['sid']}: {ex}", file=sys.stderr)
@@ -3730,6 +3759,13 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             denied = [r for r in denied if tool_policy.lookup(
                 "tool", r, "claude", sess_row.get("project"), sess_row)[0] is not True]
         git_level = None if job.skip_pack or job.locked else _git_level_of(job.store_session_id)
+        # A Butler chat (bridge/butler.py) manages the others: no editing tools, and its note.
+        from bridge import butler as _butler  # local: butler reaches runner lazily
+        is_butler = bool(job.store_session_id) and not (job.skip_pack or job.locked) \
+            and _butler.is_butler_id(job.store_session_id)
+        if is_butler:
+            denied = [*(denied if denied is not None else store.default_disabled_tools()),
+                      *[t for t in _butler.DENIED if t not in (denied or [])]]
         cmd = _base_cmd(full_prompt, job.chat_id, stream=True, interactive=True,
                         model=model, effort=effort, permission_mode=permission_mode,
                         claude_session_id=job.resume_id, cwd=cwd,
@@ -3738,7 +3774,7 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                         if job.store_session_id else None,
                         skip_pack=job.skip_pack, gateway=gateway_def, rule_hooks=rule_hooks,
                         policy_denied=policy_denied, computer=_computer_session(job), policy_on=policy_on,
-                        run_mcp=job.mcp_servers, git_level=git_level, locked=job.locked)
+                        run_mcp=job.mcp_servers, git_level=git_level, locked=job.locked, butler=is_butler)
         if "--mcp-config" in cmd:
             # Its file holds tokens (see _mcp_config); it goes with the child.
             mcp_dir = os.path.dirname(cmd[cmd.index("--mcp-config") + 1])
@@ -3953,6 +3989,8 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
         if not restart_killed:
             from bridge import spinoff_follow  # local import: runner<->* cycle
             spinoff_follow.turn_ended(job, resumed)   # a spin-off that stopped: its source chat hears
+            from bridge import butler  # local import: runner<->* cycle
+            butler.turn_ended(job, resumed)           # a Butler's task that stopped: its Butler hears
         if not job.interrupted and job.status == "done" and job.store_session_id:
             _graph_refresh_after_turn(job.chat_id, cwd)
         if not job.interrupted and not resumed and not restart_killed:
@@ -4140,10 +4178,13 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
             # This chat's turns run on a paired node: the node runs it, this machine
             # keeps the chat (bridge/node_run.py). The slot is node_run's from here.
             # Not boot recovery's resume of a turn cut here: that turn was this machine's.
+            # What the pickers here show, profile knobs included (node_run.shown_knobs):
+            # the row's own columns alone left a profile's mode and model behind.
+            shown = node_run.shown_knobs(session)
             return node_run.start(
                 chat_id, session, prompt, image_paths, job_id=job_id,
-                model=model or session.get("model"), effort=effort or session.get("effort"),
-                permission_mode=permission_mode or session.get("permission_mode"),
+                model=model or shown["model"], effort=effort or shown["effort"],
+                permission_mode=permission_mode or shown["permission_mode"],
                 sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack or locked)
         session, cwd, perm = _finalize_run_context(
             session, project_dir, permission_mode="dontAsk" if locked else permission_mode, origin=origin)

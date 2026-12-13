@@ -1,0 +1,167 @@
+/* ── The Butler's board (components/ButlerBoard; bridge/butler.py): above the prompt box of a Butler chat,
+   where the Parts card stands (.tm-card), and built from the Spin-off card's parts (.so-*): a row per task,
+   a segmented bar per plan. Amber (--ask) is for what waits on you and nothing else. */
+.bb { container-type: inline-size; margin: 0 18px 10px; border: 1px solid var(--line2, var(--border)); border-radius: var(--f-rad, 12px);
+  background: color-mix(in srgb, var(--panel2) 92%, var(--canvas, var(--panel))); display: flex; flex-direction: column; flex: 0 1 auto;
+  min-height: 42px; overflow: hidden; font-family: var(--ui-font, inherit); }
+/* The chat header floats over the transcript's top 78px: with a board in the column the transcript keeps that much, and the
+   board's body scrolls instead (the same rule as the Parts card's, index.css [data-tmcard]). */
+[data-ctx-type="terminal"][data-bbcard] > .swapwrap { min-height: 78px !important; }
+[data-tklive] .bb { display: none; }
+
+.bb-h { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 8px 4px 14px; flex: none; min-width: 0; }
+.bb[data-folded] .bb-h { min-height: 40px; }
+.bb-ic { color: var(--butler, var(--acc)); flex: none; }
+.bb-k { font-size: var(--t9); font-weight: 800; letter-spacing: .14em; color: var(--butler, var(--acc)); flex: none; }
+.bb .bb-badge { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--ask, var(--warn)) 16%, transparent); border: 1px solid color-mix(in srgb, var(--ask, var(--warn)) 55%, transparent);
+  color: var(--ask, var(--warn)); font-size: var(--t105, 11px); font-weight: 700; cursor: pointer; font-variant-numeric: tabular-nums; }
+.bb-facts { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txl); font-size: var(--t115, 12px); }
+.bb-note { min-width: 0; color: var(--txm); font-size: var(--t115, 12px); }
+.bb-busy { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--txm); font-size: var(--t105, 11px); }
+.bb-busy i { width: 6px; height: 6px; border-radius: 50%; background: var(--acc); animation: bb-pulse 1.6s ease-in-out infinite; }
+.bb-off { flex: none; padding: 1px 7px; border: 1px solid color-mix(in srgb, var(--err) 50%, transparent); border-radius: 999px; color: var(--err); font-size: var(--t105, 11px); }
+.bb-sp { flex: 1; }
+.bb .bb-fold { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--txl); cursor: pointer; }
+.bb .bb-fold:hover { color: var(--txh); background: color-mix(in srgb, var(--txh) 5%, transparent); }
+
+.bb-body { border-top: 1px solid var(--border); max-height: min(42vh, 500px); overflow-y: auto; overscroll-behavior: contain; padding-bottom: 4px; }
+.bb-empty { margin: 0; padding: 12px 14px; color: var(--txl); font-size: var(--t12); line-height: 1.55; }
+.bb-err { margin: 6px 14px; color: var(--err); font-size: var(--t115, 12px); }
+
+.bb-g + .bb-g { border-top: 1px solid var(--border); }
+.bb-gh { display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 4px 10px 0 14px; }
+.bb .bb-gt { all: unset; display: inline-flex; align-items: center; gap: 6px; color: var(--txl); font-size: var(--t9); font-weight: 800; letter-spacing: .14em; }
+.bb button.bb-gt { cursor: pointer; }
+.bb button.bb-gt:hover { color: var(--txh); }
+.bb-g[data-g="needs"] .bb-gt { color: var(--ask, var(--warn)); }
+.bb-gn { letter-spacing: 0; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--txm); }
+.bb-gx { margin-left: auto; color: var(--txd); font-size: var(--t105, 11px); }
+.bb .bb-act.bb-clear { margin-left: auto; height: 22px; padding: 0 8px; }
+
+.bb-task { position: relative; }
+.bb .bb-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 5px 12px 3px 14px; cursor: pointer; min-width: 0; }
+.bb .bb-row:hover { background: color-mix(in srgb, var(--acc) 4%, transparent); }
+.bb-glyph { flex: none; display: grid; place-items: center; width: 16px; color: var(--txl); }
+.bb-task[data-look="needs"] .bb-glyph { color: var(--ask, var(--warn)); }
+.bb-task[data-look="working"] .bb-glyph { color: var(--acc); }
+.bb-task[data-look="waiting"] .bb-glyph, .bb-task[data-look="parked"] .bb-glyph { color: var(--info, var(--acc)); }
+.bb-task[data-look="stalled"] .bb-glyph { color: var(--warn); }
+.bb-task[data-look="done"] .bb-glyph { color: var(--ok); }
+.bb-task[data-look="failed"] .bb-glyph { color: var(--err); }
+.bb-seq { flex: none; color: var(--txm); font-family: var(--mono); font-size: var(--t115, 12px); font-weight: 700; font-variant-numeric: tabular-nums; }
+.bb-t { flex: 0 1 auto; min-width: 8ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txh); font-size: var(--t13); font-weight: 600; }
+.bb-task[data-look="done"] .bb-t, .bb-task[data-look="cancelled"] .bb-t { color: var(--txm); font-weight: 500; }
+.bb-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 18ch; height: 20px; padding: 0 7px 0 3px; border: 1px solid var(--border); border-radius: 999px;
+  color: var(--txm); font-size: var(--t105, 11px); white-space: nowrap; }
+.bb-chip span { overflow: hidden; text-overflow: ellipsis; }
+.bb-chip .ptile { margin-right: 0; transform: scale(.8); }
+.bb-node { padding-left: 6px; color: var(--info, var(--txm)); }
+.bb-lbl { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txl); font-size: var(--t115, 12px); }
+.bb-task[data-look="needs"] .bb-lbl { color: var(--ask, var(--warn)); }
+.bb-task[data-look="stalled"] .bb-lbl { color: var(--warn); }
+.bb-task[data-look="failed"] .bb-lbl { color: var(--err); }
+.bb-pw { flex: none; color: var(--txm); font-family: var(--mono); font-size: var(--t105, 11px); font-variant-numeric: tabular-nums; }
+.bb-cv { flex: none; color: var(--txd); transition: transform .16s ease; }
+.bb-task[data-open] .bb-cv { transform: rotate(180deg); }
+
+/* A plan: one segment per step, the step in progress breathing. No plan while working: a thin bar sweeping. */
+.bb-bar { display: flex; gap: 3px; height: 4px; margin: 0 14px 6px 38px; }
+.bb-bar i { flex: 1; min-width: 4px; border-radius: 2px; background: color-mix(in srgb, var(--txl) 22%, transparent); }
+.bb-bar i[data-s="completed"] { background: var(--acc); }
+.bb-bar i[data-s="skipped"] { background: color-mix(in srgb, var(--acc) 35%, transparent); }
+.bb-bar i[data-s="in_progress"] { background: var(--acc); animation: bb-pulse 1.4s ease-in-out infinite; }
+.bb-task[data-look="done"] .bb-bar i[data-s="completed"] { background: var(--ok); }
+.bb-busybar { height: 2px; position: relative; overflow: hidden; border-radius: 1px; background: color-mix(in srgb, var(--txl) 16%, transparent); }
+.bb-busybar i { position: absolute; top: 0; bottom: 0; left: 0; width: 30%; flex: none; background: var(--acc); animation: bb-sweep 1.6s ease-in-out infinite; will-change: transform; }
+
+/* A row opened: its steps, its work and its actions, under the title's left edge. */
+.bb-det { display: flex; flex-direction: column; gap: 8px; padding: 2px 14px 12px 38px; font-size: var(--t12); }
+.bb-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.bb-steps > li { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 7px; align-items: baseline; }
+.bb-si { display: grid; place-items: center; height: 16px; color: var(--txl); align-self: start; }
+.bb-steps li[data-s="completed"] > .bb-si { color: var(--ok); }
+.bb-steps li[data-s="in_progress"] > .bb-si { color: var(--acc); }
+.bb-steps li[data-s="skipped"] > .bb-si { color: var(--txd); }
+.bb-st { color: var(--txh); line-height: 16px; overflow-wrap: anywhere; }
+.bb-steps li[data-s="completed"] > .bb-st { color: var(--txm); }
+.bb-steps li[data-s="skipped"] > .bb-st { color: var(--txd); text-decoration: line-through; }
+.bb-steps li[data-s="in_progress"] > .bb-st { color: var(--txb); font-weight: 600; }
+.bb-sn { grid-column: 2; color: var(--txl); font-size: var(--t115, 12px); line-height: 1.45; }
+.bb-sub { grid-column: 2; margin-top: 3px; }
+.bb-facts2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: var(--txm); font-size: var(--t115, 12px); }
+.bb-facts2 > * { display: inline-flex; align-items: center; gap: 5px; }
+.bb-mono { font-family: var(--mono); color: var(--purple-d, var(--txm)); }
+.bb-mono svg { color: var(--purple-g, currentColor); }
+.bb-dim { color: var(--txl); font-family: var(--ui-font, inherit); }
+.bb-warn { color: var(--err); font-family: var(--ui-font, inherit); }
+.bb .bb-pr { color: var(--txm); text-decoration: none; }
+.bb .bb-pr:hover { color: var(--txh); text-decoration: underline; }
+.bb .bb-pr[data-checks="fail"] { color: var(--err); }
+.bb .bb-pr[data-checks="ok"] { color: var(--ok); }
+.bb .bb-pr[data-checks="run"] { color: var(--ask, var(--warn)); }
+.bb-line { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txl); font-size: var(--t115, 12px); }
+.bb-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bb .bb-act { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px;
+  color: var(--txm); font-size: var(--t115, 12px); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.bb .bb-act:hover { border-color: var(--border-bright); color: var(--txh); }
+.bb .bb-act[data-danger]:hover { border-color: color-mix(in srgb, var(--err) 60%, transparent); color: var(--err); }
+.bb .bb-act[data-pri] { background: var(--acc); border-color: var(--acc); color: var(--acc-on, #fff); }
+.bb .bb-act:disabled { opacity: .45; cursor: default; }
+.bb-tell { display: flex; gap: 6px; }
+.bb-tell input { flex: 1; min-width: 0; height: 28px; padding: 0 10px; box-sizing: border-box; border: 1px solid var(--border-bright); border-radius: 7px; outline: none;
+  background: var(--panel3, transparent); color: var(--txb); font: inherit; font-size: var(--t12); }
+.bb-tell input:focus { border-color: var(--acc); }
+
+/* Needs you: the task's row, then each card under a line naming the session it came from. */
+.bb-need { padding-bottom: 6px; }
+.bb-card { margin: 2px 14px 8px 38px; }
+.bb-ch { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 5px; color: var(--txl); font-size: var(--t115, 12px); }
+.bb-ch .bb-t { font-size: var(--t115, 12px); }
+.bb .bb-link { all: unset; display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--acc);
+  text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--acc) 45%, transparent); cursor: pointer; }
+.bb-cw { flex: none; color: var(--ask, var(--warn)); }
+.bb-card .chatcard { margin: 0; }
+
+.bb :is(.bb-row, .bb-act, .bb-link, .bb-fold, .bb-badge, .bb-gt, .bb-pr):focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.bb-spin { animation: bb-turn 1s linear infinite; }
+@keyframes bb-turn { to { transform: rotate(360deg); } }
+@keyframes bb-pulse { 50% { opacity: .35; } }
+@keyframes bb-sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) {
+  .bb-spin, .bb-busy i, .bb-bar i[data-s="in_progress"], .bb-busybar i { animation: none; }
+  .bb-busybar i { width: 100%; opacity: .5; }
+}
+/* A narrow column: the label goes to a line of its own under the title. */
+@container (max-width: 520px) {
+  .bb .bb-row { flex-wrap: wrap; row-gap: 2px; }
+  .bb-lbl { flex-basis: 100%; padding-left: 24px; order: 9; }
+  .bb-chip { max-width: 12ch; }
+}
+
+/* The chat that is a Butler's task: its way back (Terminal crumbs). */
+.ma-crumb.ma-butler { display: inline-flex; align-items: center; gap: 4px; }
+.ma-crumb.ma-butler svg { flex: none; color: var(--butler, var(--acc)); }
+.ma-crumb.ma-butler .ma-crumb-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ma-crumb.ma-butler:hover .ma-crumb-t { text-decoration: underline; text-underline-offset: 3px; }
+
+/* ── A Butler chat, told apart in every theme. Its colour is the theme's own --butler (lib/butlertone:
+   one of the palette's colours, the furthest from acc and ask), so it never reads as your row nor as a
+   card waiting on you, in any family or ground. The chat: a line across the top of its column, a faint
+   wash down from it, and a BUTLER tag before its title. Its row in the lists and its tab: the same colour,
+   quieter. Nothing here moves. */
+.mainarea[data-butler]::before { content: ""; position: absolute; z-index: 3; left: 0; right: 0; top: 0; height: 2px; pointer-events: none;
+  background: var(--butler, var(--purple)); box-shadow: 0 0 10px color-mix(in srgb, var(--butler, var(--purple)) 40%, transparent); }
+.mainarea[data-butler] > [data-ctx-type="terminal"] {
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--butler, var(--purple)) 7%, transparent), transparent 240px); }
+.mainarea[data-butler] .np-title-btn::before { content: "BUTLER"; flex: none; align-self: center; padding: 2px 5px 1px;
+  font: 800 var(--t8, 8px)/1.2 var(--mono); letter-spacing: .14em; color: var(--butler, var(--purple));
+  border: 1px solid color-mix(in srgb, var(--butler, var(--purple)) 55%, transparent); border-radius: var(--f-rad-s, 3px);
+  background: color-mix(in srgb, var(--butler, var(--purple)) 10%, transparent); }
+.mainarea[data-butler] .np-title { color: color-mix(in srgb, var(--butler, var(--purple)) 45%, var(--txb)) !important; }
+
+.sessrow[data-butler]::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--butler, var(--purple)) 11%, transparent), transparent 70%); }
+
+.mtab[data-butler] { box-shadow: inset 0 2px 0 var(--butler, var(--purple)); }
+.mtab[data-butler]:not([data-open]) { background-image: linear-gradient(180deg, color-mix(in srgb, var(--butler, var(--purple)) 9%, transparent), transparent); }

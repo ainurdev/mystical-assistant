@@ -277,10 +277,11 @@ export interface ChatContextValue {
   transcriptNav: MutableRefObject<{ jumpToTurn: (turnId: string) => boolean } | null>;
   /** Jump to a turn, auto-loading older pages until it exists. */
   jumpToTurn: (turnId: string) => Promise<void>;
-  newChat: () => Promise<void>;
+  /** `butler`: the new chat is a Butler (bridge/butler.py), made so as it is minted. */
+  newChat: (opts?: { butler?: boolean }) => Promise<void>;
   /** A new chat in another repo: minted there, then opened with the repo made
    *  active (the switcher's NEW CHAT IN …). The active repo just calls newChat. */
-  newChatIn: (project: string) => Promise<void>;
+  newChatIn: (project: string, opts?: { butler?: boolean }) => Promise<void>;
   held: HeldPrompt | null;
   heldBusy: boolean;
   checking: boolean;
@@ -843,7 +844,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     refresh();
   }
 
-  async function newChat() {
+  async function newChat(opts?: { butler?: boolean }) {
     if (!project) return;
     setSendError(null);
     // The empty chat opens now and the session is minted behind it: over the
@@ -855,7 +856,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setTurns([]);
     setResolving(true);
     try {
-      const { session } = await api.createSession(project);
+      const { session } = await api.createSession(project, undefined, undefined, opts?.butler);
       setSessions((prev) => [session, ...prev]);
       openSession(session.id);
     } catch {
@@ -865,8 +866,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function newChatIn(proj: string) {
-    if (proj === project) return newChat();
+  async function newChatIn(proj: string, opts?: { butler?: boolean }) {
+    if (proj === project) return newChat(opts);
     setSendError(null);
     sessionIdRef.current = null;
     setSessionId(null);
@@ -875,7 +876,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     try {
       // Minted before the switch, so when the resolver sees the new repo's list
       // the open session is already on it and it keeps it.
-      const { session } = await api.createSession(proj);
+      const { session } = await api.createSession(proj, undefined, undefined, opts?.butler);
       setSessions((prev) => [session, ...prev]);
       await openSessionInProject(proj, session.id);
     } catch {

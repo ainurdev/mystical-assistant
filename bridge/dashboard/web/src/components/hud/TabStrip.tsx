@@ -192,6 +192,7 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
           const model = group ? more : !item && label?.model ? modelName(label.model) : "";
           return (
             <div key={tab.session} className="mtab" data-item={item ? "" : undefined} role="tab" aria-selected={on} data-open={on || undefined}
+              data-butler={!item && !group && briefOf(tab.session)?.butler ? "" : undefined}
               data-ctx-type="tab" data-ctx-id={tab.session} data-ctx-label={title} data-pinned={tab.pinned || undefined}
               title={item ? item.hint : on ? [tab.pinned && "Pinned", title, proj, model].filter(Boolean).join(" · ") : undefined}
               onMouseEnter={(e) => peekAt(tab.session, e.currentTarget)} onMouseLeave={unpeek}

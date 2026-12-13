@@ -141,9 +141,17 @@ def _new_path(d: str, ext: str) -> str:
     raise OSError("too many images in one second")
 
 
-def save_data_url(data_url: str, root: str) -> str:
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
+
+
+def save_data_url(data_url: str, root: str, name: "str | None" = None) -> str:
     """Save a pasted image. Returns its path relative to the project. ValueError with a
-    sentence when it isn't an image or is too big."""
+    sentence when it isn't an image or is too big.
+
+    `name`: keep this file name (another machine's copy, bridge/node_run.py carry_images),
+    so the address its messages already hold reads here too. The same bytes under that
+    name already: that one. Taken by other bytes, or not a plain file name of the right
+    type: a new name, as for a paste."""
     if not isinstance(data_url, str) or "," not in data_url or not data_url.startswith("data:"):
         raise ValueError("That isn't an image.")
     header, _, b64 = data_url.partition(",")
@@ -157,7 +165,23 @@ def save_data_url(data_url: str, root: str) -> str:
         raise ValueError("That image didn't arrive whole.") from None
     if len(raw) > config.UPLOAD_MAX_MB * 1024 * 1024:
         raise ValueError(f"That image is over {config.UPLOAD_MAX_MB} MB.")
-    path = _new_path(_images_dir(root), ext)
+    d = _images_dir(root)
+    if name and _NAME.match(name) and _EXT.get(mimetypes.guess_type(name)[0] or "") == ext:
+        want = os.path.join(d, name)
+        try:
+            fd = os.open(want, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            try:
+                with open(want, "rb") as f:
+                    if f.read() == raw:
+                        return os.path.relpath(want, root)
+            except OSError:
+                pass
+        else:
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+            return os.path.relpath(want, root)
+    path = _new_path(d, ext)
     with open(path, "wb") as f:
         f.write(raw)
     return os.path.relpath(path, root)
@@ -260,7 +284,7 @@ def upload(body: dict, root: "str | None") -> "tuple[dict, int]":
         return {"error": "This chat has no project folder to keep the image in."}, 400
     try:
         with _lock:
-            rel = save_data_url(body.get("data"), root)
+            rel = save_data_url(body.get("data"), root, body.get("name") if isinstance(body.get("name"), str) else None)
     except ValueError as e:
         return {"error": str(e)}, 400
     except OSError as e:

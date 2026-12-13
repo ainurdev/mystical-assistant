@@ -7,7 +7,9 @@ then the profile's, then today's default (effective()). So editing a profile
 reaches every session that uses it, from its next turn, except where that
 session was set by hand. A turn the bridge runs on another login (the fallback
 ladder's handover) moves the session to that login's profile, knobs kept
-(follow_account), so the pickers never show a login it no longer runs on.
+(follow_account), so the pickers never show a login it no longer runs on. A
+resume of a cut turn is not such a move: once a pick has moved the binding
+while the turn ran, the resume goes to the pick (resume_login).
 
 save_pick() is the one writer of those hand-set values. It stores NULL for a
 pick equal to the profile's. That way a client echoing the picker on every send
@@ -413,6 +415,28 @@ def follow_account(session: dict, slot: int) -> None:
         store.set_session_field(sid, col, None if eff[col] == (new.get(field) or None) else eff[col])
     if session.get("disabled_tools") is None and eff["disabled_tools"] != new.get("tools"):
         store.set_disabled_tools(sid, tools_for(session))
+
+
+def resume_login(session: "dict | None", slot: "int | None",
+                 runtime: "str | None" = None) -> tuple:
+    """Where a resume of a cut turn runs (a restart's, an error's, a refilled
+    limit's, a sign-in's), as start_streaming_job's (account_slot, runtime): the
+    login the turn ran on, unless the session's Claude profile names another
+    usable one by now. Then (None, None), the profile's own.
+
+    The two differ only when the binding moved after the turn started: a pick
+    in the PROFILE menu while it ran, or its profile edited. A handover moves
+    the binding with the turn (follow_account), so it never shows up here.
+    Resuming on the old login would follow it, and the chat went back to the
+    account just left (2026-12-13). Unbound, on an agent, or with the profile's
+    login gone: the turn's own login, as before."""
+    eff = effective(session)
+    if not eff["profile_id"] or eff["agent"] != CLAUDE or (runtime or "").startswith("acp:"):
+        return slot, runtime
+    bound = claude_slot(eff) or accounts.DEFAULT_SLOT
+    if bound == (slot or accounts.DEFAULT_SLOT) or not claude_slot_usable(bound):
+        return slot, runtime
+    return None, None
 
 
 DEFAULT_KEY = "default_profile"

@@ -85,15 +85,15 @@ def test_the_levels_answer():
     assert gitlevel.hook_answer("off", "git commit -m x")[0] == "deny"
     assert gitlevel.hook_answer("off", "git push")[0] == "deny"
     assert gitlevel.hook_answer("ask", "git commit -m x")[0] == "ask"
-    assert gitlevel.hook_answer("commit", "git commit -m x") is None
+    assert gitlevel.hook_answer("commit", "git commit -m x")[0] == "allow"
     assert gitlevel.hook_answer("commit", "git push")[0] == "ask"
-    assert gitlevel.hook_answer("push", "git push") is None
+    assert gitlevel.hook_answer("push", "git push")[0] == "allow"
     assert gitlevel.hook_answer("off", "git status") is None
     assert gitlevel.hook_answer("off", "git pull") is None
     assert gitlevel.hook_answer("off", "git switch -c feat/x") is None
     assert gitlevel.hook_answer("off", "git pull --no-verify")[0] == "deny"
     assert gitlevel.hook_answer("commit", "git commit --no-verify -m x")[0] == "deny"
-    assert gitlevel.hook_answer("push", "git commit --no-verify -m x") is None
+    assert gitlevel.hook_answer("push", "git commit --no-verify -m x")[0] == "allow"
 
 
 def _hook(session, project, cmd):
@@ -112,7 +112,8 @@ def test_the_bash_hook_reads_the_level_live():
     assert r.returncode == 0 and out["permissionDecision"] == "ask"
     gitlevel.put("chat", "s1", "push")
     r = _hook("s1", "/p", "git push")
-    assert r.returncode == 0 and r.stdout == ""
+    out = json.loads(r.stdout)["hookSpecificOutput"]
+    assert r.returncode == 0 and out["permissionDecision"] == "allow"
 
 
 def _repo(tmp_path):
@@ -156,3 +157,37 @@ def test_a_chat_run_carries_the_hook_and_the_prompt_says_so():
     assert "git level" in cmd[cmd.index("--append-system-prompt") + 1]
     plain = runner._base_cmd("hi", 1, stream=True, interactive=True, claude_session_id="c1")
     assert "gitlevel.py" not in " ".join(plain)
+
+
+@pytest.mark.parametrize("cmd", [
+    "git push",
+    "git commit -m 'x' && git push origin HEAD",
+    "git -C /tmp/r push origin feat/x 2>&1 | tail -3",
+    "GH_TOKEN=$(gh auth token -u someone) gh pr create -R a/b --base main --head x --title t --body-file /tmp/b.md",
+    "export GH_TOKEN=$(gh auth token -u m) && gh pr merge 633 -R a/b --merge 2>&1 | tail -3",
+    "cd /p/apex && GH_TOKEN=$(gh auth token -u m) gh pr merge 617 -R a/b --merge 2>&1 | tail -2; "
+    "GH_TOKEN=$(gh auth token -u m) gh pr view 617 -R a/b --json state -q .state",
+])
+def test_a_granted_level_answers_claudes_prompt_itself(cmd):
+    """PUSH means no card of Claude's own for a push or a PR, as long as nothing else in
+    the command would want one."""
+    assert gitlevel.hook_answer("push", cmd)[0] == "allow"
+
+
+@pytest.mark.parametrize("cmd", [
+    "git push --force", "git push origin +main", "git push origin :old", "git push --delete origin x",
+    "git commit --amend -m x && git push", "git push && rm -rf build", "gh pr create $(rm x)",
+    "git push > /tmp/o", "FOO=1 git push", "git branch -D x && git push", "sh -c 'git push'",
+    "git commit -m x; ./deploy.sh", "git push `whoami`", "gh api -X DELETE repos/a/b && git push",
+    "git switch -C main && git push", "git tag -f v1 && git push", "export PATH=/tmp && git push",
+])
+def test_anything_else_in_the_command_leaves_it_to_claude(cmd):
+    """Granted level, but a part of the command the level doesn't speak for: Claude's own
+    permission rules decide (None), never an allow on the user's behalf."""
+    assert (gitlevel.hook_answer("push", cmd) or ("none",))[0] != "allow"
+
+
+def test_commit_level_allows_a_commit_and_still_asks_for_a_push():
+    assert gitlevel.hook_answer("commit", "git add -A && git commit -m x")[0] == "allow"
+    assert gitlevel.hook_answer("commit", "git push")[0] == "ask"
+    assert gitlevel.hook_answer("commit", "gh pr create --fill")[0] == "ask"

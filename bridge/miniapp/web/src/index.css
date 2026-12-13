@@ -1697,6 +1697,101 @@ button.at-row:active { background: var(--ac-06); }
 .ag-back:active { opacity: .7; }
 .ag-back span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* THE BUTLER (components/ButlerBoard): its strip rides in .ag-bar, its board is a bottom sheet.
+   Colour is spent the house way: --acc for you and what's live, --ask for what waits on you. */
+.bt-strip { display: flex; width: 100%; min-height: 40px; align-items: center; gap: 8px; text-align: left; font-size: 12px; color: var(--txh); }
+.bt-strip:active { opacity: .7; }
+.bt-strip > svg:first-child { color: var(--butler, var(--acc)); }
+.bt-strip[data-needs] > svg:first-child { color: var(--ask, var(--warn)); }
+.bt-strip-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bt-strip-l b { font-weight: 600; color: var(--ask, var(--warn)); }
+.ag-bar .bt-strip + .ag-tabs, .ag-bar .ag-back + .bt-strip { margin-top: 4px; }
+.bt-off { flex: none; padding: 0 5px; font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--err); border: 1px solid color-mix(in srgb, var(--err) 45%, transparent); }
+.bt-of > svg:first-child { color: var(--butler, var(--acc)); }
+.bt-mark { flex: none; margin-right: 4px; font-size: 11px; line-height: 1; }
+.sb-pbutler + .sb-pnew { margin-left: 0; }
+
+.bt-scrim { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; justify-content: flex-end; background: rgb(0 0 0 / .5); }
+.bt-sheet { display: flex; max-height: 86%; flex-direction: column; width: 100%; max-width: 640px; margin: 0 auto; border-top: 1px solid var(--border-bright, var(--border)); background: var(--tg-bg); box-shadow: 0 -16px 44px rgb(0 0 0 / .6); }
+.bt-sheet-h { display: flex; align-items: center; gap: 8px; padding: 6px 14px 8px; border-bottom: 1px solid var(--border); }
+.bt-cap { flex: none; font-size: 9.5px; letter-spacing: 2px; color: var(--brand-soft, var(--acc)); }
+.bt-dim { color: var(--txl); }
+.bt-small { font-size: 11.5px; }
+.bt-sheet-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--txb); }
+.bt-x { flex: none; display: grid; place-items: center; width: 36px; height: 36px; margin-right: -8px; color: var(--txd); }
+.bt-body { overflow-y: auto; padding: 4px 12px calc(16px + env(safe-area-inset-bottom, 0px)); overscroll-behavior: contain; }
+.bt-trouble { margin: 8px 0 0; font-size: 11.5px; color: var(--err); }
+.bt-note { margin: 8px 0 0; font-size: 11.5px; color: var(--txd); }
+.bt-empty { margin: 18px 4px; font-size: 12.5px; line-height: 1.5; color: var(--txd); }
+
+.bt-group { margin-top: 12px; }
+.bt-group-h { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--txd); }
+.bt-group-h span > span, .bt-fold > span { margin-left: 4px; color: var(--txl); }
+.bt-group[data-group="needs"] .bt-group-h { color: var(--ask, var(--warn)); }
+.bt-fold { display: inline-flex; min-height: 32px; align-items: center; gap: 4px; letter-spacing: inherit; text-transform: inherit; color: inherit; }
+.bt-clear { margin-left: auto; letter-spacing: .04em; text-transform: none; }
+.bt-list { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 0; padding: 0; list-style: none; }
+
+.bt-task { border: 1px solid var(--border); background: var(--ac-03); }
+.bt-task[data-live="needs"] { border-color: color-mix(in srgb, var(--ask, var(--warn)) 45%, var(--border)); box-shadow: inset 3px 0 0 var(--ask, var(--warn)); }
+.bt-task[data-live="stalled"] { box-shadow: inset 3px 0 0 var(--warn); }
+.bt-task[data-live="failed"] { box-shadow: inset 3px 0 0 var(--err); }
+.bt-head { display: flex; width: 100%; align-items: flex-start; gap: 9px; padding: 10px 10px 10px 11px; text-align: left; }
+.bt-head:active { background: var(--ac-06); }
+.bt-glyph { flex: none; margin-top: 2px; }
+.bt-main { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; }
+.bt-title { overflow-wrap: anywhere; font: 600 13.5px/1.3 var(--ui-font, inherit); color: var(--txb); }
+.bt-title b { font-weight: 500; color: var(--txl); }
+.bt-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 11.5px; color: var(--txd); }
+.bt-label { min-width: 0; overflow-wrap: anywhere; }
+.bt-task[data-live="needs"] .bt-label { color: var(--ask, var(--warn)); }
+.bt-chip { display: inline-flex; flex: none; align-items: center; gap: 4px; max-width: 100%; padding: 1px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--txm); border: 1px solid var(--border); background: var(--panel3, transparent); }
+.bt-chip[data-bad] { color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, transparent); }
+a.bt-pr { color: var(--acc); text-decoration: none; }
+.bt-chev { flex: none; margin-top: 3px; color: var(--txl); }
+
+.bt-bar { display: flex; align-items: center; gap: 8px; }
+.bt-segs { display: flex; flex: 1; gap: 2px; max-width: 220px; }
+.bt-segs i { flex: 1; height: 4px; background: var(--ac-12); }
+.bt-segs i[data-s="done"] { background: var(--acc); }
+.bt-segs i[data-s="skip"] { background: color-mix(in srgb, var(--acc) 40%, transparent); }
+.bt-segs i[data-s="now"] { background: color-mix(in srgb, var(--acc) 55%, transparent); animation: bt-pulse 1.6s ease-in-out infinite; }
+@keyframes bt-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .bt-segs i[data-s="now"] { animation: none; } }
+.bt-frac { flex: none; font-size: 10.5px; color: var(--txl); font-variant-numeric: tabular-nums; }
+
+.bt-more { display: flex; flex-direction: column; gap: 8px; padding: 2px 10px 10px 35px; }
+.bt-steps, .bt-subs { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.bt-subs { margin: 5px 0 0 19px; gap: 3px; }
+.bt-steps li { display: flex; flex-direction: column; min-width: 0; font-size: 12.5px; color: var(--tx); }
+.bt-steps li > small { margin-left: 19px; font-size: 11px; color: var(--txd); overflow-wrap: anywhere; }
+.bt-steps li[data-s="completed"] > .bt-step, .bt-steps li[data-s="skipped"] > .bt-step { color: var(--txd); }
+.bt-steps li[data-s="skipped"] > .bt-step > span { text-decoration: line-through; }
+.bt-steps li[data-s="in_progress"] > .bt-step { color: var(--txb); }
+.bt-subs li { font-size: 11.5px; }
+.bt-step { display: flex; align-items: flex-start; gap: 6px; }
+.bt-step > svg { flex: none; margin-top: 2px; }
+.bt-step > span { min-width: 0; overflow-wrap: anywhere; }
+.bt-line { margin: 0; font-size: 11.5px; color: var(--txd); overflow-wrap: anywhere; }
+.bt-git { display: flex; flex-wrap: wrap; gap: 6px; }
+.bt-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.bt-acts .dg-btn, .bt-acts .dg-send { min-height: 36px; padding: 4px 10px; }
+.dg-btn.bt-danger { color: var(--err); }
+.bt-danger:not(:disabled):hover { border-color: var(--err); }
+.bt-tell { display: flex; flex-direction: column; gap: 6px; }
+.bt-tell textarea { width: 100%; padding: 8px; resize: vertical; font: inherit; font-size: 13px; color: var(--txb); border: 1px solid var(--border-bright, var(--border)); background: var(--panel3, transparent); }
+.bt-tell textarea:focus { outline: 1px solid var(--acc); outline-offset: 0; }
+.bt-tell .bt-acts { justify-content: flex-end; }
+
+.bt-card { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 10px 11px; }
+.bt-card .chatcard { margin: 0; }
+.bt-who { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; min-height: 28px; font-size: 11.5px; color: var(--acc); overflow-wrap: anywhere; text-align: left; }
+
+.bt-menu { display: flex; width: 100%; min-height: 44px; align-items: flex-start; gap: 8px; padding: 8px; font-size: 13px; color: var(--acc); border: 1px solid var(--border); }
+.bt-menu:disabled { opacity: .5; }
+.bt-menu > svg { margin-top: 2px; }
+.bt-menu small { display: block; margin-top: 2px; font-size: 11px; color: var(--txd); }
+
 .ag-card { border: 1px solid var(--border); border-left: 3px solid var(--ag, var(--border)); background: var(--ac-03); }
 .ag-card[data-needs] { border-color: color-mix(in srgb, var(--warn) 45%, transparent); border-left-color: var(--warn); }
 .ag-open { display: block; width: 100%; padding: 10px 11px; text-align: left; }
@@ -1941,3 +2036,21 @@ button.ms-del:active { background: var(--ac-06); }
 .atv-sheet { display: flex; flex-direction: column; margin: 0 auto; width: 100%; max-width: 640px; max-height: 86dvh; border-top: 1px solid var(--border-bright, var(--border)); background: var(--tg-bg); box-shadow: 0 -16px 44px rgb(0 0 0 / .6); padding-bottom: 0; }
 .atv-sheet > div:nth-child(2):last-child { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.75rem); }
 .atv-btn, .atv-input, .atv-tag, .atv-thumb, .atv-cmd, .atv-banner { border-radius: var(--f-rad-s, 0); }
+
+/* ── A Butler chat, told apart in every theme (bridge/butler.py). Its colour is the theme's own --butler
+   (lib/butlertone: one of the palette's colours, the furthest from acc and ask), so it never reads as
+   your own row nor as something waiting on you. The header: a BUTLER tag and a tinted title; the bar
+   under it: a line in that colour and a wash; its row in CHATS: the same, quieter. */
+.chead-btn[data-butler] .chead-title { color: color-mix(in srgb, var(--butler, var(--purple)) 45%, var(--foreground-bright, var(--txb))); }
+.chead-btn[data-butler] .chead-title::before { content: "BUTLER"; display: inline-block; margin-right: 6px; padding: 1px 4px 0;
+  vertical-align: 1px; font: 800 8px/1.3 var(--mono); letter-spacing: .14em; color: var(--butler, var(--purple));
+  border: 1px solid color-mix(in srgb, var(--butler, var(--purple)) 55%, transparent); border-radius: 3px;
+  background: color-mix(in srgb, var(--butler, var(--purple)) 10%, transparent); }
+.ag-bar[data-butler] { box-shadow: inset 0 2px 0 var(--butler, var(--purple));
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--butler, var(--purple)) 10%, transparent), transparent); }
+/* The same line under the header too: the header (absolute, z 30) is taller in some families (Claude's
+   serif title: 58.5px against the bar's 56px top) and covers the bar's own line there. Drawn just below
+   the header, it lies over the bar's line where both show, so it never reads as two lines. */
+.chead:has(.chead-btn[data-butler]) { box-shadow: 0 2px 0 var(--butler, var(--purple)); }
+.sb-row[data-butler] { background-image: linear-gradient(90deg, color-mix(in srgb, var(--butler, var(--purple)) 11%, transparent), transparent 70%); }
+.sb-row[data-butler] .sb-title { color: color-mix(in srgb, var(--butler, var(--purple)) 40%, var(--foreground-bright, var(--txb))); }

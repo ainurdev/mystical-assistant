@@ -1879,3 +1879,133 @@ def test_a_turn_given_up_mid_wait_doesnt_read_as_waiting_after_it_ends(monkeypat
     assert job.exited.wait(5)
     assert seen.get("waiting_at_end") is False and "interrupt" not in seen
     assert job.status == "done" and not state.is_running(s["id"])
+
+
+# ── a restart here mid-turn ──────────────────────────────────────────────────
+
+
+def _wait(cond, secs=5):
+    deadline = time.time() + secs
+    while not cond() and time.time() < deadline:
+        time.sleep(0.01)
+    return cond()
+
+
+def _follow_of(tid):
+    from contextlib import closing
+
+    with closing(store._connect()) as c:  # noqa: SLF001
+        r = c.execute("SELECT follow FROM turns WHERE id=?", (tid,)).fetchone()
+    return json.loads(r["follow"]) if r and r["follow"] else None
+
+
+def test_a_turn_on_a_node_keeps_where_its_follow_is_and_forgets_it_at_its_end(monkeypatch):
+    """The cursor saved is past events already stored, and gone once the turn ends."""
+    _homelab()
+    node = {"done": False}
+    evs = [{"type": "text", "text": "one"}, {"type": "text", "text": "two"}]
+
+    def api(n, method, path, body=None, timeout=15, query=""):
+        if path == "/local/sessions":
+            return {"session": {"id": "remote-sid"}}
+        if path == "/local/run":
+            return {"job_id": "rj", "session_id": "remote-sid"}
+        cursor = int(query.split("=")[1])
+        out = {"events": evs[cursor:], "next_cursor": len(evs), "pending": []}
+        return {**out, "status": "done", "result": "ok"} if node["done"] else {**out, "status": "running"}
+
+    s = _following(monkeypatch, api)
+    job = runner.start_streaming_job(CHAT, "go", [], session_id=s["id"], origin="dashboard")
+    assert _wait(lambda: (_follow_of(job.id) or {}).get("cursor") == 2)
+    assert _follow_of(job.id) == {"node": "homelab", "job": "rj", "cursor": 2}
+    assert [e["text"] for e in store.events_of_turn(s["id"], job.id) if e["type"] == "text"] == ["one", "two"]
+    node["done"] = True
+    assert job.exited.wait(5) and job.status == "done"
+    assert _wait(lambda: _follow_of(job.id) is None), "forgotten at the turn's end"
+
+
+def test_this_machine_going_down_leaves_a_node_turn_running_here(monkeypatch):
+    """Shutting down isn't the turn ending: it stays running, its follow kept."""
+    _homelab()
+    s = _following(monkeypatch, lambda *a, **k: {})
+    store.start_turn(s["id"], "t-down", "go", [], runtime="node:homelab")
+    job = node_run._job_class()("t-down", CHAT, s["id"], node="homelab")
+    job.remote_job = "rj"
+    store.set_turn_follow("t-down", {"node": "homelab", "job": "rj", "cursor": 3})
+    monkeypatch.setattr(state, "shutting_down", True)
+    node_run._finish(job, runner)
+    runner._drain_journal()
+    assert store.running_turn_id(s["id"]) == "t-down"
+    assert _follow_of("t-down")["cursor"] == 3
+    store.finish_turn("t-down", "done", None, None)   # not a turn a later test's recovery finds
+
+
+def _cut_turn(monkeypatch, api, tid, cursor, stored, claim=True):
+    """A turn on homelab that a restart here cut, `stored` of its events in the store."""
+    _homelab()
+    s = _following(monkeypatch, api)
+    store.start_turn(s["id"], tid, "go", [], runtime="node:homelab")
+    for ev in stored:
+        store.append_event(s["id"], tid, ev)
+    node_run.remember_remote(s["id"], "homelab", "remote-sid")
+    store.set_turn_follow(tid, {"node": "homelab", "job": "rj", "cursor": cursor})
+    if not claim:
+        return s, None
+    t = next(t for t in store.claim_orphaned_turns() if t["turn_id"] == tid)
+    assert store.last_turn(s["id"])["status"] == "error"
+    return s, t
+
+
+def test_boot_recovery_follows_a_node_turn_again_from_its_cursor(monkeypatch):
+    """What the node said while this machine was down lands once, the turn ends
+    here as it ended there, and nothing is resumed or re-sent."""
+    from bridge import recovery
+
+    evs = [{"type": "text", "text": "before"}, {"type": "text", "text": "while down"},
+           {"type": "result", "result": "finished"}]
+    asked = []
+
+    def api(n, method, path, body=None, timeout=15, query=""):
+        assert method == "GET" and path == "/local/run/rj", (method, path)
+        cursor = int(query.split("=")[1])
+        asked.append(cursor)
+        return {"status": "done", "events": evs[cursor:], "next_cursor": len(evs),
+                "pending": [], "result": "finished", "cost": 0.02, "elapsed": 9}
+
+    s, _t = _cut_turn(monkeypatch, api, "t-cut", 1, evs[:1], claim=False)
+    monkeypatch.setattr(config, "AUTO_RESUME", True)
+    ran = []
+    recovery.recover(run=lambda *a, **k: ran.append(k), notify=lambda *a, **k: None)
+    job = runner._jobs.get("t-cut")
+    assert job is not None and job.exited.wait(5)
+    runner._drain_journal()
+    # This session's turn only: the DB is shared per worker, and recover() also resumes any turn
+    # another test left running (test_chat_images' does), which says nothing about this one.
+    assert not [k for k in ran if k.get("session_id") == s["id"]], "a node turn is followed, never resumed"
+    assert asked[0] == 1
+    assert job.status == "done" and job.result == "finished"
+    assert store.last_turn(s["id"])["status"] == "done"
+    texts = [e.get("text") for e in store.events_of_turn(s["id"], "t-cut") if e["type"] == "text"]
+    assert texts == ["before", "while down"]
+    assert not state.is_running(s["id"])
+    assert _wait(lambda: _follow_of("t-cut") is None)
+
+
+def test_a_node_that_lost_the_turn_ends_it_here_saying_so(monkeypatch):
+    def api(n, method, path, body=None, timeout=15, query=""):
+        raise node_client.NodeError("not found", 404)
+
+    s, t = _cut_turn(monkeypatch, api, "t-lost", 0, [])
+    assert node_run.reattach(t)
+    job = runner._jobs["t-lost"]
+    assert job.exited.wait(5)
+    runner._drain_journal()
+    assert job.status == "error" and "no longer has it" in job.error_msg
+    assert store.last_turn(s["id"])["status"] == "error"
+
+
+def test_a_turn_with_no_follow_or_an_unpaired_node_is_not_reattached(monkeypatch):
+    s, t = _cut_turn(monkeypatch, lambda *a, **k: pytest.fail("called the node"), "t-old", 0, [])
+    assert not node_run.reattach({**t, "follow": None})
+    assert not node_run.reattach({**t, "follow": json.dumps({"node": "gone", "job": "rj", "cursor": 0})})
+    assert store.last_turn(s["id"])["status"] == "error" and not state.is_running(s["id"])

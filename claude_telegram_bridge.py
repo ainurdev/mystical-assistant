@@ -277,6 +277,8 @@ def main():
         _setup_landing()
         from bridge import node_peer
         node_peer.start()              # the node port, when `mystical setup` opened one (bridge/node_peer.py)
+        from bridge import node_mirror
+        node_mirror.watch()            # turns paired nodes start in our chats, followed here (node_run.adopt)
         reports.phase("servers listening")   # the last, the first session list, sends start-up: bridge
         native_activity.start()        # tail live VS Code/terminal sessions
         resumed = recovery.recover()   # resume turns a restart interrupted (--resume + nudge)

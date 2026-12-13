@@ -36,11 +36,11 @@ export function GitLevelRow({ sessionId }: { sessionId: string }) {
         </div>
         {s && (
           <span style={{ fontSize: "var(--t9)", color: "var(--txl)", display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <span>{gitLevelSays(s)}</span>
+            <span>{gitLevelSays(s)}{s.on_machine ? ` · on ${s.on_machine}` : ""}</span>
             {s.source === "chat" && s.project_key && (
               <>
                 <button type="button" style={link} onClick={() => void toProject()}
-                  title="Make this the project's level, for every chat in it">for the project</button>
+                  title={s.on_machine ? `Make this the project's level on ${s.on_machine}, for every chat in it there` : "Make this the project's level, for every chat in it"}>for the project</button>
                 <button type="button" style={link} onClick={() => void put("chat", sessionId, null)}
                   title="Drop this chat's pick and follow the project">follow project</button>
               </>

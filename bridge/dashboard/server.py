@@ -110,6 +110,45 @@ def _via(handler) -> "str | None":
     return (h.get("X-Mystical-Via-Node") or None) if h is not None else None
 
 
+def _owner_admin(via: "str | None") -> bool:
+    """One of the owner's own devices, paired at admin: it may change anything here anyway."""
+    from bridge import node_trust
+    p = node_trust.peer(via or "") or {}
+    return bool(via) and p.get("kind") == "mine" and p.get("level") == "admin"
+
+
+def _git_level_far(sid, method: str, body: "dict | None") -> "tuple[dict, int] | None":
+    """The GIT switch for a chat another machine holds (bridge/node_mirror.py): its levels are
+    that machine's (its own turns, a Butler's tasks there, never pass through here), so the
+    switch reads and sets them there, a project pick for that machine's path of it. None for
+    any other chat: this machine's levels, which go with each turn it runs on a node
+    (node_run.git_level). Answers with this machine's project key, as the switch sent it."""
+    from bridge import node_client, node_mirror, node_run
+    row = store.get_session(str(sid or "")) if sid else None
+    node = node_mirror.mirror_of(row) if row else ""
+    if not node:
+        return None
+    m = node_run.meta(row)
+    there = str(m["project"].get(node) or row.get("project") or "")
+    try:
+        if method == "GET":
+            got = node_client.api(node, "GET", "/local/git-level", query=f"session={row['id']}", timeout=15)
+        else:
+            b = dict(body or {})
+            if b.get("scope") == "project":
+                b["key"] = there
+            b["session"] = row["id"]
+            got = node_client.api(node, "POST", "/local/git-level", b, timeout=15)
+    except node_client.NodeError as e:
+        code = e.status if isinstance(e.status, int) and 400 <= e.status < 500 else 503
+        return {"error": str(e) or "that machine doesn't answer"}, code
+    if not isinstance(got, dict):
+        return {"error": "that machine gave no answer"}, 502
+    from bridge import node_trust
+    name = (node_trust.remote(node) or {}).get("name") or node[:8]
+    return {**got, "project_key": row.get("project"), "on_machine": name}, 200
+
+
 def _via_owns(via: "str | None", session_id: "str | None") -> bool:
     """Whether a request may touch this session's turns. Always, from this machine.
     Through the node port, only a session that device made here (POST /local/sessions
@@ -776,6 +815,8 @@ class Handler(BaseHTTPRequestHandler):
             # The model menu's GIT switch (bridge/gitlevel.py): the level in force for a
             # chat (its project read from the row) or a project, and each scope's pick.
             sid = (qs.get("session") or [""])[0] or None
+            if not _via(self) and (far := _git_level_far(sid, "GET", None)) is not None:
+                return self._json(*far)
             row = store.get_session(sid) if sid else None
             project = (row or {}).get("project") or (qs.get("project") or [""])[0] or None
             return self._json({**gitlevel.state(sid if row else None, project), "project_key": project})
@@ -815,8 +856,18 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 pass
             snap = runner.running_snapshot(chat)
+            needs = notices.needs(snap.get("status") or {})
+            if not _via(self):
+                # Chats listed here from a paired node show what they do there (node_mirror):
+                # its own running chats, a Butler's tasks among them. Beside, never over, a
+                # state this machine holds (a turn it runs there itself). After `needs`: the
+                # bell and alerts stay this machine's; the node pings for its own.
+                from bridge import node_mirror
+                far = node_mirror.live_states()
+                if far:
+                    snap = {**snap, "status": {**far, **(snap.get("status") or {})}}
             return self._json({**snap, "watched": _watched(qs),
-                               "needs": notices.needs(snap.get("status") or {}),
+                               "needs": needs,
                                # STYLE WITH AI while it runs: the bell's live row.
                                "styling": logostyle.live()})
         if path == "/local/notices":
@@ -1530,6 +1581,11 @@ class Handler(BaseHTTPRequestHandler):
         if (owner := integrations.route_owner(path)) and not integrations.installed(owner):
             return self._json({"error": "not installed"}, 404)
         chat = _chat()
+        if path == "/local/chat-images/upload" and (via := _via(self)) \
+                and not _via_owns(via, str(body.get("session_id") or "")):
+            # Through the node port (node_run.carry_images, a node's composer): into a chat
+            # that device may run, never this machine's owner's own.
+            return self._json({"error": "upload into a session this device runs"}, 403)
         if (multi := multi_api.post(path[len("/local/"):], body, chat)) is not None:
             return self._json(*multi)
         if path == "/local/notices":
@@ -1615,7 +1671,15 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self._json({"error": str(e)}, 400)
                 if rs:
-                    return self._json({"session": _session_brief(_pre_title(rs, body.get("title")))})
+                    rs = _pre_title(rs, body.get("title"))
+                    if body.get("butler"):
+                        # A Butler whose turns run on another machine: this row says so, and its
+                        # session there is made a Butler with its first turn (node_run).
+                        store.set_session_field(rs["id"], "butler", json.dumps({"since": time.time(), "by": "you"}))
+                        from bridge import butler
+                        butler.placeholder(rs)
+                        rs = store.get_session(rs["id"]) or rs
+                    return self._json({"session": _session_brief(rs)})
             elif not _abs_project(project):
                 return self._json({"error": "no such project on this machine"}, 404)
             # A worktree session runs in its own cwd (a linked worktree under
@@ -1635,10 +1699,21 @@ class Handler(BaseHTTPRequestHandler):
             pid = profiles.project_default(project)
             # A paired device's chat (bridge/node_run.py) is marked as such: this
             # machine's Telegram stays out of its pings, its owner's machine sends them.
+            if body.get("butler"):
+                from bridge import butler
+                if (why := butler.refusal({"id": "", "origin": "dashboard"})):
+                    return self._json({"error": why}, 400)
             s = store.create_session(chat, project, origin=f"node:{via}" if via else "dashboard", cwd=cwd,
                                      permission_mode=None if pid else config.NEW_SESSION_PERMISSION_MODE,
                                      profile_id=pid)
             s = _pre_title(s, body.get("title"))
+            if body.get("butler"):
+                # A Butler chat (bridge/butler.py): picked on the new-chat screen, or sent by
+                # another machine making its Butler's session here (node_run).
+                from bridge import butler
+                butler.elevate(s, by="you")
+                butler.placeholder(s)
+                s = store.get_session(s["id"]) or s
             return self._json({"session": _session_brief(s)})
         if path.startswith("/local/sessions/") and path.endswith("/archive"):
             sid = path[len("/local/sessions/"):-len("/archive")]
@@ -1903,7 +1978,9 @@ class Handler(BaseHTTPRequestHandler):
             # turn. Same body and answer as the Mini App's (save_run_settings).
             sid = (body.get("session_id") or "").strip()
             s = store.get_session(sid) if sid else None
-            if not s or s["chat_id"] != chat:
+            if not s or s["chat_id"] != chat or not _via_owns(_via(self), sid):
+                # Through the node port (node_run's RemoteJob.set_run_settings, a pick
+                # made on the hub mid-turn): only a session that device may run.
                 return self._json({"error": "not found"}, 404)
             return self._json(*save_run_settings(s, body))
         if path == "/local/profiles":
@@ -2507,10 +2584,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(e)}, 400)
         if path == "/local/git-level":
             # One scope's pick: {scope: machine|project|chat, key, level (null clears)}.
+            via = _via(self)
+            if via and not (_owner_admin(via) or (body.get("scope") == "chat"
+                                                  and _via_owns(via, str(body.get("key") or "")))):
+                # Through the node port: a hub sets the level of its own chat's session here
+                # (node_run.push_git_level). This machine's and its projects' levels are its
+                # owner's, so only from one of the owner's own devices at admin.
+                return self._json({"error": "only a chat-scope level for a session this device runs"}, 403)
+            if not via and (far := _git_level_far(body.get("session"), "POST", body)) is not None:
+                return self._json(*far)
             try:
                 gitlevel.put(str(body.get("scope") or ""), body.get("key"), body.get("level"))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
+            if body.get("scope") == "chat":
+                from bridge import butler
+                butler.sync_levels(str(body.get("key") or ""))   # a Butler's pick holds for its tasks
+            if not via:
+                # A turn running on a paired node right now is gated by the node's hooks:
+                # tell it, so the switch holds there from the agent's next command too.
+                from bridge import node_run
+                node_run.push_git_level()
             sid = body.get("session") or None
             row = store.get_session(sid) if sid else None
             project = (row or {}).get("project") or body.get("project") or None
@@ -3022,6 +3116,18 @@ class Handler(BaseHTTPRequestHandler):
                 out, code = profiles.bind(rs, pid)
                 if code != 200:
                     return self._json(out, code)
+        if via and (rsid := (body.get("session_id") or "").strip()) \
+                and body.get("git_level") in gitlevel.LEVELS:
+            # The hub's git level for its chat (node_run.git_level): this machine's hooks
+            # gate the turn, reading this machine's file, so it becomes the session's
+            # chat-scope level here, which wins over this project's and machine's.
+            try:
+                if gitlevel.load()["chats"].get(rsid) != body["git_level"]:
+                    gitlevel.put("chat", rsid, body["git_level"])
+                    from bridge import butler
+                    butler.sync_levels(rsid)                  # and a Butler's tasks with it
+            except ValueError:
+                pass
         prompt = (body.get("prompt") or "").strip()
         images = body.get("images") or []
         if not prompt and not images:

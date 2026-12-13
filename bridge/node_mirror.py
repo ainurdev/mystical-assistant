@@ -54,6 +54,7 @@ they were, and nothing raises into a request or a turn.
 from __future__ import annotations
 
 import sys
+import json
 import threading
 import time
 
@@ -167,6 +168,116 @@ def refresh_lists(chat: int, wait: bool = False) -> None:
             ).start()
 
 
+STATUS_EVERY = 5.0          # a node's running states are asked for at most this often
+STATUS_STALE = 30.0         # and dropped once this old (a node gone quiet shows nothing)
+_status: "dict[str, tuple[float, dict]]" = {}   # node -> (when, {its session id: state})
+_status_asking: "set[str]" = set()
+
+
+def live_states() -> dict:
+    """The running state of every chat listed here from a paired node, as that node's
+    /local/running says it ({session id: {state, kind, label}}), for this machine's own
+    running answer: without it a chat the node runs on its own (its Butler's tasks, say)
+    sat IDLE here while it worked or waited on you (2026-12-14), and a Butler here never
+    read as busy. Never waits on a node: answers from the last read, and asks again in
+    the background when that is STATUS_EVERY old. Only nodes this machine lists chats from."""
+    now = time.time()
+    out: dict = {}
+    with _lock:
+        nodes = list({*_listed, *(r["id"] for r in _nodes())})
+        for nid in nodes:
+            when, st = _status.get(nid, (0.0, {}))
+            if now - when < STATUS_STALE:
+                out.update(st)
+            if now - when >= STATUS_EVERY and nid not in _status_asking:
+                _status_asking.add(nid)
+                threading.Thread(target=_ask_status, args=(nid,), daemon=True, name="mirror-status").start()
+    return out
+
+
+def _ask_status(node: str) -> None:
+    try:
+        got = node_client.api(node, "GET", "/local/running", timeout=10)
+        st = (got or {}).get("status") if isinstance(got, dict) else None
+        keep = {}
+        for sid, v in (st or {}).items():
+            if not isinstance(v, dict):
+                continue
+            row = store.get_session(sid)
+            here = sid if row and mirror_of(row) == node else _ours_there(node, sid)
+            if here:
+                keep[here] = {k: v.get(k) for k in ("state", "kind", "label", "then") if v.get(k) is not None}
+                keep[here]["source"] = "bridge"   # a bridge holds it: the node's
+                if here != sid and v.get("state") == "awaiting":
+                    # A turn the node started in a chat of ours (a Butler's follow-up there):
+                    # its card isn't drawn here, and a message is how to answer it (node_run._join).
+                    keep[here]["label"] = "waiting on you there: send a message to answer"
+        with _lock:
+            _status[node] = (time.time(), keep)
+        _adopt_theirs(node, got, keep)
+    except Exception as e:  # noqa: BLE001 — a node that doesn't answer keeps its last read till stale
+        print(f"[node_mirror] running of {node[:8]}: {e!r}", file=sys.stderr)
+    finally:
+        with _lock:
+            _status_asking.discard(node)
+
+
+WATCH_EVERY = 5.0
+_watching = False
+
+
+def watch() -> None:
+    """At boot: ask the paired nodes what they run every WATCH_EVERY seconds, so a turn a
+    node starts in a chat of ours is followed here (node_run.adopt) with no dashboard open,
+    for Telegram too. The dashboard's running poll asks through live_states as well; the
+    two share its STATUS_EVERY pace."""
+    global _watching
+    with _lock:
+        if _watching:
+            return
+        _watching = True
+
+    def loop():
+        while True:
+            time.sleep(WATCH_EVERY)
+            try:
+                if _nodes():
+                    live_states()
+            except Exception as e:  # noqa: BLE001 — never ends the loop
+                print(f"[node_mirror] watch: {e!r}", file=sys.stderr)
+
+    threading.Thread(target=loop, daemon=True, name="node-watch").start()
+
+
+def _adopt_theirs(node: str, got: dict, keep: dict) -> None:
+    """Every turn the node runs in a chat listed or kept here that nobody here follows:
+    followed from now as a turn of that chat here (node_run.adopt), cards and all."""
+    from bridge import node_run
+    for j in (got or {}).get("jobs") or []:
+        if not isinstance(j, dict) or not j.get("job_id") or not j.get("session_id"):
+            continue
+        rid = str(j["session_id"])
+        row = store.get_session(rid)
+        here = rid if row and mirror_of(row) == node else _ours_there(node, rid)
+        if here:
+            try:
+                node_run.adopt(here, node, rid, str(j["job_id"]))
+            except Exception as e:  # noqa: BLE001
+                print(f"[node_mirror] adopt {rid[:8]}: {e!r}", file=sys.stderr)
+
+
+def _ours_there(node: str, rid: str) -> "str | None":
+    """This machine's chat whose turns run on `node` as session `rid` there (node_run), when
+    this machine isn't running a turn in it itself: the node's own turn in it (a Butler's
+    follow-up) shows on its row. None otherwise."""
+    from bridge import node_run, runner
+    for s in store.sessions_with_node_like(rid):
+        if mirror_of(s) or node_run.meta(s)["remote"].get(node) != rid or node_run.current(s) != node:
+            continue
+        return None if runner.live_job(s["id"]) else s["id"]
+    return None
+
+
 def _list_one(chat: int, node: str) -> int:
     try:
         return sync_list(chat, node)
@@ -212,6 +323,9 @@ def sync_list(chat: int, node: str, local=None) -> int:
         m["mirror"] = {"node": node, "cursor": int(mi.get("cursor") or 0),
                        "linked": list(mi.get("linked") or []),
                        "origin": origin or None}
+        bo = _butler_of_here(node, b.get("butler_of"))
+        if bo:
+            m["mirror"]["butler_of"] = bo
         if not have:
             m["id"] = node
         r = store.upsert_mirror(
@@ -221,9 +335,37 @@ def sync_list(chat: int, node: str, local=None) -> int:
         )
         if r in ("new", "changed"):
             n += 1
+        if r != "taken" and have and (mi.get("butler_of") or None) != (bo or None):
+            store.set_node(sid, m)    # upsert_mirror keeps an old row's meta: this field moves
+            n += 1
+        if r != "taken":
+            # A Butler there (bridge/butler.py) is one here too: its board, asked of that machine.
+            want = json.dumps({"since": None, "by": "mirror"}) if b.get("butler") else None
+            if bool((have or {}).get("butler")) != bool(want):
+                store.set_session_field(sid, "butler", want)
+                n += 1
     if n:
         _changed()
     return n
+
+
+def _butler_of_here(node: str, bo) -> "dict | None":
+    """A task chat's `butler_of` from that machine, its Butler's id made this machine's: a
+    Butler started here and run there has its own id here (node_run's remote map), one made
+    there is listed here under its id there. So the sidebar finds the Butler row to lift
+    while its tasks work (web lib/lanes.ts rowView), and the task's link opens it."""
+    if not isinstance(bo, dict) or not bo.get("butler"):
+        return None
+    rid = str(bo["butler"])
+    here = rid
+    try:
+        for s in store.sessions_with_node_like(rid):
+            if s.get("butler") and _meta(s)["remote"].get(node) == rid:
+                here = s["id"]
+                break
+    except Exception as e:  # noqa: BLE001 — best-effort, as everything here
+        print(f"[node_mirror] butler of: {e!r}", file=sys.stderr)
+    return {**{k: bo.get(k) for k in ("title", "task", "seq")}, "butler": here}
 
 
 # ── a chat's history ─────────────────────────────────────────────────────────

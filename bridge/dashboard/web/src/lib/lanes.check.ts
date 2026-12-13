@@ -74,3 +74,11 @@ const asking = rowView(brief("s"), new Map([["k1", st("awaiting")], ["k2", st("w
 ok(asking.v.lane === "ask" && asking.tk?.asks === 1 && asking.tk.total === 2, "a part asking you outranks one working");
 const doneKid = rowView(brief("s"), none, new Set(["k1"]), noFlags, kids);
 ok(doneKid.v.lane === "idle", "a part's done mark doesn't light its super session");
+
+// --- a Butler: it rests by design, its tasks do the work --------------------------------
+const butlerWorks = rowView(brief("b", { butler: true }), new Map([["k1", st("working")], ["k2", st("working")]]), empty, noFlags, kids);
+ok(butlerWorks.v.lane === "work" && butlerWorks.v.t === "2 tasks working" && butlerWorks.tk === undefined,
+  "a Butler whose tasks work reads as working, with no parts tag");
+const butlerAsks = rowView(brief("b", { butler: true }), new Map([["k1", st("awaiting")]]), empty, noFlags, kids);
+ok(butlerAsks.v.lane === "ask" && butlerAsks.v.t === "1 task asking you", "a task asking you lifts its Butler to NEEDS YOU");
+ok(rowView(brief("b", { butler: true }), none, empty, noFlags, kids).v.lane === "idle", "a Butler with idle tasks rests");

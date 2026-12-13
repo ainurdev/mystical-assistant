@@ -72,7 +72,8 @@ CREATE TABLE IF NOT EXISTS turns (
   effort      TEXT,
   permission_mode TEXT,
   sent_by     TEXT,
-  sent_why    TEXT
+  sent_why    TEXT,
+  follow      TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_turns_session ON turns(session_id, seq);
 CREATE INDEX IF NOT EXISTS ix_turns_status ON turns(status);
@@ -154,6 +155,29 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
   native_id  TEXT NOT NULL,
   PRIMARY KEY (session_id, agent, account)
 );
+
+-- A Butler chat's tasks (bridge/butler.py): what you asked it to get done, each
+-- run in its own session (`session`), here or on a paired node (`node`).
+CREATE TABLE IF NOT EXISTS butler_tasks (
+  id       TEXT PRIMARY KEY,
+  butler   TEXT NOT NULL,
+  seq      INTEGER NOT NULL,
+  title    TEXT NOT NULL,
+  brief    TEXT NOT NULL DEFAULT '',
+  project  TEXT,
+  node     TEXT,
+  flow     TEXT,
+  after    TEXT,
+  state    TEXT NOT NULL,
+  session  TEXT,
+  note     TEXT NOT NULL DEFAULT '',
+  told     TEXT,
+  created  REAL NOT NULL,
+  started  REAL,
+  updated  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_butler_tasks_butler ON butler_tasks(butler, seq);
+CREATE INDEX IF NOT EXISTS ix_butler_tasks_session ON butler_tasks(session);
 
 """
 
@@ -284,6 +308,9 @@ def init() -> None:
         # NULL = none (threads off, or nothing sent about it yet).
         if "tg_thread" not in scols:
             c.execute("ALTER TABLE sessions ADD COLUMN tg_thread INTEGER")
+        # A Butler chat (bridge/butler.py): JSON {since, by}. NULL = an ordinary chat.
+        if "butler" not in scols:
+            c.execute("ALTER TABLE sessions ADD COLUMN butler TEXT")
         c.execute("CREATE INDEX IF NOT EXISTS ix_sessions_tg_thread ON sessions(chat_id, tg_thread)")
         # Which runtime produced a turn (NULL = the default Claude account,
         # else 'claude:<slot>' or 'acp:<agent>').
@@ -311,6 +338,11 @@ def init() -> None:
         for col in ("sent_by", "sent_why"):
             if col not in cols:
                 c.execute(f"ALTER TABLE turns ADD COLUMN {col} TEXT")
+        # A turn running on another machine: where this machine's follow of it is
+        # ({node, job, cursor}, bridge/node_run.py), so boot recovery can pick it up
+        # again after a restart here. NULL = not one, or it ended.
+        if "follow" not in cols:
+            c.execute("ALTER TABLE turns ADD COLUMN follow TEXT")
         # (Old DBs may carry a dead last_auto_resume column from the retired
         # auto-resume cooldown — harmless, never read.)
         # Multi-agent chats (bridge/channel.py): a helper's link to its chat and
@@ -511,8 +543,34 @@ def latest_session(chat_id: int, project: str) -> dict | None:
     # bot's message would land in that device's chat, and its next turn would read it back.
     # Nor another machine's chat listed here (origin mirror:<node>, bridge/node_mirror.py):
     # the bot would run its message on that machine without anyone picking it.
+    # Nor a Butler's task (origin butler, bridge/butler.py): your words go to the Butler, which
+    # passes on what's for a task; a task starting must not take your next message.
     rows = list_sessions(chat_id, project, max_age_secs=None)
-    return next((r for r in rows if not (r["origin"] or "").startswith(("device-run:", "team:", "ticket", "node:", "mirror:"))), None)
+    return next((r for r in rows if not (r["origin"] or "").startswith(("device-run:", "team:", "ticket", "node:", "mirror:"))
+                 and r["origin"] != "butler"), None)
+
+
+def set_placeholder_title(session_id: str, title: str) -> None:
+    """A name to show until the first turn, which the titler still replaces with the chat's subject
+    (title_source stays 'auto'). A new Butler (bridge/butler.py) wears "Butler · <project>" until then."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE sessions SET title=?, title_source='auto' WHERE id=?", (title[:60], session_id))
+
+
+def sessions_with_node_like(fragment: str) -> list:
+    """Sessions whose node meta mentions this id (bridge/node_mirror.py: a remote id's row here)."""
+    if not fragment:
+        return []
+    with closing(_connect()) as c:
+        rows = c.execute("SELECT * FROM sessions WHERE node LIKE ? LIMIT 20",
+                         (f"%{fragment.replace('%', '').replace('_', '')}%",)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def touch_session(session_id: str) -> None:
+    """Make a chat the newest of its project: where the bot's next message goes (/butler)."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE sessions SET updated=? WHERE id=?", (time.time(), session_id))
 
 
 def projects_by_recency(chat_id: int) -> list[str]:
@@ -595,7 +653,7 @@ def set_run_settings(session_id: str, model: "str | None" = None,
 
 
 _SESSION_FIELDS = {"model", "permission_mode", "effort", "style", "profile_id", "agent_session_id",
-                   "chat_config", "handoff"}
+                   "chat_config", "handoff", "butler"}
 
 
 def set_session_field(session_id: str, field: str, value: "str | None") -> None:
@@ -1861,7 +1919,7 @@ def claim_orphaned_turns() -> list[dict]:
     with closing(_connect()) as c:
         c.execute("BEGIN IMMEDIATE")
         rows = c.execute(
-            "SELECT t.id AS turn_id, t.session_id, t.prompt, t.model, t.runtime, "
+            "SELECT t.id AS turn_id, t.session_id, t.prompt, t.model, t.runtime, t.follow, "
             "s.chat_id, s.cwd, s.project, s.claude_session_id, s.agent_session_id "
             "FROM turns t JOIN sessions s ON s.id=t.session_id "
             "WHERE t.status='running' AND COALESCE(s.origin, '') NOT LIKE 'device-run:%' "
@@ -1870,6 +1928,34 @@ def claim_orphaned_turns() -> list[dict]:
                   "(SELECT id FROM sessions WHERE origin LIKE 'device-run:%')")
         c.execute("COMMIT")
     return [dict(r) for r in rows]
+
+
+def set_turn_follow(turn_id: str, follow: "dict | None") -> None:
+    """Where this machine's follow of a turn on another machine is; None forgets it."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE turns SET follow=? WHERE id=?",
+                  (json.dumps(follow) if follow else None, turn_id))
+
+
+def turn_session(turn_id: str) -> "str | None":
+    """The session a turn row belongs to, or None when there's no such turn."""
+    with closing(_connect()) as c:
+        row = c.execute("SELECT session_id FROM turns WHERE id=?", (turn_id,)).fetchone()
+    return row["session_id"] if row else None
+
+
+def set_turn_running(turn_id: str) -> None:
+    """A copied turn another machine still runs, followed live from here (node_run.adopt)."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE turns SET status='running' WHERE id=?", (turn_id,))
+
+
+def reopen_turn(turn_id: str) -> bool:
+    """Put a turn claim_orphaned_turns flipped to 'error' back to 'running': a turn on
+    another machine that boot recovery follows again (node_run.reattach)."""
+    with closing(_connect()) as c:
+        return c.execute("UPDATE turns SET status='running' WHERE id=? AND status='error'",
+                         (turn_id,)).rowcount > 0
 
 
 def _outcome_signals(c, session_id: str, turn_ids: set) -> dict:

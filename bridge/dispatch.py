@@ -34,7 +34,8 @@ HELP = (
     "with your next message.")
 
 
-_EXPERIMENTAL_HELP = ("/agents — this chat's agents · /agents stop|hold|release\n"
+_EXPERIMENTAL_HELP = ("/butler — the project's Butler: its tasks, and your messages go to it · /butler new\n"
+                      "/agents — this chat's agents · /agents stop|hold|release\n"
                       "/tell <agent> <text> — message one agent in this chat\n"
                       "/work — the project's work list\n")
 
@@ -404,6 +405,12 @@ def on_message(msg: dict):
     if cmd0 == "/work":
         send(chat_id, handle_work_command(chat_id, thread), thread=thread, markdown=False)
         return
+    if cmd0 == "/butler":
+        said, sid = handle_butler_command(chat_id, text)
+        key = state.project_key(chat_id)
+        send(chat_id, said, panel_kb(chat_id, sid, key, "🛎 Open the board") if sid else None,
+             thread=tgtopics.thread_for(chat_id, sid) if sid else thread, markdown=False)
+        return
     if cmd0 == "/machine":
         from bridge import tghold
         said, kb = tghold.machine_text()
@@ -437,6 +444,50 @@ def handle_work_command(chat_id: int, thread=None) -> str:
         or store.latest_session(chat_id, state.project_key(chat_id))
     root = worklist.root_of((s or {}).get("cwd"))
     return worklist.briefly(root) if root else "No project here yet. Send a prompt first."
+
+
+def handle_butler_command(chat_id: int, text: str) -> "tuple[str, str | None]":
+    """/butler: the project's Butler (bridge/butler.py) and its board, as text; your next messages
+    go to it. /butler new starts one."""
+    from bridge import butler
+    key = state.project_key(chat_id)
+    arg = text.strip()[len("/butler"):].strip().lower()
+    found = next((r for r in store.list_sessions(chat_id, key, max_age_secs=None)
+                  if r.get("butler") and not r.get("archived") and not (r.get("origin") or "").startswith("mirror:")), None)
+    if arg == "new":
+        s = store.create_session(chat_id, key, origin="telegram", cwd=state.project_dir(chat_id),
+                                 profile_id=profiles.project_default(key))
+        try:
+            butler.elevate(s, by="you")
+        except butler.Refused as e:
+            store.delete_session(s["id"])
+            return str(e), None
+        butler.placeholder(store.get_session(s["id"]) or s)
+        return ("🛎 Your Butler is ready. Tell it what you want done: it starts each piece in its own session, "
+                "follows them and brings you their questions."), s["id"]
+    if not found:
+        return "No Butler in this project yet. /butler new starts one.", None
+    store.touch_session(found["id"])
+    b = store.get_session(found["id"]) or found
+    v = butler.view(b)
+    lines = [f"🛎 {b.get('title') or 'Butler'} — your messages here go to it."]
+    if not v["tasks"]:
+        lines.append("No tasks yet.")
+    for r in v["tasks"]:
+        bar = ""
+        if r.get("plan"):
+            p = r["plan"]
+            k = round(10 * p["done"] / max(1, p["total"]))
+            bar = f" [{'■' * k}{'□' * (10 - k)}] {p['done']}/{p['total']}"
+        icon = {"working": "⏳", "needs": "❓", "waiting": "⧖", "parked": "⏸", "stopped": "◼", "stalled": "⚠",
+                "done": "✅", "failed": "✖", "cancelled": "—", "queued": "·", "starting": "…"}.get(r["live"] or "", "·")
+        where = f" · {r['node_name']}" if r.get("node_name") else ""
+        lines.append(f"{icon} #{r['seq']} {r['title']}{where}{bar}\n    {r['label']}")
+        for c in r.get("cards") or []:
+            what = (((c.get("questions") or [{}])[0] or {}).get("question") if c.get("kind") == "question"
+                    else f"permission: {c.get('summary') or c.get('tool_name')}")
+            lines.append(f"    ❓ {what} — in “{r['session_title'] or r['title']}”")
+    return "\n".join(lines), b["id"]
 
 
 def handle_agents_command(chat_id: int, text: str, thread=None) -> str:
