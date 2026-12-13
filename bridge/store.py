@@ -550,6 +550,13 @@ def latest_session(chat_id: int, project: str) -> dict | None:
                  and r["origin"] != "butler"), None)
 
 
+def set_placeholder_title(session_id: str, title: str) -> None:
+    """A name to show until the first turn, which the titler still replaces with the chat's subject
+    (title_source stays 'auto'). A new Butler (bridge/butler.py) wears "Butler · <project>" until then."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE sessions SET title=?, title_source='auto' WHERE id=?", (title[:60], session_id))
+
+
 def touch_session(session_id: str) -> None:
     """Make a chat the newest of its project: where the bot's next message goes (/butler)."""
     with closing(_connect()) as c:

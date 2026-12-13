@@ -462,7 +462,7 @@ def handle_butler_command(chat_id: int, text: str) -> "tuple[str, str | None]":
         except butler.Refused as e:
             store.delete_session(s["id"])
             return str(e), None
-        store.rename(s["id"], "Butler")
+        butler.placeholder(store.get_session(s["id"]) or s)
         return ("🛎 Your Butler is ready. Tell it what you want done: it starts each piece in its own session, "
                 "follows them and brings you their questions."), s["id"]
     if not found:

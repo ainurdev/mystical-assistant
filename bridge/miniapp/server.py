@@ -802,10 +802,11 @@ class Handler(BaseHTTPRequestHandler):
         s = store.create_session(chat_id, project, origin="miniapp", cwd=cwd,
                                  permission_mode=None if pid else config.NEW_SESSION_PERMISSION_MODE,
                                  profile_id=pid)
-        s = _pre_title(s, body.get("title") or ("Butler" if body.get("butler") else None))
+        s = _pre_title(s, body.get("title"))
         if body.get("butler"):   # a Butler chat (bridge/butler.py), picked on the new-chat screen
             from bridge import butler
             butler.elevate(s, by="you")
+            butler.placeholder(s)
             s = store.get_session(s["id"]) or s
         self._json({"session": _session_brief(s)})
 

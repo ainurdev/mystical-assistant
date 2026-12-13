@@ -4723,6 +4723,8 @@ export function App() {
               {/* data-pane hides the chat under an item; in a split the chat stands in its own pane
                   (--sx…--sh, from the layout) or, when it isn't one of the panes, is hidden too. */}
               <div className="mainarea" data-look={settings.strip}
+                // A Butler chat wears its own colour (theme --butler, lib/butlertone; butler.css).
+                data-butler={multiOn && selected?.butler && !openHelper ? "" : undefined}
                 data-pane={(tree ? !chatPlace : !!paneId) ? "" : undefined} data-split={tree ? "" : undefined}
                 style={chatPlace ? { "--sx": `${chatPlace.left}px`, "--sy": chatPlace.top, "--sw": `${chatPlace.width}px`, "--sh": `${chatPlace.height}px` } as CSSProperties : undefined}
                 // In a split, a press in the chat's own pane makes it the one you're working in (a file or

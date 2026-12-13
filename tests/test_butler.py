@@ -374,3 +374,16 @@ def test_wait_for_takes_a_ci_run(world, monkeypatch):
     assert "must be" in timed_waits.add(s, {"kind": "run", "run": "nope", "then": "x"})
     monkeypatch.setattr(timed_waits, "_run_state", lambda w: "success")
     assert timed_waits._done(w) == "CI run 123 finished: success."
+
+
+def test_a_new_butler_gets_a_placeholder_its_first_turn_renames(b, world):
+    from bridge.miniapp.server import _session_brief  # noqa: F401 — the route below builds it
+    s = store.create_session(CHAT, "/shop", cwd=world.shop)
+    butler.elevate(s)
+    butler.placeholder(store.get_session(s["id"]))
+    got = store.get_session(s["id"])
+    assert (got["title"], got["title_source"]) == ("Butler · shop", "auto")   # the titler still names it
+    store.rename(s["id"], "Release train")
+    butler.placeholder(store.get_session(s["id"]))                            # a name it has stays
+    assert store.get_session(s["id"])["title"] == "Release train"
+

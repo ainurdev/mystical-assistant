@@ -31,7 +31,7 @@ export function AgentBar({ tab, onTab, showTabs, needs, held }: {
   if (!parent && !showTabs && !butler && !butlerOf) return null;
   const parentTitle = sessions.find((s) => s.id === parent)?.title;
   return (
-    <div className="ag-bar">
+    <div className="ag-bar" data-butler={butler ? "" : undefined}>
       {parent && (
         <button type="button" className="ag-back" onClick={() => selectSession(parent)}>
           <ChevronLeft size={16} className="flex-none" aria-hidden />

@@ -25,6 +25,7 @@ import { toChatBg, type ChatBg } from "./toolwidget";
 import { RIGHT_W, startTab } from "./rail";
 import { SIDES } from "./shell";
 import { toPage, TOOK_IN } from "./projectpane";
+import { butlerTone } from "./butlertone";
 
 export type ThemeKey =
   | "aqua" | "green" | "amber" | "magenta" | "blueprint" | "void"
@@ -234,6 +235,7 @@ export const THEME_DEFS: ThemeDef[] = FAMILIES.flatMap((fam) => {
   const { rows, font, prad, fx } = FAMILY[fam];
   return rows.map(([key, name, feel, ground, roles]): ThemeDef => {
     const pal: Record<string, string> = { ...ground, ...roles, "accent-rgb": rgbTriplet(roles.acc) };
+    pal.butler = butlerTone(pal);   // a Butler chat's own colour, kept off acc and ask (lib/butlertone)
     return {
       key, fam, name, feel, sw: roles.acc, bg: `rgb(${rgbTriplet(pal.canvas)} / .55)`, pbg: pal.canvas,
       crt: fx, swp: fx, glw: fx, canvas: pal.canvas, font, prad, pal,

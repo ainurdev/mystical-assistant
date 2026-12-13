@@ -1615,11 +1615,13 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self._json({"error": str(e)}, 400)
                 if rs:
-                    rs = _pre_title(rs, body.get("title") or ("Butler" if body.get("butler") else None))
+                    rs = _pre_title(rs, body.get("title"))
                     if body.get("butler"):
                         # A Butler whose turns run on another machine: this row says so, and its
                         # session there is made a Butler with its first turn (node_run).
                         store.set_session_field(rs["id"], "butler", json.dumps({"since": time.time(), "by": "you"}))
+                        from bridge import butler
+                        butler.placeholder(rs)
                         rs = store.get_session(rs["id"]) or rs
                     return self._json({"session": _session_brief(rs)})
             elif not _abs_project(project):
@@ -1648,12 +1650,13 @@ class Handler(BaseHTTPRequestHandler):
             s = store.create_session(chat, project, origin=f"node:{via}" if via else "dashboard", cwd=cwd,
                                      permission_mode=None if pid else config.NEW_SESSION_PERMISSION_MODE,
                                      profile_id=pid)
-            s = _pre_title(s, body.get("title") or ("Butler" if body.get("butler") else None))
+            s = _pre_title(s, body.get("title"))
             if body.get("butler"):
                 # A Butler chat (bridge/butler.py): picked on the new-chat screen, or sent by
                 # another machine making its Butler's session here (node_run).
                 from bridge import butler
                 butler.elevate(s, by="you")
+                butler.placeholder(s)
                 s = store.get_session(s["id"]) or s
             return self._json({"session": _session_brief(s)})
         if path.startswith("/local/sessions/") and path.endswith("/archive"):

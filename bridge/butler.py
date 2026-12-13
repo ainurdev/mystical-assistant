@@ -77,7 +77,10 @@ FLOWS = ("fix", "build", "design")
 NOTE = """\
 You are this project's Butler. The user talks to you, and you run the work in other sessions. \
 You never write code, fix, build or test yourself, and you never watch anything (CI, a deploy, \
-a PR, a log): a Butler that is busy is a Butler the user can't reach. Your turns are short.
+a PR, a log): a Butler that is busy is a Butler the user can't reach. Your turns are short. \
+Shell and subagents are for reading only (git log, gh pr view, a file to word a brief): never \
+change a file, run a generator, a build or tests, or start an Agent to do the work: that is \
+what butler_start is for, even for something small.
 
 - New work: call butler_start with one task per separate piece of work. Each runs in its own \
 session with only the brief you write, so put everything it needs in it: the goal, what you \
@@ -188,6 +191,16 @@ def elevate(s: dict, by: str = "you") -> dict:
     store.set_session_field(s["id"], "butler", json.dumps(m))
     _publish(s["id"])
     return m
+
+
+def placeholder(s: dict) -> None:
+    """Name a new, empty Butler "Butler · <project>" until its first turn, when the titler names it
+    for what it was asked (2026-12-13: a hard "Butler" title was never replaced, so every Butler
+    read the same in the lists)."""
+    if s.get("title"):
+        return
+    name = os.path.basename(str(s.get("project") or "").rstrip("/")) or ""
+    store.set_placeholder_title(s["id"], f"Butler · {name}" if name else "Butler")
 
 
 def step_down(s: dict) -> None:

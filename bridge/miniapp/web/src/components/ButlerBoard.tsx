@@ -138,7 +138,7 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
       <div className="bt-sheet" role="dialog" aria-label="Butler board" onClick={(e) => e.stopPropagation()}>
         <div className="flex justify-center pb-0.5 pt-2"><span className="h-1 w-9 rounded-full bg-[var(--ac-22)]" /></div>
         <div className="bt-sheet-h">
-          <ConciergeBell size={14} className="flex-none text-[var(--acc)]" aria-hidden />
+          <ConciergeBell size={14} className="flex-none text-[var(--butler,var(--acc))]" aria-hidden />
           <span className="bt-cap">BUTLER</span>
           <span className="bt-sheet-t">{board?.butler?.title ?? ""}</span>
           {trouble === "offline" ? <span className="bt-off">offline</span> : null}

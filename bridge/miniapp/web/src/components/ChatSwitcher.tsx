@@ -62,7 +62,8 @@ export function ChatSwitcher() {
       <button
         onClick={() => void navigate({ to: "/chats" })}
         aria-label="Project and chats"
-        className="flex min-w-0 flex-1 items-center gap-2 px-1 py-1 text-left active:opacity-70"
+        data-butler={current?.butler && !current.parent_session ? "" : undefined}
+        className="chead-btn flex min-w-0 flex-1 items-center gap-2 px-1 py-1 text-left active:opacity-70"
       >
         <Dot state={curState} />
         <span className="flex min-w-0 flex-1 flex-col">

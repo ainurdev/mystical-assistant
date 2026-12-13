@@ -266,7 +266,7 @@ function ButlerMark({ id }: { id: string }) {
   const needs = board?.needs ?? 0;
   return (
     <span className="sess-butler" title={needs ? `Butler · ${needs} waiting on you` : "Butler: it runs your work as tasks"}
-          style={{ flex: "none", display: "inline-flex", alignItems: "center", gap: 3, color: needs ? "var(--ask, var(--warn))" : "var(--acc)",
+          style={{ flex: "none", display: "inline-flex", alignItems: "center", gap: 3, color: needs ? "var(--ask, var(--warn))" : "var(--butler, var(--acc))",
                    fontSize: "var(--t9)", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
       <ConciergeBell size={11} strokeWidth={2.2} aria-label="Butler" />{needs ? needs : null}
     </span>
@@ -385,7 +385,7 @@ function SessionRow({
       onClick={onAttach}
       // Drag it onto the Main area to put it in a split there (lib/itemdrag); a press that doesn't move is the click.
       onPointerDown={(e) => itemDrag(e, { kind: "chat", id: s.id, parent: s.parent_session }, s.title || undefined)}
-      className="sessrow" data-on={showDot && on} data-one={one}
+      className="sessrow" data-on={showDot && on} data-one={one} data-butler={s.butler || undefined}
       onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
       data-ctx-type="session" data-ctx-id={s.id} data-ctx-label={s.title || "session"}
       title={job ? `${s.title || "untitled session"} · ${jobLabel(s.job).toLowerCase()}${target ? ` ${target}` : ""} · from Rivendell · ${v.t}`

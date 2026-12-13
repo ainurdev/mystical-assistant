@@ -437,7 +437,7 @@ function Row({ s, v, on, proj, from, tint, label, onOpen }: {
 }) {
   const wt = s.worktree && s.worktree !== s.branch ? s.worktree : "";
   return (
-    <button type="button" className="sb-row" data-on={on ? "" : undefined} onClick={() => onOpen(s)}
+    <button type="button" className="sb-row" data-on={on ? "" : undefined} data-butler={s.butler ? "" : undefined} onClick={() => onOpen(s)}
       style={{ "--pc": tint } as CSSProperties}>
       <span className="sb-dot" data-work={v.lane === "work" ? "" : undefined} data-watch={v.lane === "watch" ? "" : undefined}
         style={{ background: v.fill ? v.c : "transparent", borderColor: v.c }} title={v.t} />

@@ -671,6 +671,8 @@ def _run(
         else:
             had = True
         job.remote_sid = rsid
+        if (store.get_session(sid) or {}).get("butler"):
+            _butler_there(job, rsid)
         history = catch_up(
             store.get_session(sid) or session, job.node, job.id, has_session=had
         )
@@ -724,6 +726,31 @@ def _run(
         _failed(job, str(e))
     finally:
         _finish(job, runner)
+
+
+def _butler_there(job, rsid: str) -> None:
+    """A Butler chat (bridge/butler.py) whose turns run on that machine is only a Butler if that
+    machine's Mystical knows what one is, and has its session marked. One that doesn't would take
+    the work on itself as an ordinary chat (2026-12-13: a Butler made here ran on a node still on
+    the code from before Butlers, and started building instead of filing tasks). So: mark it there
+    when it can be, and say so in the chat when it can't. Never stops the turn."""
+    try:
+        got = node_client.api(job.node, "GET", "/local/butler", query=f"session={rsid}", timeout=8)
+        if isinstance(got, dict) and got.get("butler") is None:
+            node_client.api(job.node, "POST", "/local/butler/elevate", {"session_id": rsid}, timeout=8)
+        return
+    except node_client.NodeError as e:
+        name = (node_trust.remote(job.node) or {}).get("name") or job.node[:8]
+        if e.status == 404:
+            why = (f"{name} runs a Mystical from before Butlers, so this chat runs there as an ordinary chat: "
+                   f"it won't file tasks and may do the work itself. Update {name} (⟳ on its dashboard).")
+        elif e.status == 409:
+            why = f"EXPERIMENTAL is off on {name}, so this chat runs there as an ordinary chat, not a Butler."
+        else:
+            return   # offline or refused: the turn itself says so
+    except Exception:  # noqa: BLE001 — a check, never the turn
+        return
+    job.add({"type": "log", "src": "butler", "label": "Butler", "text": why, "error": True})
 
 
 def _failed(job, msg: str) -> None:

@@ -11,8 +11,8 @@
 
 .bb-h { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 8px 4px 14px; flex: none; min-width: 0; }
 .bb[data-folded] .bb-h { min-height: 40px; }
-.bb-ic { color: var(--acc2, var(--acc)); flex: none; }
-.bb-k { font-size: var(--t9); font-weight: 800; letter-spacing: .14em; color: var(--acc2, var(--acc)); flex: none; }
+.bb-ic { color: var(--butler, var(--acc)); flex: none; }
+.bb-k { font-size: var(--t9); font-weight: 800; letter-spacing: .14em; color: var(--butler, var(--acc)); flex: none; }
 .bb .bb-badge { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px;
   background: color-mix(in srgb, var(--ask, var(--warn)) 16%, transparent); border: 1px solid color-mix(in srgb, var(--ask, var(--warn)) 55%, transparent);
   color: var(--ask, var(--warn)); font-size: var(--t105, 11px); font-weight: 700; cursor: pointer; font-variant-numeric: tabular-nums; }
@@ -141,6 +141,27 @@
 
 /* The chat that is a Butler's task: its way back (Terminal crumbs). */
 .ma-crumb.ma-butler { display: inline-flex; align-items: center; gap: 4px; }
-.ma-crumb.ma-butler svg { flex: none; color: var(--acc2, var(--acc)); }
+.ma-crumb.ma-butler svg { flex: none; color: var(--butler, var(--acc)); }
 .ma-crumb.ma-butler .ma-crumb-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ma-crumb.ma-butler:hover .ma-crumb-t { text-decoration: underline; text-underline-offset: 3px; }
+
+/* ── A Butler chat, told apart in every theme. Its colour is the theme's own --butler (lib/butlertone:
+   one of the palette's colours, the furthest from acc and ask), so it never reads as your row nor as a
+   card waiting on you, in any family or ground. The chat: a line across the top of its column, a faint
+   wash down from it, and a BUTLER tag before its title. Its row in the lists and its tab: the same colour,
+   quieter. Nothing here moves. */
+.mainarea[data-butler]::before { content: ""; position: absolute; z-index: 3; left: 0; right: 0; top: 0; height: 2px; pointer-events: none;
+  background: var(--butler, var(--purple)); box-shadow: 0 0 10px color-mix(in srgb, var(--butler, var(--purple)) 40%, transparent); }
+.mainarea[data-butler] > [data-ctx-type="terminal"] {
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--butler, var(--purple)) 7%, transparent), transparent 240px); }
+.mainarea[data-butler] .np-title-btn::before { content: "BUTLER"; flex: none; align-self: center; padding: 2px 5px 1px;
+  font: 800 var(--t8, 8px)/1.2 var(--mono); letter-spacing: .14em; color: var(--butler, var(--purple));
+  border: 1px solid color-mix(in srgb, var(--butler, var(--purple)) 55%, transparent); border-radius: var(--f-rad-s, 3px);
+  background: color-mix(in srgb, var(--butler, var(--purple)) 10%, transparent); }
+.mainarea[data-butler] .np-title { color: color-mix(in srgb, var(--butler, var(--purple)) 45%, var(--txb)) !important; }
+
+.sessrow[data-butler]::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--butler, var(--purple)) 11%, transparent), transparent 70%); }
+
+.mtab[data-butler] { box-shadow: inset 0 2px 0 var(--butler, var(--purple)); }
+.mtab[data-butler]:not([data-open]) { background-image: linear-gradient(180deg, color-mix(in srgb, var(--butler, var(--purple)) 9%, transparent), transparent); }
