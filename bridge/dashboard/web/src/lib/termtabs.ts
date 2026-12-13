@@ -10,7 +10,7 @@
 
 import type { TermList } from "../api.ts";
 import { itemOf } from "./itemtabs.ts";
-import { splitRemoteKey, type MergedProject } from "./nodes.ts";
+import { holds, splitRemoteKey, type MergedProject } from "./nodes.ts";
 
 export const GRACE = 15_000;
 
@@ -52,7 +52,7 @@ export function projectOn(node: string, project: string | null | undefined, merg
   const r = splitRemoteKey(project);
   if (r && r.node === node) return r.rel;
   if (!r && !node) return project;
-  const row = merged.find((p) => p.key === project || (r ? p.on[r.node] === r.rel : p.on[""] === project));
+  const row = merged.find((p) => p.key === project || (r ? holds(p, r.node, r.rel) : p.on[""] === project));
   return row?.on[node] ?? null;
 }
 

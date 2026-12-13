@@ -113,8 +113,19 @@ export function splitRemoteKey(key: string): { node: string; rel: string } | nul
 }
 
 /** One row per project across machines. `on` maps each node that has it (this machine as "")
- *  to its path there; `key` is this machine's path when it has one, else the remote key. */
-export interface MergedProject { key: string; name: string; on: Record<string, string>; slug?: string }
+ *  to its path there; `key` is this machine's path when it has one, else the remote key.
+ *  A machine with two clones of one repo keeps the first listed in `on` (where a new chat there
+ *  starts) and the rest in `also`, so a chat in either finds this row (`holds`). */
+export interface MergedProject { key: string; name: string; on: Record<string, string>; slug?: string; also?: Record<string, string[]> }
+
+/** Whether `p` is the row for the project at `rel` on `node` ("" for this machine). */
+export const holds = (p: MergedProject, node: string, rel: string): boolean =>
+  p.on[node] === rel || !!p.also?.[node]?.includes(rel);
+
+const addPath = (row: MergedProject, node: string, rel: string) => {
+  if (!(node in row.on)) row.on[node] = rel;
+  else if (row.on[node] !== rel) (row.also ??= {})[node] = [...(row.also[node] ?? []), rel];
+};
 
 export function mergeProjects(
   local: { projects?: string[]; remotes?: Record<string, string>; names?: Record<string, string> } | undefined,
@@ -128,7 +139,9 @@ export function mergeProjects(
     const slug = local?.remotes?.[rel];
     const row: MergedProject = { key: rel, name: local?.names?.[rel] ?? base(rel), on: { "": rel }, slug };
     out.push(row);
-    if (slug) bySlug.set(slug.toLowerCase(), row);
+    // shortcut: two clones here stay two rows (each is a key of its own: this machine's path),
+    // only another machine's second clone folds in.
+    if (slug && !bySlug.has(slug.toLowerCase())) bySlug.set(slug.toLowerCase(), row);
     byRel.set(rel, row);
   }
   for (const [id, n] of Object.entries(nodes ?? {})) {
@@ -136,7 +149,7 @@ export function mergeProjects(
       const slug = n.remotes?.[rel];
       const same = (slug && bySlug.get(slug.toLowerCase())) || (!slug && byRel.get(rel) && !byRel.get(rel)!.slug ? byRel.get(rel) : undefined);
       if (same) {
-        same.on[id] = rel;
+        addPath(same, id, rel);
         continue;
       }
       const row: MergedProject = { key: remoteKey(id, rel), name: n.names?.[rel] ?? base(rel), on: { [id]: rel }, slug };

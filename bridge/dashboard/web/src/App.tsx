@@ -4,7 +4,7 @@ import { lazyRouteComponent, useRouter, useRouterState } from "@tanstack/react-r
 import { pathOf, placeOf, type Place } from "./lib/routes";
 import { closePopup, extrasNow, hashSearch, openPopup, setExtras } from "./lib/nav";
 import { code, main, queryClient, rail, reread, runningHints, settings as setq } from "./lib/queries";
-import { defaultNode, deviceChoices, mergeProjects, remoteKey, splitRemoteKey, type NodesInfo } from "./lib/nodes";
+import { defaultNode, deviceChoices, holds, mergeProjects, remoteKey, splitRemoteKey, type NodesInfo } from "./lib/nodes";
 import { isRemoteProject, setChatRoute } from "./lib/machine";
 import { BookOpen, Timer, Palette, LayoutGrid,
   Activity, FolderTree, Gauge, GitBranch, GitFork, GraduationCap, House, Scale, Users,
@@ -1654,7 +1654,7 @@ export function App() {
   // key merged into (the sidebar on a node lists that node's keys, lib/nodescope).
   const rowOf = (key: string) => mergedProjects.find((p) => p.key === key) ?? (() => {
     const r = splitRemoteKey(key);
-    return r ? mergedProjects.find((p) => p.on[r.node] === r.rel) : undefined;
+    return r ? mergedProjects.find((p) => holds(p, r.node, r.rel)) : undefined;
   })();
   // Every node's project names and marks, under this machine's keys for them (lib/surfaces):
   // a project only a node has reads the way that node names it, with its logo.
@@ -1674,7 +1674,7 @@ export function App() {
   const onNode = scopeNode(scope);
   const nodeInfo = onNode ? nodeProjectsQ.data?.nodes?.[onNode] : undefined;
   // Where a node's project merged on ALL: this machine's key for it, else the first node's.
-  const mergedKey = useCallback((node: string, rel: string) => mergedProjects.find((p) => p.on[node] === rel)?.key ?? null, [mergedProjects]);
+  const mergedKey = useCallback((node: string, rel: string) => mergedProjects.find((p) => holds(p, node, rel))?.key ?? null, [mergedProjects]);
 
   const sessionsQ = useQuery(main.sessions());
   useEffect(() => {

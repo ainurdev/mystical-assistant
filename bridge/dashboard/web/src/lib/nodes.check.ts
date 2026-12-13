@@ -1,4 +1,4 @@
-import { defaultNode, deviceChoices, isSettingsRoute, mergeProjects, splitRemoteKey, viaNode } from "./nodes.ts";
+import { defaultNode, deviceChoices, holds, isSettingsRoute, mergeProjects, splitRemoteKey, viaNode } from "./nodes.ts";
 
 const ok = (c: unknown, m: string) => { if (!c) throw new Error(m); console.log(`ok - ${m}`); };
 const same = (a: unknown, b: unknown, m: string) => ok(JSON.stringify(a) === JSON.stringify(b), `${m} (${JSON.stringify(a)})`);
@@ -28,6 +28,18 @@ const merged = mergeProjects(
 );
 same(merged.map((p) => p.key), ["/me/app", "/me/local-only", "@lab/src/lab-only"], "one row per project across machines");
 same(merged[0].on, { "": "/me/app", lab: "/src/app" }, "matched by its GitHub remote, case aside");
+
+// A node with two clones of one repo: one row, and a chat in either clone finds it.
+const twice = mergeProjects(
+  { projects: ["/me/app"], remotes: { "/me/app": "me/app" } },
+  { mini: { name: "mini", online: true, projects: ["/app", "/work/app"], remotes: { "/app": "me/app", "/work/app": "me/app" }, names: {} } },
+);
+same(twice.map((p) => p.key), ["/me/app"], "a node's second clone folds into the same row");
+same(twice[0].on, { "": "/me/app", mini: "/app" }, "the first clone is where a chat there starts");
+ok(holds(twice[0], "mini", "/app") && holds(twice[0], "mini", "/work/app"), "a chat in either clone belongs to the row");
+ok(!holds(twice[0], "mini", "/elsewhere"), "another folder there doesn't");
+const nodeOnly = mergeProjects({ projects: [] }, { mini: { name: "mini", online: true, projects: ["/a/x", "/b/x"], remotes: { "/a/x": "o/x", "/b/x": "o/x" }, names: {} } });
+same(nodeOnly.map((p) => p.key), ["@mini/a/x"], "two clones of a project only a node has: one row too");
 
 same(defaultNode(merged[0], {}, ["lab"]), "", "here when here has it");
 same(defaultNode(merged[0], { "/me/app": { node: "lab", project: "/src/app" } }, ["lab"]), "lab", "the always-run-on pick wins");
