@@ -17,6 +17,8 @@ export interface GitLevelState {
   project: GitLevel | null;
   chat: GitLevel | null;
   project_key: string | null;
+  /** The machine these levels are on, for another machine's chat listed here (its levels are its own). */
+  on_machine?: string;
 }
 
 export const GIT_LEVELS: { id: GitLevel; label: string; tip: string }[] = [

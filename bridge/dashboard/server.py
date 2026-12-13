@@ -110,6 +110,45 @@ def _via(handler) -> "str | None":
     return (h.get("X-Mystical-Via-Node") or None) if h is not None else None
 
 
+def _owner_admin(via: "str | None") -> bool:
+    """One of the owner's own devices, paired at admin: it may change anything here anyway."""
+    from bridge import node_trust
+    p = node_trust.peer(via or "") or {}
+    return bool(via) and p.get("kind") == "mine" and p.get("level") == "admin"
+
+
+def _git_level_far(sid, method: str, body: "dict | None") -> "tuple[dict, int] | None":
+    """The GIT switch for a chat another machine holds (bridge/node_mirror.py): its levels are
+    that machine's (its own turns, a Butler's tasks there, never pass through here), so the
+    switch reads and sets them there, a project pick for that machine's path of it. None for
+    any other chat: this machine's levels, which go with each turn it runs on a node
+    (node_run.git_level). Answers with this machine's project key, as the switch sent it."""
+    from bridge import node_client, node_mirror, node_run
+    row = store.get_session(str(sid or "")) if sid else None
+    node = node_mirror.mirror_of(row) if row else ""
+    if not node:
+        return None
+    m = node_run.meta(row)
+    there = str(m["project"].get(node) or row.get("project") or "")
+    try:
+        if method == "GET":
+            got = node_client.api(node, "GET", "/local/git-level", query=f"session={row['id']}", timeout=15)
+        else:
+            b = dict(body or {})
+            if b.get("scope") == "project":
+                b["key"] = there
+            b["session"] = row["id"]
+            got = node_client.api(node, "POST", "/local/git-level", b, timeout=15)
+    except node_client.NodeError as e:
+        code = e.status if isinstance(e.status, int) and 400 <= e.status < 500 else 503
+        return {"error": str(e) or "that machine doesn't answer"}, code
+    if not isinstance(got, dict):
+        return {"error": "that machine gave no answer"}, 502
+    from bridge import node_trust
+    name = (node_trust.remote(node) or {}).get("name") or node[:8]
+    return {**got, "project_key": row.get("project"), "on_machine": name}, 200
+
+
 def _via_owns(via: "str | None", session_id: "str | None") -> bool:
     """Whether a request may touch this session's turns. Always, from this machine.
     Through the node port, only a session that device made here (POST /local/sessions
@@ -776,6 +815,8 @@ class Handler(BaseHTTPRequestHandler):
             # The model menu's GIT switch (bridge/gitlevel.py): the level in force for a
             # chat (its project read from the row) or a project, and each scope's pick.
             sid = (qs.get("session") or [""])[0] or None
+            if not _via(self) and (far := _git_level_far(sid, "GET", None)) is not None:
+                return self._json(*far)
             row = store.get_session(sid) if sid else None
             project = (row or {}).get("project") or (qs.get("project") or [""])[0] or None
             return self._json({**gitlevel.state(sid if row else None, project), "project_key": project})
@@ -1540,6 +1581,11 @@ class Handler(BaseHTTPRequestHandler):
         if (owner := integrations.route_owner(path)) and not integrations.installed(owner):
             return self._json({"error": "not installed"}, 404)
         chat = _chat()
+        if path == "/local/chat-images/upload" and (via := _via(self)) \
+                and not _via_owns(via, str(body.get("session_id") or "")):
+            # Through the node port (node_run.carry_images, a node's composer): into a chat
+            # that device may run, never this machine's owner's own.
+            return self._json({"error": "upload into a session this device runs"}, 403)
         if (multi := multi_api.post(path[len("/local/"):], body, chat)) is not None:
             return self._json(*multi)
         if path == "/local/notices":
@@ -2538,11 +2584,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(e)}, 400)
         if path == "/local/git-level":
             # One scope's pick: {scope: machine|project|chat, key, level (null clears)}.
-            if (via := _via(self)) and not (body.get("scope") == "chat"
-                                            and _via_owns(via, str(body.get("key") or ""))):
-                # Through the node port (node_run.push_git_level): a hub sets the level
-                # of its own chat's session here, never this machine's or a project's.
+            via = _via(self)
+            if via and not (_owner_admin(via) or (body.get("scope") == "chat"
+                                                  and _via_owns(via, str(body.get("key") or "")))):
+                # Through the node port: a hub sets the level of its own chat's session here
+                # (node_run.push_git_level). This machine's and its projects' levels are its
+                # owner's, so only from one of the owner's own devices at admin.
                 return self._json({"error": "only a chat-scope level for a session this device runs"}, 403)
+            if not via and (far := _git_level_far(body.get("session"), "POST", body)) is not None:
+                return self._json(*far)
             try:
                 gitlevel.put(str(body.get("scope") or ""), body.get("key"), body.get("level"))
             except ValueError as e:

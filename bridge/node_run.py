@@ -586,6 +586,64 @@ def _job_class():
     return _JOB_CLS
 
 
+CARRY_MAX = 20   # images one turn copies to the node
+
+
+def carry_images(job, session: dict, text: str, rsid: str) -> str:
+    """The images a turn's text shows (`![image](.mystical/images/…png)`, bridge/chat_images.py),
+    copied into the node's copy of the project under the same name, so the address in the
+    text reads there too: for the agent, and for whatever it hands that address to (a
+    Butler's task brief). Returns the text, with an address changed only where the node
+    had to keep a copy under another name.
+
+    2026-12-14: a new chat that runs on another machine saves its pasted images on this
+    one (the composer has no session to send them to yet; once it has one, it uploads to
+    the node itself). They never reached the node, and the Butler's task that needed one
+    stopped. Best-effort: a picture that won't copy leaves the text as it was, and the
+    turn goes anyway."""
+    from bridge import chat_images
+    try:
+        addrs = chat_images.embeds(text)
+    except Exception:  # noqa: BLE001
+        return text
+    if not addrs:
+        return text
+    root = chat_images.root_of(session.get("cwd")) or _local_root(session)
+    done: "dict[str, str]" = {}
+    for a in addrs[:CARRY_MAX * 2]:
+        if a in done or len(done) >= CARRY_MAX or os.path.isabs(a):
+            continue
+        real = chat_images.resolve(a, root)
+        if not real:
+            continue
+        try:
+            got = node_client.api(job.node, "POST", "/local/chat-images/upload",
+                                  {"session_id": rsid, "data": _data_url(real).replace(
+                                      f";name={_quote(os.path.basename(real))}", ""),
+                                   "name": os.path.basename(real)}, timeout=60)
+            done[a] = str((got or {}).get("path") or a)
+        except node_client.NodeError as e:
+            print(f"[node_run] image {a} to {job.node[:8]}: {e}", file=sys.stderr)
+            done[a] = a
+    for a, there in done.items():
+        if there != a:
+            text = text.replace(f"]({a})", f"]({there})").replace(f"](<{a}>)", f"](<{there}>)")
+    return text
+
+
+def _quote(name: str) -> str:
+    from urllib.parse import quote
+    return quote(name, safe="")
+
+
+def _local_root(session: dict) -> "str | None":
+    rel = str(session.get("project") or "").lstrip("/")
+    if not rel or is_remote_project(session.get("project") or ""):
+        return None
+    d = os.path.realpath(os.path.join(config.BASE_PATH, rel))
+    return d if os.path.isdir(d) else None
+
+
 def _data_url(path: str) -> str:
     """An upload here as the data URL the node's run and respond routes save
     (miniapp.server._save_images). With its name: the node types a file by the
@@ -774,6 +832,7 @@ def _run(
             body["git_level"] = lvl
         if image_paths:
             body["images"] = [_data_url(p) for p in image_paths if os.path.isfile(p)]
+        body["prompt"] = carry_images(job, store.get_session(sid) or session, body["prompt"], rsid)
         try:
             r = _post_run(job, body)
         except node_client.NodeError as e:
@@ -786,7 +845,8 @@ def _run(
             history = catch_up(
                 store.get_session(sid) or session, job.node, job.id, has_session=False
             )
-            body.update(prompt=history + prompt, session_id=rsid)
+            body.update(prompt=carry_images(job, store.get_session(sid) or session, history + prompt, rsid),
+                        session_id=rsid)
             r = _post_run(job, body)
         job.remote_job = r.get("job_id")
         if not job.remote_job:

@@ -154,3 +154,80 @@ def test_the_node_port_lets_a_run_device_reach_the_two_routes():
     assert node_peer.allowed("run", "POST", "session/settings")
     assert node_peer.allowed("run", "POST", "git-level")
     assert not node_peer.allowed("run", "GET", "git-level")
+
+
+# ── a project's level on another machine ─────────────────────────────────────
+
+
+def test_one_of_your_own_admin_devices_sets_a_project_level_here(monkeypatch):
+    peers = {"mine1": {"kind": "mine", "level": "admin"}, "guest1": {"kind": "guest", "level": "admin"},
+             "mine-run": {"kind": "mine", "level": "run"}}
+    monkeypatch.setattr(node_trust, "peer", lambda d: peers.get(d))
+    for via, code in (("guest1", 403), ("mine-run", 403), ("mine1", None)):
+        h, box = _dash(via)
+        h._post_api("/local/git-level", {"scope": "project", "key": "/org/far-proj", "level": "push"})
+        assert box.get("code") == (code or 200) or (code is None and box.get("code") is None), via
+    assert gitlevel.load()["projects"].get("/org/far-proj") == "push"
+    gitlevel.put("project", "/org/far-proj", None)
+
+
+def test_the_git_switch_of_a_chat_listed_from_a_node_sets_that_nodes_levels(monkeypatch):
+    sent = []
+
+    def api(node, method, path, body=None, timeout=15, query=""):
+        sent.append((method, path, body, query))
+        return {"level": "push", "source": "project", "project_key": "/there/apex", "chat": None}
+    monkeypatch.setattr(node_client, "api", api)
+    sid = "f" * 32
+    store.upsert_mirror(CHAT, sid, "/org/apex", "a task", 1.0, 1.0,
+                        {"id": "homelab", "project": {"homelab": "/there/apex"}, "remote": {"homelab": sid}})
+    h, box = _dash()
+    h._get_api("/local/git-level", {"session": [sid]})
+    assert box["obj"]["level"] == "push" and box["obj"]["on_machine"] == "homelab"
+    assert box["obj"]["project_key"] == "/org/apex", "the switch keeps this machine's key"
+    h._post_api("/local/git-level", {"scope": "project", "key": "/org/apex", "level": "push", "session": sid})
+    assert sent[-1][1] == "/local/git-level" and sent[-1][2]["key"] == "/there/apex", "its path there"
+    assert gitlevel.load()["projects"].get("/org/apex") is None, "nothing set here"
+
+
+# ── pictures in a turn's text ────────────────────────────────────────────────
+
+
+def test_a_turns_pictures_go_to_the_node_under_the_same_name(monkeypatch, tmp_path):
+    from bridge import chat_images
+    root = tmp_path / "proj"
+    (root / ".mystical" / "images").mkdir(parents=True)
+    png = b"\\x89PNG\\r\\n\\x1a\\n" + b"x" * 20
+    (root / ".mystical" / "images" / "2026-12-13_23-46-44.png").write_bytes(png)
+    (root / ".mystical" / "images" / "2026-12-13_23-47-20.png").write_bytes(png + b"y")
+    monkeypatch.setattr(chat_images, "root_of", lambda cwd: str(root))
+    ups = []
+
+    def api(node, method, path, body=None, timeout=15, query=""):
+        ups.append(body)
+        # the node already holds other bytes under the second name: it keeps a new one
+        if body["name"].endswith("47-20.png"):
+            return {"path": ".mystical/images/2026-12-14_10-00-00.png"}
+        return {"path": ".mystical/images/" + body["name"]}
+    monkeypatch.setattr(node_client, "api", api)
+    job = type("J", (), {"node": "homelab"})()
+    text = ("see ![image](.mystical/images/2026-12-13_23-46-44.png) and "
+            "![image](.mystical/images/2026-12-13_23-47-20.png) and `![x](.mystical/images/code.png)`")
+    out = node_run.carry_images(job, {"cwd": str(root)}, text, "remote-sid")
+    assert [u["session_id"] for u in ups] == ["remote-sid", "remote-sid"]
+    assert ups[0]["name"] == "2026-12-13_23-46-44.png" and ups[0]["data"].startswith("data:image/png")
+    assert "](.mystical/images/2026-12-13_23-46-44.png)" in out, "the same name: the text stands"
+    assert "](.mystical/images/2026-12-14_10-00-00.png)" in out, "another name there: the text follows it"
+
+
+def test_an_image_kept_under_its_own_name_is_found_again_and_never_overwritten(tmp_path):
+    import base64
+    from bridge import chat_images
+    url = "data:image/png;base64," + base64.b64encode(b"one").decode()
+    rel = chat_images.save_data_url(url, str(tmp_path), "2026-12-13_23-46-44.png")
+    assert rel == ".mystical/images/2026-12-13_23-46-44.png"
+    assert chat_images.save_data_url(url, str(tmp_path), "2026-12-13_23-46-44.png") == rel, "same bytes: that one"
+    other = "data:image/png;base64," + base64.b64encode(b"two").decode()
+    assert chat_images.save_data_url(other, str(tmp_path), "2026-12-13_23-46-44.png") != rel
+    assert (tmp_path / rel).read_bytes() == b"one"
+    assert chat_images.save_data_url(url, str(tmp_path), "../evil.png").startswith(".mystical/images/20")
