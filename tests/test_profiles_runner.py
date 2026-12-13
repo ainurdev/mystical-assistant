@@ -132,6 +132,9 @@ def test_run_streaming_refuses_before_spawning_when_job_carries_one(monkeypatch)
     def boom(*a, **k):
         raise AssertionError("must not spawn")
     monkeypatch.setattr(runner.subprocess, "Popen", boom)
+    # Its FAILED ping goes on a thread of its own, which landed in whichever test
+    # ran next on this worker (test_notices read an extra "failed" in its feed).
+    monkeypatch.setattr(runner, "_announce_end", lambda job: None)
     runner._run_streaming(job, "x", [], config.BASE_PATH)
     assert job.status == "error"
     assert {"type": "error", "message": "nope"} in job.events
