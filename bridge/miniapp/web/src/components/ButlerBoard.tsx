@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
@@ -43,18 +43,24 @@ function troubleOf(e: unknown): Trouble {
 }
 const TROUBLE: Record<Exclude<Trouble, "">, string> = {
   offline: "The Butler's machine is offline: this is the last board it sent.",
-  restart: "This bridge is older than the Butler board. Restart the bridge to see it.",
+  restart: "A Mystical older than the Butler board: update the machine this Butler runs on (⟳ on its dashboard).",
   off: "The Butler needs EXPERIMENTAL on (Settings ▸ Experimental).",
   other: "Couldn't refresh the board.",
 };
 
+/** The board, its last error held until a read succeeds: a refetch of a query with no data goes
+ *  back to pending with the error cleared, every poll, and the strip's line flickered. */
 function useBoard(session: string) {
-  return useQuery({
+  const q = useQuery({
     queryKey: boardKey(session),
     queryFn: () => api.butler(session),
     refetchInterval: POLL_MS,
     retry: false,
   });
+  const err = useRef<unknown>(null);
+  if (q.error) err.current = q.error;
+  else if (q.isSuccess) err.current = null;
+  return { ...q, error: err.current };
 }
 
 /** Opens a chat whatever project it's in, the way the spin-off bar does. */

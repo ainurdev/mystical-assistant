@@ -895,7 +895,12 @@ def _forward(s: dict, method: str, sub: str, body: "dict | None" = None) -> "tup
     except node_client.NodeError as e:
         status = getattr(e, "status", None)
         if isinstance(status, int) and 400 <= status < 500:
-            return {"error": str(e)}, status
+            # Named, so the board says which machine needs the update: this one is new
+            # enough, or it wouldn't have forwarded (a 404 there is a Mystical from before
+            # Butlers, as node_run._butler_there says in the chat).
+            from bridge import node_trust
+            name = (node_trust.remote(node) or {}).get("name") or node[:8]
+            return {"error": str(e), "node": name}, status
         return {"error": f"The Butler's machine doesn't answer: {e}", "offline": True}, 503
     except Exception as e:  # noqa: BLE001 — offline: say so, the board keeps what it had
         return {"error": f"The Butler's machine doesn't answer: {e}", "offline": True}, 503

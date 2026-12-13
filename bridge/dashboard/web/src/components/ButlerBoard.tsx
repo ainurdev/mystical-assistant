@@ -40,7 +40,14 @@ export function ButlerBoard({ session }: { session: string }) {
     if (on) localStorage.setItem(foldKey(session), "1");
     else localStorage.removeItem(foldKey(session));
   };
-  const trouble = troubleOf(q.error as (Error & { status?: number; data?: unknown }) | null);
+  // The last error holds until a read succeeds. A refetch of a query with no data puts it back
+  // to pending, error cleared, every poll: the card went for a moment and the column jumped.
+  const errRef = useRef<(Error & { status?: number; data?: unknown }) | null>(null);
+  if (q.error) errRef.current = q.error as Error & { status?: number; data?: unknown };
+  else if (q.isSuccess) errRef.current = null;
+  const err = errRef.current;
+  const trouble = troubleOf(err);
+  const where = ((err?.data ?? null) as { node?: string } | null)?.node;
   const board = q.data;
   // In the chat column the board marks it, so the transcript keeps its room under the header (butler.css).
   const ref = useRef<HTMLDivElement>(null);
@@ -55,12 +62,14 @@ export function ButlerBoard({ session }: { session: string }) {
   if (trouble === "restart" && !board?.butler) return (
     <div ref={ref} className="bb" role="region" aria-label="Butler">
       <div className="bb-h"><ConciergeBell size={15} aria-hidden className="bb-ic" /><span className="caps bb-k">Butler</span>
-        <span className="bb-note">The board needs a newer bridge: restart the bridge (⟳ on the rail).</span></div>
+        <span className="bb-note">{where
+          ? <>This Butler runs on {where}, whose Mystical is from before Butlers: update {where} (⟳ on its dashboard).</>
+          : <>The board needs a newer bridge: restart the bridge (⟳ on the rail).</>}</span></div>
     </div>
   );
   if (!board?.butler) return null;
   return <BoardView ref_={ref} session={session} board={board} offline={trouble === "offline"}
-    error={trouble === "error" ? (q.error as Error).message : ""} folded={folded} onFold={fold} onBoard={set} />;
+    error={trouble === "error" ? err?.message ?? "" : ""} folded={folded} onFold={fold} onBoard={set} />;
 }
 
 function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoard }: {
