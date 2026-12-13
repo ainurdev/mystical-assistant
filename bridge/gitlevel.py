@@ -245,6 +245,10 @@ def granted(command: str) -> bool:
             toks = shlex.split(seg)
         except ValueError:
             return False
+        if toks[:1] == ["export"]:
+            toks = toks[1:]          # `export GH_TOKEN=$(...)`: the same assignments, kept
+            if not toks or not all(_ASSIGN.match(t) for t in toks):
+                return False
         while toks and (_ASSIGN.match(toks[0]) or toks[0] in _BENIGN_WRAP):
             if _ASSIGN.match(toks[0]) and toks[0].split("=", 1)[0] not in _SAFE_VARS:
                 return False

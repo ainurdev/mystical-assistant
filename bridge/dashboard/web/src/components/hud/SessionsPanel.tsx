@@ -86,6 +86,8 @@ interface Props {
   workspace?: string;
   /** Ticket and merge sessions by their super session: off the list, folded under that row. */
   ticketKids?: Map<string, SessionBrief[]>;
+  /** ticketKids plus a Butler's task chats: what lifts a row's lane (lib/lanes.ts rowView). */
+  liftKids?: Map<string, SessionBrief[]>;
 }
 
 type Mode = "attention" | "projects" | "plugins" | "recent";
@@ -861,7 +863,7 @@ export function SessionsPanel(props: Props) {
   // 3 s after each write, so a terminal row lifted on it would bounce mid-turn.
   const ownBusy = (s: SessionBrief) => { const st = status.get(s.id); return st?.source === "bridge" && BUSY_NOW.includes(st.state); };
   // A super session is at work while one of its parts is: their sessions are off the list.
-  const busy = (s: SessionBrief) => ownBusy(s) || !!props.ticketKids?.get(s.id)?.some(ownBusy);
+  const busy = (s: SessionBrief) => ownBusy(s) || !!(props.liftKids ?? props.ticketKids)?.get(s.id)?.some(ownBusy);
   const rankOf = (s: SessionBrief): Rank => held?.get(s.id) ?? { busy: busy(s), asked: askedAt(s) };
   // The ranks on screen now, kept while the pointer is over the sidebar. A
   // session started since has none, so it ranks live: new ones still show.
@@ -882,7 +884,7 @@ export function SessionsPanel(props: Props) {
   const views = new Map<string, StateView>();
   const tkOf = new Map<string, TicketCount>();
   for (const s of sorted) {
-    const r = rowView(s, status, done, flags, props.ticketKids?.get(s.id));
+    const r = rowView(s, status, done, flags, (props.liftKids ?? props.ticketKids)?.get(s.id));
     views.set(s.id, r.v);
     if (r.tk) tkOf.set(s.id, r.tk);
   }

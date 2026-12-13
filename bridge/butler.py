@@ -431,6 +431,7 @@ def _start(b: dict, t: dict) -> None:
         sid = s["id"]
         store.rename(sid, t["title"])
         _set(t["id"], session=sid)
+        _inherit(b, sid)
         if node:
             # The task's project as that machine has it (its "always run on" path, else the same key).
             child = store.get_session(sid)
@@ -453,6 +454,49 @@ def _start(b: dict, t: dict) -> None:
         print(f"[butler] task {t['id']} didn't start: {e!r}", file=sys.stderr)
         _set(t["id"], state="failed", note=f"Didn't start: {e}"[:600])
         queue_follow(b["id"], t["id"], "didn't start")
+
+
+# Modes a task takes from its Butler. Not plan: a Butler someone set to plan still files tasks
+# that have to do the work.
+_INHERIT_MODES = ("acceptEdits", "auto", "bypassPermissions", "dontAsk")
+
+
+def _inherit(b: dict, sid: str) -> None:
+    """A task runs with its Butler's say on git and permissions: its git level and its mode.
+
+    2026-12-14: a Butler on another machine had PUSH (sent with its turns, node_run.git_level),
+    and its six tasks, new chats on that machine, had nothing set there: each fell to the default,
+    ASK, and every commit and push put up a card. Likewise the mode: the Butler in bypass, its
+    tasks on the profile's default, asking for every command. The level is copied only when the
+    Butler's own chat-scope pick sets it; otherwise a task resolves the same project and machine
+    levels the Butler does, and follows them as they change. sync_levels carries a later pick."""
+    from bridge import gitlevel, profiles
+    try:
+        lv = gitlevel.state(b["id"], b.get("project") or None)
+        if lv.get("source") == "chat":
+            gitlevel.put("chat", sid, lv["level"])
+    except Exception as e:  # noqa: BLE001 — never stops a start
+        print(f"[butler] git level for {sid}: {e!r}", file=sys.stderr)
+    mode = profiles.effective(store.get_session(b["id"]) or b).get("permission_mode")
+    if mode in _INHERIT_MODES:
+        store.set_permission_mode(sid, mode)
+
+
+def sync_levels(butler_sid: str) -> int:
+    """The Butler's chat-scope git level, onto every task session it has: a GIT pick on the
+    Butler (or one its hub sent, node_run.push_git_level) holds for its tasks too. Returns
+    how many it set."""
+    from bridge import gitlevel
+    s = store.get_session(butler_sid or "")
+    if not s or not s.get("butler"):
+        return 0
+    lvl = (gitlevel.load().get("chats") or {}).get(butler_sid)
+    n = 0
+    for t in tasks(butler_sid):
+        if t.get("session"):
+            gitlevel.put("chat", t["session"], lvl)
+            n += 1
+    return n
 
 
 # ------- talking to a child --------------------------------------------------------------

@@ -557,6 +557,16 @@ def set_placeholder_title(session_id: str, title: str) -> None:
         c.execute("UPDATE sessions SET title=?, title_source='auto' WHERE id=?", (title[:60], session_id))
 
 
+def sessions_with_node_like(fragment: str) -> list:
+    """Sessions whose node meta mentions this id (bridge/node_mirror.py: a remote id's row here)."""
+    if not fragment:
+        return []
+    with closing(_connect()) as c:
+        rows = c.execute("SELECT * FROM sessions WHERE node LIKE ? LIMIT 20",
+                         (f"%{fragment.replace('%', '').replace('_', '')}%",)).fetchall()
+    return [dict(r) for r in rows]
+
+
 def touch_session(session_id: str) -> None:
     """Make a chat the newest of its project: where the bot's next message goes (/butler)."""
     with closing(_connect()) as c:

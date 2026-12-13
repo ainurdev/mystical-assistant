@@ -815,8 +815,18 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 pass
             snap = runner.running_snapshot(chat)
+            needs = notices.needs(snap.get("status") or {})
+            if not _via(self):
+                # Chats listed here from a paired node show what they do there (node_mirror):
+                # its own running chats, a Butler's tasks among them. Beside, never over, a
+                # state this machine holds (a turn it runs there itself). After `needs`: the
+                # bell and alerts stay this machine's; the node pings for its own.
+                from bridge import node_mirror
+                far = node_mirror.live_states()
+                if far:
+                    snap = {**snap, "status": {**far, **(snap.get("status") or {})}}
             return self._json({**snap, "watched": _watched(qs),
-                               "needs": notices.needs(snap.get("status") or {}),
+                               "needs": needs,
                                # STYLE WITH AI while it runs: the bell's live row.
                                "styling": logostyle.live()})
         if path == "/local/notices":
@@ -2537,6 +2547,9 @@ class Handler(BaseHTTPRequestHandler):
                 gitlevel.put(str(body.get("scope") or ""), body.get("key"), body.get("level"))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
+            if body.get("scope") == "chat":
+                from bridge import butler
+                butler.sync_levels(str(body.get("key") or ""))   # a Butler's pick holds for its tasks
             if not via:
                 # A turn running on a paired node right now is gated by the node's hooks:
                 # tell it, so the switch holds there from the agent's next command too.
@@ -3059,7 +3072,10 @@ class Handler(BaseHTTPRequestHandler):
             # gate the turn, reading this machine's file, so it becomes the session's
             # chat-scope level here, which wins over this project's and machine's.
             try:
-                gitlevel.put("chat", rsid, body["git_level"])
+                if gitlevel.load()["chats"].get(rsid) != body["git_level"]:
+                    gitlevel.put("chat", rsid, body["git_level"])
+                    from bridge import butler
+                    butler.sync_levels(rsid)                  # and a Butler's tasks with it
             except ValueError:
                 pass
         prompt = (body.get("prompt") or "").strip()

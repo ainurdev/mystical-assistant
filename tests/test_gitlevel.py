@@ -164,6 +164,7 @@ def test_a_chat_run_carries_the_hook_and_the_prompt_says_so():
     "git commit -m 'x' && git push origin HEAD",
     "git -C /tmp/r push origin feat/x 2>&1 | tail -3",
     "GH_TOKEN=$(gh auth token -u someone) gh pr create -R a/b --base main --head x --title t --body-file /tmp/b.md",
+    "export GH_TOKEN=$(gh auth token -u m) && gh pr merge 633 -R a/b --merge 2>&1 | tail -3",
     "cd /p/apex && GH_TOKEN=$(gh auth token -u m) gh pr merge 617 -R a/b --merge 2>&1 | tail -2; "
     "GH_TOKEN=$(gh auth token -u m) gh pr view 617 -R a/b --json state -q .state",
 ])
@@ -178,7 +179,7 @@ def test_a_granted_level_answers_claudes_prompt_itself(cmd):
     "git commit --amend -m x && git push", "git push && rm -rf build", "gh pr create $(rm x)",
     "git push > /tmp/o", "FOO=1 git push", "git branch -D x && git push", "sh -c 'git push'",
     "git commit -m x; ./deploy.sh", "git push `whoami`", "gh api -X DELETE repos/a/b && git push",
-    "git switch -C main && git push", "git tag -f v1 && git push",
+    "git switch -C main && git push", "git tag -f v1 && git push", "export PATH=/tmp && git push",
 ])
 def test_anything_else_in_the_command_leaves_it_to_claude(cmd):
     """Granted level, but a part of the command the level doesn't speak for: Claude's own

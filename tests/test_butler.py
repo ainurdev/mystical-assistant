@@ -387,3 +387,29 @@ def test_a_new_butler_gets_a_placeholder_its_first_turn_renames(b, world):
     butler.placeholder(store.get_session(s["id"]))                            # a name it has stays
     assert store.get_session(s["id"])["title"] == "Release train"
 
+
+
+def test_a_task_takes_its_butlers_git_level_and_mode(b, world):
+    """2026-12-14: a Butler at PUSH on another machine, its tasks new chats there with no level
+    of their own: each fell to ASK and every commit and push asked. And its mode likewise."""
+    from bridge import gitlevel
+    gitlevel.put("chat", b.s["id"], "push")
+    store.set_permission_mode(b.s["id"], "bypassPermissions")
+    butler.add(b.s, [{"title": "Fix the cart"}])
+    t = butler.tasks(b.s["id"])[0]
+    assert gitlevel.resolve(t["session"], "/shop")[0] == "push"
+    assert store.get_session(t["session"])["permission_mode"] == "bypassPermissions"
+
+    gitlevel.put("chat", b.s["id"], "commit")
+    assert butler.sync_levels(b.s["id"]) == 1
+    assert gitlevel.resolve(t["session"], "/shop")[0] == "commit", "a later pick on the Butler holds for its tasks"
+    gitlevel.put("chat", b.s["id"], None)
+    butler.sync_levels(b.s["id"])
+    assert gitlevel.load()["chats"].get(t["session"]) is None, "cleared with it: the project's level decides again"
+
+
+def test_a_butler_in_plan_mode_doesnt_hand_plan_to_its_tasks(b, world):
+    store.set_permission_mode(b.s["id"], "plan")
+    butler.add(b.s, [{"title": "Fix the cart"}])
+    t = butler.tasks(b.s["id"])[0]
+    assert store.get_session(t["session"])["permission_mode"] != "plan"

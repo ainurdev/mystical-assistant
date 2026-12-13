@@ -274,3 +274,46 @@ def test_a_mirrors_pictures_are_read_as_the_nodes():
     assert got["turns"][0]["attachments"] == ["node:arda:/there/up/t1/c.png"]
     assert node_content.mark_transcript(page, "") is page, "this machine's own chat"
     assert page["events"][0]["images"][0] == "/there/up/t1/b.png", "not changed in place"
+
+
+def test_a_butlers_task_there_links_to_its_butler_row_here(monkeypatch):
+    """A Butler started here and run on arda has its own id here: its tasks there (listed here)
+    name that row, so its sidebar row lifts while they work (web lib/lanes.ts rowView)."""
+    there = _sid()
+    hub_butler = store.create_session(CHAT, "/org/repo", origin="dashboard")
+    store.set_session_field(hub_butler["id"], "butler", json.dumps({"since": 1, "by": "you"}))
+    store.set_node(hub_butler["id"], {"id": "arda", "project": {"arda": "/org/repo-there"},
+                                      "remote": {"arda": there}, "profile": {}})
+    task = _sid()
+    brief = {**_brief(task, origin="butler"),
+             "butler_of": {"butler": there, "title": "B", "task": "t1", "seq": 1}}
+    arda = Arda([brief])
+    monkeypatch.setattr(node_client, "api", arda.api)
+    node_mirror.sync_list(CHAT, "arda", local=LOCAL)
+    from bridge.miniapp.server import _session_brief
+    got = _session_brief(store.get_session(task))
+    assert got["butler_of"]["butler"] == hub_butler["id"] and got["butler_of"]["seq"] == 1
+
+
+def test_a_nodes_running_chats_show_their_state_here(monkeypatch):
+    task = _sid()
+    arda = Arda([_brief(task)])
+    monkeypatch.setattr(node_client, "api", arda.api)
+    node_mirror.sync_list(CHAT, "arda", local=LOCAL)
+    node_mirror._listed["arda"] = time.time()
+    monkeypatch.setattr(node_mirror, "_status", {})
+
+    def api(node, method, path, body=None, timeout=15, query=""):
+        if path == "/local/running":
+            return {"status": {task: {"state": "awaiting", "kind": "permission", "label": "x", "source": "bridge"},
+                               "not-listed-here": {"state": "working"}}}
+        return arda.api(node, method, path, body, timeout, query)
+    monkeypatch.setattr(node_client, "api", api)
+    assert node_mirror.live_states() == {}, "the first ask runs in the background"
+    for _ in range(100):
+        if node_mirror._status.get("arda"):
+            break
+        time.sleep(0.02)
+    got = node_mirror.live_states()
+    assert got[task]["state"] == "awaiting" and got[task]["kind"] == "permission"
+    assert "not-listed-here" not in got, "only chats listed here"

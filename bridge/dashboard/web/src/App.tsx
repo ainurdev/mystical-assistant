@@ -3418,6 +3418,15 @@ export function App() {
     for (const s of sessions) if (s.ticket_of) m.set(s.ticket_of, [...(m.get(s.ticket_of) ?? []), s]);
     return m;
   }, [sessions]);
+  // A Butler's task chats: they lift its row (working, needs you) though they list on their own.
+  const liftKids = useMemo(() => {
+    const m = new Map(ticketKids);
+    for (const s of sessions) {
+      const b = s.butler_of?.butler;
+      if (b && !s.ticket_of) m.set(b, [...(m.get(b) ?? []), s]);
+    }
+    return m;
+  }, [sessions, ticketKids]);
 
   // HIDE keeps a project out of the sidebar. SessionsPanel drops its sessions
   // itself, as PLUGINS still lists the runs of a hidden folder or group.
@@ -4006,7 +4015,7 @@ export function App() {
   // What a Tab shows of its session without opening it (TabStrip): its state by
   // the sidebar row's rule, and its model and mode as the composer would pick
   // them (runPicks: its own, else its Profile's, else this device's).
-  const tabView = (s: SessionBrief) => rowView(s, statusMap, doneIds, promptFlags, ticketKids.get(s.id)).v;
+  const tabView = (s: SessionBrief) => rowView(s, statusMap, doneIds, promptFlags, liftKids.get(s.id)).v;
   const tabPicks = (s: SessionBrief) => {
     if (s.agent && s.agent !== "claude") return { model: s.model || agentLabel(s.agent), perm: s.permission_mode || "" };
     const r = runPicks(s, { model: settings.model, perm: settings.perm, effort: settings.effort },
@@ -4699,7 +4708,7 @@ export function App() {
                     : <WorkspaceButton news={wsNews} onManage={() => showSettings("workspaces")} />} />
                 <SessionsPanel
                   folded={!settings.leftOpen} onUnfold={() => patchSettings({ leftOpen: true })} workspace={onNode ? `${onNode}:${ws.cur}` : ws.cur}
-                  sessions={sidebarSessions} ticketKids={ticketKids} groups={visibleGroups} hidden={hiddenAll} status={statusMap} done={doneIds}
+                  sessions={sidebarSessions} ticketKids={ticketKids} liftKids={liftKids} groups={visibleGroups} hidden={hiddenAll} status={statusMap} done={doneIds}
                   show={showKinds} onShow={setShowKinds}
                   flags={promptFlags} stars={stars}
                   selectedSessionId={sessionId} booting={!booted}

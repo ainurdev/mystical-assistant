@@ -1095,5 +1095,16 @@ def _finish(job, runner) -> None:
     from bridge import butler
 
     threading.Thread(target=butler.turn_ended, args=(job, False), daemon=True).start()
+    # The title's second try, with the reply, as a turn here gets (runner's turn end). Only the
+    # start's try ran for a turn on a node, so one failed call left a new chat on its
+    # placeholder for good (2026-12-14: a Butler stayed "Butler · apex").
+    try:
+        from bridge import titler
+
+        session = store.get_session(sid)
+        if session and job.status == "done":
+            titler.kick(job.chat_id, session, job.id)
+    except Exception as e:  # noqa: BLE001
+        print(f"[node_run] title: {e!r}", file=sys.stderr)
     if not job.interrupted:
         threading.Thread(target=runner._announce_end, args=(job,), daemon=True).start()
