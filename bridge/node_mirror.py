@@ -201,10 +201,17 @@ def _ask_status(node: str) -> None:
         st = (got or {}).get("status") if isinstance(got, dict) else None
         keep = {}
         for sid, v in (st or {}).items():
+            if not isinstance(v, dict):
+                continue
             row = store.get_session(sid)
-            if isinstance(v, dict) and row and mirror_of(row) == node:
-                keep[sid] = {k: v.get(k) for k in ("state", "kind", "label", "then") if v.get(k) is not None}
-                keep[sid]["source"] = "bridge"   # a bridge holds it: the node's
+            here = sid if row and mirror_of(row) == node else _ours_there(node, sid)
+            if here:
+                keep[here] = {k: v.get(k) for k in ("state", "kind", "label", "then") if v.get(k) is not None}
+                keep[here]["source"] = "bridge"   # a bridge holds it: the node's
+                if here != sid and v.get("state") == "awaiting":
+                    # A turn the node started in a chat of ours (a Butler's follow-up there):
+                    # its card isn't drawn here, and a message is how to answer it (node_run._join).
+                    keep[here]["label"] = "waiting on you there: send a message to answer"
         with _lock:
             _status[node] = (time.time(), keep)
     except Exception as e:  # noqa: BLE001 — a node that doesn't answer keeps its last read till stale
@@ -212,6 +219,18 @@ def _ask_status(node: str) -> None:
     finally:
         with _lock:
             _status_asking.discard(node)
+
+
+def _ours_there(node: str, rid: str) -> "str | None":
+    """This machine's chat whose turns run on `node` as session `rid` there (node_run), when
+    this machine isn't running a turn in it itself: the node's own turn in it (a Butler's
+    follow-up) shows on its row. None otherwise."""
+    from bridge import node_run, runner
+    for s in store.sessions_with_node_like(rid):
+        if mirror_of(s) or node_run.meta(s)["remote"].get(node) != rid or node_run.current(s) != node:
+            continue
+        return None if runner.live_job(s["id"]) else s["id"]
+    return None
 
 
 def _list_one(chat: int, node: str) -> int:

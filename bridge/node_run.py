@@ -760,7 +760,9 @@ def _post_run(job, body: dict) -> dict:
     that was waiting there on a background command is still letting go of its slot
     when the prompt that ended the wait arrives (end_wait), and one that answered may
     keep it while its child winds down (BUSY_RETRY_S)."""
-    until = time.time() + BUSY_RETRY_S
+    t0 = time.time()
+    until = t0 + BUSY_RETRY_S
+    asked = False
     while True:
         try:
             return node_client.api(
@@ -769,7 +771,23 @@ def _post_run(job, body: dict) -> dict:
         except node_client.NodeError as e:
             if e.status != 409 or time.time() >= until or job.stop_asked:
                 raise
+            if not asked and time.time() - t0 >= 3:
+                # A turn there that waits on you won't wind down by itself: stop waiting,
+                # the caller puts the message into it (_join).
+                asked = True
+                if _waits_on_you(job.node, body.get("session_id") or ""):
+                    raise
             time.sleep(0.5)
+
+
+def _waits_on_you(node: str, rsid: str) -> bool:
+    try:
+        got = node_client.api(node, "GET", "/local/running", timeout=10)
+    except node_client.NodeError:
+        return False
+    return any(isinstance(j, dict) and j.get("session_id") == rsid
+               and ((j.get("activity") or {}).get("state") == "awaiting")
+               for j in (got or {}).get("jobs") or [])
 
 
 def _run(
@@ -836,8 +854,13 @@ def _run(
         try:
             r = _post_run(job, body)
         except node_client.NodeError as e:
-            if not (had and e.status == 403):
+            if e.status == 409 and (r := _join(job, rsid, prompt, body.get("images") or [])):
+                pass     # its own turn there took the message: followed below like ours
+            elif not (had and e.status == 403):
                 raise
+            else:
+                r = None
+        if r is None:
             # The node refuses to run in that session: it is gone there (deleted, or
             # the node was reset), and "run" access couldn't ask above. A new one,
             # told the whole chat, once.
@@ -871,6 +894,47 @@ def _run(
         _failed(job, str(e))
     finally:
         _finish(job, runner)
+
+
+def _join(job, rsid: str, text: str, images: list) -> "dict | None":
+    """The node's session is in a turn this machine didn't start (a Butler's own follow-up
+    there, when a task stopped or asked; a turn sent from the node's own dashboard): put
+    the message into that turn instead of failing, and follow it as this turn, so what it
+    says lands here. A question it waits on takes the message as its answer (the user's
+    words, none of the options); otherwise the message is steered in. {"job_id": its id},
+    or None when there's no such turn or it won't take the message (the 409 stands).
+
+    2026-12-14: a Butler run on a node asked a question in its own turn there, which this
+    machine never shows; the next message here got "already running a turn in this chat",
+    and the Butler stayed blocked on a question nobody could see."""
+    name = (node_trust.remote(job.node) or {}).get("name") or job.node[:8]
+    try:
+        got = node_client.api(job.node, "GET", "/local/running", timeout=15)
+        jid = next((j.get("job_id") for j in (got or {}).get("jobs") or []
+                    if isinstance(j, dict) and j.get("session_id") == rsid and j.get("job_id")), None)
+        if not jid:
+            return None
+        snap = node_client.api(job.node, "GET", f"/local/run/{jid}", query="cursor=0", timeout=20)
+        q = next((p for p in (snap or {}).get("pending") or []
+                  if isinstance(p, dict) and p.get("kind") == "question"), None)
+        if q:
+            qs = q.get("questions") or [{}]
+            answers = [{"header": (qs[0] or {}).get("header") or (qs[0] or {}).get("question") or "",
+                        "labels": [], "notes": text}]
+            node_client.api(job.node, "POST", f"/local/run/{jid}/respond",
+                            {"request_id": q.get("request_id"), "behavior": "allow", "answers": answers,
+                             **({"images": images} if images else {})}, timeout=30)
+            how = "answered the question it was waiting on with your message"
+        else:
+            node_client.api(job.node, "POST", f"/local/run/{jid}/steer",
+                            {"text": text, **({"images": images} if images else {})}, timeout=60)
+            how = "passed your message into it"
+    except node_client.NodeError as e:
+        print(f"[node_run] join {rsid[:8]} on {job.node[:8]}: {e}", file=sys.stderr)
+        return None
+    job.add({"type": "log", "src": "node", "label": name,
+             "text": f"{name} was already in a turn of its own in this chat: {how}. Its turn follows here."})
+    return {"job_id": jid}
 
 
 def _butler_there(job, rsid: str) -> None:

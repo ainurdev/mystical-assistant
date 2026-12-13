@@ -231,3 +231,67 @@ def test_an_image_kept_under_its_own_name_is_found_again_and_never_overwritten(t
     assert chat_images.save_data_url(other, str(tmp_path), "2026-12-13_23-46-44.png") != rel
     assert (tmp_path / rel).read_bytes() == b"one"
     assert chat_images.save_data_url(url, str(tmp_path), "../evil.png").startswith(".mystical/images/20")
+
+
+# ── a turn of the node's own in our chat ─────────────────────────────────────
+
+
+class BusyNode(Node):
+    """The node is in a turn of its own in the chat (a Butler's follow-up there)."""
+
+    def __init__(self, pending):
+        super().__init__()
+        self.pending = pending
+
+    def api(self, node, method, path, body=None, timeout=15, query=""):
+        self.calls.append((method, path, body))
+        if path == "/local/run" and method == "POST":
+            raise node_client.NodeError("busy", 409)
+        if path == "/local/running":
+            return {"jobs": [{"session_id": "remote-sid", "job_id": "theirjob1"}]}
+        if path.startswith("/local/run/theirjob1") and method == "POST":
+            self.finish = True
+            return {"ok": True}
+        if path.startswith("/local/run/theirjob1"):
+            evs = [{"type": "text", "text": "Which invoices?"}]
+            if self.finish:
+                return {"status": "done", "events": evs, "next_cursor": 1, "pending": [], "result": "ok"}
+            return {"status": "running", "events": evs, "next_cursor": 1, "pending": self.pending}
+        return super().api(node, method, path, body, timeout, query)
+
+
+@pytest.mark.parametrize("pending,route", [
+    ([{"request_id": "q9", "kind": "question", "questions": [{"header": "Interval", "question": "Keep 5 min?"}]}],
+     "/local/run/theirjob1/respond"),
+    ([], "/local/run/theirjob1/steer"),
+])
+def test_a_message_goes_into_the_nodes_own_turn_instead_of_failing(monkeypatch, pending, route):
+    node = BusyNode(pending)
+    monkeypatch.setattr(node_client, "api", node.api)
+    monkeypatch.setattr(node_run, "BUSY_RETRY_S", 0)
+    monkeypatch.setattr(node_run, "POLL_FAST", 0.01)
+    monkeypatch.setattr(node_run, "POLL_SLOW", 0.01)
+    monkeypatch.setattr(runner, "_announce_end", lambda job: None)
+    s = _chat()
+    job = runner.start_streaming_job(CHAT, "ok ignore the 5 min interval", [], session_id=s["id"], origin="dashboard")
+    assert job.exited.wait(5)
+    assert job.status == "done", job.error_msg
+    body = node.sent(route)[0]
+    if pending:
+        assert body["request_id"] == "q9" and body["answers"][0]["notes"] == "ok ignore the 5 min interval"
+        assert body["answers"][0]["header"] == "Interval"
+    else:
+        assert body["text"] == "ok ignore the 5 min interval"
+    texts = [e.get("text") for e in store.events_of_turn(s["id"], job.id)]
+    assert _until(lambda: "Which invoices?" in [e.get("text") for e in store.events_of_turn(s["id"], job.id)]), texts
+
+
+def test_with_no_turn_there_to_join_the_busy_error_stands(monkeypatch):
+    node = BusyNode([])
+    real = node.api
+    monkeypatch.setattr(node_client, "api", lambda n, m, p, *a, **k: {"jobs": []} if p == "/local/running" else real(n, m, p, *a, **k))
+    monkeypatch.setattr(node_run, "BUSY_RETRY_S", 0)
+    monkeypatch.setattr(runner, "_announce_end", lambda job: None)
+    s = _chat()
+    job = runner.start_streaming_job(CHAT, "hello", [], session_id=s["id"], origin="dashboard")
+    assert job.exited.wait(5) and job.status == "error"
