@@ -1922,7 +1922,9 @@ class Handler(BaseHTTPRequestHandler):
             # turn. Same body and answer as the Mini App's (save_run_settings).
             sid = (body.get("session_id") or "").strip()
             s = store.get_session(sid) if sid else None
-            if not s or s["chat_id"] != chat:
+            if not s or s["chat_id"] != chat or not _via_owns(_via(self), sid):
+                # Through the node port (node_run's RemoteJob.set_run_settings, a pick
+                # made on the hub mid-turn): only a session that device may run.
                 return self._json({"error": "not found"}, 404)
             return self._json(*save_run_settings(s, body))
         if path == "/local/profiles":
@@ -2526,10 +2528,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(e)}, 400)
         if path == "/local/git-level":
             # One scope's pick: {scope: machine|project|chat, key, level (null clears)}.
+            if (via := _via(self)) and not (body.get("scope") == "chat"
+                                            and _via_owns(via, str(body.get("key") or ""))):
+                # Through the node port (node_run.push_git_level): a hub sets the level
+                # of its own chat's session here, never this machine's or a project's.
+                return self._json({"error": "only a chat-scope level for a session this device runs"}, 403)
             try:
                 gitlevel.put(str(body.get("scope") or ""), body.get("key"), body.get("level"))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
+            if not via:
+                # A turn running on a paired node right now is gated by the node's hooks:
+                # tell it, so the switch holds there from the agent's next command too.
+                from bridge import node_run
+                node_run.push_git_level()
             sid = body.get("session") or None
             row = store.get_session(sid) if sid else None
             project = (row or {}).get("project") or body.get("project") or None
@@ -3041,6 +3053,15 @@ class Handler(BaseHTTPRequestHandler):
                 out, code = profiles.bind(rs, pid)
                 if code != 200:
                     return self._json(out, code)
+        if via and (rsid := (body.get("session_id") or "").strip()) \
+                and body.get("git_level") in gitlevel.LEVELS:
+            # The hub's git level for its chat (node_run.git_level): this machine's hooks
+            # gate the turn, reading this machine's file, so it becomes the session's
+            # chat-scope level here, which wins over this project's and machine's.
+            try:
+                gitlevel.put("chat", rsid, body["git_level"])
+            except ValueError:
+                pass
         prompt = (body.get("prompt") or "").strip()
         images = body.get("images") or []
         if not prompt and not images:

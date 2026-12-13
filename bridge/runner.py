@@ -4161,10 +4161,13 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
             # This chat's turns run on a paired node: the node runs it, this machine
             # keeps the chat (bridge/node_run.py). The slot is node_run's from here.
             # Not boot recovery's resume of a turn cut here: that turn was this machine's.
+            # What the pickers here show, profile knobs included (node_run.shown_knobs):
+            # the row's own columns alone left a profile's mode and model behind.
+            shown = node_run.shown_knobs(session)
             return node_run.start(
                 chat_id, session, prompt, image_paths, job_id=job_id,
-                model=model or session.get("model"), effort=effort or session.get("effort"),
-                permission_mode=permission_mode or session.get("permission_mode"),
+                model=model or shown["model"], effort=effort or shown["effort"],
+                permission_mode=permission_mode or shown["permission_mode"],
                 sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack or locked)
         session, cwd, perm = _finalize_run_context(
             session, project_dir, permission_mode="dontAsk" if locked else permission_mode, origin=origin)

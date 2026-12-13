@@ -22,7 +22,10 @@ in layers, each catching what the one before can't see:
      from the agent's next command. It sees the command before it runs: `git commit`,
      `git push`, `gh pr create`... including through `sh -c`, `env`, `cd x &&` and a
      full path to git, and it refuses `--no-verify` and `core.hooksPath` overrides
-     outright below PUSH, since those exist to step around layer 2.
+     outright below PUSH, since those exist to step around layer 2. A commit or push
+     the level grants it answers "allow", so Claude puts up no card of its own as
+     well, when nothing else in the command needs one (granted()): a level of PUSH
+     that still asked for every `gh pr create` would be a level in name only.
   2. Git's own hooks (`--git`, through bridge/pushgate.py's per-process hooksPath):
      on OFF, pre-commit, pre-merge-commit and pre-push refuse. This is what catches a
      commit from a script, a Makefile, or an agent with no hooks at all (ACP). ASK and
@@ -200,9 +203,90 @@ def needs(command: str, depth: int = 0) -> "tuple[str | None, bool]":
 
 _WORD = {"commit": "commit", "push": "push"}
 
+# What a command the level grants may hold besides its commit or push, for the level to
+# answer Claude's permission prompt itself (granted() below). Read-only or the gated act:
+# nothing that deletes, rewrites or runs arbitrary code. Not `git checkout`/`reset`/
+# `clean`/`branch -D` (they can discard work), not `gh api` (any call at all).
+_SAFE_GIT = {"push", "commit", "add", "status", "log", "diff", "show", "fetch", "pull",
+             "switch", "rev-parse", "merge", "remote", "branch", "ls-remote", "rev-list",
+             "describe", "tag"}
+# per subcommand, the flags that can lose work or rewrite history
+_GIT_DANGER = {"commit": {"--amend"}, "switch": {"-C", "--force-create", "-f", "--force", "--discard-changes"},
+               "push": {"-f", "--force", "--delete", "-d", "--mirror", "--prune"}}
+_SAFE_GH = {("pr", "create"), ("pr", "merge"), ("pr", "view"), ("pr", "list"), ("pr", "checks"),
+            ("pr", "status"), ("pr", "diff"), ("run", "view"), ("run", "list"), ("run", "watch"),
+            ("repo", "view"), ("auth", "token"), ("auth", "status"), ("release", "view"),
+            ("release", "list"), ("issue", "view"), ("issue", "list")}
+_SAFE_TOOLS = {"cd", "pushd", "popd", "tail", "head", "grep", "cat", "wc", "jq", "echo",
+               "true", "sleep", "pwd", "sort", "uniq", "cut", "tr", "printf"}
+_SAFE_VARS = {"GH_TOKEN", "GITHUB_TOKEN", "GH_REPO", "GH_HOST", "GH_PROMPT_DISABLED", "GH_PAGER",
+              "PAGER", "GIT_PAGER", "NO_COLOR", "CI"}
+_BENIGN_WRAP = {"command", "time", "nice", "nohup", "env"}
+_FD_DUP = re.compile(r"\d*>&\d+|\d*>\s*/dev/null")
+
+
+def granted(command: str) -> bool:
+    """Whether every part of this command is either the commit/push the level grants or
+    harmless: cd, git and gh reads, tail and the like. Only then does the hook answer
+    Claude's permission prompt with "allow" (hook_answer), so a level that says PUSH means
+    no card for `git push` or `gh pr create`, while a `rm` or a script chained on behind
+    one still gets Claude's own card.
+
+    shortcut: conservative by construction. A pipe into anything off the list, a write
+    redirect, a backtick, `sh -c`, xargs or eval, a `git -c`, or an env var off
+    _SAFE_VARS, and it is not granted: Claude asks as before. `$(...)` is read as its own
+    segments (_SEP splits on parens), so `GH_TOKEN=$(gh auth token -u x) gh pr create`
+    is granted, and `$(rm x)` is not."""
+    cmd = _FD_DUP.sub(" ", command or "")
+    if "`" in cmd or ">" in cmd or "<" in cmd:
+        return False
+    for seg in _SEP.split(cmd):
+        try:
+            toks = shlex.split(seg)
+        except ValueError:
+            return False
+        while toks and (_ASSIGN.match(toks[0]) or toks[0] in _BENIGN_WRAP):
+            if _ASSIGN.match(toks[0]) and toks[0].split("=", 1)[0] not in _SAFE_VARS:
+                return False
+            toks = toks[1:]
+        if not toks or toks == ["$"]:
+            continue
+        exe = os.path.basename(toks[0])
+        if exe in _SAFE_TOOLS:
+            if exe in ("tail", "head") and any(a in ("-f", "-F", "--follow") for a in toks[1:]):
+                return False
+            continue
+        if exe == "gh":
+            if tuple(toks[1:3]) not in _SAFE_GH:
+                return False
+            continue
+        if exe != "git":
+            return False
+        i = 1
+        while i < len(toks) and toks[i].startswith("-"):
+            if toks[i] == "-c" or toks[i].startswith("-c") or toks[i].startswith("--config"):
+                return False        # a config of its own: an alias, a hook path, an editor
+            if toks[i] in ("-C", "--git-dir", "--work-tree"):
+                i += 1
+            i += 1
+        sub = toks[i] if i < len(toks) else ""
+        args = toks[i + 1:]
+        if sub not in _SAFE_GIT or any(a in _GIT_DANGER.get(sub, ()) for a in args):
+            return False
+        if sub == "push" and any(a.startswith(("--force", "+", ":")) for a in args):
+            return False            # a force push or a delete, however it's spelled
+        if sub == "remote" and args and args[0] not in ("-v", "get-url", "show"):
+            return False
+        if sub in ("tag", "branch") and not all(
+                a.startswith("--list") or a in ("-l", "-a", "-r", "-v", "-vv", "--show-current")
+                for a in args):
+            return False            # listing only: making or moving one isn't the level's to grant
+    return True
+
 
 def hook_answer(level: str, command: str) -> "tuple[str, str] | None":
-    """("deny" | "ask", reason) for a Bash command at `level`, or None to let it be."""
+    """("deny" | "ask" | "allow", reason) for a Bash command at `level`, or None to let it
+    be (Claude's own permission rules decide)."""
     need, dodge = needs(command)
     if dodge and level != "push":
         return "deny", ("Mystical refused this: it steps around git's hooks (--no-verify, -n, or a "
@@ -212,6 +296,11 @@ def hook_answer(level: str, command: str) -> "tuple[str, str] | None":
         return None
     v = verdict(level, need)
     if v == "allow":
+        # The level is the user's yes to this commit or push: say so to Claude, so it
+        # doesn't put up its own card for it as well. Only for a command with nothing
+        # else in it worth a card (granted); otherwise Claude's own rules decide.
+        if granted(command):
+            return "allow", f"This chat's git level is {level.upper()}: a {_WORD[need]} goes through."
         return None
     if v == "deny":
         return "deny", (f"Mystical refused this {_WORD[need]}: this chat's git level is OFF, so the agent "
@@ -237,7 +326,7 @@ def _hook(session: str, project: str) -> int:
         print(why, file=sys.stderr)
         return 2
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                             "permissionDecision": "ask", "permissionDecisionReason": why}}))
+                                             "permissionDecision": kind, "permissionDecisionReason": why}}))
     return 0
 
 

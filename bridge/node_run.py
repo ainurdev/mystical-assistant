@@ -212,6 +212,71 @@ def set_node_profile(session: dict, pid: str) -> dict:
     return m
 
 
+def shown_knobs(session: "dict | None") -> dict:
+    """model, permission_mode and effort as this machine's pickers show them for the
+    chat: a pick made in it, else its profile's (profiles.effective). Sent with a turn
+    on a node, so the turn runs with what you see here. Before, only the row's own
+    columns went, and a chat that followed its profile (mode `auto`, say) ran on the
+    node with the node's defaults instead: cards for what the mode would have let through.
+    A profile here on another agent lends nothing: its ids aren't Claude's, and a turn
+    on a node is Claude's. Nothing set anywhere stays None: the node's own default then,
+    not this machine's, as a chat listed from the node (node_mirror) has its own there."""
+    s = session or {}
+    try:
+        from bridge import profiles
+        e = profiles.effective(s)
+        if e.get("agent") != profiles.CLAUDE:
+            e = {k: s.get(k) for k in ("model", "permission_mode", "effort")}
+    except Exception as ex:  # noqa: BLE001 — a bad profiles.json never stops a turn
+        print(f"[node_run] knobs: {ex!r}", file=sys.stderr)
+        e = s
+    return {k: e.get(k) or None for k in ("model", "permission_mode", "effort")}
+
+
+def git_level(session: "dict | None") -> "str | None":
+    """The git level in force for this chat here (bridge/gitlevel.py: the chat's, its
+    project's, this machine's). The node's own hooks gate its turn, reading the node's
+    own file, so this goes with every turn and with a change mid-turn (push_git_level),
+    and the node keeps it as its session's chat-scope level. None when unreadable."""
+    try:
+        from bridge import gitlevel
+        s = session or {}
+        return gitlevel.resolve(s.get("id"), s.get("project") or None)[0]
+    except Exception as ex:  # noqa: BLE001
+        print(f"[node_run] git level: {ex!r}", file=sys.stderr)
+        return None
+
+
+def push_git_level(session_id: "str | None" = None) -> int:
+    """Send the level now in force to the node of every live turn on one (or one chat's):
+    a GIT switch flipped here mid-turn holds from the agent's next command there, as it
+    does here. Returns how many nodes took it. Best-effort, and a thread per node."""
+    if _JOB_CLS is None:
+        return 0
+    runner = _runner()
+    with runner._jobs_lock:
+        jobs = [j for j in runner._jobs.values()
+                if isinstance(j, _JOB_CLS) and j.status == "running" and getattr(j, "remote_sid", None)
+                and (session_id is None or j.store_session_id == session_id)]
+    n = 0
+    for j in jobs:
+        lvl = git_level(store.get_session(j.store_session_id))
+        if not lvl:
+            continue
+        n += 1
+        threading.Thread(target=_send_level, args=(j.node, j.remote_sid, lvl), daemon=True,
+                         name="node-git-level").start()
+    return n
+
+
+def _send_level(node: str, rsid: str, level: str) -> None:
+    try:
+        node_client.api(node, "POST", "/local/git-level",
+                        {"scope": "chat", "key": rsid, "level": level, "session": rsid}, timeout=20)
+    except node_client.NodeError as e:
+        print(f"[node_run] git level to {node}: {e}", file=sys.stderr)
+
+
 def bind_profile(session: dict, pid: "str | None") -> "tuple[dict, int] | None":
     """profiles.bind's answer for a chat that runs on a paired node (set_node_profile),
     for every surface's PROFILE pick; None for a chat that runs here (bind it here)."""
@@ -494,9 +559,25 @@ def _job_class():
             return True
 
         def set_run_settings(self, model=None, permission_mode=None) -> bool:
-            return (
-                False  # the node's child is the node's: a pick lands on the next turn
-            )
+            """A model or mode picked here mid-turn: the node's own settings route for
+            its session, which saves it there and switches its running child, as a pick
+            does here. Its answer is the node's: False when it couldn't take it (the
+            node is offline, or runs a Mystical from before this route was open to it),
+            and the pick lands on the next turn, which sends it anyway."""
+            if not self.remote_sid or self.status != "running" or not (model or permission_mode):
+                return False
+            body = {"session_id": self.remote_sid,
+                    "pick": "model" if model else "permission_mode"}
+            if model:
+                body["model"] = model
+            if permission_mode:
+                body["permission_mode"] = permission_mode
+            try:
+                got = node_client.api(self.node, "POST", "/local/session/settings", body, timeout=20)
+            except node_client.NodeError as e:
+                print(f"[node_run] settings: {e}", file=sys.stderr)
+                return False
+            return bool((got or {}).get("ok"))
 
         def background(self, task_id, *, stop=False, notify=None) -> bool:
             return False
@@ -687,6 +768,10 @@ def _run(
         # runs the turn there. None picked: the node's default, as before.
         if pid := m["profile"].get(job.node):
             body["profile_id"] = pid
+        # This chat's git level here: the node's hooks gate the turn, reading its own
+        # file, where the node keeps this as its session's chat-scope level (git_level).
+        if lvl := git_level(store.get_session(sid) or session):
+            body["git_level"] = lvl
         if image_paths:
             body["images"] = [_data_url(p) for p in image_paths if os.path.isfile(p)]
         try:
