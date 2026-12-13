@@ -156,6 +156,29 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
   PRIMARY KEY (session_id, agent, account)
 );
 
+-- A Butler chat's tasks (bridge/butler.py): what you asked it to get done, each
+-- run in its own session (`session`), here or on a paired node (`node`).
+CREATE TABLE IF NOT EXISTS butler_tasks (
+  id       TEXT PRIMARY KEY,
+  butler   TEXT NOT NULL,
+  seq      INTEGER NOT NULL,
+  title    TEXT NOT NULL,
+  brief    TEXT NOT NULL DEFAULT '',
+  project  TEXT,
+  node     TEXT,
+  flow     TEXT,
+  after    TEXT,
+  state    TEXT NOT NULL,
+  session  TEXT,
+  note     TEXT NOT NULL DEFAULT '',
+  told     TEXT,
+  created  REAL NOT NULL,
+  started  REAL,
+  updated  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_butler_tasks_butler ON butler_tasks(butler, seq);
+CREATE INDEX IF NOT EXISTS ix_butler_tasks_session ON butler_tasks(session);
+
 """
 
 
@@ -285,6 +308,9 @@ def init() -> None:
         # NULL = none (threads off, or nothing sent about it yet).
         if "tg_thread" not in scols:
             c.execute("ALTER TABLE sessions ADD COLUMN tg_thread INTEGER")
+        # A Butler chat (bridge/butler.py): JSON {since, by}. NULL = an ordinary chat.
+        if "butler" not in scols:
+            c.execute("ALTER TABLE sessions ADD COLUMN butler TEXT")
         c.execute("CREATE INDEX IF NOT EXISTS ix_sessions_tg_thread ON sessions(chat_id, tg_thread)")
         # Which runtime produced a turn (NULL = the default Claude account,
         # else 'claude:<slot>' or 'acp:<agent>').
@@ -517,8 +543,17 @@ def latest_session(chat_id: int, project: str) -> dict | None:
     # bot's message would land in that device's chat, and its next turn would read it back.
     # Nor another machine's chat listed here (origin mirror:<node>, bridge/node_mirror.py):
     # the bot would run its message on that machine without anyone picking it.
+    # Nor a Butler's task (origin butler, bridge/butler.py): your words go to the Butler, which
+    # passes on what's for a task; a task starting must not take your next message.
     rows = list_sessions(chat_id, project, max_age_secs=None)
-    return next((r for r in rows if not (r["origin"] or "").startswith(("device-run:", "team:", "ticket", "node:", "mirror:"))), None)
+    return next((r for r in rows if not (r["origin"] or "").startswith(("device-run:", "team:", "ticket", "node:", "mirror:"))
+                 and r["origin"] != "butler"), None)
+
+
+def touch_session(session_id: str) -> None:
+    """Make a chat the newest of its project: where the bot's next message goes (/butler)."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE sessions SET updated=? WHERE id=?", (time.time(), session_id))
 
 
 def projects_by_recency(chat_id: int) -> list[str]:
@@ -601,7 +636,7 @@ def set_run_settings(session_id: str, model: "str | None" = None,
 
 
 _SESSION_FIELDS = {"model", "permission_mode", "effort", "style", "profile_id", "agent_session_id",
-                   "chat_config", "handoff"}
+                   "chat_config", "handoff", "butler"}
 
 
 def set_session_field(session_id: str, field: str, value: "str | None") -> None:

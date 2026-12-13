@@ -147,6 +147,10 @@ export interface SessionBrief {
   tickets?: { done: number; total: number; status: string; yours?: string[] };
   // A spin-off names the chat whose card started it and the source keys it came with (bridge/spinoffs.py).
   spun_from?: { session: string; keys: string[]; title?: string } | null;
+  // A Butler (bridge/butler.py): a chat that runs its work as tasks in sessions of their own.
+  // `butler_of` names the Butler and the task a child session is. Absent from an older bridge.
+  butler?: boolean;
+  butler_of?: { butler: string; title: string; task: string; seq: number } | null;
   lifecycle?: Lifecycle | null; // null = active; anything else is why it's hidden
   /** How its newest turn ended, until the next one (store.ending); absent from an older bridge. */
   ended?: "failed" | "interrupted" | null;
@@ -2171,6 +2175,45 @@ export interface SpinLive {
  *  whether the chat hears when the card's spin-offs stop (absent from an older bridge). */
 export interface SpinCard { id: string; rows: SpinRow[]; startable: number; follow?: boolean }
 
+/** A Butler's board (GET /local/butler, bridge/butler.py view): its tasks, each as it stands now.
+ *  `state` is the Butler's record of a task, `live` what its session is doing. `waiting` is both
+ *  a task that starts after another (state waiting) and one waiting on CI, a PR or a timer (state
+ *  running): tell them apart by `state` (lib/butler). */
+export type ButlerState = "waiting" | "queued" | "running" | "done" | "failed" | "cancelled";
+export type ButlerLive = "waiting" | "queued" | "starting" | "working" | "needs" | "parked" | "stopped" | "stalled"
+  | "done" | "failed" | "cancelled";
+export type ButlerStepStatus = "pending" | "in_progress" | "completed" | "skipped";
+export interface ButlerStep {
+  id: string; title: string; status: ButlerStepStatus; note: string;
+  substeps: { title: string; status: ButlerStepStatus }[];
+}
+export interface ButlerPlan { done: number; total: number; steps: ButlerStep[] }
+/** A card a task's session is blocked on: the same entry its job's `pending` holds. */
+export interface ButlerCard {
+  request_id: string; kind: "question" | "permission"; tool_name?: string; summary?: string;
+  questions?: Question[]; input?: Record<string, unknown>; at?: number; job_id: string;
+}
+export interface ButlerPr { number: number; url: string; state: string; draft: boolean; checks: { passed: number; failed: number; pending: number } }
+export interface ButlerTask {
+  id: string; seq: number; title: string; brief: string; project: string; project_name: string;
+  node: string; node_name: string; flow: string; after: string | null; state: ButlerState; live: ButlerLive;
+  label: string; session: string | null; session_title: string; note: string;
+  created: number; started: number | null; updated: number;
+  plan: ButlerPlan | null; cards: ButlerCard[];
+  branch: string; base: string; ahead: number | null; own_checkout: boolean | null; pr: ButlerPr | null; line: string;
+}
+export interface ButlerBoard {
+  butler: { id: string; title: string; since: number | null; by: string | null; busy: boolean } | null;
+  tasks: ButlerTask[];
+  counts?: Record<string, number>;
+  needs?: number;
+  max_running?: number;
+  /** Why the board is empty for now (a Butler on another machine before its first turn). */
+  note?: string;
+  /** Set when the chat isn't a Butler (butler is null then). */
+  error?: string;
+}
+
 /** How long the composer's file and symbol lists answer from the cache (api.mentionFiles). */
 const COMPLETIONS_FOR = 5 * 60_000;
 
@@ -2195,11 +2238,14 @@ export const api = {
   // `branch` instead of `cwd`: the bridge runs it in that branch's worktree.
   // `node`: run its turns on that paired node ("" = here), `node_project` its path there.
   // Without `node`, the project's "always run on" pick decides (bridge/node_api.py).
-  createSession: (project: string, cwd?: string, title?: string, branch?: string, node?: { node: string; node_project?: string }) =>
+  // `butler`: the chat is made a Butler (bridge/butler.py), titled "Butler" unless `title` says otherwise.
+  createSession: (project: string, cwd?: string, title?: string, branch?: string, node?: { node: string; node_project?: string },
+                  butler?: boolean) =>
     req<{ session: SessionBrief }>("/local/sessions", {
       method: "POST",
       body: {
         project,
+        ...(butler ? { butler: true } : {}),
         ...(cwd ? { cwd } : {}),
         ...(title ? { title } : {}),
         ...(branch ? { branch } : {}),
@@ -2693,6 +2739,24 @@ export const api = {
     req<{ ok: boolean; request: { id: string; status: string } }>("/local/rivendell/implement", {
       method: "POST", body: { instance_id, task_id, note },
     }),
+  // A Butler (bridge/butler.py; ButlerBoard). Elevate and the task moves answer with the board.
+  butlerElevate: (session_id: string) =>
+    req<ButlerBoard>("/local/butler/elevate", { method: "POST", body: { session_id } }),
+  butlerStepDown: (session_id: string) =>
+    req<{ ok: boolean }>("/local/butler/step-down", { method: "POST", body: { session_id } }),
+  /** Your answer to a task's card, straight to its session's job; 409 once it was answered. */
+  butlerRespond: (session_id: string, task: string, request_id: string,
+                  opts: { behavior?: "allow" | "deny"; answers?: CardAnswer[]; message?: string }) =>
+    req<{ ok: boolean }>("/local/butler/respond", { method: "POST", body: {
+      session_id, task, request_id, behavior: opts.behavior ?? "allow",
+      ...(opts.answers ? { answers: opts.answers } : {}), ...(opts.message ? { message: opts.message } : {}) } }),
+  butlerTask: (session_id: string, task: string, state: "done" | "failed" | "cancelled" | "queued", note?: string) =>
+    req<ButlerBoard>("/local/butler/task", { method: "POST", body: { session_id, task, state, ...(note ? { note } : {}) } }),
+  butlerTell: (session_id: string, task: string, text: string) =>
+    req<{ ok: boolean; said?: string }>("/local/butler/tell", { method: "POST", body: { session_id, task, text } }),
+  /** Removes the finished tasks from the board. */
+  butlerClear: (session_id: string) =>
+    req<ButlerBoard>("/local/butler/clear", { method: "POST", body: { session_id } }),
   /** START or PARK the rows you ticked on a Spin-off card, each with the project and flow you left it on. */
   spinoffFollow: (session_id: string, card: string, on: boolean) =>
     req<{ cards: SpinCard[]; here: string }>("/local/spinoffs/follow", { method: "POST", body: { session_id, card, on } }),

@@ -92,6 +92,14 @@ _Avoid_: gateway, goals server, verify server, mystical-ux, bridge MCPs
 An agent a session starts to take one task inside that session; it reports back as a message and shows under that session, not as its own row in the sidebar. A session that another session starts is a normal **Session**, not a helper.
 _Avoid_: subagent, child session, worker
 
+**Butler**:
+A **Session** that manages others instead of doing the work: you tell it what you want, it starts each piece as a **Butler task**, follows them, and brings you their questions and permission cards on its board. It doesn't edit code or watch anything, so it's always free for your next message. Any top-level session can become one.
+_Avoid_: manager, master session, orchestrator, steward
+
+**Butler task**:
+One piece of work a **Butler** runs in a **Session** of its own, here or on another machine. It shows on the Butler's board with its plan's progress, its open cards and its branch and PR, and its session links back to the Butler.
+_Avoid_: child, job, subtask
+
 **Spin-off**:
 A **Session** started by your tap on another session's card, to do one **Task** in that task's own project, which needn't be the project of the session it came from. It lists under its own project, not folded under the session it came from as a **Part** is, and the two sessions link to each other.
 _Avoid_: parent session, child session, sub-session, offshoot

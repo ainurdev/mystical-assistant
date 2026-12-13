@@ -88,11 +88,12 @@ class PreviewQueue:
     as their first argument."""
 
     def __init__(self, run_fn, *, interrupt_fn=None, publish_fn=None,
-                 steer_fn=None, persist_path=None):
+                 steer_fn=None, persist_path=None, prefer_steer_fn=None):
         # run_fn(item) -> job_id | None  (None means the session was busy).
         self._run_fn = run_fn
         self._interrupt_fn = interrupt_fn      # interrupt_fn(job_id) -> None
         self._steer_fn = steer_fn              # steer_fn(sid, text, images) -> took it
+        self._prefer_steer_fn = prefer_steer_fn  # prefer_steer_fn(sid) -> steer your message in, don't queue it
         self._publish_fn = publish_fn          # publish_fn(sid, snapshot) -> None
         self._path = persist_path
         self._lock = threading.RLock()
@@ -144,8 +145,10 @@ class PreviewQueue:
         # A tagged batch is over at its first failed turn: never start its next
         # one (its worker removes them, see rivendell.Worker._wait_queue).
         dead = {it.ref for it in b["items"] if it.ref and it.status == "failed"}
-        nxt = next((it for it in b["items"]
-                    if it.status == "queued" and it.ref not in dead), None)
+        ready = [it for it in b["items"] if it.status == "queued" and it.ref not in dead]
+        # A Butler's follow-up turns (bridge/butler.py) wait behind anything else queued: a
+        # message of yours never sits behind the Butler reading its own tasks' news.
+        nxt = next((it for it in ready if it.sent_by != _FOLLOW_LAST), None) or (ready[0] if ready else None)
         if nxt is None:
             return
         job_id = self._run_fn(nxt)
@@ -171,6 +174,16 @@ class PreviewQueue:
                 agent=agent, label=label, link=link, ref=ref, created=time.time(),
                 flow=flow, flow_by=flow_by, sent_by=sent_by, sent_why=sent_why, style=style, bold=bold)
             b["items"].append(item)
+            if not sent_by and self._steer_fn is not None and self._prefer_steer_fn is not None \
+                    and not b["paused"] and self._prefer_steer_fn(sid):
+                # A Butler is always reachable: your message folds into its running turn
+                # rather than waiting for it to end. Nothing took it: it stays queued.
+                try:
+                    took = self._steer_fn(sid, item.prompt, item.images)
+                except Exception:  # noqa: BLE001 — a failed steer just leaves it queued
+                    took = False
+                if took:
+                    item.status, item.result, item.started = "done", "folded into the running turn", time.time()
             self._advance(sid, b)
             self._touch(sid, b)
             return item.id
@@ -481,6 +494,15 @@ def _default_interrupt(job_id: str) -> None:
             pass
 
 
+_FOLLOW_LAST = "mystical:butler-follow"   # bridge/butler.FOLLOW_SENT_BY, spelled here: no import at load
+
+
+def _default_prefer_steer(sid: str) -> bool:
+    """A Butler chat whose turn is running: your message goes into that turn."""
+    from bridge import butler, runner
+    return butler.is_butler_id(sid) and runner.live_job(sid) is not None
+
+
 def _default_steer(sid: str, text: str, images: list) -> bool:
     from bridge import runner
     return runner.steer(sid, text, list(images or []))
@@ -494,7 +516,8 @@ def get() -> PreviewQueue:
             path = os.path.join(os.path.dirname(config.BRIDGE_DB), "preview_queue.json")
             _instance = PreviewQueue(
                 run_fn=_default_run_fn, interrupt_fn=_default_interrupt,
-                steer_fn=_default_steer, persist_path=path)
+                steer_fn=_default_steer, persist_path=path,
+                prefer_steer_fn=_default_prefer_steer)
         return _instance
 
 

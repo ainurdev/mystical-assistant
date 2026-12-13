@@ -1979,7 +1979,9 @@ def test_boot_recovery_follows_a_node_turn_again_from_its_cursor(monkeypatch):
     job = runner._jobs.get("t-cut")
     assert job is not None and job.exited.wait(5)
     runner._drain_journal()
-    assert not ran, "a node turn is followed, never resumed"
+    # This session's turn only: the DB is shared per worker, and recover() also resumes any turn
+    # another test left running (test_chat_images' does), which says nothing about this one.
+    assert not [k for k in ran if k.get("session_id") == s["id"]], "a node turn is followed, never resumed"
     assert asked[0] == 1
     assert job.status == "done" and job.result == "finished"
     assert store.last_turn(s["id"])["status"] == "done"

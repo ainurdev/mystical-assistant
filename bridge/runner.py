@@ -286,7 +286,7 @@ _SESSION_DENIED = ("Workflow", "ReportFindings")
 
 
 def _compose_system_prompt(graph: str = "", rivendell: str = "", paths_pack: str = "",
-                           chrome: bool = False) -> str:
+                           chrome: bool = False, butler: bool = False) -> str:
     """ASK prompt + the dev-log and push notes (+ the Rivendell note for a
     session that gets it), then the nightly digest.
 
@@ -302,6 +302,11 @@ def _compose_system_prompt(graph: str = "", rivendell: str = "", paths_pack: str
                          _CHROME_NOTE if chrome else "",
                          _GRILL_NOTE if aifeatures.enabled("grillcards") else "",
                          rivendell, paths_pack, graph.strip()) if p]
+    if butler:
+        # bridge/butler.py: a chat that manages the others. Its own line, last, so the
+        # rest of the prompt stays byte-identical to an ordinary chat's up to it.
+        from bridge import butler as _butler
+        parts.append(_butler.NOTE)
     return "\n\n".join(parts)
 
 
@@ -817,7 +822,7 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
               rule_hooks: "dict | None" = None, policy_denied: "list | None" = None,
               computer: "str | None" = None, policy_on: tuple = (),
               run_mcp: "dict | None" = None, git_level: "tuple | None" = None,
-              locked: bool = False) -> list[str]:
+              locked: bool = False, butler: bool = False) -> list[str]:
     """Build the `claude` argv.
 
     locked (start_streaming_job's locked) keeps the tools but drops everything a
@@ -925,7 +930,7 @@ def _base_cmd(prompt: str, chat_id: int, *, stream: bool,
     rv_note = (_rivendell_note_for(chat_id, claude_session_id, cwd)
                if interactive and claude_session_id and not bare else "")
     pp = paths.pack_for(claude_session_id) if interactive and claude_session_id and not bare else ""
-    cmd += ["--append-system-prompt", _compose_system_prompt(graph, rv_note, pp, chrome)]
+    cmd += ["--append-system-prompt", _compose_system_prompt(graph, rv_note, pp, chrome, butler=butler)]
     hooks = {}
     if interactive and not bare:
         # bridge/askhook.py: options offered in prose go back once to be asked
@@ -2054,7 +2059,15 @@ def _session_label(session_id: str | None) -> str:
         return "your session"
     title = sess.get("title") or sess["id"][:8]
     proj = sess.get("project")
-    return f"{title}{f' · {proj}' if proj else ''}"
+    label = f"{title}{f' · {proj}' if proj else ''}"
+    if sess.get("origin") == "butler":
+        # A Butler's task (bridge/butler.py): say whose, so a card's ping names both.
+        from bridge import butler  # local: butler reaches runner lazily
+        t = butler.task_of(session_id)
+        b = store.get_session(t["butler"]) if t else None
+        if t and b:
+            label += f" · task #{t['seq']} of {b.get('title') or 'Butler'}"
+    return label
 
 
 def _session_kb(chat_id: int | None, session_id: str | None,
@@ -2084,8 +2097,9 @@ def notify_awaiting(chat_id: int | None, session_id: str | None, kind: str,
     `body` is what it asks — the command, or the question — for the bell, and
     `request_id` the card it belongs to, so a button answers that card only."""
     what = "has a question" if kind == "question" else "needs your approval"
-    from bridge import spinoff_follow     # lazy: runner<->* cycle
+    from bridge import butler, spinoff_follow     # lazy: runner<->* cycle
     spinoff_follow.asked(session_id, body)   # a spin-off's Ask: the chat it came from hears
+    butler.asked(session_id, kind, body)     # a Butler's task: its board shows the card, the Butler hears
     job = get_job(job_id) if job_id else None
     who = "Claude"
     if experimental.enabled() and session_id:
@@ -3728,6 +3742,13 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             denied = [r for r in denied if tool_policy.lookup(
                 "tool", r, "claude", sess_row.get("project"), sess_row)[0] is not True]
         git_level = None if job.skip_pack or job.locked else _git_level_of(job.store_session_id)
+        # A Butler chat (bridge/butler.py) manages the others: no editing tools, and its note.
+        from bridge import butler as _butler  # local: butler reaches runner lazily
+        is_butler = bool(job.store_session_id) and not (job.skip_pack or job.locked) \
+            and _butler.is_butler_id(job.store_session_id)
+        if is_butler:
+            denied = [*(denied if denied is not None else store.default_disabled_tools()),
+                      *[t for t in _butler.DENIED if t not in (denied or [])]]
         cmd = _base_cmd(full_prompt, job.chat_id, stream=True, interactive=True,
                         model=model, effort=effort, permission_mode=permission_mode,
                         claude_session_id=job.resume_id, cwd=cwd,
@@ -3736,7 +3757,7 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                         if job.store_session_id else None,
                         skip_pack=job.skip_pack, gateway=gateway_def, rule_hooks=rule_hooks,
                         policy_denied=policy_denied, computer=_computer_session(job), policy_on=policy_on,
-                        run_mcp=job.mcp_servers, git_level=git_level, locked=job.locked)
+                        run_mcp=job.mcp_servers, git_level=git_level, locked=job.locked, butler=is_butler)
         if "--mcp-config" in cmd:
             # Its file holds tokens (see _mcp_config); it goes with the child.
             mcp_dir = os.path.dirname(cmd[cmd.index("--mcp-config") + 1])
@@ -3951,6 +3972,8 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
         if not restart_killed:
             from bridge import spinoff_follow  # local import: runner<->* cycle
             spinoff_follow.turn_ended(job, resumed)   # a spin-off that stopped: its source chat hears
+            from bridge import butler  # local import: runner<->* cycle
+            butler.turn_ended(job, resumed)           # a Butler's task that stopped: its Butler hears
         if not job.interrupted and job.status == "done" and job.store_session_id:
             _graph_refresh_after_turn(job.chat_id, cwd)
         if not job.interrupted and not resumed and not restart_killed:

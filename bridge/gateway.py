@@ -239,6 +239,46 @@ CHAT_PLAN = _t("chat_plan", "Your plan for this chat's work, which the user sees
                 "id": {"type": "string", "description": "update: the step."},
                 "status": {"type": "string"}, "title": {"type": "string"}, "detail": {"type": "string"}, "note": {"type": "string"},
                 "substeps": {"type": "array", "items": {"type": "object"}}}, ["action"])
+_TASK = {"type": "string", "description": "The task: its number on the board (1 is the first), its id, or a word of its title."}
+BECOME_BUTLER = _t("become_butler", "Make this chat the project's Butler: from your next turn you stop editing code and "
+                   "manage the work instead, each piece in a session of its own that you follow, passing its questions and "
+                   "permission cards to the user. Only when the user asks for it, or agrees when you suggest it because "
+                   "they want several things worked on while they keep talking to you.")
+BUTLER_START = _t("butler_start", "Start work, one task per separate piece: each runs in its own session, here or on a paired "
+                  "machine, with only the brief you write. You hear when one stops or asks.",
+                  {"tasks": {"type": "array", "items": {"type": "object", "required": ["title", "brief"], "properties": {
+                      "title": {"type": "string", "description": "What the work is, short: its session's title."},
+                      "brief": {"type": "string", "description": "Everything it needs, it sees nothing else: the goal, what "
+                                "you and the user know, files, what done means, and whether to commit, push or open a PR."},
+                      "project": {"type": "string", "description": "Another project than this chat's: its folder, GitHub "
+                                  "owner/repo or name. Leave out for this one."},
+                      "node": {"type": "string", "description": "A paired machine's name, to run it there. Leave out for this machine."},
+                      "flow": {"type": "string", "enum": ["fix", "build", "design"], "description": "Code work: it gets its own "
+                               "branch and worktree and runs that flow. Leave out for work that changes no code here (a "
+                               "release, an investigation, a deploy) — it runs in the project's own checkout."},
+                      "after": {"type": "string", "description": "A task that must be done first: the number of an earlier task in this call "
+                                "(1 is the first), or an existing task's number on the board as a string like \"#3\"."}}}}},
+                  ["tasks"])
+BUTLER_TELL = _t("butler_tell", "Pass more context or an instruction to a task: into its running turn, else as its next turn. "
+                 "Use it for anything about work already underway, instead of starting a new task.",
+                 {"task": _TASK, "text": {"type": "string"}}, ["task", "text"])
+BUTLER_STATUS = _t("butler_status", "Every task as it stands: state, what it does now, its plan's progress, its open "
+                   "questions and permission cards, branch, commits ahead, PR and checks, and the end of its last message.",
+                   {"which": {"type": "string", "description": "Only tasks whose title contains this, a number, or a state "
+                              "(working, needs, waiting, stopped, stalled, queued, done, failed). Leave out for all."}})
+BUTLER_TASK = _t("butler_task", "Record a task's outcome once you checked it: done, failed or cancelled (cancelling stops its "
+                 "running turn), or queued to start it again.",
+                 {"task": _TASK, "state": {"type": "string", "enum": ["done", "failed", "cancelled", "queued"]},
+                  "note": {"type": "string", "description": "One line: what came of it."}}, ["task", "state"])
+BUTLER_ANSWER = _t("butler_answer", "Answer a task's open question card for the user, only when they already answered it in "
+                   "this chat; then tell them you did. Never for a permission card.",
+                   {"task": _TASK, "request_id": {"type": "string", "description": "The card, when it has several."},
+                    "answers": {"type": "array", "items": {"type": "object", "properties": {
+                        "header": {"type": "string", "description": "The question's header, as the card shows it."},
+                        "labels": {"type": "array", "items": {"type": "string"}, "description": "The options picked."},
+                        "notes": {"type": "string", "description": "Free text, when no option fits."}}}}},
+                   ["task", "answers"])
+BUTLER_TOOLS = [BUTLER_START, BUTLER_TELL, BUTLER_STATUS, BUTLER_TASK, BUTLER_ANSWER]
 FIND = _t("find_tools", "Find more tools: Mystical's rarer ones (reports, chat search, waiting, pinging the user, "
           "secrets) and MCP servers shared with you. Empty query lists servers.",
           {"query": {"type": "string"}, "server": {"type": "string"}})
@@ -281,6 +321,11 @@ def tools_for(s: dict) -> list:
             out += [SPAWN_NODE]
     if not s.get("parent_session"):
         out += [WORK_LIST, CHAT_PLAN] + ([SPIN_OFF, SPINOFF_STATUS] if experimental.enabled() else [])   # its card's taps are experimental
+        from bridge import butler
+        if butler.is_butler(s):
+            out += BUTLER_TOOLS          # bridge/butler.py: a chat that manages the others
+        elif caps["system_prompt"] and butler.refusal(s) is None:
+            out += [BECOME_BUTLER]
     if caps["system_prompt"]:              # Claude: the only runtime with background tasks to wait on
         out += [BG_WAIT]
     if not caps["system_prompt"]:          # an agent: what Claude has natively
@@ -530,6 +575,12 @@ def _call(s: dict, name: str, a: dict) -> dict:
         try:
             return _text(chatplan.tool(s, a, job))
         except chatplan.Refused as e:
+            return _text(str(e), error=True)
+    if name == "become_butler" or name.startswith("butler_"):
+        from bridge import butler
+        try:
+            return _text(butler.tool(store.get_session(s["id"]) or s, name, a))
+        except butler.Refused as e:
             return _text(str(e), error=True)
     if name == "find_tools":
         return _text(_find(s, a))

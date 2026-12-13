@@ -7,7 +7,7 @@ import { openSession as openAgentSession } from "../../lib/devicerun";
 import { promptLabel } from "../../lib/multi";
 import { useMultiOn, useTreeRows } from "../../lib/multistore";
 import { ProjectTile } from "../ui/ProjectTile";
-import { GitFork } from "lucide-react";
+import { ConciergeBell, GitFork } from "lucide-react";
 import { SpunFrom, type SpunFromInfo } from "../SpinOffCard";
 import { type AccountInfo, type CardAnswer, type DevServerInfo, type EnrichedSession, type NextItem, type SessionBrief, type SessionStatus } from "../../api";
 import type { Turn } from "../../chat";
@@ -392,8 +392,17 @@ export function Terminal({
   // A helper's or a ticket's way back. DEFAULT keeps it in the nameplate; COMPACT puts it in the
   // header, never in the prompt box (.mystical/design-drafts/ticket-back-in-header, A · OWN PILL):
   // its own pill on the left, or the bar's left end.
-  const crumbs = helperChat || selected?.ticket_of || spunFrom ? (
+  const butlerOf = selected?.butler_of?.butler ? selected.butler_of : null;
+  const crumbs = helperChat || selected?.ticket_of || spunFrom || butlerOf ? (
     <>
+      {butlerOf && (
+        // A Butler's task: its way back to the Butler that started it (bridge/butler.py).
+        <button type="button" className="ma-crumb ma-butler" title={`Task #${butlerOf.seq} of ${butlerOf.title || "the Butler"}: back to it`}
+                onClick={() => openAgentSession(butlerOf.butler)}>
+          <ConciergeBell size={11} strokeWidth={2.2} aria-hidden /> <span className="ma-spin-w">Task #{butlerOf.seq} of</span>{" "}
+          <span className="ma-crumb-t">{butlerOf.title || "Butler"}</span> <span aria-hidden>↗</span>
+        </button>
+      )}
       {helperChat && (
         <button type="button" className="ma-crumb" title={`Back to ${gridMain?.title || "its chat"}`} onClick={() => openAgentSession(helperChat)}>
           <span aria-hidden>‹</span> <span className="ma-crumb-t">{gridMain?.title || "chat"}</span>

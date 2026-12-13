@@ -54,6 +54,7 @@ they were, and nothing raises into a request or a turn.
 from __future__ import annotations
 
 import sys
+import json
 import threading
 import time
 
@@ -221,6 +222,12 @@ def sync_list(chat: int, node: str, local=None) -> int:
         )
         if r in ("new", "changed"):
             n += 1
+        if r != "taken":
+            # A Butler there (bridge/butler.py) is one here too: its board, asked of that machine.
+            want = json.dumps({"since": None, "by": "mirror"}) if b.get("butler") else None
+            if bool((have or {}).get("butler")) != bool(want):
+                store.set_session_field(sid, "butler", want)
+                n += 1
     if n:
         _changed()
     return n

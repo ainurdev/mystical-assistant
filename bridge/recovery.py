@@ -18,6 +18,7 @@ lives in the runner's mid-run auto-resume (runner.AUTO_RESUME_MAX).
 """
 
 import sys
+import threading
 
 from bridge import config, ladder, node_run, notices, profiles, queue_manager, runner, store, telegram
 
@@ -117,6 +118,12 @@ def recover(*, run=None, notify=None) -> int:
         from bridge import experimental, rules, timed_waits
         if experimental.enabled():
             timed_waits.resume()                      # and wait_for's watchers
+            from bridge import butler
+            # Butlers: start what was waiting to start, and hear about what moved while down. After
+            # the resumes above, so a task carried on here reads as working, not as stopped.
+            boot = threading.Timer(30.0, butler.boot)
+            boot.daemon = True
+            boot.start()
         rules.sync_agents()                           # Kimi's managed block matches the switch and the rules
     except Exception as e:  # noqa: BLE001
         print(f"[recovery] channel: {e}", file=sys.stderr)

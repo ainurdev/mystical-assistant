@@ -163,10 +163,12 @@ MESSAGE_CHAT = _t("message_chat", "Send a message into another chat of yours tha
                   "as its next turn, marked as from this chat. For a chat that stopped while it still owed work.",
                   {"id": _S, "text": _S}, ["id", "text"])
 WAIT = _t("wait_for", "Stop waiting by hand: end your turn after this, and you're woken when it's true. Waits on "
-          "a time, a pull request's checks, or a local port answering. A prompt from the user cancels it.",
-          {"kind": {"type": "string", "enum": ["time", "pr", "port"]},
+          "a time, a pull request's checks, a GitHub Actions run (a CI run, a deploy workflow) finishing, or a local "
+          "port answering. A prompt from the user cancels it.",
+          {"kind": {"type": "string", "enum": ["time", "pr", "run", "port"]},
            "seconds": {"type": "integer", "description": "time: how long from now."},
            "pr": {"type": "string", "description": "pr: its number or URL."},
+           "run": {"type": "string", "description": "run: the GitHub Actions run's id or URL (gh run list shows them)."},
            "port": {"type": "integer"}, "then": {"type": "string", "description": "What you'll do next."}},
           ["kind", "then"])
 WAIT_SESSION = _t("wait_for_session", "Wake when another session here finishes its turn. End your turn after this.",

@@ -796,6 +796,8 @@ def _new_remote_session(job, sid: str, project: str) -> str:
     cwd = (meta(store.get_session(sid)).get("cwd") or {}).get(job.node)
     if isinstance(cwd, str) and cwd:
         body["cwd"] = cwd
+    if (store.get_session(sid) or {}).get("butler"):
+        body["butler"] = True   # a Butler chat (bridge/butler.py): its session there is the one that runs
     r = node_client.api(job.node, "POST", "/local/sessions", body)
     rsid = ((r.get("session") or {}).get("id")) or None
     if not rsid:
@@ -977,5 +979,9 @@ def _finish(job, runner) -> None:
     from bridge import channel
 
     threading.Thread(target=channel.on_turn_end, args=(job,), daemon=True).start()
+    # A Butler's task on a node stopped: its Butler hears and a slot frees (bridge/butler.py).
+    from bridge import butler
+
+    threading.Thread(target=butler.turn_ended, args=(job, False), daemon=True).start()
     if not job.interrupted:
         threading.Thread(target=runner._announce_end, args=(job,), daemon=True).start()
