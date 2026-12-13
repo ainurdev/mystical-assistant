@@ -280,7 +280,7 @@ function CheckingBanner({ prompt }: { prompt: string }) {
         animation: "mpop .18s ease backwards",
       }}
     >
-      <span style={{ position: "absolute", top: 0, left: 0, right: 0, height: 2, background: "linear-gradient(90deg,transparent,var(--purple),transparent)", backgroundSize: "200% 100%", animation: "awaitsweep 1.4s steps(11) infinite" }} />
+      <span className="awaitline" />
       <div style={{ display: "flex", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
         <span style={{ color: "var(--purple-b)", display: "flex", flex: "none" }}>
           <Spinner className="h-[11px] w-[11px] border" />

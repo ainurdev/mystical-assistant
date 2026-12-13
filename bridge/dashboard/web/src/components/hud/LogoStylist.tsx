@@ -55,6 +55,7 @@ export function StyleButton({ logins }: { logins: AccountInfo[] }) {
         aria-expanded={ask ? open : undefined}
         title="AI looks at every repo's logos and favicons and a frontend's mark; each project wears the one that reads best here, with its background and colour. A mark you set stays yours."
         onClick={() => (ask ? setOpen((o) => !o) : run(null))}>
+        {running && <i className="st-ring" aria-hidden><i /></i>}
         {running ? <i className="st-spin" aria-hidden /> : <Sparkles size={15} aria-hidden />}
         {running ? "Styling…" : "Style with AI"}
       </button>
