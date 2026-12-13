@@ -1,0 +1,346 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronUp, Circle, CircleAlert, CircleCheck, CircleMinus, CirclePause,
+  CircleStop, CircleX, Clock, ConciergeBell, GitBranch, GitPullRequest, Hourglass, LoaderCircle, Minus, Monitor, Send, TriangleAlert,
+} from "lucide-react";
+import { api, type ButlerBoard as Board, type ButlerCard, type ButlerStepStatus, type ButlerTask } from "../api";
+import { main } from "../lib/queries";
+import { openSession } from "../lib/devicerun";
+import {
+  barOf, checksWord, foldKey, GROUPS, grouped, lookOf, LOOK_WORD, needsCount, planWord, segments, troubleOf, type Group, type Look,
+} from "../lib/butler";
+import { ProjectTile } from "./ui/ProjectTile";
+import { PermissionCard } from "./PermissionCard";
+import { QuestionCard } from "./QuestionCard";
+import "./butler.css";
+
+/** A Butler chat's board (bridge/butler.py): every task it started, grouped by what is yours to do
+ *  first, each with its plan as a segmented bar and its steps a click away, the cards its session
+ *  waits on (answered here, straight to that session), and where its work went (branch, PR).
+ *
+ *  Modelled on the Spin-off card (SpinOffCard: what's starting, what waits, what's moving), but it
+ *  stands above the prompt box, the place of the Parts card (TicketMapCard), not in the transcript:
+ *  the chat header floats over the transcript's top, and a Butler's turns are short, so a card in
+ *  them would scroll away under the next reply. Folded, it is one line with the counts and a badge
+ *  for the cards waiting on you; the fold is remembered per Butler.
+ *
+ *  Read every 4 s while the chat is shown (main.butler): the dashboard has no stream for the
+ *  board's pubsub topic. A read that fails keeps the last board: the Butler's machine away (503)
+ *  says "offline" on it, a bridge from before the route (404) says to restart it (⟳). */
+export function ButlerBoard({ session }: { session: string }) {
+  const read = main.butler({ session });
+  const q = useQuery(read);
+  const qc = useQueryClient();
+  const set = (b: Board) => qc.setQueryData(read.queryKey, b);
+  const [folded, setFolded] = useState(() => localStorage.getItem(foldKey(session)) === "1");
+  useEffect(() => { setFolded(localStorage.getItem(foldKey(session)) === "1"); }, [session]);
+  const fold = (on: boolean) => {
+    setFolded(on);
+    if (on) localStorage.setItem(foldKey(session), "1");
+    else localStorage.removeItem(foldKey(session));
+  };
+  const trouble = troubleOf(q.error as (Error & { status?: number; data?: unknown }) | null);
+  const board = q.data;
+  // In the chat column the board marks it, so the transcript keeps its room under the header (butler.css).
+  const ref = useRef<HTMLDivElement>(null);
+  const shown = !!board?.butler || trouble === "restart";
+  useLayoutEffect(() => {
+    const col = ref.current?.parentElement;
+    if (!shown || !col?.matches('[data-ctx-type="terminal"]')) return;
+    col.dataset.bbcard = "";
+    return () => { delete col.dataset.bbcard; };
+  }, [shown]);
+
+  if (trouble === "restart" && !board?.butler) return (
+    <div ref={ref} className="bb" role="region" aria-label="Butler">
+      <div className="bb-h"><ConciergeBell size={15} aria-hidden className="bb-ic" /><span className="caps bb-k">Butler</span>
+        <span className="bb-note">The board needs a newer bridge: restart the bridge (⟳ on the rail).</span></div>
+    </div>
+  );
+  if (!board?.butler) return null;
+  return <BoardView ref_={ref} session={session} board={board} offline={trouble === "offline"}
+    error={trouble === "error" ? (q.error as Error).message : ""} folded={folded} onFold={fold} onBoard={set} />;
+}
+
+function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoard }: {
+  ref_: React.RefObject<HTMLDivElement | null>; session: string; board: Board; offline: boolean; error: string;
+  folded: boolean; onFold: (on: boolean) => void; onBoard: (b: Board) => void;
+}) {
+  const qc = useQueryClient();
+  // An answer changes the board on the bridge, not in its reply: read it again.
+  const onAnswered = () => void qc.invalidateQueries({ queryKey: main.butler({ session }).queryKey });
+  const g = grouped(board.tasks);
+  const needs = board.needs ?? needsCount(board.tasks);
+  const [open, setOpen] = useState<string | null>(null);
+  const [showDone, setShowDone] = useState(false);
+  const [err, setErr] = useState("");
+  const act = async (run: () => Promise<Board | unknown>) => {
+    setErr("");
+    try {
+      const b = await run();
+      if (b && typeof b === "object" && "tasks" in b) onBoard(b as Board);
+      return true;
+    } catch (e) {
+      setErr((e as Error).message);
+      return false;
+    }
+  };
+  const facts = [
+    g.progress.length ? `${g.progress.length} in progress` : "",
+    g.waiting.length ? `${g.waiting.length} waiting` : "",
+    g.finished.length ? `${g.finished.length} finished` : "",
+  ].filter(Boolean).join(" · ");
+  const row = (t: ButlerTask) => (
+    <TaskRow key={t.id} t={t} session={session} open={open === t.id} onToggle={() => setOpen((o) => (o === t.id ? null : t.id))}
+      act={act} />
+  );
+  return (
+    <div ref={ref_} className="bb" role="region" aria-label={`Butler: ${board.butler!.title}`} data-folded={folded || undefined}>
+      <div className="bb-h">
+        <ConciergeBell size={15} aria-hidden className="bb-ic" />
+        <span className="caps bb-k">Butler</span>
+        {needs > 0 && (
+          <button type="button" className="bb-badge" title={`${needs} card${needs === 1 ? "" : "s"} waiting on you`}
+            onClick={() => onFold(false)}>{needs} need{needs === 1 ? "s" : ""} you</button>
+        )}
+        <span className="bb-facts">{facts || (board.tasks.length ? "" : board.note || "no tasks yet: tell it what to do")}</span>
+        {board.butler!.busy && <span className="bb-busy" title="The Butler is answering"><i aria-hidden />answering</span>}
+        {offline && <span className="bb-off" title="Its machine doesn't answer: this is the last board it sent">offline</span>}
+        <span className="bb-sp" />
+        <button type="button" className="bb-fold" onClick={() => onFold(!folded)} aria-expanded={!folded}
+          aria-label={folded ? "Show the Butler's board" : "Fold the Butler's board"} title={folded ? "Show" : "Fold"}>
+          {folded ? <ChevronDown size={15} aria-hidden /> : <ChevronUp size={15} aria-hidden />}
+        </button>
+      </div>
+      {!folded && (
+        <div className="bb-body">
+          {err || error ? <p className="bb-err" role="alert">{err || error}</p> : null}
+          {board.tasks.length === 0 && (
+            <p className="bb-empty">{board.note || "Tell the Butler a bug, a feature or a chore: each one runs as a task in a session of its own, listed here."}</p>
+          )}
+          {GROUPS.map(({ id, word }) => {
+            const list = g[id];
+            if (!list.length) return null;
+            const fin = id === "finished";
+            return (
+              <section key={id} className="bb-g" data-g={id} aria-label={word}>
+                <div className="bb-gh">
+                  {fin ? (
+                    <button type="button" className="bb-gt" aria-expanded={showDone} onClick={() => setShowDone((x) => !x)}>
+                      {showDone ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+                      <span className="caps">{word}</span><span className="bb-gn">{list.length}</span>
+                    </button>
+                  ) : <span className="bb-gt"><span className="caps">{word}</span><span className="bb-gn">{list.length}</span></span>}
+                  {id === "waiting" && board.max_running ? <span className="bb-gx">{board.max_running} run at once</span> : null}
+                  {fin && (
+                    <button type="button" className="bb-act bb-clear" onClick={() => void act(() => api.butlerClear(session))}
+                      title="Take the finished tasks off the board">Clear</button>
+                  )}
+                </div>
+                {fin && !showDone ? null : list.map((t) => id === "needs" ? (
+                  <div key={t.id} className="bb-need">
+                    {row(t)}
+                    {t.cards.map((c) => <TaskCard key={c.request_id} t={t} c={c} session={session} onDone={onAnswered} />)}
+                  </div>
+                ) : row(t))}
+              </section>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const GLYPH: Record<Look, ReactNode> = {
+  needs: <CircleAlert size={15} aria-hidden />,
+  working: <LoaderCircle size={15} aria-hidden className="bb-spin" />,
+  waiting: <Hourglass size={14} aria-hidden />,
+  queued: <Clock size={14} aria-hidden />,
+  parked: <CirclePause size={15} aria-hidden />,
+  stalled: <TriangleAlert size={14} aria-hidden />,
+  stopped: <CircleStop size={15} aria-hidden />,
+  done: <CircleCheck size={15} aria-hidden />,
+  failed: <CircleX size={15} aria-hidden />,
+  cancelled: <CircleMinus size={15} aria-hidden />,
+};
+
+const STEP_ICON: Record<ButlerStepStatus, ReactNode> = {
+  in_progress: <LoaderCircle size={13} aria-hidden className="bb-spin" />,
+  completed: <Check size={13} strokeWidth={2.6} aria-hidden />,
+  skipped: <Minus size={13} strokeWidth={2.6} aria-hidden />,
+  pending: <Circle size={11} aria-hidden />,
+};
+const STEP_WORD: Record<ButlerStepStatus, string> = { in_progress: "in progress", completed: "done", skipped: "skipped", pending: "to do" };
+
+/** A task as one line (glyph, #n title, project and machine, its label), its bar under it, and on a
+ *  click its steps, where its work is and what you can do with it. */
+function TaskRow({ t, session, open, onToggle, act }: {
+  t: ButlerTask; session: string; open: boolean; onToggle: () => void;
+  act: (run: () => Promise<unknown>) => Promise<boolean>;
+}) {
+  const look = lookOf(t);
+  const bar = barOf(t);
+  const pw = planWord(t.plan);
+  return (
+    <div className="bb-task" data-look={look} data-open={open || undefined}>
+      <button type="button" className="bb-row" aria-expanded={open} onClick={onToggle}
+        title={t.brief ? t.brief.slice(0, 400) : t.title}>
+        <span className="bb-glyph" title={LOOK_WORD[look]} role="img" aria-label={LOOK_WORD[look]}>{GLYPH[look]}</span>
+        <span className="bb-seq">#{t.seq}</span>
+        <span className="bb-t">{t.title}</span>
+        <span className="bb-chip" title={t.project}><ProjectTile project={t.project} /><span>{t.project_name}</span></span>
+        {t.node_name ? <span className="bb-chip bb-node" title={`Runs on ${t.node_name}`}><Monitor size={11} aria-hidden /><span>{t.node_name}</span></span> : null}
+        <span className="bb-lbl" title={t.label}>{t.label}</span>
+        {pw ? <span className="bb-pw">{pw}</span> : null}
+        <ChevronDown size={13} aria-hidden className="bb-cv" />
+      </button>
+      {bar === "plan" ? (
+        <div className="bb-bar" role="progressbar" aria-label={`${t.title}: ${pw} steps`} aria-valuemin={0}
+          aria-valuemax={t.plan!.total} aria-valuenow={t.plan!.done}>
+          {segments(t.plan).map((s, i) => <i key={i} data-s={s.status} title={`${s.title}: ${STEP_WORD[s.status]}`} />)}
+        </div>
+      ) : bar === "busy" ? <div className="bb-bar bb-busybar" aria-hidden><i /></div> : null}
+      {open && <Details t={t} session={session} act={act} />}
+    </div>
+  );
+}
+
+function Details({ t, session, act }: {
+  t: ButlerTask; session: string; act: (run: () => Promise<unknown>) => Promise<boolean>;
+}) {
+  const [telling, setTelling] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
+  const [busy, setBusy] = useState("");
+  const over = t.state === "done" || t.state === "failed" || t.state === "cancelled";
+  const run = async (what: string, fn: () => Promise<unknown>) => {
+    setBusy(what);
+    const ok = await act(fn);
+    setBusy("");
+    return ok;
+  };
+  const tell = async () => {
+    const text = (telling ?? "").trim();
+    if (!text) return;
+    if (await run("tell", () => api.butlerTell(session, t.id, text))) { setTelling(null); setSaid("Sent to its session."); }
+  };
+  const checks = t.pr ? checksWord(t.pr.checks) : "";
+  return (
+    <div className="bb-det">
+      {t.plan && t.plan.steps.length ? (
+        <ol className="bb-steps" aria-label="Its steps">
+          {t.plan.steps.map((s) => (
+            <li key={s.id || s.title} data-s={s.status}>
+              <span className="bb-si" title={STEP_WORD[s.status]}>{STEP_ICON[s.status]}</span>
+              <span className="bb-st">{s.title}</span>
+              {s.note ? <span className="bb-sn">{s.note}</span> : null}
+              {s.substeps.length ? (
+                <ol className="bb-steps bb-sub">
+                  {s.substeps.map((x, i) => (
+                    <li key={i} data-s={x.status}>
+                      <span className="bb-si" title={STEP_WORD[x.status]}>{STEP_ICON[x.status]}</span>
+                      <span className="bb-st">{x.title}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {t.branch || t.pr || t.ahead ? (
+        <div className="bb-facts2">
+          {t.branch ? (
+            <span className="bb-mono" title={t.base ? `off ${t.base}` : undefined}>
+              <GitBranch size={12} aria-hidden />{t.branch}
+              {t.own_checkout ? <span className="bb-dim">own worktree</span> : t.own_checkout === false ? <span className="bb-warn">shared checkout</span> : null}
+            </span>
+          ) : null}
+          {t.ahead ? <span>{t.ahead} ahead of {t.base || "base"}</span> : null}
+          {t.pr ? (
+            <a className="bb-pr" href={t.pr.url} target="_blank" rel="noreferrer noopener"
+              data-checks={t.pr.checks.failed ? "fail" : t.pr.checks.pending ? "run" : t.pr.checks.passed ? "ok" : undefined}>
+              <GitPullRequest size={12} aria-hidden />#{t.pr.number}{t.pr.draft ? " draft" : ""}{t.pr.state !== "open" ? ` ${t.pr.state}` : ""}
+              {checks ? ` · ${checks}` : ""}<ArrowUpRight size={11} aria-hidden />
+            </a>
+          ) : null}
+        </div>
+      ) : null}
+      {t.line ? <p className="bb-line" title={t.line}>{t.line}</p> : null}
+      {t.note && t.note !== t.label ? <p className="bb-line bb-dim">{t.note}</p> : null}
+      <div className="bb-acts">
+        {t.session ? (
+          <button type="button" className="bb-act" onClick={() => openSession(t.session!)} title={t.session_title || "Its session"}>
+            Open chat<ArrowUpRight size={12} aria-hidden />
+          </button>
+        ) : null}
+        {!over && (
+          <>
+            <button type="button" className="bb-act" disabled={!!busy} onClick={() => void run("done", () => api.butlerTask(session, t.id, "done"))}>
+              {busy === "done" ? "Marking…" : "Mark done"}
+            </button>
+            <button type="button" className="bb-act" data-danger="" disabled={!!busy} onClick={() => void run("cancel", () => api.butlerTask(session, t.id, "cancelled"))}>
+              {busy === "cancel" ? "Cancelling…" : "Cancel"}
+            </button>
+            {t.session && telling === null ? (
+              <button type="button" className="bb-act" onClick={() => { setTelling(""); setSaid(""); }}>Tell…</button>
+            ) : null}
+          </>
+        )}
+        {over && t.state !== "done" ? (
+          <button type="button" className="bb-act" disabled={!!busy} onClick={() => void run("again", () => api.butlerTask(session, t.id, "queued"))}
+            title="Queue it to run again">{busy === "again" ? "Queuing…" : "Run again"}</button>
+        ) : null}
+        {said ? <span className="bb-dim">{said}</span> : null}
+      </div>
+      {telling !== null && (
+        <form className="bb-tell" onSubmit={(e) => { e.preventDefault(); void tell(); }}>
+          <input autoFocus value={telling} onChange={(e) => setTelling(e.target.value)} placeholder={`Tell #${t.seq}'s session…`}
+            aria-label={`Tell task #${t.seq}'s session`} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setTelling(null); } }} />
+          <button type="submit" className="bb-act" data-pri="" disabled={!telling.trim() || busy === "tell"}><Send size={12} aria-hidden />Send</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+/** A card a task's session waits on, under a line naming that session (a link to it). Your answer goes
+ *  to the session's own job through the Butler's route, the same answer its chat's card would send. */
+function TaskCard({ t, c, session, onDone }: { t: ButlerTask; c: ButlerCard; session: string; onDone: () => void }) {
+  const [err, setErr] = useState("");
+  const send = async (opts: Parameters<typeof api.butlerRespond>[3]) => {
+    setErr("");
+    try {
+      await api.butlerRespond(session, t.id, c.request_id, opts);
+      onDone();
+      return true;
+    } catch (e) {
+      const st = (e as { status?: number }).status;
+      setErr(st === 409 ? "Already answered: the board catches up in a moment." : (e as Error).message);
+      return false;
+    }
+  };
+  const mcp = !!c.tool_name?.startsWith("mcp__");
+  const detail = c.input && (mcp || !c.summary) ? JSON.stringify(c.input, null, 2) : undefined;
+  return (
+    <div className="bb-card" data-kind={c.kind}>
+      <div className="bb-ch">
+        <span>Task #{t.seq} ·</span>
+        {t.session ? (
+          <button type="button" className="bb-link" onClick={() => openSession(t.session!)} title="Open its chat">
+            {t.session_title || t.title}<ArrowUpRight size={12} aria-hidden />
+          </button>
+        ) : <span className="bb-t">{t.session_title || t.title}</span>}
+        <span className="bb-cw">{c.kind === "question" ? "asks" : `wants ${c.tool_name || "a tool"}`}</span>
+      </div>
+      {c.kind === "question" && c.questions?.length ? (
+        <QuestionCard questions={c.questions} requestId={c.request_id} onSubmit={(answers) => send({ behavior: "allow", answers })} />
+      ) : (
+        <PermissionCard toolName={c.tool_name || "a tool"} summary={c.summary} detail={detail}
+          onAllow={() => send({ behavior: "allow" })} onDeny={() => send({ behavior: "deny" })} />
+      )}
+      {err ? <p className="bb-err" role="alert">{err}</p> : null}
+    </div>
+  );
+}

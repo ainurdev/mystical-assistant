@@ -1,4 +1,4 @@
-"""wait_for: a session that wakes when a time passes, a PR's checks end, or a port answers.
+"""wait_for: a session that wakes when a time passes, a PR's checks end, a CI run ends, or a port answers.
 
 bridge/waits.py waits on another session, because the bridge hears a turn end. These are
 things it has to go and look at, so one thread looks every POLL_S while any are waiting.
@@ -72,6 +72,15 @@ def add(s: dict, a: dict) -> str:
             return "pr must be a number or a github.com pull request URL."
         w["pr"] = pr
         what = f"PR {pr}'s checks to finish"
+    elif kind == "run":
+        run = str(a.get("run") or "").strip()
+        m = re.fullmatch(r"(\d+)|https://github\.com/[\w.-]+/[\w.-]+/actions/runs/(\d+)(?:/.*)?", run)
+        if not m:
+            return "run must be a GitHub Actions run id or its github.com/…/actions/runs/<id> URL."
+        w["run"] = m.group(1) or m.group(2)
+        if run.startswith("https://"):
+            w["repo"] = "/".join(run.split("/")[3:5])
+        what = f"CI run {w['run']} to finish"
     elif kind == "port":
         port = int(a.get("port") or 0)
         if not 1 <= port <= 65535:
@@ -79,7 +88,7 @@ def add(s: dict, a: dict) -> str:
         w["port"] = port
         what = f"port {port} to answer"
     else:
-        return "kind must be time, pr or port."
+        return "kind must be time, pr, run or port."
     with _lock:
         _load()
         _waits[s["id"]] = w
@@ -116,6 +125,22 @@ def _pr_state(w: dict) -> "str | None":
     return "fail" if "fail" in buckets or "cancel" in buckets else "pass"
 
 
+def _run_state(w: dict) -> "str | None":
+    """A GitHub Actions run's conclusion once it completed, else None (still going, or gh can't say)."""
+    args = ["gh", "run", "view", w["run"], "--json", "status,conclusion,workflowName,url"]
+    if w.get("repo"):
+        args += ["--repo", w["repo"]]
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=30, cwd=w.get("cwd") or None,
+                           stdin=subprocess.DEVNULL)
+        d = json.loads(p.stdout or "{}")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if d.get("status") != "completed":
+        return None
+    return f"{d.get('conclusion') or 'done'}" + (f" ({d['workflowName']}, {d['url']})" if d.get("workflowName") else "")
+
+
 def _done(w: dict) -> "str | None":
     """What happened, or None if it hasn't. Called off the lock."""
     if time.time() - w["since"] > MAX_S:
@@ -128,6 +153,9 @@ def _done(w: dict) -> "str | None":
                 return f"Port {w['port']} is answering."
         except OSError:
             return None
+    if w["kind"] == "run":
+        got = _run_state(w)
+        return None if got is None else f"CI run {w['run']} finished: {got}."
     state = _pr_state(w)
     return None if state is None else f"PR {w['pr']}'s checks finished: {'all passed' if state == 'pass' else 'some failed'}."
 

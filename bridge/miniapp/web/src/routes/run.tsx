@@ -662,7 +662,7 @@ function RunRoute() {
         held={data?.messages.filter((m) => m.state === "held").length ?? 0}
       />
       {tab === "chat"
-        ? <RunPage barKey={`${showTabs}:${experimental && !!openBrief?.parent_session}`} />
+        ? <RunPage barKey={`${showTabs}:${experimental && !!openBrief?.parent_session}:${experimental && !!openBrief?.butler}:${experimental && !!openBrief?.butler_of}`} />
         : <AgentGrid tab={tab} />}
     </>
   );

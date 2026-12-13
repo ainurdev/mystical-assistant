@@ -11,6 +11,9 @@
  *     (api.relocateSession: nothing to rewrite yet), + WORKTREE cuts a new one
  *     and moves it in. Not for a chat on another machine: its worktrees are that
  *     machine's, and the move is this one's.
+ *   - KIND: a chat you work in, or a Butler (bridge/butler.py) that runs what you give it as
+ *     tasks in sessions of their own. Only while Settings ▸ Experimental is on; a pick makes the
+ *     empty chat one (POST butler/elevate) or has it step down.
  *   - START FROM: the project's open tasks in the WORK panel. A row goes into
  *     the prompt box as a draft; it never sends, the way LOCAL's starters don't.
  *   - LOCAL (FreshPanel, below): where the project stands, unchanged.
@@ -20,7 +23,7 @@
  * only (--acc, --tx*, --info, --ask), so it reads in every family, paper ones too.
  * Design: .mystical/drafts/new-chat. */
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { GitBranch, ListChecks, Monitor, Plus } from "lucide-react";
+import { ConciergeBell, GitBranch, ListChecks, MessageSquare, Monitor, Plus } from "lucide-react";
 import { api, type Worktree } from "../api";
 import { ProjectTile } from "./ui/ProjectTile";
 import { projectName } from "../lib/surfaces";
@@ -35,6 +38,31 @@ export interface Launch {
   /** Absent for a chat whose turns run on another machine. */
   checkout?: { onPick: (branch: string) => Promise<void>; onNew: (branch: string) => Promise<void> };
   tasks?: { items: LaunchTask[]; onDraft: (text: string) => void; onOpenList: () => void };
+  /** A chat or a Butler: absent while experimental features are off, and for a helper or a Butler's task. */
+  butler?: { on: boolean; onPick: (on: boolean) => Promise<void> | void };
+}
+
+function Kind({ act }: { act: NonNullable<Launch["butler"]> }) {
+  const [busy, setBusy] = useState(false);
+  const pick = async (on: boolean) => {
+    if (on === act.on || busy) return;
+    setBusy(true);
+    try { await act.onPick(on); } finally { setBusy(false); }
+  };
+  return (
+    <>
+      <button type="button" style={chip(!act.on)} aria-pressed={!act.on} disabled={!act.on || busy}
+        title="A chat you work in yourself" onClick={() => void pick(false)}>
+        <MessageSquare size={13} aria-hidden style={{ flex: "none" }} /> Chat
+      </button>
+      <button type="button" style={chip(act.on)} aria-pressed={act.on} disabled={act.on || busy}
+        title="A Butler: it runs the work you give it as tasks, each in a session of its own, and passes their questions on to you"
+        onClick={() => void pick(true)}>
+        <ConciergeBell size={13} aria-hidden style={{ flex: "none" }} /> Butler
+      </button>
+      {act.on && <span style={{ flexBasis: "100%", fontSize: "var(--t11)", color: "var(--txl)" }}>Tell it what needs doing: each piece starts as a task in a session of its own, on the board above the prompt box.</span>}
+    </>
+  );
 }
 
 const RULE = "color-mix(in srgb, var(--acc) 22%, transparent)";
@@ -157,6 +185,9 @@ export function FreshLaunch({ project, branch, step, launch, children }: {
               );
             })}
           </Row>
+        )}
+        {launch?.butler && (
+          <Row name="Kind"><Kind act={launch.butler} /></Row>
         )}
         {project && (
           <Row name="Checkout">

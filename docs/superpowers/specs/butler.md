@@ -1,0 +1,75 @@
+# Butler: one chat that manages the others
+
+## Why
+
+On 2026-12-12/13 the user worked on one project from two machines (arda, gondor) across several chats.
+The chat they used most, the one that knew the project best, kept getting busy watching a CI run or a
+deploy, so they juggled two or three chats by hand. They asked for one chat that is always free: they
+describe bugs, features and extra context to it, it runs the work in other sessions, follows them, passes
+on their questions and permission cards, and reports what each one committed, where, and its PR. And a
+visual board of every task: its steps, its questions, its permission requests.
+
+## What it is
+
+A **Butler** is a chat with `sessions.butler` set (`{since, by}`). Any top-level chat can become one:
+from the new-chat screen (`POST sessions {butler: true}`), from the chat's menu (`butler/elevate`), or
+by its own agent's `become_butler` tool when the user wants that. `butler/step-down` turns it back.
+
+A Butler:
+- **doesn't develop or watch.** Edit, Write, MultiEdit and NotebookEdit are switched off for its runs
+  (`butler.DENIED`), and its appended prompt carries `butler.NOTE`.
+- **is always reachable.** While its turn runs, your message folds into that turn (`queue_manager`
+  `prefer_steer_fn`). A queued message of yours goes ahead of the turns the Butler queues for itself
+  (`FOLLOW_SENT_BY`).
+- **runs tasks** (`butler_tasks` table): `butler_start` files them. Each starts in its own session
+  (origin `butler`): code work (a `flow`) gets its own branch and worktree, other work runs in the
+  project's checkout, and work with `node` runs on a paired machine through `node_run`. At most
+  `MAX_RUNNING` run at once. A task with `after` waits for that task to be done.
+- **hears back** once per batch: a child's turn end or card queues one debounced follow-up turn in the
+  Butler with each task's facts (`describe`). `told` keeps it from hearing the same news twice, across
+  restarts too (`boot`).
+- **passes on cards without a model in between.** The board shows a child's pending question and
+  permission cards with "Task #N · <its chat> ↗". Your tap goes to `butler/respond`, which answers the
+  child's job directly. The Butler may answer a *question* you already answered in its chat
+  (`butler_answer`, recorded in the task's note), never a permission.
+
+## States
+
+`state` is the Butler's record: waiting → queued → running → done | failed | cancelled. Only the
+Butler or you set done: the bridge knows a turn ended, not whether the work is finished.
+
+`live` is what the session is doing: starting, working, needs (a card), parked (usage limit),
+waiting (wait_for: CI run, PR checks, port, time; or WaitForSession), stopped (turn ended, awaiting the
+Butler's verdict), stalled (a working turn silent for `STALL_S`), done, failed, cancelled.
+
+## Progress
+
+Each task's progress bar is its session's plan: `chat_plan`, or its built-in task list mirrored in
+(`chatplan.from_todos`). Children are told to keep one. A node child's plan is read through the node's
+`/local/worklist` API.
+
+## Another machine
+
+All of a Butler's state lives on the machine its session runs on. A Butler seen from another machine
+(a mirror there, or a chat there whose turns run here) forwards the board and every action to its own
+machine (`butler._forward`, allowed for `run` level and up in `node_peer`). So the viewer can shut down
+and boot again and lose nothing: the board is read fresh from the Butler's machine, and the Butler's
+machine recovers its own follow-ups on boot. A Butler made from another machine sends `butler: true`
+with the session `node_run` creates there.
+
+## Surfaces
+
+- Dashboard: the board above the Butler's transcript, a back-link banner in each task's chat, a Butler
+  option on new chat, elevate and step-down in the chat menu, 🛎 in the lists.
+- Mini App: the same board as a strip and sheet, 390px first.
+- Telegram: `/butler` (its board as text; your next messages go to it), `/butler new`. Card pings name
+  the task and its Butler. A Butler's tasks are never the bot's default chat (`store.latest_session`).
+- `wait_for` gained `kind: run` (a GitHub Actions run), so children stop watching CI in their turns.
+
+## Not built
+
+- A node child gets no worktree here. It's told to make its own branch there, and its branch and PR
+  aren't read.
+- A Butler's tasks can't be Butlers. Two-level management isn't needed yet.
+- The `told` mark is per task, not per card. A card answered and re-raised with the same id would be
+  told once.

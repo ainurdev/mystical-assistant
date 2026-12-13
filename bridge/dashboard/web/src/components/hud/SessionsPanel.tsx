@@ -7,7 +7,7 @@ import { itemDrag } from "../../lib/itemdrag";
 import { useMultiOn, useTreeWant } from "../../lib/multistore";
 import { ProjectTile } from "../ui/ProjectTile";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { BellRing, Folder, FolderTree, GitFork, Hand, History, Hourglass, Image as ImageIcon, ListFilter, PanelLeftOpen, Plus, Puzzle, Radar, Search, Server } from "lucide-react";
+import { BellRing, ConciergeBell, Folder, FolderTree, GitFork, Hand, History, Hourglass, Image as ImageIcon, ListFilter, PanelLeftOpen, Plus, Puzzle, Radar, Search, Server } from "lucide-react";
 import { machineName } from "../../lib/agents";
 import type { LucideIcon } from "lucide-react";
 import type { NewProjectBody, NewProjectNote, SessionBrief, SessionStatus } from "../../api";
@@ -69,6 +69,8 @@ interface Props {
   /** What a project head's hover says first: its folder on disk, and the machine when it isn't this one. */
   pathOf?: (rel: string) => string | null;
   onNewSession: (rel: string, node?: { node: string; always: boolean }) => void;
+  /** NEW BUTLER in a project (bridge/butler.py); absent while experimental features are off. */
+  onNewButler?: (rel: string) => void;
   /** NEW SESSION's DEVICE row (NewSessionPop). */
   devices?: (rel: string) => { id: string; label: string; offline?: boolean }[];
   deviceFor?: (rel: string) => string;
@@ -257,6 +259,20 @@ const ATTN: { k: LaneKey; c: string; say: (n: number) => string }[] = [
   { k: "work", c: "var(--ok)", say: (n) => `${n} running` },
 ];
 
+/** A Butler chat's 🛎, with the cards its tasks wait on when its board is already read (the open
+ *  Butler's, ButlerBoard): never a read of its own, so a long list costs nothing. */
+function ButlerMark({ id }: { id: string }) {
+  const board = useQuery({ ...main.butler({ session: id }), enabled: false, refetchInterval: false }).data;
+  const needs = board?.needs ?? 0;
+  return (
+    <span className="sess-butler" title={needs ? `Butler · ${needs} waiting on you` : "Butler: it runs your work as tasks"}
+          style={{ flex: "none", display: "inline-flex", alignItems: "center", gap: 3, color: needs ? "var(--ask, var(--warn))" : "var(--acc)",
+                   fontSize: "var(--t9)", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
+      <ConciergeBell size={11} strokeWidth={2.2} aria-label="Butler" />{needs ? needs : null}
+    </span>
+  );
+}
+
 function SessionRow({
   s, i, on, v, st, flag, wait, shots, branch, starred, showDot, showProj, detail, pulse, onStar, onAttach, tk, spunFrom, spins,
 }: {
@@ -411,6 +427,7 @@ function SessionRow({
                          fontWeight: on ? 600 : 500, color: on ? "var(--txb)" : "var(--txh)" }}>
             {s.title || "untitled session"}
           </span>
+          {s.butler && <ButlerMark id={s.id} />}
           {v.end && <span className="sess-end" data-end={v.end}>{v.end === "failed" ? "Failed" : "Stopped"}</span>}
         </span>
         {dev ? (
@@ -691,7 +708,7 @@ export function SessionsPanel(props: Props) {
   useTreeWant("sidebar", treeChats);
   const {
     sessions, groups, hidden, show, onShow, status, done, flags, stars, selectedSessionId, activeProject, booting,
-    onToggleStar, onSelectSession, onNewSession, onWorktreeSession, onCreateProject, folded: asRail, onUnfold, devices, deviceFor,
+    onToggleStar, onSelectSession, onNewSession, onNewButler, onWorktreeSession, onCreateProject, folded: asRail, onUnfold, devices, deviceFor,
     workspace = "", pathOf,
   } = props;
 
@@ -1085,7 +1102,7 @@ export function SessionsPanel(props: Props) {
     <NewSessionPop
       groups={groups} sessions={sessions} status={status} here={activeProject}
       mine={sessions.find((s) => s.id === selectedSessionId)} scoped={scoped}
-      onNew={onNewSession} onWorktree={onWorktreeSession} devices={devices} deviceFor={deviceFor}
+      onNew={onNewSession} onWorktree={onWorktreeSession} devices={devices} deviceFor={deviceFor} onButler={onNewButler}
       onNewProject={onCreateProject ? () => { setNsAt(null); setNpOpen(true); } : undefined} onClose={() => setNsAt(null)}
     />
   );

@@ -10,6 +10,7 @@ import { isExact, rankCommands, slashQuery } from "../lib/slash";
 import { atQuery, insertName, isWholeName, rankNames } from "../lib/mention";
 import { providerName, useChannel } from "../lib/multi";
 import { HelpersRow } from "./HelpersRow";
+import { ButlerMenuRow } from "./ButlerBoard";
 import { SwitchSheet } from "./SwitchSheet";
 import { Banner, Button } from "./ui";
 import { Textarea } from "./ui/textarea";
@@ -658,6 +659,13 @@ export function Composer() {
             {helpersCfg && sessionId && (
               <>
                 <HelpersRow sessionId={sessionId} config={helpersCfg} />
+                {!onAgent && <DropdownMenuSeparator />}
+              </>
+            )}
+            {/* Make this chat the Butler (bridge/butler.py): not for a helper or a Butler's own task. */}
+            {experimental && openBrief && openBrief.id === sessionId && !openBrief.parent_session && !openBrief.butler_of && (
+              <>
+                <ButlerMenuRow key={openBrief.id} brief={openBrief} />
                 {!onAgent && <DropdownMenuSeparator />}
               </>
             )}

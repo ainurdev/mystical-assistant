@@ -1,4 +1,5 @@
 import type { DataEv } from "./dataview";
+import type { ButlerBoard } from "./butler";
 import { getInitData } from "./telegram";
 import {
   scopeBody, scopeQuery,
@@ -116,6 +117,10 @@ export interface SessionBrief {
   spun_from?: { session: string; keys: string[]; title?: string } | null;
   /** How its newest turn ended, until the next one (store.ending); absent from an older bridge. */
   ended?: "failed" | "interrupted" | null;
+  /** A Butler chat (bridge/butler.py): the board shows over its transcript. Absent from an older bridge. */
+  butler?: boolean;
+  /** A Butler's task: its Butler, that chat's title, and the task's id and number. */
+  butler_of?: { butler: string; title: string; task: string; seq: number } | null;
 }
 
 /** What this session's agent can do (bridge/agent_caps.py). The UI reads this
@@ -906,15 +911,30 @@ export const api = {
       `/api/sessions?project=${encodeURIComponent(project)}`,
     ),
 
-  createSession: (project: string, title?: string, cwd?: string) =>
+  createSession: (project: string, title?: string, cwd?: string, butler?: boolean) =>
     request<{ session: SessionBrief }>("/api/sessions", {
       method: "POST",
       body: {
         project,
         ...(title ? { title } : {}),
         ...(cwd ? { cwd } : {}),
+        ...(butler ? { butler: true } : {}),
       },
     }),
+
+  // The Butler (bridge/butler.py, routes in bridge/multi_api.py). Behind EXPERIMENTAL (409 off);
+  // the board is 503 while the Butler's machine is offline, 404 from a bridge older than it.
+  butler: (session: string) => request<ButlerBoard>(`/api/butler?session=${encodeURIComponent(session)}`),
+  butlerRespond: (body: { session_id: string; task: string; request_id: string; behavior?: "allow" | "deny";
+                          answers?: AnswerSelection[]; message?: string }) =>
+    request<{ ok: boolean }>("/api/butler/respond", { method: "POST", body }),
+  butlerElevate: (session_id: string) => request<ButlerBoard>("/api/butler/elevate", { method: "POST", body: { session_id } }),
+  butlerStepDown: (session_id: string) => request<{ ok: boolean }>("/api/butler/step-down", { method: "POST", body: { session_id } }),
+  butlerTask: (session_id: string, task: string, state: "done" | "failed" | "cancelled" | "queued", note?: string) =>
+    request<ButlerBoard>("/api/butler/task", { method: "POST", body: { session_id, task, state, ...(note ? { note } : {}) } }),
+  butlerTell: (session_id: string, task: string, text: string) =>
+    request<{ ok: boolean; said?: string }>("/api/butler/tell", { method: "POST", body: { session_id, task, text } }),
+  butlerClear: (session_id: string) => request<ButlerBoard>("/api/butler/clear", { method: "POST", body: { session_id } }),
 
   getSession: (id: string, cursor: number, opts?: { tail?: number; before?: number }) =>
     request<Transcript>(`/api/sessions/${encodeURIComponent(id)}?cursor=${cursor}` +

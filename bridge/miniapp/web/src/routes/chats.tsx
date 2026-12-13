@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } fr
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
-  BellRing, ChevronDown, ChevronLeft, ChevronRight, FolderOpen, FolderTree, GitFork, History, Plus, Puzzle, Search, SquarePen, X,
+  BellRing, ChevronDown, ChevronLeft, ChevronRight, ConciergeBell, FolderOpen, FolderTree, GitFork, History, Plus, Puzzle, Search, SquarePen, X,
 } from "lucide-react";
 import { rootRoute } from "./root";
 import { api, type ProjectMark, type SessionBrief, type SessionState, type TreeRow } from "../lib/api";
@@ -16,6 +16,7 @@ import { families, sourceOf } from "../lib/spinfamily";
 import { AgentTree } from "../components/AgentTree";
 import { SubagentModal } from "../components/SubagentModal";
 import { Skeleton } from "../components/ui";
+import { ButlerMark } from "../components/ButlerBoard";
 
 /* CHATS — the dashboard's sidebar as a screen of its own (its
    components/hud/SessionsPanel). The header's title opens it and back returns
@@ -210,8 +211,8 @@ function ChatsPage() {
     }
     back();
   }
-  function newIn(rel: string) {
-    void newChatIn(rel);
+  function newIn(rel: string, butler?: boolean) {
+    void newChatIn(rel, butler ? { butler: true } : undefined);
     back();
   }
 
@@ -324,6 +325,12 @@ function ChatsPage() {
                   <Tile rel={rel} name={nameOf(rel)} mark={marks[rel]} />
                   <span className="sb-pname">{nameOf(rel)}</span>
                   {rel === active && <span className="sb-active" title="active project">active</span>}
+                  {/* A new Butler (bridge/butler.py): a chat that runs the work in chats of its own. */}
+                  {experimental && (
+                    <button type="button" className="sb-pnew sb-pbutler" onClick={() => newIn(rel, true)} aria-label={`New Butler in ${nameOf(rel)}`} title="New Butler">
+                      <ConciergeBell size={15} aria-hidden />
+                    </button>
+                  )}
                   <button type="button" className="sb-pnew" onClick={() => newIn(rel)} aria-label={`New chat in ${nameOf(rel)}`}>
                     <SquarePen size={15} aria-hidden />
                   </button>
@@ -436,6 +443,7 @@ function Row({ s, v, on, proj, from, tint, label, onOpen }: {
         style={{ background: v.fill ? v.c : "transparent", borderColor: v.c }} title={v.t} />
       <span className="min-w-0 flex-1">
         <span className="sb-titlerow">
+          {s.butler && <ButlerMark />}
           <span className="sb-title">{s.title || "New chat"}</span>
           {/* the last turn failed or was stopped (store.ending): marked until the next turn */}
           {s.ended && v.lane === "idle" && <span className="sb-end" data-end={s.ended}>{s.ended === "failed" ? "Failed" : "Stopped"}</span>}
