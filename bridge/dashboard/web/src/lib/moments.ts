@@ -139,7 +139,7 @@ export function moments(row: TurnRow, turns: Turn[]): Moment[] {
         for (let qi = e.questions.length - 1; qi >= 0; qi--) {
           const q = e.questions[qi];
           const a = given?.[qi]?.header === q.header ? given[qi] : given?.find((x) => x.header === q.header);
-          const pick = a?.labels.length ? a.labels.map(chosen).join(", ") : a?.notes ? `“${oneLine(a.notes)}”` : "";
+          const pick = a?.labels?.length ? a.labels.map(chosen).join(", ") : a?.notes ? `“${oneLine(a.notes)}”` : "";
           out.push({ kind: "ask", text: oneLine(q.question || q.header) + (pick ? ` → ${pick}` : ""),
                      at, tone: open ? "ask" : "acc", jump: t.id, key: e.request_id });
         }
