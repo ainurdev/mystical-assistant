@@ -27,6 +27,7 @@ console.assert(jobLabel({ kind: "code-wiki" }) === "WIKI", "a code wiki reads WI
 console.assert(oneShot({ kind: "design-build" }), "a build's answer is the point: the job bar, not the composer");
 console.assert(jobLabel({ kind: "meeting-brief" }) === "BRIEF", "a meeting brief reads BRIEF");
 console.assert(jobLabel({ kind: "client-health" }) === "HEALTH", "a client's health reads HEALTH");
+console.assert(jobLabel({ kind: "feedback-translation" }) === "TRANSLATE", "a feedback's translation reads TRANSLATE");
 console.assert(jobLabel({ kind: "todolist", step: "recommendations" }) === "RECOMMEND", "step 1 reads as what it is");
 console.assert(jobLabel(null) === "RIVENDELL", "no kind on record");
 console.assert(oneShot({ kind: "review" }) && oneShot({ kind: "news" }) && oneShot({ kind: "project-summary" }) && oneShot({ kind: "meeting-brief" }), "answers are the point");

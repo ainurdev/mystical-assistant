@@ -29,6 +29,7 @@ by refusing it (below):
     spec-draft-request                 |
     feedback-triage-request            |
     client-health-request              |
+    feedback-translation-request       |
     pr-conflict-request                |
     design-build-request               |
     code-wiki-request                  |
@@ -89,7 +90,7 @@ gets its own store session (origin "rivendell:<instance>"), so it shows up in
 the dashboard with a full transcript — and tagged with which Rivendell it came
 from — inherits the watchdog, journaling and auto-resume machinery, and never
 contends with other sessions' run slots. A meeting's notes, a project's summary,
-a meeting's brief and a client's health are the exception to the tools: their prompts carry what anyone
+a meeting's brief, a client's health and a feedback's translation are the exception to the tools: their prompts carry what anyone
 pasted or said in the meeting, or wrote in a commit message, a comment, a title or a message, and
 need no tools, so those runs get none (and no auto-resume, which would).
 
@@ -110,6 +111,16 @@ scored one is news for the bell only: its notice kind, rv_health, has a NOTIFY g
 that neither pops up nor reaches Telegram by default. A failed one is an ordinary
 failed job. Rivendell cancels a request with nothing to go on and refuses its claim
 (409), which _claim already drops.
+
+A feedback's translation (a client's words put into English for a Lindir card in
+Telegram) arrives unattended too, and the card waits for it, at most 5 minutes: it is
+auto-accepted like a brief. Unlike health they run side by side, not one at a time:
+each takes seconds and has a card waiting on it, and feedback arrives a few items at
+a time, not as a nightly batch of every client. One tells nobody it started or ended
+(accept, _ping_done): Rivendell files one for every piece of feedback with words, and
+the card it sends is the news. A failed one is an ordinary failed job; Rivendell files
+it again as a new request while its card waits. A request still waiting when the card
+went without it is cancelled, and its claim refused (409), which _claim drops.
 
 A design build (Rivendell's Build version on a design, or its Set up the preview
 build) builds the design's prototype as one self-contained HTML page in the
@@ -194,7 +205,7 @@ comes back into the queue for a fresh accept rather than sticking IN_PROGRESS
 forever — except a queue-mode batch, which re-attaches to its persisted turns
 instead (below). In-process duplicates are prevented by each worker's _seen set (keys
 "review:<id>" / "impl:<id>" / "todolist:<id>" / "taskdesc:<id>" / "changelog:<id>" / "deck:<id>" /
-"project-summary:<id>" / "meeting-brief:<id>" / "spec-draft:<id>" / "feedback-triage:<id>" / "client-health:<id>", since the request kinds have separate id
+"project-summary:<id>" / "meeting-brief:<id>" / "spec-draft:<id>" / "feedback-triage:<id>" / "client-health:<id>" / "feedback-translation:<id>", since the request kinds have separate id
 spaces). A refused request leaves
 _seen (catch-up no longer lists it, so that costs no rescan per reconnect);
 on an older API a dismissed one is claimed+FAILED, so catch-up never
@@ -998,6 +1009,8 @@ class Worker:
             ref = f"{self.id}:{request_id}"
             sid = store.sessions_for_refs([ref]).get(ref)
             job_kind = next((k for k, v in self._KIND_PATH.items() if v == kind_path), None)
+            if ok and job_kind == "feedback-translation":
+                return                      # the card it was for is the news (see the module doc)
             meeting = self._briefs.pop(request_id, None) if job_kind == "meeting-brief" else None
             pr_meta = self._conflicts.pop(request_id, None) if job_kind == "conflict" else None
             design = self._designs.pop(request_id, None) if job_kind == "design-build" else None
@@ -1195,6 +1208,11 @@ class Worker:
         except Exception as e:  # noqa: BLE001 — catch-up is best-effort; an older API 404s it
             print(f"rivendell[{self.name}]: client-health catch-up failed: {e}")
         try:
+            for item in self._api("/plugin/feedback-translation-requests"):
+                self._apply_policy(self._enqueue("feedback-translation", item["id"], item.get("projectName"), offered=bool(item.get("offered")), src=item))
+        except Exception as e:  # noqa: BLE001 — catch-up is best-effort; an older API 404s it
+            print(f"rivendell[{self.name}]: feedback-translation catch-up failed: {e}")
+        try:
             for item in self._api("/plugin/conflict-requests"):
                 self._apply_policy(self._enqueue("conflict", item["id"], item.get("repositoryFullName"), offered=bool(item.get("offered")), src=item))
         except Exception as e:  # noqa: BLE001 — catch-up is best-effort
@@ -1354,7 +1372,8 @@ class Worker:
             idle = not others and self._active_runs == 0
         # A brief needs no checkout, runs with tools off and takes seconds, and is wanted before its meeting: never held for a tap.
         # A client's health arrives unattended (nightly, after a meeting's notes) and is as light: nobody is there to tap it.
-        if (idle or item.get("kind") in ("meeting-brief", "client-health")) and not item.get("offered"):
+        # So does a feedback's translation, and a Lindir card waits for it.
+        if (idle or item.get("kind") in ("meeting-brief", "client-health", "feedback-translation")) and not item.get("offered"):
             self._ack(key, "received")
             self.accept(key)            # auto-accept: run it now, no Telegram ping
         else:
@@ -1489,6 +1508,11 @@ class Worker:
             client = obj.get("client") or {}
             print(f"rivendell[{self.name}]: client health requested for {client.get('name', '?')}")
             return self._enqueue("client-health", obj["requestId"], client.get("name"), offered=offered, src=obj)
+        if obj.get("type") == "feedback-translation-request" and obj.get("requestId"):
+            project = obj.get("project") or {}
+            print(f"rivendell[{self.name}]: feedback translation requested for project "
+                  f"{project.get('name', '?')}")
+            return self._enqueue("feedback-translation", obj["requestId"], project.get("name"), offered=offered, src=obj)
         if obj.get("type") == "spec-draft-request" and obj.get("requestId"):
             board = obj.get("board") or {}
             print(f"rivendell[{self.name}]: spec draft requested for board "
@@ -2446,6 +2470,12 @@ class Worker:
         with _HEALTH_LOCK:
             self._run_in_workdir("client health", "client-health", request_id, client, tools_off=True)
 
+    def _run_feedback_translation(self, request_id: str, project: "str | None") -> None:
+        """A client's words put into English for a Lindir card — no checkout (see
+        _run_in_workdir), no tools: the prompt quotes the client. The answer is a
+        JSON object (their language and the English), parsed in Rivendell."""
+        self._run_in_workdir("feedback translation", "feedback-translation", request_id, project, tools_off=True)
+
     def _run_spec_draft(self, request_id: str, board: "str | None") -> None:
         """A brief turned into a spec and proposed tickets for a board — no checkout
         (see _run_in_workdir). The brief is often a client's text and the answer
@@ -2761,6 +2791,7 @@ class Worker:
         "code-wiki": "code-wiki-requests", "spec-draft": "spec-draft-requests",
         "feedback-triage": "feedback-triage-requests",
         "client-health": "client-health-requests",
+        "feedback-translation": "feedback-translation-requests",
     }
 
     # -- Telegram ping for queued (non-auto-accepted) requests --
@@ -2782,6 +2813,7 @@ class Worker:
         "code-wiki": "code wiki", "spec-draft": "spec draft",
         "feedback-triage": "feedback triage",
         "client-health": "client health",
+        "feedback-translation": "feedback translation",
     }
 
     def _label(self, item: dict) -> str:
@@ -2952,8 +2984,9 @@ class Worker:
                 self._active_runs += 1
             del self._pending[key]
         # The bell's "started" is for the owner's own jobs; a teammate's device
-        # run already told the owner on Telegram (device_side.run).
-        if item["kind"] != "device-run":
+        # run already told the owner on Telegram (device_side.run), and a
+        # feedback's translation tells nobody (see the module doc).
+        if item["kind"] not in ("device-run", "feedback-translation"):
             self._note("rv_started", item["request_id"], self._target(item),
                        job_kind=item["kind"], key=key)
         threading.Thread(
@@ -3008,6 +3041,8 @@ class Worker:
                 self._run_feedback_triage(request_id, slug)
             elif kind == "client-health":
                 self._run_client_health(request_id, slug)
+            elif kind == "feedback-translation":
+                self._run_feedback_translation(request_id, slug)
             elif kind == "device-run":
                 self._run_device_run(item)
             elif kind == "conflict":

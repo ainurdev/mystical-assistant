@@ -37,7 +37,7 @@ import time
 # A kind's tag in the dashboard is the PLUGINS queue's word for it (RivendellQueue.tsx).
 KINDS = ("review", "impl", "taskdesc", "todolist", "changelog", "news", "deck", "video", "meeting-notes",
          "project-summary", "meeting-brief", "conflict", "design-build", "code-wiki", "spec-draft",
-         "feedback-triage", "client-health")
+         "feedback-triage", "client-health", "feedback-translation")
 
 
 def _pick(*vals):
@@ -75,6 +75,7 @@ def facts(kind: str, request_id: str, instance_id: str,
         "changelog": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "project-summary": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "feedback-triage": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
+        "feedback-translation": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "code-wiki": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "deck": _pick((s.get("site") or {}).get("title"), s.get("siteTitle")),
         "video": _pick(file.get("name"), s.get("fileName")),
@@ -143,6 +144,8 @@ def title(job: dict) -> "str | None":
         return f"{name} · triage"
     if kind == "client-health":
         return f"{name} · health"
+    if kind == "feedback-translation":
+        return f"{name} · translation"
     return name
 
 
@@ -169,6 +172,7 @@ _MARKS = (
     ("spec-draft", "You are turning a brief into a spec and agent-ready tickets"),
     ("project-summary", "You are writing a short summary of what happened in the project"),
     ("feedback-triage", "You are triaging client feedback for the project"),
+    ("feedback-translation", "You are translating client feedback for the project"),
     ("client-health", "You are scoring how happy the client"),
     ("design-build", "You are building a design version"),
     ("code-wiki", "You are writing the code wiki of the project"),
@@ -199,6 +203,7 @@ _TITLE_MARKS = (
     ("meeting-notes", "You are writing the notes of a meeting"),
     ("project-summary", "You are writing a short summary of what happened"),
     ("feedback-triage", "You are triaging client feedback for the projec"),
+    ("feedback-translation", "You are translating client feedback for the pro"),
     ("client-health", "You are scoring how happy the client"),
     ("meeting-brief", "You are preparing a brief for the meeting"),
     ("spec-draft", "You are turning a brief into a spec and agent-r"),
@@ -251,6 +256,8 @@ def classify(prompt: "str | None") -> "dict | None":
         job["title"] = _line(r'client feedback for the project "(.+?)"\.', head)
     elif kind == "client-health":
         job["title"] = _line(r'how happy the client "(.+?)" is with us', head)
+    elif kind == "feedback-translation":
+        job["title"] = _line(r'client feedback for the project "(.+?)" into English\.', head)
     elif kind == "meeting-brief":
         job["title"] = _line(r'for the meeting "(.+?)"\.', head)
     elif kind == "code-wiki":

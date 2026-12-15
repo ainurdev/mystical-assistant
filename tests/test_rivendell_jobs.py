@@ -588,3 +588,30 @@ def test_facts_name_a_client_health_by_its_client_from_a_row_and_a_claim():
 def test_a_client_health_prompt_is_known_by_its_first_line():
     prompt = 'You are scoring how happy the client "Acme" is with us (Ainur HQ, their software agency).\nThese are'
     assert rivendell_jobs.classify(prompt) == {"kind": "client-health", "title": "Acme"}
+
+
+def test_a_feedback_translation_event_ends_up_on_its_session_named_for_its_project(monkeypatch):
+    monkeypatch.setattr(rivendell.Worker, "_ack", lambda self, key, state: None)
+    w = _worker()
+    frame = {"type": "feedback-translation-request", "requestId": "f1", "project": {"id": "p1", "name": "NR Kantoor"}}
+    assert w._handle_message(json.dumps(frame).encode()) == "feedback-translation:f1"
+    monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid: {
+        "requestId": "f1", "status": "IN_PROGRESS", "prompt": "translate it", "projectName": "NR Kantoor", "repositories": []})
+    assert w._claim("feedback-translation-requests", "f1")["prompt"] == "translate it"
+    store.init()
+    sid = store.create_session(next(_chat), "/", origin="rivendell:t1")["id"]
+    w._track("f1", "feedback-translation", "NR Kantoor", sid, label=None, link=None)
+    s = store.get_session(sid)
+    assert store.parse_job(s["job"])["title"] == "NR Kantoor"
+    assert s["title"] == "NR Kantoor · translation"
+
+
+def test_facts_name_a_feedback_translation_by_its_project_from_a_row_and_a_claim():
+    row = {"id": "f1", "projectId": "p1", "projectName": "NR Kantoor", "createdAt": "2026-12-15T12:00:00.000Z"}
+    assert rivendell_jobs.facts("feedback-translation", "f1", "t1", row)["title"] == "NR Kantoor"
+    assert rivendell_jobs.facts("feedback-translation", "f1", "t1", None, {"projectName": "NR Kantoor"})["title"] == "NR Kantoor"
+
+
+def test_a_feedback_translation_prompt_is_known_by_its_first_line():
+    prompt = 'You are translating client feedback for the project "NR Kantoor" into English.\n\nBetween the lines below'
+    assert rivendell_jobs.classify(prompt) == {"kind": "feedback-translation", "title": "NR Kantoor"}
