@@ -580,6 +580,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._api_session_settings(chat_id, body)
             if path == "/api/session/profile":
                 return self._api_session_profile(chat_id, body)
+            if path == "/api/provider/profile":
+                sid = (body.get("session_id") or "").strip()
+                s = self._owned_session(chat_id, sid) if sid else None
+                if sid and not s:
+                    return self._json({"error": "not found"}, 404)
+                return self._json(*profiles.api_provider(body, s))
             if path.startswith("/api/run/") and path.endswith("/respond"):
                 return self._api_run_respond(
                     chat_id, path[len("/api/run/"):-len("/respond")], body)
