@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { LookoutScene } from "./hud/LookoutScene";
 import { turnEnding } from "../lib/ending";
 import { useQuery } from "@tanstack/react-query";
@@ -564,6 +564,17 @@ export function Transcript({
         ? Math.min(rows[i].turn.events.length, TURN_TAIL) * 20 : 0)),
     overscan: 2,
     rangeExtractor: keepLast,
+    // A row that measures moves the scroll (shouldAdjust… below) right then, inside
+    // the ResizeObserver callback, but the rows under it took their new `top` only
+    // when React next rendered. Between the two the page was painted with the scroll
+    // already moved and the rows not: everything slid by the correction, then back.
+    // A frame on a fast machine; on a slow one (4x CPU throttle in
+    // tools/wheel-probe.mjs) the 2-3k px of a page of older turns landing stood on
+    // screen for over 150ms. Written straight to the DOM instead, the rows move in
+    // the same callback as the scroll. "position", not the default transform: rows
+    // are placed by `top` (see the render below).
+    directDomUpdates: true,
+    directDomUpdatesMode: "position",
     // A jump aims a turn at the list's top, which sits under Terminal's content
     // padding (62px). This lowers it to 86px, clear of the header island with
     // its LAST row open: the line scroll-mt-[86px] draws for scrollIntoView.
@@ -641,6 +652,8 @@ export function Transcript({
   // on an estimate settle later through shouldAdjust… above, which needs the
   // virtualizer's offset to agree with the scroller, hence the sync.
   const listRef = useRef<HTMLDivElement | null>(null);
+  // The list is also the virtualizer's container: directDomUpdates writes its height.
+  const listRefs = useCallback((n: HTMLDivElement | null) => { listRef.current = n; virtualizer.containerRef(n); }, [virtualizer]);
   const laid = useRef<{ session?: string | null; first: string | null; start: number; top: number }>({ first: null, start: 0, top: 0 });
   useLayoutEffect(() => {
     const el = scrollRef?.current;
@@ -838,7 +851,7 @@ export function Transcript({
     <>
       {top}
       {olderButton}
-      <div ref={listRef} style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+      <div ref={listRefs} style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
         {virtualizer.getVirtualItems().map((vi) => {
           const row = rows[vi.index];
           return (

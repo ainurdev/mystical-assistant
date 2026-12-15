@@ -334,6 +334,9 @@ export type RunEvent =
       stat?: string;
       // Screenshots a tool returned, as upload-dir paths (see /local/attachment).
       images?: string[];
+      // Each image's [width, height], read off the file when the event was stored
+      // (store.append_event), so its box is held before it loads. Null: unreadable.
+      sizes?: ([number, number] | null)[];
       // What a Record/Attach clip is evidence for: the model's note, the plan
       // it was recorded against, and the chapters the recorder timestamped.
       // Only on events that carry a file (runner._clip_meta).
@@ -373,7 +376,7 @@ export type RunEvent =
   // What the bridge's own tools record (bridge/gateway_tools.py, bridge/rules.py).
   // A figure is the agent showing you something, with a caption: `images` are upload-dir
   // paths, served by /local/attachment. `compare` is [before, after].
-  | { type: "figure"; kind: "shown" | "compare"; images: string[]; caption: string; ref?: string }
+  | { type: "figure"; kind: "shown" | "compare"; images: string[]; sizes?: ([number, number] | null)[]; caption: string; ref?: string }
   // show_data: a sheet, chart, board or figures (lib/dataview.ts, bridge/data_views.py).
   | DataEv
   // show_design: a board the agent made (bridge/design_board.py), and its PREVIEW DESIGN button.

@@ -8,7 +8,7 @@
 type Clip = { notes?: string; chapters?: { t: number; text: string }[]; todos?: { content: string; status: string }[]; resolves?: number[] };
 
 type Ev = { type: string; id?: string; name?: string; summary?: string; at?: number; text?: string;
-  images?: string[]; clip?: Clip; kind?: string; caption?: string };
+  images?: string[]; sizes?: ([number, number] | null)[]; clip?: Clip; kind?: string; caption?: string };
 
 /** A tool whose result is shown to you rather than looked at. */
 export function isShowTool(name: string): boolean {
@@ -26,6 +26,9 @@ export type ProofItem = {
   tool: string;
   at?: number;
   clip?: Clip;
+  /** Each picture's [width, height] in px, as the server read them off the files
+   *  (store.append_event): a box to hold before it loads. Null where unreadable. */
+  sizes?: ([number, number] | null)[];
 };
 
 const toolWord = (name: string) => name.split("__").pop() ?? name;
@@ -38,11 +41,11 @@ export function proofsOf(events: Ev[]): ProofItem[] {
   events.forEach((e, i) => {
     if (e.type === "figure" && e.images?.length) {
       out.push({ key: `f${i}`, i, kind: e.kind === "compare" && e.images.length === 2 ? "compare" : "shown", images: e.images,
-        caption: e.caption ?? "", tool: e.kind === "compare" ? "compare_images" : "show_image", at: e.at });
+        caption: e.caption ?? "", tool: e.kind === "compare" ? "compare_images" : "show_image", at: e.at, sizes: e.sizes });
     } else if (e.type === "tool" && e.id && e.name && isShowTool(e.name)) {
       const d = done.get(e.id);
       if (!d?.images?.length) return;
-      out.push({ key: `t${i}`, i, kind: "shown", images: d.images, caption: d.clip?.notes ?? "", tool: toolWord(e.name), at: e.at, clip: d.clip });
+      out.push({ key: `t${i}`, i, kind: "shown", images: d.images, caption: d.clip?.notes ?? "", tool: toolWord(e.name), at: e.at, clip: d.clip, sizes: d.sizes });
     }
   });
   return out;

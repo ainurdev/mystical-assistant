@@ -4,6 +4,18 @@ import { ImageLightbox, MediaThumb, ZoomButton, type Shown } from "./ImageLightb
 import type { ProofItem } from "../lib/pictures";
 import { useChatImages } from "../lib/chatimages";
 import { usePic } from "../lib/nav";
+import { knownImage } from "../lib/imageprobe";
+import { fitBox } from "../lib/embeds";
+
+/** .ma-proof-img's max-height (multi.css). */
+const CAP = 440;
+
+/** The box a picture takes before it has loaded, or null when nothing knows its size. */
+function sized(src: string, dims?: [number, number] | null) {
+  const k = knownImage(src);
+  const [w, h] = dims ?? (k?.state === "ok" ? [k.width, k.height] : [0, 0]);
+  return fitBox(w, h, CAP);
+}
 
 /* What the agent is showing you (lib/pictures): drawn large with the answer, outside
    the WORK zone, each with its caption. A running turn draws one in place as it lands;
@@ -13,14 +25,22 @@ import { usePic } from "../lib/nav";
    line that opens them. */
 
 /** One picture, or the quiet note a pruned upload leaves. */
-function Picture({ path, alt, onOpen, onGone, gone }: {
+function Picture({ path, alt, onOpen, onGone, gone, dims, side }: {
   path: string; alt: string; onOpen: (src: string) => void; onGone: (p: string) => void; gone: boolean;
+  dims?: [number, number] | null;
+  /** One side of a compare, which fills its column (multi.css): only the shape is held. */
+  side?: boolean;
 }) {
   if (gone) return <div className="ma-gone">picture gone</div>;
   const src = api.attachmentUrl(path);
+  // Its box before it loads: the size the server read off the file (events carry it as
+  // `sizes`), else one this window already saw. Without one a picture is 0px tall until
+  // it decodes, then hundreds, which shoved the chat by that much as you scrolled onto it.
+  const size = sized(src, dims);
   return (
     <ZoomButton onOpen={() => onOpen(src)}>
-      <MediaThumb src={src} alt={alt} className="ma-proof-img" onError={() => onGone(path)} />
+      <MediaThumb src={src} alt={alt} className="ma-proof-img" onError={() => onGone(path)} eager
+        style={size ? { aspectRatio: `${size.width} / ${size.height}`, width: side ? undefined : size.width } : undefined} />
     </ZoomButton>
   );
 }
@@ -75,13 +95,13 @@ export function ProofBlock({ items, all, turn }: {
               {it.images.map((p, k) => (
                 <div key={p} className="ma-compare-side">
                   <div className="ma-compare-lab">{k === 0 ? "BEFORE" : "AFTER"}</div>
-                  <Picture path={p} alt={`${k === 0 ? "Before" : "After"}: ${it.caption}`} onOpen={setZoom} onGone={markGone} gone={gone.has(p)} />
+                  <Picture path={p} alt={`${k === 0 ? "Before" : "After"}: ${it.caption}`} onOpen={setZoom} onGone={markGone} gone={gone.has(p)} dims={it.sizes?.[k]} side />
                 </div>
               ))}
             </div>
           ) : (
             <div className="ma-fig-set">
-              {it.images.map((p) => <Picture key={p} path={p} alt={it.caption || it.tool} onOpen={setZoom} onGone={markGone} gone={gone.has(p)} />)}
+              {it.images.map((p, k) => <Picture key={p} path={p} alt={it.caption || it.tool} onOpen={setZoom} onGone={markGone} gone={gone.has(p)} dims={it.sizes?.[k]} />)}
             </div>
           )}
           {it.caption && <figcaption>{it.caption}</figcaption>}

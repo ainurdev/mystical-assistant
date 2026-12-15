@@ -39,12 +39,12 @@ import base64
 import json
 import mimetypes
 import os
-import struct
 import sys
 import urllib.error
 import urllib.request
 
 from bridge import record, screenshot
+from bridge.imagesize import image_size  # noqa: F401 (also read as verify_mcp.image_size)
 
 PROTOCOL = "2024-11-05"
 
@@ -332,36 +332,6 @@ def _attach(args: dict) -> str:
 # comes in -- three design sheets at 2240px once reached a phone unreadable.
 POSTER_W = 1600   # wider is a whole page or screen, not the region under review
 THIN_SIDE = 1000  # a long side under this was captured at 1x, or is tiny
-
-
-def image_size(path: str) -> "tuple[int, int] | None":
-    """(w, h) of a PNG or JPEG read off its header, stdlib only. None for any
-    other format or a file that doesn't parse: the note is advice, not a gate."""
-    try:
-        with open(path, "rb") as f:
-            head = f.read(24)
-            if head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR":
-                w, h = struct.unpack(">II", head[16:24])
-                return w, h
-            if head[:2] != b"\xff\xd8":
-                return None
-            f.seek(2)
-            while True:                       # walk the segments to the first SOF
-                marker = f.read(2)
-                if len(marker) < 2 or marker[0] != 0xFF:
-                    return None
-                if marker[1] == 0xFF or marker[1] in (0x01, 0xD8) or 0xD0 <= marker[1] <= 0xD7:
-                    f.seek(-1 if marker[1] == 0xFF else 0, 1)
-                    continue                  # standalone markers carry no length
-                (ln,) = struct.unpack(">H", f.read(2))
-                if marker[1] in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
-                                 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
-                    f.read(1)                 # sample precision
-                    h, w = struct.unpack(">HH", f.read(4))
-                    return w, h
-                f.seek(ln - 2, 1)
-    except (OSError, struct.error):
-        return None
 
 
 def size_note(w: int, h: int) -> str:

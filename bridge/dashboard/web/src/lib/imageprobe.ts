@@ -17,6 +17,28 @@ const KEEP = 1000;
 const seen = new Map<string, Seen>();
 const flying = new Map<string, Promise<Seen>>();
 
+// The sizes that loaded are kept across reloads too (localStorage): a picture written in
+// an answer has no size anywhere but in its own bytes, and a chat on another machine
+// brings those slowly, so on a fresh window the first time you scrolled up past one it
+// was 0px tall, then its full height, and shoved the page (tools/wheel-probe.mjs).
+// Misses aren't kept: they're meant to be asked again.
+const STORE = "mystical.imgsizes";
+let saving = false;
+try {
+  const kept = JSON.parse(globalThis.localStorage?.getItem(STORE) ?? "[]") as [string, number, number][];
+  for (const [url, width, height] of kept) seen.set(url, { state: "ok", width, height });
+} catch { /* unreadable or absent: start empty */ }
+function save() {
+  if (saving || !globalThis.localStorage) return;
+  saving = true;
+  setTimeout(() => {
+    saving = false;
+    const ok: [string, number, number][] = [];
+    for (const [url, s] of seen) if (s.state === "ok" && !url.startsWith("blob:") && !url.startsWith("data:")) ok.push([url, s.width, s.height]);
+    try { localStorage.setItem(STORE, JSON.stringify(ok.slice(-KEEP))); } catch { /* full: the in-memory map still serves */ }
+  }, 1000);
+}
+
 function remember(url: string, s: Seen) {
   seen.delete(url);
   seen.set(url, s);
@@ -34,7 +56,11 @@ export function worthProbing(url: string): boolean {
 }
 
 export function noteImage(url: string, width: number, height: number) {
+  if (!(width > 0 && height > 0)) return;
+  const was = seen.get(url);
+  if (was?.state === "ok" && was.width === width && was.height === height) return;
   remember(url, { state: "ok", width, height });
+  save();
 }
 
 /** It was fine, and now an <img> failed on it: it's gone. */
