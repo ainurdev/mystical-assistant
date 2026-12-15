@@ -230,6 +230,8 @@ export interface ChatContextValue {
   // bridge too old for the route (its 404) — either way the PROFILE row hides.
   profiles: Profile[] | undefined;
   profileId: string;
+  // What the provider picker offers (bridge profiles.offered_providers); undefined on an older bridge.
+  providers: { id: string; label: string }[] | undefined;
   // True when it took. `scope` is how much history a provider switch sends along.
   pickProfile: (id: string, scope?: SwitchScope) => Promise<boolean>;
   // A non-404 profiles load failure, or the last pick's error (incl. a 409 —
@@ -929,6 +931,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setPerm,
     profiles: profilesQ.data?.profiles,
     profileId: brief?.profile_id ?? "",
+    providers: profilesQ.data?.providers,
     pickProfile,
     profilesError: pickProfileErr ?? profilesLoadErr,
     overrides: brief?.overrides ?? [],

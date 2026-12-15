@@ -16,7 +16,7 @@ import time
 import uuid
 from contextlib import closing
 
-from bridge import config, outcomes
+from bridge import config, imagesize, outcomes
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -1410,7 +1410,15 @@ def start_turn(session_id: str, turn_id: str, prompt: str,
 
 
 def append_event(session_id: str, turn_id: str, ev: dict) -> int:
-    """Append one compact event; returns its session-level seq (atomic)."""
+    """Append one compact event; returns its session-level seq (atomic).
+
+    An event that carries pictures (a figure, a tool's screenshots) also gets each
+    one's [w, h] as `sizes`, read off the files now while they're surely there, so a
+    page holds the picture's box before it loads (bridge/imagesize)."""
+    if isinstance(ev.get("images"), list) and ev["images"] and "sizes" not in ev:
+        sizes = imagesize.sizes_of(ev["images"])
+        if sizes:
+            ev["sizes"] = sizes        # in place: a caller that streams the event live sends them too
     with closing(_connect()) as c:
         c.execute("BEGIN IMMEDIATE")
         seq = c.execute("SELECT COALESCE(MAX(seq),-1)+1 AS n FROM events WHERE session_id=?",

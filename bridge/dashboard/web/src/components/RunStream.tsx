@@ -23,9 +23,9 @@ import { hhmm, useClock12, wall } from "../lib/surfaces";
 import { ckId, steerKey } from "../lib/checkpoints";
 import { foldChips, runsOf, insideRun, byFile, type EditEv } from "../lib/toolfold";
 import { segmentsOf, stepsTitle, type Seg, type StepCat } from "../lib/segments";
-import { chapterStarts, kindsByPurpose, kindsOf, noteEnding, splitSaid, stretchesOf, workTitle, zonesOf, zonesWithSaid, TOP_TYPES, type Mark } from "../lib/dossier";
+import { chapterStarts, kindsByPurpose, kindsOf, stretchesOf, workTitle, zonesOf, TOP_TYPES, type Mark } from "../lib/dossier";
 import { parseFrame } from "../lib/multi";
-import { DelegationRow, IncomingNote, MergeLine, SaidTier, SwitchLine } from "./MultiRows";
+import { DelegationRow, IncomingNote, MergeLine, SwitchLine } from "./MultiRows";
 import { PlanLine } from "./PlanLine";
 import { bashKind, testLine, testResult, type BashKind } from "../lib/bashkind";
 import { analyzeFailures } from "../lib/failures";
@@ -2417,7 +2417,6 @@ export const RunStream = memo(function RunStream({
   bgN = 0,
   bgSince,
   bgDesc,
-  saidTier = false,
   sessionId,
   turnNo,
   runtime,
@@ -2434,10 +2433,6 @@ export const RunStream = memo(function RunStream({
   runtime?: string | null;
   elapsed?: number | null;
   events: TimedEvent[];
-  /** A non-Claude agent's turn with the experimental switch on: its interim notes
-   *  are addressed to you, so in DOSSIER they sit outside the WORK zone (lib/dossier
-   *  zonesWithSaid). Other languages draw them in the flow already. */
-  saidTier?: boolean;
   pending?: PendingRequest[];
   onRespond?: RespondFn;
   /** The open ask sits on the prompt box (AskDock): a live card is a marker here. */
@@ -2663,8 +2658,6 @@ export const RunStream = memo(function RunStream({
   // but bookkeeping follows is it.
   const finalText = (() => {
     if (!dossier || !ended || resultText || unfinished) return -1;
-    // A stopped turn's last words were on the way somewhere: not its answer.
-    if (saidTier && events.some((e) => e.type === "stopped")) return -1;
     for (let j = events.length - 1; j >= 0; j--) {
       const t = events[j].type;
       if (t === "text") return (events[j] as { text?: string }).text ? j : -1;
@@ -3274,10 +3267,10 @@ export const RunStream = memo(function RunStream({
   // the cards, your steers, and what ends a turn. Everything else is work.
   const topAt = (i: number): boolean => {
     const e = events[i];
-    // Claude's notes between steps are said to you, so they sit in the chat and cut the
-    // work there (Worked → note → Worked); thoughts stay folded. A non-Claude agent's
-    // hundreds of notes keep their own tier (zonesWithSaid).
-    if (e.type === "text") return i === finalText || asksNext(i) || (!saidTier && !!e.text && !resultTexts.has(e.text.trim()));
+    // An agent's notes between steps are said to you, so they sit in the chat and cut
+    // the work there (Worked → note → Worked); thoughts stay folded. Every provider's
+    // the same: a Codex or Kimi turn reads as a Claude one.
+    if (e.type === "text") return i === finalText || asksNext(i) || (!!e.text && !resultTexts.has(e.text.trim()));
     if (mx && (e.type === "secret_request" || shownLive(i))) return true;
     return TOP_TYPES.has(e.type);
   };
@@ -3291,7 +3284,7 @@ export const RunStream = memo(function RunStream({
     const cats: StepCat[] = [];
     const pics: Pic[] = [];
     const purposes: BashKind[] = [];
-    let lastPic = -1, shown = 0;
+    let shown = 0;
     let notes = 0, steps = 0, failed = 0, out = 0, said = "", openAt: number | undefined, first: number | undefined, last: number | undefined;
     let live: Extract<TimedEvent, { type: "tool" }> | undefined;
     for (const seg of zsegs) for (const i of seg.idx) {
@@ -3309,14 +3302,13 @@ export const RunStream = memo(function RunStream({
         if (!d) { out++; live = e; openAt = e.at; }
         else if (d.is_error) failed++;
         if (galleryOnly && isShowTool(e.name)) shown += d?.images?.length ?? 0;
-        if (!showAt(i)) for (const p of d?.images ?? []) { lastPic = i; pics.push({ path: p, name: shotName(e.summary) || p.split("/").pop() || p, unseen: shotUnseen(p, e.at) }); }
+        if (!showAt(i)) for (const p of d?.images ?? []) { pics.push({ path: p, name: shotName(e.summary) || p.split("/").pop() || p, unseen: shotUnseen(p, e.at) }); }
         if (d?.ms && e.at != null) last = Math.max(last ?? 0, e.at + d.ms / 1000);
       }
       else if (galleryOnly && e.type === "figure") for (const p of e.images ?? []) shown++, pics.push({ path: p, name: e.caption || "Shown", unseen: shotUnseen(p, e.at) });
     }
     const secs = first != null && last != null ? last - first : 0;
-    const lookNote = noteLine(looked?.get(lastPic) ?? "");
-    return { cats, pics, notes, steps, failed, running: out > 0, out, live, said, openAt, first, last, span: secs >= 1 ? wall(secs) : "", purposes, lookNote, shown };
+    return { cats, pics, notes, steps, failed, running: out > 0, out, live, said, openAt, first, last, span: secs >= 1 ? wall(secs) : "", purposes, shown };
   };
   /** A chapter's name: the note it opens on (lib/dossier cuts there), else
    *  the first words or call in it — one line, without the code ticks. */
@@ -3424,7 +3416,7 @@ export const RunStream = memo(function RunStream({
     return `z${start}`;
   };
   const workZone = (zsegs: Seg[], lastZone: boolean, lastWork = lastZone) => {
-    const { cats, pics, notes, steps, failed, running, out, live, said, openAt, last, span, purposes, lookNote, shown } = tally(zsegs);
+    const { cats, pics, notes, steps, failed, running, out, live, said, openAt, last, span, purposes, shown } = tally(zsegs);
     // The last zone of a running turn is live: a tool out is WORKING since it
     // started, nothing out is THINKING since the last thing finished. A card
     // waiting on you is neither — the plate rests until it is answered.
@@ -3481,8 +3473,8 @@ export const RunStream = memo(function RunStream({
       <WorkZone
         key={zoneKey(zsegs[0].start)}
         purposes={mx ? purposes : undefined}
-        // the note on what it looked at is in the chat now (topAt), unless it's an agent's said tier
-        looked={mx ? { note: saidTier ? lookNote : "", shown } : undefined}
+        // the note on what it looked at is in the chat now (topAt)
+        looked={mx ? { note: "", shown } : undefined}
         filtered={filtered}
         filterCounts={filterCounts}
         reveal={reveal && holds(zsegs, reveal.i) ? reveal.n : 0}
@@ -3509,25 +3501,7 @@ export const RunStream = memo(function RunStream({
     );
   };
 
-  // An interim note on an agent's turn: words with something to read that aren't
-  // the answer, and not the streamed copy of a result, which draws nothing.
-  const isNote = (seg: Seg): boolean => {
-    const e = events[seg.idx[0]];
-    return seg.kind === "prose" && e.type === "text" && !!e.text && !resultTexts.has(e.text.trim());
-  };
-  const zones = !dossier ? [] : saidTier ? zonesWithSaid(segs, isTop, isNote) : zonesOf(segs, isTop);
-  // The last note of a turn that left no answer says so.
-  const lastSaid = zones.reduce((m, z, i) => (z.kind === "said" ? i : m), -1);
-  const ending = saidTier && !unfinished ? noteEnding(events.map((e) => e.type), ended, !!resultText || finalText >= 0) : null;
-  const said = (z: { segs: Seg[] }, i: number) => {
-    const { latest, older } = splitSaid(z.segs);
-    return (
-      <SaidTier key={`said${z.segs[0].start}`} count={z.segs.length} ending={i === lastSaid ? ending : null}
-        reveal={reveal && holds(z.segs, reveal.i) ? reveal.n : 0}
-        latest={latest ? renderEvent(latest.idx[0]) : null}
-        older={() => older.map((s) => renderEvent(s.idx[0]))} />
-    );
-  };
+  const zones = !dossier ? [] : zonesOf(segs, isTop);
   // Each zone's pictures, for every event in it: a lightbox opened in a WORK
   // zone (or on a steer) pages through those, never another zone's.
   const zoneShots = new Map<number, Shown[]>();
@@ -3563,7 +3537,6 @@ export const RunStream = memo(function RunStream({
   if (dossier) zones.forEach((z, i) => {
     rowAt[i] = rows.length;
     if (z.kind === "top") rows.push(renderEvent(z.segs[0].idx[0]));
-    else if (z.kind === "said") rows.push(said(z, i));
     else rows.push(workZone(z.segs, i === zones.length - 1, i === zones.map((x) => x.kind).lastIndexOf("work")),
       ...gitUnder(z.segs, `git${z.segs[0].start}`));
   });

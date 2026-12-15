@@ -22,6 +22,10 @@ export interface Caps {
   goals: boolean;
   duplicate: boolean;
   skills_prefix: string;
+  /** Asks the user itself (Claude's AskUserQuestion) rather than through the gateway. */
+  native_ask?: boolean;
+  /** Has background tasks to wait on (Claude only). */
+  bg_tasks?: boolean;
 }
 
 /** A chat's limits (bridge/channel.py config_for). */
@@ -272,11 +276,18 @@ export const STEER_SOFT_WORDS = "at its next step";
 export function capsFor(agent: string): Caps {
   if (agent === "claude") {
     return { steer: "native", ask: "native", block: true, system_prompt: true, subagents: "detailed", usage: true,
-             compact: true, tools_switch: true, goals: true, duplicate: true, skills_prefix: "/" };
+             compact: true, tools_switch: true, goals: true, duplicate: true, skills_prefix: "/",
+             native_ask: true, bg_tasks: true };
   }
-  return { steer: "soft", ask: "gateway", block: false, system_prompt: false, subagents: "opaque", usage: false,
+  const agentRow: Caps = { steer: "soft", ask: "gateway", block: false, system_prompt: false, subagents: "opaque", usage: false,
            compact: false, tools_switch: false, goals: true, duplicate: false,
-           skills_prefix: agent === "kimi" ? "/skill:" : "/" };
+           skills_prefix: agent === "kimi" ? "/skill:" : "/", native_ask: false, bg_tasks: false };
+  // Codex runs over its app-server (bridge/codex_app.py): native steer, hooks that
+  // block, developer instructions, usage windows and /compact; skills are $name.
+  if (agent === "codex") {
+    return { ...agentRow, steer: "native", block: true, system_prompt: true, usage: true, compact: true, skills_prefix: "$" };
+  }
+  return agentRow;
 }
 
 /** The ids a sidebar poll asks for: the open chat first, then what's on screen. */

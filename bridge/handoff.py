@@ -233,6 +233,28 @@ def consume(s: dict, cwd: str, model: "str | None",
         return "", None
 
 
+def recap(session_id: str, cwd: str, model: "str | None", current: "str | None" = None) -> str:
+    """The chat so far, for an agent whose own session was lost (a Codex thread that
+    wouldn't resume): its newest turns, and the whole history in a file, as a switch
+    gives them. "" when there's nothing to tell."""
+    try:
+        s = store.get_session(session_id)
+        if not s:
+            return ""
+        turns = [t for t in store.turns_of(session_id) if t["id"] != current]
+        blocks = [b for b in (_turn_block(s, t, tools=False) for t in turns[-RECENT_TURNS:]) if b]
+        kept, _whole = _fit(blocks, agent_caps.history_budget(model))
+        if not kept:
+            return ""
+        path = _write_file(s, cwd, turns)
+        where = f" The full history, with tool output, is in {path}." if path else ""
+        return ("⇄ Your earlier session in this chat couldn't be reopened, so here is what happened, "
+                f"newest part.{where}\n\n" + "\n\n".join(kept) + "\n\n⇄ End of history. The user's message follows.\n\n")
+    except Exception as e:  # noqa: BLE001 - a history never blocks a turn
+        print(f"[handoff] recap: {e!r}", file=sys.stderr)
+        return ""
+
+
 def finished(session_id: str) -> None:
     """A turn on the new provider completed: it has the history now."""
     s = store.get_session(session_id)

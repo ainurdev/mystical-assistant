@@ -59,6 +59,8 @@ def _fake_bin(p):
 
 def test_the_newest_playwright_chromium_is_picked(tmp_path, monkeypatch):
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "pw"))
+    # keep this machine's own ~/.cache/ms-playwright out of the race
+    monkeypatch.setattr(sb.os.path, "expanduser", lambda p: str(tmp_path / "nohome"))
     _fake_bin(tmp_path / "pw/chromium-1248/chrome-linux/chrome")
     new = _fake_bin(tmp_path / "pw/chromium-1254/chrome-linux/chrome")
     _fake_bin(tmp_path / "pw/chromium_headless_shell-9999/chrome-linux/headless_shell")

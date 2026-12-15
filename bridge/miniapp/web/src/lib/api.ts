@@ -137,6 +137,8 @@ export interface AgentCaps {
   goals: boolean;
   duplicate: boolean;
   skills_prefix: string;
+  native_ask?: boolean;
+  bg_tasks?: boolean;
 }
 
 /** A chat's helper limits (channel.config_for). Apply live; lowering one stops nothing. */
@@ -263,6 +265,9 @@ export interface Profile {
 export interface ProfilesInfo {
   profiles: Profile[];
   project_defaults: Record<string, string>; // project rel -> the profile its new sessions get
+  // the provider picker's choices; absent on an older bridge. modes/default_mode: the modes
+  // Mystical defines for that provider (Codex), absent when the agent advertises its own.
+  providers?: { id: string; label: string; modes?: { value: string; name: string }[]; default_mode?: string | null }[];
 }
 
 // Mirrors bridge/dashboard/web/src/api.ts (the two clients are separate apps
@@ -1085,6 +1090,11 @@ export const api = {
     request<{ trees: Record<string, TreeRow[]> }>(`/api/tree?ids=${ids.map(encodeURIComponent).join(",")}`),
   channel: (sessionId: string) =>
     request<ChannelView>(`/api/channel?session=${encodeURIComponent(sessionId)}`),
+  /** Which profile a provider pick binds (bridge profiles.for_provider; made when none is on it). */
+  providerProfile: (sessionId: string, agent: string) =>
+    request<{ ok: boolean; profile_id: string }>("/api/provider/profile", {
+      method: "POST", body: { session_id: sessionId, agent },
+    }),
   handoffPreview: (sessionId: string, profileId: string) =>
     request<HandoffPreview>(`/api/session/handoff?session=${encodeURIComponent(sessionId)}` +
       `&profile=${encodeURIComponent(profileId)}`),

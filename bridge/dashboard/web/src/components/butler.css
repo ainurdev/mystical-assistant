@@ -147,11 +147,9 @@
 
 /* ── A Butler chat, told apart in every theme. Its colour is the theme's own --butler (lib/butlertone:
    one of the palette's colours, the furthest from acc and ask), so it never reads as your row nor as a
-   card waiting on you, in any family or ground. The chat: a line across the top of its column, a faint
-   wash down from it, and a BUTLER tag before its title. Its row in the lists and its tab: the same colour,
+   card waiting on you, in any family or ground. The chat: a faint wash down from the top of its
+   column, and a BUTLER tag before its title. Its row in the lists and its tab: the same colour,
    quieter. Nothing here moves. */
-.mainarea[data-butler]::before { content: ""; position: absolute; z-index: 3; left: 0; right: 0; top: 0; height: 2px; pointer-events: none;
-  background: var(--butler, var(--purple)); box-shadow: 0 0 10px color-mix(in srgb, var(--butler, var(--purple)) 40%, transparent); }
 .mainarea[data-butler] > [data-ctx-type="terminal"] {
   background-image: linear-gradient(180deg, color-mix(in srgb, var(--butler, var(--purple)) 7%, transparent), transparent 240px); }
 .mainarea[data-butler] .np-title-btn::before { content: "BUTLER"; flex: none; align-self: center; padding: 2px 5px 1px;

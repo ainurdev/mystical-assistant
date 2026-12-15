@@ -80,5 +80,11 @@ def git_level_env(session: "str | None", project: "str | None") -> dict:
     set the one core.hooksPath, and the script runs whichever check has its variables."""
     if not session and not project:
         return {}
+    # The level file goes too when it isn't the default: an agent's env is an allow-list
+    # (acp_agents.env_for), and a hook missing it read ~/.mystical/git-level.json, another
+    # bridge's levels (found on a worktree bridge, whose temp file set ASK and whose Codex
+    # hook said OFF).
+    level_file = os.environ.get("GIT_LEVEL_FILE")
     return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": ensure(),
-            "MYSTICAL_GIT_SESSION": session or "", "MYSTICAL_GIT_PROJECT": project or ""}
+            "MYSTICAL_GIT_SESSION": session or "", "MYSTICAL_GIT_PROJECT": project or "",
+            **({"GIT_LEVEL_FILE": level_file} if level_file else {})}

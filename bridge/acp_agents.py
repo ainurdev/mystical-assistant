@@ -43,6 +43,7 @@ import os
 import re
 import shutil
 import threading
+import time
 import uuid
 
 from bridge import config
@@ -50,17 +51,16 @@ from bridge import config
 KIMI_PKG = "@moonshot-ai/kimi-code@2.4.1"
 
 PRESETS = (
-    # codex-acp runs OpenAI's own `codex app-server`; pin bumped deliberately.
-    # 2.1.1 depends on @openai/codex ^0.159.1 and runs that bundled binary (its
-    # README: "The npm package includes a compatible @openai/codex dependency"),
-    # so only npx is needed, and login goes through the same npm package
-    # (`codex login --device-auth`: OpenAI's auth docs, headless sign-in).
-    {"id": "codex", "label": "Codex", "cmd": ["npx", "-y", "@agentclientprotocol/codex-acp@2.1.1"],
+    # Codex runs as the user's own `codex app-server` (bridge/codex_app.py), not through
+    # codex-acp: that adapter bundles its own codex (0.159 in our old 2.1.1 pin) and ACP
+    # can't carry steer, per-model efforts, rate limits or hooks. So there's no pin: the
+    # installed CLI is what runs, and codex_app.TESTED_FLOOR refuses one too old to drive.
+    # Login is its device-code flow (OpenAI's auth docs, headless sign-in); a key account
+    # signs in over app-server's account/login/start with OPENAI_API_KEY in its own home.
+    {"id": "codex", "label": "Codex", "cmd": ["codex", "app-server"],
      "key_env": "OPENAI_API_KEY", "home_env": "CODEX_HOME", "key_required": False,
-     "login": "npx -y @openai/codex login --device-auth", "install": "Node.js 18+ (for npx)",
-     # Read off the 2.1.1 tarball (dist/index.js, ApiKeyAuthMethod): id "api-key",
-     # which reads OPENAI_API_KEY (or CODEX_API_KEY) and logs in to CODEX_HOME.
-     "auth_method": "api-key", "env": {}},
+     "login": "codex login --device-auth", "login_cmd": ["codex", "login", "--device-auth"],
+     "install": "npm i -g @openai/codex", "auth_method": None, "env": {}},
     {"id": "opencode", "label": "opencode", "cmd": ["opencode", "acp"],
      "key_env": None, "home_env": "XDG_DATA_HOME", "key_required": False,
      "login": "opencode auth login", "auth_method": None,
@@ -134,10 +134,12 @@ def argv(p: dict) -> list:
 
 
 def available() -> list:
-    from bridge import acp_setup   # local: acp_setup imports this module at its own top
+    from bridge import acp_setup, providers   # local: both import this module at their top
+    # modes/default_mode: the modes Mystical defines for it (Codex), so a picker offers
+    # those, not an AGENT DEFAULT row (providers.mode_rows). Absent: the agent's own.
     return [{k: v for k, v in p.items() if k not in ("env", "login_cmd", "warm")}
             | {"installed": bool(_resolve(p["cmd"][0])), "can_login": bool(p.get("login_cmd")),
-               "fetch": acp_setup.fetch_state(p["id"])}
+               "fetch": acp_setup.fetch_state(p["id"])} | providers.mode_rows(p["id"])
             for p in PRESETS]
 
 
@@ -294,6 +296,9 @@ def run_problem(p: "dict | None", acct_id, chat_id, model) -> "str | None":
         return f"{p['label']} needs an API key account. {login_hint(p, acct_id)}"
     if not _resolve(p["cmd"][0]):
         return f"{p['label']} isn't installed here. Install: {p['install']}"
+    if p["id"] == "codex":      # the installed CLI runs, unpinned: it must speak what we read
+        from bridge import codex_app
+        return codex_app.version_problem(_resolve(p["cmd"][0]))
     return None
 
 
@@ -362,18 +367,55 @@ def _load_options() -> None:
         pass
 
 
-def remember_options(agent: str, acct_id, config_options, modes, models=None, fresh=False) -> None:
+def remember_options(agent: str, acct_id, config_options, modes, models=None, fresh=False,
+                     extra: "dict | None" = None) -> None:
     """fresh: the options come off a new session (a TEST), so its current values
     are the agent's defaults. A turn's session may carry earlier picks, so a
-    turn keeps the defaults a TEST last saw."""
+    turn keeps the defaults a TEST last saw. extra: what a driver knows beyond ACP's
+    options (Codex: each model's efforts, `efforts` and `effort_default`), kept as is."""
     shaped = _shape(config_options, modes, models)
+    if extra:
+        shaped.update({k: v for k, v in extra.items() if k in ("efforts", "effort_default")})
+    if agent == "codex" and not fresh:
+        # Codex's model list is the same on every thread: a turn's is the agent's own.
+        shaped_defaults = _current(config_options, modes, models)
+    else:
+        shaped_defaults = None
     with _lock:
         _load_options()
-        prev = (_options.get(_key(agent, acct_id)) or {}).get("defaults") or {}
-        shaped["defaults"] = _current(config_options, modes, models) if fresh else prev
+        old = _options.get(_key(agent, acct_id)) or {}
+        prev = old.get("defaults") or {}
+        shaped["defaults"] = _current(config_options, modes, models) if fresh else (shaped_defaults or prev)
+        if old.get("usage") and "usage" not in shaped:
+            shaped["usage"] = old["usage"]
         shaped["signed_in"] = True          # it opened a session: the login works
         _options[_key(agent, acct_id)] = shaped
         _save_options()
+
+
+def note_usage(agent: str, acct_id, snapshot: dict) -> None:
+    """An agent's own rate-limit reading (Codex's account/rateLimits): its 5 h and weekly
+    windows, in the meters' shape (percent, resets_at), beside its options. Only what the
+    agent said; no request of ours ever asks."""
+    if not isinstance(snapshot, dict):
+        return
+    view = {"at": time.time(), "plan": snapshot.get("planType")}
+    for name, key in (("primary", "five_hour"), ("secondary", "seven_day")):
+        w = snapshot.get(name)
+        if isinstance(w, dict) and isinstance(w.get("usedPercent"), (int, float)):
+            view[key] = {"percent": round(float(w["usedPercent"])), "resets_at": w.get("resetsAt"),
+                         "window_mins": w.get("windowDurationMins")}
+    if snapshot.get("rateLimitReachedType"):
+        view["limited"] = str(snapshot["rateLimitReachedType"])
+    with _lock:
+        _load_options()
+        entry = _options.setdefault(_key(agent, acct_id), {"model": [], "mode": [], "effort": []})
+        entry["usage"] = view
+        _save_options()
+
+
+def usage_of(agent: str, acct_id) -> "dict | None":
+    return (options_for(agent, acct_id) or {}).get("usage")
 
 
 def note_signed_out(agent: str, acct_id) -> None:
@@ -437,7 +479,7 @@ def api_account(body: dict) -> "tuple[dict, int]":
 def api_test(body: dict) -> "tuple[dict, int]":
     """POST …/test: {agent, account}. Runs the agent once in a scratch dir
     (bridge/acp.py probe()) and remembers what it offers."""
-    from bridge import acp   # local: acp.py imports this module at its own top
+    from bridge import providers   # local: its drivers import this module at their top
     p = preset(body.get("agent"))
     if p is None:
         return {"error": f"unknown agent {body.get('agent')!r}"}, 404
@@ -445,11 +487,11 @@ def api_test(body: dict) -> "tuple[dict, int]":
     problem = run_problem(p, acct, config.DASH_CHAT_ID, None)   # the turn's own rules
     if problem:
         return {"ok": False, "error": problem}, 200
-    res = acp.probe(argv=argv(p), env=env_for(p, acct), label=p["label"],
-                    login_hint=login_hint(p, acct), auth_method=auth_method(p, acct))
+    res = providers.driver(p["id"]).probe(argv=argv(p), env=env_for(p, acct), label=p["label"],
+                                          login_hint=login_hint(p, acct), auth_method=auth_method(p, acct))
     if res.get("ok"):
         remember_options(p["id"], acct, res.get("options"), res.get("modes"), res.get("models"),
-                         fresh=True)
+                         fresh=True, extra=res.get("extra"))
         _default_profile(p["id"], acct)       # the machine login's first working TEST/LOG IN
         return {"ok": True, "options": options_for(p["id"], acct)}, 200
     if res.get("needs_login"):

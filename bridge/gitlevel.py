@@ -17,7 +17,8 @@ reason its way past, and "some projects yes, some no, some depending on the day"
 no line anyone can write once. The level is enforced where the work actually happens,
 in layers, each catching what the one before can't see:
 
-  1. A PreToolUse hook on Bash (`--hook`, wired by runner._git_level_hook). It reads
+  1. A PreToolUse hook on Bash (`--hook`, wired by runner._git_level_hook; Codex runs
+     `--hook-env`, the same check with the chat from its env: bridge/codex_hooks.py). It reads
      the level live from the file on every call, so a switch flipped mid-turn holds
      from the agent's next command. It sees the command before it runs: `git commit`,
      `git push`, `gh pr create`... including through `sh -c`, `env`, `cd x &&` and a
@@ -315,23 +316,61 @@ def hook_answer(level: str, command: str) -> "tuple[str, str] | None":
 
 
 def _hook(session: str, project: str) -> int:
-    """PreToolUse on Bash: deny on stderr with exit 2, ask as Claude's permissionDecision."""
+    """PreToolUse on Bash: deny on stderr with exit 2, ask as Claude's permissionDecision
+    (or, with MYSTICAL_GIT_ASK=card, a Mystical card this hook waits on)."""
     try:
         payload = json.load(sys.stdin)
     except ValueError:
         return 0
-    cmd = str(((payload or {}).get("tool_input") or {}).get("command") or "")
+    cmd = ((payload or {}).get("tool_input") or {}).get("command") or ""
+    if isinstance(cmd, list):       # Codex may state a command as its argv
+        cmd = shlex.join(str(c) for c in cmd)
+    cmd = str(cmd)
     level, _ = resolve(session or None, project or None)
     got = hook_answer(level, cmd)
     if not got:
         return 0
     kind, why = got
+    if kind != "deny" and os.environ.get("MYSTICAL_GIT_ASK") == "card":
+        if kind == "allow":
+            return 0          # an agent that reads only a deny: nothing to say
+        kind, why = _card(cmd, why)
+        if kind == "allow":
+            return 0
     if kind == "deny":
         print(why, file=sys.stderr)
         return 2
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                              "permissionDecision": kind, "permissionDecisionReason": why}}))
     return 0
+
+
+CARD_WAIT = 3500   # under the hook's own timeout (codex_hooks.GIT_CHECK_TIMEOUT)
+
+
+def _card(cmd: str, why: str) -> "tuple[str, str]":
+    """ASK for an agent whose hooks can't answer "ask" (Codex refuses that decision and
+    runs the command as if no hook spoke): the bridge shows an Allow/Deny card and this
+    hook waits for it (gateway.hook's git_ask), as a blocking gateway tool does. No
+    gateway reachable, or no answer: refused, since ASK must never turn into a yes."""
+    tok, url = os.environ.get("MYSTICAL_HOOK_TOKEN"), os.environ.get("MYSTICAL_HOOK_URL")
+    no = (f"Mystical refused this: {why} It couldn't show the card here, so leave the change in the "
+          "working tree and tell the user it's ready; they commit it themselves or raise the level.")
+    if not tok or not url:
+        return "deny", no
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(url, method="POST", data=json.dumps(
+        {"event": "PreToolUse", "git_ask": {"command": cmd[:2000], "reason": why}}).encode(),
+        headers={"Content-Type": "application/json", "X-Gateway-Token": tok})
+    try:
+        with urllib.request.urlopen(req, timeout=CARD_WAIT) as r:
+            ans = json.load(r)
+    except (urllib.error.URLError, OSError, ValueError):
+        return "deny", no
+    if ans.get("allow") is True:
+        return "allow", ""
+    return "deny", str(ans.get("block") or no)
 
 
 def _git(hook: str) -> int:
@@ -352,6 +391,13 @@ def main(argv) -> int:
     try:
         if argv[:1] == ["--hook"]:
             return _hook(*(argv[1:3] + ["", ""])[:2])
+        if argv[:1] == ["--hook-env"]:
+            # The same check, with the chat from the env pushgate.git_level_env sets: a
+            # hook whose command never changes, so Codex's trust in it holds (its trust is
+            # per command hash: bridge/codex_hooks.py).
+            if not (os.environ.get("MYSTICAL_GIT_SESSION") or os.environ.get("MYSTICAL_GIT_PROJECT")):
+                return 0
+            return _hook(os.environ.get("MYSTICAL_GIT_SESSION") or "", os.environ.get("MYSTICAL_GIT_PROJECT") or "")
         if argv[:1] == ["--git"] and len(argv) > 1:
             return _git(argv[1])
     except Exception as e:  # noqa: BLE001 - a broken gate says so but never wedges a turn

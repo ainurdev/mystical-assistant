@@ -1989,6 +1989,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._post_session_profile(chat, body)
         if path == "/local/project/profile":
             return self._post_project_profile(chat, body)
+        if path == "/local/provider/profile":
+            sid = (body.get("session_id") or "").strip()
+            s = store.get_session(sid) if sid else None
+            if sid and (not s or s["chat_id"] != chat):
+                return self._json({"error": "not found"}, 404)
+            return self._json(*profiles.api_provider(body, s))
         if path == "/local/acp/accounts":
             return self._json(*acp_agents.api_account(body))
         if path == "/local/acp/test":

@@ -111,7 +111,7 @@ function outline(t: Turn) {
       subs.push(s);
     } else if (e.type === "question_answered") {
       const s = asks.get(e.request_id);
-      if (s) { s.pick = chosen(e.answers[0]?.labels[0]); s.note = e.answers[0]?.notes || null; }
+      if (s) { s.pick = chosen(e.answers?.[0]?.labels?.[0]); s.note = e.answers?.[0]?.notes || null; }
     } else if (e.type === "steer") subs.push({ kind: "steer", turnId: t.id, key: steerKey(i), label: promptLabel(e.text) });
   });
   // A native session's turns never carry a result: their answer is their prose.

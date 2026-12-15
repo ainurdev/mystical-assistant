@@ -58,11 +58,11 @@ function HookForm({ draft, list, agents, hasProject, onCancel, onSave }: {
               <button type="button" role="radio" aria-checked={d.scope === "user"} data-on={d.scope === "user" || undefined} onClick={() => set({ scope: "user" })}>User</button>
               <button type="button" role="radio" aria-checked={d.scope === "project"} data-on={d.scope === "project" || undefined}
                 disabled={userOnly || !hasProject}
-                title={userOnly ? "Kimi has no project hooks: it only reads its user-level config." : !hasProject ? "Pick a project above first." : undefined}
+                title={userOnly ? `${d.agent === "codex" ? "Codex" : "Kimi"} has no project hooks here: it only reads its user-level hooks.` : !hasProject ? "Pick a project above first." : undefined}
                 onClick={() => set({ scope: "project" })}>Project</button>
             </div>
           )}
-          {!editing && userOnly && <small>Kimi has no project hooks: it only reads its user-level config.</small>}
+          {!editing && userOnly && <small>{d.agent === "codex" ? "Codex" : "Kimi"} has no project hooks here: it only reads its user-level hooks.</small>}
         </div>
         <label><span>Event</span>
           <select className="ma-input" value={d.event} onChange={(e) => set({ event: e.target.value })}>
@@ -276,7 +276,7 @@ export function HooksTab({ scope, agents }: { scope: Scope; agents: AgentRef[] }
             onCopy={(h, to) => void act({ action: "copy", id: h.id, agent: to.id })}
             formFor={() => form && <HookForm draft={form} list={list} agents={who} hasProject={hasProject} onCancel={() => setForm(null)} onSave={save} />} />
         )}
-        {agent && <div className="at-subnote at-hmnote">{agent.id === "claude" ? "~/.claude/settings.json, and .claude/settings.json in a project" : agent.id === "kimi" ? "config.toml under Kimi's home, user level only" : ""}. <span className="at-hmkey">Yellow</span> events can stop the agent.</div>}
+        {agent && <div className="at-subnote at-hmnote">{agent.id === "claude" ? "~/.claude/settings.json, and .claude/settings.json in a project" : agent.id === "kimi" ? "config.toml under Kimi's home, user level only" : agent.id === "codex" ? "hooks.json under Codex's home, user level only" : ""}. <span className="at-hmkey">Yellow</span> events can stop the agent.</div>}
       </section>
     </div>
   );

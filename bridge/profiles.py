@@ -48,7 +48,7 @@ import sys
 import threading
 import uuid
 
-from bridge import accounts, acp_agents, config, outputstyles, project_config, store
+from bridge import accounts, acp_agents, config, outputstyles, project_config, providers, store
 
 CLAUDE = "claude"
 NAME_MAX = 32
@@ -305,6 +305,11 @@ def brief(session: dict, default_tools: "list | None" = None) -> dict:
     mode = e["permission_mode"]
     if mode is None and e["agent"] == CLAUDE:
         mode = config.MINIAPP_PERMISSION_MODE
+    elif mode is None:
+        # A provider whose modes are Mystical's (Codex) runs its default on no pick
+        # (codex_app.policy): say which, so the picker shows a real mode, as Claude's does.
+        # An agent that advertises its own keeps None: only it knows its default.
+        mode = providers.get(e["agent"]).default_mode
     return {"profile_id": e["profile_id"], "agent": e["agent"], "account": e["account"],
             "model": e["model"], "permission_mode": mode, "effort": e["effort"],
             "style": e["style"], "disabled_tools": tools_for(session, default_tools), "overrides": e["overrides"]}
@@ -483,6 +488,67 @@ def set_project_default(project: str, pid: "str | None") -> None:
     project_config.set_profile(project, pid)
 
 
+def offered_providers() -> list:
+    """The providers a provider picker offers: Claude, then each agent preset
+    installed on this machine. One not installed is left out: its pick could
+    only fail (docs/superpowers/specs/provider-picker.md)."""
+    rows = [{"id": CLAUDE, "label": "Claude"}]
+    rows += [{"id": p["id"], "label": p["label"], **providers.mode_rows(p["id"])}
+             for p in acp_agents.available() if p.get("installed")]
+    return rows
+
+
+def for_provider(agent: str, project: "str | None" = None,
+                 session: "dict | None" = None) -> dict:
+    """The profile a provider pick binds: the session's own when it already runs
+    there, else the project's default, the bridge default, the first profile on
+    that provider, in that order. None of those: a new one named for it on its
+    default login, knobs unset, made once. ValueError for a provider that isn't
+    offered (unknown, or not installed)."""
+    agent = (agent or "").strip() or CLAUDE
+    if agent not in {p["id"] for p in offered_providers()}:
+        raise ValueError(f"{agent!r} isn't a provider this machine can run")
+    on = lambda p: bool(p) and (p.get("agent") or CLAUDE) == agent   # noqa: E731
+    if session and on(get(session.get("profile_id"))):
+        return get(session["profile_id"])
+    for pid in ((project_config.profile(project) if project else None), default_profile()):
+        if on(get(pid)):
+            return get(pid)
+    rows = all_profiles()
+    if agent == CLAUDE:
+        # A Claude profile on a login that's gone would only fail its turn.
+        mine = next((p for p in rows if on(p) and (not p.get("account") or (
+            p["account"].isdigit() and claude_slot_usable(int(p["account"]))))), None)
+    else:
+        mine = next((p for p in rows if on(p)), None)
+    if mine:
+        return mine
+    with _lock:   # two quick picks make one profile, not two
+        mine = next((p for p in all_profiles() if on(p)), None)
+        if mine:
+            return mine
+        label = CLAUDE.title() if agent == CLAUDE else (acp_agents.preset(agent) or {}).get("label") or agent
+        taken = {p["name"] for p in all_profiles()}
+        name = label[:NAME_MAX]
+        n = 2
+        while name in taken:
+            name = f"{label[:NAME_MAX - 4]} {n}"
+            n += 1
+        return create({"name": name, "agent": agent, "account": "", "tools": None})
+
+
+def api_provider(body: dict, session: "dict | None") -> "tuple[dict, int]":
+    """POST …/provider/profile {agent, project?, session_id?}: which profile a
+    provider pick binds (made if none), for the client to bind through its
+    usual PROFILE path, switch dialog and all. Binds nothing itself."""
+    project = str(body.get("project") or (session or {}).get("project") or "") or None
+    try:
+        p = for_provider(str(body.get("agent") or ""), project, session)
+    except ValueError as e:
+        return {"error": str(e)}, 400
+    return {"ok": True, "profile_id": p["id"], "profile": p}, 200
+
+
 def claude_account_refusal(agent: str) -> str:
     """Why a session on another agent can't take a Claude account (or any
     runtime but its own): a claude id would land beside the agent's history."""
@@ -513,7 +579,7 @@ def refusal(eff: dict, chat_id) -> "str | None":
 
 
 def api_list() -> dict:
-    return {"profiles": all_profiles(), "default": default_profile(),
+    return {"profiles": all_profiles(), "default": default_profile(), "providers": offered_providers(),
             "project_defaults": {k: v for k, v in project_config.profiles_by_project().items()
                                  if get(v)}}
 
@@ -587,6 +653,11 @@ def run_values(model, mode, effort, agent=CLAUDE) -> tuple:
             return _CLAUDE_ONLY, None, None, None
         if len(p or "") > ID_MAX or len(e or "") > ID_MAX:
             return f"mode and effort must be at most {ID_MAX} characters", None, None, None
+        own = providers.get(agent).modes
+        if p and own and not providers.mode(agent, p):
+            # Mystical defines this provider's modes (Codex: approval + sandbox pairs), so an
+            # id outside them could only run as the default: refused here, not in the turn.
+            return f"{agent} has no mode {p!r}: one of {', '.join(m['value'] for m in own)}", None, None, None
         return None, m, p, e
     from bridge.miniapp.server import normalize_model_effort, normalize_permission_mode
     ok, m, e = normalize_model_effort(model, effort)

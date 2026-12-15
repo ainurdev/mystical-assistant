@@ -4,6 +4,7 @@ import { Check, Send, SquareArrowOutUpRight } from "lucide-react";
 import { openItemTab } from "../lib/itemtabs";
 import { FIT, clampPan, zoomAt, type View } from "../lib/imgzoom";
 import { markShotSeen, shotUnseen, useSeenShots } from "../lib/seenshots";
+import { noteImage } from "../lib/imageprobe";
 
 /** How far a press may wander and still count as a tap rather than a pan. */
 const TAP_SLOP = 8;
@@ -81,17 +82,21 @@ function useOnSeen(onSeen?: () => void) {
 }
 
 export function MediaThumb(
-  { src, className, style, alt, onError, onSeen, fresh }:
+  { src, className, style, alt, onError, onSeen, fresh, eager }:
   { src: string; className?: string; style?: React.CSSProperties; alt?: string; onError?: () => void;
     /** Fired once, when the thumbnail has been on screen (lib/seenshots). */
     onSeen?: () => void;
     /** Not yet seen: the thumbnail wears the accent (data-new) until it has been. */
-    fresh?: boolean },
+    fresh?: boolean;
+    /** Load with the row, not on the way into view: for a picture whose box is its own
+     *  size (Proof), so it has its height before you scroll onto it (lib/imageprobe). */
+    eager?: boolean },
 ) {
   const seenRef = useOnSeen(onSeen);
   const isNew = fresh ? "" : undefined;
   if (isFileUrl(src)) return <FileThumb name={attachName(src)} className={className} style={style} />;
-  if (!isVideo(src)) return <img ref={seenRef} src={src} loading="lazy" alt={alt ?? ""} className={className} style={style} onError={onError} data-new={isNew} />;
+  if (!isVideo(src)) return <img ref={seenRef} src={src} loading={eager ? undefined : "lazy"} alt={alt ?? ""} className={className} style={style} onError={onError} data-new={isNew}
+    onLoad={(e) => noteImage(src, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)} />;
   // #t=0.1 makes the browser paint a real first frame instead of a black box;
   // a data: URL can't carry a fragment, so it goes without.
   const poster = src.startsWith("data:") ? src : `${src}#t=0.1`;

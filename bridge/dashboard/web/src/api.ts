@@ -334,6 +334,9 @@ export type RunEvent =
       stat?: string;
       // Screenshots a tool returned, as upload-dir paths (see /local/attachment).
       images?: string[];
+      // Each image's [width, height], read off the file when the event was stored
+      // (store.append_event), so its box is held before it loads. Null: unreadable.
+      sizes?: ([number, number] | null)[];
       // What a Record/Attach clip is evidence for: the model's note, the plan
       // it was recorded against, and the chapters the recorder timestamped.
       // Only on events that carry a file (runner._clip_meta).
@@ -373,7 +376,7 @@ export type RunEvent =
   // What the bridge's own tools record (bridge/gateway_tools.py, bridge/rules.py).
   // A figure is the agent showing you something, with a caption: `images` are upload-dir
   // paths, served by /local/attachment. `compare` is [before, after].
-  | { type: "figure"; kind: "shown" | "compare"; images: string[]; caption: string; ref?: string }
+  | { type: "figure"; kind: "shown" | "compare"; images: string[]; sizes?: ([number, number] | null)[]; caption: string; ref?: string }
   // show_data: a sheet, chart, board or figures (lib/dataview.ts, bridge/data_views.py).
   | DataEv
   // show_design: a board the agent made (bridge/design_board.py), and its PREVIEW DESIGN button.
@@ -1422,6 +1425,10 @@ export interface AcpPreset {
   can_login?: boolean; // its device-code sign-in runs from Settings (acpLogin); older bridges omit it
   /** A pinned npx package being fetched at boot: null = nothing to fetch. */
   fetch?: { state: "running" | "ok" | "error"; error?: string } | null;
+  /** The modes Mystical defines for it (Codex: approval + sandbox pairs) and the one a chat
+   *  with no pick runs; absent for an agent that advertises its own (bridge/providers.mode_rows). */
+  modes?: AcpOption[];
+  default_mode?: string | null;
 }
 /** An agent account. `key` arrives masked ("sk-…abcd"); the raw key never
  *  comes back from the bridge. */
@@ -1440,7 +1447,14 @@ export interface AcpOptions {
   defaults?: { model?: string; mode?: string; effort?: string };
   /** The login as the last TEST or turn found it; absent = never asked. */
   signed_in?: boolean;
+  /** Each model's own efforts and default (Codex's model/list); absent = one list for all. */
+  efforts?: Record<string, string[]>;
+  effort_default?: Record<string, string>;
+  /** The agent's own last rate-limit reading (Codex's account/rateLimits). */
+  usage?: AgentUsage;
 }
+export interface AgentUsageWindow { percent: number; resets_at?: number | null; window_mins?: number | null }
+export interface AgentUsage { at: number; plan?: string | null; five_hour?: AgentUsageWindow; seven_day?: AgentUsageWindow; limited?: string }
 /** A sign-in the bridge runs through the agent's own CLI: it relays the URL and
  *  code the CLI prints, the user approves anywhere, then a TEST runs. */
 export interface AcpLogin {
@@ -2329,6 +2343,13 @@ export const api = {
     req<{ ok: boolean; profile_id: string | null; session: SessionBrief }>("/local/session/profile", {
       method: "POST",
       body: { session_id: id, profile_id: profileId, ...(scope ? { scope } : {}) },
+    }),
+  /** Which profile a provider pick binds (bridge profiles.for_provider; made when
+   *  none is on it). Binds nothing: the PROFILE path does, dialog and all. */
+  providerProfile: (agent: string, sessionId?: string, project?: string) =>
+    req<{ ok: boolean; profile_id: string; profile: Profile }>("/local/provider/profile", {
+      method: "POST",
+      body: { agent, ...(sessionId ? { session_id: sessionId } : {}), ...(project ? { project } : {}) },
     }),
   /** The profile new sessions in a project are bound to ("" = none). */
   setProjectProfile: (project: string, profileId: string) =>

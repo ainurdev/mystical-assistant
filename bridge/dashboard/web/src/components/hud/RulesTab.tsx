@@ -82,7 +82,7 @@ function RuleLine({ rule, scope, agents, busy, fired, onWrite, onReset }: {
   const [open, setOpen] = useState(false);
   const reach = ruleReach(rule, agents, scope.level);
   const here = rule.level === scope.level;
-  const marks = agents.filter((a) => rule.agents.includes(a.id) || a.id === "claude" || a.id === "kimi");
+  const marks = agents.filter((a) => rule.agents.includes(a.id) || a.id === "claude" || a.id === "kimi" || a.id === "codex");
   const paths = rule.fields.paths;
   return (
     <div className="at-rl" data-on={rule.on || undefined} data-open={open || undefined}>

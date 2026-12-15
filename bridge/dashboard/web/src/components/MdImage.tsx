@@ -16,7 +16,15 @@ import { usePic } from "../lib/nav";
 
    The virtualizer needs nothing from here: each row is under its ResizeObserver
    (Transcript measureElement), so a load reports itself. A size already seen goes on
-   the <img> up front, so a remounted row is its full height from the first frame. */
+   the <img> up front (lib/imageprobe keeps them across reloads), so a remounted row is
+   its full height from the first frame.
+
+   Not loading="lazy": lazy waits until the picture is nearly on screen (later still
+   inside a card content-visibility skips), so scrolling up it loaded in view and
+   grew from 0 to its height under you, shoving the chat by that much on one wheel
+   tick (tools/wheel-probe.mjs). Loaded with its row, which the virtualizer mounts
+   ahead of the view, it has its height while it's still above you, where the row's
+   growth is made up for. Only rows near the view exist, so this isn't the whole chat. */
 
 /** The caller says these words are a person's own (PromptBubble). */
 export const MdTyped = createContext(false);
@@ -55,7 +63,7 @@ export function MdImage({ src, alt = "", title, "data-addr": raw }: Props) {
   const size = known?.state === "ok" ? fitBox(known.width, known.height, CAP) : null;
   const img: ReactNode = (
     <img
-      src={url} alt={alt} title={title} loading="lazy"
+      src={url} alt={alt} title={title}
       data-md-img="" data-name={imageName(alt, address)}
       width={size?.width} height={size?.height}
       referrerPolicy="no-referrer"

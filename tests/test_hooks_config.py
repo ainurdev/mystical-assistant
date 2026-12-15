@@ -67,7 +67,8 @@ def test_mystical_block_stays_whole_and_isnt_listed(tmp_path):
 def test_refusals_change_nothing(tmp_path):
     before = (tmp_path / "kimi" / "config.toml").read_text()
     for bad in (("kimi", "user", "NotAnEvent", "", "x"), ("kimi", "user", "Stop", "", ""), ("kimi", "user", "Stop", "", "a\nb"),
-                ("codex", "user", "Stop", "", "x")):
+                ("gemini", "user", "Stop", "", "x"), ("codex", "user", "NotAnEvent", "", "x"),
+                ("codex", "project", "Stop", "", "x")):
         with pytest.raises(ValueError):
             hc.add(*bad, None)
     assert (tmp_path / "kimi" / "config.toml").read_text() == before
@@ -94,3 +95,25 @@ def test_copy_across_only_for_events_both_have():
     row = next(r for r in hc.listing(None)["hooks"] if r["event"] == "PostToolBatch")
     with pytest.raises(ValueError):
         hc.copy_to(row["id"], "kimi", None)
+
+
+def test_codex_hooks_live_in_its_hooks_json_and_are_trusted_when_added(tmp_path, monkeypatch):
+    from bridge import codex_hooks
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    trusted = []
+    monkeypatch.setattr(codex_hooks, "trust_user_hooks", lambda cmds, home=None: trusted.append(cmds) or 1)
+    hc.add("codex", "user", "PreToolUse", "Bash", "guard.sh", None, timeout=10)
+    data = json.loads((tmp_path / "codex" / "hooks.json").read_text())
+    assert data == {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+        {"type": "command", "command": "guard.sh", "timeout": 10}]}]}}
+    assert trusted == [{"guard.sh"}]
+    (tmp_path / "codex" / "config.toml").write_text(
+        '[hooks.state."x"]\ntrusted_hash = "h"\n\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "mine"\n')
+    rows = [r for r in hc.listing(None)["hooks"] if r["agent"] == "codex"]
+    assert [(r["scope"], r["event"], r["command"], r["editable"]) for r in rows] == [
+        ("user", "PreToolUse", "guard.sh", True), ("config", "Stop", "mine", False)]
+    assert rows[0]["can_block"] and hc.listing(None)["events"]["codex"][0] == "UserPromptSubmit"
+    with pytest.raises(ValueError):
+        hc.remove(rows[1]["id"], None)
+    hc.remove(rows[0]["id"], None)
+    assert json.loads((tmp_path / "codex" / "hooks.json").read_text()) == {}

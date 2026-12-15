@@ -724,6 +724,12 @@ def soft_steer(job, text) -> bool:
     return True
 
 
+def steer(job, text, images=None) -> bool:
+    """The driver API's steer (bridge/providers.py): ACP's is soft_steer. The
+    images are already named in `text`."""
+    return soft_steer(job, text)
+
+
 def pause_for_card(job) -> bool:
     """A gateway card is up, and an agent's MCP call can't wait for a person: end
     the turn once the tool returns, and hold the connection until it is answered."""
@@ -745,8 +751,9 @@ def card_answered(job, text) -> None:
             turn.answers.append(text)
 
 
-def answer(job, request_id, allow: bool) -> bool:
-    """A click on a card. False when no such card is waiting."""
+def answer(job, request_id, allow: bool, scope: str = "") -> bool:
+    """A click on a card. False when no such card is waiting. `scope` is ignored:
+    ACP's options are picked by kind (pick_option), _once first."""
     card = next((p for p in list(job.pending) if p.get("request_id") == request_id), None)
     return card is not None and _settle(job, card, bool(allow))
 

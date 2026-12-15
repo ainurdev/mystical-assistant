@@ -34,8 +34,8 @@ import threading
 import time
 import uuid
 
-from bridge import (acp, agent_caps, channel, config, experimental, gateway_tools, goals, mcp_client, mcp_share,
-                    profiles, store, tool_policy, worklist)
+from bridge import (agent_caps, channel, config, experimental, gateway_tools, goals, mcp_client, mcp_share,
+                    profiles, providers, store, tool_policy, worklist)
 
 _tokens: dict = {}        # token -> {session_id}
 _lock = threading.Lock()
@@ -89,12 +89,36 @@ def hook(tok: "str | None", body: dict) -> "tuple[dict, int]":
     s = store.get_session(sid) if sid else None
     if not s:
         return {"error": "unauthorized"}, 401
+    if isinstance(body.get("git_ask"), dict):
+        return _git_ask(s, body["git_ask"]), 200
     from bridge import rules
     try:
         return rules.evaluate(s, str(body.get("event") or ""), body.get("payload") or {}), 200
     except Exception as e:  # noqa: BLE001 - a rule must never be what stops the work
         print(f"[gateway] rule: {e!r}", file=sys.stderr)
         return {}, 200
+
+
+def _git_ask(s: dict, ask: dict) -> dict:
+    """A git level of ASK on an agent whose hooks can't ask (gitlevel._card): a permission
+    card in the turn, the hook held open until it's answered. {"allow": True} or a block.
+    Only an agent that can block on a card (caps block) gets here; one that can't would
+    have its turn end under the card, so it is refused instead."""
+    from bridge import runner
+    job = runner.live_job(s["id"])
+    cmd = str(ask.get("command") or "")[:2000]
+    if job is None or not agent_caps.caps(_agent_of(s))["block"]:
+        return {"block": f"Mystical refused this: {ask.get('reason') or 'it needs your OK'} No turn here "
+                         "can show the card, so leave the change in the working tree and say it's ready."}
+
+    def on_answer(allow: bool, scope: str, note: str) -> str:
+        return "allow" if allow else ("The user declined this. Don't retry it or route around it; leave the "
+                                      "change in the working tree." + (f" They added: {note}" if note else ""))
+    card = {"tool_name": "Bash", "summary": cmd[:200], "detail": str(ask.get("reason") or "")}
+    got = _show_card(job, s, {"kind": "permission", **card, "input": {"command": cmd}},
+                     {"type": "permission", **card}, on_answer, str(ask.get("reason") or cmd)[:300], tappable=True)
+    text = ((got.get("content") or [{}])[0].get("text") or "")
+    return {"allow": True} if text == "allow" else {"block": text or "No answer: refused."}
 
 
 def _env(tok: str) -> dict:
@@ -326,9 +350,9 @@ def tools_for(s: dict) -> list:
             out += BUTLER_TOOLS          # bridge/butler.py: a chat that manages the others
         elif caps["system_prompt"] and butler.refusal(s) is None:
             out += [BECOME_BUTLER]
-    if caps["system_prompt"]:              # Claude: the only runtime with background tasks to wait on
+    if caps["bg_tasks"]:                   # Claude: the only runtime with background tasks to wait on
         out += [BG_WAIT]
-    if not caps["system_prompt"]:          # an agent: what Claude has natively
+    if not caps["native_ask"]:             # an agent: what Claude has natively
         out += [ASK, RUN]
         if not s.get("parent_session"):
             out += [GOAL_C, GOAL_U, GOAL_G]
@@ -350,7 +374,7 @@ def _allowed(s: dict, tools: list) -> list:
 def _extras(s: dict) -> list:
     """Mystical's own tools that find_tools lists rather than tools/list."""
     caps = agent_caps.caps(_agent_of(s))
-    return _allowed(s, list(gateway_tools.EXTRA_ALL) + ([] if caps["system_prompt"] else list(gateway_tools.EXTRA_AGENT)))
+    return _allowed(s, list(gateway_tools.EXTRA_ALL) + ([] if caps["native_ask"] else list(gateway_tools.EXTRA_AGENT)))
 
 
 def tool_names(s: dict) -> set:
@@ -385,7 +409,7 @@ def _show_card(job, s: dict, entry: dict, event: dict, on_answer, ask: str, tapp
     with _lock:
         _cards[rid] = {"done": done, "answers": None, "on_answer": on_answer, "text": None}
     block = agent_caps.caps(_agent_of(s))["block"]
-    if not block and not acp.pause_for_card(job):
+    if not block and not providers.driver_of(job).pause_for_card(job):
         with _lock:
             _cards.pop(rid, None)
         return _text("This turn can't pause right now. Say what you need in your reply instead.")
@@ -459,9 +483,13 @@ def answer_card(job, entry: dict, answers: "list | None", behavior: str = "allow
     row["answers"] = answers
     row["done"].set()
     if isinstance(job, runner.AcpJob):
-        acp.card_answered(job, text)
-        with _lock:
-            _cards.pop(rid, None)
+        providers.driver_of(job).card_answered(job, text)
+        if not job.caps["block"]:
+            # Nobody waits on it: the answer went on as a message. An agent that blocks
+            # (Codex) has _show_card waiting to read this row: popping it here made every
+            # answer there "No answer" (found live, on a git ASK card).
+            with _lock:
+                _cards.pop(rid, None)
 
 
 def _text(s: str, error: bool = False) -> dict:

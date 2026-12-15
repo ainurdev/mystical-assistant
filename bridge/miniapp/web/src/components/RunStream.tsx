@@ -37,9 +37,8 @@ import { api, scopeAnswer, type AnswerSelection, type PendingRequest, type RunEv
 import { Card } from "./ui";
 import { foldChips, runsOf, headSafeCut, insideRun, byFile, type EditEv } from "../lib/toolfold";
 import { segmentsOf, stepsTitle, type Seg, type StepCat } from "../lib/segments";
-import { endedWithout, saidLayout } from "../lib/said";
 import { parseFrame } from "../lib/frame";
-import { DelegationRow, IncomingNote, MergeLine, SaidTier, SwitchDivider } from "./MultiRows";
+import { DelegationRow, IncomingNote, MergeLine, SwitchDivider } from "./MultiRows";
 import { PlanLine } from "./PlanLine";
 import { useFoldsOpen } from "../lib/folds";
 import { ImageLightbox, MediaThumb, isVideo, type Clip } from "./ImageLightbox";
@@ -1074,7 +1073,6 @@ export const RunStream = memo(function RunStream({
   turnStarted,
   foldsOpen: foldsOpenProp,
   multi = false,
-  said = false,
   onOpenAgent,
   agent,
 }: {
@@ -1103,8 +1101,6 @@ export const RunStream = memo(function RunStream({
   /** The EXPERIMENTAL switch: draw the multi-agent rows and read ⇄ frames. Off, a
    *  chat that used them while it was on reads as it always did. */
   multi?: boolean;
-  /** This turn ran on a non-Claude agent: its notes go in the said-to-you tier. */
-  said?: boolean;
   /** Tapped a delegation row. Stable, or every past turn re-renders per poll. */
   onOpenAgent?: (sessionId: string) => void;
   /** Who ran this turn, for its receipt. */
@@ -1657,8 +1653,6 @@ export const RunStream = memo(function RunStream({
   };
 
   const drawSeg = (seg: Seg) => (seg.kind === "prose" ? renderEvent(seg.idx[0]) : stepsFold(seg));
-  // A non-Claude turn: its notes pulled out to the tier, the work closed up (lib/said).
-  const tier = said ? saidLayout(events, from, inFlow, waiting) : null;
   // Under a finished turn: what's still broken, then its receipt.
   const finished = multiOn && (ended || lastResult >= 0);
   const receipt = finished
@@ -1680,18 +1674,7 @@ export const RunStream = memo(function RunStream({
         </button>
       )}
       {/* The words in the flow, the work under a row each (lib/segments). */}
-      {tier ? (
-        <>
-          {tier.segs.slice(0, tier.at).map(drawSeg)}
-          <SaidTier
-            notes={tier.notes.map((i) => (events[i] as { text: string }).text)}
-            end={endedWithout(events, ended)}
-            rail={<RailNode />}
-            toolStyle={toolStyle}
-          />
-          {tier.segs.slice(tier.at).map(drawSeg)}
-        </>
-      ) : segmentsOf(events, from, inFlow, waiting).map(drawSeg)}
+      {segmentsOf(events, from, inFlow, waiting).map(drawSeg)}
       {finished && fails ? <UnresolvedFailures failures={fails.open} /> : null}
       {receipt && !receiptEmpty(receipt) ? <TurnReceipt receipt={receipt} /> : null}
     </div>

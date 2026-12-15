@@ -159,6 +159,16 @@ def sent(session_id: str) -> None:
         store.set_session_field(session_id, "chat_config", _dumps(cfg))
 
 
+def again(session_id: str) -> None:
+    """The agent said it compacted (Codex's thread/compacted): send the pack next turn."""
+    s = store.get_session(session_id)
+    if not s:
+        return
+    cfg = _config(s)
+    cfg["_pack_again"] = True
+    store.set_session_field(session_id, "chat_config", _dumps(cfg))
+
+
 def note_context(session_id: str, tokens: "int | None") -> None:
     """A turn ended with this much context in use. Remember the high-water mark,
     and ask for the pack again if it fell sharply from there."""

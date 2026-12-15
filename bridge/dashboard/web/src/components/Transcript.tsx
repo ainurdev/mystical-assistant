@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { LookoutScene } from "./hud/LookoutScene";
 import { turnEnding } from "../lib/ending";
 import { useQuery } from "@tanstack/react-query";
@@ -29,7 +29,6 @@ import { UnfinishedPlate } from "./TeamBar";
 import { LimitBlock, LimitCredits, useLeaveIt, type LimitLive } from "./LimitCard";
 import { limitNudge } from "../lib/limit";
 import { dropNoPath, parseFrame, promptLabel } from "../lib/multi";
-import { useMultiOn } from "../lib/multistore";
 import { IncomingNote } from "./MultiRows";
 import { PicTurn, usePic } from "../lib/nav";
 import { inTerminal } from "../lib/shortcuts";
@@ -213,7 +212,7 @@ function Seam({ seam, turnId, last, onSend }: {
  *  within-turn cost flat while one is mounted. */
 function TurnBlock({
   turn, prev, next, isActive, isLast, promptIdx, hud, liveTurns, boot, who, unfinishedBy,
-  onRespond, onRunCommand, onQuote, onOpenFile, onAnswer, askDocked, job, jobTitle, cmds, limit, logins, agentSession, sessionId,
+  onRespond, onRunCommand, onQuote, onOpenFile, onAnswer, askDocked, job, jobTitle, cmds, limit, logins, sessionId,
   bg, session, onSend, savers,
 }: {
   /** The last turn answered and Claude Code still runs background tasks in its
@@ -229,8 +228,6 @@ function TurnBlock({
   turn: Turn;
   /** The session it's in, for what a card has to read back (a report). */
   sessionId?: string | null;
-  /** The session runs on another agent: its running turn may not carry a runtime yet. */
-  agentSession?: boolean;
   /** The turn before it, whose run your prompt's tag compares against. */
   prev?: Turn;
   /** The turn after it: a usage limit's receipt says how the work went on. */
@@ -308,11 +305,6 @@ function TurnBlock({
   }, [follow, turn.prompt]);
   // ⇄: the channel handing this turn another agent's words (lib/multi parseFrame).
   const frame = parseFrame(turn.prompt);
-  // Notes get their own tier only on another agent's turn, whatever the session
-  // runs on now: a chat that switched keeps its Claude turns as they were.
-  const multiOn = useMultiOn();
-  const saidTier = multiOn && (turn.runtime ? turn.runtime.startsWith("acp:")
-    : turn.status === "running" && !!agentSession);
   const events = useMemo(() => {
     if (follow && turn.status !== "running" && turn.events.some((e) => e.type === "result"))
       return turn.events.filter((e) => e.type === "result");
@@ -385,7 +377,6 @@ function TurnBlock({
               bgN={bg?.n}
               bgSince={bg?.since}
               bgDesc={bg?.desc}
-              saidTier={saidTier}
               sessionId={sessionId}
               turnNo={promptIdx + 1}
               runtime={turn.runtime}
@@ -429,7 +420,6 @@ export interface TranscriptNav {
 }
 
 export function Transcript({
-  agentSession,
   turns,
   activeId,
   boot,
@@ -463,8 +453,6 @@ export function Transcript({
   onSend,
   savers,
 }: {
-  /** The session runs on another agent (TurnBlock). */
-  agentSession?: boolean;
   turns: Turn[];
   activeId: string | null;
   /** What the live turn is waiting on before its first token, or null. */
@@ -582,6 +570,17 @@ export function Transcript({
         ? Math.min(rows[i].turn.events.length, TURN_TAIL) * 20 : 0)),
     overscan: 2,
     rangeExtractor: keepLast,
+    // A row that measures moves the scroll (shouldAdjust… below) right then, inside
+    // the ResizeObserver callback, but the rows under it took their new `top` only
+    // when React next rendered. Between the two the page was painted with the scroll
+    // already moved and the rows not: everything slid by the correction, then back.
+    // A frame on a fast machine; on a slow one (4x CPU throttle in
+    // tools/wheel-probe.mjs) the 2-3k px of a page of older turns landing stood on
+    // screen for over 150ms. Written straight to the DOM instead, the rows move in
+    // the same callback as the scroll. "position", not the default transform: rows
+    // are placed by `top` (see the render below).
+    directDomUpdates: true,
+    directDomUpdatesMode: "position",
     // A jump aims a turn at the list's top, which sits under Terminal's content
     // padding (62px). This lowers it to 86px, clear of the header island with
     // its LAST row open: the line scroll-mt-[86px] draws for scrollIntoView.
@@ -659,6 +658,8 @@ export function Transcript({
   // on an estimate settle later through shouldAdjust… above, which needs the
   // virtualizer's offset to agree with the scroller, hence the sync.
   const listRef = useRef<HTMLDivElement | null>(null);
+  // The list is also the virtualizer's container: directDomUpdates writes its height.
+  const listRefs = useCallback((n: HTMLDivElement | null) => { listRef.current = n; virtualizer.containerRef(n); }, [virtualizer]);
   const laid = useRef<{ session?: string | null; first: string | null; start: number; top: number }>({ first: null, start: 0, top: 0 });
   useLayoutEffect(() => {
     const el = scrollRef?.current;
@@ -795,7 +796,6 @@ export function Transcript({
         savers={savers}
         isActive={row.turn.id === activeId}
         sessionId={sessionKey}
-        agentSession={agentSession}
         boot={boot}
         isLast={index === visible.length - 1}
         promptIdx={cut + index}
@@ -856,7 +856,7 @@ export function Transcript({
     <>
       {top}
       {olderButton}
-      <div ref={listRef} style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+      <div ref={listRefs} style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
         {virtualizer.getVirtualItems().map((vi) => {
           const row = rows[vi.index];
           return (
