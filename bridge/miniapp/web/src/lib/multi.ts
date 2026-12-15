@@ -46,6 +46,11 @@ const AGENT_CAPS: AgentCaps = { steer: "soft", ask: "gateway", block: false, sys
 
 function capsOf(agent: string): AgentCaps {
   if (agent === "claude") return CLAUDE_CAPS;
+  if (agent === "codex") {
+    // Codex's app-server driver (bridge/codex_app.py): native steer, blocking hooks,
+    // developer instructions, usage, /compact; skills are invoked as $name.
+    return { ...AGENT_CAPS, steer: "native", block: true, system_prompt: true, usage: true, compact: true, skills_prefix: "$" };
+  }
   return agent === "kimi" ? { ...AGENT_CAPS, skills_prefix: "/skill:" } : AGENT_CAPS;
 }
 

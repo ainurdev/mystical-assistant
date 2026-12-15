@@ -1440,7 +1440,14 @@ export interface AcpOptions {
   defaults?: { model?: string; mode?: string; effort?: string };
   /** The login as the last TEST or turn found it; absent = never asked. */
   signed_in?: boolean;
+  /** Each model's own efforts and default (Codex's model/list); absent = one list for all. */
+  efforts?: Record<string, string[]>;
+  effort_default?: Record<string, string>;
+  /** The agent's own last rate-limit reading (Codex's account/rateLimits). */
+  usage?: AgentUsage;
 }
+export interface AgentUsageWindow { percent: number; resets_at?: number | null; window_mins?: number | null }
+export interface AgentUsage { at: number; plan?: string | null; five_hour?: AgentUsageWindow; seven_day?: AgentUsageWindow; limited?: string }
 /** A sign-in the bridge runs through the agent's own CLI: it relays the URL and
  *  code the CLI prints, the user approves anywhere, then a TEST runs. */
 export interface AcpLogin {

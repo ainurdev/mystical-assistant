@@ -645,7 +645,7 @@ export function App() {
   const [switching, setSwitching] = useState<{ sid: string; pid: string; preview: HandoffPreview } | null>(null);
   // The open session runs on another agent: its pickers are that agent's own
   // options (lib/agents), and this device's Claude picks never reach it.
-  const agentPick = agentPickers(selected?.agent, selected?.account, acp);
+  const agentPick = agentPickers(selected?.agent, selected?.account, acp, selected?.model);
   // The SESSION tab's MODEL/MODE/EFFORT are the composer's knobs, so they show
   // and pick for the open session too; the rest is ours. Not on another agent's
   // session: its ids aren't Claude's, so the tab is this device's defaults there.
@@ -1512,7 +1512,7 @@ export function App() {
    *  own picks (force: a relevance hold would show its card in the main chat, not here), and
    *  leaves out what belongs to the chat you work in: the ask dock, held cards, flows, file drops. */
   function paneComposer(c: PaneChat, b: SessionBrief | undefined) {
-    const pick = agentPickers(b?.agent, b?.account, acp);
+    const pick = agentPickers(b?.agent, b?.account, acp, b?.model);
     const say = (t: string, i: string[]) => void send(t, i, { sessionId: c.id, picks: c.picks, force: true }).then(c.kick);
     return (
       <Composer secondary sessionId={c.id} running={c.running} disabled={false}

@@ -3,7 +3,7 @@
 // from the agent's own options — never Claude's lists or this device's Claude
 // picks, which the bridge would refuse on an agent turn.
 import type { AcpAgentsInfo } from "../api.ts";
-import { agentLabel, agentPickers, NO_PICKS, runtimeBadge, sendPicks, setAgentLabels, setMachineNames } from "./agents.ts";
+import { agentLabel, agentPickers, agentUsageLine, NO_PICKS, runtimeBadge, sendPicks, setAgentLabels, setMachineNames } from "./agents.ts";
 import { runPicks } from "../models.ts";
 
 const ok = (cond: boolean, what: string) => {
@@ -70,3 +70,19 @@ ok(!sendPicks("codex", "codex", true), "a session minted for this prompt on an a
 ok(sendPicks("claude", undefined, true), "a fresh Claude session still gets this device's picks");
 ok(!sendPicks("codex", undefined, true), "the create-then-send path: an agent-default new session gets no Claude model");
 console.log("agents.check: all ok");
+
+// --- Codex: efforts per model, and the usage line ------------------------------
+const cx: AcpAgentsInfo = { presets: [], accounts: [], options: { "codex|": {
+  model: [{ value: "gpt-6.3-astra", name: "GPT-6.3 Astra" }, { value: "gpt-6-luna", name: "GPT-6 Luna" }],
+  mode: [{ value: "auto", name: "Auto" }],
+  effort: [{ value: "low", name: "Low" }, { value: "high", name: "High" }, { value: "ultra", name: "Ultra" }],
+  defaults: { model: "gpt-6.3-astra" },
+  efforts: { "gpt-6.3-astra": ["low", "high", "ultra"], "gpt-6-luna": ["low"] },
+  effort_default: { "gpt-6.3-astra": "high", "gpt-6-luna": "low" },
+  usage: { five_hour: { percent: 42 }, seven_day: { percent: 3 } },
+} } } as never;
+eq(agentPickers("codex", "", cx, "gpt-6-luna")!.effort?.map((r) => r.id), ["", "low"], "a model's own efforts only");
+eq(agentPickers("codex", "", cx)!.effort?.[0].label, "AGENT DEFAULT · High", "no pick: the default model's default effort");
+eq(agentPickers("codex", "", cx, "gpt-6.3-astra")!.effort?.length, 4, "the top model keeps every effort");
+eq(agentUsageLine(cx, "codex"), "5h 42% · week 3%", "the usage line reads both windows");
+eq(agentUsageLine(info, "codex"), null, "no usage reported: no line");

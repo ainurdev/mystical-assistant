@@ -137,6 +137,8 @@ export interface AgentCaps {
   goals: boolean;
   duplicate: boolean;
   skills_prefix: string;
+  native_ask?: boolean;
+  bg_tasks?: boolean;
 }
 
 /** A chat's helper limits (channel.config_for). Apply live; lowering one stops nothing. */

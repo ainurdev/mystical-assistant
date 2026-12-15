@@ -73,14 +73,30 @@ export function optionRows(list?: AcpOption[], def?: string): Row[] | null {
 export interface AgentPickers { agent: string; label: string; model: Row[] | null; mode: Row[] | null; effort: Row[] | null }
 
 /** What the composer offers the open session: null for a Claude one (its own
- *  lists apply), else the agent's cached options for that account. */
+ *  lists apply), else the agent's cached options for that account. `model` is the
+ *  session's pick: an agent that lists efforts per model (Codex: model/list's
+ *  supportedReasoningEfforts) offers only that model's, its own default first. */
 export function agentPickers(agent: string | undefined, account: string | undefined,
-                             info: AcpAgentsInfo | null): AgentPickers | null {
+                             info: AcpAgentsInfo | null, model?: string | null): AgentPickers | null {
   if (!agent || agent === "claude") return null;
   const o = info?.options[`${agent}|${account ?? ""}`];
   const d = o?.defaults ?? {};
+  const m = model || d.model || "";
+  const own = m ? o?.efforts?.[m] : undefined;
+  const efforts = own ? (o?.effort ?? []).filter((e) => own.includes(e.value)) : o?.effort;
+  const effortDefault = (m && o?.effort_default?.[m]) || d.effort;
   return { agent, label: agentLabel(agent), model: optionRows(o?.model, d.model), mode: optionRows(o?.mode, d.mode),
-           effort: optionRows(o?.effort, d.effort) };
+           effort: optionRows(efforts, effortDefault) };
+}
+
+/** An agent account's own usage as its meter reads it ("5h 42% · week 3%"), or null
+ *  when it never reported one (only Codex does, after a turn). */
+export function agentUsageLine(info: AcpAgentsInfo | null, agent: string, account = ""): string | null {
+  const u = info?.options[`${agent}|${account}`]?.usage;
+  if (!u) return null;
+  const parts = [u.five_hour && `5h ${u.five_hour.percent}%`, u.seven_day && `week ${u.seven_day.percent}%`].filter(Boolean);
+  if (u.limited) parts.push("limit reached");
+  return parts.length ? parts.join(" · ") : null;
 }
 
 /** Whether a run to a session carries the composer's model/mode/effort. They
