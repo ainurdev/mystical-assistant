@@ -672,6 +672,8 @@ def test_catch_up_queues_meeting_notes_requests(monkeypatch):
     ("meeting-brief", "meeting-brief-requests", "_run_meeting_brief"),
     ("spec-draft", "spec-draft-requests", "_run_spec_draft"),
     ("feedback-triage", "feedback-triage-requests", "_run_feedback_triage"),
+    ("client-health", "client-health-requests", "_run_client_health"),
+    ("feedback-translation", "feedback-translation-requests", "_run_feedback_translation"),
     ("device-run", "device-run-requests", "_run_device_run"),
 ])
 def test_each_kind_is_routed_by_its_own_path_never_the_review_fallback(monkeypatch, kind, path, runner):
@@ -4554,3 +4556,156 @@ def test_feedback_triage_is_caught_up_by_its_project(monkeypatch):
     monkeypatch.setattr(w, "_api", api)
     w._catch_up()
     assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("feedback-triage:t1", "NR Kantoor")]
+
+
+def test_run_client_health_runs_with_no_tools_one_at_a_time(monkeypatch):
+    """A client's mood is read from what their people wrote: no tools, no checkout. The nightly
+    batch files one per client at once, and they run one after another, never side by side."""
+    w = _worker()
+    seen, inside, release = [], threading.Event(), threading.Event()
+
+    def run(*a, **kw):
+        seen.append((a, kw))
+        if a[2] == "h1":
+            inside.set()
+            release.wait(2)
+    monkeypatch.setattr(w, "_run_in_workdir", run)
+    first = threading.Thread(target=w._run_client_health, args=("h1", "Acme"))
+    second = threading.Thread(target=w._run_client_health, args=("h2", "Globex"))
+    first.start()
+    assert inside.wait(2)
+    second.start()
+    second.join(0.2)
+    assert second.is_alive() and len(seen) == 1       # waits for the first to finish
+    release.set()
+    first.join(2)
+    second.join(2)
+    assert seen == [(("client health", "client-health", "h1", "Acme"), {"tools_off": True}),
+                    (("client health", "client-health", "h2", "Globex"), {"tools_off": True})]
+
+
+def test_client_health_is_caught_up_by_its_client(monkeypatch):
+    w = _worker()
+    monkeypatch.setattr(w, "_apply_policy", lambda key: None)
+
+    def api(path, payload=None):
+        if path == "/plugin/client-health-requests":
+            return [{"id": "h1", "clientId": "c1", "clientName": "Acme", "createdAt": "2026-12-15T02:00:00.000Z"}]
+        return []
+    monkeypatch.setattr(w, "_api", api)
+    w._catch_up()
+    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("client-health:h1", "Acme")]
+
+
+def test_client_health_auto_accepts_even_behind_running_work(monkeypatch, acks):
+    """It arrives unattended (nightly, after a meeting's notes): nobody is there to tap it."""
+    w = _worker()
+    accepted, pinged = [], []
+    monkeypatch.setattr(w, "accept", lambda key: accepted.append(key) or True)
+    monkeypatch.setattr(w, "_notify_queued", lambda key: pinged.append(key))
+    w._active_runs = 1
+    w._apply_policy(w._enqueue("review", "r1", "acme/app"))
+    w._apply_policy(w._enqueue("client-health", "h1", "Acme"))
+    assert accepted == ["client-health:h1"] and pinged == ["review:r1"]
+
+
+def _health_ran(monkeypatch, request_id):
+    from bridge import store
+    store.init()
+    store.set_setting("notify_prefs", None)
+    monkeypatch.setattr(rivendell.config, "NOTIFY_ENABLE", True)
+    monkeypatch.setattr(rivendell, "_result_view", lambda sid, checks=True: {})
+    w = _worker()
+    sid = store.create_session(555, "/repo", origin="rivendell:t1")["id"]
+    store.set_ref(sid, f"t1:{request_id}")
+    store.rename(sid, "Acme · health")
+    w._enqueue("client-health", request_id, "Acme",
+               src={"type": "client-health-request", "requestId": request_id, "client": {"id": "c1", "name": "Acme"}})
+    sent = []
+    monkeypatch.setattr(w, "_deliver_telegram", lambda text, kb: sent.append((text, kb)))
+    return w, sent
+
+
+def test_a_finished_client_health_lands_in_the_bell_only(monkeypatch):
+    """The nightly batch scores every client at 03:00: a done one is no reason to ping anyone."""
+    w, sent = _health_ran(monkeypatch, "h-ok")
+    w._ping_done("h-ok", True, '{"score": 7, "reason": "Happy.", "evidence": [], "moods": []}',
+                 kind_path="client-health-requests")
+    rows = _feed_of("h-ok")
+    assert [(r["kind"], r["verb"], r["title"]) for r in rows] == [("rv_health", "SCORED", "Acme · health")]
+    assert sent == []
+    from bridge import notices
+    assert notices.prefs()["events"]["rv_health"] == {"pop": False, "sound": "none", "tg": "off"}
+
+
+def test_a_failed_client_health_is_an_ordinary_failed_job(monkeypatch):
+    w, _sent = _health_ran(monkeypatch, "h-bad")
+    w._ping_done("h-bad", False, "bridge error: boom", kind_path="client-health-requests")
+    assert [r["kind"] for r in _feed_of("h-bad")] == ["rv_failed"]
+
+
+def test_run_feedback_translation_runs_with_no_tools(monkeypatch):
+    """A client's words are the prompt's data: no tools, no checkout."""
+    w = _worker()
+    seen = []
+    monkeypatch.setattr(w, "_run_in_workdir", lambda *a, **kw: seen.append((a, kw)))
+    w._run_feedback_translation("f1", "NR Kantoor")
+    assert seen == [(("feedback translation", "feedback-translation", "f1", "NR Kantoor"), {"tools_off": True})]
+
+
+def test_feedback_translation_is_caught_up_by_its_project(monkeypatch):
+    w = _worker()
+    monkeypatch.setattr(w, "_apply_policy", lambda key: None)
+
+    def api(path, payload=None):
+        if path == "/plugin/feedback-translation-requests":
+            return [{"id": "f1", "projectId": "p1", "projectName": "NR Kantoor", "createdAt": "2026-12-15T12:00:00.000Z"}]
+        return []
+    monkeypatch.setattr(w, "_api", api)
+    w._catch_up()
+    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("feedback-translation:f1", "NR Kantoor")]
+
+
+def test_feedback_translation_auto_accepts_even_behind_running_work(monkeypatch, acks):
+    """A Lindir card waits for it, at most 5 minutes: nobody is there to tap it."""
+    w = _worker()
+    accepted, pinged = [], []
+    monkeypatch.setattr(w, "accept", lambda key: accepted.append(key) or True)
+    monkeypatch.setattr(w, "_notify_queued", lambda key: pinged.append(key))
+    w._active_runs = 1
+    w._apply_policy(w._enqueue("review", "r1", "acme/app"))
+    w._apply_policy(w._enqueue("feedback-translation", "f1", "NR Kantoor"))
+    assert accepted == ["feedback-translation:f1"] and pinged == ["review:r1"]
+
+
+def _translation_ran(monkeypatch, request_id):
+    from bridge import store
+    store.init()
+    store.set_setting("notify_prefs", None)
+    monkeypatch.setattr(rivendell.config, "NOTIFY_ENABLE", True)
+    monkeypatch.setattr(rivendell, "_result_view", lambda sid, checks=True: {})
+    w = _worker()
+    sid = store.create_session(556, "/repo", origin="rivendell:t1")["id"]
+    store.set_ref(sid, f"t1:{request_id}")
+    store.rename(sid, "NR Kantoor · translation")
+    w._enqueue("feedback-translation", request_id, "NR Kantoor",
+               src={"type": "feedback-translation-request", "requestId": request_id, "project": {"id": "p1", "name": "NR Kantoor"}})
+    sent = []
+    monkeypatch.setattr(w, "_deliver_telegram", lambda text, kb: sent.append((text, kb)))
+    return w, sent
+
+
+def test_a_feedback_translation_tells_nobody_it_started_or_ended(monkeypatch):
+    """Every piece of feedback with words files one: the card Rivendell sends is the news, not the run."""
+    w, sent = _translation_ran(monkeypatch, "f-ok")
+    monkeypatch.setattr(w, "_run_accepted", lambda item: None)
+    assert w.accept("feedback-translation:f-ok")
+    w._ping_done("f-ok", True, '{"language": "nl", "english": "The list is empty"}',
+                 kind_path="feedback-translation-requests")
+    assert _feed_of("f-ok") == [] and sent == []
+
+
+def test_a_failed_feedback_translation_is_an_ordinary_failed_job(monkeypatch):
+    w, _sent = _translation_ran(monkeypatch, "f-bad")
+    w._ping_done("f-bad", False, "bridge error: boom", kind_path="feedback-translation-requests")
+    assert [r["kind"] for r in _feed_of("f-bad")] == ["rv_failed"]

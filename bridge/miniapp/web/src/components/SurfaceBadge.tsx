@@ -15,7 +15,7 @@ const SURFACES: Record<string, { tag: string; color: string; bg: string }> = {
 const JOB_WORD: Record<string, string> = {
   review: "REVIEW", impl: "IMPLEMENT", taskdesc: "TASK DESC", todolist: "TODOLIST", changelog: "CHANGELOG",
   news: "NEWSPAPER", deck: "DECK", video: "VIDEO", "meeting-notes": "MEETING NOTES", "project-summary": "SUMMARY",
-  "meeting-brief": "BRIEF", conflict: "CONFLICTS", "design-build": "DESIGN", "code-wiki": "WIKI", "spec-draft": "SPEC", "feedback-triage": "TRIAGE",
+  "meeting-brief": "BRIEF", conflict: "CONFLICTS", "design-build": "DESIGN", "code-wiki": "WIKI", "spec-draft": "SPEC", "feedback-triage": "TRIAGE", "client-health": "HEALTH", "feedback-translation": "TRANSLATE",
 };
 
 export function SurfaceBadge({ origin, job }: { origin?: string | null; job?: { kind?: string; step?: string } | null }) {
