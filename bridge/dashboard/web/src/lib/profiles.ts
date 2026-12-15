@@ -22,6 +22,7 @@ export interface ProfilesInfo {
   profiles: Profile[];
   project_defaults: Record<string, string>; // project rel -> the profile its new sessions get
   default?: string | null; // what a project without one gets: the picked one, else the first login's; absent on an older bridge
+  providers?: { id: string; label: string }[]; // what the provider picker offers (lib/providers); absent on an older bridge
 }
 
 /** POST /local/profiles: create, or update / delete / make default by id ("" = back to the first login's). */

@@ -11,6 +11,10 @@
  *     (api.relocateSession: nothing to rewrite yet), + WORKTREE cuts a new one
  *     and moves it in. Not for a chat on another machine: its worktrees are that
  *     machine's, and the move is this one's.
+ *   - RUNS WITH: the provider (Claude, Kimi, Codex: docs/superpowers/specs/provider-picker.md)
+ *     and that provider's model. A provider pick binds the profile the bridge names for it
+ *     (App pickProvider), so the model list follows. MORE SETTINGS opens the composer's own
+ *     popover (mode, effort, git level, device, helpers) rather than a second copy of it.
  *   - KIND: a chat you work in, or a Butler (bridge/butler.py) that runs what you give it as
  *     tasks in sessions of their own. Only while Settings ▸ Experimental is on; a pick makes the
  *     empty chat one (POST butler/elevate) or has it step down.
@@ -23,7 +27,7 @@
  * only (--acc, --tx*, --info, --ask), so it reads in every family, paper ones too.
  * Design: .mystical/drafts/new-chat. */
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { ConciergeBell, GitBranch, ListChecks, MessageSquare, Monitor, Plus } from "lucide-react";
+import { ConciergeBell, Cpu, GitBranch, ListChecks, MessageSquare, Monitor, Plus, SlidersHorizontal } from "lucide-react";
 import { api, type Worktree } from "../api";
 import { ProjectTile } from "./ui/ProjectTile";
 import { projectName } from "../lib/surfaces";
@@ -38,6 +42,11 @@ export interface Launch {
   /** Absent for a chat whose turns run on another machine. */
   checkout?: { onPick: (branch: string) => Promise<void>; onNew: (branch: string) => Promise<void> };
   tasks?: { items: LaunchTask[]; onDraft: (text: string) => void; onOpenList: () => void };
+  /** Provider and model. Absent on an older bridge and for a chat on another machine. */
+  runsWith?: {
+    providers: { id: string; label: string }[]; provider: string; lock: string | null; onProvider: (id: string) => void;
+    models: { id: string; label: string }[]; model: string; onModel: (id: string) => void;
+  };
   /** A chat or a Butler: absent while experimental features are off, and for a helper or a Butler's task. */
   butler?: { on: boolean; onPick: (on: boolean) => Promise<void> | void };
 }
@@ -62,6 +71,44 @@ function Kind({ act }: { act: NonNullable<Launch["butler"]> }) {
       </button>
       {act.on && <span style={{ flexBasis: "100%", fontSize: "var(--t11)", color: "var(--txl)" }}>Tell it what needs doing: each piece starts as a task in a session of its own, on the board above the prompt box.</span>}
     </>
+  );
+}
+
+function RunsWith({ act }: { act: NonNullable<Launch["runsWith"]> }) {
+  const [busy, setBusy] = useState("");
+  // The pick resolves when the bridge has bound it; the row shows it moving till then.
+  useEffect(() => { setBusy(""); }, [act.provider]);
+  return (
+    <Row name="Runs with">
+      {act.providers.length > 1 && act.providers.map((p) => {
+        const on = p.id === act.provider;
+        return (
+          <button key={p.id} type="button" style={chip(on)} aria-pressed={on} disabled={on || !!act.lock || !!busy}
+            title={on ? `This chat runs on ${p.label}` : act.lock ?? `Run this chat on ${p.label}`}
+            onClick={() => { setBusy(p.id); act.onProvider(p.id); }}>
+            <Cpu size={13} aria-hidden style={{ flex: "none" }} />
+            <span style={clip}>{busy === p.id ? `${p.label}…` : p.label}</span>
+          </button>
+        );
+      })}
+      {act.models.length > 0 && (
+        <label style={{ ...chip(false), cursor: "pointer", gap: 4, paddingRight: 4 }} title="The model this chat's turns run on">
+          <span style={{ fontSize: "var(--t9)", letterSpacing: 1.5, color: "var(--txl)" }}>MODEL</span>
+          <select aria-label="Model" value={act.model} onChange={(e) => act.onModel(e.target.value)}
+            style={{ appearance: "none", border: 0, background: "transparent", color: "var(--txb)", font: "inherit", cursor: "pointer", maxWidth: 220, paddingRight: 14,
+                     backgroundImage: "linear-gradient(45deg, transparent 50%, var(--txl) 50%), linear-gradient(135deg, var(--txl) 50%, transparent 50%)",
+                     backgroundPosition: "right 6px center, right 2px center", backgroundSize: "4px 4px", backgroundRepeat: "no-repeat" }}>
+            {!act.models.some((m) => m.id === act.model) && <option value={act.model}>{act.model || "default"}</option>}
+            {act.models.map((m) => <option key={m.id} value={m.id} style={{ background: "var(--panel2)" }}>{m.label}</option>)}
+          </select>
+        </label>
+      )}
+      <button type="button" style={{ ...chip(false), borderStyle: "dashed" }} title="Mode, effort, git level, device and helpers: the prompt box's settings"
+        onClick={() => window.dispatchEvent(new Event("mystical:open-preset"))}>
+        <SlidersHorizontal size={13} aria-hidden /> more settings
+      </button>
+      {act.lock && <span style={{ flexBasis: "100%", fontSize: "var(--t11)", color: "var(--txl)" }}>{act.lock}</span>}
+    </Row>
   );
 }
 
@@ -186,6 +233,7 @@ export function FreshLaunch({ project, branch, step, launch, children }: {
             })}
           </Row>
         )}
+        {launch?.runsWith && <RunsWith act={launch.runsWith} />}
         {launch?.butler && (
           <Row name="Kind"><Kind act={launch.butler} /></Row>
         )}

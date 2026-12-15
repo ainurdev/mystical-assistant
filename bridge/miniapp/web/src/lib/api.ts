@@ -265,6 +265,7 @@ export interface Profile {
 export interface ProfilesInfo {
   profiles: Profile[];
   project_defaults: Record<string, string>; // project rel -> the profile its new sessions get
+  providers?: { id: string; label: string }[]; // the provider picker's choices; absent on an older bridge
 }
 
 // Mirrors bridge/dashboard/web/src/api.ts (the two clients are separate apps
@@ -1087,6 +1088,11 @@ export const api = {
     request<{ trees: Record<string, TreeRow[]> }>(`/api/tree?ids=${ids.map(encodeURIComponent).join(",")}`),
   channel: (sessionId: string) =>
     request<ChannelView>(`/api/channel?session=${encodeURIComponent(sessionId)}`),
+  /** Which profile a provider pick binds (bridge profiles.for_provider; made when none is on it). */
+  providerProfile: (sessionId: string, agent: string) =>
+    request<{ ok: boolean; profile_id: string }>("/api/provider/profile", {
+      method: "POST", body: { session_id: sessionId, agent },
+    }),
   handoffPreview: (sessionId: string, profileId: string) =>
     request<HandoffPreview>(`/api/session/handoff?session=${encodeURIComponent(sessionId)}` +
       `&profile=${encodeURIComponent(profileId)}`),

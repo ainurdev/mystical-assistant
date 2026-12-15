@@ -36,6 +36,7 @@ import { deckView, enterTarget, type EnterMode } from "../lib/boxdeck";
 import { useChatChrome } from "../lib/chatchrome";
 import { MarkdownInput, type MarkdownInputHandle } from "./MarkdownInput";
 import { HelpersRow } from "./HelpersRow";
+import type { ProviderRow } from "../lib/providers";
 import { rankProfiles, skillQuery, STEER_SOFT_WORDS, type Caps, type HelperConfig } from "../lib/multi";
 import { multi as multiApi } from "../lib/multistore";
 import { chatImagesInline, uploadChatImage, useChatImages } from "../lib/chatimages";
@@ -739,8 +740,11 @@ export function Composer({
   draft, onDraft, images, onImages, contextTokens, contextWindow, onModel, onEffort, onSend, onSteer, onStop, onCompact, autocompact, onAutocompact,
   queued, onCancelQueued, onEjectQueued, onSteerQueued, project, onOpenMap, paused, onTogglePause, pills, fileSink, placeholder,
   dock, ask, bg = 0, onAccounts, routing, routeCtx, helper, onRouteFresh, flowQueued, smartZone, flowChip, runningFlow = null, designPack, onFlow, multi, git, lastCheck, words,
-  node = "", nodes, onNode, secondary = false,
+  node = "", nodes, onNode, secondary = false, provider,
 }: {
+  /** The chat's provider and the pick (lib/providers): a row in PRESET. `lock` is why it
+   *  can't change now (a turn running, say); absent: no row (an older bridge, a node chat). */
+  provider?: { rows: ProviderRow[]; current: string; lock: string | null; onPick: (id: string) => void };
   /** A chat in a split pane other than the one you work in (ChatPane): it doesn't take the
    *  focus when it mounts, nor the window's typed letters or ask:focus — the main composer does. */
   secondary?: boolean;
@@ -2260,12 +2264,42 @@ export function Composer({
         onPick={(v) => { if (v !== node) onNode!(v); setPpList(""); }} />
     </div>
   );
+  // PROVIDER: who runs the chat, Claude, Kimi or Codex (docs/superpowers/specs/provider-picker.md).
+  // Under DEVICE and over MODEL, because the provider decides which models there are. Held
+  // while a turn runs, with the reason in the row, not only in a tooltip.
+  const preProvider = provider && provider.rows.length > 1 && (
+    <div className="pb-pr"><b>Provider</b>
+      <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+        <div className="pb-sg" role="group" aria-label="Provider" title={provider.lock ?? undefined}>
+          {provider.rows.map((r) => (
+            <button key={r.id} type="button" aria-pressed={r.id === provider.current} disabled={!!provider.lock && r.id !== provider.current}
+              onClick={() => { if (r.id !== provider.current && !provider.lock) { provider.onPick(r.id); setOpenDrop(""); } }}>{r.label}</button>
+          ))}
+        </div>
+        {provider.lock && <span className="pb-why">{provider.lock}</span>}
+      </div>
+    </div>
+  );
+  // FreshLaunch's MORE SETTINGS opens this popover from outside the composer.
+  const presetRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (secondary) return;
+    const open = () => {
+      const b = presetRef.current, card = b?.closest(".pb-card");
+      if (!b || !card) return;
+      setPpAt(card.getBoundingClientRect().right - b.getBoundingClientRect().right);
+      setOpenDrop("preset");
+    };
+    window.addEventListener("mystical:open-preset", open);
+    return () => window.removeEventListener("mystical:open-preset", open);
+  }, [secondary]);
   const presetPop = openDrop === "preset" && (
     // overflow: the select lists hang out of it (FLINT's popover rule would clip them).
     <div className="pb-pp" role="dialog" aria-label={kind ? `${K(kind).verb}'s preset` : "This session's run"}
       style={{ ["--pp-at" as string]: `${ppAt}px`, overflow: "visible" }}>
       <h4><PreGlyph size={10} strokeWidth={2.2} aria-hidden />{kind ? `${K(kind).verb} preset` : "This session"}<span>{kind ? "for this session" : "prompts with no kind"}</span></h4>
       {!kind && preNode}
+      {!kind && preProvider}
       {modelOpts.length > 0 && preSel("model", "Model", modelOpts, preModel)}
       {permOpts.length > 0 && preSel("perm", "Mode", permOpts, pre.perm ? optLabel(permOpts, pre.perm) ?? modeRow(pre.perm).label : "Session")}
       {preEffs.length > 0 && preSeg("effort", "Effort", preEffs)}
@@ -2285,7 +2319,7 @@ export function Composer({
     </div>
   );
   const presetBtn = (
-    <button type="button" className="pb-run" aria-haspopup="dialog" aria-expanded={openDrop === "preset"}
+    <button ref={presetRef} type="button" className="pb-run" aria-haspopup="dialog" aria-expanded={openDrop === "preset"}
       title={`${kind ? `${K(kind).verb}'s preset` : "This session's picks"}: ${[preModel, preRest, nodeOn && `on ${nodeLabel}`].filter(Boolean).join(" · ")}`}
       onClick={(e) => {
         setPpAt(e.currentTarget.closest(".pb-card")!.getBoundingClientRect().right - e.currentTarget.getBoundingClientRect().right);

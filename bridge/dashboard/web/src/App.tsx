@@ -52,6 +52,7 @@ import type { MainCard } from "./components/AgentGrid";
 import type { ComposerMulti } from "./components/Composer";
 import { TalkingPill } from "./components/MultiRows";
 import { SwitchDialog } from "./components/SwitchDialog";
+import { providerLock, providerRows } from "./lib/providers";
 import { activeOf, mergeDelta, type Turn } from "./chat";
 import { ckId, turnRows } from "./lib/checkpoints";
 import { cachedChat, keepChat } from "./lib/chatcache";
@@ -2372,6 +2373,19 @@ export function App() {
       notify("error", (e as Error).message);
     }
   }
+  // The provider picker (lib/providers): the bridge names the profile a provider binds
+  // (made when there is none), then the PROFILE path binds it, switch dialog and all.
+  async function pickProvider(agent: string) {
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    try {
+      const r = await api.providerProfile(agent, sid);
+      if (!profiles?.profiles.some((p) => p.id === r.profile_id)) await loadProfiles();
+      await pickProfile(r.profile_id);
+    } catch (e) {
+      notify("error", `Couldn't switch provider: ${(e as Error).message}`);
+    }
+  }
   // SEND WHOLE CHAT / LAST 5 TURNS: the dialog shows a failure itself, so this throws.
   async function confirmSwitch(scope: "whole" | "recent") {
     if (!switching) return;
@@ -3977,11 +3991,34 @@ export function App() {
       notify("error", (e as Error).message);
     }
   };
+  const modelOpts = useMemo(
+    () => modelOptions(sessionNode ? nodeStateQ.data?.models ?? state?.models : state?.models),
+    [state?.models, sessionNode, nodeStateQ.data?.models],
+  );
+  // The composer lists one model per family unless settings says otherwise;
+  // SettingsModal keeps the full list so it can offer the SHOW ALL switch.
+  const composerModels = useMemo(
+    () => (settings.allModels ? modelOpts : latestPerFamily(modelOpts, model)),
+    [modelOpts, settings.allModels, model],
+  );
+  // Who runs the open chat, and whether that can change now (lib/providers). No row for a
+  // chat on another machine (its profiles are that machine's) or on a bridge too old to bind.
+  const providerPick = selected && profilesAvailable && !sessionNode ? {
+    rows: providerRows(profiles?.providers, acp?.presets),
+    current: selected.agent || "claude",
+    lock: providerLock({ running, turns: turns.length, multiOn, helper: !!selected.parent_session }),
+    onPick: (id: string) => void pickProvider(id),
+  } : undefined;
   // The new-session screen's setup rows (components/FreshLaunch): the machine, the checkout,
   // and the project's open tasks to start from. Only an empty chat is ever on that screen, so
   // moving it to another worktree has nothing to rewrite.
   const freshLaunch: Launch | undefined = selected ? {
     machines: nodeChoices ? { choices: nodeChoices, current: sessionNode, onPick: (id) => void pickNode(id) } : undefined,
+    runsWith: providerPick && {
+      providers: providerPick.rows, provider: providerPick.current, lock: providerPick.lock, onProvider: providerPick.onPick,
+      models: agentPick ? agentPick.model ?? [] : composerModels.map((m) => ({ id: m.id, label: m.label })),
+      model: agentPick ? selected?.model ?? "" : model, onModel: (m) => setModel(m as ModelId),
+    },
     checkout: sessionNode || isRemoteProject(selected.project) ? undefined : {
       onPick: async (branch) => {
         await api.relocateSession(selected.id, selected.project, branch);
@@ -4002,16 +4039,6 @@ export function App() {
       onOpenList: () => patchSettings({ rightTab: "project", rightOpen: true, projectPage: "tasks" }),
     } : undefined,
   } : undefined;
-  const modelOpts = useMemo(
-    () => modelOptions(sessionNode ? nodeStateQ.data?.models ?? state?.models : state?.models),
-    [state?.models, sessionNode, nodeStateQ.data?.models],
-  );
-  // The composer lists one model per family unless settings says otherwise;
-  // SettingsModal keeps the full list so it can offer the SHOW ALL switch.
-  const composerModels = useMemo(
-    () => (settings.allModels ? modelOpts : latestPerFamily(modelOpts, model)),
-    [modelOpts, settings.allModels, model],
-  );
   // What a Tab shows of its session without opening it (TabStrip): its state by
   // the sidebar row's rule, and its model and mode as the composer would pick
   // them (runPicks: its own, else its Profile's, else this device's).
@@ -4896,6 +4923,7 @@ export function App() {
                       // A helper stays on the provider it was started on.
                       profiles={selected?.parent_session ? undefined : sessionNode ? nodeProfilesQ.data?.profiles : profilesAvailable ? profiles?.profiles : undefined}
                       onProfile={(id) => void pickProfile(id)}
+                      provider={providerPick}
                       multi={composerMulti}
                       // The DEFAULT pin is this machine's; a node's default is set on that node.
                       defaultProfile={sessionNode ? undefined : profiles?.default} onDefaultProfile={(id) => void setDefaultProfile(id)}

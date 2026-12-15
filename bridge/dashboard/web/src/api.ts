@@ -2337,6 +2337,13 @@ export const api = {
       method: "POST",
       body: { session_id: id, profile_id: profileId, ...(scope ? { scope } : {}) },
     }),
+  /** Which profile a provider pick binds (bridge profiles.for_provider; made when
+   *  none is on it). Binds nothing: the PROFILE path does, dialog and all. */
+  providerProfile: (agent: string, sessionId?: string, project?: string) =>
+    req<{ ok: boolean; profile_id: string; profile: Profile }>("/local/provider/profile", {
+      method: "POST",
+      body: { agent, ...(sessionId ? { session_id: sessionId } : {}), ...(project ? { project } : {}) },
+    }),
   /** The profile new sessions in a project are bound to ("" = none). */
   setProjectProfile: (project: string, profileId: string) =>
     req<{ ok: boolean; project_defaults: Record<string, string> }>("/local/project/profile", {

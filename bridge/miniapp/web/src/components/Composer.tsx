@@ -180,6 +180,8 @@ export function Composer() {
     setPerm,
     profiles,
     profileId,
+    providers,
+    turns,
     pickProfile,
     profilesError,
     overrides,
@@ -281,6 +283,24 @@ export function Composer() {
     setSwitching(false);
     if (done) setAskSwitch(null);
     else setSwitchErr("The switch didn't go through. Try again once this chat is idle.");
+  }
+
+  // --- picking a provider (docs/superpowers/specs/provider-picker.md) -----
+  // The bridge names the profile a provider binds (made when there is none);
+  // choose() then binds it as a PROFILE pick, switch sheet and all.
+  const providerLock = openBrief?.parent_session ? "A helper stays on the provider it was started on."
+    : isRunning ? "Switch after this turn."
+    : !experimental && turns.length > 0 ? "Turn on Experimental to move a chat between providers." : undefined;
+  async function chooseProvider(agent: string) {
+    if (!sessionId || agent === sessionAgent) return;
+    setRefusal(null);
+    try {
+      const r = await api.providerProfile(sessionId, agent);
+      await qc.invalidateQueries({ queryKey: ["profiles"] });
+      await choose(r.profile_id);
+    } catch (e) {
+      setRefusal(e instanceof Error ? e.message : "Couldn't switch provider.");
+    }
   }
 
   // --- @ profiles ----------------------------------------------------------
@@ -640,6 +660,15 @@ export function Composer() {
           >
             {profilesError && <Banner tone="error">{profilesError}</Banner>}
             {refusal && <Banner tone="error">{refusal}</Banner>}
+            {profiles && providers && providers.length > 1 && (
+              <OptionRow
+                label="PROVIDER"
+                value={sessionAgent}
+                options={providers.map((p) => ({ id: p.id, label: p.label }))}
+                onPick={(v) => void chooseProvider(v)}
+                locked={providerLock}
+              />
+            )}
             {profiles && (
               <>
                 <OptionRow
