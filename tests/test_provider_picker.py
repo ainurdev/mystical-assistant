@@ -80,7 +80,11 @@ def _claude(name="Me", **kw):
 
 def test_offered_is_claude_then_the_installed_agents(gemini_gone):
     assert [p["id"] for p in profiles.offered_providers()] == ["claude", "codex", "kimi"]
-    assert profiles.api_list()["providers"][1] == {"id": "codex", "label": "Codex"}
+    got = profiles.api_list()["providers"]
+    assert {k: got[1][k] for k in ("id", "label")} == {"id": "codex", "label": "Codex"}
+    # Codex's modes are Mystical's, so the Mini App's menu can offer them; Kimi's are its own.
+    assert [m["value"] for m in got[1]["modes"]] == ["read-only", "ask", "auto", "full-access"]
+    assert got[1]["default_mode"] == "auto" and "modes" not in got[2]
 
 
 def test_a_provider_not_offered_is_refused(gemini_gone):

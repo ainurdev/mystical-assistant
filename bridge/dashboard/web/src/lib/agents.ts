@@ -70,6 +70,20 @@ export function optionRows(list?: AcpOption[], def?: string): Row[] | null {
   return [first, ...list.map((o) => ({ id: o.value, label: o.name }))];
 }
 
+// Claude's spelling of the effort levels every provider shares, so an agent's row reads
+// like Claude's ("XHigh", not "xhigh"). One Claude doesn't have is capitalized.
+const EFFORT_NAMES: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max", ultra: "Ultra", minimal: "Minimal", none: "None" };
+export const effortName = (id: string): string => EFFORT_NAMES[id] ?? (id ? id[0].toUpperCase() + id.slice(1) : id);
+
+/** An agent's effort rows the way Claude's read: one default, then the levels. The default
+ *  is "Default", not "AGENT DEFAULT · low": its level is in the row's title, so the level
+ *  isn't named twice in a row of chips. */
+export function effortRows(list?: AcpOption[], def?: string): Row[] | null {
+  if (!list?.length) return null;
+  const first: Row & { title?: string } = { id: "", label: "Default", ...(def ? { title: `the model's default: ${effortName(def)}` } : {}) };
+  return [first, ...list.map((o) => ({ id: o.value, label: o.name === o.value ? effortName(o.value) : o.name }))];
+}
+
 export interface AgentPickers { agent: string; label: string; model: Row[] | null; mode: Row[] | null; effort: Row[] | null }
 
 /** What the composer offers the open session: null for a Claude one (its own
@@ -85,8 +99,13 @@ export function agentPickers(agent: string | undefined, account: string | undefi
   const own = m ? o?.efforts?.[m] : undefined;
   const efforts = own ? (o?.effort ?? []).filter((e) => own.includes(e.value)) : o?.effort;
   const effortDefault = (m && o?.effort_default?.[m]) || d.effort;
-  return { agent, label: agentLabel(agent), model: optionRows(o?.model, d.model), mode: optionRows(o?.mode, d.mode),
-           effort: optionRows(efforts, effortDefault) };
+  // Modes Mystical defines for the provider (Codex) are real modes with a known default the
+  // session brief already names (profiles.brief), so no AGENT DEFAULT row: the picker reads
+  // like Claude's. An agent that advertises its own keeps the row: only it knows its default.
+  const fixed = info?.presets.find((p) => p.id === agent)?.modes;
+  return { agent, label: agentLabel(agent), model: optionRows(o?.model, d.model),
+           mode: fixed?.length ? fixed.map((r) => ({ id: r.value, label: r.name })) : optionRows(o?.mode, d.mode),
+           effort: effortRows(efforts, effortDefault) };
 }
 
 /** An agent account's own usage as its meter reads it ("5h 42% · week 3%"), or null

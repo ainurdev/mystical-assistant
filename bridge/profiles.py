@@ -48,7 +48,7 @@ import sys
 import threading
 import uuid
 
-from bridge import accounts, acp_agents, config, outputstyles, project_config, store
+from bridge import accounts, acp_agents, config, outputstyles, project_config, providers, store
 
 CLAUDE = "claude"
 NAME_MAX = 32
@@ -305,6 +305,11 @@ def brief(session: dict, default_tools: "list | None" = None) -> dict:
     mode = e["permission_mode"]
     if mode is None and e["agent"] == CLAUDE:
         mode = config.MINIAPP_PERMISSION_MODE
+    elif mode is None:
+        # A provider whose modes are Mystical's (Codex) runs its default on no pick
+        # (codex_app.policy): say which, so the picker shows a real mode, as Claude's does.
+        # An agent that advertises its own keeps None: only it knows its default.
+        mode = providers.get(e["agent"]).default_mode
     return {"profile_id": e["profile_id"], "agent": e["agent"], "account": e["account"],
             "model": e["model"], "permission_mode": mode, "effort": e["effort"],
             "style": e["style"], "disabled_tools": tools_for(session, default_tools), "overrides": e["overrides"]}
@@ -488,7 +493,8 @@ def offered_providers() -> list:
     installed on this machine. One not installed is left out: its pick could
     only fail (docs/superpowers/specs/provider-picker.md)."""
     rows = [{"id": CLAUDE, "label": "Claude"}]
-    rows += [{"id": p["id"], "label": p["label"]} for p in acp_agents.available() if p.get("installed")]
+    rows += [{"id": p["id"], "label": p["label"], **providers.mode_rows(p["id"])}
+             for p in acp_agents.available() if p.get("installed")]
     return rows
 
 
@@ -647,6 +653,11 @@ def run_values(model, mode, effort, agent=CLAUDE) -> tuple:
             return _CLAUDE_ONLY, None, None, None
         if len(p or "") > ID_MAX or len(e or "") > ID_MAX:
             return f"mode and effort must be at most {ID_MAX} characters", None, None, None
+        own = providers.get(agent).modes
+        if p and own and not providers.mode(agent, p):
+            # Mystical defines this provider's modes (Codex: approval + sandbox pairs), so an
+            # id outside them could only run as the default: refused here, not in the turn.
+            return f"{agent} has no mode {p!r}: one of {', '.join(m['value'] for m in own)}", None, None, None
         return None, m, p, e
     from bridge.miniapp.server import normalize_model_effort, normalize_permission_mode
     ok, m, e = normalize_model_effort(model, effort)

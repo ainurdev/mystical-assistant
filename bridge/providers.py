@@ -151,6 +151,16 @@ def mode(agent: "str | None", value: "str | None") -> "dict | None":
     return next((m for m in get(agent).modes if m["value"] == value), None)
 
 
+def mode_rows(agent: "str | None") -> dict:
+    """What a picker needs of the modes Mystical defines for this provider: the rows
+    ({value, name}) and the one a chat with no pick runs. Empty for Claude (its own
+    list is the UI's) and for an agent that advertises its own over ACP."""
+    p = get(agent)
+    if not p.modes:
+        return {}
+    return {"modes": [{"value": m["value"], "name": m["name"]} for m in p.modes], "default_mode": p.default_mode}
+
+
 def agents_with_hooks() -> tuple:
     """Agent ids Mystical can deliver hooks to (rules), Claude first."""
     return tuple(p.id for p in _PROVIDERS if p.id == CLAUDE or p.hook_events)

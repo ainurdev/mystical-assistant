@@ -74,3 +74,17 @@ export function runPicks(
         effort: s.effort === undefined ? device.effort : s.effort || "" }
     : { model: device.model, perm: device.perm || s.permission_mode || "", effort: s.effort || device.effort };
 }
+
+/** The OPERATING MODE row for an agent chat whose provider's modes are Mystical's (Codex:
+ *  bridge/providers.mode_rows, served on ProfilesInfo.providers): its rows, and the chat's
+ *  mode, which the brief already fills with the provider's default when nothing is picked.
+ *  null for Claude (its own PERMS row) and for an agent that advertises its own modes. */
+export function agentModeRow(
+  providers: { id: string; modes?: { value: string; name: string }[]; default_mode?: string | null }[] | undefined,
+  agent: string, current?: string | null,
+): { value: string; options: { id: string; label: string }[] } | null {
+  if (!agent || agent === "claude") return null;
+  const p = providers?.find((x) => x.id === agent);
+  if (!p?.modes?.length) return null;
+  return { value: current || p.default_mode || "", options: p.modes.map((m) => ({ id: m.value, label: m.name })) };
+}

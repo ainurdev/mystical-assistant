@@ -2243,10 +2243,10 @@ export function Composer({
     const prof = k === "effort" ? profPick(k) : null;
     return (
       <div className="pb-pr"><b>{label}{k === "effort" && setHere(k) && <OverrideDot />}</b>
-        <div className="pb-sg" role="group" aria-label={label}>
+        <div className="pb-sg" role="group" aria-label={label} data-many={opts.length > 6 ? "" : undefined}>
           {opts.map((o) => (
             <button key={o.id || "-"} type="button" aria-pressed={o.id === pre[k]} onClick={() => preEdit(k, o.id)}
-              data-prof={o.id === prof ? "" : undefined} title={o.id === prof ? "your profile's pick" : undefined}>{o.label}</button>
+              data-prof={o.id === prof ? "" : undefined} title={o.id === prof ? "your profile's pick" : o.title}>{o.label}</button>
           ))}
         </div>
       </div>

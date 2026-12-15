@@ -265,7 +265,9 @@ export interface Profile {
 export interface ProfilesInfo {
   profiles: Profile[];
   project_defaults: Record<string, string>; // project rel -> the profile its new sessions get
-  providers?: { id: string; label: string }[]; // the provider picker's choices; absent on an older bridge
+  // the provider picker's choices; absent on an older bridge. modes/default_mode: the modes
+  // Mystical defines for that provider (Codex), absent when the agent advertises its own.
+  providers?: { id: string; label: string; modes?: { value: string; name: string }[]; default_mode?: string | null }[];
 }
 
 // Mirrors bridge/dashboard/web/src/api.ts (the two clients are separate apps

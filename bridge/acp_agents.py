@@ -134,10 +134,12 @@ def argv(p: dict) -> list:
 
 
 def available() -> list:
-    from bridge import acp_setup   # local: acp_setup imports this module at its own top
+    from bridge import acp_setup, providers   # local: both import this module at their top
+    # modes/default_mode: the modes Mystical defines for it (Codex), so a picker offers
+    # those, not an AGENT DEFAULT row (providers.mode_rows). Absent: the agent's own.
     return [{k: v for k, v in p.items() if k not in ("env", "login_cmd", "warm")}
             | {"installed": bool(_resolve(p["cmd"][0])), "can_login": bool(p.get("login_cmd")),
-               "fetch": acp_setup.fetch_state(p["id"])}
+               "fetch": acp_setup.fetch_state(p["id"])} | providers.mode_rows(p["id"])
             for p in PRESETS]
 
 

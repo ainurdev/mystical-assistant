@@ -75,3 +75,20 @@ def test_drivers():
 def test_families():
     assert [providers.family(a) for a in ("claude", "codex", "gemini", "kimi")] == \
         ["Anthropic", "OpenAI", "Google", "Moonshot"]
+
+
+def test_mode_rows_name_mystical_modes_only():
+    rows = providers.mode_rows("codex")
+    assert [m["value"] for m in rows["modes"]] == ["read-only", "ask", "auto", "full-access"]
+    assert rows["default_mode"] == "auto" and "approval" not in rows["modes"][0]
+    assert providers.mode_rows("claude") == {} and providers.mode_rows("kimi") == {}
+
+
+def test_a_kimi_chat_keeps_no_invented_mode(monkeypatch, tmp_path):
+    # Kimi advertises its own modes: its brief names none, and any id it gives passes.
+    from bridge import profiles
+    monkeypatch.setattr(profiles, "PATH", str(tmp_path / "profiles.json"))
+    p = profiles.create({"name": "K", "agent": "kimi"})
+    assert profiles.brief({"id": "x", "profile_id": p["id"]})["permission_mode"] is None
+    assert profiles.run_values(None, "yolo", None, "kimi")[0] is None
+    assert profiles.run_values(None, "yolo", None, "codex")[0]

@@ -17,6 +17,7 @@ import { Textarea } from "./ui/textarea";
 import { UsageStrip } from "./UsageStrip";
 import { ImageLightbox, MediaThumb, isFileUrl } from "./ImageLightbox";
 import { ComposerImages } from "./ComposerImages";
+import { agentModeRow } from "../lib/models";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -193,6 +194,21 @@ export function Composer() {
     project,
   } = useChat();
   const onAgent = sessionAgent !== "claude";
+  const agentMode = agentModeRow(providers, sessionAgent, openBrief?.permission_mode);
+  // The pick shown until the brief's poll brings it back; cleared on a chat switch.
+  const [agentModePick, setAgentModePick] = useState<string | null>(null);
+  useEffect(() => setAgentModePick(null), [sessionId, openBrief?.permission_mode]);
+  async function pickAgentMode(v: string) {
+    if (!sessionId) return;
+    setAgentModePick(v);
+    try {
+      await api.setRunSettings(sessionId, { permission_mode: v, pick: "permission_mode" });
+      void qc.invalidateQueries({ queryKey: ["sessions"] });
+    } catch (e) {
+      setAgentModePick(null);
+      setRefusal((e as Error).message);
+    }
+  }
   // With the switch on the capability table answers what the agent's id used to.
   const caps = experimental ? openBrief?.caps : undefined;
   const canCompact = caps ? caps.compact : !onAgent;
@@ -474,7 +490,8 @@ export function Composer() {
   // "Claude Opus 5" is the header of a menu, not a chip — the chip says Opus 5,
   // then only what you've moved off default.
   const modelLabel = (models.find((m) => m.id === model)?.label ?? model).replace(/^Claude /, "");
-  const settingsLabel = onAgent ? `◇ ${sessionAgent.toUpperCase()}` : [
+  const settingsLabel = onAgent ? [`◇ ${sessionAgent.toUpperCase()}`,
+    agentMode?.options.find((o) => o.id === (agentModePick ?? agentMode.value))?.label].filter(Boolean).join(" · ") : [
     modelLabel,
     effort && EFFORTS.find((e) => e.id === effort)?.label,
     openBrief?.takes_style && styleName(style),
@@ -698,7 +715,18 @@ export function Composer() {
                 {!onAgent && <DropdownMenuSeparator />}
               </>
             )}
-            {/* Another agent's models and modes are its own: picked on the dashboard. */}
+            {/* A provider whose modes are Mystical's (Codex) gets them here, as Claude gets PERMS:
+                a pick saves the chat's mode and holds from its next turn (codex_app.policy). */}
+            {agentMode && <>
+            <DropdownMenuSeparator />
+            <OptionRow
+              label="OPERATING MODE"
+              value={agentModePick ?? agentMode.value}
+              options={agentMode.options}
+              onPick={(v) => void pickAgentMode(v)}
+            />
+            </>}
+            {/* Another agent's models and its own modes are picked on the dashboard. */}
             {!onAgent && <>
             <OptionRow
               label="MODEL"

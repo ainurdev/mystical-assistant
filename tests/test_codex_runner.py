@@ -171,3 +171,61 @@ def test_the_repos_git_dirs_are_writable_only_when_the_level_lets_a_commit_be(mo
     assert runner._git_roots(sid, str(repo)) == [str(repo / ".git")]
     assert runner._git_roots(sid, str(tmp_path)) == []          # not a repo
     assert runner._git_roots(None, str(repo)) == []             # not a chat
+
+
+# --- the chat's settings: a mode pick and the git level, as Claude's chats have them ----------
+
+@pytest.mark.parametrize("mode, approval, sandbox", [
+    ("read-only", "on-request", {"type": "readOnly", "networkAccess": False}),
+    ("ask", "untrusted", {"type": "workspaceWrite", "networkAccess": True}),
+    ("auto", "on-request", {"type": "workspaceWrite", "networkAccess": True}),
+    ("full-access", "never", {"type": "dangerFullAccess"}),
+])
+def test_a_mode_picked_in_the_chat_is_the_next_turns_approval_and_sandbox(monkeypatch, tmp_path, mode, approval,
+                                                                         sandbox):
+    # The composer's MODE row saves the chat's pick (save_run_settings), over its profile's none.
+    from bridge.miniapp import server as mini
+    monkeypatch.setattr(runner, "_git_roots", lambda *a: [])        # the policy alone, no repo roots
+    sid = _session()
+    got, code = mini.save_run_settings(store.get_session(sid), {"permission_mode": mode, "pick": "permission_mode"})
+    assert code == 200 and got["permission_mode"] == mode
+    assert _start(monkeypatch, sid, {}).exited.wait(15)
+    start, turn = _by(tmp_path, "thread/start")[0], _by(tmp_path, "turn/start")[0]
+    assert (start["approvalPolicy"], turn["approvalPolicy"]) == (approval, approval)
+    assert turn["sandboxPolicy"] == sandbox
+
+
+def test_a_codex_chat_with_no_pick_reads_and_runs_its_default_mode(monkeypatch, tmp_path):
+    sid = _session()
+    assert profiles.brief(store.get_session(sid))["permission_mode"] == "auto", "the picker shows a real mode"
+    assert _start(monkeypatch, sid, {}).exited.wait(15)
+    assert _by(tmp_path, "turn/start")[0]["approvalPolicy"] == "on-request"
+
+
+def test_a_mode_codex_doesnt_have_is_refused_at_the_pick():
+    from bridge.miniapp import server as mini
+    sid = _session()
+    got, code = mini.save_run_settings(store.get_session(sid), {"permission_mode": "bypassPermissions",
+                                                                 "pick": "permission_mode"})
+    assert code == 400 and "no mode" in got["error"]
+    assert store.get_session(sid)["permission_mode"] is None
+
+
+def test_a_codex_chat_reads_and_enforces_its_projects_git_level(monkeypatch, tmp_path):
+    # The GIT row and the turn's hooks resolve the same level: the project's, as for Claude.
+    from bridge import gitlevel
+    from bridge.dashboard import server as dash
+    sid = _session()
+    gitlevel.put("project", "/codex-run", "push")
+    try:
+        h = dash.Handler.__new__(dash.Handler)
+        h.headers, h._t0, box = {}, None, {}
+        h._json = lambda obj, code=200: box.update(obj=obj, code=code)
+        h._get_api("/local/git-level", {"session": [sid]})
+        assert (box["obj"]["level"], box["obj"]["source"], box["obj"]["project_key"]) == ("push", "project", "/codex-run")
+        assert _start(monkeypatch, sid, {}).exited.wait(15)
+        env = json.loads((tmp_path / "log.jsonl.env").read_text())
+        assert (env["MYSTICAL_GIT_SESSION"], env["MYSTICAL_GIT_PROJECT"]) == (sid, "/codex-run")
+        assert gitlevel.resolve(env["MYSTICAL_GIT_SESSION"], env["MYSTICAL_GIT_PROJECT"]) == ("push", "project")
+    finally:
+        gitlevel.put("project", "/codex-run", None)

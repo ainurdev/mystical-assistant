@@ -2,7 +2,7 @@
 // The picker's Opus reset (docs/superpowers/specs/session-run-settings-design.md):
 // a stored claude-fable-5-1 snapped to Opus on every reload because the snap ran
 // against the pre-load alias FALLBACK. And runPicks: which picks a session shows.
-import { familyOf, runPicks, snapModel } from "./models.ts";
+import { agentModeRow, familyOf, runPicks, snapModel } from "./models.ts";
 
 const ok = (cond: boolean, what: string) => {
   if (!cond) throw new Error(`FAIL: ${what}`);
@@ -82,4 +82,14 @@ const seed = runPicks({ model: null, permission_mode: "bypassPermissions", effor
   { model: "claude-fable-5-1", mode: "plan", effort: "max" });
 ok(seed.model === "claude-fable-5-1" && seed.perm === "plan" && seed.effort === "max",
   "a session bound before its first turn starts from the profile, not what it was created with");
+// A Codex chat's mode row: Mystical's four modes, the chat's own (or the provider's default).
+const provs = [{ id: "claude" }, { id: "kimi" }, { id: "codex", default_mode: "auto", modes: [
+  { value: "read-only", name: "Read only" }, { value: "ask", name: "Ask first" }, { value: "auto", name: "Auto" },
+  { value: "full-access", name: "Full access" }] }];
+const cm = agentModeRow(provs, "codex", "ask");
+ok(cm !== null && cm.value === "ask" && cm.options.map((o) => o.id).join() === "read-only,ask,auto,full-access",
+  "a Codex chat offers Mystical's four modes and shows its own");
+ok(agentModeRow(provs, "codex", null)?.value === "auto", "no pick: the provider's default");
+ok(agentModeRow(provs, "kimi", "plan") === null && agentModeRow(provs, "claude", "auto") === null,
+  "Kimi advertises its own modes and Claude has PERMS: no row from here");
 console.log("models.check: all ok");

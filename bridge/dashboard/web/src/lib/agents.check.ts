@@ -3,7 +3,7 @@
 // from the agent's own options — never Claude's lists or this device's Claude
 // picks, which the bridge would refuse on an agent turn.
 import type { AcpAgentsInfo } from "../api.ts";
-import { agentLabel, agentPickers, agentUsageLine, NO_PICKS, runtimeBadge, sendPicks, setAgentLabels, setMachineNames } from "./agents.ts";
+import { agentLabel, agentPickers, agentUsageLine, effortRows, NO_PICKS, runtimeBadge, sendPicks, setAgentLabels, setMachineNames } from "./agents.ts";
 import { runPicks } from "../models.ts";
 
 const ok = (cond: boolean, what: string) => {
@@ -69,7 +69,6 @@ ok(!sendPicks("opencode", "codex"), "nor one agent's ids to another");
 ok(!sendPicks("codex", "codex", true), "a session minted for this prompt on an agent runs on its profile's");
 ok(sendPicks("claude", undefined, true), "a fresh Claude session still gets this device's picks");
 ok(!sendPicks("codex", undefined, true), "the create-then-send path: an agent-default new session gets no Claude model");
-console.log("agents.check: all ok");
 
 // --- Codex: efforts per model, and the usage line ------------------------------
 const cx: AcpAgentsInfo = { presets: [], accounts: [], options: { "codex|": {
@@ -82,7 +81,22 @@ const cx: AcpAgentsInfo = { presets: [], accounts: [], options: { "codex|": {
   usage: { five_hour: { percent: 42 }, seven_day: { percent: 3 } },
 } } } as never;
 eq(agentPickers("codex", "", cx, "gpt-6-luna")!.effort?.map((r) => r.id), ["", "low"], "a model's own efforts only");
-eq(agentPickers("codex", "", cx)!.effort?.[0].label, "AGENT DEFAULT · High", "no pick: the default model's default effort");
+{
+  const e = agentPickers("codex", "", cx)!.effort!;
+  eq([e[0].label, (e[0] as { title?: string }).title], ["Default", "the model's default: High"],
+    "one default row, its level in the title, not named twice");
+  eq(e.slice(1).map((r) => r.label), ["Low", "High", "Ultra"], "then the levels");
+}
+eq(effortRows([{ value: "xhigh", name: "xhigh" }])!.map((r) => r.label), ["Default", "XHigh"],
+  "a raw id reads in Claude's spelling");
+// Codex's modes are Mystical's (bridge/providers.mode_rows): real modes, no AGENT DEFAULT row.
+const cxModes = { ...cx, presets: [{ id: "codex", label: "Codex", modes: [
+  { value: "read-only", name: "Read only" }, { value: "ask", name: "Ask first" }, { value: "auto", name: "Auto" },
+  { value: "full-access", name: "Full access" }], default_mode: "auto" }] } as never;
+eq(agentPickers("codex", "", cxModes)!.mode?.map((r) => r.id), ["read-only", "ask", "auto", "full-access"],
+  "a provider with Mystical's modes offers exactly them");
+eq(agentPickers("codex", "", cx)!.mode?.[0].id, "", "an agent advertising its own keeps AGENT DEFAULT first");
 eq(agentPickers("codex", "", cx, "gpt-6.3-astra")!.effort?.length, 4, "the top model keeps every effort");
 eq(agentUsageLine(cx, "codex"), "5h 42% · week 3%", "the usage line reads both windows");
 eq(agentUsageLine(info, "codex"), null, "no usage reported: no line");
+console.log("agents.check: all ok");

@@ -1425,6 +1425,10 @@ export interface AcpPreset {
   can_login?: boolean; // its device-code sign-in runs from Settings (acpLogin); older bridges omit it
   /** A pinned npx package being fetched at boot: null = nothing to fetch. */
   fetch?: { state: "running" | "ok" | "error"; error?: string } | null;
+  /** The modes Mystical defines for it (Codex: approval + sandbox pairs) and the one a chat
+   *  with no pick runs; absent for an agent that advertises its own (bridge/providers.mode_rows). */
+  modes?: AcpOption[];
+  default_mode?: string | null;
 }
 /** An agent account. `key` arrives masked ("sk-…abcd"); the raw key never
  *  comes back from the bridge. */
