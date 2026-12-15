@@ -7,8 +7,10 @@ user-invocable: true
 # Shipping a change to the running bridge
 
 **Committed is not live.** The bridge process holds the code it was launched
-with. Python edits need a restart; web edits need a rebuild *and* a restart to
-be served. A user testing "your fix" against the old process is the single most
+with. Python edits need a restart. Web edits need only a rebuild and a page
+reload: the dashboard, Mini App and landing servers read `dist/` on every request
+(`index.html` no-cache, `/assets/*` immutable), so a new build is served at once.
+Don't restart for a web-only change; a restart interrupts every running turn. A user testing "your fix" against the old process is the single most
 expensive failure mode in this repo — it looks like the fix didn't work.
 
 ## Usually: the user goes live, not you
@@ -16,8 +18,9 @@ expensive failure mode in this repo — it looks like the fix didn't work.
 The dashboard's right rail shows **⟳ above the changelog** whenever this checkout holds
 code that isn't running: a web app built before its latest change, or a bridge launched
 before its latest Python (`GET /local/live`, `bridge/selfupdate.py live()`). Its card
-rebuilds what's behind and restarts the bridge (REBUILD & RESTART), or waits for the
-running turns to end (AFTER N TURNS).
+rebuilds what's behind. Only when Python is behind does it also restart the bridge
+(REBUILD & RESTART), or wait for the running turns to end (AFTER N TURNS); a
+web-only change just rebuilds and reloads the page.
 
 Which commit is running, for when a fix seems not to work (the process start time can't
 tell you: a restart re-execs in place):
@@ -33,7 +36,7 @@ curl -s -H "X-Dash-Token: $TOK" -H "Origin: http://127.0.0.1:8790" http://127.0.
 So once your change is merged on master and the suite is green, **don't ask when to ship
 and don't build or restart anything yourself.** End your reply by saying it's on master and
 the user can press ⟳ on the right rail to go live, and name what that does (rebuilds the
-dashboard, restarts the bridge). Use the paths below only when the user asks you to ship
+web apps, and restarts the bridge only if Python changed). Use the paths below only when the user asks you to ship
 it yourself, or isn't on the dashboard (a Telegram-origin session).
 
 ## Before you touch anything: who is supervising?
@@ -156,6 +159,7 @@ For frontend changes, look at the pixels — see the **bridge-eyes** skill.
 2. Commit.
 3. Merged on master: tell the user to press ⟳ (above). Only when shipping it yourself:
 4. `mystical build` if any `web/` or `site/` source changed.
-5. Restart via the transient unit above; warn the user first.
+5. Python changed: restart via the transient unit above; warn the user first.
+   Web-only change: no restart. Reload the page (the user's, or your headless one).
 6. After the session resumes: `mystical status` + one real check that the new
    behaviour is present.
