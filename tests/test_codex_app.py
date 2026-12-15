@@ -106,6 +106,24 @@ def test_thread_and_turn_carry_the_mode_model_effort_mcp_and_instructions(tmp_pa
     assert turn["input"][0]["text"] == "hello"
 
 
+def test_no_model_picked_runs_model_lists_default_not_config_tomls(tmp_path):
+    """A chat switched to Codex with no model set: config.toml's model can be one the
+    catalogue dropped (gpt-5.5, live 2026-12-15), so the turn names model/list's default."""
+    job, log = _run(tmp_path, {"models": [
+        {"id": "a", "model": "gpt-a", "displayName": "A", "hidden": False, "isDefault": False,
+         "supportedReasoningEfforts": [], "defaultReasoningEffort": "medium"},
+        {"id": "b", "model": "gpt-b", "displayName": "B", "hidden": False, "isDefault": True,
+         "supportedReasoningEfforts": [], "defaultReasoningEffort": "medium"}]})
+    assert job.status == "done"
+    assert _by(log, "thread/start")[0]["params"]["model"] == "gpt-b"
+    assert _by(log, "turn/start")[0]["params"]["model"] == "gpt-b"
+
+
+def test_a_picked_model_skips_the_catalogue_when_nothing_caches_it(tmp_path):
+    job, log = _run(tmp_path, {}, opts={"model": "gpt-6.3-astra"})
+    assert not _by(log, "model/list") and _by(log, "turn/start")[0]["params"]["model"] == "gpt-6.3-astra"
+
+
 def test_each_mode_is_a_real_policy_pair(tmp_path):
     want = {"read-only": ("on-request", "read-only"), "ask": ("untrusted", "workspace-write"),
             "auto": ("on-request", "workspace-write"), "full-access": ("never", "danger-full-access"),

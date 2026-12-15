@@ -637,19 +637,27 @@ def run_turn(job, *, argv, env, cwd, label, login_hint, text, agent_session_id, 
         if on_spawn:
             on_spawn(conn)
         _hello(conn, env, label, login_hint)
-        if cache:
-            try:
-                o, extra = options_from(_models(conn))
+        # No model picked: model/list's default, never config.toml's `model`, which goes
+        # stale when a model leaves the catalogue (gpt-5.5, 2026-12-15: a chat switched to
+        # Codex failed its first turn on it). The picker's AGENT DEFAULT names this one too.
+        model = opts.get("model")
+        try:
+            listed = _models(conn) if (cache or not model) else []
+            if cache:
+                o, extra = options_from(listed)
                 cache(o, None, None, extra=extra)
-            except Exception as e:  # noqa: BLE001 - a picker cache never fails a turn
-                print(f"[codex] options cache: {e!r}", file=sys.stderr)
+            if not model:
+                d = next((m for m in listed if m.get("isDefault")), listed[0] if listed else None)
+                model = d and (d.get("model") or d.get("id"))
+        except Exception as e:  # noqa: BLE001 - a picker cache never fails a turn
+            print(f"[codex] model list: {e!r}", file=sys.stderr)
         config = {"mcp_servers": mcp_config(mcp_servers)} if mcp_servers else {}
         if pol["sandbox"] == "workspace-write":
             config["sandbox_workspace_write"] = {"network_access": True,
                                                  **({"writable_roots": list(writable)} if writable else {})}
         if opts.get("effort"):
             config["model_reasoning_effort"] = opts["effort"]
-        params = {"cwd": cwd, **pol, **({"model": opts["model"]} if opts.get("model") else {}),
+        params = {"cwd": cwd, **pol, **({"model": model} if model else {}),
                   **({"config": config} if config else {})}
         sid, fresh = _open(conn, turn, job, cwd, agent_session_id, on_session, params, instructions)
         turn.sid = job.agent_session_id = sid
@@ -669,8 +677,8 @@ def run_turn(job, *, argv, env, cwd, label, login_hint, text, agent_session_id, 
             return _end(job, turn, turn.status)
         start = {"threadId": sid, "input": _input(text, images), "approvalPolicy": pol["approvalPolicy"],
                  "sandboxPolicy": _sandbox_policy(pol["sandbox"], writable)}
-        if opts.get("model"):
-            start["model"] = opts["model"]
+        if model:
+            start["model"] = model
         if opts.get("effort"):
             start["effort"] = opts["effort"]
         res = conn.request("turn/start", start, 120)
