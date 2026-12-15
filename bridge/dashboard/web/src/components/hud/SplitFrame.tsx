@@ -25,6 +25,7 @@
  * Pointer events throughout (WebKitGTK carries no HTML5 drag and drop). */
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { middleClose } from "../../lib/middleclose";
 import { hit, type BarAt, type PaneAt, type Rect, type Side } from "../../lib/splits";
 
 export type PaneLabel = { name: string; icon: ReactNode; hint?: string };
@@ -159,7 +160,7 @@ export function SplitFrame({ panes, bars, focus, labelOf, preview, onFocus, onCl
                     <div key={id} className="sp-tab" role="tab" aria-selected={id === p.id} data-on={id === p.id || undefined}
                       title={`${t.hint ?? t.name}\nDrag to move`}
                       onPointerDown={(e) => { e.stopPropagation(); startPane(e, id); }}
-                      onAuxClick={(e) => { if (e.button === 1) { e.stopPropagation(); onClose(id); } }}>
+                      {...middleClose(() => onClose(id))}>
                       <span className="sp-ic" aria-hidden>{t.icon}</span>
                       <span className="sp-name">{t.name}</span>
                       <button type="button" className="sp-x" title="Close this tab" aria-label={`Close ${t.name}`}

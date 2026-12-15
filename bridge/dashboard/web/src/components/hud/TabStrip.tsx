@@ -12,6 +12,7 @@ import { modelName } from "../../models";
 import { keyAttrs, SHORTCUTS } from "../../lib/shortcuts";
 import { projectName } from "../../lib/surfaces";
 import { ProjectTile } from "../ui/ProjectTile";
+import { middleClose } from "../../lib/middleclose";
 import { ModeIcon } from "../ui/ModeIcon";
 import { PERMS } from "../Composer";
 
@@ -199,8 +200,8 @@ export function TabStrip({ tabs, open, briefOf, viewOf, picksOf, onShow, onClose
               tabIndex={on ? 0 : -1} data-drag={drop?.id === tab.session || undefined} data-drop={mark || undefined}
               {...dragAttrs(tab.session)}
               onClick={() => { if (!swallow()) onShow(tab.session); }}
-              // A middle-click closes, as in a browser (the strip stops its paste, above).
-              onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(tab.session); } }}
+              // A middle-click closes, as in a browser, without pasting (lib/middleclose).
+              {...middleClose(() => onClose(tab.session))}
               onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onShow(tab.session); } }}>
               {/* Its own element, not the tab's ::after: Joined's open tab wears both pseudos as its feet. */}
               {mark && <i className="mtab-drop" data-at={mark} aria-hidden />}

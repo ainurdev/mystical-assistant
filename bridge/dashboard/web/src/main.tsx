@@ -30,10 +30,14 @@ import { router } from "./router";
 import { watchStill } from "./lib/still";
 import { queryClient } from "./lib/queries";
 import { markStartup } from "./lib/reports";
+import { guardPaste } from "./lib/middleclose";
 
 markStartup("script loaded", false);   // every static import above has run
 
 watchStill();
+// A paste just after a middle-click closed a tab is the click's primary-selection
+// paste landing on whatever slid under the pointer: dropped (lib/middleclose).
+guardPaste(window);
 
 // React's root callbacks: render errors, route errors (the router's error screen
 // is a boundary) included. React's own console line is kept.

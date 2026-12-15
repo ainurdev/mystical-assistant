@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import { middleClose } from "../../lib/middleclose";
 import {
   AlignLeft, ChevronLeft, ChevronRight, ChevronsDownUp, Eye, FilePlus, Files, FolderPlus, GitCompare,
   ListTree, Pencil, RefreshCw, Save, Search, Waypoints,
@@ -1578,7 +1579,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
                 const name = labels[ti];
                 return (
                   <div key={p} title={p} {...hp(`tab:${p}`)} onDoubleClick={() => openTab(p)} onContextMenu={(e) => onRowCtx(e, p, false)}
-                    onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); void closeTab(p); } }}
+                    {...middleClose(() => void closeTab(p))}
                     style={{ display: "flex", alignItems: "center", gap: 6, flex: "none", maxWidth: 190, padding: "5px 8px 5px 10px", cursor: "pointer", borderRight: "1px solid color-mix(in srgb, var(--acc) 10%, transparent)", borderTop: `2px solid ${on ? "var(--acc)" : "transparent"}`, background: on ? "color-mix(in srgb, var(--panel3) 70%, transparent)" : hov === `tab:${p}` ? "color-mix(in srgb, var(--acc) 6%, transparent)" : "transparent" }}>
                     <span onClick={() => { setOpen(p); setMapOpen(false); }} style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                       <FileIcon name={name} size={14} />
