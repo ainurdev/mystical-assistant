@@ -89,7 +89,7 @@ def _gemini() -> dict:
 
 def _codex() -> dict:
     try:
-        with open(os.path.expanduser("~/.codex/config.toml"), "rb") as f:
+        with open(os.path.join(os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex"), "config.toml"), "rb") as f:
             return tomllib.load(f).get("mcp_servers") or {}
     except (OSError, tomllib.TOMLDecodeError):
         return {}

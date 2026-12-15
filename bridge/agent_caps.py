@@ -22,6 +22,13 @@ Every value here is something measured or read, not hoped for:
   block  Whether an MCP tool call may wait on a person. Claude's may; an agent's
          may not (above).
   system_prompt  Whether the bridge's instructions can go outside the conversation.
+         Codex: developerInstructions on thread/start (codex app-server 0.177).
+  native_ask, bg_tasks  AskUserQuestion is native (no gateway ask_user); it has
+         background shell tasks the bridge waits on. Both Claude's alone.
+
+Codex over `codex app-server` (2026-12-15, 0.177.4): steer "native" (turn/steer
+folds a message into the running turn), block True (the gateway's
+tool_timeout_sec is set per run, so a card can hold the call).
 
 A preset nobody has measured gets the conservative row (AGENT): what ACP v1
 promises and no more.
@@ -29,17 +36,14 @@ promises and no more.
 Stdlib only; nothing here may raise into a turn.
 """
 
-from bridge import experimental
+from bridge import experimental, providers
 
 CLAUDE = "claude"
 
-_CLAUDE = {"steer": "native", "ask": "native", "block": True, "system_prompt": True,
-           "subagents": "detailed", "usage": True, "compact": True, "tools_switch": True,
-           "goals": True, "duplicate": True, "skills_prefix": "/"}
-AGENT = {"steer": "soft", "ask": "gateway", "block": False, "system_prompt": False,
-         "subagents": "opaque", "usage": False, "compact": False, "tools_switch": False,
-         "goals": True, "duplicate": False, "skills_prefix": "/"}
-_OVERRIDES = {"kimi": {"skills_prefix": "/skill:"}}
+# The rows themselves live in bridge/providers.py, one per provider; AGENT is the
+# floor an unmeasured preset gets. native_ask/bg_tasks split what system_prompt used
+# to stand for in the gateway (see providers' docstring).
+AGENT = providers.AGENT_CAPS
 
 # Tokens of history a provider's new session can take. Kimi's and the others'
 # real windows aren't reported at session/new, so a known model name decides and
@@ -52,9 +56,7 @@ WINDOW_SHARE = 0.7
 
 def caps(agent: "str | None") -> dict:
     """The capability row for an agent id ("claude" or a preset id)."""
-    if not agent or agent == CLAUDE:
-        return dict(_CLAUDE)
-    return {**AGENT, **_OVERRIDES.get(agent, {})}
+    return providers.caps(agent)
 
 
 def window(model: "str | None") -> int:

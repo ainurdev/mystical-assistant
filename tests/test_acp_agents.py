@@ -118,8 +118,10 @@ def test_a_key_account_gets_its_own_home_and_loses_it_on_delete():
         a = acp_agents.add_account(agent, "k", "key", key="sk-abcdefghijklmnop")
         home = acp_agents.env_for(acp_agents.preset(agent), a["id"])[var]
         assert home == acp_agents.home_dir(a["id"]) and os.path.isdir(home)
-        assert acp_agents.auth_method(acp_agents.preset(agent), a["id"]) in ("api-key",
-                                                                             "gemini-api-key")
+        # Gemini signs a key in over ACP's authenticate; Codex over app-server's own
+        # account/login/start, with the key in its env (bridge/codex_app.py _hello).
+        assert acp_agents.auth_method(acp_agents.preset(agent), a["id"]) == (None if agent == "codex" else "gemini-api-key")
+        assert agent != "codex" or acp_agents.env_for(acp_agents.preset(agent), a["id"])["OPENAI_API_KEY"] == "sk-abcdefghijklmnop"
         acp_agents.remove_account(a["id"])
         assert not os.path.exists(home)
     h = acp_agents.add_account("codex", "alt", "home")
@@ -168,3 +170,27 @@ def test_signed_in_follows_what_the_last_test_or_turn_saw():
 def test_the_unstable_models_field_fills_the_model_list():
     got = acp_agents._shape([], None, {"availableModels": [{"modelId": "gpt-x", "name": "GPT X"}]})
     assert got["model"] == [{"value": "gpt-x", "name": "GPT X"}]
+
+
+def test_an_agents_own_usage_reading_is_kept_beside_its_options():
+    acp_agents.remember_options("codex", "", [], None)
+    acp_agents.note_usage("codex", "", {"primary": {"usedPercent": 41.6, "windowDurationMins": 300, "resetsAt": 17},
+                                        "secondary": {"usedPercent": 3, "windowDurationMins": 10080, "resetsAt": 99},
+                                        "planType": "team"})
+    u = acp_agents.usage_of("codex", "")
+    assert u["five_hour"] == {"percent": 42, "resets_at": 17, "window_mins": 300}
+    assert u["seven_day"]["percent"] == 3 and u["plan"] == "team"
+    acp_agents.remember_options("codex", "", [], None)            # a later turn's options keep it
+    assert acp_agents.usage_of("codex", "")["five_hour"]["percent"] == 42
+    assert acp_agents.usage_of("kimi", "") is None
+
+
+def test_codex_runs_the_installed_cli_and_refuses_one_too_old(monkeypatch):
+    from bridge import codex_app, config
+    p = acp_agents.preset("codex")
+    assert p["cmd"] == ["codex", "app-server"] and p["login_cmd"] == ["codex", "login", "--device-auth"]
+    monkeypatch.setattr(acp_agents, "_resolve", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(codex_app, "version_of", lambda exe: (0, 160, 1))
+    assert "older than" in acp_agents.run_problem(p, None, config.DASH_CHAT_ID, None)
+    monkeypatch.setattr(codex_app, "version_of", lambda exe: (0, 177, 4))
+    assert acp_agents.run_problem(p, None, config.DASH_CHAT_ID, None) is None

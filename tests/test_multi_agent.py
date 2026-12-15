@@ -1329,3 +1329,144 @@ def test_a_shared_chat_carries_its_helpers(tmp_path, on):
     packed = team.pack_session(s["id"], pictures=False)
     doc = json.loads(gzip.decompress(packed["payload"]))
     assert any("[helper: rev] review it" == t.get("prompt") for t in doc["turns"])
+
+
+
+# Each list as it was at 32e09e87, before bridge/providers.py: moving the provider facts
+# into one table must not change what Claude or an ACP agent (Kimi's row) is offered.
+GOLDEN_TOOLS = {
+    "claude": [
+        "background_wait",
+        "become_butler",
+        "browser",
+        "call_tool",
+        "chat_plan",
+        "delegate",
+        "discard_helper_changes",
+        "drive_page",
+        "find_tools",
+        "list_agents",
+        "merge_helper_changes",
+        "offer_review",
+        "open_site",
+        "read_channel",
+        "review_helper_changes",
+        "run_checks",
+        "send_message",
+        "show_data",
+        "show_design",
+        "show_diff",
+        "show_image",
+        "spin_off",
+        "spinoff_status",
+        "work_list"
+    ],
+    "kimi": [
+        "ask_user",
+        "browser",
+        "call_tool",
+        "chat_plan",
+        "create_goal",
+        "delegate",
+        "discard_helper_changes",
+        "drive_page",
+        "find_tools",
+        "get_goal",
+        "list_agents",
+        "merge_helper_changes",
+        "offer_review",
+        "open_site",
+        "read_channel",
+        "review_helper_changes",
+        "run_checks",
+        "run_project",
+        "send_message",
+        "show_data",
+        "show_design",
+        "show_diff",
+        "show_image",
+        "spin_off",
+        "spinoff_status",
+        "update_goal",
+        "work_list"
+    ],
+    "kimi_helper": [
+        "ask_user",
+        "browser",
+        "call_tool",
+        "drive_page",
+        "find_tools",
+        "list_agents",
+        "offer_review",
+        "open_site",
+        "read_channel",
+        "run_checks",
+        "run_project",
+        "send_message",
+        "show_data",
+        "show_design",
+        "show_diff",
+        "show_image"
+    ],
+    "claude_extras": [
+        "compare_images",
+        "critique_design",
+        "design_context",
+        "doc_page",
+        "docs_outline",
+        "grab_style",
+        "inspect_ui",
+        "message_chat",
+        "notify_me",
+        "read_chat",
+        "read_docs",
+        "request_secret",
+        "search_chats",
+        "server_logs",
+        "show_report",
+        "usage_left",
+        "wait_for"
+    ],
+    "kimi_extras": [
+        "compare_images",
+        "critique_design",
+        "design_context",
+        "doc_page",
+        "docs_outline",
+        "grab_style",
+        "inspect_ui",
+        "message_chat",
+        "notify_me",
+        "read_chat",
+        "read_docs",
+        "record",
+        "request_secret",
+        "screenshot",
+        "search_chats",
+        "server_logs",
+        "show_report",
+        "usage_left",
+        "wait_for",
+        "wait_for_session"
+    ]
+}
+
+
+def test_tool_lists_are_unchanged_for_claude_and_acp_agents(tmp_path, on):
+    chat = _session(tmp_path, agent="fake")
+    got = {"claude": gateway.tool_names(_session(tmp_path, agent=None)),
+           "kimi": gateway.tool_names(_session(tmp_path, agent="fake")),
+           "kimi_helper": gateway.tool_names({**_session(tmp_path, agent="fake"), "parent_session": chat["id"]}),
+           "claude_extras": {t["name"] for t in gateway._extras(_session(tmp_path, agent=None))},  # noqa: SLF001
+           "kimi_extras": {t["name"] for t in gateway._extras(_session(tmp_path, agent="fake"))}}  # noqa: SLF001
+    assert {k: sorted(v) for k, v in got.items()} == GOLDEN_TOOLS
+
+
+def test_codex_gets_an_agents_tools_and_can_become_a_butler(tmp_path, on, monkeypatch):
+    monkeypatch.setattr(acp_agents, "PRESETS", (*acp_agents.PRESETS, {**acp_agents.PRESETS[0], "id": "codex"}))
+    names = gateway.tool_names(_session(tmp_path, agent="codex"))
+    # What Claude has natively, an agent gets from Mystical; Codex has no background tasks
+    # for the bridge to wait on, and its instructions sit outside the chat, so it may elevate.
+    assert names == (set(GOLDEN_TOOLS["kimi"]) | {"become_butler"})
+    extras = {t["name"] for t in gateway._extras(_session(tmp_path, agent="codex"))}  # noqa: SLF001
+    assert extras == set(GOLDEN_TOOLS["kimi_extras"])

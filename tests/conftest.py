@@ -64,6 +64,9 @@ os.environ["MCP_OAUTH_FILE"] = os.path.join(tempfile.mkdtemp(), "mcp-oauth.json"
 os.environ["TOOL_POLICY_FILE"] = os.path.join(tempfile.mkdtemp(), "tool-policy.json")
 os.environ["GIT_LEVEL_FILE"] = os.path.join(tempfile.mkdtemp(), "git-level.json")
 os.environ["RULES_FILE"] = os.path.join(tempfile.mkdtemp(), "rules.json")
+# Codex's home (its hooks.json and config.toml, read by hooks_config and codex_hooks):
+# never the real ~/.codex, whose hooks and trust entries a test must not read or write.
+os.environ["CODEX_HOME"] = tempfile.mkdtemp()
 # Backstop: a regression once reached the real `claude` binary during a test
 # run, against the developer's live login, and refreshed
 # ~/.claude/.credentials.json twice. Pin an absolute path that cannot exist:

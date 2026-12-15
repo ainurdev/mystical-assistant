@@ -40,6 +40,11 @@ NOOPEN = os.path.expanduser("~/.mystical/agent-noopen")
 
 _URL = re.compile(r"https?://\S+")
 _CODE = re.compile(r"enter code:\s*(\S+)", re.I)
+# Codex 0.177 prints "2. Enter this one-time code (expires in 15 minutes)", then the
+# code alone on the next line, all of it in colour.
+_CODE_NEXT = re.compile(r"one-time code", re.I)
+_CODE_ALONE = re.compile(r"^\s*([A-Z0-9]{4,}-[A-Z0-9]{4,})\s*$")
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 _lock = threading.Lock()
 _start_lock = threading.Lock()   # check-then-spawn: two quick LOG IN clicks start one CLI
@@ -133,14 +138,18 @@ class _Login:
             pass
 
     def _read(self) -> None:
+        code_next = False
         for raw in self.proc.stdout:
-            line = raw.decode("utf-8", "replace").rstrip()
+            line = _ANSI.sub("", raw.decode("utf-8", "replace")).rstrip()
             self.lines.append(line)
             with _lock:
                 if not self.url and (m := _URL.search(line)):
                     self.url = m.group(0)
                 if not self.code and (m := _CODE.search(line)):
                     self.code = m.group(1)
+                elif not self.code and code_next and (m := _CODE_ALONE.match(line)):
+                    self.code = m.group(1)
+                code_next = code_next or bool(_CODE_NEXT.search(line))
                 if self.url and self.state == "starting":
                     self.state = "waiting"
         rc = self.proc.wait()

@@ -10,6 +10,8 @@ are logged, and show in the transcript when they fire. Each agent only gets a th
 
   - Claude: per run through --settings, as the push check and ask check already are, so no
     file of yours changes and a terminal `claude` is untouched.
+  - Codex: per run too, on its command line (bridge/codex_hooks.py), trusted once in its
+    config through its own writer, since Codex runs no hook it wasn't told to trust.
   - Kimi Code: hooks live only in the user-level config.toml. One managed block there runs the
     dispatcher, and it does nothing unless a Mystical run set its token, so a terminal
     `kimi` behaves as before. It's written only once a rule that needs it is on, and
@@ -52,7 +54,9 @@ _TEST_CMD = re.compile(r"\b(pytest|unittest|tox|nox|npm\s+(run\s+)?test|yarn\s+t
                        r"\.(sh|py)\s+(test|tests|check)\b|(^|[\s;&|(])(\./)?(bin|scripts?)/(test|check)\b", re.I)
 _SECRET_OUT = re.compile(r"(sk-ant-[A-Za-z0-9_.-]+|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|"
                          r"xox[abposr]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
-BOTH, CLAUDE_ONLY = ("claude", "kimi"), ("claude",)
+# Who a rule reaches. Codex takes its hooks per run (bridge/codex_hooks.py); an event it
+# doesn't run (PostToolUseFailure) is simply never sent to it.
+BOTH, CLAUDE_ONLY = ("claude", "kimi", "codex"), ("claude",)
 _CODE_EDIT = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 
 # id, group, what the page says, on by default, which agents, hook events it needs.
@@ -374,6 +378,11 @@ def _events_on(agent: str, project: "str | None", session: "dict | None") -> lis
         if agent in r["agents"] and state_of(r["id"], project, session)["on"]:
             out += [e for e in r["events"] if e not in out]
     return out
+
+
+def events_on(agent: str, project: "str | None", session: "dict | None") -> list:
+    """The hook events a rule here is on for, for this agent."""
+    return _events_on(agent, project, session)
 
 
 def dispatcher_command(event: str) -> str:

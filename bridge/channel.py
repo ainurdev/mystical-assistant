@@ -60,7 +60,7 @@ import threading
 import time
 import uuid
 
-from bridge import config, experimental, flowbranch, git, handoff, profiles, prompt_pack, store
+from bridge import config, experimental, flowbranch, git, handoff, profiles, prompt_pack, providers, store
 
 MAIN = "main"
 USER = "you"
@@ -79,10 +79,11 @@ _ASKED = re.compile(
 _lock = threading.RLock()
 
 # Mode ranks: narrow by number, then say it in the target's own words.
+# A mode's rank, in any provider's words; each provider's ladder (bridge/providers.py)
+# says the rank back in its own. Codex's ids rank like Claude's analogues.
 _RANK = {"plan": 0, "default": 1, "acceptEdits": 2, "auto": 3, "dontAsk": 3,
-         "bypassPermissions": 4, "yolo": 4}
-_MODE_AT = {"claude": {0: "plan", 1: "default", 2: "acceptEdits", 3: "auto", 4: "bypassPermissions"},
-            "kimi": {0: "plan", 1: "default", 2: "default", 3: "auto", 4: "yolo"}}
+         "bypassPermissions": 4, "yolo": 4,
+         "read-only": 0, "ask": 1, "full-access": 4}
 
 
 # ------- settings ----------------------------------------------------------
@@ -228,7 +229,7 @@ def _load_problem(chat: dict, agent: str, account: str, adding: int = 1) -> "str
 
 def _helper_mode(chat: dict, agent: str, wanted: "str | None", write: bool) -> str:
     """The helper's permission mode: never above its chat's."""
-    table = _MODE_AT.get(agent, {0: "plan", 1: "default", 2: "default", 3: "default", 4: "default"})
+    table = providers.ladder(agent)
     if not write:
         return table[0]
     chat_mode = profiles.brief(chat).get("permission_mode") or "default"

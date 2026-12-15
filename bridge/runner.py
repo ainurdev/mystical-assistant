@@ -1571,8 +1571,20 @@ class AcpJob(Job):
         threading.Thread(target=notify_awaiting, daemon=True,
                          args=(self.chat_id, self.store_session_id, kind)).start()
 
+    @property
+    def caps(self) -> dict:
+        from bridge import providers
+        rt = self.runtime or ""
+        return providers.caps(rt.split(":", 1)[1] if rt.startswith("acp:") else None)
+
+    @property
+    def driver(self):
+        """The module running this turn: bridge/acp or bridge/codex_app (bridge/providers.py)."""
+        from bridge import providers
+        return providers.driver_of(self)
+
     def interrupt(self):
-        return acp.cancel(self, INTERRUPT_GRACE)
+        return self.driver.cancel(self, INTERRUPT_GRACE)
 
     # ACP's permission answer is allow/deny only: a deny's note can't ride it.
     takes_notes = False
@@ -1587,10 +1599,20 @@ class AcpJob(Job):
             with self._lock:
                 self.pending = [p for p in self.pending if p.get("request_id") != request_id]
             return True
-        return acp.answer(self, request_id, behavior == "allow")
+        return self.driver.answer(self, request_id, behavior == "allow",
+                                  scope=_card_scope(answers))
 
     def set_run_settings(self, model=None, permission_mode=None):
-        return acp.set_options(self, model=model, mode=permission_mode)
+        return self.driver.set_options(self, model=model, mode=permission_mode)
+
+
+def _card_scope(answers) -> str:
+    """How far a permission card's Allow reaches ("", "turn" or "chat"): the answers'
+    `scope` header, the shape every client sends (api.ts scopeAnswer)."""
+    for a in answers or []:
+        if isinstance(a, dict) and a.get("header") == "scope":
+            return str(((a.get("labels") or [""])[0]))
+    return ""
 
 
 _jobs: dict[str, Job] = {}
@@ -1695,8 +1717,10 @@ def steer(session_id: str, text: str, image_paths: list[str] | None = None) -> b
     if node_run._JOB_CLS is not None and isinstance(job, node_run._JOB_CLS):
         # A turn on a paired node: the node's job takes it.
         return job.steer(text, list(image_paths or []))
-    if isinstance(job, AcpJob) and experimental.enabled():
-        if not acp.soft_steer(job, chat_images.note(text, job.cwd) + _with_images(text, image_paths)):
+    if isinstance(job, AcpJob) and (experimental.enabled() or job.caps.get("steer") == "native"):
+        # A native steer (Codex's turn/steer) needs no switch; ACP's soft one does.
+        if not job.driver.steer(job, chat_images.note(text, job.cwd) + _with_images(text, image_paths),
+                                list(image_paths or [])):
             return False
         job.add({"type": "steer", "text": text, "images": list(image_paths or [])})
         return True
@@ -3590,11 +3614,17 @@ def gateway_hook_env(job: Job) -> dict:
     return gateway.hook_env(job.gateway_token) if job.gateway_token else {}
 
 
-def _agent_extras(job: AcpJob, sess: dict, cwd: str, env: dict, prompt: str) -> "tuple[str, list]":
+def _agent_extras(job: AcpJob, sess: dict, cwd: str, env: dict, prompt: str,
+                  split: bool = False) -> "tuple":
     """With the EXPERIMENTAL switch on, what an agent turn gets beyond its prompt: the
     gateway, Mystical's instructions (when due), shared skills and the Rivendell push
     check. Returns (the prompt to send, MCP servers). Best-effort: on any failure the
-    turn still runs, with the same two notes it always had when it's a first turn."""
+    turn still runs, with the same two notes it always had when it's a first turn.
+
+    split: a provider whose instructions go outside the chat (caps system_prompt:
+    Codex's developerInstructions) gets (prompt, servers, pack): the pack apart, always,
+    and in the prompt too only when it's due again on a thread that already has one
+    (a resumed thread keeps the instructions it started with)."""
     from bridge import gateway, prompt_pack, pushgate, skill_share
     tools: set = set()
     servers: list = []
@@ -3619,6 +3649,14 @@ def _agent_extras(job: AcpJob, sess: dict, cwd: str, env: dict, prompt: str) -> 
         except Exception as e:  # noqa: BLE001 - the gate never blocks a turn
             print(f"[runner] push gate: {e!r}", file=sys.stderr)
     text = job.prefix + prompt
+    if split:
+        graph = "\n\n".join(p for p in (_graph_pack_for(job.chat_id, cwd), _dream_pack_for(job.chat_id, cwd)) if p)
+        pack = prompt_pack.agent_pack(sess, cwd, tools, graph=graph, rivendell=rivendell_on,
+                                      extra=(_MYSTICAL_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE))
+        if sess.get("agent_session_id") and prompt_pack.needs_pack(sess):
+            text = prompt_pack.wrap(pack, text)
+        prompt_pack.sent(sess["id"])
+        return text, servers, pack
     if prompt_pack.needs_pack(sess):
         graph = "\n\n".join(p for p in (_graph_pack_for(job.chat_id, cwd), _dream_pack_for(job.chat_id, cwd)) if p)
         text = prompt_pack.wrap(prompt_pack.agent_pack(sess, cwd, tools, graph=graph, rivendell=rivendell_on,
@@ -3659,9 +3697,10 @@ def _multi_agent_turn_end(job: Job) -> None:
 def _consume_acp(job: AcpJob, prompt: str, image_paths: list[str], cwd: str,
                  model: "str | None", effort: "str | None",
                  permission_mode: "str | None") -> None:
-    """Run this turn on its ACP agent. Preconditions (owner, install, account,
-    no Claude model) end it with the reason before anything starts: checked
-    here, in the turn, so every caller is covered (safety rule 6). Everything
+    """Run this turn on its agent, through its provider's driver (bridge/providers.py:
+    acp for Kimi, opencode and Gemini, codex_app for Codex). Preconditions (owner,
+    install, account, no Claude model) end it with the reason before anything starts:
+    checked here, in the turn, so every caller is covered (safety rule 6). Everything
     after (journaling, finish_turn, the slot) is _run_streaming's finally."""
     agent = job.runtime.split(":", 1)[1]
     p = acp_agents.preset(agent)
@@ -3673,12 +3712,19 @@ def _consume_acp(job: AcpJob, prompt: str, image_paths: list[str], cwd: str,
     _ensure_mystical(cwd)
     agent_sid = (sess or {}).get("agent_session_id")
     env = acp_agents.env_for(p, job.acp_account)
+    acct = job.acp_account or ""
+    on_session = lambda sid: job.store_session_id and (store.set_session_field(   # noqa: E731
+        job.store_session_id, "agent_session_id", sid),
+        experimental.enabled() and store.set_native_id(job.store_session_id, agent, acct, sid))
+    on_spawn = lambda conn: threading.Thread(target=_watchdog, args=(job, conn), daemon=True).start()  # noqa: E731
+    if job.driver is not acp:
+        return _consume_codex(job, p, sess, env, acct, prompt, image_paths, cwd, model, effort,
+                              permission_mode, agent_sid, on_session, on_spawn)
     text = (_with_images(prompt, image_paths) if agent_sid
             else _MYSTICAL_NOTE + "\n\n" + _PUSH_NOTE + "\n\n" + _with_images(prompt, image_paths))
     mcp_servers: list = []
     if experimental.enabled() and sess:
         text, mcp_servers = _agent_extras(job, sess, cwd, env, _with_images(prompt, image_paths))
-    acct = job.acp_account or ""
     acp.run_turn(
         job, argv=acp_agents.argv(p), env=env, cwd=cwd,
         label=p["label"], login_hint=acp_agents.login_hint(p, job.acp_account),
@@ -3686,14 +3732,99 @@ def _consume_acp(job: AcpJob, prompt: str, image_paths: list[str], cwd: str,
         text=text, mcp_servers=mcp_servers,
         agent_session_id=agent_sid,
         opts={"model": model, "permission_mode": permission_mode, "effort": effort},
-        on_spawn=lambda conn: threading.Thread(target=_watchdog, args=(job, conn),
-                                               daemon=True).start(),
+        on_spawn=on_spawn,
         # Never claude_session_id: Claude-only readers must not follow an agent's id.
-        on_session=lambda sid: job.store_session_id and (store.set_session_field(
-            job.store_session_id, "agent_session_id", sid),
-            experimental.enabled() and store.set_native_id(job.store_session_id, agent, acct, sid)),
+        on_session=on_session,
         cache=lambda opts, modes, models: acp_agents.remember_options(
             agent, job.acp_account, opts, modes, models))
+
+
+def _consume_codex(job: AcpJob, p: dict, sess: "dict | None", env: dict, acct: str, prompt: str,
+                   image_paths: list, cwd: str, model, effort, permission_mode, agent_sid,
+                   on_session, on_spawn) -> None:
+    """A Codex turn on `codex app-server` (bridge/codex_app.py). Beyond what an ACP turn
+    gets: Mystical's instructions as developerInstructions, the images as images, the git
+    level's live hook and the rules on its command line (bridge/codex_hooks.py), and its
+    rate limits into the account's meter. The git level (layers 1-2) holds whether or not
+    EXPERIMENTAL is on, as it does for Claude."""
+    from bridge import codex_app, codex_hooks, prompt_pack, pushgate
+    agent = p["id"]
+    if job.caps["block"] and not job.caps["native_ask"]:
+        # Its hooks read only a deny: ASK becomes a card the git hook waits on (gitlevel._card).
+        env["MYSTICAL_GIT_ASK"] = "card"
+    text, servers, pack = _with_images(prompt, image_paths), [], None
+    if experimental.enabled() and sess:
+        text, servers, pack = _agent_extras(job, sess, cwd, env, text, split=True)
+    else:
+        pack = "\n\n".join((_MYSTICAL_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE))
+        if job.store_session_id:
+            try:
+                env.update(pushgate.git_level_env(*(_git_level_of(job.store_session_id) or (None, None))))
+            except Exception as e:  # noqa: BLE001 - the gate never blocks a turn
+                print(f"[runner] git level: {e!r}", file=sys.stderr)
+    argv = acp_agents.argv(p)
+    hooks = {}
+    if sess:
+        try:
+            hooks = codex_hooks.hooks_for(sess)
+            if hooks and not codex_hooks.ensure_trust(argv, env, env.get("CODEX_HOME") or "~/.codex"):
+                job.add({"type": "log", "src": "codex",
+                         "text": "Codex wouldn't trust Mystical's hooks here, so this turn runs without the git "
+                                 "level's live check (git's own hooks still hold OFF) and without rules."})
+                hooks = {}
+        except Exception as e:  # noqa: BLE001 - hooks never block a turn
+            print(f"[runner] codex hooks: {e!r}", file=sys.stderr)
+            hooks = {}
+    sid_of = job.store_session_id
+
+    def limits(snapshot):
+        acp_agents.note_usage(agent, acct, snapshot)
+
+    def compacted():
+        if sid_of:
+            prompt_pack.again(sid_of)
+
+    def fresh(t):
+        # A thread that couldn't resume knows nothing of this chat: say so, and the
+        # last few turns, the way a provider switch does (bridge/handoff.py).
+        if not agent_sid or not sid_of:
+            return t
+        try:
+            from bridge import handoff
+            return handoff.recap(sid_of, cwd, model, job.id) + t
+        except Exception as e:  # noqa: BLE001
+            print(f"[runner] codex recap: {e!r}", file=sys.stderr)
+            return t
+
+    codex_app.run_turn(
+        job, argv=[*argv, *codex_hooks.cli_args(hooks)], env=env, cwd=cwd,
+        label=p["label"], login_hint=acp_agents.login_hint(p, job.acp_account),
+        text=text, mcp_servers=servers, instructions=pack,
+        images=[i for i in image_paths or []], agent_session_id=agent_sid,
+        opts={"model": model, "permission_mode": permission_mode, "effort": effort},
+        on_spawn=on_spawn, on_session=on_session, on_limits=limits, on_compacted=compacted,
+        on_fresh=fresh, writable=_git_roots(job.store_session_id, cwd),
+        cache=lambda opts, modes, models, extra=None: acp_agents.remember_options(
+            agent, job.acp_account, opts, modes, models, extra=extra))
+
+
+def _git_roots(store_session_id: "str | None", cwd: str) -> list:
+    """The repo's git dirs, for an agent sandbox that keeps .git read-only (Codex's
+    workspace-write), when this chat's git level lets a commit happen at all: the level and
+    its hooks are the gate on commits, so a commit it allows (or a card allowed) can write.
+    At OFF, or outside a repo: none, and the sandbox stays one more no."""
+    from bridge import gitlevel
+    where = _git_level_of(store_session_id)
+    if not where or gitlevel.resolve(*where)[0] == "off":
+        return []
+    try:
+        out = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-dir",
+                              "--git-common-dir"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if out.returncode != 0:
+        return []
+    return list(dict.fromkeys(ln.strip() for ln in out.stdout.splitlines() if ln.strip()))
 
 
 def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,

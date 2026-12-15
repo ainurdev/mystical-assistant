@@ -877,6 +877,12 @@ def _usage(s: dict, job, a: dict) -> dict:
     eff = profiles.effective(s)
     if not agent_caps.caps(eff["agent"])["usage"]:
         return _text(f"{handoff.label(eff['agent'])} doesn't report its usage to Mystical, so this can't say.")
+    if eff["agent"] != profiles.CLAUDE:
+        # An agent's own reading, from its last turn (Codex's account/rateLimits).
+        from bridge import acp_agents
+        got = acp_agents.usage_of(eff["agent"], eff["account"])
+        return _text(json.dumps(got)[:2000] if got else
+                     f"{handoff.label(eff['agent'])} hasn't reported its usage yet: it does after a turn.")
     try:
         slot = profiles.claude_slot(eff) or accounts.DEFAULT_SLOT
         data = usage.get_usage(accounts.credentials_path(slot)) if hasattr(accounts, "credentials_path") else usage.get_usage()

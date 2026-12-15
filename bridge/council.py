@@ -40,7 +40,7 @@ Design choices (the why):
   mode with no pack; every outside agent over ACP with every permission request
   denied, in an asking mode its live session must take before the prompt goes
   (run_turn's "must"), never the default it falls back to: Codex's read-only
-  mode as its last TEST named it, Gemini's and Kimi's "default". opencode asks
+  mode (bridge/providers.py), Gemini's and Kimi's "default". opencode asks
   by its preset's OPENCODE_PERMISSION instead. One whose mode won't take hold
   sends no prompt and sits the round out. A watchdog owns hangs, since ACP's
   session/prompt has no timeout of its own.
@@ -142,13 +142,13 @@ import threading
 import time
 import types
 
-from . import accounts, acp, acp_agents, git, github, limits, native, profiles, queue_manager, runner, state, store, usage, waits
+from . import accounts, acp_agents, git, github, limits, native, profiles, providers, queue_manager, runner, state, store, usage, waits
 
 DEFAULTS = {"bar": 9.0, "max_rounds": 5, "stop_early": True, "reviewers": [], "projects": {},
             "cross_family": True, "refute": True, "severity_gate": True, "post_review": False}
 _SWITCHES = ("stop_early", "cross_family", "refute", "severity_gate", "post_review")
 # shortcut: by agent, not model. opencode runs whatever its preset names, so it is its own family.
-_FAMILY = {"claude": "Anthropic", "codex": "OpenAI", "gemini": "Google", "kimi": "Moonshot"}
+# The families live in bridge/providers.py; opencode's is "" there, so it falls back to its id.
 NEAR = 3
 SEAT_TIMEOUT = 900
 DIFF_CAP = 100_000      # bytes: the whole prompt stays under ~120 KB (see the docstring)
@@ -519,22 +519,27 @@ class _Awaiting(dict):
         pass
 
 
-def _read_only_mode(acct) -> "str | None":
-    """Codex's cached read-only mode id, or None: no run. The cache only names it;
-    the seat's run_turn must apply it on the live session or sends no prompt."""
-    modes = acp_agents.options_for("codex", acct).get("mode") or []
+def _read_only_mode(agent: str, acct) -> "str | None":
+    """The mode that keeps a seat from acting. A provider whose modes Mystical
+    defines (Codex: providers.CODEX_MODES) names it outright. Otherwise the agent's
+    cached list must offer it (the cache only names it; the seat's run_turn must
+    apply it on the live session or sends no prompt)."""
+    p = providers.get(agent)
+    if p.modes or p.read_only:
+        return p.read_only
+    modes = acp_agents.options_for(agent, acct).get("mode") or []
     return next((m["value"] for m in modes if "read" in m["value"].lower()), None)
 
 
 def _ask(agent: str, acct: str) -> "dict | None":
     """run_turn's opts that keep an outside reviewer read-only, or None while
     there's no way yet. Its asking mode must take hold before the prompt goes,
-    and the watchdog refuses every ask: Codex's read-only mode as its last TEST
-    named it, Gemini's and Kimi's "default" (ask first). opencode asks by its
-    preset's OPENCODE_PERMISSION, so it has no mode to set."""
+    and the watchdog refuses every ask: the provider's read-only mode
+    (bridge/providers.py: Codex's read-only, Gemini's and Kimi's "default", ask
+    first). opencode asks by its preset's OPENCODE_PERMISSION, so it has no mode to set."""
     if agent == "opencode":
         return {}
-    mode = _read_only_mode(acct) if agent == "codex" else "default"
+    mode = _read_only_mode(agent, acct)
     return {"permission_mode": mode, "must": ("permission_mode",)} if mode else None
 
 
@@ -564,14 +569,15 @@ def _seat_agent(agent: str, acct: str, prompt: str, cwd: str, timeout: float, pa
         end = time.monotonic() + timeout
         while not done.wait(0.1):
             for rid in [c["request_id"] for c in list(job.pending)] + list(job.awaiting):
-                acp.answer(job, rid, False)
+                drv.answer(job, rid, False)
             if time.monotonic() >= end:
                 cut.append(1)
-                acp.cancel(job, 5)
+                drv.cancel(job, 5)
                 return
+    drv = providers.driver(agent)
     threading.Thread(target=watch, daemon=True).start()
     try:
-        acp.run_turn(job, argv=acp_agents.argv(p), env=acp_agents.env_for(p, acct), cwd=cwd,
+        drv.run_turn(job, argv=acp_agents.argv(p), env=acp_agents.env_for(p, acct), cwd=cwd,
                      label=p["label"], login_hint=acp_agents.login_hint(p, acct),
                      auth_method=acp_agents.auth_method(p, acct), text=prompt,
                      agent_session_id=None, opts=opts)
@@ -652,7 +658,7 @@ def seats_for(session: dict, s: dict) -> dict:
 
 
 def family(agent: str) -> str:
-    return _FAMILY.get(agent, agent)
+    return providers.family(agent) or agent
 
 
 def _other_family(seats: dict, author: str) -> dict:

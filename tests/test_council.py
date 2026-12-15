@@ -156,7 +156,7 @@ import threading
 
 import pytest
 
-from bridge import acp, acp_agents, native, runner
+from bridge import acp, acp_agents, codex_app, native, providers, runner
 
 _G = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
 
@@ -241,6 +241,7 @@ def test_an_outside_reviewer_times_out_and_every_ask_is_refused(monkeypatch):
     def fine(job, **kw):
         job.result, job.status = '{"score": 9}', "done"
     monkeypatch.setattr(acp, "run_turn", fine)
+    monkeypatch.setattr(codex_app, "run_turn", fine)      # Codex's seat runs on its own driver
     r = council.seat_agent("codex", "", "p", "/tmp", timeout=5)
     assert r["ok"] and r["score"] == 9.0
 
@@ -292,8 +293,10 @@ def test_seats_for(monkeypatch):
     # Client code stays with Claude: an outside agent reads only the projects listed for it.
     q = council.seats_for({"project": "q"}, s)
     assert q["codex:"]["error"] == "this project isn't on its list" and q["claude:1"]["state"] == "on"
+    # Codex's read-only mode is Mystical's own (bridge/providers.py), not whatever a TEST
+    # cached; an agent that advertises its own modes still needs one in its cache.
     opts[("codex", "")]["mode"] = []
-    assert council.seats_for({"project": "p"}, s)["codex:"]["error"].startswith("no read-only mode yet")
+    assert council.seats_for({"project": "p"}, s)["codex:"]["state"] == "on"
     assert council.seats_for({"project": "p"}, dict(s, reviewers=[])) == {}
 
 
@@ -351,11 +354,19 @@ def test_each_outside_reviewer_reads_in_its_asking_mode_or_not_at_all(monkeypatc
     """The mode must take hold before the prompt goes (run_turn's "must"), never the default it falls back to."""
     called = []
     monkeypatch.setattr(acp_agents, "argv", lambda p: ["x"])
-    monkeypatch.setattr(acp, "run_turn", lambda job, **kw: (called.append(kw), setattr(job, "status", "done"),
-                                                            setattr(job, "result", '{"score": 9}')))
+    run = lambda job, **kw: (called.append(kw), setattr(job, "status", "done"),  # noqa: E731
+                             setattr(job, "result", '{"score": 9}'))
+    monkeypatch.setattr(acp, "run_turn", run)
+    monkeypatch.setattr(codex_app, "run_turn", run)
     monkeypatch.setattr(acp_agents, "options_for", lambda a, acct: {"mode": []})
-    r = council.seat_agent("codex", "", "p", "/tmp")
+    monkeypatch.setitem(providers._BY_ID, "gemini", providers.Provider("gemini", "Gemini CLI", "Google", "acp",  # noqa: SLF001
+                                                                       dict(providers.AGENT_CAPS)))
+    r = council.seat_agent("gemini", "", "p", "/tmp")     # an agent with no read-only mode of any kind
     assert not r["ok"] and "no read-only mode" in r["error"] and not called
+    monkeypatch.undo()
+    monkeypatch.setattr(acp_agents, "argv", lambda p: ["x"])
+    monkeypatch.setattr(acp, "run_turn", run)
+    monkeypatch.setattr(codex_app, "run_turn", run)
     monkeypatch.setattr(acp_agents, "options_for", lambda a, acct: _MODES)
     for agent in ("codex", "gemini", "kimi", "opencode"):
         assert council.seat_agent(agent, "", "p", "/tmp")["ok"]
@@ -368,19 +379,24 @@ def test_each_outside_reviewer_reads_in_its_asking_mode_or_not_at_all(monkeypatc
 
 
 def test_the_read_only_mode_is_picked_from_the_cached_list(monkeypatch):
+    """An agent with no read-only mode in the provider table: its cached list names one."""
     modes = {"mode": [{"value": "auto"}, {"value": "full-access"}, {"value": "Read-Only"}]}
     monkeypatch.setattr(acp_agents, "options_for", lambda a, acct: modes)
-    assert council._read_only_mode("") == "Read-Only"                   # noqa: SLF001
+    assert council._read_only_mode("someone-new", "") == "Read-Only"       # noqa: SLF001
     modes["mode"] = [{"value": "auto"}, {"value": "full-access"}]
-    assert council._read_only_mode("") is None                          # noqa: SLF001
-    del modes["mode"]                                                    # never tested: no list at all
-    assert council._read_only_mode("") is None                          # noqa: SLF001
+    assert council._read_only_mode("someone-new", "") is None              # noqa: SLF001
+    del modes["mode"]                                                       # never tested: no list at all
+    assert council._read_only_mode("someone-new", "") is None              # noqa: SLF001
+    # Codex's is Mystical's own, whatever any cache says; Kimi's and Gemini's ask first.
+    assert council._read_only_mode("codex", "") == "read-only"             # noqa: SLF001
+    assert council._read_only_mode("kimi", "") == council._read_only_mode("gemini", "") == "default"  # noqa: SLF001
 
 
 def test_seats_never_raise(monkeypatch):
     def boom(*a, **k):
         raise OSError("disk")
     monkeypatch.setattr(acp_agents, "options_for", boom)
+    monkeypatch.setattr(acp_agents, "argv", boom)
     monkeypatch.setattr(runner, "run_blocking", boom)
     assert council.seat_agent("codex", "", "p", "/tmp") == {"ok": False, "error": "disk"}
     assert council.seat_claude("p", "/tmp", 1, None) == {"ok": False, "error": "disk"}

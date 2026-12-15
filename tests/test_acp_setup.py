@@ -133,5 +133,33 @@ def test_warm_fetches_pinned_presets_and_reports_failures(monkeypatch):
 
 def test_the_listing_says_who_can_sign_in_and_hides_the_commands():
     rows = {p["id"]: p for p in acp_agents.available()}
-    assert rows["kimi"]["can_login"] and not rows["codex"]["can_login"]
+    assert rows["kimi"]["can_login"] and rows["codex"]["can_login"] and not rows["gemini"]["can_login"]
     assert all("login_cmd" not in p and "warm" not in p and "env" not in p for p in rows.values())
+
+
+CODEX_LOGIN = r'''
+import sys, time
+print("\nWelcome to Codex [v\x1b[90m0.177.4\x1b[0m]\n")
+print("1. Open this link in your browser and sign in to your account")
+print("   \x1b[94mhttps://auth.openai.com/codex/device\x1b[0m\n")
+print("2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m")
+print("   \x1b[94m3BQK-U1W7Q\x1b[0m", flush=True)
+time.sleep(0.3)
+'''
+
+
+def test_codex_device_login_is_read_through_its_colours(isolated, tmp_path, monkeypatch):
+    """Codex 0.177's own device-code screen, as printed (2026-12-15): the code sits alone on
+    the line after "one-time code", and both it and the link come wrapped in colour."""
+    from bridge import runner
+    monkeypatch.setattr(runner, "resume_after_agent_login", lambda agent, acct: None)
+    script = tmp_path / "codex_login.py"
+    script.write_text(CODEX_LOGIN)
+    codex = dict(acp_agents.preset("codex"), login_cmd=[sys.executable, str(script)])
+    monkeypatch.setattr(acp_agents, "PRESETS", tuple(codex if p["id"] == "codex" else p for p in acp_agents.PRESETS))
+    a = acp_agents.add_account("codex", "alt", "home")
+    assert acp_setup.api_login({"action": "start", "agent": "codex", "account": a["id"]})[1] == 200
+    assert _until(lambda: acp_setup.status("codex", a["id"])["code"])
+    st = acp_setup.status("codex", a["id"])
+    assert (st["url"], st["code"]) == ("https://auth.openai.com/codex/device", "3BQK-U1W7Q")
+    assert _until(lambda: acp_setup.status("codex", a["id"])["state"] == "ok")

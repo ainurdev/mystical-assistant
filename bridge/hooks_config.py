@@ -6,6 +6,10 @@ you run the agent in a terminal.
 
   Claude   ~/.claude/settings.json, or .claude/settings.json in a project
   Kimi     config.toml under its home, user level only: Kimi has no project hooks
+  Codex    hooks.json under its home (Claude's shape), user level. A hook added here is
+           trusted for you in Codex's own config (Codex runs no hook it wasn't told to
+           trust: adding it is that decision). The [hooks] table in its config.toml is
+           listed, read only.
 
 A hook is a shell command that runs on every matching tool call, so adding or changing one
 is for the dashboard only. The Mini App's route refuses, and only shows them.
@@ -25,7 +29,7 @@ import os
 import re
 import tomllib
 
-from bridge import rules
+from bridge import providers, rules
 
 CLAUDE_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse",
                  "PostToolUseFailure", "PostToolBatch", "Notification", "SubagentStart", "SubagentStop", "Stop",
@@ -34,9 +38,12 @@ KIMI_EVENTS = ("UserPromptSubmit", "UserPromptQueued", "PreToolUse", "Stop", "Tu
                "PostToolUseFailure", "PermissionRequest", "PermissionResult", "SessionStart", "SessionEnd",
                "SubagentStart", "SubagentStop", "TaskStarted", "StopFailure", "Interrupt", "PreCompact", "PostCompact",
                "Notification")
+CODEX_EVENTS = providers.CODEX_HOOK_EVENTS
 CAN_BLOCK = {"claude": {"UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolBatch", "SubagentStop", "Stop",
                         "PreCompact"},
-             "kimi": {"UserPromptSubmit", "PreToolUse", "Stop"}}
+             "kimi": {"UserPromptSubmit", "PreToolUse", "Stop"},
+             "codex": set(providers.CODEX_CAN_BLOCK)}
+_EVENTS = {"claude": CLAUDE_EVENTS, "kimi": KIMI_EVENTS, "codex": CODEX_EVENTS}
 OWN = (
     {"name": "Ask with a card", "event": "Stop", "agent": "claude",
      "about": "If an answer ends by offering options in prose, it goes back once to ask them as a card you can tap."},
@@ -52,6 +59,14 @@ def _claude_path(scope: str, cwd: "str | None") -> "str | None":
     if scope == "user":
         return os.path.expanduser(os.environ.get("CLAUDE_SETTINGS_FILE", "~/.claude/settings.json"))
     return os.path.join(cwd, ".claude", "settings.json") if cwd else None
+
+
+def _codex_home() -> str:
+    return os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex")
+
+
+def _codex_path() -> str:
+    return os.path.join(_codex_home(), "hooks.json")
 
 
 def _kimi_path() -> str:
@@ -79,22 +94,44 @@ def _write_json(path: str, data: dict) -> None:
     os.replace(path + ".mystical.tmp", path)
 
 
+def _json_rows(agent: str, scope: str, hooks, editable: bool = True) -> list:
+    """Rows from a hooks table in Claude's shape: {event: [{matcher, hooks: [...]}]}.
+    Codex's hooks.json and config.toml [hooks] share it."""
+    rows = []
+    for event, entries in (hooks if isinstance(hooks, dict) else {}).items():
+        for entry in entries if isinstance(entries, list) else []:
+            for h in (entry.get("hooks") or []) if isinstance(entry, dict) else []:
+                if not isinstance(h, dict):
+                    continue
+                cmd = h.get("command") or h.get("url") or h.get("prompt") or ""
+                rows.append({"id": _id(agent, scope, event, entry.get("matcher") or "", cmd), "agent": agent,
+                             "scope": scope, "event": event, "matcher": entry.get("matcher") or "",
+                             "type": h.get("type") or "command", "command": cmd, "timeout": h.get("timeout"),
+                             "can_block": event in CAN_BLOCK[agent],
+                             "editable": editable and h.get("type", "command") == "command"})
+    return rows
+
+
 def _claude_rows(cwd: "str | None") -> list:
     rows = []
     for scope in ("user", "project"):
-        path = _claude_path(scope, cwd)
-        hooks = _read_json(path).get("hooks")
-        for event, entries in (hooks if isinstance(hooks, dict) else {}).items():
-            for entry in entries if isinstance(entries, list) else []:
-                for h in (entry.get("hooks") or []) if isinstance(entry, dict) else []:
-                    if not isinstance(h, dict):
-                        continue
-                    cmd = h.get("command") or h.get("url") or h.get("prompt") or ""
-                    rows.append({"id": _id("claude", scope, event, entry.get("matcher") or "", cmd), "agent": "claude",
-                                 "scope": scope, "event": event, "matcher": entry.get("matcher") or "",
-                                 "type": h.get("type") or "command", "command": cmd, "timeout": h.get("timeout"),
-                                 "can_block": event in CAN_BLOCK["claude"], "editable": h.get("type", "command") == "command"})
+        rows += _json_rows("claude", scope, _read_json(_claude_path(scope, cwd)).get("hooks"))
     return rows
+
+
+def _codex_rows() -> list:
+    rows = _json_rows("codex", "user", _read_json(_codex_path()).get("hooks"))
+    try:
+        with open(os.path.join(_codex_home(), "config.toml"), "rb") as f:
+            table = tomllib.load(f).get("hooks") or {}
+    except (OSError, tomllib.TOMLDecodeError):
+        table = {}
+    table = {k: v for k, v in table.items() if k != "state"}      # trust entries, not hooks
+    return rows + [dict(r, scope="config") for r in _json_rows("codex", "config", table, editable=False)]
+
+
+def _all_rows(cwd: "str | None") -> list:
+    return _claude_rows(cwd) + _kimi_rows() + _codex_rows()
 
 
 def _kimi_rows() -> list:
@@ -115,15 +152,15 @@ def _kimi_rows() -> list:
 
 
 def listing(cwd: "str | None") -> dict:
-    return {"hooks": _claude_rows(cwd) + _kimi_rows(), "own": list(OWN),
-            "events": {"claude": list(CLAUDE_EVENTS), "kimi": list(KIMI_EVENTS)},
+    return {"hooks": _all_rows(cwd), "own": list(OWN),
+            "events": {a: list(e) for a, e in _EVENTS.items()},
             "can_block": {k: sorted(v) for k, v in CAN_BLOCK.items()}}
 
 
 def _check(agent: str, event: str, command: str) -> None:
-    allowed = {"claude": CLAUDE_EVENTS, "kimi": KIMI_EVENTS}.get(agent)
+    allowed = _EVENTS.get(agent)
     if allowed is None:
-        raise ValueError("Hooks can be set for Claude and Kimi.")
+        raise ValueError("Hooks can be set for Claude, Kimi and Codex.")
     if event not in allowed:
         raise ValueError(f"{agent.title()} has no {event} event.")
     if not str(command or "").strip() or "\n" in command:
@@ -143,6 +180,19 @@ def add(agent: str, scope: str, event: str, matcher: str, command: str, cwd: "st
             entry["matcher"] = matcher
         data.setdefault("hooks", {}).setdefault(event, []).append(entry)
         _write_json(path, data)
+        return
+    if agent == "codex":
+        if scope != "user":
+            raise ValueError("Codex hooks are added to its own hooks.json, for every project.")
+        path = _codex_path()
+        data = _read_json(path)
+        entry = {"hooks": [{"type": "command", "command": command, **({"timeout": int(timeout)} if timeout else {})}]}
+        if matcher:
+            entry["matcher"] = matcher
+        data.setdefault("hooks", {}).setdefault(event, []).append(entry)
+        _write_json(path, data)
+        from bridge import codex_hooks   # local: it reaches app-server
+        codex_hooks.trust_user_hooks({command})
         return
     if scope != "user":
         raise ValueError("Kimi has no project hooks: it only reads its user-level config.")
@@ -178,11 +228,13 @@ def _edit_kimi(fn) -> None:
 
 def remove(hook_id: str, cwd: "str | None") -> dict:
     """Take a hook out; returns it, for an edit to re-add. ValueError if it's gone."""
-    row = next((r for r in _claude_rows(cwd) + _kimi_rows() if r["id"] == hook_id), None)
+    row = next((r for r in _all_rows(cwd) if r["id"] == hook_id), None)
     if row is None:
         raise ValueError("That hook isn't there any more.")
-    if row["agent"] == "claude":
-        path = _claude_path(row["scope"], cwd)
+    if row["agent"] == "codex" and row["scope"] != "user":
+        raise ValueError("That hook is in Codex's config.toml: edit it there.")
+    if row["agent"] in ("claude", "codex"):
+        path = _claude_path(row["scope"], cwd) if row["agent"] == "claude" else _codex_path()
         data = _read_json(path)
         entries = data["hooks"][row["event"]]
         for entry in entries:
@@ -217,7 +269,7 @@ def remove(hook_id: str, cwd: "str | None") -> dict:
 
 def edit(hook_id: str, event: str, matcher: str, command: str, cwd: "str | None", timeout: "int | None" = None) -> None:
     """Remove and add back. If the new values are refused, the old one stays."""
-    row = next((r for r in _claude_rows(cwd) + _kimi_rows() if r["id"] == hook_id), None)
+    row = next((r for r in _all_rows(cwd) if r["id"] == hook_id), None)
     if row is None:
         raise ValueError("That hook isn't there any more.")
     if not row["editable"]:
@@ -228,7 +280,7 @@ def edit(hook_id: str, event: str, matcher: str, command: str, cwd: "str | None"
 
 
 def copy_to(hook_id: str, agent: str, cwd: "str | None") -> None:
-    row = next((r for r in _claude_rows(cwd) + _kimi_rows() if r["id"] == hook_id), None)
+    row = next((r for r in _all_rows(cwd) if r["id"] == hook_id), None)
     if row is None:
         raise ValueError("That hook isn't there any more.")
     add(agent, "user", row["event"], row["matcher"], row["command"], cwd, row.get("timeout"))

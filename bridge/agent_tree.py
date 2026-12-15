@@ -29,9 +29,8 @@ import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-from bridge import agents, handoff, profiles, rules, store
+from bridge import agents, handoff, profiles, providers, rules, store
 
-_KIMI_HOME = "~/.kimi-code"
 _RECENT_S = 120
 MAX_IDS = 40
 # A node's answer has this long: the sidebar polls every 3 s and waits on the slowest.
@@ -113,11 +112,18 @@ def _subagent_rows(s: dict, owner_name: str) -> list:
 
 
 def _opaque_rows(s: dict, owner_name: str) -> list:
-    """An agent's own sub-agents: only that they exist."""
+    """An agent's own sub-agents: only that they exist. Where the provider keeps a folder
+    per sub-agent (bridge/providers.py subagent_home: Kimi Code), the folders; otherwise
+    what its Subagent hooks told the bridge (rules' subagent_tracking: Codex's)."""
     native = s.get("agent_session_id")
-    if not native or profiles.effective(s)["agent"] != "kimi":
+    agent = profiles.effective(s)["agent"]
+    p = providers.get(agent)
+    if not native or agent == providers.CLAUDE:
         return []
-    home = os.path.expanduser(os.environ.get("KIMI_CODE_HOME") or _KIMI_HOME)
+    if not p.subagent_home:
+        return _hooked_rows(s, owner_name, p.label)
+    env, default = p.subagent_home
+    home = os.path.expanduser(os.environ.get(env) or default)
     rows = []
     for path in glob.glob(os.path.join(glob.escape(home), "sessions", "*", glob.escape(native), "agents", "*")):
         name = os.path.basename(path)
@@ -133,8 +139,19 @@ def _opaque_rows(s: dict, owner_name: str) -> list:
         status = ("running" if not seen["ended"] else "done") if seen else (
             "running" if time.time() - at < _RECENT_S else "unknown")
         rows.append({"key": f"{s['id']}:opaque:{name}", "kind": "opaque", "name": name,
-                     "provider": "Kimi Code", "status": status,
+                     "provider": p.label, "status": status,
                      "needs": False, "detail": False, "started": at, "updated": at,
+                     "owner": owner_name, "activity": ""})
+    return rows
+
+
+def _hooked_rows(s: dict, owner_name: str, provider: str) -> list:
+    rows = []
+    for name, seen in rules.subagents_of(s["id"]).items():
+        at = seen.get("ended") or seen.get("started")
+        rows.append({"key": f"{s['id']}:opaque:{name}", "kind": "opaque", "name": name,
+                     "provider": provider, "status": "running" if not seen.get("ended") else "done",
+                     "needs": False, "detail": False, "started": seen.get("started"), "updated": at,
                      "owner": owner_name, "activity": ""})
     return rows
 
