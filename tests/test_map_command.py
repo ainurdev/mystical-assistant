@@ -14,6 +14,8 @@ def _msgs(monkeypatch):
     monkeypatch.setattr(dispatch, "send", lambda _chat, text, **k: sent.append(text))
     monkeypatch.setattr(dispatch.state, "project_dir", lambda _c: "/proj")
     monkeypatch.setattr(graphmap, "repo_on", lambda _c: True)   # the repo's own switch: on
+    # graphify itself: present, whether or not this machine has it on PATH
+    monkeypatch.setattr(graphmap, "graphify_bin", lambda: "/usr/bin/graphify")
     return sent
 
 
