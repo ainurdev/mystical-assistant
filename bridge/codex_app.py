@@ -187,11 +187,30 @@ class Turn:
         self.tool_after_text = False
         self.next = {}                   # a switch made mid-turn, for the next turn/start
         self.own_mcp_ok = True           # Mystical's own MCP tools run with no card (own_mcp_ok())
+        self.tok_base = None              # the thread's total before this turn (spent())
         self.compacting = False          # this "turn" is a /compact: thread/compact/start
         self._lock = threading.RLock()
 
     def _add(self, ev):
         self.job.add(_mask(ev, self.hide))
+
+    def spent(self, u):
+        """What this turn has spent so far, in the four counters a Claude turn records
+        (runner._USAGE_KEYS). `total` is the thread's, from its first turn, so the turn's
+        spend is total less what the thread had before it: total - last on the turn's
+        first update. A repeated update then changes nothing, where summing `last` would
+        count it twice. OpenAI's inputTokens includes the cached ones."""
+        tot, last = u.get("total") or {}, u.get("last") or {}
+        keys = ("inputTokens", "cachedInputTokens", "cacheWriteInputTokens", "outputTokens")
+        if not all(isinstance(tot.get(k, 0), int) and isinstance(last.get(k, 0), int) for k in keys) \
+                or not isinstance(tot.get("inputTokens"), int):
+            return None
+        if self.tok_base is None:
+            self.tok_base = {k: tot.get(k, 0) - last.get(k, 0) for k in keys}
+        d = {k: max(0, tot.get(k, 0) - self.tok_base[k]) for k in keys}
+        return {"in": max(0, d["inputTokens"] - d["cachedInputTokens"] - d["cacheWriteInputTokens"]),
+                "out": d["outputTokens"], "cache_w": d["cacheWriteInputTokens"],
+                "cache_r": d["cachedInputTokens"]}
 
     def flush(self):
         with self._lock:
@@ -254,6 +273,9 @@ class Turn:
                 job.ctx_tokens = last["inputTokens"] + int(last.get("outputTokens") or 0)
             if isinstance(u.get("modelContextWindow"), int):
                 job.ctx_window = u["modelContextWindow"]
+            spent = self.spent(u)
+            if spent:                    # the Answer's footer reads it, as it reads a Claude turn's
+                job.tokens = spent
         elif method == "account/rateLimits/updated":
             if self.on_limits:
                 try:

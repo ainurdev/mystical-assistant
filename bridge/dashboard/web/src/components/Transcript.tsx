@@ -26,7 +26,6 @@ import { UnfinishedPlate } from "./TeamBar";
 import { LimitBlock, LimitCredits, useLeaveIt, type LimitLive } from "./LimitCard";
 import { limitNudge } from "../lib/limit";
 import { dropNoPath, parseFrame, promptLabel } from "../lib/multi";
-import { useMultiOn } from "../lib/multistore";
 import { IncomingNote } from "./MultiRows";
 import { PicTurn, usePic } from "../lib/nav";
 import { inTerminal } from "../lib/shortcuts";
@@ -210,7 +209,7 @@ function Seam({ seam, turnId, last, onSend }: {
  *  within-turn cost flat while one is mounted. */
 function TurnBlock({
   turn, prev, next, isActive, isLast, promptIdx, hud, liveTurns, boot, who, unfinishedBy,
-  onRespond, onRunCommand, onQuote, onOpenFile, onAnswer, askDocked, job, jobTitle, cmds, limit, logins, agentSession, sessionId,
+  onRespond, onRunCommand, onQuote, onOpenFile, onAnswer, askDocked, job, jobTitle, cmds, limit, logins, sessionId,
   bg, session, onSend, savers,
 }: {
   /** The last turn answered and Claude Code still runs background tasks in its
@@ -226,8 +225,6 @@ function TurnBlock({
   turn: Turn;
   /** The session it's in, for what a card has to read back (a report). */
   sessionId?: string | null;
-  /** The session runs on another agent: its running turn may not carry a runtime yet. */
-  agentSession?: boolean;
   /** The turn before it, whose run your prompt's tag compares against. */
   prev?: Turn;
   /** The turn after it: a usage limit's receipt says how the work went on. */
@@ -293,11 +290,6 @@ function TurnBlock({
   const note = !seam && !nudge && !job ? mysticalNote(turn) : null;
   // ⇄: the channel handing this turn another agent's words (lib/multi parseFrame).
   const frame = parseFrame(turn.prompt);
-  // Notes get their own tier only on another agent's turn, whatever the session
-  // runs on now: a chat that switched keeps its Claude turns as they were.
-  const multiOn = useMultiOn();
-  const saidTier = multiOn && (turn.runtime ? turn.runtime.startsWith("acp:")
-    : turn.status === "running" && !!agentSession);
   const events = useMemo(() => {
     if (!limitHit && !credits) return turn.events;
     // The CLI's sentence comes as the error result, and often as a text event too.
@@ -368,7 +360,6 @@ function TurnBlock({
               bgN={bg?.n}
               bgSince={bg?.since}
               bgDesc={bg?.desc}
-              saidTier={saidTier}
               sessionId={sessionId}
               turnNo={promptIdx + 1}
               runtime={turn.runtime}
@@ -411,7 +402,6 @@ export interface TranscriptNav {
 }
 
 export function Transcript({
-  agentSession,
   turns,
   activeId,
   boot,
@@ -445,8 +435,6 @@ export function Transcript({
   onSend,
   savers,
 }: {
-  /** The session runs on another agent (TurnBlock). */
-  agentSession?: boolean;
   turns: Turn[];
   activeId: string | null;
   /** What the live turn is waiting on before its first token, or null. */
@@ -790,7 +778,6 @@ export function Transcript({
         savers={savers}
         isActive={row.turn.id === activeId}
         sessionId={sessionKey}
-        agentSession={agentSession}
         boot={boot}
         isLast={index === visible.length - 1}
         promptIdx={cut + index}

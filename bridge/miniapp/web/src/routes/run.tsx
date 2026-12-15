@@ -444,9 +444,6 @@ function RunPage({ barKey }: { barKey: string }) {
         // A turn another agent's message started: its prompt isn't your words.
         const framed = experimental ? parseFrame(turn.prompt) : null;
         const resumed = experimental ? resumeLine(turn.prompt) : null;
-        // Per turn, because a chat can change provider. No runtime means default
-        // Claude, except on the live turn, which may not have its row filled in yet.
-        const said = experimental && (turn.runtime ? turn.runtime.startsWith("acp:") : isActive && onAgent);
         return (
           <div
             key={vi.key}
@@ -547,7 +544,6 @@ function RunPage({ barKey }: { barKey: string }) {
                   onWrite={setDraft}
                   ended={turn.status !== "running"}
                   multi={experimental}
-                  said={said}
                   agent={experimental ? agentOfTurn(turn.runtime ?? undefined, isActive, sessionAgent) : undefined}
                   onOpenAgent={experimental ? openAgent : undefined}
                 />

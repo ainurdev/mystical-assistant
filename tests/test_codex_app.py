@@ -15,7 +15,7 @@ FAKE = os.path.join(os.path.dirname(__file__), "fake_codex_app_server.py")
 class FakeJob:
     def __init__(self):
         self.events, self.pending, self.texts, self.todos = [], [], [], []
-        self.ctx_tokens = self.cost = self.result = self.error_msg = self.elapsed = None
+        self.ctx_tokens = self.cost = self.result = self.error_msg = self.elapsed = self.tokens = None
         self.status, self.boot, self.model = "running", "starting", None
         self.started = self.last_at = time.time()
         self.interrupted = self.timed_out = False
@@ -85,6 +85,35 @@ def test_a_turn_maps_text_thinking_tools_plans_and_usage(tmp_path):
     init = _sent(log)[0]
     assert init["method"] == "initialize" and "experimentalApi" not in json.dumps(init)
     assert _by(log, "initialized")
+
+
+def test_a_turn_emits_the_rows_a_claude_turn_does(tmp_path):
+    """Notes between tools and the closing message are all plain `text` rows, and
+    the result carries the last one: every surface draws them as it draws Claude's
+    (interim notes inline, the last as the Answer card). No provider-only kind."""
+    job, _ = _run(tmp_path, {"turn": [
+        {"delta": "Looking first."}, {"cmd": "ls", "out": "a"},
+        {"delta": "Found it."}, {"cmd": "cat a", "out": "x"}, {"delta": "All done."}]})
+    assert job.types() == ["text", "tool", "tool_done", "text", "tool", "tool_done", "text", "result"]
+    assert [e["text"] for e in job.events if e["type"] == "text"] == ["Looking first.", "Found it.", "All done."]
+    assert set(job.events[0]) == {"type", "text"}         # the same shape runner writes for Claude
+    assert job.events[-1]["result"] == "All done." and not job.events[-1]["is_error"]
+
+
+def test_a_turn_records_its_token_spend_for_the_answer_footer(tmp_path):
+    """job.tokens in runner's four counters: this turn's share of the thread's total
+    (total less what came before it), cached input split out of OpenAI's inputTokens,
+    and an update repeated with the same total counts once."""
+    before = {"inputTokens": 9000, "cachedInputTokens": 8000, "outputTokens": 500}
+    r1 = {"inputTokens": 1000, "cachedInputTokens": 600, "outputTokens": 40}
+    r2 = {"inputTokens": 1200, "cachedInputTokens": 900, "outputTokens": 60}
+    t1 = {k: before[k] + r1[k] for k in before}
+    t2 = {k: t1[k] + r2[k] for k in t1}
+    job, _ = _run(tmp_path, {"turn": [
+        {"usage": 0, "total": t1, "last": r1}, {"delta": "Hi"},
+        {"usage": 0, "total": t2, "last": r2}, {"usage": 0, "total": t2, "last": r2}]})
+    assert job.tokens == {"in": 400 + 300, "out": 100, "cache_w": 0, "cache_r": 1500}
+    assert job.ctx_tokens == 1260
 
 
 def test_thread_and_turn_carry_the_mode_model_effort_mcp_and_instructions(tmp_path):

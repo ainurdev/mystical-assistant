@@ -29,7 +29,7 @@
   border-radius: var(--f-rad-s, 0); outline: 0; }
 .ma-input:focus { border-color: color-mix(in srgb, var(--acc) 55%, transparent); }
 .ma-input option, .ma-sort option { background: var(--panel2); color: var(--txb); }
-:is(.ma-tr-row, .ma-tr-fold, .ma-tr-more, .ma-card-open, .ma-crumb, .ma-deleg, .ma-viewsw button, .ma-link, .ma-btn, .ma-said-more):focus-visible,
+:is(.ma-tr-row, .ma-tr-fold, .ma-tr-more, .ma-card-open, .ma-crumb, .ma-deleg, .ma-viewsw button, .ma-link, .ma-btn):focus-visible,
 .ma-sort:focus-visible { outline: 1px solid var(--acc); outline-offset: 1px; }
 
 /* ---- the sidebar's fold ---- */
@@ -95,14 +95,6 @@ button.ma-tr-row:hover { background: var(--ac-08, color-mix(in srgb, var(--acc) 
 .ma-talk .ma-link { flex: none; color: var(--acc); }
 
 /* ---- the transcript ---- */
-.ma-said { margin: 6px 0; padding-left: var(--rail, 0); }
-.ma-said-head { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; font-size: var(--t95); letter-spacing: .4px; color: var(--txd); }
-.ma-said-head > svg { flex: none; color: var(--acc); }
-.ma-said-more { appearance: none; display: inline-flex; align-items: center; gap: 3px; padding: 0 5px; border: 1px solid var(--line2); border-radius: var(--f-rad-s, 0); background: none; cursor: pointer;
-  font: inherit; color: var(--txd); }
-.ma-said-more:hover { color: var(--acc); }
-.ma-said-older { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; opacity: .8; }
-.ma-said > .group\/msg, .ma-said-older > .group\/msg { padding-left: 0; }
 .ma-in { margin: 4px 0; padding: 7px 11px; font-size: var(--t12); color: var(--tx);
   border-left: 2px solid color-mix(in srgb, var(--purple) 60%, transparent); background: color-mix(in srgb, var(--purple) 6%, transparent); }
 .ma-in-head { display: flex; align-items: center; gap: 7px; margin-bottom: 3px; font-size: var(--t95); letter-spacing: .4px; color: var(--purple-h); }

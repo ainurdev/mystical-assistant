@@ -134,8 +134,8 @@ def run_turn(tid):
                                                  "delta": "steered:" + flags["steer"][0]})
         elif "usage" in st:
             note("thread/tokenUsage/updated", {"threadId": tid, "turnId": TURN, "tokenUsage": {
-                "total": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
-                "last": {"inputTokens": st["usage"], "outputTokens": 10, "totalTokens": st["usage"] + 10},
+                "total": st.get("total") or {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+                "last": st.get("last") or {"inputTokens": st["usage"], "outputTokens": 10, "totalTokens": st["usage"] + 10},
                 "modelContextWindow": 400000}})
         elif "limits" in st:
             note("account/rateLimits/updated", {"rateLimits": st["limits"]})

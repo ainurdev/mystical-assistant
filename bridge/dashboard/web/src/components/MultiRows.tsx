@@ -1,5 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeftRight, ChevronDown, ChevronRight, GitMerge, MessageCircle, UserPlus } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, GitMerge, UserPlus } from "lucide-react";
 import { openSession } from "../lib/devicerun";
 import { hhmm } from "../lib/surfaces";
 import { mergeLine, rowTags, statusWord, type Frame } from "../lib/multi";
@@ -13,38 +12,6 @@ import { Markdown } from "./Markdown";
 /** A small state mark: a helper's copy of the code (lib/multi rowTags). */
 export function RowTag({ text, tone, title }: { text: string; tone: string; title: string }) {
   return <span className="ma-tag" data-tone={tone} title={title}>{text}</span>;
-}
-
-/** What a non-Claude agent told you on the way (lib/dossier zonesWithSaid): its
- *  newest note on show, older ones behind a count. `ending`: this note is all the
- *  turn left, because it was stopped or cut off, and it says so. */
-export function SaidTier({ count, latest, older, ending, reveal = 0 }: {
-  /** Changes when a note in here was asked for: the earlier ones open. */
-  reveal?: number;
-  count: number;
-  latest: ReactNode;
-  older: () => ReactNode;
-  ending?: "stopped" | "cut" | null;
-}) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => { if (reveal) setOpen(true); }, [reveal]);
-  const earlier = count - 1;
-  return (
-    <section className="ma-said" aria-label="Said to you">
-      <div className="ma-said-head">
-        <MessageCircle size={12} strokeWidth={1.8} aria-hidden />
-        <span>{ending === "stopped" ? "Last note before it was stopped" : ending === "cut" ? "Last note · the turn was cut off with no answer" : "Said to you"}</span>
-        {earlier > 0 && (
-          <button type="button" className="ma-said-more" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-            {open ? <ChevronDown size={11} aria-hidden /> : <ChevronRight size={11} aria-hidden />}
-            {earlier} earlier
-          </button>
-        )}
-      </div>
-      {open && earlier > 0 && <div className="ma-said-older">{older()}</div>}
-      {latest}
-    </section>
-  );
 }
 
 /** A ⇄ message: from another agent, so never drawn as something you typed. */

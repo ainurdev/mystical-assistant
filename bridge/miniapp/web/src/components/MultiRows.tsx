@@ -1,7 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, CornerDownRight } from "lucide-react";
-import type { ToolStyle } from "../lib/toolwidget";
-import { Markdown } from "./Markdown";
+import { useState } from "react";
+import { ChevronRight, CornerDownRight } from "lucide-react";
 
 /* The transcript's multi-agent rows (RunStream, run.tsx). Each is one line or a
    small note, so they read as things that happened around the conversation. */
@@ -86,42 +84,3 @@ export function IncomingNote({ from, label, body }: { from: string; label: strin
   );
 }
 
-/** What a non-Claude agent said while it worked (lib/said): the latest showing, the
- *  older behind a count. A turn that ended with no answer says so on its last note,
- *  since that note is all you got. */
-export function SaidTier({ notes, end, rail, toolStyle }: {
-  notes: string[];
-  end: "stopped" | "cut" | null;
-  rail: ReactNode;
-  toolStyle: ToolStyle;
-}) {
-  const [open, setOpen] = useState(false);
-  if (!notes.length) return null;
-  const older = notes.slice(0, -1);
-  const bubble = (text: string, key: number) => (
-    <div key={key} className="relative -ml-3 flex pl-3">
-      {rail}
-      <Markdown className="abub min-w-0 max-w-[85%] break-words rounded-2xl rounded-bl-sm border border-border bg-[var(--ac-06)] px-3 py-2 text-sm leading-normal" toolStyle={toolStyle}>
-        {text}
-      </Markdown>
-    </div>
-  );
-  return (
-    <div className="space-y-1.5">
-      {older.length > 0 && (
-        <button type="button" className="ms-said-more" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-          <ChevronDown size={11} aria-hidden className={open ? "" : "-rotate-90"} />
-          {older.length} EARLIER NOTE{older.length === 1 ? "" : "S"}
-        </button>
-      )}
-      {open && older.map(bubble)}
-      <div>
-        <div className="ms-said-lab" data-end={end ? "" : undefined}>
-          {end === "stopped" ? "STOPPED · ITS LAST NOTE, NO ANSWER"
-            : end === "cut" ? "CUT OFF · ITS LAST NOTE, NO ANSWER" : "SAID TO YOU"}
-        </div>
-        {bubble(notes[notes.length - 1], notes.length)}
-      </div>
-    </div>
-  );
-}
