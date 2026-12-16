@@ -633,12 +633,42 @@ export function Transcript({
   //
   // Each correction is flagged for App's follow policy (correctingRef): the
   // scroll event it fires is ours, not a gesture to stop following on.
+  //
+  // When you last scrolled UP yourself: a wheel or a drag, never one of our own
+  // corrections (correctingRef). Not the virtualizer's scrollDirection: the push
+  // that keeps your place when older turns page in is itself a scroll down, so
+  // right after a page-in, as the new rows trade guessed heights for real ones,
+  // it reads "forward".
+  const upAt = useRef(0);
+  const ownResize = useRef(false);        // the page-in effect below resizes a row and counts the growth itself
+  useEffect(() => {
+    const el = scrollRef?.current;
+    if (!el) return;
+    let prev = el.scrollTop;
+    const onScroll = () => {
+      const y = el.scrollTop;
+      if (!correctingRef?.current) { if (y < prev - 0.5) upAt.current = performance.now(); else if (y > prev + 0.5) upAt.current = 0; }
+      prev = y;
+    };
+    const onWheel = (e: WheelEvent) => { if (e.deltaY < 0) upAt.current = performance.now(); else if (e.deltaY > 0) upAt.current = 0; };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: true });
+    return () => { el.removeEventListener("scroll", onScroll); el.removeEventListener("wheel", onWheel); };
+  }, [scrollRef, correctingRef]);
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
     const el = scrollRef?.current;
     const offset = instance.scrollOffset;
-    if (restoringRef?.current || Date.now() <= jumpT.current || !el || offset == null) return false;
+    if (ownResize.current || restoringRef?.current || Date.now() <= jumpT.current || !el || offset == null) return false;
     if (Math.abs(offset - el.scrollTop) > 1) return false;
-    if (item.end > offset) return false;
+    // While you scroll UP through a turn that straddles the top edge, its growth
+    // is above you too. Its cards above the edge are skipped at a 60px guess
+    // (.vskip-card's content-visibility) until they near the viewport, then draw
+    // at their real height: an answer measured 864px, so every row under the turn
+    // dropped 804px in one frame (a slow scroll up, 2026-12-16). Rows entirely
+    // above the edge were the only ones counted. Not the last row: that is the
+    // live turn, whose growth is the stream landing below you.
+    const upThrough = performance.now() - upAt.current < 600 && item.index < rows.length - 1;
+    if (upThrough ? item.start >= offset : item.end > offset) return false;
     if (correctingRef) {
       correctingRef.current = true;
       // The scroll event lands in the next frame; a correction clamped to no
@@ -670,10 +700,28 @@ export function Transcript({
       const i = rows.findIndex((r) => keyOf(r) === was.first);
       // The rows just mounted measured in their ref callbacks, but the offsets
       // are memoized: this re-reads them, or the shift uses the estimates.
+      // A page can end mid-turn, so the turn that was first also gains its own
+      // earlier events and grows at its TOP, above what you read. Its new height
+      // reached the virtualizer only a frame later (ResizeObserver), and as a row
+      // whose top is on screen it was never counted: everything jumped down by it
+      // once per such page (941px, 2026-12-16). Measured here, before the paint,
+      // and added to the push.
+      let grew = 0;
+      const node = i > 0 ? listRef.current.querySelector<HTMLElement>(`:scope > [data-key="${CSS.escape(was.first)}"]`) : null;
+      const cached = i > 0 ? virtualizer.measurementsCache[i]?.size : undefined;
+      if (node && cached != null) {
+        const h = node.offsetHeight;
+        if (h > 0 && Math.abs(h - cached) > 0.5) {
+          ownResize.current = true;
+          try { virtualizer.resizeItem(i, h); } finally { ownResize.current = false; }
+          sizesRef.current.set(was.first, h);
+          grew = h - cached;
+        }
+      }
       virtualizer.getTotalSize();
       const now = i > 0 ? virtualizer.measurementsCache[i]?.start : undefined;
       if (now != null) {
-        const delta = now + top - (was.start + was.top);
+        const delta = now + grew + top - (was.start + was.top);
         if (delta) {
           el.scrollTop += delta;
           virtualizer.scrollOffset = el.scrollTop;
