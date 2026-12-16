@@ -20,9 +20,6 @@ def test_ctx_is_input_plus_both_cache_halves():
     assert runner._ctx_of(_usage(2, 75773, 1623)) == 77398
     assert runner._ctx_of({}) is None
     assert runner._ctx_of(None) is None
-
-
-def test_last_message_wins_rather_than_accumulating():
     # A turn with tool use sends many requests; the window fill is the newest
     # one's, not their sum (which would read ~2x high here).
     job = runner.Job("j1", 555)
@@ -30,14 +27,9 @@ def test_last_message_wins_rather_than_accumulating():
         runner._handle_event(job, {"type": "assistant", "message": {
             "usage": u, "content": [{"type": "text", "text": "hi"}]}})
     assert job.ctx_tokens == 52305
-
-
-def test_a_message_without_usage_leaves_the_last_reading_alone():
-    job = runner.Job("j2", 555)
-    runner._handle_event(job, {"type": "assistant", "message": {
-        "usage": _usage(1, 30000, 0), "content": []}})
+    # A message without usage leaves the last reading alone.
     runner._handle_event(job, {"type": "assistant", "message": {"content": []}})
-    assert job.ctx_tokens == 30001
+    assert job.ctx_tokens == 52305
 
 
 def test_autocompact_reaches_the_command_line():
@@ -52,7 +44,7 @@ def test_autocompact_reaches_the_command_line():
         "hi", 555, stream=False, skip_pack=True, autocompact="150000")
 
 
-def test_normalize_autocompact_rejects_instead_of_coercing():
+def test_normalize_autocompact_rejects_instead_of_coercing_and_sets_the_ceiling():
     assert normalize_autocompact("auto") == (True, "auto")
     assert normalize_autocompact("150000") == (True, "150000")
     assert normalize_autocompact("150k") == (True, "150000")   # digits for the CLI
@@ -63,11 +55,8 @@ def test_normalize_autocompact_rejects_instead_of_coercing():
     assert normalize_autocompact("50000")[0] is False
     assert normalize_autocompact("2000000")[0] is False
     assert normalize_autocompact("soon")[0] is False
-
-
-def test_the_meter_counts_up_to_the_compact_point_when_there_is_one():
-    """The denominator answers "how close am I to compacting", so a session
-    pinned to a token count counts up to that, not to the whole window."""
+    # The meter's denominator answers "how close am I to compacting", so a
+    # session pinned to a token count counts up to that, not to the whole window.
     from bridge import config
     from bridge.miniapp.server import _ctx_ceiling
     assert _ctx_ceiling("150000") == 150000
@@ -106,10 +95,9 @@ def test_autocompact_endpoint_persists_rejects_and_guards_ownership():
     assert box["code"] == 404
     assert store.get_autocompact(other["id"]) is None
 
-
-def test_the_miniapp_endpoint_validates_the_same_way():
-    """Both panels reach the same column, so both have to reject the same input —
-    a knob that only one surface guards is a knob with a hole in it."""
+    # The Mini App validates the same way: both panels reach the same column, so
+    # both have to reject the same input — a knob that only one surface guards
+    # is a knob with a hole in it.
     from bridge.miniapp import server as mini
     h = mini.Handler.__new__(mini.Handler)
     box = {}
@@ -119,16 +107,8 @@ def test_the_miniapp_endpoint_validates_the_same_way():
     assert box["code"] == 200 and store.get_autocompact(s["id"]) == "auto"
     h._api_session_autocompact(555, s["id"], {"autocompact": "9000"})
     assert box["code"] == 400 and store.get_autocompact(s["id"]) == "auto"
-
-
-def test_session_round_trips_both_columns():
-    s = store.create_session(555, "proj", origin="test")
-    assert store.get_autocompact(s["id"]) is None
-    store.set_autocompact(s["id"], "150000")
-    store.set_ctx_tokens(s["id"], 77398)
-    assert store.get_autocompact(s["id"]) == "150000"
-    row = store.get_session(s["id"])
-    assert row["ctx_tokens"] == 77398
+    store.set_ctx_tokens(s["id"], 77398)                   # the meter's column round-trips too
+    assert store.get_session(s["id"])["ctx_tokens"] == 77398
 
 
 def _events(job, kind):
@@ -141,10 +121,7 @@ def test_reasoning_text_rides_the_thinking_event():
         {"type": "thinking", "thinking": " weighing it up ", "signature": "s"}]}})
     ev = _events(job, "thinking")
     assert [e["text"] for e in ev] == ["weighing it up"]
-
-
-def test_a_redacted_thinking_block_still_needs_a_long_pause():
-    # No text and a sub-floor gap: the old bare marker would be noise.
+    # A redacted block, no text and a sub-floor gap: the old bare marker would be noise.
     job = runner.Job("j4", 555)
     runner._handle_event(job, {"type": "assistant", "message": {"content": [
         {"type": "thinking", "thinking": "", "signature": "s"}]}})

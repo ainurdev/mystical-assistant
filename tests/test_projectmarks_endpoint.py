@@ -58,8 +58,11 @@ def _repo(tmp_path):
     return "/" + tmp_path.name
 
 
-def test_a_saved_mark_comes_back_in_the_projects_listing(tmp_path):
+def test_a_saved_mark_comes_back_in_the_listing_a_bad_one_is_a_400_and_a_logo_is_served_safe(tmp_path):
     rel = _repo(tmp_path)
+    r = dpost("/local/project/settings", {"project": rel, "mark": {"kind": "icon", "icon": "<script>"}})
+    assert r["code"] == 400 and "icon" in r["obj"]["error"]
+    assert project_config.mark(rel) is None
     r = dpost("/local/project/settings", {"project": rel, "mark": {"kind": "icon", "icon": "receipt",
                                                                    "color": "#ff5d5d"}})
     assert r["code"] == 200 and r["obj"]["mark"] == {"kind": "icon", "icon": "receipt", "color": "#ff5d5d"}
@@ -68,17 +71,7 @@ def test_a_saved_mark_comes_back_in_the_projects_listing(tmp_path):
     r = dpost("/local/project/settings", {"project": rel, "mark": None})       # BACK TO LETTERS
     # kept as your choice, so the repo's icon or PICK LOGOS can't dress it again
     assert r["obj"]["mark"] == {"kind": "letters"} and dget("/local/projects")["obj"]["marks"][rel] == {"kind": "letters"}
-
-
-def test_a_bad_mark_is_a_400_and_changes_nothing(tmp_path):
-    rel = _repo(tmp_path)
-    r = dpost("/local/project/settings", {"project": rel, "mark": {"kind": "icon", "icon": "<script>"}})
-    assert r["code"] == 400 and "icon" in r["obj"]["error"]
-    assert project_config.mark(rel) is None
-
-
-def test_a_logo_is_served_immutable_and_never_as_a_page(tmp_path):
-    rel = _repo(tmp_path)
+    # a logo is served immutable and never as a page
     m = dpost("/local/project/settings", {"project": rel, "mark": {"kind": "logo"},
                                           "logo_data": base64.b64encode(PNG).decode()})["obj"]["mark"]
     r = dget(f"/local/project-mark/logo/{m['logo']}")
@@ -121,7 +114,8 @@ def test_the_listing_wears_a_repos_icon_and_the_strip_lists_its_images(tmp_path,
     assert dget("/local/project-mark/repo?project=../../etc")["code"] == 400
 
 
-def test_the_pick_route_reaches_projectmarks(monkeypatch):
+def test_the_pick_and_style_routes_reach_projectmarks_and_the_stylist(monkeypatch, tmp_path):
+    from bridge import logostyle
     calls = []
     monkeypatch.setattr(projectmarks, "pick_all", lambda: calls.append("pick") or {"picked": [], "none": []})
     monkeypatch.setattr(projectmarks, "undo_picks", lambda: calls.append("undo") or {"undone": 0})
@@ -129,10 +123,6 @@ def test_the_pick_route_reaches_projectmarks(monkeypatch):
     assert dpost("/local/project-mark/pick", {"action": "undo"})["obj"] == {"undone": 0}
     assert dpost("/local/project-mark/pick", {"action": "explode"})["code"] == 400
     assert calls == ["pick", "undo"]
-
-
-def test_the_style_routes_reach_the_stylist(monkeypatch, tmp_path):
-    from bridge import logostyle
     calls = []
     monkeypatch.setattr(logostyle, "start", lambda sheet, sig, hashes, account: calls.append(("start", sheet, sig, account)) or {"state": "running"})
     monkeypatch.setattr(logostyle, "stop", lambda: calls.append(("stop",)) or {"state": "stopped"})
@@ -150,10 +140,7 @@ def test_the_style_routes_reach_the_stylist(monkeypatch, tmp_path):
     assert dget("/local/project-mark/style")["obj"] == {"state": "idle"}
     assert dget("/local/project-mark/style/candidates")["obj"]["sig"] == "s"
 
-
-def test_a_refused_start_says_why(monkeypatch):
-    from bridge import logostyle
-
+    # a refused start says why
     def busy(sheet, sig, hashes, account):
         raise RuntimeError("Style with AI is already running")
     monkeypatch.setattr(logostyle, "start", busy)

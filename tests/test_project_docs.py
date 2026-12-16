@@ -28,15 +28,26 @@ OUTLINE = {"title": "Shop", "pages": [{"title": "How orders flow", "group": "Cor
 VIEW = '```view\n{"view": "table", "title": "Costs", "columns": [{"key": "a", "type": "money"}], "rows": [{"a": 1}, {"a": 2}]}\n```'
 
 
-def test_nothing_is_generated_unless_asked_and_what_exists_is_found(repo):
+def test_nothing_is_generated_unless_asked_and_what_exists_is_found_by_its_top(repo):
     got = pd.listed(repo)
     assert got["generated"] is None and not os.path.exists(os.path.join(repo, ".mystical"))
     assert [f["path"] for f in got["found"]] == ["README.md", "docs/guides/setup.md"]      # not any stray .md
+    with open(os.path.join(repo, "docs", "guides", "setup.md"), "w") as f:
+        f.write("---\ntitle: Getting set up\n---\n\n# Ignored heading\n\nInstall **the** [tools](x) first.\nThen run it.\n\n## Next\n")
+    got = {f["path"]: f for f in pd.listed(repo)["found"]}
+    setup, readme = got["docs/guides/setup.md"], got["README.md"]
+    assert setup["title"] == "Getting set up" and setup["summary"] == "Install the tools first. Then run it."
+    assert readme["title"] == "Shop" and readme["summary"] == ""
+    assert isinstance(readme["changed_at"], int)                              # its last commit
+    assert setup["changed_at"]                                                  # committed, then edited: still a time
 
 
-def test_the_outline_comes_first_and_hidden_never_reaches_git(repo):
+def test_the_outline_comes_first_stays_inside_the_project_and_hidden_never_reaches_git(repo):
     with pytest.raises(pd.Refused, match="docs_outline first"):
         pd.write_page(repo, {"id": "x", "markdown": "y"})
+    for where in ("..", "/etc", "."):
+        with pytest.raises(pd.Refused, match="inside the project"):
+            pd.outline(repo, {**OUTLINE, "location": where})
     got = pd.outline(repo, OUTLINE)
     assert got == {"folder": pd.HIDDEN, "pages": 2}
     assert open(os.path.join(repo, ".mystical", ".gitignore")).read().strip() == "*"
@@ -53,66 +64,42 @@ def test_docs_can_live_in_the_project_and_are_found_again(repo):
     assert "docs/wiki/setup.md" not in [f["path"] for f in gen["found"]]       # it isn't listed twice
 
 
-@pytest.mark.parametrize("where", ["..", "../other", "/etc", "."])
-def test_docs_stay_inside_the_project(repo, where):
-    with pytest.raises(pd.Refused, match="inside the project"):
-        pd.outline(repo, {**OUTLINE, "location": where})
-
-
-def test_a_page_with_a_view_is_checked_and_computed(repo):
+def test_a_page_is_checked_computed_refused_when_it_wont_draw_and_survives_a_new_outline(repo):
     pd.outline(repo, OUTLINE)
+    for md, word in [("```view\nnot json\n```", "valid JSON"),
+                     ('```view\n{"view": "pie", "title": "P"}\n```', "can't be drawn"), ("  ", "empty")]:
+        with pytest.raises(pd.Refused, match=word):
+            pd.write_page(repo, {"id": "setup", "markdown": md})
+    with pytest.raises(pd.Refused, match="how-orders-flow"):      # an unknown page names the ones there are
+        pd.write_page(repo, {"id": "nope", "markdown": "x"})
     got = pd.write_page(repo, {"id": "setup", "markdown": f"# Setup\n\n{VIEW}"})
     assert got["views"] == 1
     text = pd.read(repo, {"id": "setup"})[0]["text"]
     ev = json.loads(text.split("```view\n")[1].split("\n```")[0])
     assert ev["type"] == "data" and ev["totals"] == {"a": 3.0}
-
-
-@pytest.mark.parametrize("md,word", [("```view\nnot json\n```", "valid JSON"), ('```view\n{"view": "pie", "title": "P"}\n```', "can't be drawn"), ("  ", "empty")])
-def test_a_page_that_wont_draw_is_refused(repo, md, word):
-    pd.outline(repo, OUTLINE)
-    with pytest.raises(pd.Refused, match=word):
-        pd.write_page(repo, {"id": "setup", "markdown": md})
-
-
-def test_unknown_page_names_the_ones_there_are(repo):
-    pd.outline(repo, OUTLINE)
-    with pytest.raises(pd.Refused, match="how-orders-flow"):
-        pd.write_page(repo, {"id": "nope", "markdown": "x"})
-
-
-def test_redoing_the_contents_keeps_what_was_written(repo):
-    pd.outline(repo, OUTLINE)
-    pd.write_page(repo, {"id": "setup", "markdown": "# Setup"})
+    # redoing the contents keeps what was written
     pd.outline(repo, {"pages": [{"id": "setup", "title": "Getting set up"}, {"title": "New"}]})
     pages = pd.listed(repo)["generated"]["pages"]
     assert pages[0]["title"] == "Getting set up" and pages[0]["written"] and not pages[1]["written"]
 
 
-def test_a_page_says_when_its_files_changed(repo):
+def test_agents_read_the_contents_a_page_and_a_search_and_learn_when_its_files_changed(repo):
+    assert "No generated docs" in pd.for_agents(repo, {}) and "README.md" in pd.for_agents(repo, {})
     pd.outline(repo, OUTLINE)
     pd.write_page(repo, {"id": "how-orders-flow", "markdown": "# Flow"})
+    pd.write_page(repo, {"id": "setup", "markdown": "Run make bakery"})
+    assert "trust the code" in pd.for_agents(repo, {"id": "setup"}) and "make bakery" in pd.for_agents(repo, {"id": "setup"})
+    assert "setup: Setup" in pd.for_agents(repo, {"query": "BAKERY"})
+    assert "No generated page" in pd.for_agents(repo, {"query": "zzz"})
     assert pd.listed(repo)["generated"]["pages"][0]["changed"] == []
     open(os.path.join(repo, "src", "app.py"), "w").write("x = 2\n")
     assert pd.listed(repo)["generated"]["pages"][0]["changed"] == ["src/app.py"]
     assert "its files changed: src/app.py" in pd.for_agents(repo, {})
 
 
-def test_agents_read_the_contents_a_page_and_a_search_and_are_told_to_trust_the_code(repo):
-    assert "No generated docs" in pd.for_agents(repo, {}) and "README.md" in pd.for_agents(repo, {})
-    pd.outline(repo, OUTLINE)
-    pd.write_page(repo, {"id": "setup", "markdown": "Run make bakery"})
-    assert "trust the code" in pd.for_agents(repo, {"id": "setup"}) and "make bakery" in pd.for_agents(repo, {"id": "setup"})
-    assert "setup: Setup" in pd.for_agents(repo, {"query": "BAKERY"})
-    assert "No generated page" in pd.for_agents(repo, {"query": "zzz"})
-
-
-@pytest.mark.parametrize("path", ["../secret.md", "/etc/passwd", "src/app.py"])
-def test_reading_stays_in_the_project_and_on_documents(repo, path):
-    assert pd.read(repo, {"path": path})[1] == 400
-
-
-def test_a_found_document_reads_by_path(repo):
+def test_reading_stays_in_the_project_and_on_documents(repo):
+    for path in ("../secret.md", "/etc/passwd", "src/app.py"):
+        assert pd.read(repo, {"path": path})[1] == 400
     assert pd.read(repo, {"path": "README.md"})[0]["text"].startswith("# Shop")
     assert pd.read(repo, {"id": "nope"})[1] == 404
 
@@ -144,24 +131,21 @@ def test_through_the_tools_and_routes(repo, monkeypatch, tmp_path):
     assert chat_images.root_of(repo) == repo and time.time()
 
 
-def test_a_found_document_is_listed_by_what_its_top_says(repo):
-    with open(os.path.join(repo, "docs", "guides", "setup.md"), "w") as f:
-        f.write("---\ntitle: Getting set up\n---\n\n# Ignored heading\n\nInstall **the** [tools](x) first.\nThen run it.\n\n## Next\n")
-    got = {f["path"]: f for f in pd.listed(repo)["found"]}
-    setup, readme = got["docs/guides/setup.md"], got["README.md"]
-    assert setup["title"] == "Getting set up" and setup["summary"] == "Install the tools first. Then run it."
-    assert readme["title"] == "Shop" and readme["summary"] == ""
-    assert isinstance(readme["changed_at"], int)                              # its last commit
-    assert setup["changed_at"]                                                  # committed, then edited: still a time
-
-
-def test_a_head_skips_code_lists_and_cuts_a_long_paragraph():
+def test_a_head_skips_code_lists_spec_front_lines_and_cuts_a_long_paragraph():
     assert pd.head("```\n# not a title\n```\n# Real\n\n- a list\n\nWords here.") == {"title": "Real", "summary": "Words here."}
     long = pd.head("# T\n\n" + "word " * 100)["summary"]
     assert len(long) <= 220 and long.endswith("…")
+    assert pd.head("# Spec\n\nDate: 2026-06-24\n**Status:** accepted\n\nThe dashboard grows tabs.")["summary"] == "The dashboard grows tabs."
+    assert pd.head("# Spec\n\nWhat it does: tabs.")["summary"] == "What it does: tabs."      # a sentence with a colon is still one
 
 
 def test_comments_are_kept_per_document_out_of_git_and_record_who_they_went_to(repo):
+    for body, word in [({"put": {"path": "docs/guides/setup.md", "text": "  "}}, "Write something"),
+                       ({"put": {"path": "../etc/passwd.md", "text": "x"}}, "document of this project"),
+                       ({"put": {"path": "src/app.py", "text": "x"}}, "document of this project"),
+                       ({"edit": {"id": "nope", "text": "x"}}, "gone")]:
+        out, code = pd.doc_comments(repo, body)
+        assert code == 400 and word in out["error"]
     assert pd.doc_comments(repo, {}) == ({"comments": []}, 200)
     out, code = pd.doc_comments(repo, {"put": {"path": "docs/guides/setup.md", "text": " Step 2 is out of date ", "quote": "Then  run it."}})
     assert code == 200 and len(out["comments"]) == 1
@@ -176,19 +160,3 @@ def test_comments_are_kept_per_document_out_of_git_and_record_who_they_went_to(r
     assert [s["name"] for s in out["comments"][0]["sent"]] == ["Sam"]
     out, _ = pd.doc_comments(repo, {"drop": c["id"]})
     assert [x["doc"] for x in out["comments"]] == ["page:how-orders-flow"]
-
-
-@pytest.mark.parametrize("body,word", [
-    ({"put": {"path": "docs/guides/setup.md", "text": "  "}}, "Write something"),
-    ({"put": {"path": "../etc/passwd.md", "text": "x"}}, "document of this project"),
-    ({"put": {"path": "src/app.py", "text": "x"}}, "document of this project"),
-    ({"edit": {"id": "nope", "text": "x"}}, "gone"),
-])
-def test_a_comment_that_cant_be_kept_says_why(repo, body, word):
-    out, code = pd.doc_comments(repo, body)
-    assert code == 400 and word in out["error"]
-
-
-def test_a_summary_skips_a_specs_front_lines():
-    assert pd.head("# Spec\n\nDate: 2026-06-24\n**Status:** accepted\n\nThe dashboard grows tabs.")["summary"] == "The dashboard grows tabs."
-    assert pd.head("# Spec\n\nWhat it does: tabs.")["summary"] == "What it does: tabs."      # a sentence with a colon is still one

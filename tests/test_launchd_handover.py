@@ -72,14 +72,10 @@ exit 0
     return {"run": run, "install": install, "repo": repo}
 
 
-def test_start_bootstraps_the_installed_agent(mac):
-    mac["install"]()
-    (mac["repo"] / "bridge" / "dashboard" / "web" / "dist").mkdir(parents=True)
-    p, calls = mac["run"]("start")
-    assert any(c.startswith("bootstrap gui/") and c.endswith(f"{LABEL}.plist") for c in calls), (calls, p.stdout, p.stderr)
-
-
-def test_stop_boots_the_agent_out_instead_of_signalling(mac):
+def test_no_agent_means_no_launchctl_writes_and_stop_boots_an_installed_one_out(mac):
+    p, calls = mac["run"]("stop")
+    assert "Not running" in p.stdout
+    assert not [c for c in calls if c.split()[0] in ("bootout", "bootstrap", "kickstart")], calls
     mac["install"](pid="")          # loaded, no live pid to wait on
     p, calls = mac["run"]("stop")
     assert p.returncode == 0, p.stderr
@@ -87,16 +83,15 @@ def test_stop_boots_the_agent_out_instead_of_signalling(mac):
     assert "Stopped" in p.stdout
 
 
-def test_restart_asks_launchd_to_kill_and_relaunch(mac):
+def test_start_bootstraps_the_agent_and_restart_asks_launchd_to_kill_and_relaunch(mac):
     """kickstart -k: launchd does the restart, so it lands even when the caller
     is a session inside the bridge that dies with it."""
+    mac["install"]()
+    (mac["repo"] / "bridge" / "dashboard" / "web" / "dist").mkdir(parents=True)
+    p, calls = mac["run"]("start")
+    assert any(c.startswith("bootstrap gui/") and c.endswith(f"{LABEL}.plist") for c in calls), (calls, p.stdout, p.stderr)
     mac["install"](pid=os.getpid())
-    p, calls = mac["run"]("restart")
+    p, after = mac["run"]("restart")
+    calls = after[len(calls):]
     assert any(c.startswith("kickstart -k gui/") for c in calls), (calls, p.stderr)
     assert not any(c.startswith("bootout") for c in calls), calls
-
-
-def test_no_agent_means_no_launchctl_writes(mac):
-    p, calls = mac["run"]("stop")
-    assert "Not running" in p.stdout
-    assert not [c for c in calls if c.split()[0] in ("bootout", "bootstrap", "kickstart")], calls

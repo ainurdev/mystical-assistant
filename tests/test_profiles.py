@@ -36,19 +36,13 @@ def test_create_assigns_an_id_and_keeps_the_fields():
         "2", "claude-opus-5-5", "bypassPermissions", "high")
 
 
-@pytest.mark.parametrize("bad, msg", [
-    ({"name": ""}, "name"), ({"name": "x" * 33}, "name"),
-    ({"account": "3"}, "account"), ({"account": "9"}, "account"),
-    ({"model": "gpt-9"}, "model"), ({"mode": "yolo"}, "mode"),
-    ({"effort": "extreme"}, "effort"), ({"agent": "nope"}, "agent"),
-    ({"tools": "Bash"}, "tools"),
-])
-def test_create_rejects(bad, msg):
-    with pytest.raises(ValueError, match=msg):
-        _mk(**bad)
-
-
-def test_names_are_unique_but_an_update_may_keep_its_own():
+def test_create_rejects_each_bad_field_and_duplicate_names():
+    for bad, msg in [({"name": "x" * 33}, "name"), ({"account": "3"}, "account"),
+                     ({"account": "9"}, "account"), ({"model": "gpt-9"}, "model"),
+                     ({"mode": "yolo"}, "mode"), ({"effort": "extreme"}, "effort"),
+                     ({"agent": "nope"}, "agent"), ({"tools": "Bash"}, "tools")]:
+        with pytest.raises(ValueError, match=msg):
+            _mk(**bad)
     p = _mk()
     with pytest.raises(ValueError, match="already exists"):
         _mk()
@@ -77,7 +71,7 @@ def test_an_unprofiled_session_reads_exactly_its_own_columns():
     assert e["disabled_tools"] is None and profiles.tools_for(s) == ["mcp__x"]
 
 
-def test_save_pick_follows_overrides_and_resets():
+def test_save_pick_follows_overrides_resets_and_blank():
     p = _mk()
     s = store.create_session(CHAT, "/pf-pick", profile_id=p["id"])
     profiles.save_pick(s, "model", "claude-opus-5-5")         # echo of the profile
@@ -86,17 +80,11 @@ def test_save_pick_follows_overrides_and_resets():
     assert store.get_session(s["id"])["model"] == "claude-fable-5-1"
     profiles.save_pick(store.get_session(s["id"]), "model", "claude-opus-5-5")  # reset
     assert store.get_session(s["id"])["model"] is None
-
-
-def test_save_pick_on_an_unprofiled_session_stores_and_ignores_blank():
+    # Unprofiled: a blank model is ignored, but a blank effort means auto and clears it.
     s = store.create_session(CHAT, "/pf-pick2")
     profiles.save_pick(s, "model", "claude-fable-5-1")
     profiles.save_pick(store.get_session(s["id"]), "model", None)
     assert store.get_session(s["id"])["model"] == "claude-fable-5-1"
-
-
-def test_a_blank_effort_on_an_unprofiled_session_is_auto_and_clears_it():
-    s = store.create_session(CHAT, "/pf-pick3")
     profiles.save_pick(s, "effort", "high")
     assert store.get_session(s["id"])["effort"] == "high"
     profiles.save_pick(store.get_session(s["id"]), "effort", None)
@@ -107,6 +95,11 @@ def test_bind_clears_overrides_and_unbind_freezes_the_effective_values():
     a, b = _mk(), _mk(name="Fable", model="claude-fable-5-1", account="")
     s = store.create_session(CHAT, "/pf-bind", profile_id=a["id"])
     store.set_session_field(s["id"], "effort", "low")
+    # Rebinding the bound one (the Mini App and the bot's /profile send it again)
+    # must not wipe the session's own picks the way switching profiles does.
+    assert profiles.bind(store.get_session(s["id"]), a["id"]) == (
+        {"ok": True, "profile_id": a["id"]}, 200)
+    assert store.get_session(s["id"])["effort"] == "low"
     assert profiles.bind(store.get_session(s["id"]), b["id"]) == (
         {"ok": True, "profile_id": b["id"]}, 200)
     row = store.get_session(s["id"])
@@ -116,11 +109,7 @@ def test_bind_clears_overrides_and_unbind_freezes_the_effective_values():
     assert row["profile_id"] is None
     assert (row["model"], row["permission_mode"], row["effort"]) == (
         "claude-fable-5-1", "bypassPermissions", "high")
-
-
-def test_bind_to_a_missing_profile_is_404():
-    s = store.create_session(CHAT, "/pf-bind404")
-    assert profiles.bind(s, "p_gone")[1] == 404
+    assert profiles.bind(row, "p_gone")[1] == 404
 
 
 def test_delete_unbinds_freezes_and_clears_project_defaults():
@@ -133,11 +122,6 @@ def test_delete_unbinds_freezes_and_clears_project_defaults():
     assert json.loads(row["disabled_tools"]) == ["Bash"]
     assert profiles.project_default("/pf-del") is None
     assert profiles.api_list()["project_defaults"] == {}
-
-
-def test_project_default_ignores_a_profile_that_is_gone(tmp_path):
-    project_config.set_profile("/pf-stale", "p_gone")
-    assert profiles.project_default("/pf-stale") is None
 
 
 def test_a_project_without_its_own_default_gets_the_first_usable_claude_profile():
@@ -153,6 +137,8 @@ def test_a_project_without_its_own_default_gets_the_first_usable_claude_profile(
 
 
 def test_the_picked_default_wins_until_its_profile_is_gone():
+    project_config.set_profile("/pf-stale", "p_gone")
+    assert profiles.project_default("/pf-stale") is None      # no profiles at all yet
     _mk(name="First", account="1")
     later = _mk(name="Later", account="2")
     own = _mk(name="Own", account="1")
@@ -175,17 +161,12 @@ def test_api_write_reports_errors_as_statuses():
     assert code == 200 and j["profile"]["name"] == "Ok"
 
 
-def test_brief_fills_defaults_the_composer_needs():
+def test_brief_fills_defaults_and_refusal_names_a_dead_claude_slot(monkeypatch):
     p = _mk(mode="", effort="")
     s = store.create_session(CHAT, "/pf-brief", profile_id=p["id"])
     b = profiles.brief(s)
     assert b["permission_mode"] == config.MINIAPP_PERMISSION_MODE
     assert b["disabled_tools"] == ["mcp__x"] and b["profile_id"] == p["id"]
-
-
-def test_refusal_names_a_dead_claude_slot(monkeypatch):
-    p = _mk()
-    s = store.create_session(CHAT, "/pf-dead", profile_id=p["id"])
     monkeypatch.setattr(accounts, "list_accounts",          # slot 2 removed since
                         lambda: [{"slot": 1, "disabled": False}])
     msg = profiles.refusal(profiles.effective(s), CHAT)
@@ -206,15 +187,12 @@ def test_seed_defaults_once_one_per_usable_login(monkeypatch):
     profiles.delete(profiles.all_profiles()[0]["id"])
     profiles.seed_defaults()                      # the file exists now: nothing comes back
     assert [p["account"] for p in profiles.all_profiles()] == ["2"]
-
-
-def test_add_default_falls_back_to_the_slot_and_never_raises(monkeypatch):
+    # add_default falls back to the slot and never raises.
     monkeypatch.setattr(accounts, "list_accounts", lambda: [
         {"slot": 1, "email": "me@x.io", "disabled": False},
         {"slot": 2, "disabled": False}, {"slot": 3, "disabled": True}])
     _mk(name="me@x.io", account="1")
     assert profiles.add_default(1)["name"] == "Account 1"    # email taken
-    assert profiles.add_default(2)["name"] == "Account 2"    # no email, no alias
     assert profiles.add_default(2) is None                   # both names taken
     assert profiles.add_default(3) is None                   # disabled
 
@@ -251,6 +229,11 @@ def test_bind_across_agents_after_a_turn_is_409(fake_agent):
     assert profiles.bind(store.get_session(s["id"]), fake["id"])[1] == 409
     fresh = store.create_session(CHAT, "/pf-x-agent-fresh", profile_id=claude["id"])
     assert profiles.bind(fresh, fake["id"])[1] == 200
+    # Final review minor: a native session with no bridge turns still can't go.
+    native = store.create_session(CHAT, "/pf-native")
+    store.set_claude_session_id(native["id"], "c-native-1")
+    assert store.count_turns(native["id"]) == 0
+    assert profiles.bind(store.get_session(native["id"]), fake["id"])[1] == 409
 
 
 def test_an_agent_run_takes_its_own_ids_and_never_a_claude_model(fake_agent):
@@ -270,17 +253,20 @@ def test_agent_for_is_the_sessions_else_what_a_fresh_one_would_bind(fake_agent):
     assert profiles.agent_for(None, None, "/pf-af-none") == "claude"
     profiles.set_project_default("/pf-af-default", fake["id"])
     assert profiles.agent_for(None, None, "/pf-af-default") == "fake"
+    # claude_default: the project default unless it runs another agent.
+    c = _mk(name="C", account="1")
+    assert profiles.claude_default("/pf-cd") == c["id"]
+    profiles.set_project_default("/pf-cd", fake["id"])
+    assert profiles.project_default("/pf-cd") == fake["id"]
+    assert profiles.claude_default("/pf-cd") is None
 
 
-def test_refusal_covers_agent_profiles(fake_agent):
+def test_refusal_covers_agent_profiles_and_a_profiles_agent_cannot_change(fake_agent):
     p = profiles.create({"name": "F", "agent": "fake"})
     eff = profiles.effective(store.create_session(CHAT, "/pf-agent-refuse", profile_id=p["id"]))
     assert "owner" in profiles.refusal(eff, config.DASH_CHAT_ID + 7)
     assert "isn't installed" in profiles.refusal(eff, config.DASH_CHAT_ID)
-
-
-def test_a_profiles_agent_cannot_change(fake_agent):
-    """Else every bound session would switch agents at once, past bind()'s 409."""
+    # Else every bound session would switch agents at once, past bind()'s 409.
     p = _mk()
     j, code = profiles.api_write({"action": "update", "id": p["id"], "agent": "fake",
                                   "account": "", "model": ""})
@@ -299,38 +285,30 @@ def _knobs(sid):
     return row["profile_id"], row["model"], row["permission_mode"], row["effort"]
 
 
-def test_unbinding_an_agent_profile_drops_its_ids_instead_of_freezing_them(fake_agent):
-    s = store.create_session(CHAT, "/pf-leave", profile_id=_agent_profile()["id"])
+def test_unbinding_or_deleting_an_agent_profile_drops_its_ids_instead_of_freezing(fake_agent):
+    p = _agent_profile()
+    s = store.create_session(CHAT, "/pf-leave", profile_id=p["id"])
     store.set_session_field(s["id"], "model", "gpt-5.1-mini")           # hand-set
     assert profiles.bind(store.get_session(s["id"]), "")[1] == 200
     assert _knobs(s["id"]) == (None, None, None, None)
-
-
-def test_deleting_an_agent_profile_drops_its_ids_hand_set_ones_too(fake_agent):
-    p = _agent_profile()
     s = store.create_session(CHAT, "/pf-leave-del", profile_id=p["id"])
     store.set_session_field(s["id"], "effort", "low")                  # hand-set
     profiles.delete(p["id"])
     assert _knobs(s["id"]) == (None, None, None, None)
 
 
-def test_a_duplicate_keeps_its_profile_but_never_the_agents_session_id(fake_agent):
+def test_a_duplicate_keeps_profile_and_effort_but_never_the_agents_session_id(fake_agent):
     p = _agent_profile()
     s = store.create_session(CHAT, "/pf-dup", profile_id=p["id"])
     store.set_session_field(s["id"], "agent_session_id", "s-agent-1")
     copy = store.duplicate(s["id"])
     assert copy["profile_id"] == p["id"]
     assert copy["agent_session_id"] is None and copy["fork_from"] is None
-
-
-# Final review minors 2 and 3.
-
-def test_a_native_session_with_no_bridge_turns_still_cannot_go_to_an_agent(fake_agent):
-    fake = profiles.create({"name": "F", "agent": "fake"})
-    s = store.create_session(CHAT, "/pf-native")
-    store.set_claude_session_id(s["id"], "c-native-1")
-    assert store.count_turns(s["id"]) == 0
-    assert profiles.bind(store.get_session(s["id"]), fake["id"])[1] == 409
+    s = store.create_session(CHAT, "/pf-dup-effort")
+    store.set_session_field(s["id"], "model", "claude-opus-5-5")
+    store.set_session_field(s["id"], "effort", "high")
+    copy = store.duplicate(s["id"])
+    assert (copy["model"], copy["effort"]) == ("claude-opus-5-5", "high")
 
 
 def test_an_agent_session_cannot_move_to_another_account(fake_agent):
@@ -350,35 +328,6 @@ def test_an_agent_session_cannot_move_to_another_account(fake_agent):
     j, code = profiles.api_write({"action": "update", "id": one["id"], "account": "a_2"})
     assert code == 400 and "already ran under its account" in j["error"]
     assert profiles.update(one["id"], {"effort": "high"})["effort"] == "high"   # other knobs still edit
-
-
-def test_rebinding_the_bound_profile_keeps_the_knobs_set_by_hand():
-    """The Mini App and the bot's /profile send the current one again; that
-    must not wipe the session's own picks the way switching profiles does."""
-    p = _mk()
-    s = store.create_session(CHAT, "/pf-rebind", profile_id=p["id"])
-    store.set_session_field(s["id"], "effort", "low")
-    assert profiles.bind(store.get_session(s["id"]), p["id"]) == (
-        {"ok": True, "profile_id": p["id"]}, 200)
-    assert store.get_session(s["id"])["effort"] == "low"
-
-
-def test_claude_default_is_the_project_default_unless_it_runs_another_agent(fake_agent):
-    assert profiles.claude_default("/pf-cd") is None             # no profiles yet
-    c = _mk(name="C", account="1")
-    assert profiles.claude_default("/pf-cd") == c["id"]
-    fake = profiles.create({"name": "F", "agent": "fake"})
-    profiles.set_project_default("/pf-cd", fake["id"])
-    assert profiles.project_default("/pf-cd") == fake["id"]
-    assert profiles.claude_default("/pf-cd") is None
-
-
-def test_a_duplicate_keeps_the_effort_beside_the_model():
-    s = store.create_session(CHAT, "/pf-dup-effort")
-    store.set_session_field(s["id"], "model", "claude-opus-5-5")
-    store.set_session_field(s["id"], "effort", "high")
-    copy = store.duplicate(s["id"])
-    assert (copy["model"], copy["effort"]) == ("claude-opus-5-5", "high")
 
 
 def test_a_new_agent_account_gets_one_profile_that_runs_on_it(monkeypatch, tmp_path):

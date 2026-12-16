@@ -48,21 +48,16 @@ def _profile(**kw):
                             "effort": "high", **kw})
 
 
-def test_a_bound_session_runs_its_profile(monkeypatch):
+def test_a_bound_session_runs_its_profile_and_the_turn_records_it(monkeypatch):
+    """Your prompt's plate shows the model, effort and mode that turn ran with,
+    so the turn row says it — the session's picks move on after it. No effort
+    is "auto" (no --effort, the CLI's default), not unknown. A hand-set knob
+    beats the profile and a caller beats both."""
     p = _profile()
     s = store.create_session(CHAT, "/pr-run", cwd=config.BASE_PATH, profile_id=p["id"])
     job, seen = _start(monkeypatch, session_id=s["id"])
     assert seen == {"model": "claude-fable-5-1", "effort": "high", "perm": "plan"}
     assert job.account_slot == 2 and job.runtime == "claude:2"
-
-
-def test_the_turn_records_what_it_ran_with(monkeypatch):
-    """Your prompt's plate shows the model, effort and mode that turn ran with,
-    so the turn row says it — the session's picks move on after it. No effort
-    is "auto" (no --effort, the CLI's default), not unknown."""
-    p = _profile()
-    s = store.create_session(CHAT, "/pr-rec", cwd=config.BASE_PATH, profile_id=p["id"])
-    _, seen = _start(monkeypatch, session_id=s["id"])
     t = store.transcript(s["id"])["turns"][-1]
     assert (t["model"], t["effort"], t["permission_mode"]) == (seen["model"], seen["effort"], seen["perm"])
     assert (t["model"], t["effort"], t["permission_mode"]) == ("claude-fable-5-1", "high", "plan")
@@ -70,11 +65,6 @@ def test_the_turn_records_what_it_ran_with(monkeypatch):
     s2 = store.create_session(CHAT, "/pr-rec2", cwd=config.BASE_PATH, profile_id=p2["id"])
     _start(monkeypatch, session_id=s2["id"])
     assert store.transcript(s2["id"])["turns"][-1]["effort"] == "auto"
-
-
-def test_a_hand_set_knob_beats_the_profile_and_a_caller_beats_both(monkeypatch):
-    p = _profile()
-    s = store.create_session(CHAT, "/pr-own", cwd=config.BASE_PATH, profile_id=p["id"])
     store.set_session_field(s["id"], "model", "claude-opus-5-5")
     _, seen = _start(monkeypatch, session_id=s["id"])
     assert seen["model"] == "claude-opus-5-5"
@@ -82,30 +72,23 @@ def test_a_hand_set_knob_beats_the_profile_and_a_caller_beats_both(monkeypatch):
     assert seen["model"] == "sonnet"
 
 
-def test_a_fresh_session_takes_the_project_default_and_no_seeded_mode(monkeypatch):
-    p = _profile()
+def test_a_fresh_session_takes_the_project_default_a_body_profile_or_none(monkeypatch):
+    job, _ = _start(monkeypatch, project=_fresh_project(), origin="dashboard")
+    row = store.get_session(job.store_session_id)
+    assert row["profile_id"] is None                       # still the surface default mode
+    assert row["permission_mode"] == config.NEW_SESSION_PERMISSION_MODE
+    a, b = _profile(), _profile(name="Q", effort="low")
     d = _fresh_project()
-    profiles.set_project_default(runner.rel(d), p["id"])
+    profiles.set_project_default(runner.rel(d), a["id"])
     job, seen = _start(monkeypatch, project=d, origin="dashboard")
     row = store.get_session(job.store_session_id)
-    assert row["profile_id"] == p["id"] and row["permission_mode"] is None
+    assert row["profile_id"] == a["id"] and row["permission_mode"] is None
     assert seen["perm"] == "plan"
-
-
-def test_a_body_profile_beats_the_project_default_on_creation(monkeypatch):
-    a, b = _profile(), _profile(name="Q", effort="low")
     d = _fresh_project()
     profiles.set_project_default(runner.rel(d), a["id"])
     job, seen = _start(monkeypatch, project=d, profile_id=b["id"], origin="dashboard")
     assert store.get_session(job.store_session_id)["profile_id"] == b["id"]
     assert seen["effort"] == "low"
-
-
-def test_an_unprofiled_fresh_session_still_gets_the_surface_default_mode(monkeypatch):
-    job, _ = _start(monkeypatch, project=_fresh_project(), origin="dashboard")
-    row = store.get_session(job.store_session_id)
-    assert row["profile_id"] is None
-    assert row["permission_mode"] == config.NEW_SESSION_PERMISSION_MODE
 
 
 def test_a_dead_slot_refuses_instead_of_running_elsewhere(monkeypatch):
@@ -120,10 +103,12 @@ def test_a_dead_slot_refuses_instead_of_running_elsewhere(monkeypatch):
     assert store.get_session(s["id"])["claude_session_id"] is None
 
 
-def test_run_streaming_refuses_before_spawning_when_job_carries_one(monkeypatch):
+def test_a_refusal_never_spawns_and_is_never_auto_resumed(monkeypatch):
     """_run_streaming itself must not spawn once job.refusal is set — covers
     callers other than start_streaming_job (e.g. a resumed job) that could
-    carry a refusal through to here."""
+    carry a refusal through to here. And the same refusal comes back every
+    time: resuming it would only pile up nudge turns and pushes,
+    AUTO_RESUME_MAX of them."""
     s = store.create_session(CHAT, "/pr-refuse", cwd=config.BASE_PATH)
     store.start_turn(s["id"], "j-refuse", "x", [])
     job = runner.Job("j-refuse", CHAT, s["id"])
@@ -138,21 +123,26 @@ def test_run_streaming_refuses_before_spawning_when_job_carries_one(monkeypatch)
     runner._run_streaming(job, "x", [], config.BASE_PATH)
     assert job.status == "error"
     assert {"type": "error", "message": "nope"} in job.events
+    s = store.create_session(CHAT, "/pr-refused", cwd=config.BASE_PATH)
+    store.set_claude_session_id(s["id"], "csid-refused")      # it ran before
+
+    def no_resume(*a, **k):
+        raise AssertionError("must not resume a refused turn")
+    monkeypatch.setattr(runner, "start_streaming_job", no_resume)
+    job = runner.Job("j-refused", CHAT, s["id"])
+    job.status, job.refusal = "error", "Profile 'P' runs on Claude account 2, which is gone"
+    assert runner._maybe_auto_resume(job, config.BASE_PATH, None, None) is False
 
 
 # Every session the bridge makes is bound, so its PROFILE picker never reads
 # NO PROFILE while a profile's login runs it.
 
-def test_a_rivendell_run_session_is_bound_to_the_claude_default():
+def test_rivendell_and_adopted_native_sessions_are_bound_to_the_claude_default(monkeypatch):
     from bridge import rivendell
-    p = _profile()
+    p, own = _profile(), _profile(name="Own", account="1")
     sid = rivendell.Worker({"id": "t1", "name": "test", "model": "opus"})._new_session(_fresh_project())
     row = store.get_session(sid)
     assert row["profile_id"] == p["id"] and row["permission_mode"] == "bypassPermissions"
-
-
-def test_continuing_a_native_session_binds_its_projects_claude_profile(monkeypatch):
-    p, own = _profile(), _profile(name="Own", account="1")
     monkeypatch.setattr(runner.transcript_jsonl, "find_transcript", lambda sid: None)
     s = store.create_session(CHAT, "/pr-native", cwd=config.BASE_PATH, origin="terminal")
     runner._adopt_native(store.get_session(s["id"]), "dashboard")
@@ -163,58 +153,32 @@ def test_continuing_a_native_session_binds_its_projects_claude_profile(monkeypat
     assert store.get_session(picked["id"])["profile_id"] == own["id"]   # one picked stays
 
 
-def test_a_refused_turn_is_not_auto_resumed(monkeypatch):
-    """The same refusal comes back every time: resuming it would only pile up
-    nudge turns and pushes, AUTO_RESUME_MAX of them."""
-    s = store.create_session(CHAT, "/pr-refused", cwd=config.BASE_PATH)
-    store.set_claude_session_id(s["id"], "csid-refused")      # it ran before
-
-    def boom(*a, **k):
-        raise AssertionError("must not resume a refused turn")
-    monkeypatch.setattr(runner, "start_streaming_job", boom)
-    job = runner.Job("j-refused", CHAT, s["id"])
-    job.status, job.refusal = "error", "Profile 'P' runs on Claude account 2, which is gone"
-    assert runner._maybe_auto_resume(job, config.BASE_PATH, None, None) is False
-
-
 # A turn that runs on another login than the bound profile's (the fallback
 # ladder's handover, a resume, a routed run) moves the session to that login's
 # profile, so the PROFILE chip and the next turn stay with it.
 
-def test_a_turn_on_another_login_moves_the_session_to_that_logins_profile(monkeypatch):
-    a = _profile(account="1", model="", mode="", effort="")
-    b = _profile(name="Q", account="2", model="", mode="", effort="")
-    s = store.create_session(CHAT, "/pr-follow", cwd=config.BASE_PATH, profile_id=a["id"])
-    store.set_session_field(s["id"], "model", "claude-opus-5-5")
-    job, _ = _start(monkeypatch, session_id=s["id"], account_slot=2)
-    row = store.get_session(s["id"])
-    assert job.runtime == "claude:2"
-    assert row["profile_id"] == b["id"] and row["model"] == "claude-opus-5-5"
-
-
-def test_the_move_changes_only_the_account(monkeypatch):
+def test_a_turn_on_another_login_moves_the_session_changing_only_the_account(monkeypatch):
     a = _profile(account="1", tools=["Bash"])          # fable / plan / high
     b = _profile(name="Q", account="2", model="", mode="", effort="high")
     s = store.create_session(CHAT, "/pr-keep", cwd=config.BASE_PATH, profile_id=a["id"])
+    store.set_session_field(s["id"], "model", "claude-opus-5-5")   # a hand pick travels too
     keep = (*profiles.KNOBS, "disabled_tools")
     before = profiles.effective(store.get_session(s["id"]))
-    _start(monkeypatch, session_id=s["id"], account_slot=2)
+    job, _ = _start(monkeypatch, session_id=s["id"], account_slot=2)
+    assert job.runtime == "claude:2"
     row = store.get_session(s["id"])
     after = profiles.effective(row)
     assert row["profile_id"] == b["id"] and after["account"] == "2"
+    assert row["model"] == "claude-opus-5-5"
     assert {k: after[k] for k in keep} == {k: before[k] for k in keep}
     assert row["effort"] is None        # the new profile's own value: followed, not pinned
 
 
-def test_no_profile_on_that_login_leaves_the_binding(monkeypatch):
+def test_no_profile_on_that_login_leaves_the_binding_and_no_account_is_ambient(monkeypatch):
     p = _profile()                                      # account 2
     s = store.create_session(CHAT, "/pr-stay", cwd=config.BASE_PATH, profile_id=p["id"])
     _start(monkeypatch, session_id=s["id"], account_slot=1)
     assert store.get_session(s["id"])["profile_id"] == p["id"]
-
-
-def test_a_profile_with_no_account_is_the_ambient_login(monkeypatch):
-    p = _profile()                                      # account 2
     ambient = _profile(name="Q", account="")
     s = store.create_session(CHAT, "/pr-ambient", cwd=config.BASE_PATH, profile_id=p["id"])
     _start(monkeypatch, session_id=s["id"], account_slot=accounts.DEFAULT_SLOT)
@@ -280,6 +244,10 @@ def test_a_pick_made_mid_turn_outlives_the_resume_after_an_error(monkeypatch):
     job.status, job.error_msg, job.account_slot, job.runtime = "error", "stream broke", 2, "claude:2"
     assert runner._maybe_auto_resume(job, config.BASE_PATH, None, None) is True
     assert _on(sid, one, jobs) == [1] and jobs[0].runtime is None
+    # A pick whose login is gone resumes on the turn's login.
+    sid, one, _ = _mid_turn("/pr-pick-gone")
+    monkeypatch.setattr(accounts, "list_accounts", lambda: [{"slot": 2, "disabled": False}])
+    assert profiles.resume_login(store.get_session(sid), 2, "claude:2") == (2, "claude:2")
 
 
 def test_a_pick_made_mid_turn_outlives_the_resume_when_the_limit_refills(monkeypatch):
@@ -311,9 +279,3 @@ def test_with_no_pick_a_resume_stays_on_the_turns_login(monkeypatch):
     run, jobs = _resumes(monkeypatch, sid)
     recovery.recover(run=run, notify=lambda *a, **k: None)
     assert _on(sid, two, jobs) == [2]
-
-
-def test_a_pick_whose_login_is_gone_resumes_on_the_turns_login(monkeypatch):
-    sid, one, _ = _mid_turn("/pr-pick-gone")
-    monkeypatch.setattr(accounts, "list_accounts", lambda: [{"slot": 2, "disabled": False}])
-    assert profiles.resume_login(store.get_session(sid), 2, "claude:2") == (2, "claude:2")

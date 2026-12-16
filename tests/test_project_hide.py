@@ -30,16 +30,13 @@ def _call(method, path, body=None):
     return box
 
 
-@pytest.mark.parametrize("group", ["rivendell:jobs", "team:shared"])
-def test_a_virtual_group_hides_and_shows_like_a_folder(group):
-    r = _call("POST", "/local/project/settings", {"project": group, "hidden": True})
-    assert r["code"] == 200 and r["obj"]["hidden"] is True
-    assert group in _call("GET", "/local/projects")["obj"]["hidden"]
-    _call("POST", "/local/project/settings", {"project": group, "hidden": False})
-    assert group not in _call("GET", "/local/projects")["obj"]["hidden"]
-
-
-def test_a_virtual_group_takes_nothing_but_hide():
+def test_a_virtual_group_hides_and_shows_like_a_folder_and_takes_nothing_but_hide():
+    for group in ("rivendell:jobs", "team:shared"):
+        r = _call("POST", "/local/project/settings", {"project": group, "hidden": True})
+        assert r["code"] == 200 and r["obj"]["hidden"] is True
+        assert group in _call("GET", "/local/projects")["obj"]["hidden"]
+        _call("POST", "/local/project/settings", {"project": group, "hidden": False})
+        assert group not in _call("GET", "/local/projects")["obj"]["hidden"]
     assert _call("POST", "/local/project/settings", {"project": "rivendell:jobs", "name": "Jobs"})["code"] == 400
     assert _call("POST", "/local/project/settings", {"project": "other:group", "hidden": True})["code"] == 400
     assert project_config.hidden_projects() == [] and project_config.names() == {}

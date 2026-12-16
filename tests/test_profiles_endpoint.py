@@ -36,17 +36,12 @@ def _p(**kw):
                             "mode": "plan", "effort": "high", **kw})
 
 
-def test_brief_of_a_bound_session_shows_effective_values_and_no_overrides():
+def test_brief_shows_effective_values_and_still_renders_once_the_profile_is_deleted():
     p = _p()
     s = store.create_session(CHAT, "/pe-brief", profile_id=p["id"])
     b = mini._session_brief(store.get_session(s["id"]))
     assert (b["profile_id"], b["model"], b["permission_mode"], b["effort"], b["overrides"]) == (
         p["id"], "claude-fable-5-1", "plan", "high", [])
-
-
-def test_brief_of_a_session_whose_profile_was_deleted_still_renders():
-    p = _p()
-    s = store.create_session(CHAT, "/pe-gone", profile_id=p["id"])
     profiles.delete(p["id"])
     b = mini._session_brief(store.get_session(s["id"]))
     assert b["profile_id"] is None and b["model"] == "claude-fable-5-1"
@@ -89,23 +84,14 @@ def _create(mod, project):
 
 
 @pytest.mark.parametrize("mod", [dash, mini])
-def test_a_new_session_takes_its_project_default_and_its_mode(mod):
+def test_new_sessions_take_the_project_default_and_run_echoing_it_does_not_pin(mod, monkeypatch):
+    row = _create(mod, "/pe-new-plain")
+    assert (row["profile_id"], row["permission_mode"]) == (
+        None, config.NEW_SESSION_PERMISSION_MODE)
     p = _p()
     profiles.set_project_default("/pe-new", p["id"])
     row = _create(mod, "/pe-new")
     assert (row["profile_id"], row["permission_mode"]) == (p["id"], None)
-
-
-@pytest.mark.parametrize("mod", [dash, mini])
-def test_a_new_session_without_a_project_default_is_unchanged(mod):
-    row = _create(mod, "/pe-new-plain")
-    assert (row["profile_id"], row["permission_mode"]) == (
-        None, config.NEW_SESSION_PERMISSION_MODE)
-
-
-@pytest.mark.parametrize("mod", [dash, mini])
-def test_run_echoing_the_profile_does_not_pin_the_session(mod, monkeypatch):
-    p = _p()
     s = store.create_session(CHAT, "/pe-run", cwd=config.BASE_PATH, profile_id=p["id"])
     box = _run(mod, monkeypatch, {"prompt": "hi", "session_id": s["id"],
                                   "model": "claude-fable-5-1", "permission_mode": "plan",
@@ -115,7 +101,7 @@ def test_run_echoing_the_profile_does_not_pin_the_session(mod, monkeypatch):
     assert (row["model"], row["permission_mode"], row["effort"]) == (None, None, None)
 
 
-def test_dashboard_profile_routes_round_trip():
+def test_dashboard_profile_routes_round_trip_and_refuse_someone_elses_session():
     h, box = _handler(dash)
     h._post_profiles(CHAT, {"action": "create", "name": "X", "agent": "claude"})
     assert box["code"] == 200
@@ -125,16 +111,12 @@ def test_dashboard_profile_routes_round_trip():
     assert box["code"] == 200 and box["obj"]["session"]["profile_id"] == pid
     h._post_project_profile(CHAT, {"project": "/pe-bind", "profile_id": pid})
     assert box["obj"]["project_defaults"] == {"/pe-bind": pid}
-
-
-def test_session_profile_rejects_someone_elses_session():
-    h, box = _handler(dash)
     s = store.create_session(999, "/pe-other")
     h._post_session_profile(CHAT, {"session_id": s["id"], "profile_id": ""})
     assert box["code"] == 404
 
 
-def test_miniapp_session_profile_round_trip():
+def test_miniapp_session_profile_round_trip_and_refuses_someone_elses_session():
     """The Mini App's half of the dashboard's round trip: GET list, POST bind.
     Profile creation stays dashboard-only (spec: "Profiles are edited on the
     dashboard")."""
@@ -145,10 +127,6 @@ def test_miniapp_session_profile_round_trip():
     s = store.create_session(CHAT, "/pe-bind-mini")
     h._api_session_profile(CHAT, {"session_id": s["id"], "profile_id": p["id"]})
     assert box["code"] == 200 and box["obj"]["session"]["profile_id"] == p["id"]
-
-
-def test_miniapp_session_profile_rejects_someone_elses_session():
-    h, box = _handler(mini)
     s = store.create_session(999, "/pe-other-mini")
     h._api_session_profile(CHAT, {"session_id": s["id"], "profile_id": ""})
     assert box["code"] == 404

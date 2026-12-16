@@ -30,37 +30,23 @@ def _wait_done(timeout=5.0):
         time.sleep(0.02)
 
 
-def test_runs_command_and_captures_output():
+def test_runs_a_command_captures_output_and_the_cursor_returns_only_new_lines():
     assert shell.run(_CWD, "echo hello-shell")["ok"] is True
     _wait_done()
     snap = shell.snapshot()
     assert any("hello-shell" in l["line"] for l in snap["lines"])
     assert snap["status"] == "done" and snap["running"] is False and snap["code"] == 0
+    cur = snap["cursor"]
+    shell.run(_CWD, "echo second-cmd; exit 3")
+    _wait_done()
+    snap = shell.snapshot(cur)
+    assert snap["status"] == "error" and snap["code"] == 3          # nonzero exit marks error
+    assert any("second-cmd" in l["line"] for l in snap["lines"])
+    assert not any("hello-shell" in l["line"] for l in snap["lines"])
 
 
-def test_empty_command_rejected():
+def test_an_empty_command_is_rejected_and_one_runs_at_a_time():
     assert shell.run(_CWD, "   ")["ok"] is False
-
-
-def test_nonzero_exit_marks_error():
-    shell.run(_CWD, "exit 3")
-    _wait_done()
-    snap = shell.snapshot()
-    assert snap["status"] == "error" and snap["code"] == 3
-
-
-def test_cursor_returns_only_new_lines():
-    shell.run(_CWD, "echo first-cmd")
-    _wait_done()
-    cur = shell.snapshot()["cursor"]
-    shell.run(_CWD, "echo second-cmd")
-    _wait_done()
-    fresh = shell.snapshot(cur)["lines"]
-    assert any("second-cmd" in l["line"] for l in fresh)
-    assert not any("first-cmd" in l["line"] for l in fresh)
-
-
-def test_one_command_at_a_time():
     shell.run(_CWD, "sleep 2")
     try:
         assert shell.run(_CWD, "echo blocked")["ok"] is False   # already running

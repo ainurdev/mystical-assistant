@@ -53,7 +53,7 @@ def tmp_repo(tmp_path, monkeypatch):
     return d
 
 
-def test_rename_shows_up_in_the_listing_and_the_active_label(client, tmp_repo, monkeypatch):
+def test_rename_shows_up_in_the_listing_and_the_active_label_and_blank_falls_back(client, tmp_repo, monkeypatch):
     rel = browser.rel(tmp_repo)
     assert client.get("/local/projects")["names"] == {}
 
@@ -70,10 +70,7 @@ def test_rename_shows_up_in_the_listing_and_the_active_label(client, tmp_repo, m
     # Display only: the rel path is untouched, so nothing on disk moved.
     assert os.path.isdir(tmp_repo)
 
-
-def test_blank_name_falls_back_to_the_directory(client, tmp_repo, monkeypatch):
-    client.post("/local/project/settings", {"cwd": tmp_repo, "name": "Efas API"})
+    # A blank name falls back to the directory.
     assert client.post("/local/project/settings", {"cwd": tmp_repo, "name": ""})["name"] is None
-    monkeypatch.setattr(state, "project_dir", lambda chat: tmp_repo)
     assert client.get("/local/state")["project"]["name"] == os.path.basename(tmp_repo)
     assert client.get("/local/projects")["names"] == {}

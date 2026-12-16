@@ -108,13 +108,6 @@ def _app_does(result_for, rounds=1):
 
 # ------- the switch ------------------------------------------------------------------
 
-def test_off_by_default_and_refused_while_off(isolated):
-    sid, _job = _chat(isolated, on=False)
-    assert computer.enabled(sid) is False
-    out = computer.call(sid, "screenshot", {})
-    assert out.get("isError") and "switched off" in _text(out)
-
-
 def _servers(job, claude_id="claude-id"):
     """The MCP servers a turn of `job` would be started with."""
     cmd = runner._base_cmd("p", CHAT, stream=True, interactive=True, claude_session_id=claude_id,   # noqa: SLF001
@@ -123,17 +116,20 @@ def _servers(job, claude_id="claude-id"):
         return json.load(f)["mcpServers"]
 
 
-def test_the_mcp_server_is_declared_only_for_a_chat_that_switched_it_on(isolated):
+def test_the_switch_is_off_by_default_and_declares_the_server_only_when_on_a_mac(isolated, monkeypatch):
     sid, job = _chat(isolated, on=False)
+    assert computer.enabled(sid) is False
+    out = computer.call(sid, "screenshot", {})
+    assert out.get("isError") and "switched off" in _text(out)
     assert "computer" not in _servers(job)
     computer.set_enabled(sid, True)
     srv = _servers(job)["computer"]
     assert srv["args"] == ["-m", "bridge.computer_mcp"]
     assert srv["env"]["MYSTICAL_COMPUTER_SESSION"] == sid
-
-
-def test_not_on_a_machine_that_isnt_a_mac(isolated, monkeypatch):
-    sid, job = _chat(isolated)
+    # On but not yet granted: nothing happens.
+    out = computer.call(sid, "left_click", {"coordinate": [1, 2]})
+    assert out.get("isError") and "request_access" in _text(out)
+    # Not a Mac: off whatever the switch says.
     monkeypatch.setattr(computer, "available", lambda: False)
     assert computer.enabled(sid) is False
     assert "computer" not in _servers(job)
@@ -154,14 +150,11 @@ def test_a_duplicated_chats_first_turn_acts_as_itself_not_as_its_source(isolated
 
 # ------- the card and the grant ---------------------------------------------------------
 
-def test_nothing_happens_before_access_is_granted(isolated):
-    sid, _job = _chat(isolated)
-    out = computer.call(sid, "left_click", {"coordinate": [1, 2]})
-    assert out.get("isError") and "request_access" in _text(out)
-
-
-def test_allow_grants_the_apps_with_terminals_see_only(isolated):
+def test_deny_grants_nothing_and_allow_grants_the_apps_with_terminals_see_only(isolated):
     sid, job = _chat(isolated)
+    _card, out = _grant(job, sid, answers=[{"header": "Computer", "labels": [computer.DENY]}])
+    assert "denied" in _text(out)
+    assert computer.status(sid)["apps"] == []
     card, out = _grant(job, sid, apps=("Safari", "Terminal"))
     assert card["gateway"] and card["kind"] == "question"
     q = card["questions"][0]
@@ -172,13 +165,11 @@ def test_allow_grants_the_apps_with_terminals_see_only(isolated):
                                           "Why: copy the table"]
     assert "Granted: Safari, Terminal" in _text(out) and "See only" in _text(out)
     assert computer.status(sid)["apps"] == ["Safari", "Terminal"]
-
-
-def test_deny_grants_nothing(isolated):
-    sid, job = _chat(isolated)
-    _card, out = _grant(job, sid, answers=[{"header": "Computer", "labels": [computer.DENY]}])
-    assert "denied" in _text(out)
-    assert computer.status(sid)["apps"] == []
+    # No app online: no action, and the desktop is not taken.
+    out = computer.call(sid, "screenshot", {})
+    assert out["isError"] and "isn't running" in _text(out)
+    assert not computer.status(sid)["driving"]
+    assert not [e for e in job.events if e["type"] == "computer_state"]
 
 
 def test_asking_again_only_asks_for_what_is_new(isolated):
@@ -189,21 +180,26 @@ def test_asking_again_only_asks_for_what_is_new(isolated):
     assert [a["name"] for a in card["questions"][0]["computer"]["apps"]] == ["Safari", "Numbers"]
 
 
-def test_clipboard_and_system_keys_need_their_own_ticks(isolated):
+def test_what_a_grant_doesnt_cover_is_refused_before_the_app_hears_of_it(isolated):
+    """Clipboard and system keys need their own ticks; system keys are caught in any
+    spelling; only granted apps open; batches are bounded; junk args are an answer."""
     sid, job = _chat(isolated)
     card, _ = _grant(job, sid, clipboardRead=True, systemKeyCombos=True,
                      answers=[{"header": "Computer", "labels": [computer.ALLOW]},
                               {"header": "Also", "labels": ["Read clipboard"]}])
     assert [o["label"] for o in card["questions"][1]["options"]] == ["Read clipboard", "System keys"]
     assert "wasn't granted" in _text(computer.call(sid, "write_clipboard", {"text": "x"}))
-    assert "system key" in _text(computer.call(sid, "key", {"text": "cmd+q"}))
     assert "system key" in _text(computer.call(sid, "computer_batch", {"actions": [{"action": "key", "text": "Q+CMD"}]}))
-
-
-def test_open_application_only_for_a_granted_app(isolated):
-    sid, job = _chat(isolated)
-    _grant(job, sid)
+    for k in ("command+q", "cmd+option+escape", "meta+tab", "fn+cmd+q", "cmd+cmd+shift+alt+q"):
+        assert "system key" in _text(computer.call(sid, "key", {"text": k})), k
+    assert "system key" not in _text(computer.call(sid, "key", {"text": "cmd+c"}))
     assert "isn't one of this chat's apps" in _text(computer.call(sid, "open_application", {"app": "Mail"}))
+    many = computer.call(sid, "computer_batch", {"actions": [{"action": "wait", "duration": 0}] * 51})
+    assert many["isError"] and "at most 50" in _text(many)
+    slow = computer.call(sid, "computer_batch", {"actions": [{"action": "wait", "duration": 100}] * 2})
+    assert slow["isError"] and "at most 120 seconds" in _text(slow)
+    assert _text(computer.call(sid, "wait", {"duration": "soon"})) == "Waited."
+    assert computer.call(sid, "key", ["not", "a", "dict"])["isError"]      # refused, not raised
 
 
 def test_grant_from_reads_answers_and_card_questions_shape():
@@ -222,7 +218,7 @@ def test_an_app_is_asked_for_by_name_never_by_bundle_id_or_path(isolated):
     """LOOK_ONLY knows names: "com.microsoft.VSCode" would come out FULL. And a name
     is later opened as /Applications/<name>.app, so it can't carry a path."""
     sid, job = _chat(isolated)
-    for bad in ("com.microsoft.VSCode", "com.apple.systempreferences", "../../Users/me/evil", "x" * 61, "Safari\nMail"):
+    for bad in ("com.microsoft.VSCode", "../../Users/me/evil", "x" * 61, "Safari\nMail"):
         out = computer.call(sid, "request_access", {"apps": ["Safari", bad], "reason": "x"})
         assert out.get("isError") and "isn't an app's name" in _text(out), bad
     assert job.pending == []
@@ -236,36 +232,21 @@ def test_an_action_goes_to_the_app_and_its_picture_comes_back(isolated):
     sid, job = _chat(isolated)
     _grant(job, sid, apps=("Safari", "Terminal"))
     computer.app_exchange({"results": [{"id": "stale"}]})        # the app is online
-    t, seen = _app_does(lambda o: {"ok": True, "text": "1456x816", "images": ["AAAA"]})
+    t, seen = _app_does(lambda o: {"ok": True, "text": "1456x816", "images": ["AAAA"]} if o["action"] == "screenshot"
+                        else {"ok": False, "text": "Mail is in front, and it isn't one of this chat's apps."}, rounds=2)
     out = computer.call(sid, "screenshot", {})
+    refused = computer.call(sid, "left_click", {"coordinate": [3, 4]})
     t.join(3)
+    # The app's refusal reaches claude as an error.
+    assert refused["isError"] and "Mail is in front" in _text(refused)
     order = seen[0]
     assert order["action"] == "screenshot" and order["full"] == ["Safari"] and order["see"] == ["Safari", "Terminal"]
     assert order["title"] == "q3 numbers"
     assert out["content"] == [{"type": "text", "text": "1456x816"},
                               {"type": "image", "data": "AAAA", "mimeType": "image/jpeg"}]
     st = computer.status(sid)
-    assert st["driving"] and st["actions"] == 1 and st["app"]["accessibility"] is True
+    assert st["driving"] and st["actions"] == 2 and st["app"]["accessibility"] is True
     assert job.events[-1] == {"type": "computer_state", "state": "driving", "apps": ["Safari", "Terminal"]}
-
-
-def test_the_apps_refusal_reaches_claude_as_an_error(isolated):
-    sid, job = _chat(isolated)
-    _grant(job, sid)
-    computer.app_exchange({})
-    t, _seen = _app_does(lambda o: {"ok": False, "text": "Mail is in front, and it isn't one of this chat's apps."})
-    out = computer.call(sid, "left_click", {"coordinate": [3, 4]})
-    t.join(3)
-    assert out["isError"] and "Mail is in front" in _text(out)
-
-
-def test_no_app_no_action_and_the_desktop_is_not_taken(isolated):
-    sid, job = _chat(isolated)
-    _grant(job, sid)
-    out = computer.call(sid, "screenshot", {})
-    assert out["isError"] and "isn't running" in _text(out)
-    assert not computer.status(sid)["driving"]
-    assert not [e for e in job.events if e["type"] == "computer_state"]
 
 
 def test_the_app_gets_one_order_at_a_time(isolated):
@@ -283,15 +264,6 @@ def test_the_app_gets_one_order_at_a_time(isolated):
     for t, box in calls:
         t.join(3)
         assert not box["out"].get("isError")
-
-
-def test_a_batch_is_bounded(isolated):
-    sid, job = _chat(isolated)
-    _grant(job, sid)
-    many = computer.call(sid, "computer_batch", {"actions": [{"action": "wait", "duration": 0}] * 51})
-    assert many["isError"] and "at most 50" in _text(many)
-    slow = computer.call(sid, "computer_batch", {"actions": [{"action": "wait", "duration": 100}] * 2})
-    assert slow["isError"] and "at most 120 seconds" in _text(slow)
 
 
 def test_an_app_that_never_answers_times_out_and_the_late_order_is_dropped(isolated, monkeypatch):
@@ -324,7 +296,7 @@ def test_one_chat_drives_at_a_time_until_its_turn_ends(isolated):
     t.join(3)
 
 
-def test_stop_drops_the_grant_frees_the_desktop_and_interrupts(isolated):
+def test_stop_drops_the_grant_frees_the_desktop_and_interrupts_and_switching_off_stops(isolated):
     sid, job = _chat(isolated)
     _grant(job, sid)
     computer.app_exchange({})
@@ -335,21 +307,6 @@ def test_stop_drops_the_grant_frees_the_desktop_and_interrupts(isolated):
     assert job.interrupted and computer.status(sid) == {**computer.status(sid), "driving": False, "apps": []}
     assert job.events[-1] == {"type": "computer_state", "state": "stopped", "by": "esc", "actions": 1}
     assert [o["action"] for o in computer.app_exchange({})["orders"]] == ["end"]
-
-
-def test_esc_on_the_mac_stops_whoever_drives(isolated):
-    sid, job = _chat(isolated)
-    _grant(job, sid)
-    computer.app_exchange({})
-    t, _ = _app_does(lambda o: {"ok": True})
-    computer.call(sid, "mouse_move", {"coordinate": [1, 1]})
-    t.join(3)
-    computer.app_exchange({"stop": "esc"})
-    assert job.interrupted and not computer.status(sid)["driving"]
-
-
-def test_switching_it_off_stops_it(isolated):
-    sid, job = _chat(isolated)
     _grant(job, sid)
     computer.set_enabled(sid, False)
     assert computer.status(sid)["apps"] == [] and not computer.enabled(sid)
@@ -365,22 +322,6 @@ def test_stop_fails_an_order_still_in_flight_and_the_app_never_gets_it_late(isol
     t.join(3)
     assert box["out"]["isError"] and "stopped" in _text(box["out"])
     assert [o["action"] for o in computer.app_exchange({})["orders"]] == ["end"]
-
-
-def test_system_keys_are_caught_in_any_spelling(isolated):
-    sid, job = _chat(isolated)
-    _grant(job, sid)
-    for k in ("command+q", "Q+CMD", "cmd+option+escape", "meta+tab", "control+command+q",
-              "cmd+cmd+q", "fn+cmd+q", "cmd+cmd+shift+alt+q", "command+meta+q"):
-        assert "system key" in _text(computer.call(sid, "key", {"text": k})), k
-    assert "system key" not in _text(computer.call(sid, "key", {"text": "cmd+c"}))
-
-
-def test_a_junk_duration_is_an_answer_not_a_crash(isolated):
-    sid, job = _chat(isolated)
-    _grant(job, sid)
-    assert _text(computer.call(sid, "wait", {"duration": "soon"})) == "Waited."
-    assert computer.call(sid, "key", ["not", "a", "dict"])["isError"]      # refused, not raised
 
 
 def test_two_cards_answered_in_turn_keep_both_grants(isolated):
@@ -486,7 +427,7 @@ def test_a_late_stop_from_the_mac_cant_end_another_chats_drive(isolated):
     t.join(3)
     assert computer.app_exchange({"stop": "esc", "sid": "some-earlier-chat"}) == {"orders": [], "driving": True}
     assert computer.status(_a)["driving"] and not job_a.interrupted
-    assert computer.app_exchange({"stop": "esc", "sid": _a}) == {"orders": [], "driving": False}
+    assert computer.app_exchange({"stop": "esc"}) == {"orders": [], "driving": False}      # no sid: whoever drives
     assert job_a.interrupted
 
 

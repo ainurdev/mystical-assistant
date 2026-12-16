@@ -27,18 +27,12 @@ def _post(monkeypatch, body):
     return box
 
 
-def test_it_opens_the_projects_own_folder(base, monkeypatch):
+def test_it_opens_the_projects_own_folder_or_an_allowed_outside_one_and_nothing_else(base, monkeypatch, tmp_path):
     box = _post(monkeypatch, {"project": "/org/app"})
     assert box["code"] == 200 and box["opened"] == [["opener", os.path.join(base, "org", "app")]]
-
-
-@pytest.mark.parametrize("project", ["/", "/nope", "/../..", "~/.ssh", "@node/org/app", None])
-def test_anything_but_a_project_folder_here_opens_nothing(base, monkeypatch, project):
-    box = _post(monkeypatch, {"project": project})
-    assert box["code"] == 404 and box["opened"] == []
-
-
-def test_an_allowed_outside_folder_opens(base, monkeypatch, tmp_path):
+    for project in ("/", "/nope", "/../..", "~/.ssh", "@node/org/app", None):
+        box = _post(monkeypatch, {"project": project})
+        assert box["code"] == 404 and box["opened"] == [], project
     out = tmp_path / "outside"
     out.mkdir()
     monkeypatch.setattr(roots, "allowed", lambda real: real == str(out))

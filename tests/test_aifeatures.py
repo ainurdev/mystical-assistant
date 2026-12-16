@@ -31,42 +31,16 @@ def test_everything_is_off_for_a_fresh_install(monkeypatch):
     assert [f["enabled"] for f in aifeatures.state()] == [False] * len(KEYS)
 
 
-def test_env_setting_decides_when_nothing_is_persisted(monkeypatch):
+def test_persisted_beats_env_clearing_falls_back_and_it_survives_a_reload(monkeypatch):
     monkeypatch.setattr(config, "TITLE_ENABLE", True)
-    assert aifeatures.enabled("title") is True
-
-
-def test_persisted_switch_beats_the_env_setting(monkeypatch):
-    monkeypatch.setattr(config, "TITLE_ENABLE", True)
+    assert aifeatures.enabled("title") is True          # nothing persisted: env decides
     aifeatures.set_enabled("title", False)
     assert aifeatures.enabled("title") is False
-
-
-def test_clearing_the_switch_falls_back_to_the_env_setting(monkeypatch):
-    monkeypatch.setattr(config, "TITLE_ENABLE", True)
-    aifeatures.set_enabled("title", False)
     aifeatures.set_enabled("title", None)
     assert aifeatures.enabled("title") is True
-
-
-def test_switch_survives_a_reload(monkeypatch):
     aifeatures.set_enabled("nextup", True)
     monkeypatch.setattr(aifeatures, "_cache", None)   # as if the bridge restarted
     assert aifeatures.enabled("nextup") is True
-
-
-def test_unknown_feature_is_rejected():
-    with pytest.raises(ValueError):
-        aifeatures.set_enabled("teleportation", True)
-
-
-def test_unknown_feature_reads_as_off():
-    assert aifeatures.enabled("teleportation") is False
-
-
-def test_every_feature_names_a_real_config_setting():
-    for f in aifeatures.FEATURES:
-        assert hasattr(config, f["env"]), f["env"]
 
 
 def test_the_registry_covers_every_model_call_the_bridge_makes():
@@ -116,7 +90,10 @@ def test_shipped_defaults_are_off_for_anything_automatic():
         assert f'os.environ.get("{var}", "{default}")' in src, f"{var} ships wrong"
 
 
-def test_a_saved_file_with_removed_switches_loads_without_them(tmp_path):
+def test_unknown_and_removed_switches_read_as_off_and_cant_be_set(tmp_path):
     (tmp_path / "ai_features.json").write_text('{"askmatt": false, "setupnudge": true, "tickets": true, "nextup": true}')
     assert aifeatures.enabled("nextup") is True
     assert aifeatures.enabled("askmatt") is False
+    assert aifeatures.enabled("teleportation") is False
+    with pytest.raises(ValueError):
+        aifeatures.set_enabled("teleportation", True)

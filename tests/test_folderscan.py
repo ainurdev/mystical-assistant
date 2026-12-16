@@ -32,7 +32,7 @@ def _uniq(prefix: str) -> str:
 
 # --- top_of -----------------------------------------------------------------
 
-def test_top_folders():
+def test_top_folders(monkeypatch):
     home = os.path.expanduser("~")
     base = config.BASE_PATH
 
@@ -53,13 +53,22 @@ def test_top_folders():
     # Everything else uses its first path component.
     assert folderscan.top_of("/srv/data/x") == ("/srv", False)
 
+    # setup's default BASE_PATH (home): the tops are the folders in your home, each one rulable.
+    monkeypatch.setattr(config, "BASE_PATH", os.path.realpath(home))
+    assert folderscan.top_of(os.path.join(home, "Work", "a")) == ("~/Work", False)
+    assert folderscan.top_of(home) == ("~", False)
+
 
 # --- discover ---------------------------------------------------------------
 
-def test_discover_groups_and_counts():
+def test_discover_groups_and_counts_and_the_project_map_has_every_project():
     home = os.path.expanduser("~")
     work = _uniq("Work")
     pers = _uniq("Personal")
+    old = _uniq("Old")
+    store.upsert_native_session(
+        "sid-" + old, CHAT, f"~/{old}/a", os.path.join(home, old, "a"),
+        title="t", updated=NOW - 400 * 86400.0, origin="terminal")
 
     store.upsert_native_session(
         "sid-work1", CHAT, f"~/Work-{work}/a",
@@ -89,14 +98,25 @@ def test_discover_groups_and_counts():
         assert top["placed"] is False and top["base"] is False
         for p in top["projects"]:
             assert p["workspace"] == "default"
+    assert f"~/{old}" in [t["path"] for t in result["tops"]]      # an old session still lists
+
+    pm = folderscan.project_map(CHAT)
+    ours = {k: v for k, v in pm.items() if k.startswith(f"~/Work-{work}/")}
+    assert ours == {f"~/Work-{work}/a": "default", f"~/Work-{work}/b": "default"}
 
 
-def test_a_rule_places_a_top():
+def test_a_rule_places_a_top_but_a_rule_over_part_of_one_leaves_it_unplaced():
     home = os.path.expanduser("~")
     name = _uniq("Work")
+    orca = _uniq("Orca")
+    for sub in ("ruled/a", "loose/b"):
+        store.upsert_native_session(
+            f"sid-{orca}-{sub}", CHAT, f"~/{orca}/{sub}", os.path.join(home, orca, sub),
+            title="t", updated=NOW - 10.0, origin="terminal")
 
     workspaces.save([{"id": "w-work1", "name": "Work", "image": None}], {},
-                    folders=[{"path": f"~/Work-{name}", "ws": "w-work1"}])
+                    folders=[{"path": f"~/Work-{name}", "ws": "w-work1"},
+                             {"path": f"~/{orca}/ruled", "ws": "w-work1"}])
 
     store.upsert_native_session(
         "sid-rule1", CHAT, f"~/Work-{name}/a",
@@ -110,6 +130,9 @@ def test_a_rule_places_a_top():
     assert top["workspace"] == "w-work1"
     assert len(top["projects"]) == 1
     assert top["projects"][0]["workspace"] == "w-work1"
+    part = next(t for t in result["tops"] if t["path"] == f"~/{orca}")
+    assert part["placed"] is False, "one folder still has no answer"
+    assert {p["workspace"] for p in part["projects"]} == {"w-work1", "default"}
 
 
 def test_snooze():
@@ -138,48 +161,6 @@ def test_snooze():
     folderscan._cache.clear()        # a new session reaches the card after _TTL
     hit = folderscan.discover(CHAT)
     assert hit["snoozed_hit"] is False
-
-
-def test_project_map_has_every_project():
-    home = os.path.expanduser("~")
-    name = _uniq("Map")
-
-    store.upsert_native_session(
-        "sid-map1", CHAT, f"~/Map-{name}/a",
-        os.path.join(home, f"Map-{name}", "a"),
-        title="t", updated=NOW - 1000.0, origin="terminal")
-    store.upsert_native_session(
-        "sid-map2", CHAT, f"~/Map-{name}/b",
-        os.path.join(home, f"Map-{name}", "b"),
-        title="t", updated=NOW - 900.0, origin="terminal")
-
-    pm = folderscan.project_map(CHAT)
-    ours = {k: v for k, v in pm.items() if k.startswith(f"~/Map-{name}/")}
-    assert set(ours.keys()) == {f"~/Map-{name}/a", f"~/Map-{name}/b"}
-    assert all(v == "default" for v in ours.values())
-
-
-def test_an_old_session_still_lists():
-    home = os.path.expanduser("~")
-    name = _uniq("Old")
-    store.upsert_native_session(
-        "sid-" + name, CHAT, f"~/{name}/a", os.path.join(home, name, "a"),
-        title="t", updated=NOW - 400 * 86400.0, origin="terminal")
-    assert f"~/{name}" in [t["path"] for t in folderscan.discover(CHAT)["tops"]]
-
-
-def test_a_rule_over_part_of_a_top_leaves_it_unplaced():
-    home = os.path.expanduser("~")
-    name = _uniq("Orca")
-    for sub in ("ruled/a", "loose/b"):
-        store.upsert_native_session(
-            f"sid-{name}-{sub}", CHAT, f"~/{name}/{sub}", os.path.join(home, name, sub),
-            title="t", updated=NOW - 10.0, origin="terminal")
-    workspaces.save([{"id": "w-work1", "name": "Work", "image": None}], {},
-                    folders=[{"path": f"~/{name}/ruled", "ws": "w-work1"}])
-    top = next(t for t in folderscan.discover(CHAT)["tops"] if t["path"] == f"~/{name}")
-    assert top["placed"] is False, "one folder still has no answer"
-    assert {p["workspace"] for p in top["projects"]} == {"w-work1", "default"}
 
 
 def test_discover_route_and_listing_projects(monkeypatch):
@@ -218,10 +199,3 @@ def test_a_rule_through_a_symlinked_home_still_places(tmp_path, monkeypatch):
     top = next(t for t in folderscan.discover(CHAT)["tops"] if t["path"] == "~/Work")
     assert top["placed"] is True and top["projects"][0]["path"] == "~/Work/a"
 
-
-def test_a_home_projects_root_is_no_single_top(monkeypatch):
-    # setup's default BASE_PATH: the tops are the folders in your home, each one rulable.
-    home = os.path.expanduser("~")
-    monkeypatch.setattr(config, "BASE_PATH", os.path.realpath(home))
-    assert folderscan.top_of(os.path.join(home, "Work", "a")) == ("~/Work", False)
-    assert folderscan.top_of(home) == ("~", False)

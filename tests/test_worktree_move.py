@@ -45,25 +45,7 @@ def _handler():
     return h, box
 
 
-def test_session_moves_into_the_worktree_it_just_cut():
-    name, d = _mkproject("wtmove_proj")
-    s = store.create_session(config.DASH_CHAT_ID, name, cwd=d)
-    h, box = _handler()
-
-    h._worktree({"project": name, "branch": "wt/move-me", "create": True})
-    assert box["obj"]["ok"] is True, box["obj"]
-    wt = os.path.realpath(box["obj"]["path"])
-
-    h._post_api(f"/local/sessions/{s['id']}/relocate",
-                {"project": name, "branch": "wt/move-me"})
-    assert box["obj"]["ok"] is True, box["obj"]
-    # The session's next turn runs in the new tree, not the checkout it started in.
-    assert store.get_session(s["id"])["cwd"] == wt
-    assert os.path.realpath(box["obj"]["cwd"]) == wt
-    assert wt != os.path.realpath(d)
-
-
-def test_moving_twice_lands_in_two_different_trees():
+def test_session_moves_into_the_worktree_it_just_cut_and_twice_into_two_trees():
     """The branch name is derived from the session title, so a second move has to
     pick a free name — the client does that against the branch list. Here: two
     names, two trees, and the session ends up in the second one."""
@@ -78,5 +60,8 @@ def test_moving_twice_lands_in_two_different_trees():
         h._post_api(f"/local/sessions/{s['id']}/relocate",
                     {"project": name, "branch": branch})
         assert box["obj"]["ok"] is True, box["obj"]
+        # The session's next turn runs in the new tree, not the checkout it started in.
+        assert store.get_session(s["id"])["cwd"] == seen[-1]
+        assert os.path.realpath(box["obj"]["cwd"]) == seen[-1] != os.path.realpath(d)
     assert seen[0] != seen[1]
     assert store.get_session(s["id"])["cwd"] == seen[1]

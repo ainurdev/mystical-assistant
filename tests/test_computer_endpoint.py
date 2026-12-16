@@ -30,7 +30,7 @@ def _h():
     return h, box
 
 
-def test_the_switch_reads_and_flips_per_chat():
+def test_the_switch_the_relay_and_the_app_route(monkeypatch):
     sid = store.create_session(CHAT, "/proj", cwd="/tmp")["id"]
     h, box = _h()
     h._get_api(f"/local/sessions/{sid}/computer", {})
@@ -41,29 +41,18 @@ def test_the_switch_reads_and_flips_per_chat():
     assert box["code"] == 200
     h._post_api(f"/local/sessions/{sid}/computer", {"on": False})
     assert box["obj"]["on"] is False
-
-
-def test_switching_on_is_refused_off_a_mac(monkeypatch):
-    monkeypatch.setattr(computer, "available", lambda: False)
-    sid = store.create_session(CHAT, "/proj", cwd="/tmp")["id"]
-    h, box = _h()
-    h._post_api(f"/local/sessions/{sid}/computer", {"on": True})
-    assert box["code"] == 409 and not computer.enabled(sid)
-
-
-def test_another_chats_switch_is_not_found():
-    h, box = _h()
-    h._get_api("/local/sessions/nope/computer", {})
+    h._get_api("/local/sessions/nope/computer", {})          # another chat's: not found
     assert box["code"] == 404
-
-
-def test_the_relay_and_the_app_reach_the_module():
-    h, box = _h()
+    # The relay and the app reach the module.
     h._post_api("/local/computer/call", {"session_id": "nobody", "name": "screenshot"})
     assert box["obj"]["isError"]
     h._post_api("/local/computer/app", {"perms": {"screen": True, "accessibility": False, "signed": "Mystical Local"}})
     assert box["obj"] == {"orders": [], "driving": False}
     assert computer.app_online()
+    # Off a Mac, switching on is refused.
+    monkeypatch.setattr(computer, "available", lambda: False)
+    h._post_api(f"/local/sessions/{sid}/computer", {"on": True})
+    assert box["code"] == 409 and not computer.enabled(sid)
 
 
 def test_the_relay_lists_claudes_tool_names_and_forwards_calls():

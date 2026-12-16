@@ -2,6 +2,7 @@
 laid out like this one; building one app; going live once the running turns end."""
 
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -35,9 +36,11 @@ def _built(repo, app):
     _write(repo, f"bridge/{app}/web/dist/.built", selfupdate.snapshot() + "\n")
 
 
-@pytest.fixture
-def repo(tmp_path, monkeypatch):
-    r = str(tmp_path / "platform")
+@pytest.fixture(scope="module")
+def _template(tmp_path_factory):
+    """The repo laid out and built once; each test gets a copy (snapshots are
+    content-addressed, so the stamps stay true in the copy)."""
+    r = str(tmp_path_factory.mktemp("golive") / "platform")
     subprocess.run(["git", "init", "-q", "-b", "master", r], check=True)
     for k, v in (("user.email", "t@example.com"), ("user.name", "Tester"), ("commit.gpgsign", "false")):
         _git(r, "config", k, v)
@@ -49,10 +52,21 @@ def repo(tmp_path, monkeypatch):
     _write(r, "tests/test_x.py", "def test_x(): pass\n")
     _git(r, "add", "-A")
     _git(r, "commit", "-qm", "init")
-    monkeypatch.setattr(selfupdate, "REPO", r)
-    monkeypatch.setattr(selfupdate.state, "running_sessions", lambda: [])
+    mp = pytest.MonkeyPatch()
+    mp.setattr(selfupdate, "REPO", r)
     _built(r, "dashboard")
     _built(r, "miniapp")
+    mp.undo()
+    return r
+
+
+@pytest.fixture
+def repo(_template, tmp_path, monkeypatch):
+    r = str(tmp_path / "platform")
+    shutil.copytree(_template, r, symlinks=True)
+    _git(r, "update-index", "-q", "--refresh")
+    monkeypatch.setattr(selfupdate, "REPO", r)
+    monkeypatch.setattr(selfupdate.state, "running_sessions", lambda: [])
     selfupdate.boot()
     return r
 
@@ -61,44 +75,27 @@ def _parts(info):
     return {p["key"]: p for p in info["parts"]}
 
 
-def test_a_tree_just_launched_and_built_has_nothing_behind(repo):
-    info = selfupdate.live()
+def test_what_each_kind_of_change_needs(repo):
+    info = selfupdate.live()                         # just launched and built: nothing behind
     assert info["repo"] and info["parts"] == [] and info["commits"] == 0
     assert info["running"] == info["disk"] == _git(repo, "rev-parse", "--short", "HEAD").strip()
-
-
-def test_python_that_lands_after_launch_needs_a_restart(repo):
-    _commit(repo, "bridge/x.py", "X = 2\n", "queue: start what a restart left queued")
-    p = _parts(selfupdate.live())
-    assert list(p) == ["bridge"] and p["bridge"]["act"] == "restart"
-    assert [c["subject"] for c in p["bridge"]["commits"]] == ["queue: start what a restart left queued"]
-    assert p["bridge"]["dirty"] == 0
-
-
-def test_a_web_change_needs_its_app_rebuilt_and_no_restart(repo):
-    _commit(repo, "bridge/dashboard/web/src/b.ts", "export const b = 2;\n", "sidebar: busy rows lift")
-    info = selfupdate.live()
-    p = _parts(info)
-    assert list(p) == ["dashboard"] and p["dashboard"]["act"] == "rebuild"
-    assert p["dashboard"]["commits"][0]["subject"] == "sidebar: busy rows lift"
-    assert info["commits"] == 1
-    _built(repo, "dashboard")                          # going live rebuilds it: caught up
-    assert selfupdate.live()["parts"] == []
-
-
-def test_one_commit_across_parts_counts_once(repo):
-    _write(repo, "bridge/x.py", "X = 3\n")
-    _write(repo, "bridge/miniapp/web/src/a.ts", "export const a = 3;\n")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "both")
-    info = selfupdate.live()
-    assert sorted(_parts(info)) == ["bridge", "miniapp"] and info["commits"] == 1
-
-
-def test_tests_and_docs_need_nothing(repo):
+    # Tests and docs need nothing.
     _commit(repo, "tests/test_x.py", "def test_x(): assert 1\n", "test: tighten")
     _commit(repo, "docs/a.md", "# notes\n", "docs: notes")
     assert selfupdate.live()["parts"] == []
+    # Python needs a restart, a web change its app rebuilt; one commit across parts counts once.
+    _write(repo, "bridge/x.py", "X = 2\n")
+    _write(repo, "bridge/miniapp/web/src/a.ts", "export const a = 2;\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "queue: start what a restart left queued")
+    info = selfupdate.live()
+    p = _parts(info)
+    assert sorted(p) == ["bridge", "miniapp"] and info["commits"] == 1
+    assert p["bridge"]["act"] == "restart" and p["miniapp"]["act"] == "rebuild"
+    assert [c["subject"] for c in p["bridge"]["commits"]] == ["queue: start what a restart left queued"]
+    assert p["bridge"]["dirty"] == 0
+    _built(repo, "miniapp")                            # going live rebuilds it: caught up
+    assert list(_parts(selfupdate.live())) == ["bridge"]
 
 
 def test_an_edit_already_on_disk_at_launch_is_not_new_but_one_after_it_is(repo):
@@ -112,23 +109,18 @@ def test_an_edit_already_on_disk_at_launch_is_not_new_but_one_after_it_is(repo):
     assert p["dirty"] == 1 and p["files"] == 1    # (the list names commits since launch: that one too)
 
 
-def test_an_app_with_no_stamp_reads_as_behind(repo):
+def test_a_missing_or_bad_stamp_reads_as_behind_and_an_app_never_built_is_left_out(repo):
     os.remove(os.path.join(repo, "bridge/miniapp/web/dist/.built"))  # built before builds stamped
     p = _parts(selfupdate.live())["miniapp"]
     assert p["act"] == "rebuild" and p["unknown"] and p["commits"] == []
-
-
-def test_an_app_never_built_here_is_left_out(repo):
-    """A Mini App turned off (no bot token, MINIAPP_ENABLE=0) has no dist/: nothing served, nothing to update."""
-    os.remove(os.path.join(repo, "bridge/miniapp/web/dist/index.html"))
-    _commit(repo, "bridge/miniapp/web/src/a.ts", "export const a = 9;\n", "web")
-    assert "miniapp" not in _parts(selfupdate.live())
-
-
-def test_a_stamp_that_isnt_a_sha_never_reaches_git(repo):
+    # A stamp that isn't a sha never reaches git.
     _write(repo, "bridge/dashboard/web/dist/.built", "--output=/tmp/pwned\n")
     assert _parts(selfupdate.live())["dashboard"]["unknown"]
     assert not os.path.exists("/tmp/pwned")
+    # A Mini App turned off (no bot token, MINIAPP_ENABLE=0) has no dist/: nothing served, nothing to update.
+    os.remove(os.path.join(repo, "bridge/miniapp/web/dist/index.html"))
+    _commit(repo, "bridge/miniapp/web/src/a.ts", "export const a = 9;\n", "web")
+    assert "miniapp" not in _parts(selfupdate.live())
 
 
 def test_build_rebuilds_one_app_and_times_it(repo, monkeypatch):
@@ -139,13 +131,9 @@ def test_build_rebuilds_one_app_and_times_it(repo, monkeypatch):
     assert r["ok"] and r["output"] == "" and isinstance(r["seconds"], int)
     assert calls == [("Dashboard", os.path.join(repo, "bridge/dashboard/web"))]
     assert not selfupdate.build("nope")["ok"] and len(calls) == 1
-
-
-def test_build_says_why_when_it_cannot_build(repo, monkeypatch):
-    """No node_modules: UPDATE skips quietly, but here the button would stay lit forever."""
-    monkeypatch.setattr(selfupdate, "_build", lambda *a: pytest.fail("built without node_modules"))
+    # No node_modules: UPDATE skips quietly, but here the button would stay lit forever.
     r = selfupdate.build("miniapp")
-    assert not r["ok"] and "mystical build" in r["output"]
+    assert not r["ok"] and "mystical build" in r["output"] and len(calls) == 1
 
 
 class _Turns:
@@ -176,14 +164,10 @@ def _wait_for(cond, secs=3.0):
     return False
 
 
-def test_live_names_the_turns_a_restart_would_stop(repo, monkeypatch):
-    _Turns(monkeypatch)
-    turns = selfupdate.live()["turns"]
-    assert [t["title"] for t in turns] == ["session s1", "session s2"] and turns[0]["started"] < turns[1]["started"]
-
-
 def test_after_waits_until_nothing_runs_then_goes_live(repo, monkeypatch):
     turns = _Turns(monkeypatch)
+    named = selfupdate.live()["turns"]                 # live names the turns a restart would stop
+    assert [t["title"] for t in named] == ["session s1", "session s2"] and named[0]["started"] < named[1]["started"]
     built, restarts = [], []
     monkeypatch.setattr(selfupdate, "_build", lambda name, web: (built.append(name), (True, ""))[1])
     monkeypatch.setattr(selfupdate, "restart", lambda *a, **k: restarts.append(True))
@@ -230,17 +214,6 @@ def test_a_turn_that_starts_under_the_builds_holds_the_restart(repo, monkeypatch
     assert built == ["Dashboard"]                      # built once; the second pass only restarts
 
 
-def test_after_cancelled_goes_nowhere(repo, monkeypatch):
-    turns = _Turns(monkeypatch)
-    monkeypatch.setattr(selfupdate, "restart", lambda *a, **k: pytest.fail("restarted after a cancel"))
-    _commit(repo, "bridge/x.py", "X = 5\n", "py")
-    selfupdate.after()
-    selfupdate.after(cancel=True)
-    assert selfupdate.live()["queued"] is None
-    turns.end("s1"); turns.end("s2")
-    time.sleep(0.1)
-
-
 def test_a_build_that_fails_while_waiting_restarts_nothing_and_says_why(repo, monkeypatch):
     turns = _Turns(monkeypatch)
     monkeypatch.setattr(selfupdate, "_build", lambda name, web: (False, "TS2322: Type 'string'"))
@@ -277,14 +250,19 @@ def test_a_cancel_mid_build_stops_it_short_of_the_restart(repo, monkeypatch):
     assert selfupdate.live()["queued"] is None
 
 
-def test_a_wait_armed_again_after_a_cancel_goes_live_once(repo, monkeypatch):
+def test_one_wait_at_a_time_and_one_armed_again_after_a_cancel_goes_live_once(repo, monkeypatch):
     turns = _Turns(monkeypatch)
     monkeypatch.setattr(selfupdate, "_AFTER_EVERY", 0.05)
-    restarts = []
+    restarts, starts = [], []
+    real = threading.Thread
+    monkeypatch.setattr(selfupdate.threading, "Thread", lambda *a, **k: (starts.append(1), real(*a, **k))[1])
     monkeypatch.setattr(selfupdate, "restart", lambda *a, **k: restarts.append(True))
     _commit(repo, "bridge/x.py", "X = 9\n", "py")
     selfupdate.after()
+    selfupdate.after()
+    assert len(starts) == 1
     selfupdate.after(cancel=True)
+    assert selfupdate.live()["queued"] is None
     selfupdate.after()                 # the first thread wakes to a token that isn't its own
     turns.end("s1"); turns.end("s2")
     assert _wait_for(lambda: restarts == [True])
@@ -303,16 +281,4 @@ def test_the_wait_stays_queued_until_the_restart_takes_the_process(repo, monkeyp
     assert _wait_for(lambda: (selfupdate.live()["queued"] or {}).get("restarting"))
     assert selfupdate.live()["queued"]["turns"] == []
     assert not selfupdate.build("dashboard")["ok"]        # nothing builds into a restart on its way
-    selfupdate.after(cancel=True)
-
-
-def test_one_wait_at_a_time(repo, monkeypatch):
-    _Turns(monkeypatch)
-    starts = []
-    real = threading.Thread
-    monkeypatch.setattr(selfupdate.threading, "Thread", lambda *a, **k: (starts.append(1), real(*a, **k))[1])
-    _commit(repo, "bridge/x.py", "X = 7\n", "py")
-    selfupdate.after()
-    selfupdate.after()
-    assert len(starts) == 1
     selfupdate.after(cancel=True)

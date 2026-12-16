@@ -86,10 +86,10 @@ def _turn(mode: str, cwd: str, path: str, settings: "dict | None" = None):
     return cards, landed
 
 
-@pytest.mark.parametrize("mode", ["auto", "default", "acceptEdits"])
-def test_a_memory_note_lands_with_no_card(project, mode):
+def test_a_memory_note_lands_with_no_card_in_every_mode_that_asks(project):
     cwd, mem = project
-    assert _turn(mode, cwd, os.path.join(mem, "realcli-probe.md")) == ([], True)
+    for mode in ("auto", "default", "acceptEdits"):
+        assert _turn(mode, cwd, os.path.join(mem, "realcli-probe.md")) == ([], True), mode
 
 
 def test_an_ask_rule_for_write_still_asks_for_a_memory_note(project):

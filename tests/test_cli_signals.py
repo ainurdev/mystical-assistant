@@ -59,33 +59,19 @@ def test_answered_with_background_tasks_is_background_not_working():
     assert st["state"] == "background"
     assert [t["id"] for t in st["bg"]] == ["a", "b"] and st["bg"][0]["type"] == "shell"
     assert st["peak"] == 2 and st["since"] == job.answered_at
-    runner._jobs.clear()
-
-
-def test_the_set_is_replaced_not_paired_and_an_empty_one_ends_background():
-    job = _job()
-    for d in (RESULT, _state("idle"), _bg("a", "b"), _bg("b")):
-        runner._handle_event(job, d)
-    assert list(job.bg) == ["b"] and job.bg_peak == 2
-    runner._handle_event(job, _bg())
-    assert _status(job, "s-bg")["state"] == "working"   # process still closing
-    runner._jobs.clear()
-
-
-def test_a_long_command_reaches_the_status_whole():
+    # The set is replaced, not paired; a long command reaches the status whole
+    # (the Agents modal's Command box shows all of it).
     cmd = "cd apps/apex/src && export GOTOOLCHAIN=go1.26.10 && " + "go test ./... -short; " * 10
-    job = _job()
-    for d in (_state("running"), RESULT, _state("idle"),
-              {**_bg("a"), "tasks": [{**_bg("a")["tasks"][0], "description": cmd}]}):
-        runner._handle_event(job, d)
-    assert _status(job, "s-bg")["bg"][0]["desc"] == cmd   # the Agents modal's Command box shows all of it
-    runner._jobs.clear()
-
-
-def test_a_follow_up_turn_for_a_finished_task_reads_working_again():
-    job = _job()
-    for d in (RESULT, _state("idle"), _bg("a"), _bg(), _state("running")):
-        runner._handle_event(job, d)
+    job.store_session_id = None                         # as _job left it: nothing journals
+    runner._handle_event(job, {**_bg("b"), "tasks": [{**_bg("b")["tasks"][0], "description": cmd}]})
+    assert list(job.bg) == ["b"] and job.bg_peak == 2
+    assert _status(job, "s-bg")["bg"][0]["desc"] == cmd
+    # An empty set ends background: the process is still closing.
+    runner._handle_event(job, _bg())
+    assert _status(job, "s-bg")["state"] == "working"
+    # A follow-up turn for the finished task reads working again.
+    job.store_session_id = None
+    runner._handle_event(job, _state("running"))
     assert _status(job, "s-bg")["state"] == "working"
     runner._jobs.clear()
 
@@ -111,9 +97,6 @@ def test_api_retry_is_journaled_and_rides_the_working_status():
     runner._handle_event(job, {"type": "assistant", "message": {"content": [{"type": "text", "text": "hi"}]}})
     assert job.retry is None and "retry" not in _status(job, "s-r")
     runner._jobs.clear()
-
-
-def test_retry_reason_falls_back_to_the_status_or_connection():
     assert runner._retry_reason({"error_status": 503}) == "http_503"
     assert runner._retry_reason({}) == "connection"
 
@@ -160,9 +143,7 @@ def test_credits_required_is_not_parked_and_needs_you():
     finally:
         limits.defer, runner._notify, config.AUTO_RESUME = saved_defer, saved_notify, saved_auto
         limits.clear_credits(s["id"])
-
-
-def test_the_text_alone_also_names_a_credits_death():
+    # The text alone also names a credits death.
     assert limits.is_credits_error("API Error: Usage credits required for 1M context · run /model")
     assert not limits.is_credits_error("You've hit your usage limit · resets 3pm")
 
@@ -200,11 +181,8 @@ def test_defer_takes_a_future_reset_over_the_meter():
         limits.cancel("s-x")
 
 
-def test_every_run_opts_in_to_session_state_events():
+def test_every_run_opts_in_to_state_events_and_only_a_recovery_run_carries_a_cut_turn_on():
     assert runner._run_env(None)["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] == "1"
-
-
-def test_only_a_recovery_run_asks_the_cli_to_carry_a_cut_turn_on():
     assert "CLAUDE_CODE_RESUME_INTERRUPTED_TURN" not in runner._run_env(None)
     assert runner._run_env(None, None, resume_cut=True)["CLAUDE_CODE_RESUME_INTERRUPTED_TURN"] == "1"
 
@@ -221,6 +199,11 @@ def test_a_native_resume_that_starts_is_accepted():
     assert job.resume_state == "accepted"
     runner._handle_event(job, _state("idle"))          # its own idle at the end is no decline
     assert job.resume_state == "accepted" and not [e for e in job.events if e.get("type") == "resume"]
+    # resume_reason on a reply also counts as started.
+    job = _resuming()
+    runner._handle_event(job, {"type": "result", "subtype": "success", "result": "DONE",
+                               "num_turns": 1, "resume_reason": "interrupted_turn"})
+    assert job.resume_state == "accepted"
     runner._jobs.clear()
 
 
@@ -232,13 +215,8 @@ def test_a_native_resume_that_goes_idle_first_was_declined():
     assert job.events[-1] == {"type": "resume", "declined": True}
     runner._resume_declined(job)                         # the timer firing late adds nothing
     assert [e["type"] for e in job.events].count("resume") == 1
-    runner._jobs.clear()
-
-
-def test_a_declined_resume_is_announced_as_still_waiting_not_done():
-    job = _resuming()
+    # ...and is announced as still waiting, not done.
     job.store_session_id, job.status = "s-rs", "done"
-    runner._resume_declined(job)
     said = []
     saved = runner.notify_turn_done
     runner.notify_turn_done = lambda chat, sid, is_error, body="": said.append((is_error, body))
@@ -248,14 +226,6 @@ def test_a_declined_resume_is_announced_as_still_waiting_not_done():
         runner.notify_turn_done = saved
         runner._jobs.clear()
     assert said and said[0][0] is True and "didn't carry it on" in said[0][1]
-
-
-def test_resume_reason_on_a_reply_also_counts_as_started():
-    job = _resuming()
-    runner._handle_event(job, {"type": "result", "subtype": "success", "result": "DONE",
-                               "num_turns": 1, "resume_reason": "interrupted_turn"})
-    assert job.resume_state == "accepted"
-    runner._jobs.clear()
 
 
 if __name__ == "__main__":

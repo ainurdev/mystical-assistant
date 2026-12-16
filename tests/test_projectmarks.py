@@ -8,7 +8,6 @@ Run: python -m pytest tests/test_projectmarks.py -v"""
 
 import base64
 import hashlib
-import io
 import struct
 import subprocess
 
@@ -29,65 +28,58 @@ def store(tmp_path, monkeypatch):
 
 # --- the mark itself ---------------------------------------------------------
 
-def test_sniff_reads_the_bytes_not_a_name():
+def test_sniff_letters_and_icon_marks_and_bad_fields_are_refused():
     assert projectmarks.sniff(PNG) == "png"
     assert projectmarks.sniff(b"\xff\xd8\xff\xe0rest") == "jpg"
     assert projectmarks.sniff(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "webp"
-    assert projectmarks.sniff(SVG) == "svg"
     assert projectmarks.sniff(b"\xef\xbb\xbf  <svg/>") == "svg"
     assert projectmarks.sniff(b"<html><body>hi</body></html>") is None
     assert projectmarks.sniff(b"GIF89a") is None
-
-
-def test_letters_without_a_colour_is_no_mark():
-    assert projectmarks.set_mark("/r", {"kind": "letters"}) is None
-    assert project_config.mark("/r") is None
-    assert projectmarks.set_mark("/r", {"kind": "letters", "color": "#1d2b64"}) == {
+    # letters without a colour is no mark
+    assert projectmarks.set_mark("/l", {"kind": "letters"}) is None
+    assert project_config.mark("/l") is None
+    assert projectmarks.set_mark("/l", {"kind": "letters", "color": "#1d2b64"}) == {
         "kind": "letters", "color": "#1d2b64"}
-
-
-def test_an_icon_mark_round_trips_and_bad_fields_are_refused():
     m = projectmarks.set_mark("/r", {"kind": "icon", "icon": "mountain-snow", "color": "var(--purple)"})
     assert m == {"kind": "icon", "icon": "mountain-snow", "color": "var(--purple)"}
-    assert project_config.marks() == {"/r": m}
+    assert project_config.mark("/r") == m
     for bad in ({"kind": "icon", "icon": "../x"}, {"kind": "icon", "icon": "a" * 60},
                 {"kind": "letters", "color": "red; background:url(x)"},
                 {"kind": "letters", "color": "color-mix(in srgb, red, blue)"},
-                {"kind": "sticker"}, {"kind": "logo", "logo": "nope.png"}, "icon"):
+                {"kind": "sticker"}, {"kind": "logo", "logo": "nope.png"}, "icon",
+                {"kind": "icon", "icon": "rocket", "plate": "dark"}):     # a plate rides only on a logo
         with pytest.raises(ValueError):
             projectmarks.set_mark("/r", bad)
     assert project_config.mark("/r") == m          # a refused edit changes nothing
 
 
-def test_a_logo_is_stored_with_its_mark_and_served_by_its_hash():
-    m = projectmarks.set_mark("/r", {"kind": "logo", "color": "#ff5b1f"},
-                              logo_data=base64.b64encode(PNG).decode())
-    assert m["kind"] == "logo" and "plate" not in m and m["logo"].endswith(".png")
-    data, ctype = projectmarks.logo(m["logo"])
-    assert data == PNG and ctype == "image/png"
-    assert projectmarks.logo("../project_config.json") is None
-
-
-def test_a_replaced_logo_is_dropped():
-    first = projectmarks.set_mark("/r", {"kind": "logo"}, logo_data=base64.b64encode(PNG).decode())
-    second = projectmarks.set_mark("/r", {"kind": "logo"},
-                                   logo_data=base64.b64encode(SVG).decode())
-    assert second["logo"].endswith(".svg")
-    assert projectmarks.logo(first["logo"]) is None and projectmarks.logo(second["logo"]) is not None
-
-
-def test_a_logo_that_is_not_an_image_or_too_big_is_refused():
+def test_a_logo_is_stored_served_by_its_hash_replaced_and_refused_when_bad():
     for raw in (b"<html>x</html>", b"\x89PNG\r\n\x1a\n" + b"\x00" * projectmarks.LOGO_MAX):
         with pytest.raises(ValueError):
             projectmarks.set_mark("/r", {"kind": "logo"}, logo_data=base64.b64encode(raw).decode())
     with pytest.raises(ValueError):
         projectmarks.set_mark("/r", {"kind": "logo"}, logo_data="not base64!!")
     assert project_config.mark("/r") is None
+    m = projectmarks.set_mark("/r", {"kind": "logo", "color": "#ff5b1f"},
+                              logo_data=base64.b64encode(PNG).decode())
+    assert m["kind"] == "logo" and "plate" not in m and m["logo"].endswith(".png")
+    assert projectmarks.logo(m["logo"]) == (PNG, "image/png")
+    assert projectmarks.logo("../project_config.json") is None
+    second = projectmarks.set_mark("/r", {"kind": "logo", "plate": "light"},
+                                   logo_data=base64.b64encode(SVG).decode())
+    assert second["logo"].endswith(".svg") and second["plate"] == "light"
+    assert projectmarks.logo(m["logo"]) is None and projectmarks.logo(second["logo"]) is not None
+    with pytest.raises(ValueError):
+        projectmarks.set_mark("/r", {"kind": "logo", "logo": second["logo"], "plate": "pink"})
+    assert project_config.mark("/r") == second
+    # none pins no background; AUTO stores nothing
+    assert projectmarks.set_mark("/r", {"kind": "logo", "logo": second["logo"], "plate": "none"})["plate"] == "none"
+    assert "plate" not in projectmarks.set_mark("/r", {"kind": "logo", "logo": second["logo"]})
 
 
 # --- downloads (PICK LOGOS' organization pictures) ----------------------------
 
-def test_download_takes_only_https_and_never_raises(monkeypatch):
+def test_download_takes_only_https_up_to_the_bigger_cap_follows_no_redirect_and_never_raises(monkeypatch):
     seen = []
 
     class Resp:
@@ -110,6 +102,10 @@ def test_download_takes_only_https_and_never_raises(monkeypatch):
                 raise projectmarks.urllib.error.HTTPError(req.full_url, 302, "Found", {}, None)
             if "broken" in req.full_url:
                 raise projectmarks.http_client_error("IncompleteRead")
+            if "big" in req.full_url:
+                return Resp(PNG + b"\x00" * projectmarks.LOGO_MAX)
+            if "huge" in req.full_url:
+                return Resp(PNG + b"\x00" * projectmarks.RAW_MAX)
             return Resp(b"<html>not a logo</html>" if "html" in req.full_url else PNG)
     monkeypatch.setattr(projectmarks, "_opener", Opener())
     monkeypatch.setattr(projectmarks, "http_client_error", RuntimeError, raising=False)
@@ -124,34 +120,10 @@ def test_download_takes_only_https_and_never_raises(monkeypatch):
     assert projectmarks._download(None) is None
     assert seen == ["https://s3.example/logo.png", "https://s3.example/html",
                     "https://s3.example/redirect", "https://s3.example/broken"]
-
-
-def test_a_download_takes_a_picture_up_to_the_bigger_cap(monkeypatch):
-    big = PNG + b"\x00" * projectmarks.LOGO_MAX
-
-    class Opener:
-        def open(self, req, timeout):
-            return io.BytesIO(PNG + b"\x00" * (projectmarks.RAW_MAX if "huge" in req.full_url
-                                                else projectmarks.LOGO_MAX))
-    monkeypatch.setattr(projectmarks, "_opener", Opener())
-    assert len(projectmarks._download("https://s3.example/big.png")) == len(big)
+    assert len(projectmarks._download("https://s3.example/big.png")) == len(PNG) + projectmarks.LOGO_MAX
     assert projectmarks._download("https://s3.example/huge.png") is None
-
-
-def test_the_real_opener_follows_no_redirect():
     handler = projectmarks._NoRedirect()
     assert handler.redirect_request(None, None, 302, "Found", {}, "http://192.168.1.1/x") is None
-
-
-# --- a background (plate) behind a logo ----------------------------------------
-
-def test_a_plate_rides_only_on_a_logo():
-    m = projectmarks.set_mark("/r", {"kind": "logo", "plate": "light"}, logo_data=base64.b64encode(PNG).decode())
-    assert m["plate"] == "light"
-    for bad in ({"kind": "logo", "logo": m["logo"], "plate": "pink"}, {"kind": "icon", "icon": "rocket", "plate": "dark"}):
-        with pytest.raises(ValueError):
-            projectmarks.set_mark("/r", bad)
-    assert project_config.mark("/r") == m                          # a refused edit changes nothing
 
 
 # --- the marks the retired Rivendell sync left ------------------------------------
@@ -164,14 +136,12 @@ def _rv_mark(rel, **kw):
     return m
 
 
-def test_a_background_alone_on_a_mark_rivendell_left_makes_it_yours():
+def test_a_save_makes_a_rivendell_mark_yours_and_drops_the_retired_sync():
     left = _rv_mark("/a", color="#000000")
     shown = {k: v for k, v in left.items() if k not in ("source", "rv")}   # what the editor sends back
+    # a background alone on a mark Rivendell left makes it yours
     assert projectmarks.set_mark("/a", {**shown, "plate": "light"}) == {**shown, "plate": "light"}
-
-
-def test_a_save_drops_the_retired_sync_and_the_logos_only_its_undo_kept():
-    worn = _rv_mark("/a")["logo"]
+    worn = left["logo"]
     d = projectmarks._load()
     d["logos"][named(PNG2)] = base64.b64encode(PNG2).decode()
     d["rivendell"] = {"sync": True, "undo": {"/b": {"kind": "logo", "logo": named(PNG2)}}, "dismissed": ["/b"]}
@@ -221,27 +191,28 @@ def repo(base, name, files):
     return "/" + name
 
 
-def test_a_repo_with_no_mark_wears_its_own_icon(base):
+def test_a_repo_with_no_mark_wears_its_best_own_icon_and_offers_a_logo(base):
     rel = repo(base, "app", {"public/favicon.svg": svg(1), "public/logo.svg": svg(2), "README.md": b"# app"})
     assert projectmarks.marks([rel])[rel] == {"kind": "logo", "logo": named(svg(1)),
                                               "repo": "public/favicon.svg", "auto": True}
     assert projectmarks.logo(named(svg(1))) == (svg(1), "image/svg+xml")
     assert project_config.mark(rel) is None            # worn, never stored
-
-
-def test_an_icon_beats_a_logo_and_a_bigger_icon_a_smaller_one(base):
-    rel = repo(base, "app", {"logo.svg": svg(1), "public/favicon-16.png": png(1),
+    # an icon beats a logo, a bigger icon a smaller one
+    big = repo(base, "big", {"logo.svg": svg(1), "public/favicon-16.png": png(1),
                              "assets/apple-touch-icon.png": png(2), "public/icon-512.png": png(3)})
-    assert projectmarks.marks([rel])[rel]["repo"] == "public/icon-512.png"
-    assert [i["path"] for i in projectmarks.repo_images(rel)] == [
+    assert projectmarks.marks([big])[big]["repo"] == "public/icon-512.png"
+    assert [i["path"] for i in projectmarks.repo_images(big)] == [
         "public/icon-512.png", "assets/apple-touch-icon.png", "public/favicon-16.png", "logo.svg"]
-
-
-def test_a_logo_alone_is_offered_but_never_worn(base):
-    # a repo's logo.* is often a wordmark, too wide for a tile
-    rel = repo(base, "site", {"public/logo.svg": svg(1)})
-    assert rel not in projectmarks.marks([rel])
-    assert projectmarks.repo_images(rel) == [{"path": "public/logo.svg", "logo": named(svg(1))}]
+    # a logo alone is offered but never worn: a repo's logo.* is often a wordmark, too wide for a tile
+    site = repo(base, "site", {"public/logo.svg": svg(1)})
+    assert site not in projectmarks.marks([site])
+    assert projectmarks.repo_images(site) == [{"path": "public/logo.svg", "logo": named(svg(1))}]
+    # an Android launcher icon counts as an icon
+    droid = repo(base, "droid", {"public/android-chrome-512x512.png": png(1),
+                                 "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png": png(2)})
+    assert projectmarks.marks([droid])[droid]["repo"] == "public/android-chrome-512x512.png"
+    assert [i["path"] for i in projectmarks.repo_images(droid)] == [
+        "public/android-chrome-512x512.png", "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"]
 
 
 def test_a_tests_picture_a_real_ico_and_an_untracked_file_are_not_the_repos(base):
@@ -249,34 +220,49 @@ def test_a_tests_picture_a_real_ico_and_an_untracked_file_are_not_the_repos(base
                              "node_modules/x/icon.svg": svg(9)})
     (base / "app" / "public" / "icon.svg").write_bytes(svg(2))      # never added
     assert rel not in projectmarks.marks([rel]) and projectmarks.repo_images(rel) == []
-
-
-def test_a_favicon_ico_with_a_png_inside_is_worn(base):
-    rel = repo(base, "cloud", {"app/favicon.ico": png(1), "public/logo.svg": svg(1)})
-    assert projectmarks.marks([rel])[rel]["repo"] == "app/favicon.ico"
+    # a favicon.ico with a PNG inside is worn
+    cloud = repo(base, "cloud", {"app/favicon.ico": png(1), "public/logo.svg": svg(1)})
+    assert projectmarks.marks([cloud])[cloud]["repo"] == "app/favicon.ico"
     assert projectmarks.logo(named(png(1))) == (png(1), "image/png")
 
 
-def test_a_mark_you_set_and_rivendells_logo_beat_the_repos_icon(base):
+def test_a_mark_on_a_repo_file_must_be_one_of_its_images_and_never_a_symlink_out(base, tmp_path):
+    rel = repo(base, "app", {"public/icon.svg": svg(1), "README.md": b"# hi", "notes/logo.txt": b"x"})
+    repo(base, "other", {"public/icon.svg": svg(2)})
+    (base / "app" / "public" / "brand.svg").write_bytes(svg(3))      # never added
+    for path in ("README.md", "notes/logo.txt", "../other/public/icon.svg", "public/brand.svg", "/etc/hosts", ""):
+        with pytest.raises(ValueError):
+            projectmarks.set_mark(rel, {"kind": "logo", "repo": path})
+    assert project_config.mark(rel) is None
+    secret = tmp_path / "secret.svg"
+    secret.write_bytes(svg(1))
+    (base / "linked" / "public").mkdir(parents=True)
+    (base / "linked" / "public" / "icon.svg").symlink_to(secret)
+    linked = repo(base, "linked", {})
+    assert linked not in projectmarks.marks([linked]) and projectmarks.repo_images(linked) == []
+    with pytest.raises(ValueError):
+        projectmarks.set_mark(linked, {"kind": "logo", "repo": "public/icon.svg"})
+
+
+def test_a_mark_you_set_back_to_letters_and_rivendells_logo_beat_the_repos_icon(base):
     a, b, c, e = (repo(base, n, {"public/icon.svg": svg(1)}) for n in ("a", "b", "c", "e"))
     project_config.set_mark(a, {"kind": "icon", "icon": "receipt"})
     project_config.set_mark(b, {"kind": "logo", "logo": "x.png", "source": "rivendell", "rv": {"name": "ACME"}})
     project_config.set_mark(c, {"kind": "letters", "source": "rivendell", "color": "#112233", "rv": {"name": "ACME"}})
-    project_config.set_mark(e, {"kind": "letters"})                   # BACK TO LETTERS
-    got = projectmarks.marks([a, b, c, e])
-    assert got[a] == {"kind": "icon", "icon": "receipt"} and got[b]["logo"] == "x.png" and got[e] == {"kind": "letters"}
+    got = projectmarks.marks([a, b, c])
+    assert got[a] == {"kind": "icon", "icon": "receipt"} and got[b]["logo"] == "x.png"
     # a colour-only mark the sync left (its client lent no logo): the repo's icon in that colour
     assert got[c] == {"kind": "logo", "source": "rivendell", "color": "#112233", "rv": {"name": "ACME"},
                       "logo": named(svg(1)), "repo": "public/icon.svg", "auto": True}
+    # BACK TO LETTERS on a repo's icon sticks
+    assert projectmarks.set_mark(e, None) == {"kind": "letters"}
+    assert projectmarks.marks([e])[e] == {"kind": "letters"}
+    # LETTERS keeps the client's colour but drops the repo's icon: a change, so it's yours
+    assert projectmarks.set_mark(c, {"kind": "letters", "color": "#112233"}) == {"kind": "letters", "color": "#112233"}
+    assert projectmarks.marks([c])[c] == {"kind": "letters", "color": "#112233"}
 
 
-def test_back_to_letters_on_a_repos_icon_sticks(base):
-    rel = repo(base, "app", {"public/icon.svg": svg(1)})
-    assert projectmarks.set_mark(rel, None) == {"kind": "letters"}
-    assert projectmarks.marks([rel])[rel] == {"kind": "letters"}
-
-
-def test_a_mark_on_one_of_the_repos_files_follows_that_file(base):
+def test_a_mark_on_one_of_the_repos_files_follows_that_file_until_a_logo_is_dropped(base):
     rel = repo(base, "app", {"public/icon.svg": svg(1), "public/logo.svg": svg(2)})
     m = projectmarks.set_mark(rel, {"kind": "logo", "repo": "public/logo.svg", "logo": named(svg(2)),
                                     "auto": True, "color": "#112233"})
@@ -287,31 +273,6 @@ def test_a_mark_on_one_of_the_repos_files_follows_that_file(base):
     assert projectmarks.marks([rel])[rel]["logo"] == named(svg(30))
     assert projectmarks.logo(named(svg(2))) is None          # the old bytes are gone
     assert projectmarks.logo(named(svg(30))) == (svg(30), "image/svg+xml")
-
-
-def test_a_mark_on_a_repo_file_must_be_one_of_its_images(base):
-    rel = repo(base, "app", {"public/icon.svg": svg(1), "README.md": b"# hi", "notes/logo.txt": b"x"})
-    repo(base, "other", {"public/icon.svg": svg(2)})
-    (base / "app" / "public" / "brand.svg").write_bytes(svg(3))      # never added
-    for path in ("README.md", "notes/logo.txt", "../other/public/icon.svg", "public/brand.svg", "/etc/hosts", ""):
-        with pytest.raises(ValueError):
-            projectmarks.set_mark(rel, {"kind": "logo", "repo": path})
-    assert project_config.mark(rel) is None
-
-
-def test_a_tracked_symlink_out_of_the_repo_is_never_read(base, tmp_path):
-    secret = tmp_path / "secret.svg"
-    secret.write_bytes(svg(1))
-    (base / "app" / "public").mkdir(parents=True)
-    (base / "app" / "public" / "icon.svg").symlink_to(secret)
-    rel = repo(base, "app", {})
-    assert rel not in projectmarks.marks([rel]) and projectmarks.repo_images(rel) == []
-    with pytest.raises(ValueError):
-        projectmarks.set_mark(rel, {"kind": "logo", "repo": "public/icon.svg"})
-
-
-def test_a_dropped_logo_replaces_a_mark_on_a_repo_file(base):
-    rel = repo(base, "app", {"public/icon.svg": svg(1)})
     m = projectmarks.set_mark(rel, {"kind": "logo", "repo": "public/icon.svg"},
                               logo_data=base64.b64encode(PNG).decode())
     assert m["logo"].endswith(".png") and "repo" not in m
@@ -329,23 +290,6 @@ def test_the_listing_asks_git_again_only_when_the_index_changes(base, monkeypatc
     (base / "app" / "public" / "apple-touch-icon.png").write_bytes(png(1))
     subprocess.run(["git", "-C", str(base / "app"), "add", "-A"], check=True)
     assert len(projectmarks.repo_images(rel)) == 2 and len(calls) == 2
-
-
-def test_letters_on_a_colour_only_rivendell_mark_wearing_the_repos_icon_is_yours(base):
-    # LETTERS keeps the client's colour but drops the repo's icon: a change, so it's yours
-    rel = repo(base, "app", {"public/icon.svg": svg(1)})
-    project_config.set_mark(rel, {"kind": "letters", "source": "rivendell", "color": "#336699", "rv": {"name": "ACME"}})
-    assert projectmarks.marks([rel])[rel]["auto"]
-    assert projectmarks.set_mark(rel, {"kind": "letters", "color": "#336699"}) == {"kind": "letters", "color": "#336699"}
-    assert projectmarks.marks([rel])[rel] == {"kind": "letters", "color": "#336699"}
-
-
-def test_an_android_launcher_icon_counts_as_an_icon(base):
-    rel = repo(base, "app", {"public/android-chrome-512x512.png": png(1),
-                             "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png": png(2)})
-    assert projectmarks.marks([rel])[rel]["repo"] == "public/android-chrome-512x512.png"
-    assert [i["path"] for i in projectmarks.repo_images(rel)] == [
-        "public/android-chrome-512x512.png", "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"]
 
 
 def test_a_name_git_cant_decode_or_a_bad_stored_path_never_sinks_the_listing(base, monkeypatch):
@@ -372,21 +316,30 @@ def offline(monkeypatch):
     monkeypatch.setattr(projectmarks, "_org", lambda rel, seen: None)
 
 
-def test_pick_gives_a_backend_its_frontends_logo(base, offline):
+def test_pick_gives_a_backend_the_frontends_logo_beside_it_only(base, offline):
     front = repo(base, "mono/unideck", {"public/icon.svg": svg(1)})
     back = repo(base, "mono/unideck-api", {"README.md": b"# api"})
-    assert projectmarks.pick_all() == {"picked": [{"rel": back, "how": "frontend", "from": front}], "none": []}
+    repo(base, "client-b/portal", {"public/icon.svg": svg(2)})
+    api = repo(base, "client-a/portal-api", {"README.md": b"x"})   # a same-named frontend elsewhere: not its
+    assert projectmarks.pick_all() == {"picked": [{"rel": back, "how": "frontend", "from": front}], "none": [api]}
     m = project_config.mark(back)
     assert m["source"] == "pick" and m["pick"] == {"how": "frontend", "from": front}
     assert projectmarks.logo(m["logo"]) == (svg(1), "image/svg+xml")        # a copy, kept in the store
 
 
-def test_pick_takes_a_brand_file_named_for_the_repo_but_not_a_clients(base, offline):
+def test_pick_takes_a_brand_file_named_for_the_repo_as_a_word_or_its_one_bare_logo(base, offline):
     own = repo(base, "kantoor", {"public/brand/kantoor-logo-dark.svg": svg(1)})
     plain = repo(base, "shop", {"src/assets/logo.svg": svg(2)})
     hub = repo(base, "hub", {"raw/brand/elvou/elvou-logo.svg": svg(3), "assets/logo/unideck-logo-primary.svg": svg(4)})
+    app = repo(base, "app", {"src/assets/auth/apple-logo.svg": svg(5)})            # "app" isn't apple
+    notes = repo(base, "ai-notes", {"docs/airtable-logo.svg": svg(6)})            # "ai" isn't airtable
+    scratch = repo(base, "_scratch", {"x/brand/acme-logo.svg": svg(7)})           # no name to match: nothing
+    nr = repo(base, "nr-kantoor", {"public/brand/NR-rgb_logo_default.svg": svg(8)})  # the word nr, as NR's file says
+    agency = repo(base, "agency", {"clients/acme/logo.svg": svg(9), "clients/zeta/logo.svg": svg(10)})
+    store_ = repo(base, "store", {"src/assets/logo.svg": svg(11), "public/logo.svg": svg(11)})   # the same file twice
     got = projectmarks.pick_all()
-    assert {p["rel"]: p["how"] for p in got["picked"]} == {own: "brand", plain: "brand"} and got["none"] == [hub]
+    assert {p["rel"]: p["how"] for p in got["picked"]} == {own: "brand", plain: "brand", nr: "brand", store_: "brand"}
+    assert sorted(got["none"]) == sorted([hub, app, notes, scratch, agency])
     assert project_config.mark(own) == {"kind": "logo", "repo": "public/brand/kantoor-logo-dark.svg",
                                          "source": "pick", "pick": {"how": "brand"}}
     assert projectmarks.marks([own])[own]["logo"] == named(svg(1))           # kept by path, read afresh
@@ -408,7 +361,7 @@ def test_pick_takes_an_organizations_picture_but_not_a_person_or_githubs_default
     assert projectmarks.logo(project_config.mark(a)["logo"])[0] == _ihdr(256, 256)
 
 
-def test_pick_leaves_yours_rivendells_and_auto_icons_alone(base, offline):
+def test_pick_leaves_yours_rivendells_auto_icons_and_one_set_while_it_looked_alone(base, offline, monkeypatch):
     files = {"src/assets/logo.svg": svg(1)}
     yours, back, riv = (repo(base, n, files) for n in ("yours", "back", "riv"))
     auto = repo(base, "auto", {"public/icon.svg": svg(2), **files})
@@ -417,9 +370,6 @@ def test_pick_leaves_yours_rivendells_and_auto_icons_alone(base, offline):
     project_config.set_mark(riv, {"kind": "letters", "source": "rivendell", "color": "#112233"})
     assert projectmarks.pick_all() == {"picked": [], "none": []}
     assert project_config.mark(auto) is None and project_config.mark(back) == {"kind": "letters"}
-
-
-def test_a_pick_made_while_you_set_a_mark_is_dropped(base, offline, monkeypatch):
     rel = repo(base, "shop", {"src/assets/logo.svg": svg(1)})
     real = projectmarks._brand
 
@@ -431,10 +381,11 @@ def test_a_pick_made_while_you_set_a_mark_is_dropped(base, offline, monkeypatch)
     assert project_config.mark(rel) == {"kind": "icon", "icon": "receipt"}
 
 
-def test_undo_takes_back_only_picks_still_as_picked(base, offline):
+def test_undo_takes_back_only_picks_still_as_picked_and_survives_an_empty_run(base, offline):
     a, b = (repo(base, n, {"src/assets/logo.svg": svg(i)}) for i, n in enumerate(("a", "b")))
-    projectmarks.pick_all()
+    assert len(projectmarks.pick_all()["picked"]) == 2
     projectmarks.set_mark(b, {"kind": "icon", "icon": "receipt"})          # you changed one since
+    assert projectmarks.pick_all() == {"picked": [], "none": []}          # pressed again: nothing left to pick
     assert projectmarks.undo_picks() == {"undone": 1}
     assert project_config.mark(a) is None and project_config.mark(b) == {"kind": "icon", "icon": "receipt"}
     assert projectmarks.undo_picks() == {"undone": 0}
@@ -449,70 +400,40 @@ def test_a_repo_icon_beats_an_earlier_pick(base, offline):
     assert projectmarks.marks([rel])[rel] == {"kind": "logo", "logo": named(svg(2)), "repo": "public/icon.svg", "auto": True}
 
 
-def test_none_pins_no_background_and_auto_stores_nothing():
-    m = projectmarks.set_mark("/r", {"kind": "logo", "plate": "none"}, logo_data=base64.b64encode(PNG).decode())
-    assert m["plate"] == "none"
-    assert "plate" not in projectmarks.set_mark("/r", {"kind": "logo", "logo": m["logo"]})   # AUTO: nothing stored
-
-
-def test_pick_matches_the_repos_name_as_a_word_never_a_lookalike(base, offline):
-    app = repo(base, "app", {"src/assets/auth/apple-logo.svg": svg(1)})            # "app" isn't apple
-    notes = repo(base, "ai-notes", {"docs/airtable-logo.svg": svg(2)})            # "ai" isn't airtable
-    scratch = repo(base, "_scratch", {"x/brand/acme-logo.svg": svg(3)})           # no name to match: nothing
-    nr = repo(base, "nr-kantoor", {"public/brand/NR-rgb_logo_default.svg": svg(4)})  # the word nr, as NR's file says
-    got = projectmarks.pick_all()
-    assert [p["rel"] for p in got["picked"]] == [nr] and sorted(got["none"]) == sorted([app, notes, scratch])
-
-
-def test_a_bare_logo_counts_only_when_it_is_the_repos_one(base, offline):
-    hub = repo(base, "hub", {"clients/acme/logo.svg": svg(1), "clients/zeta/logo.svg": svg(2)})
-    shop = repo(base, "shop", {"src/assets/logo.svg": svg(3), "public/logo.svg": svg(3)})   # the same file twice
-    got = projectmarks.pick_all()
-    assert [p["rel"] for p in got["picked"]] == [shop] and got["none"] == [hub]
-
-
-def test_a_frontend_counts_only_in_the_same_folder(base, offline):
-    repo(base, "client-b/portal", {"public/icon.svg": svg(1)})
-    api = repo(base, "client-a/portal-api", {"README.md": b"x"})
-    assert projectmarks.pick_all() == {"picked": [], "none": [api]}
-
-
-def test_a_run_that_picks_nothing_keeps_the_last_undo(base, offline):
-    rel = repo(base, "shop", {"src/assets/logo.svg": svg(1)})
-    assert len(projectmarks.pick_all()["picked"]) == 1
-    assert projectmarks.pick_all() == {"picked": [], "none": []}          # pressed again: nothing left to pick
-    assert projectmarks.undo_picks() == {"undone": 1} and project_config.mark(rel) is None
-
-
 # --- the logo stylist (bridge/logostyle.py runs it) ----------------------------
 
 def _cands(rel):
     return next(p for p in projectmarks.style_candidates()["projects"] if p["rel"] == rel)
 
 
-def test_style_candidates_offer_what_it_wears_its_frontend_and_its_pictures_once(base):
+def test_style_candidates_offer_what_it_wears_its_frontend_and_its_pictures_once_up_to_eight(base):
     front = repo(base, "mono/unideck", {"public/icon.svg": svg(1), "src/logo-text.svg": svg(2)})
     back = repo(base, "mono/unideck-api", {"README.md": b"# Unideck API\n\nThe deck's backend.\n"})
     app = repo(base, "app", {"public/favicon.svg": svg(3), "web/public/favicon.svg": svg(3), "src/logo.svg": svg(4)})
     mine = repo(base, "mine", {"public/icon.svg": svg(5)})
+    big = repo(base, "big", {f"public/icon-{n}.png": png(n) for n in range(1, 13)})
     projectmarks.set_mark(mine, {"kind": "icon", "icon": "receipt"})
     got = projectmarks.style_candidates()
-    assert got["yours"] == [mine] and {p["rel"] for p in got["projects"]} == {front, back, app}
+    assert got["yours"] == [mine] and {p["rel"] for p in got["projects"]} == {front, back, app, big}
     assert _cands(app)["cands"] == [
         {"id": "c1", "logo": named(svg(3)), "src": "now", "path": "public/favicon.svg"},
         {"id": "c2", "logo": named(svg(4)), "src": "repo", "path": "src/logo.svg"}]       # the copy counts once
     assert _cands(back)["cands"] == [{"id": "c1", "logo": named(svg(1)), "src": "frontend", "from": front}]
     assert _cands(back)["about"] == "Unideck API — The deck's backend." and _cands(back)["wears"] == "letters"
     assert _cands(front)["wears"] == "auto" and _cands(front)["name"] == "unideck"
+    assert len(_cands(big)["cands"]) == projectmarks.STYLE_CANDS == 8
     assert got["sig"] == projectmarks.style_candidates()["sig"]                          # stable while nothing moves
 
 
-def test_style_candidates_stop_at_eight(base):
-    repo(base, "big", {f"public/icon-{n}.png": png(n) for n in range(1, 13)})
-    assert len(projectmarks.style_candidates()["projects"][0]["cands"]) == projectmarks.STYLE_CANDS == 8
-
-
 def test_the_stylist_may_restyle_a_mark_rivendell_left_and_undo_brings_it_back(base):
+    # keeping a logo Rivendell left makes it the stylist's (an earlier run, so Undo below skips it)
+    efas = repo(base, "efas", {"public/favicon.svg": svg(1)})
+    left = _rv_mark(efas, color="#234b3f")
+    got = projectmarks.apply_style(efas, _cands(efas)["cands"][0], plate="none", color="#3f8f75", why="its own mark",
+                                   run="r0")
+    assert got["how"] == ["background", "colour"]
+    assert project_config.mark(efas) == {"kind": "logo", "logo": left["logo"], "color": "#3f8f75", "plate": "none",
+                                         "source": "style", "styled": "its own mark"}
     rel = repo(base, "ib", {"apps/mobile/assets/icon.png": png(1)})
     wordmark = _rv_mark(rel, color="#000000", plate="light")["logo"]
     p = _cands(rel)
@@ -528,49 +449,30 @@ def test_the_stylist_may_restyle_a_mark_rivendell_left_and_undo_brings_it_back(b
     assert back["source"] == "rivendell" and back["logo"] == wordmark and back["plate"] == "light"
 
 
-def test_keeping_a_logo_rivendell_left_makes_it_the_stylists(base):
-    rel = repo(base, "efas", {"public/favicon.svg": svg(1)})
-    left = _rv_mark(rel, color="#234b3f")
-    got = projectmarks.apply_style(rel, _cands(rel)["cands"][0], plate="none", color="#3f8f75", why="its own mark",
-                                   run="r1")
-    assert got["how"] == ["background", "colour"]
-    assert project_config.mark(rel) == {"kind": "logo", "logo": left["logo"], "color": "#3f8f75", "plate": "none",
-                                         "source": "style", "styled": "its own mark"}
-
-
-def test_the_stylist_names_an_icon_when_nothing_is_the_projects_own(base):
-    rel = repo(base, "yggdrasil", {"raw/brand/elvou/elvou-app-icon.png": png(1)})
-    got = projectmarks.apply_style(rel, None, icon="tree-deciduous", color="#57ab5a", why="a world tree", run="r1")
+def test_the_stylist_names_an_icon_keeps_its_own_by_path_copies_a_frontends_or_writes_nothing(base):
+    ygg = repo(base, "yggdrasil", {"raw/brand/elvou/elvou-app-icon.png": png(1)})
+    got = projectmarks.apply_style(ygg, None, icon="tree-deciduous", color="#57ab5a", why="a world tree", run="r1")
     assert got["how"] == ["icon", "colour"]
-    assert project_config.mark(rel) == {"kind": "icon", "icon": "tree-deciduous", "color": "#57ab5a",
+    assert project_config.mark(ygg) == {"kind": "icon", "icon": "tree-deciduous", "color": "#57ab5a",
                                          "source": "style", "styled": "a world tree"}
-
-
-def test_keeping_its_own_icon_stores_it_by_path_with_its_colour(base):
-    rel = repo(base, "osanwe", {"apps/web/public/favicon.svg": svg(1)})
-    got = projectmarks.apply_style(rel, _cands(rel)["cands"][0], plate="auto", color="#0b57d0", why="blue", run="r1")
+    osa = repo(base, "osanwe", {"apps/web/public/favicon.svg": svg(1)})
+    got = projectmarks.apply_style(osa, _cands(osa)["cands"][0], plate="auto", color="#0b57d0", why="blue", run="r1")
     assert got["how"] == ["colour"]
-    assert project_config.mark(rel) == {"kind": "logo", "repo": "apps/web/public/favicon.svg", "color": "#0b57d0",
+    assert project_config.mark(osa) == {"kind": "logo", "repo": "apps/web/public/favicon.svg", "color": "#0b57d0",
                                          "source": "style", "styled": "blue"}
-    assert projectmarks.marks([rel])[rel]["logo"] == named(svg(1))
-
-
-def test_an_answer_that_changes_nothing_writes_nothing(base):
-    rel = repo(base, "app", {"public/icon.svg": svg(1)})
-    assert projectmarks.apply_style(rel, _cands(rel)["cands"][0], plate="auto", why="right", run="r1")["how"] == []
-    assert project_config.mark(rel) is None
-
-
-def test_a_backend_takes_a_copy_of_its_frontends_logo(base):
-    repo(base, "mono/unideck", {"public/icon.svg": svg(1)})
+    assert projectmarks.marks([osa])[osa]["logo"] == named(svg(1))
+    repo(base, "mono/unideck", {"public/icon.svg": svg(2)})
     back = repo(base, "mono/unideck-api", {"README.md": b"x"})
     got = projectmarks.apply_style(back, _cands(back)["cands"][0], color="#3757f9", why="its frontend's", run="r1")
     assert got["how"] == ["logo", "colour"]
     m = project_config.mark(back)
-    assert m["source"] == "style" and projectmarks.logo(m["logo"]) == (svg(1), "image/svg+xml")
+    assert m["source"] == "style" and projectmarks.logo(m["logo"]) == (svg(2), "image/svg+xml")
+    app = repo(base, "app", {"public/icon.svg": svg(3)})
+    assert projectmarks.apply_style(app, _cands(app)["cands"][0], plate="auto", why="right", run="r1")["how"] == []
+    assert project_config.mark(app) is None
 
 
-def test_undo_style_puts_back_only_what_is_still_as_styled(base):
+def test_undo_style_puts_back_only_what_is_still_as_styled_from_the_last_run(base):
     a, b = repo(base, "a", {"public/icon.svg": svg(1)}), repo(base, "b", {"public/icon.svg": svg(2)})
     for rel in (a, b):
         projectmarks.apply_style(rel, _cands(rel)["cands"][0], color="#112233", why="x", run="r1")
@@ -578,29 +480,23 @@ def test_undo_style_puts_back_only_what_is_still_as_styled(base):
     assert projectmarks.style_candidates()["yours"] == [b]
     assert projectmarks.undo_style(a) == {"undone": 1} and project_config.mark(a) is None
     assert projectmarks.undo_style() == {"undone": 0} and project_config.mark(b) == {"kind": "icon", "icon": "car"}
-
-
-def test_a_new_run_starts_a_new_undo(base):
-    a = repo(base, "a", {"public/icon.svg": svg(1)})
-    projectmarks.apply_style(a, _cands(a)["cands"][0], color="#112233", why="x", run="r1")
-    projectmarks.apply_style(a, _cands(a)["cands"][0], color="#445566", why="y", run="r2")
+    # a new run starts a new undo
+    c = repo(base, "c", {"public/icon.svg": svg(3)})
+    projectmarks.apply_style(c, _cands(c)["cands"][0], color="#112233", why="x", run="r2")
+    projectmarks.apply_style(c, _cands(c)["cands"][0], color="#445566", why="y", run="r3")
     projectmarks.undo_style()
-    assert project_config.mark(a)["color"] == "#112233"                  # what r2 found, not what r1 did
+    assert project_config.mark(c)["color"] == "#112233"                  # what r3 found, not what r2 did
 
 
-def test_a_colour_a_glance_cant_tell_apart_is_no_change(base):
+def test_a_close_colour_or_a_mark_you_set_while_a_run_looks_is_no_change(base):
     rel = repo(base, "apex", {"README.md": b"x"})
     _rv_mark(rel, color="#ea5b13")
     got = projectmarks.apply_style(rel, _cands(rel)["cands"][0], plate="auto", color="#e8562a", why="the lion", run="r1")
     assert got["how"] == [] and project_config.mark(rel)["color"] == "#ea5b13" and "styled" not in project_config.mark(rel)
     got = projectmarks.apply_style(rel, _cands(rel)["cands"][0], plate="auto", color="#5a7d6a", why="greener", run="r1")
     assert got["how"] == ["colour"] and project_config.mark(rel)["color"] == "#5a7d6a"
-
-
-def test_a_mark_you_set_while_a_run_looks_stands(base):
-    rel = repo(base, "app", {"public/icon.svg": svg(1), "src/logo.svg": svg(2)})
-    c2 = _cands(rel)["cands"][1]                                        # offered: it wore its own icon then
-    projectmarks.set_mark(rel, {"kind": "icon", "icon": "car"})          # then you set one by hand
-    assert projectmarks.apply_style(rel, c2, color="#112233", why="x", run="r1")["how"] == []
-    assert project_config.mark(rel) == {"kind": "icon", "icon": "car"}
-
+    app = repo(base, "app", {"public/icon.svg": svg(1), "src/logo.svg": svg(2)})
+    c2 = _cands(app)["cands"][1]                                        # offered: it wore its own icon then
+    projectmarks.set_mark(app, {"kind": "icon", "icon": "car"})          # then you set one by hand
+    assert projectmarks.apply_style(app, c2, color="#112233", why="x", run="r1")["how"] == []
+    assert project_config.mark(app) == {"kind": "icon", "icon": "car"}

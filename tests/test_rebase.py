@@ -49,16 +49,10 @@ def test_keys_follow_their_folder(tmp_path, monkeypatch):
     assert rebase.remap("/", old, new) == "/Ainur"
     assert rebase.remap("rivendell:jobs", old, new) == "rivendell:jobs"
 
-
-def test_narrowing_the_base(tmp_path, monkeypatch):
-    home = tmp_path / "home"
+    # Narrowing the base.
     (home / "Ainur" / "x").mkdir(parents=True)
     (home / "Work" / "y").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
-
-    old = str(home)
-    new = str(home / "Ainur")
-
+    old, new = str(home), str(home / "Ainur")
     assert rebase.remap("/Ainur/x", old, new) == "/x"
     assert rebase.remap("/Work/y", old, new) == "~/Work/y"
 

@@ -37,37 +37,32 @@ def _chat(repo, title="Sidebar panes"):
     return s["id"]
 
 
-def test_a_board_knows_the_chat_that_made_it_and_says_its_title(repo):
+def test_a_board_knows_the_chat_that_made_it_older_and_gone_ones_say_none(repo, on, monkeypatch):
+    from bridge import design_proxy
+    monkeypatch.setattr(design_proxy, "check", lambda u: str(u))
+    db.put(repo, repo, {"title": "Old", "pages": [{"name": "A", "html": PAGE}]})
     sid = _chat(repo)
     db.put(repo, repo, {"title": "Home", "pages": [{"name": "A", "html": PAGE}]}, sid)
-    b = db.listed(repo)[0]["boards"][0]
-    assert b["session"] == sid and b["chat"] == "Sidebar panes"
     # another chat adding a page doesn't claim it
     other = _chat(repo, "Other")
     db.put(repo, repo, {"board": "home", "title": "", "pages": [{"name": "B", "html": PAGE}]}, other)
-    assert db.listed(repo)[0]["boards"][0]["session"] == sid
-
-
-def test_an_older_board_shows_no_chat_and_a_gone_chat_shows_none(repo):
-    db.put(repo, repo, {"title": "Old", "pages": [{"name": "A", "html": PAGE}]})
     gone = _chat(repo)
     db.put(repo, repo, {"title": "Gone", "pages": [{"name": "A", "html": PAGE}]}, gone)
     store.delete_session(gone)
     boards = {b["id"]: b for b in db.listed(repo)[0]["boards"]}
     assert "session" not in boards["old"] and "chat" not in boards["old"]
+    assert boards["home"]["session"] == sid and boards["home"]["chat"] == "Sidebar panes"
     assert boards["gone"]["session"] == gone and boards["gone"]["chat"] is None
-
-
-def test_an_address_opened_from_a_chat_links_back_to_it(repo, on, monkeypatch):
-    from bridge import design_proxy
-    monkeypatch.setattr(design_proxy, "check", lambda u: str(u))
-    sid = _chat(repo)
-    out, code = multi_api.post("chat/design-url", {"session_id": sid, "url": "http://127.0.0.1:5173/"}, config.DASH_CHAT_ID)
+    # an address opened from a chat links back to it
+    url_chat = _chat(repo, "Url")
+    before = set(boards)
+    out, code = multi_api.post("chat/design-url", {"session_id": url_chat, "url": "http://127.0.0.1:5173/"}, config.DASH_CHAT_ID)
     assert code == 200
-    assert db.listed(repo)[0]["boards"][0]["session"] == sid
+    new = [b for b in db.listed(repo)[0]["boards"] if b["id"] not in before]
+    assert [b["session"] for b in new] == [url_chat]
 
 
-def test_a_saved_view_knows_its_chat_and_the_file_stays_the_event(repo):
+def test_a_saved_view_and_a_task_know_their_chat_and_the_file_stays_the_event(repo, on):
     sid = _chat(repo)
     out, _ = sv.save(repo, VIEW, sid)
     raw = json.load(open(os.path.join(repo, ".mystical", "views", f"{out['id']}.json")))
@@ -78,14 +73,17 @@ def test_a_saved_view_knows_its_chat_and_the_file_stays_the_event(repo):
     sv.save(repo, {**VIEW, "title": "Old", "saved_from": "forged"})
     old = next(x for x in sv.listed(repo)[0]["views"] if x["view"]["title"] == "Old")
     assert "session" not in old and "chat" not in old
-
-
-def test_the_route_saves_from_the_chat_you_see(repo, on):
-    sid = _chat(repo)
-    out, code = multi_api.post("chat/view-save", {"session_id": sid, "view": VIEW}, config.DASH_CHAT_ID)
+    # the route saves from the chat you see
+    seen = _chat(repo, "Seen")
+    out, code = multi_api.post("chat/view-save", {"session_id": seen, "view": {**VIEW, "title": "Routed"}}, config.DASH_CHAT_ID)
     assert code == 200
-    got = multi_api.get("saved-views", {"session": [sid]}, config.DASH_CHAT_ID)[0]["views"][0]
-    assert got["id"] == out["id"] and got["session"] == sid and got["chat"] == "Sidebar panes"
+    got = multi_api.get("saved-views", {"session": [seen]}, config.DASH_CHAT_ID)[0]["views"][0]
+    assert got["id"] == out["id"] and got["session"] == seen and got["chat"] == "Seen"
+    # a task remembers the chat it was added from
+    worklist.add(repo, [{"title": "Mine"}], sid)
+    worklist.add(repo, [{"title": "Nobody's"}])
+    items = {i["title"]: i for i in worklist.view(repo)["items"]}
+    assert items["Mine"]["added_in"] == sid and "added_in" not in items["Nobody's"]
 
 
 def test_a_chat_lists_every_view_it_drew_saved_or_not(repo, on):
@@ -106,11 +104,3 @@ def test_a_chat_lists_every_view_it_drew_saved_or_not(repo, on):
     other = _chat(repo, "Other")
     assert sv.drawn(repo, other)[0]["views"] == []
     assert multi_api.post("chat/views", {"session_id": sid}, 999999)[1] == 404
-
-
-def test_a_task_remembers_the_chat_it_was_added_from(repo):
-    sid = _chat(repo)
-    worklist.add(repo, [{"title": "Mine"}], sid)
-    worklist.add(repo, [{"title": "Nobody's"}])
-    items = {i["title"]: i for i in worklist.view(repo)["items"]}
-    assert items["Mine"]["added_in"] == sid and "added_in" not in items["Nobody's"]
