@@ -473,7 +473,15 @@ def _turn(sid, prompt):
 
 
 @pytest.fixture
-def sess(state_dir):
+def sess(state_dir, monkeypatch):
+    # A session with no folder: its FIX REVIEW reads git in the process's cwd, the checkout
+    # running the tests, so a branch with commits ahead of master found a diff there and
+    # the council ran. Nothing to read is what these tests mean; council_fake replaces it.
+    from bridge import council
+
+    def nothing(*a, **k):
+        raise ValueError("nothing")
+    monkeypatch.setattr(council, "start", nothing)
     return store.create_session(1, "p")["id"]
 
 
