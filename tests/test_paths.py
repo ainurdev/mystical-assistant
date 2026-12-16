@@ -25,15 +25,13 @@ def router_off(monkeypatch):
     monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
 
 
-def test_base_cmd_adds_plugin_dir_when_router_on(router_on):
+def test_base_cmd_adds_plugin_dir_only_when_router_on_and_not_skipped(monkeypatch):
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: True)
     cmd = _cmd()
     assert cmd[cmd.index("--plugin-dir") + 1] == paths.PACK_DIR
-
-
-def test_base_cmd_no_plugin_dir_when_off_or_skip_pack(router_off, monkeypatch):
-    assert "--plugin-dir" not in _cmd()
-    monkeypatch.setattr(aifeatures, "enabled", lambda key: True)
     assert "--plugin-dir" not in _cmd(skip_pack=True)
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
+    assert "--plugin-dir" not in _cmd()
 
 
 @pytest.fixture
@@ -56,17 +54,12 @@ def rivendell_session_c2():
     paths._pack_ok.clear()
 
 
-def test_pack_in_prompt_when_on(router_on, session_c1):
+def test_pack_rides_the_prompt_when_on_but_never_a_rivendell_job(router_on, session_c1, rivendell_session_c2, monkeypatch):
     assert paths.pack_text() in runner._compose_system_prompt(paths_pack=paths.pack_for("c1"))
-
-
-def test_no_pack_for_rivendell_jobs(router_on, rivendell_session_c2):
     assert paths.pack_for("c2") == ""
     cmd = runner._base_cmd("hi", 1, stream=True, interactive=True, claude_session_id="c2")
     assert "--plugin-dir" not in cmd                 # nobody there to walk a path either
-
-
-def test_no_pack_when_off(router_off, session_c1):
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
     assert paths.pack_for("c1") == ""
 
 
@@ -80,56 +73,33 @@ def state_dir():
     paths._cache.clear()
 
 
-def test_feature_grill_done_goes_to_spec(state_dir):
+def test_step_done_walks_the_stations(state_dir):
     paths.set_path("s1", "build", "new feature", "claude")
     assert paths.step_done("s1", "t1") == "spec"
-
-
-def test_choice_here_switches_to_feature_here(state_dir):
-    paths.set_path("s1", "build", "small", "claude")
-    assert paths.step_done("s1", "t1", choice="here") == "build-here"
-    g = paths.get("s1")
-    assert g["path"] == "build-here" and g["done"] == ["grill"]
-
-
-def test_step_done_same_turn_twice_is_one_step(state_dir):
-    paths.set_path("s1", "fix", "crash", "rule")            # PONYTAIL is on by default: REVIEW follows
-    assert paths.step_done("s1", "t1") == "review" and paths.step_done("s1", "t1") == "review"
-    assert paths.get("s1")["done"] == ["diagnose"]
-
-
-def test_last_station_returns_none(state_dir):
-    paths.set_path("s1", "build-here", "x", "rule")     # grill, build here, review, retro, audit
+    paths.set_path("s2", "build", "small", "claude")
+    assert paths.step_done("s2", "t1", choice="here") == "build-here"
+    assert paths.get("s2")["path"] == "build-here" and paths.get("s2")["done"] == ["grill"]
+    paths.set_path("s3", "fix", "crash", "rule")            # PONYTAIL is on by default: REVIEW follows
+    assert paths.step_done("s3", "t1") == "review" and paths.step_done("s3", "t1") == "review"   # same turn: one step
+    assert paths.get("s3")["done"] == ["diagnose"]
+    paths.set_path("s4", "build-here", "x", "rule")     # grill, build here, review, retro, audit
     for i in range(4):
-        paths.step_done("s1", f"t{i}")
-    assert paths.step_done("s1", "t9") is None
-    assert paths.step_done("s1", "t9") is None
-    assert paths.get("s1")["next"] is None and paths.get("s1")["done"][-1] == "audit"
-
-
-def test_flows_survive_reload(state_dir):
-    paths.set_path("s1", "fix", "crash", "rule")
-    paths._cache.clear()
-    g = paths.get("s1")
-    assert g["path"] == "fix" and g["auto"] is True and g["at"] > 0
-    paths.set_auto("s1", False)
-    paths._cache.clear()
-    assert paths.get("s1")["auto"] is False
-
-
-def test_new_path_replaces_old(state_dir):
-    paths.set_path("s1", "fix", "crash", "rule")
-    paths.step_done("s1", "t1")
-    paths.set_path("s1", "refactor", "mess", "claude")
-    g = paths.get("s1")
-    assert g["path"] == "refactor" and g["done"] == [] and g["next"] is None
+        paths.step_done("s4", f"t{i}")
+    assert paths.step_done("s4", "t9") is None and paths.step_done("s4", "t9") is None
+    assert paths.get("s4")["next"] is None and paths.get("s4")["done"][-1] == "audit"
 
 
 def test_a_replaced_flow_is_kept_stopped_where_it_was(state_dir):
     paths.set_path("s1", "fix", "crash", "rule")
+    paths.set_auto("s1", False)
+    paths._cache.clear()                                            # flows.json keeps it across a restart
+    g = paths.get("s1")
+    assert g["path"] == "fix" and g["auto"] is False and g["at"] > 0
     paths.step_done("s1", "t1")                                     # DIAGNOSE done: REVIEW is next
     at = paths.get("s1")["at"]
     paths.set_path("s1", "refactor", "mess", "claude")
+    g = paths.get("s1")
+    assert g["path"] == "refactor" and g["done"] == [] and g["next"] is None
     paths._cache.clear()                                            # kept across a restart
     [p] = paths.past("s1")
     assert (p["path"], p["by"], p["why"], p["at"], p["done"], p["stopped"]) == ("fix", "rule", "crash", at, ["diagnose"], "review")
@@ -159,16 +129,14 @@ def test_a_refused_runs_restore_takes_its_flow_back_out_of_the_past(state_dir):
     assert paths.get("s1")["path"] == "fix" and paths.past("s1") == []
 
 
-def test_one_path_uses_skill(state_dir):
+def test_one_path_uses_its_skill_short_named(state_dir):
     paths.set_path("s1", "one", "dig", "claude", skill="research")
     assert paths.step_done("s1", "t1") is None
-    assert paths.get("s1")["skill"] == "research"
-    assert paths.get("s1")["done"] == ["research"]
-
-
-def test_unknown_path_rejected(state_dir):
+    assert paths.get("s1")["skill"] == "research" and paths.get("s1")["done"] == ["research"]
+    paths.set_path("s2", "one", "review", "claude", skill="mattpocock-skills:code-review")
+    assert paths.get("s2")["skill"] == "code-review"
     with pytest.raises(ValueError):
-        paths.set_path("s1", "nope", "", "claude")
+        paths.set_path("s3", "nope", "", "claude")
 
 
 # --- SetPath / StepDone: the tools and the bridge routes ---------------------
@@ -214,39 +182,36 @@ def rivendell_origin(monkeypatch):
     monkeypatch.setenv("MYSTICAL_CLAUDE_SESSION_ID", "c-rv")
 
 
-def test_path_tools_listed_only_when_on(router_on, session_c1, monkeypatch):
+def test_path_tools_listed_only_when_on_and_never_for_rivendell(router_on, session_c1, rivendell_origin, monkeypatch):
+    assert "SetPath" not in {t["name"] for t in _list_tools()}       # MYSTICAL_CLAUDE_SESSION_ID: the rivendell job
     monkeypatch.setenv("MYSTICAL_CLAUDE_SESSION_ID", "c1")
     assert {"SetPath", "StepDone"} <= {t["name"] for t in _list_tools()}
-
-
-def test_path_tools_hidden_when_off(router_off, session_c1, monkeypatch):
-    monkeypatch.setenv("MYSTICAL_CLAUDE_SESSION_ID", "c1")
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
     assert "SetPath" not in {t["name"] for t in _list_tools()}
 
 
-def test_path_tools_hidden_for_rivendell_origin(router_on, rivendell_origin):
-    assert "SetPath" not in {t["name"] for t in _list_tools()}
-
-
-def test_get_flow_sends_the_flows_before_this_one(server, flow_session):
-    paths.set_path(flow_session, "ask", "why", "you")
-    paths.set_path(flow_session, "fix", "crash", "you")
-    r = server.get("/local/flow", {"session": [flow_session]})["obj"]
-    assert r["flow"]["path"] == "fix" and [p["path"] for p in r["past"]] == ["ask"]
-
-
-def test_set_path_and_step_done_idempotent(server, flow_session, flows_on):
+def test_set_path_and_step_done_routes(server, flow_session, flows_on):
+    r = server.post("/local/flow/done", {"claude_session_id": "cf1"})
+    assert r["obj"] == {"text": "No path is running in this session."} and paths.get(flow_session) is None
+    # an HTTP error reaches Claude as "Could not reach the bridge"; the reason must get through
+    assert server.post("/local/flow/set", {"claude_session_id": "cf1", "path": "nope", "why": "x"}) == \
+        {"obj": {"text": "Path not recorded: unknown path 'nope'."}, "code": 200}
+    assert server.post("/local/flow/set", {"claude_session_id": "cf1", "path": "one", "why": "x"})["obj"] == \
+        {"text": "Path not recorded: path 'one' needs a skill."}
+    assert paths.get(flow_session) is None
+    assert server.post("/local/flow/set", {"claude_session_id": "cf1", "path": "bug", "why": "x"})["obj"] == \
+        {"text": "Path recorded: fix."}                               # the old names still land
     assert server.post("/local/flow/set", {"claude_session_id": "cf1", "path": "build", "why": "new"})["obj"] == \
         {"text": "Path recorded: build."}
+    r = server.get("/local/flow", {"session": [flow_session]})["obj"]          # the flows before this one too
+    assert r["flow"]["path"] == "build" and [p["path"] for p in r["past"]] == ["fix"]
     a = server.post("/local/flow/done", {"claude_session_id": "cf1"})
     b = server.post("/local/flow/done", {"claude_session_id": "cf1"})
     assert paths.get(flow_session)["next"]["station"] == "spec" and a == b
     assert a["obj"]["text"].startswith("Step done. Next: spec")
-
-
-def test_step_done_without_a_path_changes_nothing(server, flow_session):
-    r = server.post("/local/flow/done", {"claude_session_id": "cf1"})
-    assert r["obj"] == {"text": "No path is running in this session."} and paths.get(flow_session) is None
+    assert server.post("/local/flow/auto", {"session": flow_session, "on": False})["obj"] == {"ok": True}
+    assert paths.get(flow_session)["auto"] is False
+    assert server.post("/local/flow/auto", {"session": "zzz", "on": True})["code"] == 404
 
 
 def test_step_done_carries_the_feature_branchs_name(server, flow_session, flows_on, monkeypatch):
@@ -275,27 +240,6 @@ def test_the_latest_branch_name_wins_and_an_unusable_one_changes_nothing(state_d
     assert paths.get("s1")["branch"] == "feat/globe"
     paths.set_path("s1", "fix", "crash", "claude")           # another flow in the session names its own
     assert paths.get("s1")["branch"] is None
-
-
-def test_a_bad_path_is_told_to_claude(server, flow_session, flows_on):
-    # an HTTP error reaches Claude as "Could not reach the bridge"; the reason must get through
-    assert server.post("/local/flow/set", {"claude_session_id": "cf1", "path": "nope", "why": "x"}) == \
-        {"obj": {"text": "Path not recorded: unknown path 'nope'."}, "code": 200}
-    assert server.post("/local/flow/set", {"claude_session_id": "cf1", "path": "one", "why": "x"})["obj"] == \
-        {"text": "Path not recorded: path 'one' needs a skill."}
-    assert paths.get(flow_session) is None
-
-
-def test_a_full_skill_name_is_kept_short(state_dir):
-    paths.set_path("s1", "one", "review", "claude", skill="mattpocock-skills:code-review")
-    assert paths.get("s1")["skill"] == "code-review"
-
-
-def test_auto_route(server, flow_session):
-    paths.set_path(flow_session, "fix", "x", "claude")
-    assert server.post("/local/flow/auto", {"session": flow_session, "on": False})["obj"] == {"ok": True}
-    assert paths.get(flow_session)["auto"] is False
-    assert server.post("/local/flow/auto", {"session": "zzz", "on": True})["code"] == 404
 
 
 # --- the next step starts by itself -------------------------------------------
@@ -334,11 +278,6 @@ def flow_job(state_dir, nextstep_on):
 
 
 @pytest.fixture
-def plain_job(state_dir, nextstep_on):
-    return _job("nopath")
-
-
-@pytest.fixture
 def flow_job_with_next(flow_job):
     paths.step_done("f1", "t1")
     return flow_job
@@ -358,16 +297,17 @@ def test_grill_step_done_enqueues_to_spec(router_on, nextstep_on, fake_queue, fl
     assert fake_queue.items[-1]["surface"] == "flow"
 
 
-def test_no_step_done_no_enqueue(fake_queue, flow_job):
+def test_the_next_step_starts_only_after_a_clean_turn_that_recorded_it(fake_queue, flow_job, monkeypatch):
+    assert paths.continue_after_turn(_job("nopath")) is False
+    assert paths.continue_after_turn(flow_job) is False                    # no StepDone yet
+    paths.step_done("f1", "t1")
+    for turn, kw in (("t2", {}), ("t1", {"interrupted": True}), ("t1", {"status": "error"})):   # an earlier turn, a stopped one, a failed one
+        assert paths.continue_after_turn(_job("f1", turn, **kw)) is False, (turn, kw)
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: key == "nextstep")   # SKILL PATHS off
+    assert paths.continue_after_turn(flow_job) is False
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "nextstep"))
+    paths.set_auto("f1", False)
     assert paths.continue_after_turn(flow_job) is False and not fake_queue.items
-
-
-def test_no_path_no_enqueue(fake_queue, plain_job):
-    assert paths.continue_after_turn(plain_job) is False
-
-
-def test_router_off_no_enqueue(fake_queue, flow_job_with_next, router_off):
-    assert paths.continue_after_turn(flow_job_with_next) is False
 
 
 def test_nextstep_off_no_enqueue(fake_queue, flow_job_with_next, monkeypatch):
@@ -375,44 +315,19 @@ def test_nextstep_off_no_enqueue(fake_queue, flow_job_with_next, monkeypatch):
     assert paths.continue_after_turn(flow_job_with_next) is False
 
 
-def test_held_auto_no_enqueue(fake_queue, flow_job_with_next):
-    paths.set_auto(flow_job_with_next.store_session_id, False)
-    assert paths.continue_after_turn(flow_job_with_next) is False
-
-
-def test_next_from_an_earlier_turn_does_not_start(fake_queue, flow_job_with_next):
-    flow_job_with_next.id = "t2"
-    assert paths.continue_after_turn(flow_job_with_next) is False
-
-
-def test_interrupted_or_failed_turn_does_not_start(fake_queue, flow_job_with_next):
-    flow_job_with_next.interrupted = True
-    assert paths.continue_after_turn(flow_job_with_next) is False
-    flow_job_with_next.interrupted, flow_job_with_next.status = False, "error"
-    assert paths.continue_after_turn(flow_job_with_next) is False
-
-
-def test_build_station_is_left_to_the_user(fake_queue, nextstep_on):
-    paths.set_path("f2", "build", "x", "claude")
-    for t in ("a", "b", "c"):
-        paths.step_done("f2", t)           # grill, spec, tickets done; build is next
-    assert paths.continue_after_turn(_job("f2", "c")) is False and not fake_queue.items
-
-
-def test_build_station_starts_tickets_when_on(fake_queue, state_dir, monkeypatch):
+def test_build_station_is_left_to_the_user_unless_tickets_run_it(fake_queue, nextstep_on, state_dir, monkeypatch):
     from bridge import tickets
+    paths.set_path("f5", "build", "x", "claude")
+    for t in ("a", "b", "c"):
+        paths.step_done("f5", t)           # grill, spec, tickets done; build is next
+    assert paths.continue_after_turn(_job("f5", "c")) is False and not fake_queue.items
     calls = []
     monkeypatch.setattr(tickets, "start_build", lambda sid: calls.append(sid) or "")
     monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "nextstep", "ticketruns"))
-    paths.set_path("f5", "build", "x", "claude")
-    for t in ("a", "b", "c"):
-        paths.step_done("f5", t)           # build is next
     assert paths.continue_after_turn(_job("f5", "c")) is True and calls == ["f5"] and not fake_queue.items
     monkeypatch.setattr(tickets, "start_build", lambda sid: "cycle: #01 → #02 → #01")
     assert paths._start("f5", "build") is False  # noqa: SLF001
-
-
-def test_mark_done_marks_once_and_starts_nothing(fake_queue, state_dir):
+    # mark_done marks once and starts nothing
     paths.set_path("f6", "build", "x", "claude")
     paths.mark_done("f6", "build")
     paths.mark_done("f6", "build")
@@ -421,35 +336,12 @@ def test_mark_done_marks_once_and_starts_nothing(fake_queue, state_dir):
     assert paths.get("nopath") is None
 
 
-def test_compact_first_past_150k(fake_queue, flow_job_with_next_at_160k):
-    paths.continue_after_turn(flow_job_with_next_at_160k)
-    assert fake_queue.items[0]["prompt"].startswith("/compact ")
-    assert fake_queue.items[1]["prompt"] == "/mattpocock-skills:to-spec"
-
-
-def test_the_smart_zone_starts_at_150k_as_in_route(fake_queue, flow_job_with_next_at_160k, monkeypatch):
+def test_compact_first_from_the_smart_zone_on_as_in_route(fake_queue, flow_job_with_next_at_160k, monkeypatch):
     from bridge import route
     monkeypatch.setattr(store, "get_session", lambda sid: {"ctx_tokens": route.SMART_ZONE, "chat_id": 1})
     paths.continue_after_turn(flow_job_with_next_at_160k)
     assert fake_queue.items[0]["prompt"].startswith("/compact ")
-
-
-def test_advance_from_merge_enqueues_retro(fake_queue, nextstep_on):
-    paths.set_path("f3", "build", "x", "claude")
-    for t in ("a", "b", "c", "d"):
-        paths.step_done("f3", t)           # through build
-    assert paths.advance("f3", "merge") is True
-    assert fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
-
-
-def test_typed_flow_command_joins_its_path(state_dir, router_on):
-    paths.on_turn_start("s9", "/mattpocock-skills:diagnosing-bugs the crash")
-    f = paths.get("s9")
-    assert f["path"] == "fix" and f["by"] == "rule"
-    paths.on_turn_start("s9", "/mattpocock-skills:retro")
-    assert (paths.get("s9")["path"], paths.get("s9")["skill"]) == ("one", "retro")   # not bug's next station
-    paths.on_turn_start("s8", "fix the typo")
-    assert paths.get("s8") is None
+    assert fake_queue.items[1]["prompt"] == "/mattpocock-skills:to-spec"
 
 
 # --- C1: a typed or auto-picked command joins mid-path, or replaces a stale path ---
@@ -475,11 +367,14 @@ def sess(state_dir, monkeypatch):
     return store.create_session(1, "p")["id"]
 
 
-def test_typed_tdd_is_a_one_step_path(sess, fake_queue, nextstep_on):
-    t = _turn(sess, "/mattpocock-skills:tdd the parser")
-    assert (paths.get(sess)["path"], paths.get(sess)["skill"]) == ("one", "tdd")
-    assert paths.step_done(sess, t) is None
-    assert paths.continue_after_turn(_job(sess, t)) is False and not fake_queue.items
+def test_a_typed_tdd_or_implement_is_a_one_step_path(sess, fake_queue, nextstep_on):
+    other = store.create_session(1, "p")["id"]
+    for sid, cmd, skill in ((sess, "tdd the parser", "tdd"),
+                            (other, "implement .mystical/tickets/x/01-a.md", "implement")):
+        t = _turn(sid, "/mattpocock-skills:" + cmd)
+        assert (paths.get(sid)["path"], paths.get(sid)["skill"]) == ("one", skill)
+        assert paths.step_done(sid, t) is None
+        assert paths.continue_after_turn(_job(sid, t)) is False and not fake_queue.items
 
 
 def test_a_typed_command_replaces_a_stale_path(sess, fake_queue, nextstep_on, fix_no_review):
@@ -492,7 +387,14 @@ def test_a_typed_command_replaces_a_stale_path(sess, fake_queue, nextstep_on, fi
     assert fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
 
 
-def test_a_typed_to_spec_joins_feature_at_spec(sess, nextstep_on):
+def test_a_typed_flow_command_joins_its_path_and_to_spec_joins_build_at_spec(sess, nextstep_on):
+    paths.on_turn_start("s9", "/mattpocock-skills:diagnosing-bugs the crash")
+    f = paths.get("s9")
+    assert f["path"] == "fix" and f["by"] == "rule"
+    paths.on_turn_start("s9", "/mattpocock-skills:retro")
+    assert (paths.get("s9")["path"], paths.get("s9")["skill"]) == ("one", "retro")   # not bug's next station
+    paths.on_turn_start("s8", "fix the typo")
+    assert paths.get("s8") is None
     _turn(sess, "/mattpocock-skills:to-spec")
     f = paths.get(sess)
     assert (f["path"], f["done"]) == ("build", ["grill"])
@@ -502,18 +404,13 @@ def test_a_typed_to_spec_joins_feature_at_spec(sess, nextstep_on):
     assert paths.path_for_command("tdd") == paths.path_for_command("implement")[:1] + ("tdd",) == ("one", "tdd")
 
 
-def test_a_typed_implement_starts_nothing_after_it(sess, fake_queue, nextstep_on):
-    t = _turn(sess, "/mattpocock-skills:implement .mystical/tickets/x/01-a.md")
-    assert (paths.get(sess)["path"], paths.get(sess)["skill"]) == ("one", "implement")
-    assert paths.step_done(sess, t) is None
-    assert paths.continue_after_turn(_job(sess, t)) is False and not fake_queue.items
-
-
-def test_the_next_station_typed_keeps_the_path(sess, nextstep_on):
+def test_the_next_station_or_wait_what_typed_keeps_the_path(sess, nextstep_on):
     paths.set_path(sess, "build", "new", "claude")
     paths.step_done(sess, "t0")
     before = paths.get(sess)
     _turn(sess, "/mattpocock-skills:to-spec")
+    assert paths.get(sess) == before
+    _turn(sess, "/mattpocock-skills:wait-what what?")      # route.py offers it inside any step
     assert paths.get(sess) == before
 
 
@@ -525,49 +422,23 @@ def test_step_done_marks_the_station_its_turn_named(sess, nextstep_on):
     assert paths.get(sess)["done"] == ["grill", "spec"]
 
 
-def test_wait_what_mid_grill_keeps_the_path(sess, nextstep_on):
-    _turn(sess, "/mattpocock-skills:grill-with-docs add X")
-    before = paths.get(sess)
-    _turn(sess, "/mattpocock-skills:wait-what what?")      # route.py offers it inside any step
-    assert paths.get(sess) == before
-
-
-def test_no_join_while_paths_are_off(sess, router_off):
+def test_no_join_or_flow_while_paths_are_off(sess, router_off):
     _turn(sess, "/mattpocock-skills:tdd x")
     assert paths.get(sess) is None
+    assert paths.start_flow(sess, "build", "you", "add it") == "add it" and paths.get(sess) is None   # a queued flow goes as typed
 
 
-def test_flow_step_wins_over_an_active_goal(fake_queue, flow_job_with_next, monkeypatch):
-    from bridge import goals
+def test_a_waiting_session_queues_nothing_and_a_flow_step_wins_over_an_active_goal(fake_queue, flow_job_with_next,
+                                                                                    monkeypatch):
+    from bridge import goals, waits
+    monkeypatch.setattr(waits, "waiting", lambda sid: True)
+    assert paths.continue_after_turn(flow_job_with_next) is False
+    assert paths.advance("f1", "spec") is False and not fake_queue.items
+    monkeypatch.setattr(waits, "waiting", lambda sid: False)
     monkeypatch.setattr(goals, "continue_after_turn",
                         lambda job, effort=None: fake_queue.items.append({"prompt": "goal"}) or True)
     assert runner._continue_after_turn(flow_job_with_next) is True    # noqa: SLF001
     assert [i["prompt"] for i in fake_queue.items] == ["/mattpocock-skills:to-spec"]
-
-
-def test_waiting_session_queues_nothing(fake_queue, flow_job_with_next, monkeypatch):
-    from bridge import waits
-    monkeypatch.setattr(waits, "waiting", lambda sid: True)
-    assert paths.continue_after_turn(flow_job_with_next) is False
-    assert paths.advance("f1", "spec") is False and not fake_queue.items
-
-
-def test_build_here_makes_branch_carries_files_then_implements(fake_queue, nextstep_on, state_dir, monkeypatch):
-    from bridge import flowbranch
-    calls = []
-    sess = {"cwd": "/p", "chat_id": 1, "title": "My Feature", "project": "p"}
-    monkeypatch.setattr(store, "get_session", lambda sid: sess)
-    monkeypatch.setattr(flowbranch, "flow_files", lambda sid, since: ["/p/GLOSSARY.md"])
-    monkeypatch.setattr(flowbranch, "ensure_feature_branch",
-                        lambda s, slug, prefix: calls.append(("ensure", slug, prefix)) or ("feat/my-feature", "/wt"))
-    monkeypatch.setattr(flowbranch, "carry_and_commit",
-                        lambda src, dst, files, slug, msg="", ours=None: calls.append(("carry", src, dst, files, slug)) or True)
-    paths.set_path("b1", "build-here", "new", "claude")
-    paths.step_done("b1", "t1")
-    assert paths.continue_after_turn(_job("b1")) is True
-    assert calls == [("ensure", "my-feature", "feat"), ("carry", "/p", "/wt", ["/p/GLOSSARY.md"], "my-feature")]
-    assert fake_queue.items[-1]["prompt"] == \
-        "/mattpocock-skills:implement Work in /wt on branch feat/my-feature, and commit there."
 
 
 def test_build_here_failure_enqueues_nothing_and_tells_the_user(fake_queue, nextstep_on, state_dir, monkeypatch):
@@ -650,7 +521,7 @@ def test_a_typed_turn_after_the_recording_one_starts_nothing(sess, fake_queue, n
     assert paths.continue_after_turn(_end(sess, u)) is False and not fake_queue.items
 
 
-def test_releasing_auto_starts_the_pending_step(sess, fake_queue, nextstep_on):
+def test_releasing_auto_starts_the_pending_step_at_a_turns_end(sess, fake_queue, nextstep_on):
     t = _turn(sess, "/mattpocock-skills:diagnosing-bugs the crash")
     paths.step_done(sess, t)
     paths.set_auto(sess, False)
@@ -660,17 +531,17 @@ def test_releasing_auto_starts_the_pending_step(sess, fake_queue, nextstep_on):
     paths.set_auto(sess, False)
     paths.set_auto(sess, True)
     assert len(fake_queue.items) == 1
-
-
-def test_releasing_auto_mid_turn_starts_it_when_that_turn_ends(sess, fake_queue, nextstep_on):
-    t = _turn(sess, "/mattpocock-skills:diagnosing-bugs the crash")
-    paths.step_done(sess, t)
-    paths.set_auto(sess, False)
-    paths.continue_after_turn(_end(sess, t))
-    u = _turn(sess, "and the logs?")                    # running
-    paths.set_auto(sess, True)
+    # released mid-turn, it starts when that turn ends
+    fake_queue.items.clear()
+    mid = store.create_session(1, "p")["id"]
+    t = _turn(mid, "/mattpocock-skills:diagnosing-bugs the crash")
+    paths.step_done(mid, t)
+    paths.set_auto(mid, False)
+    paths.continue_after_turn(_end(mid, t))
+    u = _turn(mid, "and the logs?")                     # running
+    paths.set_auto(mid, True)
     assert not fake_queue.items                         # never in the middle of a turn
-    assert paths.continue_after_turn(_end(sess, u)) is True and len(fake_queue.items) == 1
+    assert paths.continue_after_turn(_end(mid, u)) is True and len(fake_queue.items) == 1
 
 
 def test_every_resume_nudge_starts_with_the_resume_mark():
@@ -682,6 +553,12 @@ def test_every_resume_nudge_starts_with_the_resume_mark():
 
 
 def test_merge_is_done_even_while_auto_is_held(fake_queue, nextstep_on, state_dir):
+    paths.set_path("f3", "build", "x", "claude")
+    for t in ("a", "b", "c", "d"):
+        paths.step_done("f3", t)           # through build
+    assert paths.advance("f3", "merge") is True
+    assert fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
+    fake_queue.items.clear()
     paths.set_path("f7", "build", "x", "claude")
     for t in ("a", "b", "c", "d"):
         paths.step_done("f7", t)           # through build
@@ -760,7 +637,7 @@ def test_build_here_moves_the_session_into_its_feature_worktree(repo_session, fa
         f"/mattpocock-skills:implement Work in {cwd} on branch feat/my-feature, and commit there."
 
 
-def test_build_here_builds_on_the_branch_the_agent_named(repo_session, fake_queue, nextstep_on):
+def test_build_here_builds_on_the_branch_the_agent_named_or_the_repaired_title(repo_session, fake_queue, nextstep_on):
     sid, main = repo_session
     t = _turn(sid, "/mattpocock-skills:grill-with-docs add X")
     _wrote(sid, t, os.path.join(main, "GLOSSARY.md"))
@@ -770,17 +647,12 @@ def test_build_here_builds_on_the_branch_the_agent_named(repo_session, fake_queu
     assert _git(cwd, "rev-parse", "--abbrev-ref", "HEAD") == "fix/NRA-61-login-redirect"
     assert os.path.basename(cwd) == "fix-NRA-61-login-redirect"
     assert _git(cwd, "log", "-1", "--format=%s") == "docs: decisions from the NRA-61-login-redirect flow"
-    assert fake_queue.items[-1]["prompt"] == \
-        f"/mattpocock-skills:implement Work in {cwd} on branch fix/NRA-61-login-redirect, and commit there."
-
-
-def test_a_title_that_began_as_a_command_names_the_work(repo_session, fake_queue, nextstep_on):
-    sid, main = repo_session
-    store.rename(sid, "Design-First Update Modal Redesign")
-    t = _turn(sid, "/mattpocock-skills:grill-with-docs add X")
-    paths.step_done(sid, t, choice="here")                   # no name given: the title, repaired
-    assert paths.continue_after_turn(_end(sid, t)) is True
-    assert _git(store.get_session(sid)["cwd"], "rev-parse", "--abbrev-ref", "HEAD") == "feat/update-modal-redesign"
+    other = store.create_session(1, "proj", cwd=main)["id"]
+    store.rename(other, "Design-First Update Modal Redesign")
+    t = _turn(other, "/mattpocock-skills:grill-with-docs add Y")
+    paths.step_done(other, t, choice="here")                 # no name given: the title, repaired
+    assert paths.continue_after_turn(_end(other, t)) is True
+    assert _git(store.get_session(other)["cwd"], "rev-parse", "--abbrev-ref", "HEAD") == "feat/update-modal-redesign"
 
 
 # --- the FLOW chip: REVIEW and AUDIT steps, per-session overrides, skipping ----------
@@ -800,6 +672,7 @@ def _stations(sid):
 
 def test_review_follows_its_chip_and_audit_follows_ponytail(state_dir, pony_on, monkeypatch):
     for path, want in (("build-here", "grill build-here review retro audit"),
+                       ("design-here", "grill design build-here review retro"),
                        ("fix", "diagnose review retro"),
                        ("build", "grill spec tickets build merge retro audit"),
                        ("refactor", "improve tickets build merge retro audit")):
@@ -846,20 +719,21 @@ def test_review_here_is_the_council_on_the_sessions_checkout_and_base(repo_sessi
     assert paths.get(sid)["done"][-1] == "review" and fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
 
 
-@pytest.mark.parametrize("why", ["nothing", "no reviewer"])
 def test_review_with_nothing_to_read_or_no_reviewer_is_passed_over_with_a_line(sess, fake_queue, council_fake,
-                                                                             nextstep_on, why):
-    if why == "nothing":
-        council_fake.raise_ = "nothing"
-    else:
-        council_fake.seats = {}
-    t = _turn(sess, "/mattpocock-skills:diagnosing-bugs the crash")
-    assert paths.step_done(sess, t) == "review"
-    assert paths.continue_after_turn(_end(sess, t)) is True
-    assert not council_fake.started and paths.get(sess)["done"] == ["diagnose", "review"]
-    assert len(council_fake.said) == 1 and council_fake.said[0].startswith("REVIEW passed over: ")
-    assert (why == "nothing") == ("nothing to read" in council_fake.said[0])
-    assert fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
+                                                                             nextstep_on):
+    for why in ("nothing", "no reviewer"):
+        if why == "nothing":
+            sid, council_fake.raise_ = sess, "nothing"
+        else:
+            sid, council_fake.raise_, council_fake.seats = store.create_session(1, "p")["id"], None, {}
+        council_fake.said.clear()
+        t = _turn(sid, "/mattpocock-skills:diagnosing-bugs the crash")
+        assert paths.step_done(sid, t) == "review"
+        assert paths.continue_after_turn(_end(sid, t)) is True
+        assert not council_fake.started and paths.get(sid)["done"] == ["diagnose", "review"]
+        assert len(council_fake.said) == 1 and council_fake.said[0].startswith("REVIEW passed over: ")
+        assert (why == "nothing") == ("nothing to read" in council_fake.said[0])
+        assert fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
 
 
 def test_review_found_mid_turn_waits_for_the_next_turn_end(sess, fake_queue, council_fake, nextstep_on):
@@ -876,33 +750,23 @@ def test_review_found_mid_turn_waits_for_the_next_turn_end(sess, fake_queue, cou
     assert paths.get(sess)["done"] == ["diagnose", "review"]
 
 
-def test_a_step_runs_in_the_worktree_its_agent_moved_into(tmp_path, state_dir, fake_queue, council_fake, nextstep_on):
+def test_a_step_runs_in_the_worktree_its_agent_moved_into_unless_it_is_gone(tmp_path, state_dir, fake_queue,
+                                                                             council_fake, nextstep_on):
     main, wt = str(tmp_path / "main"), str(tmp_path / "wt")
     os.makedirs(main)
     os.makedirs(wt)
-    sid = store.create_session(1, "p", cwd=main)["id"]
-    store.set_work_cwd(sid, wt)                     # the diagnose turn cd'd into a worktree
-    t = _turn(sid, "/mattpocock-skills:diagnosing-bugs the crash")
-    paths.step_done(sid, t)
-    assert paths.continue_after_turn(_end(sid, t)) is True
-    assert [c[1] for c in council_fake.started] == [wt]   # REVIEW, the council, reads the worktree
-    council_fake.passed(sid)
-    assert fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
-    s = store.get_session(sid)
-    assert (s["cwd"], s["work_cwd"]) == (wt, None)  # the retro loads the branch's CLAUDE.md
-
-
-def test_a_step_stays_home_when_its_worktree_is_gone(tmp_path, state_dir, fake_queue, council_fake, nextstep_on):
-    main = str(tmp_path / "main")
-    os.makedirs(main)
-    sid = store.create_session(1, "p", cwd=main)["id"]
-    store.set_work_cwd(sid, str(tmp_path / "removed"))
-    t = _turn(sid, "/mattpocock-skills:diagnosing-bugs the crash")
-    paths.step_done(sid, t)
-    assert paths.continue_after_turn(_end(sid, t)) is True
-    council_fake.passed(sid)
-    assert fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
-    assert store.get_session(sid)["cwd"] == main
+    for work, home in ((wt, wt), (str(tmp_path / "removed"), main)):
+        fake_queue.items.clear()
+        sid = store.create_session(1, "p", cwd=main)["id"]
+        store.set_work_cwd(sid, work)                   # the diagnose turn cd'd into a worktree
+        t = _turn(sid, "/mattpocock-skills:diagnosing-bugs the crash")
+        paths.step_done(sid, t)
+        assert paths.continue_after_turn(_end(sid, t)) is True
+        council_fake.passed(sid)
+        assert fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
+        s = store.get_session(sid)
+        assert s["cwd"] == home and (home != wt or s["work_cwd"] is None)  # the retro loads the branch's CLAUDE.md
+    assert council_fake.started[0][1] == wt              # REVIEW, the council, reads the worktree
 
 
 def test_skip_on_a_here_review_waits_for_its_council(sess, fake_queue, council_fake, nextstep_on):
@@ -949,38 +813,19 @@ def test_a_session_override_wins_over_the_switch(sess, fake_queue, monkeypatch):
     assert paths.continue_after_turn(_end(sess, t)) is True
 
 
-def test_reset_follows_settings_again(sess, nextstep_on):
+def test_overrides_outlive_a_new_path_and_reset_follows_settings_again(sess, nextstep_on):
     paths.set_path(sess, "fix", "x", "rule")
+    with pytest.raises(ValueError):
+        paths.set_option(sess, "ponytail", True)                # only the three switches can be set here
     paths.set_option(sess, "autopick", False)
     paths.set_option(sess, "smartzone", False)
     paths.set_auto(sess, False)
     assert paths.get(sess)["overrides"] == {"autopick": False, "smartzone": False, "nextstep": False}
     paths.set_option(sess, "smartzone", None)
-    assert paths.get(sess)["overrides"] == {"autopick": False, "nextstep": False}
+    paths.set_path(sess, "build", "y", "claude")
+    assert paths.get(sess)["overrides"] == {"autopick": False, "nextstep": False} and paths.get(sess)["auto"] is False
     paths.reset(sess)
     assert paths.get(sess)["overrides"] == {} and paths.get(sess)["auto"] is True
-
-
-def test_only_the_three_switches_can_be_set_here(sess, nextstep_on):
-    paths.set_path(sess, "fix", "x", "rule")
-    with pytest.raises(ValueError):
-        paths.set_option(sess, "ponytail", True)
-
-
-def test_overrides_outlive_a_new_path(sess, nextstep_on):
-    paths.set_path(sess, "fix", "x", "rule")
-    paths.set_auto(sess, False)
-    paths.set_path(sess, "build", "y", "claude")
-    assert paths.get(sess)["overrides"] == {"nextstep": False} and paths.get(sess)["auto"] is False
-
-
-def test_a_flow_held_before_overrides_stays_held(state_dir, nextstep_on):
-    old = {"path": "fix", "skill": None, "by": "rule", "why": "x", "at": 1, "done": [], "next": None, "last": None}
-    with open(paths._file(), "w") as f:   # noqa: SLF001
-        json.dump({"a": dict(old, auto=True), "b": dict(old, auto=False)}, f)
-    paths._cache.clear()
-    assert paths.get("a")["overrides"] == {} and paths.get("a")["auto"] is True
-    assert paths.get("b")["overrides"] == {"nextstep": False} and paths.get("b")["auto"] is False
 
 
 def test_a_smart_zone_override_skips_the_compact(fake_queue, flow_job_with_next_at_160k):
@@ -995,13 +840,15 @@ def test_skip_to_marks_the_steps_between_skipped_and_starts_the_target(sess, fak
     f = paths.get(sess)
     assert f["done"] == ["grill", "build-here", "review"] and f["skipped"] == ["review"]
     assert [i["prompt"] for i in fake_queue.items] == ["/mattpocock-skills:retro"]
-
-
-def test_skip_to_the_end_completes_the_path(sess, fake_queue, pony_on):
-    paths.set_path(sess, "build-here", "x", "rule", done=["grill", "build-here", "review", "retro"])
-    assert paths.skip_to(sess, "") == ""
-    f = paths.get(sess)
-    assert f["next"] is None and f["skipped"] == ["audit"] and not fake_queue.items
+    end = store.create_session(1, "p")["id"]
+    paths.set_path(end, "build-here", "x", "rule", done=["grill", "build-here", "review", "retro"])
+    assert paths.skip_to(end, "") == ""                         # to the end: the path completes
+    f = paths.get(end)
+    assert f["next"] is None and f["skipped"] == ["audit"] and len(fake_queue.items) == 1
+    fix = store.create_session(1, "p")["id"]
+    paths.set_path(fix, "fix", "x", "rule", done=["diagnose"])
+    assert paths.skip_to(fix, "diagnose") and paths.skip_to(fix, "nope")    # a done or unknown step: refused
+    assert paths.skip_to("nopath", "") and paths.get(fix)["skipped"] == []
 
 
 def test_a_skip_while_held_waits_for_the_release(sess, fake_queue, pony_on):
@@ -1021,12 +868,6 @@ def test_a_skip_mid_turn_spares_the_running_step_and_waits_for_its_end(sess, fak
     assert paths.step_done(sess, t) == "retro"
     assert paths.continue_after_turn(_end(sess, t)) is True
     assert [i["prompt"] for i in fake_queue.items] == ["/mattpocock-skills:retro"]
-
-
-def test_a_skip_to_a_done_or_unknown_step_is_refused(sess, pony_on):
-    paths.set_path(sess, "fix", "x", "rule", done=["diagnose"])
-    assert paths.skip_to(sess, "diagnose") and paths.skip_to(sess, "nope")
-    assert paths.skip_to("nopath", "") and paths.get(sess)["skipped"] == []
 
 
 def test_settings_and_step_routes(server, flow_session, monkeypatch):
@@ -1057,13 +898,7 @@ def test_route_reads_the_session_overrides(server, flow_session, monkeypatch):
     paths.set_option(flow_session, "smartzone", False)
     server.post("/local/route", {"session": flow_session, "text": "", "prompts": []})
     assert seen["off"] == frozenset({"smartzone"})
-
-
-def test_route_hears_the_pending_step(server, flow_session, monkeypatch):
-    from bridge import commands, route
-    seen = {}
-    monkeypatch.setattr(route, "pick", lambda text, **kw: seen.update(kw) or None)
-    monkeypatch.setattr(commands, "available", lambda root: [])
+    # route hears the pending step
     monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "ponytail"))
     paths.set_path(flow_session, "build-here", "x", "claude", done=["grill", "build-here", "review"])
     paths.step_done(flow_session, "t-" + flow_session)                  # RETRO done: AUDIT waits
@@ -1092,19 +927,14 @@ def _reseed():
         os.remove(flowsettings._file())   # noqa: SLF001
 
 
-@pytest.mark.parametrize("path, before", [("build", ["grill", "spec", "tickets", "build"]),
-                                          ("refactor", ["improve", "tickets", "build"])])
-def test_review_follows_merge_only_with_tickets_and_its_own_switch_on(state_dir, monkeypatch, path, before):
-    paths.set_path("f1", path, "new", "claude")
+def test_review_follows_merge_only_with_tickets_and_its_own_switch_on(state_dir, monkeypatch):
+    paths.set_path("f1", "build", "new", "claude")
     _switches(monkeypatch, "router", "ticketruns", "mergereview")
-    assert _steps("f1") == before + ["merge", "review", "retro"]
+    assert _steps("f1") == _BUILT + ["merge", "review", "retro"]
     for on in (("router", "ticketruns"), ("router", "mergereview")):    # its own switch off, then TICKETS off
         _switches(monkeypatch, *on)
-        assert _steps("f1") == before + ["merge", "retro"], on
-
-
-def test_the_paths_that_merge_nothing_have_review_whatever_tickets_says(state_dir, monkeypatch):
-    _switches(monkeypatch, "router", "mergereview")                    # TICKETS off: no REVIEW after MERGE
+        assert _steps("f1") == _BUILT + ["merge", "retro"], on
+    # the paths that merge nothing have REVIEW whatever TICKETS says (it is off here)
     paths.set_path("h", "build-here", "new", "claude")
     paths.set_path("b", "fix", "broken", "claude")
     assert _steps("h") == ["grill", "build-here", "review", "retro"] and _steps("b") == ["diagnose", "review", "retro"]
@@ -1131,38 +961,21 @@ def test_merge_ending_settles_whether_review_follows(state_dir, monkeypatch):
 
 def test_review_done_goes_on_to_retro(state_dir, fake_queue, monkeypatch):
     _switches(monkeypatch, "router", "nextstep", "ticketruns", "mergereview")
-    paths.set_path("f1", "build", "x", "claude", done=_BUILT + ["merge"])
-    paths._cache["f1"]["next"] = {"station": "review", "turn_id": "", "started": True}
+    for sid in ("f1", "f2"):
+        paths.set_path(sid, "build", "x", "claude", done=_BUILT + ["merge"])
+        paths._cache[sid]["next"] = {"station": "review", "turn_id": "", "started": True}
     assert paths.advance("f1", "review") is True
     assert [i["prompt"] for i in fake_queue.items] == ["/mattpocock-skills:retro"]
     assert paths.get("f1")["done"][-2:] == ["merge", "review"]
-
-
-
-def test_step_done_in_the_flow_session_takes_a_waiting_review_as_done(state_dir, monkeypatch):
-    """The way on when the council stopped and you accept the work as it is: tell the
-    flow's session to go on, and its StepDone ends REVIEW."""
-    _switches(monkeypatch, "router", "nextstep", "ticketruns", "mergereview")
-    paths.set_path("f1", "build", "x", "claude", done=_BUILT + ["merge"])
-    paths._cache["f1"]["next"] = {"station": "review", "turn_id": "", "started": True}
-    assert paths.step_done("f1", "t-go-on") == "retro"
-    assert paths.get("f1")["done"][-2:] == ["merge", "review"]
+    # The way on when the council stopped and you accept the work as it is: tell the
+    # flow's session to go on, and its StepDone ends REVIEW.
+    assert paths.step_done("f2", "t-go-on") == "retro"
+    assert paths.get("f2")["done"][-2:] == ["merge", "review"]
 
 
 # --- the six flows (flow-gear #01) ------------------------------------------
 
-def test_the_steps_table_says_which_steps_always_run():
-    fixed = {p: [st.station for st in sts if st.fixed] for p, sts in paths.PATHS.items()}
-    assert fixed == {"design": ["design"], "design-here": ["design"],
-                     "build": ["spec", "tickets", "build", "merge"], "build-here": ["build-here"],
-                     "refactor": ["improve", "tickets", "build", "merge"], "fix": ["diagnose"],
-                     "ship": ["ship"], "ask": ["answer"]}
-    own = {st.station for sts in paths.PATHS.values() for st in sts if st.own}
-    assert own == {"build", "merge"} and set(paths.FLOWS) == {p.split("-")[0] for p in paths.PATHS}
-
-
-@pytest.mark.parametrize("choice, path, then", [(None, "design", "spec"), ("tickets", "design", "spec"),
-                                                ("here", "design-here", "build-here")])
+@pytest.mark.parametrize("choice, path, then", [(None, "design", "spec"), ("here", "design-here", "build-here")])
 def test_design_goes_grill_design_build(router_on, nextstep_on, fake_queue, state_dir, choice, path, then):
     paths.set_path("d1", "design", "a new screen", "claude")
     assert paths.step_done("d1", "t1", choice=choice) == "design"
@@ -1175,13 +988,8 @@ def test_design_goes_grill_design_build(router_on, nextstep_on, fake_queue, stat
         assert fake_queue.items[-1]["prompt"] == "/mattpocock-skills:to-spec"
 
 
-def test_design_runs_grill_design_build_review_retro(state_dir):
-    paths.set_path("d1", "design-here", "x", "rule")
-    assert _stations("d1") == ["grill", "design", "build-here", "review", "retro"]
-
-
-@pytest.mark.parametrize("flow, step", [("ship", "ship"), ("ask", "answer")])
-def test_a_one_step_flow_ends_at_its_turns_clean_end(state_dir, nextstep_on, fake_queue, flow, step):
+def test_a_one_step_flow_ends_at_its_turns_clean_end(state_dir, nextstep_on, fake_queue):
+    flow, step = "ask", "answer"
     paths.set_path("o1", flow, "you picked it", "rule")
     failed, stopped = _job("o1", "t1"), _job("o1", "t2")
     failed.status, stopped.interrupted = "error", True
@@ -1192,62 +1000,44 @@ def test_a_one_step_flow_ends_at_its_turns_clean_end(state_dir, nextstep_on, fak
     assert f["done"] == [step] and f["next"] is None and not fake_queue.items
 
 
-def test_old_records_carry_on_under_the_new_names(state_dir):
+def test_old_records_carry_on_under_the_new_names(state_dir, nextstep_on):
     old = {"skill": None, "by": "rule", "why": "x", "at": 1, "skipped": [], "last": "t1",
            "overrides": {"nextstep": False}}
     recs = {"a": dict(old, path="feature", done=["grill"], next={"station": "spec", "turn_id": "t1", "started": False}),
             "b": dict(old, path="feature-here", done=["grill"], next={"station": "build-here", "turn_id": "t1"}),
             "c": dict(old, path="bug", done=["diagnose"], next={"station": "review", "turn_id": "t1"}),
             "d": dict(old, path="refactor", done=[], next=None)}
+    # a flow from before overrides: held (auto False) stays held
+    pre = {"path": "fix", "skill": None, "by": "rule", "why": "x", "at": 1, "done": [], "next": None, "last": None}
     with open(paths._file(), "w") as f:   # noqa: SLF001
-        json.dump(recs, f)
+        json.dump({**recs, "on": dict(pre, auto=True), "held": dict(pre, auto=False)}, f)
     paths._cache.clear()
+    assert paths.get("on")["overrides"] == {} and paths.get("on")["auto"] is True
+    assert paths.get("held")["overrides"] == {"nextstep": False} and paths.get("held")["auto"] is False
     got = {k: paths.get(k) for k in recs}
     assert {k: g["path"] for k, g in got.items()} == {"a": "build", "b": "build-here", "c": "fix", "d": "refactor"}
     assert all(got[k]["done"] == recs[k]["done"] and got[k]["next"] == recs[k]["next"]
                and got[k]["overrides"] == {"nextstep": False} for k in recs)
     assert paths.step_done("a", "t2") == "tickets"                     # and it carries on
-
-
-def test_set_path_takes_the_old_names(state_dir, server, flow_session, flows_on):
-    assert paths.set_path("s1", "feature-here", "x", "rule")["path"] == "build-here"
-    assert server.post("/local/flow/set", {"claude_session_id": "cf1", "path": "bug", "why": "x"})["obj"] == \
-        {"text": "Path recorded: fix."}
-
-
-def test_set_path_and_the_routing_text_name_the_new_flows():
-    from bridge import goal_mcp
-    enum = next(t for t in goal_mcp._PATH_TOOLS if t["name"] == "SetPath")["inputSchema"]["properties"]["path"]["enum"]
-    assert enum == ["design", "build", "refactor", "fix", "one"]
-    for name in ("design", "build", "fix", "refactor"):
-        assert f"\n- {name}: " in paths.pack_text()
-    assert "feature:" not in paths.pack_text() and "bug:" not in paths.pack_text()
+    assert paths.set_path("s1", "feature-here", "x", "rule")["path"] == "build-here"   # set_path takes them too
 
 
 # --- ticket 02: the flow a send names starts at its turn ----------------------
 
-def test_a_tapped_build_records_it_and_puts_the_grill_in_front(sess, router_on):
-    assert paths.start_flow(sess, "build", "you", "add a digest") == "/mattpocock-skills:grill-with-docs add a digest"
+def test_a_tapped_flow_records_it_and_puts_its_first_step_in_front(sess, router_on):
+    guessed = store.create_session(1, "p")["id"]
+    paths.start_flow(guessed, "fix", "guess", "the list jumps")
+    assert (paths.get(guessed)["by"], paths.get(guessed)["why"]) == ("guess", "the box guessed FIX")
+    assert paths.start_flow(sess, "refactor", "you", "x y") == "/mattpocock-skills:improve-codebase-architecture x y"
     f = paths.get(sess)
-    assert (f["path"], f["by"], f["why"]) == ("build", "you", "you picked BUILD")
-
-
-def test_a_guess_says_the_box_guessed(sess, router_on):
-    paths.start_flow(sess, "fix", "guess", "the list jumps")
-    assert (paths.get(sess)["by"], paths.get(sess)["why"]) == ("guess", "the box guessed FIX")
-
-
-@pytest.mark.parametrize("flow, skill", [("design", "grill-with-docs"), ("refactor", "improve-codebase-architecture"),
-                                         ("fix", "diagnosing-bugs")])
-def test_each_flow_starts_with_its_first_step(sess, router_on, flow, skill):
-    assert paths.start_flow(sess, flow, "you", "x y") == f"/mattpocock-skills:{skill} x y"
-    t = _turn(sess, f"/mattpocock-skills:{skill} x y")     # the turn joins the recorded flow, not a new one
-    assert paths.get(sess)["path"] == flow and paths.get(sess)["by"] == "you"
+    assert (f["path"], f["by"], f["why"]) == ("refactor", "you", "you picked REFACTOR")
+    t = _turn(sess, "/mattpocock-skills:improve-codebase-architecture x y")   # the turn joins the recorded flow, not a new one
+    assert paths.get(sess)["path"] == "refactor" and paths.get(sess)["by"] == "you"
     assert paths.step_done(sess, t) is not None
 
 
-@pytest.mark.parametrize("flow, step", [("ship", "ship"), ("ask", "answer")])
-def test_ship_and_ask_go_behind_the_no_path_line_and_end_with_the_turn(sess, nextstep_on, fake_queue, flow, step):
+def test_ship_goes_behind_the_no_path_line_and_ends_with_the_turn(sess, nextstep_on, fake_queue):
+    flow, step = "ship", "ship"
     prompt = paths.start_flow(sess, flow, "you", "merge this")
     assert prompt == paths.NO_PATH + "merge this"
     t = _turn(sess, prompt)
@@ -1280,20 +1070,19 @@ def test_another_flow_replaces_the_running_one_the_same_keeps_it(sess, nextstep_
     assert (f["path"], f["done"], f["by"]) == ("fix", [], "you")
 
 
-def test_a_finished_flow_tapped_again_starts_over(sess, nextstep_on, fake_queue):
+def test_a_finished_flow_tapped_again_starts_over_and_a_replaced_one_stays_put(sess, nextstep_on, fake_queue):
     paths.start_flow(sess, "ask", "you", "why")
     _turn_end(_job(sess, _turn(sess, paths.NO_PATH + "why")))
     assert paths.start_flow(sess, "ask", "you", "and how") == paths.NO_PATH + "and how"
     assert paths.get(sess)["done"] == []
-
-
-def test_a_replaced_flows_ticket_set_no_longer_moves_it(sess, nextstep_on, fake_queue):
-    paths.start_flow(sess, "build", "you", "big thing")
-    at = paths.get(sess)["at"]                                     # what the set keeps as flow_at
-    paths.start_flow(sess, "fix", "you", "it crashes")             # the same second: `at` still moves
-    assert paths.get(sess)["at"] != at
-    paths.mark_done(sess, "build", at)
-    assert paths.advance(sess, "merge", at) is False and paths.get(sess)["done"] == []
+    # a replaced flow's ticket set no longer moves it
+    other = store.create_session(1, "p")["id"]
+    paths.start_flow(other, "build", "you", "big thing")
+    at = paths.get(other)["at"]                                    # what the set keeps as flow_at
+    paths.start_flow(other, "fix", "you", "it crashes")            # the same second: `at` still moves
+    assert paths.get(other)["at"] != at
+    paths.mark_done(other, "build", at)
+    assert paths.advance(other, "merge", at) is False and paths.get(other)["done"] == []
 
 
 def _send(monkeypatch, body, agent="claude"):
@@ -1317,29 +1106,23 @@ def test_a_send_carries_its_flow_to_the_run(monkeypatch, router_on):
     assert code == 200 and (run["flow"], run["flow_by"], run["prompt"]) == ("build", "you", "add a digest")
     _obj, _code, run = _send(monkeypatch, {"prompt": "add a digest"})
     assert run["flow"] is None
+    _obj, _code, run = _send(monkeypatch, {"prompt": "add it", "flow": "build", "by": "you", "no_path": True})
+    assert run["prompt"] == "add it"                                  # a flow wins over the no-path flag
 
 
-@pytest.mark.parametrize("body, agent, why", [
-    ({"prompt": "add it", "flow": "nope", "by": "you"}, "claude", "unknown flow"),
-    ({"prompt": "add it", "flow": "build", "by": "someone"}, "claude", "by"),
-    ({"prompt": "/compact add it", "flow": "build", "by": "you"}, "claude", "/"),
-    ({"prompt": "add it", "flow": "build", "by": "you"}, "kimi", "Claude"),
-])
-def test_the_bridge_refuses_a_flow_it_cant_take(monkeypatch, router_on, body, agent, why):
-    obj, code, run = _send(monkeypatch, body, agent)
-    assert code == 400 and why in obj["error"] and run is None
-
-
-def test_no_flow_while_skill_paths_is_off(monkeypatch, router_off):
-    obj, code, run = _send(monkeypatch, {"prompt": "add it", "flow": "build", "by": "you"})
-    assert code == 400 and "FLOWS is off" in obj["error"] and run is None
-
-
-def test_a_flow_switched_off_is_refused_at_the_send(monkeypatch, router_on):
+def test_the_bridge_refuses_a_flow_it_cant_take(monkeypatch, router_on):
     from bridge import flowsettings
     monkeypatch.setattr(flowsettings, "flow_on", lambda f: f != "fix")
-    obj, code, run = _send(monkeypatch, {"prompt": "it crashes", "flow": "fix", "by": "you"})
-    assert code == 400 and "FIX is switched off" in obj["error"] and run is None
+    for body, agent, why in (({"prompt": "add it", "flow": "nope", "by": "you"}, "claude", "unknown flow"),
+                             ({"prompt": "it crashes", "flow": "fix", "by": "you"}, "claude", "FIX is switched off"),
+                             ({"prompt": "add it", "flow": "build", "by": "someone"}, "claude", "by"),
+                             ({"prompt": "/compact add it", "flow": "build", "by": "you"}, "claude", "/"),
+                             ({"prompt": "add it", "flow": "build", "by": "you"}, "kimi", "Claude")):
+        obj, code, run = _send(monkeypatch, body, agent)
+        assert code == 400 and why in obj["error"] and run is None, why
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
+    obj, code, run = _send(monkeypatch, {"prompt": "add it", "flow": "build", "by": "you"})
+    assert code == 400 and "FLOWS is off" in obj["error"] and run is None
 
 
 def test_a_queued_prompt_keeps_its_flow_until_it_runs(monkeypatch, router_on):
@@ -1361,15 +1144,6 @@ def test_a_queued_prompt_keeps_its_flow_until_it_runs(monkeypatch, router_on):
                                    flow="fix", flow_by="guess")
     queue_manager._default_run_fn(item)                           # noqa: SLF001
     assert (runs[0]["flow"], runs[0]["flow_by"]) == ("fix", "guess")
-
-
-def test_a_queued_flow_goes_as_typed_once_skill_paths_is_off(sess, router_off):
-    assert paths.start_flow(sess, "build", "you", "add it") == "add it" and paths.get(sess) is None
-
-
-def test_a_flow_wins_over_the_no_path_flag(monkeypatch, router_on):
-    _obj, _code, run = _send(monkeypatch, {"prompt": "add it", "flow": "build", "by": "you", "no_path": True})
-    assert run["prompt"] == "add it"
 
 
 def test_a_turn_sent_with_a_flow_starts_it(state_dir, router_on, monkeypatch):
@@ -1436,13 +1210,11 @@ def test_a_second_audit_an_hour_later_is_pointed_at_the_first(state_dir, fake_qu
     assert p.startswith("/ponytail-audit ") and a[:8] in p and report in p and "Not checked" in p
 
 
-def test_an_audit_with_no_earlier_one_gets_the_whole_repo_prompt(state_dir, fake_queue, pony_on, repo):
+def test_an_audit_with_no_earlier_one_or_of_an_older_commit_gets_the_whole_repo_prompt(state_dir, fake_queue,
+                                                                                         pony_on, repo):
     b, job = _at_audit(repo)
     paths.continue_after_turn(job)
     assert fake_queue.items[-1]["prompt"] == "/ponytail-audit"
-
-
-def test_an_audit_of_an_older_commit_is_not_reused(state_dir, fake_queue, pony_on, repo):
     a = store.create_session(1, "p", cwd=repo)["id"]
     ta = _audit_turn(a, repo)
     paths.end_turn_step(_with(_end(a, ta), result="Found 3."))

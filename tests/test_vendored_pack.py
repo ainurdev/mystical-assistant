@@ -22,20 +22,14 @@ def _skill_md(name):
     return hits[0]
 
 
-def test_manifest_lists_27_existing_skills():
+def test_manifest_lists_27_existing_skills_with_their_flags_under_mit():
     m = json.load(open(os.path.join(PACK, ".claude-plugin", "plugin.json")))
     assert m["name"] == "mattpocock-skills" and len(m["skills"]) == 27
     for rel in m["skills"]:
         assert os.path.isfile(os.path.join(PACK, rel, "SKILL.md"))
-
-
-def test_unlocked_and_user_only_flags():
     for name, flagged in [(n, False) for n in UNLOCKED] + [(n, True) for n in USER_ONLY]:
         text = open(_skill_md(name)).read()
         assert ("disable-model-invocation: true" in text) is flagged, name
-
-
-def test_licence_is_mit():
     assert "MIT License" in open(os.path.join(PACK, "LICENSE")).read()
 
 
@@ -48,11 +42,8 @@ def test_spec_and_tickets_go_to_the_mystical_tickets_folder():
     assert "(local files: `.mystical/tickets/<feature-slug>/SPEC.md`)" in open(_skill_md("to-spec")).read()
     from bridge import paths
     assert ".mystical/tickets" not in paths.pack_text()   # the skills name the place; the pack must not write the spec itself
-
-
-def test_a_review_and_ask_matt_look_where_the_spec_and_tickets_were_written():
-    """Two more edits from upstream (README): code-review finds its spec, and ask-matt
-    points at the tickets, in the folder to-spec and to-tickets write to."""
+    # Two more edits from upstream (README): code-review finds its spec, and ask-matt
+    # points at the tickets, in the folder to-spec and to-tickets write to.
     cr, am = open(_skill_md("code-review")).read(), open(_skill_md("ask-matt")).read()
     assert "A spec file under `docs/`, `specs/`, or `.mystical/tickets/` matching the branch name or feature." in cr
     assert "one file per ticket under `.mystical/tickets/<feature-slug>/`, worked blockers-first by hand" in am

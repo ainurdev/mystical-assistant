@@ -58,27 +58,22 @@ def test_the_node_makes_it_and_the_chat_runs_there(monkeypatch):
     assert obj["notes"] == ["made"]
 
 
-def test_a_notice_from_the_node_comes_back_with_nothing_made(monkeypatch):
+def test_a_notice_or_a_refusal_from_the_node_comes_back_with_nothing_made(monkeypatch):
     note = {"confirm": [{"kind": "init", "text": "git init?"}]}
     monkeypatch.setattr(node_client, "api", lambda *a, **k: note)
     h, box = _handler()
     h._create_node_project(CHAT, {"kind": "folder", "path": "x", "node": "homelab"})
     assert box["obj"] == note
 
-
-def test_the_nodes_refusal_is_said_here(monkeypatch):
     def api(*a, **k):
         raise node_client.NodeError("give a folder", 400)
     monkeypatch.setattr(node_client, "api", api)
     h, box = _handler()
     h._create_node_project(CHAT, {"kind": "folder", "path": "", "node": "homelab"})
     assert box["code"] == 400 and box["obj"]["error"] == "give a folder"
-
-
-def test_an_unpaired_node_is_refused():
     h, box = _handler()
     h._create_node_project(CHAT, {"kind": "new", "name": "x", "node": "nobody"})
-    assert box["code"] == 404
+    assert box["code"] == 404                          # an unpaired node
 
 
 def test_through_the_node_port_it_makes_the_project_only(monkeypatch, tmp_path):
@@ -93,8 +88,6 @@ def test_through_the_node_port_it_makes_the_project_only(monkeypatch, tmp_path):
     assert box["code"] == 200 and box["obj"]["project"]["rel"] == "/fresh"
     assert "session" not in box["obj"]
     assert os.path.isdir(os.path.join(base, "fresh", ".git"))
-
-
-def test_a_device_at_work_may_make_a_project_and_one_at_run_may_not():
+    # a device at work may make a project, one at run may not
     assert node_peer.allowed("work", "POST", "projects/create")
     assert not node_peer.allowed("run", "POST", "projects/create")

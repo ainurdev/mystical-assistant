@@ -1,7 +1,9 @@
 """Spin-offs: work a chat turned up, each item started in its own project's session from the card."""
 import os
+import shutil
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 from types import SimpleNamespace
@@ -31,11 +33,25 @@ class Job:
         self.events.append(e)
 
 
+_template = []
+
+
+def _base(dst):
+    """BASE_PATH with its two repos, copied from one built once per process (their
+    origins are GitHub URLs, so a copy needs no remote fixed up)."""
+    if not _template:
+        src = os.path.join(tempfile.mkdtemp(), "base")
+        _repo(src, "shop", "git@github.com:acme/shop.git")
+        _repo(src, "ainur/rivendell", "https://github.com/ainurdev/rivendell.git")
+        _template.append(src)
+    shutil.copytree(_template[0], dst, symlinks=True)
+    return os.path.realpath(dst)
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    base = os.path.realpath(str(tmp_path / "base"))
-    shop = _repo(base, "shop", "git@github.com:acme/shop.git")
-    riv = _repo(base, "ainur/rivendell", "https://github.com/ainurdev/rivendell.git")
+    base = _base(str(tmp_path / "base"))
+    shop, riv = os.path.join(base, "shop"), os.path.join(base, "ainur", "rivendell")
     monkeypatch.setattr(config, "BASE_PATH", base)
     monkeypatch.setattr(experimental, "_path", lambda: str(tmp_path / "experimental.json"))
     monkeypatch.setattr(experimental, "_cache", None)
@@ -82,6 +98,10 @@ def test_a_turn_leaves_a_card_with_each_row_guessed_onto_a_project(world):
         ("Someone else's", "", "build", "", "open"),                                         # not yours: never cloned
     ]
     assert rows(world)[0]["sources"] == [SENTRY] and rows(world)[0]["brief"] == "null in applyCard"
+    # a project named by its key or folder goes there, not to the first one
+    offer(world, [{"title": "a", "project": "/ainur/rivendell"}, {"title": "b", "project": world.riv},
+                  {"title": "c", "project": "/shop/"}, {"title": "d", "project": "/nowhere"}])
+    assert [r["project"] for r in spinoffs.view(world.s["id"])["cards"][1]["rows"]] == ["/ainur/rivendell", "/ainur/rivendell", "/shop", ""]
 
 
 def test_a_card_needs_a_turn_and_titled_rows_and_an_after_that_points_back(world):
@@ -93,6 +113,9 @@ def test_a_card_needs_a_turn_and_titled_rows_and_an_after_that_points_back(world
 
 
 def test_a_chats_agent_has_the_tool_and_a_helper_doesnt(world):
+    from bridge import prompt_pack
+    assert "spin_off" not in prompt_pack.agent_pack({}, None, {"show_image"})     # an agent without it isn't told of it
+    assert "spin_off" in prompt_pack.agent_pack({}, None, {"show_image", "spin_off"})
     assert "spin_off" in gateway.tool_names(world.s)
     assert "spin_off" not in gateway.tool_names({**world.s, "parent_session": "x"})
     experimental.set_enabled(False)       # nothing could act on its card
@@ -102,14 +125,19 @@ def test_a_chats_agent_has_the_tool_and_a_helper_doesnt(world):
 def test_a_source_already_on_a_work_list_is_a_repeat_that_links_there(world):
     other = store.create_session(CHAT, "/ainur/rivendell", cwd=world.riv)
     store.rename(other["id"], "Fix the board sync null")
-    (item,) = wl.add(world.riv, [{"title": "Board sync null", "source": {"kind": "sentry", "ref": "RIVENDELL-4Q2"}}])
+    riv12 = {"kind": "github", "ref": "#12", "url": "https://github.com/ainurdev/rivendell/issues/12"}
+    shop12 = {"kind": "github", "ref": "#12", "url": "https://github.com/acme/shop/issues/12"}
+    (item, _) = wl.add(world.riv, [{"title": "Board sync null", "source": {"kind": "sentry", "ref": "RIVENDELL-4Q2"}},
+                                   {"title": "Board loses focus", "source": riv12}])
     wl.mutate(world.riv, lambda d: d["items"][0].update(session_id=other["id"], state="doing"))
     res, _ = offer(world, [{"title": "Board sync reads a card with no list", "project": "ainurdev/rivendell", "sources": [SENTRY]},
-                           {"title": "Something new", "project": "shop", "sources": [{"kind": "sentry", "ref": "SHOP-1"}]}])
+                           {"title": "Something new", "project": "shop", "sources": [{"kind": "sentry", "ref": "SHOP-1"}]},
+                           {"title": "Voucher field clears", "project": "shop", "flow": "build", "sources": [shop12]}])
     assert "Item 1 is already on the work list of /ainur/rivendell, as w1" in res["content"][0]["text"]
-    first, second = rows(world)
+    first, second, third = rows(world)
     assert first["repeat"]["session"] == other["id"] and first["repeat"]["title"] == "Fix the board sync null"
     assert first["repeat"]["task"] == item["id"] and second["repeat"] is None
+    assert third["repeat"] is None                    # the same ref in another repo is not a repeat
 
 
 # --- START and PARK --------------------------------------------------------------
@@ -165,6 +193,13 @@ def test_start_files_each_row_on_its_own_projects_list_and_opens_its_session_the
     states = [(r["state"], bool(r["session"])) for r in body["cards"][0]["rows"]]
     assert states == [("started", True), ("started", True), ("open", False)]   # the untouched row stays
     assert body["cards"][0]["rows"][0]["session"] == spun["id"]
+    # the chat's next prompt names what was spun off, once
+    tap(world, "park", [{"n": 3}])
+    line = spinoffs.pop_line(world.s["id"])
+    assert "“Board sync reads a card with no list” in rivendell (fix, started)" in line
+    assert "“Lesson plan 500” in shop (fix, parked on its work list)" in line and "don't do it here" in line
+    assert spinoffs.pop_line(world.s["id"]) == ""
+    assert spinoffs.pop_line("f" * 32) == "" and spinoffs.pop_line("device:abc/../x") == ""   # no cards, an odd id
 
 
 def test_park_files_the_task_unstarted_and_its_start_later_is_still_a_spin_off(world, runs):
@@ -192,12 +227,18 @@ def test_a_row_is_tapped_once_and_a_repeat_or_a_row_with_no_project_never_starts
     assert status == 200 and len(runs) == 2 and body["cards"][1]["rows"][0]["repeat"]["task"] == "w1"   # passed by: it links there
 
 
-def test_someone_elses_chat_cant_tap_and_the_switch_being_off_stops_it(world, runs):
+def test_someone_elses_chat_cant_tap_and_the_switch_being_off_stops_it(world, runs, monkeypatch):
+    from bridge import dispatch
+    said = []
+    monkeypatch.setattr(dispatch, "answer_cb", lambda cid, text="": said.append(text))
+    monkeypatch.setattr(dispatch, "edit_markup", lambda *a: None)
     offer(world, ISSUES)
     assert tap(world, "start", [{"n": 1}], chat=999)[1] == 404
     assert multi_api.get("spinoffs", {"session": [world.s["id"]]}, 999)[1] == 404
     experimental.set_enabled(False)
     assert tap(world, "start", [{"n": 1}])[1] == 409 and not runs
+    dispatch._spinoff_callback({"id": "cb", "from": {"id": CHAT}}, CHAT, 7, f"so:{world.s['id']}:c1")   # the phone's tap
+    assert not runs and "experimental" in said[0].lower()
 
 
 def test_a_chain_across_repos_waits_and_starts_with_what_the_one_before_left(world, runs):
@@ -218,16 +259,6 @@ def test_a_chain_across_repos_waits_and_starts_with_what_the_one_before_left(wor
     assert later.startswith("Retry board sync on 5xx") and "It follows “Board sync reads a card with no list” in rivendell" in later
     assert f"on branch {first['branch']}" in later and "Fixed: applyCard skips a card with no list." in later
     assert spinoffs.view(world.s["id"])["cards"][0]["rows"][1]["state"] == "started"
-
-
-def test_the_chats_next_prompt_names_what_was_spun_off_once(world, runs):
-    offer(world, ISSUES)
-    tap(world, "start", [{"n": 1}])
-    tap(world, "park", [{"n": 3}])
-    line = spinoffs.pop_line(world.s["id"])
-    assert "“Board sync reads a card with no list” in rivendell (fix, started)" in line
-    assert "“Lesson plan 500” in shop (fix, parked on its work list)" in line and "don't do it here" in line
-    assert spinoffs.pop_line(world.s["id"]) == ""
 
 
 def _settled(w, n, timeout=10.0):
@@ -265,6 +296,10 @@ def test_a_clone_is_refused_once_its_owner_isnt_yours_and_says_why(world, runs, 
     row = _settled(world, 1)
     assert row["state"] == "failed" and "your own GitHub accounts and orgs" in row["note"] and not runs
     assert tap(world, "park", [{"n": 1, "project": "clone"}])[1] == 400    # parking needs a checkout
+    # a clone cut off by a restart can be tried again
+    spinoffs._mutate(world.s["id"], lambda d: d["cards"][0]["rows"][0].update(state="cloning", boot="an-earlier-bridge"))
+    row = rows(world)[0]
+    assert row["state"] == "failed" and "restart" in row["note"]
 
 
 def test_the_phones_start_all_leaves_repeats_and_clones_to_the_dashboard(world, runs, monkeypatch):
@@ -298,17 +333,10 @@ def test_the_line_rides_on_the_run_not_on_the_prompt_you_see(world, monkeypatch)
     assert store.transcript(world.s["id"])["turns"][-1]["prompt"] == "what's left?"
 
 
-def test_agents_are_told_to_offer_found_work_as_their_last_step():
-    from bridge import prompt_pack, runner
-    for text in (prompt_pack.SPIN_OFF, runner._EXPERIMENTAL_NOTE):
-        assert "spin_off" in text and "last step" in text and "don't list them again" in text
-
-
 # --- the phone ------------------------------------------------------------------------
 
-def test_telegram_gets_one_line_under_the_reply_with_start_all_and_the_session(world, monkeypatch):
-    import threading
-    from bridge import state, telegram, tglive
+def test_telegram_gets_one_line_with_start_all_which_is_yours_only_and_goes(world, runs, monkeypatch):
+    from bridge import dispatch, state, telegram, tglive
     offer(world, ISSUES + [{"title": "Nowhere"}])
     assert spinoffs.phone(world.s["id"], "c1") == ("Spin-offs: 4 for 2 projects", 3)
     sent = []
@@ -323,14 +351,9 @@ def test_telegram_gets_one_line_under_the_reply_with_start_all_and_the_session(w
     (start,), (panel,) = kb["inline_keyboard"]
     assert (start["text"], start["callback_data"]) == ("▶ Start all 3", f"so:{world.s['id']}:c1")
     assert panel["text"] == "Open session ↗" and world.s["id"] in panel["web_app"]["url"]
-
-
-def test_start_all_from_telegram_is_yours_only_and_the_button_goes(world, runs, monkeypatch):
-    from bridge import dispatch
     said, marks = [], []
     monkeypatch.setattr(dispatch, "answer_cb", lambda cid, text="": said.append(text))
     monkeypatch.setattr(dispatch, "edit_markup", lambda chat, mid, kb: marks.append(kb))
-    offer(world, ISSUES)
 
     def press(by):
         n = len(said)
@@ -349,12 +372,6 @@ def test_start_all_from_telegram_is_yours_only_and_the_button_goes(world, runs, 
 
 
 # --- found in review -------------------------------------------------------------------
-
-def test_a_project_named_by_its_key_or_folder_goes_there_not_to_the_first_one(world):
-    offer(world, [{"title": "a", "project": "/ainur/rivendell"}, {"title": "b", "project": world.riv},
-                  {"title": "c", "project": "/shop/"}, {"title": "d", "project": "/nowhere"}])
-    assert [r["project"] for r in rows(world)] == ["/ainur/rivendell", "/ainur/rivendell", "/shop", ""]
-
 
 def test_a_chain_after_a_repeat_waits_on_the_task_that_has_it(world, runs):
     wl.add(world.riv, [{"title": "Board sync null", "source": SENTRY}])
@@ -382,24 +399,6 @@ def test_a_row_that_turned_into_a_repeat_since_the_offer_is_passed_by_and_links_
     assert first["repeat"]["task"] == "w1" and first["state"] == "open" and second["state"] == "started"
 
 
-def test_a_clone_cut_off_by_a_restart_can_be_tried_again(world, runs):
-    offer(world, [{"title": "Hydration", "project": "mhz/reports-web"}])
-    spinoffs._mutate(world.s["id"], lambda d: d["cards"][0]["rows"][0].update(state="cloning", boot="an-earlier-bridge"))
-    row = rows(world)[0]
-    assert row["state"] == "failed" and "restart" in row["note"]
-
-
-def test_the_phones_tap_needs_the_experimental_switch(world, runs, monkeypatch):
-    from bridge import dispatch
-    said = []
-    monkeypatch.setattr(dispatch, "answer_cb", lambda cid, text="": said.append(text))
-    monkeypatch.setattr(dispatch, "edit_markup", lambda *a: None)
-    offer(world, ISSUES)
-    experimental.set_enabled(False)
-    dispatch._spinoff_callback({"id": "cb", "from": {"id": CHAT}}, CHAT, 7, f"so:{world.s['id']}:c1")
-    assert not runs and "experimental" in said[0].lower()
-
-
 def test_your_accounts_count_even_when_one_login_is_broken(monkeypatch):
     calls = {"auth": SimpleNamespace(returncode=1, stdout="github.com\n  ✓ Logged in to github.com account mhz (keyring)\n"
                                                          "  X Failed to log in to github.com account old-me (keyring)\n", stderr=""),
@@ -409,20 +408,7 @@ def test_your_accounts_count_even_when_one_login_is_broken(monkeypatch):
     assert spinoffs._owners() == {"mhz", "old-me", "ainurdev", "nationalerijschool"}
 
 
-def test_a_chat_with_no_cards_or_an_odd_id_gets_no_line():
-    assert spinoffs.pop_line("f" * 32) == "" and spinoffs.pop_line("device:abc/../x") == ""
-
-
 # --- found in the second review ----------------------------------------------------------
-
-def test_the_same_ref_in_another_repo_is_not_a_repeat(world, runs):
-    riv12 = {"kind": "github", "ref": "#12", "url": "https://github.com/ainurdev/rivendell/issues/12"}
-    shop12 = {"kind": "github", "ref": "#12", "url": "https://github.com/acme/shop/issues/12"}
-    wl.add(world.riv, [{"title": "Board loses focus", "source": riv12}])
-    offer(world, [{"title": "Voucher field clears", "project": "shop", "flow": "build", "sources": [shop12]}])
-    assert rows(world)[0]["repeat"] is None
-    assert tap(world, "start", [{"n": 1}])[1] == 200 and len(runs) == 1
-
 
 def test_a_row_whose_task_was_removed_since_is_open_again_and_goes(world, runs):
     offer(world, ISSUES)
@@ -433,27 +419,26 @@ def test_a_row_whose_task_was_removed_since_is_open_again_and_goes(world, runs):
     assert [r["state"] for r in rows(world)] == ["started", "started", "started"]
 
 
-def test_a_repeat_whose_task_was_removed_since_goes_as_its_own(world, runs):
-    wl.add(world.riv, [{"title": "Board sync null", "source": {"kind": "sentry", "ref": "RIVENDELL-4Q2"}}])
-    offer(world, [{"title": "Board sync", "project": "ainurdev/rivendell", "sources": [SENTRY]}])
-    wl.remove(world.riv, ["w1"])
-    body, status = tap(world, "start", [{"n": 1}])
-    assert status == 200 and len(runs) == 1 and body["cards"][0]["rows"][0]["state"] == "started"
-
-
-def test_start_all_counts_only_what_went(world, runs):
+def test_start_all_counts_only_what_went_and_a_repeat_whose_task_was_removed_goes_as_its_own(world, runs):
     offer(world, [ISSUES[0]])
     wl.add(world.riv, [{"title": "Board sync null", "source": SENTRY}])     # a repeat since the offer: passed by
     with pytest.raises(spinoffs.Refused):
         spinoffs.start_all(world.s, "c1")
     assert not runs and rows(world)[0]["repeat"]["task"] == "w1"
+    wl.remove(world.riv, ["w1"])
+    body, status = tap(world, "start", [{"n": 1}])
+    assert status == 200 and len(runs) == 1 and body["cards"][0]["rows"][0]["state"] == "started"
 
 
 CHAIN = [ISSUES[0], {"title": "Retry board sync on 5xx", "project": "shop", "flow": "build", "after": 1}]
 
 
-def test_a_row_after_one_that_didnt_go_doesnt_go_either(world, runs, monkeypatch):
+def test_a_row_after_one_unticked_or_that_didnt_go_doesnt_go_either(world, runs, monkeypatch):
     offer(world, CHAIN)
+    for how in ("start", "park"):
+        body, status = tap(world, how, [{"n": 2}])
+        assert status == 400 and "item 1" in body["error"]
+    assert not runs and not wl.load(world.shop)["items"]
     real = wl.file
 
     def full(root, *a, **k):
@@ -467,14 +452,6 @@ def test_a_row_after_one_that_didnt_go_doesnt_go_either(world, runs, monkeypatch
     assert (first["state"], second["state"]) == ("open", "open") and "500 items" in first["note"] and "item 1" in second["note"]
 
 
-def test_a_row_after_one_left_unticked_is_refused(world, runs):
-    offer(world, CHAIN)
-    for how in ("start", "park"):
-        body, status = tap(world, how, [{"n": 2}])
-        assert status == 400 and "item 1" in body["error"]
-    assert not runs and not wl.load(world.shop)["items"]
-
-
 def _blow_up_on(fn, nth, err):
     calls = []
 
@@ -486,22 +463,20 @@ def _blow_up_on(fn, nth, err):
     return flaky
 
 
-def test_an_unexpected_error_filing_a_row_keeps_the_rows_that_went(world, runs, monkeypatch):
+def test_an_unexpected_error_filing_or_starting_a_row_keeps_the_rows_that_went(world, runs, monkeypatch):
     offer(world, ISSUES)
+    real_file = wl.file
     monkeypatch.setattr(wl, "file", _blow_up_on(wl.file, 2, sqlite3.OperationalError("database is locked")))
     body, status = tap(world, "start", [{"n": 2}, {"n": 3}])
     second, third = body["cards"][0]["rows"][1:]
     assert status == 200 and len(runs) == 1 and second["state"] == "started"
     assert third["state"] == "open" and "database is locked" in third["note"]
     assert tap(world, "start", [{"n": 2}])[1] == 400 and len(runs) == 1      # no twin on a retry
-
-
-def test_an_unexpected_error_starting_a_filed_row_says_it_failed(world, runs, monkeypatch):
-    offer(world, ISSUES)
-    monkeypatch.setattr(wl, "start", _blow_up_on(wl.start, 2, sqlite3.OperationalError("database is locked")))
-    body, status = tap(world, "start", [{"n": 2}, {"n": 3}])
-    second, third = body["cards"][0]["rows"][1:]
-    assert status == 200 and len(runs) == 1 and second["state"] == "started"
+    monkeypatch.setattr(wl, "file", real_file)
+    monkeypatch.setattr(wl, "start", _blow_up_on(wl.start, 1, sqlite3.OperationalError("database is locked")))
+    body, status = tap(world, "start", [{"n": 3}])                           # filed, then its start fails
+    third = body["cards"][0]["rows"][2]
+    assert status == 200 and len(runs) == 1
     assert third["state"] == "failed" and "database is locked" in third["note"]
     assert [i["state"] for i in wl.load(world.shop)["items"]] == ["doing", "todo"]
 

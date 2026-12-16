@@ -153,14 +153,11 @@ def test_read_unpacks_once_privately_and_import_clears_it(tmp_path, monkeypatch)
     assert [n["key"] for n in j["next"]] == ["delete"]
 
 
-def test_export_refuses_a_bad_target(tmp_path):
+def test_export_refuses_a_bad_target_and_delete_only_takes_a_move_file(tmp_path):
     assert "tar.gz" in movejob.export(str(tmp_path / "m.zip"), [])["error"]
     assert "no folder" in movejob.export(str(tmp_path / "nope" / "m.tar.gz"), [])["error"]
     (tmp_path / "m.tar.gz").write_text("")
     assert "already there" in movejob.export(str(tmp_path / "m.tar.gz"), [])["error"]
-
-
-def test_delete_only_takes_a_move_file(tmp_path):
     other = tmp_path / "notes.tar.gz"
     other.write_text("")
     assert "error" in movejob.delete_file(str(other))

@@ -5,7 +5,9 @@ node_sync.serve() run against "there", reached through fakes of node_client."""
 
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 from urllib.parse import parse_qs
 
 import pytest
@@ -58,14 +60,25 @@ def machines(tmp_path, monkeypatch):
     return there, here
 
 
+_template = []
+
+
 def _repo_there(there, remote=None):
+    """there/app: a copy of a one-commit repo built once per process (it has no remote,
+    so nothing in it names a path), and pushed to `remote` when one is given."""
+    if not _template:
+        from pathlib import Path
+        src = Path(tempfile.mkdtemp()) / "app"
+        write(src / "README.md", "one\n")
+        write(src / "gone.txt", "bye\n")
+        write(src / ".gitignore", "node_modules/\n")
+        git(src.parent, "init", "-q", "-b", "main", str(src))
+        git(src, "add", ".")
+        git(src, "commit", "-q", "-m", "first")
+        _template.append(src)
     app = there / "app"
-    write(app / "README.md", "one\n")
-    write(app / "gone.txt", "bye\n")
-    write(app / ".gitignore", "node_modules/\n")
-    git(there, "init", "-q", "-b", "main", str(app))
-    git(app, "add", ".")
-    git(app, "commit", "-q", "-m", "first")
+    shutil.copytree(_template[0], app, symlinks=True)
+    git(app, "update-index", "-q", "--refresh")
     if remote:
         git(app, "remote", "add", "origin", str(remote))
         git(app, "push", "-q", "origin", "main")
@@ -94,22 +107,16 @@ def _go(action):
     return node_sync._run(NODE, "/app", "", action, lambda s: None)
 
 
-def test_the_work_there_is_never_changed(machines):
-    there, _ = machines
+def test_a_worktree_of_your_copy_in_the_exact_state_there_and_the_work_there_never_changes(machines):
+    there, here = machines
     app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
     _work(app)
     before = git(app, "status", "--porcelain", "-uall")
     st = node_sync.snapshot(str(app))
     assert st["files"] == 3 and st["snap"] != st["head"]
     assert git(app, "status", "--porcelain", "-uall") == before, "index and files as they were"
     assert git(app, "rev-parse", "HEAD").strip() == st["head"]
-
-
-def test_a_worktree_of_your_copy_in_the_exact_state_there(machines):
-    there, here = machines
-    app = _repo_there(there)
-    git(here, "clone", "-q", str(app), str(here / "app"))
-    _work(app)
     plan = node_sync.plan(NODE, "/app")
     assert plan["actions"] == ["worktree", "match"] and plan["here"]["has_head"]
     rec = _go("worktree")
@@ -211,11 +218,8 @@ def test_nothing_outside_the_project_is_read(machines, tmp_path):
         assert node_sync.blob(str(app), rel, 0) is None, rel
     got, code, _ = node_sync.serve("status", {"project": ["/../.."]}, lambda s: None)
     assert code == 404
-
-
-def test_the_node_port_lets_sync_reads_through_at_work_only():
+    # the node port lets sync reads through at work only
     from bridge import node_peer
-
     assert node_peer.allowed("work", "GET", "sync/bundle")
     assert not node_peer.allowed("run", "GET", "sync/bundle")
     assert not node_peer.allowed("work", "POST", "sync/bundle")

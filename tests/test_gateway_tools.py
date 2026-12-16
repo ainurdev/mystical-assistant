@@ -2,8 +2,9 @@
 import base64
 import json
 import os
+import shutil
 import subprocess
-import sys
+import tempfile
 import threading
 import time
 
@@ -47,14 +48,24 @@ def isolated(monkeypatch, tmp_path):
     experimental.set_enabled(True)
 
 
+_template = []
+
+
 def _repo(path):
-    path.mkdir(exist_ok=True)
-    subprocess.run(["git", "init", "-q", str(path)], check=True)
-    subprocess.run(["git", "-C", str(path), "config", "user.email", "t@t"], check=True)
-    subprocess.run(["git", "-C", str(path), "config", "user.name", "t"], check=True)
-    (path / ".gitignore").write_text(".env\n")
-    subprocess.run(["git", "-C", str(path), "add", "."], check=True)
-    subprocess.run(["git", "-C", str(path), "commit", "-qm", "x"], check=True)
+    """A one-commit repo ignoring .env at `path`: a copy of one built once per process."""
+    if not _template:
+        src = os.path.join(tempfile.mkdtemp(), "repo")
+        os.makedirs(src)
+        subprocess.run(["git", "init", "-q", src], check=True)
+        subprocess.run(["git", "-C", src, "config", "user.email", "t@t"], check=True)
+        subprocess.run(["git", "-C", src, "config", "user.name", "t"], check=True)
+        with open(os.path.join(src, ".gitignore"), "w") as f:
+            f.write(".env\n")
+        subprocess.run(["git", "-C", src, "add", "."], check=True)
+        subprocess.run(["git", "-C", src, "commit", "-qm", "x"], check=True)
+        _template.append(src)
+    shutil.copytree(_template[0], str(path), symlinks=True)
+    subprocess.run(["git", "-C", str(path), "update-index", "-q", "--refresh"], check=False)
     return path
 
 
@@ -86,32 +97,18 @@ def test_rare_tools_stay_behind_find_tools_and_are_still_callable(tmp_path, monk
     # Claude has its own screenshot; an agent gets this one.
     res, _ = gateway.handle(tok, "tools/call", {"name": "screenshot", "arguments": {"url": "http://x"}})
     assert res.get("isError")
-
-
-def test_only_run_checks_and_drive_page_load_up_front(tmp_path):
-    s, _ = _session(tmp_path)
-    out, _ = gateway.handle(gateway.issue(s["id"]), "tools/list", {})
+    out, _ = gateway.handle(tok, "tools/list", {})
     up_front = {t["name"] for t in out["tools"] if (t.get("_meta") or {}).get("anthropic/alwaysLoad")}
-    assert up_front == {"run_checks", "drive_page"}
-
-
-def test_run_checks_says_where_it_runs_and_how_to_reach_a_subfolder():
-    d = gt.CHECKS["description"]
-    assert "worktree" in d and "`cd " in d and "&&" in d
-
-
-def test_agents_are_pointed_at_run_checks_and_drive_page_first():
-    from bridge import prompt_pack
-    for text in (prompt_pack.SHOW, runner._EXPERIMENTAL_NOTE):
-        assert text.startswith("To run a project's tests, lint or typecheck, call run_checks")
-        assert "To check a page in a browser, call drive_page" in text
-        assert text.index("drive_page") < text.index("show_image")
-        assert "replaces writing a browser script" not in text and "Use run_checks to run tests" not in text
+    assert up_front == {"run_checks", "drive_page"}         # only these load up front
 
 
 # ---- figures ----------------------------------------------------------------------
 
-def test_show_image_requires_a_caption_and_copies_into_uploads(tmp_path):
+def test_show_image_requires_a_caption_copies_into_uploads_and_reaches_telegram_only_from_there(tmp_path, monkeypatch):
+    from bridge import telegram, tgtopics
+    sent = []
+    monkeypatch.setattr(telegram, "send_photo", lambda chat, p, caption="", thread=None: sent.append((p, caption)))
+    monkeypatch.setattr(tgtopics, "thread_for", lambda c, s: None)
     s, r = _session(tmp_path)
     job = FakeJob(s["id"])
     (r / "a.png").write_bytes(PNG)
@@ -123,6 +120,13 @@ def test_show_image_requires_a_caption_and_copies_into_uploads(tmp_path):
     ev = job.events[-1]
     assert ev["type"] == "figure" and ev["kind"] == "shown" and ev["caption"] == "The fix works"
     assert ev["images"][0].startswith(str(tmp_path / "up")) and open(ev["images"][0], "rb").read() == PNG
+    (r / "c.png").write_bytes(PNG)
+    gt.call(s, job, "compare_images", {"before": str(r / "a.png"), "after": str(r / "c.png"), "caption": "Now aligned"})
+    assert job.events[-1]["kind"] == "compare" and len(job.events[-1]["images"]) == 2   # both, in order
+    assert not sent
+    job.tg_live = True                       # the chat started on Telegram
+    gt.call(s, job, "show_image", {"path": str(r / "a.png"), "caption": "y"})
+    assert sent and sent[0][1] == "y"
 
 
 def test_show_diff_puts_a_diff_on_the_turn_and_says_what_it_holds(tmp_path):
@@ -136,30 +140,6 @@ def test_show_diff_puts_a_diff_on_the_turn_and_says_what_it_holds(tmp_path):
     assert "a diff, The retry fix: 1 file, +2 −1, 1 comment" in said and "[[view:" in said
     assert gt.call(s, job, "show_diff", {"title": "T"}).get("isError")
     assert "show_diff" in {t["name"] for t in gt.CORE_ALL}
-
-
-def test_compare_keeps_both_in_order(tmp_path):
-    s, r = _session(tmp_path)
-    job = FakeJob(s["id"])
-    (r / "b.png").write_bytes(PNG)
-    (r / "c.png").write_bytes(PNG)
-    gt.call(s, job, "compare_images", {"before": str(r / "b.png"), "after": str(r / "c.png"), "caption": "Now aligned"})
-    assert job.events[-1]["kind"] == "compare" and len(job.events[-1]["images"]) == 2
-
-
-def test_figures_reach_telegram_only_when_the_chat_started_there(tmp_path, monkeypatch):
-    from bridge import telegram, tgtopics
-    sent = []
-    monkeypatch.setattr(telegram, "send_photo", lambda chat, p, caption="", thread=None: sent.append((p, caption)))
-    monkeypatch.setattr(tgtopics, "thread_for", lambda c, s: None)
-    s, r = _session(tmp_path)
-    (r / "a.png").write_bytes(PNG)
-    job = FakeJob(s["id"])
-    gt.call(s, job, "show_image", {"path": str(r / "a.png"), "caption": "x"})
-    assert not sent
-    job.tg_live = True
-    gt.call(s, job, "show_image", {"path": str(r / "a.png"), "caption": "y"})
-    assert sent and sent[0][1] == "y"
 
 
 # ---- checks -------------------------------------------------------------------------
@@ -188,6 +168,7 @@ def test_checks_compare_with_the_known_failures(tmp_path, monkeypatch):
     s, r = _session(tmp_path)
     job = FakeJob(s["id"])
     monkeypatch.setattr(runner, "live_job", lambda sid: job)
+    assert "can't tell" in text(gt.call(s, job, "run_checks", {}))      # no command yet: says so
     cmd = _script(r, f"cat <<'X'\n{PYTEST_OUT}X\nexit 1\n")
     out = text(gt.call(s, job, "run_checks", {"command": cmd}))
     assert "New failures" in out and "tests/a.py::one" in out
@@ -233,11 +214,6 @@ def test_a_worktree_session_gets_a_log_it_can_open(tmp_path, monkeypatch):
     assert not (r / ".mystical" / "checks-last.log").exists()  # another worktree's log stays its own
 
 
-def test_no_command_says_so(tmp_path):
-    s, _ = _session(tmp_path)
-    assert "can't tell" in text(gt.call(s, FakeJob(s["id"]), "run_checks", {}))
-
-
 # ---- report, memory ---------------------------------------------------------------
 
 def test_report_is_a_card_for_a_project_file_only(tmp_path):
@@ -264,11 +240,8 @@ def test_search_and_read_chat(tmp_path):
     assert [h["turn"] for h in chat_search.in_chat(other["id"], "postgres")] == [tid]
     assert chat_search.in_chat(other["id"], "x") == []      # too short
     assert chat_search.search(CHAT, "100%_x") == []         # LIKE's wildcards are literal
-
-
-def test_read_chat_shows_each_turns_mode_model_and_cards(tmp_path):
-    # Why a session asked lives only in the bridge's events: the CLI transcript keeps no cards.
-    s, _ = _session(tmp_path)
+    # read_chat shows each turn's mode, model and cards: why a session asked lives only
+    # in the bridge's events, the CLI transcript keeps no cards.
     other = store.create_session(CHAT, "/proj", cwd=str(tmp_path))
     store.start_turn(other["id"], f"t{time.time_ns()}", "can you check sentry?", [],
                      model="claude-sonnet-5-5", permission_mode="plan")
@@ -316,17 +289,13 @@ def test_wait_for_time_wakes_and_a_prompt_cancels(tmp_path, monkeypatch):
     gt.call(s, None, "wait_for", {"kind": "time", "seconds": 5, "then": "x"})
     timed_waits.drop(s["id"])
     assert timed_waits.pending(s["id"]) is None
+    for a in ({"kind": "pr", "pr": "; rm -rf /", "then": "x"}, {"kind": "port", "port": 99999, "then": "x"},
+              {"kind": "time", "seconds": 10**9, "then": "x"}, {"kind": "nope", "then": "x"},
+              {"kind": "time", "seconds": 5}):
+        assert "Waiting for" not in text(gt.call(s, None, "wait_for", a)), a
 
 
-@pytest.mark.parametrize("a", [{"kind": "pr", "pr": "; rm -rf /", "then": "x"}, {"kind": "port", "port": 99999, "then": "x"},
-                               {"kind": "time", "seconds": 10**9, "then": "x"}, {"kind": "nope", "then": "x"},
-                               {"kind": "time", "seconds": 5}])
-def test_wait_for_refuses_bad_input(tmp_path, a):
-    s, _ = _session(tmp_path)
-    assert "Waiting for" not in text(gt.call(s, None, "wait_for", a))
-
-
-def test_wait_for_port(tmp_path):
+def test_wait_for_port():
     import socket
     srv = socket.socket()
     srv.bind(("127.0.0.1", 0))

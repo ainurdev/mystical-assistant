@@ -64,10 +64,6 @@ def test_run_posts_to_the_dashboard():
     assert seen["body"]["cwd"] == os.getcwd()  # the run dir, not the chat's project
     # The model is told where the human will see it, not just that it started.
     assert "http://localhost:5173" in out and "started" in out
-
-
-def test_run_stop_action():
-    os.environ["MYSTICAL_DASH"] = "http://127.0.0.1:8790"
     undo = []
     seen = _capture({"message": "🛑 Server stopped.", "server": {}}, undo)
     try:
@@ -79,13 +75,10 @@ def test_run_stop_action():
     assert out == "🛑 Server stopped."
 
 
-def test_run_without_a_dashboard_says_so():
+def test_run_is_advertised_and_without_a_dashboard_says_so():
     os.environ.pop("MYSTICAL_DASH", None)
     out = verify_mcp._run({"command": "npm run dev"})
     assert "dashboard is not running" in out
-
-
-def test_run_is_advertised():
     assert any(t["name"] == "Run" for t in verify_mcp._TOOLS)
 
 

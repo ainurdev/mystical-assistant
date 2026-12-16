@@ -77,30 +77,19 @@ def test_the_pick_is_the_nodes_profile_and_rides_with_the_turn(monkeypatch):
     assert run[2]["profile_id"] == "p_there2"
 
 
-def test_a_profile_the_node_hasnt_got_is_refused(monkeypatch):
+def test_a_profile_the_node_hasnt_got_is_refused_and_unpicking_goes_back_to_its_default(monkeypatch):
     monkeypatch.setattr(node_client, "api", Node().api)
     s = _on_node()
     out, code = node_run.bind_profile(s, "p_here_only")
     assert code == 400 and "no such profile" in out["error"]
     assert node_run.node_profile(store.get_session(s["id"]), "homelab") == ""
-
-
-def test_none_picked_sends_none_and_unpicking_goes_back_to_the_nodes_default(monkeypatch):
-    node = Node()
-    monkeypatch.setattr(node_client, "api", node.api)
-    s = _on_node()
     node_run.bind_profile(s, "p_there2")
     out, code = node_run.bind_profile(store.get_session(s["id"]), "")
     assert code == 200 and out["profile_id"] is None
     assert node_run.node_profile(store.get_session(s["id"]), "homelab") == ""
+    here = store.create_session(CHAT, "/org/repo", origin="dashboard")
+    assert node_run.bind_profile(here, "anything") is None      # a chat here binds here
 
-
-def test_a_chat_here_binds_here():
-    s = store.create_session(CHAT, "/org/repo", origin="dashboard")
-    assert node_run.bind_profile(s, "anything") is None
-
-
-def test_an_offline_node_says_so(monkeypatch):
     def down(*a, **k):
         raise node_client.NodeError("timed out")
     monkeypatch.setattr(node_client, "api", down)
@@ -119,7 +108,7 @@ def _handler():
     return h, box
 
 
-def test_the_node_binds_its_session_to_the_hubs_pick_before_the_turn(monkeypatch, tmp_path):
+def test_the_node_binds_its_session_to_the_hubs_pick_before_the_turn_or_refuses_one_it_hasnt(monkeypatch, tmp_path):
     with open(profiles.PATH, "w") as f:
         json.dump(THERE, f)
     there = store.create_session(CHAT, "/org/repo", origin="node:dev1", profile_id="p_there1")
@@ -130,13 +119,7 @@ def test_the_node_binds_its_session_to_the_hubs_pick_before_the_turn(monkeypatch
     h, box = _handler()
     h._run(CHAT, {"prompt": "hi", "session_id": there["id"], "profile_id": "p_there2", "force": True})
     assert started == ["p_there2"], "bound before the turn starts"
-
-
-def test_the_node_refuses_a_profile_it_hasnt_got(monkeypatch):
-    with open(profiles.PATH, "w") as f:
-        json.dump(THERE, f)
     there = store.create_session(CHAT, "/org/repo", origin="node:dev1", profile_id="p_there1")
-    monkeypatch.setattr(dash, "_via", lambda self: "dev1")
     monkeypatch.setattr(runner, "start_streaming_job", lambda *a, **k: pytest.fail("ran"))
     h, box = _handler()
     h._run(CHAT, {"prompt": "hi", "session_id": there["id"], "profile_id": "p_nope", "force": True})

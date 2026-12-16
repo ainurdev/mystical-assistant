@@ -18,42 +18,27 @@ def _ponytail_on(monkeypatch):
     monkeypatch.setattr(aifeatures, "enabled", lambda k: True)
 
 
-def test_normalize_valid_levels():
+def test_normalize_levels():
     for lv in ("off", "lite", "full", "ultra"):
         assert runner.normalize_ponytail(lv) == lv
     assert runner.normalize_ponytail(" FULL ") == "full"
-
-
-def test_normalize_invalid_levels():
     for bad in (None, "", "mega", 3, "review"):
         assert runner.normalize_ponytail(bad) is None
 
 
-def test_run_env_lets_background_agents_finish():
+def test_run_env_lets_background_agents_and_long_commands_finish_and_turns_the_map_off():
     """-p kills background agents 10 min after the turn's result. The watchdog
-    is the hang brake here, so the CLI's work cap is switched off."""
+    is the hang brake here, so the CLI's work cap is switched off.
+    At its 10-minute cap the CLI moves a foreground command to the background, where
+    the watchdog ends it with the turn; a 7 to 10 minute test suite sat on that edge.
+    The cap stays under the hang watchdog, which a long call counts against.
+    The map was fixed context every step re-read; ponytail's level is untouched."""
     env = runner._run_env(None)
     assert env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] == "0"
     assert env["PATH"] == os.environ["PATH"]
-
-
-def test_run_env_lets_one_command_outlast_the_clis_ten_minutes():
-    """At its 10-minute cap the CLI moves a foreground command to the background, where
-    the watchdog ends it with the turn; a 7 to 10 minute test suite sat on that edge.
-    The cap stays under the hang watchdog, which a long call counts against."""
-    cap = int(runner._run_env(None)["BASH_MAX_TIMEOUT_MS"])
-    assert 600_000 < cap < runner.config.RUN_TIMEOUT * 1000
-
-
-def test_run_env_turns_the_map_off_and_leaves_ponytail_on():
-    """The map was fixed context every step re-read; ponytail's level is untouched."""
-    env = runner._run_env(None)
+    assert 600_000 < int(env["BASH_MAX_TIMEOUT_MS"]) < runner.config.RUN_TIMEOUT * 1000
     assert env["PONYTAIL_MAP"] == "0"
     assert env.get("PONYTAIL_DEFAULT_MODE") == os.environ.get("PONYTAIL_DEFAULT_MODE")
-    assert runner._run_env("lite")["PONYTAIL_DEFAULT_MODE"] == "lite"
-
-
-def test_run_env_sets_mode():
     env = runner._run_env("lite")
     assert env["PONYTAIL_DEFAULT_MODE"] == "lite"
     assert env["PATH"] == os.environ["PATH"]       # full inherited env + override
@@ -61,23 +46,16 @@ def test_run_env_sets_mode():
 
 # --- multi-account: the same seam carries CLAUDE_CONFIG_DIR -------------------
 
-def test_run_env_inherits_for_the_default_account():
-    """Slot 1 is the ambient ~/.claude login — nothing to override."""
+def test_run_env_points_claude_at_a_chosen_account_and_inherits_for_the_default():
+    from bridge import accounts
+    # Slot 1 is the ambient ~/.claude login — nothing to override.
     env = runner._run_env(None, account_slot=1)
     assert env.get("CLAUDE_CONFIG_DIR") == os.environ.get("CLAUDE_CONFIG_DIR")
-
-
-def test_run_env_points_claude_at_a_chosen_account():
-    from bridge import accounts
     env = runner._run_env(None, account_slot=2)
     assert env["CLAUDE_CONFIG_DIR"] == accounts.profile_dir(2)
     assert env["PATH"] == os.environ["PATH"]       # still the full inherited env
-
-
-def test_run_env_combines_an_account_with_a_ponytail_mode():
     env = runner._run_env("ultra", account_slot=3)
-    assert env["PONYTAIL_DEFAULT_MODE"] == "ultra"
-    assert "CLAUDE_CONFIG_DIR" in env
+    assert env["PONYTAIL_DEFAULT_MODE"] == "ultra" and "CLAUDE_CONFIG_DIR" in env
 
 
 def test_switched_off_forces_the_plugin_off(monkeypatch):

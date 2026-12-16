@@ -75,16 +75,13 @@ def _until(cond, secs=5):
     return False
 
 
-def test_a_chat_following_its_profile_runs_on_the_node_with_the_profiles_knobs():
+def test_a_chat_following_its_profile_runs_on_the_node_with_the_profiles_knobs(monkeypatch):
     s = _chat()
     assert node_run.shown_knobs(s) == {"model": "claude-opus-5-5", "permission_mode": "auto", "effort": None}
     store.set_session_field(s["id"], "permission_mode", "plan")
     assert node_run.shown_knobs(store.get_session(s["id"]))["permission_mode"] == "plan", "a pick wins"
-
-
-def test_a_profile_on_another_agent_lends_no_claude_knobs(monkeypatch):
     monkeypatch.setattr(profiles, "get", lambda pid: {**PROFILE, "agent": "codex", "model": "gpt-x"})
-    assert node_run.shown_knobs(_chat())["model"] is None
+    assert node_run.shown_knobs(_chat())["model"] is None, "a profile on another agent lends no Claude knobs"
 
 
 def test_the_turn_carries_the_knobs_and_git_level_and_a_mid_turn_pick_reaches_the_node(monkeypatch):
@@ -148,9 +145,7 @@ def test_the_node_keeps_the_hubs_level_for_the_hubs_session_only():
     h._post_api("/local/session/settings", {"session_id": mine["id"], "pick": "model", "model": "opus"})
     assert box["code"] == 404, "not the owner's own chat"
     gitlevel.put("chat", theirs["id"], None)
-
-
-def test_the_node_port_lets_a_run_device_reach_the_two_routes():
+    # the node port lets a run device reach the two routes
     assert node_peer.allowed("run", "POST", "session/settings")
     assert node_peer.allowed("run", "POST", "git-level")
     assert not node_peer.allowed("run", "GET", "git-level")
@@ -218,19 +213,18 @@ def test_a_turns_pictures_go_to_the_node_under_the_same_name(monkeypatch, tmp_pa
     assert ups[0]["name"] == "2026-12-13_23-46-44.png" and ups[0]["data"].startswith("data:image/png")
     assert "](.mystical/images/2026-12-13_23-46-44.png)" in out, "the same name: the text stands"
     assert "](.mystical/images/2026-12-14_10-00-00.png)" in out, "another name there: the text follows it"
-
-
-def test_an_image_kept_under_its_own_name_is_found_again_and_never_overwritten(tmp_path):
+    # on the node's side: an image kept under its own name is found again and never overwritten
     import base64
-    from bridge import chat_images
+    there = tmp_path / "there"
+    there.mkdir()
     url = "data:image/png;base64," + base64.b64encode(b"one").decode()
-    rel = chat_images.save_data_url(url, str(tmp_path), "2026-12-13_23-46-44.png")
+    rel = chat_images.save_data_url(url, str(there), "2026-12-13_23-46-44.png")
     assert rel == ".mystical/images/2026-12-13_23-46-44.png"
-    assert chat_images.save_data_url(url, str(tmp_path), "2026-12-13_23-46-44.png") == rel, "same bytes: that one"
+    assert chat_images.save_data_url(url, str(there), "2026-12-13_23-46-44.png") == rel, "same bytes: that one"
     other = "data:image/png;base64," + base64.b64encode(b"two").decode()
-    assert chat_images.save_data_url(other, str(tmp_path), "2026-12-13_23-46-44.png") != rel
-    assert (tmp_path / rel).read_bytes() == b"one"
-    assert chat_images.save_data_url(url, str(tmp_path), "../evil.png").startswith(".mystical/images/20")
+    assert chat_images.save_data_url(other, str(there), "2026-12-13_23-46-44.png") != rel
+    assert (there / rel).read_bytes() == b"one"
+    assert chat_images.save_data_url(url, str(there), "../evil.png").startswith(".mystical/images/20")
 
 
 # ── a turn of the node's own in our chat ─────────────────────────────────────

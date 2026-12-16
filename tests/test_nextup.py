@@ -6,6 +6,7 @@ Run: python -m pytest tests/test_nextup.py -v"""
 import datetime
 import itertools
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,7 @@ store.init()
 # an earlier test would otherwise show up as another repo in this one's board.
 CHAT = 4242
 _chat_seq = itertools.count(CHAT)
+ONE_ITEM = '[{"title": "Do a thing", "why": "because", "effort": "small", "evidence": "a.txt"}]'
 
 
 def _run(cwd, *args):
@@ -29,17 +31,26 @@ def _run(cwd, *args):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+_template = []
+
+
 def _mkrepo(name="repo", dirty=False):
+    """A one-commit repo named `name`: a copy of one built once per process."""
+    if not _template:
+        src = os.path.join(tempfile.mkdtemp(), "template")
+        os.makedirs(src)
+        subprocess.run(["git", "init", "-q", src], check=True)
+        _run(src, "config", "user.email", "t@example.com")
+        _run(src, "config", "user.name", "Tester")
+        _run(src, "config", "commit.gpgsign", "false")
+        with open(os.path.join(src, "a.txt"), "w") as f:
+            f.write("one\n")
+        _run(src, "add", "-A")
+        _run(src, "commit", "-qm", "first")
+        _template.append(src)
     d = os.path.join(tempfile.mkdtemp(), name)
-    os.makedirs(d)
-    subprocess.run(["git", "init", "-q", d], check=True)
-    _run(d, "config", "user.email", "t@example.com")
-    _run(d, "config", "user.name", "Tester")
-    _run(d, "config", "commit.gpgsign", "false")
-    with open(os.path.join(d, "a.txt"), "w") as f:
-        f.write("one\n")
-    _run(d, "add", "-A")
-    _run(d, "commit", "-qm", "first")
+    shutil.copytree(_template[0], d, symlinks=True)
+    _run(d, "update-index", "-q", "--refresh")
     if dirty:
         with open(os.path.join(d, "b.txt"), "w") as f:
             f.write("untracked\n")
@@ -86,76 +97,59 @@ def _stub_agent(monkeypatch, reply, calls=None):
     monkeypatch.setattr(nextup, "_agent", fake)
 
 
+def _touch(d, name):
+    with open(os.path.join(d, name), "w") as f:
+        f.write("x\n")
+
+
 # --- which repos qualify -----------------------------------------------------
 
-def test_only_repos_inside_the_activity_window(monkeypatch):
-    fresh, old = _mkrepo("fresh"), _mkrepo("old")
+def test_only_repos_inside_the_activity_window_up_to_the_cap(monkeypatch):
+    fresh, old, more = _mkrepo("fresh"), _mkrepo("old"), _mkrepo("more")
+    plain = os.path.realpath(tempfile.mkdtemp())       # not a repo: never qualifies
     _session(fresh)
+    _session(more)
+    _session(plain)
     _session(old, ago=config.NEXTUP_DAYS * 86400 + 3600)
     cwds = [r["cwd"] for r in nextup.recent_repos(CHAT)]
-    assert fresh in cwds and old not in cwds
-
-
-def test_repo_cap_is_a_hard_ceiling(monkeypatch):
-    monkeypatch.setattr(config, "NEXTUP_MAX_REPOS", 2)
-    for i in range(4):
-        _session(_mkrepo(f"r{i}"))
-    assert len(nextup.recent_repos(CHAT)) == 2
-
-
-def test_a_directory_that_is_not_a_repo_never_qualifies():
-    plain = os.path.realpath(tempfile.mkdtemp())
-    _session(plain)
-    assert plain not in [r["cwd"] for r in nextup.recent_repos(CHAT)]
+    assert fresh in cwds and more in cwds and old not in cwds and plain not in cwds
+    monkeypatch.setattr(config, "NEXTUP_MAX_REPOS", 1)
+    assert len(nextup.recent_repos(CHAT)) == 1          # a hard ceiling
 
 
 # --- facts + cache key -------------------------------------------------------
 
-def test_a_live_session_is_not_reported_as_stalled():
+def test_only_a_dead_turn_of_this_account_is_reported_as_stalled():
+    """A teammate's device run: its prompt is the teammate's ask (it can quote their
+    code and .env values), and the stalled list goes to a scout on this account, so a
+    failed device run stays out of it, beside an ordinary one that does go in. A live
+    session is not stalled either."""
     d = _mkrepo()
     _session(d, status="running")          # in-flight: store lists it as running
     assert nextup.facts(CHAT, d)["stalled"] == []
-
-
-def test_a_dead_turn_is_reported_as_stalled():
-    d = _mkrepo()
-    _session(d, status="error")
-    assert nextup.facts(CHAT, d)["stalled"][0]["status"] == "error"
-
-
-def test_a_teammates_device_run_is_never_reported_as_stalled():
-    """Its prompt is the teammate's ask (it can quote their code and .env values),
-    and the stalled list goes to a scout on this account: a failed device run
-    stays out of it, beside an ordinary one that does go in."""
-    d = _mkrepo()
     run = store.create_session(CHAT, "/" + os.path.basename(d), origin="device-run:prod", cwd=d)
     store.start_turn(run["id"], run["id"] + "-t", "the teammate's ask, with their API_KEY=abc", None)
     store.finish_turn(run["id"] + "-t", "error", None, 1)
     _session(d, status="error")
     stalled = nextup.facts(CHAT, d)["stalled"]
-    assert [x["prompt"] for x in stalled] == ["do the thing"]
+    assert [(x["prompt"], x["status"]) for x in stalled] == [("do the thing", "error")]
 
 
-def test_cache_key_moves_when_the_worktree_gets_dirty():
+def test_cache_key_moves_with_the_worktree_a_commit_or_an_issue_label(monkeypatch):
     d = _mkrepo()
-    before = nextup.cache_key(nextup.facts(CHAT, d))
-    with open(os.path.join(d, "new.txt"), "w") as f:
-        f.write("x\n")
-    assert nextup.cache_key(nextup.facts(CHAT, d)) != before
-
-
-def test_cache_key_moves_on_a_new_commit():
-    d = _mkrepo()
-    before = nextup.cache_key(nextup.facts(CHAT, d))
-    with open(os.path.join(d, "a.txt"), "w") as f:
-        f.write("two\n")
-    _run(d, "commit", "-qam", "second")
-    assert nextup.cache_key(nextup.facts(CHAT, d)) != before
-
-
-def test_cache_key_is_stable_when_nothing_moved():
-    d = _mkrepo()
-    assert nextup.cache_key(nextup.facts(CHAT, d)) == nextup.cache_key(nextup.facts(CHAT, d))
+    raw = [_iss(1, "needs triage")]
+    monkeypatch.setattr(nextup.github, "issues",
+                        lambda cwd: {"open_count": 1, "issues": raw, "slug": "o/r"})
+    keys = [nextup.cache_key(nextup.facts(CHAT, d))]
+    assert nextup.cache_key(nextup.facts(CHAT, d)) == keys[0]          # nothing moved: stable
+    _touch(d, "new.txt")
+    keys.append(nextup.cache_key(nextup.facts(CHAT, d)))
+    _run(d, "add", "-A")
+    _run(d, "commit", "-qm", "second")
+    keys.append(nextup.cache_key(nextup.facts(CHAT, d)))
+    raw[0]["labels"] = [{"name": "bug", "color": ""}]
+    keys.append(nextup.cache_key(nextup.facts(CHAT, d)))
+    assert len(set(keys)) == 4
 
 
 # --- issue triage state ------------------------------------------------------
@@ -170,26 +164,17 @@ def _iss(n, title, labels=(), days_idle=0):
             "labels": [{"name": x, "color": ""} for x in labels]}
 
 
-def test_issue_facts_carry_labels_and_age():
+def test_issue_triage_puts_untriaged_first_and_says_why():
     [f] = nextup._issue_facts([_iss(7, "Fix login", ["bug"], days_idle=3)], NOW)
     assert (f["n"], f["title"], f["labels"], f["idle_days"]) == (7, "Fix login", ["bug"], 3)
-
-
-def test_an_unreadable_timestamp_is_unknown_not_fresh():
     [f] = nextup._issue_facts([{"number": 1, "title": "x", "updated": "not a date"}], NOW)
-    assert f["idle_days"] is None
-
-
-def test_untriaged_issues_come_before_labelled_ones():
+    assert f["idle_days"] is None                       # unreadable: unknown, not fresh
     issues = nextup._issue_facts([
         _iss(1, "labelled and old", ["bug"], days_idle=90),
         _iss(2, "never labelled", [], days_idle=1),
         _iss(3, "labelled, older", ["bug"], days_idle=200),
     ], NOW)
     assert [i["n"] for i in nextup._by_triage(issues)] == [2, 3, 1]
-
-
-def test_the_heuristic_says_why_an_issue_needs_a_decision():
     f = {"stalled": [], "dirty": 0, "ahead": 0, "branch": "main", "files": [],
          "issues": nextup._issue_facts([_iss(4, "never sorted"),
                                         _iss(5, "gone quiet", ["bug"], days_idle=60)], NOW)}
@@ -198,58 +183,35 @@ def test_the_heuristic_says_why_an_issue_needs_a_decision():
     assert whys["#5"] == "open issue, untouched for 60 days"
 
 
-def test_cache_key_moves_when_an_issue_gets_labelled(monkeypatch):
-    d = _mkrepo()
-    raw = [_iss(1, "needs triage")]
-    monkeypatch.setattr(nextup.github, "issues",
-                        lambda cwd: {"open_count": 1, "issues": raw, "slug": "o/r"})
-    before = nextup.cache_key(nextup.facts(CHAT, d))
-    raw[0]["labels"] = [{"name": "bug", "color": ""}]
-    assert nextup.cache_key(nextup.facts(CHAT, d)) != before
-
-
 # --- refresh, caching, failure -----------------------------------------------
 
-def test_unchanged_repo_is_not_scouted_again(monkeypatch):
+def test_only_a_changed_repo_is_scouted_again_and_board_reads_the_cache(monkeypatch):
     d = _mkrepo(dirty=True)
     _session(d)
     calls: list = []
-    _stub_agent(monkeypatch, '[{"title": "Do a thing", "why": "because", '
-                             '"effort": "small", "evidence": "a.txt"}]', calls)
+    _stub_agent(monkeypatch, ONE_ITEM, calls)
     nextup.refresh(CHAT)
     first = len(calls)
     assert first >= 1
     nextup.refresh(CHAT)
     assert len(calls) == first          # second sweep spawned nothing
-
-
-def test_a_changed_repo_is_scouted_again(monkeypatch):
-    d = _mkrepo(dirty=True)
-    _session(d)
-    calls: list = []
-    _stub_agent(monkeypatch, '[{"title": "Do a thing", "why": "because", '
-                             '"effort": "small", "evidence": "a.txt"}]', calls)
-    nextup.refresh(CHAT)
-    first = len(calls)
-    with open(os.path.join(d, "c.txt"), "w") as f:
-        f.write("more\n")
+    _touch(d, "c.txt")
     nextup.refresh(CHAT)
     assert len(calls) > first
+    monkeypatch.setattr(nextup, "_agent", lambda *a, **k: pytest.fail("board() spawned an agent"))
+    assert nextup.board(CHAT)["items"]
 
 
-def test_a_scout_that_dies_still_leaves_the_repo_represented(monkeypatch):
+def test_a_scout_that_dies_or_babbles_still_leaves_the_repo_represented(monkeypatch):
     d = _mkrepo(dirty=True)
     _session(d, status="error")
     _stub_agent(monkeypatch, TimeoutError("scout timed out"))
     board = nextup.refresh(CHAT)
     assert board["items"], "a dead scout must not empty the board"
-    assert any("Finish" in i["title"] or "uncommitted" in i["title"]
-               for i in board["items"])
-
-
-def test_unparseable_scout_output_falls_back_to_facts(monkeypatch):
-    d = _mkrepo(dirty=True)
-    _session(d)
+    assert any("Finish" in i["title"] or "uncommitted" in i["title"] for i in board["items"])
+    clean = _mkrepo(dirty=True)
+    monkeypatch.setattr(sys.modules[__name__], "CHAT", next(_chat_seq))
+    _session(clean)
     _stub_agent(monkeypatch, "I'm afraid I can't do that.")
     board = nextup.refresh(CHAT)
     assert board["items"] and "uncommitted" in board["items"][0]["title"]
@@ -269,33 +231,18 @@ def test_ranking_failure_keeps_the_heuristic_order(monkeypatch):
     assert board["items"][0]["title"].startswith("Finish:")
 
 
-def test_no_recent_repos_yields_an_empty_board(monkeypatch):
+def test_nothing_to_show_is_an_empty_board_and_a_bad_kind_is_refused(monkeypatch):
+    nextup.dismiss("no-such-item")                     # harmless
     monkeypatch.setattr(nextup, "recent_repos", lambda chat: [])
     board = nextup.refresh(CHAT)
     assert board["items"] == [] and board["repos"] == []
-
-
-def test_board_reads_the_cache_without_spawning_anything(monkeypatch):
-    d = _mkrepo(dirty=True)
-    _session(d)
-    _stub_agent(monkeypatch, "not json")
-    nextup.refresh(CHAT)
-    monkeypatch.setattr(nextup, "_agent", lambda *a, **k: pytest.fail("board() spawned an agent"))
-    assert nextup.board(CHAT)["items"]
-
-
-def test_every_item_carries_what_starting_it_needs(monkeypatch):
-    d = _mkrepo(dirty=True)
-    _session(d)
-    _stub_agent(monkeypatch, "not json")
-    for it in nextup.refresh(CHAT)["items"]:
-        assert it["cwd"] == d and it["project"] and it["prompt"]
-        assert it["title"] in it["prompt"]
+    with pytest.raises(ValueError):
+        nextup.refresh(CHAT, project="/a", kind="haruspicy")
 
 
 # --- routing -----------------------------------------------------------------
 
-def test_the_scout_turn_runs_on_claude(monkeypatch):
+def test_the_scout_turn_runs_on_claude_and_its_answer_is_parsed(monkeypatch):
     seen: dict = {}
 
     def fake_blocking(chat_id, prompt, **kw):
@@ -306,24 +253,14 @@ def test_the_scout_turn_runs_on_claude(monkeypatch):
     assert seen["model"] == config.NEXTUP_MODEL
     assert seen["permission_mode"] == "plan"    # read-only: no edits, no shell
     assert seen["skip_pack"] is True
-
-
-# --- parsing -----------------------------------------------------------------
-
-def test_parses_a_fenced_array_with_prose_around_it():
+    # parsing, and the prompt an item starts
     items = nextup._parse_items(
         'Sure!\n```json\n[{"title": "Ship it", "why": "w", "effort": "small", '
         '"evidence": "e"}]\n```\nHope that helps.')
     assert [i["title"] for i in items] == ["Ship it"]
-
-
-def test_drops_items_without_a_title_and_normalises_effort():
     items = nextup._parse_items('[{"title": "", "why": "x"}, '
                                 '{"title": "Real", "effort": "gigantic"}]')
     assert len(items) == 1 and items[0]["effort"] == "medium"
-
-
-def test_prompt_carries_the_reasoning_not_just_the_title():
     p = nextup.to_prompt({"title": "Land the diff", "why": "it is half done",
                           "evidence": "bridge/git.py"})
     assert "Land the diff" in p and "half done" in p and "bridge/git.py" in p
@@ -331,12 +268,15 @@ def test_prompt_carries_the_reasoning_not_just_the_title():
 
 # --- project + kind scope ----------------------------------------------------
 
-def test_a_scoped_refresh_scouts_exactly_one_repo(monkeypatch):
+def test_a_scoped_refresh_scouts_exactly_one_repo_an_unscoped_one_every_repo(monkeypatch):
     a, b = _mkrepo("a", dirty=True), _mkrepo("b", dirty=True)
     _session(a); _session(b)
     calls = []
-    _stub_agent(monkeypatch, '[{"title": "Do a thing", "why": "because", '
-                             '"effort": "small", "evidence": "a.txt"}]', calls)
+    _stub_agent(monkeypatch, ONE_ITEM, calls)
+    nextup.refresh(CHAT)
+    assert sorted(set(calls)) == sorted([a, b])
+    calls.clear()
+    _touch(a, "moved.txt")
     monkeypatch.setattr(nextup, "_abs", lambda project: a)
     monkeypatch.setattr(nextup, "recent_repos",
                         lambda chat: pytest.fail("a scoped refresh must not survey repos"))
@@ -344,58 +284,46 @@ def test_a_scoped_refresh_scouts_exactly_one_repo(monkeypatch):
     assert calls == [a]
 
 
-def test_a_scoped_board_returns_only_that_repos_items(monkeypatch):
+def test_a_scoped_refresh_leaves_the_global_board_shape_intact(monkeypatch):
+    """The Mini App and the Telegram board read the unscoped board — its shape,
+    and every field on its items, must survive the new arguments untouched."""
     a = _mkrepo("a", dirty=True)
     _session(a)
-    _stub_agent(monkeypatch, '[{"title": "Do a thing", "why": "because", '
-                             '"effort": "small", "evidence": "a.txt"}]')
+    _stub_agent(monkeypatch, ONE_ITEM)
     monkeypatch.setattr(nextup, "_abs", lambda project: a)
-    board = nextup.refresh(CHAT, project="/a", kind="next")
-    assert board["items"], "a scoped refresh must produce items"
-    assert {i["cwd"] for i in board["items"]} == {a}
-    assert board["repos"] == [os.path.basename(a)]
+    scoped = nextup.refresh(CHAT, project="/a", kind="next")
+    assert scoped["items"] and {i["cwd"] for i in scoped["items"]} == {a}
+    assert scoped["repos"] == [os.path.basename(a)]
+    nextup.refresh(CHAT)                       # the machine-wide sweep still runs
+    board = nextup.board(CHAT)
+    assert set(board) == {"items", "generated", "repos", "refreshing", "enabled"}
+    assert board["items"], "the unscoped board must still be populated"
+    for i in board["items"]:
+        assert {"id", "title", "why", "effort", "evidence", "repo", "branch",
+                "cwd", "project", "prompt"} <= set(i)
+        assert i["cwd"] == a and i["project"] and i["title"] in i["prompt"]
 
 
-def test_an_unscoped_refresh_still_surveys_every_recent_repo(monkeypatch):
-    a, b = _mkrepo("a", dirty=True), _mkrepo("b", dirty=True)
-    _session(a); _session(b)
-    calls = []
-    _stub_agent(monkeypatch, '[{"title": "Do a thing", "why": "because", '
-                             '"effort": "small", "evidence": "a.txt"}]', calls)
-    nextup.refresh(CHAT)
-    assert sorted(set(calls)) == sorted([a, b])
-
-
-def test_a_sweep_leaves_a_slot_the_scoped_board_can_read(monkeypatch):
+def test_a_sweep_leaves_a_slot_the_scoped_board_can_read_and_a_scoped_refresh_never_freezes_it(monkeypatch):
     """The machine-wide sweep and the scoped refresh write the same cache slot,
     so what one stores the other must be able to serve. This exact ordering —
     unscoped refresh, then scoped read — is what used to raise KeyError: 'id'."""
     d = _mkrepo("d", dirty=True)
     _session(d)
     monkeypatch.setattr(nextup, "_abs", lambda project: d)
-    _stub_agent(monkeypatch, '[{"title": "Do a thing", "why": "because", '
-                             '"effort": "small", "evidence": "a.txt"}]')
+    _stub_agent(monkeypatch, ONE_ITEM)
     nextup.refresh(CHAT)                       # the WORK tab's machine-wide sweep
     scoped = nextup.board(CHAT, "/d", "next")  # the panel's first read
     assert scoped["items"], "the sweep's slot must serve the scoped board"
     assert scoped["generated"], "a swept slot must carry when it was generated"
     for it in scoped["items"]:
         assert it["id"] and it["prompt"] and it["cwd"] == d
-
-
-def test_a_scoped_refresh_of_another_kind_does_not_freeze_the_sweep(monkeypatch):
-    """A scoped REVIEW refresh after the repo moved drops every kind's answer and
-    stores the new key. The next sweep must still notice it has no NEXT items for
-    that repo, or the machine-wide board is frozen until the repo moves again."""
-    d = _mkrepo("d", dirty=True)
-    _session(d)
-    monkeypatch.setattr(nextup, "_abs", lambda project: d)
+    # A scoped REVIEW refresh after the repo moved drops every kind's answer and
+    # stores the new key. The next sweep must still notice it has no NEXT items for
+    # that repo, or the machine-wide board is frozen until the repo moves again.
     calls: list = []
-    _stub_agent(monkeypatch, '[{"title": "Do a thing", "why": "because", '
-                             '"effort": "small", "evidence": "a.txt"}]', calls)
-    nextup.refresh(CHAT)
-    with open(os.path.join(d, "moved.txt"), "w") as fh:    # repo state moves
-        fh.write("x\n")
+    _stub_agent(monkeypatch, ONE_ITEM, calls)
+    _touch(d, "moved.txt")                                 # repo state moves
     nextup.refresh(CHAT, project="/d", kind="review")      # resets the slot
     before = len(calls)
     nextup.refresh(CHAT)
@@ -417,53 +345,26 @@ def test_an_empty_answer_is_an_answer_and_is_not_re_scouted(monkeypatch):
     assert len(calls) == first
 
 
-def test_an_unknown_kind_is_rejected():
-    with pytest.raises(ValueError):
-        nextup.refresh(CHAT, project="/a", kind="haruspicy")
-
-
-def test_a_scoped_refresh_leaves_the_global_board_shape_intact(monkeypatch):
-    """The Mini App and the Telegram board read the unscoped board — its shape,
-    and every field on its items, must survive the new arguments untouched."""
-    a = _mkrepo("a", dirty=True)
-    _session(a)
-    _stub_agent(monkeypatch, '[{"title": "Do a thing", "why": "because", '
-                             '"effort": "small", "evidence": "a.txt"}]')
-    monkeypatch.setattr(nextup, "_abs", lambda project: a)
-    nextup.refresh(CHAT, project="/a", kind="next")
-    nextup.refresh(CHAT)                       # the machine-wide sweep still runs
-    board = nextup.board(CHAT)
-    assert set(board) == {"items", "generated", "repos", "refreshing", "enabled"}
-    assert board["items"], "the unscoped board must still be populated"
-    for i in board["items"]:
-        assert {"id", "title", "why", "effort", "evidence", "repo", "branch",
-                "cwd", "project", "prompt"} <= set(i)
-
-
 # --- the four questions ------------------------------------------------------
 
-def test_the_next_question_is_unchanged(monkeypatch):
+def test_each_kind_asks_its_own_question_and_polish_gets_the_ui_files(monkeypatch):
     """NEXT's rendered prompt must not drift when the frame is shared."""
-    d = _mkrepo(dirty=True)
+    d = _mkrepo()
+    assert nextup._token_source(d) == ""       # the repo has none
+    os.makedirs(os.path.join(d, "lib"))
+    for p in ("lib/shell.ts", "app.tsx", "notes.md"):
+        _touch(d, p)
     seen = []
     _stub_agent(monkeypatch, lambda p: seen.append(p) or "[]")
-    nextup.scout(CHAT, nextup.facts(CHAT, d), "next")
-    assert "what is most worth doing here next?" in seen[0]
-    assert "Consider four kinds of candidate" in seen[0]
-    assert "Reply with ONLY a JSON array" in seen[0]
-
-
-@pytest.mark.parametrize("kind,needle", [
-    ("review", "what is wrong, risky or half-done"),
-    ("research", "what open question"),
-    ("polish", "design system"),
-])
-def test_each_kind_asks_its_own_question(monkeypatch, kind, needle):
-    d = _mkrepo(dirty=True)
-    seen = []
-    _stub_agent(monkeypatch, lambda p: seen.append(p) or "[]")
-    nextup.scout(CHAT, nextup.facts(CHAT, d), kind)
-    assert needle in seen[0]
+    for kind in ("next", "review", "research", "polish"):
+        nextup.scout(CHAT, nextup.facts(CHAT, d), kind)
+    nxt, review, research, polish = seen
+    assert "what is most worth doing here next?" in nxt
+    assert "Consider four kinds of candidate" in nxt and "Reply with ONLY a JSON array" in nxt
+    assert "what is wrong, risky or half-done" in review
+    assert "what open question" in research
+    assert "design system" in polish
+    assert "app.tsx" in polish and "lib/shell.ts" in polish and '"ui_files"' in polish
 
 
 def test_each_kind_lands_in_its_own_cache_slot(monkeypatch):
@@ -476,19 +377,10 @@ def test_each_kind_lands_in_its_own_cache_slot(monkeypatch):
                                        '"effort": "small", "evidence": "a.txt"}]'
                                        % ("review" if "half-done" in p else "next"))
     nextup.refresh(CHAT, project="/d", kind="next")
+    assert nextup.board(CHAT, "/d", "polish")["items"] == []     # a kind never scouted
     nextup.refresh(CHAT, project="/d", kind="review")
     assert nextup.board(CHAT, "/d", "next")["items"][0]["title"] == "next item"
     assert nextup.board(CHAT, "/d", "review")["items"][0]["title"] == "review item"
-
-
-def test_a_kind_never_scouted_has_no_items(monkeypatch):
-    d = _mkrepo(dirty=True)
-    _session(d)
-    monkeypatch.setattr(nextup, "_abs", lambda project: d)
-    _stub_agent(monkeypatch, '[{"title": "Do a thing", "why": "because", '
-                             '"effort": "small", "evidence": "a.txt"}]')
-    nextup.refresh(CHAT, project="/d", kind="next")
-    assert nextup.board(CHAT, "/d", "polish")["items"] == []
 
 
 def test_a_dead_scout_leaves_only_its_own_kind_on_the_heuristic(monkeypatch):
@@ -496,9 +388,7 @@ def test_a_dead_scout_leaves_only_its_own_kind_on_the_heuristic(monkeypatch):
     _session(d)
     monkeypatch.setattr(nextup, "_abs", lambda project: d)
     # see the note above: "half-done" (not "risky") is what's unique to REVIEW.
-    _stub_agent(monkeypatch, lambda p: ("[]" if "half-done" in p else
-                '[{"title": "Do a thing", "why": "because", '
-                '"effort": "small", "evidence": "a.txt"}]'))
+    _stub_agent(monkeypatch, lambda p: "[]" if "half-done" in p else ONE_ITEM)
     nextup.refresh(CHAT, project="/d", kind="next")
     nextup.refresh(CHAT, project="/d", kind="review")
     assert nextup.board(CHAT, "/d", "next")["items"][0]["title"] == "Do a thing"
@@ -507,64 +397,25 @@ def test_a_dead_scout_leaves_only_its_own_kind_on_the_heuristic(monkeypatch):
     assert review[0]["title"].startswith("Land ")   # _heuristic's dirty-tree item
 
 
-def test_polish_is_given_the_ui_files_and_the_token_source(monkeypatch):
-    d = _mkrepo()
-    os.makedirs(os.path.join(d, "lib"))
-    for p in ("lib/shell.ts", "app.tsx", "notes.md"):
-        with open(os.path.join(d, p), "w") as fh:
-            fh.write("x\n")
-    seen = []
-    _stub_agent(monkeypatch, lambda p: seen.append(p) or "[]")
-    nextup.scout(CHAT, nextup.facts(CHAT, d), "polish")
-    assert "app.tsx" in seen[0] and "lib/shell.ts" in seen[0]
-    assert '"ui_files"' in seen[0]
-
-
-def test_token_source_is_empty_when_the_repo_has_none():
-    assert nextup._token_source(_mkrepo()) == ""
-
-
 # --- dismiss -----------------------------------------------------------------
 
 def _one_item_board(monkeypatch, d):
     monkeypatch.setattr(nextup, "_abs", lambda project: d)
-    _stub_agent(monkeypatch, '[{"title": "Do a thing", "why": "because", '
-                             '"effort": "small", "evidence": "a.txt"}]')
+    _stub_agent(monkeypatch, ONE_ITEM)
     return nextup.refresh(CHAT, project="/d", kind="next")
 
 
-def test_a_dismissed_item_leaves_the_board(monkeypatch):
+def test_a_dismissal_lasts_until_the_repo_moves_then_is_pruned(monkeypatch):
     d = _mkrepo(dirty=True)
     _session(d)
     item = _one_item_board(monkeypatch, d)["items"][0]
     nextup.dismiss(item["id"])
     assert nextup.board(CHAT, "/d", "next")["items"] == []
-
-
-def test_a_dismissal_does_not_survive_the_repo_moving(monkeypatch):
-    d = _mkrepo(dirty=True)
-    _session(d)
-    item = _one_item_board(monkeypatch, d)["items"][0]
-    nextup.dismiss(item["id"])
-    with open(os.path.join(d, "c.txt"), "w") as fh:   # repo state moves
-        fh.write("x\n")
+    nextup.refresh(CHAT)                       # the WORK tab's sweep keeps live dismissals
+    assert item["id"] in (nextup._read().get("dismissed") or {})
+    _touch(d, "c.txt")                         # repo state moves
     assert _one_item_board(monkeypatch, d)["items"], "a new repo state is a new item"
-
-
-def test_dismissals_for_a_dead_repo_state_are_pruned(monkeypatch):
-    d = _mkrepo(dirty=True)
-    _session(d)
-    item = _one_item_board(monkeypatch, d)["items"][0]
-    nextup.dismiss(item["id"])
-    with open(os.path.join(d, "c.txt"), "w") as fh:
-        fh.write("x\n")
-    _one_item_board(monkeypatch, d)
     assert nextup._read().get("dismissed") == {}
-
-
-def test_dismissing_an_unknown_id_is_harmless(monkeypatch):
-    nextup.dismiss("no-such-item")
-    assert nextup.board(CHAT)["items"] == []
 
 
 def test_a_dismissal_made_during_a_scout_is_not_resurrected(monkeypatch):
@@ -579,8 +430,7 @@ def test_a_dismissal_made_during_a_scout_is_not_resurrected(monkeypatch):
     # second tab produces: read, (dismiss), write.
     def reply(prompt):
         nextup.dismiss(item["id"])
-        return ('[{"title": "Do a thing", "why": "because", '
-                '"effort": "small", "evidence": "a.txt"}]')
+        return ONE_ITEM
     _stub_agent(monkeypatch, reply)
     nextup.refresh(CHAT, project="/d", kind="review")
 
@@ -594,18 +444,8 @@ def test_a_panel_dismissal_never_touches_the_machine_wide_board(monkeypatch):
     Mini App, /next and the WORK tab keep every ranked item."""
     d = _mkrepo("d", dirty=True)
     _session(d)
-    _stub_agent(monkeypatch, '[{"title": "Do a thing", "why": "because", '
-                             '"effort": "small", "evidence": "a.txt"}]')
+    _stub_agent(monkeypatch, ONE_ITEM)
     ranked = nextup.refresh(CHAT)["items"]
     assert ranked
     nextup.dismiss(ranked[0]["id"])
     assert [i["id"] for i in nextup.board(CHAT)["items"]] == [i["id"] for i in ranked]
-
-
-def test_a_global_refresh_keeps_live_dismissals(monkeypatch):
-    d = _mkrepo(dirty=True)
-    _session(d)
-    item = _one_item_board(monkeypatch, d)["items"][0]
-    nextup.dismiss(item["id"])
-    nextup.refresh(CHAT)                       # the WORK tab's machine-wide sweep
-    assert item["id"] in (nextup._read().get("dismissed") or {})

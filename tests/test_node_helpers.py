@@ -223,6 +223,8 @@ def test_the_node_port_lets_through_only_what_this_needs():
     assert node_peer.allowed("work", "GET", "sync/patch") and not node_peer.allowed("run", "GET", "sync/patch")
     assert node_peer.allowed("run", "GET", "sysinfo") and not node_peer.allowed("run", "POST", "sysinfo")
     assert node_peer.allowed("work", "POST", "git/worktree") and not node_peer.allowed("run", "POST", "git/worktree")
+    for sub in ("tree", "agents", "agents/activity"):          # a work device may read a chat's agents
+        assert node_peer.allowed("work", "GET", sub) and not node_peer.allowed("run", "GET", sub)
 
 
 def test_list_agents_shows_each_machines_load(tmp_path, monkeypatch):
@@ -264,17 +266,7 @@ def test_a_chat_on_a_node_lists_the_agents_it_has_there(tmp_path, monkeypatch):
         "a subagent opens under this machine's chat; a helper there has nothing here to open"
     assert here["id"] not in got, "a chat here with no agents lists none"
 
-
-def test_a_node_that_wont_answer_costs_its_rows_not_the_read(tmp_path, monkeypatch):
-    from bridge import agent_tree
-    s = _on_lab(tmp_path)
-
     def down(*a, **k):
         raise node_client.NodeError("not answering")
     monkeypatch.setattr(node_client, "api", down)
-    assert agent_tree.trees([s["id"]], CHAT) == {}
-
-
-def test_a_work_device_may_read_a_chats_agents():
-    for sub in ("tree", "agents", "agents/activity"):
-        assert node_peer.allowed("work", "GET", sub) and not node_peer.allowed("run", "GET", sub)
+    assert agent_tree.trees([s["id"]], CHAT) == {}, "a node that won't answer costs its rows, not the read"

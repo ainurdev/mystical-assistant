@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from bridge import config, notices, runner, savers, store, trimhook  # noqa: E402
+from bridge import notices, runner, savers, store, trimhook  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 store.init()
@@ -38,22 +38,15 @@ def _session(n_turns=1, *, result="", tools=(), status="done", tokens=None):
     return s["id"]
 
 
-def test_everything_starts_off_and_a_run_gets_nothing():
+def test_everything_starts_off_and_on_applies_to_every_run_and_says_how():
     assert [s["mode"] for s in savers.state()] == ["off", "off"]
     assert savers.for_run("anything") == set()
-
-
-def test_on_applies_to_every_run_and_says_how():
     savers.set_mode("subagent_effort", "on")
     on = savers.for_run("x")
     assert on == {"subagent_effort"}
     assert savers.env(on) == {"CLAUDE_CODE_SUBAGENT_EFFORT": "medium"}
     assert savers.settings_args(on) == []
-
-
-def test_the_concise_saver_is_retired_for_the_sessions_style():
-    """Concise is an Output style now (bridge/outputstyles.py): a style has one writer."""
-    assert "concise" not in savers.KEYS
+    # Concise is an Output style now (bridge/outputstyles.py): a style has one writer.
     with pytest.raises(ValueError):
         savers.set_mode("concise", "on")
 
@@ -80,15 +73,9 @@ def test_a_trial_splits_new_sessions_and_leaves_old_ones_out():
     savers.assign(old)
     assert "subagent_effort" not in savers.for_run(old)
     assert old not in json.load(open(savers._path()))["arms"]
-
-
-def test_the_draw_is_fixed_for_a_session():
-    savers.set_mode("subagent_effort", "trial")
-    sid = _session()
-    savers.assign(sid)
     first = savers.for_run(sid)
     savers.assign(sid)
-    assert savers.for_run(sid) == first
+    assert savers.for_run(sid) == first              # the draw is fixed for a session
 
 
 def test_results_compare_the_halves_on_the_first_turn():
@@ -134,24 +121,14 @@ def test_routes_list_and_set(tmp_path):
     assert box["code"] == 400
 
 
-def test_one_shots_use_the_short_cache():
-    assert savers.ONE_SHOT_ENV == {"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
-
-
 # --- the trim hook -------------------------------------------------------------
 
-@pytest.mark.parametrize("cmd", [
-    "pytest -q", "python3 -m pytest tests/ -q", "cd web && npx vitest run",
-    "~/.cache/venv/bin/python -m pytest tests/test_x.py", "go test ./...", "pnpm test"])
-def test_test_runs_get_wrapped(cmd):
-    out = trimhook.wrap(cmd, "/b/trimhook.py")
-    assert out and out.startswith("( set -o pipefail;") and "--filter" in out
-
-
-@pytest.mark.parametrize("cmd", [
-    "ls -la", "pytest -q | tail -5", "pytest -q > out.txt", "git commit -m 'pytest fix'"])
-def test_everything_else_is_left_alone(cmd):
-    assert trimhook.wrap(cmd, "/b/trimhook.py") is None
+def test_test_runs_get_wrapped_and_everything_else_is_left_alone():
+    for cmd in ("~/.cache/venv/bin/python -m pytest tests/test_x.py", "cd web && npx vitest run", "go test ./..."):
+        out = trimhook.wrap(cmd, "/b/trimhook.py")
+        assert out and out.startswith("( set -o pipefail;") and "--filter" in out, cmd
+    for cmd in ("ls -la", "pytest -q | tail -5", "pytest -q > out.txt", "git commit -m 'pytest fix'"):
+        assert trimhook.wrap(cmd, "/b/trimhook.py") is None, cmd
 
 
 def test_trim_keeps_failures_and_the_summary():

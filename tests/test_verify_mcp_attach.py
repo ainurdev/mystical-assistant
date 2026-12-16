@@ -50,24 +50,15 @@ def test_sizes_read_off_headers():
     assert verify_mcp.image_size(txt) is None
 
 
-def test_attach_names_the_size_and_the_poster_problem():
+def test_attach_names_the_size_and_flags_a_poster_or_a_1x_capture_only():
     out = verify_mcp._attach({"path": _png(2240, 1886)})
     assert out.splitlines()[0] == _png(2240, 1886)     # first line stays the path the runner reads
     assert "2240x1886 px" in out
     assert "crop" in out and "1600px" in out
-
-
-def test_attach_flags_a_1x_capture():
     out = verify_mcp._attach({"path": _png(787, 270)})
     assert "787x270 px" in out and "low-res" in out and "2x" in out
-
-
-def test_attach_is_quiet_about_a_good_crop():
     out = verify_mcp._attach({"path": _jpeg(1574, 540)})
-    assert out.endswith("1574x540 px.")
-
-
-def test_attach_still_refuses_non_media():
+    assert out.endswith("1574x540 px.")                  # quiet about a good crop
     p = os.path.join(TMP, "notes.txt")
     open(p, "w").write("hi")
     assert verify_mcp._attach({"path": p}).startswith("Not an image or video")

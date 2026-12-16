@@ -59,27 +59,21 @@ def _handler(mod):
 
 # --- the brief names the login being spent ---------------------------------
 
-def test_a_session_with_no_profile_spends_the_default_login():
+def test_a_session_spends_its_profiles_login_or_the_default_one():
     s = store.create_session(CHAT, "/am-default")
     assert mini._session_brief(store.get_session(s["id"]))["slot"] == accounts.DEFAULT_SLOT
-
-
-def test_a_session_on_a_profile_spends_that_profiles_login():
     p = profiles.create({"name": "B", "account": "2"})
     s = store.create_session(CHAT, "/am-profile", profile_id=p["id"])
     assert mini._session_brief(store.get_session(s["id"]))["slot"] == 2
 
 
-def test_a_turn_handed_to_another_login_moves_the_meter_with_it(monkeypatch):
+def test_a_turn_in_flight_moves_the_meter_with_it(monkeypatch):
     """The fallback ladder runs the turn on account 2 while the session has no
     profile: the turn in flight is what's being spent, not the default login."""
     s = store.create_session(CHAT, "/am-handover")
     monkeypatch.setattr(runner, "live_job", lambda sid: SimpleNamespace(
         account_slot=2, runtime="claude:2") if sid == s["id"] else None)
     assert mini._session_brief(store.get_session(s["id"]))["slot"] == 2
-
-
-def test_a_turn_in_flight_on_the_default_login_reads_as_slot_one(monkeypatch):
     p = profiles.create({"name": "B", "account": "2"})
     s = store.create_session(CHAT, "/am-default-run", profile_id=p["id"])
     # Run on the ambient login by hand (account_slot None) despite the profile.
@@ -98,30 +92,24 @@ def test_another_agent_spends_no_claude_login(monkeypatch):
 
 # --- both servers list every login with its meter ----------------------------
 
-def test_meter_carries_a_models_own_cap_for_any_login():
+def test_meter_carries_a_models_own_cap_and_a_dead_login_reads_expired_until_it_signs_in(monkeypatch):
     m = accounts.meter(1)
     assert m["left"] == 0 and m["five_hour"]["percent"] == 100
     assert m["limits"][0]["scope"]["model"]["display_name"] == "Fable"
     assert accounts.meter(2)["left"] == 91 and accounts.meter(2)["limits"] == []
-
-
-def test_a_login_a_turn_died_on_reads_expired_until_it_signs_in_again(monkeypatch):
     monkeypatch.setitem(runner._auth_dead, 2, {"sid": "gone", "chat_id": CHAT})
     assert accounts.meter(1)["logged_in"] and not accounts.meter(2)["logged_in"]
     runner.resume_after_login(2)                     # what a sign-in calls
     assert accounts.meter(2)["logged_in"]
 
 
-def test_the_dashboard_answers_the_usage_meter(monkeypatch):
+def test_both_servers_list_the_same_logins_with_their_meters(monkeypatch):
     # The /local/accounts branch imports usage inside the same handler, which
-    # made the name local to all of it: this route raised on every call (11-03).
+    # made the name local to all of it: /local/usage raised on every call (11-03).
     monkeypatch.setattr(usage, "get_usage", lambda: {"available": True, "left": 42})
     h, box = _handler(dash)
     h._get_api("/local/usage", {})
     assert box == {"obj": {"available": True, "left": 42}, "code": 200}
-
-
-def test_both_servers_list_the_same_logins_with_their_meters():
     h, box = _handler(dash)
     h._get_api("/local/accounts", {})
     m, mbox = _handler(mini)

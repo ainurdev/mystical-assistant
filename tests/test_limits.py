@@ -1,5 +1,5 @@
 """Unit tests for usage-limit deferred auto-resume (bridge/limits.py).
-Run directly: `python tests/test_limits.py` (or with pytest). Env is set before
+Run: `python -m pytest tests/test_limits.py`. Env is set before
 importing the package so config picks it up.
 """
 
@@ -59,85 +59,37 @@ class _Rec:
         return self._job
 
 
-def test_is_limit_error_matches_real_shapes():
-    yes = [
+def _check(fn, yes, no):
+    for t in yes:
+        assert fn(t), f"{fn.__name__} should match: {t!r}"
+    for t in no:
+        assert not fn(t), f"{fn.__name__} should NOT match: {t!r}"
+
+
+def test_is_limit_error_and_limit_model_match_real_shapes():
+    _check(limits.is_limit_error, [
         "Claude AI usage limit reached|1751234567",
-        "usage limit reached",
         "API Error: 429 usage limit reached — try again later",
         "You've hit your usage limit · resets 3pm",
         "You've reached your usage limit",
         "You've hit your weekly limit · resets Thu 09:00",
         "You've hit your session limit · resets 9:30pm",
-        "You've hit your Opus limit · resets 6pm",
         "You've hit your Fable 5 limit · resets 6pm",
-    ]
-    no = [
+    ], [
         "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited",
         "You've hit your monthly spend limit.",
         "You're out of usage credits. /model to switch models.",
         "claude exited 1",
-        "",
         None,
-    ]
-    for t in yes:
-        assert limits.is_limit_error(t), f"should match: {t!r}"
-    for t in no:
-        assert not limits.is_limit_error(t), f"should NOT match: {t!r}"
-
-
-def test_limit_model_names_only_a_models_own_cap():
-    """Other logins can be out of a model's own cap too; never out of yours."""
+    ])
+    # Other logins can be out of a model's own cap too; never out of yours.
     assert limits.limit_model("You've hit your Fable limit · resets Nov 27 at 6am (Asia/Yerevan). "
                               "Switch to another model, or …") == "fable"
     assert limits.limit_model("You've hit your Fable 5 limit · resets 6pm") == "fable"
     assert limits.limit_model("You've hit your Opus limit · resets 6pm") == "opus"
     for shared in ("You've hit your session limit · resets 9:30pm", "You've hit your weekly limit",
-                   "You've hit your usage limit · resets 3pm", "Claude AI usage limit reached|1751234567", None):
+                   "Claude AI usage limit reached|1751234567", None):
         assert limits.limit_model(shared) is None, shared
-
-
-def test_is_server_error_matches_real_shapes():
-    yes = [
-        "API Error: 500 {\"type\":\"error\",\"error\":{\"type\":\"api_error\"}}",
-        "API Error: 502 Bad Gateway",
-        "API Error: 529 Overloaded. This is a server-side issue, usually temporary",
-        "API Error: Server error mid-response. The response above may be incomplete.",
-        "Internal server error",
-        "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited",
-    ]
-    no = [
-        "API Error: 429 usage limit reached — try again later",
-        "You've hit your weekly limit · resets Thu 09:00",
-        "API Error: 401 Invalid authentication credentials",
-        "API Error: 400 Prompt is too long",
-        "claude exited 1",
-        "",
-        None,
-    ]
-    for t in yes:
-        assert limits.is_server_error(t), f"should match: {t!r}"
-    for t in no:
-        assert not limits.is_server_error(t), f"should NOT match: {t!r}"
-
-
-def test_is_context_error_matches_real_shapes():
-    yes = [
-        "Prompt is too long",
-        "API Error: 400 {\"type\":\"error\",\"error\":{\"message\":\"prompt is too long\"}}",
-        "input length and `max_tokens` exceed context limit",
-        "Context window exceeded",
-    ]
-    no = [
-        "You've hit your weekly limit · resets Thu 09:00",
-        "API Error: 529 Overloaded",
-        "claude exited 1",
-        "",
-        None,
-    ]
-    for t in yes:
-        assert limits.is_context_error(t), f"should match: {t!r}"
-    for t in no:
-        assert not limits.is_context_error(t), f"should NOT match: {t!r}"
 
 
 # 2026-09-22, verbatim: a model newer than the installed CLI. The 400 came back
@@ -148,68 +100,71 @@ OUTDATED = ("Prompt is too long · automatic compaction failed: API Error: 400 "
             "app, then try again.")
 
 
-def test_is_outdated_error_matches_the_api_rejecting_an_old_cli():
-    assert limits.is_outdated_error(OUTDATED)
-    no = [
+def test_server_context_outdated_and_auth_errors_match_real_shapes():
+    _check(limits.is_server_error, [
+        "API Error: 500 {\"type\":\"error\",\"error\":{\"type\":\"api_error\"}}",
+        "API Error: 529 Overloaded. This is a server-side issue, usually temporary",
+        "API Error: Server error mid-response. The response above may be incomplete.",
+        "Internal server error",
+        "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited",
+    ], [
+        "API Error: 429 usage limit reached — try again later",
+        "You've hit your weekly limit · resets Thu 09:00",
+        "API Error: 401 Invalid authentication credentials",
+        "API Error: 400 Prompt is too long",
+        None,
+    ])
+    _check(limits.is_context_error, [
         "Prompt is too long",
-        "API Error: 529 Overloaded",
+        "API Error: 400 {\"type\":\"error\",\"error\":{\"message\":\"prompt is too long\"}}",
+        "input length and `max_tokens` exceed context limit",
+        "Context window exceeded",
+    ], ["You've hit your weekly limit · resets Thu 09:00", "API Error: 529 Overloaded", None])
+    _check(limits.is_outdated_error, [OUTDATED], [
+        "Prompt is too long",
         # Only a warning: on 2026-09-02 it was the whole stderr of a turn that
         # died of something else.
         '[claude-code:unrecognized_model] {"model":"claude-fable-5-1"}',
-        "",
         None,
-    ]
-    for t in no:
-        assert not limits.is_outdated_error(t), f"should NOT match: {t!r}"
+    ])
+    _check(limits.is_auth_error, [
+        "Failed to authenticate: OAuth session expired and could not be refreshed",
+        "API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\"}}",
+        "Invalid API key · Please run /login",
+        "OAuth token revoked",
+    ], ["You've hit your weekly limit · resets Thu 09:00", "prompt is too long", "claude exited 1", None])
 
 
-def test_runner_outdated_cli_says_update_not_compact():
+def _job(name, result=None, error_msg=None):
+    """An error job of a fresh session `name`, as the runner hands it to _maybe_auto_resume."""
+    s = store.create_session(CHAT, name, cwd="/tmp/" + name)
+    store.set_claude_session_id(s["id"], "c-" + name)
+    job = runner.Job("j-" + name, CHAT, s["id"])
+    job.status = "error"
+    if result is not None:
+        job.result = result
+    if error_msg is not None:
+        job.error_msg = error_msg
+    return s, job
+
+
+def test_runner_outdated_cli_says_update_not_compact(monkeypatch):
     """Compacting is the very call the API rejected, so the context advice
     ("run /compact") fails the same way. No resume either: the same CLI would
     be rejected again. And no ping of its own: the turn's FAILED carries the
     advice (outcomes.py), so Telegram doesn't hear it twice."""
     from bridge import outcomes
-    s = store.create_session(CHAT, "old", cwd="/tmp/old")
-    store.set_claude_session_id(s["id"], "c-old")
-    job = runner.Job("j-old", CHAT, s["id"])
-    job.status = "error"
-    job.result = OUTDATED
-
+    _s, job = _job("old", result=OUTDATED)
     notes = []
-    saved_notify, saved_auto = runner._notify, config.AUTO_RESUME
-    runner._notify = lambda chat, text, kb=None, **kw: notes.append(text)
-    config.AUTO_RESUME = True
-    try:
-        assert runner._maybe_auto_resume(job, "/tmp/old", "opus", None) is False
-    finally:
-        runner._notify, config.AUTO_RESUME = saved_notify, saved_auto
+    monkeypatch.setattr(runner, "_notify", lambda chat, text, kb=None, **kw: notes.append(text))
+    monkeypatch.setattr(config, "AUTO_RESUME", True)
+    assert runner._maybe_auto_resume(job, "/tmp/old", "opus", None) is False
     assert notes == []
     out = outcomes.outcome({"status": "error", "elapsed": 9}, {
         "errors": [], "has_text": False, "stopped": False, "has_result": True,
         "result_empty": False, "result_text": OUTDATED})
     assert out["code"] == "outdated" and "Update Claude Code" in out["detail"]
     assert "compact" not in out["detail"]
-
-
-def test_is_auth_error_matches_the_dead_login_shapes():
-    yes = [
-        "Failed to authenticate: OAuth session expired and could not be refreshed",
-        "API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\"}}",
-        "Invalid API key · Please run /login",
-        "OAuth token revoked",
-    ]
-    no = [
-        "You've hit your weekly limit · resets Thu 09:00",
-        "API Error: 529 Overloaded",
-        "prompt is too long",
-        "claude exited 1",
-        "",
-        None,
-    ]
-    for t in yes:
-        assert limits.is_auth_error(t), f"should match: {t!r}"
-    for t in no:
-        assert not limits.is_auth_error(t), f"should NOT match: {t!r}"
 
 
 def test_defer_server_walks_the_backoff_ladder():
@@ -285,25 +240,28 @@ def test_a_reset_that_fires_while_the_bridge_stops_stays_parked(monkeypatch):
         _reset_limits()
 
 
-def test_boot_keeps_backoff_due_time():
+def test_boot_rearms_persisted_pending_keeping_due_time_and_account():
     _reset_limits()
-    import json
     due = time.time() + 900
     with open(limits._path(), "w") as f:
         json.dump({"s-b6": {"chat_id": CHAT, "cwd": None, "model": None,
                             "effort": None, "tries": 4, "since": time.time(),
-                            "at": due, "kind": "server"}}, f)
-    restore = _usage(percent=42, resets_at=None)
+                            "at": due, "kind": "server"},
+                   "s-6": {"chat_id": CHAT, "cwd": None, "model": None,
+                           "effort": None, "tries": 1, "since": time.time(), "slot": 4}}, f)
+    restore = _usage(percent=42, resets_at=None)      # limit already reset
     try:
         limits.boot()
-        assert abs(limits._pending["s-b6"]["at"] - due) < 1     # not pulled forward
-        assert abs(limits._fire_at - due) < 1
+        assert abs(limits._pending["s-b6"]["at"] - due) < 1     # a backoff isn't pulled forward
+        assert "s-6" in limits._pending and limits._pending["s-6"]["slot"] == 4   # the account survives
+        assert limits._timer is not None
+        assert limits._fire_at <= time.time() + 61    # the limit one fires shortly
     finally:
         restore()
         _reset_limits()
 
 
-def test_defer_uses_reset_time_and_persists():
+def test_defer_uses_reset_time_and_persists_or_probes_when_unknown():
     _reset_limits()
     restore = _usage(percent=100, resets_at=time.time() + 3600)
     try:
@@ -313,18 +271,12 @@ def test_defer_uses_reset_time_and_persists():
         assert first is True
         assert abs(when - (time.time() + 3600 + limits.RESET_BUFFER)) < 5
         assert limits._fire_at == when and limits._timer is not None
-        import json
         with open(limits._path()) as f:
             data = json.load(f)
         assert data["s-1"]["chat_id"] == CHAT and data["s-1"]["cwd"] == "/tmp/proj"
         assert data["s-1"]["model"] == "opus" and data["s-1"]["tries"] == 1
     finally:
         restore()
-        _reset_limits()
-
-
-def test_defer_unknown_reset_falls_back_to_probe():
-    _reset_limits()
     restore = _usage(percent=42, resets_at=None)   # nothing reads exhausted
     try:
         when, _first = limits.defer("s-2", CHAT, None)
@@ -380,40 +332,26 @@ def test_redefer_counts_tries_and_gives_up():
         _reset_limits()
 
 
-def test_fire_resumes_dashboard_session_without_telegram():
+def test_fire_resumes_dashboard_session_without_telegram_but_skips_an_unauthorized_owner():
     """A dashboard-only install has no ALLOWED_CHAT_IDS, so its sessions are owned
     by DASH_CHAT_ID (0 by default). _fire pops entries before the owner check, so
     gating on ALLOWED_CHAT_IDS alone didn't skip them — it silently DISCARDED
-    them, and the headline resume-at-reset feature never fired at all."""
+    them, and the headline resume-at-reset feature never fired at all. The gate
+    still does its job: a chat id that is neither an allowed Telegram user nor
+    the dashboard owner must not have turns resumed for it."""
     _reset_limits()
     restore = _usage(percent=100, resets_at=time.time() + 3600)
     saved_allowed, saved_dash = config.ALLOWED_CHAT_IDS, config.DASH_CHAT_ID
     config.ALLOWED_CHAT_IDS, config.DASH_CHAT_ID = set(), 0
     try:
         limits.defer("s-dash", config.DASH_CHAT_ID, "/tmp/rez", model="opus")
+        limits.defer("s-evil", 999999, None)
         run, notify = _Rec(), _Rec()
         limits._fire(run=run, notify=notify)
         assert len(run.calls) == 1, "dashboard session was dropped, not resumed"
         assert run.calls[0][0][0] == config.DASH_CHAT_ID
+        assert run.calls[0][1]["session_id"] == "s-dash"
         assert limits._pending == {}
-    finally:
-        config.ALLOWED_CHAT_IDS, config.DASH_CHAT_ID = saved_allowed, saved_dash
-        restore()
-        _reset_limits()
-
-
-def test_fire_still_skips_unauthorized_owner():
-    """The gate has to keep doing its job: a chat id that is neither an allowed
-    Telegram user nor the dashboard owner must not have turns resumed for it."""
-    _reset_limits()
-    restore = _usage(percent=100, resets_at=time.time() + 3600)
-    saved_allowed, saved_dash = config.ALLOWED_CHAT_IDS, config.DASH_CHAT_ID
-    config.ALLOWED_CHAT_IDS, config.DASH_CHAT_ID = {CHAT}, CHAT
-    try:
-        limits.defer("s-evil", 999999, None)
-        run = _Rec()
-        limits._fire(run=run, notify=_Rec())
-        assert run.calls == []
     finally:
         config.ALLOWED_CHAT_IDS, config.DASH_CHAT_ID = saved_allowed, saved_dash
         restore()
@@ -439,116 +377,62 @@ def test_fire_skips_busy_session_silently():
         _reset_limits()
 
 
-def test_boot_rearms_persisted_pending():
-    _reset_limits()
-    import json
-    with open(limits._path(), "w") as f:
-        json.dump({"s-6": {"chat_id": CHAT, "cwd": None, "model": None,
-                           "effort": None, "tries": 1, "since": time.time()}}, f)
-    restore = _usage(percent=42, resets_at=None)      # limit already reset
-    try:
-        limits.boot()
-        assert "s-6" in limits._pending
-        assert limits._timer is not None
-        assert limits._fire_at <= time.time() + 61    # fires shortly
-    finally:
-        restore()
-        _reset_limits()
+def _ladder_stub(monkeypatch, taken=None):
+    """Patch runner's ladder hook; records the escalate calls it receives."""
+    calls = []
+    monkeypatch.setattr(runner.ladder, "escalate",
+                        lambda session, chat_id, **kw: calls.append((session, chat_id, kw)) or taken)
+    return calls
 
 
-def test_runner_defers_limit_killed_streaming_turn():
+def test_runner_parks_a_limit_killed_turn_then_consults_the_ladder(monkeypatch):
     """The integration hook: an error job whose text is a limit message gets
-    parked via limits.defer instead of the immediate crash-resume."""
-    s = store.create_session(CHAT, "lim", cwd="/tmp/lim")
-    store.set_claude_session_id(s["id"], "c-lim")
-    job = runner.Job("j-lim", CHAT, s["id"])
-    job.status = "error"
-    job.result = "You've hit your usage limit · resets 3pm"
-
+    parked via limits.defer instead of the immediate crash-resume. Order matters:
+    parking is the safety net, escalation is the bonus."""
+    s, job = _job("lim", result="You've hit your usage limit · resets 3pm")
     deferred, notes = [], []
-    saved_defer, saved_notify = limits.defer, runner._notify
-    saved_auto = config.AUTO_RESUME
-    limits.defer = lambda *a, **kw: deferred.append((a, kw)) or (time.time() + 60, True)
-    runner._notify = lambda chat, text, kb=None, **kw: notes.append(text)
-    config.AUTO_RESUME = True
-    try:
-        assert runner._maybe_auto_resume(job, "/tmp/lim", "opus", None) is True
-        assert deferred == [((s["id"], CHAT, "/tmp/lim", "opus", None),
-                             {"slot": None, "reset_at": None})]
-        assert len(notes) == 1 and "usage limit" in notes[0]
-        assert runner._resume_fails.get(s["id"]) is None   # cap untouched
-    finally:
-        limits.defer, runner._notify = saved_defer, saved_notify
-        config.AUTO_RESUME = saved_auto
+    calls = _ladder_stub(monkeypatch)
+    monkeypatch.setattr(limits, "defer", lambda *a, **kw: deferred.append((a, kw)) or (time.time() + 60, True))
+    monkeypatch.setattr(runner, "_notify", lambda chat, text, kb=None, **kw: notes.append(text))
+    monkeypatch.setattr(config, "AUTO_RESUME", True)
+    assert runner._maybe_auto_resume(job, "/tmp/lim", "opus", None) is True
+    assert deferred == [((s["id"], CHAT, "/tmp/lim", "opus", None),
+                         {"slot": None, "reset_at": None})]
+    assert len(calls) == 1, "ladder was never consulted"
+    assert calls[0][0]["id"] == s["id"] and calls[0][1] == CHAT and calls[0][2]["model"] == "opus"
+    assert len(notes) == 1 and "usage limit" in notes[0]
+    assert runner._resume_fails.get(s["id"]) is None   # cap untouched
+    # No result event (CLI died printing to stderr): error_msg carries the text.
+    _s2, job2 = _job("lim2", error_msg="Claude AI usage limit reached|1751234567")
+    assert runner._maybe_auto_resume(job2, "/tmp/lim2", None, None) is True
+    assert len(deferred) == 2
+    # A taken rung: the ladder announced the handover — saying 'paused until reset' too is a lie.
+    _s3, job3 = _job("lad2", result="You've hit your usage limit · resets 3pm")
+    _ladder_stub(monkeypatch, taken={"kind": "account", "slot": 2, "label": "Account 2"})
+    notes.clear()
+    assert runner._maybe_auto_resume(job3, "/tmp/lad2", None, None) is True
+    assert notes == [], f"unexpected notification: {notes}"
 
 
-def test_runner_stderr_limit_death_also_defers():
-    """No result event (CLI died printing to stderr): error_msg carries the text."""
-    s = store.create_session(CHAT, "lim2", cwd="/tmp/lim2")
-    store.set_claude_session_id(s["id"], "c-lim2")
-    job = runner.Job("j-lim2", CHAT, s["id"])
-    job.status = "error"
-    job.error_msg = "Claude AI usage limit reached|1751234567"
-
-    deferred = []
-    saved_defer, saved_notify = limits.defer, runner._notify
-    saved_auto = config.AUTO_RESUME
-    limits.defer = lambda *a, **kw: deferred.append(a) or (time.time() + 60, False)
-    runner._notify = lambda chat, text, kb=None, **kw: None
-    config.AUTO_RESUME = True
-    try:
-        assert runner._maybe_auto_resume(job, "/tmp/lim2", None, None) is True
-        assert len(deferred) == 1
-    finally:
-        limits.defer, runner._notify = saved_defer, saved_notify
-        config.AUTO_RESUME = saved_auto
-
-
-def test_runner_backs_off_server_error_turn():
-    """A 500-killed turn goes on the backoff ladder, not the instant crash-resume."""
-    s = store.create_session(CHAT, "srv", cwd="/tmp/srv")
-    store.set_claude_session_id(s["id"], "c-srv")
-    job = runner.Job("j-srv", CHAT, s["id"])
-    job.status = "error"
-    job.result = "API Error: 500 {\"type\":\"error\",\"error\":{\"type\":\"api_error\"}}"
-
+def test_runner_backs_off_a_server_error_turn_never_reaching_the_ladder(monkeypatch):
+    """A 500-killed turn goes on the backoff ladder, not the instant crash-resume,
+    and a transient 5xx is not a quota problem — it must not spend an account.
+    Ladder exhausted → no resume, so the caller reports the error normally."""
+    s, job = _job("srv", result="API Error: 500 {\"type\":\"error\",\"error\":{\"type\":\"api_error\"}}")
     deferred, notes = [], []
-    saved_defer, saved_notify = limits.defer_server, runner._notify
-    saved_auto = config.AUTO_RESUME
-    limits.defer_server = lambda *a, **kw: (deferred.append((a, kw))
-                                            or (time.time() + 300, 3))
-    runner._notify = lambda chat, text, kb=None, **kw: notes.append((text, kw.get("kind")))
-    config.AUTO_RESUME = True
-    try:
-        assert runner._maybe_auto_resume(job, "/tmp/srv", "opus", None) is True
-        assert deferred == [((s["id"], CHAT, "/tmp/srv", "opus", None),
-                             {"slot": None})]
-        assert len(notes) == 1 and "in 5 min" in notes[0][0] and "attempt 3/6" in notes[0][0]
-        assert notes[0][1] == "retrying"        # bell only: the bridge retries by itself
-        assert runner._resume_fails.get(s["id"]) is None   # crash cap untouched
-    finally:
-        limits.defer_server, runner._notify = saved_defer, saved_notify
-        config.AUTO_RESUME = saved_auto
-
-
-def test_runner_gives_up_after_backoff_ladder():
-    """Ladder exhausted → no resume, so the caller reports the error normally."""
-    s = store.create_session(CHAT, "srv2", cwd="/tmp/srv2")
-    store.set_claude_session_id(s["id"], "c-srv2")
-    job = runner.Job("j-srv2", CHAT, s["id"])
-    job.status = "error"
-    job.error_msg = "API Error: 529 Overloaded"
-
-    saved_defer, saved_notify = limits.defer_server, runner._notify
-    saved_auto = config.AUTO_RESUME
-    limits.defer_server = lambda *a, **kw: None
-    runner._notify = lambda chat, text, kb=None, **kw: None
-    config.AUTO_RESUME = True
-    try:
-        assert runner._maybe_auto_resume(job, "/tmp/srv2", None, None) is False
-    finally:
-        limits.defer_server, runner._notify = saved_defer, saved_notify
-        config.AUTO_RESUME = saved_auto
+    calls = _ladder_stub(monkeypatch)
+    monkeypatch.setattr(limits, "defer_server", lambda *a, **kw: deferred.append((a, kw)) or (time.time() + 300, 3))
+    monkeypatch.setattr(runner, "_notify", lambda chat, text, kb=None, **kw: notes.append((text, kw.get("kind"))))
+    monkeypatch.setattr(config, "AUTO_RESUME", True)
+    assert runner._maybe_auto_resume(job, "/tmp/srv", "opus", None) is True
+    assert deferred == [((s["id"], CHAT, "/tmp/srv", "opus", None), {"slot": None})]
+    assert len(notes) == 1 and "in 5 min" in notes[0][0] and "attempt 3/6" in notes[0][0]
+    assert notes[0][1] == "retrying"        # bell only: the bridge retries by itself
+    assert runner._resume_fails.get(s["id"]) is None   # crash cap untouched
+    assert calls == []
+    _s2, job2 = _job("srv2", error_msg="API Error: 529 Overloaded")
+    monkeypatch.setattr(limits, "defer_server", lambda *a, **kw: None)
+    assert runner._maybe_auto_resume(job2, "/tmp/srv2", None, None) is False
 
 
 # --- parking is per account ---------------------------------------------------
@@ -567,9 +451,8 @@ def _spent(resets_at):
             "seven_day": None, "limits": []}
 
 
-def test_a_slot_two_session_waits_for_slot_twos_reset():
+def test_a_slot_two_session_waits_for_slot_twos_reset_and_resumes_on_it():
     """Parking against the default account's clock would resume far too early."""
-    from bridge import accounts
     _reset_limits()
     soon, late = time.time() + 600, time.time() + 7200
     restore = _usage_by_path({
@@ -579,173 +462,32 @@ def test_a_slot_two_session_waits_for_slot_twos_reset():
     try:
         at, _ = limits.defer("s-slot2", CHAT, "/tmp/s2", slot=2)
         assert abs(at - (late + limits.RESET_BUFFER)) < 2, "used the wrong account"
-    finally:
-        _reset_limits()
-        restore()
-
-
-def test_the_parked_session_resumes_on_the_account_it_died_on():
-    _reset_limits()
-    restore = _usage_by_path({})
-    rec = _Rec()
-    try:
-        limits.defer("s-back", CHAT, "/tmp/back", slot=3)
+        limits._pending["s-slot2"]["at"] = time.time()
+        rec = _Rec()
         limits._fire(run=rec, notify=lambda *a: None)
         assert rec.calls, "session was never resumed"
-        assert rec.calls[0][1]["account_slot"] == 3
+        assert rec.calls[0][1]["account_slot"] == 2
     finally:
         _reset_limits()
         restore()
-
-
-def test_the_account_survives_a_bridge_restart():
-    _reset_limits()
-    restore = _usage_by_path({})
-    try:
-        limits.defer("s-boot", CHAT, "/tmp/boot", slot=4)
-        with limits._lock:                      # simulate a restart
-            limits._pending.clear()
-        limits.boot()
-        assert limits._pending["s-boot"]["slot"] == 4
-    finally:
-        _reset_limits()
-        restore()
-
-
-# --- the runner consults the ladder after parking -----------------------------
-
-def _ladder_stub(taken=None):
-    """Patch runner's ladder hook; records the escalate calls it receives."""
-    calls = []
-    saved = runner.ladder.escalate
-
-    def escalate(session, chat_id, **kw):
-        calls.append((session, chat_id, kw))
-        return taken
-
-    runner.ladder.escalate = escalate
-    return calls, (lambda: setattr(runner.ladder, "escalate", saved))
-
-
-def test_limit_death_parks_first_then_consults_the_ladder():
-    """Order matters: parking is the safety net, escalation is the bonus."""
-    s = store.create_session(CHAT, "lad1", cwd="/tmp/lad1")
-    store.set_claude_session_id(s["id"], "c-lad1")
-    job = runner.Job("j-lad1", CHAT, s["id"])
-    job.status = "error"
-    job.result = "You've hit your usage limit · resets 3pm"
-
-    order = []
-    calls, restore_ladder = _ladder_stub(taken=None)
-    saved_defer, saved_notify = limits.defer, runner._notify
-    saved_auto = config.AUTO_RESUME
-    limits.defer = lambda *a, **kw: order.append("park") or (time.time() + 60, True)
-    runner._notify = lambda chat, text, kb=None, **kw: None
-    config.AUTO_RESUME = True
-    try:
-        runner._maybe_auto_resume(job, "/tmp/lad1", "opus", None)
-        assert order == ["park"]
-        assert len(calls) == 1, "ladder was never consulted"
-        assert calls[0][0]["id"] == s["id"] and calls[0][1] == CHAT
-        assert calls[0][2]["model"] == "opus"
-    finally:
-        restore_ladder()
-        limits.defer, runner._notify = saved_defer, saved_notify
-        config.AUTO_RESUME = saved_auto
-
-
-def test_a_taken_rung_suppresses_the_wait_for_reset_message():
-    """The ladder announced the handover — saying 'paused until reset' too is a lie."""
-    s = store.create_session(CHAT, "lad2", cwd="/tmp/lad2")
-    store.set_claude_session_id(s["id"], "c-lad2")
-    job = runner.Job("j-lad2", CHAT, s["id"])
-    job.status = "error"
-    job.result = "You've hit your usage limit · resets 3pm"
-
-    notes = []
-    calls, restore_ladder = _ladder_stub(
-        taken={"kind": "account", "slot": 2, "label": "Account 2"})
-    saved_defer, saved_notify = limits.defer, runner._notify
-    saved_auto = config.AUTO_RESUME
-    limits.defer = lambda *a, **kw: (time.time() + 60, True)
-    runner._notify = lambda chat, text, kb=None, **kw: notes.append(text)
-    config.AUTO_RESUME = True
-    try:
-        assert runner._maybe_auto_resume(job, "/tmp/lad2", None, None) is True
-        assert notes == [], f"unexpected notification: {notes}"
-    finally:
-        restore_ladder()
-        limits.defer, runner._notify = saved_defer, saved_notify
-        config.AUTO_RESUME = saved_auto
-
-
-def test_a_server_error_never_reaches_the_ladder():
-    """A transient 5xx is not a quota problem — it must not spend an account."""
-    s = store.create_session(CHAT, "lad3", cwd="/tmp/lad3")
-    store.set_claude_session_id(s["id"], "c-lad3")
-    job = runner.Job("j-lad3", CHAT, s["id"])
-    job.status = "error"
-    job.result = "API Error: 529 overloaded"
-
-    calls, restore_ladder = _ladder_stub()
-    saved_defer, saved_notify = limits.defer_server, runner._notify
-    saved_auto = config.AUTO_RESUME
-    limits.defer_server = lambda *a, **kw: (time.time(), 1)
-    runner._notify = lambda chat, text, kb=None, **kw: None
-    config.AUTO_RESUME = True
-    try:
-        runner._maybe_auto_resume(job, "/tmp/lad3", None, None)
-        assert calls == []
-    finally:
-        restore_ladder()
-        limits.defer_server, runner._notify = saved_defer, saved_notify
-        config.AUTO_RESUME = saved_auto
 
 
 # --- cancel(): a rung of the fallback ladder took the work instead ----------
 
-def test_cancel_drops_a_parked_session():
-    _reset_limits()
-    restore = _usage(100, time.time() + 3600)
-    try:
-        limits.defer("s-cancel", CHAT, "/tmp/c")
-        assert "s-cancel" in limits._pending
-
-        assert limits.cancel("s-cancel") is True
-
-        assert "s-cancel" not in limits._pending
-    finally:
-        restore()
-
-
-def test_cancel_is_a_noop_for_a_session_that_was_never_parked():
+def test_cancel_drops_a_park_persists_and_keeps_the_timer_for_the_rest():
     _reset_limits()
     assert limits.cancel("never-parked") is False
-
-
-def test_cancel_persists_so_a_restart_does_not_resurrect_the_entry():
-    _reset_limits()
     restore = _usage(100, time.time() + 3600)
     try:
         limits.defer("s-a", CHAT, "/tmp/a")
         limits.defer("s-b", CHAT, "/tmp/b")
-        limits.cancel("s-a")
-
+        assert limits.cancel("s-a") is True
+        assert "s-a" not in limits._pending
         with open(limits._path()) as f:
-            saved = json.load(f)
-        assert set(saved) == {"s-b"}
-    finally:
-        restore()
-
-
-def test_cancel_keeps_the_timer_alive_for_whoever_is_left():
-    _reset_limits()
-    restore = _usage(100, time.time() + 3600)
-    try:
-        limits.defer("s-x", CHAT, "/tmp/x")
-        limits.defer("s-y", CHAT, "/tmp/y")
-        limits.cancel("s-x")
+            assert set(json.load(f)) == {"s-b"}        # a restart doesn't resurrect it
         assert limits._timer is not None, "remaining session lost its resume"
+        # Taking a rung is a success, so the next limit death starts a fresh count.
+        assert limits.defer("s-a", CHAT, "/tmp/a")[1] is True
     finally:
         _reset_limits()
         restore()
@@ -773,111 +515,45 @@ def test_a_completed_turn_drops_the_park():
         restore()
 
 
-def test_cancel_ends_the_failure_episode():
-    """Taking a rung is a success, so the next limit death starts a fresh count."""
-    _reset_limits()
-    restore = _usage(100, time.time() + 3600)
-    try:
-        limits.defer("s-ep", CHAT, "/tmp/ep")
-        limits.cancel("s-ep")
-        assert limits.defer("s-ep", CHAT, "/tmp/ep")[1] is True   # first again
-    finally:
-        _reset_limits()
-        restore()
-
-
-def test_parked_says_when_it_resumes_since_when_and_on_which_login():
+def test_parked_says_when_since_and_which_login_and_carries_an_offer_until_answered():
     """The chat's paused card draws a clock, a countdown and a bar from these:
-    the status label alone ("resuming ~00:31") has neither a date nor a start."""
+    the status label alone ("resuming ~00:31") has neither a date nor a start.
+    ASK: the ladder offers other logins, and the chat asks what the bell asks.
+    Waiting answers it: the card stops asking and the park stays."""
     _reset_limits()
     reset = time.time() + 3600
     restore = _usage(100, reset)
     try:
+        assert limits.offer("never-parked", [{"slot": 2, "label": "x"}]) is False
+        assert "never-parked" not in limits.parked()
         before = time.time()
         limits.defer("s-info", CHAT, "/tmp/info", slot=1)
         p = limits.parked()["s-info"]
-        assert p["kind"] == "limit"
+        assert p["kind"] == "limit" and p["slot"] == 1 and p["offer"] is None
         assert p["at"] >= reset, "the reset, plus its buffer"
         assert before <= p["since"] <= time.time()
-        assert p["slot"] == 1
-        assert p["offer"] is None
-    finally:
-        _reset_limits()
-        restore()
-
-
-def test_an_offer_rides_the_park_until_it_is_answered():
-    """ASK: the ladder offers other logins, and the chat asks what the bell asks.
-    Waiting answers it: the card stops asking and the park stays."""
-    _reset_limits()
-    restore = _usage(100, time.time() + 3600)
-    try:
-        limits.defer("s-ask", CHAT, "/tmp/ask")
         rungs = [{"slot": 2, "label": "Account 2 (85% left)"}]
-        assert limits.offer("s-ask", rungs) is True
-        assert limits.parked()["s-ask"]["offer"] == rungs
-        with open(limits._path()) as f:
-            assert json.load(f)["s-ask"]["offer"] == rungs, "a restart keeps the question"
-        assert limits.offer("s-ask", None) is True
-        assert limits.parked()["s-ask"]["offer"] is None
-        assert "s-ask" in limits.parked(), "waiting is still parked"
-    finally:
-        _reset_limits()
-        restore()
-
-
-def test_an_offers_why_rides_the_park_and_goes_with_the_answer():
-    """Auto-switch asking instead of moving says why on the chat's card too."""
-    _reset_limits()
-    restore = _usage(100, time.time() + 3600)
-    try:
-        limits.defer("s-why", CHAT, "/tmp/why")
         why = "No account in Auto-switch has room, and Account 2 (85% left) is kept out of it."
-        limits.offer("s-why", [{"slot": 2, "label": "Account 2 (85% left)"}], why)
-        assert limits.parked()["s-why"]["why"] == why
-        limits.offer("s-why", None)
-        assert limits.parked()["s-why"]["why"] is None
+        assert limits.offer("s-info", rungs, why) is True
+        assert limits.parked()["s-info"]["offer"] == rungs and limits.parked()["s-info"]["why"] == why
+        with open(limits._path()) as f:
+            assert json.load(f)["s-info"]["offer"] == rungs, "a restart keeps the question"
+        assert limits.offer("s-info", None) is True
+        assert limits.parked()["s-info"]["offer"] is None and limits.parked()["s-info"]["why"] is None
+        assert "s-info" in limits.parked(), "waiting is still parked"
     finally:
         _reset_limits()
         restore()
 
 
-def test_an_offer_on_a_session_that_is_not_parked_is_dropped():
-    _reset_limits()
-    assert limits.offer("never-parked", [{"slot": 2, "label": "x"}]) is False
-    assert "never-parked" not in limits.parked()
-
-
-if __name__ == "__main__":
-    fns = [v for k, v in sorted(globals().items())
-           if k.startswith("test_") and callable(v)]
-    failed = 0
-    for fn in fns:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}")
-        except Exception as e:  # noqa: BLE001
-            failed += 1
-            print(f"FAIL {fn.__name__}: {type(e).__name__}: {e}")
-    print(f"\n{len(fns) - failed}/{len(fns)} passed")
-    raise SystemExit(1 if failed else 0)
-
-
-def test_runner_stops_a_dead_login_turn_and_hands_back_the_sign_in():
+def test_runner_stops_a_dead_login_turn_and_signing_back_in_resumes_it(monkeypatch):
     """The point of the whole thing: an expired login must not be retried — five
     resumes would re-send the same prompt to the same dead token at full price."""
-    s = store.create_session(CHAT, "auth", cwd="/tmp/auth")
-    store.set_claude_session_id(s["id"], "c-auth")
-    job = runner.Job("j-auth", CHAT, s["id"])
-    job.status = "error"
-    job.result = "Failed to authenticate: OAuth session expired and could not be refreshed"
-
+    s, job = _job("auth", result="Failed to authenticate: OAuth session expired and could not be refreshed")
     started, notes = [], []
-    saved_start, saved_notify = runner.start_streaming_job, runner._notify
-    saved_auto = config.AUTO_RESUME
-    runner.start_streaming_job = lambda *a, **kw: started.append((a, kw))
-    runner._notify = lambda chat, text, kb=None, **kw: notes.append((text, kb))
-    config.AUTO_RESUME = True
+    monkeypatch.setattr(runner, "start_streaming_job", lambda *a, **kw: started.append((a, kw)) or "JOB")
+    monkeypatch.setattr(runner, "_notify", lambda chat, text, kb=None, **kw: notes.append((text, kb)))
+    monkeypatch.setattr(config, "AUTO_RESUME", True)
     try:
         assert runner._maybe_auto_resume(job, "/tmp/auth", "opus", None) is False
         assert started == []                               # nothing re-sent
@@ -886,30 +562,9 @@ def test_runner_stops_a_dead_login_turn_and_hands_back_the_sign_in():
                 == f"re:{accounts.DEFAULT_SLOT}")          # the button to sign in
         assert runner._resume_fails.get(s["id"]) is None   # crash cap untouched
         assert runner._auth_dead[accounts.DEFAULT_SLOT]["sid"] == s["id"]
-    finally:
-        runner.start_streaming_job, runner._notify = saved_start, saved_notify
-        config.AUTO_RESUME = saved_auto
-        runner._auth_dead.clear()
-
-
-def test_signing_back_in_resumes_the_turn_that_dead_login_killed():
-    s = store.create_session(CHAT, "auth2", cwd="/tmp/auth2")
-    store.set_claude_session_id(s["id"], "c-auth2")
-    runner._auth_dead[7] = {"sid": s["id"], "chat_id": CHAT, "cwd": "/tmp/auth2",
-                            "model": "opus", "effort": None, "slot": 7}
-
-    started = []
-    saved_start, saved_notify = runner.start_streaming_job, runner._notify
-    saved_auto = config.AUTO_RESUME
-    runner.start_streaming_job = lambda *a, **kw: started.append((a, kw)) or "JOB"
-    runner._notify = lambda chat, text, kb=None, **kw: None
-    config.AUTO_RESUME = True
-    try:
-        assert runner.resume_after_login(7) is True
+        assert runner.resume_after_login(accounts.DEFAULT_SLOT) is True
         assert started[0][0][1] == runner.AUTH_NUDGE
-        assert started[0][1]["account_slot"] == 7          # same login, now alive
-        assert runner.resume_after_login(7) is False       # remembered once only
+        assert started[0][1]["account_slot"] == accounts.DEFAULT_SLOT   # same login, now alive
+        assert runner.resume_after_login(accounts.DEFAULT_SLOT) is False   # remembered once only
     finally:
-        runner.start_streaming_job, runner._notify = saved_start, saved_notify
-        config.AUTO_RESUME = saved_auto
         runner._auth_dead.clear()

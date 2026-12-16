@@ -114,20 +114,15 @@ def test_the_nodes_chats_are_listed_here_but_not_its_copies_of_ours(monkeypatch)
     assert store.get_session(a)["title"] == "renamed there"
 
 
-def test_a_chat_of_this_machines_own_is_never_overwritten(monkeypatch):
+def test_a_chat_of_this_machines_own_is_never_overwritten_and_the_bot_never_carries_on_theirs(monkeypatch):
     mine = store.create_session(CHAT, "/org/repo", origin="dashboard")
     store.rename(mine["id"], "my title")
-    monkeypatch.setattr(node_client, "api", Arda([_brief(mine["id"], title="theirs")]).api)
-    assert node_mirror.sync_list(CHAT, "arda", local=LOCAL) == 0
+    a = _sid()
+    monkeypatch.setattr(node_client, "api", Arda([_brief(mine["id"], title="theirs"),
+                                                  _brief(a, project="/zz/only-there", updated=time.time() + 10)]).api)
+    assert node_mirror.sync_list(CHAT, "arda", local=LOCAL) == 1          # theirs only
     s = store.get_session(mine["id"])
     assert s["origin"] == "dashboard" and s["title"] == "my title" and not s.get("node")
-
-
-def test_the_bot_never_carries_on_another_machines_chat(monkeypatch):
-    a = _sid()
-    monkeypatch.setattr(node_client, "api", Arda([_brief(a, project="/zz/only-there",
-                                                       updated=time.time() + 10)]).api)
-    node_mirror.sync_list(CHAT, "arda", local=LOCAL)
     assert store.get_session(a)["project"] == "@arda/zz/only-there"
     assert (store.latest_session(CHAT, "@arda/zz/only-there") or {}).get("id") != a
 
@@ -162,7 +157,7 @@ def test_opening_one_copies_its_history_then_only_whats_new(monkeypatch):
     assert [t["id"] for t in store.turns_of(a)] == [t1, t2]
 
 
-def test_a_turn_sent_from_here_isnt_copied_a_second_time(monkeypatch):
+def test_a_turn_sent_from_here_isnt_copied_again_and_a_silent_node_leaves_the_copy(monkeypatch):
     a = _sid()
     arda = Arda([_brief(a)])
     monkeypatch.setattr(node_client, "api", arda.api)
@@ -173,12 +168,7 @@ def test_a_turn_sent_from_here_isnt_copied_a_second_time(monkeypatch):
     assert node_mirror.sync(store.get_session(a), force=True) == 0
     assert store.turns_of(a) == []
     assert node_run.meta(store.get_session(a))["mirror"]["cursor"] == 1
-
-
-def test_a_node_that_doesnt_answer_leaves_the_copy_alone(monkeypatch):
-    a = _sid()
-    monkeypatch.setattr(node_client, "api", Arda([_brief(a)]).api)
-    node_mirror.sync_list(CHAT, "arda", local=LOCAL)
+    # a node that doesn't answer leaves the copy alone
 
     def down(*a, **k):
         raise node_client.NodeError("offline", 0)
@@ -256,10 +246,7 @@ def test_a_nodes_logo_comes_back_as_an_image_and_nothing_else_does(monkeypatch):
     assert node_api.image("arda", "project-mark/logo/../../accounts") is None
     assert node_api.image("arda", "workspaces/image/x.svg") is None, "only the node's own hashes"
     assert calls == [f"/node/api/project-mark/logo/{name}", f"/node/api/workspaces/image/{'b' * 64}.png"]
-
-
-def test_a_mirrors_pictures_are_read_as_the_nodes():
-    # Kept as the node's paths; a read marks them, so the transcript draws them from
+    # A mirror's pictures are read as the node's. Kept as the node's paths; a read marks them, so the transcript draws them from
     # there (bridge/node_content.py). One of this machine's own uploads stays as it is.
     from bridge import node_content
 

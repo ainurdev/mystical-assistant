@@ -94,14 +94,11 @@ def test_run_on_device_posts_start_with_the_session_from_the_environment(dash):
     assert dash["method"] == "POST" and dash["token"] == "sekrit"
     assert dash["body"] == {"claude_session_id": "csid-1", "request": "Test the lesson planner",
                             "task": "NR-31"}, "the session is the run's own, whatever the arguments say"
-
-
-@pytest.mark.parametrize("tool, route, args", [("ListDevices", "list", {}),
-                                                ("CancelDeviceRun", "cancel", {"run": "r1"})])
-def test_the_other_device_tools_post_their_own_routes(dash, tool, route, args):
-    assert verify_mcp._call(tool, args) == [{"type": "text", "text": "ok"}]
-    assert dash["url"] == "http://127.0.0.1:8790/local/device-runs/" + route
-    assert dash["body"] == {"claude_session_id": "csid-1", **args}
+    dash["answer"] = {"text": "ok"}
+    for tool, route, args in (("ListDevices", "list", {}), ("CancelDeviceRun", "cancel", {"run": "r1"})):
+        assert verify_mcp._call(tool, args) == [{"type": "text", "text": "ok"}]
+        assert dash["url"] == "http://127.0.0.1:8790/local/device-runs/" + route
+        assert dash["body"] == {"claude_session_id": "csid-1", **args}
 
 
 def test_without_a_dashboard_the_device_tools_say_so(monkeypatch):
