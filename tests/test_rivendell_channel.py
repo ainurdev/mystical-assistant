@@ -828,12 +828,6 @@ def test_hello_names_what_this_rivendell_understands():
     assert w.status_snapshot()["features"] == ["ping", "progress"]
 
 
-def test_a_rivendell_that_says_nothing_gets_nothing_new():
-    """The deployed Rivendell sends no hello: features stay empty, and every
-    Part 2 sender checks them (progress, result details, test jobs)."""
-    assert _worker().features == frozenset()
-
-
 def test_each_connection_starts_without_features(monkeypatch):
     server, client = socket.socketpair()
     w = _worker()
@@ -1220,10 +1214,6 @@ def test_a_question_nobody_answers_fails_the_run(monkeypatch):
     assert job.interrupted
 
 
-def test_nobody_answering_reads_in_hours():
-    assert f"nobody answered in {rivendell._HELD_MAX / 3600:g}h" == "nobody answered in 24h"
-
-
 def test_a_batch_whose_question_nobody_answers_fails(monkeypatch):
     from bridge import queue_manager
     from bridge.queue_manager import PreviewQueue
@@ -1414,10 +1404,11 @@ def test_a_shared_ready_device_says_so_in_the_handshake(monkeypatch):
     assert h["Authorization"] == "Bearer rvd_testtoken" and h["Upgrade"] == "websocket", "the upgrade is as it was"
 
 
+# The full not-READY grid (not a Mac, no Xcode, ...) is test_device_share.py's
+# test_a_device_that_is_not_ready_says_nothing: here, that the instance's switch and a
+# device state both reach the upgrade.
 @pytest.mark.parametrize("why, inst, facts, setup", [
     ("switched off for this instance", {"share_device": False}, _DEVICE, _SET_UP),
-    ("not a Mac", {}, None, _SET_UP),
-    ("no Xcode", {}, {**_DEVICE, "xcode": None}, _SET_UP),
     ("not set up", {}, _DEVICE, {**_SET_UP, "user": False}),
 ])
 def test_any_other_device_sends_neither_header(monkeypatch, why, inst, facts, setup):

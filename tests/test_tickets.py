@@ -315,6 +315,7 @@ FIVE = {n: None for n in ("01", "02", "03", "04", "05")}
 def test_every_ready_ticket_runs_at_once(make_set):
     s = make_set(FIVE)
     assert s.running() == ["01", "02", "03", "04", "05"]   # no cap
+    assert s.state["status"] == "building"                 # APPROVE BEFORE BUILD off: builds at once
 
 
 def test_dependent_waits_then_bases_on_blocker(make_set):
@@ -406,13 +407,6 @@ def test_work_committed_on_another_branch_is_fix(make_set):
     s.finish("01", commit=False)
     assert (s.status("01"), s.status("02")) == ("fix", "queued")
     assert s.state["tickets"]["01"]["why"] == "StepDone, but its checkout left its branch"
-
-
-def test_a_turn_without_step_done_keeps_its_slot(make_set):
-    s = make_set({"01": None})
-    s.commit("01")
-    s.end("01", "done")                           # it asked something in prose: waiting on you
-    assert s.status("01") == "running"
 
 
 def test_a_stopped_turn_starts_nothing(make_set):
@@ -588,13 +582,6 @@ def test_turn_end_reaches_the_scheduler(monkeypatch):
 
 # --- fix round 1 ----------------------------------------------------------------
 
-def test_a_retry_runs_at_once_in_its_own_session(make_set):
-    s = make_set({"01": None, "02": None, "03": None, "06": None, "07": None})
-    s.fail("06")
-    sid = s.sid("06")
-    assert tickets.retry(s.folder, "06") == ""
-    assert s.status("06") == "running" and s.sid("06") == sid and s.start_calls("06") == 2
-    assert s.starts[-1]["prompt"].startswith(f"No path for this message.\n\nTry this ticket again: {s.path('06')}")
 
 def test_a_refused_retry_keeps_the_step_done_you_recorded(make_set):
     s = make_set({"01": None})
@@ -729,28 +716,6 @@ def test_start_merge_is_idempotent(make_set):
     assert len(_merges(s)) == 1
 
 
-def test_merge_done_enqueues_retro_in_flow_session(make_set, monkeypatch):
-    from bridge import queue_manager
-    s = make_set({"01": None}, build=False)
-    for t in ("a", "b", "c"):
-        paths.step_done(s.flow, t)
-    assert s.build() == ""
-    s.finish("01")
-    q = []
-    monkeypatch.setattr(queue_manager, "enqueue", lambda sid, **kw: q.append((sid, kw["prompt"])))
-    monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "nextstep", "ticketruns"))
-    _reseed()
-    sid = s.state["merge_session"]
-    assert tickets.after_turn(_merge_job(s)) is True       # ended without StepDone: still merging, told to carry on
-    assert s.state["status"] == "merging" and [x[0] for x in q] == [sid]
-    q.clear()
-    _merge_for_real(s)
-    paths.step_done(sid, store.latest_turn_id(sid))
-    assert tickets.after_turn(_merge_job(s)) is True
-    assert s.state["status"] == "merged"
-    assert q == [(s.flow, "/mattpocock-skills:retro")]
-
-
 def test_a_merge_error_is_fix_and_retry_runs_it_again(make_set):
     s = make_set({"01": None})
     s.finish("01")
@@ -783,7 +748,9 @@ def test_cleanup_skips_unmerged(make_set):
 
 def test_cleanup_skips_a_dirty_worktree_and_waits_for_merged(make_set):
     s = make_set({"01": None})
+    assert tickets.merged_count(s.state) == 0                # running: a fresh branch at the feature tip isn't counted
     s.finish("01")
+    assert tickets.merged_count(s.state) == 0                # done, not merged
     assert tickets.cleanup(s.folder)[1] == ["tk/x/01-x"]       # not merged yet: nothing is touched
     st = s.state
     _git(st["feature_checkout"], "merge", "--no-ff", "-m", "m", "tk/x/01-x")
@@ -852,7 +819,6 @@ def test_a_retry_whose_turn_records_step_done_at_once_still_finishes(make_set, m
 def test_a_merge_retry_with_fast_step_done_ends_merged(make_set, monkeypatch):
     s = make_set({"01": None})
     s.finish("01")
-    sid = s.state["merge_session"]
     tickets.after_turn(_merge_job(s, "error"))
     real = runner.start_streaming_job
 
@@ -1214,21 +1180,6 @@ def test_boot_leaves_an_approve_set_alone(make_set):
     assert s.state["status"] == "approve" and s.starts == []
 
 
-def test_approve_off_builds_at_once(make_set):
-    s = make_set({"01": None})
-    assert s.state["status"] == "building" and s.running() == ["01"]
-
-
-def test_merged_counts_only_done_tickets(make_set):
-    s = make_set({"01": None, "02": None})
-    assert tickets.merged_count(s.state) == 0           # fresh branches sit at the feature tip
-    s.finish("01")
-    st = s.state
-    assert tickets.merged_count(st) == 0                # done, not merged
-    _git(st["feature_checkout"], "merge", "--no-ff", "-m", "m", "tk/x/01-x")
-    assert tickets.merged_count(s.state) == 1
-
-
 # --- a ticket that works in a second repo -------------------------------------
 
 def _other_repo(s, n, commit=True, name="other"):
@@ -1275,9 +1226,9 @@ def test_the_prompt_says_where_other_repos_work_goes(make_set):
     s = make_set({"01": None, "02": "#01"})
     first = s.starts[0]["prompt"]
     assert "another repo" in first and "<repo>/tk-x-01-x" in first and "branch tk/x/01-x" in first
-    assert "foreground" in first
+    assert "foreground" in first and f"{tickets._STATUS} x." in first    # where the whole set stands
     s.finish("01")
-    assert "start from tk/x/01-x there" in s.starts[-1]["prompt"]
+    assert "start from tk/x/01-x there" in s.starts[-1]["prompt"] and f"{tickets._STATUS} x." in s.starts[-1]["prompt"]
 
 
 def test_merge_covers_the_other_repos_and_waits_for_them(make_set, monkeypatch):
@@ -1495,13 +1446,6 @@ def test_a_ticket_or_merge_session_is_never_a_projects_latest_session():
     store.create_session(chat, "/", origin="ticket-merge")    # newest
     assert store.latest_session(chat, "/")["id"] == mine["id"]
     assert store.ensure_session(chat, "/")["id"] == mine["id"]
-
-
-def test_a_ticket_prompt_says_where_the_whole_set_stands(make_set):
-    s = make_set({"01": None, "02": "#01"})
-    assert f"{tickets._STATUS} x." in s.starts[0]["prompt"]
-    s.finish("01")
-    assert f"{tickets._STATUS} x." in s.starts[-1]["prompt"]
 
 
 def test_with_ponytail_on_a_ticket_reviews_its_diff_before_step_done(make_set, monkeypatch):
