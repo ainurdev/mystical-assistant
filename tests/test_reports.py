@@ -301,12 +301,13 @@ def test_slow_spots_and_a_dead_receiver_never_slowing_a_request_or_a_turn(receiv
         if down == "refusing":
             r.close()                       # nothing listens on that port now
         try:
-            out = _start(["dash", SLOW, "turn"], r.dsn, flush=False, claude_bin=cli)
+            # The session list first, as up's did: it warms what a turn's start waits on (4.4 s cold, 2.2 warm).
+            out = _start(["GET /local/sessions", "dash", SLOW, "turn"], r.dsn, flush=False, claude_bin=cli)
         finally:
             r.close()
         assert out["booted"] and out["codes"] == [500] and out["slowest"] < 0.5, down
         assert out["turn_status"] == "done"
-        assert out["calls"][0][1] < up["calls"][2][1] + 0.3, down
+        assert out["calls"][1][1] < up["calls"][2][1] + 0.3, down
         assert out["turn_took"] < up["turn_took"] + 0.5, down
 
 

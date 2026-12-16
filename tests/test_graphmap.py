@@ -364,12 +364,12 @@ def test_switched_off_means_off(tmp_path, monkeypatch):
     _write_rich_graph(d)
     assert graphmap.graph_pack(d)          # sanity: on, there is something to inject
     monkeypatch.setattr(graphmap, "_graphify_bin", "/usr/bin/graphify")
+    monkeypatch.setattr(aifeatures, "enabled", lambda k: k != "graph")
+    assert graphmap.graph_state(d)["available"] is False   # reads HEAD with git, so before the run guard
     monkeypatch.setattr(graphmap.subprocess, "run",
                         lambda *a, **k: pytest.fail("graphify ran while switched off"))
     monkeypatch.setattr(graphmap.threading, "Thread",
                         lambda *a, **k: pytest.fail("refresh spawned while switched off"))
-    monkeypatch.setattr(aifeatures, "enabled", lambda k: k != "graph")
-    assert graphmap.graph_state(d)["available"] is False
     ok, msg = graphmap.update(d)
     assert ok is False and msg == graphmap.OFF_MSG
     assert graphmap.explain(d, "anything") == graphmap.OFF_MSG

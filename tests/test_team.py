@@ -1270,6 +1270,7 @@ def test_every_turn_arrives_with_its_work_however_long_the_newest_ran(riv, tmp_p
 def test_a_session_over_the_share_limit_drops_tool_output_then_tools_never_words(riv, tmp_path, monkeypatch):
     """9 MB is Rivendell's cap on one upload. Too big: tool output goes first, then the tools
     themselves; what was said always goes, and the meta says what was left out."""
+    raw_max = team._RAW_MAX
     noise = os.urandom(4000).hex()                         # 8,000 characters gzip can't shrink
     sid = _long(tmp_path, 3, tools_each=8, output=noise)
     full = len(team.pack_session(sid)["payload"])
@@ -1288,6 +1289,7 @@ def test_a_session_over_the_share_limit_drops_tool_output_then_tools_never_words
         team.pack_session(sid)
     # The receiver takes at most _EVENTS_MAX: a session past it keeps each turn's words, and the tools fill what
     # is left, newest turn first, each turn's events in their own order.
+    monkeypatch.setattr(team, "_RAW_MAX", raw_max)         # the 50 above would refuse it outright
     monkeypatch.setattr(team, "_EVENTS_MAX", 6)
     sid = _long(tmp_path, 4, tools_each=1)                 # 4 words + 8 tool events
     turns = _gunzip_json(team.pack_session(sid)["payload"])["turns"]
