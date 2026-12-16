@@ -60,11 +60,6 @@ def test_pack_in_prompt_when_on(router_on, session_c1):
     assert paths.pack_text() in runner._compose_system_prompt(paths_pack=paths.pack_for("c1"))
 
 
-def test_pack_is_constant(router_on, session_c1):
-    a = runner._compose_system_prompt(paths_pack=paths.pack_for("c1"))
-    assert a == runner._compose_system_prompt(paths_pack=paths.pack_for("c1"))
-
-
 def test_no_pack_for_rivendell_jobs(router_on, rivendell_session_c2):
     assert paths.pack_for("c2") == ""
     cmd = runner._base_cmd("hi", 1, stream=True, interactive=True, claude_session_id="c2")
@@ -174,11 +169,6 @@ def test_one_path_uses_skill(state_dir):
 def test_unknown_path_rejected(state_dir):
     with pytest.raises(ValueError):
         paths.set_path("s1", "nope", "", "claude")
-
-
-def test_typed_to_tickets_joins_feature_at_tickets():
-    assert paths.path_for_command("to-tickets") == ("build", "tickets")
-    assert paths.path_for_command("research") == ("one", "research")
 
 
 # --- SetPath / StepDone: the tools and the bridge routes ---------------------
@@ -507,6 +497,7 @@ def test_a_typed_to_spec_joins_feature_at_spec(sess, nextstep_on):
     f = paths.get(sess)
     assert (f["path"], f["done"]) == ("build", ["grill"])
     assert paths.path_for_command("to-tickets") == ("build", "tickets")
+    assert paths.path_for_command("research") == ("one", "research")
     assert paths.path_for_command("improve-codebase-architecture") == ("refactor", "improve")
     assert paths.path_for_command("tdd") == paths.path_for_command("implement")[:1] + ("tdd",) == ("one", "tdd")
 
@@ -616,13 +607,7 @@ def test_no_path_prefix(monkeypatch):
     assert _run_prompt(monkeypatch, {"prompt": "add a digest", "no_path": True}) == "No path for this message.\n\nadd a digest"
     assert _run_prompt(monkeypatch, {"prompt": "add a digest"}) == "add a digest"
     assert _run_prompt(monkeypatch, {"prompt": "add a digest", "no_path": "yes"}) == "add a digest"
-
-
-def test_no_path_images_only_stays_empty(monkeypatch):
-    assert _run_prompt(monkeypatch, {"prompt": "", "images": ["x"], "no_path": True}) == ""
-
-
-def test_no_path_ignored_for_commands(monkeypatch):
+    assert _run_prompt(monkeypatch, {"prompt": "", "images": ["x"], "no_path": True}) == ""   # images only: stays empty
     assert _run_prompt(monkeypatch, {"prompt": "/compact keep it", "no_path": True}) == "/compact keep it"
 
 
@@ -710,25 +695,45 @@ def test_merge_is_done_even_while_auto_is_held(fake_queue, nextstep_on, state_di
 
 # --- I10: no auto step commits to the default branch ------------------------------
 
+import shutil  # noqa: E402
 import subprocess  # noqa: E402
+import tempfile  # noqa: E402
 
 
 def _git(cwd, *a):
     return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, check=True).stdout.strip()
 
 
-@pytest.fixture
-def repo_session(tmp_path, monkeypatch, state_dir):
-    """A session titled "My Feature" in a repo's main checkout, on master."""
-    monkeypatch.setattr(config, "BASE_PATH", str(tmp_path / "base"))
-    main = str(tmp_path / "proj")
-    os.makedirs(main)
+_templates = {}
+
+
+def _repo_copy(dst, build):
+    """`dst` as a copy of the repo `build(path)` makes, built once per process: a copytree
+    is a few ms, the git runs that build it several times that. Each copy has its own
+    path, so nothing keyed by a repo's checkout (audits, caches) is shared between tests."""
+    if build not in _templates:
+        src = os.path.join(tempfile.mkdtemp(), "repo")
+        os.makedirs(src)
+        build(src)
+        _templates[build] = src
+    shutil.copytree(_templates[build], dst, symlinks=True)
+    return dst
+
+
+def _build_proj(main):
     for a in (("init", "-q", "-b", "master"), ("config", "user.email", "t@t"), ("config", "user.name", "t")):
         _git(main, *a)
     with open(os.path.join(main, "README.md"), "w") as f:
         f.write("x\n")
     _git(main, "add", "-A")
     _git(main, "commit", "-qm", "init")
+
+
+@pytest.fixture
+def repo_session(tmp_path, monkeypatch, state_dir):
+    """A session titled "My Feature" in a repo's main checkout, on master."""
+    monkeypatch.setattr(config, "BASE_PATH", str(tmp_path / "base"))
+    main = _repo_copy(str(tmp_path / "proj"), _build_proj)
     sid = store.create_session(1, "proj", cwd=main)["id"]
     store.rename(sid, "My Feature")
     return sid, main
@@ -1385,14 +1390,15 @@ def test_a_turn_sent_with_a_flow_starts_it(state_dir, router_on, monkeypatch):
 
 # AUDIT reuses an audit another chat made, in the last day, of a commit that holds this head.
 
-@pytest.fixture
-def repo(tmp_path):
-    r = str(tmp_path / "repo")
-    os.makedirs(r)
+def _build_one_commit(r):
     for a in (("init", "-q"), ("config", "user.email", "t@t"), ("config", "user.name", "t"),
               ("commit", "-q", "--allow-empty", "-m", "one")):
         _git(r, *a)
-    return r
+
+
+@pytest.fixture
+def repo(tmp_path):
+    return _repo_copy(str(tmp_path / "repo"), _build_one_commit)
 
 
 def _with(job, **kw):

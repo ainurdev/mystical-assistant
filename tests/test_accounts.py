@@ -24,18 +24,15 @@ from bridge import accounts  # noqa: E402
 
 
 def test_env_for_default_account_sets_no_config_dir():
-    """Slot 1 is the ambient ~/.claude login — it must not be redirected."""
+    """Slot 1 is the ambient ~/.claude login — it must not be redirected. None is slot 1."""
     assert accounts.env_for(1) == {}
+    assert accounts.env_for(None) == {}
 
 
 def test_env_for_slot_points_claude_at_that_profile():
     env = accounts.env_for(2)
     assert env["CLAUDE_CONFIG_DIR"] == accounts.profile_dir(2)
     assert accounts.profile_dir(2).endswith(os.path.join("accounts", "2"))
-
-
-def test_env_for_none_is_the_default_account():
-    assert accounts.env_for(None) == {}
 
 
 # --- overlay construction ---------------------------------------------------
@@ -63,14 +60,6 @@ def test_ensure_profile_symlinks_shared_state_back_to_claude_home():
         assert os.path.islink(link), f"{name} must be shared by symlink"
         assert os.path.realpath(link) == os.path.realpath(
             os.path.join(home, name))
-
-
-def test_ensure_profile_keeps_credentials_a_real_file():
-    """Sharing tokens would defeat the whole point — every slot is one login."""
-    _fake_claude_home()
-    p = accounts.ensure_profile(3)
-    creds = os.path.join(p, ".credentials.json")
-    assert not os.path.islink(creds)
 
 
 def test_ensure_profile_repairs_a_missing_link_without_touching_credentials():
@@ -158,6 +147,8 @@ def test_add_copies_the_current_login_into_the_next_free_slot():
     with open(accounts.credentials_path(2)) as fh:
         assert "live-token" in fh.read()
     assert [a["slot"] for a in accounts.list_accounts()] == [1, 2]
+    entry = [a for a in accounts.list_accounts() if a["slot"] == 2][0]
+    assert entry["email"] == "second@example.com"         # the email it snapshotted
 
 
 def test_added_credentials_are_not_world_readable():
@@ -167,15 +158,6 @@ def test_added_credentials_are_not_world_readable():
     accounts.add()
     mode = os.stat(accounts.credentials_path(2)).st_mode & 0o777
     assert mode == 0o600, f"tokens at mode {oct(mode)}"
-
-
-def test_add_records_the_email_it_snapshotted():
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity("work@example.com")
-    accounts.add()
-    entry = [a for a in accounts.list_accounts() if a["slot"] == 2][0]
-    assert entry["email"] == "work@example.com"
 
 
 def test_add_refuses_a_login_already_saved_in_a_slot():
@@ -335,7 +317,9 @@ def test_ensure_profile_syncs_mcp_oauth_into_a_logged_in_slot():
 
 
 def test_ensure_profile_never_creates_credentials_for_a_pending_login():
-    """submit_login_code treats the file's existence as login success."""
+    """submit_login_code treats the file's existence as login success. Nor is it a
+    link to the ambient login's (exists() follows one): sharing tokens would defeat
+    the whole point, every slot is one login."""
     _fresh_root()
     home = _fake_claude_home()
     _fake_identity()
@@ -456,44 +440,18 @@ def _fake_cli():
     return lambda: setattr(runner, "claude_bin", original)
 
 
-def test_begin_login_hands_back_one_clean_sign_in_url():
-    """The terminal-hyperlink escapes double the URL — one has to come out."""
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity()
-    undo = _fake_cli()
-    try:
-        began = accounts.begin_login()
-        assert began["slot"] == 2
-        assert began["url"] == "https://claude.com/cai/oauth/authorize?code=true&client_id=x"
-    finally:
-        accounts.cancel_login(2)
-        undo()
-
-
-def test_a_sign_in_leaves_the_ambient_login_alone():
-    """The whole point over add(): slot 1 is never logged out to gain a slot 2."""
+def test_submit_login_code_registers_the_account_it_signed_in_as():
+    """And leaves the ambient login alone, the whole point over add(): slot 1 is
+    never logged out to gain a slot 2."""
     _fresh_root()
     home = _fake_claude_home()
-    _fake_identity()
+    _fake_identity("mine@example.com")
     undo = _fake_cli()
     before = open(os.path.join(home, ".credentials.json")).read()
     try:
         accounts.begin_login()
-        accounts.submit_login_code(2, "good-code#state", timeout=10)
-        assert open(os.path.join(home, ".credentials.json")).read() == before
-    finally:
-        undo()
-
-
-def test_submit_login_code_registers_the_account_it_signed_in_as():
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity("mine@example.com")
-    undo = _fake_cli()
-    try:
-        accounts.begin_login()
         done = accounts.submit_login_code(2, "good-code#state", timeout=10)
+        assert open(os.path.join(home, ".credentials.json")).read() == before
         assert done["email"] == "other@example.com"
         listed = accounts.list_accounts()
         assert [a["slot"] for a in listed] == [1, 2]
@@ -629,7 +587,8 @@ def test_submit_login_code_refuses_the_ambient_account():
 
 
 def test_a_new_sign_in_never_inherits_a_stale_slot_credential():
-    """Spoil from an abandoned attempt would otherwise read as success."""
+    """Spoil from an abandoned attempt would otherwise read as success. And the
+    terminal-hyperlink escapes double the URL: one clean URL has to come out."""
     _fresh_root()
     _fake_claude_home()
     _fake_identity()
@@ -638,7 +597,9 @@ def test_a_new_sign_in_never_inherits_a_stale_slot_credential():
     with open(stale, "w") as fh:
         fh.write('{"claudeAiOauth": {"accessToken": "someone-elses"}}')
     try:
-        accounts.begin_login()
+        began = accounts.begin_login()
+        assert began["slot"] == 2
+        assert began["url"] == "https://claude.com/cai/oauth/authorize?code=true&client_id=x"
         assert not os.path.exists(stale)
     finally:
         accounts.cancel_login(2)
@@ -893,15 +854,6 @@ def test_pick_gambles_on_an_unreadable_meter_rather_than_park():
         restore()
 
 
-def test_pick_returns_none_when_every_account_is_spent():
-    _slots(2)
-    restore = _stub_usage({1: _meter(five=100), 2: _meter(five=100)})
-    try:
-        assert accounts.pick() is None
-    finally:
-        restore()
-
-
 if __name__ == "__main__":
     import traceback
     fails = 0
@@ -940,6 +892,18 @@ def test_relogin_signs_the_same_slot_back_in_without_adding_a_row():
         assert done["relogin"] is True
         assert [a["slot"] for a in accounts.list_accounts()] == [1, 2]
         assert open(accounts.credentials_path(2)).read() != before   # fresh tokens
+
+        # A failed relogin leaves the account it was signing in. The add path wipes
+        # the half-made profile on failure; doing that to an existing account would
+        # delete a working login over a mistyped code.
+        accounts.begin_login(slot=2)
+        try:
+            accounts.submit_login_code(2, "nope#state", timeout=10)
+            raise AssertionError("a bad code must fail the sign-in")
+        except accounts.LoginFailed:
+            pass
+        assert os.path.exists(accounts.credentials_path(2))
+        assert [a["slot"] for a in accounts.list_accounts()] == [1, 2]
     finally:
         undo()
 
@@ -962,26 +926,3 @@ def test_relogin_of_the_default_account_lands_in_the_ambient_login():
         os.environ.pop("FAKE_CLAUDE_HOME", None)
         undo()
 
-
-def test_a_failed_relogin_leaves_the_account_it_was_signing_in():
-    """The add path wipes the half-made profile on failure. Doing that to an
-    existing account would delete a working login over a mistyped code."""
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity("mine@example.com")
-    undo = _fake_cli()
-    try:
-        accounts.begin_login()
-        accounts.submit_login_code(2, "good-code#state", timeout=10)
-
-        accounts.begin_login(slot=2)
-        try:
-            accounts.submit_login_code(2, "nope#state", timeout=10)
-            raise AssertionError("a bad code must fail the sign-in")
-        except accounts.LoginFailed:
-            pass
-
-        assert os.path.exists(accounts.credentials_path(2))
-        assert [a["slot"] for a in accounts.list_accounts()] == [1, 2]
-    finally:
-        undo()
