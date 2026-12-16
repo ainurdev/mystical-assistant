@@ -28,27 +28,21 @@ def repo(tmp_path, monkeypatch):
     return root
 
 
-@pytest.mark.parametrize("address,kind,rel", [
-    ("src/App.tsx", "file", "src/App.tsx"), ("src/App.tsx:12", "file", "src/App.tsx"), ("./src/App.tsx", "file", "src/App.tsx"),
-    ("App.tsx", "file", "src/App.tsx"), ("lib/one.ts", "file", "src/lib/one.ts"), ("shot.png", "image", "shot.png"),
-    ("src/lib/", "dir", "src/lib"), ("index.ts", "ambiguous", "index.ts"),
-])
-def test_what_an_address_means(repo, address, kind, rel):
-    got = cf.resolve(address, str(repo))
-    assert got["kind"] == kind and got["rel"] == rel
+def test_what_an_address_means(repo):
+    for address, kind, rel in [
+            ("src/App.tsx", "file", "src/App.tsx"), ("src/App.tsx:12", "file", "src/App.tsx"),
+            ("./src/App.tsx", "file", "src/App.tsx"), ("App.tsx", "file", "src/App.tsx"),
+            ("lib/one.ts", "file", "src/lib/one.ts"), ("shot.png", "image", "shot.png"),
+            ("src/lib/", "dir", "src/lib"), ("index.ts", "ambiguous", "index.ts")]:
+        got = cf.resolve(address, str(repo))
+        assert got["kind"] == kind and got["rel"] == rel, address
+    assert cf.resolve("src/App.tsx:12:4", str(repo))["line"] == 12, "a line number comes back"
 
 
-def test_a_line_number_comes_back(repo):
-    assert cf.resolve("src/App.tsx:12:4", str(repo))["line"] == 12
-
-
-@pytest.mark.parametrize("address", ["nope/gone.ts", "Node.js", "https://x.io/App.tsx", "/etc/passwd", "../../../../etc/passwd",
-                                     "", "a\0b", "~nobody-here/x"])
-def test_what_isnt_a_reachable_file_means_nothing(repo, address):
-    assert cf.resolve(address, str(repo)) is None
-
-
-def test_a_link_cant_lead_out(repo, tmp_path):
+def test_what_isnt_a_reachable_file_means_nothing_and_a_link_cant_lead_out(repo, tmp_path):
+    for address in ["nope/gone.ts", "Node.js", "https://x.io/App.tsx", "/etc/passwd", "../../../../etc/passwd",
+                    "", "a\0b", "~nobody-here/x"]:
+        assert cf.resolve(address, str(repo)) is None, address
     secret = tmp_path / "secret.txt"
     secret.write_text("x")
     os.symlink(secret, repo / "src" / "link.txt")
@@ -85,17 +79,16 @@ def test_opening_uses_the_os_command_with_the_real_path(repo, monkeypatch):
     out, code = cf.open_file({"address": "src/App.tsx:4"}, {"cwd": str(repo)})
     assert code == 200 and ran == [["opener", str(repo.resolve() / "src" / "App.tsx")]]
     assert cf.open_file({"address": "src/lib/"}, {"cwd": str(repo)})[1] == 200       # a folder too
+    assert cf.open_file({"address": "gone.ts"}, {"cwd": str(repo)})[1] == 404, "nothing to open says so"
+    assert cf.open_file({"address": "index.ts"}, {"cwd": str(repo)})[1] == 404       # which one?
 
 
-@pytest.mark.parametrize("address", ["run.sh", "tool"])
-def test_what_would_run_isnt_opened(repo, monkeypatch, address):
+def test_what_would_run_isnt_opened(repo, monkeypatch):
     ran = []
     monkeypatch.setattr(cf, "_spawn", lambda cmd: ran.append(cmd))
-    out, code = cf.open_file({"address": address}, {"cwd": str(repo)})
-    assert code == 400 and "run" in out["error"] and not ran
-
-
-def test_a_desktop_entry_or_script_host_file_isnt_opened(repo, monkeypatch):
+    for address in ("run.sh", "tool"):                  # a script, an executable
+        out, code = cf.open_file({"address": address}, {"cwd": str(repo)})
+        assert code == 400 and "run" in out["error"] and not ran, address
     (repo / "x.desktop").write_text("[Desktop Entry]\n")
     assert cf._would_run(str(repo / "x.desktop"))
     (repo / "x.js").write_text("x")
@@ -103,11 +96,6 @@ def test_a_desktop_entry_or_script_host_file_isnt_opened(repo, monkeypatch):
     assert not cf._would_run(str(repo / "x.js"))
     monkeypatch.setattr(cf, "_is_wsl", lambda: True)
     assert cf._would_run(str(repo / "x.js"))
-
-
-def test_nothing_to_open_says_so(repo):
-    assert cf.open_file({"address": "gone.ts"}, {"cwd": str(repo)})[1] == 404
-    assert cf.open_file({"address": "index.ts"}, {"cwd": str(repo)})[1] == 404       # which one?
 
 
 def test_spawning_a_real_command_reports_failure(repo, monkeypatch):
@@ -145,19 +133,20 @@ def test_translating_reads_the_context_with_no_tools(model):
     prompt, kw = model[0]
     assert "<text>\nAfschrijvingen\n</text>" in prompt and "the Afschrijvingen tab" in prompt
     assert kw["skip_pack"] is True and kw["model"] == "haiku"
-
-
-def test_a_repeat_costs_nothing(model):
+    # a repeat costs nothing
     ct.translate({"text": "woord", "target": "en"}, 1, None)
     ct.translate({"text": "woord", "target": "en"}, 1, None)
-    assert len(model) == 1
-    ct.translate({"text": "woord", "target": "fa"}, 1, None)
     assert len(model) == 2
+    ct.translate({"text": "woord", "target": "fa"}, 1, None)
+    assert len(model) == 3
 
 
-@pytest.mark.parametrize("body,code", [({"text": "  "}, 400), ({"text": "x" * (ct.MAX_TEXT + 1)}, 400)])
-def test_what_cant_be_translated(model, body, code):
-    assert ct.translate(body, 1, None)[1] == code and not model
+def test_what_cant_be_translated_and_off_in_the_ai_tab(monkeypatch, model):
+    for body in ({"text": "  "}, {"text": "x" * (ct.MAX_TEXT + 1)}):
+        assert ct.translate(body, 1, None)[1] == 400 and not model
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
+    assert ct.translate({"text": "woord"}, 1, None)[1] == 403 and not model
+    assert ct.explain({"text": "x"}, 1, None)[1] == 403 and not model, "explain is off with its switch"
 
 
 def test_a_bad_target_doesnt_reach_the_prompt(model):
@@ -165,22 +154,14 @@ def test_a_bad_target_doesnt_reach_the_prompt(model):
     assert "ignore" not in model[0][0] and "'en'" in model[0][0]
 
 
-def test_off_in_the_ai_tab(monkeypatch, model):
-    monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
-    assert ct.translate({"text": "woord"}, 1, None)[1] == 403 and not model
-
-
 def test_a_failed_call_isnt_remembered(monkeypatch, model):
     monkeypatch.setattr(runner, "run_blocking", lambda *a, **k: ("boom", None, None, True))
     assert ct.translate({"text": "woord"}, 1, None)[1] == 502 and not ct._memo
 
 
-@pytest.mark.parametrize("reply,want", [
-    ("Dutch\nHello", {"from": "Dutch", "text": "Hello"}), ("Hello", {"from": "", "text": "Hello"}),
-    ("Dutch:\nHello\nthere", {"from": "Dutch", "text": "Hello\nthere"}),
-])
-def test_parsing_a_reply(reply, want):
-    assert ct.parse(reply) == want
+def test_parsing_a_reply():
+    assert ct.parse("Hello") == {"from": "", "text": "Hello"}
+    assert ct.parse("Dutch:\nHello\nthere") == {"from": "Dutch", "text": "Hello\nthere"}
 
 
 # ---- the routes, and the switch --------------------------------------------------------
@@ -207,8 +188,3 @@ def test_explaining_reads_the_message_with_no_tools(model):
     assert kw["skip_pack"] is True
     ct.explain({"text": "idempotency key", "context": "Each retry sends an idempotency key."}, 1, "/p")
     assert len(model) == 1
-
-
-def test_explain_is_off_with_its_switch(monkeypatch, model):
-    monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
-    assert ct.explain({"text": "x"}, 1, None)[1] == 403 and not model

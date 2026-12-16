@@ -63,7 +63,7 @@ def _doc(caption=None, size=7, name="spec.pdf"):
     return m
 
 
-def test_a_caption_runs_with_the_file(bot):
+def test_a_caption_runs_with_the_file_and_a_file_without_one_waits_for_the_next_message(bot):
     sent, runs = bot
     dispatch.on_message(_doc("summarise this"))
     assert len(runs) == 1
@@ -71,10 +71,7 @@ def test_a_caption_runs_with_the_file(bot):
     assert text == "summarise this"
     assert len(files) == 1 and open(files[0], "rb").read() == b"payload"
     assert files[0].endswith("spec.pdf")
-
-
-def test_a_file_without_a_caption_waits_for_the_next_message(bot):
-    sent, runs = bot
+    runs.clear()
     dispatch.on_message(_doc())
     assert runs == [] and "goes with your next message" in sent[-1]
     dispatch.on_message({"chat": {"id": 555}, "text": "what is in it?"})
@@ -111,9 +108,11 @@ def test_the_largest_photo_size_is_kept():
     voice = tgfiles.incoming({"message_id": 4, "voice": {"file_id": "v", "mime_type": "audio/ogg"}})
     assert voice["name"] == "voice-4.ogg"
     assert tgfiles.incoming({"message_id": 5, "text": "hi"}) is None
+    assert "file or photo" in dispatch.HELP, "help says files work"
+    assert dispatch.threading.Thread is threading.Thread, "threads are real outside the fixture"
 
 
-def test_held_files_expire(uploads, monkeypatch):
+def test_held_files_expire_and_the_turn_finds_its_files_in_its_own_upload_dir(uploads, monkeypatch):
     p = os.path.join(uploads, "a")
     os.makedirs(uploads)
     open(p, "w").close()
@@ -121,20 +120,9 @@ def test_held_files_expire(uploads, monkeypatch):
     real = tgfiles.time.time
     monkeypatch.setattr(tgfiles.time, "time", lambda: real() + tgfiles.HOLD_SECS + 1)
     assert tgfiles.take(555) == []
-
-
-def test_the_turn_finds_its_files_in_its_own_upload_dir(uploads):
     src = os.path.join(uploads, "tg-1", "spec.pdf")
     os.makedirs(os.path.dirname(src))
     open(src, "w").write("x")
     moved = runner.adopt_uploads("turn42", [src])
     assert moved == [os.path.join(uploads, "turn42", "1-spec.pdf")]
     assert not os.path.exists(os.path.dirname(src)), "its empty tg- folder goes too"
-
-
-def test_help_says_files_work():
-    assert "file or photo" in dispatch.HELP
-
-
-def test_threads_are_real_outside_the_fixture():
-    assert dispatch.threading.Thread is threading.Thread

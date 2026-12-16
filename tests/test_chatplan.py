@@ -1,5 +1,4 @@
 """A chat's plan: what agents write, what's mirrored, and what your changes do."""
-import json
 import os
 import subprocess
 
@@ -65,6 +64,12 @@ def test_bad_input_says_what_to_change(world):
     with pytest.raises(cp.Refused):
         cp._path(world["root"], "../../etc")
     assert cp.load(world["root"], "../../etc")["steps"] == [], "a bad id reads as no plan, and nothing outside is opened"
+    # a step keeps the id its agent gave it
+    cp.tool(world["s"], {"action": "set", "steps": [{"id": "triage", "title": "Triage"}, {"id": "resolve", "title": "Resolve"},
+                                                    {"id": "triage", "title": "Again"}, {"title": "Untitled id"}, {"id": "s3", "title": "Mine"}]})
+    assert [s["id"] for s in plan(world)["steps"]] == ["triage", "resolve", "s1", "s2", "s3"]
+    cp.tool(world["s"], {"action": "update", "id": "resolve", "status": "completed"})
+    assert plan(world)["steps"][1]["status"] == "completed"
 
 
 def test_a_task_list_is_mirrored_but_never_over_a_written_plan(world):
@@ -77,13 +82,10 @@ def test_a_task_list_is_mirrored_but_never_over_a_written_plan(world):
     assert plan(world)["steps"][0]["title"] == "Read the code"
 
 
-def test_a_helpers_task_list_isnt_a_chats_plan(world):
+def test_the_plan_and_its_tool_are_a_chats_and_not_a_helpers(world):
     kid = store.create_member(world["s"], name="h", cwd=world["s"]["cwd"], profile_id=None, permission_mode="plan", member={"name": "h"})
     cp.from_todos(kid["id"], [{"content": "x", "status": "pending"}])
-    assert not os.path.exists(cp._path(world["root"], kid["id"]))
-
-
-def test_the_tool_is_a_chats_and_not_a_helpers(world):
+    assert not os.path.exists(cp._path(world["root"], kid["id"])), "a helper's task list isn't a chat's plan"
     assert "chat_plan" in gateway.tool_names(world["s"])
     assert "chat_plan" not in gateway.tool_names({**world["s"], "parent_session": "x"})
 
@@ -101,24 +103,18 @@ def test_your_change_reaches_the_agent_and_waits_for_it(world):
     assert plan(world)["pending"] == []
 
 
-@pytest.mark.parametrize("kind,body,want", [
-    ("ask", {"step": "s3", "text": "Which tests?"}, "Which tests?"),
-    ("sooner", {"step": "s3"}, "do this one next"),
-    ("skip", {"step": "s3"}, "skip it"),
-    ("whole", {"text": "Commit after each step"}, "About your plan: Commit after each step"),
-])
-def test_the_other_changes(world, kind, body, want):
+def test_changes_that_say_nothing_are_refused_and_the_others_reach_the_agent(world):
     cp.tool(world["s"], {"action": "set", "steps": STEPS})
-    _, status = multi_api.post(f"worklist/plan/{kind}", {"session_id": world["s"]["id"], **body}, CHAT)
-    assert status == 200 and want in world["said"][0][2]
-
-
-@pytest.mark.parametrize("kind,body", [("change", {"step": "s1", "title": "Read the code"}), ("ask", {"step": "s1", "text": ""}),
-                                       ("whole", {"text": ""}), ("skip", {"step": "gone"}), ("nope", {})])
-def test_changes_that_say_nothing_are_refused(world, kind, body):
-    cp.tool(world["s"], {"action": "set", "steps": STEPS})
-    assert multi_api.post(f"worklist/plan/{kind}", {"session_id": world["s"]["id"], **body}, CHAT)[1] in (400, 404)
+    for kind, body in [("change", {"step": "s1", "title": "Read the code"}), ("ask", {"step": "s1", "text": ""}),
+                       ("whole", {"text": ""}), ("skip", {"step": "gone"}), ("nope", {})]:
+        assert multi_api.post(f"worklist/plan/{kind}", {"session_id": world["s"]["id"], **body}, CHAT)[1] in (400, 404), kind
     assert world["said"] == []
+    for kind, body, want in [("ask", {"step": "s3", "text": "Which tests?"}, "Which tests?"),
+                             ("sooner", {"step": "s3"}, "do this one next"),
+                             ("skip", {"step": "s3"}, "skip it"),
+                             ("whole", {"text": "Commit after each step"}, "About your plan: Commit after each step")]:
+        _, status = multi_api.post(f"worklist/plan/{kind}", {"session_id": world["s"]["id"], **body}, CHAT)
+        assert status == 200 and want in world["said"][-1][2], kind
 
 
 def test_a_step_can_become_a_task_without_telling_the_agent(world):
@@ -135,13 +131,9 @@ def test_the_list_route_carries_the_chats_plan(world):
     got = multi_api.get("worklist", {"session": [world["s"]["id"]]}, CHAT)[0]["plan"]
     assert len(got["steps"]) == 3 and got["source"] == "tool"
     assert multi_api.post("worklist/plan/skip", {"session_id": world["s"]["id"], "step": "s3"}, 999)[1] == 400
-
-
-def test_the_panel_cant_clear_plans(world):
     from bridge import mystical_dir
-    cp.tool(world["s"], {"action": "set", "steps": STEPS})
     with pytest.raises(ValueError):
-        mystical_dir.delete(world["root"], "plans")
+        mystical_dir.delete(world["root"], "plans")      # the panel can't clear plans
 
 
 class Job:
@@ -152,16 +144,12 @@ class Job:
         self.events.append(ev)
 
 
-def test_a_first_plan_is_one_line_with_its_steps(world):
+def test_a_first_plan_is_one_line_with_its_steps_and_each_change_says_what_happened(world):
     job = Job()
     cp.tool(world["s"], {"action": "set", "steps": STEPS}, job)
     ev = job.events[0]
     assert ev["type"] == "plan" and ev["first"] and ev["total"] == 3 and ev["done"] == 1
     assert ev["steps"] == ["Read the code", "Build it", "Test it"] and ev["changes"] == []
-
-
-def test_each_change_says_what_happened(world):
-    cp.tool(world["s"], {"action": "set", "steps": STEPS})
     job = Job()
     cp.tool(world["s"], {"action": "set", "steps": [
         {"title": "Read the code", "status": "completed"},
@@ -175,7 +163,7 @@ def test_each_change_says_what_happened(world):
     assert job.events[0]["done"] == 2 and job.events[0]["total"] == 3
 
 
-def test_sub_steps_and_descriptions(world):
+def test_sub_steps_descriptions_starting_skipping_and_reopening(world):
     cp.tool(world["s"], {"action": "set", "steps": STEPS})
     job = Job()
     cp.tool(world["s"], {"action": "update", "id": "s2", "substeps": [{"title": "Branch", "status": "completed"}, {"title": "Merge", "status": "completed"}]}, job)
@@ -183,10 +171,6 @@ def test_sub_steps_and_descriptions(world):
     cp.tool(world["s"], {"action": "update", "id": "s3", "note": "only a note"}, job)
     kinds = [(c["kind"], c.get("done"), c.get("of")) for e in job.events for c in e["changes"]]
     assert kinds == [("substeps", 2, 2), ("edited", None, None)], "a note alone isn't worth a line"
-
-
-def test_starting_skipping_and_reopening(world):
-    cp.tool(world["s"], {"action": "set", "steps": STEPS})
     job = Job()
     for status in ("in_progress", "skipped", "pending"):
         cp.tool(world["s"], {"action": "update", "id": "s3", "status": status}, job)
@@ -223,11 +207,3 @@ def test_the_plan_line_waits_for_its_tool_to_finish(world):
     acp.after_tool = None
     cp.tool(world["s"], {"action": "update", "id": "s3", "status": "completed"}, acp)
     assert acp.events[0]["type"] == "plan", "an agent with no tool results to wait on gets it at once"
-
-
-def test_a_step_keeps_the_id_its_agent_gave_it(world):
-    cp.tool(world["s"], {"action": "set", "steps": [{"id": "triage", "title": "Triage"}, {"id": "resolve", "title": "Resolve"},
-                                                    {"id": "triage", "title": "Again"}, {"title": "Untitled id"}, {"id": "s3", "title": "Mine"}]})
-    assert [s["id"] for s in plan(world)["steps"]] == ["triage", "resolve", "s1", "s2", "s3"]
-    cp.tool(world["s"], {"action": "update", "id": "resolve", "status": "completed"})
-    assert plan(world)["steps"][1]["status"] == "completed"

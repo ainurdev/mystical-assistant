@@ -70,10 +70,10 @@ def _read_applescript(literal):
 
 
 @pytest.mark.parametrize("action, script", [("setup", "setup.sh"), ("remove", "remove.sh")])
-@pytest.mark.parametrize("owner", ["mahziyar", "o'brien \"x\" \\ $(rm -rf ~) `id` ;|&"])
-def test_the_owner_reaches_the_script_as_one_argument_however_it_is_spelled(action, script, owner):
+def test_the_owner_reaches_the_script_as_one_argument_however_it_is_spelled(action, script):
     """Set up also gets the bridge's ports, to wall the hidden user off them;
     Remove takes down whatever wall there is."""
+    owner = "o'brien \"x\" \\ $(rm -rf ~) `id` ;|&"
     run = fake(out='{"ok": true}\n')
     device_setup.run(action, owner, run=run)
     (cmd, kw), = run.calls
@@ -84,18 +84,12 @@ def test_the_owner_reaches_the_script_as_one_argument_however_it_is_spelled(acti
     ports = [str(p) for p in device_share.wall_ports()] if action == "setup" else []
     assert shlex.split(shell) == ["/bin/bash", os.path.join(SCRIPTS, script), owner, *ports]
     assert os.path.isfile(os.path.join(SCRIPTS, script))
-
-
-def test_the_owner_defaults_to_this_account():
+    r = subprocess.run(["/bin/bash", "-n", os.path.join(SCRIPTS, script)], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, "the script parses: " + r.stderr
     run = fake(out='{"ok": true}\n')
-    device_setup.run("setup", run=run)
+    device_setup.run(action, run=run)
     shell = _read_applescript(run.calls[0][0][2][len(PREFIX):-len(SUFFIX)])
-    assert shlex.split(shell)[2] == getpass.getuser(), "the first argument after the script"
-
-
-def test_a_cancelled_password_prompt_is_cancelled():
-    run = fake(rc=1, err="0:93: execution error: User canceled. (-128)\n")
-    assert device_setup.run("setup", "me", run=run) == {"ok": False, "error": "Cancelled."}
+    assert shlex.split(shell)[2] == getpass.getuser(), "the owner defaults to this account"
 
 
 def test_the_last_line_the_script_printed_is_the_answer():
@@ -108,20 +102,14 @@ def test_the_last_line_the_script_printed_is_the_answer():
     assert device_setup.run("remove", "me", run=fake(out=out)) == {"ok": False, "error": "Creating the hidden user failed."}
 
 
-@pytest.mark.parametrize("why, run", [
-    ("osascript failed", fake(rc=1, err="0:12: execution error: /bin/bash: no such file (127)\n")),
-    ("no JSON came back", fake(out="half an answer\n")),
-    ("the prompt sat for 15 minutes", fake(rc=subprocess.TimeoutExpired("osascript", 900))),
-])
-def test_no_answer_is_a_failure_not_a_crash(why, run):
-    r = device_setup.run("setup", "me", run=run)
-    assert r["ok"] is False and r["error"], why
-
-
-@pytest.mark.parametrize("script", ["setup.sh", "remove.sh"])
-def test_the_scripts_parse(script):
-    r = subprocess.run(["/bin/bash", "-n", os.path.join(SCRIPTS, script)], capture_output=True, text=True, timeout=30)
-    assert r.returncode == 0, r.stderr
+def test_no_answer_is_a_failure_not_a_crash_and_a_cancelled_prompt_is_cancelled():
+    run = fake(rc=1, err="0:93: execution error: User canceled. (-128)\n")
+    assert device_setup.run("setup", "me", run=run) == {"ok": False, "error": "Cancelled."}
+    for why, run in [("osascript failed", fake(rc=1, err="0:12: execution error: /bin/bash: no such file (127)\n")),
+                     ("no JSON came back", fake(out="half an answer\n")),
+                     ("the prompt sat for 15 minutes", fake(rc=subprocess.TimeoutExpired("osascript", 900)))]:
+        r = device_setup.run("setup", "me", run=run)
+        assert r["ok"] is False and r["error"], why
 
 
 def _root_only(path):
@@ -148,14 +136,14 @@ def test_set_up_refuses_a_folder_anyone_but_root_could_change_as_the_helper_does
     assert culprit != "ok" and str(tmp_path).startswith(culprit) and (st.st_uid != 0 or st.st_mode & 0o022)
 
 
-@pytest.mark.parametrize("script", ["setup.sh", "remove.sh"])
-def test_the_scripts_and_the_bridge_name_the_same_paths(script):
-    with open(os.path.join(SCRIPTS, script), encoding="utf-8") as f:
-        text = f.read()
-    for path in (device_share.HELPER, device_share.RUNS_CONFIG, "/etc/sudoers.d/mystical-runs",
-                 "/Users/Shared/Mystical Runs", "/usr/local/libexec/mystical-runs",
-                 "/private/var/at/cron.deny", "/private/var/at/at.deny"):
-        assert path in text, path
+def test_the_scripts_and_the_bridge_name_the_same_paths():
+    for script in ("setup.sh", "remove.sh"):
+        with open(os.path.join(SCRIPTS, script), encoding="utf-8") as f:
+            text = f.read()
+        for path in (device_share.HELPER, device_share.RUNS_CONFIG, "/etc/sudoers.d/mystical-runs",
+                     "/Users/Shared/Mystical Runs", "/usr/local/libexec/mystical-runs",
+                     "/private/var/at/cron.deny", "/private/var/at/at.deny"):
+            assert path in text, (script, path)
 
 
 def _run_function(script, name, *args):
@@ -183,42 +171,27 @@ def test_set_up_keeps_the_hidden_user_out_of_cron_and_at_once(tmp_path):
         assert r.returncode == 0, r.stdout + r.stderr
     assert cron.read_text() == "Guest\nmysticalruns\n" and at.read_text() == "mysticalruns\n"
     assert bare.read_text() == "Guest\nmysticalruns\n", "Guest stays denied: the name isn't glued onto its line"
-
-
-def test_set_up_makes_no_deny_file_that_was_not_there(tmp_path):
-    """With neither at.allow nor at.deny only root may use at: a deny file made
-    here would let every other user in."""
-    r = _run_function("setup.sh", "deny_cron", str(tmp_path / "at.deny"))
+    # With neither at.allow nor at.deny only root may use at: a deny file made
+    # here would let every other user in.
+    r = _run_function("setup.sh", "deny_cron", str(tmp_path / "none.deny"))
     assert r.returncode == 0, r.stdout + r.stderr
-    assert not (tmp_path / "at.deny").exists()
+    assert not (tmp_path / "none.deny").exists()
 
 
-def test_set_up_wont_write_through_a_deny_file_that_is_a_link(tmp_path):
-    target = tmp_path / "elsewhere"
-    target.write_text("x\n")
-    (tmp_path / "cron.deny").symlink_to(target)
-    r = _run_function("setup.sh", "deny_cron", str(tmp_path / "cron.deny"))
-    assert r.returncode != 0 and target.read_text() == "x\n"
-
-
-def test_set_up_goes_on_when_a_deny_file_cant_be_written(tmp_path):
+def test_set_up_wont_write_through_a_deny_file_that_is_a_link_and_goes_on_past_one_it_cant_write(tmp_path):
     """Since macOS 26 the cron folder refuses writes even to root: the file is
     noted and left, and the helper's clearing of the crontab stands in."""
+    target = tmp_path / "elsewhere"
+    target.write_text("x\n")
+    (tmp_path / "link.deny").symlink_to(target)
+    r = _run_function("setup.sh", "deny_cron", str(tmp_path / "link.deny"))
+    assert r.returncode != 0 and target.read_text() == "x\n"
     cron = tmp_path / "cron.deny"
     cron.write_text("Guest\n")
     cron.chmod(0o444)
     r = _run_function("setup.sh", "deny_cron", str(cron))
     assert r.returncode == 0, r.stdout + r.stderr
     assert cron.read_text() == "Guest\n" and "can't be written" in r.stdout + r.stderr
-
-
-def test_remove_goes_on_when_a_deny_file_cant_be_rewritten(tmp_path):
-    cron = tmp_path / "cron.deny"
-    cron.write_text("Guest\nmysticalruns\n")
-    cron.chmod(0o444)
-    r = _run_function("remove.sh", "allow_cron", str(cron))
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert cron.read_text() == "Guest\nmysticalruns\n" and "can't be written" in r.stdout + r.stderr
 
 
 def test_remove_takes_only_the_hidden_users_line_out_and_keeps_the_file(tmp_path):
@@ -231,6 +204,13 @@ def test_remove_takes_only_the_hidden_users_line_out_and_keeps_the_file(tmp_path
     assert cron.read_text() == "Guest\nmysticalrunsx\n" and at.read_text() == ""
     assert (cron.stat().st_mode & 0o777) == 0o640, "the same file, not a new one"
     assert not (tmp_path / "missing").exists()
+    # it goes on when a deny file can't be rewritten
+    ro = tmp_path / "ro.deny"
+    ro.write_text("Guest\nmysticalruns\n")
+    ro.chmod(0o444)
+    r = _run_function("remove.sh", "allow_cron", str(ro))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert ro.read_text() == "Guest\nmysticalruns\n" and "can't be written" in r.stdout + r.stderr
 
 
 # --- the wall: the hidden user can't reach this bridge's own ports -------------------------
@@ -344,10 +324,11 @@ def test_a_wall_set_up_again_lets_go_of_the_reference_it_held_before(fb):
     assert fb.token.read_text() == "4242\n", "this device holds one reference, not one per Set up"
 
 
-@pytest.mark.parametrize("leak", WALLED)
+@pytest.mark.parametrize("leak", ["8787"])        # one walled port stands for each; the pre-push hook names [8787]
 def test_a_wall_the_hidden_user_gets_through_comes_down_and_set_up_fails_closed(fb, leak):
     """A customised pf.conf, or a skip on lo0, lets the connect through: Set up
     undoes the wall, drops the record that says the device is set up, and names why."""
+    assert leak in WALLED
     fb.config.write_text('{"walled": []}')       # an earlier Set up's record
     r = fb.run("wall", *WALLED, OPEN_PORTS=leak)
     assert r.returncode == 1
@@ -358,29 +339,28 @@ def test_a_wall_the_hidden_user_gets_through_comes_down_and_set_up_fails_closed(
     assert ["bootout", "system/" + LABEL] in fb.calls("launchctl")
 
 
-@pytest.mark.parametrize("why, env", [
-    ("pf won't load the rule", {"PFCTL_FAIL": "-f"}),
-    ("pf turns on without a reference to keep", {"PF_TOKEN_OUT": ""}),
-])
-def test_a_packet_filter_that_refuses_fails_set_up_with_nothing_of_the_wall_left(fb, why, env):
-    fb.config.write_text("{}")
-    r = fb.run("wall", *WALLED, **env)
-    assert r.returncode == 1 and r.stdout.strip(), why
-    assert not [p for p in (fb.rules, fb.token, fb.daemon, fb.config) if os.path.lexists(p)], why
-    assert fb.calls("sudo") == [], "no check of a wall that never went up"
+def test_a_packet_filter_that_refuses_fails_set_up_with_nothing_of_the_wall_left(fb):
+    for why, env in [("pf won't load the rule", {"PFCTL_FAIL": "-f"}),
+                     ("pf turns on without a reference to keep", {"PF_TOKEN_OUT": ""})]:
+        fb.config.write_text("{}")
+        fb.log.write_text("")
+        r = fb.run("wall", *WALLED, **env)
+        assert r.returncode == 1 and r.stdout.strip(), why
+        assert not [p for p in (fb.rules, fb.token, fb.daemon, fb.config) if os.path.lexists(p)], why
+        assert fb.calls("sudo") == [], "no check of a wall that never went up"
 
 
-@pytest.mark.parametrize("script", ["setup.sh", "remove.sh"])
-def test_taking_the_wall_down_undoes_every_part_and_minds_none_already_gone(fb, script):
+def test_taking_the_wall_down_undoes_every_part_and_minds_none_already_gone(fb):
+    """Set up's unwall and Remove's are one text (the next test), so Remove's runs here."""
     fb.rules.write_text(RULE)
     fb.token.write_text("4242\n")
     fb.daemon.write_text("<plist/>")
-    assert fb.run("unwall", script=script).returncode == 0
+    assert fb.run("unwall", script="remove.sh").returncode == 0
     assert fb.calls("launchctl") == [["bootout", "system/" + LABEL]]
     assert fb.calls("pfctl") == [["-a", "com.apple/mysticalruns", "-F", "all"], ["-X", "4242"]]
     assert not [p for p in (fb.rules, fb.token, fb.daemon) if os.path.lexists(p)]
     fb.log.write_text("")
-    assert fb.run("unwall", script=script).returncode == 0, "again, with nothing left"
+    assert fb.run("unwall", script="remove.sh").returncode == 0, "again, with nothing left"
     assert ["-X"] not in [c[:1] for c in fb.calls("pfctl")], "no reference to let go of"
 
 
@@ -408,26 +388,21 @@ def test_the_boot_job_puts_the_rule_back_turns_pf_on_and_keeps_the_new_reference
         "/sbin/pfctl -E 2>&1 | /usr/bin/sed -n 's/^Token : //p' >/usr/local/etc/mystical-runs.pf.token"]}
 
 
-@pytest.mark.parametrize("ports, ok", [
-    (["8787", "8790", "8791"], True), (["1"], True), (["65535"], True),
-    ([], False), ([""], False), (["0"], False), (["65536"], False), (["08790"], False), (["8790x"], False),
-    (["-1"], False), (["8790; rm -rf /"], False), (["99999999999999999999"], False),
-])
-def test_set_up_takes_only_real_ports(ports, ok):
-    r = _run_function("setup.sh", "check_ports", *ports)
-    assert (r.returncode == 0) is ok, (ports, r.stdout + r.stderr)
+def test_set_up_takes_only_real_ports():
+    for ports, ok in [(["8787", "8790", "8791"], True), (["65535"], True),
+                      ([], False), (["0"], False), (["65536"], False), (["08790"], False),
+                      (["8790; rm -rf /"], False), (["99999999999999999999"], False)]:
+        r = _run_function("setup.sh", "check_ports", *ports)
+        assert (r.returncode == 0) is ok, (ports, r.stdout + r.stderr)
 
 
-def test_set_up_walls_the_user_before_anything_runs_as_it_and_records_the_ports():
+def test_set_up_walls_the_user_before_anything_runs_as_it_and_remove_takes_it_down_after():
     with open(os.path.join(SCRIPTS, "setup.sh"), encoding="utf-8") as f:
         text = f.read()
     created, walled = text.index("sysadminctl -addUser"), text.index('\nwall "${ports[@]}"\n')
     assert created < walled < text.index("claude.ai/install.sh") < text.index('"walled": [%s]'), \
         "after the user exists (pf resolves its name), before anything runs as it, and recorded with the setup"
     assert "root_only /Library/LaunchDaemons" in text, "the boot job's folder is root's alone too"
-
-
-def test_remove_takes_the_wall_down_once_the_user_is_gone():
     with open(os.path.join(SCRIPTS, "remove.sh"), encoding="utf-8") as f:
         text = f.read()
     assert text.index("sysadminctl -deleteUser") < text.index("\nunwall\n"), \

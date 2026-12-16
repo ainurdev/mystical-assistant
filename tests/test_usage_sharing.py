@@ -35,23 +35,17 @@ def _call(method, path, body=None):
     return box
 
 
-def test_unasked_until_answered():
+def test_unasked_until_answered_then_kept_both_ways_and_only_a_real_yes_or_no_counts():
+    """Nothing but a bool switches it, so a confused client can't opt anyone in."""
     assert usagesharing.answer() is None
     assert _call("GET", "/local/usage-sharing") == {"obj": {"share": None}, "code": 200}
-
-
-def test_the_answer_is_kept_both_ways():
+    assert _call("POST", "/local/usage-sharing", {"share": "yes"})["code"] == 400
+    assert _call("POST", "/local/usage-sharing", {})["code"] == 400
+    assert usagesharing.answer() is None
     assert _call("POST", "/local/usage-sharing", {"share": True})["obj"] == {"share": True}
     assert usagesharing.answer() is True
     _call("POST", "/local/usage-sharing", {"share": False})
     assert _call("GET", "/local/usage-sharing")["obj"] == {"share": False}
-
-
-def test_only_a_real_yes_or_no_counts():
-    """Nothing but a bool switches it, so a confused client can't opt anyone in."""
-    assert _call("POST", "/local/usage-sharing", {"share": "yes"})["code"] == 400
-    assert _call("POST", "/local/usage-sharing", {})["code"] == 400
-    assert usagesharing.answer() is None
 
 
 def test_a_garbled_file_reads_as_unasked():

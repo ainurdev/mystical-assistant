@@ -114,6 +114,19 @@ def test_feed_converts_a_real_stream():
          "agent": {"type": "Explore", "title": "Find the app"}},
         {"type": "result", "result": "Booted it.", "cost": 0.25, "elapsed": 65, "is_error": False},
     ]
+    # tokens are redacted wherever the stream puts them
+    feed = device_view.Feed("/never-written")
+    evs = feed.events(_assistant({"type": "text", "text": "the token is sk-ant-abc123"},
+                                 {"type": "tool_use", "id": "toolu_1", "name": "Bash",
+                                  "input": {"command": "env CLAUDE_CODE_OAUTH_TOKEN=xyz make"}}), 100.0)
+    evs += feed.events(_user({"type": "tool_result", "tool_use_id": "toolu_1", "content": "sk-ant-oat01-xyz",
+                              "is_error": False}), 101.0)
+    evs += feed.events({"type": "result", "result": "done, sk-ant-zzz", "total_cost_usd": 0.1,
+                        "duration_ms": 1000, "is_error": False}, 102.0)
+    assert evs[0]["text"] == "the token is [redacted]"
+    assert evs[1]["summary"] == "env [redacted] make"
+    assert evs[2]["output"] == "[redacted]" and evs[3]["result"] == "done, [redacted]"
+    assert "sk-ant" not in json.dumps(evs)
 
 
 def test_feed_drops_session_ids(tmp_path, monkeypatch):
@@ -188,22 +201,7 @@ def test_feed_sanitises_ids_and_media(tmp_path, monkeypatch):
     assert named["name"] == "tool" and SAFE_ID.fullmatch(named["id"])
 
 
-def test_feed_redacts_tokens():
-    feed = device_view.Feed("/never-written")
-    evs = feed.events(_assistant({"type": "text", "text": "the token is sk-ant-abc123"},
-                                 {"type": "tool_use", "id": "toolu_1", "name": "Bash",
-                                  "input": {"command": "env CLAUDE_CODE_OAUTH_TOKEN=xyz make"}}), 100.0)
-    evs += feed.events(_user({"type": "tool_result", "tool_use_id": "toolu_1", "content": "sk-ant-oat01-xyz",
-                              "is_error": False}), 101.0)
-    evs += feed.events({"type": "result", "result": "done, sk-ant-zzz", "total_cost_usd": 0.1,
-                        "duration_ms": 1000, "is_error": False}, 102.0)
-    assert evs[0]["text"] == "the token is [redacted]"
-    assert evs[1]["summary"] == "env [redacted] make"
-    assert evs[2]["output"] == "[redacted]" and evs[3]["result"] == "done, [redacted]"
-    assert "sk-ant" not in json.dumps(evs)
-
-
-def test_display_text_swaps_the_report_for_its_summary():
+def test_display_text_swaps_the_report_for_its_summary_and_request_text_takes_the_verbatim_block():
     assert device_view.display_text('All good.\n{"summary": "Built and ran.", "screens": []}') == "All good.\nBuilt and ran."
     assert device_view.display_text('{"summary": "Only this."}') == "Only this."
     assert device_view.display_text('Said {"a": 1} midway.') == 'Said {"a": 1} midway.'      # not trailing
@@ -212,16 +210,13 @@ def test_display_text_swaps_the_report_for_its_summary():
     t0 = time.monotonic()
     assert device_view.display_text(hostile) == hostile
     assert time.monotonic() - t0 < 5
-
-
-def test_request_text_takes_the_verbatim_block():
     assert device_view.request_text(_claim()["prompt"]) == "Build and run the iOS app\nthen screenshot it"
     assert device_view.request_text(_claim("Check the menu\n---\nand the footer")["prompt"]) == \
         "Check the menu\n---\nand the footer"                 # a "---" line of the asker's stays theirs
     assert device_view.request_text("Just run it.") == "Just run it."
 
 
-def test_open_makes_a_read_only_session():
+def test_open_makes_a_read_only_session(monkeypatch):
     rid = _rid()
     run = device_view.Run.open("prod", rid, _claim("Build and run the iOS app\nthen screenshot it sk-ant-oops"))
     s = store.get_session(run.sid)
@@ -237,6 +232,14 @@ def test_open_makes_a_read_only_session():
     assert "NEVERSTORED" not in json.dumps(store.transcript(run.sid), default=str)
     assert device_view.running_session() == run.sid
     assert run.sid in store.running_session_ids(CHAT)          # the dashboard polls it as working
+    run.close("done", {})
+
+    # It survives a prune that fails: last week's views can go at the next run; this run's view can't wait.
+    def boom(*a, **k):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(device_view, "prune", boom)
+    run = device_view.Run.open("prod", _rid(), _claim())
+    assert device_view.running_session() == run.sid
     run.close("done", {})
 
 
@@ -319,6 +322,17 @@ def test_close_marks_the_turn_and_outcome(tmp_path):
     assert [x["status"] for x in t["turns"]] == ["done"]
     assert [e.get("text") for e in t["events"]] == ["Built it."]
     assert store.parse_device(t["session"]["device"])["outcome"] == "done"
+    # screens and a divider land in the steps
+    run = device_view.Run.open("prod", _rid(), _claim())
+    run.divider("Mystical restarted 17:31 · this run kept going")
+    run.screens([("1.png", PNG), ("notes.txt", b"not a picture"), ("2.png", PNG)])
+    divider, tool, done = _events(run.sid)
+    assert (divider["type"], divider["text"]) == ("divider", "Mystical restarted 17:31 · this run kept going")
+    assert (tool["type"], done["type"], done["id"]) == ("tool", "tool_done", tool["id"])
+    assert tool["summary"] == "1.png, 2.png"
+    up = os.path.join(config.UPLOAD_DIR, run.tid)
+    assert done["images"] == [os.path.join(up, "dr-1.png"), os.path.join(up, "dr-2.png")]
+    run.close("done", {})
 
 
 def test_a_close_that_fails_still_ends_the_run_going_now(monkeypatch):
@@ -335,19 +349,6 @@ def test_a_close_that_fails_still_ends_the_run_going_now(monkeypatch):
     assert device_view.running_session() is None
     monkeypatch.setattr(store, "finish_turn", finish)
     run.close("done", {})                                 # no running turn left in the suite's store
-
-
-def test_screens_and_divider_land_in_the_steps():
-    run = device_view.Run.open("prod", _rid(), _claim())
-    run.divider("Mystical restarted 17:31 · this run kept going")
-    run.screens([("1.png", PNG), ("notes.txt", b"not a picture"), ("2.png", PNG)])
-    divider, tool, done = _events(run.sid)
-    assert (divider["type"], divider["text"]) == ("divider", "Mystical restarted 17:31 · this run kept going")
-    assert (tool["type"], done["type"], done["id"]) == ("tool", "tool_done", tool["id"])
-    assert tool["summary"] == "1.png, 2.png"
-    up = os.path.join(config.UPLOAD_DIR, run.tid)
-    assert done["images"] == [os.path.join(up, "dr-1.png"), os.path.join(up, "dr-2.png")]
-    run.close("done", {})
 
 
 def _ordinary():
@@ -404,13 +405,9 @@ def test_orphans_closes_running_turns_not_kept():
         _untouched(old, busy)
     finally:
         store.finish_turn(busy, "done", None, 0)
-
-
-def test_orphans_ends_only_a_run_whose_own_turn_still_runs():
-    """A finished run whose session holds some other running turn (an owner's
-    refused one a restart cut short) is no orphan: every boot would otherwise
-    turn its done into failed."""
-    device_view.orphans(set())                            # whatever earlier tests left going
+    # A finished run whose session holds some other running turn (an owner's
+    # refused one a restart cut short) is no orphan: every boot would otherwise
+    # turn its done into failed.
     done = device_view.Run.open("prod", _rid(), _claim())
     done.close("done", {})
     store.start_turn(done.sid, "stray-" + done.sid, "keep going", None)
@@ -420,16 +417,6 @@ def test_orphans_ends_only_a_run_whose_own_turn_still_runs():
         assert store.parse_device(store.get_session(done.sid)["device"])["outcome"] == "done"
     finally:
         store.finish_turn("stray-" + done.sid, "error", None, 0)
-
-
-def test_open_survives_a_prune_that_fails(monkeypatch):
-    """Last week's views can go at the next run; this run's view can't wait."""
-    def boom(*a, **k):
-        raise RuntimeError("database is locked")
-    monkeypatch.setattr(device_view, "prune", boom)
-    run = device_view.Run.open("prod", _rid(), _claim())
-    assert device_view.running_session() == run.sid
-    run.close("done", {})
 
 
 def test_a_device_run_is_never_a_projects_latest_session():

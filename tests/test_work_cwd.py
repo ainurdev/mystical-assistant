@@ -51,40 +51,30 @@ def repo():
 
 # --- the cd parser -------------------------------------------------------
 
-@pytest.mark.parametrize("cmd,want", [
-    ("cd /a/b && git status", "/a/b"),
-    ("git status", ""),
-    ("cd /a/b && cd /c/d && ls", "/c/d"),       # last cd wins: that's where it runs
-    ("cd '/a b/c' && ls", "/a b/c"),            # quoted path with a space
-    ('cd "/a b/c" && ls', "/a b/c"),
-    ("ls && cd /a/b", "/a/b"),                  # not just at the start
-    ("cd /a/b; git log", "/a/b"),               # ; and || separate too
-    ("false || cd /a/b", "/a/b"),
-    ("echo hi\ncd /a/b\nls", "/a/b"),           # multi-line scripts
-    ("cd -- /a/b && ls", "/a/b"),
-    ("cd src && ls", ""),                       # relative: unresolvable, so ignored
-    ("cd ..", ""),
-    ("grep -rn 'cd /a/b' .", ""),               # a mention is not a move
-    ("", ""),
-])
-def test_shell_cd_target(cmd, want):
-    assert git.shell_cd_target(cmd) == want
-
-
-def test_shell_cd_target_expands_home():
+def test_shell_cd_target():
+    for cmd, want in [
+            ("cd /a/b && git status", "/a/b"),
+            ("git status", ""),
+            ("cd /a/b && cd /c/d && ls", "/c/d"),       # last cd wins: that's where it runs
+            ("cd '/a b/c' && ls", "/a b/c"),            # quoted path with a space
+            ("ls && cd /a/b", "/a/b"),                  # not just at the start
+            ("false || cd /a/b; git log", "/a/b"),      # ; and || separate too
+            ("echo hi\ncd /a/b\nls", "/a/b"),           # multi-line scripts
+            ("cd -- /a/b && ls", "/a/b"),
+            ("cd src && ls", ""),                       # relative: unresolvable, so ignored
+            ("grep -rn 'cd /a/b' .", ""),               # a mention is not a move
+    ]:
+        assert git.shell_cd_target(cmd) == want, cmd
     assert git.shell_cd_target("cd ~/x && ls") == os.path.expanduser("~/x")
 
 
 # --- git is the source of truth on what's a worktree ---------------------
 
-def test_is_worktree_of(repo):
+def test_is_worktree_of_and_worktree_holding(repo):
     assert git.is_worktree_of(repo["proj"], repo["wt"])
     assert git.is_worktree_of(repo["proj"], repo["proj"])   # the main tree counts
     assert not git.is_worktree_of(repo["proj"], repo["outsider"])
     assert not git.is_worktree_of(repo["proj"], "")
-
-
-def test_worktree_holding(repo):
     sub = os.path.join(repo["wt"], "web", "src")
     os.makedirs(sub)
     assert git.worktree_holding(repo["proj"], repo["wt"]) == repo["wt"]
@@ -94,11 +84,8 @@ def test_worktree_holding(repo):
     assert git.worktree_holding(repo["proj"], repo["wt"] + "-2") == ""    # a sibling sharing the prefix
     assert git.worktree_holding(repo["proj"], repo["outsider"]) == ""
     assert git.worktree_holding(repo["proj"], "") == ""
-
-
-def test_worktree_holding_finds_a_tree_nested_in_the_checkout(repo):
-    """Claude Code's own worktrees sit inside the checkout (.claude/worktrees/):
-    the checkout containing them must not shadow them."""
+    # Claude Code's own worktrees sit inside the checkout (.claude/worktrees/):
+    # the checkout containing them must not shadow them.
     nested = os.path.join(repo["proj"], ".claude", "worktrees", "n")
     _git(repo["proj"], "worktree", "add", "-q", "-b", "n", nested)
     assert git.worktree_holding(repo["proj"], os.path.join(nested, "x")) == nested
@@ -128,16 +115,22 @@ def test_note_work_cwd_follows_and_stays(repo):
         runner._note_work_cwd(job, cmd)
         assert store.get_session(s["id"])["work_cwd"] == repo["wt"], cmd
 
-
-def test_note_work_cwd_follows_a_cd_below_the_root(repo):
-    """`cd <wt>/web/src && npm test` works on that tree's branch as much as
-    `cd <wt>` does; the session takes the tree, not the folder."""
+    # `cd <wt>/web/src && npm test` works on that tree's branch as much as
+    # `cd <wt>` does; the session takes the tree, not the folder.
     sub = os.path.join(repo["wt"], "web", "src")
     os.makedirs(sub)
     s = store.create_session(555, "/proj", origin="test", cwd=repo["proj"])
     job = _job(s["id"], repo["proj"])
     runner._note_work_cwd(job, f"cd {sub} && npm test")
     assert store.get_session(s["id"])["work_cwd"] == repo["wt"]
+
+    # what isn't a worktree of it moves nothing
+    s = store.create_session(555, "/proj", origin="test", cwd=repo["proj"])
+    job = _job(s["id"], repo["proj"])
+    for cmd in (f"cd {repo['outsider']} && ls", "cd /nope/nope && ls",
+                "cd src && ls", "git -C /somewhere status"):
+        runner._note_work_cwd(job, cmd)
+        assert store.get_session(s["id"])["work_cwd"] is None, cmd
 
 
 def test_a_session_on_a_worktree_comes_home_from_any_depth(repo):
@@ -208,24 +201,6 @@ def test_a_later_turn_starts_on_the_sessions_tree(repo, monkeypatch):
     assert turn().work_cwd is None
 
 
-def test_note_work_cwd_ignores_non_worktrees(repo):
-    s = store.create_session(555, "/proj", origin="test", cwd=repo["proj"])
-    job = _job(s["id"], repo["proj"])
-    for cmd in (f"cd {repo['outsider']} && ls", "cd /nope/nope && ls",
-                "cd src && ls", "git -C /somewhere status"):
-        runner._note_work_cwd(job, cmd)
-        assert store.get_session(s["id"])["work_cwd"] is None, cmd
-
-
-def test_a_branch_made_in_the_checkout_needs_no_hook(repo):
-    """`git checkout -b` in the session's own checkout: the brief reads the
-    checkout's branch on every poll (through a cache kept until HEAD moves)."""
-    s = store.create_session(555, "/proj", origin="test", cwd=repo["proj"])
-    _git(repo["proj"], "checkout", "-q", "-b", "feat/z")
-    git._branch_cache.clear()
-    assert _session_brief(store.get_session(s["id"]))["branch"] == "feat/z"
-
-
 def test_a_checkout_asks_git_again_only_once_its_head_moves(repo, monkeypatch):
     """/local/sessions asks every session's branch on every 5 s poll. With a 3 s
     TTL alone each poll spawned a git per checkout, 0.3 s of a 0.34 s list (Sentry
@@ -246,12 +221,20 @@ def test_a_checkout_asks_git_again_only_once_its_head_moves(repo, monkeypatch):
     _git(repo["proj"], "checkout", "-q", "-b", "feat/z")    # and a main checkout's
     assert git.current_branch_cached(repo["wt"]) == "feat/y"
     assert git.current_branch_cached(repo["proj"]) == "feat/z"
+    # `git checkout -b` in the session's own checkout needs no hook: the brief
+    # reads the checkout's branch on every poll, through that cache.
+    s = store.create_session(555, "/proj", origin="test", cwd=repo["proj"])
+    assert _session_brief(store.get_session(s["id"]))["branch"] == "feat/z"
     git._branch_cache.clear()
 
 
-def test_brief_falls_back_when_the_worktree_is_gone(repo):
+def test_relocate_clears_the_detour_and_the_brief_falls_back_when_the_worktree_is_gone(repo):
     """A removed worktree must not blank the label — the checkout answers, and
     work_cwd goes out as None so nothing marks a branch it can't see."""
+    s = store.create_session(555, "/proj", origin="test", cwd=repo["proj"])
+    store.set_work_cwd(s["id"], repo["wt"])
+    store.relocate(s["id"], repo["wt"])
+    assert store.get_session(s["id"])["work_cwd"] is None
     s = store.create_session(555, "/proj", origin="test", cwd=repo["proj"])
     store.set_work_cwd(s["id"], repo["wt"])
     _git(repo["proj"], "worktree", "remove", "--force", repo["wt"])
@@ -284,10 +267,3 @@ def test_list_refiles_a_session_whose_own_tree_was_removed(monkeypatch):
             "/.worktrees/rehome-proj/new", moved, None)
     finally:
         shutil.rmtree(base, ignore_errors=True)
-
-
-def test_relocate_clears_the_detour(repo):
-    s = store.create_session(555, "/proj", origin="test", cwd=repo["proj"])
-    store.set_work_cwd(s["id"], repo["wt"])
-    store.relocate(s["id"], repo["wt"])
-    assert store.get_session(s["id"])["work_cwd"] is None

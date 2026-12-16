@@ -42,9 +42,14 @@ def _default_entry() -> dict:
     return usage._entry(usage.CREDENTIALS_FILE)
 
 
-def test_success_normalizes_and_caches():
+def test_success_normalizes_and_caches_and_never_touches_the_token():
+    """The CLI reads the plan and renews its own token: an idle login whose
+    access token lapsed still gets a number, and the bridge never holds one."""
     restore, calls = _stub(PAYLOAD)
     try:
+        def boom(_path):
+            raise AssertionError("the meter read a token")
+        usage._token = boom
         first = usage.get_usage()
         assert first["available"] is True
         assert first["five_hour"]["percent"] == 7
@@ -72,7 +77,7 @@ def test_scoped_limit_keeps_its_model():
         restore()
 
 
-def test_failure_serves_last_good():
+def test_failure_serves_last_good_and_is_not_retried_on_every_call():
     restore, calls = _stub(PAYLOAD, None)
     try:
         good = usage.get_usage()
@@ -80,23 +85,6 @@ def test_failure_serves_last_good():
         again = usage.get_usage()              # a failed read doesn't blank the meter
         assert again["five_hour"] == good["five_hour"] and again["seven_day"] == good["seven_day"]
         assert calls[0] == 2
-    finally:
-        restore()
-
-
-def test_failure_without_history_is_unavailable():
-    restore, _ = _stub(None)
-    try:
-        assert usage.get_usage() == {"available": False}
-    finally:
-        restore()
-
-
-def test_failed_fetch_is_not_retried_on_every_call():
-    restore, calls = _stub(PAYLOAD, None)
-    try:
-        usage.get_usage()
-        _default_entry()["ts"] = time.time() - usage.CACHE_TTL - 1
         for _ in range(4):
             usage.get_usage()
         assert calls[0] == 2                   # one failure, then backed off
@@ -104,12 +92,12 @@ def test_failed_fetch_is_not_retried_on_every_call():
         restore()
 
 
-def test_empty_meter_retries_sooner_than_a_stale_one():
+def test_failure_without_history_is_unavailable_and_retries_sooner_than_a_stale_one():
     restore, _ = _stub(None)
     try:
         now = time.time()
-        usage.get_usage()                      # nothing cached → RETRY_TTL
-        assert _default_entry()["next_try"] - now < usage.CACHE_TTL
+        assert usage.get_usage() == {"available": False}
+        assert _default_entry()["next_try"] - now < usage.CACHE_TTL     # nothing cached → RETRY_TTL
     finally:
         restore()
 
@@ -120,20 +108,6 @@ def test_last_good_expires():
         usage.get_usage()
         _default_entry()["ts"] = time.time() - usage.STALE_MAX - 1
         assert usage.get_usage() == {"available": False}
-    finally:
-        restore()
-
-
-def test_reading_never_touches_the_token():
-    """The CLI reads the plan and renews its own token: an idle login whose
-    access token lapsed still gets a number, and the bridge never holds one."""
-    restore, calls = _stub(PAYLOAD)
-    try:
-        def boom(_path):
-            raise AssertionError("the meter read a token")
-        usage._token = boom
-        assert usage.get_usage()["five_hour"]["percent"] == 7
-        assert calls[0] == 1
     finally:
         restore()
 
@@ -169,10 +143,6 @@ def test_fetch_asks_claude_for_get_usage_on_that_login():
         assert seen[1][1]["env"]["CLAUDE_CONFIG_DIR"] == "/tmp/profiles/2"
     finally:
         usage.subprocess.run = saved
-
-
-def test_fetch_without_plan_limits_is_none():
-    saved = usage.subprocess.run
     no = {"type": "control_response", "response": {"subtype": "success", "request_id": "usage",
           "response": {"rate_limits_available": False, "rate_limits": None}}}
     usage.subprocess.run = _fake_run([no], [])
@@ -196,24 +166,15 @@ def test_a_turns_rate_limit_event_is_a_live_reading():
 
 
 def test_a_newer_read_outranks_the_events_word():
-    restore, _ = _stub(PAYLOAD, PAYLOAD)
+    restore, calls = _stub(PAYLOAD, PAYLOAD)
     try:
         usage.get_usage()                              # a read, then a turn's event
         usage.note_event(None, {"status": "allowed_warning", "unifiedWindows": {
             "five_hour": {"utilization": 0.95, "status": "allowed_warning"}}})
         m = usage.get_usage()
         assert m["status"] == "allowed_warning" and m["five_hour"]["percent"] == 95
-        m = usage.get_usage(max_age=0)                 # a fresh read lands after it
+        m = usage.get_usage(max_age=0)                 # a fresh read lands after it: max_age=0 reads now
         assert m["status"] is None and m["five_hour"]["percent"] == 7 and m["live"] is True
-    finally:
-        restore()
-
-
-def test_max_age_zero_reads_now():
-    restore, calls = _stub(PAYLOAD, PAYLOAD)
-    try:
-        usage.get_usage()
-        usage.get_usage(max_age=0)
         assert calls[0] == 2
     finally:
         restore()
@@ -273,9 +234,7 @@ def test_two_accounts_do_not_share_a_cache():
         assert len(calls) == 2                                  # one fetch each
     finally:
         restore()
-
-
-def test_one_accounts_failure_does_not_blank_another():
+    # one account's failure does not blank another
     a, b = "/tmp/acct-c.json", "/tmp/acct-d.json"
     restore, _ = _stub_paths({
         a: {"five_hour": {"utilization": 11, "resets_at": None},
@@ -306,7 +265,7 @@ def test_pace_projects_the_hours_rate_to_the_limit():
     assert datetime.fromisoformat(out).timestamp() == 11_200 + 100 * 60
 
 
-def test_no_pace_when_it_refills_first_or_there_is_too_little_to_tell():
+def test_no_pace_when_it_refills_first_or_there_is_too_little_to_tell_and_old_readings_go():
     e = {}
     _read(e, 10_000, 40)
     _read(e, 10_300, 41)
@@ -317,9 +276,7 @@ def test_no_pace_when_it_refills_first_or_there_is_too_little_to_tell():
     _read(flat, 10_000, 40)
     _read(flat, 11_200, 40)
     assert usage._pace(flat["hist"], 11_200) is None    # not climbing
-
-
-def test_pace_forgets_another_window_and_the_hour_before():
+    # pace forgets another window and the hour before
     e = {}
     _read(e, 10_000, 90, refill=10_500)                  # the window before
     _read(e, 11_000, 5)                                  # it rolled: 90 is gone

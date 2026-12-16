@@ -15,53 +15,26 @@ os.environ.setdefault("BRIDGE_DB", os.path.join(tempfile.mkdtemp(), "t.db"))
 from bridge import github as gh  # noqa: E402
 
 
-def test_parse_https_git():
-    assert gh._parse_slug("https://github.com/owner/repo.git") == "owner/repo"
-
-
-def test_parse_https_plain():
-    assert gh._parse_slug("https://github.com/owner/repo") == "owner/repo"
-
-
-def test_parse_ssh():
-    assert gh._parse_slug("git@github.com:owner/repo.git") == "owner/repo"
-
-
-def test_parse_trailing_slash():
-    assert gh._parse_slug("https://github.com/owner/repo/") == "owner/repo"
-
-
-def test_parse_uppercase_host():
-    assert gh._parse_slug("https://GitHub.com/owner/repo.git") == "owner/repo"
-
-
-def test_parse_dotted_repo():
+def test_parse_slug():
+    for url in ("https://github.com/owner/repo.git", "https://github.com/owner/repo",
+                "git@github.com:owner/repo.git", "https://github.com/owner/repo/",
+                "https://GitHub.com/owner/repo.git"):
+        assert gh._parse_slug(url) == "owner/repo", url
     assert gh._parse_slug("https://github.com/owner/repo.io") == "owner/repo.io"
+    for url in ("https://gitlab.com/owner/repo.git", "git@bitbucket.org:owner/repo.git",
+                "", "not a url", "https://github.com/owner"):
+        assert gh._parse_slug(url) is None, url
 
 
-def test_parse_non_github():
-    assert gh._parse_slug("https://gitlab.com/owner/repo.git") is None
-    assert gh._parse_slug("git@bitbucket.org:owner/repo.git") is None
-
-
-def test_parse_garbage():
-    assert gh._parse_slug("") is None
-    assert gh._parse_slug("not a url") is None
-    assert gh._parse_slug("https://github.com/owner") is None
-
-
-def test_remote_slug_from_repo():
-    d = tempfile.mkdtemp()
-    subprocess.run(["git", "init", "-q", d], check=True)
-    subprocess.run(["git", "-C", d, "remote", "add", "origin",
-                    "https://github.com/acme/widget.git"], check=True)
-    assert gh.remote_slug(d) == "acme/widget"
-
-
-def test_remote_slug_none():
+def test_remote_slug_and_origin_slug_with_and_without_a_remote():
     d = tempfile.mkdtemp()
     subprocess.run(["git", "init", "-q", d], check=True)
     assert gh.remote_slug(d) is None
+    assert gh.origin_slug(d) is None
+    assert gh.origin_slug(os.path.join(d, "nope")) is None
+    subprocess.run(["git", "-C", d, "remote", "add", "origin",
+                    "https://github.com/acme/widget.git"], check=True)
+    assert gh.remote_slug(d) == "acme/widget"
 
 
 def test_remote_slugs_reads_every_fetch_remote():
@@ -91,13 +64,6 @@ def test_origin_slug_reads_config():
     subprocess.run(["git", "-C", d, "remote", "set-url", "--push", "origin",
                     "git@github.com:acme/pushmirror.git"], check=True)
     assert gh.origin_slug(d) == "acme/widget" == gh.remote_slug(d)
-
-
-def test_origin_slug_no_remote():
-    d = tempfile.mkdtemp()
-    subprocess.run(["git", "init", "-q", d], check=True)
-    assert gh.origin_slug(d) is None
-    assert gh.origin_slug(os.path.join(d, "nope")) is None
 
 
 if __name__ == "__main__":

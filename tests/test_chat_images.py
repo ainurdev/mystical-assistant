@@ -3,6 +3,7 @@ what the file route will and won't serve, and what the agent is told."""
 import base64
 import json
 import os
+import shutil
 import subprocess
 import time
 
@@ -26,8 +27,10 @@ def isolated(monkeypatch, tmp_path):
     experimental.set_enabled(True)
 
 
-def _repo(tmp_path):
-    r = tmp_path / "proj"
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    """A one-commit checkout, built once for the module; `repo` copies it."""
+    r = tmp_path_factory.mktemp("chat-images-template") / "proj"
     r.mkdir()
     subprocess.run(["git", "init", "-q", str(r)], check=True)
     subprocess.run(["git", "-C", str(r), "config", "user.email", "t@t"], check=True)
@@ -38,18 +41,22 @@ def _repo(tmp_path):
     return r
 
 
+@pytest.fixture
+def repo(template, tmp_path):
+    r = tmp_path / "proj"
+    shutil.copytree(template, r, symlinks=True)
+    subprocess.run(["git", "-C", str(r), "update-index", "-q", "--refresh"], check=False)
+    return r
+
+
 def test_attachment_is_the_default_and_the_switch_persists():
     assert chat_images.mode() == "attachment"
     assert multi_api.get("chat-images", {}, CHAT)[0]["mode"] == "attachment"
     assert multi_api.post("chat-images", {"mode": "inline"}, CHAT)[0]["mode"] == "inline"
     assert chat_images.mode() == "inline"
     assert multi_api.post("chat-images", {"mode": "nope"}, CHAT)[1] == 400
-
-
-def test_shown_pictures_default_to_the_chat_and_the_choice_sits_beside_send_images():
-    """SYSTEM ▸ IMAGES ▸ Pictures it shows you: in the chat, or the WORK gallery only."""
+    # SYSTEM ▸ IMAGES ▸ Pictures it shows you: in the chat, or the WORK gallery only.
     assert multi_api.get("chat-images", {}, CHAT)[0]["shown"] == "chat"
-    assert multi_api.post("chat-images", {"mode": "inline"}, CHAT)[0]["shown"] == "chat"
     got = multi_api.post("chat-images", {"shown": "gallery"}, CHAT)[0]
     assert got == {"mode": "inline", "shown": "gallery"}          # one choice keeps the other
     assert multi_api.get("chat-images", {}, CHAT)[0] == {"mode": "inline", "shown": "gallery"}
@@ -61,8 +68,8 @@ def test_shown_pictures_default_to_the_chat_and_the_choice_sits_beside_send_imag
     assert multi_api.get("chat-images", {}, CHAT)[0]["shown"] == "chat"
 
 
-def test_upload_saves_a_timestamped_file_in_the_project_and_stays_out_of_git(tmp_path):
-    r = _repo(tmp_path)
+def test_upload_saves_a_timestamped_file_in_the_project_and_stays_out_of_git(repo):
+    r = repo
     s = store.create_session(CHAT, "/proj", cwd=str(r))
     out, code = multi_api.post("chat-images/upload", {"session_id": s["id"], "data": URL}, CHAT)
     assert code == 200, out
@@ -71,44 +78,26 @@ def test_upload_saves_a_timestamped_file_in_the_project_and_stays_out_of_git(tmp
     assert (r / out["path"]).read_bytes() == PNG
     st = subprocess.run(["git", "-C", str(r), "status", "--short"], capture_output=True, text=True).stdout
     assert st == ""
-
-
-def test_two_in_one_second_get_their_own_names(tmp_path):
-    r = _repo(tmp_path)
     a = chat_images.save_data_url(URL, str(r))
     b = chat_images.save_data_url(URL, str(r))
-    assert a != b
-
-
-def test_a_new_chat_saves_by_its_project(tmp_path):
-    r = _repo(tmp_path)
+    assert a != b, "two in one second get their own names"
+    # a new chat saves by its project
     out, code = multi_api.post("chat-images/upload", {"project": "/proj", "data": URL}, CHAT)
     assert code == 200 and (r / out["path"]).exists()
     assert multi_api.post("chat-images/upload", {"project": "/../..", "data": URL}, CHAT)[1] == 400
 
 
-@pytest.mark.parametrize("bad", ["hello", "data:text/html;base64,PGI+", "data:image/svg+xml;base64,PHN2Zz4="])
-def test_only_images_go_in(tmp_path, bad):
-    with pytest.raises(ValueError):
-        chat_images.save_data_url(bad, str(tmp_path))
-
-
-def test_too_big_is_refused(tmp_path, monkeypatch):
+def test_only_images_go_in_and_too_big_is_refused(tmp_path, monkeypatch):
+    for bad in ["hello", "data:text/html;base64,PGI+", "data:image/svg+xml;base64,PHN2Zz4="]:
+        with pytest.raises(ValueError):
+            chat_images.save_data_url(bad, str(tmp_path))
     monkeypatch.setattr(config, "UPLOAD_MAX_MB", 0)
     with pytest.raises(ValueError, match="over"):
         chat_images.save_data_url(URL, str(tmp_path))
 
 
-def test_a_worktree_saves_in_the_main_checkout(tmp_path):
-    r = _repo(tmp_path)
-    wt = tmp_path / "wt"
-    subprocess.run(["git", "-C", str(r), "worktree", "add", "-q", "-b", "x", str(wt)], check=True)
-    assert chat_images.root_of(str(wt)) == os.path.realpath(r)
-    assert chat_images.root_of(str(r)) == os.path.realpath(r)
-
-
-def test_the_file_route_serves_images_and_nothing_else(tmp_path):
-    r = _repo(tmp_path)
+def test_the_file_route_serves_images_and_nothing_else(repo, tmp_path):
+    r = repo
     rel = chat_images.save_data_url(URL, str(r))
     s = store.create_session(CHAT, "/proj", cwd=str(r))
     got = multi_api.image_file({"path": [rel], "session": [s["id"]]}, CHAT)
@@ -122,18 +111,13 @@ def test_the_file_route_serves_images_and_nothing_else(tmp_path):
                 "https://x/y.png", "~/x.png", "nope.png"):
         assert multi_api.image_file({"path": [bad], "session": [s["id"]]}, CHAT) is None, bad
     assert multi_api.image_file({"path": [rel], "session": ["not-mine"]}, CHAT) is None
+    theirs = store.create_session(999, "/proj", cwd=str(r))
+    assert multi_api.image_file({"path": [rel], "session": [theirs["id"]]}, CHAT) is None, "someone else's session"
     outside.unlink()
 
 
-def test_someone_elses_session_doesnt_resolve(tmp_path):
-    r = _repo(tmp_path)
-    rel = chat_images.save_data_url(URL, str(r))
-    s = store.create_session(999, "/proj", cwd=str(r))
-    assert multi_api.image_file({"path": [rel], "session": [s["id"]]}, CHAT) is None
-
-
-def test_the_agent_is_told_the_real_path_and_the_text_stays(tmp_path):
-    r = _repo(tmp_path)
+def test_the_agent_is_told_the_real_path_and_the_text_stays(repo, tmp_path):
+    r = repo
     rel = chat_images.save_data_url(URL, str(r))
     text = f"look at this ![image]({rel}) and ![x](https://e.com/a.png) and ![gone](nope.png)"
     n = chat_images.note(text, str(r))
@@ -143,14 +127,18 @@ def test_the_agent_is_told_the_real_path_and_the_text_stays(tmp_path):
     wt = tmp_path / "wt"
     subprocess.run(["git", "-C", str(r), "worktree", "add", "-q", "-b", "y", str(wt)], check=True)
     assert str(os.path.realpath(r / rel)) in chat_images.note(text, str(wt))
+    assert chat_images.root_of(str(wt)) == os.path.realpath(r), "a worktree saves in the main checkout"
+    assert chat_images.root_of(str(r)) == os.path.realpath(r)
 
 
 def test_an_image_quoted_as_code_isnt_one():
     assert chat_images.embeds("see `![a](x.png)` and ```\n![b](y.png)\n``` and ![c](z.png)") == ["z.png"]
+    from bridge import storage
+    assert "images" in storage.KEEP, "storage never offers images for deleting"
 
 
-def test_telegram_photos_go_in_the_text_when_inline(tmp_path):
-    r = _repo(tmp_path)
+def test_telegram_photos_go_in_the_text_when_inline(repo, tmp_path):
+    r = repo
     up = tmp_path / "up"
     up.mkdir()
     (up / "p.jpg").write_bytes(PNG)
@@ -163,14 +151,9 @@ def test_telegram_photos_go_in_the_text_when_inline(tmp_path):
     assert not (up / "p.jpg").exists()
 
 
-def test_storage_never_offers_images_for_deleting():
-    from bridge import storage
-    assert "images" in storage.KEEP
-
-
-def test_a_team_share_carries_images_and_drops_the_address(tmp_path):
+def test_a_team_share_carries_images_and_drops_the_address(repo):
     import gzip
-    r = _repo(tmp_path)
+    r = repo
     rel = chat_images.save_data_url(URL, str(r))
     s = store.create_session(CHAT, "/proj", cwd=str(r))
     store.start_turn(s["id"], f"t{time.time_ns()}", f"before ![image]({rel}) after", [])
@@ -184,7 +167,7 @@ def test_a_team_share_carries_images_and_drops_the_address(tmp_path):
     assert doc["turns"][0]["attachments"] and packed["pictures"]
 
 
-def test_a_turn_starts_with_the_note_in_front_of_the_prompt(tmp_path, monkeypatch):
+def test_a_turn_starts_with_the_note_in_front_of_the_prompt(repo, monkeypatch):
     seen = {}
     monkeypatch.setattr(runner, "_run_streaming", lambda job, *a, **k: seen.update(prefix=job.prefix))
     monkeypatch.setattr(runner, "_register", lambda job: None)
@@ -194,19 +177,21 @@ def test_a_turn_starts_with_the_note_in_front_of_the_prompt(tmp_path, monkeypatc
     monkeypatch.setattr(titler, "kick", lambda *a, **k: None)
     monkeypatch.setattr(learn, "kick", lambda *a, **k: None)
     monkeypatch.setattr(runner, "_ensure_journal_thread", lambda: None)
-    r = _repo(tmp_path)
+    r = repo
     rel = chat_images.save_data_url(URL, str(r))
     s = store.create_session(CHAT, "/proj", cwd=str(r))
     runner.start_streaming_job(CHAT, f"![image]({rel})", [], project=str(r), session_id=s["id"])
-    time.sleep(0.2)
+    end = time.monotonic() + 5
+    while "prefix" not in seen and time.monotonic() < end:
+        time.sleep(0.01)
     assert "open them before responding" in seen["prefix"]
     # The stored prompt stays what was typed.
     assert store.turns_of(s["id"])[-1]["prompt"] == f"![image]({rel})"
 
 
-def test_off_with_the_experimental_switch(tmp_path):
+def test_off_with_the_experimental_switch(repo):
     """Images in the chat are experimental: off, it's attachments, and nothing is reachable."""
-    r = _repo(tmp_path)
+    r = repo
     rel = chat_images.save_data_url(URL, str(r))
     chat_images.set_mode("inline")
     s = store.create_session(CHAT, "/proj", cwd=str(r))
@@ -223,7 +208,7 @@ def test_off_with_the_experimental_switch(tmp_path):
     assert chat_images.mode() == "inline"       # the choice waits for it
 
 
-def test_an_image_in_a_questions_answer_reaches_the_model_by_its_real_path(tmp_path):
+def test_an_image_in_a_questions_answer_reaches_the_model_by_its_real_path(repo):
     """Pasted while answering a question (In the chat), the image's markdown is in the answer's
     note: the tool result names where it really is, as a prompt's note does."""
     class _Stdin(list):
@@ -239,7 +224,7 @@ def test_an_image_in_a_questions_answer_reaches_the_model_by_its_real_path(tmp_p
         def poll(self):
             return None
 
-    r = _repo(tmp_path)
+    r = repo
     rel = chat_images.save_data_url(URL, str(r))
     job = runner.Job("ci-answer", CHAT)
     job.cwd, job.proc = str(r), _Proc()

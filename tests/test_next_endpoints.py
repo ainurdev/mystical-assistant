@@ -34,36 +34,38 @@ def _isolate(tmp_path, monkeypatch):
 
 # --- AI switches -------------------------------------------------------------
 
-def test_get_lists_every_feature_with_its_state():
+def test_ai_switches_list_flip_and_refuse_an_unknown_feature():
     h, box = _handler()
     h._get_api("/local/aifeatures", {})
     keys = [f["key"] for f in box["obj"]["features"]]
     assert keys == [f["key"] for f in aifeatures.FEATURES]
     assert all("cost" in f and "hint" in f for f in box["obj"]["features"])
-
-
-def test_post_flips_a_switch_and_answers_with_the_new_state():
-    h, box = _handler()
+    # a POST flips a switch and answers with the new state
     h._post_api("/local/aifeatures", {"key": "nextup", "enabled": True})
     assert box["obj"]["ok"] is True
     assert aifeatures.enabled("nextup") is True
     on = [f for f in box["obj"]["features"] if f["key"] == "nextup"][0]
     assert on["enabled"] is True
-
-
-def test_post_rejects_an_unknown_feature():
-    h, box = _handler()
     h._post_api("/local/aifeatures", {"key": "teleportation", "enabled": True})
     assert box["code"] == 400 and "error" in box["obj"]
 
 
 # --- board -------------------------------------------------------------------
 
-def test_get_serves_the_cache_and_spawns_nothing(monkeypatch):
+def test_get_serves_the_cache_spawns_nothing_and_passes_its_scope_through(monkeypatch):
     monkeypatch.setattr(nextup, "refresh", lambda chat: pytest.fail("GET refreshed"))
     h, box = _handler()
     h._get_api("/local/next", {})
     assert box["obj"]["items"] == [] and box["obj"]["enabled"] is False
+    h._get_api("/local/next", {"kind": ["haruspicy"]})
+    assert box["code"] == 400, "an unknown kind"
+    seen = {}
+    monkeypatch.setattr(nextup, "board",
+                        lambda chat, project=None, kind="next":
+                        seen.update(project=project, kind=kind) or {"items": []})
+    h._get_api("/local/next", {"project": ["/x"], "kind": ["review"]})
+    assert seen == {"project": "/x", "kind": "review"}, "project and kind pass through"
+    assert box["code"] == 200
 
 
 def test_post_kicks_off_a_refresh_without_blocking(monkeypatch):
@@ -81,24 +83,7 @@ def test_post_kicks_off_a_refresh_without_blocking(monkeypatch):
 
 # --- scoped board ------------------------------------------------------------
 
-def test_get_passes_project_and_kind_through(monkeypatch):
-    seen = {}
-    monkeypatch.setattr(nextup, "board",
-                        lambda chat, project=None, kind="next":
-                        seen.update(project=project, kind=kind) or {"items": []})
-    h, box = _handler()
-    h._get_api("/local/next", {"project": ["/x"], "kind": ["review"]})
-    assert seen == {"project": "/x", "kind": "review"}
-    assert box["code"] == 200
-
-
-def test_get_rejects_an_unknown_kind():
-    h, box = _handler()
-    h._get_api("/local/next", {"kind": ["haruspicy"]})
-    assert box["code"] == 400
-
-
-def test_post_refreshes_the_named_scope(monkeypatch):
+def test_post_refreshes_the_named_scope_and_refuses_an_unknown_kind(monkeypatch):
     seen = {}
     monkeypatch.setattr(nextup, "refresh",
                         lambda chat, project=None, kind="next":
@@ -110,12 +95,8 @@ def test_post_refreshes_the_named_scope(monkeypatch):
     h._post_api("/local/next", {"project": "/x", "kind": "polish"})
     assert seen == {"project": "/x", "kind": "polish"}
     assert box["obj"]["ok"] is True
-
-
-def test_post_rejects_an_unknown_kind():
-    h, box = _handler()
     h._post_api("/local/next", {"kind": "haruspicy"})
-    assert box["code"] == 400
+    assert box["code"] == 400, "an unknown kind"
 
 
 def test_dismiss_forwards_the_id_and_answers_with_the_board(monkeypatch):
@@ -125,9 +106,5 @@ def test_dismiss_forwards_the_id_and_answers_with_the_board(monkeypatch):
     h._post_api("/local/next/dismiss", {"id": "abc-next-0", "project": "/x"})
     assert seen == ["abc-next-0"]
     assert box["obj"]["ok"] is True
-
-
-def test_dismiss_without_an_id_is_a_400():
-    h, box = _handler()
     h._post_api("/local/next/dismiss", {})
-    assert box["code"] == 400
+    assert box["code"] == 400, "without an id"

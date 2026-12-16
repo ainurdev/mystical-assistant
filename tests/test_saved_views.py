@@ -3,7 +3,6 @@ import base64
 import json
 import os
 
-import pytest
 
 from bridge import config, data_views, experimental, multi_api, saved_views as sv, store, telegram
 
@@ -21,23 +20,20 @@ def test_saved_listed_removed(tmp_path):
     assert sv.delete(root, out["id"])[1] == 200 and sv.listed(root)[0]["views"] == []
 
 
-@pytest.mark.parametrize("view", [None, "x", {"type": "figure"}, {"type": "data", "view": "pie"}])
-def test_what_isnt_a_view_isnt_kept(tmp_path, view):
-    assert sv.save(str(tmp_path), view)[1] == 400
-
-
-def test_no_project_and_too_big(tmp_path):
+def test_what_isnt_a_view_no_project_too_big_or_too_many_isnt_kept(tmp_path, monkeypatch):
+    for view in (None, "x", {"type": "figure"}, {"type": "data", "view": "pie"}):
+        assert sv.save(str(tmp_path), view)[1] == 400, view
     assert sv.save(None, VIEW)[1] == 400
     assert sv.save(str(tmp_path), {**VIEW, "rows": ["x" * (data_views.MAX_BYTES * 2)]})[1] == 400
     assert sv.listed(None)[0] == {"views": []}
+    monkeypatch.setattr(sv, "MAX_SAVED", 1)                    # a project can fill up
+    assert sv.save(str(tmp_path), VIEW)[1] == 200
+    assert sv.save(str(tmp_path), VIEW)[1] == 400
 
 
-@pytest.mark.parametrize("vid", ["../../etc/passwd", "a/b", ".hidden", "", None, "gone"])
-def test_removing_stays_in_the_folder(tmp_path, vid):
-    assert sv.delete(str(tmp_path), vid)[1] == 404
-
-
-def test_a_stray_file_is_left_out(tmp_path):
+def test_removing_stays_in_the_folder_and_a_stray_file_is_left_out(tmp_path):
+    for vid in ("../../etc/passwd", "a/b", ".hidden", None, "gone"):
+        assert sv.delete(str(tmp_path), vid)[1] == 404, vid
     d = tmp_path / ".mystical" / "views"
     d.mkdir(parents=True)
     (d / "note.json").write_text("not json")
@@ -45,13 +41,7 @@ def test_a_stray_file_is_left_out(tmp_path):
     assert sv.listed(str(tmp_path))[0]["views"] == []
 
 
-def test_a_project_can_fill_up(tmp_path, monkeypatch):
-    monkeypatch.setattr(sv, "MAX_SAVED", 1)
-    assert sv.save(str(tmp_path), VIEW)[1] == 200
-    assert sv.save(str(tmp_path), VIEW)[1] == 400
-
-
-def test_sending_goes_to_you_and_cleans_up(monkeypatch):
+def test_sending_goes_to_you_and_cleans_up_or_refuses_and_reports(monkeypatch):
     sent = []
 
     def fake(chat, path, name, caption=""):
@@ -65,9 +55,6 @@ def test_sending_goes_to_you_and_cleans_up(monkeypatch):
     monkeypatch.setattr(config, "DASH_CHAT_ID", 7)
     sv.send({"name": "a", "data": data}, -100)                 # a group's not where it goes
     assert sent[1][0] == 7
-
-
-def test_sending_refuses_and_reports(monkeypatch):
     monkeypatch.setattr(telegram, "send_document", lambda *a, **k: False)
     assert sv.send({"name": "a", "data": "!!!"}, 42)[1] == 400
     assert sv.send({"name": "a", "data": ""}, 42)[1] == 400

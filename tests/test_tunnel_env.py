@@ -42,6 +42,10 @@ def test_quick_tunnel_child_env_has_no_tunnel_vars(monkeypatch):
     assert env is not None, "quick tunnel inherited the bridge env verbatim"
     assert not [k for k in env if k.startswith("TUNNEL_")], \
         f"TUNNEL_* leaked to the tunnel client: {[k for k in env if k.startswith('TUNNEL_')]}"
+    # the scrub keeps the rest of the environment: the client still needs a working one
+    monkeypatch.setenv("PATH", "/usr/bin")
+    env = tunnel._cf_env()
+    assert "TUNNEL_ID" not in env and env["PATH"] == "/usr/bin"
 
 
 def test_named_tunnel_child_env_has_no_tunnel_vars(monkeypatch, tmp_path):
@@ -55,14 +59,6 @@ def test_named_tunnel_child_env_has_no_tunnel_vars(monkeypatch, tmp_path):
     tunnel._spawn_named(8080)
 
     assert not [k for k in seen["env"] if k.startswith("TUNNEL_")]
-
-
-def test_scrub_keeps_the_rest_of_the_environment(monkeypatch):
-    monkeypatch.setenv("TUNNEL_ID", "abc")
-    monkeypatch.setenv("PATH", "/usr/bin")
-    env = tunnel._cf_env()
-    assert "TUNNEL_ID" not in env
-    assert env["PATH"] == "/usr/bin"   # the client still needs a working env
 
 
 if __name__ == "__main__":

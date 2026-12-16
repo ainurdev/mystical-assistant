@@ -25,16 +25,13 @@ def _turn(session_id: str, prompt: str) -> None:
     time.sleep(0.002)  # started is a float clock; keep the order unambiguous
 
 
-def test_prompt_history_spans_sessions_newest_first():
+def test_prompt_history_spans_sessions_newest_first_dedupes_and_honours_limit():
     a = store.create_session(1, "/p")
     b = store.create_session(1, "/q")
     _turn(a["id"], "first prompt")
     _turn(b["id"], "second prompt")
     got = store.prompt_history()
     assert got[:2] == ["second prompt", "first prompt"], got
-
-
-def test_prompt_history_dedupes_and_skips_blanks():
     s = store.create_session(1, "/dedupe")
     _turn(s["id"], "run the tests")
     _turn(s["id"], "   ")
@@ -44,12 +41,6 @@ def test_prompt_history_dedupes_and_skips_blanks():
     assert "   " not in got
     # The repeat is recent news: it sorts by the latest use, not the first.
     assert got[0] == "run the tests", got
-
-
-def test_prompt_history_honours_limit():
-    s = store.create_session(1, "/limit")
-    for i in range(5):
-        _turn(s["id"], f"prompt {i}")
     assert len(store.prompt_history(limit=3)) == 3
 
 
@@ -62,12 +53,9 @@ def test_venv_dir_finds_dot_venv_then_venv():
     os.makedirs(os.path.join(d, ".venv", "bin"))
     open(os.path.join(d, ".venv", "bin", "python"), "w").close()
     assert terminals.venv_dir(d) == ".venv"
-
-
-def test_venv_dir_ignores_a_directory_with_no_interpreter():
     d = tempfile.mkdtemp()
     os.makedirs(os.path.join(d, ".venv", "bin"))
-    assert terminals.venv_dir(d) == ""
+    assert terminals.venv_dir(d) == "", "a directory with no interpreter isn't one"
 
 
 if __name__ == "__main__":

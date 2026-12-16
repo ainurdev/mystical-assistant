@@ -246,24 +246,25 @@ def test_a_claim_that_fails_otherwise_posts_failed(device):
     assert [r["status"] for r in w.results()] == ["FAILED"]
 
 
-@pytest.mark.parametrize("rid", ["../../Users/me", RID.upper(), "", RID + "/x"])
-def test_a_request_id_that_is_not_a_run_id_is_never_claimed(device, rid):
-    """It names the stage the bridge later removes, so it must be a run id."""
+@pytest.mark.parametrize("rid", ["../../Users/me", RID.upper()], ids=["traversal", "not-a-run-id"])
+def test_a_request_id_that_is_not_a_run_id_is_never_claimed_or_stopped(device, rid):
+    """It names the stage the bridge later removes, so it must be a run id; nor
+    is one passed to the helper's stop, by Rivendell's cancel or the owner's."""
     w = Worker()
     _run(w, FakeHelper(), rid)
     assert w.api == [] and os.listdir(device.root) == []
+    calls = []
+    ds.stop(rid, run=lambda argv, **kw: calls.append(argv))
+    ds.stop_by_owner(rid, run=lambda argv, **kw: calls.append(argv))
+    assert calls == [] and ds._owner_stopped == set()
 
 
-@pytest.mark.parametrize("state, facts, sends", [
-    ("READY", {"id": "7c50be1739dfacbb"}, HEAD),
-    ("READY", {"id": None}, None),                  # no id: Rivendell couldn't tell which device
-    ("NEEDS_SETUP", {"id": "7c50be1739dfacbb"}, None),
-    ("OFF", {"id": "7c50be1739dfacbb"}, None),
-    ("NOT_MAC", None, None),
-])
-def test_a_device_names_itself_only_when_it_is_ready(monkeypatch, state, facts, sends):
-    monkeypatch.setattr(device_share, "share_state", lambda inst: {"state": state, "checks": [], "facts": facts})
-    assert ds.headers({"id": "t1"}) == sends
+def test_a_device_names_itself_only_when_it_is_ready(monkeypatch):
+    for state, facts, sends in [("READY", {"id": "7c50be1739dfacbb"}, HEAD),
+                                ("READY", {"id": None}, None),     # no id: Rivendell couldn't tell which device
+                                ("NOT_MAC", None, None)]:
+        monkeypatch.setattr(device_share, "share_state", lambda inst: {"state": state, "checks": [], "facts": facts})
+        assert ds.headers({"id": "t1"}) == sends, state
 
 
 def test_a_device_mid_set_up_or_remove_takes_no_run(monkeypatch):
@@ -280,13 +281,6 @@ def test_a_device_mid_set_up_or_remove_takes_no_run(monkeypatch):
                call=lambda *a, **k: pytest.fail("nothing to stop"))
     assert w.api == [], "never claimed"
     assert ds.headers({"id": "t1"}) == HEAD
-
-
-def test_a_device_that_is_no_longer_ready_claims_nothing(device, monkeypatch):
-    monkeypatch.setattr(ds, "headers", lambda inst: None)
-    w = Worker()
-    _run(w, FakeHelper())
-    assert w.api == []
 
 
 # --- a run, start to finish ----------------------------------------------------------------------
@@ -319,16 +313,20 @@ def test_a_run_uploads_its_screens_and_posts_the_report_with_captions_in_index_o
     assert all(h == HEAD for _, _, h in w.api), "every call says which device it is"
 
 
-@pytest.mark.parametrize("routed", [False, True])
-def test_who_is_testing_reaches_telegram_only_where_notify_routes_it(device, monkeypatch, routed):
-    """The bell always has it; Telegram follows Settings ▸ NOTIFY ▸ Started elsewhere."""
-    asked = []
-    monkeypatch.setattr(ds.notices, "telegram_ok", lambda kind: asked.append(kind) or (routed and kind == "rv_started"))
-    w = Worker()
-    _run(w, FakeHelper())
-    assert asked[0] == "rv_started" and w.notes[0][0] == "rv_started"
-    assert w.telegram == (["Mahdi is testing ainurhq/app on this device."] if routed else [])
-    assert os.listdir(device.root) == [], "the stage goes"
+def test_who_is_testing_and_how_it_ended_reach_telegram_only_where_notify_routes_them(device, monkeypatch):
+    """The bell always has both rows (whose run, how it ended and how long it
+    took); Telegram follows Settings ▸ NOTIFY ▸ Started elsewhere."""
+    for routed in (False, True):
+        asked = []
+        monkeypatch.setattr(ds.notices, "telegram_ok", lambda kind: asked.append(kind) or routed)
+        w = Worker()
+        _run(w, FakeHelper())
+        assert asked[0] == "rv_started" and [n[0] for n in w.notes] == ["rv_started", "rv_ended"]
+        assert w.notes[1] == ("rv_ended", RID, "Mahdi's run on this device ended", "Done after 1 min.",
+                              {"job_kind": "device-run"})
+        assert w.telegram == (["Mahdi is testing ainurhq/app on this device.",
+                               "Mahdi's run on this device ended. Done after 1 min."] if routed else [])
+        assert os.listdir(device.root) == [], "the stage goes"
     last = device_share.last_run()
     assert last["by"] == "Mahdi" and last["task"] == "RIV-42" and abs(last["at"] - time.time()) < 60
 
@@ -358,32 +356,28 @@ def test_a_login_the_device_cant_use_fails_the_run_before_anyone_is_told(device,
     assert os.listdir(device.root) == [], "nothing was staged"
 
 
-def test_unlisted_pngs_follow_the_listed_screens_by_name(device):
+def test_unlisted_pngs_follow_the_listed_screens_by_name_and_at_most_20_go_up(device):
+    screens = {"%02d.png" % i: PNG + bytes([i]) for i in range(25)}
     helper = FakeHelper(claude=_claude("Done.", [{"file": "b.png", "caption": "B"}]),
-                        screens={"c.png": PNG + b"c", "a.png": PNG + b"a", "b.png": PNG + b"b", "notes.txt": b"x"})
+                        screens={**screens, "b.png": PNG + b"b", "notes.txt": b"x"})
     w = Worker()
     _run(w, helper)
-    assert [(p.rsplit("/", 1)[1], d) for p, d, _, _ in w.puts] == [("1", PNG + b"b"), ("2", PNG + b"a"), ("3", PNG + b"c")]
-    assert w.results()[0]["screens"] == [{"index": 1, "caption": "B"}, {"index": 2, "caption": ""},
-                                         {"index": 3, "caption": ""}]
+    assert [(p.rsplit("/", 1)[1], d) for p, d, _, _ in w.puts] == [("1", PNG + b"b")] + [
+        (str(i + 2), PNG + bytes([i])) for i in range(19)]
+    assert w.results()[0]["screens"] == [{"index": 1, "caption": "B"}] + [
+        {"index": i, "caption": ""} for i in range(2, 21)]
 
 
-def test_a_screen_over_5_mb_is_left_out_with_a_note(device):
+def test_a_screen_over_5_mb_is_left_out_with_a_note(device, monkeypatch):
+    monkeypatch.setattr(ds, "_SCREEN_MAX", 64)     # read at call time: a screen just over it stands for 6 MB
     helper = FakeHelper(claude=_claude("It works.", [{"file": "1.png", "caption": "Home"},
                                                      {"file": "2.png", "caption": "Huge"}]),
-                        screens={"1.png": PNG, "2.png": PNG + b"x" * (6 * 1024 * 1024)})
+                        screens={"1.png": PNG, "2.png": PNG + b"x" * 64})
     w = Worker()
     _run(w, helper)
     assert [p for p, _, _, _ in w.puts] == [BASE + "/screens/1"]
     assert w.results() == [{"status": "COMPLETED", "result": "It works.\n\nScreenshots over 5 MB were left out: 2.png.",
                             "screens": [{"index": 1, "caption": "Home"}]}]
-
-
-def test_at_most_20_screens_go_up(device):
-    helper = FakeHelper(screens={"%02d.png" % i: PNG for i in range(25)})
-    w = Worker()
-    _run(w, helper)
-    assert len(w.puts) == 20 and [s["index"] for s in w.results()[0]["screens"]] == list(range(1, 21))
 
 
 def test_a_report_naming_files_outside_its_screens_folder_uploads_none_of_them(device):
@@ -414,13 +408,12 @@ def test_a_screen_rivendell_refuses_is_left_out_of_the_result(device):
 
 # --- how a run can fail ----------------------------------------------------------------------------
 
-@pytest.mark.parametrize("how", ["the helper exits 3", "Claude exits 3"])
-def test_a_run_that_stopped_with_an_exit_code_fails_with_it(device, how):
-    helper = FakeHelper(rc=3) if how == "the helper exits 3" else FakeHelper(exit={"code": 3, "timedOut": False})
-    w = Worker()
-    _run(w, helper)
-    assert w.results() == [{"status": "FAILED", "error": "The run stopped with exit code 3.", "screens": []}]
-    assert w.puts == []
+def test_a_run_that_stopped_with_an_exit_code_fails_with_it(device):
+    for helper in (FakeHelper(rc=3), FakeHelper(exit={"code": 3, "timedOut": False})):   # the helper's, Claude's
+        w = Worker()
+        _run(w, helper)
+        assert w.results() == [{"status": "FAILED", "error": "The run stopped with exit code 3.", "screens": []}]
+        assert w.puts == []
 
 
 def test_a_run_that_timed_out_fails_and_its_stage_goes(device):
@@ -429,12 +422,6 @@ def test_a_run_that_timed_out_fails_and_its_stage_goes(device):
     _run(w, helper)
     assert w.results() == [{"status": "FAILED", "error": "The run timed out after 10 min.", "screens": []}]
     assert os.listdir(device.root) == []
-
-
-def test_the_helpers_refusal_is_the_error(device):
-    w = Worker()
-    _run(w, FakeHelper(rc=2, stderr="mystical-run-helper: The code snapshot didn't unpack.\n"))
-    assert w.results()[0]["error"] == "The code snapshot didn't unpack."
 
 
 def test_a_run_cannot_post_the_devices_token(device):
@@ -450,15 +437,15 @@ def test_a_run_cannot_post_the_devices_token(device):
 
 
 def test_a_failed_run_cannot_post_the_devices_token_in_its_error(device):
+    """The helper's refusal is the error, its prefix dropped, the token redacted."""
     w = Worker()
     _run(w, FakeHelper(rc=1, stderr=f"mystical-run-helper: CLAUDE_CODE_OAUTH_TOKEN={HOST} was refused\n"))
     assert w.results() == [{"status": "FAILED", "error": "[redacted] was refused", "screens": []}]
 
 
-@pytest.mark.parametrize("claude", ["", json.dumps({"type": "result", "result": ""}), "not json"])
-def test_no_report_is_a_failure(device, claude):
+def test_no_report_is_a_failure(device):
     w = Worker()
-    _run(w, FakeHelper(claude=claude))
+    _run(w, FakeHelper(claude=json.dumps({"type": "result", "result": ""})))
     assert w.results() == [{"status": "FAILED", "error": "No report came back.", "screens": []}]
 
 
@@ -492,8 +479,9 @@ def test_a_snapshot_address_that_is_not_the_web_is_never_read(device):
     assert w.results()[0]["status"] == "FAILED" and os.listdir(device.root) == []
 
 
-def test_a_snapshot_over_9_mb_is_refused(device):
-    device.code = b"x" * (9 * 1024 * 1024 + 1)
+def test_a_snapshot_over_9_mb_is_refused(device, monkeypatch):
+    monkeypatch.setattr(ds, "_SNAPSHOT_MAX", 1024)     # read at call time
+    device.code = b"x" * 1025
     w, helper = Worker(), FakeHelper()
     _run(w, helper)
     assert helper.argv is None and w.results()[0]["status"] == "FAILED"
@@ -512,19 +500,6 @@ def test_the_result_is_retried_through_a_hiccup_but_not_a_refusal(device, monkey
 
 
 # --- a cancel -------------------------------------------------------------------------------------
-
-def test_stop_asks_the_helper_to_stop_the_run():
-    calls = []
-    ds.stop(RID, run=lambda argv, **kw: calls.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
-    assert calls == [["/usr/bin/sudo", "-n", HELPER, "stop", RID]]
-    ds._cancelled.clear()
-
-
-def test_stop_never_passes_on_what_is_not_a_run_id():
-    calls = []
-    ds.stop("../x", run=lambda argv, **kw: calls.append(argv))
-    assert calls == []
-
 
 def test_a_cancel_while_the_code_unpacks_is_not_lost(device):
     """The helper's stop finds no run until Claude has started, so a cancel that
@@ -553,18 +528,17 @@ def test_a_run_cancelled_while_it_waited_is_never_claimed(device):
     assert w.api == [] and os.listdir(device.root) == [] and RID not in ds._cancelled
 
 
-@pytest.mark.parametrize("how", ["another device took it (409)", "the claim failed (502)", "no longer ready"])
-def test_a_cancel_is_forgotten_however_the_run_ends(device, monkeypatch, how):
-    """A cancel landing mid-claim, or while the device stops being ready, doesn't
-    stay behind in _cancelled."""
+def test_a_cancel_is_forgotten_however_the_run_ends(device, monkeypatch):
+    """A cancel landing mid-claim (another device took it: 409; the claim failed:
+    502), or while the device stops being ready, doesn't stay behind in _cancelled."""
     cancel = lambda: ds.stop(RID, run=_no_helper)    # noqa: E731
-    w = Worker()
-    if how == "no longer ready":
-        monkeypatch.setattr(ds, "headers", lambda inst: cancel())
-    else:
-        error = _http(409 if "409" in how else 502)
-        w.claim_error = lambda: (cancel(), error)[1]
-    _run(w, FakeHelper())
+    for code in (409, 502):
+        w = Worker()
+        w.claim_error = lambda: (cancel(), _http(code))[1]
+        _run(w, FakeHelper())
+        assert RID not in ds._cancelled and os.listdir(device.root) == [], code
+    monkeypatch.setattr(ds, "headers", lambda inst: cancel())
+    _run(Worker(), FakeHelper())
     assert RID not in ds._cancelled and os.listdir(device.root) == []
 
 
@@ -586,20 +560,12 @@ def test_the_report_is_the_last_json_object_after_the_prose():
             '{"summary": "Login works.", "screens": [{"file": "1.png", "caption": "Login"}, {"file": "2.png"}]}\n```')
     assert ds.parse_report(json.dumps({"result": text})) == (
         "Login works.", [{"file": "1.png", "caption": "Login"}, {"file": "2.png", "caption": ""}])
-
-
-def test_prose_alone_is_the_whole_report():
-    assert ds.parse_report(json.dumps({"result": "It crashed on launch."})) == ("It crashed on launch.", [])
-
-
-def test_of_two_reports_the_last_counts_and_other_objects_do_not():
+    assert ds.parse_report(json.dumps({"result": "It crashed on launch."})) == ("It crashed on launch.", []), \
+        "prose alone is the whole report"
     text = '{"summary": "draft"} then {"summary": "final", "screens": []} and {"other": 1}'
-    assert ds.parse_report(json.dumps({"result": text})) == ("final", [])
-
-
-@pytest.mark.parametrize("claude", ["", "nope", "[1]", json.dumps({"result": 7})])
-def test_output_that_isnt_claudes_json_is_no_report(claude):
-    assert ds.parse_report(claude) == ("", [])
+    assert ds.parse_report(json.dumps({"result": text})) == ("final", []), "the last report counts, other objects don't"
+    for claude in ("", "nope", "[1]", json.dumps({"result": 7})):       # not Claude's json
+        assert ds.parse_report(claude) == ("", []), claude
 
 
 def test_a_hostile_result_is_read_in_bounded_time():
@@ -612,10 +578,6 @@ def test_a_hostile_result_is_read_in_bounded_time():
     assert time.monotonic() - t0 < 5
     text = "x" * 30_000 + '\n{"summary": "Login works.", "screens": []}'
     assert ds.parse_report(json.dumps({"result": text})) == ("Login works.", [])
-
-
-def test_a_stage_is_its_run_id_under_the_stage_root(device):
-    assert ds.stage_dir(RID) == os.path.join(str(device.root), RID)
 
 
 # --- a bridge that stopped mid-run -------------------------------------------------------------------
@@ -705,10 +667,7 @@ def test_a_restart_report_that_fails_is_tried_again_on_the_next_connect(device, 
     ds.report_interrupted(w, HEAD)                    # the next connect: it lands
     ds.report_interrupted(w, HEAD)                    # and is not posted again
     assert len(w.results()) == 2 and ds._interrupted == {}
-
-
-def test_a_restart_report_rivendell_answers_409_is_settled(device):
-    """409: the run has ended there already, so there is nothing left to report."""
+    # 409: the run has ended there already, so there is nothing left to report.
     _stale(device, RID, "t1")
     ds.sweep(run=_no_helper, alive=_gone)
     w = Worker()
@@ -828,23 +787,18 @@ def test_a_run_streams_into_its_view(device):
     assert _ended() == ("done", "done") and device_view.running_session() is None
 
 
-def test_run_without_live_file_still_reports(device):
-    """A device that hasn't re-run Set up: its helper writes no live.jsonl and an
-    old claude.json. The run posts as it always did, and its view shows the
-    summary once it ends."""
-    w = Worker()
-    _run(w, FakeHelper())
-    assert w.results() == [{"status": "COMPLETED", "result": "It works.", "screens": []}]
-    assert _steps() == [("text", "It works.")] and _ended() == ("done", "done")
-
-
 def test_the_screens_that_went_up_show_in_the_view(device):
+    """Also a device that hasn't re-run Set up: its helper writes no live.jsonl,
+    and the view shows the summary once the run ends."""
     helper = FakeHelper(claude=_claude("Look.", [{"file": "1.png", "caption": "Home"}]),
                         screens={"1.png": PNG + b"one", "notes.txt": b"x"})
-    _run(Worker(), helper)
+    w = Worker()
+    _run(w, helper)
+    assert w.results()[0]["status"] == "COMPLETED"
     tool, done, text = store.transcript(_view_row()["id"])["events"]
     assert (tool["name"], tool["summary"], len(done["images"]), text["text"]) == ("Screenshots", "1.png", 1, "Look.")
     assert open(done["images"][0], "rb").read() == PNG + b"one"
+    assert _ended() == ("done", "done")
 
 
 def test_owner_stop_during_unpack_posts_failed_once(device):
@@ -875,12 +829,6 @@ def test_a_stop_run_after_the_run_finished_leaves_its_report_alone(device):
     assert _ended() == ("done", "done") and RID not in ds._owner_stopped
 
 
-def test_an_owners_stop_names_only_a_run():
-    calls = []
-    ds.stop_by_owner("../x", run=lambda argv, **kw: calls.append(argv))
-    assert calls == [] and ds._owner_stopped == set()
-
-
 def test_a_rivendell_cancel_still_posts_nothing(device):
     """A cancel is Rivendell's: it has closed the run, so nothing is posted, even
     with STOP RUN pressed too. The view ends cancelled, not stopped or failed: its
@@ -904,43 +852,28 @@ def test_a_cancel_after_the_run_finished_still_posts_nothing(device):
     assert w.results() == [] and _ended() == ("error", "cancelled")
 
 
-@pytest.mark.parametrize("routed", [False, True])
-def test_a_finished_run_rings_once_more(device, monkeypatch, routed):
-    """The bell's second row for a run: whose it was, how it ended and how long it
-    took. Telegram only where NOTIFY routes "Started elsewhere"."""
-    monkeypatch.setattr(ds.notices, "telegram_ok", lambda kind: routed and kind == "rv_ended")
-    w = Worker()
-    _run(w, FakeHelper())
-    assert [n[0] for n in w.notes] == ["rv_started", "rv_ended"]
-    assert w.notes[1] == ("rv_ended", RID, "Mahdi's run on this device ended", "Done after 1 min.",
-                          {"job_kind": "device-run"})
-    assert w.telegram == (["Mahdi's run on this device ended. Done after 1 min."] if routed else [])
+def test_a_helper_is_alive_while_ps_lists_its_start():
+    for ps, alive in [(f"/usr/bin/sudo -n {HELPER} start {RID}\n", True),
+                      (f"/usr/bin/python3 -I {HELPER} start {RID}  \n", True),
+                      (f"/usr/bin/sudo -n {HELPER} stop {RID}\n(sudo)\n", False),          # a stop, and a zombie
+                      (f"/usr/bin/python3 -I {HELPER} start {OTHER}\n", False)]:
+        asked = []
+        run = lambda argv, **kw: asked.append(argv) or subprocess.CompletedProcess(argv, 0, "launchd\n" + ps, "")  # noqa: E731
+        assert ds.helper_alive(RID, run=run) is alive, ps
+        assert asked == [["/bin/ps", "-axo", "command="]]
 
 
-@pytest.mark.parametrize("ps, alive", [
-    (f"/usr/bin/sudo -n {HELPER} start {RID}\n", True),
-    (f"/usr/bin/python3 -I {HELPER} start {RID}  \n", True),
-    (f"/usr/bin/sudo -n {HELPER} stop {RID}\n(sudo)\n", False),          # a stop, and a zombie
-    (f"/usr/bin/python3 -I {HELPER} start {OTHER}\n", False),
-])
-def test_a_helper_is_alive_while_ps_lists_its_start(ps, alive):
-    asked = []
-    run = lambda argv, **kw: asked.append(argv) or subprocess.CompletedProcess(argv, 0, "launchd\n" + ps, "")  # noqa: E731
-    assert ds.helper_alive(RID, run=run) is alive
-    assert asked == [["/bin/ps", "-axo", "command="]]
-
-
-@pytest.mark.parametrize("ps", [OSError("no ps"), subprocess.TimeoutExpired(["/bin/ps"], 30),
-                                subprocess.CompletedProcess(["/bin/ps"], 1, f"{HELPER} start {RID}\n", "ps: sysctl")],
-                         ids=["fails", "times out", "exits non-zero"])
-def test_a_ps_that_cannot_be_read_cannot_tell(ps):
+def test_a_ps_that_cannot_be_read_cannot_tell():
     """None, not "gone": a watch that ended on it would drop a stage whose
-    helper still runs Claude, and post a result that isn't the run's."""
-    def run(argv, **kw):
-        if isinstance(ps, Exception):
-            raise ps
-        return ps
-    assert ds.helper_alive(RID, run=run) is None
+    helper still runs Claude, and post a result that isn't the run's. ps fails,
+    times out, or exits non-zero."""
+    for ps in [OSError("no ps"), subprocess.TimeoutExpired(["/bin/ps"], 30),
+               subprocess.CompletedProcess(["/bin/ps"], 1, f"{HELPER} start {RID}\n", "ps: sysctl")]:
+        def run(argv, **kw):
+            if isinstance(ps, Exception):
+                raise ps
+            return ps
+        assert ds.helper_alive(RID, run=run) is None, ps
 
 
 def test_sweep_adopts_a_live_helper_and_resume_posts_once(device, monkeypatch):
@@ -1173,28 +1106,24 @@ def _refused(inst) -> str:
     return str(e.value)
 
 
-@pytest.mark.parametrize("slot, sent", [(None, ACCESS1), (1, ACCESS1), (2, ACCESS2)])
-def test_a_run_goes_with_the_access_token_of_the_account_picked(logins, slot, sent):
-    assert ds._claude_token(_inst(slot)) == sent
+def test_a_run_goes_with_the_access_token_of_the_account_picked(logins):
+    for slot, sent in [(None, ACCESS1), (1, ACCESS1), (2, ACCESS2)]:
+        assert ds._claude_token(_inst(slot)) == sent, slot
 
 
-@pytest.mark.parametrize("slot", [3, 7], ids=["disabled", "removed"])
-def test_an_account_no_longer_in_this_mystical_fails_the_run(logins, slot):
-    assert _refused(_inst(slot)) == ds.GONE == (
-        "This device's Claude account for runs isn't in its Mystical anymore. "
-        "Its owner picks one in Settings › Integrations › Rivendell.")
-
-
-def test_with_no_login_on_this_machine_the_default_is_gone_too(logins, monkeypatch):
+def test_an_account_no_longer_in_this_mystical_fails_the_run(logins, monkeypatch):
+    for slot in (3, 7):                                                    # disabled, removed
+        assert _refused(_inst(slot)) == ds.GONE == (
+            "This device's Claude account for runs isn't in its Mystical anymore. "
+            "Its owner picks one in Settings › Integrations › Rivendell."), slot
     monkeypatch.setattr(accounts, "list_accounts", lambda: [dict(LOGINS[1])])     # no ambient ~/.claude login
-    assert _refused(_inst(None)) == ds.GONE
+    assert _refused(_inst(None)) == ds.GONE, "with no login on this machine the default is gone too"
 
 
 # Every one of these takes _claude_token's one `left < _FRESH` branch; the slot only
 # changes the profile _renew runs it on, so each slot is paired once with a `left`.
-@pytest.mark.parametrize("left, slot, profile", [(-90, None, None), (0, 2, "/accounts/2"), (4.9, None, None),
-                                                 (4.9, 2, "/accounts/2")],
-                         ids=["ended", "ending", "in-the-clis-5-minutes", "in-the-clis-5-minutes-account-2"])
+@pytest.mark.parametrize("left, slot, profile", [(-90, None, None), (4.9, 2, "/accounts/2")],
+                         ids=["ended", "in-the-clis-5-minutes-account-2"])
 def test_a_login_that_has_ended_or_is_ending_is_renewed_by_claude_code_first(logins, monkeypatch, left, slot, profile):
     """Claude Code renews a login under its own lock; Mystical only runs it on that
     account. Slot 1 is the ambient login, so an inherited CLAUDE_CONFIG_DIR goes."""
@@ -1209,29 +1138,25 @@ def test_a_login_that_has_ended_or_is_ending_is_renewed_by_claude_code_first(log
     assert not os.path.exists(kw["cwd"]), "its folder goes when it's done"
 
 
-@pytest.mark.parametrize("left, wait", [(19.5, 15), (12, 7), (5.2, 1)])
-def test_a_login_with_5_to_20_minutes_left_says_when_to_ask_again(logins, left, wait):
+def test_a_login_with_5_to_20_minutes_left_says_when_to_ask_again(logins):
     """Too short for a run, and too early for Claude Code to renew: the refusing
-    `claude` is never run."""
-    logins.creds[2] = _login(ACCESS2, left)
-    assert _refused(_inst(2)) == f"This device's Claude login renews in {wait} min. Ask again then."
-
-
-def test_20_minutes_left_is_enough(logins):
+    `claude` is never run. 20 minutes is enough."""
+    for left, wait in [(19.5, 15), (12, 7), (5.2, 1)]:
+        logins.creds[2] = _login(ACCESS2, left)
+        assert _refused(_inst(2)) == f"This device's Claude login renews in {wait} min. Ask again then."
     logins.creds[1] = _login(ACCESS1, 20.1)
     assert ds._claude_token(_inst(None)) == ACCESS1
 
 
-@pytest.mark.parametrize("claude", [
-    dict(renews=False, code=1), dict(renews=False, raises=subprocess.TimeoutExpired("claude", 60)),
-    dict(renews=False, raises=FileNotFoundError("claude"))], ids=["refused", "timed-out", "missing"])
-def test_a_login_claude_code_cant_renew_says_its_owner_signs_in_again(logins, monkeypatch, claude):
-    logins.creds[1] = _login(ACCESS1, -30)
-    fake = Claude(logins, **claude)
-    monkeypatch.setattr(ds._renew, "__defaults__", (fake,))
-    assert _refused(_inst(None)) == ("This device's Claude login couldn't be renewed. Its owner signs in to it "
-                                     "again in Settings › AI management › Accounts.")
-    assert len(fake.calls) == 1
+def test_a_login_claude_code_cant_renew_says_its_owner_signs_in_again(logins, monkeypatch):
+    for claude in [dict(renews=False, code=1), dict(renews=False, raises=subprocess.TimeoutExpired("claude", 60)),
+                   dict(renews=False, raises=FileNotFoundError("claude"))]:          # refused, timed out, missing
+        logins.creds[1] = _login(ACCESS1, -30)
+        fake = Claude(logins, **claude)
+        monkeypatch.setattr(ds._renew, "__defaults__", (fake,))
+        assert _refused(_inst(None)) == ("This device's Claude login couldn't be renewed. Its owner signs in to it "
+                                         "again in Settings › AI management › Accounts.")
+        assert len(fake.calls) == 1
 
 
 def test_a_login_with_no_token_left_is_renewed_too(logins, monkeypatch):

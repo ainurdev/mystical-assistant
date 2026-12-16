@@ -9,23 +9,14 @@ import pytest
 from bridge import github
 
 
-def test_any_failure_fails():
+def test_checks_state_is_one_word():
     assert github.checks_state([{"conclusion": "SUCCESS"}, {"conclusion": "FAILURE"}]) == "fail"
     assert github.checks_state([{"state": "ERROR"}]) == "fail"
-
-
-def test_anything_still_running_is_pending():
     assert github.checks_state([{"conclusion": "SUCCESS"},
                                 {"status": "IN_PROGRESS", "conclusion": ""}]) == "pending"
     assert github.checks_state([{"state": "PENDING"}]) == "pending"
-
-
-def test_all_green_or_skipped_passes():
     assert github.checks_state([{"conclusion": "SUCCESS"}, {"conclusion": "SKIPPED"},
                                 {"state": "SUCCESS"}]) == "pass"
-
-
-def test_no_checks_is_no_word():
     assert github.checks_state([]) is None and github.checks_state(None) is None
 
 
@@ -39,9 +30,6 @@ def test_pr_checks_reads_gh(monkeypatch):
     assert github.pr_checks("https://github.com/a/b/pull/7") == "pass"
     assert calls == [("gh", "pr", "view", "https://github.com/a/b/pull/7",
                       "--json", "statusCheckRollup")]
-
-
-def test_pr_checks_without_gh_is_unknown(monkeypatch):
     monkeypatch.setattr(github, "_run", lambda *a, **k: (127, "", "gh: not found"))
     assert github.pr_checks("https://github.com/a/b/pull/7") is None
 
@@ -83,13 +71,10 @@ def test_issue_spec_caps_a_long_opening_at_a_paragraph():
     assert "\n\n" in out, "cut at a paragraph boundary, not mid-paragraph"
 
 
-def test_issue_spec_without_a_link_asks_nothing(monkeypatch):
+def test_issue_spec_without_a_link_asks_nothing_and_when_gh_fails_keeps_the_link(monkeypatch):
     monkeypatch.setattr(github, "_run", lambda *a, **k: pytest.fail("must not call gh"))
     assert github.issue_spec("Plain description, no links.") is None
     assert github.issue_spec(None) is None
-
-
-def test_issue_spec_when_gh_fails_keeps_the_link(monkeypatch):
     monkeypatch.setattr(github, "_run", lambda *a, **k: (1, "", "HTTP 404"))
     assert github.issue_spec(_T26) == {
         "number": 43, "url": "https://github.com/ainurhq/ibgroups_operations/issues/43",

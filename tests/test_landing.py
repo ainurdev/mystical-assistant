@@ -29,13 +29,10 @@ def _get(url):
         return r.status, r.read()
 
 
-def test_serves_the_landing_page(server):
+def test_serves_the_landing_page_and_nothing_above_the_dist_dir(server):
     status, body = _get(server + "/")
     assert status == 200
     assert b"<html" in body.lower()
-
-
-def test_no_escaping_the_dist_dir(server):
     with pytest.raises(urllib.error.HTTPError) as e:
         _get(server + "/../../.env")
     assert e.value.code == 404

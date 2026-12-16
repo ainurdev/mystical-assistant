@@ -34,6 +34,10 @@ def test_create_and_get_roundtrip():
     assert g["objective"] == "ship the thing"     # trimmed
     assert g["state"] == goals.ACTIVE
     assert g["iter"] == 0
+    goals.clear(sid)
+    assert goals.get(sid) is None, "clear removes the goal"
+    g = goals.create(sid, "x", title="  Ship   it  ")
+    assert g["title"] == "Ship it" and g["since"] > 0, "it keeps a title and when it began"
 
 
 def test_should_continue_respects_state_and_cap():
@@ -56,17 +60,7 @@ def test_mark_complete_stops_the_loop():
     assert g["state"] == goals.COMPLETE
     assert g["note"] == "done in 3 files"
     assert goals.should_continue(g) is False
-
-
-def test_mark_without_a_goal_is_a_noop():
-    assert goals.mark(_session(), goals.COMPLETE) is None
-
-
-def test_clear_removes_the_goal():
-    sid = _session()
-    goals.create(sid, "x")
-    goals.clear(sid)
-    assert goals.get(sid) is None
+    assert goals.mark(_session(), goals.COMPLETE) is None, "mark without a goal is a no-op"
 
 
 def test_corrupt_goal_json_reads_as_no_goal():
@@ -98,46 +92,26 @@ def test_initialize_and_tools_list():
     assert init["protocolVersion"] == goal_mcp.PROTOCOL
     names = {t["name"] for t in _rpc("tools/list")["result"]["tools"]}
     assert names == {"CreateGoal", "UpdateGoal", "GetGoal", "WaitForSession"}
-
-
-def test_notification_gets_no_response():
     assert goal_mcp._handle({"jsonrpc": "2.0",          # noqa: SLF001
-                             "method": "notifications/initialized"}) is None
+                             "method": "notifications/initialized"}) is None, "a notification gets no response"
+    assert _rpc("nope/nope")["error"]["code"] == -32601, "an unknown method is an error, not a crash"
 
 
-def test_unknown_method_is_an_error_not_a_crash():
-    err = _rpc("nope/nope")["error"]
-    assert err["code"] == -32601
-
-
-def test_tool_call_creates_then_completes_a_goal():
+def test_tool_calls_create_report_reject_and_complete_a_goal():
     sid = _session()
     _bind(sid)
     out = _rpc("tools/call", {"name": "CreateGoal",
-                              "arguments": {"objective": "green the suite"}})
+                              "arguments": {"objective": "green the suite", "title": "Short name"}})
     assert "green the suite" in out["result"]["content"][0]["text"]
-    assert goals.get(sid)["state"] == goals.ACTIVE
-
-    _rpc("tools/call", {"name": "UpdateGoal", "arguments": {"state": "complete"}})
-    assert goals.get(sid)["state"] == goals.COMPLETE
-
-
-def test_get_goal_reports_progress():
-    sid = _session()
-    _bind(sid)
-    _rpc("tools/call", {"name": "CreateGoal", "arguments": {"objective": "abc"}})
+    assert goals.get(sid)["state"] == goals.ACTIVE and goals.get(sid)["title"] == "Short name"
     text = _rpc("tools/call", {"name": "GetGoal"})["result"]["content"][0]["text"]
-    assert "abc" in text and f"0/{goals.MAX_ITER}" in text
-
-
-def test_bad_state_is_rejected():
-    sid = _session()
-    _bind(sid)
-    _rpc("tools/call", {"name": "CreateGoal", "arguments": {"objective": "abc"}})
+    assert "green the suite" in text and f"0/{goals.MAX_ITER}" in text
     text = _rpc("tools/call", {"name": "UpdateGoal",
                                "arguments": {"state": "donezo"}})["result"]["content"][0]["text"]
     assert "must be" in text
     assert goals.get(sid)["state"] == goals.ACTIVE      # unchanged
+    _rpc("tools/call", {"name": "UpdateGoal", "arguments": {"state": "complete"}})
+    assert goals.get(sid)["state"] == goals.COMPLETE
 
 
 def test_unbound_server_refuses_rather_than_guessing():
@@ -168,6 +142,8 @@ def test_endpoint_sets_then_clears_a_goal():
     h._post_api(f"/local/sessions/{sid}/goal", {"objective": "  "})   # noqa: SLF001
     assert box["obj"]["goal"] is None                 # blank objective abandons it
     assert goals.get(sid) is None
+    h._post_api(f"/local/sessions/{sid}/goal", {"objective": "z" * 5000})  # noqa: SLF001
+    assert len(box["obj"]["goal"]["objective"]) == 2000, "a runaway objective is capped"
 
 
 def test_endpoint_refuses_another_chats_session():
@@ -181,20 +157,19 @@ def test_endpoint_refuses_another_chats_session():
     assert goals.get(sid) is None
 
 
-def test_endpoint_caps_a_runaway_objective():
-    sid = _session()
-    h, box = _dash_handler()
-    h._post_api(f"/local/sessions/{sid}/goal", {"objective": "z" * 5000})  # noqa: SLF001
-    assert len(box["obj"]["goal"]["objective"]) == 2000
-
-
-def test_brief_exposes_the_parsed_goal():
+def test_brief_exposes_the_parsed_goal_and_the_title_falls_back_to_the_objective_head():
     from bridge.miniapp.server import _session_brief   # noqa: SLF001
     sid = _session()
     goals.create(sid, "carry the objective to the client")
     b = _session_brief(store.get_session(sid))
     assert b["goal"]["objective"] == "carry the objective to the client"
     assert b["goal"]["state"] == goals.ACTIVE          # a dict, not raw JSON
+    assert goals.title_of({"objective": "Multi-org export is built: (1) a ticket"}) == "Multi-org export is built"
+    assert goals.title_of({"objective": "Fix v1.2 parsing. Then ship"}) == "Fix v1.2 parsing"
+    assert len(goals.title_of({"objective": "word " * 30})) == 60          # capped, with an ellipsis
+    assert goals.title_of({"objective": "x: y", "title": "Mine"}) == "Mine"
+    assert goals.brief(None) is None
+    assert goals.brief({"objective": "a: b"})["title"] == "a"               # every client gets one
 
 
 def test_mcp_config_carries_the_session_and_repo_root():
@@ -208,21 +183,6 @@ def test_mcp_config_carries_the_session_and_repo_root():
 
 
 # --- title, times, re-arming (design-drafts/goals, A · SHEET) ----------------
-
-def test_create_keeps_a_title_and_when_it_began():
-    sid = _session()
-    g = goals.create(sid, "x", title="  Ship   it  ")
-    assert g["title"] == "Ship it" and g["since"] > 0
-
-
-def test_title_falls_back_to_the_objective_head():
-    assert goals.title_of({"objective": "Multi-org export is built: (1) a ticket"}) == "Multi-org export is built"
-    assert goals.title_of({"objective": "Fix v1.2 parsing. Then ship"}) == "Fix v1.2 parsing"
-    assert len(goals.title_of({"objective": "word " * 30})) == 60          # capped, with an ellipsis
-    assert goals.title_of({"objective": "x: y", "title": "Mine"}) == "Mine"
-    assert goals.brief(None) is None
-    assert goals.brief({"objective": "a: b"})["title"] == "a"               # every client gets one
-
 
 def test_nudge_carries_its_count_and_title(_queued):
     sid = _session()
@@ -246,6 +206,9 @@ def test_mark_stamps_when_and_rearm_counts_on_or_starts_fresh():
     assert "note" not in g and "at" not in g
     goals.mark(sid, goals.COMPLETE)
     assert goals.rearm(sid)["iter"] == 0                    # met: Keep going gets a fresh MAX_ITER
+    store.set_goal(sid, {**goals.get(sid), "iter": goals.MAX_ITER})
+    assert goals.should_continue(goals.get(sid)) is False     # the loop stopped at the cap
+    assert goals.rearm(sid)["iter"] == 0, "Keep going on a capped goal gets a fresh count"
 
 
 def test_edit_keeps_the_count_and_drops_the_old_title():
@@ -266,11 +229,7 @@ def test_a_reply_rearms_a_blocked_goal_but_bridge_prompts_do_not():
         assert goals.get(sid)["state"] == goals.BLOCKED
     goals.on_user_turn(sid, "use the staging key")
     assert goals.get(sid)["state"] == goals.ACTIVE
-
-
-def test_your_next_prompt_marks_a_met_goal_seen():
-    sid = _session()
-    goals.create(sid, "x")
+    # your next prompt marks a met goal seen
     goals.mark(sid, goals.COMPLETE, "done")
     goals.on_user_turn(sid, "open a pr for it")
     g = goals.get(sid)
@@ -309,14 +268,6 @@ def test_set_by_user_refuses_an_agent_session(monkeypatch):
     assert goals.set_by_user(store.get_session(sid), "  ") == (None, "")   # clearing is always fine
 
 
-def test_create_goal_tool_takes_a_title():
-    sid = _session()
-    _bind(sid)
-    _rpc("tools/call", {"name": "CreateGoal",
-                        "arguments": {"objective": "a long brief", "title": "Short name"}})
-    assert goals.get(sid)["title"] == "Short name"
-
-
 def test_endpoint_edit_done_keep(_queued, monkeypatch):
     from bridge import state
     monkeypatch.setattr(state, "is_running", lambda s: False)
@@ -334,14 +285,6 @@ def test_endpoint_edit_done_keep(_queued, monkeypatch):
     goals.clear(sid)
     h._post_api(f"/local/sessions/{sid}/goal/act", {"action": "done"})        # noqa: SLF001
     assert box["code"] == 409
-
-
-def test_keep_going_on_a_capped_goal_gets_a_fresh_count():
-    sid = _session()
-    goals.create(sid, "x")
-    store.set_goal(sid, {**goals.get(sid), "iter": goals.MAX_ITER})
-    assert goals.should_continue(goals.get(sid)) is False     # the loop stopped at the cap
-    assert goals.rearm(sid)["iter"] == 0
 
 
 def test_miniapp_sets_and_clears_with_goal():
@@ -370,7 +313,7 @@ def test_a_blocked_goal_waits_in_needs_you_until_answered():
     assert not any(n["subject"] == sid for n in notices.needs({}))
 
 
-def test_the_turn_that_meets_a_goal_says_so_instead_of_done(monkeypatch):
+def test_the_turn_that_meets_a_goal_says_so_unless_it_errors_after_the_verdict(monkeypatch):
     from bridge import runner
     sid = _session()
     goals.create(sid, "Ship: the export")
@@ -382,6 +325,15 @@ def test_the_turn_that_meets_a_goal_says_so_instead_of_done(monkeypatch):
     runner._announce_end(job)                                            # noqa: SLF001
     assert said and said[0][1] == "goal_met"
     assert "Ship" in said[0][0] and "12 commits" in said[0][0]
+    # a turn that errors after the verdict still reports the error
+    sid = _session()
+    goals.create(sid, "x")
+    job = runner.Job("j-goal-err", 555, sid)
+    job.status, job.error_msg = "error", "API error"
+    goals.mark(sid, goals.COMPLETE, "done")
+    said.clear()
+    runner._announce_end(job)                                            # noqa: SLF001
+    assert [kind for _, kind in said] == ["failed"]
 
 
 def test_bot_goal_sets_then_clears(monkeypatch):
@@ -396,21 +348,5 @@ def test_bot_goal_sets_then_clears(monkeypatch):
     dispatch.handle_fallback_command(555, "/goal")
     assert goals.get(sid) is None and sent[-1] == "Goal cleared."
     assert ("goal", "keep Claude working until it's true · /goal alone clears it") in dispatch.menu()
-
-
-def test_goal_is_in_the_slash_menu():
     from bridge import commands
-    assert any(c["name"] == "goal" and c["scope"] == "builtin" for c in commands.available(None))
-
-
-def test_a_turn_that_errors_after_the_verdict_still_reports_the_error(monkeypatch):
-    from bridge import runner
-    sid = _session()
-    goals.create(sid, "x")
-    job = runner.Job("j-goal-err", 555, sid)
-    job.status, job.error_msg = "error", "API error"
-    goals.mark(sid, goals.COMPLETE, "done")
-    said = []
-    monkeypatch.setattr(runner, "_notify", lambda chat, text, kb=None, **kw: said.append(kw.get("kind")))
-    runner._announce_end(job)                                            # noqa: SLF001
-    assert said == ["failed"]
+    assert any(c["name"] == "goal" and c["scope"] == "builtin" for c in commands.available(None)), "in the slash menu"

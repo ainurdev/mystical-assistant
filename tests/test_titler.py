@@ -70,6 +70,10 @@ def test_generates_subject_from_first_turn():
     assert len(calls) == 1                        # the model was consulted once
     assert "center a div" in calls[0]             # first prompt fed to the model
     assert "display:flex" in calls[0]             # assistant reply fed too
+    # The titler runs a headless one-shot that persists a JSONL; the internal tag
+    # keeps native.scan from surfacing it as a phantom session in the list.
+    from bridge import native
+    assert calls[0].startswith(native.INTERNAL_ONESHOT_TAG)
 
 
 def test_one_shot_runs_in_session_cwd_not_project_slug():
@@ -87,18 +91,7 @@ def test_one_shot_runs_in_session_cwd_not_project_slug():
     assert seen.get("cwd") == "/real/dir"
 
 
-def test_prompt_is_tagged_internal():
-    # The titler runs a headless one-shot that persists a JSONL; the internal tag
-    # keeps native.scan from surfacing it as a phantom session in the list.
-    from bridge import native
-    calls = []
-    runner.run_blocking = _stub_run_blocking("Some Title", calls=calls)
-    sess, tid = _session_with_first_turn()
-    titler.generate_after_turn(1, sess, tid)
-    assert calls and calls[0].startswith(native.INTERNAL_ONESHOT_TAG)
-
-
-def test_skips_when_manually_renamed():
+def test_never_consults_the_model_when_renamed_past_the_first_turn_inflight_or_off():
     calls = []
     runner.run_blocking = _stub_run_blocking("Should Not Apply", calls=calls)
     sess, tid = _session_with_first_turn()
@@ -108,20 +101,34 @@ def test_skips_when_manually_renamed():
     assert got["title"] == "My Chat"
     assert got["title_source"] == "manual"
     assert calls == []                            # never consults the model
-
-
-def test_skips_after_first_turn_no_backfill():
-    calls = []
-    runner.run_blocking = _stub_run_blocking("Nope", calls=calls)
+    # no backfill after the first turn
     sess, tid = _session_with_first_turn()
     store.start_turn(sess["id"], sess["id"] + "-t2", "second prompt", None)  # 2nd turn
     titler.generate_after_turn(1, store.get_session(sess["id"]), tid)
     got = store.get_session(sess["id"])
     assert got["title_source"] == "auto"          # untouched — no retro-titling
     assert calls == []
+    # the end-of-turn call is skipped while the start call is in flight
+    sess, tid = _session_with_first_turn()
+    titler._inflight.add(sess["id"])
+    try:
+        titler.generate_after_turn(1, sess, tid)
+    finally:
+        titler._inflight.discard(sess["id"])
+    assert calls == []
+    # the switch off short-circuits it
+    sess, tid = _session_with_first_turn()
+    old = config.TITLE_ENABLE
+    config.TITLE_ENABLE = False
+    try:
+        titler.generate_after_turn(1, sess, tid)
+    finally:
+        config.TITLE_ENABLE = old
+    assert store.get_session(sess["id"])["title_source"] == "auto"
+    assert calls == []
 
 
-def test_model_error_leaves_provisional_title():
+def test_a_model_that_errors_raises_or_says_nothing_leaves_the_provisional_title():
     runner.run_blocking = _stub_run_blocking("whatever", is_error=True)
     sess, tid = _session_with_first_turn(prompt="fix the flaky test")
     titler.generate_after_turn(1, sess, tid)
@@ -129,17 +136,12 @@ def test_model_error_leaves_provisional_title():
     assert got["title"] == "fix the flaky test"   # provisional stays
     assert got["title_source"] == "auto"
 
-
-def test_raising_model_is_swallowed():
     def boom(*a, **k):
         raise RuntimeError("subprocess died")
     runner.run_blocking = boom
     sess, tid = _session_with_first_turn(prompt="explain WAL mode")
     titler.generate_after_turn(1, sess, tid)      # must not raise
     assert store.get_session(sess["id"])["title_source"] == "auto"
-
-
-def test_empty_subject_leaves_provisional_title():
     runner.run_blocking = _stub_run_blocking("   ")   # blank after cleaning
     sess, tid = _session_with_first_turn(prompt="set up CI")
     titler.generate_after_turn(1, sess, tid)
@@ -157,32 +159,6 @@ def test_titles_at_turn_start_without_a_reply():
     assert got["title"] == "Center A Div"
     assert got["title_source"] == "subject"
     assert "center a div" in calls[0] and "ASSISTANT" not in calls[0]
-
-
-def test_end_of_turn_call_skipped_while_start_call_is_inflight():
-    calls = []
-    runner.run_blocking = _stub_run_blocking("X Y Z", calls=calls)
-    sess, tid = _session_with_first_turn()
-    titler._inflight.add(sess["id"])
-    try:
-        titler.generate_after_turn(1, sess, tid)
-    finally:
-        titler._inflight.discard(sess["id"])
-    assert calls == []                            # no second model call
-
-
-def test_disabled_flag_short_circuits():
-    calls = []
-    runner.run_blocking = _stub_run_blocking("X", calls=calls)
-    sess, tid = _session_with_first_turn()
-    old = config.TITLE_ENABLE
-    config.TITLE_ENABLE = False
-    try:
-        titler.generate_after_turn(1, sess, tid)
-    finally:
-        config.TITLE_ENABLE = old
-    assert store.get_session(sess["id"])["title_source"] == "auto"
-    assert calls == []
 
 
 def test_clean_strips_quotes_punctuation_and_fences():

@@ -32,9 +32,13 @@ def test_listing_groups_by_kind(tmp_path):
     assert kinds == {"scratch": "scratch", "docs": "docs", "images": "images", "dev.log": "bridge", "kimi-src": "other"}
     assert got["groups"]["other"]["bytes"] == 100 and got["total"] > 100
     assert md.listing(r, "scratch")["sub"] == "scratch"
+    # read_text reads only inside, and only text
+    assert md.read_text(r, "docs/r.md") == "# r"
+    assert md.read_text(r, "images/a.png") is None
+    assert md.read_text(r, "../../etc/passwd") is None
 
 
-def test_what_can_go(tmp_path):
+def test_what_can_go_and_a_link_cant_lead_out(tmp_path):
     r = _root(tmp_path)
     with pytest.raises(ValueError, match="uses that"):
         md.delete(r, "dev.log")
@@ -45,10 +49,6 @@ def test_what_can_go(tmp_path):
     for bad in ("../x", "../../etc/passwd", "", "/etc/passwd"):
         with pytest.raises(ValueError):
             md.delete(r, bad)
-
-
-def test_a_link_cant_lead_out(tmp_path):
-    r = _root(tmp_path)
     out = tmp_path / "outside"
     out.mkdir()
     (out / "keepme").write_text("x")
@@ -69,13 +69,6 @@ def test_clearing_takes_old_scratch_and_other_and_respects_keep(tmp_path):
     assert got["removed"] == 1
     assert not (tmp_path / ".mystical" / "scratch" / "old").exists()
     assert (tmp_path / ".mystical" / "scratch" / "new.py").exists() and (tmp_path / ".mystical" / "kimi-src").exists()
-
-
-def test_read_text_only_inside_and_only_text(tmp_path):
-    r = _root(tmp_path)
-    assert md.read_text(r, "docs/r.md") == "# r"
-    assert md.read_text(r, "images/a.png") is None
-    assert md.read_text(r, "../../etc/passwd") is None
 
 
 # ---- tool policy --------------------------------------------------------------------
