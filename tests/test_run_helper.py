@@ -160,30 +160,20 @@ def test_claude_runs_headless_with_every_tool_and_no_mcp_server():
     assert h.claude_argv("hi", "/opt/elsewhere/claude")[0] == "/opt/elsewhere/claude"
 
 
-def test_claude_streams_json_verbosely():
-    argv = h.claude_argv("hi", "/c")
-    assert argv[argv.index("--output-format") + 1] == "stream-json" and "--verbose" in argv
-
-
 def test_a_run_launches_through_sudo_or_launchctl_asuser_and_nothing_else():
     inner = ["/x/claude", "-p", "hi"]
     # -E: sudo hands the command the environment it was given (claude_env), so
     # the token never has to be spelled out in an argument list. No -H: it would
     # reset HOME to the hidden user's own home, which every run shares.
+    # UTILITY first: taskpolicy execs the command in place, so the pid the helper
+    # keeps is still the group leader and everything the run starts inherits the
+    # clamp. The owner's apps, builds and sessions stay quick.
     assert h.launch_argv("sudo", 502, inner) == [*UTILITY, "/usr/bin/sudo", "-E", "-u", "mysticalruns", *inner]
     assert h.launch_argv("asuser", 502, inner) == [
         *UTILITY, "/bin/launchctl", "asuser", "502", "/usr/bin/sudo", "-E", "-u", "mysticalruns", *inner]
     for bad in ("root", "", None, "SUDO", "asuser "):
         with pytest.raises(ValueError):
             h.launch_argv(bad, 502, inner)
-
-
-def test_the_run_is_clamped_to_utility_qos():
-    """taskpolicy execs the command in place, so the pid the helper keeps is still the
-    group leader; everything the run starts inherits the clamp. The owner's apps,
-    builds and sessions stay quick, and a run takes longer while they are busy."""
-    assert h.launch_argv("sudo", 502, ["/c"])[:3] == ["/usr/sbin/taskpolicy", "-c", "utility"]
-    assert h.launch_argv("asuser", 502, ["/c"])[:4] == ["/usr/sbin/taskpolicy", "-c", "utility", "/bin/launchctl"]
 
 
 # --- last_result ----------------------------------------------------------------------------

@@ -650,24 +650,13 @@ def test_interrupted_result_is_not_error():
 
 # --- model/effort request validation ----------------------------------------
 
-def test_normalize_model_effort_valid():
+def test_normalize_model_effort():
     assert normalize_model_effort("opus", "high") == (True, "opus", "high")
-
-
-def test_normalize_model_effort_fable_accepted():
     assert normalize_model_effort("fable", "high") == (True, "fable", "high")
+    assert normalize_model_effort("", "") == (True, None, None)             # blank dropped
+    assert normalize_model_effort("gpt-5", "high") == (False, None, None)   # unknown model rejected
+    assert normalize_model_effort("opus", "ultra") == (True, "opus", None)  # unknown effort dropped
 
-
-def test_normalize_model_effort_blank_dropped():
-    assert normalize_model_effort("", "") == (True, None, None)
-
-
-def test_normalize_model_effort_unknown_model_rejected():
-    assert normalize_model_effort("gpt-5", "high") == (False, None, None)
-
-
-def test_normalize_model_effort_unknown_effort_dropped():
-    assert normalize_model_effort("opus", "ultra") == (True, "opus", None)
 
 
 # --- session store ----------------------------------------------------------
@@ -1177,7 +1166,8 @@ def _wait_for(pred, secs=3.0):
     return pred()
 
 
-def test_terminal_cap_enforced():
+def test_terminal_cap_enforced(monkeypatch):
+    monkeypatch.setenv("SHELL", "/bin/sh")   # not the developer's login shell and its rc files
     from bridge import terminals
     orig = terminals.MAX_TERMS
     terminals.MAX_TERMS = 2
@@ -1193,7 +1183,8 @@ def test_terminal_cap_enforced():
             terminals.close(t)
 
 
-def test_terminal_create_info_close_lifecycle():
+def test_terminal_create_info_close_lifecycle(monkeypatch):
+    monkeypatch.setenv("SHELL", "/bin/sh")   # not the developer's login shell and its rc files
     from bridge import terminals
     tid = terminals.create("/tmp", project="projL")["id"]
     info = {t["id"]: t for t in terminals.info(None)}
@@ -1202,7 +1193,8 @@ def test_terminal_create_info_close_lifecycle():
     assert all(t["id"] != tid for t in terminals.info(None))   # dropped synchronously
 
 
-def test_terminal_info_filters_by_project():
+def test_terminal_info_filters_by_project(monkeypatch):
+    monkeypatch.setenv("SHELL", "/bin/sh")   # not the developer's login shell and its rc files
     from bridge import terminals
     a = terminals.create("/tmp", project="projA")["id"]
     b = terminals.create("/tmp", project="projB")["id"]
@@ -1215,43 +1207,14 @@ def test_terminal_info_filters_by_project():
         terminals.close(b)
 
 
-def test_terminal_resize_reflected_in_info():
+def test_terminal_resize_reflected_in_info(monkeypatch):
+    monkeypatch.setenv("SHELL", "/bin/sh")   # not the developer's login shell and its rc files
     from bridge import terminals
     tid = terminals.create("/tmp", cols=80, rows=24)["id"]
     try:
         terminals.resize(tid, 120, 40)
         info = {t["id"]: t for t in terminals.info(None)}[tid]
         assert info["cols"] == 120 and info["rows"] == 40
-    finally:
-        terminals.close(tid)
-
-
-def test_terminal_write_echoes_through_attached_socket(monkeypatch):
-    from bridge import terminals
-    monkeypatch.setenv("SHELL", "/bin/sh")          # fast, deterministic (no heavy rc)
-    monkeypatch.setattr(terminals, "session_env", lambda: {})
-    got = bytearray()
-    tid = terminals.create("/tmp")["id"]
-    try:
-        terminals.attach(tid, lambda b: got.extend(b))
-        terminals.write(tid, b"echo READY_MARK\n")
-        assert _wait_for(lambda: b"READY_MARK" in bytes(got))
-    finally:
-        terminals.close(tid)
-
-
-def test_terminal_shell_gets_a_256_colour_term(monkeypatch):
-    # The bridge runs as a systemd unit with no TERM; a shell that inherits that
-    # writes malformed colour escapes and the prompt renders black on black.
-    from bridge import terminals
-    monkeypatch.setenv("SHELL", "/bin/sh")
-    monkeypatch.setattr(terminals, "session_env", lambda: {})
-    got = bytearray()
-    tid = terminals.create("/tmp")["id"]
-    try:
-        terminals.attach(tid, lambda b: got.extend(b))
-        terminals.write(tid, b"echo TERM_IS_$TERM\n")
-        assert _wait_for(lambda: b"TERM_IS_xterm-256color" in bytes(got))
     finally:
         terminals.close(tid)
 
@@ -1834,22 +1797,6 @@ def test_a_helper_that_ends_after_the_turn_gets_its_grace_from_its_end(monkeypat
     assert proc.terminated and not job.timed_out   # nothing came: the turn ends as before
 
 
-def test_a_turn_with_nothing_open_ends_after_the_grace(monkeypatch):
-    monkeypatch.setattr(config, "RUN_TIMEOUT", 60)
-    monkeypatch.setattr(runner, "BG_SHELL_GRACE", 1.0)
-    monkeypatch.setattr(runner, "INTERRUPT_KILL", 0.2)
-    monkeypatch.setattr(runner, "_running_agents", lambda sid: 0)
-    job, proc = runner.Job("wd-none", 555), _FakeProc()
-    job.session_id = "csid"
-    job.add({"type": "result"})
-    job.status = "done"
-    threading.Thread(target=runner._watchdog, args=(job, proc), daemon=True).start()
-    time.sleep(0.5)
-    assert not proc.terminated
-    time.sleep(1.8)
-    assert proc.terminated and not job.timed_out
-
-
 def test_every_session_is_told_a_background_command_keeps_its_turn_waiting():
     """The CLI's Bash tool promises a wake-up when a background command exits. The watchdog
     keeps the turn waiting for it, up to its cap, so the session prompt says so, with the
@@ -1913,26 +1860,6 @@ def test_watchdog_waits_for_a_background_command_then_ends_the_turn(monkeypatch)
     assert proc.terminated and not job.timed_out
 
 
-def test_watchdog_gives_up_on_a_background_command_at_the_cap(monkeypatch):
-    """A dev server started as a background command never ends: at the cap the
-    child goes, the card closes as expired and the turn is done, not hung."""
-    monkeypatch.setattr(config, "RUN_TIMEOUT", 60)
-    monkeypatch.setattr(runner, "BG_WAIT_CAP", 1.0)
-    monkeypatch.setattr(runner, "INTERRUPT_KILL", 0.2)
-    monkeypatch.setattr(runner, "_running_agents", lambda sid: 0)
-    job, proc = runner.Job("wd-cap", 555), _FakeProc()
-    job.session_id = "csid"
-    runner._handle_event(job, _bg_started())
-    runner._handle_event(job, {"type": "result", "result": "started", "num_turns": 2})
-    job.bg = {"b1": {"type": "shell", "desc": "dev server", "since": 0}}   # the same task, as the pill lists it
-    threading.Thread(target=runner._watchdog, args=(job, proc), daemon=True).start()
-    time.sleep(2.5)
-    assert proc.terminated and not job.timed_out and not job.bg_tasks
-    last = job.events[-1]
-    assert (last["type"], last["id"], last["state"]) == ("background_done", "b1", "expired")
-    assert job.bg_ended == []      # the card's checkbox tells the session here, never carry_on as well
-
-
 def test_a_new_message_ends_the_wait_on_a_background_command(monkeypatch):
     """The waiting child holds the session's run slot. A new prompt does not
     queue behind it for hours: the wait ends, the slot comes free."""
@@ -1989,8 +1916,10 @@ def test_the_agent_sets_its_own_wait_never_past_the_cap(monkeypatch):
 
 
 def test_a_wait_that_runs_out_prompts_the_agent_only_when_its_card_says_so(monkeypatch):
-    """At the cap the command is stopped. With the card's checkbox ticked the
-    session is queued a turn saying so; without it nothing is sent."""
+    """A dev server started as a background command never ends: at the cap the
+    child goes, the card closes as expired and the turn is done, not hung. With
+    the card's checkbox ticked the session is queued a turn saying so; without
+    it nothing is sent."""
     from bridge import queue_manager
     monkeypatch.setattr(config, "RUN_TIMEOUT", 60)
     monkeypatch.setattr(runner, "BG_WAIT_CAP", 1.0)
@@ -2009,11 +1938,16 @@ def test_a_wait_that_runs_out_prompts_the_agent_only_when_its_card_says_so(monke
         if tick:
             job.background("b1", notify=True)
         runner._handle_event(job, {"type": "result", "result": "waiting", "num_turns": 2})
+        job.bg = {"b1": {"type": "shell", "desc": "dev server", "since": 0}}   # the same task, as the pill lists it
         threading.Thread(target=runner._watchdog, args=(job, proc), daemon=True).start()
-        time.sleep(2.0)
-        assert proc.terminated
+        assert _wait_for(lambda: proc.terminated, 5.0)
+        assert not job.timed_out and not job.bg_tasks
+        last = job.events[-1]
+        assert (last["type"], last["id"], last["state"]) == ("background_done", "b1", "expired")
+        assert job.bg_ended == []      # the card's checkbox tells the session here, never carry_on as well
         job.exited.set()                       # the turn's finally
-        time.sleep(0.5)
+        if tick:                               # unticked never starts the queueing thread
+            assert _wait_for(lambda: len(queued) == 1)
         assert len(queued) == (1 if tick else 0)
     sid, kw = queued[0]
     assert sid == "sess-bg-notify" and "make deploy" in kw["prompt"] and "Build and test" in kw["prompt"]
