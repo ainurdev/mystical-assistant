@@ -394,17 +394,20 @@ def test_a_picture_goes_by_its_bytes(riv, tmp_path):
     assert riv.calls[0][2]["meta"] == {"name": "shot.png", "bytes": len(PNG)}
 
 
-def test_snapshot_skips_env(tmp_path, monkeypatch):
+def test_snapshot_skips_env_files_new_or_tracked(tmp_path):
+    """One checkout for both ways an .env goes: a new one at the root (the untracked list)
+    and tracked ones, at the root and below (git's archive)."""
     repo = tmp_path / "repo"
-    repo.mkdir()
+    (repo / "config").mkdir(parents=True)
     g = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)  # noqa: E731
     g("init", "-q")
     g("config", "user.email", "t@example.com")
     g("config", "user.name", "T")
-    (repo / "app.py").write_text("print(1)\n")
-    g("add", "app.py")
-    g("commit", "-qm", "one")
     g("remote", "add", "origin", "https://github.com/ainurhq/rivendell.git")
+    for name, text in (("app.py", "print(1)\n"), (".env.production", "SECRET=1"), ("config/.env", "TOKEN=2")):
+        (repo / name).write_text(text)
+    g("add", "-A")
+    g("commit", "-qm", "tracks its env files")
     (repo / ".env").write_text("TOKEN=x")
     (repo / "new.txt").write_text("new")
 
@@ -412,8 +415,9 @@ def test_snapshot_skips_env(tmp_path, monkeypatch):
         snap = device_ask.snapshot(str(repo), env=env)
         with tarfile.open(fileobj=io.BytesIO(gzip.decompress(snap["tar_gz"]))) as t:
             return {m.name for m in t.getmembers()}
-    assert {"app.py", "new.txt"} <= names(False) and ".env" not in names(False)
-    assert ".env" in names(True)
+    without = names(False)
+    assert {"app.py", "new.txt"} <= without and not {".env", ".env.production", "config/.env"} & without
+    assert {".env", ".env.production", "config/.env"} <= names(True)
 
 
 # --- receiving ----------------------------------------------------------------------------------
@@ -469,8 +473,9 @@ def test_materialize_strips_hostile_payload(riv):
     assert any(n["kind"] == "team_in" and n["meta"].get("session_id") == sid for n in notices.feed())
 
 
-def test_a_transcript_that_unzips_too_big_leaves_nothing(riv):
-    bomb = gzip.compress(b"[" + b" " * (65 * 1024 * 1024) + b"]")
+def test_a_transcript_that_unzips_too_big_leaves_nothing(riv, monkeypatch):
+    monkeypatch.setattr(team, "_JSON_MAX", 64 * 1024)      # the real 64 MB cap, at 1/1024 the bytes to zip
+    bomb = gzip.compress(b"[" + b" " * (65 * 1024) + b"]")
     share = riv.offer("session", [("transcript", "transcript.json.gz", bomb)])
     before = len(store.list_sessions_all(CHAT, max_age_secs=None))
     team.on_share(riv.worker, riv.row(share))
@@ -782,27 +787,6 @@ def test_one_payload_never_multiplies_its_pictures(riv, monkeypatch):
     assert len({os.stat(f).st_ino for f in files}) == 3 and len(files) <= 3 + team._PICS
     t = store.transcript(sid)
     assert sum(len(x["attachments"]) for x in t["turns"]) == team._PICS
-
-
-def test_snapshot_skips_tracked_env_files_too(tmp_path):
-    repo = tmp_path / "repo"
-    (repo / "config").mkdir(parents=True)
-    g = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)  # noqa: E731
-    g("init", "-q")
-    g("config", "user.email", "t@example.com")
-    g("config", "user.name", "T")
-    g("remote", "add", "origin", "https://github.com/ainurhq/rivendell.git")
-    for name, text in (("app.py", "print(1)\n"), (".env.production", "SECRET=1"), ("config/.env", "TOKEN=2")):
-        (repo / name).write_text(text)
-    g("add", "-A")
-    g("commit", "-qm", "tracks its env files")
-
-    def names(env):
-        snap = device_ask.snapshot(str(repo), env=env)
-        with tarfile.open(fileobj=io.BytesIO(gzip.decompress(snap["tar_gz"]))) as t:
-            return {m.name for m in t.getmembers()}
-    assert "app.py" in names(False) and not {".env.production", "config/.env"} & names(False)
-    assert {".env.production", "config/.env"} <= names(True)
 
 
 def test_upload_pruning_spares_what_teammates_sent(riv):

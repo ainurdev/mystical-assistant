@@ -151,6 +151,7 @@ def test_save_settings_survives_bad_input():
 
 
 # --- seats ---------------------------------------------------------------
+import shutil
 import subprocess
 import threading
 
@@ -165,7 +166,7 @@ def _git(cwd, *a):
     subprocess.run([*_G, *a], cwd=cwd, check=True, capture_output=True)
 
 
-def _clone(tmp_path):
+def _build_clone(tmp_path):
     _git(tmp_path, "init", "-q", "--bare", "-b", "main", "remote.git")
     _git(tmp_path, "clone", "-q", "remote.git", "c")
     c = tmp_path / "c"
@@ -174,8 +175,41 @@ def _clone(tmp_path):
     return c
 
 
-def test_material_reads_commits_and_uncommitted_changes(tmp_path):
-    c = _clone(tmp_path)
+@pytest.fixture(scope="module")
+def _templates(tmp_path_factory):
+    """The two checkouts the git tests here start from, each built once per module and
+    copied into every test's own tmp_path: _build_released alone is ~70 git runs."""
+    clone = tmp_path_factory.mktemp("council-clone")
+    _build_clone(clone)
+    released = tmp_path_factory.mktemp("council-released")
+    _build_released(released)
+    return {"clone": clone, "released": released}
+
+
+def _copy(template, tmp_path):
+    """A test's own copy of a template: its origin pointed at its own bare repo (a clone
+    records the absolute path), and the index's stat info taken anew after the copy."""
+    shutil.copytree(template, tmp_path, symlinks=True, dirs_exist_ok=True)
+    c = tmp_path / "c"
+    _git(c, "remote", "set-url", "origin", str(tmp_path / "remote.git"))
+    _git(c, "update-index", "-q", "--refresh")
+    return c
+
+
+@pytest.fixture
+def clone(tmp_path, _templates):
+    """main, one commit, pushed to its bare origin."""
+    return _copy(_templates["clone"], tmp_path)
+
+
+@pytest.fixture
+def released(tmp_path, _templates):
+    """_build_released's checkout, on feat/y."""
+    return _copy(_templates["released"], tmp_path)
+
+
+def test_material_reads_commits_and_uncommitted_changes(clone):
+    c = clone
     (c / "b.txt").write_text("two\n")
     _git(c, "add", "."); _git(c, "commit", "-qm", "second")
     (c / "a.txt").write_text("one\nuncommitted line\n")
@@ -184,12 +218,12 @@ def test_material_reads_commits_and_uncommitted_changes(tmp_path):
     assert "uncommitted line" in m["diff"] and m["files"] >= 2
 
 
-def test_material_is_none_when_nothing_to_review(tmp_path):
-    assert council.material(str(_clone(tmp_path))) is None
+def test_material_is_none_when_nothing_to_review(clone):
+    assert council.material(str(clone)) is None
 
 
-def test_material_caps_a_huge_diff(tmp_path):
-    c = _clone(tmp_path)
+def test_material_caps_a_huge_diff(clone):
+    c = clone
     (c / "big.txt").write_text("x" * 200_000 + "\n")
     (c / "small.txt").write_text("s\n")
     _git(c, "add", "."); _git(c, "commit", "-qm", "big")
@@ -206,10 +240,10 @@ def test_review_prompt_carries_the_contract():
         assert bit in p
 
 
-def _released(tmp_path):
+def _build_released(tmp_path):
     """main far ahead of release/x, cut early; release/x has 2 commits of its own,
     and feat/y, cut from release/x by name, 1."""
-    c = _clone(tmp_path)
+    c = _build_clone(tmp_path)
     _git(c, "branch", "release/x")
     for i in range(30):
         (c / "main.txt").write_text(f"{i}\n")
@@ -228,18 +262,18 @@ def _sha(c, ref):
     return subprocess.run(["git", "rev-parse", ref], cwd=c, capture_output=True, text=True).stdout.strip()
 
 
-def test_a_branch_cut_from_a_release_branch_reads_against_it(tmp_path):
-    c = _released(tmp_path)
+def test_a_branch_cut_from_a_release_branch_reads_against_it(released):
+    c = released
     assert git.base_branch(str(c)) == ("release/x", _sha(c, "release/x"))
     m = council.material(str(c), "release/x")
     assert [s for _, s in m["commits"]] == ["feat own"] and m["files"] == 1
     assert len(council.material(str(c))["commits"]) == 3     # no base: the push base, as before
 
 
-def test_a_flow_review_says_what_it_read_and_which_commits_are_pushed(tmp_path):
+def test_a_flow_review_says_what_it_read_and_which_commits_are_pushed(clone):
     """efasone/app 12-10: a round read 12 pushed commits against the Base branch,
     the fix prompt called them "what a push would send", and a finding asked to reword them."""
-    c = _clone(tmp_path)
+    c = clone
     _git(c, "checkout", "-qb", "feat/z")
     for s in ("pushed one", "local one"):
         (c / "z.txt").write_text(s + "\n")
@@ -259,27 +293,27 @@ def test_a_flow_review_says_what_it_read_and_which_commits_are_pushed(tmp_path):
     assert "push would send" in council.fix_prompt({**c2, "base": ""})
 
 
-def test_a_base_branch_found_nowhere_is_an_error_not_nothing_to_review(tmp_path):
-    c = _clone(tmp_path)
+def test_a_base_branch_found_nowhere_is_an_error_not_nothing_to_review(clone):
+    c = clone
     (c / "a.txt").write_text("changed\n")
     with pytest.raises(RuntimeError, match="base branch release/gone"):
         council.material(str(c), "release/gone")
 
 
-def test_a_recorded_base_wins_over_the_reflog(tmp_path):
-    c = _released(tmp_path)
+def test_a_recorded_base_wins_over_the_reflog(released):
+    c = released
     assert git.base_branch(str(c), recorded="main")[0] == "main"
     assert git.base_branch(str(c), recorded="gone/branch")[0] == "release/x"   # one that won't resolve falls through
 
 
-def test_with_no_reflog_the_nearest_local_branch_is_the_base(tmp_path):
-    c = _released(tmp_path)
+def test_with_no_reflog_the_nearest_local_branch_is_the_base(released):
+    c = released
     _git(c, "reflog", "expire", "--expire=now", "--all")
     assert git.base_branch(str(c)) == ("release/x", _sha(c, "release/x"))
 
 
-def test_with_no_other_branch_the_default_branch_is_the_base(tmp_path):
-    c = _clone(tmp_path)
+def test_with_no_other_branch_the_default_branch_is_the_base(clone):
+    c = clone
     _git(c, "remote", "set-head", "origin", "main")
     _git(c, "checkout", "-q", "-b", "feat/z")     # its reflog says "Created from HEAD": names nothing
     _git(c, "branch", "-q", "-D", "main")
@@ -288,12 +322,12 @@ def test_with_no_other_branch_the_default_branch_is_the_base(tmp_path):
     assert git.base_branch(str(c)) == ("main", _sha(c, "origin/main"))
 
 
-def test_the_prompt_names_the_base_and_carries_the_standards(tmp_path):
+def test_the_prompt_names_the_base_and_carries_the_standards(clone):
     m = {"commits": [], "untracked": [], "diff": "DIFF", "truncated": False, "left_out": []}
     assert "since it left `release/x`" in council.review_prompt(m, [], [], "release/x", "RULE ONE")
     assert "RULE ONE" in council.review_prompt(m, [], [], "release/x", "RULE ONE")
     assert "push would send" in council.review_prompt(m, [], [])
-    c = _clone(tmp_path)
+    c = clone
     assert council.standards(str(c)) == ""
     (c / "CODING_STANDARDS.md").write_text("Never cut a test.\n")
     assert council.standards(str(c)) == "Never cut a test.\n"
@@ -495,8 +529,8 @@ def test_seats_never_raise(monkeypatch):
     assert council.seat_claude("p", "/tmp", 1, None) == {"ok": False, "error": "disk"}
 
 
-def test_material_raises_on_a_git_failure(tmp_path, monkeypatch):
-    c = _clone(tmp_path)
+def test_material_raises_on_a_git_failure(clone, monkeypatch):
+    c = clone
     (c / "a.txt").write_text("changed\n")
     real = council.git._run
     monkeypatch.setattr(council.git, "_run", lambda cwd, *a, **k: (124, "", "git timed out") if a[0] == "diff" else real(cwd, *a, **k))
@@ -504,8 +538,8 @@ def test_material_raises_on_a_git_failure(tmp_path, monkeypatch):
         council.material(str(c))
 
 
-def test_material_survives_latin1_bytes(tmp_path):
-    c = _clone(tmp_path)
+def test_material_survives_latin1_bytes(clone):
+    c = clone
     (c / "a.txt").write_bytes(b"caf\xe9\n")
     assert "\ufffd" in council.material(str(c))["diff"]
 
@@ -708,8 +742,8 @@ def test_nothing_left_to_review_stops_and_says_so(rig):
     assert rig.kinds[-1] == "council_stopped" and _spinning(b) == []
 
 
-def test_a_round_against_a_base_carries_cut_standards_under_the_argv_cap(rig, monkeypatch, tmp_path):
-    c = _released(tmp_path)
+def test_a_round_against_a_base_carries_cut_standards_under_the_argv_cap(rig, monkeypatch, released):
+    c = released
     (c / "CODING_STANDARDS.md").write_text("rule\n" * 20_000)
     for i in range(3):
         (c / f"big{i}.txt").write_text("x" * 40_000 + "\n")
@@ -928,9 +962,9 @@ def test_a_finished_run_wakes_the_sessions_waiting_on_it(rig):
 
 # --- final review fixes ---------------------------------------------------
 
-def test_material_without_an_upstream_reads_from_the_local_default_first(tmp_path):
+def test_material_without_an_upstream_reads_from_the_local_default_first(clone):
     """#2: a branch cut from a local main that is ahead of origin reviews only its own commits."""
-    c = _clone(tmp_path)
+    c = clone
     (c / "m.txt").write_text("main only\n")
     _git(c, "add", "."); _git(c, "commit", "-qm", "unpushed on main")
     _git(c, "branch", "--unset-upstream")
@@ -947,9 +981,9 @@ def test_material_without_an_upstream_reads_from_the_local_default_first(tmp_pat
     assert [s for _, s in council.material(str(c))["commits"]] == ["own", "unpushed on main"]
 
 
-def test_the_reviewer_prompt_fits_one_argv_string(tmp_path):
+def test_the_reviewer_prompt_fits_one_argv_string(clone):
     """#4: the Claude seat's prompt is one argument, and Linux caps one at 128 KiB."""
-    c = _clone(tmp_path)
+    c = clone
     for i in range(300):
         (c / f"tracked-{i:03}-{'t' * 60}.txt").write_text("é" * 1_000 + "\n")    # 2 bytes a char
     _git(c, "add", "."); _git(c, "commit", "-qm", "many")
@@ -962,9 +996,9 @@ def test_the_reviewer_prompt_fits_one_argv_string(tmp_path):
     assert "and 250 more" in p and f"and {len(m['left_out']) - 50} more" in p
 
 
-def test_the_full_brief_counts_without_reading_the_diff(tmp_path, monkeypatch):
+def test_the_full_brief_counts_without_reading_the_diff(clone, monkeypatch):
     """#6: the tab's idle poll, every 15 s, runs git log and --numstat, never the diff's text."""
-    c = _clone(tmp_path)
+    c = clone
     (c / "b.txt").write_text("two\nlines\n")
     _git(c, "add", "."); _git(c, "commit", "-qm", "second")
     (c / "a.txt").write_text("one\nmore\n")
@@ -1093,9 +1127,9 @@ def test_a_refute_read_that_fails_leaves_the_findings_standing(rig, monkeypatch)
     assert council.start(rig.session, "/tmp")["status"] == "fixing"
 
 
-def test_the_refute_read_judges_the_same_base_and_standards(rig, monkeypatch, tmp_path):
+def test_the_refute_read_judges_the_same_base_and_standards(rig, monkeypatch, clone):
     _r2(monkeypatch)
-    c = _clone(tmp_path)
+    c = clone
     (c / "CODING_STANDARDS.md").write_text("RULE ONE\n")
     seen = []
     monkeypatch.setattr(council, "seat_claude", lambda p, *a, **k: seen.append(p) or rig.claude.pop(0))

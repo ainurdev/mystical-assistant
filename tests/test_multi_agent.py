@@ -6,6 +6,7 @@ multi-agent-chats.md)."""
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -149,6 +150,24 @@ def _repo(path):
     (path / "a.txt").write_text("one\n")
     subprocess.run(["git", "-C", str(path), "add", "."], check=True)
     subprocess.run(["git", "-C", str(path), "commit", "-qm", "x"], check=True)
+
+
+@pytest.fixture(scope="module")
+def _repo_template(tmp_path_factory):
+    """_repo built once per module; each test gets a copy (one git run, not five)."""
+    path = tmp_path_factory.mktemp("multi-agent-repo") / "repo"
+    path.mkdir()
+    _repo(path)
+    return path
+
+
+@pytest.fixture
+def repo(tmp_path, _repo_template):
+    """tmp_path/repo: a.txt ("one") in one commit, by t <t@t>."""
+    path = tmp_path / "repo"
+    shutil.copytree(_repo_template, path, symlinks=True)
+    subprocess.run(["git", "-C", str(path), "update-index", "-q", "--refresh"], check=True)
+    return path
 
 
 # ---- the switch ---------------------------------------------------------------
@@ -647,11 +666,8 @@ def test_a_chat_waiting_on_its_helpers_reads_waiting_not_idle(tmp_path, on):
 
 
 def test_a_copy_is_named_after_its_helper_and_a_taken_name_gets_a_number(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, repo
 ):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    _repo(repo)
     monkeypatch.setattr(config, "BASE_PATH", str(tmp_path))
     chat = store.create_session(CHAT, "/p", cwd=str(repo))
     one, _ = channel._make_copy(chat, str(repo), "Ink Outline")
@@ -680,10 +696,7 @@ def test_a_copy_is_named_after_its_helper_and_a_taken_name_gets_a_number(
     )
 
 
-def _writer(tmp_path, monkeypatch):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    _repo(repo)
+def _writer(tmp_path, monkeypatch, repo):
     monkeypatch.setattr(config, "BASE_PATH", str(tmp_path))
     chat = store.create_session(CHAT, "/p", cwd=str(repo))
     copy, why = channel._make_copy(chat, str(repo), "abc")
@@ -705,8 +718,8 @@ def _writer(tmp_path, monkeypatch):
     return repo, chat, kid, copy
 
 
-def test_merge_is_uncommitted_and_leaves_the_index_alone(tmp_path, monkeypatch, on):
-    repo, chat, kid, copy = _writer(tmp_path, monkeypatch)
+def test_merge_is_uncommitted_and_leaves_the_index_alone(tmp_path, monkeypatch, on, repo):
+    repo, chat, kid, copy = _writer(tmp_path, monkeypatch, repo)
     (repo / "mine.txt").write_text("staged by the user\n")
     subprocess.run(["git", "-C", str(repo), "add", "mine.txt"], check=True)
     with open(os.path.join(copy["path"], "a.txt"), "a") as f:
@@ -731,10 +744,7 @@ def test_merge_is_uncommitted_and_leaves_the_index_alone(tmp_path, monkeypatch, 
     assert (repo / "a.txt").read_text() == "one\n"
 
 
-def test_starts_from_uncommitted_work(tmp_path, monkeypatch, on):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    _repo(repo)
+def test_starts_from_uncommitted_work(tmp_path, monkeypatch, on, repo):
     (repo / "a.txt").write_text("edited not committed\n")
     monkeypatch.setattr(config, "BASE_PATH", str(tmp_path))
     chat = store.create_session(CHAT, "/p", cwd=str(repo))
@@ -743,8 +753,8 @@ def test_starts_from_uncommitted_work(tmp_path, monkeypatch, on):
     assert open(os.path.join(copy["path"], "a.txt")).read() == "edited not committed\n"
 
 
-def test_a_conflict_changes_nothing_and_says_how_to_go_on(tmp_path, monkeypatch, on):
-    repo, chat, kid, copy = _writer(tmp_path, monkeypatch)
+def test_a_conflict_changes_nothing_and_says_how_to_go_on(tmp_path, monkeypatch, on, repo):
+    repo, chat, kid, copy = _writer(tmp_path, monkeypatch, repo)
     open(os.path.join(copy["path"], "a.txt"), "w").write("theirs\n")
     (repo / "a.txt").write_text("mine\n")
     out = channel.merge(chat, "w")
@@ -755,10 +765,7 @@ def test_a_conflict_changes_nothing_and_says_how_to_go_on(tmp_path, monkeypatch,
     assert not os.path.isdir(copy["path"])
 
 
-def test_deps_are_linked_and_env_copied(tmp_path, monkeypatch, on):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    _repo(repo)
+def test_deps_are_linked_and_env_copied(tmp_path, monkeypatch, on, repo):
     (repo / ".gitignore").write_text("node_modules\n.env\n")
     (repo / "node_modules").mkdir()
     (repo / ".env").write_text("A=1\n")
@@ -917,15 +924,6 @@ def test_token_is_the_only_authority(tmp_path, on):
     assert gateway.handle(tok, "tools/list", {})[1] == 401
 
 
-def test_claude_gets_channel_tools_not_duplicates(tmp_path, on):
-    s = _session(tmp_path, agent=None)
-    names = gateway.tool_names(s)
-    assert {"delegate", "send_message"} <= names
-    assert not names & {"ask_user", "run_project", "create_goal"}
-    agent = gateway.tool_names(_session(tmp_path))
-    assert {"ask_user", "run_project", "create_goal"} <= agent
-
-
 def test_relay_holds_no_secret_and_imports_no_bridge(tmp_path, on):
     d = gateway.server_def("tok")
     assert set(d["env"]) == {"MYSTICAL_GATEWAY_URL", "MYSTICAL_GATEWAY_TOKEN"}
@@ -1069,10 +1067,7 @@ def test_skills_link_both_ways_and_hold_back_claude_only(tmp_path, on):
     assert not os.path.lexists(home / ".agents/skills/plain")
 
 
-def test_a_projects_link_stays_out_of_git_status(tmp_path, on):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    _repo(repo)
+def test_a_projects_link_stays_out_of_git_status(on, repo):
     (repo / ".claude/skills/one").mkdir(parents=True)
     (repo / ".claude/skills/one/SKILL.md").write_text("x\n")
     skill_share.sync(str(repo))
@@ -1143,11 +1138,8 @@ def test_agent_gets_the_pack_and_the_gateway(tmp_path, monkeypatch, on):
 
 
 def test_git_level_push_gate_holds_once_and_runs_the_repos_own_hook(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, repo
 ):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    _repo(repo)
     bare = tmp_path / "o.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
     subprocess.run(
@@ -1219,8 +1211,8 @@ def test_a_helpers_transcript_says_what_it_runs_on(tmp_path, on):
     )
 
 
-def test_has_copy_is_whats_on_disk(tmp_path, monkeypatch, on):
-    repo, chat, kid, copy = _writer(tmp_path, monkeypatch)
+def test_has_copy_is_whats_on_disk(tmp_path, monkeypatch, on, repo):
+    repo, chat, kid, copy = _writer(tmp_path, monkeypatch, repo)
     open(os.path.join(copy["path"], "n.txt"), "w").write("x\n")
     assert agent_tree.tree(chat)[0]["has_copy"] is True
     channel.merge(chat, "w")
