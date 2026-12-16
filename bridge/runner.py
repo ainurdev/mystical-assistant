@@ -3796,6 +3796,8 @@ def _consume_codex(job: AcpJob, p: dict, sess: "dict | None", env: dict, acct: s
 
     def limits(snapshot):
         acp_agents.note_usage(agent, acct, snapshot)
+        from bridge import provider_usage      # the meters every surface draws
+        provider_usage.note(agent, acct or "", snapshot)
 
     def compacted():
         if sid_of:

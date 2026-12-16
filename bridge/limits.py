@@ -98,7 +98,7 @@ _SERVER_RE = re.compile(
     re.IGNORECASE)
 
 
-_CREDITS = re.compile(r"usage credits required|requires? usage credits|out of extra usage", re.I)
+_CREDITS = re.compile(r"usage credits required|requires? usage credits|out of extra usage|out of credits", re.I)
 
 
 def is_credits_error(text: "str | None") -> bool:

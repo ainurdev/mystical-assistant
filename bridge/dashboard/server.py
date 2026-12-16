@@ -909,6 +909,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/usage":
             from bridge import usage
             return self._json(usage.shown() or usage.get_usage())
+        if path == "/local/provider-usage":
+            # Every provider account's windows and credits in one shape (bridge/provider_usage):
+            # Claude's logins, Codex, Kimi. ?fresh=N reads any older than N s (0 = now).
+            from bridge import providers
+            fresh = _qs_int(qs, "fresh")
+            return self._json({"providers": providers.usage_all(None if fresh is None else max(0, fresh))})
         if path == "/local/today":
             # Local midnight, not "24h ago" — the header chip reads "TODAY".
             import datetime

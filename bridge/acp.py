@@ -562,9 +562,31 @@ def _cancel_cards(job, note):
 
 
 def _fail(job, msg):
+    msg = _quota_words(job, msg)
     job.error_msg = msg
     job.add({"type": "error", "message": msg})
     job.status = "error"
+
+
+def _quota_words(job, msg):
+    """A provider's refusal on credits or a limit, said plainly with when it comes
+    back (bridge/provider_usage.explain), instead of the raw error. The meter is read
+    again behind, so the composer warns before the next send."""
+    try:
+        from bridge import provider_usage
+        rt = getattr(job, "runtime", None) or ""
+        agent = rt.split(":", 1)[1] if rt.startswith("acp:") else getattr(job, "agent", None)
+        if not agent or not provider_usage.is_quota_error(msg) or msg.startswith("⛽"):
+            return msg
+        acct = getattr(job, "acp_account", None) or ""
+        if agent in ("codex", "kimi"):
+            provider_usage.meter(agent, acct, max_age=1)      # re-read behind
+        label = msg.split(":", 1)
+        raw = label[1] if len(label) == 2 and len(label[0]) < 30 else msg
+        return provider_usage.explain(agent, acct, raw)
+    except Exception as e:  # noqa: BLE001 - the words never fail a turn
+        print(f"[acp] quota words: {e!r}", file=sys.stderr)
+        return msg
 
 
 def _stopped(job):

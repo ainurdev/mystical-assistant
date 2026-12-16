@@ -144,7 +144,16 @@ def _normalize(payload: dict) -> dict:
         "five_hour": _bucket(payload.get("five_hour"), limits, "session"),
         "seven_day": _bucket(payload.get("seven_day"), limits, "weekly_all", "weekly"),
         "limits": limits,
+        # Extra usage (credits that cover a spent plan), when the login has it on.
+        "extra": _extra(payload.get("extra_usage")),
     }
+
+
+def _extra(ex) -> "dict | None":
+    if not isinstance(ex, dict) or not ex.get("is_enabled"):
+        return None
+    return {"enabled": True, "used": ex.get("used_credits"), "limit": ex.get("monthly_limit"),
+            "currency": ex.get("currency"), "spent": bool(ex.get("spend_limit_reached"))}
 
 
 def _remember(e: dict, now: float, payload: dict) -> None:

@@ -728,7 +728,7 @@ def meter(slot: int, max_age: float = usage.CACHE_TTL) -> dict:
         left, resets = None if used is None else max(0, 100 - used), (_tighter(m) or {}).get("resets_at")
     return {"left": left, "resets_at": resets,
             "five_hour": m.get("five_hour"), "seven_day": m.get("seven_day"),
-            "limits": m.get("limits") or [],
+            "limits": m.get("limits") or [], "extra": m.get("extra"),
             # how fresh the reading is: when it was read, whether a running turn
             # is reporting it, and that turn's last word (allowed_warning, ...)
             "read_at": m.get("read_at"), "live": bool(m.get("live")), "status": m.get("status"),

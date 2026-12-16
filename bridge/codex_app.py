@@ -747,6 +747,33 @@ def _end(job, turn, status):
     job.add({"type": "result", "result": job.result, "cost": job.cost, "elapsed": job.elapsed, "is_error": False})
 
 
+def read_limits(*, argv, env, timeout=30) -> dict:
+    """The account's meter with no turn: initialize, account/read, account/rateLimits/read.
+    Reads only; never signs in (a key account with no login yet reads as signed out),
+    and starts no thread. excludeResetCreditDetails: a background poll, so the server
+    skips the reset-credit detail lookup; the count still comes. Returns
+    {"ok": True, "limits": <GetAccountRateLimitsResponse>, "plan": ...} or
+    {"ok": False, "signed_out": bool, "error": str}. Never raises."""
+    tmp = tempfile.mkdtemp(prefix="mystical-codex-limits-")
+    conn = None
+    try:
+        conn = Conn(argv, env=env, cwd=tmp, on_notify=lambda m, p: None,
+                    on_request=lambda rid, m, p: (_ for _ in ()).throw(AcpError(-32601, m)))
+        conn.request("initialize", {"clientInfo": _CLIENT}, timeout)
+        conn.notify("initialized", {})
+        acct = conn.request("account/read", {"refreshToken": False}, timeout)
+        if acct.get("account") is None:
+            return {"ok": False, "signed_out": True, "error": "not signed in"}
+        got = conn.request("account/rateLimits/read", {"excludeResetCreditDetails": True}, timeout)
+        return {"ok": True, "limits": got, "plan": (acct.get("account") or {}).get("planType")}
+    except Exception as e:  # noqa: BLE001 - a meter read reports, never raises
+        return {"ok": False, "signed_out": False, "error": str(e)[:300]}
+    finally:
+        if conn:
+            conn.close()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def probe(*, argv, env, label, login_hint, timeout=120, auth_method=None) -> dict:
     """TEST: initialize, the login, model/list. No thread: a probe must not start the
     user's MCP servers (t3code's rule), and it keeps nothing in Codex's history."""

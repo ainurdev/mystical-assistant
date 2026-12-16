@@ -184,3 +184,27 @@ def driver_of(job):
     rt = getattr(job, "runtime", None) or ""
     agent = rt.split(":", 1)[1] if rt.startswith("acp:") else getattr(job, "agent", None)
     return driver(agent) or driver("opencode")
+
+
+def usage(agent: "str | None", account: "str | None" = "", max_age: "float | None" = None) -> dict:
+    """What this provider account has left, in the one shape every surface draws
+    (bridge/provider_usage.py): its windows (name, used %, resets_at) and credits.
+    Claude's account is its login slot."""
+    from bridge import provider_usage
+    a = get(agent).id or CLAUDE
+    if a == CLAUDE:
+        from bridge import accounts, profiles
+        slot = int(account) if str(account or "").isdigit() else accounts.DEFAULT_SLOT
+        m = accounts.meter(slot) if max_age is None else accounts.meter(slot, max_age)
+        return provider_usage.from_claude({**m, "available": m.get("left") is not None}, slot)
+    if max_age is None:
+        return provider_usage.meter(a, account or "")
+    return provider_usage.meter(a, account or "", max_age=max_age)
+
+
+def usage_all(max_age: "float | None" = None, claude_rows: "list | None" = None) -> list:
+    """Every provider account's usage, Claude's logins first."""
+    from bridge import provider_usage
+    if max_age is None:
+        return provider_usage.all_meters(claude_rows=claude_rows)
+    return provider_usage.all_meters(max_age, claude_rows=claude_rows)
