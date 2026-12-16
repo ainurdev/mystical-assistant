@@ -373,3 +373,42 @@ def test_a_task_takes_its_butlers_git_level_and_mode(b, world):
     assert store.get_session(t["session"])["permission_mode"] != "plan"
 
 
+# --- pinned Butlers ---
+
+def test_a_pinned_butler_is_a_named_card_with_how_it_stands(b, monkeypatch):
+    assert butler.pins(CHAT) == {"butlers": []}                                # a Butler isn't pinned until you pin it
+    body, code = butler.post("butler/pin", {"on": True, "name": "  NR   office "}, b.s)
+    assert code == 200 and body["butler"]["pinned"] is True and body["butler"]["name"] == "NR office"
+    s = store.get_session(b.s["id"])
+    assert butler.meta(s)["by"] == "you"               # nothing else in its meta is lost
+    a, c2 = butler.add(s, [{"title": "Cut CI cost", "brief": "x"}, {"title": "Fix login", "brief": "y"}])
+    job = FakeJob(c2["session"], pending=[{"request_id": "r1", "kind": "question", "questions": [{"question": "Which period?"}]}])
+    monkeypatch.setattr(butler, "_job_of", lambda t: job if t["session"] == c2["session"] else None)
+    (card,) = butler.pins(CHAT)["butlers"]
+    assert card["id"] == s["id"] and card["name"] == "NR office" and card["project"] == "/shop"
+    assert card["needs"] == 1 and card["state"] == "ask" and "asks: Which period?" in card["line"]
+    assert len(card["segs"]) == 2 and "ask" in card["segs"]
+    butler.post("butler/pin", {"on": True, "name": ""}, s)                     # an empty name clears it, the pin stays
+    assert butler.pins(CHAT)["butlers"][0]["name"] == ""
+    butler.post("butler/pin", {"on": False}, store.get_session(s["id"]))
+    assert butler.pins(CHAT) == {"butlers": []}
+    assert butler.post("butler/pin", {"on": True}, store.create_session(CHAT, "/shop"))[1] == 400   # not a Butler
+
+
+def test_a_pinned_butler_wears_an_image_of_its_own(b, monkeypatch, tmp_path):
+    import base64
+    monkeypatch.setattr(butler, "ICON_DIR", str(tmp_path / "icons"))
+    card = lambda: next(c for c in butler.pins(CHAT)["butlers"] if c["id"] == b.s["id"])  # noqa: E731
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+    body, code = butler.post("butler/pin", {"on": True, "logo_data": base64.b64encode(png).decode()}, b.s)
+    name = body["butler"]["logo"]
+    assert code == 200 and name.endswith(".png") and butler.icon(name) == (png, "image/png")
+    assert card()["logo"] == name
+    s = store.get_session(b.s["id"])
+    butler.post("butler/pin", {"on": True, "name": "NR"}, s)                   # a rename leaves the image alone
+    assert card()["logo"] == name
+    s = store.get_session(b.s["id"])
+    assert butler.post("butler/pin", {"on": True, "logo_data": base64.b64encode(b"not a picture").decode()}, s)[1] == 400
+    butler.post("butler/pin", {"on": True, "logo_data": ""}, s)                # "" takes it off
+    assert card()["logo"] == ""
+    assert butler.icon("../../etc/passwd") is None

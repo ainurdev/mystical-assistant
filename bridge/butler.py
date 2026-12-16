@@ -108,6 +108,131 @@ progress bar the user watches.
 wait_for (find_tools) so the session wakes when it ends, and end your turn.
 - End with what you did: branch, commits, whether you pushed, the PR, and anything left."""
 
+# Pinned Butlers: a Butler pinned to the top of the sidebar under a short name of its own
+# ("NR", "IB"): `pin` and `name` in its meta. The sidebar's cards read pins().
+NAME_MAX, PIN_SEGS = 24, 14
+
+
+# Its picture: a Butler often runs in a folder of its own, not the brand's project, so the card can
+# wear an image of its own (`logo` in its meta) in place of the project's tile. The bytes are kept
+# beside the DB under their hash, as a project's logo is (bridge/projectmarks.py), and are served on
+# the same route, so the page draws them the same way.
+ICON_DIR = os.path.join(os.path.dirname(config.BRIDGE_DB), "butler-icons")
+
+
+def _put_icon(b64: str) -> str:
+    import base64
+    import hashlib
+    from bridge import projectmarks
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (ValueError, TypeError):
+        raise Refused("That image isn't base64.") from None
+    ext = projectmarks.sniff(raw)
+    if not raw or ext is None or len(raw) > projectmarks.LOGO_MAX:
+        raise Refused(f"A Butler's image must be a PNG, JPEG, WEBP or SVG under {projectmarks.LOGO_MAX // 1024} KB.")
+    name = f"{hashlib.sha256(raw).hexdigest()}.{ext}"
+    os.makedirs(ICON_DIR, exist_ok=True)
+    path = os.path.join(ICON_DIR, name)
+    if not os.path.exists(path):
+        with open(path + ".tmp", "wb") as f:
+            f.write(raw)
+        os.replace(path + ".tmp", path)
+    return name
+
+
+def icon(name: str) -> "tuple[bytes, str] | None":
+    """A Butler image's bytes and content type, or None."""
+    from bridge import projectmarks
+    if not isinstance(name, str) or not projectmarks._LOGO_RE.match(name):  # noqa: SLF001 — the same names
+        return None
+    try:
+        with open(os.path.join(ICON_DIR, name), "rb") as f:
+            return f.read(), projectmarks.CTYPES[name.rsplit(".", 1)[1]]
+    except OSError:
+        return None
+
+
+def set_pin(s: dict, on: bool, name: "str | None" = None, logo_data: "str | None" = None) -> None:
+    m = meta(s)
+    if m is None:
+        raise Refused("This chat isn't a Butler.")
+    m = dict(m)
+    if logo_data is not None:           # "" takes the image off; the file stays (another may wear it)
+        if logo_data:
+            m["logo"] = _put_icon(logo_data)
+        else:
+            m.pop("logo", None)
+    if on:
+        m["pin"] = True
+    else:
+        m.pop("pin", None)
+    if name is not None:
+        name = " ".join(str(name).split())[:NAME_MAX]
+        if name:
+            m["name"] = name
+        else:
+            m.pop("name", None)
+    store.set_session_field(s["id"], "butler", json.dumps(m))
+    _publish(s["id"])
+
+
+def _pin_row(b: dict, status: dict) -> dict:
+    from bridge import runner
+    m = meta(b) or {}
+    project = b.get("project") or ""
+    out = {"id": b["id"], "name": m.get("name") or "", "logo": m.get("logo") or "", "title": b.get("title") or "Butler", "project": project,
+           "busy": runner.live_job(b["id"]) is not None, "remote": bool(_remote(b)),
+           "working": 0, "waiting": 0, "needs": 0, "segs": [], "line": "", "state": "idle"}
+    if out["remote"]:
+        out["line"] = "On another machine: open it for its board"
+        return out
+    rows = [view_task(t, status, git=False) for t in tasks(b["id"]) if t["state"] in OPEN]
+    asks = ""
+    for r in rows:
+        live = r["live"] or r["state"]
+        cards = r.get("cards") or []
+        out["needs"] += len(cards)
+        if cards and not asks:
+            c = cards[0]
+            q = (c.get("questions") or [{}])[0].get("question") if c.get("kind") == "question" else None
+            asks = f"#{r['seq']} asks: {q}" if q else f"#{r['seq']} wants permission: {c.get('summary') or c.get('tool_name') or ''}"
+        kind = "ask" if cards or live == "needs" else "work" if live in ("working", "starting") else "wait"
+        out["working" if kind == "work" else "waiting"] += kind != "ask"
+        out["segs"].append(kind)
+    out["segs"] = out["segs"][:PIN_SEGS]
+    first = next((r for r in rows if (r["live"] or "") in ("working", "starting")), rows[0] if rows else None)
+    if asks:
+        out["line"] = " ".join(asks.split())[:160]
+    elif first:
+        now = next((x["title"] for x in ((first.get("plan") or {}).get("steps") or []) if x["status"] == "in_progress"), "")
+        out["line"] = f"#{first['seq']} {first['title']}" + (f": {now or first.get('label') or ''}".rstrip(": ") if (now or first.get("label")) else "")
+    else:
+        out["line"] = "Answering you" if out["busy"] else "No tasks running"
+    out["state"] = "ask" if out["needs"] else "work" if out["working"] or out["busy"] else "idle"
+    return out
+
+
+def pins(chat_id: int) -> dict:
+    """The pinned Butlers of a chat owner, oldest pin first, each as its sidebar card."""
+    from bridge import runner
+    with closing(store._connect()) as c:  # noqa: SLF001
+        ids = [r["id"] for r in c.execute("SELECT id FROM sessions WHERE chat_id=? AND butler IS NOT NULL AND "
+                                          "COALESCE(archived,0)=0 ORDER BY created", (chat_id,)).fetchall()]
+    out, status = [], None
+    for sid in ids:
+        b = store.get_session(sid)
+        if not b or not (meta(b) or {}).get("pin"):
+            continue
+        if status is None:
+            status = runner.bridge_status(chat_id)
+        try:
+            out.append(_pin_row(b, status))
+        except Exception as e:  # noqa: BLE001 — one Butler's board never takes the others' cards down
+            print(f"[butler] pin {sid[:8]}: {e!r}", file=sys.stderr)
+    return {"butlers": out}
+
+
 _lock = threading.Lock()
 _pending: dict = {}      # butler id -> {task id: why}
 _timers: dict = {}
@@ -712,7 +837,8 @@ def view(butler: dict) -> dict:
         counts[r["live"]] = counts.get(r["live"], 0) + 1
     m = meta(butler) or {}
     return {"butler": {"id": butler["id"], "title": butler.get("title") or "Butler", "since": m.get("since"),
-                       "by": m.get("by"), "busy": runner.live_job(butler["id"]) is not None},
+                       "by": m.get("by"), "busy": runner.live_job(butler["id"]) is not None,
+                       "pinned": bool(m.get("pin")), "name": m.get("name") or "", "logo": m.get("logo") or ""},
             "tasks": rows, "counts": counts, "needs": sum(len(r["cards"]) for r in rows), "max_running": MAX_RUNNING}
 
 
@@ -999,6 +1125,10 @@ def post(path: str, body: dict, s: "dict | None") -> "tuple[dict, int]":
         if what == "add":
             add(s, body.get("tasks") or [], by="you")
             return view(s), 200
+        if what == "pin":
+            set_pin(s, bool(body.get("on")), body.get("name") if "name" in body else None,
+                    body.get("logo_data") if isinstance(body.get("logo_data"), str) else None)
+            return view(store.get_session(s["id"]) or s), 200
         if what == "clear":
             remove_finished(s)
             return view(s), 200

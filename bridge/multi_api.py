@@ -167,6 +167,12 @@ def get(path: str, qs: dict, chat_id: int) -> "tuple[dict, int] | None":
             return _OFF
         s = _owned(chat_id, _one(qs, "session"))
         return (spinoffs.view(s["id"]), 200) if s else ({"error": "No such chat."}, 404)
+    if path == "butlers":
+        # The pinned Butlers, each as its card in the sessions list (bridge/butler.py pins).
+        if not experimental.enabled():
+            return _OFF
+        from bridge import butler
+        return butler.pins(chat_id), 200
     if path == "butler":
         # A Butler's board (bridge/butler.py). One on another machine (a mirror here) is
         # asked there: that machine holds its tasks, so this one can restart and lose nothing.
