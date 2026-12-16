@@ -72,17 +72,14 @@ def have(monkeypatch, ffmpeg=True, whisper=True, model=True):
     monkeypatch.setattr("bridge.rivendell_video.tools", lambda: {"ffmpeg": ffmpeg, "whisper": whisper, "model": model})
 
 
-def test_skips_whats_there(mac, monkeypatch):
+def test_skips_whats_there_and_installs_whats_missing(mac, monkeypatch):
     have(monkeypatch)
     w = Recorder()
     tool_setup.run(w, FRAME)
     assert [p["state"] for p in w.posts] == ["running", "done"]
     assert FakeBrew.calls == []
     assert mac[1] == [True]          # redialed, so Rivendell sees the tools
-
-
-def test_installs_whats_missing(mac, monkeypatch):
-    have(monkeypatch, whisper=False)
+    have(monkeypatch, whisper=False)  # and installs what's missing
     w = Recorder()
     tool_setup.run(w, FRAME)
     assert FakeBrew.calls == [["/opt/homebrew/bin/brew", "install", "whisper-cpp"]]
@@ -108,7 +105,7 @@ def test_downloads_and_checks_the_model(mac, monkeypatch):
     assert {p["totalBytes"] for p in w.posts if "doneBytes" in p} == {len(data)}
 
 
-def test_a_failed_download_leaves_no_model_behind(mac, monkeypatch):
+def test_a_failed_or_wrong_download_leaves_no_model_behind(mac, monkeypatch):
     model, redials = mac
     data = b"x" * 100
     monkeypatch.setattr(tool_setup, "MODEL_BYTES", len(data))
@@ -120,38 +117,30 @@ def test_a_failed_download_leaves_no_model_behind(mac, monkeypatch):
     assert w.posts[-1]["state"] == "failed"
     assert w.posts[-1]["error"].startswith("The download stopped")
     assert redials == []
-
-
-def test_a_wrong_file_is_refused(mac, monkeypatch):
-    model, _ = mac
-    data = b"not the model"
+    data = b"not the model"                   # a wrong file is refused
     monkeypatch.setattr(tool_setup, "MODEL_BYTES", len(data))
     monkeypatch.setattr(tool_setup.urllib.request, "urlopen", stream(data))
-    have(monkeypatch, model=False)
     w = Recorder()
     tool_setup.run(w, FRAME)
     assert not model.exists() and not os.path.exists(f"{model}.part")
     assert w.posts[-1] == {"need": "transcribe", "state": "failed", "error": "The download didn't match the expected file."}
 
 
-def test_not_on_macos(mac, monkeypatch):
+def test_not_on_macos_or_without_homebrew(mac, monkeypatch):
     monkeypatch.setattr(tool_setup.sys, "platform", "linux")
     have(monkeypatch, whisper=False)
     w = Recorder()
     tool_setup.run(w, FRAME)
     assert w.posts[-1] == {"need": "transcribe", "state": "failed", "error": "Set up works on macOS only for now."}
-
-
-def test_no_homebrew(mac, monkeypatch):
+    monkeypatch.setattr(tool_setup.sys, "platform", "darwin")
     monkeypatch.setattr(tool_setup.shutil, "which", lambda name: None)
-    have(monkeypatch, ffmpeg=False)
     w = Recorder()
     tool_setup.run(w, FRAME)
     assert w.posts[-1]["error"] == "Homebrew isn't installed on this machine."
     assert FakeBrew.calls == []
 
 
-def test_one_set_up_at_a_time(mac, monkeypatch):
+def test_one_set_up_at_a_time_and_only_the_transcribe_need(mac, monkeypatch):
     have(monkeypatch)
     w = Recorder()
     assert tool_setup._lock.acquire(blocking=False)
@@ -160,10 +149,5 @@ def test_one_set_up_at_a_time(mac, monkeypatch):
     finally:
         tool_setup._lock.release()
     assert w.posts == []
-
-
-def test_only_the_transcribe_need(mac, monkeypatch):
-    have(monkeypatch)
-    w = Recorder()
-    tool_setup.run(w, {"type": "setup-request", "need": "rm -rf /"})
+    tool_setup.run(w, {"type": "setup-request", "need": "rm -rf /"})   # only the transcribe need
     assert w.posts == []

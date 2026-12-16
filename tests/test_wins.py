@@ -17,29 +17,24 @@ def kinds(cmd, out="", err=False):
     return [(w["kind"], w["text"]) for w in C(cmd, out, err)]
 
 
-def test_a_commit_counts_with_its_subject():
+def test_a_commit_counts_with_its_subject_only_when_it_landed():
     assert kinds('git commit -m "runner: close stdin"', "[master 1a2b3c4] runner: close stdin\n 1 file changed") == \
         [("commit", "runner: close stdin")]
     assert kinds('git add -A && git commit -q -m "paths: flow state"') == [("commit", "paths: flow state")]
     assert kinds("git commit -m \"$(cat <<'EOF'\nsettings: five tabs\n\nbody\nEOF\n)\"") == [("commit", "settings: five tabs")]
-
-
-def test_a_commit_that_did_not_land_is_no_win():
+    # One that did not land is no win.
     assert kinds('git commit -m "x"', "nothing to commit, working tree clean") == []
     assert kinds('git commit -m "x"', "pre-commit hook failed", err=True) == []
     assert kinds('git commit --amend --no-edit', "[master 1a2b3c4] x") == []
 
 
-def test_merges_count_only_when_they_merged():
+def test_merges_pushes_and_prs_count_only_when_they_landed():
     assert kinds("git merge --ff-only feat/x", "Updating a..b\nFast-forward\n") == [("merge", "feat/x")]
     assert kinds('git merge --no-ff -m "Merge x" feat/y', "Merge made by the 'ort' strategy.") == [("merge", "feat/y")]
     assert kinds("git merge feat/x", "CONFLICT (content): Merge conflict in a.py", err=True) == []
     assert kinds("git merge feat/x", "Already up to date.") == []
     assert kinds("git merge --abort") == []
     assert kinds("git merge-base master feat/x", "abc123") == []
-
-
-def test_pushes_and_prs():
     assert kinds("git push origin feat/x", "To github.com:a/b.git\n   1a..2b  feat/x -> feat/x") == [("push", "feat/x")]
     assert kinds("git push", "Everything up-to-date") == []
     assert kinds("git push origin master", " ! [rejected]        master -> master (fetch first)", err=True) == []
@@ -55,15 +50,13 @@ def test_test_runs_count_only_when_all_passed():
     assert kinds("python3 -m pytest", "3 passed", err=True) == []
 
 
-def test_a_mention_is_not_a_command():
+def test_a_mention_is_not_a_command_but_one_call_can_show_two_wins():
     # A report written through a heredoc, a script that prints git words, a grep.
     assert kinds("cat >> report.md <<'EOF'\nthen git merge feat/x and git push\nEOF", "") == []
     assert kinds("python3 - <<'EOF'\nprint('git commit -m x')\nEOF", "[master 1a2b3c4] x") == []
     assert kinds('echo "git push origin master"', "git push origin master") == []
     assert kinds("grep -n 'git merge' notes.md", "3: git merge feat/x") == []
-
-
-def test_one_call_can_show_two_wins():
+    # One real call can show two wins.
     out = "[feat/x 1a2b3c4] wip\n 1 file changed\nTo github.com:a/b.git\n   1a..2b  feat/x -> feat/x"
     assert kinds('git commit -m "wip" && git push origin feat/x', out) == [("commit", "wip"), ("push", "feat/x")]
 
@@ -97,6 +90,9 @@ def test_today_folds_a_turns_commits_and_test_runs():
     assert [w["ts"] for w in r["wins"]] == sorted((w["ts"] for w in r["wins"]), reverse=True)
     assert any(s["project"] == "/proj-wins" for s in r["work"])
     assert r["worked"] >= 0 and isinstance(r["away"], list)
+    # Away is a gap of half an hour or more.
+    u = wins._union([(0, 100), (200, 300), (300 + wins.AWAY + 10, 400 + wins.AWAY)])
+    assert u == [[0, 300], [300 + wins.AWAY + 10, 400 + wins.AWAY]]
 
 
 def test_an_empty_day_carries_yesterdays_tally():
@@ -111,8 +107,3 @@ def test_an_empty_day_carries_yesterdays_tally():
     assert "yesterday" not in wins.today(config.DASH_CHAT_ID, now=now + 60)  # a day with wins reads one day only
     r = wins.today(config.DASH_CHAT_ID, now=now + 86400)  # the next day, nothing shipped yet
     assert r["wins"] == [] and r["yesterday"]["wins"] >= 1 and r["yesterday"]["worked"] >= 0
-
-
-def test_away_is_a_gap_of_half_an_hour_or_more():
-    u = wins._union([(0, 100), (200, 300), (300 + wins.AWAY + 10, 400 + wins.AWAY)])
-    assert u == [[0, 300], [300 + wins.AWAY + 10, 400 + wins.AWAY]]

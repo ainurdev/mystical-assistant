@@ -33,11 +33,5 @@ def test_shots_endpoint_answers_the_dashboards_pictures():
 
     assert box["code"] == 200
     assert [p for p, _ in box["obj"][sid]] == [pic]
-
-
-def test_shots_endpoint_rejects_a_since_that_is_not_a_number():
-    h, box = _handler()
-
-    h._get_api("/local/shots", {"since": ["yesterday"]})
-
+    h._get_api("/local/shots", {"since": ["yesterday"]})            # a since that is not a number
     assert box["code"] == 400

@@ -35,28 +35,27 @@ def cli(monkeypatch):
     return calls, rc, err
 
 
-def test_the_panel_gets_servers_and_what_it_may_offer(cli):
+def test_the_panel_gets_servers_and_what_it_may_offer_and_refresh_forces_the_check(cli, monkeypatch):
     h, box = _handler()
     h._get_api("/local/mcp", {})
     assert box["code"] == 200
     assert box["obj"]["servers"] == SERVERS
     assert box["obj"]["pending"] is None
     assert "user" in box["obj"]["scopes"] and "stdio" in box["obj"]["transports"]
-
-
-def test_refresh_forces_the_health_check(cli, monkeypatch):
     asked = []
     monkeypatch.setattr(toolsets, "servers",
                         lambda refresh=False: asked.append(refresh) or SERVERS)
-    h, _ = _handler()
     h._get_api("/local/mcp", {})
     h._get_api("/local/mcp", {"refresh": ["1"]})
     assert asked == [False, True]
 
 
-def test_adding_a_server_shells_out_and_returns_the_fresh_list(cli):
-    calls, _, _ = cli
+def test_add_remove_and_logout_reach_the_cli_and_its_failures_come_back(cli):
+    calls, rc, err = cli
     h, box = _handler()
+    h._post_api("/local/mcp", {"action": "explode", "name": "attio"})
+    assert box["code"] == 400 and "explode" in box["obj"]["error"]
+    assert calls == []                                  # an unknown action is not a call
     h._post_api("/local/mcp", {"action": "add", "name": "attio",
                                "target": "https://mcp.attio.com/mcp",
                                "transport": "http", "scope": "user"})
@@ -64,60 +63,30 @@ def test_adding_a_server_shells_out_and_returns_the_fresh_list(cli):
     assert calls[0] == ("add", "--transport", "http", "--scope", "user",
                         "attio", "https://mcp.attio.com/mcp")
     assert box["obj"]["servers"] == SERVERS
-
-
-def test_a_cli_failure_is_a_400_carrying_its_own_words(cli):
-    _, rc, err = cli
+    h._post_api("/local/mcp", {"action": "remove", "name": "attio"})
+    h._post_api("/local/mcp", {"action": "logout", "name": "attio"})
+    assert calls[1:] == [("remove", "attio"), ("logout", "attio")]
     rc[0], err[0] = 1, "No MCP server found with name: nope"
-    h, box = _handler()
     h._post_api("/local/mcp", {"action": "remove", "name": "nope"})
-    assert box["code"] == 400
+    assert box["code"] == 400                           # a 400 carrying the CLI's own words
     assert box["obj"]["error"] == "No MCP server found with name: nope"
 
 
-def test_removing_and_logging_out_reach_the_right_subcommand(cli):
-    calls, _, _ = cli
-    h, _ = _handler()
-    h._post_api("/local/mcp", {"action": "remove", "name": "attio"})
-    h._post_api("/local/mcp", {"action": "logout", "name": "attio"})
-    assert calls == [("remove", "attio"), ("logout", "attio")]
-
-
-def test_an_unknown_action_is_a_400_not_a_call(cli):
-    calls, _, _ = cli
+def test_the_login_routes(cli, monkeypatch):
     h, box = _handler()
-    h._post_api("/local/mcp", {"action": "explode", "name": "attio"})
-    assert box["code"] == 400 and "explode" in box["obj"]["error"]
-    assert calls == []
-
-
-def test_login_begin_surfaces_its_error_as_a_400(cli, monkeypatch):
     monkeypatch.setattr(mcp, "begin_login", lambda name: {"error": "no such server"})
-    h, box = _handler()
     h._post_api("/local/mcp", {"action": "login_begin", "name": "nope"})
     assert box["code"] == 400 and box["obj"]["error"] == "no such server"
-
-
-def test_login_begin_hands_back_the_url_to_open(cli, monkeypatch):
     monkeypatch.setattr(mcp, "begin_login",
                         lambda name: {"name": name, "url": "https://auth.example/x"})
-    h, box = _handler()
     h._post_api("/local/mcp", {"action": "login_begin", "name": "attio"})
     assert box["obj"] == {"ok": True, "name": "attio", "url": "https://auth.example/x"}
-
-
-def test_a_pasted_redirect_url_goes_to_the_waiting_login(cli, monkeypatch):
     got = []
     monkeypatch.setattr(mcp, "submit_login", lambda url: (got.append(url), (True, ""))[1])
-    h, box = _handler()
     h._post_api("/local/mcp", {"action": "login_submit", "url": "https://cb/?code=1"})
     assert got == ["https://cb/?code=1"]
     assert box["code"] == 200 and box["obj"]["servers"] == SERVERS
-
-
-def test_cancelling_tears_the_login_down(cli, monkeypatch):
     killed = []
     monkeypatch.setattr(mcp, "cancel_login", lambda: killed.append(True))
-    h, box = _handler()
     h._post_api("/local/mcp", {"action": "login_cancel"})
     assert killed == [True] and box["obj"] == {"ok": True}

@@ -33,7 +33,7 @@ def _pic(sid, tid, path, ts=None):
             c.execute("UPDATE events SET ts=? WHERE session_id=? AND seq=?", (ts, sid, seq))
 
 
-def test_lists_a_sessions_tool_pictures_oldest_first():
+def test_lists_a_sessions_tool_pictures_oldest_first_for_its_chat_only():
     sid, tid = _turn(500)
     now = time.time()
     _pic(sid, tid, "/u/t/mcp-toolu_b-0.png", now - 5)
@@ -43,32 +43,21 @@ def test_lists_a_sessions_tool_pictures_oldest_first():
 
     assert shots.since(500, now - 60)[sid] == [["/u/t/toolu_a-clip.webm", now - 9],
                                                ["/u/t/mcp-toolu_b-0.png", now - 5]]
+    assert sid not in shots.since(503, 0)                          # only this chat's sessions count
 
 
-def test_only_this_chats_sessions_count():
-    sid, tid = _turn(502)
-    _pic(sid, tid, "/u/t/mcp-toolu_x-0.png")
-
-    assert sid not in shots.since(503, 0)
-
-
-def test_pictures_before_since_are_left_out():
+def test_since_leaves_out_older_pictures_but_not_a_running_turn_and_is_clamped_to_a_week():
     sid, tid = _turn(504)
     _pic(sid, tid, "/u/t/mcp-toolu_y-0.png", time.time() - 3600)
 
     assert sid not in shots.since(504, time.time() - 60)
     assert sid in shots.since(504, time.time() - 7200)
-
-
-def test_a_turn_still_running_from_before_since_counts():
+    # A turn still running from before `since` counts.
     sid, tid = _turn(505, started=time.time() - 2 * 86400, done=False)
     _pic(sid, tid, "/u/t/mcp-toolu_r-0.png")
-
     assert sid in shots.since(505, time.time() - 86400)
-
-
-def test_asking_further_back_than_a_week_is_clamped():
+    # Asking further back than a week is clamped.
     sid, tid = _turn(506, started=time.time() - 8 * 86400)
     _pic(sid, tid, "/u/t/mcp-toolu_z-0.png", time.time() - 8 * 86400)
-
     assert sid not in shots.since(506, 0)
+

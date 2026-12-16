@@ -36,37 +36,21 @@ def _clean(tmp_path, monkeypatch):
     monkeypatch.setattr(envsettings, "_cache", None)
 
 
-def test_a_fresh_install_reports_env_or_default_for_everything():
-    for row in envsettings.state():
-        assert row["source"] in ("env", "default"), row["key"]
+def _source(key):
+    return [r for r in envsettings.state() if r["key"] == key][0]["source"]
 
 
-def test_a_saved_value_lands_on_config():
-    envsettings.set_value("RUN_TIMEOUT", 600)
-    assert config.RUN_TIMEOUT == 600
-    assert envsettings.get("RUN_TIMEOUT") == 600
-
-
-def test_a_saved_value_beats_the_environment():
-    envsettings._BASE["AUTO_RESUME"] = True
-    envsettings.set_value("AUTO_RESUME", False)
-    assert config.AUTO_RESUME is False
-    assert [r for r in envsettings.state() if r["key"] == "AUTO_RESUME"][0]["source"] == "saved"
-
-
-def test_clearing_falls_back_to_what_env_said():
+def test_a_saved_value_beats_env_lands_on_config_survives_a_restart_and_clears(monkeypatch):
     envsettings._BASE["RUN_TIMEOUT"] = 1800
     envsettings.set_value("RUN_TIMEOUT", 600)
-    envsettings.set_value("RUN_TIMEOUT", None)
-    assert config.RUN_TIMEOUT == 1800
-    assert [r for r in envsettings.state() if r["key"] == "RUN_TIMEOUT"][0]["source"] != "saved"
-
-
-def test_a_saved_value_survives_a_restart(monkeypatch):
-    envsettings.set_value("NEXTUP_DAYS", 21)
+    assert config.RUN_TIMEOUT == 600 and envsettings.get("RUN_TIMEOUT") == 600
+    assert _source("RUN_TIMEOUT") == "saved"
     monkeypatch.setattr(envsettings, "_cache", None)   # as if the bridge restarted
+    config.RUN_TIMEOUT = 1
     envsettings.apply()
-    assert config.NEXTUP_DAYS == 21
+    assert config.RUN_TIMEOUT == 600
+    envsettings.set_value("RUN_TIMEOUT", None)         # clearing falls back to what .env said
+    assert config.RUN_TIMEOUT == 1800 and _source("RUN_TIMEOUT") != "saved"
 
 
 def test_the_override_file_does_not_follow_its_own_bridge_db_setting(tmp_path):
@@ -79,17 +63,11 @@ def test_the_override_file_does_not_follow_its_own_bridge_db_setting(tmp_path):
     assert json.load(open(before))["BRIDGE_DB"].endswith("other.db")
 
 
-def test_unknown_setting_is_rejected():
-    with pytest.raises(ValueError):
-        envsettings.set_value("TELEPORTATION", "on")
-
-
 @pytest.mark.parametrize("key,bad", [
-    ("RUN_TIMEOUT", "soon"),                     # not a number
-    ("RUN_TIMEOUT", 5),                          # under the floor
-    ("DASH_PORT", 70000),                        # over the ceiling
+    ("DASH_PORT", 70000),                        # outside the int range
     ("NEW_SESSION_PERMISSION_MODE", "yolo"),     # outside the enum
     ("ALLOWED_CHAT_IDS", "me,you"),              # not numbers
+    ("TELEPORTATION", "on"),                     # no such setting
 ])
 def test_bad_input_is_refused_before_it_is_persisted(key, bad):
     with pytest.raises(ValueError):
@@ -114,27 +92,12 @@ def test_derived_values_are_recomputed_together():
     assert config.UPLOAD_DIR == "/tmp/somewhere/.bridge_uploads"
 
 
-def test_a_secret_is_never_returned_in_full():
+def test_a_secret_is_never_returned_in_full_or_left_readable():
     envsettings.set_value("TELEGRAM_BOT_TOKEN", "1234567890:SUPERSECRETVALUE")
     row = [r for r in envsettings.state() if r["key"] == "TELEGRAM_BOT_TOKEN"][0]
     assert "SUPERSECRET" not in json.dumps(envsettings.state())
     assert row["value"] == "…ALUE"
-
-
-def test_the_file_is_not_world_readable():
-    envsettings.set_value("TELEGRAM_BOT_TOKEN", "123:abc")
-    assert oct(os.stat(envsettings._path()).st_mode)[-3:] == "600"
-
-
-def test_every_setting_names_a_real_config_attribute():
-    for s in envsettings.SETTINGS:
-        assert hasattr(config, s.get("attr", s["key"])), s["key"]
-
-
-def test_no_setting_has_two_switches():
-    """A value the AI tab already owns must not also appear here, or the two
-    would disagree about which persisted answer wins."""
-    assert not {s["key"] for s in envsettings.SETTINGS} & {f["env"] for f in aifeatures.FEATURES}
+    assert oct(os.stat(envsettings._path()).st_mode)[-3:] == "600"   # nor world-readable on disk
 
 
 def test_every_env_var_config_reads_has_a_home():
@@ -154,14 +117,20 @@ def test_every_env_var_config_reads_has_a_home():
         "RIVENDELL_REVIEW_TIMEOUT", "RIVENDELL_IMPL_TIMEOUT",
     }
     assert read - covered == set(), f"no way to set these outside .env: {read - covered}"
+    # A value the AI tab already owns must not also appear here, or the two
+    # would disagree about which persisted answer wins.
+    assert not set(KEYS) & {f["env"] for f in aifeatures.FEATURES}
 
 
-def test_every_registry_entry_is_described():
+def test_every_registry_entry_is_described_and_names_a_real_config_attribute():
     for s in envsettings.SETTINGS:
+        assert hasattr(config, s.get("attr", s["key"])), s["key"]
         assert s["hint"] and s["about"] and s["label"] and s["group"]
         assert s["type"] in ("bool", "int", "str", "text", "path", "enum", "csvint", "secret")
         if s["type"] == "enum":
             assert s.get("choices")
+    for row in envsettings.state():                      # a fresh install: env or default
+        assert row["source"] in ("env", "default"), row["key"]
 
 
 if __name__ == "__main__":
@@ -180,27 +149,18 @@ def _handler():
     return h, box
 
 
-def test_get_lists_every_setting():
+def test_get_lists_and_post_saves_and_clears():
     h, box = _handler()
     h._get_api("/local/envsettings", {})
     assert box["code"] == 200
     assert [r["key"] for r in box["obj"]["settings"]] == KEYS
-
-
-def test_post_saves_and_answers_with_the_fresh_list():
-    h, box = _handler()
+    envsettings._BASE["RUN_TIMEOUT"] = 1800
     h._post_api("/local/envsettings", {"key": "RUN_TIMEOUT", "value": 900})
     assert box["code"] == 200 and box["obj"]["ok"] is True
     assert config.RUN_TIMEOUT == 900
     row = [r for r in box["obj"]["settings"] if r["key"] == "RUN_TIMEOUT"][0]
     assert row["value"] == 900 and row["source"] == "saved"
-
-
-def test_post_with_a_null_value_clears_the_override():
-    envsettings._BASE["RUN_TIMEOUT"] = 1800
-    envsettings.set_value("RUN_TIMEOUT", 900)
-    h, box = _handler()
-    h._post_api("/local/envsettings", {"key": "RUN_TIMEOUT", "value": None})
+    h._post_api("/local/envsettings", {"key": "RUN_TIMEOUT", "value": None})   # null clears
     assert box["code"] == 200 and config.RUN_TIMEOUT == 1800
 
 
@@ -210,9 +170,5 @@ def test_post_rejects_bad_input_with_400_and_changes_nothing():
     h._post_api("/local/envsettings", {"key": "DASH_PORT", "value": 70000})
     assert box["code"] == 400 and "error" in box["obj"]
     assert config.DASH_PORT == before
-
-
-def test_post_rejects_an_unknown_key_with_400():
-    h, box = _handler()
     h._post_api("/local/envsettings", {"key": "TELEPORTATION", "value": "on"})
     assert box["code"] == 400

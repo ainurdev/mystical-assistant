@@ -31,7 +31,7 @@ def _call(method, path, arg):
     return box["code"], box["obj"]
 
 
-def test_get_notices_shape():
+def test_get_notices_shape(monkeypatch):
     nid = notices.emit("pr_failing", "pr:o/r:x", title="#9 · x", body="lint")
     code, obj = _call("GET", "/local/notices", {})
     assert code == 200
@@ -40,29 +40,20 @@ def test_get_notices_shape():
     assert obj["prefs"]["events"]["pr"]["sound"] == "blip"
     assert obj["quiet"] is False
     assert obj["telegram"] is True          # NOTIFY_ENABLE on and a bot token set (conftest)
-
-
-def test_get_notices_says_when_telegram_is_off(monkeypatch):
     from bridge import config
     monkeypatch.setattr(config, "NOTIFY_ENABLE", False)
     assert _call("GET", "/local/notices", {})[1]["telegram"] is False
 
 
-def test_post_read_all_and_ids():
+def test_post_read_prefs_and_bad_ops():
     a = notices.emit("done", "s1", title="a")
     b = notices.emit("done", "s2", title="b")
     assert _call("POST", "/local/notices", {"op": "read", "ids": [a, "x"]}) == (200, {"ok": True, "n": 1})
     assert _call("POST", "/local/notices", {"op": "read", "all": True}) == (200, {"ok": True, "n": 1})
     assert all(n["read"] for n in notices.feed()) and b
-
-
-def test_post_prefs_roundtrip():
     code, obj = _call("POST", "/local/notices", {"op": "prefs", "patch": {"events": {"done": {"tg": "off"}}}})
     assert code == 200 and obj["prefs"]["events"]["done"]["tg"] == "off"
     assert _call("GET", "/local/notices", {})[1]["prefs"]["events"]["done"]["tg"] == "off"
-
-
-def test_post_bad_op_400():
     assert _call("POST", "/local/notices", {"op": "explode"})[0] == 400
     assert _call("POST", "/local/notices", {"op": "read"})[0] == 400
 
@@ -77,37 +68,23 @@ def test_running_carries_needs_and_seen():
     assert _call("GET", "/local/running", {"seen": ["soon"]})[0] == 200
 
 
-def test_post_limit_wait_and_switch(monkeypatch):
-    from bridge import ladder
+def test_post_limit_wait_switch_and_unpark(monkeypatch):
+    """Waiting answers the ASK: the chat's card stops asking, the park stays.
+    The chat card's DON'T RESUME (unpark): the session goes idle instead."""
+    from bridge import ladder, limits
     sid = store.create_session(555, "/repo", origin="dashboard")["id"]
-    assert _call("POST", "/local/notices", {"op": "limit", "session": sid}) == (200, {"ok": True})
-    assert notices.feed()[0]["kind"] == "waiting"
-    took = []
+    answered, gone, took = [], [], []
+    monkeypatch.setattr(limits, "offer", lambda s, rungs: answered.append((s, rungs)) or True)
+    monkeypatch.setattr(limits, "cancel", lambda s: gone.append(s) or True)
     monkeypatch.setattr(ladder, "take", lambda sess, chat, rung, **k: took.append((sess["id"], rung["slot"])) or rung)
+    assert _call("POST", "/local/notices", {"op": "limit", "session": sid}) == (200, {"ok": True})
+    assert notices.feed()[0]["kind"] == "waiting" and answered == [(sid, None)]
     assert _call("POST", "/local/notices", {"op": "limit", "session": sid, "slot": 2}) == (200, {"ok": True})
     assert took == [(sid, 2)]
     assert _call("POST", "/local/notices", {"op": "limit", "session": "nope"})[0] == 404
-
-
-def test_post_unpark_drops_the_park(monkeypatch):
-    """The chat card's DON'T RESUME: the session goes idle instead of resuming."""
-    from bridge import limits
-    sid = store.create_session(555, "/repo", origin="dashboard")["id"]
-    gone = []
-    monkeypatch.setattr(limits, "cancel", lambda s: gone.append(s) or True)
     assert _call("POST", "/local/notices", {"op": "unpark", "session": sid}) == (200, {"ok": True})
     assert gone == [sid]
     assert _call("POST", "/local/notices", {"op": "unpark", "session": "nope"})[0] == 404
-
-
-def test_post_limit_wait_answers_the_offer(monkeypatch):
-    """Waiting answers the ASK: the chat's card stops asking, the park stays."""
-    from bridge import limits
-    sid = store.create_session(555, "/repo", origin="dashboard")["id"]
-    answered = []
-    monkeypatch.setattr(limits, "offer", lambda s, rungs: answered.append((s, rungs)) or True)
-    assert _call("POST", "/local/notices", {"op": "limit", "session": sid}) == (200, {"ok": True})
-    assert answered == [(sid, None)]
 
 
 def test_get_changelog_is_updates_only():

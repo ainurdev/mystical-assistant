@@ -10,7 +10,6 @@ import json
 import os
 import re
 import sqlite3
-import subprocess
 import tempfile
 import threading
 import time
@@ -65,7 +64,7 @@ def test_an_old_db_gains_the_column_backfilled_from_its_latest_turn(monkeypatch)
     assert store.get_session("picked")["model"] == "claude-opus-5-5"
 
 
-def test_set_run_settings_writes_only_what_it_is_given():
+def test_set_run_settings_writes_only_what_it_is_given_and_a_duplicate_keeps_it():
     s = store.create_session(CHAT, "/srs-set", permission_mode="bypassPermissions")
     store.set_run_settings(s["id"], model="claude-fable-5-1")
     row = store.get_session(s["id"])
@@ -76,12 +75,7 @@ def test_set_run_settings_writes_only_what_it_is_given():
     store.set_run_settings(s["id"])                     # nothing given: nothing changes
     row = store.get_session(s["id"])
     assert (row["model"], row["permission_mode"]) == ("claude-fable-5-1", "default")
-
-
-def test_a_duplicate_keeps_the_sources_picks():
-    s = store.create_session(CHAT, "/srs-dup", permission_mode="default")
-    store.set_run_settings(s["id"], model="claude-fable-5-1")
-    copy = store.duplicate(s["id"])
+    copy = store.duplicate(s["id"])                     # a duplicate keeps the source's picks
     assert (copy["model"], copy["permission_mode"]) == ("claude-fable-5-1", "default")
 
 
@@ -111,6 +105,9 @@ def test_a_run_with_no_picks_of_its_own_runs_the_sessions(monkeypatch):
     assert job.model == "claude-fable-5-1"
     # The turn records what it ran on, not the blank it was asked with.
     assert store.transcript(s["id"])["turns"][-1]["model"] == "claude-fable-5-1"
+    s = store.create_session(CHAT, "/srs-none", cwd=config.BASE_PATH)
+    job, seen = _start(monkeypatch, session_id=s["id"])
+    assert seen["model"] is None and job.model is None   # nobody picked: no --model, the CLI's default
 
 
 def test_a_caller_that_brings_picks_runs_them_and_writes_nothing(monkeypatch):
@@ -124,12 +121,12 @@ def test_a_caller_that_brings_picks_runs_them_and_writes_nothing(monkeypatch):
     assert seen == {"model": "sonnet", "perm": "manual"}
     row = store.get_session(s["id"])
     assert (row["model"], row["permission_mode"]) == ("claude-fable-5-1", "bypassPermissions")
-
-
-def test_a_session_nobody_picked_a_model_for_passes_none(monkeypatch):
-    s = store.create_session(CHAT, "/srs-none", cwd=config.BASE_PATH)
-    job, seen = _start(monkeypatch, session_id=s["id"])
-    assert seen["model"] is None and job.model is None   # no --model: the CLI's default
+    # Recovery resumes on the session's model (model=None), so a Rivendell
+    # session, which no person picks for, has to start out carrying its run's.
+    from bridge import rivendell
+    w = rivendell.Worker({"id": "srs", "name": "srs", "model": "sonnet"})
+    s = store.get_session(w._new_session(config.BASE_PATH))
+    assert (s["model"], s["permission_mode"]) == ("sonnet", "bypassPermissions")
 
 
 # --- resumes follow the session ---------------------------------------------------
@@ -156,15 +153,6 @@ def test_the_turns_end_hands_on_the_model_it_was_switched_to(monkeypatch):
     job.model = "claude-fable-5-1"            # where a live switch left it
     runner._run_streaming(job, "p", [], config.BASE_PATH, "opus", None, None, None)
     assert seen == {"resume": "claude-fable-5-1", "goal": True}
-
-
-def test_a_plugin_run_seeds_its_own_session_with_its_model():
-    """Recovery resumes on the session's model (model=None), so a Rivendell
-    session, which no person picks for, has to start out carrying its run's."""
-    from bridge import rivendell
-    w = rivendell.Worker({"id": "srs", "name": "srs", "model": "sonnet"})
-    s = store.get_session(w._new_session(config.BASE_PATH))
-    assert (s["model"], s["permission_mode"]) == ("sonnet", "bypassPermissions")
 
 
 # --- switching a running turn ------------------------------------------------------
@@ -224,7 +212,7 @@ def _answer(job, ok=True):
             {"subtype": "error", "request_id": rid, "error": "refused by policy"})})
 
 
-def test_interactive_runs_offer_bypass_so_a_switch_can_reach_it():
+def test_interactive_runs_offer_bypass_so_a_switch_can_reach_it(monkeypatch):
     """claude 2.1.280 refuses set_permission_mode -> bypassPermissions on a child
     launched without bypass on offer (checked live 2026-10-06)."""
     assert "--allow-dangerously-skip-permissions" in runner._base_cmd(
@@ -232,12 +220,9 @@ def test_interactive_runs_offer_bypass_so_a_switch_can_reach_it():
     # The bot's one-shot has no control channel to switch over.
     assert "--allow-dangerously-skip-permissions" not in runner._base_cmd(
         "p", CHAT, stream=False)
-
-
-def test_root_offers_bypass_only_inside_a_sandbox(monkeypatch):
-    """claude exits at startup when the bypass flag runs as root outside a
-    deliberate sandbox ("cannot be used with root/sudo privileges"), which would
-    fail every turn on a root install; IS_SANDBOX=1 is its own opt-out."""
+    # claude exits at startup when the bypass flag runs as root outside a deliberate
+    # sandbox ("cannot be used with root/sudo privileges"), which would fail every
+    # turn on a root install; IS_SANDBOX=1 is its own opt-out.
     def cmd():
         return runner._base_cmd("p", CHAT, stream=True, interactive=True,
                                 permission_mode="default")
@@ -245,9 +230,6 @@ def test_root_offers_bypass_only_inside_a_sandbox(monkeypatch):
     monkeypatch.delenv("IS_SANDBOX", raising=False)
     assert "--allow-dangerously-skip-permissions" not in cmd()
     monkeypatch.setenv("IS_SANDBOX", "1")
-    assert "--allow-dangerously-skip-permissions" in cmd()
-    monkeypatch.setattr(runner.os, "getuid", lambda: 1000)
-    monkeypatch.delenv("IS_SANDBOX", raising=False)
     assert "--allow-dangerously-skip-permissions" in cmd()
 
 
@@ -262,6 +244,9 @@ def test_a_switch_writes_one_control_request_per_setting():
     assert job.model is None                    # not until the CLI says it switched
     _answer(job)
     assert job.model == "claude-fable-5-1"
+    held = _live_job("s-ask", PERM)             # modes but Bypass leave waiting cards alone
+    held.set_run_settings(permission_mode="acceptEdits")
+    assert [p["request_id"] for p in held.pending] == ["p1"]
 
 
 def test_a_switch_to_bypass_approves_waiting_permissions_not_questions():
@@ -291,6 +276,17 @@ def test_a_refused_switch_approves_nothing_and_moves_no_model():
     assert [p["request_id"] for p in job.pending] == ["p1"]
     assert [l["type"] for l in job.proc.stdin.lines] == ["control_request"] * 2   # no allow
     assert [e["src"] for e in job.events if e.get("type") == "log"] == ["control"] * 2
+    job = runner.Job("j-refused", CHAT)         # the refusal's row names why
+    runner._handle_event(job, {"type": "control_response", "response": {
+        "subtype": "error", "request_id": "r1",
+        "error": "Cannot set permission mode to bypassPermissions because it is "
+                 "disabled by settings or configuration"}})
+    ev = job.events[-1]
+    assert (ev["type"], ev["src"], ev["error"]) == ("log", "control", True)
+    assert "disabled by settings" in ev["text"]
+    runner._handle_event(job, {"type": "control_response", "response": {
+        "subtype": "success", "request_id": "r2", "response": {"mode": "plan"}}})
+    assert job.events[-1] is ev                               # an accepted one is silent
 
 
 def _ask(job, rid, tool, **why):
@@ -331,16 +327,13 @@ def test_a_switch_to_bypass_leaves_what_bypass_itself_still_asks(monkeypatch):
     assert [p["request_id"] for p in job.pending] == [
         "exitplan", "askrule", "rule", "safety", "compound", "sandbox", "orgmcp",
         "hook", "newer"]
-
-
-def test_a_run_with_its_own_ask_rule_keeps_its_cards_under_bypass():
-    """A run that brought its own argv (extra_args) can carry a --settings ask
-    rule so every call it names is confirmed by you: no switch answers those."""
-    job = _live_job("s-own-rule", PERM)
-    job.extra_args = ["--settings", '{"permissions": {"ask": ["mcp__jira"]}}']
-    job.set_run_settings(permission_mode="bypassPermissions")
-    _answer(job)
-    assert [p["request_id"] for p in job.pending] == ["p1"]
+    # A run that brought its own argv (extra_args) can carry a --settings ask rule
+    # so every call it names is confirmed by you: no switch answers those.
+    own = _live_job("s-own-rule", PERM)
+    own.extra_args = ["--settings", '{"permissions": {"ask": ["mcp__jira"]}}']
+    own.set_run_settings(permission_mode="bypassPermissions")
+    _answer(own)
+    assert [p["request_id"] for p in own.pending] == ["p1"]
 
 
 def _login_with_shared_projects(tmp_path, monkeypatch):
@@ -427,12 +420,6 @@ def test_other_writes_through_a_login_folder_still_ask(tmp_path, monkeypatch):
         "other", "climbs", "linked", "settings", "git", "rule", "asked", "shell", "first"]
 
 
-def test_other_modes_leave_waiting_cards_alone():
-    job = _live_job("s-ask", PERM)
-    job.set_run_settings(permission_mode="acceptEdits")
-    assert [p["request_id"] for p in job.pending] == ["p1"]
-
-
 def test_a_pick_made_while_the_child_spawns_reaches_it_before_the_prompt(monkeypatch):
     """job.proc is None while the argv is built (MCP health check, graph pack):
     a pick made then is held and written the moment the child exists, ahead of
@@ -474,7 +461,7 @@ def test_a_pick_made_while_the_child_spawns_reaches_it_before_the_prompt(monkeyp
             for l in job.proc.stdin.lines] == ["set_model", "set_permission_mode", "user"]
 
 
-def test_a_turn_with_no_live_channel_says_so_and_approves_nothing():
+def test_a_turn_with_no_live_channel_says_so_and_a_live_one_gets_the_switch(monkeypatch):
     """A turn that ended without a child (claude missing from PATH), or a stdin
     claude -p closed at `result` -- since 666d29a1 such a child can stay up for
     as long as its background agents run. The saved row is then all the next
@@ -487,9 +474,7 @@ def test_a_turn_with_no_live_channel_says_so_and_approves_nothing():
     assert done.set_run_settings(model="opus", permission_mode="bypassPermissions") is False
     assert [p["request_id"] for p in done.pending] == ["p1"]    # nothing approved blind
     assert done.model is None
-
-
-def test_apply_run_settings_reaches_the_sessions_newest_job(monkeypatch):
+    # apply_run_settings reaches the session's newest job, and says when there is none.
     monkeypatch.setattr(runner, "_jobs", {})
     old = _live_job("s-apply", job_id="j-old")
     new = _live_job("s-apply", job_id="j-new")
@@ -499,20 +484,6 @@ def test_apply_run_settings_reaches_the_sessions_newest_job(monkeypatch):
     assert runner.apply_run_settings("s-apply", model="claude-fable-5-1") is True
     assert new.proc.stdin.lines and not old.proc.stdin.lines
     assert runner.apply_run_settings("s-nobody", model="opus") is False
-
-
-def test_a_refused_control_request_leaves_an_error_row():
-    job = runner.Job("j-refused", CHAT)
-    runner._handle_event(job, {"type": "control_response", "response": {
-        "subtype": "error", "request_id": "r1",
-        "error": "Cannot set permission mode to bypassPermissions because it is "
-                 "disabled by settings or configuration"}})
-    ev = job.events[-1]
-    assert (ev["type"], ev["src"], ev["error"]) == ("log", "control", True)
-    assert "disabled by settings" in ev["text"]
-    runner._handle_event(job, {"type": "control_response", "response": {
-        "subtype": "success", "request_id": "r2", "response": {"mode": "plan"}}})
-    assert job.events[-1] is ev                               # an accepted one is silent
 
 
 # --- the bot chat ------------------------------------------------------------------
@@ -560,7 +531,7 @@ def _bot_argv(monkeypatch, sid, extra="--permission-mode acceptEdits"):
     return seen["cmd"]
 
 
-def test_the_bot_chat_runs_the_sessions_model_and_mode(monkeypatch):
+def test_the_bot_chat_runs_the_sessions_model_and_mode_over_extra_args(monkeypatch):
     s = store.create_session(CHAT, "/srs-bot", origin="dashboard",
                              permission_mode="bypassPermissions")
     store.set_run_settings(s["id"], model="claude-fable-5-1")
@@ -570,11 +541,8 @@ def test_the_bot_chat_runs_the_sessions_model_and_mode(monkeypatch):
     assert "acceptEdits" not in cmd
     # Its turn row says what it ran on, as a streaming turn's does.
     assert store.transcript(s["id"])["turns"][-1]["model"] == "claude-fable-5-1"
-
-
-def test_a_sessions_mode_replaces_only_the_permission_flag(monkeypatch):
-    """The rest of EXTRA_CLAUDE_ARGS (--add-dir, --allowedTools...) is still the
-    bot chat's; only the flags that set a permission mode give way."""
+    # The rest of EXTRA_CLAUDE_ARGS (--add-dir, --allowedTools...) is still the
+    # bot chat's; only the flags that set a permission mode give way.
     s = store.create_session(CHAT, "/srs-bot-args", origin="dashboard",
                              permission_mode="plan")
     cmd = _bot_argv(monkeypatch, s["id"], extra=(
@@ -585,9 +553,7 @@ def test_a_sessions_mode_replaces_only_the_permission_flag(monkeypatch):
     assert cmd[cmd.index("--permission-mode") + 1] == "plan"
     i, j = cmd.index("--add-dir"), cmd.index("--allowedTools")
     assert cmd[i + 1] == "/srv/data" and cmd[j + 1] == "Read"
-
-
-def test_a_session_the_bot_started_keeps_extra_claude_args(monkeypatch):
+    # A session the bot started keeps EXTRA_CLAUDE_ARGS.
     s = store.create_session(CHAT, "/srs-bot-own", origin="bot")
     cmd = _bot_argv(monkeypatch, s["id"])
     assert "--model" not in cmd

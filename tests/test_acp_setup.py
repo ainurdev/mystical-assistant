@@ -87,15 +87,13 @@ def test_a_login_relays_url_and_code_then_tests_the_account(isolated, tmp_path, 
     assert env["BROWSER"] == "true" and env["xdg"] == os.path.join(acp_setup.NOOPEN, "xdg-open")
 
 
-def test_a_failed_login_reports_the_clis_last_lines(isolated, monkeypatch):
+def test_a_failed_login_reports_the_clis_last_lines_and_cancel_stops_a_waiting_one(isolated, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_RC", "1")
     acp_setup.start("kimi", "")
     assert _until(lambda: acp_setup.status("kimi", "")["state"] == "error")
     assert "device code expired" in acp_setup.status("kimi", "")["error"]
-    assert isolated == []
-
-
-def test_cancel_stops_a_waiting_login(isolated, tmp_path, monkeypatch):
+    # Cancel stops a waiting login.
+    monkeypatch.setenv("FAKE_RC", "0")
     monkeypatch.setenv("FAKE_GO", str(tmp_path / "never"))
     acp_setup.start("kimi", "")
     assert _until(lambda: acp_setup.status("kimi", "")["state"] == "waiting")
@@ -115,6 +113,10 @@ def test_logins_are_refused_where_there_is_nothing_to_sign_in():
         assert code == 400 and res["error"], body
     assert acp_setup.api_login({"action": "status", "agent": "kimi", "account": ""})[0] == {"state": "idle"}
     assert acp_setup.api_login({"action": "frob"})[1] == 400
+    # The listing says who can sign in, and hides the commands.
+    rows = {p["id"]: p for p in acp_agents.available()}
+    assert rows["kimi"]["can_login"] and rows["codex"]["can_login"] and not rows["gemini"]["can_login"]
+    assert all("login_cmd" not in p and "warm" not in p and "env" not in p for p in rows.values())
 
 
 def test_warm_fetches_pinned_presets_and_reports_failures(monkeypatch):
@@ -129,12 +131,6 @@ def test_warm_fetches_pinned_presets_and_reports_failures(monkeypatch):
     assert _until(lambda: (acp_setup.fetch_state("kimi") or {}).get("state") == "error")
     assert "404" in acp_setup.fetch_state("kimi")["error"]
     assert acp_setup.fetch_state("codex") is None      # nothing pinned to fetch
-
-
-def test_the_listing_says_who_can_sign_in_and_hides_the_commands():
-    rows = {p["id"]: p for p in acp_agents.available()}
-    assert rows["kimi"]["can_login"] and rows["codex"]["can_login"] and not rows["gemini"]["can_login"]
-    assert all("login_cmd" not in p and "warm" not in p and "env" not in p for p in rows.values())
 
 
 CODEX_LOGIN = r'''

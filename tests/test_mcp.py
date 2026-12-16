@@ -30,19 +30,17 @@ def cli(monkeypatch):
     return calls, rc, err
 
 
-def test_http_server_add_passes_transport_and_scope(cli):
+def test_add_passes_transport_and_scope_and_logout_names_the_server(cli):
     calls, _, _ = cli
     assert mcp.add("attio", "https://mcp.attio.com/mcp", "http", "user") == (True, "")
     assert calls[0] == ("add", "--transport", "http", "--scope", "user",
                         "attio", "https://mcp.attio.com/mcp")
     assert ("invalidated",) in calls          # the cached list is now wrong
-
-
-def test_stdio_server_add_splits_the_command_after_a_dash_dash(cli):
-    calls, _, _ = cli
     assert mcp.add("pw", "npx -y @playwright/mcp@latest", "stdio", "local")[0]
-    assert calls[0] == ("add", "--scope", "local", "pw",
-                        "--", "npx", "-y", "@playwright/mcp@latest")
+    assert calls[-2] == ("add", "--scope", "local", "pw",       # stdio: the command after a --
+                         "--", "npx", "-y", "@playwright/mcp@latest")
+    assert mcp.logout("attio") == (True, "")
+    assert ("logout", "attio") in calls
 
 
 def test_bad_input_never_reaches_the_cli(cli):
@@ -65,12 +63,6 @@ def test_a_failure_returns_the_clis_own_last_line(cli):
     ok, msg = mcp.remove("nope")
     assert not ok and msg == "No MCP server found with name: nope"
     assert ("invalidated",) not in calls      # nothing changed, cache still good
-
-
-def test_logout_clears_credentials_by_name(cli):
-    calls, _, _ = cli
-    assert mcp.logout("attio") == (True, "")
-    assert calls[0] == ("logout", "attio")
 
 
 # ---- the pty-backed login ---------------------------------------------------
@@ -115,14 +107,13 @@ def stub_login(monkeypatch, tmp_path):
     mcp.cancel_login()
 
 
-def test_login_returns_one_url_from_a_doubled_hyperlink(stub_login):
+def test_login_returns_one_url_and_a_pasted_redirect_completes_it(stub_login):
     got = mcp.begin_login("attio", timeout=10)
     assert got == {"name": "attio", "url": "https://auth.example.com/authorize?state=abc"}
     assert mcp.pending()["name"] == "attio"
-
-
-def test_a_pasted_redirect_url_completes_the_login(stub_login):
-    mcp.begin_login("attio", timeout=10)
+    ok, err = mcp.submit_login("xyz")         # nonsense in the paste box never reaches the CLI
+    assert not ok and "redirect URL" in err
+    assert mcp.pending() is not None          # still waiting, not torn down
     assert mcp.submit_login("https://localhost:3118/callback?code=xyz&state=abc") == (True, "")
     assert mcp.pending() is None              # cleared once it finished
 
@@ -131,16 +122,6 @@ def test_a_redirect_url_without_a_code_reports_the_clis_complaint(stub_login):
     mcp.begin_login("attio", timeout=10)
     ok, err = mcp.submit_login("https://localhost:3118/callback?state=abc")
     assert not ok and "Couldn't complete authentication" in err
-
-
-def test_nonsense_in_the_paste_box_never_reaches_the_cli(stub_login):
-    mcp.begin_login("attio", timeout=10)
-    ok, err = mcp.submit_login("xyz")
-    assert not ok and "redirect URL" in err
-    assert mcp.pending() is not None          # still waiting, not torn down
-
-
-def test_login_refuses_a_server_that_isnt_configured(stub_login):
     assert mcp.begin_login("nope")["error"] == "no such server"
 
 

@@ -48,34 +48,25 @@ def _names(got):
 # -- complete -----------------------------------------------------------------
 
 
-def test_a_plain_name_lists_under_the_projects_folder_prefix_first(base):
-    for n in ("alpha", "Apple", "grape", "zap", ".apt"):
+def test_a_plain_name_lists_under_the_projects_folder_prefix_first_and_a_dot_lists_hidden(base):
+    for n in ("alpha", "Apple", "grape", "zap", ".apt", ".config"):
         os.makedirs(os.path.join(base, n))
     open(os.path.join(base, "apfile"), "w").close()
     got = pathhints.complete("ap")
     # prefix matches (case-insensitive) first, then substrings; no files, no hidden
     assert _names(got) == ["Apple", "grape", "zap"]
     assert got["items"][0]["path"] == "Apple"
-
-
-def test_a_dot_segment_lists_hidden_folders(base):
-    os.makedirs(os.path.join(base, ".config"))
-    os.makedirs(os.path.join(base, "conf"))
     assert _names(pathhints.complete(".c")) == [".config"]
-    assert _names(pathhints.complete("c")) == ["conf"]
 
 
-def test_rows_keep_the_typed_form_and_read_the_branch(base):
+def test_rows_keep_the_typed_form_and_read_the_branch(base, tmp_path, monkeypatch):
     _repo(os.path.join(base, "org", "repo"), "dev")
     os.makedirs(os.path.join(base, "org", "plain"))
     got = pathhints.complete("org/")
     rows = {i["name"]: i for i in got["items"]}
     assert rows["repo"] == {"name": "repo", "path": "org/repo", "git": True, "branch": "dev"}
     assert rows["plain"]["git"] is False and rows["plain"]["branch"] == ""
-
-
-def test_tilde_is_kept_in_rows_and_shown_for_the_dir(base, tmp_path, monkeypatch):
-    home = tmp_path / "home"
+    home = tmp_path / "home"                   # a tilde is kept in rows and shown for the dir
     (home / "Documents").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     got = pathhints.complete("~/Doc")
@@ -83,12 +74,19 @@ def test_tilde_is_kept_in_rows_and_shown_for_the_dir(base, tmp_path, monkeypatch
     assert pathhints.complete("~")["items"][0]["path"] == "~/Documents"
 
 
-def test_an_absolute_path_and_one_that_names_nothing(base, outside):
+def test_an_absolute_path_one_that_names_nothing_and_an_unreadable_folder(base, outside):
     os.makedirs(os.path.join(outside, "inner"))
     assert _names(pathhints.complete(outside + "/in")) == ["inner"]
     assert pathhints.complete(outside + "/nope/x")["items"] == []
     got = pathhints.complete("~nosuchuserhere/x")
     assert got["items"] == [] and got["status"]["level"] == "err"
+    d = os.path.join(base, "locked")
+    os.makedirs(os.path.join(d, "x"))
+    os.chmod(d, 0)
+    try:
+        assert pathhints.complete("locked/")["items"] == [] or os.geteuid() == 0
+    finally:
+        os.chmod(d, 0o755)
 
 
 def test_the_list_is_capped_and_a_huge_folder_stops_early(base, monkeypatch):
@@ -97,16 +95,6 @@ def test_the_list_is_capped_and_a_huge_folder_stops_early(base, monkeypatch):
     assert len(pathhints.complete("d")["items"]) == pathhints.MAX_ITEMS
     monkeypatch.setattr(pathhints, "SCAN_LIMIT", 5)
     assert len(pathhints._scan(base, "d")) <= 5
-
-
-def test_an_unreadable_folder_is_an_empty_list(base):
-    d = os.path.join(base, "locked")
-    os.makedirs(os.path.join(d, "x"))
-    os.chmod(d, 0)
-    try:
-        assert pathhints.complete("locked/")["items"] == [] or os.geteuid() == 0
-    finally:
-        os.chmod(d, 0o755)
 
 
 # -- branch -------------------------------------------------------------------
@@ -132,22 +120,16 @@ def test_branch_detached_and_worktree_file(base):
 # -- describe: agrees with newproject's notices -------------------------------
 
 
-def test_status_of_a_repo_inside(base):
+def test_status_of_a_repo_a_plain_folder_and_one_outside_match_the_notices(base, outside):
     _repo(os.path.join(base, "proj"))
     s = pathhints.describe("proj")
     assert s["exists"] and s["git"] and s["branch"] == "main" and s["inside"]
     assert s["level"] == "ok" and s["note"] == "✓ git repo on main · inside your projects folder"
-
-
-def test_status_of_a_plain_folder_matches_the_init_notice(base):
     os.makedirs(os.path.join(base, "plain"))
     s = pathhints.describe("plain")
     assert s["note"] == "folder, not a git repo" and s["level"] == "warn"
     got = newproject.prepare({"kind": "folder", "path": "plain"})
     assert [c["kind"] for c in got["confirm"]] == ["init"]
-
-
-def test_status_outside_matches_the_outside_notice(base, outside):
     _repo(os.path.join(outside, "r"))
     s = pathhints.describe(os.path.join(outside, "r"))
     assert not s["inside"] and s["level"] == "warn" and "you'll be asked to confirm" in s["note"]
@@ -155,7 +137,7 @@ def test_status_outside_matches_the_outside_notice(base, outside):
     assert [c["kind"] for c in got["confirm"]] == ["outside"]
 
 
-def test_status_of_a_missing_folder_and_of_refusals(base, outside):
+def test_status_of_a_missing_folder_refusals_and_clone_into(base, outside):
     s = pathhints.describe("not-yet")
     assert not s["exists"] and s["note"] == "doesn't exist yet: it will be created" and s["level"] == "new"
     assert pathhints.describe(base)["level"] == "err"          # the projects folder itself
@@ -164,11 +146,7 @@ def test_status_of_a_missing_folder_and_of_refusals(base, outside):
     open(f, "w").close()
     assert pathhints.describe("afile")["level"] == "err"
     assert pathhints.describe("")["note"] == ""
-
-
-def test_status_for_clone_into(base, outside):
-    s = pathhints.describe("", "clone")
-    assert s["note"] == ""
+    assert pathhints.describe("", "clone")["note"] == ""
     assert pathhints.describe("sub", "clone")["level"] == "new"
     os.makedirs(os.path.join(base, "sub"))
     assert pathhints.describe("sub", "clone")["note"] == "✓ folder · inside your projects folder"

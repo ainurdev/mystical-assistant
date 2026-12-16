@@ -59,198 +59,138 @@ def _tool(session_id: str, turn_id: str, name: str, tid: str,
 
 # --- union math (pure) -------------------------------------------------------
 
-def test_overlapping_intervals_count_their_covered_span_once():
-    # 0-10 and 5-15 cover 15s of wall clock, not 20s.
-    assert attribution.merge_intervals([(0, 10), (5, 15)]) == pytest.approx(15)
-
-
-def test_disjoint_intervals_sum_to_their_total():
-    assert attribution.merge_intervals([(0, 10), (20, 25)]) == pytest.approx(15)
-
-
-def test_interval_fully_contained_in_another_adds_nothing():
-    assert attribution.merge_intervals([(0, 100), (10, 20)]) == pytest.approx(100)
-
-
-def test_merge_intervals_of_nothing_is_zero():
+def test_merge_intervals_counts_covered_span_once():
+    assert attribution.merge_intervals([(0, 10), (5, 15)]) == pytest.approx(15)    # overlap: once
+    assert attribution.merge_intervals([(0, 10), (20, 25)]) == pytest.approx(15)   # disjoint: summed
+    assert attribution.merge_intervals([(0, 100), (10, 20)]) == pytest.approx(100)  # contained: nothing
     assert attribution.merge_intervals([]) == 0
 
 
 # --- per-tool attribution ----------------------------------------------------
 
-def test_serial_calls_of_one_tool_report_naive_equal_to_union():
+def test_per_tool_naive_and_union():
     """The A1 finding: 26 subagents that never overlapped. naive == union is the
-    signal that parallelising them is still available as a fix."""
+    signal that parallelising them is still available as a fix; concurrent calls
+    report union below naive."""
     sid = _session()
     tid = _turn(sid, "t1", elapsed=100)
     _tool(sid, tid, "Agent", "a1", 1000.0, 30)
     _tool(sid, tid, "Agent", "a2", 1030.0, 30)
-
-    agent = attribution.breakdown(sid)["tools"]["Agent"]
-
-    assert agent["calls"] == 2
-    assert agent["union_s"] == pytest.approx(60)
-    assert agent["naive_s"] == pytest.approx(60)
-
-
-def test_concurrent_calls_of_one_tool_report_union_below_naive():
-    sid = _session()
-    tid = _turn(sid, "t1", elapsed=100)
     _tool(sid, tid, "Bash", "b1", 1000.0, 10)
     _tool(sid, tid, "Bash", "b2", 1005.0, 10)
 
-    bash = attribution.breakdown(sid)["tools"]["Bash"]
+    tools = attribution.breakdown(sid)["tools"]
 
-    assert bash["naive_s"] == pytest.approx(20)
-    assert bash["union_s"] == pytest.approx(15)
+    assert tools["Agent"]["calls"] == 2
+    assert tools["Agent"]["union_s"] == pytest.approx(60)
+    assert tools["Agent"]["naive_s"] == pytest.approx(60)
+    assert tools["Bash"]["naive_s"] == pytest.approx(20)
+    assert tools["Bash"]["union_s"] == pytest.approx(15)
 
 
-def test_tool_started_but_never_finished_is_counted_as_unfinished():
+def test_unfinished_and_unmeasured_tool_calls_still_count():
     """A turn killed at the cap leaves a `tool` with no `tool_done`. Ten of those
-    in the motivating session — dropping them silently under-reports."""
+    in the motivating session — dropping them silently under-reports. A
+    tool_done with no ms contributes nothing but still counts."""
     sid = _session()
     tid = _turn(sid, "t1", status="error", elapsed=config.RUN_TIMEOUT)
     _event(sid, tid, {"type": "tool", "name": "Agent", "id": "orphan",
                       "summary": "Agent"}, 1000.0)
-
-    agent = attribution.breakdown(sid)["tools"]["Agent"]
-
-    assert agent["unfinished"] == 1
-    assert agent["union_s"] == 0
-
-
-# --- waiting on a human ------------------------------------------------------
-
-def test_askuserquestion_is_reported_as_waiting_not_as_tool_time():
-    """31.6 minutes of AskUserQuestion is the human thinking, not the session
-    being slow. It gets its own line and must not appear under tools."""
-    sid = _session()
-    tid = _turn(sid, "t1", elapsed=100)
-    _tool(sid, tid, "AskUserQuestion", "q1", 1000.0, 40)
-
-    b = attribution.breakdown(sid)
-
-    assert b["waiting_s"] == pytest.approx(40)
-    assert "AskUserQuestion" not in b["tools"]
-
-
-# --- the remainder -----------------------------------------------------------
-
-def test_model_time_is_wall_clock_minus_everything_attributed():
-    sid = _session()
-    tid = _turn(sid, "t1", elapsed=100)
-    _tool(sid, tid, "Bash", "b1", 1000.0, 30)
-    _event(sid, tid, {"type": "thinking", "ms": 20000}, 1050.0)
-
-    b = attribution.breakdown(sid)
-
-    assert b["wall"] == pytest.approx(100)
-    assert b["thinking_s"] == pytest.approx(20)
-    assert b["model_s"] == pytest.approx(50)
-
-
-def test_thinking_overlapping_a_tool_is_not_subtracted_twice():
-    """One merge pass across every interval, not three unions added together."""
-    sid = _session()
-    tid = _turn(sid, "t1", elapsed=100)
-    _tool(sid, tid, "Bash", "b1", 1000.0, 30)
-    # thinking 1010-1030 sits entirely inside the Bash call
-    _event(sid, tid, {"type": "thinking", "ms": 20000}, 1030.0)
-
-    assert attribution.breakdown(sid)["model_s"] == pytest.approx(70)
-
-
-def test_model_time_clamps_at_zero_when_attribution_overshoots_wall():
-    sid = _session()
-    tid = _turn(sid, "t1", elapsed=5)
-    _tool(sid, tid, "Bash", "b1", 1000.0, 60)
-
-    assert attribution.breakdown(sid)["model_s"] == 0
-
-
-# --- capped turns ------------------------------------------------------------
-
-def test_turn_that_errored_at_the_cap_counts_as_capped():
-    sid = _session()
-    _turn(sid, "t1", status="error", elapsed=config.RUN_TIMEOUT)
-
-    assert attribution.breakdown(sid)["capped"] == 1
-
-
-def test_turn_that_finished_past_the_cap_is_not_capped():
-    """Turn 13 of the motivating session finished `done` at 3126s after an
-    internal resume. Elapsed alone would misread it as killed."""
-    sid = _session()
-    _turn(sid, "t1", status="done", elapsed=config.RUN_TIMEOUT + 1326)
-
-    assert attribution.breakdown(sid)["capped"] == 0
-
-
-def test_short_error_turn_is_not_capped():
-    sid = _session()
-    _turn(sid, "t1", status="error", elapsed=3)
-
-    assert attribution.breakdown(sid)["capped"] == 0
-
-
-# --- tokens ------------------------------------------------------------------
-
-def test_tokens_sum_across_turns():
-    sid = _session()
-    for n, (i, o) in enumerate([(100, 10), (200, 20)]):
-        tid = _turn(sid, f"t{n}")
-        store.set_turn_tokens(tid, {"in": i, "out": o, "cache_w": 1, "cache_r": 2})
-
-    assert attribution.breakdown(sid)["tokens"] == {
-        "in": 300, "out": 30, "cache_w": 2, "cache_r": 4}
-
-
-def test_tokens_are_none_when_no_turn_recorded_them():
-    """A pre-deploy session must read as unknown, never as free."""
-    sid = _session()
-    _turn(sid, "t1")
-
-    assert attribution.breakdown(sid)["tokens"] is None
-
-
-def test_recorded_zero_tokens_is_not_reported_as_unknown():
-    sid = _session()
-    tid = _turn(sid, "t1")
-    store.set_turn_tokens(tid, {"in": 0, "out": 0, "cache_w": 0, "cache_r": 0})
-
-    assert attribution.breakdown(sid)["tokens"] == {
-        "in": 0, "out": 0, "cache_w": 0, "cache_r": 0}
-
-
-# --- degenerate input --------------------------------------------------------
-
-def test_session_with_no_turns_returns_a_zeroed_breakdown():
-    sid = _session()
-
-    b = attribution.breakdown(sid)
-
-    assert b["wall"] == 0
-    assert b["tools"] == {}
-    assert b["model_s"] == 0
-    assert b["capped"] == 0
-
-
-def test_unknown_session_does_not_raise():
-    assert attribution.breakdown("no-such-session")["wall"] == 0
-
-
-def test_tool_done_with_missing_ms_contributes_nothing_but_still_counts():
-    sid = _session()
-    tid = _turn(sid, "t1", elapsed=10)
     _event(sid, tid, {"type": "tool", "name": "Read", "id": "r1",
                       "summary": "Read"}, 1000.0)
     _event(sid, tid, {"type": "tool_done", "id": "r1", "output": "",
                       "is_error": False}, 1000.0)
 
-    read = attribution.breakdown(sid)["tools"]["Read"]
+    tools = attribution.breakdown(sid)["tools"]
 
-    assert read["calls"] == 1
-    assert read["union_s"] == 0
+    assert tools["Agent"]["unfinished"] == 1 and tools["Agent"]["union_s"] == 0
+    assert tools["Read"]["calls"] == 1 and tools["Read"]["union_s"] == 0
+
+
+# --- waiting on a human, and the remainder -----------------------------------
+
+def test_model_time_is_wall_clock_minus_everything_attributed():
+    """31.6 minutes of AskUserQuestion is the human thinking, not the session
+    being slow: it gets its own line and must not appear under tools. Thinking
+    inside a tool call is not subtracted twice (one merge pass across every
+    interval), and model time clamps at zero when attribution overshoots."""
+    sid = _session()
+    tid = _turn(sid, "t1", elapsed=100)
+    _tool(sid, tid, "Bash", "b1", 1000.0, 30)
+    _event(sid, tid, {"type": "thinking", "ms": 20000}, 1050.0)
+    b = attribution.breakdown(sid)
+    assert b["wall"] == pytest.approx(100)
+    assert b["thinking_s"] == pytest.approx(20)
+    assert b["model_s"] == pytest.approx(50)
+
+    sid = _session()
+    tid = _turn(sid, "t1", elapsed=100)
+    _tool(sid, tid, "AskUserQuestion", "q1", 1000.0, 40)
+    b = attribution.breakdown(sid)
+    assert b["waiting_s"] == pytest.approx(40)
+    assert "AskUserQuestion" not in b["tools"]
+
+    sid = _session()
+    tid = _turn(sid, "t1", elapsed=100)
+    _tool(sid, tid, "Bash", "b1", 1000.0, 30)
+    _event(sid, tid, {"type": "thinking", "ms": 20000}, 1030.0)   # 1010-1030, inside the Bash call
+    assert attribution.breakdown(sid)["model_s"] == pytest.approx(70)
+
+    sid = _session()
+    tid = _turn(sid, "t1", elapsed=5)
+    _tool(sid, tid, "Bash", "b1", 1000.0, 60)
+    assert attribution.breakdown(sid)["model_s"] == 0
+
+
+# --- capped turns ------------------------------------------------------------
+
+def test_capped_means_errored_at_the_cap():
+    """Turn 13 of the motivating session finished `done` at 3126s after an
+    internal resume. Elapsed alone would misread it as killed."""
+    sid = _session()
+    _turn(sid, "t1", status="error", elapsed=config.RUN_TIMEOUT)
+    assert attribution.breakdown(sid)["capped"] == 1
+    sid = _session()
+    _turn(sid, "t1", status="done", elapsed=config.RUN_TIMEOUT + 1326)
+    _turn(sid, "t2", status="error", elapsed=3)
+    assert attribution.breakdown(sid)["capped"] == 0
+
+
+# --- tokens ------------------------------------------------------------------
+
+def test_tokens_sum_across_turns_and_unknown_is_not_zero():
+    """A pre-deploy session must read as unknown, never as free; a recorded zero
+    is not unknown. An adopted native session accounts the same way."""
+    sid = _session()
+    for n, (i, o) in enumerate([(100, 10), (200, 20)]):
+        tid = _turn(sid, f"t{n}")
+        store.set_turn_tokens(tid, {"in": i, "out": o, "cache_w": 1, "cache_r": 2})
+    assert attribution.breakdown(sid)["tokens"] == {
+        "in": 300, "out": 30, "cache_w": 2, "cache_r": 4}
+
+    sid = _session()
+    tid = _turn(sid, "t1")
+    assert attribution.breakdown(sid)["tokens"] is None
+    store.set_turn_tokens(tid, {"in": 0, "out": 0, "cache_w": 0, "cache_r": 0})
+    assert attribution.breakdown(sid)["tokens"] == {
+        "in": 0, "out": 0, "cache_w": 0, "cache_r": 0}
+
+    sid = _session()
+    store.import_transcript(sid, [{"id": f"{sid}:imported", "seq": 0,
+                                   "prompt": "p", "status": "done", "elapsed": 5,
+                                   "started": 1000.0,
+                                   "tokens": {"in": 11, "out": 22,
+                                              "cache_w": 33, "cache_r": 44}}], [])
+    assert attribution.breakdown(sid)["tokens"] == {
+        "in": 11, "out": 22, "cache_w": 33, "cache_r": 44}
+
+
+# --- degenerate input --------------------------------------------------------
+
+def test_no_turns_or_an_unknown_session_is_a_zeroed_breakdown():
+    b = attribution.breakdown(_session())
+    assert (b["wall"], b["tools"], b["model_s"], b["capped"]) == (0, {}, 0, 0)
+    assert attribution.breakdown("no-such-session")["wall"] == 0
 
 
 # --- capture: the runner keeps what already flows past it --------------------
@@ -259,7 +199,9 @@ def test_tool_done_with_missing_ms_contributes_nothing_but_still_counts():
 
 def test_runner_sums_usage_across_a_turns_messages():
     """The _ctx_of docstring draws the distinction: the last message's figure is
-    window fill, the sum across messages is spend. This stores spend."""
+    window fill, the sum across messages is spend. This stores spend, output
+    tokens included (the window gauge drops them). No usage seen stays None so
+    the turn's columns stay NULL — unknown, not zero."""
     from bridge import runner
     job = runner.Job("j-tok", 555, "s-tok")
 
@@ -271,41 +213,10 @@ def test_runner_sums_usage_across_a_turns_messages():
             "content": []}})
 
     assert job.tokens == {"in": 200, "out": 20, "cache_w": 10, "cache_r": 14}
-
-
-def test_runner_captures_output_tokens_which_the_window_gauge_drops():
-    from bridge import runner
-    job = runner.Job("j-tok2", 555, "s-tok2")
-
-    runner._handle_event(job, {"type": "assistant", "message": {
-        "usage": {"input_tokens": 1, "output_tokens": 999}, "content": []}})
-
-    assert job.tokens["out"] == 999
-
-
-def test_runner_reports_no_tokens_when_the_stream_never_had_usage():
-    """No usage seen must stay None so the turn's columns stay NULL — unknown,
-    not zero."""
-    from bridge import runner
     job = runner.Job("j-tok3", 555, "s-tok3")
-
     runner._handle_event(job, {"type": "assistant",
                                "message": {"content": []}})
-
     assert job.tokens is None
-
-
-def test_adopted_transcript_tokens_reach_the_breakdown():
-    """An adopted native session must account the same way a bridge-run one does."""
-    sid = _session()
-    store.import_transcript(sid, [{"id": f"{sid}:imported", "seq": 0,
-                                   "prompt": "p", "status": "done", "elapsed": 5,
-                                   "started": 1000.0,
-                                   "tokens": {"in": 11, "out": 22,
-                                              "cache_w": 33, "cache_r": 44}}], [])
-
-    assert attribution.breakdown(sid)["tokens"] == {
-        "in": 11, "out": 22, "cache_w": 33, "cache_r": 44}
 
 
 # --- History rollup ----------------------------------------------------------
@@ -316,31 +227,28 @@ def test_history_row_reports_elapsed_and_tokens_instead_of_a_dollar_figure():
     sid = _session(chat_id=556)
     tid = _turn(sid, "t1", elapsed=42)
     store.set_turn_tokens(tid, {"in": 5, "out": 6, "cache_w": 7, "cache_r": 8})
+    unknown = _session(chat_id=556)
+    _turn(unknown, "t1", elapsed=9)
 
-    row = next(r for r in store.history(556) if r["id"] == sid)
+    rows = {r["id"]: r for r in store.history(556)}
 
-    assert row["total_elapsed"] == 42
-    assert row["total_tokens"] == 26
-    assert "total_cost" not in row
-
-
-def test_history_row_reports_unknown_tokens_as_none():
-    sid = _session(chat_id=557)
-    _turn(sid, "t1", elapsed=9)
-
-    row = next(r for r in store.history(557) if r["id"] == sid)
-
-    assert row["total_elapsed"] == 9
-    assert row["total_tokens"] is None
+    assert rows[sid]["total_elapsed"] == 42
+    assert rows[sid]["total_tokens"] == 26
+    assert "total_cost" not in rows[sid]
+    assert (rows[unknown]["total_elapsed"], rows[unknown]["total_tokens"]) == (9, None)
 
 
-def test_a_running_turns_spend_reaches_the_breakdown_before_it_finishes():
+def test_a_running_turn_reaches_the_breakdown_before_it_finishes():
     """The panel polls while the turn runs, so tokens flushed only at turn end
-    read as unknown for the whole run — the exact turn worth watching."""
+    read as unknown for the whole run — the exact turn worth watching. Same for
+    elapsed: it lands only at finish_turn, so a breakdown taken mid-turn claimed
+    0s next to bars showing minutes."""
     from bridge import runner
     sid = _session()
     tid = f"{sid}:live"
     store.start_turn(sid, tid, "p", None)
+    with closing(store._connect()) as c:
+        c.execute("UPDATE turns SET started=? WHERE id=?", (time.time() - 30, tid))
     job = runner.Job(tid, 555, sid)
 
     runner._handle_event(job, {"type": "assistant", "message": {
@@ -349,17 +257,6 @@ def test_a_running_turns_spend_reaches_the_breakdown_before_it_finishes():
                   "cache_read_input_tokens": 6},
         "content": []}})
 
-    assert attribution.breakdown(sid)["tokens"] == {
-        "in": 3, "out": 4, "cache_w": 5, "cache_r": 6}
-
-
-def test_a_running_turns_wall_clock_counts_up_instead_of_reading_zero():
-    """Same shape as the token case: elapsed lands only at finish_turn, so a
-    breakdown taken mid-turn claimed 0s next to bars showing minutes."""
-    sid = _session()
-    store.start_turn(sid, f"{sid}:live-wall", "p", None)
-    with closing(store._connect()) as c:
-        c.execute("UPDATE turns SET started=? WHERE id=?",
-                  (time.time() - 30, f"{sid}:live-wall"))
-
-    assert attribution.breakdown(sid)["wall"] == pytest.approx(30, abs=2)
+    b = attribution.breakdown(sid)
+    assert b["tokens"] == {"in": 3, "out": 4, "cache_w": 5, "cache_r": 6}
+    assert b["wall"] == pytest.approx(30, abs=2)

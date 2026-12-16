@@ -99,7 +99,7 @@ def _prompting(job):
     return _wait(lambda: job.turn is not None and job.turn.sid)
 
 
-def test_an_agent_turn_runs_end_to_end(monkeypatch):
+def test_an_agent_turn_runs_end_to_end_and_the_next_resumes_its_session(monkeypatch, tmp_path):
     sid = _session()
     job = _start(monkeypatch, sid, {"turn": [CHUNK]})
     assert job.exited.wait(10)
@@ -111,12 +111,8 @@ def test_an_agent_turn_runs_end_to_end(monkeypatch):
     row = store.get_session(sid)
     assert row["agent_session_id"] and row["agent_session_id"] == job.agent_session_id
     assert row["claude_session_id"] is None
-
-
-def test_a_second_turn_resumes_the_same_agent_session(monkeypatch, tmp_path):
-    sid = _session()
-    assert _start(monkeypatch, sid, {"turn": [CHUNK]}).exited.wait(10)
-    first = store.get_session(sid)["agent_session_id"]
+    # A second turn resumes the same agent session.
+    first = row["agent_session_id"]
     assert _start(monkeypatch, sid, {"turn": [CHUNK]}).exited.wait(10)
     sent = [json.loads(line) for line in (tmp_path / "log.jsonl").read_text().splitlines()]
     opened = [m for m in sent if m.get("method") in ("session/load", "session/resume")]
@@ -139,7 +135,7 @@ def test_a_non_owner_chat_is_refused(monkeypatch):
     assert store.get_session(sid)["claude_session_id"] is None
 
 
-def test_a_claude_model_an_internal_caller_brings_never_reaches_the_agent(monkeypatch):
+def test_a_claude_model_or_account_a_caller_brings_never_reaches_the_agent(monkeypatch):
     """The start-time refusal reads the profile's model; a caller's explicit one
     (Rivendell, goals, the queue) is checked in the turn, before any spawn."""
     sid = _session()
@@ -148,30 +144,12 @@ def test_a_claude_model_an_internal_caller_brings_never_reaches_the_agent(monkey
                                      model="claude-opus-5-5")
     assert job.exited.wait(10)
     assert job.status == "error" and "Claude models" in job.error_msg and job.conn is None
-
-
-def test_a_claude_account_a_caller_brings_never_runs_an_agent_session(monkeypatch):
-    sid = _session()
     job = runner.start_streaming_job(CHAT, "hi", [], project=config.BASE_PATH, session_id=sid,
-                                     account_slot=1)
+                                     account_slot=1)         # nor a Claude account
     assert job.exited.wait(10)
     assert isinstance(job, runner.AcpJob) and job.status == "error" and job.conn is None
     assert "can't be run on a Claude account" in job.error_msg
     assert store.get_session(sid)["claude_session_id"] is None
-
-
-def test_a_turn_the_restart_killed_is_left_for_recovery_without_an_error(monkeypatch):
-    """As a Claude turn's: no error row, so boot recovery's flip reads INTERRUPTED."""
-    sid = _session()
-    job = _start(monkeypatch, sid, {"turn": [{"wait_cancel": True}]})
-    assert _prompting(job)
-    monkeypatch.setattr(state, "shutting_down", True)
-    runner.stop_children()
-    assert job.exited.wait(10)
-    runner._drain_journal()
-    assert "error" not in [e["type"] for e in job.events] and "error" not in _journaled(sid)
-    assert store.transcript(sid)["turns"][-1]["status"] == "running"
-    store.finish_turn(job.id, "error", None, None)        # no orphan for the recovery tests
 
 
 def test_a_turn_with_no_login_is_parked_and_resumes_after_the_sign_in(monkeypatch, tmp_path):
@@ -214,6 +192,10 @@ def test_boot_recovery_resumes_a_restart_killed_agent_turn_on_its_session(monkey
     monkeypatch.setattr(state, "shutting_down", True)
     runner.stop_children()
     assert job.exited.wait(10)
+    # As a Claude turn's: no error row, so boot recovery's flip reads INTERRUPTED.
+    runner._drain_journal()
+    assert "error" not in [e["type"] for e in job.events] and "error" not in _journaled(sid)
+    assert store.transcript(sid)["turns"][-1]["status"] == "running"
     monkeypatch.setattr(state, "shutting_down", False)                 # the next boot
     monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", {CHAT})
     monkeypatch.setattr(config, "AUTO_RESUME", True)
@@ -232,23 +214,16 @@ def test_boot_recovery_resumes_a_restart_killed_agent_turn_on_its_session(monkey
     assert [t["status"] for t in turns[-2:]] == ["error", "done"]
 
 
-def test_stop_ends_the_turn_and_releases_the_slot(monkeypatch):
+def test_stop_ends_the_turn_and_steer_and_auto_resume_skip_it(monkeypatch):
     sid = _session()
     job = _start(monkeypatch, sid, {"turn": [{"wait_cancel": True}], "stop": "cancelled"})
     assert _prompting(job)
+    assert runner.steer(sid, "x") is False                  # no steer into an agent turn
     assert runner.get_job(job.id).interrupt()
     assert job.exited.wait(10)
     assert state.acquire_run(sid, CHAT)
     state.release_run(sid)
     assert job.events[-1]["type"] == "stopped"
-
-
-def test_steer_and_auto_resume_skip_agent_jobs(monkeypatch):
-    sid = _session()
-    job = _start(monkeypatch, sid, {"turn": [{"wait_cancel": True}], "stop": "cancelled"})
-    assert _prompting(job)
-    assert runner.steer(sid, "x") is False
-    assert job.interrupt() and job.exited.wait(10)
     # Even a row that carries a claude id: an agent turn is never auto-resumed.
     store.set_claude_session_id(sid, "csid-not-this-agents")
     started = []
@@ -278,17 +253,6 @@ def test_the_watchdog_leaves_an_ended_turn_alone():
     assert not conn.killed and not job.timed_out
 
 
-def test_stop_children_sweeps_a_live_agent_turns_group(monkeypatch, tmp_path):
-    sid = _session()
-    job = _start(monkeypatch, sid, {"turn": [{"helper": 30}, {"wait_cancel": True}]})
-    pidfile = tmp_path / "log.jsonl.helper"
-    assert _wait(lambda: pidfile.exists() and pidfile.read_text())
-    runner.stop_children()
-    assert job.conn.poll() is not None
-    assert _wait(lambda: _gone(int(pidfile.read_text())))
-    assert job.exited.wait(10)
-
-
 def test_awaiting_never_blocks_the_agents_reader(monkeypatch):
     release, seen = threading.Event(), []
     monkeypatch.setattr(runner, "notify_awaiting",
@@ -299,6 +263,17 @@ def test_awaiting_never_blocks_the_agents_reader(monkeypatch):
     assert time.time() - t0 < 1
     release.set()
     assert _wait(lambda: seen) and seen == [(CHAT, "s-acp-await", "permission")]
+
+
+def test_stop_children_sweeps_a_live_agent_turns_group(monkeypatch, tmp_path):
+    sid = _session()
+    job = _start(monkeypatch, sid, {"turn": [{"helper": 30}, {"wait_cancel": True}]})
+    pidfile = tmp_path / "log.jsonl.helper"
+    assert _wait(lambda: pidfile.exists() and pidfile.read_text())
+    runner.stop_children()
+    assert job.conn.poll() is not None
+    assert _wait(lambda: _gone(int(pidfile.read_text())))
+    assert job.exited.wait(10)
 
 
 def _handler(mod):
@@ -357,7 +332,7 @@ def _log(tmp_path, suffix=""):
     return tmp_path / f"log.jsonl{suffix}"
 
 
-def test_a_key_account_turn_authenticates_in_its_own_home(monkeypatch, tmp_path):
+def test_a_key_account_authenticates_in_its_own_home_and_a_login_never_does(monkeypatch, tmp_path):
     sid = _keyed(monkeypatch)
     job = _start(monkeypatch, sid, AUTH)
     assert job.exited.wait(10)
@@ -370,9 +345,7 @@ def test_a_key_account_turn_authenticates_in_its_own_home(monkeypatch, tmp_path)
     home = env["CODEX_HOME"]
     assert os.path.commonpath([home, acp_agents.HOMES]) == acp_agents.HOMES
     assert home != os.path.expanduser("~/.codex")
-
-
-def test_a_separate_login_is_never_authenticated_with_a_key(monkeypatch, tmp_path):
+    # A separate login is never authenticated with a key.
     sid = _keyed(monkeypatch, kind="home")
     job = _start(monkeypatch, sid, AUTH)
     assert job.exited.wait(10)
@@ -381,22 +354,25 @@ def test_a_separate_login_is_never_authenticated_with_a_key(monkeypatch, tmp_pat
     assert "authenticate" not in [m.get("method") for m in sent]
 
 
-@pytest.mark.parametrize("route,body", [
-    ("tools", {"disabled_tools": ["Bash"]}),
-    ("policy", {"policy": "wait"}),
-    ("autocompact", {"autocompact": "100000"}),
-    ("goal", {"objective": "ship it"}),
-    ("duplicate", {}),
-])
-def test_claude_only_session_actions_are_refused_on_an_agent_session(route, body):
-    """The UI hides them on an agent session; a stale tab still gets a 409."""
+def test_claude_only_session_actions_are_refused_on_an_agent_session():
+    """The UI hides them on an agent session; a stale tab still gets a 409. Each
+    route guards itself, so each is tried."""
     sid = _session()
-    h, box = _handler(dash)
-    h._post_api(f"/local/sessions/{sid}/{route}", body)
-    assert box["code"] == 409 and "runs on Fake" in box["obj"]["error"]
     claude = store.create_session(CHAT, "/acp-run", cwd=config.BASE_PATH)["id"]
-    h._post_api(f"/local/sessions/{claude}/{route}", body)
-    assert box["code"] == 200
+    h, box = _handler(dash)
+    for route, body in (("tools", {"disabled_tools": ["Bash"]}), ("policy", {"policy": "wait"}),
+                        ("autocompact", {"autocompact": "100000"}),
+                        ("goal", {"objective": "ship it"}), ("duplicate", {})):
+        h._post_api(f"/local/sessions/{sid}/{route}", body)
+        assert box["code"] == 409 and "runs on Fake" in box["obj"]["error"], route
+        h._post_api(f"/local/sessions/{claude}/{route}", body)
+        assert box["code"] == 200, route
+    # Nor does a goal ever nudge an agent turn (one set before this guard existed).
+    from bridge import goals
+    goals.create(sid, "never done")
+    job = runner.AcpJob("j-goal", CHAT, sid)
+    job.runtime, job.status = "acp:fake", "done"
+    assert goals.continue_after_turn(job) is False
 
 
 def test_clearing_a_goal_is_fine_anywhere_and_mini_routes_refuse_too():
@@ -409,12 +385,3 @@ def test_clearing_a_goal_is_fine_anywhere_and_mini_routes_refuse_too():
     assert mbox["code"] == 409
     m._api_session_autocompact(CHAT, sid, {"autocompact": "auto"})
     assert mbox["code"] == 409
-
-
-def test_a_goal_never_nudges_an_agent_turn():
-    from bridge import goals
-    sid = _session()
-    goals.create(sid, "never done")     # e.g. set before this guard existed
-    job = runner.AcpJob("j-goal", CHAT, sid)
-    job.runtime, job.status = "acp:fake", "done"
-    assert goals.continue_after_turn(job) is False

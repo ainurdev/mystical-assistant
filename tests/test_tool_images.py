@@ -32,7 +32,7 @@ def _block(data: bytes, media_type="image/png"):
                        "data": base64.b64encode(data).decode()}}
 
 
-def test_image_block_is_written_and_pathed():
+def test_image_blocks_are_written_pathed_typed_and_capped():
     out = runner._save_result_images("job1", "rid1", [_block(PNG)])   # noqa: SLF001
     assert len(out) == 1
     assert os.path.isfile(out[0])
@@ -40,42 +40,24 @@ def test_image_block_is_written_and_pathed():
         out[0].startswith(config.UPLOAD_DIR)
     with open(out[0], "rb") as f:
         assert f.read() == PNG
-
-
-def test_text_only_result_writes_nothing():
-    assert runner._save_result_images(                                # noqa: SLF001
-        "job2", "rid", [{"type": "text", "text": "no image here"}]) == []
-
-
-def test_string_content_is_ignored():
-    assert runner._save_result_images("job3", "rid", "plain output") == []   # noqa: SLF001
-
-
-def test_images_are_capped_per_result():
+    out = runner._save_result_images("job8", "rid", [_block(PNG, "image/jpeg")])   # noqa: SLF001
+    assert out and out[0].endswith(".jpg") or out[0].endswith(".jpeg")   # the media type picks the extension
     blocks = [_block(PNG) for _ in range(10)]
     out = runner._save_result_images("job4", "rid", blocks)           # noqa: SLF001
     assert len(out) == runner._MCP_IMG_MAX                            # noqa: SLF001
 
 
-def test_oversized_image_is_dropped():
+def test_what_is_not_a_usable_image_writes_nothing():
     big = b"\x89PNG" + b"\0" * (runner._MCP_IMG_BYTES + 1)            # noqa: SLF001
-    assert runner._save_result_images("job5", "rid", [_block(big)]) == []   # noqa: SLF001
-
-
-def test_malformed_base64_is_dropped_not_raised():
     bad = {"type": "image",
            "source": {"type": "base64", "media_type": "image/png", "data": "!!!not b64!!!"}}
-    assert runner._save_result_images("job6", "rid", [bad]) == []     # noqa: SLF001
-
-
-def test_non_base64_source_is_ignored():
     url = {"type": "image", "source": {"type": "url", "url": "https://x/y.png"}}
-    assert runner._save_result_images("job7", "rid", [url]) == []     # noqa: SLF001
-
-
-def test_media_type_picks_the_extension():
-    out = runner._save_result_images("job8", "rid", [_block(PNG, "image/jpeg")])   # noqa: SLF001
-    assert out and out[0].endswith(".jpg") or out[0].endswith(".jpeg")
+    for content in ([{"type": "text", "text": "no image here"}],   # text only
+                    "plain output",                                # a string
+                    [_block(big)],                                 # oversized
+                    [bad],                                         # malformed base64: dropped, not raised
+                    [url]):                                        # not a base64 source
+        assert runner._save_result_images("job2", "rid", content) == [], content   # noqa: SLF001
 
 
 def test_a_read_image_is_the_file_itself_not_the_shrunk_copy(tmp_path):
@@ -86,9 +68,7 @@ def test_a_read_image_is_the_file_itself_not_the_shrunk_copy(tmp_path):
     assert len(out) == 1 and out[0].endswith("mcp-rid9-0.png")
     with open(out[0], "rb") as f:
         assert f.read() == src.read_bytes()
-
-
-def test_a_read_original_gone_or_not_an_image_falls_back_to_the_block(tmp_path):
+    # The original gone, or not an image: the block is the fallback.
     gone = runner._save_result_images(                                # noqa: SLF001
         "job10", "rid", [_block(PNG)], str(tmp_path / "gone.png"))
     txt = tmp_path / "notes.txt"
@@ -98,11 +78,7 @@ def test_a_read_original_gone_or_not_an_image_falls_back_to_the_block(tmp_path):
         assert len(out) == 1
         with open(out[0], "rb") as f:
             assert f.read() == PNG
-
-
-def test_a_read_with_no_image_block_copies_nothing(tmp_path):
-    src = tmp_path / "shot.png"
-    src.write_bytes(PNG)
+    # No image block: nothing is copied.
     assert runner._save_result_images(                                # noqa: SLF001
         "job12", "rid", [{"type": "text", "text": "err"}], str(src)) == []
 

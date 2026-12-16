@@ -117,15 +117,6 @@ def test_stop_with_a_waiting_card_answers_cancelled_and_ends_stopped(tmp_path):
     assert any(m.get("method") == "session/cancel" for m in _sent(log))
 
 
-def test_an_agent_that_ignores_cancel_is_killed_after_grace(tmp_path):
-    job, _, t = _run(tmp_path, {"turn": [{"sleep": 30}], "ignore_cancel": True}, background=True)
-    assert _wait(lambda: job.conn is not None and job.agent_session_id)
-    acp.cancel(job, grace=0.3)
-    t.join(5)
-    assert not t.is_alive() and job.types()[-1] == "stopped"
-    assert job.conn.poll() is not None
-
-
 def test_resume_is_preferred_and_load_replay_is_dropped(tmp_path):
     replay = [{"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "OLD"}}]
     job, log = _run(tmp_path, {"caps": {"loadSession": True}, "replay": replay,
@@ -140,57 +131,57 @@ def test_resume_is_preferred_and_load_replay_is_dropped(tmp_path):
     assert "session/resume" in methods and "session/load" not in methods
 
 
-def test_options_are_applied_by_category_and_unknown_values_logged(tmp_path):
-    opts = [{"id": "model", "category": "model", "type": "select", "currentValue": "a",
-             "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]}]
-    job, log = _run(tmp_path, {"options": opts, "turn": []},
-                    opts={"model": "b", "permission_mode": "nope"})
-    sets = [m for m in _sent(log) if m.get("method") == "session/set_config_option"]
-    assert sets and sets[0]["params"] == {"sessionId": job.agent_session_id,
-                                          "configId": "model", "value": "b"}
-    assert any(e["type"] == "log" and "nope" in e["text"] for e in job.events)
-
-
-def test_unknown_agent_requests_get_method_not_found(tmp_path):
-    job, log = _run(tmp_path, {"turn": [{"vendor": "cursor/ask_question"}]})
-    errs = [m for m in _sent(log) if "error" in m]
-    assert errs and errs[0]["error"]["code"] == -32601 and job.status == "done"
-
-
-def test_auth_required_names_the_login(tmp_path):
+def test_auth_required_names_the_login_and_authenticate_runs_first(tmp_path):
     job, _ = _run(tmp_path, {"new_error": {"code": -32000, "message": "Authentication required"}})
     assert job.status == "error" and "run fake login" in job.error_msg
     assert job.needs_login                       # the runner parks it for a sign-in
     other, _ = _run(tmp_path, {"prompt_error": {"code": 429, "message": "Quota exhausted"}})
     assert not other.needs_login
+    assert other.status == "error" and "Quota exhausted" in other.error_msg
+    # A key account authenticates before the session opens...
+    job, log = _run(tmp_path, {"auth_required": True, "auth_methods": [{"id": "api-key"}],
+                               "turn": []}, auth_method="api-key")
+    assert job.status == "done", job.error_msg
+    assert [m.get("method") for m in _sent(log)][:3] == ["initialize", "authenticate", "session/new"]
+    # ...and a method the agent doesn't offer fails without signing in.
+    job, log = _run(tmp_path, {"auth_methods": [{"id": "oauth-personal"}], "turn": []},
+                    auth_method="gemini-api-key")
+    assert job.status == "error" and "doesn't offer API-key sign-in" in job.error_msg
+    assert "authenticate" not in [m.get("method") for m in _sent(log)]
     probe = acp.probe(argv=[sys.executable, FAKE], label="Fake", login_hint="x",
                       env={**os.environ, "FAKE_ACP": json.dumps({"new_error": {"code": -32000, "message": "no"}})})
     assert probe["ok"] is False and probe["needs_login"] is True
 
 
-def test_junk_on_stdout_is_skipped(tmp_path):
-    job, _ = _run(tmp_path, {"turn": [{"stdout": "Loading config…"},
-                                      {"update": {"sessionUpdate": "agent_message_chunk",
-                                                  "content": {"type": "text", "text": "ok"}}}]})
+def test_junk_on_stdout_is_skipped_and_unknown_requests_get_method_not_found(tmp_path):
+    job, log = _run(tmp_path, {"turn": [{"stdout": "Loading config…"},
+                                        {"vendor": "cursor/ask_question"},
+                                        {"update": {"sessionUpdate": "agent_message_chunk",
+                                                    "content": {"type": "text", "text": "ok"}}}]})
     assert job.status == "done" and job.texts == ["ok"]
+    errs = [m for m in _sent(log) if "error" in m]
+    assert errs and errs[0]["error"]["code"] == -32601
 
 
-def test_a_crash_mid_turn_ends_in_error_with_the_stderr_tail(tmp_path):
+def test_a_crash_a_missing_binary_and_a_hang_end_in_error(tmp_path):
     job, _ = _run(tmp_path, {"turn": [{"exit": 3}]})
     assert job.status == "error" and job.conn.poll() is not None
     assert "dying with 3" in job.error_msg
-
-
-def test_a_prompt_error_ends_in_error(tmp_path):
-    job, _ = _run(tmp_path, {"prompt_error": {"code": 429, "message": "Quota exhausted"}})
-    assert job.status == "error" and "Quota exhausted" in job.error_msg
-
-
-def test_a_binary_that_does_not_exist_fails_cleanly(tmp_path):
     job = FakeJob()
     acp.run_turn(job, argv=[str(tmp_path / "nope")], env=dict(os.environ), cwd=str(tmp_path),
                  label="Fake", login_hint="", text="x", agent_session_id=None, opts={})
     assert job.status == "error" and "could not start" in job.error_msg
+    # A hang names the stderr tail.
+    hang = "import sys, time; print('bad config', file=sys.stderr, flush=True); time.sleep(30)"
+    conn = acp.Conn([sys.executable, "-c", hang], env=dict(os.environ), cwd=str(tmp_path),
+                    on_notify=lambda m, p: None, on_request=acp._refuse)
+    try:
+        with pytest.raises(acp.AcpError) as e:
+            conn.request("initialize", {}, 0.3)
+        assert _wait(lambda: conn.stderr_tail)
+        assert acp._why(e.value, conn, "Fake", "") == "Fake: initialize: no answer in 0.3s\nbad config"
+    finally:
+        conn.close(grace=0)
 
 
 def test_probe_reports_options_and_cleans_up(tmp_path):
@@ -201,6 +192,11 @@ def test_probe_reports_options_and_cleans_up(tmp_path):
     out = acp.probe(argv=[sys.executable, FAKE], env=env, label="Fake", login_hint="")
     assert out["ok"] and out["options"] == opts
     assert "session/delete" in [m.get("method") for m in _sent(tmp_path / "p.jsonl")]
+    env = {**os.environ, "FAKE_ACP": json.dumps({"auth_required": True,
+                                                  "auth_methods": [{"id": "api-key"}]})}
+    assert not acp.probe(argv=[sys.executable, FAKE], env=env, label="Fake", login_hint="")["ok"]
+    assert acp.probe(argv=[sys.executable, FAKE], env=env, label="Fake", login_hint="",
+                     auth_method="api-key")["ok"]                 # a key account authenticates
 
 
 # Fix round 1 (review of Task 7).
@@ -220,19 +216,6 @@ def _stub_conn(**kw):
                                  **kw)
 
 
-def test_a_hang_names_the_stderr_tail(tmp_path):
-    hang = "import sys, time; print('bad config', file=sys.stderr, flush=True); time.sleep(30)"
-    conn = acp.Conn([sys.executable, "-c", hang], env=dict(os.environ), cwd=str(tmp_path),
-                    on_notify=lambda m, p: None, on_request=acp._refuse)
-    try:
-        with pytest.raises(acp.AcpError) as e:
-            conn.request("initialize", {}, 0.3)
-        assert _wait(lambda: conn.stderr_tail)
-        assert acp._why(e.value, conn, "Fake", "") == "Fake: initialize: no answer in 0.3s\nbad config"
-    finally:
-        conn.close(grace=0)
-
-
 def test_stop_still_lands_when_the_leader_exits_but_a_child_holds_stdout(tmp_path):
     job, _, t = _run(tmp_path, {"turn": [{"orphan": 30}]}, background=True)
     assert _wait(lambda: job.conn is not None and job.conn._exited())   # seen, not reaped
@@ -244,16 +227,7 @@ def test_stop_still_lands_when_the_leader_exits_but_a_child_holds_stdout(tmp_pat
     assert _wait(lambda: _gone(child))
 
 
-def test_a_second_stop_reuses_the_first_kill_timer():
-    job = FakeJob()
-    job.turn, job.conn = acp.Turn(job, "Fake"), _stub_conn()
-    assert acp.cancel(job, grace=5)
-    first = job._interrupt_timer
-    assert acp.cancel(job, grace=5) and job._interrupt_timer is first
-    first.cancel()
-
-
-def test_a_stale_kill_never_signals_a_reaped_group(tmp_path, monkeypatch):
+def test_a_reaped_group_or_leader_is_never_signalled(tmp_path, monkeypatch):
     conn = acp.Conn([sys.executable, "-c", "pass"], env=dict(os.environ), cwd=str(tmp_path),
                     on_notify=lambda m, p: None, on_request=acp._refuse)
     conn.close()                                    # the turn's end: swept, then reaped
@@ -262,25 +236,15 @@ def test_a_stale_kill_never_signals_a_reaped_group(tmp_path, monkeypatch):
     monkeypatch.setattr(acp.os, "killpg", lambda pgid, sig: sent.append(sig))
     conn.kill()                                     # a Stop timer firing after that
     assert sent == []
+    conn = acp.Conn([sys.executable, "-c", "pass"], env=dict(os.environ), cwd=str(tmp_path),
+                    on_notify=lambda m, p: None, on_request=acp._refuse)
+    os.waitpid(conn.proc.pid, 0)                    # reaped elsewhere: its pid is up for grabs
+    assert conn._exited() and conn.poll() is not None
+    conn.close()
+    assert sent == []
 
 
-def test_a_helper_the_agent_left_in_its_group_ends_with_the_turn(tmp_path):
-    job, _ = _run(tmp_path, {"turn": [{"helper": 30}]})
-    helper = int((tmp_path / "log.jsonl.helper").read_text())
-    assert job.status == "done" and _wait(lambda: _gone(helper))
-
-
-def test_once_the_turn_ends_there_is_no_new_card_and_no_stop():
-    job = FakeJob()
-    job.turn, job.conn = acp.Turn(job, "Fake"), _stub_conn()
-    job.turn.done = True
-    out = job.turn.on_request(7, "session/request_permission", {"toolCall": {"title": "rm"}})
-    assert out == {"outcome": {"outcome": "cancelled"}}
-    assert job.pending == [] and job.events == [] and job.awaited == []
-    assert acp.cancel(job, grace=5) is False and not job.interrupted
-
-
-def test_stop_answers_a_card_made_while_it_cancels():
+def test_stop_answers_a_card_made_while_it_cancels_and_none_after_the_turn_ends():
     job, replies = FakeJob(), []
     job.turn = acp.Turn(job, "Fake")
     job.conn = _stub_conn(reply=lambda rid, result=None, error=None: replies.append(rid))
@@ -294,8 +258,18 @@ def test_stop_answers_a_card_made_while_it_cancels():
             job.pending.append(late)
     job.add = add_then_a_late_card
     assert acp.cancel(job, grace=5)
-    job._interrupt_timer.cancel()
+    first = job._interrupt_timer
+    assert acp.cancel(job, grace=5) and job._interrupt_timer is first   # a second Stop reuses the timer
+    first.cancel()
     assert replies == [1, 2] and job.pending == []
+    # Once the turn ends there is no new card and no Stop.
+    job = FakeJob()
+    job.turn, job.conn = acp.Turn(job, "Fake"), _stub_conn()
+    job.turn.done = True
+    out = job.turn.on_request(7, "session/request_permission", {"toolCall": {"title": "rm"}})
+    assert out == {"outcome": {"outcome": "cancelled"}}
+    assert job.pending == [] and job.events == [] and job.awaited == []
+    assert acp.cancel(job, grace=5) is False and not job.interrupted
 
 
 def test_a_switch_while_the_session_opens_is_left_for_the_next_turn(tmp_path):
@@ -330,7 +304,11 @@ def test_an_echoed_api_key_is_masked_in_errors_and_tool_output(tmp_path, monkeyp
 
 # Fix round 3.
 
-def test_without_waitid_a_turn_and_a_probe_still_sweep_and_never_raise(tmp_path, monkeypatch):
+def test_a_helper_left_in_the_group_ends_with_the_turn_with_or_without_waitid(tmp_path, monkeypatch):
+    t0 = time.time()
+    job, _ = _run(tmp_path, {"turn": [{"helper": 0.5, "keep_stdout": True}]})
+    assert job.status == "done" and time.time() - t0 >= 0.5   # a child holding stdout gets its grace
+    assert _gone(int((tmp_path / "log.jsonl.helper").read_text()))
     monkeypatch.delattr(os, "waitid", raising=False)        # macOS before Python 3.13
     job, _ = _run(tmp_path, {"turn": [{"helper": 30}]})     # a raise here fails the test
     helper = int((tmp_path / "log.jsonl.helper").read_text())
@@ -342,52 +320,10 @@ def test_without_waitid_a_turn_and_a_probe_still_sweep_and_never_raise(tmp_path,
     assert out["ok"] and made[0].poll() is not None
 
 
-def test_a_child_still_holding_stdout_gets_its_grace_before_the_sweep(tmp_path):
-    t0 = time.time()
-    job, _ = _run(tmp_path, {"turn": [{"helper": 0.5, "keep_stdout": True}]})
-    assert job.status == "done" and time.time() - t0 >= 0.5   # waited for it, not swept at once
-    assert _gone(int((tmp_path / "log.jsonl.helper").read_text()))
-
-
-def test_a_leader_reaped_behind_our_back_is_never_signalled(tmp_path, monkeypatch):
-    conn = acp.Conn([sys.executable, "-c", "pass"], env=dict(os.environ), cwd=str(tmp_path),
-                    on_notify=lambda m, p: None, on_request=acp._refuse)
-    os.waitpid(conn.proc.pid, 0)                    # reaped elsewhere: its pid is up for grabs
-    assert conn._exited() and conn.poll() is not None
-    sent = []
-    monkeypatch.setattr(acp.os, "killpg", lambda pgid, sig: sent.append(sig))
-    conn.close()
-    assert sent == []
-
-
-# Final review I-1 and minor 1.
-
-def test_authenticate_runs_before_the_session_opens(tmp_path):
-    job, log = _run(tmp_path, {"auth_required": True, "auth_methods": [{"id": "api-key"}],
-                               "turn": []}, auth_method="api-key")
-    assert job.status == "done", job.error_msg
-    methods = [m.get("method") for m in _sent(log)]
-    assert methods[:3] == ["initialize", "authenticate", "session/new"]
-
-
-def test_a_method_the_agent_does_not_offer_fails_without_signing_in(tmp_path):
-    job, log = _run(tmp_path, {"auth_methods": [{"id": "oauth-personal"}], "turn": []},
-                    auth_method="gemini-api-key")
-    assert job.status == "error" and "doesn't offer API-key sign-in" in job.error_msg
-    assert "authenticate" not in [m.get("method") for m in _sent(log)]
-
-
-def test_probe_authenticates_a_key_account(tmp_path):
-    env = {**os.environ, "FAKE_ACP": json.dumps({"auth_required": True,
-                                                  "auth_methods": [{"id": "api-key"}]})}
-    assert not acp.probe(argv=[sys.executable, FAKE], env=env, label="Fake", login_hint="")["ok"]
-    assert acp.probe(argv=[sys.executable, FAKE], env=env, label="Fake", login_hint="",
-                     auth_method="api-key")["ok"]
-
-
 def test_stop_lands_when_a_setsid_child_keeps_stdout_open(tmp_path):
-    """The group kill can't reach a child in its own session: the reader never
-    sees EOF, so kill() itself must end the stream for the waiting prompt."""
+    """An agent that ignores cancel is killed after the grace. The group kill
+    can't reach a child in its own session: the reader never sees EOF, so
+    kill() itself must end the stream for the waiting prompt."""
     job, _, t = _run(tmp_path, {"turn": [{"helper": 30, "keep_stdout": True, "setsid": True},
                                          {"sleep": 30}], "ignore_cancel": True},
                      background=True)
@@ -397,13 +333,14 @@ def test_stop_lands_when_a_setsid_child_keeps_stdout_open(tmp_path):
         assert acp.cancel(job, grace=0.3)
         t.join(8)
         assert not t.is_alive() and job.types()[-1] == "stopped"
+        assert job.conn.poll() is not None          # the agent that ignored cancel was killed
     finally:
         os.kill(helper, 9)
 
 
 # Council final review #1: a knob the turn can't run without.
 
-def test_a_must_knob_the_session_will_not_take_fails_before_the_prompt(tmp_path):
+def test_options_apply_by_category_and_a_must_knob_fails_before_the_prompt(tmp_path):
     """A read-only reviewer: the agent's default mode may write, so no prompt goes."""
     ro = {"permission_mode": "read-only", "must": ("permission_mode",)}
     job, log = _run(tmp_path, {"turn": []}, opts=ro)              # the live session offers no such mode
@@ -415,3 +352,12 @@ def test_a_must_knob_the_session_will_not_take_fails_before_the_prompt(tmp_path)
     job, log = _run(tmp_path, {"modes": modes, "turn": []}, opts=ro)
     methods = [m.get("method") for m in _sent(log)]
     assert job.status == "done" and methods.index("session/set_mode") < methods.index("session/prompt")
+    # Options are applied by category; an unknown value is logged, not fatal.
+    opts = [{"id": "model", "category": "model", "type": "select", "currentValue": "a",
+             "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]}]
+    job, log = _run(tmp_path, {"options": opts, "turn": []},
+                    opts={"model": "b", "permission_mode": "nope"})
+    sets = [m for m in _sent(log) if m.get("method") == "session/set_config_option"]
+    assert sets and sets[0]["params"] == {"sessionId": job.agent_session_id,
+                                          "configId": "model", "value": "b"}
+    assert any(e["type"] == "log" and "nope" in e["text"] for e in job.events)

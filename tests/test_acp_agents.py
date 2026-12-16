@@ -28,15 +28,11 @@ def test_keys_are_stored_0600_and_never_returned_whole():
     assert stat.S_IMODE(os.stat(acp_agents.ACCOUNTS_FILE).st_mode) == 0o600
     assert "sk-abcdefghijklmnop" not in str(acp_agents.accounts())
     assert acp_agents.account(a["id"])["key"] == "sk-abcdefghijklmnop"
-
-
-def test_save_ignores_a_stale_loose_tmp_file():
-    tmp = acp_agents.ACCOUNTS_FILE + ".tmp"
-    os.makedirs(os.path.dirname(tmp), exist_ok=True)
+    tmp = acp_agents.ACCOUNTS_FILE + ".tmp"      # a save ignores a stale, loose tmp file
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("stale, world-readable leftover from a crashed write")
     os.chmod(tmp, 0o644)
-    acp_agents.add_account("codex", "work", "key", key="sk-abcdefghijklmnop")
+    acp_agents.add_account("codex", "work2", "key", key="sk-abcdefghijklmnop")
     assert stat.S_IMODE(os.stat(acp_agents.ACCOUNTS_FILE).st_mode) == 0o600
     assert not os.path.exists(tmp)
 
@@ -72,19 +68,14 @@ def test_a_separate_login_gets_its_own_0700_home():
     assert env["CODEX_HOME"] == acp_agents.home_dir(a["id"])
     assert stat.S_IMODE(os.stat(env["CODEX_HOME"]).st_mode) == 0o700
     assert env["CODEX_HOME"] in acp_agents.login_hint(acp_agents.preset("codex"), a["id"])
+    assert stat.S_IMODE(os.stat(acp_agents.HOMES).st_mode) == 0o700     # the parent too, not just the leaf
 
 
-def test_homes_dir_itself_is_0700_not_just_the_leaf():
-    acp_agents.add_account("codex", "personal", "home")
-    assert stat.S_IMODE(os.stat(acp_agents.HOMES).st_mode) == 0o700
-
-
-@pytest.mark.parametrize("m, hit", [
-    ("claude-opus-5-5", True), ("anthropic/claude-sonnet-5", True), ("openrouter/anthropic/x", True),
-    ("Opus", True), ("gpt-5.5-codex", False), ("gemini-3-flash", False), ("", False),
-    ("qwen3-coder-plus", False)])
-def test_claude_models_are_recognised(m, hit):
-    assert acp_agents.is_claude_model(m) is hit
+def test_claude_models_are_recognised():
+    for m in ("claude-opus-5-5", "openrouter/anthropic/x", "Opus"):
+        assert acp_agents.is_claude_model(m) is True, m
+    for m in ("gpt-5.5-codex", "qwen3-coder-plus", ""):
+        assert acp_agents.is_claude_model(m) is False, m
 
 
 def test_run_problem_owner_install_account_and_model(monkeypatch):
@@ -96,6 +87,14 @@ def test_run_problem_owner_install_account_and_model(monkeypatch):
     assert "account" in acp_agents.run_problem(codex, "a_gone", config.DASH_CHAT_ID, None)
     monkeypatch.setattr(acp_agents, "_resolve", lambda name: None)
     assert "install" in acp_agents.run_problem(codex, "", config.DASH_CHAT_ID, None).lower()
+    # Codex runs the installed CLI and refuses one too old.
+    from bridge import codex_app
+    assert codex["cmd"] == ["codex", "app-server"] and codex["login_cmd"] == ["codex", "login", "--device-auth"]
+    monkeypatch.setattr(acp_agents, "_resolve", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(codex_app, "version_of", lambda exe: (0, 160, 1))
+    assert "older than" in acp_agents.run_problem(codex, None, config.DASH_CHAT_ID, None)
+    monkeypatch.setattr(codex_app, "version_of", lambda exe: (0, 177, 4))
+    assert acp_agents.run_problem(codex, None, config.DASH_CHAT_ID, None) is None
 
 
 def test_options_are_flattened_by_category_and_cached():
@@ -111,6 +110,25 @@ def test_options_are_flattened_by_category_and_cached():
     assert got["model"] == [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]
     assert got["effort"] == [{"value": "high", "name": "High"}]
     assert got["mode"] == [{"value": "ask", "name": "Ask"}]       # legacy modes fill in
+    got = acp_agents._shape([], None, {"availableModels": [{"modelId": "gpt-x", "name": "GPT X"}]})
+    assert got["model"] == [{"value": "gpt-x", "name": "GPT X"}]   # the unstable models field
+
+
+def test_a_test_records_the_agents_defaults_and_a_turn_keeps_them():
+    opts = [{"id": "model", "category": "model", "type": "select", "currentValue": "k3.1-pro",
+             "options": [{"value": "k3", "name": "K3"}, {"value": "k3.1-pro", "name": "K3.1 Pro"}]},
+            {"id": "mode", "category": "mode", "type": "select", "currentValue": "default",
+             "options": [{"value": "default", "name": "Default"}, {"value": "yolo", "name": "YOLO"}]}]
+    assert "signed_in" not in acp_agents.options_for("kimi", "")      # never asked
+    acp_agents.note_signed_out("kimi", "")
+    assert acp_agents.options_for("kimi", "")["signed_in"] is False
+    acp_agents.remember_options("kimi", "", opts, None, fresh=True)
+    assert acp_agents.options_for("kimi", "")["signed_in"] is True    # what the last test or turn saw
+    assert acp_agents.options_for("kimi", "")["defaults"] == {"model": "k3.1-pro", "mode": "default"}
+    # A resumed session's current values are its own picks, not the defaults.
+    opts[0]["currentValue"] = "k3"
+    acp_agents.remember_options("kimi", "", opts, None)
+    assert acp_agents.options_for("kimi", "")["defaults"]["model"] == "k3.1-pro"
 
 
 def test_a_key_account_gets_its_own_home_and_loses_it_on_delete():
@@ -146,32 +164,6 @@ def test_kimi_is_login_only_with_a_home_per_account(monkeypatch):
         f"KIMI_CODE_HOME={acp_agents.home_dir(a['id'])} npx -y {acp_agents.KIMI_PKG} login"
 
 
-def test_a_test_records_the_agents_defaults_and_a_turn_keeps_them():
-    opts = [{"id": "model", "category": "model", "type": "select", "currentValue": "k3.1-pro",
-             "options": [{"value": "k3", "name": "K3"}, {"value": "k3.1-pro", "name": "K3.1 Pro"}]},
-            {"id": "mode", "category": "mode", "type": "select", "currentValue": "default",
-             "options": [{"value": "default", "name": "Default"}, {"value": "yolo", "name": "YOLO"}]}]
-    acp_agents.remember_options("kimi", "", opts, None, fresh=True)
-    assert acp_agents.options_for("kimi", "")["defaults"] == {"model": "k3.1-pro", "mode": "default"}
-    # A resumed session's current values are its own picks, not the defaults.
-    opts[0]["currentValue"] = "k3"
-    acp_agents.remember_options("kimi", "", opts, None)
-    assert acp_agents.options_for("kimi", "")["defaults"]["model"] == "k3.1-pro"
-
-
-def test_signed_in_follows_what_the_last_test_or_turn_saw():
-    assert "signed_in" not in acp_agents.options_for("kimi", "a_1")      # never asked
-    acp_agents.note_signed_out("kimi", "a_1")
-    assert acp_agents.options_for("kimi", "a_1")["signed_in"] is False
-    acp_agents.remember_options("kimi", "a_1", [], None)
-    assert acp_agents.options_for("kimi", "a_1")["signed_in"] is True
-
-
-def test_the_unstable_models_field_fills_the_model_list():
-    got = acp_agents._shape([], None, {"availableModels": [{"modelId": "gpt-x", "name": "GPT X"}]})
-    assert got["model"] == [{"value": "gpt-x", "name": "GPT X"}]
-
-
 def test_an_agents_own_usage_reading_is_kept_beside_its_options():
     acp_agents.remember_options("codex", "", [], None)
     acp_agents.note_usage("codex", "", {"primary": {"usedPercent": 41.6, "windowDurationMins": 300, "resetsAt": 17},
@@ -183,14 +175,3 @@ def test_an_agents_own_usage_reading_is_kept_beside_its_options():
     acp_agents.remember_options("codex", "", [], None)            # a later turn's options keep it
     assert acp_agents.usage_of("codex", "")["five_hour"]["percent"] == 42
     assert acp_agents.usage_of("kimi", "") is None
-
-
-def test_codex_runs_the_installed_cli_and_refuses_one_too_old(monkeypatch):
-    from bridge import codex_app, config
-    p = acp_agents.preset("codex")
-    assert p["cmd"] == ["codex", "app-server"] and p["login_cmd"] == ["codex", "login", "--device-auth"]
-    monkeypatch.setattr(acp_agents, "_resolve", lambda name: "/usr/bin/" + name)
-    monkeypatch.setattr(codex_app, "version_of", lambda exe: (0, 160, 1))
-    assert "older than" in acp_agents.run_problem(p, None, config.DASH_CHAT_ID, None)
-    monkeypatch.setattr(codex_app, "version_of", lambda exe: (0, 177, 4))
-    assert acp_agents.run_problem(p, None, config.DASH_CHAT_ID, None) is None

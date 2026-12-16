@@ -38,7 +38,7 @@ def _handler():
     return h, box
 
 
-def test_create_key_account_is_masked_with_no_raw_key():
+def test_accounts_create_mask_hint_and_refuse_and_the_listing_has_no_raw_key():
     h, box = _handler()
     h._post_api("/local/acp/accounts",
                {"action": "create", "agent": "codex", "label": "work",
@@ -46,38 +46,31 @@ def test_create_key_account_is_masked_with_no_raw_key():
     assert box["code"] == 200
     assert box["obj"]["account"]["agent"] == "codex"
     assert KEY not in json.dumps(box["obj"])
-
-
-def test_create_home_account_says_how_to_sign_it_in():
-    h, box = _handler()
     h._post_api("/local/acp/accounts",
                {"action": "create", "agent": "codex", "label": "alt", "kind": "home"})
     a = box["obj"]["account"]
-    assert box["code"] == 200
+    assert box["code"] == 200                  # a separate login says how to sign it in
     assert box["obj"]["login_hint"].endswith(f"CODEX_HOME={acp_agents.home_dir(a['id'])} codex login --device-auth")
-
-
-def test_delete_unknown_account_is_404():
-    h, box = _handler()
     h._post_api("/local/acp/accounts", {"action": "delete", "id": "a_nope"})
     assert box["code"] == 404 and box["obj"]["error"] == "no such account"
-
-
-def test_create_with_a_bad_kind_is_400():
-    h, box = _handler()
     h._post_api("/local/acp/accounts",
                {"action": "create", "agent": "codex", "label": "work", "kind": "nope"})
     assert box["code"] == 400
-
-
-def test_get_listing_has_every_preset_and_no_raw_key():
-    acp_agents.add_account("codex", "work", "key", key=KEY)
-    h, box = _handler()
     h._get_api("/local/acp/agents", {})
     assert box["code"] == 200
     assert len(box["obj"]["presets"]) == len(acp_agents.PRESETS)
     assert all("installed" in p for p in box["obj"]["presets"])
     assert KEY not in json.dumps(box["obj"])
+
+
+def test_test_route_runs_the_turns_own_checks_first():
+    """Gemini is API key only (rule 5); an unknown agent is a 404."""
+    h, box = _handler()
+    h._post_api("/local/acp/test", {"agent": "gemini", "account": ""})
+    assert box["code"] == 200 and box["obj"]["ok"] is False
+    assert "API key" in box["obj"]["error"]
+    h._post_api("/local/acp/test", {"agent": "does-not-exist", "account": ""})
+    assert box["code"] == 404 and "unknown agent" in box["obj"]["error"]
 
 
 def test_test_route_against_the_fake_preset_fills_the_options_cache(monkeypatch):
@@ -95,12 +88,6 @@ def test_test_route_against_the_fake_preset_fills_the_options_cache(monkeypatch)
     assert acp_agents.options_for("fake", "")["model"] == [{"value": "a", "name": "A"}]
 
 
-def test_test_route_for_an_unknown_agent_is_404():
-    h, box = _handler()
-    h._post_api("/local/acp/test", {"agent": "does-not-exist", "account": ""})
-    assert box["code"] == 404 and "unknown agent" in box["obj"]["error"]
-
-
 def test_existing_subagent_route_is_not_shadowed():
     """Regression guard, not a RED/GREEN case: /local/agents (the Claude
     subagent viewer) must keep answering once /local/acp/* exists."""
@@ -108,14 +95,6 @@ def test_existing_subagent_route_is_not_shadowed():
     h, box = _handler()
     h._get_api("/local/agents", {"session": [sid]})
     assert box["code"] == 200
-
-
-def test_test_route_refuses_a_gemini_machine_login():
-    """Gemini is API key only (rule 5): TEST runs the turn's own checks first."""
-    h, box = _handler()
-    h._post_api("/local/acp/test", {"agent": "gemini", "account": ""})
-    assert box["code"] == 200 and box["obj"]["ok"] is False
-    assert "API key" in box["obj"]["error"]
 
 
 def test_test_route_signs_a_key_account_in(monkeypatch, tmp_path):

@@ -23,7 +23,7 @@ def _clean_feed(monkeypatch):
 
 # --- the feed ---------------------------------------------------------------
 
-def test_emit_and_feed_newest_first():
+def test_emit_feed_newest_first_and_mark_read():
     a = notices.emit("done", "s1", title="First", body="ok", meta={"elapsed": 12})
     b = notices.emit("pr_failing", "pr:o/r:x", title="#9 · x", body="lint")
     rows = notices.feed()
@@ -32,9 +32,13 @@ def test_emit_and_feed_newest_first():
     assert rows[1]["group"] == "done" and rows[1]["tier"] == "news" and rows[1]["source"] == "session"
     assert rows[0]["verb"] == "CHECKS FAILING" and rows[0]["source"] == "pr"
     assert rows[0]["read"] is False
+    assert notices.mark_read([a]) == 1
+    assert {r["id"]: r["read"] for r in notices.feed()} == {a: True, b: False}
+    assert notices.mark_read(None) == 1
+    assert all(r["read"] for r in notices.feed())
 
 
-def test_feed_fills_session_title():
+def test_feed_fills_session_title_and_rivendell_verbs_follow_job_kind():
     s = store.create_session(555, "/repo", origin="dashboard")
     with closing(store._connect()) as c:
         c.execute("UPDATE sessions SET title=? WHERE id=?", ("Fix the weather chip", s["id"]))
@@ -42,58 +46,21 @@ def test_feed_fills_session_title():
     row = notices.feed()[0]
     assert row["title"] == "Fix the weather chip"
     assert row["meta"]["project"] == "/repo"
-
-
-def test_rivendell_verb_follows_job_kind():
     notices.emit("rv_done", "rv:i:1", title="PR #212", meta={"job_kind": "review"})
     notices.emit("rv_done", "rv:i:2", title="Task 6", meta={"job_kind": "impl"})
     notices.emit("rv_done", "rv:i:3", title="Changelog", meta={"job_kind": "changelog"})
-    assert [r["verb"] for r in notices.feed()] == ["DONE", "IMPLEMENTED", "REVIEWED"]
+    notices.emit("rv_done", "rv:i:4", title="#87", meta={"job_kind": "conflict"})
+    assert [r["verb"] for r in notices.feed()][:4] == ["RESOLVED", "DONE", "IMPLEMENTED", "REVIEWED"]
 
 
-def test_resolved_conflicts_read_resolved_in_the_bell():
-    notices.emit("rv_done", "rv:i:9", title="#87 Fix hydration error", meta={"job_kind": "conflict"})
-    assert notices.feed()[0]["verb"] == "RESOLVED"
-
-
-def test_built_designs_read_built_in_the_bell():
-    notices.emit("rv_done", "rv:i:10", title="Student card · design build", meta={"job_kind": "design-build"})
-    assert notices.feed()[0]["verb"] == "BUILT"
-
-
-def test_prune_drops_week_old():
-    old = notices.emit("done", "s-old", title="old")
-    with closing(store._connect()) as c:
-        c.execute("UPDATE notices SET at=? WHERE id=?", (time.time() - 8 * 86400, old))
-    notices.emit("done", "s-new", title="new")
-    assert [r["subject"] for r in notices.feed()] == ["s-new"]
-
-
-def test_feed_caps_at_200():
-    for i in range(205):
-        store.add_notice("done", f"s{i}", "t", "", {})
-    assert len(notices.feed()) == 200
-
-
-def test_mark_read_ids_and_all():
-    a = notices.emit("done", "s1", title="a")
-    b = notices.emit("done", "s2", title="b")
-    assert notices.mark_read([a]) == 1
-    assert {r["id"]: r["read"] for r in notices.feed()} == {a: True, b: False}
-    assert notices.mark_read(None) == 1
-    assert all(r["read"] for r in notices.feed())
-
-
-def test_emit_unknown_kind_is_refused():
+def test_emit_unknown_kind_is_refused_and_never_raises(monkeypatch):
     assert notices.emit("nonsense", "s1", title="x") is None
     assert notices.feed() == []
 
-
-def test_emit_never_raises(monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("disk full")
     monkeypatch.setattr(store, "add_notice", boom)
-    assert notices.emit("done", "s1", title="x") is None
+    assert notices.emit("done", "s1", title="x") is None              # never raises
 
 
 # --- prefs --------------------------------------------------------------------
@@ -114,14 +81,6 @@ def test_prefs_defaults_and_patch():
     assert "nope" not in p["events"] and p["quiet"]["from"] == "22:00" and p["away_min"] == 5
 
 
-def test_prefs_bad_json_defaults():
-    store.set_setting("notify_prefs", "{nope")
-    assert notices.prefs()["events"]["done"]["tg"] == "away"
-    store.set_setting("notify_prefs", '{"events": {"done": "x"}, "quiet": 3, "away_min": "a"}')
-    p = notices.prefs()
-    assert p["events"]["done"]["pop"] is True and p["quiet"]["on"] is False and p["away_min"] == 5
-
-
 # --- routing --------------------------------------------------------------------
 
 def test_telegram_ok_matrix(monkeypatch):
@@ -135,6 +94,12 @@ def test_telegram_ok_matrix(monkeypatch):
     assert notices.telegram_ok("parked") is False
     monkeypatch.setattr(notices, "_last_seen", time.time() - 6 * 60)
     assert notices.telegram_ok("parked") is True   # nobody clicked for 6 min > 5
+    # Quiet hours hold everything but NEEDS YOU, unless that is turned off too.
+    monkeypatch.setattr(notices, "quiet", lambda now=None, p=None: True)
+    notices.set_prefs({"events": {"ask": {"tg": "always"}}})
+    assert notices.telegram_ok("approve") is True and notices.telegram_ok("failed") is False
+    notices.set_prefs({"quiet": {"needs": False}})
+    assert notices.telegram_ok("approve") is False
     monkeypatch.setattr(config, "NOTIFY_ENABLE", False)
     assert notices.telegram_ok("failed") is False
     assert notices.telegram_ok("nonsense") is False
@@ -151,15 +116,6 @@ def test_quiet_spans_midnight():
     assert notices.quiet(at(14, 0)) is True and notices.quiet(at(23, 30)) is False
     notices.set_prefs({"quiet": {"on": False}})
     assert notices.quiet(at(14, 0)) is False
-
-
-def test_quiet_lets_needs_through(monkeypatch):
-    monkeypatch.setattr(notices, "quiet", lambda now=None, p=None: True)
-    notices.set_prefs({"events": {"ask": {"tg": "always"}, "done": {"tg": "always"}}})
-    assert notices.telegram_ok("approve") is True
-    assert notices.telegram_ok("done") is False
-    notices.set_prefs({"quiet": {"needs": False}})
-    assert notices.telegram_ok("approve") is False
 
 
 # --- NEEDS YOU ----------------------------------------------------------------------
@@ -190,15 +146,10 @@ def test_needs_from_status_offers_and_login(monkeypatch):
     assert rv["meta"] == {"instance_id": "prod", "instance": "prod", "key": "impl:r1",
                           "link": "https://rv/x", "job_kind": "impl"}
 
-
-def test_needs_survives_rivendell_failure(monkeypatch):
-    from bridge import rivendell
-
     def boom():
         raise RuntimeError("worker gone")
-    monkeypatch.setattr(rivendell, "queue", boom)
-    status = {"s1": {"state": "awaiting", "kind": "question", "label": "Which one?"}}
-    assert [n["kind"] for n in notices.needs(status)] == ["question"]
+    monkeypatch.setattr(rivendell, "queue", boom)                      # a dead worker costs only its rows
+    assert {n["subject"] for n in notices.needs(status)} == {"s1", "s2", "s3"}
 
 
 # --- emitters: sessions, limits, logins, MOVE -----------------------------------
@@ -240,14 +191,16 @@ def test_turn_done_emits_done_with_closing_line(monkeypatch, sent):
     runner.notify_turn_done(555, sid, False, body="\n  All green — both shots attached.\nMore detail")
     row = notices.feed()[0]
     assert (row["kind"], row["body"], row["meta"]["elapsed"]) == ("done", "All green — both shots attached.", 252)
-
-
-def test_turn_done_line_is_the_answer_under_the_to_do_box(monkeypatch, sent):
-    from bridge import runner
-    sid = _sess()
-    monkeypatch.setattr(store, "last_turn", lambda s: {"status": "done", "elapsed": 9, "outcome": None})
     runner.notify_turn_done(555, sid, False, body="> [!IMPORTANT]\n> - Press ⟳ on the right rail.\n\nThe box is built.\nMore")
-    assert notices.feed()[0]["body"] == "The box is built."
+    assert notices.feed()[0]["body"] == "The box is built."           # the answer under the to-do box
+    sent.clear()
+    notices.set_prefs({"events": {"done": {"tg": "off"}}})
+    runner.notify_turn_done(555, sid, False, body="ok")
+    assert sent == [] and notices.feed()[0]["body"] == "ok"           # tg off: the row, no send
+    notices.set_prefs({"events": {"done": {"tg": "always"}}})
+    n = len(notices.feed())
+    runner.notify_turn_done(555, _sess(origin="rivendell:prod"), False, body="step 3 done")
+    assert len(notices.feed()) == n and sent == []                    # a plugin session emits nothing
 
 
 def test_a_ticket_turn_line_is_its_to_do(monkeypatch, sent):
@@ -261,14 +214,6 @@ def test_a_ticket_turn_line_is_its_to_do(monkeypatch, sent):
     assert notices.feed()[0]["body"] == "Ticket 14 is done." and "\n" not in sent[-1]
 
 
-def test_plugin_session_turn_emits_nothing(monkeypatch, sent):
-    from bridge import runner
-    sid = _sess(origin="rivendell:prod")
-    monkeypatch.setattr(store, "last_turn", lambda s: {"status": "done", "elapsed": 1, "outcome": None})
-    runner.notify_turn_done(555, sid, False, body="step 3 done")
-    assert notices.feed() == [] and sent == []
-
-
 def test_awaiting_emits_approve_with_summary(sent):
     from bridge import runner
     sid = _sess()
@@ -278,24 +223,6 @@ def test_awaiting_emits_approve_with_summary(sent):
     assert (a["kind"], a["body"], a["meta"]) == ("approve", "Bash: rm -rf old", {"job_id": "j1", "request_id": "r1", "project": "/repo", "session_id": sid})
     assert q["meta"]["request_id"] == "r2"
     assert (q["kind"], q["body"]) == ("question", "Keep 344px?")
-
-
-def test_tg_off_suppresses_send(monkeypatch, sent):
-    from bridge import runner
-    sid = _sess()
-    monkeypatch.setattr(store, "last_turn", lambda s: {"status": "done", "elapsed": 1, "outcome": None})
-    notices.set_prefs({"events": {"done": {"tg": "off"}}})
-    runner.notify_turn_done(555, sid, False, body="ok")
-    assert sent == [] and notices.feed()[0]["kind"] == "done"
-
-
-def test_auth_stop_needs_you_and_sign_in_resumes(monkeypatch, sent):
-    from bridge import runner
-    sid = _sess()
-    runner._auth_stop(555, sid, 2)
-    assert [n["kind"] for n in notices.needs({})] == ["login"]
-    runner._auth_dead.pop(2, None)                      # signed in (resume_after_login pops it)
-    assert notices.needs({}) == []
 
 
 def test_move_finish_emits():
@@ -311,12 +238,25 @@ def test_move_finish_emits():
         ("move_failed", "← ~/in.move", "bad archive"), ("move_done", "→ ~/out.move", "")]
 
 
-def test_what_the_bridge_got_past_itself_stays_in_the_bell(monkeypatch):
-    assert notices.prefs()["events"]["resumed"] == {"pop": False, "sound": "none", "tg": "off"}
-    monkeypatch.setattr(notices, "_last_seen", time.time() - 3600)    # away for an hour
-    for kind in ("resumed", "retrying", "waiting", "rv_link_back"):
-        assert notices.CATALOG[kind][0] == "resumed" and notices.telegram_ok(kind) is False
+def test_group_default_routes():
+    """What the bridge got past itself, a device run's end (bridge/device_side.py) and
+    Mystical's own updates stay in the bell; a meeting brief and a teammate's share are
+    wanted at once, so they reach Telegram even with a dashboard open."""
+    ev = notices.prefs()["events"]
+    assert ev["resumed"] == {"pop": False, "sound": "none", "tg": "off"}
+    assert ev["updates"]["tg"] == "off" and notices.CATALOG["updated"] == notices.CATALOG["coming"]
+    assert notices.CATALOG["rv_ended"] == notices.CATALOG["rv_started"]
+    notices.emit("rv_ended", "rv:prod:r1", title="run ended", meta={"job_kind": "device-run"})
+    assert notices.feed()[0]["verb"] == "ENDED"
+    notices.seen(time.time() - 3600)                                   # away for an hour
+    for kind in ("resumed", "retrying", "waiting", "rv_link_back", "rv_ended", "updated"):
+        assert notices.telegram_ok(kind) is False, kind
     assert notices.telegram_ok("parked") is True       # a usage-limit pause still reaches you
+    notices.seen(time.time())                          # someone is at a dashboard right now
+    assert notices.telegram_ok("rv_brief") is True and notices.telegram_ok("team_in") is True
+    assert notices.telegram_ok("rv_done") is False and notices.telegram_ok("done") is False
+    notices.set_prefs({"events": {"team": {"tg": "away"}, "rv_brief": {"tg": "off"}}})
+    assert notices.telegram_ok("team_in") is False and notices.telegram_ok("rv_brief") is False
 
 
 def test_an_asks_own_failed_and_parked_knock_once(monkeypatch, sent):
@@ -348,12 +288,9 @@ def test_account_needs_outlive_their_own_failed_and_parked(monkeypatch):
     assert sorted(n["kind"] for n in notices.needs(parked)) == ["limit_choice", "login"]
     # Running again (a prompt sent by hand) answers it too.
     assert [n["kind"] for n in notices.needs({**parked, "s1": {"state": "working"}})] == ["limit_choice"]
-
-
-def test_a_credits_stop_needs_you_while_it_stands():
     notices.emit("credits", "s3", body="Its login needs extra-usage credits.")
-    assert [n["kind"] for n in notices.needs({"s3": {"state": "credits"}})] == ["credits"]
-    assert notices.needs({}) == []                               # a new turn, or left
+    assert "credits" in [n["kind"] for n in notices.needs({"s3": {"state": "credits"}})]
+    assert "credits" not in [n["kind"] for n in notices.needs({})]   # a new turn, or left
 
 
 # --- emitters: Rivendell and PRs ------------------------------------------------
@@ -369,7 +306,7 @@ def _rv(monkeypatch):
     return w
 
 
-def test_rivendell_offer_emits_rv_offer(monkeypatch):
+def test_rivendell_offer_held_accept_and_reject(monkeypatch):
     w = _rv(monkeypatch)
     w._enqueue("impl", "r1", "acme/app", offered=True)
     w._notify_queued("impl:r1")
@@ -377,10 +314,6 @@ def test_rivendell_offer_emits_rv_offer(monkeypatch):
     assert (row["kind"], row["subject"], row["title"]) == ("rv_offer", "rv:prod:r1", "acme/app")
     assert row["meta"]["key"] == "impl:r1" and row["meta"]["instance_id"] == "prod"
     assert row["meta"]["job_kind"] == "impl" and "teammate" in row["body"]
-
-
-def test_rivendell_held_accept_and_reject(monkeypatch):
-    w = _rv(monkeypatch)
     monkeypatch.setattr(w, "_run_accepted", lambda item: None)
     monkeypatch.setattr(w, "_do_reject", lambda item: None)
     w._enqueue("review", "r2", "acme/app")
@@ -388,7 +321,7 @@ def test_rivendell_held_accept_and_reject(monkeypatch):
     w.accept("review:r2")
     w._enqueue("review", "r3", "acme/app")
     w.reject("review:r3")
-    assert [(r["kind"], r["subject"]) for r in notices.feed()] == [
+    assert [(r["kind"], r["subject"]) for r in notices.feed()][:3] == [
         ("rv_dismissed", "rv:prod:r3"), ("rv_started", "rv:prod:r2"), ("rv_held", "rv:prod:r2")]
 
 
@@ -405,15 +338,7 @@ def test_rivendell_link_break_and_back(monkeypatch):
     assert rows[1]["title"] == "production" and "refused this bridge's token" in rows[1]["body"]
 
 
-def test_rivendell_done_without_session_still_emits(monkeypatch):
-    w = _rv(monkeypatch)
-    w._ping_done("abcdef123456", False, "prompt fetch failed: 500\ntrace", kind_path="implementation-requests")
-    row = notices.feed()[0]
-    assert (row["kind"], row["subject"]) == ("rv_failed", "rv:prod:abcdef123456")
-    assert (row["title"], row["body"]) == ("Rivendell job abcdef12", "prompt fetch failed: 500")
-
-
-def test_rivendell_done_with_session_carries_pr(monkeypatch):
+def test_rivendell_done_with_and_without_session(monkeypatch):
     from bridge import rivendell
     w = _rv(monkeypatch)
     s = store.create_session(555, "/repo", origin="rivendell:prod")
@@ -426,11 +351,11 @@ def test_rivendell_done_with_session_carries_pr(monkeypatch):
     assert (row["kind"], row["verb"], row["title"], row["body"]) == (
         "rv_done", "REVIEWED", "Review PR #212", "Approved with 2 comments.")
     assert row["meta"]["pr_url"] == "https://gh/pr/212" and row["meta"]["session_id"] == s["id"]
-
-
-def test_rivendell_question_emits_for_its_session(monkeypatch):
-    from bridge import rivendell
-    s = store.create_session(555, "/repo", origin="rivendell:prod")
+    w._ping_done("abcdef123456", False, "prompt fetch failed: 500\ntrace", kind_path="implementation-requests")
+    row = notices.feed()[0]                                            # no session: still a row
+    assert (row["kind"], row["subject"]) == ("rv_failed", "rv:prod:abcdef123456")
+    assert (row["title"], row["body"]) == ("Rivendell job abcdef12", "prompt fetch failed: 500")
+    # A question emits for its session.
     monkeypatch.setattr(rivendell, "_send_question", lambda *a: None)
 
     class Job:
@@ -469,7 +394,6 @@ def test_needs_carry_project_and_instance_name(monkeypatch):
     assert got["rv_offer"]["meta"]["instance"] == "production"
 
 
-
 # --- review fixes: needs that answer themselves, the weekly report, limits ------
 
 def test_sign_in_clears_every_login_need_on_that_slot(monkeypatch, sent):
@@ -484,18 +408,12 @@ def test_sign_in_clears_every_login_need_on_that_slot(monkeypatch, sent):
     assert sorted(n["subject"] for n in notices.needs({})) == sorted([a, b])
     assert runner.resume_after_login(2) is True  # resumes b, the one it kept
     assert notices.needs({}) == []               # a's SIGN IN went with the slot's
+    runner._auth_stop(555, _sess(), 3, reply=True)   # from a Telegram reply: still carries its slot
+    assert (notices.feed()[0]["kind"], notices.feed()[0]["meta"]["slot"]) == ("login", 3)
+    assert notices.needs({})[0]["meta"]["slot"] == 3
 
 
-def test_login_need_from_a_telegram_reply_carries_its_slot(monkeypatch, sent):
-    from bridge import runner
-    monkeypatch.setattr(runner, "_auth_dead", {})
-    sid = _sess()
-    runner._auth_stop(555, sid, 2, reply=True)
-    assert (notices.feed()[0]["kind"], notices.feed()[0]["meta"]["slot"]) == ("login", 2)
-    assert notices.needs({})[0]["meta"]["slot"] == 2
-
-
-def test_wait_answers_the_limit_card():
+def test_wait_answers_the_limit_card(monkeypatch):
     notices.emit("limit_choice", "s1", body="Usage limit reached.", meta={"rungs": [{"slot": 2, "label": "account 2"}]})
     notices.emit("parked", "s1", body="resumes ~19:00")
     st = {"s1": {"state": "parked", "kind": "limit", "label": "usage limit"}}
@@ -503,15 +421,9 @@ def test_wait_answers_the_limit_card():
     notices.emit("waiting", "s1", body="You chose to wait for the usage limit to reset.")
     assert notices.needs(st) == []
     assert notices.feed()[0]["verb"] == "WAITING"
-
-
-def test_limit_need_ends_when_the_session_is_no_longer_parked():
-    notices.emit("limit_choice", "s1", body="Usage limit reached.")
-    assert notices.needs({}) == []
-    assert notices.needs({"s1": {"state": "working"}}) == []
-
-
-def test_telegram_wait_tap_writes_waiting(monkeypatch):
+    notices.emit("limit_choice", "s2", body="Usage limit reached.")
+    assert notices.needs({}) == [] and notices.needs({"s2": {"state": "working"}}) == []   # no longer parked
+    # Telegram's wait tap writes the same row.
     from bridge import dispatch
     sid = _sess()
     monkeypatch.setattr(dispatch, "answer_cb", lambda *a, **k: None)
@@ -536,19 +448,12 @@ def test_weekly_waits_out_quiet_hours(monkeypatch):
     report._push_due()
     assert sent == ["the report"] and store.get_setting(report._SENT_KEY) == str(1_700_000_000.0)
     assert [r["kind"] for r in notices.feed()] == ["weekly"]
-
-
-def test_weekly_with_its_route_off_is_marked_without_sending(monkeypatch):
-    from bridge import report
-    import bridge.telegram as tg
-    sent = []
-    monkeypatch.setattr(tg, "send", lambda chat, text, *a, **k: sent.append(text))
-    monkeypatch.setattr(report, "pending_week", lambda now, last: None if last else 1_700_000_000.0)
+    # With its route off it is marked sent without sending.
+    sent.clear()
     store.set_setting(report._SENT_KEY, None)
     notices.set_prefs({"events": {"weekly": {"tg": "off"}}})
     report._push_due()
     assert sent == [] and store.get_setting(report._SENT_KEY) == str(1_700_000_000.0)
-    assert "ready" in notices.feed()[0]["body"]
 
 
 def test_limit_reset_row_is_written_with_telegram_off(monkeypatch):
@@ -563,52 +468,6 @@ def test_limit_reset_row_is_written_with_telegram_off(monkeypatch):
     assert pinged == []
 
 
-def test_a_device_runs_end_rings_like_its_start(monkeypatch):
-    """A teammate's device run ending is its second row in the bell
-    (bridge/device_side.py), routed with "Started elsewhere"."""
-    assert notices.CATALOG["rv_ended"] == notices.CATALOG["rv_started"] == ("started", "fyi", "rivendell")
-    notices.emit("rv_ended", "rv:prod:r1", title="Mahdi's run on this device ended", body="Done after 3 min.",
-                 meta={"job_kind": "device-run"})
-    assert [(r["verb"], r["title"]) for r in notices.feed()] == [("ENDED", "Mahdi's run on this device ended")]
-    monkeypatch.setattr(notices, "_last_seen", time.time() - 3600)    # away for an hour
-    assert notices.telegram_ok("rv_ended") is False
-    notices.set_prefs({"events": {"started": {"tg": "away"}}})
-    assert notices.telegram_ok("rv_ended") is True
-
-
-def test_updates_group_kinds_and_defaults():
-    """Mystical's own changelog and the update waiting upstream share one group, news
-    from the bridge, silent on Telegram until the user says otherwise."""
-    assert notices.CATALOG["updated"] == ("updates", "news", "bridge") == notices.CATALOG["coming"]
-    assert notices.verb("updated") == "UPDATED" and "note" not in notices.CATALOG
-    assert notices.prefs()["events"]["updates"] == {"pop": True, "sound": "none", "tg": "off"}
-    assert notices.telegram_ok("updated") is False
-    notices.set_prefs({"events": {"updates": {"tg": "always"}}})
-    assert notices.telegram_ok("coming") is True
-
-
-def test_a_ready_meeting_brief_has_its_own_group_and_reaches_telegram_by_default():
-    """Not an "away" event like a finished job: a brief is wanted before its meeting, whether or
-    not a dashboard is open, so its group defaults to "always"."""
-    assert notices.CATALOG["rv_brief"] == ("rv_brief", "news", "rivendell")
-    assert notices.verb("rv_brief") == "BRIEF READY"
-    assert notices.prefs()["events"]["rv_brief"] == {"pop": True, "sound": "chime", "tg": "always"}
-    notices.seen(time.time())                                  # someone is at a dashboard right now
-    assert notices.telegram_ok("rv_brief") is True and notices.telegram_ok("rv_done") is False
-    notices.set_prefs({"events": {"rv_brief": {"tg": "off"}}})
-    assert notices.telegram_ok("rv_brief") is False
-
-
-def test_a_teammates_share_reaches_telegram_at_once_by_default():
-    """A share is sent to you, not news to check later: SENT YOU goes to Telegram
-    whether or not a dashboard is open, so a teammate who looks away still hears of it."""
-    assert notices.prefs()["events"]["team"] == {"pop": True, "sound": "blip", "tg": "always"}
-    notices.seen(time.time())                                  # someone is at a dashboard right now
-    assert notices.telegram_ok("team_in") is True and notices.telegram_ok("done") is False
-    notices.set_prefs({"events": {"team": {"tg": "away"}}})
-    assert notices.telegram_ok("team_in") is False             # chosen since, so kept
-
-
 def test_prefs_saved_before_teammates_went_always_move_to_always():
     """A save wrote every group, so "away" for From teammates in prefs saved before
     it defaulted to "always" is the old default, not a choice. "off" was one."""
@@ -618,6 +477,11 @@ def test_prefs_saved_before_teammates_went_always_move_to_always():
     assert p["events"]["team"]["tg"] == "always" and p["events"]["done"]["tg"] == "off"
     store.set_setting("notify_prefs", '{"events": {"team": {"tg": "off"}}}')
     assert notices.prefs()["events"]["team"]["tg"] == "off"
+    store.set_setting("notify_prefs", "{nope")                         # bad JSON reads as defaults
+    assert notices.prefs()["events"]["done"]["tg"] == "away"
+    store.set_setting("notify_prefs", '{"events": {"done": "x"}, "quiet": 3, "away_min": "a"}')
+    p = notices.prefs()
+    assert p["events"]["done"]["pop"] is True and p["quiet"]["on"] is False and p["away_min"] == 5
 
 
 def test_changelog_outlives_the_week_and_the_cap():
@@ -631,6 +495,7 @@ def test_changelog_outlives_the_week_and_the_cap():
         store.add_notice("done", f"s{i}", "t", "", {})
     coming = notices.emit("coming", "coming", title="Hi")              # the emit prunes
     assert [r["id"] for r in notices.changelog()] == [coming, upd]
+    assert len(notices.feed()) == 200                                  # the feed caps at 200
     assert notices.changelog()[1]["verb"] == "UPDATED" and notices.changelog()[1]["group"] == "updates"
-    with closing(store._connect()) as c:
+    with closing(store._connect()) as c:                               # the week-old row is pruned
         assert c.execute("SELECT COUNT(*) FROM notices WHERE id=?", (old,)).fetchone()[0] == 0

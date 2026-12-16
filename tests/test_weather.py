@@ -59,14 +59,12 @@ def test_current_weather_carries_sunrise_and_sunset(wx):
     assert w["tz"] == "Asia/Yerevan"
 
 
-def test_search_lists_every_matching_place(wx):
+def test_search_lists_every_matching_place_and_says_when_the_geocoder_is_unreachable(wx, monkeypatch):
     assert wx.search("amster") == {"results": [
         {"name": "Amsterdam, North Holland, NL", "lat": 52.374, "lon": 4.889},
         {"name": "Amsterdam, New York, US", "lat": 42.938, "lon": -74.188},
     ]}
 
-
-def test_search_says_when_the_geocoder_is_unreachable(wx, monkeypatch):
     def down(url, timeout=8):
         raise OSError("network down")
     monkeypatch.setattr(wx, "_get_json", down)
@@ -74,14 +72,11 @@ def test_search_says_when_the_geocoder_is_unreachable(wx, monkeypatch):
     assert wx.search("   ") == {"results": []}
 
 
-def test_a_picked_place_becomes_the_weather_location(wx):
+def test_a_picked_place_becomes_the_weather_location_and_a_non_place_is_refused(wx):
+    for lat, lon, name in ((95, 4.9, "Nowhere"), ("x", 4.9, "Nowhere"), (52.3, 181, "Nowhere"), (52.3, 4.9, "  ")):
+        assert "error" in wx.set_place(lat, lon, name), (lat, lon, name)
+    assert wx.current()["loc"] == "YEREVAN, AM"
     w = wx.set_place(52.374, 4.889, "Amsterdam, North Holland, NL")
     assert (w["available"], w["loc"]) == (True, "Amsterdam, North Holland, NL")
     with open(wx._CFG) as f:
         assert json.load(f)["lat"] == 52.374
-
-
-def test_a_place_that_is_not_a_place_is_refused(wx):
-    for lat, lon, name in ((95, 4.9, "Nowhere"), ("x", 4.9, "Nowhere"), (52.3, 181, "Nowhere"), (52.3, 4.9, "  ")):
-        assert "error" in wx.set_place(lat, lon, name), (lat, lon, name)
-    assert wx.current()["loc"] == "YEREVAN, AM"

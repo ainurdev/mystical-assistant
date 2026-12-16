@@ -35,6 +35,8 @@ def test_initialize_and_tools_list():
     assert _rpc("initialize")["result"]["protocolVersion"] == ux_mcp.PROTOCOL
     assert {t["name"] for t in _rpc("tools/list")["result"]["tools"]} == {"SearchUx", "GetUx", "RecordUx"}
     assert _rpc("notifications/initialized", rid=None) is None
+    assert runner._UX_NOTE in runner._compose_system_prompt()                # noqa: SLF001 — every session is told to ask it first
+    assert "mcp__mystical-ux__SearchUx" in runner._UX_NOTE                  # noqa: SLF001
 
 
 def test_record_creates_then_appends_and_keeps_the_old_verdict(ux_dir):
@@ -55,36 +57,28 @@ def test_record_creates_then_appends_and_keeps_the_old_verdict(ux_dir):
     assert _call("GetUx", slug="link-icons") == text
 
 
-def test_record_refuses_a_slug_that_leaves_the_folder(ux_dir):
+def test_record_refuses_a_slug_that_leaves_the_folder_or_a_half_pattern(ux_dir):
     for slug in ("../escape", "a/b", "Caps", ""):
         assert "slug" in _call("RecordUx", slug=slug, title="t", verdict="v")
+    # A new pattern needs a title and a verdict, and a known status.
+    assert "title and a verdict" in _call("RecordUx", slug="half", title="Only a title")
+    assert "decided, researched or open" in _call("RecordUx", slug="x", title="t", verdict="v", status="done")
     assert not list(ux_dir.rglob("*.md"))
 
 
-def test_a_new_pattern_needs_a_title_and_a_verdict(ux_dir):
-    assert "title and a verdict" in _call("RecordUx", slug="half", title="Only a title")
-    assert "decided, researched or open" in _call("RecordUx", slug="x", title="t", verdict="v", status="done")
-    assert not (ux_dir / "patterns" / "half.md").exists()
-
-
-def test_search_finds_a_pattern_by_its_words():
+def test_search_finds_a_pattern_by_its_words_then_past_mobbin_searches():
     _call("RecordUx", slug="link-icons", title="Icons beside underlined links", verdict="Only when it adds meaning.",
           tags=["links"])
     _call("RecordUx", slug="forms", title="Forms in two equal columns", verdict="Every form: two columns.")
     out = _call("SearchUx", query="should a link get an icon?")
     assert "link-icons" in out and "forms" not in out
     assert "link-icons" not in _call("SearchUx", query="link icon", tags=["tables"])
-
-
-def test_search_falls_back_to_past_mobbin_searches():
+    assert "Nothing yet" in _call("SearchUx", query="date range picker")
+    # It falls back to past Mobbin searches.
     ux_mcp.capture("mcp__mobbin__search_screens",
                    _mobbin_result("calendar event running over its end time", "Cron", "Linear"), "/x/nr-kantoor")
     out = _call("SearchUx", query="a calendar event that runs over")
     assert "Cron https://mobbin.com/screens/id-Cron" in out and "nr-kantoor" in out
-
-
-def test_search_with_nothing_says_research_it():
-    assert "Nothing yet" in _call("SearchUx", query="date range picker")
 
 
 def test_capture_keeps_links_not_images_and_skips_other_content(ux_dir):
@@ -97,9 +91,8 @@ def test_capture_keeps_links_not_images_and_skips_other_content(ux_dir):
     assert rec["project"] == "nr-kantoor" and rec["query"] == "view all link" and rec["tool"] == "search_screens"
     assert rec["screens"] == [{"app": "Stripe", "id": "id-Stripe", "url": "https://mobbin.com/screens/id-Stripe"}]
     assert "image_url" not in line                                           # expires in 30 days; not ours
-
-
-def test_the_stream_captures_a_mobbin_result_and_nothing_else(ux_dir):
+    # The stream captures a Mobbin result and nothing else.
+    (ux_dir / "mobbin.jsonl").unlink()
     j = runner.Job("j-ux", 555)
     j.cwd = "/Users/me/Projects/ainurhq/nationale-rijschool/nr-kantoor"
     for tid, name in (("t1", "mcp__mobbin__search_screens"), ("t2", "Bash")):
@@ -110,7 +103,3 @@ def test_the_stream_captures_a_mobbin_result_and_nothing_else(ux_dir):
     (line,) = (ux_dir / "mobbin.jsonl").read_text().splitlines()
     assert json.loads(line)["project"] == "nr-kantoor"
 
-
-def test_every_session_is_told_to_ask_it_first():
-    assert runner._UX_NOTE in runner._compose_system_prompt()                # noqa: SLF001
-    assert "mcp__mystical-ux__SearchUx" in runner._UX_NOTE                  # noqa: SLF001

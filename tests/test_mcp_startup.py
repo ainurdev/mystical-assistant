@@ -48,22 +48,18 @@ def no_mcp_list(monkeypatch):
     return boom
 
 
-def test_unconfigured_session_never_asks_claude_mcp_list(no_mcp_list):
+def test_unconfigured_session_never_asks_claude_mcp_list_and_denies_nothing_external(no_mcp_list):
     # disabled_tools=None is a session that never opened the Tools modal — the
     # case that used to spend 6-9s enumerating servers only to deny them all.
     cmd = _cmd(disabled_tools=None)
     assert "--strict-mcp-config" in cmd
     assert _mcp_servers(cmd) == ["goals", "mystical-ux", "verify"]
-
-
-def test_unconfigured_session_emits_no_deny_list(no_mcp_list):
     # Nothing external is loaded, so there is no server left to deny: only the
     # two tools every session goes without, and never an empty rule named "".
-    cmd = _cmd(disabled_tools=None)
     assert cmd[cmd.index("--disallowedTools") + 1] == "Workflow,ReportFindings"
 
 
-def test_server_left_on_is_redeclared_under_strict(monkeypatch):
+def test_server_left_on_is_redeclared_under_strict_and_a_plugin_one_keeps_the_ambient_config(monkeypatch):
     monkeypatch.setattr(toolsets, "servers", lambda: [
         {"name": "teamwork", "rule": "mcp__teamwork"},
         {"name": "figma", "rule": "mcp__figma"}])
@@ -73,6 +69,14 @@ def test_server_left_on_is_redeclared_under_strict(monkeypatch):
     cmd = _cmd(disabled_tools=["mcp__figma"])
     assert "--strict-mcp-config" in cmd
     assert _mcp_servers(cmd) == ["goals", "mystical-ux", "teamwork", "verify"]
+    # A plugin-bundled server has no definition we could re-declare, so strict
+    # mode would silently drop a tool the Tools modal shows as ON. Pay the
+    # startup cost instead of lying about what's loaded.
+    monkeypatch.setattr(toolsets, "servers", lambda: [
+        {"name": "plugin:cloudflare:cloudflare-api",
+         "rule": "mcp__plugin_cloudflare_cloudflare-api"}])
+    monkeypatch.setattr(runner, "_configured_mcp_servers", lambda cwd: {})
+    assert "--strict-mcp-config" not in _cmd(disabled_tools=[])
 
 
 def test_mcp_on_beats_the_sessions_toggle_and_extra_args_join_its_one_settings(monkeypatch):
@@ -107,25 +111,6 @@ def test_mcp_on_beats_the_sessions_toggle_and_extra_args_join_its_one_settings(m
     assert "figma" in seen["servers"] and "--strict-mcp-config" in cmd
 
 
-def test_plugin_server_left_on_keeps_the_ambient_config(monkeypatch):
-    # A plugin-bundled server has no definition we could re-declare, so strict
-    # mode would silently drop a tool the Tools modal shows as ON. Pay the
-    # startup cost instead of lying about what's loaded.
-    monkeypatch.setattr(toolsets, "servers", lambda: [
-        {"name": "plugin:cloudflare:cloudflare-api",
-         "rule": "mcp__plugin_cloudflare_cloudflare-api"}])
-    monkeypatch.setattr(runner, "_configured_mcp_servers", lambda cwd: {})
-    cmd = _cmd(disabled_tools=[])
-    assert "--strict-mcp-config" not in cmd
-
-
-def test_configured_session_still_denies_builtins(monkeypatch):
-    monkeypatch.setattr(toolsets, "servers", lambda: [])
-    monkeypatch.setattr(runner, "_configured_mcp_servers", lambda cwd: {})
-    cmd = _cmd(disabled_tools=["Bash", "Write"])
-    assert cmd[cmd.index("--disallowedTools") + 1] == "Bash,Write,Workflow,ReportFindings"
-
-
 def test_a_session_never_carries_workflow_or_report_findings(monkeypatch, no_mcp_list):
     """Their descriptions were fixed context every step re-read; a session uses neither."""
     monkeypatch.setattr(toolsets, "servers", lambda: [])
@@ -136,6 +121,8 @@ def test_a_session_never_carries_workflow_or_report_findings(monkeypatch, no_mcp
     # Switched ON in Agent Tools, it stays on, as any ON there does.
     cmd = _cmd(disabled_tools=[], policy_on=("Workflow",))
     assert cmd[cmd.index("--disallowedTools") + 1] == "ReportFindings"
+    cmd = _cmd(disabled_tools=["Bash", "Write"])           # a configured session still denies builtins
+    assert cmd[cmd.index("--disallowedTools") + 1] == "Bash,Write,Workflow,ReportFindings"
 
 
 # --- secrets stay off the command line -----------------------------------------
@@ -273,30 +260,20 @@ def _servers_with(monkeypatch, defs=_BROWSER_DEFS, cwd=None, **settings):
         return json.load(f)["mcpServers"]
 
 
-def test_browser_mcps_run_hidden_by_default(monkeypatch):
+def test_browser_settings_reach_each_mcp_in_its_own_spelling(monkeypatch):
     srv = _servers_with(monkeypatch, AI_BROWSER_HEADLESS=True,
                         AI_BROWSER_EXECUTABLE="", AI_BROWSER_PROFILE="")
     assert srv["playwright"]["args"] == ["-y", "@playwright/mcp@latest", "--headless"]
     assert srv["chrome-devtools"]["args"] == ["-y", "chrome-devtools-mcp@latest", "--headless"]
     assert srv["teamwork"] == _BROWSER_DEFS["teamwork"]                 # not a browser: untouched
     assert _BROWSER_DEFS["playwright"]["args"] == ["-y", "@playwright/mcp@latest"]   # never mutated
-
-
-def test_binary_and_profile_reach_each_mcp_in_its_own_spelling(monkeypatch):
+    # A binary and a profile reach each MCP in its own spelling.
     srv = _servers_with(monkeypatch, AI_BROWSER_HEADLESS=False,
                         AI_BROWSER_EXECUTABLE="/opt/chromium", AI_BROWSER_PROFILE="/tmp/ai-profile")
     assert srv["playwright"]["args"][2:] == [
         "--executable-path", "/opt/chromium", "--user-data-dir", "/tmp/ai-profile"]
     assert srv["chrome-devtools"]["args"][2:] == [
         "--executablePath", "/opt/chromium", "--userDataDir", "/tmp/ai-profile"]
-
-
-def test_a_flag_the_user_set_themselves_is_left_alone(monkeypatch):
-    defs = {"playwright": {"type": "stdio", "command": "npx",
-                           "args": ["-y", "@playwright/mcp@latest", "--user-data-dir=/mine"]}}
-    srv = _servers_with(monkeypatch, defs, AI_BROWSER_HEADLESS=False,
-                        AI_BROWSER_EXECUTABLE="", AI_BROWSER_PROFILE="/tmp/ai-profile")
-    assert srv["playwright"]["args"] == ["-y", "@playwright/mcp@latest", "--user-data-dir=/mine"]
 
 
 def test_playwright_files_land_in_todays_screenshot_folder(monkeypatch, tmp_path):
@@ -311,31 +288,31 @@ def test_playwright_files_land_in_todays_screenshot_folder(monkeypatch, tmp_path
                            "args": ["-y", "@playwright/mcp@latest", "--output-dir=/mine"]}}
     srv = _servers_with(monkeypatch, mine, cwd=str(tmp_path), **off)
     assert srv["playwright"]["args"] == ["-y", "@playwright/mcp@latest", "--output-dir=/mine"]
-
-
-def test_a_hidden_browser_is_told_to_the_run(monkeypatch):
-    monkeypatch.setattr(config, "AI_BROWSER_HEADLESS", True)
-    assert runner._HIDDEN_BROWSER_NOTE in runner._compose_system_prompt()
-    monkeypatch.setattr(config, "AI_BROWSER_HEADLESS", False)
-    assert runner._HIDDEN_BROWSER_NOTE not in runner._compose_system_prompt()
+    # A flag the user set themselves is left alone.
+    defs = {"playwright": {"type": "stdio", "command": "npx",
+                           "args": ["-y", "@playwright/mcp@latest", "--user-data-dir=/mine"]}}
+    srv = _servers_with(monkeypatch, defs, AI_BROWSER_HEADLESS=False,
+                        AI_BROWSER_EXECUTABLE="", AI_BROWSER_PROFILE="/tmp/ai-profile")
+    assert srv["playwright"]["args"] == ["-y", "@playwright/mcp@latest", "--user-data-dir=/mine"]
 
 
 def _prompt(cmd):
     return cmd[cmd.index("--append-system-prompt") + 1]
 
 
-def test_claude_in_chrome_is_off_until_switched_on(monkeypatch, no_mcp_list):
+def test_claude_in_chrome_is_off_until_switched_on_and_a_hidden_browser_is_told(monkeypatch, no_mcp_list):
     monkeypatch.setattr(config, "CHROME_ACCESS", False)
     cmd = _cmd(disabled_tools=None)
     assert "--chrome" not in cmd
     assert runner._CHROME_NOTE not in _prompt(cmd)
-
-
-def test_claude_in_chrome_rides_on_session_runs(monkeypatch, no_mcp_list):
     monkeypatch.setattr(config, "CHROME_ACCESS", True)
     cmd = _cmd(disabled_tools=None)
     assert "--chrome" in cmd and "--strict-mcp-config" in cmd
     assert runner._CHROME_NOTE in _prompt(cmd)
+    monkeypatch.setattr(config, "AI_BROWSER_HEADLESS", True)
+    assert runner._HIDDEN_BROWSER_NOTE in runner._compose_system_prompt()
+    monkeypatch.setattr(config, "AI_BROWSER_HEADLESS", False)
+    assert runner._HIDDEN_BROWSER_NOTE not in runner._compose_system_prompt()
 
 
 def test_one_shots_never_get_chrome(monkeypatch, no_mcp_list):

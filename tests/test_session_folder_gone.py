@@ -67,7 +67,7 @@ def _run(monkeypatch, sid, project=None):
     return job, got[0]
 
 
-def test_gone_is_a_real_project_that_moved_not_base_home_or_a_worktree():
+def test_gone_is_a_real_project_that_moved_and_its_sessions_stay_listed_marked():
     assert browser.gone(_gone("/org/nr-kantoor"))
     assert not browser.gone(_proj())
     for rel in ("/", "", "~", "/.worktrees/repo/feat-x"):
@@ -75,9 +75,7 @@ def test_gone_is_a_real_project_that_moved_not_base_home_or_a_worktree():
     # A project outside BASE_PATH whose folder is gone lists, marked
     # (docs/superpowers/specs/workspace-folders.md: old sessions are history too).
     assert browser.gone("~/old-thing-" + uuid.uuid4().hex[:6])
-
-
-def test_a_session_of_a_moved_project_stays_listed_and_marked(monkeypatch):
+    # A session of a moved project stays listed and marked.
     moved = store.create_session(CHAT, _gone(), origin="dashboard", cwd=_abs(_gone()))["id"]
     here = store.create_session(CHAT, _proj(), origin="dashboard")["id"]
     worktree = store.create_session(CHAT, "/.worktrees/repo/feat-gone", origin="dashboard")["id"]
@@ -95,16 +93,14 @@ def test_a_run_never_borrows_the_open_projects_folder(monkeypatch):
     assert "Move to project…" in job.refusal
     assert cwd == config.BASE_PATH                            # bookkeeping only: nothing spawns on a refusal
     assert store.get_session(sid)["cwd"] == _abs(gone)        # not rewritten to wherever it would have run
-
-
-def test_a_removed_worktree_runs_in_its_projects_own_folder_not_the_open_one(monkeypatch):
+    # A removed worktree runs in its project's own folder, not the open one.
     mine = _proj()
     sid = store.create_session(CHAT, mine, origin="dashboard", cwd=_abs("/.worktrees/x/removed-zzz"))["id"]
     job, cwd = _run(monkeypatch, sid, project=_abs(_proj()))
     assert job.refusal is None and cwd == os.path.realpath(_abs(mine))
 
 
-def test_move_to_project_takes_the_session_and_its_paths_along(monkeypatch):
+def test_move_to_project_takes_the_session_and_its_paths_along_and_refuses_the_rest(monkeypatch):
     gone, dest = _gone(), _proj()
     sid = store.create_session(CHAT, gone, origin="dashboard", cwd=_abs(gone))["id"]
     tid = uuid.uuid4().hex
@@ -114,10 +110,7 @@ def test_move_to_project_takes_the_session_and_its_paths_along(monkeypatch):
     s = store.get_session(sid)
     assert s["project"] == dest and s["cwd"] == os.path.realpath(_abs(dest))
     assert store.transcript(sid)["turns"][0]["prompt"] == f"look at {os.path.realpath(_abs(dest))}/src"
-
-
-def test_move_to_project_refuses_what_isnt_a_project_and_a_teammates_session():
-    sid = store.create_session(CHAT, _gone(), origin="dashboard")["id"]
+    # It refuses what isn't a project, and a teammate's session.
     for bad in (_gone(), "/", "../../etc", None):
         assert dpost(f"/local/sessions/{sid}/move", {"project": bad})["code"] == 400, bad
     theirs = store.create_session(CHAT, "/", origin="team:prod", cwd=config.BASE_PATH)["id"]
@@ -138,9 +131,7 @@ def test_continue_here_route_makes_the_session_and_answers_its_brief(monkeypatch
     monkeypatch.setattr(team, "adopt", boom)
     assert dpost("/local/rivendell/team/adopt", {"id": "s1", "project": rel}) == {
         "code": 400, "obj": {"error": "That share is gone."}}
-
-
-def test_the_team_tab_lists_what_is_still_coming_in(monkeypatch):
+    # The team tab lists what is still coming in.
     monkeypatch.setattr(team, "receiving", lambda: [{"id": "s1", "title": "Big", "from": "Mahdi", "stage": "download", "pct": 40}])
     monkeypatch.setattr(team, "_cached", lambda key, path: [])
     assert dget("/local/rivendell/team")["obj"]["receiving"] == [

@@ -29,43 +29,21 @@ def _ending(sid: str):
     return store.ending(store.get_session(sid))
 
 
-def test_no_turn_and_answered_turn_have_no_ending():
+def test_the_newest_turn_decides_the_ending():
     sid = _session()
-    assert _ending(sid) is None
+    assert _ending(sid) is None                                     # no turn
     _turn(sid, 0, "done", [{"type": "text", "text": "hi"}, {"type": "result", "result": "hi"}])
-    assert _ending(sid) is None
-
-
-def test_a_stop_reads_interrupted():
-    sid = _session()
-    _turn(sid, 0, "done", [{"type": "text", "text": "reading…"}, {"type": "stopped"}])
-    assert _ending(sid) == "interrupted"
-
-
-def test_a_crash_reads_failed():
-    sid = _session()
-    _turn(sid, 0, "error", [{"type": "text", "text": "x"}, {"type": "error", "message": "boom: exit 1"}])
-    assert _ending(sid) == "failed"
-
-
-def test_the_bridge_going_down_reads_interrupted():
+    assert _ending(sid) is None                                     # answered
+    _turn(sid, 1, "done", [{"type": "text", "text": "reading…"}, {"type": "stopped"}])
+    assert _ending(sid) == "interrupted"                            # a stop
+    _turn(sid, 2, "error", [{"type": "text", "text": "x"}, {"type": "error", "message": "boom: exit 1"}])
+    assert _ending(sid) == "failed"                                 # a crash
     # No elapsed and no result: the boot-time orphan flip (outcomes: interrupted).
-    sid = _session()
-    _turn(sid, 0, "error", [{"type": "text", "text": "x"}], elapsed=None)
+    _turn(sid, 3, "error", [{"type": "text", "text": "x"}], elapsed=None)
     assert _ending(sid) == "interrupted"
-
-
-def test_the_next_turn_clears_the_ending():
-    sid = _session()
-    _turn(sid, 0, "done", [{"type": "stopped"}])
-    _turn(sid, 1, "running", [{"type": "text", "text": "again"}])
-    assert _ending(sid) is None
-    store.finish_turn(f"{sid}:t1", "done", None, 3)
-    assert _ending(sid) is None
-
-
-def test_the_session_list_carries_it():
-    sid = _session()
-    _turn(sid, 0, "done", [{"type": "stopped"}])
     rows = {r["id"]: r for r in store.list_sessions_all(555, max_age_secs=None)}
-    assert store.ending(rows[sid]) == "interrupted"
+    assert store.ending(rows[sid]) == "interrupted"                 # the session list carries it
+    _turn(sid, 4, "running", [{"type": "text", "text": "again"}])
+    assert _ending(sid) is None                                     # the next turn clears it
+    store.finish_turn(f"{sid}:t4", "done", None, 3)
+    assert _ending(sid) is None

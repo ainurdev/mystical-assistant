@@ -13,7 +13,4 @@ CHAT = config.DASH_CHAT_ID
 def test_a_session_started_in_your_home_folder_is_listed():
     sid = store.create_session(CHAT, "~", origin="terminal")["id"]
     assert sid in [b["id"] for b in dash._sessions_payload(CHAT, "~")["sessions"]]
-
-
-def test_home_is_still_no_project():
-    assert not browser.project_exists("~")
+    assert not browser.project_exists("~")                          # home is still no project

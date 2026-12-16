@@ -20,30 +20,15 @@ from bridge import store  # noqa: E402
 store.init()
 
 
-def test_new_session_defaults_title_source_auto():
+def test_start_turn_sets_a_provisional_auto_title_once():
     s = store.create_session(1, "/p")
     got = store.get_session(s["id"])
-    assert got["title"] is None
-    assert got["title_source"] == "auto"
-
-
-def test_start_turn_sets_provisional_auto_title():
-    s = store.create_session(1, "/p")
+    assert got["title"] is None and got["title_source"] == "auto"
     store.start_turn(s["id"], s["id"] + "-t1", "Fix the login bug that logs users out", None)
-    got = store.get_session(s["id"])
-    assert got["title"] == "Fix the login bug that logs users out"
-    assert got["title_source"] == "auto"
-
-
-def test_start_turn_does_not_overwrite_existing_title():
-    s = store.create_session(1, "/p")
-    store.start_turn(s["id"], s["id"] + "-t1", "first prompt", None)
     store.start_turn(s["id"], s["id"] + "-t2", "second prompt", None)
     got = store.get_session(s["id"])
-    assert got["title"] == "first prompt"          # 2nd turn leaves the title alone
-
-
-def test_start_turn_title_leaves_out_the_no_path_line():
+    assert got["title"] == "Fix the login bug that logs users out"   # 2nd turn leaves the title alone
+    assert got["title_source"] == "auto"
     # The bridge's order to the paths pack, not the user's words: it was the name whenever the titler failed.
     from bridge import paths
     s = store.create_session(1, "/p")
@@ -51,40 +36,18 @@ def test_start_turn_title_leaves_out_the_no_path_line():
     assert store.get_session(s["id"])["title"] == "lets merge these three buttons"
 
 
-def test_set_subject_title_overwrites_auto():
+def test_set_subject_title_overwrites_only_an_auto_title():
     s = store.create_session(1, "/p")
     store.start_turn(s["id"], s["id"] + "-t1", "help me center a div in CSS", None)
     store.set_subject_title(s["id"], "Center a div with CSS")
+    store.set_subject_title(s["id"], "Second Subject")   # not regenerated
     got = store.get_session(s["id"])
     assert got["title"] == "Center a div with CSS"
     assert got["title_source"] == "subject"
-
-
-def test_set_subject_title_skips_manual_rename():
-    s = store.create_session(1, "/p")
-    store.start_turn(s["id"], s["id"] + "-t1", "some prompt", None)
-    store.rename(s["id"], "My Important Chat")
+    store.rename(s["id"], "My Important Chat")           # rename sets manual, and manual wins
     store.set_subject_title(s["id"], "Generated Subject")
     got = store.get_session(s["id"])
-    assert got["title"] == "My Important Chat"     # manual rename wins
-    assert got["title_source"] == "manual"
-
-
-def test_set_subject_title_skips_when_already_subject():
-    s = store.create_session(1, "/p")
-    store.start_turn(s["id"], s["id"] + "-t1", "prompt", None)
-    store.set_subject_title(s["id"], "First Subject")
-    store.set_subject_title(s["id"], "Second Subject")   # not regenerated
-    got = store.get_session(s["id"])
-    assert got["title"] == "First Subject"
-    assert got["title_source"] == "subject"
-
-
-def test_rename_sets_manual_source():
-    s = store.create_session(1, "/p")
-    store.rename(s["id"], "Custom Name")
-    got = store.get_session(s["id"])
-    assert got["title"] == "Custom Name"
+    assert got["title"] == "My Important Chat"
     assert got["title_source"] == "manual"
 
 

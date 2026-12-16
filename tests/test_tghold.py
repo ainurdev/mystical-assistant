@@ -122,6 +122,8 @@ def test_a_lone_bridge_polls_as_before_and_one_conflict_changes_nothing(hold):
     assert st["role"] == "holding" and st["shared"] and not telegram.standby
     assert _saved()["shared"] is True
     assert hold.look_calls == []
+    tghold.stop()                                   # stopping records the role for a restart
+    assert _saved()["role"] == "holding" and _saved()["at"] > 0
 
 
 def test_another_machine_polling_without_letup_makes_this_one_stand_by(hold, monkeypatch):
@@ -133,29 +135,6 @@ def test_another_machine_polling_without_letup_makes_this_one_stand_by(hold, mon
     # The first look comes YIELD_WAIT later; until then nothing reaches Telegram.
     tghold.updates(5)
     assert hold.look_calls == []
-
-
-def test_standing_by_sends_nothing_but_reads_go_through(monkeypatch, tmp_path):
-    asked = []
-
-    class _R(io.BytesIO):
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-
-    def opener(req, timeout=None):
-        asked.append(req.full_url.rsplit("/", 1)[-1])
-        return _R(b'{"ok": true, "result": {"username": "bot"}}')
-    monkeypatch.setattr(telegram, "urlopen", opener)
-    monkeypatch.setattr(telegram, "standby", True)
-    assert telegram.tg("sendMessage", chat_id=1, text="hi") is None
-    telegram.send(1, "hi")
-    pic = tmp_path / "p.png"
-    pic.write_bytes(b"x")
-    assert telegram.send_photo(1, str(pic)) is False
-    assert telegram.send_document(1, str(pic), "p.png") is False
-    assert asked == []
-    assert telegram.tg("getMe") == {"username": "bot"}
-    assert asked == ["getMe"]
 
 
 def test_a_standby_that_finds_the_holder_keeps_standing_by(hold):
@@ -213,12 +192,6 @@ def test_a_quick_restart_of_the_holder_holds_right_away(hold):
     hold.polls = [[]]
     tghold.updates(0)
     assert hold.notes == [""] and hold.poll_calls == [0] and hold.look_calls == []
-
-
-def test_stopping_records_the_role_for_a_restart(hold):
-    tghold.boot(hold.on_hold)
-    tghold.stop()
-    assert _saved()["role"] == "holding" and _saved()["at"] > 0
 
 
 def test_an_update_nobody_confirms_means_nobody_holds_the_bot(hold):
@@ -372,13 +345,7 @@ def test_two_machines_looking_now_and_then_never_add_up_to_a_fight(hold):
     assert tghold.status()["role"] == "holding"
 
 
-def test_no_token_is_off(hold, monkeypatch):
-    monkeypatch.setattr(config, "TOKEN", "")
-    assert tghold.status()["role"] == "off"
-    assert tghold.take()["role"] == "off" and tghold.hand_over()["role"] == "off"
-
-
-def test_machine_text_offers_the_hand_over_only_with_a_machine_standing_by(hold):
+def test_machine_text_offers_the_hand_over_only_with_a_machine_standing_by(hold, monkeypatch):
     tghold.boot(hold.on_hold)
     said, kb = tghold.machine_text()
     assert "No other machine has used this bot" in said and kb is None
@@ -389,11 +356,37 @@ def test_machine_text_offers_the_hand_over_only_with_a_machine_standing_by(hold)
     hold.clock.t += tghold.SEEN_LATELY + 1
     said, kb = tghold.machine_text()
     assert "hasn't been seen since" in said and kb is None
+    monkeypatch.setattr(config, "TOKEN", "")        # no token: off, and nothing to take or hand
+    assert tghold.status()["role"] == "off"
+    assert tghold.take()["role"] == "off" and tghold.hand_over()["role"] == "off"
 
 
 # --- the client ---------------------------------------------------------------
 
-def test_get_updates_keeps_the_refusal_and_waits_out_a_429(monkeypatch):
+def test_standing_by_sends_nothing_but_reads_go_through(monkeypatch, tmp_path):
+    asked = []
+
+    class _R(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def opener(req, timeout=None):
+        asked.append(req.full_url.rsplit("/", 1)[-1])
+        return _R(b'{"ok": true, "result": {"username": "bot"}}')
+    monkeypatch.setattr(telegram, "urlopen", opener)
+    monkeypatch.setattr(telegram, "standby", True)
+    assert telegram.tg("sendMessage", chat_id=1, text="hi") is None
+    telegram.send(1, "hi")
+    pic = tmp_path / "p.png"
+    pic.write_bytes(b"x")
+    assert telegram.send_photo(1, str(pic)) is False
+    assert telegram.send_document(1, str(pic), "p.png") is False
+    assert asked == []
+    assert telegram.tg("getMe") == {"username": "bot"}
+    assert asked == ["getMe"]
+
+
+def test_the_client_keeps_the_refusal_waits_out_a_429_and_looks_without_an_offset(monkeypatch):
     slept = []
     monkeypatch.setattr(telegram, "_api", lambda url, params=None, timeout=30: {
         "ok": False, "error_code": 429, "description": "Too Many Requests",
@@ -404,17 +397,14 @@ def test_get_updates_keeps_the_refusal_and_waits_out_a_429(monkeypatch):
     monkeypatch.setattr(telegram, "_api", lambda url, params=None, timeout=30: {"ok": True, "result": []})
     telegram.get_updates(0)
     assert telegram.refusal is None
-
-
-def test_a_look_names_no_offset_and_no_update_list(monkeypatch):
+    # A look names no offset and no update list...
     urls = []
     monkeypatch.setattr(telegram, "_api", lambda url, params=None, timeout=30: urls.append(url) or {"ok": True})
     telegram.poll(timeout=10, limit=1)
     q = urllib.parse.parse_qs(urllib.parse.urlsplit(urls[0]).query)
     assert q == {"timeout": ["10"], "limit": ["1"]}
 
-
-def test_a_look_that_cannot_reach_telegram_says_so(monkeypatch):
+    # ...and one that cannot reach Telegram says so.
     def boom(url, params=None, timeout=30):
         raise OSError("down")
     monkeypatch.setattr(telegram, "_api", boom)

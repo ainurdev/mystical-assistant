@@ -78,43 +78,29 @@ def _meter(monkeypatch, turns=TURNS):
     return meter.read({"claude_session_id": CSID}, turns, now=T + 400)
 
 
-def test_one_point_per_request_and_a_message_counts_once(monkeypatch):
+def test_window_spend_time_helpers_and_biggest_from_one_transcript(monkeypatch):
     m = _meter(monkeypatch)
+    # One point per request, and a message counts once.
     assert [w for _, w in m["series"]] == [1002, 1454, 1494, 1574, 1684, 702]
     assert m["turns"]["T1"] == {"spent": 7323, "requests": 5, "from": 1002, "to": 1684, "peak": 1684}
     assert m["turns"]["T2"]["spent"] == 707
-
-
-def test_the_window_after_a_compaction_is_start_up_summary_and_prompt(monkeypatch):
-    m = _meter(monkeypatch)
+    # The window after a compaction is start-up, summary and prompt.
     assert m["window"] == {"total": 702, "kinds": {"startup": 501, "summary": 200, "you": 1}}
-
-
-def test_spend_by_kind_adds_up_to_the_session_and_its_helpers(monkeypatch):
-    m = _meter(monkeypatch)
+    # Spend by kind adds up to the session and its helpers.
     main = 7323 + 707
     assert m["spent"]["total"] == main + 224
     assert sum(m["spent"]["kinds"].values()) == main + 224
     assert m["spent"]["fresh"] + m["spent"]["reread"] == main
     # Before the compaction: the Read's 402 sat in five windows, Claude's 110 grew in.
     assert m["spent"]["kinds"]["files"] == 402 * 4
-
-
-def test_who_was_working_when(monkeypatch):
-    m = _meter(monkeypatch)
+    # Who was working when.
     assert m["time"] == {"claude": 10, "tools": 11, "helpers": 30, "you": 60, "away": 192}
     assert [s[2] for s in m["segs"]][:9] == ["claude", "tools", "claude", "you", "claude", "helpers",
                                               "claude", "tools", "claude"]
-
-
-def test_helpers_carry_their_own_spend(monkeypatch):
-    m = _meter(monkeypatch)
+    # Helpers carry their own spend.
     (h,) = m["helpers"]
     assert (h["what"], h["tokens"], h["requests"], h["running"], h["turn"]) == ("review it", 224, 2, False, "T1")
-
-
-def test_the_biggest_items_by_window_and_by_spend(monkeypatch):
-    m = _meter(monkeypatch)
+    # The biggest items by window and by spend.
     assert m["biggest"]["window"]["startup"][0]["tokens"] == 501
     files = m["biggest"]["spent"]["files"][0]
     assert (files["label"], files["size"], files["reads"], files["tokens"], files["turn"]) == ("/w/app.py", 402, 4, 1608, "T1")
@@ -122,7 +108,7 @@ def test_the_biggest_items_by_window_and_by_spend(monkeypatch):
     assert "your answer: Pick" in you
 
 
-def test_a_running_turn_runs_to_now_and_reads_grow(monkeypatch):
+def test_a_running_turn_runs_to_now_and_reads_grow_and_none_reads_none(monkeypatch):
     root = tempfile.mkdtemp()
     _write(root)
     monkeypatch.setattr(transcript_jsonl, "PROJECTS_DIR", root)
@@ -136,10 +122,7 @@ def test_a_running_turn_runs_to_now_and_reads_grow(monkeypatch):
     with open(path, "a") as f:      # more arrives: read from where it stopped
         f.writelines(json.dumps(r) + "\n" for r in RECORDS[3:5])
     assert [w for _, w in meter.read({"claude_session_id": CSID}, live, now=T + 20)["series"]] == [1002, 1454]
-
-
-def test_no_transcript_reads_as_none(monkeypatch):
-    monkeypatch.setattr(transcript_jsonl, "PROJECTS_DIR", tempfile.mkdtemp())
+    monkeypatch.setattr(transcript_jsonl, "PROJECTS_DIR", tempfile.mkdtemp())   # no transcript reads as None
     assert meter.read({"claude_session_id": CSID}, TURNS) is None
 
 

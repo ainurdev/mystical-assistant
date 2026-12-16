@@ -58,19 +58,24 @@ def _session():
 
 # --- the approval card's buttons ---------------------------------------------
 
-def test_switch_button_takes_the_account_rung():
+def test_switch_button_takes_the_account_rung_for_its_own_chat_only():
     s = _session()
     take = _Rec(ret={"kind": "account", "slot": 2, "label": "Account 2"})
     restore = _patch(answer_cb=_Rec(), edit=_Rec(), send=_Rec())
-    saved_take = dispatch.ladder.take
+    saved_take, saved_allowed = dispatch.ladder.take, config.ALLOWED_CHAT_IDS
     dispatch.ladder.take = take
     try:
         dispatch.handle_callback(_cb(f"fb:a:{s['id']}:2"))
         assert len(take.calls) == 1
         rung = take.calls[0][0][2]
         assert rung["kind"] == "account" and rung["slot"] == 2
+        # Card callbacks are owner-scoped like the review cards: another chat
+        # cannot spend your accounts.
+        config.ALLOWED_CHAT_IDS = {CHAT, 999}
+        dispatch.handle_callback(_cb(f"fb:a:{s['id']}:2", chat_id=999))
+        assert len(take.calls) == 1, "session belongs to another chat"
     finally:
-        dispatch.ladder.take = saved_take
+        dispatch.ladder.take, config.ALLOWED_CHAT_IDS = saved_take, saved_allowed
         restore()
 
 
@@ -87,60 +92,33 @@ def test_wait_button_takes_no_rung_and_leaves_the_session_parked():
         assert take.calls == []
         assert len(edit.calls) == 1, "the card should resolve to a final state"
         assert answered == [(s["id"], None)], "the chat's card stops asking too"
+        for bad in ("fb:a:", "fb:", "fb:a:nosuch:2"):          # answered, not crashed
+            dispatch.handle_callback(_cb(bad))
+        assert take.calls == []
     finally:
         dispatch.ladder.take = saved_take
         dispatch.limits.offer = saved_offer
         restore()
 
 
-def test_another_chat_cannot_spend_your_accounts():
-    """Card callbacks are owner-scoped like the review cards."""
-    s = _session()
-    take = _Rec()
-    restore = _patch(answer_cb=_Rec(), edit=_Rec(), send=_Rec())
-    saved_take, saved_allowed = dispatch.ladder.take, config.ALLOWED_CHAT_IDS
-    dispatch.ladder.take = take
-    config.ALLOWED_CHAT_IDS = {CHAT, 999}
-    try:
-        dispatch.handle_callback(_cb(f"fb:a:{s['id']}:2", chat_id=999))
-        assert take.calls == [], "session belongs to another chat"
-    finally:
-        dispatch.ladder.take, config.ALLOWED_CHAT_IDS = saved_take, saved_allowed
-        restore()
-
-
-def test_a_malformed_callback_is_answered_not_crashed():
-    restore = _patch(answer_cb=_Rec(), edit=_Rec(), send=_Rec())
-    try:
-        dispatch.handle_callback(_cb("fb:a:"))
-        dispatch.handle_callback(_cb("fb:"))
-        dispatch.handle_callback(_cb("fb:a:nosuch:2"))
-    finally:
-        restore()
-
-
 # --- /policy ----------------------------------------------------------------
 
-def test_policy_command_shows_the_current_setting():
-    send = _Rec()
-    restore = _patch(send=send)
-    try:
-        assert dispatch.handle_fallback_command(CHAT, "/policy") is True
-        assert len(send.calls) == 1
-        assert "ask" in send.calls[0][0][1].lower()
-    finally:
-        restore()
-
-
-def test_policy_command_sets_the_active_sessions_policy():
+def test_policy_command_shows_sets_and_refuses():
     s = _session()
     send = _Rec()
     restore = _patch(send=send)
     saved = dispatch.state.active.get(CHAT)
     dispatch.state.active[CHAT] = PROJ
     try:
+        assert dispatch.handle_fallback_command(CHAT, "/policy") is True
+        assert len(send.calls) == 1
+        assert "ask" in send.calls[0][0][1].lower()
+        dispatch.handle_fallback_command(CHAT, "/policy yolo")
+        assert store.get_session(s["id"])["fallback_policy"] is None
+        assert "yolo" in send.calls[-1][0][1] or "ask" in send.calls[-1][0][1]
         assert dispatch.handle_fallback_command(CHAT, "/policy auto") is True
         assert store.get_session(s["id"])["fallback_policy"] == "auto"
+        assert dispatch.handle_fallback_command(CHAT, "/status") is False   # not claimed
     finally:
         if saved is None:
             dispatch.state.active.pop(CHAT, None)
@@ -149,31 +127,11 @@ def test_policy_command_sets_the_active_sessions_policy():
         restore()
 
 
-def test_policy_command_rejects_an_unknown_value():
-    s = _session()
-    send = _Rec()
-    restore = _patch(send=send)
-    try:
-        dispatch.handle_fallback_command(CHAT, "/policy yolo")
-        assert store.get_session(s["id"])["fallback_policy"] is None
-        assert "yolo" in send.calls[0][0][1] or "ask" in send.calls[0][0][1]
-    finally:
-        restore()
-
-
 # --- /accounts --------------------------------------------------------------
 
-def test_accounts_command_lists_the_slots():
-    send = _Rec()
-    restore = _patch(send=send)
-    try:
-        assert dispatch.handle_fallback_command(CHAT, "/accounts") is True
-        assert len(send.calls) == 1
-    finally:
-        restore()
 
-
-def test_accounts_add_reports_the_new_slot():
+def test_accounts_add_reports_the_new_slot_or_a_missing_login():
+    from bridge import accounts as acc
     send = _Rec()
     restore = _patch(send=send)
     saved_add = dispatch.accounts.add
@@ -181,31 +139,15 @@ def test_accounts_add_reports_the_new_slot():
     try:
         dispatch.handle_fallback_command(CHAT, "/accounts add")
         assert "2" in send.calls[0][0][1]
-    finally:
-        dispatch.accounts.add = saved_add
-        restore()
 
-
-def test_accounts_add_explains_a_missing_login_instead_of_erroring():
-    from bridge import accounts as acc
-    send = _Rec()
-    restore = _patch(send=send)
-    saved_add = dispatch.accounts.add
-
-    def boom(*a, **kw):
-        raise acc.NoLogin("no login")
-
-    dispatch.accounts.add = boom
-    try:
+        def boom(*a, **kw):
+            raise acc.NoLogin("no login")
+        dispatch.accounts.add = boom                 # a missing login is explained, not an error
         dispatch.handle_fallback_command(CHAT, "/accounts add")
-        assert "login" in send.calls[0][0][1].lower()
+        assert "login" in send.calls[-1][0][1].lower()
     finally:
         dispatch.accounts.add = saved_add
         restore()
-
-
-def test_an_unrelated_command_is_not_claimed():
-    assert dispatch.handle_fallback_command(CHAT, "/status") is False
 
 
 if __name__ == "__main__":
@@ -224,30 +166,10 @@ if __name__ == "__main__":
     sys.exit(1 if fails else 0)
 
 
-def test_accounts_tags_an_account_kept_out_of_auto_switch():
-    send = _Rec()
-    restore = _patch(send=send)
-    saved = (dispatch.accounts.list_accounts, dispatch.accounts.meter)
-    dispatch.accounts.list_accounts = lambda: [
-        {"slot": 1, "email": "a@x.com", "alias": None, "disabled": False,
-         "default": True, "auto_switch": True, "plan": None},
-        {"slot": 2, "email": "b@x.com", "alias": None, "disabled": False,
-         "default": False, "auto_switch": False, "plan": None}]
-    dispatch.accounts.meter = lambda slot: {"left": None, "resets_at": None, "logged_in": True,
-                                            "five_hour": None, "seven_day": None}
-    try:
-        dispatch.handle_fallback_command(CHAT, "/accounts")
-        one, two = [ln for ln in send.calls[0][0][1].splitlines() if ln[:2] in ("1.", "2.")]
-        assert two.endswith("(out of Auto-switch)") and "Auto-switch" not in one
-    finally:
-        dispatch.accounts.list_accounts, dispatch.accounts.meter = saved
-        restore()
-
-
-def test_accounts_lists_both_windows_and_names_a_dead_login():
+def test_accounts_lists_both_windows_names_a_dead_login_and_tags_auto_switch():
     """The weekly cap is usually what's binding, but its reset is days out —
     so a row carries the 5-hour reset too, and a login whose token expired
-    says so instead of going quiet."""
+    says so instead of going quiet. One kept out of Auto-switch is tagged."""
     import time
     send = _Rec()
     restore = _patch(send=send)
@@ -257,7 +179,7 @@ def test_accounts_lists_both_windows_and_names_a_dead_login():
         {"slot": 1, "email": "a@x.com", "alias": None, "disabled": False,
          "default": True, "auto_switch": True, "plan": "MAX 20x"},
         {"slot": 2, "email": "b@x.com", "alias": None, "disabled": False,
-         "default": False, "auto_switch": True, "plan": None}]
+         "default": False, "auto_switch": False, "plan": None}]
     dispatch.accounts.meter = lambda slot: (
         {"left": 70, "resets_at": None, "logged_in": True,
          "five_hour": {"percent": 5, "resets_at": soon, "severity": "normal"},
@@ -270,6 +192,8 @@ def test_accounts_lists_both_windows_and_names_a_dead_login():
         text = send.calls[0][0][1]
         assert "5h 95% left, resets " in text and "week 70% left, resets " in text
         assert "login expired" in text
+        one, two = [ln for ln in text.splitlines() if ln[:2] in ("1.", "2.")]
+        assert two.endswith("(out of Auto-switch)") and "Auto-switch" not in one
     finally:
         dispatch.accounts.list_accounts, dispatch.accounts.meter = saved
         restore()
