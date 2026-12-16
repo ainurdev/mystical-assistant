@@ -16,12 +16,7 @@ def _clean():
     inspector.clear()
 
 
-def test_off_by_default_and_hands_out_no_base_url():
-    assert not inspector.running()
-    assert inspector.base_url() is None
-
-
-def test_request_summary_counts_without_storing_the_conversation():
+def test_summaries_count_without_storing_the_conversation():
     body = json.dumps({
         "model": "claude-opus-5", "max_tokens": 32000, "stream": True,
         "thinking": {"type": "enabled"},
@@ -34,8 +29,6 @@ def test_request_summary_counts_without_storing_the_conversation():
                    "messages": 1, "tools": 2, "system_chars": 100, "thinking": True}
     assert "secret plan" not in json.dumps(got)
 
-
-def test_sse_summary_reads_events_usage_and_stop_reason():
     stream = (
         b"event: message_start\n"
         b'data: {"message":{"usage":{"input_tokens":10,"cache_read_input_tokens":900}}}\n\n'
@@ -53,9 +46,7 @@ def test_sse_summary_reads_events_usage_and_stop_reason():
     assert got["usage"]["output_tokens"] == 42          # merged across frames
     assert got["stop_reason"] == "end_turn"
 
-
-def test_gzipped_bodies_are_inflated_for_the_summary_only():
-    # The API gzips its SSE stream; without this the whole log reads as empty.
+    # The API gzips its SSE stream; without inflating it the whole log reads as empty.
     raw = b"event: ping\ndata: {}\n\n"
     assert inspector._decode(gzip.compress(raw), "gzip") == raw
     assert inspector._decode(raw, "") == raw
@@ -98,6 +89,7 @@ def test_proxy_forwards_verbatim_and_records_the_exchange():
             self.end_headers()
             self.wfile.write(payload)
 
+    assert not inspector.running() and inspector.base_url() is None, "off by default"
     up = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
     threading.Thread(target=up.serve_forever, daemon=True).start()
     inspector.UPSTREAM, original = f"http://127.0.0.1:{up.server_address[1]}", inspector.UPSTREAM

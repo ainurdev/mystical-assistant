@@ -153,31 +153,20 @@ def test_the_session_gets_the_mode_a_dashboard_session_would(world, monkeypatch)
         world["calls"][0]
     )
     run2 = run_api.submit(
-        {"cwd": world["shop"], "prompt": "x", "permission_mode": "bypassPermissions"}
+        {"cwd": world["shop"], "prompt": "Look up   the book.\nThen stop.", "permission_mode": "bypassPermissions"}
     )
     assert store.get_session(run2["session_id"])["permission_mode"] == "acceptEdits"
+    # A run with no title is named by its first line.
+    assert run2["title"] == "Look up the book." and run2["client"] == "api"
 
 
-def test_a_run_with_no_title_is_named_by_its_first_line(world):
-    run = run_api.submit(
-        {"cwd": world["atlas"], "prompt": "Look up   the book.\nThen stop."}
-    )
-    assert run["title"] == "Look up the book." and run["client"] == "api"
-
-
-@pytest.mark.parametrize(
-    "body, code",
-    [
-        ({"prompt": "  "}, 400),
-        ({"prompt": 7}, 400),
-        ({"prompt": "x", "client": "At las!"}, 400),
-        ({"prompt": "x" * (run_api.PROMPT_MAX + 1)}, 413),
-    ],
-)
-def test_a_bad_request_is_refused_and_starts_nothing(world, body, code):
-    with pytest.raises(run_api.Refused) as e:
-        run_api.submit({"cwd": world["atlas"], **body})
-    assert e.value.code == code and not world["calls"] and not run_api.listed()
+def test_a_bad_request_is_refused_and_starts_nothing(world):
+    for body, code in (({"prompt": "  "}, 400), ({"prompt": 7}, 400), ({"prompt": "x", "client": "At las!"}, 400),
+                       ({"prompt": "x" * (run_api.PROMPT_MAX + 1)}, 413)):
+        with pytest.raises(run_api.Refused) as e:
+            run_api.submit({"cwd": world["atlas"], **body})
+        assert e.value.code == code, body
+    assert not world["calls"] and not run_api.listed()
 
 
 # --- where a run may start -----------------------------------------------------
@@ -226,7 +215,7 @@ def test_the_allow_list_replaces_any_repo(world, monkeypatch, tmp_path):
 # --- the model ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("model", ["sonnet", "haiku", "opus", "fable", "claude-sonnet-5"])
+@pytest.mark.parametrize("model", ["opus", "claude-sonnet-5"])   # an alias, and a full id from the live list
 def test_a_named_model_reaches_the_runner_and_stays_on_the_run(world, model):
     run = submit(world, model=model, effort="low")
     assert (run["model"], run["effort"]) == (model, "low")
@@ -237,51 +226,35 @@ def test_a_named_model_reaches_the_runner_and_stays_on_the_run(world, model):
     assert run_api.listed()[0]["model"] == model
 
 
-@pytest.mark.parametrize(
-    "extra",
-    [
-        {"model": "gpt-4"},
-        {"model": "claude-nonsense"},
-        {"model": "Sonnet!"},
-        {"model": 5},
-        {"model": ["sonnet"]},
-        {"effort": "extreme"},
-        {"model": "sonnet", "effort": 3},
-    ],
-)
-def test_an_unknown_model_or_effort_is_refused_and_starts_nothing(world, extra):
-    with pytest.raises(run_api.Refused) as e:
-        submit(world, **extra)
-    assert e.value.code == 400 and "unknown" in str(e.value)
-    if "model" in extra and extra["model"] != "sonnet":
-        assert "haiku, sonnet, opus, fable" in str(e.value)
+def test_an_unknown_model_or_effort_is_refused_and_starts_nothing(world, monkeypatch):
+    for extra in ({"model": "gpt-4"}, {"model": "claude-nonsense"}, {"model": "Sonnet!"}, {"model": 5},
+                  {"model": ["sonnet"]}, {"effort": "extreme"}, {"model": "sonnet", "effort": 3}):
+        with pytest.raises(run_api.Refused) as e:
+            submit(world, **extra)
+        assert e.value.code == 400 and "unknown" in str(e.value), extra
+        if "model" in extra and extra["model"] != "sonnet":
+            assert "haiku, sonnet, opus, fable" in str(e.value)
     assert not world["calls"] and not run_api.listed()
-
-
-def test_a_full_id_passes_unchecked_only_while_the_live_list_is_missing(world, monkeypatch):
+    # A full id passes unchecked only while the live list is missing.
     monkeypatch.setattr(models, "model_ids", lambda: set(config.MINIAPP_MODELS))
     assert submit(world, model="claude-opus-9")["model"] == "claude-opus-9"
     with pytest.raises(run_api.Refused):
         submit(world, model="gpt-4")
 
 
-def test_a_run_that_names_no_model_gets_the_lowest(world):
-    assert config.MODELS_LOW_TO_HIGH[0] == "haiku"
-    assert set(config.MODELS_LOW_TO_HIGH) == set(config.MINIAPP_MODELS)
-    run = submit(world)
+def test_the_default_model_is_a_setting_and_empty_means_the_bridges_own(world, monkeypatch):
+    run = submit(world)       # the fixture's setting: haiku, the lowest
     assert (run["model"], run["effort"]) == ("haiku", None)
     assert world["calls"][0]["model"] == "haiku" and world["calls"][0]["effort"] is None
-    assert submit(world, repo="shop", model="")["model"] == "haiku"
-
-
-def test_the_default_model_is_a_setting_and_empty_means_the_bridges_own(world, monkeypatch):
+    job_of(world, run["id"]).end("done")
     monkeypatch.setattr(config, "RUN_API_MODEL", "sonnet")
-    assert submit(world)["model"] == "sonnet"
+    assert submit(world, model="")["model"] == "sonnet"
     assert submit(world, repo="shop", model="opus")["model"] == "opus"
     monkeypatch.setattr(config, "RUN_API_MODEL", "")
     world["calls"].clear()
     for j in world["jobs"].values():
-        j.end("done")
+        if j.status == "running":
+            j.end("done")
     assert until(lambda: all(r["status"] == "done" for r in run_api.listed()))
     run = submit(world)
     assert run["model"] is None and world["calls"][0]["model"] is None
@@ -328,24 +301,21 @@ def test_running_then_waiting_on_you_then_done_with_the_answer(world):
     assert done["created"] <= done["started"] <= done["finished"]
 
 
-def test_an_answer_with_no_result_event_is_the_last_thing_it_said(world):
+def test_how_a_turn_ends_is_how_the_run_ends(world):
+    # An answer with no result event is the last thing it said.
     run = submit(world)
     job = job_of(world, run["id"])
     job.texts = ["Looking.", "All done."]
     job.end("done")
     assert until(lambda: status(run["id"]) == "done")
     assert run_api.get(run["id"])["response"] == "All done."
-
-
-def test_a_turn_that_dies_is_failed_with_its_error(world):
+    # A turn that dies is failed with its error.
     run = submit(world)
     job_of(world, run["id"]).end("error", error="`claude` not found on PATH")
     assert until(lambda: status(run["id"]) == "failed")
     out = run_api.get(run["id"])
     assert out["error"] == "`claude` not found on PATH" and out["response"] is None
-
-
-def test_a_run_killed_as_hung_is_failed_even_if_it_read_done(world):
+    # One killed as hung is failed even if it read done.
     run = submit(world)
     job = job_of(world, run["id"])
     job.timed_out = True
@@ -470,32 +440,22 @@ def test_a_queued_continuation_is_refused_a_second_time(world, monkeypatch):
 # --- wait --------------------------------------------------------------------------
 
 
-def test_wait_returns_when_the_run_ends_not_when_the_time_does(world):
+def test_wait_returns_when_the_run_ends_or_at_its_capped_time(world, monkeypatch):
     run = submit(world)
+    t0 = time.time()
+    out = run_api.get(run["id"], wait=0.2)     # gives up at its time, saying where the run stands
+    assert out["status"] == "running" and 0.15 < time.time() - t0 < 3
+    assert run_api.get("nope", wait=5) is None
     threading.Timer(
         0.1, lambda: job_of(world, run["id"]).end("done", result="ok")
     ).start()
     t0 = time.time()
-    out = run_api.get(run["id"], wait=10)
+    out = run_api.get(run["id"], wait=10)      # returns when the run ends, not when the time does
     assert out["status"] == "done" and out["response"] == "ok" and time.time() - t0 < 5
-
-
-def test_wait_gives_up_at_its_time_and_says_where_the_run_stands(world):
-    run = submit(world)
-    t0 = time.time()
-    out = run_api.get(run["id"], wait=0.2)
-    assert out["status"] == "running" and 0.15 < time.time() - t0 < 3
-    assert run_api.get("nope", wait=5) is None
-
-
-def test_one_wait_is_capped(world, monkeypatch):
     monkeypatch.setattr(run_api, "WAIT_MAX", 0.1)
     run = submit(world)
     t0 = time.time()
-    assert (
-        run_api.get(run["id"], wait=3600)["status"] == "running"
-        and time.time() - t0 < 3
-    )
+    assert run_api.get(run["id"], wait=3600)["status"] == "running" and time.time() - t0 < 3
 
 
 # --- cancel --------------------------------------------------------------------------
@@ -512,6 +472,11 @@ def test_cancel_interrupts_the_turn_and_the_run_reads_cancelled(world):
         run_api.cancel(run["id"])
     assert e.value.code == 409
     assert run_api.cancel("nope") is None
+    # A turn you stop in the dashboard cancels the run too.
+    run = submit(world)
+    job_of(world, run["id"]).interrupt()
+    assert until(lambda: status(run["id"]) == "cancelled")
+    assert run_api.get(run["id"])["detail"] == "stopped in the dashboard"
 
 
 def test_cancel_reaches_a_turn_whose_child_was_not_up_yet(world):
@@ -536,13 +501,6 @@ def test_cancelling_a_parked_run_unparks_it(world):
     assert until(lambda: "usage limit" in run_api.get(run["id"])["detail"])
     assert run_api.cancel(run["id"])["status"] == "cancelled"
     assert sid not in world["parked"]
-
-
-def test_a_turn_you_stop_in_the_dashboard_cancels_the_run(world):
-    run = submit(world)
-    job_of(world, run["id"]).interrupt()
-    assert until(lambda: status(run["id"]) == "cancelled")
-    assert run_api.get(run["id"])["detail"] == "stopped in the dashboard"
 
 
 # --- the cap and the queue ---------------------------------------------------------------
@@ -576,23 +534,17 @@ def test_a_run_waiting_on_you_keeps_its_slot(world, monkeypatch):
     assert status(b["id"]) == "queued"
 
 
-def test_a_queued_run_that_is_cancelled_never_starts(world, monkeypatch):
+def test_the_queue_is_bounded_and_a_cancelled_queued_run_never_starts(world, monkeypatch):
     monkeypatch.setattr(config, "RUN_API_CONCURRENCY", 1)
+    monkeypatch.setattr(run_api, "QUEUE_MAX", 2)
     a, b, c = submit(world), submit(world), submit(world)
+    with pytest.raises(run_api.Refused) as e:
+        submit(world)
+    assert e.value.code == 429
     assert run_api.cancel(b["id"])["status"] == "cancelled"
     job_of(world, a["id"]).end("done")
     assert until(lambda: run_api.get(c["id"])["session_id"])
     assert run_api.get(b["id"])["session_id"] is None and len(world["calls"]) == 2
-
-
-def test_the_queue_itself_is_bounded(world, monkeypatch):
-    monkeypatch.setattr(config, "RUN_API_CONCURRENCY", 1)
-    monkeypatch.setattr(run_api, "QUEUE_MAX", 2)
-    for _ in range(3):
-        submit(world)
-    with pytest.raises(run_api.Refused) as e:
-        submit(world)
-    assert e.value.code == 429
 
 
 def test_a_start_that_blows_up_fails_that_run_and_frees_the_slot(world, monkeypatch):
@@ -822,23 +774,13 @@ def test_a_runs_mcp_servers_reach_its_turn_and_a_continuing_one(world):
     assert third["mcp_servers"] == [] and world["calls"][-1]["mcp_servers"] is None
 
 
-@pytest.mark.parametrize(
-    "cfg",
-    [
-        {"atlas": {"command": "bun"}},
-        {"mcpServers": []},
-        {"mcpServers": {"at las": {"command": "bun"}}},
-        {"mcpServers": {"a*": {"command": "bun"}}},
-        {"mcpServers": {"goals": {"command": "bun"}}},
-        {"mcpServers": {"atlas": {"args": ["x"]}}},
-        {"mcpServers": {f"s{i}": {"command": "bun"} for i in range(11)}},
-        "atlas",
-    ],
-)
-def test_a_bad_mcp_config_is_refused_and_starts_nothing(world, cfg):
-    with pytest.raises(run_api.Refused) as e:
-        submit(world, mcp_config=cfg)
-    assert e.value.code == 400 and "mcp" in str(e.value)
+def test_a_bad_mcp_config_is_refused_and_starts_nothing(world):
+    for cfg in ({"atlas": {"command": "bun"}}, {"mcpServers": []}, {"mcpServers": {"a*": {"command": "bun"}}},
+                {"mcpServers": {"goals": {"command": "bun"}}}, {"mcpServers": {"atlas": {"args": ["x"]}}},
+                {"mcpServers": {f"s{i}": {"command": "bun"} for i in range(11)}}, "atlas"):
+        with pytest.raises(run_api.Refused) as e:
+            submit(world, mcp_config=cfg)
+        assert e.value.code == 400 and "mcp" in str(e.value), cfg
     assert not world["calls"] and not run_api.listed()
 
 

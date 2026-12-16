@@ -12,63 +12,43 @@ def _pkg(d, scripts):
         json.dump({"scripts": scripts}, f)
 
 
-def test_root_app_npm_with_install(tmp_path):
-    _pkg(str(tmp_path), {"dev": "vite"})
-    # no node_modules → install is prepended
-    assert pd.heuristic(str(tmp_path)) == "npm install && npm run dev"
-
-
-def test_root_app_skips_install_when_node_modules_present(tmp_path):
-    _pkg(str(tmp_path), {"dev": "vite"})
-    os.makedirs(tmp_path / "node_modules")
-    assert pd.heuristic(str(tmp_path)) == "npm run dev"
-
-
-def test_pnpm_lockfile_picks_pnpm(tmp_path):
-    _pkg(str(tmp_path), {"dev": "vite"})
-    (tmp_path / "pnpm-lock.yaml").write_text("")
-    assert pd.heuristic(str(tmp_path)) == "pnpm install && pnpm run dev"
-
-
-def test_single_subdir_app_chains_cd(tmp_path):
-    # root has no package.json; one obvious app under web/
-    _pkg(str(tmp_path / "web"), {"dev": "vite"})
-    (tmp_path / "web" / "yarn.lock").write_text("")
-    assert pd.heuristic(str(tmp_path)) == "cd web && yarn install && yarn run dev"
-
-
-def test_ambiguous_multiple_apps_returns_none(tmp_path):
-    # two runnable subdir apps (both scanned) → ambiguous → defer to Claude
-    _pkg(str(tmp_path / "web"), {"dev": "vite"})
-    _pkg(str(tmp_path / "app"), {"dev": "vite"})
-    assert pd.heuristic(str(tmp_path)) is None
-
-
-def test_no_runnable_project_returns_none(tmp_path):
-    # a python-ish repo with no package.json anywhere we look
-    (tmp_path / "main.py").write_text("print(1)")
-    assert pd.heuristic(str(tmp_path)) is None
-
-
-def test_start_script_fallback(tmp_path):
-    _pkg(str(tmp_path), {"start": "node server.js"})
-    os.makedirs(tmp_path / "node_modules")
-    assert pd.heuristic(str(tmp_path)) == "npm run start"
-
-
-def test_claude_prompt_is_tagged_internal():
+def test_heuristic_finds_the_start_command(tmp_path):
+    def case(name):
+        d = tmp_path / name
+        d.mkdir()
+        return d
+    d = case("root")
+    _pkg(str(d), {"dev": "vite"})
+    assert pd.heuristic(str(d)) == "npm install && npm run dev"     # no node_modules: install first
+    os.makedirs(d / "node_modules")
+    assert pd.heuristic(str(d)) == "npm run dev"
+    d = case("pnpm")
+    _pkg(str(d), {"dev": "vite"})
+    (d / "pnpm-lock.yaml").write_text("")
+    assert pd.heuristic(str(d)) == "pnpm install && pnpm run dev"
+    d = case("sub")                                                # one obvious app under web/
+    _pkg(str(d / "web"), {"dev": "vite"})
+    (d / "web" / "yarn.lock").write_text("")
+    assert pd.heuristic(str(d)) == "cd web && yarn install && yarn run dev"
+    d = case("start")
+    _pkg(str(d), {"start": "node server.js"})
+    os.makedirs(d / "node_modules")
+    assert pd.heuristic(str(d)) == "npm run start"
+    d = case("python")                                             # no package.json anywhere we look
+    (d / "main.py").write_text("print(1)")
+    assert pd.heuristic(str(d)) is None
     # The Claude fallback runs a throwaway session that persists a JSONL; the tag
     # keeps native.scan from surfacing it in the unified session list.
     from bridge import native
     assert pd._PROMPT.startswith(native.INTERNAL_ONESHOT_TAG)
 
 
-def test_detect_spends_nothing_while_the_switch_is_off(tmp_path, monkeypatch):
+def test_detect_asks_the_model_only_while_the_switch_is_on(tmp_path, monkeypatch):
     # Opening a TERMINAL tab reaches detect() with nobody pressing anything, so
     # an unreadable repo must not fall through to a model call unasked.
     _pkg(str(tmp_path / "web"), {"dev": "vite"})
     _pkg(str(tmp_path / "app"), {"dev": "vite"})
-    assert pd.heuristic(str(tmp_path)) is None
+    assert pd.heuristic(str(tmp_path)) is None     # two runnable apps: ambiguous, defer to Claude
 
     from bridge import aifeatures, runner
     monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
@@ -79,16 +59,12 @@ def test_detect_spends_nothing_while_the_switch_is_off(tmp_path, monkeypatch):
     assert out["source"] == "fallback"
     assert out["command"]          # still offers something editable
 
-
-def test_detect_asks_the_model_once_the_switch_is_on(tmp_path, monkeypatch):
-    _pkg(str(tmp_path / "web"), {"dev": "vite"})
-    _pkg(str(tmp_path / "app"), {"dev": "vite"})
-
-    from bridge import aifeatures, runner
+    # Once the switch is on, the model is asked.
     monkeypatch.setattr(aifeatures, "enabled", lambda key: key == "preview")
     monkeypatch.setattr(runner, "run_blocking", lambda *a, **k: (
         '{"command": "cd web && npm run dev", "explanation": "the web app"}', "s", 0, False))
-
     out = pd.detect(str(tmp_path), 555)
     assert out["source"] == "claude"
     assert out["command"] == "cd web && npm run dev"
+
+

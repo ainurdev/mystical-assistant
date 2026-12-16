@@ -63,33 +63,19 @@ def _items(q, sid="s1"):
 
 # --- enqueue + auto-start --------------------------------------------------
 
-def test_enqueue_when_idle_starts_running():
+def test_enqueue_when_idle_starts_running_and_the_next_waits():
     q, fake = _q()
-    iid = _enq(q, text="do x")
+    iid = _enq(q, text="do x", sel=[{"tag": "button", "label": "Primary CTA"}], width=375)
     items = _items(q)
     assert len(items) == 1
     assert items[0]["id"] == iid
     assert items[0]["status"] == "running"
     assert items[0]["job_id"] == "job1"
     assert items[0]["text"] == "do x"
-    assert fake.n == 1
-
-
-def test_second_enqueue_waits_while_first_runs():
-    q, fake = _q()
-    _enq(q, text="a")
+    assert items[0]["sel"] == [{"tag": "button", "label": "Primary CTA"}] and items[0]["width"] == 375
     _enq(q, text="b")
-    statuses = [it["status"] for it in _items(q)]
-    assert statuses == ["running", "queued"]
+    assert [it["status"] for it in _items(q)] == ["running", "queued"]
     assert fake.n == 1  # only one run started
-
-
-def test_enqueue_carries_anchors_and_width():
-    q, _ = _q()
-    _enq(q, text="a", sel=[{"tag": "button", "label": "Primary CTA"}], width=375)
-    it = _items(q)[0]
-    assert it["sel"] == [{"tag": "button", "label": "Primary CTA"}]
-    assert it["width"] == 375
 
 
 # --- completion advances the queue -----------------------------------------
@@ -110,22 +96,14 @@ def test_notify_done_marks_done_and_advances():
     assert fake.n == 2
 
 
-def test_notify_error_marks_failed():
-    q, _ = _q()
-    a = _enq(q, text="a")
-    q.notify_job_done("s1", "job1", "error", None, None, None, error="boom")
-    it = next(i for i in _items(q) if i["id"] == a)
-    assert it["status"] == "failed"
-    assert it["error"] == "boom"
-
-
 def test_notify_failed_keeps_the_runners_error_over_its_result():
     """The runner hands over job.error_msg next to job.result: the error is the
     text a failed queue-mode step posts to Rivendell."""
     q, _ = _q()
     a = _enq(q, text="a")
     q.notify_job_done("s1", "job1", "error", "interim text", None, 1, error="tests red")
-    assert next(i for i in _items(q) if i["id"] == a)["error"] == "tests red"
+    it = next(i for i in _items(q) if i["id"] == a)
+    assert it["status"] == "failed" and it["error"] == "tests red"
 
 
 def test_notify_for_unknown_job_advances_queue():
@@ -146,7 +124,7 @@ def test_notify_for_unknown_job_advances_queue():
 
 # --- pause / resume --------------------------------------------------------
 
-def test_pause_blocks_start():
+def test_pause_blocks_start_but_lets_running_finish():
     q, fake = _q()
     q.pause("s1")
     _enq(q, text="a")
@@ -155,11 +133,6 @@ def test_pause_blocks_start():
     q.resume("s1")
     assert _items(q)[0]["status"] == "running"
     assert fake.n == 1
-
-
-def test_pause_lets_running_finish_but_holds_next():
-    q, fake = _q()
-    _enq(q, text="a")          # running
     _enq(q, text="b")          # queued
     q.pause("s1")
     q.notify_job_done("s1", "job1", "done", "ok", None, None)
@@ -171,71 +144,41 @@ def test_pause_lets_running_finish_but_holds_next():
 
 # --- reorder / bump --------------------------------------------------------
 
-def test_bump_runs_that_item_next():
+def test_bump_and_reorder_move_only_queued_items():
     q, fake = _q()
-    _enq(q, text="a")          # running
-    _enq(q, text="b")          # queued
+    a = _enq(q, text="a")      # running
+    b = _enq(q, text="b")      # queued
     c = _enq(q, text="c")      # queued
-    q.bump("s1", c)            # c should run before b
-    order = [it["text"] for it in _items(q)]
-    assert order == ["a", "c", "b"]
+    d = _enq(q, text="d")
+    q.bump("s1", a)            # no-op on the running item
+    assert [it["text"] for it in _items(q)] == ["a", "b", "c", "d"]
+    q.reorder("s1", d, b)      # d before b
+    assert [it["text"] for it in _items(q)] == ["a", "d", "b", "c"]
+    q.bump("s1", c)            # c runs next
+    assert [it["text"] for it in _items(q)] == ["a", "c", "d", "b"]
     q.notify_job_done("s1", "job1", "done", None, None, None)
     running = next(it for it in _items(q) if it["status"] == "running")
     assert running["text"] == "c"
-
-
-def test_reorder_moves_queued_before_target():
-    q, _ = _q()
-    _enq(q, text="a")          # running
-    _enq(q, text="b")
-    _enq(q, text="c")
-    d = _enq(q, text="d")
-    # Find b's id to drop d before it.
-    b_id = [it["id"] for it in _items(q) if it["text"] == "b"][0]
-    q.reorder("s1", d, b_id)
-    assert [it["text"] for it in _items(q)] == ["a", "d", "b", "c"]
-
-
-def test_bump_ignores_running_and_done():
-    q, _ = _q()
-    a = _enq(q, text="a")      # running
-    _enq(q, text="b")
-    q.bump("s1", a)            # no-op on the running item
-    assert [it["text"] for it in _items(q)] == ["a", "b"]
 
 
 # --- move to another session -----------------------------------------------
 
 def test_move_queued_item_starts_in_destination():
     q, fake = _q()
-    _enq(q, text="a")                  # running in s1, so "b" is stuck behind it
+    a = _enq(q, text="a")              # running in s1, so "b" is stuck behind it
     b = _enq(q, text="b")
+    step = _enq(q, text="step", ref="w:r1")
+    q.move("s1", a, "s2")              # running items stay put
+    q.move("s1", b, "s1")              # no-op: same session
+    q.move("s1", b, "")                # no-op: no destination
+    q.move("s1", step, "s2")           # a batch's step stays with its batch
+    assert [it["text"] for it in _items(q)] == ["a", "b", "step"] and _items(q, "s2") == []
     q.move("s1", b, "s2")
-    assert [it["text"] for it in _items(q)] == ["a"]
+    assert [it["text"] for it in _items(q)] == ["a", "step"]
     moved = _items(q, "s2")
     assert [it["text"] for it in moved] == ["b"]
     assert moved[0]["status"] == "running"     # the new session is idle
     assert fake.calls[-1].session_id == "s2"   # and it runs AS s2
-
-
-def test_move_ignores_running_and_same_session():
-    q, _ = _q()
-    a = _enq(q, text="a")              # running
-    b = _enq(q, text="b")
-    q.move("s1", a, "s2")             # running items stay put
-    q.move("s1", b, "s1")             # no-op: same session
-    q.move("s1", b, "")               # no-op: no destination
-    assert [it["text"] for it in _items(q)] == ["a", "b"]
-    assert _items(q, "s2") == []
-
-
-def test_move_refuses_a_batchs_step():
-    q, _ = _q()
-    _enq(q, text="a")                  # running, so "b" is queued
-    b = _enq(q, text="b", ref="w:r1")
-    q.move("s1", b, "s2")
-    assert [it["text"] for it in _items(q)] == ["a", "b"]
-    assert _items(q, "s2") == []
 
 
 # --- steer into the running turn -------------------------------------------
@@ -243,12 +186,17 @@ def test_move_refuses_a_batchs_step():
 def test_steer_sends_a_queued_item_into_the_running_turn():
     sent = []
     q, fake = _q(steer_fn=lambda sid, text, images: (sent.append((sid, text, images)), True)[1])
-    _enq(q, text="a")                  # running
+    a = _enq(q, text="a")              # running
+    c = _enq(q, text="c", ref="w:r1")
+    assert q.steer("s1", a) is False   # not the running one, an unknown one, or a batch's step
+    assert q.steer("s1", "nope") is False
+    assert q.steer("s1", c) is False
+    assert sent == []
     b = _enq(q, text="b", prompt="b, composed", images=["/up/r/1.png"])
     assert q.steer("s1", b) is True
     assert sent == [("s1", "b, composed", ["/up/r/1.png"])]
-    assert [it["text"] for it in _items(q)] == ["a"]   # out of the queue
-    assert len(fake.calls) == 1                        # and never runs on its own
+    assert [it["text"] for it in _items(q)] == ["a", "c"]   # out of the queue
+    assert len(fake.calls) == 1                             # and never runs on its own
 
 
 def test_steer_keeps_the_item_when_the_turn_ended_first():
@@ -259,49 +207,24 @@ def test_steer_keeps_the_item_when_the_turn_ended_first():
     assert [(it["text"], it["status"]) for it in _items(q)] == [("a", "running"), ("b", "queued")]
 
 
-def test_steer_refuses_running_unknown_and_a_batchs_step():
-    sent = []
-    q, _ = _q(steer_fn=lambda sid, text, images: (sent.append(text), True)[1])
-    a = _enq(q, text="a")              # running
-    c = _enq(q, text="c", ref="w:r1")
-    assert q.steer("s1", a) is False
-    assert q.steer("s1", "nope") is False
-    assert q.steer("s1", c) is False
-    assert sent == []
-    assert [it["text"] for it in _items(q)] == ["a", "c"]
-
-
 # --- remove / edit ---------------------------------------------------------
 
-def test_remove_queued_item():
-    q, _ = _q()
-    _enq(q, text="a")          # running
-    b = _enq(q, text="b")
-    q.remove("s1", b)
-    assert [it["text"] for it in _items(q)] == ["a"]
-
-
-def test_remove_running_item_is_ignored():
-    q, _ = _q()
-    a = _enq(q, text="a")      # running
-    q.remove("s1", a)
-    assert len(_items(q)) == 1
-
-
-def test_edit_only_queued():
+def test_remove_and_edit_touch_only_queued_items():
     q, _ = _q()
     a = _enq(q, text="a")      # running
     b = _enq(q, text="b")
+    c = _enq(q, text="c")
     q.edit("s1", b, "b2", "b2 prompt")
     q.edit("s1", a, "a2", "a2 prompt")   # ignored (running)
-    texts = {it["id"]: it["text"] for it in _items(q)}
-    assert texts[b] == "b2"
-    assert texts[a] == "a"
+    assert [it["text"] for it in _items(q)] == ["a", "b2", "c"]
+    q.remove("s1", c)
+    q.remove("s1", a)                    # ignored (running)
+    assert [it["text"] for it in _items(q)] == ["a", "b2"]
 
 
 # --- cancel / retry --------------------------------------------------------
 
-def test_cancel_running_interrupts_and_fails():
+def test_cancel_running_interrupts_and_fails_and_retry_runs_it_again():
     interrupted = []
     fake = FakeRunner()
     q = PreviewQueue(run_fn=fake, interrupt_fn=interrupted.append, persist_path=None)
@@ -311,13 +234,6 @@ def test_cancel_running_interrupts_and_fails():
     it = _items(q)[0]
     assert it["status"] == "failed"
     assert "cancel" in (it["error"] or "").lower()
-
-
-def test_retry_requeues_failed_and_runs():
-    q, fake = _q()
-    a = _enq(q, text="a")
-    q.notify_job_done("s1", "job1", "error", None, None, None, error="boom")
-    assert _items(q)[0]["status"] == "failed"
     q.retry("s1", a)
     it = _items(q)[0]
     assert it["status"] == "running"
@@ -331,30 +247,21 @@ def test_clear_done_drops_terminal_items():
     q, _ = _q()
     _enq(q, text="a")
     q.notify_job_done("s1", "job1", "done", "ok", None, None)   # a done, nothing queued
-    b = _enq(q, text="b")      # runs (job2)
+    _enq(q, text="b")          # runs (job2)
     q.notify_job_done("s1", "job2", "error", None, None, None, error="x")  # b failed
-    c = _enq(q, text="c")      # runs (job3)
+    _enq(q, text="c")          # runs (job3)
     q.clear_done("s1")
-    texts = [it["text"] for it in _items(q)]
-    assert texts == ["c"]
-    assert c  # silence lint
+    assert [it["text"] for it in _items(q)] == ["c"]
 
 
 # --- snapshot revision + cursor backfill -----------------------------------
 
-def test_snapshot_revision_increments_on_change():
+def test_snapshot_revision_increments_and_backfill_respects_the_cursor():
     q, _ = _q()
     r0 = q.snapshot("s1")["seq"]
     _enq(q, text="a")
-    r1 = q.snapshot("s1")["seq"]
-    assert r1 > r0
-
-
-def test_backfill_respects_cursor():
-    q, _ = _q()
-    _enq(q, text="a")
-    snap = q.snapshot("s1")
-    seq = snap["seq"]
+    seq = q.snapshot("s1")["seq"]
+    assert seq > r0
     # A client already at the latest revision gets nothing.
     assert q.backfill("s1", seq + 1) == []
     # A client behind gets the current snapshot.
@@ -364,19 +271,23 @@ def test_backfill_respects_cursor():
 
 # --- persistence -----------------------------------------------------------
 
-def test_persistence_roundtrip_resets_running(tmp_path):
+def test_persistence_roundtrip_resets_running_and_keeps_tags(tmp_path):
     path = str(tmp_path / "queue.json")
     fake = FakeRunner()
     q = PreviewQueue(run_fn=fake, persist_path=path)
     _enq(q, text="a")          # running, job1
     _enq(q, text="b")          # queued
+    fake.busy = True
+    _enq(q, sid="s2", text="t", ref="w:r1", label="L", link="https://rv")
     # Reload (simulating a server restart — the in-flight job is gone).
-    q2 = PreviewQueue(run_fn=FakeRunner(), persist_path=path)
+    q2 = PreviewQueue(run_fn=lambda item: None, persist_path=path)
     items = q2.snapshot("s1")["items"]
     assert [it["text"] for it in items] == ["a", "b"]
     # The previously-running item is reset to queued (its job died with the server).
     assert items[0]["status"] in ("queued", "running")
     assert items[0]["job_id"] is None
+    it = q2.snapshot("s2")["items"][0]
+    assert (it["ref"], it["label"], it["link"]) == ("w:r1", "L", "https://rv")
 
 
 # --- tagged items (Rivendell queue-mode batches) ---------------------------
@@ -390,23 +301,10 @@ def test_tagged_items_keep_their_label_link_and_ref_and_are_found_by_ref():
     assert _items(q, "s2")[0]["ref"] is None
     assert q.find_ref("w:r1") == "s1"
     assert q.find_ref("w:none") is None
-
-
-def test_find_ref_still_names_the_session_once_its_items_are_done():
-    """A restart between the last step and the result post must re-attach, not re-run."""
-    q, fake = _q()
-    _enq(q, sid="s1", text="a", ref="w:r1")
+    # Still found once its items are done: a restart between the last step and
+    # the result post must re-attach, not re-run.
     q.notify_job_done("s1", "job1", "done", "PR #9", None, 1)
     assert q.find_ref("w:r1") == "s1"
-
-
-def test_tagged_items_survive_a_reload(tmp_path):
-    path = str(tmp_path / "q.json")
-    q = PreviewQueue(run_fn=lambda item: None, persist_path=path)   # busy runner: stays queued
-    _enq(q, sid="s1", text="a", ref="w:r1", label="L", link="https://rv")
-    again = PreviewQueue(run_fn=lambda item: None, persist_path=path)
-    it = again.snapshot("s1")["items"][0]
-    assert (it["ref"], it["label"], it["link"]) == ("w:r1", "L", "https://rv")
 
 
 def test_a_reload_pauses_a_bucket_holding_a_batchs_steps(tmp_path):

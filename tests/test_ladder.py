@@ -34,54 +34,28 @@ def _session(policy=None):
 
 # --- schema + policy accessor ------------------------------------------------
 
-def test_a_new_session_has_no_policy_of_its_own():
-    assert _session()["fallback_policy"] is None
-
-
-def test_policy_round_trips():
+def test_policy_round_trips_and_falls_back_to_the_default():
     s = _session()
+    assert s["fallback_policy"] is None, "a new session has no policy of its own"
+    assert ladder.policy_for(s) == ladder.DEFAULT_POLICY
     store.set_fallback_policy(s["id"], "auto")
     assert store.get_session(s["id"])["fallback_policy"] == "auto"
-
-
-def test_policy_for_falls_back_to_the_configured_default():
-    s = _session()
-    assert ladder.policy_for(s) == ladder.DEFAULT_POLICY
-
-
-def test_policy_for_prefers_the_sessions_own_setting():
-    assert ladder.policy_for(_session("auto")) == "auto"
-
-
-def test_unknown_stored_policy_is_treated_as_the_default():
-    """A hand-edited DB must not disable the safety net silently."""
-    s = _session()
+    assert ladder.policy_for(store.get_session(s["id"])) == "auto"
+    # A hand-edited DB must not disable the safety net silently.
     store.set_fallback_policy(s["id"], "nonsense")
     assert ladder.policy_for(store.get_session(s["id"])) == ladder.DEFAULT_POLICY
 
 
-def test_turn_runtime_round_trips():
-    """Which runtime produced a turn has to be visible after the fact."""
+def test_a_turn_records_its_runtime_and_the_commit_it_started_from():
+    """Which runtime produced a turn has to be visible after the fact; a
+    checkpoint needs its commit to say what the tree has drifted since."""
     s = _session()
-    store.start_turn(s["id"], "t1", "hello", [], runtime="acp:gemini")
+    store.start_turn(s["id"], "t1", "hello", [], runtime="acp:gemini", sha="a" * 40)
+    store.start_turn(s["id"], "t2", "outside a repo", [], sha="")
     rows = store.transcript(s["id"])["turns"]
-    assert rows[-1]["runtime"] == "acp:gemini"
-
-
-def test_turn_runtime_defaults_to_null_for_plain_claude():
-    s = _session()
-    store.start_turn(s["id"], "t2", "hello", [])
-    assert store.transcript(s["id"])["turns"][-1]["runtime"] is None
-
-
-def test_turn_records_the_commit_it_started_from():
-    """A checkpoint needs its commit to say what the tree has drifted since."""
-    s = _session()
-    store.start_turn(s["id"], "t3", "hello", [], sha="a" * 40)
-    store.start_turn(s["id"], "t4", "outside a repo", [], sha="")
-    rows = store.transcript(s["id"])["turns"]
-    assert rows[-2]["sha"] == "a" * 40
-    assert rows[-1]["sha"] is None   # "" is not a commit — store it as absent
+    assert rows[-2]["runtime"] == "acp:gemini" and rows[-2]["sha"] == "a" * 40
+    assert rows[-1]["runtime"] is None   # plain claude
+    assert rows[-1]["sha"] is None       # "" is not a commit: store it as absent
 
 
 # --- rungs(): what is actually available right now ---------------------------
@@ -100,15 +74,12 @@ def _stub(accounts_pick=None, headroom=None):
     return restore
 
 
-def test_no_other_account_means_no_rungs():
+def test_rungs_are_the_next_healthy_account_but_never_the_dead_one():
     restore = _stub()
     try:
-        assert ladder.rungs(_session()) == []
+        assert ladder.rungs(_session()) == [], "no other account means no rungs"
     finally:
         restore()
-
-
-def test_a_healthy_account_is_the_first_rung():
     restore = _stub(accounts_pick=lambda exclude=(), auto_switch=False: 2,
                     headroom=lambda slot: 78)
     try:
@@ -118,9 +89,6 @@ def test_a_healthy_account_is_the_first_rung():
         assert "78" in got[0]["label"]
     finally:
         restore()
-
-
-def test_the_dead_account_is_excluded_from_the_rungs():
     seen = {}
 
     def pick(exclude=(), auto_switch=False):
@@ -150,21 +118,15 @@ A1 = {"slot": 1, "email": "a@b.c", "alias": None, "disabled": False, "default": 
 A2_OFF = {"slot": 2, "email": "d@e.f", "alias": None, "disabled": True, "default": False}
 
 
-def test_no_pick_means_the_ambient_login():
-    assert ladder.resolve_agent("") == (None, None)
-
-
-def test_a_claude_slot_resolves_to_that_account():
+def test_resolve_agent_takes_only_a_live_pick():
+    """A disabled/absent account or an unknown agent must not silently fall back
+    to whoever is ambient — the turn would run as the wrong identity."""
+    assert ladder.resolve_agent("") == (None, None), "no pick means the ambient login"
     restore = _stub_agents(rows=[A1, {**A2_OFF, "disabled": False}])
     try:
         assert ladder.resolve_agent("claude:2") == (2, None)
     finally:
         restore()
-
-
-def test_picks_that_are_not_live_are_refused():
-    """A disabled/absent account or an unknown agent must not silently fall back
-    to whoever is ambient — the turn would run as the wrong identity."""
     restore = _stub_agents(rows=[A1, A2_OFF])
     try:
         for spec in ("claude:2", "claude:9", "claude:x", "wat:1"):
@@ -175,6 +137,10 @@ def test_picks_that_are_not_live_are_refused():
             raise AssertionError(f"{spec} should not have resolved")
     finally:
         restore()
+    # A stale card from before the free rung was removed must not crash: it
+    # declines like any other handover that can't be started.
+    assert ladder.take(_session(), CHAT,
+                       {"kind": "free", "provider": "gemini", "label": "x"}) is None
 
 
 # --- escalate(): acting on the policy ----------------------------------------
@@ -189,33 +155,40 @@ class _Rec:
         return self._ret
 
 
-def test_wait_policy_takes_no_rung_even_when_one_exists():
-    """'wait' must be byte-for-byte today's behaviour: park and do nothing."""
+def test_wait_and_ask_take_no_rung_and_ask_offers_it_on_the_park():
+    """'wait' must be byte-for-byte today's behaviour: park and do nothing. 'ask'
+    offers the rungs without taking one; the chat's YOUR CALL card reads the
+    offer off the parked status. With no rung at all neither asks anything."""
+    from bridge import limits
     restore = _stub(accounts_pick=lambda exclude=(), auto_switch=False: 2,
-                    headroom=lambda slot: 90)
+                    headroom=lambda slot: 55)
     run, notify = _Rec(), _Rec()
+    saved, got = limits.offer, []
+    limits.offer = lambda sid, rungs, why=None: got.append((sid, rungs)) or True
     try:
         assert ladder.escalate(_session("wait"), CHAT, run=run,
                                notify=notify) is None
+        assert run.calls == [] and notify.calls == [] and got == []
+        s = _session("ask")
+        assert ladder.escalate(s, CHAT, run=run, notify=notify) is None
+        assert run.calls == [], "ask must not start work on its own"
+        assert len(notify.calls) == 1
+        assert got == [(s["id"], [{"slot": 2, "label": "Account 2 (55% left)"}])]
+    finally:
+        limits.offer = saved
+        restore()
+    restore = _stub()
+    run, notify = _Rec(), _Rec()
+    try:
+        for policy in ("ask", "auto"):
+            assert ladder.escalate(_session(policy), CHAT, run=run,
+                                   notify=notify) is None
         assert run.calls == [] and notify.calls == []
     finally:
         restore()
 
 
-def test_auto_policy_takes_the_best_rung_immediately():
-    restore = _stub(accounts_pick=lambda exclude=(), auto_switch=False: 3,
-                    headroom=lambda slot: 64)
-    run, notify = _Rec(), _Rec()
-    try:
-        taken = ladder.escalate(_session("auto"), CHAT, run=run, notify=notify)
-        assert taken["kind"] == "account" and taken["slot"] == 3
-        assert len(run.calls) == 1
-        assert run.calls[0][1]["account_slot"] == 3
-    finally:
-        restore()
-
-
-def test_auto_policy_reports_which_rung_it_landed_on():
+def test_auto_policy_takes_the_best_rung_immediately_and_says_so():
     """A silent switch is untrackable: the bell always has it, and Telegram once
     its route is on (Settings ▸ NOTIFY ▸ Resumed or retrying on its own)."""
     from bridge import notices
@@ -224,7 +197,10 @@ def test_auto_policy_reports_which_rung_it_landed_on():
     run, notify = _Rec(), _Rec()
     try:
         s = _session("auto")
-        ladder.escalate(s, CHAT, run=run, notify=notify)
+        taken = ladder.escalate(s, CHAT, run=run, notify=notify)
+        assert taken["kind"] == "account" and taken["slot"] == 3
+        assert len(run.calls) == 1
+        assert run.calls[0][1]["account_slot"] == 3
         row = notices.feed()[0]
         assert (row["kind"], row["subject"], row["body"]) == (
             "resumed", s["id"], "Continuing on Account 3 (64% left).")
@@ -234,31 +210,6 @@ def test_auto_policy_reports_which_rung_it_landed_on():
         assert len(notify.calls) == 1
     finally:
         store.set_setting("notify_prefs", None)
-        restore()
-
-
-def test_ask_policy_offers_the_rungs_without_taking_one():
-    restore = _stub(accounts_pick=lambda exclude=(), auto_switch=False: 2,
-                    headroom=lambda slot: 55)
-    run, notify = _Rec(), _Rec()
-    try:
-        assert ladder.escalate(_session("ask"), CHAT, run=run,
-                               notify=notify) is None
-        assert run.calls == [], "ask must not start work on its own"
-        assert len(notify.calls) == 1
-    finally:
-        restore()
-
-
-def test_no_rung_available_asks_nothing_and_leaves_the_park_alone():
-    restore = _stub()
-    run, notify = _Rec(), _Rec()
-    try:
-        for policy in ("ask", "auto"):
-            assert ladder.escalate(_session(policy), CHAT, run=run,
-                                   notify=notify) is None
-        assert run.calls == [] and notify.calls == []
-    finally:
         restore()
 
 
@@ -321,29 +272,6 @@ def test_ask_still_offers_an_account_kept_out_of_auto_switch_without_a_why():
     try:
         ladder.escalate(_session("ask"), CHAT, dead_slot=1, run=_Rec(), notify=_Rec())
         assert got == [([{"slot": 2, "label": "Account 2 (95% left)"}], None)]
-    finally:
-        limits.offer = saved
-        restore()
-
-
-def test_take_declines_a_rung_kind_it_no_longer_knows():
-    """A stale card from before the free rung was removed must not crash --
-    it should decline like any other handover that can't be started."""
-    assert ladder.take(_session(), CHAT,
-                       {"kind": "free", "provider": "gemini", "label": "x"}) is None
-
-
-def test_ask_policy_puts_its_offer_on_the_park():
-    """The chat's YOUR CALL card reads the offer off the parked status."""
-    from bridge import limits
-    restore = _stub(accounts_pick=lambda exclude=(), auto_switch=False: 2,
-                    headroom=lambda slot: 55)
-    s = _session("ask")
-    saved, got = limits.offer, []
-    limits.offer = lambda sid, rungs, why=None: got.append((sid, rungs)) or True
-    try:
-        ladder.escalate(s, CHAT, run=_Rec(), notify=_Rec())
-        assert got == [(s["id"], [{"slot": 2, "label": "Account 2 (55% left)"}])]
     finally:
         limits.offer = saved
         restore()

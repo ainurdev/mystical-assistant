@@ -25,21 +25,12 @@ def _poll(qs):
     return box["obj"]
 
 
-def test_nobody_is_watching_until_an_alerting_page_polls():
-    assert _poll({})["watched"] is False
-
-
-def test_an_alerting_page_marks_it_watched_and_plain_polls_do_not():
+def test_an_alerting_page_marks_it_watched_until_it_stops_polling(monkeypatch):
+    assert _poll({})["watched"] is False, "nobody is watching until an alerting page polls"
+    assert _poll({})["jobs"] == [], "the snapshot itself passes through"
     assert _poll({"alerts": ["1"]})["watched"] is True
     # The trays poll without the flag: they read the mark, they never refresh it.
     assert _poll({})["watched"] is True
     assert _poll({"alerts": ["0"]})["watched"] is True
-
-
-def test_the_mark_lapses_once_the_page_stops_polling(monkeypatch):
     monkeypatch.setattr(dash, "_alerts_at", time.monotonic() - dash._WATCH_S - 1)
     assert _poll({})["watched"] is False
-
-
-def test_the_snapshot_itself_passes_through():
-    assert _poll({})["jobs"] == []

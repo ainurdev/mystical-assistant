@@ -55,49 +55,47 @@ def finish(world, i=-1):
         time.sleep(0.02)
 
 
-@pytest.mark.parametrize("change,word", [
-    ({"name": " "}, "name"), ({"prompt": ""}, "should do"), ({"project": ""}, "project"), ({"project": "../.."}, "project"), ({"project": "/nope"}, "project"),
-    ({"trigger": {"kind": "soon"}}, "when"), ({"trigger": timer(every=0)}, "1 minute"), ({"trigger": timer(check={"kind": "command"})}, "command"),
-    ({"trigger": timer(check={"kind": "script"})}, "script"), ({"trigger": timer(check={"kind": "script", "script": "/etc/x.sh"})}, "outside"),
-    ({"trigger": {"kind": "daily", "count": 0}}, "48"), ({"trigger": {"kind": "daily", "count": 2, "start": "18:00", "end": "09:00"}}, "after"),
-    ({"trigger": {"kind": "daily", "count": 1, "start": "25:00"}}, "time like"),
-    ({"trigger": {"kind": "once"}}, "date and time"), ({"trigger": {"kind": "once", "at": "soon"}}, "isn't a date"),
-    ({"trigger": {"kind": "once", "at": "2030-02-30T09:00"}}, "isn't a date"), ({"trigger": {"kind": "once", "at": "2020-01-01T09:00"}}, "gone by"),
-    ({"trigger": {"kind": "path", "paths": []}}, "watch"), ({"trigger": {"kind": "path", "paths": ["/etc"]}}, "outside"),
-    ({"trigger": {"kind": "telegram", "command": "two words"}}, "one word"), ({"trigger": {"kind": "telegram", "command": "new"}}, "already"),
-])
-def test_refusals_say_what_to_change(world, change, word):
-    with pytest.raises(au.Refused, match=word):
-        make(**change)
-
-
-def test_a_telegram_command_is_only_used_once(world):
+def test_refusals_say_what_to_change(world):
+    """Each refusal names what to change: one case per check save makes."""
+    for change, word in [
+        ({"name": " "}, "name"), ({"prompt": ""}, "should do"), ({"project": ""}, "project"),
+        ({"project": "../.."}, "project"), ({"project": "/nope"}, "project"),
+        ({"trigger": {"kind": "soon"}}, "when"), ({"trigger": timer(every=0)}, "1 minute"),
+        ({"trigger": timer(check={"kind": "command"})}, "command"), ({"trigger": timer(check={"kind": "script"})}, "script"),
+        ({"trigger": timer(check={"kind": "script", "script": "/etc/x.sh"})}, "outside"),
+        ({"trigger": {"kind": "daily", "count": 0}}, "48"),
+        ({"trigger": {"kind": "daily", "count": 2, "start": "18:00", "end": "09:00"}}, "after"),
+        ({"trigger": {"kind": "daily", "count": 1, "start": "25:00"}}, "time like"),
+        ({"trigger": {"kind": "once"}}, "date and time"), ({"trigger": {"kind": "once", "at": "soon"}}, "isn't a date"),
+        ({"trigger": {"kind": "once", "at": "2030-02-30T09:00"}}, "isn't a date"),
+        ({"trigger": {"kind": "once", "at": "2020-01-01T09:00"}}, "gone by"),
+        ({"trigger": {"kind": "path", "paths": []}}, "watch"), ({"trigger": {"kind": "path", "paths": ["/etc"]}}, "outside"),
+        ({"trigger": {"kind": "telegram", "command": "two words"}}, "one word"),
+        ({"trigger": {"kind": "telegram", "command": "new"}}, "already"),
+    ]:
+        with pytest.raises(au.Refused, match=word):
+            make(**change)
+    # A telegram command is only used once.
     make(trigger={"kind": "telegram", "command": "standup"})
     with pytest.raises(au.Refused, match="already uses"):
         make(trigger={"kind": "telegram", "command": "/standup"})
-
-
-def test_slots_are_spaced_through_the_day():
-    assert au.slots({"start": "09:00", "end": "18:00", "count": 4}) == [540, 720, 900, 1080]
-    assert au.slots({"start": "09:00", "end": "18:00", "count": 1}) == [540]
 
 
 def _at(h, m=0):
     return au._local_day_start(time.time()) + h * 3600 + m * 60
 
 
-def test_a_slot_is_due_once_and_a_sleep_catches_up_once():
+def test_slots_are_spaced_through_the_day_and_due_once():
+    assert au.slots({"start": "09:00", "end": "18:00", "count": 4}) == [540, 720, 900, 1080]
+    assert au.slots({"start": "09:00", "end": "18:00", "count": 1}) == [540]
     t = {"start": "09:00", "end": "18:00", "count": 4}
     assert au.due_slot(t, _at(8), _at(8, 59)) is None
     assert au.due_slot(t, _at(8), _at(9, 1)) == _at(9)
     assert au.due_slot(t, _at(9, 1), _at(9, 2)) is None
-    assert au.due_slot(t, _at(8), _at(17)) == _at(15)         # three missed: only the newest
-
-
-def test_a_slot_missed_long_ago_doesnt_run():
+    assert au.due_slot(t, _at(8), _at(17)) == _at(15)         # a sleep catches up once: only the newest
+    # One missed long ago doesn't run.
     t = {"start": "01:00", "end": "01:00", "count": 1}
-    now = _at(23)
-    assert au.due_slot(t, now - 86400 * 3, now) is None
+    assert au.due_slot(t, _at(23) - 86400 * 3, _at(23)) is None
 
 
 def test_timer_without_a_check_fires_and_waits_for_its_next_turn(world):
@@ -116,12 +114,13 @@ def test_timer_without_a_check_fires_and_waits_for_its_next_turn(world):
     finish(world)
 
 
-@pytest.mark.parametrize("command,go", [("exit 0", True), ("exit 1", False), ("echo false", False), ("echo true", True), ("echo hello", True), ("echo true; exit 2", False)])
-def test_what_a_check_says(world, command, go):
-    assert au.run_check({"project": "/shop", "trigger": timer(check={"kind": "command", "command": command})})["go"] is go
+def test_what_a_check_says(world):
+    for command, go in [("exit 0", True), ("exit 1", False), ("echo false", False), ("echo true", True),
+                        ("echo hello", True), ("echo true; exit 2", False)]:
+        assert au.run_check({"project": "/shop", "trigger": timer(check={"kind": "command", "command": command})})["go"] is go, command
 
 
-def test_a_script_runs_from_the_project_and_its_words_reach_the_agent(world):
+def test_a_script_runs_from_the_project_and_its_words_reach_the_agent_or_it_waits(world):
     path = os.path.join(world["proj"], "check.sh")
     open(path, "w").write("#!/bin/sh\npwd\n")
     os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
@@ -131,13 +130,11 @@ def test_a_script_runs_from_the_project_and_its_words_reach_the_agent(world):
     au._check_then_fire(a)
     assert "The check printed:" in world["runs"][0]["prompt"]
     finish(world)
-
-
-def test_a_script_not_written_yet_waits_and_says_so(world):
-    a = make(trigger=timer(check={"kind": "script", "script": "later.sh"}))
-    assert au.run_check(a)["broken"]
-    au._check_then_fire(a)
-    assert not world["runs"] and "isn't at later.sh" in au._load()[0]["note"]
+    # A script not written yet waits and says so.
+    b = make(name="Later", trigger=timer(check={"kind": "script", "script": "later.sh"}))
+    assert au.run_check(b)["broken"]
+    au._check_then_fire(b)
+    assert len(world["runs"]) == 1 and "isn't at later.sh" in row(b)["note"]
 
 
 def test_a_new_chat_each_run_or_one_that_continues(world):
@@ -155,12 +152,17 @@ def test_a_new_chat_each_run_or_one_that_continues(world):
     assert s3 == s4
 
 
-def test_its_permission_mode_goes_on_the_run(world):
-    a = make(mode="plan")
+def test_its_permission_mode_and_model_go_on_the_run(world):
+    a = make(mode="plan", model="haiku")
     au.fire(a, "x")
-    assert world["runs"][0]["permission_mode"] == "plan"
+    assert world["runs"][0]["permission_mode"] == "plan" and world["runs"][0]["model"] == "haiku"
     finish(world)
     assert make(mode="anything")["mode"] == "acceptEdits"
+    with pytest.raises(au.Refused, match="model"):
+        make(model="gpt-9")
+    au.fire(make(name="Plain"), "x")
+    assert world["runs"][1]["model"] is None
+    finish(world)
 
 
 def test_a_path_listener_sees_changes_settle_once_and_not_its_own(world):
@@ -185,7 +187,7 @@ def test_a_path_listener_sees_changes_settle_once_and_not_its_own(world):
     assert len(world["runs"]) == 1 and a["enabled"]
 
 
-def test_a_noisy_folder_is_capped_per_hour(world):
+def test_a_noisy_folder_is_capped_per_hour_and_junk_isnt_watched(world):
     os.makedirs(os.path.join(world["proj"], "src"))
     a = make(trigger={"kind": "path", "paths": ["src"]})
     rows = au._load()
@@ -195,9 +197,7 @@ def test_a_noisy_folder_is_capped_per_hour(world):
     au._mem[a["id"]] = {"snapshot": {}, "changed": ["x"], "quiet": now - 60, "polled": 0}
     au._tick_path(au._load()[0], now)
     assert not world["runs"] and "Held" in au._load()[0]["note"]
-
-
-def test_junk_folders_arent_watched(world):
+    # Junk folders aren't watched.
     os.makedirs(os.path.join(world["proj"], "node_modules", "x"))
     open(os.path.join(world["proj"], "node_modules", "x", "a.js"), "w").write("x")
     open(os.path.join(world["proj"], "b.js"), "w").write("x")
@@ -220,7 +220,7 @@ def test_only_the_owner_can_fire_or_change_one(world):
     assert multi_api.get("automations", {}, 999999)[1] == 403
 
 
-def test_off_stays_off_and_on_starts_from_now(world):
+def test_off_stays_off_and_on_starts_from_now_and_the_switch_stops_all(world):
     a = make(enabled=False)
     au.tick(time.time() + 9999)
     assert not world["runs"]
@@ -228,10 +228,7 @@ def test_off_stays_off_and_on_starts_from_now(world):
     assert got["enabled"] and got["last_check"] > time.time() - 5
     make_cmd = make(enabled=False, trigger={"kind": "telegram", "command": "off_one"})
     assert "switched off" in au.on_command(config.DASH_CHAT_ID, "/off_one") and make_cmd["id"]
-
-
-def test_nothing_runs_with_the_switch_off(world):
-    make()
+    # Nothing runs with the experimental switch off.
     experimental.set_enabled(False)
     au.tick(time.time() + 9999)
     assert not world["runs"] and multi_api.post("automations/save", {}, config.DASH_CHAT_ID)[1] == 409
@@ -296,23 +293,21 @@ def test_once_waits_runs_one_time_then_switches_itself_off_keeping_its_history(w
     assert len(runs) == 1 and runs[0]["status"] == "done"
 
 
-def test_once_asleep_at_its_time_runs_on_waking_within_the_catch_up(world, clock):
+def test_once_asleep_at_its_time_runs_on_waking_only_within_the_catch_up(world, clock):
     a, due = once()
+    b, due_b = once(hours=14, name="Later")                  # not yet due when the first catches up
     au.tick(due + au.CATCH_UP_S)                              # the last moment that still counts
     assert len(world["runs"]) == 1 and not row(a)["enabled"]
     finish(world)
     au.tick(due + au.CATCH_UP_S + 5)
     assert len(world["runs"]) == 1
-
-
-def test_once_asleep_past_the_catch_up_doesnt_run_and_says_why(world, clock):
-    a, due = once()
-    clock(due + au.CATCH_UP_S + 1)
+    # Past the catch-up it doesn't run, and says why.
+    clock(due_b + au.CATCH_UP_S + 1)
     au.tick()
-    got = row(a)
-    assert not world["runs"] and not got["enabled"] and "didn't run" in got["note"] and "12 hours" in got["note"]
+    got = row(b)
+    assert len(world["runs"]) == 1 and not got["enabled"] and "didn't run" in got["note"] and "12 hours" in got["note"]
     au.tick()
-    assert not world["runs"]
+    assert len(world["runs"]) == 1
 
 
 def test_once_run_now_doesnt_use_up_the_scheduled_run(world, clock):
@@ -362,7 +357,15 @@ def test_once_turned_back_on_after_firing_stays_off_until_given_a_later_time(wor
     finish(world)
 
 
-def test_once_whose_time_went_by_while_off_doesnt_run_when_turned_on(world, clock):
+def test_once_switched_off_stays_off_and_doesnt_run_once_its_time_went_by(world, clock):
+    # Switched off by you, it stays off when only rescheduled.
+    b, due_b = once(name="Other")
+    au.toggle(b["id"], False)
+    got = make(id=b["id"], trigger={"kind": "once", "at": stamp(due_b + 7200)})
+    assert not got["enabled"]
+    assert au.toggle(b["id"], True)["next_at"] == au.once_at(got["trigger"])
+    au.toggle(b["id"], False)
+    # One whose time went by while off doesn't run when turned on.
     a, due = once()
     au.toggle(a["id"], False)
     clock(due + 60)
@@ -370,14 +373,6 @@ def test_once_whose_time_went_by_while_off_doesnt_run_when_turned_on(world, cloc
     got = au.toggle(a["id"], True)
     au.tick()
     assert not world["runs"] and not got["enabled"] and "gone by" in got["note"]
-
-
-def test_once_switched_off_by_you_stays_off_when_only_rescheduled(world, clock):
-    a, due = once()
-    au.toggle(a["id"], False)
-    got = make(id=a["id"], trigger={"kind": "once", "at": stamp(due + 7200)})
-    assert not got["enabled"]
-    assert au.toggle(a["id"], True)["next_at"] == au.once_at(got["trigger"])
 
 
 def test_once_can_be_edited_after_it_ran_without_running_again(world, clock):
@@ -393,6 +388,10 @@ def test_once_can_be_edited_after_it_ran_without_running_again(world, clock):
     with pytest.raises(au.Refused, match="gone by"):
         make(id=a["id"], trigger={"kind": "once", "at": stamp(due - 3600)})
     assert row(a)["trigger"] == same
+    # Turned into a timer, a finished once is a clean timer.
+    got = make(id=a["id"], trigger=timer())
+    assert "spent" not in got and not got["enabled"]
+    assert au.toggle(a["id"], True)["enabled"]
 
 
 def test_once_that_couldnt_start_says_so_and_isnt_retried(world, clock, monkeypatch):
@@ -418,16 +417,6 @@ def test_once_is_local_time(monkeypatch):
     finally:
         monkeypatch.undo()
         time.tzset()
-
-
-def test_a_finished_once_turned_into_a_timer_is_a_clean_timer(world, clock):
-    a, due = once()
-    clock(due)
-    au.tick()
-    finish(world)
-    got = make(id=a["id"], trigger=timer())
-    assert "spent" not in got and not got["enabled"]
-    assert au.toggle(a["id"], True)["enabled"]
 
 
 # --- The pane's data: weekdays, what's coming, what each run said and used -------------------
@@ -459,18 +448,6 @@ def test_the_mini_apps_save_keeps_the_weekdays_and_model_it_doesnt_know(world):
     assert again["trigger"]["days"] == [0, 1] and again["model"] == "haiku"
     cleared = au.save({"id": a["id"], "name": "W", "prompt": "p", "project": "/shop", "model": "", "trigger": {"kind": "daily", "count": 1, "start": "09:00", "days": []}})
     assert "days" not in cleared["trigger"] and cleared["model"] == ""
-
-
-def test_a_model_has_to_be_one_it_can_run_and_goes_on_the_run(world):
-    with pytest.raises(au.Refused, match="model"):
-        make(model="gpt-9")
-    a = make(model="haiku")
-    au.fire(a, "x")
-    assert world["runs"][0]["model"] == "haiku"
-    finish(world)
-    au.fire(make(), "x")
-    assert world["runs"][1]["model"] is None
-    finish(world)
 
 
 def test_upcoming_lists_the_next_days_runs_from_the_trigger(world):
@@ -506,10 +483,8 @@ def test_a_run_keeps_what_it_said_what_it_used_and_that_it_asked(world):
     finish(world)
     run = au._load()[0]["runs"][-1]
     assert run["said"] == "All good." and run["tokens"] == 1120 and run["asked"] is True and run["status"] == "done"
-
-
-def test_a_run_that_reported_no_usage_has_no_tokens_rather_than_zero(world):
-    au.fire(make(), "x")
+    # A run that reported no usage has no tokens rather than zero.
+    au.fire(au._load()[0], "x")
     finish(world)
     assert "tokens" not in au._load()[0]["runs"][-1]
 
@@ -522,16 +497,13 @@ def test_an_edit_while_it_runs_doesnt_let_a_second_run_start(world):
     finish(world)
 
 
-def test_preview_says_the_next_three_times_of_a_draft(world):
+def test_preview_and_try_a_draft_without_saving_it(world):
     got, code = au.api("automations/preview", {"trigger": timer(every=60)}, config.DASH_CHAT_ID)
     assert code == 200 and len(got["next"]) == 3 and got["next"][1] - got["next"][0] == 3600
     got, code = au.api("automations/preview", {"project": "/shop", "trigger": {"kind": "telegram", "command": "zzz"}}, config.DASH_CHAT_ID)
     assert code == 200 and got["next"] == []
     got, code = au.api("automations/preview", {"trigger": {"kind": "daily", "count": 0}}, config.DASH_CHAT_ID)
     assert code == 400
-
-
-def test_try_runs_a_draft_once_without_saving_it(world):
     got, code = au.api("automations/try", {"name": "Draft", "prompt": "Do it", "project": "/shop", "trigger": timer(), "chat": "same"}, config.DASH_CHAT_ID)
     assert code == 200 and got["session_id"] and au._load() == []
     assert "Do it" in world["runs"][0]["prompt"]

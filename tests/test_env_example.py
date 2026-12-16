@@ -12,15 +12,12 @@ def _example_keys():
     return [m.group(1) for m in re.finditer(r'^([A-Z_]+)=', text, re.M)]
 
 
-def test_every_example_var_is_read_by_config():
+def test_every_example_var_is_read_by_config_and_the_required_trio_is_there():
     cfg = (ROOT / "bridge" / "config.py").read_text()
-    for key in _example_keys():
+    keys = _example_keys()
+    for key in keys:
         assert f'"{key}"' in cfg, f'{key} in .env.example but not read by config.py'
-
-
-def test_required_vars_present():
-    keys = set(_example_keys())
-    assert {"TELEGRAM_BOT_TOKEN", "BASE_PATH", "ALLOWED_CHAT_IDS"} <= keys
+    assert {"TELEGRAM_BOT_TOKEN", "BASE_PATH", "ALLOWED_CHAT_IDS"} <= set(keys)
 
 
 if __name__ == "__main__":

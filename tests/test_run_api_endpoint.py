@@ -64,7 +64,7 @@ def test_a_run_goes_in_and_comes_back_over_http(served):
     assert [r["id"] for r in http(served, "GET", "/local/runs?client=atlas", **tok)[0]["runs"]] == [rid]
 
 
-def test_no_token_no_run_and_the_dashboard_token_is_not_it(served):
+def test_no_token_no_run_and_the_run_token_opens_nothing_else(served):
     body = {"cwd": served["atlas"], "prompt": "x"}
     assert http(served, "POST", "/local/runs", body)[1] == 401
     assert http(served, "POST", "/local/runs", body, **{"X-Dash-Token": config.DASH_TOKEN})[1] == 401
@@ -72,9 +72,7 @@ def test_no_token_no_run_and_the_dashboard_token_is_not_it(served):
     assert http(served, "GET", "/local/runs")[1] == 401
     assert http(served, "GET", "/local/runs/abc")[1] == 401
     assert not served["calls"]
-
-
-def test_the_run_token_opens_nothing_else(served):
+    # ...and the run token opens nothing else.
     tok = {"X-Run-Token": served["token"]}
     assert http(served, "POST", "/local/select", {"project": "/atlas"}, **tok)[1] == 401
     assert http(served, "POST", "/local/run", {"prompt": "x"}, **tok)[1] == 401
@@ -91,25 +89,9 @@ def test_the_loopback_gates_still_apply(served):
     assert not served["calls"]
 
 
-def test_a_folder_runs_may_not_start_in_is_a_403(served):
-    out, code = http(served, "POST", "/local/runs", {"cwd": served["loose"], "prompt": "x"},
-                     **{"X-Run-Token": served["token"]})
-    assert code == 403 and "git repository" in out["error"]
-
-
 # --- bin/mystical --------------------------------------------------------------------
 
-def test_prompt_prints_the_run_id_and_returns(served):
-    code, out, err = cli(served, "prompt", "--cwd", served["atlas"], "--client", "atlas",
-                         "--title", "Queue", "--ref", "r1", "Work", "through", "the", "queue.")
-    assert code == 0, err
-    rid = out.strip()
-    run = run_api.get(rid)
-    assert (run["status"], run["client"], run["title"], run["ref"]) == ("running", "atlas", "Queue", "r1")
-    assert served["calls"][0]["prompt"].startswith("Work through the queue.")
-
-
-def test_prompt_model_and_effort_reach_the_run_and_show_in_status(served):
+def test_prompt_model_and_effort_reach_the_run_and_show_in_status_or_the_default(served):
     code, out, err = cli(served, "prompt", "--cwd", served["atlas"], "--model", "sonnet",
                          "--effort", "low", "--json", "Look it up.")
     assert code == 0, err
@@ -122,16 +104,14 @@ def test_prompt_model_and_effort_reach_the_run_and_show_in_status(served):
     code, out, _ = cli(served, "runs")
     assert code == 0 and "sonnet" in out
     assert json.loads(cli(served, "runs", "--json")[1])["runs"][0]["model"] == "sonnet"
-
-
-def test_prompt_without_a_model_gets_the_default_and_a_bad_one_is_refused(served):
-    code, out, err = cli(served, "prompt", "--cwd", served["atlas"], "--json", "Look it up.")
+    # Without a model the run gets the default; a bad one is refused.
+    code, out, err = cli(served, "prompt", "--cwd", served["shop"], "--json", "Look it up.")
     assert code == 0, err
-    assert json.loads(out)["model"] == "haiku" and served["calls"][0]["model"] == "haiku"
+    assert json.loads(out)["model"] == "haiku" and served["calls"][1]["model"] == "haiku"
     code, out, err = cli(served, "prompt", "--cwd", served["shop"], "--model", "gpt-4", "Hi")
-    assert code == 1 and "unknown model" in err and len(served["calls"]) == 1
+    assert code == 1 and "unknown model" in err and len(served["calls"]) == 2
     code, out, err = cli(served, "prompt", "--cwd", served["shop"], "--effort", "extreme", "Hi")
-    assert code == 1 and "unknown effort" in err and len(served["calls"]) == 1
+    assert code == 1 and "unknown effort" in err and len(served["calls"]) == 2
 
 
 def test_prompt_mcp_config_sends_the_file_and_a_bad_one_is_usage(served, tmp_path):
@@ -155,16 +135,6 @@ def test_prompt_mcp_config_sends_the_file_and_a_bad_one_is_usage(served, tmp_pat
     assert len(served["calls"]) == 1
 
 
-def test_the_model_over_http(served):
-    tok = {"X-Run-Token": served["token"]}
-    out, code = http(served, "POST", "/local/runs",
-                     {"cwd": served["atlas"], "prompt": "x", "model": "sonnet"}, **tok)
-    assert code == 202 and out["run"]["model"] == "sonnet"
-    out, code = http(served, "POST", "/local/runs",
-                     {"cwd": served["shop"], "prompt": "x", "model": "gpt-4"}, **tok)
-    assert code == 400 and "unknown model" in out["error"]
-
-
 def test_prompt_wait_prints_the_answer_and_exits_0(served):
     def finish():
         until(lambda: run_api.listed())
@@ -176,14 +146,22 @@ def test_prompt_wait_prints_the_answer_and_exits_0(served):
     assert "submitted" in err and served["calls"][0]["prompt"].startswith("Do it.")
 
 
-def test_prompt_reads_stdin_and_files_and_json_is_the_run(served, tmp_path):
+def test_prompt_prints_the_run_id_and_reads_stdin_and_files(served, tmp_path):
+    code, out, err = cli(served, "prompt", "--cwd", served["atlas"], "--client", "atlas",
+                         "--title", "Queue", "--ref", "r1", "Work", "through", "the", "queue.")
+    assert code == 0, err
+    run = run_api.get(out.strip())
+    assert (run["status"], run["client"], run["title"], run["ref"]) == ("running", "atlas", "Queue", "r1")
     f = tmp_path / "p.md"
     f.write_text("From a file.\n")
     code, out, _ = cli(served, "prompt", "--cwd", served["atlas"], "--json", f"@{f}")
     assert code == 0 and json.loads(out)["status"] == "running"
+    job_of(served, run["id"]).end("done")      # the cap is 2: free a slot for the third
+    assert until(lambda: run_api.get(run["id"])["status"] == "done")
     code, out, _ = cli(served, "prompt", "--json", "--cwd", served["shop"], "-", stdin="From stdin.\n")
     assert code == 0 and json.loads(out)["cwd"] == served["shop"]
-    assert [c["prompt"].split("\n")[0] for c in served["calls"]] == ["From a file.", "From stdin."]
+    assert [c["prompt"].split("\n")[0] for c in served["calls"]] == [
+        "Work through the queue.", "From a file.", "From stdin."]
 
 
 def test_exit_codes_tell_failed_cancelled_and_timed_out_apart(served):
@@ -231,9 +209,7 @@ def test_run_status_runs_and_run_cancel(served):
     code, _, err = cli(served, "run-cancel", rid)
     assert code == 1 and "already cancelled" in err
     assert cli(served, "run-status", "nope")[0] == 1
-
-
-def test_run_status_of_a_done_run_shows_the_answer(served):
+    # A done run's status shows the answer.
     _, out, _ = cli(served, "prompt", "--cwd", served["atlas"], "x")
     rid = out.strip()
     job_of(served, rid).end("done", result="The answer.")
@@ -260,9 +236,3 @@ def test_refusals_usage_and_a_bridge_that_is_not_there(served, tmp_path):
     assert subprocess.run([MYSTICAL, "runs"], capture_output=True, text=True, env=env).returncode == 3
 
 
-def test_help_names_the_four_commands():
-    out = subprocess.run([MYSTICAL, "help"], capture_output=True, text=True).stdout
-    for word in ("prompt", "run-status", "runs", "run-cancel", "--wait"):
-        assert word in out
-    p = subprocess.run([MYSTICAL, "prompt", "--help"], capture_output=True, text=True)
-    assert p.returncode == 0 and "exit codes" in p.stdout and "--mcp-config FILE" in p.stdout

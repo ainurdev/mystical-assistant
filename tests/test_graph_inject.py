@@ -22,22 +22,11 @@ def test_appended_prompt_has_no_graph_pack(monkeypatch):
         prompt = _sysprompt(runner._base_cmd("hi", 555, stream=bool(kw), **kw))
         assert "# Project map" not in prompt
         assert "# Nightly digest" in prompt
-
-
-def test_skip_pack_skips_graph_too(monkeypatch):
-    monkeypatch.setattr(runner, "_graph_pack_for", lambda *a: "# Project map\nX")
     cmd = runner._base_cmd("hi", 555, stream=False, skip_pack=True)
     assert "# Project map" not in _sysprompt(cmd)
 
 
-def test_graph_pack_for_swallows_errors(monkeypatch):
-    from bridge import graphmap
-    monkeypatch.setattr(graphmap, "graph_pack",
-                        lambda _cwd: (_ for _ in ()).throw(RuntimeError("boom")))
-    assert runner._graph_pack_for(555, "/tmp") == ""
-
-
-def test_refresh_after_turn_helper(monkeypatch):
+def test_refresh_after_turn_and_the_graph_pack_swallow_errors(monkeypatch):
     from bridge import graphmap
     calls = []
     monkeypatch.setattr(graphmap, "refresh_async", lambda cwd: calls.append(cwd))
@@ -46,11 +35,12 @@ def test_refresh_after_turn_helper(monkeypatch):
     assert calls == ["/proj"]
     runner._graph_refresh_after_turn(555, "/explicit")
     assert calls == ["/proj", "/explicit"]
-
-
-def test_refresh_after_turn_swallows_errors(monkeypatch):
-    from bridge import graphmap
+    # Neither swallows less than every error.
     monkeypatch.setattr(graphmap, "refresh_async",
                         lambda _cwd: (_ for _ in ()).throw(RuntimeError("x")))
-    monkeypatch.setattr(runner.state, "project_dir", lambda _c: "/proj")
     runner._graph_refresh_after_turn(555, None)   # must not raise
+    monkeypatch.setattr(graphmap, "graph_pack",
+                        lambda _cwd: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert runner._graph_pack_for(555, "/tmp") == ""
+
+

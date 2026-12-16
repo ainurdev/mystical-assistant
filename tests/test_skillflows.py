@@ -51,7 +51,7 @@ def _skill(root, name, text):
     (root / name / "SKILL.md").write_text(text, encoding="utf-8")
 
 
-def test_parse_reads_the_block():
+def test_parse_reads_the_block_and_skips_a_bad_one():
     fl = skillflows.parse(SKILL, "system-design-flow")
     assert fl["id"] == "system" and fl["label"] == "SYSTEM" and fl["icon"] == "network"
     assert fl["about"] == "grill, options, architecture, plan, build"
@@ -59,20 +59,17 @@ def test_parse_reads_the_block():
         ("grill", True), ("options", False), ("architecture", True), ("build", False)]
     assert fl["steps"][1]["does"] == "three different shapes"
     assert fl["run"]["effort"] == "max"
-
-
-@pytest.mark.parametrize("bad", [
-    "---\nname: x\n---\n",                                              # no block
-    "---\nmystical-flow:\n  label: SYSTEM\n---\n",                       # no steps
-    "---\nmystical-flow:\n  label: system design\n  steps:\n    - a\n---\n",   # label
-    "---\nmystical-flow:\n  label: X\n  steps:\n    - a\n    - a\n---\n",       # a step twice
-])
-def test_parse_skips_what_does_not_hold_up(bad):
-    assert skillflows.parse(bad, "x") is None
+    # What does not hold up is skipped.
+    for bad in ("---\nname: x\n---\n",                                              # no block
+                "---\nmystical-flow:\n  label: SYSTEM\n---\n",                       # no steps
+                "---\nmystical-flow:\n  label: system design\n  steps:\n    - a\n---\n",   # label
+                "---\nmystical-flow:\n  label: X\n  steps:\n    - a\n    - a\n---\n"):     # a step twice
+        assert skillflows.parse(bad, "x") is None, bad
 
 
 def test_listed_beside_the_six_with_their_settings(_iso):
-    _skill(_iso, "system-design-flow", SKILL)
+    assert [f["id"] for f in flowsettings.state()["flows"]] == list(flowsettings.FLOWS)
+    _skill(_iso, "system-design-flow", SKILL)            # a new skill shows without a restart
     _skill(_iso, "imposter", SKILL.replace("label: SYSTEM", "label: DESIGN"))   # a built-in's id: skipped
     st = flowsettings.state()
     assert [f["id"] for f in st["flows"]] == [*flowsettings.FLOWS, "system"]
@@ -128,8 +125,3 @@ def test_start_flow_sends_the_skill_with_the_settings(_iso, monkeypatch):
     assert paths.start_flow(sid, "system", "you", "x") == "x"
 
 
-def test_a_new_skill_shows_without_a_restart(_iso):
-    assert [f["id"] for f in flowsettings.state()["flows"]] == list(flowsettings.FLOWS)
-    _skill(_iso, "system-design-flow", SKILL)
-    assert flowsettings.state()["flows"][-1]["id"] == "system"
-    assert flowsettings.flow_on("system")

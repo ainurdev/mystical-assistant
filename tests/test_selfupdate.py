@@ -3,6 +3,7 @@ Run: python tests/test_selfupdate.py"""
 
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,21 +25,36 @@ def _run(cwd, *args):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+_TEMPLATE = []
+
+
 def _clone_with_upstream():
-    """(origin, clone) — a bare-less origin repo with one commit, plus a clone."""
-    origin = tempfile.mkdtemp()
-    subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
-    _run(origin, "config", "user.email", "t@example.com")
-    _run(origin, "config", "user.name", "Tester")
-    _run(origin, "config", "commit.gpgsign", "false")
-    with open(os.path.join(origin, "a.txt"), "w") as f:
-        f.write("one\n")
-    _run(origin, "add", "-A")
-    _run(origin, "commit", "-qm", "init")
-    clone = os.path.join(tempfile.mkdtemp(), "clone")
-    subprocess.run(["git", "clone", "-q", origin, clone], check=True)
-    _run(clone, "config", "user.email", "t@example.com")
-    _run(clone, "config", "user.name", "Tester")
+    """(origin, clone): a bare-less origin repo with one commit, plus a clone.
+    Built once per worker and copied per test; the copy's origin URL is pointed
+    at its own origin copy."""
+    if not _TEMPLATE:
+        root = tempfile.mkdtemp()
+        origin = os.path.join(root, "origin")
+        subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
+        _run(origin, "config", "user.email", "t@example.com")
+        _run(origin, "config", "user.name", "Tester")
+        _run(origin, "config", "commit.gpgsign", "false")
+        with open(os.path.join(origin, "a.txt"), "w") as f:
+            f.write("one\n")
+        _run(origin, "add", "-A")
+        _run(origin, "commit", "-qm", "init")
+        clone = os.path.join(root, "clone")
+        subprocess.run(["git", "clone", "-q", origin, clone], check=True)
+        _run(clone, "config", "user.email", "t@example.com")
+        _run(clone, "config", "user.name", "Tester")
+        _TEMPLATE.append(root)
+    dst = tempfile.mkdtemp()
+    origin, clone = os.path.join(dst, "origin"), os.path.join(dst, "clone")
+    shutil.copytree(os.path.join(_TEMPLATE[0], "origin"), origin, symlinks=True)
+    shutil.copytree(os.path.join(_TEMPLATE[0], "clone"), clone, symlinks=True)
+    _run(clone, "remote", "set-url", "origin", origin)
+    _run(origin, "update-index", "-q", "--refresh")
+    _run(clone, "update-index", "-q", "--refresh")
     return origin, clone
 
 
@@ -49,15 +65,11 @@ def _commit(origin, text, msg):
     _run(origin, "commit", "-qm", msg)
 
 
-def test_up_to_date_has_no_incoming():
-    _origin, clone = _clone_with_upstream()
-    assert g.fetch(clone)[0] is True
-    assert g.status(clone)["behind"] == 0
-    assert g.incoming(clone) == []
-
-
 def test_incoming_lists_new_commits_and_pull_applies_them():
     origin, clone = _clone_with_upstream()
+    assert g.fetch(clone)[0] is True                    # up to date: nothing incoming
+    assert g.status(clone)["behind"] == 0
+    assert g.incoming(clone) == []
     _commit(origin, "two\n", "feat: second")
     _commit(origin, "three\n", "fix: third")
     assert g.fetch(clone)[0] is True
@@ -106,7 +118,7 @@ def test_fetches_of_one_repo_take_turns():
     assert not os.path.exists(os.path.join(clone, ".git", "overlap"))   # both at once: "cannot lock ref"
 
 
-def test_publish_commits_local_work_and_pushes_it():
+def test_publish_commits_local_work_or_pushes_what_is_committed():
     origin, clone = _clone_with_upstream()
     _run(origin, "config", "receive.denyCurrentBranch", "ignore")  # origin isn't bare
     with open(os.path.join(clone, "b.txt"), "w") as f:
@@ -117,15 +129,10 @@ def test_publish_commits_local_work_and_pushes_it():
     assert ok is True, out
     after = selfupdate.check()
     assert after["dirty"] == 0 and after["ahead"] == 0 and after["behind"] == 0
-
-
-def test_publish_pushes_an_already_committed_branch():
-    origin, clone = _clone_with_upstream()
-    _run(origin, "config", "receive.denyCurrentBranch", "ignore")
+    # An already committed branch: nothing to commit, push only.
     _commit(clone, "committed\n", "feat: already committed")
-    selfupdate.REPO = clone
     assert selfupdate.check()["ahead"] == 1
-    ok, out = selfupdate.publish("")          # nothing to commit — push only
+    ok, out = selfupdate.publish("")
     assert ok is True, out
     assert selfupdate.check()["ahead"] == 0
 
@@ -159,21 +166,34 @@ def test_check_names_the_checkout_the_way_sessions_name_projects():
     assert selfupdate.check()["project"] == "/platform"
 
 
-def test_restart_endpoint_arms_a_restart():
-    """POST /local/restart re-execs the bridge and nothing else — no pull, no
-    build. Stubbed: the real one SIGINTs this process."""
-    called = []
-    saved = selfupdate.restart
-    selfupdate.restart = lambda *a, **k: called.append(True)
+def _post(path):
     h = dash.Handler.__new__(dash.Handler)
     box = {}
     h._json = lambda obj, code=200: box.update(obj=obj, code=code)
+    h._post_api(path, {})
+    return box
+
+
+def test_the_restart_and_update_endpoints():
+    """POST /local/restart re-execs the bridge and nothing else: no pull, no
+    build. POST /local/claude/update doesn't install anything itself: it flags
+    the update and restarts, and the install runs once the bridge is down.
+    POST /local/update says whether the pull landed: the card words its FIX
+    WITH CLAUDE prompt from `pulled`, and a build that broke after a good pull
+    isn't a refused pull. Stubbed: the real restart SIGINTs this process."""
+    called = []
+    saved = selfupdate.restart, selfupdate.claude_update_requested, selfupdate.update
+    selfupdate.restart = lambda *a, **k: called.append(True)
+    selfupdate.update = lambda: (False, "pulled\n\ndashboard build failed:\nTS2307", True)
     try:
-        h._post_api("/local/restart", {})
+        assert _post("/local/restart") == {"code": 200, "obj": {"ok": True}}
+        assert called == [True]
+        assert _post("/local/claude/update") == {"code": 200, "obj": {"ok": True}}
+        assert called == [True, True] and selfupdate.claude_update_requested is True
+        assert _post("/local/update")["obj"] == {
+            "ok": False, "output": "pulled\n\ndashboard build failed:\nTS2307", "pulled": True}
     finally:
-        selfupdate.restart = saved
-    assert called == [True]
-    assert box["code"] == 200 and box["obj"] == {"ok": True}
+        selfupdate.restart, selfupdate.claude_update_requested, selfupdate.update = saved
 
 
 def test_update_rebuilds_both_uis_then_restarts():
@@ -202,21 +222,6 @@ def test_update_rebuilds_both_uis_then_restarts():
         selfupdate.git.pull, selfupdate._build, selfupdate.restart = saved
     assert ok is False and pulled is True and "Mini App build failed:\nboom" in out
     assert refused == (False, "refused", False) and built == [] and restarts == []
-
-
-def test_update_endpoint_says_whether_the_pull_landed():
-    """The card words its FIX WITH CLAUDE prompt from `pulled`: a build that broke
-    after a good pull isn't a refused pull."""
-    saved = selfupdate.update
-    selfupdate.update = lambda: (False, "pulled\n\ndashboard build failed:\nTS2307", True)
-    h = dash.Handler.__new__(dash.Handler)
-    box = {}
-    h._json = lambda obj, code=200: box.update(obj=obj, code=code)
-    try:
-        h._post_api("/local/update", {})
-    finally:
-        selfupdate.update = saved
-    assert box["obj"] == {"ok": False, "output": "pulled\n\ndashboard build failed:\nTS2307", "pulled": True}
 
 
 def _web(lock=True, seen=True):
@@ -269,40 +274,16 @@ def test_build_installs_first_when_a_pull_changed_the_lockfile():
         assert build() == [["install"], ["run", "build"]]
         os.remove(lock)                                     # no lockfile to install from
         assert build() == [["run", "build"]]
-    finally:
-        selfupdate.subprocess.run = saved
-
-
-def test_a_failed_install_builds_nothing_and_says_so():
-    web = _web(seen=False)
-    ran, run = _npm(1, "npm ERR! network ETIMEDOUT")
-    saved = selfupdate.subprocess.run
-    selfupdate.subprocess.run = run
-    try:
+        # A failed install builds nothing (not on a half-installed tree) and says so.
+        with open(lock, "w") as f:
+            f.write("{}")
+        ran, run = _npm(1, "npm ERR! network ETIMEDOUT")
+        selfupdate.subprocess.run = run
         ok, out = selfupdate._build("dashboard", web)
+        assert ok is False and out == "npm install failed:\nnpm ERR! network ETIMEDOUT"
+        assert ran == [["install"]]
     finally:
         selfupdate.subprocess.run = saved
-    assert ok is False and out == "npm install failed:\nnpm ERR! network ETIMEDOUT"
-    assert ran == [["install"]]                             # no build on a half-installed tree
-
-
-def test_claude_update_endpoint_arms_the_update_and_a_restart():
-    """POST /local/claude/update doesn't install anything itself: it flags the
-    update and restarts, and the install runs once the bridge is down."""
-    called = []
-    saved_restart, saved_flag = selfupdate.restart, selfupdate.claude_update_requested
-    selfupdate.restart = lambda *a, **k: called.append(True)
-    h = dash.Handler.__new__(dash.Handler)
-    box = {}
-    h._json = lambda obj, code=200: box.update(obj=obj, code=code)
-    try:
-        h._post_api("/local/claude/update", {})
-        assert selfupdate.claude_update_requested is True
-    finally:
-        selfupdate.restart = saved_restart
-        selfupdate.claude_update_requested = saved_flag
-    assert called == [True]
-    assert box["code"] == 200 and box["obj"] == {"ok": True}
 
 
 def test_claude_update_stops_live_claude_children_before_it_runs():
@@ -354,13 +335,6 @@ def test_a_second_restart_request_arms_nothing(monkeypatch):
     assert len(armed) == 1 and selfupdate.restart_requested
 
 
-def test_no_upstream_yields_nothing():
-    d = tempfile.mkdtemp()
-    subprocess.run(["git", "init", "-q", d], check=True)
-    assert g.incoming(d) == []
-    assert g.outgoing(d) == []
-
-
 def test_outgoing_lists_unpushed_commits_newest_first():
     """The SHIP panel lists what a push would send: the mirror of incoming().
     A clean tree with commits ahead used to list nothing (files only)."""
@@ -374,6 +348,10 @@ def test_outgoing_lists_unpushed_commits_newest_first():
     info = selfupdate.check()
     assert info["ahead"] == 2 and info["files"] == []
     assert [c["subject"] for c in info["outgoing"]] == ["fix: third", "feat: second"]
+    # No upstream yields nothing either way.
+    d = tempfile.mkdtemp()
+    subprocess.run(["git", "init", "-q", d], check=True)
+    assert g.incoming(d) == [] and g.outgoing(d) == []
 
 
 if __name__ == "__main__":

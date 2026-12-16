@@ -47,10 +47,7 @@ def test_a_flow_on_hold_waits_while_another_flow_starts_its_next_step(state_dir,
     assert paths.continue_after_turn(_job("f", "t1")) is True                   # the other flow's starts
     assert [(i["sid"], i["prompt"]) for i in queue.items] == [("f", "/mattpocock-skills:retro")]
     assert paths.get("b")["auto"] is False and paths.get("f")["auto"] is True
-
-
-def test_the_flow_chips_override_still_wins_over_the_flows_next(state_dir, router_only):
-    _set("build", "next", False)
+    # The flow chip's override still wins over the flow's NEXT.
     paths.set_path("s", "build", "new", "claude")
     paths.set_option("s", "nextstep", True)
     assert paths.get("s")["auto"] is True                                       # this session: AUTO
@@ -61,7 +58,10 @@ def test_the_flow_chips_override_still_wins_over_the_flows_next(state_dir, route
     assert paths.get("s")["auto"] is True                                       # back to BUILD's
 
 
-def test_the_review_after_merge_is_the_flows_tickets_and_review_step(state_dir, router_only):
+def test_the_flows_tickets_start_ticket_sessions_and_the_review_after_merge(state_dir, router_only, monkeypatch):
+    from bridge import tickets
+    calls = []
+    monkeypatch.setattr(tickets, "start_build", lambda sid: calls.append(sid) or "")
     for fl in ("build", "refactor"):
         _set(fl, "tickets", True)
     _set("build", "step", True, step="review")
@@ -70,20 +70,12 @@ def test_the_review_after_merge_is_the_flows_tickets_and_review_step(state_dir, 
     paths.set_path("r", "refactor", "x", "claude")
     assert "review" in [st[0] for st in paths.stations("b")]   # REVIEW AFTER MERGE (off) is not read
     assert "review" not in [st[0] for st in paths.stations("r")]
-    _set("build", "tickets", False)
-    assert "review" not in [st[0] for st in paths.stations("b")]               # no set merges, so no review
-
-
-def test_a_build_step_starts_ticket_sessions_only_with_its_flows_tickets_on(state_dir, router_only, monkeypatch):
-    from bridge import tickets
-    calls = []
-    monkeypatch.setattr(tickets, "start_build", lambda sid: calls.append(sid) or "")
-    _set("build", "tickets", True)
     _set("refactor", "tickets", False)
-    for sid, path in (("b", "build"), ("r", "refactor")):
-        paths.set_path(sid, path, "x", "claude")
+    for sid in ("b", "r"):                                     # a build step starts ticket sessions
         assert paths._start(sid, "build") is (sid == "b")  # noqa: SLF001
     assert calls == ["b"]
+    _set("build", "tickets", False)
+    assert "review" not in [st[0] for st in paths.stations("b")]               # no set merges, so no review
 
 
 def _build(s):

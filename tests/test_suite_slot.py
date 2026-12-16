@@ -36,12 +36,20 @@ def test_a_second_suite_waits_for_the_first_and_says_what_it_waits_for(tmp_path)
     assert second.stderr.startswith("suite-slot: waiting for ") and str(tmp_path) in second.stderr
 
 
-def test_a_free_slot_runs_the_command_silently_and_keeps_its_exit_code(tmp_path):
+def test_a_free_slot_runs_the_command_silently_keeps_its_exit_code_and_frees_again(tmp_path):
     p = subprocess.run([TOOL, "sh", "-c", "echo ran; exit 3"], env=_env(tmp_path), capture_output=True, text=True,
                        timeout=30)
     assert (p.returncode, p.stdout, p.stderr) == (3, "ran\n", "")
     killed = subprocess.run([TOOL, "sh", "-c", "kill -9 $$"], env=_env(tmp_path), timeout=30)
     assert killed.returncode == 128 + signal.SIGKILL   # as a shell reports a command a signal killed
+    # A helper the suite leaves running does not keep the slot.
+    left = subprocess.run([TOOL, "sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!"], env=_env(tmp_path),
+                          capture_output=True, text=True, timeout=30)
+    try:
+        p = subprocess.run([TOOL, "true"], env=_env(tmp_path), capture_output=True, text=True, timeout=10)
+        assert (p.returncode, p.stderr) == (0, "")
+    finally:
+        os.kill(int(left.stdout), signal.SIGKILL)
 
 
 def test_a_suite_killed_mid_run_frees_the_slot(tmp_path):
@@ -55,11 +63,3 @@ def test_a_suite_killed_mid_run_frees_the_slot(tmp_path):
     assert (p.returncode, p.stderr) == (0, "")
 
 
-def test_a_helper_the_suite_leaves_running_does_not_keep_the_slot(tmp_path):
-    left = subprocess.run([TOOL, "sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!"], env=_env(tmp_path),
-                          capture_output=True, text=True, timeout=30)
-    try:
-        p = subprocess.run([TOOL, "true"], env=_env(tmp_path), capture_output=True, text=True, timeout=10)
-        assert (p.returncode, p.stderr) == (0, "")
-    finally:
-        os.kill(int(left.stdout), signal.SIGKILL)

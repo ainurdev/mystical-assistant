@@ -34,9 +34,7 @@ def test_refactor_starts_as_build(monkeypatch):
     fl = _post(monkeypatch, {"flow": "ask", "key": "on", "value": True})
     assert fl["refactor"]["run"] == fl["build"]["run"] == {
         "model": "claude-opus-5-5", "mode": "bypassPermissions", "effort": "max", "trim": "", "style": ""}
-
-
-def test_refactor_takes_builds_carried_preset(monkeypatch):
+    # ...and takes BUILD's carried preset.
     fl = _post(monkeypatch, {"presets": {"build": {"model": "claude-sonnet-5-5", "effort": "high"}}})
     assert fl["refactor"]["run"] == fl["build"]["run"]
     assert fl["refactor"]["run"]["model"] == "claude-sonnet-5-5"
@@ -58,9 +56,7 @@ def test_a_flows_style_is_saved_and_unset_follows_the_session(monkeypatch):
     assert fl["ask"]["run"]["style"] == "Explanatory"
     with pytest.raises(ValueError):
         flowsettings.change({"flow": "ask", "key": "style", "value": "two\nlines"})
-
-
-def test_a_run_saved_before_styles_reads_as_the_sessions(monkeypatch):
+    # A run saved before styles existed reads as the session's.
     import json
     _post(monkeypatch, {"flow": "fix", "key": "trim", "value": "lite"})
     with open(flowsettings._file()) as f:
@@ -72,3 +68,5 @@ def test_a_run_saved_before_styles_reads_as_the_sessions(monkeypatch):
     assert flowsettings.run("fix")["style"] == ""
     fl = _post(monkeypatch, {"flow": "ask", "key": "on", "value": True})
     assert fl["fix"]["run"]["style"] == "" and fl["fix"]["run"]["trim"] == "lite"
+
+

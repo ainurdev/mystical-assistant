@@ -30,39 +30,37 @@ def test_claude_and_kimi_rows_are_unchanged():
         assert _old_keys(agent_caps.caps(a)) == OLD_AGENT
 
 
-def test_the_split_keys_say_what_system_prompt_used_to_mean():
-    assert agent_caps.caps("claude")["native_ask"] and agent_caps.caps("claude")["bg_tasks"]
-    for a in ("kimi", "codex", "gemini", "opencode"):
-        assert not agent_caps.caps(a)["native_ask"] and not agent_caps.caps(a)["bg_tasks"]
-
-
-def test_codex_row():
+def test_codex_row_and_the_split_keys():
     c = agent_caps.caps("codex")
     assert (c["steer"], c["block"], c["system_prompt"], c["usage"], c["compact"], c["skills_prefix"]) == \
         ("native", True, True, True, True, "$")
     assert c["ask"] == "gateway" and not c["tools_switch"] and not c["duplicate"]
-
-
-def test_caps_are_copies():
+    # The split keys say what system_prompt used to mean.
+    assert agent_caps.caps("claude")["native_ask"] and agent_caps.caps("claude")["bg_tasks"]
+    for a in ("kimi", "codex", "gemini", "opencode"):
+        assert not agent_caps.caps(a)["native_ask"] and not agent_caps.caps(a)["bg_tasks"]
+    # caps() hands out copies.
     agent_caps.caps("kimi")["steer"] = "x"
     assert agent_caps.caps("kimi")["steer"] == "soft"
 
 
-def test_ladders():
+def test_ladders_and_codex_modes_are_real_policy_pairs():
     for agent, old in OLD_LADDERS.items():
         assert providers.ladder(agent) == old
     assert providers.ladder("codex") == {0: "read-only", 1: "ask", 2: "ask", 3: "auto", 4: "full-access"}
-
-
-def test_codex_modes_are_real_policy_pairs():
     ids = [m["value"] for m in providers.get("codex").modes]
     assert ids == ["read-only", "ask", "auto", "full-access"]
     assert providers.mode("codex", "full-access")["sandbox"] == "danger-full-access"
     assert providers.mode("codex", "read-only")["sandbox"] == "read-only"
     assert providers.mode("kimi", "default") is None
+    # The mode rows name Mystical's modes only.
+    rows = providers.mode_rows("codex")
+    assert [m["value"] for m in rows["modes"]] == ids
+    assert rows["default_mode"] == "auto" and "approval" not in rows["modes"][0]
+    assert providers.mode_rows("claude") == {} and providers.mode_rows("kimi") == {}
 
 
-def test_drivers():
+def test_drivers_and_families():
     from bridge import acp, codex_app
     assert providers.driver("claude") is None
     assert providers.driver("kimi") is acp and providers.driver("gemini") is acp
@@ -70,18 +68,8 @@ def test_drivers():
     for mod in (acp, codex_app):
         for fn in providers.DRIVER_API:
             assert callable(getattr(mod, fn)), (mod.__name__, fn)
-
-
-def test_families():
     assert [providers.family(a) for a in ("claude", "codex", "gemini", "kimi")] == \
         ["Anthropic", "OpenAI", "Google", "Moonshot"]
-
-
-def test_mode_rows_name_mystical_modes_only():
-    rows = providers.mode_rows("codex")
-    assert [m["value"] for m in rows["modes"]] == ["read-only", "ask", "auto", "full-access"]
-    assert rows["default_mode"] == "auto" and "approval" not in rows["modes"][0]
-    assert providers.mode_rows("claude") == {} and providers.mode_rows("kimi") == {}
 
 
 def test_a_kimi_chat_keeps_no_invented_mode(monkeypatch, tmp_path):

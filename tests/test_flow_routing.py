@@ -38,7 +38,7 @@ def _line(text: str, flow: str) -> str:
     return next(ln for ln in text.splitlines() if ln.startswith(f"- {flow}: "))
 
 
-def test_claude_picks_lists_only_the_flows_that_are_on(monkeypatch):
+def test_claude_picks_lists_only_the_flows_that_are_on_from_their_first_step(monkeypatch):
     _session("c1")
     t = paths.pack_for("c1")
     for fl in ("design", "build", "refactor", "fix", "one"):
@@ -49,11 +49,8 @@ def test_claude_picks_lists_only_the_flows_that_are_on(monkeypatch):
     t = paths.pack_for("c1")
     assert "\n- refactor: " not in t and "\n- build: " in t and "\n- one: " in t
     assert "StepDone" in t
-
-
-def test_each_flow_starts_at_its_first_step_as_set():
-    _session("c1")
-    assert "grill-with-docs" in _line(paths.pack_for("c1"), "build")
+    # Each flow starts at its first step as set.
+    assert "grill-with-docs" in _line(t, "build")
     flowsettings.change({"flow": "build", "key": "step", "step": "grill", "value": False})
     flowsettings.change({"flow": "design", "key": "step", "step": "grill", "value": False})
     t = paths.pack_for("c1")
@@ -62,16 +59,7 @@ def test_each_flow_starts_at_its_first_step_as_set():
     assert "diagnosing-bugs" in _line(t, "fix")
 
 
-def test_as_typed_leaves_the_routing_out_and_keeps_stepdone():
-    _session("c1")
-    flowsettings.change({"key": "nokind", "value": "typed"})
-    t = paths.pack_for("c1")
-    assert "\n- build: " not in t and "\n- one: " not in t and "decide whether" not in t
-    assert "make StepDone the last tool call" in t
-    assert 'If the message begins "No path for this message."' not in t
-
-
-def test_the_text_is_one_per_settings_state():
+def test_the_text_is_one_per_settings_state_and_none_with_flows_off(monkeypatch):
     _session("c1")
     a, b = _text(), _text()
     assert a == b                                   # every turn: one cache write per change
@@ -80,21 +68,25 @@ def test_the_text_is_one_per_settings_state():
     assert c != a and c == _text()
     flowsettings.change({"flow": "fix", "key": "on", "value": True})
     assert _text() == a
-
-
-def test_flows_off_carries_no_routing(monkeypatch):
-    _session("c1")
+    # Flows off carries no routing.
     monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
     assert paths.pack_for("c1") == ""
 
 
-@pytest.mark.parametrize("origin", ["bot", "miniapp"])
-def test_telegram_and_the_mini_app_follow_no_kind(origin):
+def test_as_typed_leaves_the_routing_out_and_telegram_and_the_mini_app_follow():
     _session("c-dash")
-    _session("c-phone", origin)
-    assert paths.pack_for("c-phone") == paths.pack_for("c-dash") and "\n- build: " in paths.pack_for("c-phone")
+    _session("c-bot", "bot")
+    _session("c-mini", "miniapp")
+    phones = ("c-bot", "c-mini")
+    for cid in phones:
+        assert paths.pack_for(cid) == paths.pack_for("c-dash") and "\n- build: " in paths.pack_for(cid)
     flowsettings.change({"key": "nokind", "value": "typed"})
-    assert "\n- build: " not in paths.pack_for("c-phone") and "StepDone" in paths.pack_for("c-phone")
+    t = paths.pack_for("c-dash")
+    assert "\n- build: " not in t and "\n- one: " not in t and "decide whether" not in t
+    assert "make StepDone the last tool call" in t
+    assert 'If the message begins "No path for this message."' not in t
+    for cid in phones:
+        assert "\n- build: " not in paths.pack_for(cid) and "StepDone" in paths.pack_for(cid)
 
 
 @pytest.fixture

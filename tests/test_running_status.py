@@ -18,23 +18,17 @@ os.environ["BRIDGE_DB"] = os.path.join(tempfile.mkdtemp(), "t.db")
 from bridge import machine, runner, transcript_jsonl  # noqa: E402
 
 
-def test_bridge_running_session_is_working():
+def test_bridge_running_session_is_working_unless_awaiting():
     status = runner._build_status(
-        bridge_running=["b1"], awaiting=[],
+        bridge_running=["b1", "b2"],
+        awaiting=[{"session_id": "b2", "kind": "question"}],
         jobs=[{"session_id": "b1", "activity": {"label": "Bash: ls"}}],
         external=[], native_snap={})
     assert status["b1"]["state"] == "working"
     assert status["b1"]["source"] == "bridge"
     assert status["b1"]["label"] == "Bash: ls"
-
-
-def test_bridge_awaiting_takes_precedence_over_running():
-    status = runner._build_status(
-        bridge_running=["b1"],
-        awaiting=[{"session_id": "b1", "kind": "question"}],
-        jobs=[], external=[], native_snap={})
-    assert status["b1"]["state"] == "awaiting"
-    assert status["b1"]["kind"] == "question"
+    assert status["b2"]["state"] == "awaiting"     # awaiting takes precedence over running
+    assert status["b2"]["kind"] == "question"
 
 
 def _finished_job(sid: str, result: str, *, status: str = "done", ago: float = 0.0):
@@ -47,107 +41,51 @@ def _finished_job(sid: str, result: str, *, status: str = "done", ago: float = 0
     runner._jobs[sid + "-job"] = job
 
 
-def test_turn_that_ended_on_a_question_is_asking():
+def test_a_turn_that_ended_on_a_question_is_asking_for_a_while():
     runner._jobs.clear()
     _finished_job("q1", "Wired the importer.\nWant me to add the two screens too?")
-    status = runner._build_status(bridge_running=[], awaiting=[], jobs=[],
-                                  external=[], native_snap={})
-    assert status["q1"]["state"] == "asking"
-    assert status["q1"]["label"] == "Want me to add the two screens too?"
-    runner._jobs.clear()
-
-
-def test_asking_never_outranks_a_live_turn_or_a_real_block():
-    runner._jobs.clear()
     _finished_job("q2", "Done. Want the docs too?")
     _finished_job("q3", "Which branch should this land on?")
-    # A card only counts while its turn runs, so q3 is running and holding one.
-    status = runner._build_status(bridge_running=["q2", "q3"],
-                                  awaiting=[{"session_id": "q3", "kind": "question"}],
-                                  jobs=[], external=[], native_snap={})
-    assert status["q2"]["state"] == "working"     # a new turn is already going
-    assert status["q3"]["state"] == "awaiting"    # a card beats merely asking
-    runner._jobs.clear()
-
-
-def test_asking_ages_out_instead_of_waiting_forever():
-    """An unanswered question you walked away from stops counting as WAITING."""
-    runner._jobs.clear()
+    # An unanswered question you walked away from stops counting as WAITING.
     _finished_job("q7", "Written and tested. Commit it now?", ago=runner._ASK_TTL + 60)
-    _finished_job("q8", "Written and tested. Commit it now?")
-    status = runner._build_status(bridge_running=[], awaiting=[], jobs=[],
-                                  external=[], native_snap={})
-    assert "q7" not in status
-    assert status["q8"]["state"] == "asking"
-    runner._jobs.clear()
-
-
-def test_declarative_ending_and_error_turns_are_not_asking():
-    runner._jobs.clear()
     _finished_job("q4", "Shipped it. Tests pass.")
     _finished_job("q5", "Crashed. Retry?", status="error")
     # A paragraph that happens to end in "?" is rhetoric, not an ask.
     _finished_job("q6", "x" * 300 + "?")
-    status = runner._build_status(bridge_running=[], awaiting=[], jobs=[],
-                                  external=[], native_snap={})
-    assert not [s for s in ("q4", "q5", "q6") if s in status]
+    # A card only counts while its turn runs, so q3 is running and holding one.
+    status = runner._build_status(bridge_running=["q2", "q3"],
+                                  awaiting=[{"session_id": "q3", "kind": "question"}],
+                                  jobs=[], external=[], native_snap={})
+    assert status["q1"]["state"] == "asking"
+    assert status["q1"]["label"] == "Want me to add the two screens too?"
+    assert status["q2"]["state"] == "working"     # asking never outranks a new turn already going
+    assert status["q3"]["state"] == "awaiting"    # ...or a card
+    assert not [s for s in ("q4", "q5", "q6", "q7") if s in status]
     runner._jobs.clear()
 
 
-def test_native_working_session_in_status_and_annotates_external():
-    external = [{"session_id": "n1", "source": "vscode"}]
+def test_native_sessions_are_working_live_or_idle_and_annotate_external():
+    recent, stale = time.time() - 5, time.time() - runner._LIVE_WINDOW - 30
+    external = [{"session_id": "n1", "source": "vscode"},
+                {"session_id": "n2", "source": "vscode"},
+                {"session_id": "n3", "source": "vscode"},                          # unknown
+                {"session_id": "n4", "source": "vscode", "last_active": recent},
+                {"session_id": "n5", "source": "vscode", "last_active": recent},
+                {"session_id": "n6", "source": "vscode", "last_active": stale}]
     status = runner._build_status(
         bridge_running=[], awaiting=[], jobs=[],
         external=external,
-        native_snap={"n1": {"state": "working", "label": "thinking…", "last_write": 1.0}})
-    assert status["n1"]["state"] == "working"
-    assert status["n1"]["source"] == "native"
-    assert external[0]["state"] == "working"          # external row annotated in place
-
-
-def test_idle_native_session_not_in_status_but_annotated():
-    external = [{"session_id": "n2", "source": "vscode"}]
-    status = runner._build_status(
-        bridge_running=[], awaiting=[], jobs=[],
-        external=external,
-        native_snap={"n2": {"state": "idle", "label": None, "last_write": 1.0}})
-    assert "n2" not in status
-    assert external[0]["state"] == "idle"
-
-
-def test_unknown_external_session_defaults_to_idle():
-    external = [{"session_id": "n3", "source": "vscode"}]
-    runner._build_status(bridge_running=[], awaiting=[], jobs=[],
-                         external=external, native_snap={})
-    assert external[0]["state"] == "idle"
-
-
-def test_recently_active_native_session_is_live_not_idle():
-    # Alive + transcript touched a few seconds ago but not writing *right now*:
-    # shows LIVE (current session, briefly paused) instead of flat IDLE.
-    external = [{"session_id": "n4", "source": "vscode", "last_active": time.time() - 5}]
-    status = runner._build_status(bridge_running=[], awaiting=[], jobs=[],
-                                  external=external, native_snap={})
-    assert status["n4"]["state"] == "live"
-    assert status["n4"]["source"] == "native"
-    assert external[0]["state"] == "live"
-
-
-def test_working_native_session_beats_live_recency():
-    external = [{"session_id": "n5", "source": "vscode", "last_active": time.time() - 5}]
-    status = runner._build_status(
-        bridge_running=[], awaiting=[], jobs=[], external=external,
-        native_snap={"n5": {"state": "working", "label": "Bash", "last_write": 1.0}})
+        native_snap={"n1": {"state": "working", "label": "thinking…", "last_write": 1.0},
+                     "n2": {"state": "idle", "label": None, "last_write": 1.0},
+                     "n5": {"state": "working", "label": "Bash", "last_write": 1.0}})
+    assert status["n1"]["state"] == "working" and status["n1"]["source"] == "native"
+    # Alive and touched a few seconds ago but not writing right now: LIVE (the
+    # current session, briefly paused) instead of flat IDLE. Working beats it.
+    assert status["n4"]["state"] == "live" and status["n4"]["source"] == "native"
     assert status["n5"]["state"] == "working"
-
-
-def test_stale_native_session_is_idle():
-    external = [{"session_id": "n6", "source": "vscode",
-                 "last_active": time.time() - runner._LIVE_WINDOW - 30}]
-    status = runner._build_status(bridge_running=[], awaiting=[], jobs=[],
-                                  external=external, native_snap={})
-    assert "n6" not in status
-    assert external[0]["state"] == "idle"
+    assert not {"n2", "n3", "n6"} & set(status)
+    # Each external row is annotated in place.
+    assert [r["state"] for r in external] == ["working", "idle", "idle", "live", "working", "idle"]
 
 
 def _agents_fixture(sid: str, *, finished: bool) -> str:
@@ -191,17 +129,14 @@ def _status_for(sid: str, root: str) -> dict:
     return {"status": status, "row": external[0]}
 
 
-def test_quiet_native_session_with_running_agents_is_working():
-    # The parent writes nothing while a subagent runs — without the agent check
+def test_quiet_native_session_is_working_while_its_agents_run():
+    # The parent writes nothing while a subagent runs: without the agent check
     # this session would age out of LIVE into IDLE mid-fan-out.
     sid = "aaaaaaaa-1111-2222-3333-444444444444"
     out = _status_for(sid, _agents_fixture(sid, finished=False))
     assert out["status"][sid]["state"] == "working"
     assert out["status"][sid]["label"] == "1 agent working"
     assert out["row"]["state"] == "working"
-
-
-def test_quiet_native_session_with_finished_agents_is_idle():
     sid = "bbbbbbbb-1111-2222-3333-444444444444"
     out = _status_for(sid, _agents_fixture(sid, finished=True))
     assert sid not in out["status"]

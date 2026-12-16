@@ -3,7 +3,6 @@ a target's quiet end wakes its waiters through their own queue, and any new
 turn on the waiter ends it."""
 
 import json
-import os
 import types
 
 import pytest
@@ -43,58 +42,40 @@ def _job(sid, status="done", result="", error=None, elapsed=840):
                                  tg_live=False)
 
 
-def test_add_resolves_a_busy_session_by_title_words(fresh):
+def test_add_resolves_a_busy_session_by_title_words_id_prefix_or_worktree(fresh):
     a, b = _session("Git Tab Replaces Header Icon"), _session("Smooth GIT Tab Layout Transitions")
-    fresh["busy"] = {b: {"state": "working", "label": "working…"}}
+    c = _session("Some Title", cwd="/x/.worktrees/repo/feat-git-readout")
+    fresh["busy"] = {b: {"state": "working", "label": "Polishing"}}
     text = waits.add(CHAT, a, "the git tab layout session", "rebase onto it")
     assert "Waiting on Smooth GIT Tab Layout Transitions" in text
     w = waits.get(a)
     assert w["on"] == b and w["then"] == "rebase onto it" and w["chat_id"] == CHAT
-
-
-def test_add_takes_an_id_prefix_and_a_worktree_name(fresh):
-    a = _session("Waiter")
-    b = _session("Some Title", cwd="/x/.worktrees/repo/feat-git-readout")
-    fresh["busy"] = {b: {"state": "working", "label": "working…"}}
-    assert "Waiting on" in waits.add(CHAT, a, b[:8], "go")
+    waits.drop(a)
+    # "?" lists what is running.
+    text = waits.add(CHAT, a, "?", "")
+    assert "Smooth GIT Tab Layout Transitions" in text and b[:8] in text
+    fresh["busy"] = {c: {"state": "working", "label": "working…"}}
+    assert "Waiting on" in waits.add(CHAT, a, c[:8], "go")
     waits.drop(a)
     assert "Waiting on" in waits.add(CHAT, a, "feat/git-readout", "go")
 
 
-def test_add_refuses_an_idle_session(fresh):
-    a, b = _session("Waiter"), _session("Long Finished Thing")
+def test_add_refuses_what_it_cannot_wait_on(fresh):
+    _session("Long Finished Thing")
+    a, c, d = _session("Waiter"), _session("Docs pass one"), _session("Docs pass two")
     text = waits.add(CHAT, a, "long finished thing", "go")
     assert "isn't running anything" in text
-    assert waits.get(a) is None
-
-
-def test_add_refuses_two_busy_matches_and_lists_them(fresh):
-    a, b, c = _session("Waiter"), _session("Docs pass one"), _session("Docs pass two")
-    fresh["busy"] = {b: {"state": "working", "label": "x"}, c: {"state": "working", "label": "y"}}
+    fresh["busy"] = {a: {"state": "working", "label": "x"}, c: {"state": "working", "label": "x"},
+                     d: {"state": "working", "label": "y"}}
     text = waits.add(CHAT, a, "docs pass", "go")
-    assert "More than one" in text and b[:8] in text and c[:8] in text
+    assert "More than one" in text and c[:8] in text and d[:8] in text
+    assert "then" in waits.add(CHAT, a, "docs pass one", "  ")
+    assert "No session matches" in waits.add(CHAT, a, "waiter", "go"), "never itself"
     assert waits.get(a) is None
-
-
-def test_add_needs_then_and_never_waits_on_itself(fresh):
-    a, b = _session("Self Waiter"), _session("Other")
-    fresh["busy"] = {a: {"state": "working", "label": "x"}, b: {"state": "working", "label": "y"}}
-    assert "then" in waits.add(CHAT, a, "other", "  ")
-    assert "No session matches" in waits.add(CHAT, a, "self waiter", "go")
-
-
-def test_question_mark_lists_what_is_running(fresh):
-    a, b = _session("Waiter"), _session("Busy One")
-    fresh["busy"] = {b: {"state": "working", "label": "Polishing"}}
-    text = waits.add(CHAT, a, "?", "")
-    assert "Busy One" in text and b[:8] in text
-
-
-def test_a_wait_back_on_your_own_waiter_is_refused(fresh):
-    a, b = _session("A side"), _session("B side")
-    fresh["busy"] = {a: {"state": "working", "label": "x"}, b: {"state": "waiting", "label": "y"}}
-    waits.add(CHAT, b, "a side", "go")              # B waits on A
-    text = waits.add(CHAT, a, "b side", "go")       # A waiting on B would deadlock
+    # A wait back on your own waiter would deadlock.
+    fresh["busy"][c] = {"state": "waiting", "label": "y"}
+    waits.add(CHAT, c, "waiter", "go")              # C waits on A
+    text = waits.add(CHAT, a, "docs pass one", "go")
     assert "deadlock" in text and waits.get(a) is None
 
 
@@ -109,7 +90,7 @@ def test_waits_survive_a_restart(fresh, monkeypatch):
     assert waits.get(a)["then"] == "merge it"
 
 
-def test_a_target_that_finishes_quietly_wakes_its_waiters(fresh):
+def test_a_target_that_ends_quietly_wakes_its_waiters(fresh):
     a, b = _session("Waiter"), _session("Smooth Transitions")
     fresh["busy"] = {b: {"state": "working", "label": "x"}}
     waits.add(CHAT, a, "smooth transitions", "rebase the readout")
@@ -121,15 +102,11 @@ def test_a_target_that_finishes_quietly_wakes_its_waiters(fresh):
     assert 'It ended with: "Merged to master as 3 commits."' in kw["prompt"]
     assert "You were waiting to: rebase the readout. Carry on." in kw["prompt"]
     assert fresh["pings"][-1]["kind"] == "resumed" and fresh["pings"][-1]["sid"] == a
-
-
-def test_a_failed_target_wakes_them_with_the_error(fresh):
-    a, b = _session("Waiter"), _session("Target")
-    fresh["busy"] = {b: {"state": "working", "label": "x"}}
-    waits.add(CHAT, a, "target", "merge")
+    # A failed target wakes them with the error.
+    waits.add(CHAT, a, "smooth transitions", "merge")
     waits.target_ended(_job(b, status="error", error="tests failed"))
-    (_, kw), = fresh["queued"]
-    assert "**Target** failed — tests failed." in kw["prompt"] and "check before you go ahead" in kw["prompt"]
+    (_, kw) = fresh["queued"][-1]
+    assert "**Smooth Transitions** failed — tests failed." in kw["prompt"] and "check before you go ahead" in kw["prompt"]
 
 
 def test_a_target_busy_again_or_waiting_itself_keeps_them_waiting(fresh, monkeypatch):
@@ -145,7 +122,7 @@ def test_a_target_busy_again_or_waiting_itself_keeps_them_waiting(fresh, monkeyp
     assert waits.get(a) and not fresh["queued"]
 
 
-def test_resume_now_wakes_early_and_cancel_just_drops(fresh):
+def test_resume_now_wakes_early_and_cancel_or_archiving_the_target_just_drops(fresh):
     a, b = _session("Waiter"), _session("Target")
     fresh["busy"] = {b: {"state": "working", "label": "x"}}
     waits.add(CHAT, a, "target", "merge")
@@ -155,17 +132,13 @@ def test_resume_now_wakes_early_and_cancel_just_drops(fresh):
     waits.add(CHAT, a, "target", "merge")
     assert waits.drop(a) is True and waits.get(a) is None and len(fresh["queued"]) == 1
     assert waits.resume(a) is False
-
-
-def test_an_archived_target_drops_the_wait(fresh):
-    a, b = _session("Waiter"), _session("Target")
-    fresh["busy"] = {b: {"state": "working", "label": "x"}}
+    # An archived target drops the wait.
     waits.add(CHAT, a, "target", "merge")
     store.archive(b)
     assert a not in waits.active() and waits.get(a) is None
 
 
-def test_status_map_reads_waiting_after_working(fresh):
+def test_status_map_and_end_ping_read_waiting(fresh):
     a, b = _session("Waiter"), _session("Target")
     fresh["busy"] = {b: {"state": "working", "label": "x"}}
     waits.add(CHAT, a, "target", "merge")
@@ -173,12 +146,7 @@ def test_status_map_reads_waiting_after_working(fresh):
     assert st[a]["state"] == "waiting" and st[a]["on"] == b and st[a]["then"] == "merge"
     assert st[a]["label"] == "waiting on Target"
     assert runner._build_status([a], [], [], [], {})[a]["state"] == "working"   # noqa: SLF001
-
-
-def test_the_end_ping_says_waiting_not_done_and_wakes_the_chain(fresh):
-    a, b = _session("Waiter"), _session("Target")
-    fresh["busy"] = {b: {"state": "working", "label": "x"}}
-    waits.add(CHAT, a, "target", "merge")
+    # The waiter's end ping says waiting, not done; the target's end wakes the chain.
     runner._announce_end(_job(a, result="Waiting on Target."))       # noqa: SLF001
     assert fresh["pings"][-1]["kind"] == "waiting" and not fresh["queued"]
     runner._announce_end(_job(b, result="All done."))                # noqa: SLF001
@@ -196,7 +164,7 @@ def _dash_handler():
     return h, box
 
 
-def test_wait_route_binds_the_calling_session(fresh, monkeypatch):
+def test_wait_routes_bind_the_calling_session_and_check_ownership(fresh, monkeypatch):
     from bridge.dashboard import server as dash
     monkeypatch.setattr(dash, "_chat", lambda: CHAT)
     a, b = _session("Waiter"), _session("Target")
@@ -207,15 +175,7 @@ def test_wait_route_binds_the_calling_session(fresh, monkeypatch):
     assert "Waiting on Target" in box["obj"]["text"] and waits.get(a)["on"] == b
     h._post_api("/local/wait", {"claude_session_id": "nobody", "session": "target", "then": "x"})  # noqa: SLF001
     assert "can't wait" in box["obj"]["text"]
-
-
-def test_resume_and_cancel_routes_check_ownership(fresh, monkeypatch):
-    from bridge.dashboard import server as dash
-    monkeypatch.setattr(dash, "_chat", lambda: CHAT)
-    a, b = _session("Waiter"), _session("Target")
-    fresh["busy"] = {b: {"state": "working", "label": "x"}}
-    waits.add(CHAT, a, "target", "merge")
-    h, box = _dash_handler()
+    # Resume and cancel check ownership.
     h._post_api(f"/local/sessions/{a}/wait", {"action": "cancel"})      # noqa: SLF001
     assert box["obj"] == {"ok": True} and waits.get(a) is None
     other = store.create_session(999, "/notyours")

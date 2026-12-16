@@ -40,29 +40,29 @@ def _ask(job, rid, tool, inp):
     return [e for e in job.events if e["type"] == "permission"][-1]
 
 
-def test_a_long_command_rides_in_full():
+def test_a_card_carries_what_it_asks_about_in_full():
     cmd = "git -C /Users/x/Projects/mystical-assistant push origin master && " + "gh pr create --fill --base master " * 6
     ev = _ask(_job(), "r1", "Bash", {"command": cmd})
     assert len(ev["summary"]) == 120 and ev["detail"] == cmd
-
-
-def test_a_short_command_needs_no_detail():
     ev = _ask(_job(), "r2", "Bash", {"command": "git push"})
-    assert ev["summary"] == "git push" and "detail" not in ev
-
-
-def test_a_plan_card_carries_the_plan():
+    assert ev["summary"] == "git push" and "detail" not in ev      # a short command needs no detail
     plan = "## Step through cards\n\n1. **QuestionCard** — one page per question.\n2. Keys."
     ev = _ask(_job(), "r3", "ExitPlanMode", {"plan": plan})
     assert ev["detail"] == plan
 
 
-def test_a_deny_note_reaches_the_model():
+def test_a_deny_note_reaches_the_model_with_its_files():
     job = _job()
     _ask(job, "r4", "Bash", {"command": "rm -rf build"})
     assert job.respond("r4", behavior="deny", message="keep build/, clean dist/ instead")
     resp = json.loads(job.proc.stdin.data[-1])["response"]["response"]
     assert resp == {"behavior": "deny", "message": "keep build/, clean dist/ instead"}
+    _ask(job, "r7", "Bash", {"command": "git push origin master"})
+    assert job.respond("r7", behavior="deny", message="push to staging", images=["/up/b/1-shot.png"])
+    msg = json.loads(job.proc.stdin.data[-1])["response"]["response"]["message"]
+    assert "/up/b/1-shot.png" in msg and "push to staging" in msg
+    ev = [e for e in job.events if e["type"] == "permission_resolved"][-1]
+    assert ev["images"] == ["/up/b/1-shot.png"]
 
 
 def _route(handler, job, body):
@@ -83,7 +83,7 @@ def _route(handler, job, body):
     return out[-1]
 
 
-def test_both_routes_pass_the_note_and_say_so():
+def test_both_routes_pass_a_deny_note_and_say_so_but_never_an_allows():
     from bridge.dashboard.server import Handler as Dash
     from bridge.miniapp.server import Handler as Mini
     for H in (Dash, Mini):
@@ -93,10 +93,7 @@ def test_both_routes_pass_the_note_and_say_so():
         assert code == 200 and obj["noted"] is True, H.__module__
         resp = json.loads(job.proc.stdin.data[-1])["response"]["response"]
         assert resp["message"] == "push without --force", H.__module__
-
-
-def test_an_allow_never_carries_a_note():
-    from bridge.dashboard.server import Handler as Dash
+    # An allow never carries a note.
     job = _job("rc-allow")
     _ask(job, "r6", "Bash", {"command": "ls"})
     obj, code = _route(object.__new__(Dash), job, {"request_id": "r6", "behavior": "allow", "message": "x"})
@@ -124,20 +121,10 @@ def test_a_question_answer_points_the_model_at_its_files():
     assert ev["images"] == ["/up/a/1-shot.png"]
 
 
-def test_a_deny_note_carries_its_files():
-    job = _job("rc-dimg")
-    _ask(job, "r7", "Bash", {"command": "git push origin master"})
-    assert job.respond("r7", behavior="deny", message="push to staging", images=["/up/b/1-shot.png"])
-    msg = json.loads(job.proc.stdin.data[-1])["response"]["response"]["message"]
-    assert "/up/b/1-shot.png" in msg and "push to staging" in msg
-    ev = [e for e in job.events if e["type"] == "permission_resolved"][-1]
-    assert ev["images"] == ["/up/b/1-shot.png"]
-
-
 PNG = "data:image/png;name=shot.png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 
-def test_the_route_saves_an_answers_screenshot(monkeypatch, tmp_path):
+def test_the_route_saves_an_answers_screenshot_but_not_a_late_ones(monkeypatch, tmp_path):
     from bridge import config
     from bridge.dashboard.server import Handler as Dash
     monkeypatch.setattr(config, "UPLOAD_DIR", str(tmp_path))
@@ -149,24 +136,15 @@ def test_the_route_saves_an_answers_screenshot(monkeypatch, tmp_path):
     saved = [p for p in tmp_path.rglob("*") if p.is_file()]
     assert [p.name for p in saved] == ["1-shot.png"]
     assert str(saved[0]) in json.loads(job.proc.stdin.data[-1])["response"]["response"]["message"]
-
-
-def test_a_screenshot_alone_is_a_deny_note(monkeypatch, tmp_path):
-    from bridge import config
-    from bridge.dashboard.server import Handler as Dash
-    monkeypatch.setattr(config, "UPLOAD_DIR", str(tmp_path))
+    # A screenshot alone is a deny note.
     job = _job("rc-route-deny")
     _ask(job, "r8", "Bash", {"command": "rm -rf dist"})
     obj, code = _route(object.__new__(Dash), job, {"request_id": "r8", "behavior": "deny", "images": [PNG]})
     assert code == 200 and obj["noted"] is True
-
-
-def test_a_late_answer_leaves_no_files(monkeypatch, tmp_path):
-    from bridge import config
-    from bridge.dashboard.server import Handler as Dash
-    monkeypatch.setattr(config, "UPLOAD_DIR", str(tmp_path))
+    # A late answer leaves no files.
+    before = {p for p in tmp_path.rglob("*") if p.is_file()}
     obj, code = _route(object.__new__(Dash), _job("rc-route-gone"), {"request_id": "gone", "images": [PNG]})
-    assert code == 409 and not [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert code == 409 and {p for p in tmp_path.rglob("*") if p.is_file()} == before
 
 
 def test_an_agents_own_question_card_names_its_files_too():

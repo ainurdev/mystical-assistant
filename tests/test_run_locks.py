@@ -25,45 +25,21 @@ def _reset():
         state.release_run(sid)
 
 
-def test_same_session_cannot_run_twice():
+def test_one_turn_per_session_but_sessions_run_concurrently():
     _reset()
+    assert state.any_running() is False
     assert state.acquire_run("s1", 555) is True
     assert state.acquire_run("s1", 555) is False     # already in-flight
-    state.release_run("s1")
-
-
-def test_different_sessions_run_concurrently():
-    _reset()
-    assert state.acquire_run("a", 555) is True
     assert state.acquire_run("b", 555) is True       # different session, no contention
-    assert state.is_running("a") and state.is_running("b")
+    assert state.is_running("s1") and state.is_running("b") and state.any_running()
     assert state.running_chats() == {555}
-    state.release_run("a")
-    state.release_run("b")
-
-
-def test_release_frees_the_slot():
-    _reset()
-    state.acquire_run("s1", 555)
     state.release_run("s1")
-    assert state.is_running("s1") is False
+    state.release_run("b")
+    assert state.is_running("s1") is False and state.any_running() is False
     assert state.acquire_run("s1", 555) is True      # reusable after release
     state.release_run("s1")
-
-
-def test_release_of_unheld_session_is_safe():
-    _reset()
     state.release_run("never-acquired")              # must not raise
     assert state.is_running("never-acquired") is False
-
-
-def test_any_running_reflects_state():
-    _reset()
-    assert state.any_running() is False
-    state.acquire_run("s1", 555)
-    assert state.any_running() is True
-    state.release_run("s1")
-    assert state.any_running() is False
 
 
 if __name__ == "__main__":

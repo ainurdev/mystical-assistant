@@ -23,18 +23,6 @@ os.environ["ACCOUNTS_DIR"] = os.path.join(tempfile.mkdtemp(), "accounts")
 from bridge import accounts  # noqa: E402
 
 
-def test_env_for_default_account_sets_no_config_dir():
-    """Slot 1 is the ambient ~/.claude login — it must not be redirected. None is slot 1."""
-    assert accounts.env_for(1) == {}
-    assert accounts.env_for(None) == {}
-
-
-def test_env_for_slot_points_claude_at_that_profile():
-    env = accounts.env_for(2)
-    assert env["CLAUDE_CONFIG_DIR"] == accounts.profile_dir(2)
-    assert accounts.profile_dir(2).endswith(os.path.join("accounts", "2"))
-
-
 # --- overlay construction ---------------------------------------------------
 
 def _fake_claude_home():
@@ -52,7 +40,7 @@ def _fake_claude_home():
     return home
 
 
-def test_ensure_profile_symlinks_shared_state_back_to_claude_home():
+def test_ensure_profile_links_shared_state_back_and_repairs_a_missing_link():
     home = _fake_claude_home()
     p = accounts.ensure_profile(2)
     for name in ("projects", "skills", "plugins", "settings.json", "CLAUDE.md"):
@@ -60,28 +48,18 @@ def test_ensure_profile_symlinks_shared_state_back_to_claude_home():
         assert os.path.islink(link), f"{name} must be shared by symlink"
         assert os.path.realpath(link) == os.path.realpath(
             os.path.join(home, name))
+    # settings.local.json is optional: a profile must not link a dangling name.
+    assert not os.path.lexists(os.path.join(p, "settings.local.json"))
 
-
-def test_ensure_profile_repairs_a_missing_link_without_touching_credentials():
-    _fake_claude_home()
-    p = accounts.ensure_profile(4)
     with open(os.path.join(p, ".credentials.json"), "w") as fh:
-        fh.write('{"claudeAiOauth": {"accessToken": "slot4-token"}}')
+        fh.write('{"claudeAiOauth": {"accessToken": "slot2-token"}}')
     os.remove(os.path.join(p, "projects"))
 
-    accounts.ensure_profile(4)
+    accounts.ensure_profile(2)
 
     assert os.path.islink(os.path.join(p, "projects")), "link not repaired"
     with open(os.path.join(p, ".credentials.json")) as fh:
-        assert "slot4-token" in fh.read(), "credentials were clobbered"
-
-
-def test_ensure_profile_skips_entries_absent_from_claude_home():
-    """settings.local.json is optional — a profile must not link a dangling name."""
-    home = _fake_claude_home()
-    assert not os.path.exists(os.path.join(home, "settings.local.json"))
-    p = accounts.ensure_profile(5)
-    assert not os.path.lexists(os.path.join(p, "settings.local.json"))
+        assert "slot2-token" in fh.read(), "credentials were clobbered"
 
 
 # --- registry: add / list / remove / disable ---------------------------------
@@ -104,41 +82,32 @@ def _fake_identity(email="me@example.com", mcp=None):
     return path
 
 
-def test_ambient_login_is_slot_one_without_any_setup():
-    """One account and no config must still work — slot 1 is ~/.claude itself."""
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity("solo@example.com")
-
-    got = accounts.list_accounts()
-
-    assert [a["slot"] for a in got] == [1]
-    assert got[0]["email"] == "solo@example.com"
-    assert got[0]["default"] is True
-
-
 def _fake_credentials(home, **oauth):
     with open(os.path.join(home, ".credentials.json"), "w") as fh:
         json.dump({"claudeAiOauth": {"accessToken": "t", **oauth}}, fh)
 
 
-def test_list_accounts_names_each_login_plan():
-    """The plan is read off the login's own credentials: subscription type, plus
+def test_the_ambient_login_is_slot_one_and_each_login_names_its_plan():
+    """One account and no config must still work: slot 1 is ~/.claude itself.
+    The plan is read off the login's own credentials: subscription type, plus
     the rate-limit multiplier when the tier carries one. No type, no plan."""
     _fresh_root()
     home = _fake_claude_home()
-    _fake_identity()
+    _fake_identity("solo@example.com")
     _fake_credentials(home, subscriptionType="team", rateLimitTier="default_claude_max_5x")
-    assert accounts.list_accounts()[0]["plan"] == "TEAM 5x"
+    got = accounts.list_accounts()
+    assert [a["slot"] for a in got] == [1]
+    assert got[0]["email"] == "solo@example.com" and got[0]["default"] is True
+    assert got[0]["plan"] == "TEAM 5x"
     _fake_credentials(home, subscriptionType="pro", rateLimitTier="default_claude_pro")
     assert accounts.list_accounts()[0]["plan"] == "PRO"
     _fake_credentials(home)
     assert accounts.list_accounts()[0]["plan"] is None
 
 
-def test_add_copies_the_current_login_into_the_next_free_slot():
+def test_add_copies_the_current_login_into_the_next_free_slot_once():
     _fresh_root()
-    _fake_claude_home()
+    home = _fake_claude_home()
     _fake_identity("second@example.com")
 
     slot = accounts.add()
@@ -146,40 +115,22 @@ def test_add_copies_the_current_login_into_the_next_free_slot():
     assert slot == 2
     with open(accounts.credentials_path(2)) as fh:
         assert "live-token" in fh.read()
+    mode = os.stat(accounts.credentials_path(2)).st_mode & 0o777
+    assert mode == 0o600, f"tokens at mode {oct(mode)}"
     assert [a["slot"] for a in accounts.list_accounts()] == [1, 2]
     entry = [a for a in accounts.list_accounts() if a["slot"] == 2][0]
     assert entry["email"] == "second@example.com"         # the email it snapshotted
-
-
-def test_added_credentials_are_not_world_readable():
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity()
-    accounts.add()
-    mode = os.stat(accounts.credentials_path(2)).st_mode & 0o777
-    assert mode == 0o600, f"tokens at mode {oct(mode)}"
-
-
-def test_add_refuses_a_login_already_saved_in_a_slot():
-    """Pressing ADD twice must not mint two slots of the same account."""
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity("work@example.com")
-    accounts.add()
+    # Pressing ADD twice must not mint two slots of the same account.
     try:
         accounts.add()
     except ValueError as e:
-        assert "2" in str(e) and "work@example.com" in str(e)
+        assert "2" in str(e) and "second@example.com" in str(e)
     else:
         raise AssertionError("expected ValueError")
     assert [a["slot"] for a in accounts.list_accounts()] == [1, 2]
-
-
-def test_add_refuses_when_there_is_no_login_to_copy():
-    _fresh_root()
-    home = _fake_claude_home()
+    # And with no login to copy there is nothing to add.
     os.remove(os.path.join(home, ".credentials.json"))
-    _fake_identity()
+    _fake_identity("third@example.com")
     try:
         accounts.add()
     except accounts.NoLogin:
@@ -187,9 +138,9 @@ def test_add_refuses_when_there_is_no_login_to_copy():
     raise AssertionError("expected NoLogin")
 
 
-def test_disable_holds_a_slot_out_of_rotation_but_keeps_it_listed():
+def test_disable_keeps_a_slot_listed_and_remove_drops_it_but_never_the_ambient_login():
     _fresh_root()
-    _fake_claude_home()
+    home = _fake_claude_home()
     _fake_identity()
     accounts.add()
 
@@ -200,6 +151,24 @@ def test_disable_holds_a_slot_out_of_rotation_but_keeps_it_listed():
     accounts.enable(2)
     entry = [a for a in accounts.list_accounts() if a["slot"] == 2][0]
     assert entry["disabled"] is False
+
+    p = accounts.profile_dir(2)
+    assert os.path.isdir(p)
+    accounts.remove(2)
+    assert [a["slot"] for a in accounts.list_accounts()] == [1]
+    assert not os.path.exists(p)
+
+    # Slot 1 is the user's real ~/.claude: removing it is never our business, and
+    # a stale UI cancelling a sign-in on it that never ran must not wipe it either.
+    try:
+        accounts.remove(1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("expected ValueError")
+    accounts.cancel_login(1)
+    assert os.path.exists(os.path.join(home, ".credentials.json"))
+    assert [a["slot"] for a in accounts.list_accounts()] == [1]
 
 
 def test_every_account_starts_in_auto_switch_and_any_can_be_kept_out():
@@ -226,52 +195,17 @@ def test_every_account_starts_in_auto_switch_and_any_can_be_kept_out():
     raise AssertionError("expected ValueError for a slot with no account")
 
 
-def test_remove_drops_the_slot_and_its_profile_dir():
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity()
-    accounts.add()
-    p = accounts.profile_dir(2)
-    assert os.path.isdir(p)
-
-    accounts.remove(2)
-
-    assert [a["slot"] for a in accounts.list_accounts()] == [1]
-    assert not os.path.exists(p)
-
-
-def test_remove_refuses_to_delete_the_ambient_login():
-    """Slot 1 is the user's real ~/.claude — removing it is never our business."""
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity()
-    try:
-        accounts.remove(1)
-    except ValueError:
-        return
-    raise AssertionError("expected ValueError")
-
-
 # --- user-scoped MCP state follows the ambient login into every profile ------
 
-def test_ensure_profile_seeds_user_scoped_mcp_servers():
+def test_ensure_profile_seeds_user_scoped_mcp_servers_and_the_ambient_wins():
     """A slot's fresh .claude.json knows nothing of `claude mcp add --scope
     user` servers: they live in the ambient ~/.claude.json."""
     _fresh_root()
     _fake_claude_home()
-    _fake_identity(mcp={"railway": {"type": "http", "url": "https://x"}})
-
-    p = accounts.ensure_profile(2)
-
-    with open(os.path.join(p, ".claude.json")) as fh:
-        assert json.load(fh)["mcpServers"]["railway"]["url"] == "https://x"
-
-
-def test_ensure_profile_merges_mcp_servers_ambient_wins():
-    _fresh_root()
-    _fake_claude_home()
     _fake_identity(mcp={"railway": {"url": "https://new"}})
     p = accounts.ensure_profile(2)
+    with open(os.path.join(p, ".claude.json")) as fh:
+        assert json.load(fh)["mcpServers"]["railway"]["url"] == "https://new"
     with open(os.path.join(p, ".claude.json"), "w") as fh:
         json.dump({"oauthAccount": {"emailAddress": "slot@example.com"},
                    "mcpServers": {"railway": {"url": "https://old"},
@@ -299,6 +233,10 @@ def test_ensure_profile_syncs_mcp_oauth_into_a_logged_in_slot():
                                 "github|def": {"accessToken": "g1", "expiresAt": 200}}}, fh)
     p = accounts.ensure_profile(2)
     creds = os.path.join(p, ".credentials.json")
+    # Never created for a pending login: submit_login_code treats the file's
+    # existence as login success. Nor is it a link to the ambient login's
+    # (exists() follows one): every slot is one login.
+    assert not os.path.exists(creds)
     with open(creds, "w") as fh:
         json.dump({"claudeAiOauth": {"accessToken": "slot-token"},
                    "mcpOAuth": {"notion|abc": {"accessToken": "n-newer",
@@ -314,22 +252,6 @@ def test_ensure_profile_syncs_mcp_oauth_into_a_logged_in_slot():
     assert got["mcpOAuth"]["notion|abc"]["accessToken"] == "n-newer", \
         "a fresher slot token must survive the sync"
     assert os.stat(creds).st_mode & 0o777 == 0o600
-
-
-def test_ensure_profile_never_creates_credentials_for_a_pending_login():
-    """submit_login_code treats the file's existence as login success. Nor is it a
-    link to the ambient login's (exists() follows one): sharing tokens would defeat
-    the whole point, every slot is one login."""
-    _fresh_root()
-    home = _fake_claude_home()
-    _fake_identity()
-    with open(os.path.join(home, ".credentials.json"), "w") as fh:
-        json.dump({"claudeAiOauth": {"accessToken": "x"},
-                   "mcpOAuth": {"notion|abc": {"accessToken": "n1"}}}, fh)
-
-    p = accounts.ensure_profile(2)
-
-    assert not os.path.exists(os.path.join(p, ".credentials.json"))
 
 
 def test_mcp_sync_leaves_a_slot_alone_while_its_claude_writes_the_tokens(monkeypatch):
@@ -363,16 +285,19 @@ def test_mcp_sync_leaves_a_slot_alone_while_its_claude_writes_the_tokens(monkeyp
         assert json.load(fh)["mcpOAuth"]["notion|abc"]["accessToken"] == "n1"
 
 
-def test_env_for_a_slot_repairs_and_syncs_its_profile():
-    """Every spawn self-heals: a server added to the ambient login after the
-    slot was created still reaches the next turn run on that slot."""
+def test_env_for_a_slot_points_claude_at_its_profile_and_repairs_it():
+    """Slot 1 is the ambient ~/.claude login: it must not be redirected (None is
+    slot 1). Every other spawn self-heals: a server added to the ambient login
+    after the slot was created still reaches the next turn run on that slot."""
     _fresh_root()
     _fake_claude_home()
     _fake_identity(mcp={"railway": {"url": "https://x"}})
+    assert accounts.env_for(1) == {} and accounts.env_for(None) == {}
 
     env = accounts.env_for(4)
 
     assert env["CLAUDE_CONFIG_DIR"] == accounts.profile_dir(4)
+    assert accounts.profile_dir(4).endswith(os.path.join("accounts", "4"))
     with open(os.path.join(accounts.profile_dir(4), ".claude.json")) as fh:
         assert "railway" in json.load(fh)["mcpServers"]
 
@@ -440,9 +365,16 @@ def _fake_cli():
     return lambda: setattr(runner, "claude_bin", original)
 
 
-def test_submit_login_code_registers_the_account_it_signed_in_as():
+def test_submit_login_code_registers_the_account_it_signed_in_as(monkeypatch):
     """And leaves the ambient login alone, the whole point over add(): slot 1 is
-    never logged out to gain a slot 2."""
+    never logged out to gain a slot 2.
+
+    The paste carries the whitespace a phone adds (a wrapped line, a stray
+    space): a line break would have reached the CLI as two lines, each half a
+    code. And the CLI gets to finish after its tokens land: the org role, a
+    policy check and telemetry come after, and the bridge used to kill it the
+    moment the tokens showed up, cutting all of that off midway."""
+    monkeypatch.setenv("FAKE_CLI_WRAP_UP", "1")
     _fresh_root()
     home = _fake_claude_home()
     _fake_identity("mine@example.com")
@@ -450,18 +382,19 @@ def test_submit_login_code_registers_the_account_it_signed_in_as():
     before = open(os.path.join(home, ".credentials.json")).read()
     try:
         accounts.begin_login()
-        done = accounts.submit_login_code(2, "good-code#state", timeout=10)
+        done = accounts.submit_login_code(2, " good-code\n#sta te ", timeout=10)
         assert open(os.path.join(home, ".credentials.json")).read() == before
         assert done["email"] == "other@example.com"
         listed = accounts.list_accounts()
         assert [a["slot"] for a in listed] == [1, 2]
         assert listed[1]["email"] == "other@example.com"
         assert "slot-token" in open(accounts.credentials_path(2)).read()
+        assert os.path.exists(os.path.join(accounts.profile_dir(2), "wrapped-up"))
     finally:
         undo()
 
 
-def test_a_rejected_code_leaves_no_half_made_account():
+def test_a_rejected_code_or_the_ambient_account_leaves_no_half_made_account():
     _fresh_root()
     _fake_claude_home()
     _fake_identity()
@@ -478,29 +411,23 @@ def test_a_rejected_code_leaves_no_half_made_account():
         assert [a["slot"] for a in accounts.list_accounts()] == [1]
         assert not os.path.exists(accounts.profile_dir(2))
         assert accounts.pending_login() is None
-    finally:
-        undo()
-
-
-def test_a_sign_in_gets_to_finish_after_its_tokens_land(monkeypatch):
-    """Storing the tokens isn't the CLI's last step: the org role, a policy
-    check and telemetry come after. The bridge used to kill it the moment the
-    tokens showed up, cutting all of that off midway."""
-    monkeypatch.setenv("FAKE_CLI_WRAP_UP", "1")
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity("mine@example.com")
-    undo = _fake_cli()
-    try:
+        # Signing in as the login already active in ~/.claude is a duplicate of
+        # slot 1, not a new account.
+        _fake_identity("other@example.com")   # ambient == what the fake CLI signs in as
         accounts.begin_login()
-        done = accounts.submit_login_code(2, "good-code#state", timeout=10)
-        assert done["email"] == "other@example.com"
-        assert os.path.exists(os.path.join(accounts.profile_dir(2), "wrapped-up"))
+        try:
+            accounts.submit_login_code(2, "good-code#state", timeout=10)
+        except accounts.LoginFailed as e:
+            assert "1" in str(e)
+        else:
+            raise AssertionError("expected LoginFailed")
+        assert [a["slot"] for a in accounts.list_accounts()] == [1]
+        assert not os.path.exists(accounts.profile_dir(2))
     finally:
         undo()
 
 
-def test_a_code_pasted_without_its_second_half_can_be_pasted_again():
+def test_a_half_code_can_be_pasted_again_and_a_second_sign_in_as_it_is_refused():
     """The CLI turns down a line that isn't CODE#STATE and waits for another.
     The bridge used to sit out its whole 90s timeout on that and then kill the
     sign-in, so a copy that missed half the code meant starting over."""
@@ -524,34 +451,8 @@ def test_a_code_pasted_without_its_second_half_can_be_pasted_again():
 
         assert done["email"] == "other@example.com"
         assert [a["slot"] for a in accounts.list_accounts()] == [1, 2]
-    finally:
-        undo()
 
-
-def test_whitespace_a_phone_adds_to_the_code_never_reaches_the_cli():
-    """A wrapped line or a stray space in the paste. A line break would have
-    reached the CLI as two lines, each half a code."""
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity("mine@example.com")
-    undo = _fake_cli()
-    try:
-        accounts.begin_login()
-        done = accounts.submit_login_code(2, " good-code\n#sta te ", timeout=10)
-        assert done["email"] == "other@example.com"
-    finally:
-        undo()
-
-
-def test_submit_login_code_refuses_an_account_already_in_a_slot():
-    """Signing in as an account that already has a slot must not duplicate it."""
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity("mine@example.com")
-    undo = _fake_cli()
-    try:
-        accounts.begin_login()
-        accounts.submit_login_code(2, "good-code#state", timeout=10)   # other@example.com
+        # Signing in as an account that already has a slot must not duplicate it.
         accounts.begin_login()
         try:
             accounts.submit_login_code(3, "good-code#state", timeout=10)  # same account
@@ -561,27 +462,6 @@ def test_submit_login_code_refuses_an_account_already_in_a_slot():
             raise AssertionError("expected LoginFailed")
         assert [a["slot"] for a in accounts.list_accounts()] == [1, 2]
         assert not os.path.exists(accounts.profile_dir(3))
-    finally:
-        undo()
-
-
-def test_submit_login_code_refuses_the_ambient_account():
-    """Signing in as the login already active in ~/.claude is a duplicate of
-    slot 1, not a new account."""
-    _fresh_root()
-    _fake_claude_home()
-    _fake_identity("other@example.com")   # ambient == what the fake CLI signs in as
-    undo = _fake_cli()
-    try:
-        accounts.begin_login()
-        try:
-            accounts.submit_login_code(2, "good-code#state", timeout=10)
-        except accounts.LoginFailed as e:
-            assert "1" in str(e)
-        else:
-            raise AssertionError("expected LoginFailed")
-        assert [a["slot"] for a in accounts.list_accounts()] == [1]
-        assert not os.path.exists(accounts.profile_dir(2))
     finally:
         undo()
 
@@ -620,7 +500,9 @@ def _mac_login(fake_keychain, home, **oauth):
                       json.dumps({"claudeAiOauth": {"accessToken": "kc-token", **oauth}}))
 
 
-def test_on_macos_the_ambient_login_is_read_from_the_keychain(fake_keychain):
+def test_on_macos_the_login_is_read_from_and_copied_into_the_keychain(fake_keychain):
+    """COPY CURRENT LOGIN: the slot's item is the one `claude` reads under
+    CLAUDE_CONFIG_DIR=<profile dir>; REMOVE takes the tokens with it."""
     _fresh_root()
     home = _fake_claude_home()
     _fake_identity("mac@example.com")
@@ -633,15 +515,7 @@ def test_on_macos_the_ambient_login_is_read_from_the_keychain(fake_keychain):
     assert got[0]["email"] == "mac@example.com"
     assert got[0]["plan"] == "MAX 20x"
 
-
-def test_on_macos_add_copies_the_login_into_the_slots_own_keychain_item(fake_keychain):
-    """COPY CURRENT LOGIN: the slot's item is the one `claude` reads under
-    CLAUDE_CONFIG_DIR=<profile dir>; REMOVE takes the tokens with it."""
-    _fresh_root()
-    home = _fake_claude_home()
-    _fake_identity("mac@example.com")
-    _mac_login(fake_keychain, home)
-
+    _fake_identity("mac2@example.com")
     slot = accounts.add()
 
     assert slot == 2
@@ -670,17 +544,6 @@ def test_on_macos_a_sign_in_is_seen_landing_in_the_keychain(fake_keychain):
         assert [a["slot"] for a in accounts.list_accounts()] == [1, 2]
     finally:
         undo()
-
-
-def test_cancelling_a_sign_in_that_never_ran_leaves_the_ambient_login_alone():
-    """A stale UI can cancel slot 1 with nothing pending; the wipe that cleans
-    a half-made slot must never reach the user's own login (file or Keychain)."""
-    _fresh_root()
-    home = _fake_claude_home()
-    _fake_identity()
-    accounts.cancel_login(1)
-    assert os.path.exists(os.path.join(home, ".credentials.json"))
-    assert [a["slot"] for a in accounts.list_accounts()] == [1]
 
 
 # --- pick(): which account takes over ---------------------------------------
@@ -733,25 +596,16 @@ def test_resets_at_reports_the_window_that_is_capping_you():
 
 def test_pick_takes_the_first_login_down_the_order_with_room():
     """The order is the user's choice, not a tiebreak: slot 2 has the most
-    left and still waits its turn."""
+    left and still waits its turn. With no saved order it is slot order."""
     _slots(3)
-    accounts.set_order([3, 1, 2])
     restore = _stub_usage({1: _meter(five=10), 2: _meter(five=0),
                            3: _meter(five=50)})
     try:
-        assert accounts.pick() == 3
-        assert accounts.pick(exclude=(3,)) == 1
-    finally:
-        restore()
-
-
-def test_with_no_saved_order_the_order_is_slot_order():
-    _slots(3)
-    restore = _stub_usage({1: _meter(five=90), 2: _meter(five=20),
-                           3: _meter(five=55)})
-    try:
         assert accounts.pick() == 1
         assert [a["order"] for a in accounts.list_accounts()] == [0, 1, 2]
+        accounts.set_order([3, 1, 2])
+        assert accounts.pick() == 3
+        assert accounts.pick(exclude=(3,)) == 1
     finally:
         restore()
 
@@ -791,67 +645,32 @@ def test_the_order_is_saved_and_a_new_login_joins_the_bottom():
     raise AssertionError("expected ValueError for a slot with no account")
 
 
-def test_pick_counts_the_worst_of_the_two_windows():
-    """A fresh 5-hour window is worthless if the weekly one is nearly gone."""
-    _slots(2)
-    restore = _stub_usage({1: _meter(five=50, seven=50),
-                           2: _meter(five=1, seven=95)})
-    try:
-        assert accounts.pick() == 1
-    finally:
-        restore()
-
-
-def test_pick_skips_the_account_that_just_died():
+def test_pick_rules():
     _slots(3)
-    restore = _stub_usage({1: _meter(five=10), 2: _meter(five=20),
-                           3: _meter(five=30)})
-    try:
-        assert accounts.pick(exclude=(1,)) == 2
-        assert accounts.pick(exclude=(1, 2)) == 3
-    finally:
-        restore()
 
-
-def test_pick_skips_exhausted_accounts():
-    _slots(2)
-    restore = _stub_usage({1: _meter(five=100), 2: _meter(five=99)})
-    try:
-        assert accounts.pick() is None
-    finally:
-        restore()
-
-
-def test_pick_skips_disabled_accounts():
-    _slots(2)
+    def picks(by_slot, **kw):
+        restore = _stub_usage(by_slot)
+        try:
+            return accounts.pick(**kw)
+        finally:
+            restore()
+    # A fresh 5-hour window is worthless if the weekly one is nearly gone.
+    assert picks({1: _meter(five=50, seven=50), 2: _meter(five=1, seven=95), 3: _meter(five=99)}) == 1
+    # It skips the account that just died.
+    meters = {1: _meter(five=10), 2: _meter(five=20), 3: _meter(five=30)}
+    assert picks(meters, exclude=(1,)) == 2 and picks(meters, exclude=(1, 2)) == 3
+    # ...and exhausted ones.
+    assert picks({1: _meter(five=100), 2: _meter(five=99), 3: _meter(five=100)}) is None
+    # A readable meter always beats a guess, even further down the order.
+    assert picks({3: _meter(five=50)}, exclude=(1,)) == 3
+    # But an unreadable one is gambled on rather than parking: the usage endpoint
+    # 429s readily, so it is not evidence of an exhausted account. Skipping it
+    # outright stranded sessions on a reset they did not need while a healthy
+    # login sat unused.
+    assert picks({1: _meter(five=100), 3: _meter(five=100)}) == 2
+    # Disabled accounts are skipped.
     accounts.disable(2)
-    restore = _stub_usage({1: _meter(five=80), 2: _meter(five=0)})
-    try:
-        assert accounts.pick() == 1
-    finally:
-        restore()
-
-
-def test_pick_prefers_accounts_whose_usage_actually_reads():
-    """A readable meter always beats a guess."""
-    _slots(2)
-    restore = _stub_usage({1: _meter(five=50)})     # slot 2 → {"available": False}
-    try:
-        assert accounts.pick() == 1
-    finally:
-        restore()
-
-
-def test_pick_gambles_on_an_unreadable_meter_rather_than_park():
-    """The usage endpoint 429s readily, so an unreadable meter is not evidence of
-    an exhausted account. Skipping it outright stranded sessions on a reset they
-    did not need while a healthy login sat unused."""
-    _slots(2)
-    restore = _stub_usage({1: _meter(five=100)})    # slot 2 → {"available": False}
-    try:
-        assert accounts.pick() == 2
-    finally:
-        restore()
+    assert picks({1: _meter(five=80), 2: _meter(five=0), 3: _meter(five=100)}) == 1
 
 
 if __name__ == "__main__":
