@@ -26,7 +26,7 @@ PAGES = {    # path: (title, body)
 
 
 @pytest.fixture
-def drive(tmp_path, monkeypatch):
+def drive(tmp_path, monkeypatch, one_browser):
     """drive(scenario) -> (what the driver saw, the prompts that reached the bridge's queue)."""
     release, prompts = threading.Event(), []
 

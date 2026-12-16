@@ -122,7 +122,7 @@ def test_a_tool_that_saved_no_file_leaves_no_pending_meta(tmp_path, monkeypatch)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="the recorder is a node script")
-def test_clip_marks_round_trip(tmp_path):
+def test_clip_marks_round_trip(tmp_path, one_browser):
     """mark() in the step script comes back as a timestamped chapter.
 
     The point of the whole feature is that the *recorder* times the marks, so

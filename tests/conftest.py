@@ -9,6 +9,7 @@ and, worse, point tests at the real ~/.bridge_state DB and the real chat-id
 allow-list. We hard-assign (not setdefault) so a shell value can never leak in.
 """
 
+import fcntl
 import ipaddress
 import json
 import os
@@ -26,9 +27,19 @@ import pytest
 # files in /tmp per run, and on 2026-10-06 parallel runs filled the tmpfs's
 # inodes, so anything on the machine needing a temp file (the live bridge too)
 # failed. TMPDIR covers the subprocesses the tests spawn.
+_SHARED_TMP = tempfile.gettempdir()    # before the override: under xdist, the one dir every worker shares
 _TMP_ROOT = tempfile.mkdtemp(prefix="mystical-tests-")
 tempfile.tempdir = _TMP_ROOT
 os.environ["TMPDIR"] = _TMP_ROOT
+
+# Every `git init` in the suite (several hundred) copied git's stock template: 14 hook samples and a
+# description nobody reads. This one keeps only what code and tests use: an empty hooks/ (a test
+# writes its own pre-push there) and info/exclude (graphmap only appends to it if info/ exists).
+_GIT_TEMPLATE = os.path.join(_TMP_ROOT, "git-template")
+os.makedirs(os.path.join(_GIT_TEMPLATE, "hooks"))
+os.makedirs(os.path.join(_GIT_TEMPLATE, "info"))
+open(os.path.join(_GIT_TEMPLATE, "info", "exclude"), "w").close()
+os.environ["GIT_TEMPLATE_DIR"] = _GIT_TEMPLATE
 
 # The bridge package lives at the repo root (parent of tests/); put it on the
 # path once so every test module imports `bridge` without its own sys.path hack.
@@ -166,6 +177,16 @@ telegram.urlopen = _no_bot_api
 # sessions to its first profile (profiles.default_profile), so each test gets
 # an empty list and no picked default.
 from bridge import profiles, store  # noqa: E402
+
+
+@pytest.fixture
+def one_browser():
+    """Hold this for the life of a test that starts a real Chromium. Each is a few hundred MB, and on
+    6 xdist workers they started together and ran the machine out of memory (2026-12-16); a file lock
+    shared by the workers lets one run at a time. The others wait, they don't skip."""
+    with open(os.path.join(_SHARED_TMP, "mystical-tests-browser.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 @pytest.fixture(autouse=True)

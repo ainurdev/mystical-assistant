@@ -543,7 +543,7 @@ def _headless_shell() -> bool:
 
 
 @pytest.mark.skipif(not shutil.which("node") or not _headless_shell(), reason="needs node and Chrome for Testing")
-def test_the_real_axe_finds_a_missing_alt_and_low_contrast(repo):
+def test_the_real_axe_finds_a_missing_alt_and_low_contrast(repo, one_browser):
     page = ('<!doctype html><html lang="en"><head><title>t</title></head><body><main><h1>Hi</h1>'
             '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="40" height="40">'
             '<p style="color:#bbb;background:#fff">faint words here</p></main></body></html>')

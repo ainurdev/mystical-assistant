@@ -169,7 +169,7 @@ PAGE = b"""<!doctype html><title>T</title><h1>Hello</h1>
 <label for=n>Name</label><input id=n><button>Go</button></form><p id=out></p><a href="/two">Second</a>"""
 
 
-def test_the_streamed_browser_drives_a_page_and_keeps_its_storage(tmp_path):
+def test_the_streamed_browser_drives_a_page_and_keeps_its_storage(tmp_path, one_browser):
     from bridge import site_browser
     if not site_browser.chromium():
         pytest.skip("no Chromium installed")
