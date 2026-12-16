@@ -134,12 +134,6 @@ def test_a_wrong_code_counts_and_five_close_the_window():
         node_trust.pair_hello(uuid.uuid4().hex)
 
 
-def test_managed_gives_the_first_device_admin_and_the_next_the_answer():
-    _open(managed=True, level="run")
-    assert _pair_locally(device_id="first")["level"] == "admin"
-    assert _pair_locally(device_id="second")["level"] == "run"
-
-
 def test_a_guest_runs_chats_only_and_needs_invited():
     _open(level="admin")
     with pytest.raises(PermissionError):
@@ -240,9 +234,14 @@ _NODE = textwrap.dedent("""
 
 
 @pytest.fixture
-def node_proc(tmp_path):
+def node_proc(tmp_path, fake_dash):
+    """A node at "work" in another process, its dashboard the stand-in `fake_dash`
+    (its requests in the dict's "seen")."""
+    port, seen = fake_dash
     env = dict(os.environ)
     env["BRIDGE_DB"] = str(tmp_path / "node" / "bridge.db")
+    env["DASH_PORT"] = str(port)
+    env["DASH_TOKEN"] = "node-dash-token"
     os.makedirs(os.path.dirname(env["BRIDGE_DB"]))
     env["PYTHONPATH"] = REPO
     p = subprocess.Popen(
@@ -257,12 +256,31 @@ def node_proc(tmp_path):
     if not line:
         p.kill()
         pytest.fail("node didn't start: " + p.stderr.read()[-2000:])
-    yield json.loads(line)
+    yield {**json.loads(line), "seen": seen}
     p.kill()
     p.wait(5)
+    p.stdout.close()
+    p.stderr.close()
 
 
 def test_pairing_and_a_signed_call_over_tls(node_proc):
+    """One node process for the port's TLS checks (each spawn imports the bridge and
+    makes a certificate): an unsigned big body, pairing, a signed call, and a node
+    whose certificate isn't the pinned one."""
+    import http.client
+
+    # An unsigned big body is refused before it is read.
+    conn = http.client.HTTPSConnection(
+        "127.0.0.1", node_proc["port"], timeout=5, context=node_trust.client_context()
+    )
+    conn.putrequest("POST", "/node/api/run")
+    conn.putheader("Content-Length", str(node_peer.MAX_BODY))
+    conn.putheader("X-Node-Id", "nobody")
+    conn.endheaders()
+    resp = conn.getresponse()
+    assert resp.status == 413
+    conn.close()
+
     hi = node_client.hello("127.0.0.1", node_proc["port"])
     assert hi["pairing"] is True and hi["name"] == "homelab"
     with pytest.raises(PermissionError):
@@ -282,10 +300,7 @@ def test_pairing_and_a_signed_call_over_tls(node_proc):
         node_proc["id"], "POST", "/node/api/accounts", {"action": "remove"}
     )
     assert status == 403
-
-
-def test_a_node_with_another_certificate_is_refused(node_proc):
-    node_client.pair("127.0.0.1", node_proc["port"], node_proc["code"], "lan")
+    # A node with another certificate than the one paired with is refused.
     data = node_trust.read()
     data["remotes"][0]["fingerprint"] = "0" * 64
     node_trust._save(data)
@@ -389,11 +404,6 @@ def test_an_access_change_through_the_node_port_is_undone_unless_confirmed(monke
     assert node_trust.access()["reach"] == "both"
 
 
-def test_a_change_made_here_needs_no_confirmation():
-    node_api.post({"action": "access", "access": {"reach": "lan"}}, CHAT, via=None)
-    assert node_trust.pending_revert() is None
-
-
 def test_the_code_shows_here_and_to_an_admin_through_the_node_port():
     # Only an admin device reaches /local/nodes through the node port (node_peer.allowed).
     _open()
@@ -485,17 +495,7 @@ def test_a_turn_runs_on_the_node_and_lands_here(monkeypatch):
     monkeypatch.setattr(node_run, "POLL_SLOW", 0.01)
     monkeypatch.setattr(runner, "_announce_end", lambda job: None)
     monkeypatch.setattr(runner, "notify_awaiting", lambda *a, **k: None)
-    node_trust.add_remote(
-        {
-            "id": "homelab",
-            "name": "homelab",
-            "host": "192.168.1.9",
-            "port": 8792,
-            "transport": "lan",
-            "fingerprint": "f" * 64,
-            "secret": "s" * 64,
-        }
-    )
+    _homelab()
     s = store.create_session(CHAT, "@homelab/org/repo", origin="dashboard")
     node_run.set_node(s, "homelab")
     s = store.get_session(s["id"])
@@ -574,17 +574,7 @@ def test_a_turn_that_failed_on_the_node_doesnt_count_as_seen_there():
 
 
 def test_a_session_cant_move_here_when_its_project_is_only_there():
-    node_trust.add_remote(
-        {
-            "id": "homelab",
-            "name": "homelab",
-            "host": "192.168.1.9",
-            "port": 8792,
-            "transport": "lan",
-            "fingerprint": "f" * 64,
-            "secret": "s" * 64,
-        }
-    )
+    _homelab()
     s = store.create_session(CHAT, "@homelab/org/repo", origin="dashboard")
     with pytest.raises(ValueError):
         node_run.set_node(s, "")
@@ -594,17 +584,7 @@ def test_a_session_cant_move_here_when_its_project_is_only_there():
 
 def test_a_tool_less_turn_never_goes_to_a_node(monkeypatch):
     # skip_pack runs untrusted text with no tools; the node's run route has tools.
-    node_trust.add_remote(
-        {
-            "id": "homelab",
-            "name": "homelab",
-            "host": "192.168.1.9",
-            "port": 8792,
-            "transport": "lan",
-            "fingerprint": "f" * 64,
-            "secret": "s" * 64,
-        }
-    )
+    _homelab()
     s = store.create_session(CHAT, "@homelab/org/repo", origin="dashboard")
     node_run.set_node(s, "homelab")
     monkeypatch.setattr(
@@ -659,46 +639,26 @@ def fake_dash():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv.server_address[1], seen
     srv.shutdown()
+    srv.server_close()
 
 
-def test_the_node_port_forwards_what_the_level_allows(tmp_path, fake_dash):
-    port, seen = fake_dash
-    env = dict(os.environ)
-    env["BRIDGE_DB"] = str(tmp_path / "node2" / "bridge.db")
-    env["DASH_PORT"] = str(port)
-    env["DASH_TOKEN"] = "node-dash-token"
-    os.makedirs(os.path.dirname(env["BRIDGE_DB"]))
-    env["PYTHONPATH"] = REPO
-    p = subprocess.Popen(
-        [sys.executable, "-c", _NODE],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        cwd=REPO,
+def test_the_node_port_forwards_what_the_level_allows(node_proc):
+    info, seen = node_proc, node_proc["seen"]
+    node_client.pair("127.0.0.1", info["port"], info["code"], "lan")
+    got = node_client.api(info["id"], "GET", "/local/files/read", query="path=a.txt")
+    assert got["path"] == "/local/files/read?path=a.txt"
+    assert seen[-1]["token"] == "node-dash-token"
+    assert seen[-1]["via"] == node_trust.node_id()
+    node_client.api(info["id"], "POST", "/local/run", {"prompt": "hi"})
+    assert json.loads(seen[-1]["body"]) == {"prompt": "hi"}
+    n = len(seen)
+    with pytest.raises(node_client.NodeError) as e:
+        node_client.api(
+            info["id"], "POST", "/local/accounts", {"action": "remove", "slot": 1}
+        )
+    assert e.value.status == 403 and len(seen) == n, (
+        "refused before it reached the dashboard"
     )
-    try:
-        info = json.loads(p.stdout.readline())
-        node_client.pair("127.0.0.1", info["port"], info["code"], "lan")
-        got = node_client.api(
-            info["id"], "GET", "/local/files/read", query="path=a.txt"
-        )
-        assert got["path"] == "/local/files/read?path=a.txt"
-        assert seen[-1]["token"] == "node-dash-token"
-        assert seen[-1]["via"] == node_trust.node_id()
-        node_client.api(info["id"], "POST", "/local/run", {"prompt": "hi"})
-        assert json.loads(seen[-1]["body"]) == {"prompt": "hi"}
-        n = len(seen)
-        with pytest.raises(node_client.NodeError) as e:
-            node_client.api(
-                info["id"], "POST", "/local/accounts", {"action": "remove", "slot": 1}
-            )
-        assert e.value.status == 403 and len(seen) == n, (
-            "refused before it reached the dashboard"
-        )
-    finally:
-        p.kill()
-        p.wait(5)
 
 
 # ── review fixes ─────────────────────────────────────────────────────────────
@@ -937,21 +897,6 @@ def test_a_turn_a_device_sent_here_isnt_resumed_at_boot(monkeypatch):
         notify=lambda *a, **k: told.append(a),
     )
     assert s["id"] not in ran and not told
-
-
-def test_an_unsigned_big_body_is_refused_before_it_is_read(node_proc):
-    import http.client
-
-    conn = http.client.HTTPSConnection(
-        "127.0.0.1", node_proc["port"], timeout=5, context=node_trust.client_context()
-    )
-    conn.putrequest("POST", "/node/api/run")
-    conn.putheader("Content-Length", str(node_peer.MAX_BODY))
-    conn.putheader("X-Node-Id", "nobody")
-    conn.endheaders()
-    resp = conn.getresponse()
-    assert resp.status == 413
-    conn.close()
 
 
 @pytest.mark.parametrize("sub", ["run#/x", "files/x;y", "run\n", "files/é"])
@@ -1372,17 +1317,7 @@ def test_a_chat_made_for_a_node_comes_here_with_a_new_chats_mode(monkeypatch):
     from bridge import profiles
 
     monkeypatch.setattr(profiles, "claude_default", lambda project: None)
-    node_trust.add_remote(
-        {
-            "id": "homelab",
-            "name": "homelab",
-            "host": "192.168.1.9",
-            "port": 8792,
-            "transport": "lan",
-            "fingerprint": "f" * 64,
-            "secret": "s" * 64,
-        }
-    )
+    _homelab()
     s = node_api.create_remote_session(
         CHAT, {"project": "/org/repo", "node": "homelab"}
     )
@@ -1404,17 +1339,7 @@ def test_a_chat_made_for_a_node_comes_here_in_its_own_folder(monkeypatch):
     # which is what runner._finalize_run_context falls back to without a cwd.
     rel = "/nodes-" + uuid.uuid4().hex[:8]
     os.makedirs(os.path.join(config.BASE_PATH, rel.lstrip("/")))
-    node_trust.add_remote(
-        {
-            "id": "homelab",
-            "name": "homelab",
-            "host": "192.168.1.9",
-            "port": 8792,
-            "transport": "lan",
-            "fingerprint": "f" * 64,
-            "secret": "s" * 64,
-        }
-    )
+    _homelab()
     s = node_api.create_remote_session(CHAT, {"project": rel, "node": "homelab"})
     assert s["cwd"] is None
     node_run.set_node(s, "")

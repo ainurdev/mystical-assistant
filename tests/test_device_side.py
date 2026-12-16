@@ -1190,8 +1190,11 @@ def test_with_no_login_on_this_machine_the_default_is_gone_too(logins, monkeypat
     assert _refused(_inst(None)) == ds.GONE
 
 
-@pytest.mark.parametrize("left", [-90, 0, 4.9], ids=["ended", "ending", "in-the-clis-5-minutes"])
-@pytest.mark.parametrize("slot, profile", [(None, None), (2, "/accounts/2")])
+# Every one of these takes _claude_token's one `left < _FRESH` branch; the slot only
+# changes the profile _renew runs it on, so each slot is paired once with a `left`.
+@pytest.mark.parametrize("left, slot, profile", [(-90, None, None), (0, 2, "/accounts/2"), (4.9, None, None),
+                                                 (4.9, 2, "/accounts/2")],
+                         ids=["ended", "ending", "in-the-clis-5-minutes", "in-the-clis-5-minutes-account-2"])
 def test_a_login_that_has_ended_or_is_ending_is_renewed_by_claude_code_first(logins, monkeypatch, left, slot, profile):
     """Claude Code renews a login under its own lock; Mystical only runs it on that
     account. Slot 1 is the ambient login, so an inherited CLAUDE_CONFIG_DIR goes."""
