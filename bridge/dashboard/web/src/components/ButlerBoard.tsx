@@ -117,6 +117,14 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
         {board.butler!.busy && <span className="bb-busy" title="The Butler is answering"><i aria-hidden />answering</span>}
         {offline && <span className="bb-off" title="Its machine doesn't answer: this is the last board it sent">offline</span>}
         <span className="bb-sp" />
+        {/* Its card at the top of the sessions list (components/hud/PinnedButlers). */}
+        {board.butler!.pinned !== undefined && (
+          <button type="button" className="bb-act bb-pinb" aria-pressed={board.butler!.pinned}
+            title={board.butler!.pinned ? "Pinned to the top of the sessions list. Click to unpin." : "Pin this Butler to the top of the sessions list, under a short name of its own."}
+            onClick={() => void act(() => api.butlerPin(session, !board.butler!.pinned))}>
+            {board.butler!.pinned ? "Pinned" : "Pin"}
+          </button>
+        )}
         <button type="button" className="bb-fold" onClick={() => onFold(!folded)} aria-expanded={!folded}
           aria-label={folded ? "Show the Butler's board" : "Fold the Butler's board"} title={folded ? "Show" : "Fold"}>
           {folded ? <ChevronDown size={15} aria-hidden /> : <ChevronUp size={15} aria-hidden />}

@@ -163,3 +163,42 @@
 
 .mtab[data-butler] { box-shadow: inset 0 2px 0 var(--butler, var(--purple)); }
 .mtab[data-butler]:not([data-open]) { background-image: linear-gradient(180deg, color-mix(in srgb, var(--butler, var(--purple)) 9%, transparent), transparent); }
+
+/* Pinned Butlers (components/hud/PinnedButlers) — cards at the top of the sessions list. The
+   Butler's own colour marks the card; amber (--ask) is, as on the board, only for what waits on you. */
+.pb-pins { --bt: var(--butler, var(--ok)); margin: 0 2px 14px; font-family: var(--ui-font, inherit); }
+.pb-pins > h3 { display: flex; align-items: center; gap: 7px; margin: 0 4px 8px; font: 800 var(--t9, 9.5px)/1 var(--ui-font, inherit); letter-spacing: .14em; text-transform: uppercase; color: var(--bt); }
+.pb-pin { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; row-gap: 3px; align-items: center;
+  padding: 10px 11px 10px 14px; margin-bottom: 7px; cursor: pointer; text-align: left;
+  border: 1px solid color-mix(in srgb, var(--bt) 22%, var(--line, var(--border))); border-radius: var(--f-rad, 12px);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bt) 7%, var(--panel2)), var(--panel2)); transition: border-color .15s ease, transform .15s ease; }
+.pb-pin:hover { border-color: color-mix(in srgb, var(--bt) 45%, var(--line, var(--border))); }
+.pb-pin:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.pb-pin[data-on] { border-color: color-mix(in srgb, var(--acc) 55%, var(--line, var(--border))); box-shadow: 0 0 0 1px color-mix(in srgb, var(--acc) 22%, transparent); }
+.pb-pin::before { content: ""; position: absolute; left: -1px; top: 11px; bottom: 11px; width: 3px; border-radius: 0 3px 3px 0; background: var(--bt); }
+.pb-pin[data-s="ask"]::before { background: var(--ask); }
+.pb-pin[data-s="idle"]::before { background: var(--line2, var(--border)); }
+.pb-pin > .ptile { grid-row: 1 / 3; width: 30px; height: 30px; border-radius: 8px; font-size: 10px; }
+.pb-pin-h { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.pb-pin-h b { flex: 0 0 auto; max-width: 62%; font: 700 var(--t13, 13.5px)/1.2 var(--ui-font, inherit); color: var(--txb); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pb-pin-h small { flex: 1 100 0; min-width: 0; font: 400 var(--t10, 10.5px)/1.2 var(--mono, ui-monospace, monospace); color: var(--txd); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pb-pin-h input { width: 100%; min-width: 0; height: 22px; padding: 0 6px; border: 1px solid var(--acc); border-radius: 6px; background: var(--canvas, var(--panel)); color: var(--txb); font: 700 var(--t13, 13.5px) var(--ui-font, inherit); outline: none; }
+.pb-pin-st { display: flex; align-items: center; gap: 7px; }
+.pb-need { font: 700 var(--t9, 9.5px)/1 var(--mono, ui-monospace, monospace); color: var(--canvas, #111); background: var(--ask); padding: 3px 7px; border-radius: 999px; white-space: nowrap; }
+.pb-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--txl); }
+.pb-pin[data-s="work"] .pb-dot { background: var(--bt); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bt) 22%, transparent); }
+.pb-pin[data-s="ask"] .pb-dot { background: var(--ask); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ask) 22%, transparent); }
+.pb-unpin { appearance: none; display: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--txd); cursor: pointer; place-items: center; }
+.pb-pin:hover .pb-unpin, .pb-unpin:focus-visible { display: grid; }
+.pb-unpin:hover { color: var(--txb); background: var(--ac-08, rgba(255,255,255,.08)); }
+.pb-pin > p { grid-column: 2 / 4; margin: 0; font-size: var(--t11, 11.5px); line-height: 1.3; color: var(--txm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pb-segs { grid-column: 1 / 4; display: flex; gap: 3px; margin-top: 6px; }
+.pb-segs u { flex: 1; height: 3px; border-radius: 2px; background: var(--line2, var(--border)); }
+.pb-segs u[data-k="work"] { background: var(--bt); }
+.pb-segs u[data-k="ask"] { background: var(--ask); }
+.bb .bb-act.bb-pinb { height: 22px; padding: 0 9px; flex: none; }
+.bb .bb-act.bb-pinb[aria-pressed="true"] { color: var(--butler, var(--acc)); border-color: color-mix(in srgb, var(--butler, var(--acc)) 45%, transparent); }
+@media (prefers-reduced-motion: reduce) { .pb-pin { transition: none; } }
+.pb-pin > .ptile[data-kind="logo"] { overflow: hidden; }
+.pb-pin > .ptile[data-kind="logo"] img { width: 100%; height: 100%; object-fit: contain; }
+.pb-err { margin: 0 2px 6px; font-size: var(--t10, 10.5px); color: var(--err, #d4564a); }

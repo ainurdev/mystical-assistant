@@ -2202,6 +2202,12 @@ export interface ButlerStep {
   substeps: { title: string; status: ButlerStepStatus }[];
 }
 export interface ButlerPlan { done: number; total: number; steps: ButlerStep[] }
+/** A pinned Butler's card in the sessions list (GET /local/butlers, bridge/butler.py pins). */
+export interface ButlerPin {
+  id: string; name: string; /** its own image, served at projectLogoUrl(); "" = the project's tile */ logo: string; title: string; project: string; busy: boolean; remote: boolean;
+  working: number; waiting: number; needs: number; segs: ("work" | "wait" | "ask")[]; line: string; state: "idle" | "work" | "ask";
+}
+
 /** A card a task's session is blocked on: the same entry its job's `pending` holds. */
 export interface ButlerCard {
   request_id: string; kind: "question" | "permission"; tool_name?: string; summary?: string;
@@ -2217,7 +2223,7 @@ export interface ButlerTask {
   branch: string; base: string; ahead: number | null; own_checkout: boolean | null; pr: ButlerPr | null; line: string;
 }
 export interface ButlerBoard {
-  butler: { id: string; title: string; since: number | null; by: string | null; busy: boolean } | null;
+  butler: { id: string; title: string; since: number | null; by: string | null; busy: boolean; pinned?: boolean; name?: string; logo?: string } | null;
   tasks: ButlerTask[];
   counts?: Record<string, number>;
   needs?: number;
@@ -2776,6 +2782,9 @@ export const api = {
   butlerTell: (session_id: string, task: string, text: string) =>
     req<{ ok: boolean; said?: string }>("/local/butler/tell", { method: "POST", body: { session_id, task, text } }),
   /** Removes the finished tasks from the board. */
+  /** Pin a Butler to the top of the sessions list, name its card, or set its image ("" removes it). */
+  butlerPin: (session_id: string, on: boolean, name?: string, logo_data?: string) =>
+    req<ButlerBoard>("/local/butler/pin", { method: "POST", body: { session_id, on, ...(name === undefined ? {} : { name }), ...(logo_data === undefined ? {} : { logo_data }) } }),
   butlerClear: (session_id: string) =>
     req<ButlerBoard>("/local/butler/clear", { method: "POST", body: { session_id } }),
   /** START or PARK the rows you ticked on a Spin-off card, each with the project and flow you left it on. */

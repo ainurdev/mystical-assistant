@@ -801,6 +801,9 @@ class Handler(BaseHTTPRequestHandler):
                                "home": os.path.expanduser("~")})
         if path.startswith("/local/project-mark/logo/"):
             got = projectmarks.logo(path[len("/local/project-mark/logo/"):])
+            if got is None:             # a pinned Butler's own image is served here too
+                from bridge import butler as _butler
+                got = _butler.icon(path[len("/local/project-mark/logo/"):])
             if got is None:
                 return self._json({"error": "no such logo"}, 404)
             # The name is the bytes' hash, so a logo never changes under it.

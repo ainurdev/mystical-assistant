@@ -27,7 +27,7 @@ import type {
   DashState, EnrichedSession, EnvSetting, FileContent, FlowSettings, GitBadge, GitCommit, GitLedger, GitStatus,
   GraphInstall, GraphState, GrepHit, HostStats, Integration, Lesson, McpInfo, MoveFile, MoveJob, MovePlan, MoveRead,
   NextBoard, Notice, NoticePrefs, Place, PluginsInfo, PrStatus, ProjectSettings, ProjectsListing, QueueSnapshot,
-  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, ButlerBoard, StartupState, TelegramHold,
+  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, ButlerBoard, ButlerPin, StartupState, TelegramHold,
   StorageScan, TermList, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
 } from "../api.ts";
 import type { AgentDetail, Team } from "./agentteam.ts";
@@ -123,6 +123,8 @@ export const main = {
   // A Butler's board (ButlerBoard): about every 4 s while its chat is shown. No SSE carries its
   // pubsub topic (butler:<id>) to the page, so it polls; a move on the board re-reads it.
   butler: read<ButlerBoard, { session: string }>("/local/butler", { ms: 4000 }),
+  // The pinned Butlers' cards in the sessions list: polled, as the board is.
+  butlers: read<{ butlers: ButlerPin[] }>("/local/butlers", { ms: 5000 }),
   commands: read<{ commands: SlashCommand[] }, { project?: string }>("/local/commands"),
   accounts: read<AccountsInfo, { fresh?: number }>("/local/accounts", { ms: 60000 }),
   // Nodes (lib/nodes): this machine and the ones it paired with, every node's projects, and a
@@ -370,7 +372,7 @@ export const CHANGES: Record<string, string[]> = {
   "/local/roots/remove": [main.projects.route],
   "/local/worklist/*": [main.worklist.route],
   "/local/spinoffs/*": [main.spinoffs.route, main.worklist.route],
-  "/local/butler/*": [main.butler.route, main.sessions.route],
+  "/local/butler/*": [main.butler.route, main.sessions.route, main.butlers.route],
   "/local/graph/*": [code.graphState.route, settings.graphInstall.route],
   "/local/git/*": GIT,
   "/local/git/checkout": FILES,

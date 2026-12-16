@@ -59,7 +59,7 @@ _RUN = [
     ),
     ("GET", r"butler"),
     ("POST", r"run|run/[0-9a-f]{8,64}/(respond|interrupt|steer)|sessions|session/settings|git-level|chat-images/upload"
-     r"|butler/(elevate|step-down|respond|tell|task|add|clear)"),
+     r"|butler/(elevate|step-down|respond|tell|task|add|clear|pin)"),
 ]
 _WORK = [
     (

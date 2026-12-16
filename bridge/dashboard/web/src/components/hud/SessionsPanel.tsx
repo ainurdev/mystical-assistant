@@ -9,6 +9,7 @@ import { ProjectTile } from "../ui/ProjectTile";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { BellRing, ConciergeBell, Folder, FolderTree, GitFork, Hand, History, Hourglass, Image as ImageIcon, ListFilter, PanelLeftOpen, Plus, Puzzle, Radar, Search, Server } from "lucide-react";
 import { machineName } from "../../lib/agents";
+import { PinnedButlers } from "./PinnedButlers";
 import type { LucideIcon } from "lucide-react";
 import type { NewProjectBody, NewProjectNote, SessionBrief, SessionStatus } from "../../api";
 import { NewProjectForm } from "./NewProjectForm";
@@ -1506,6 +1507,9 @@ export function SessionsPanel(props: Props) {
       </div>
 
       <div ref={scrollRef} className="mscroll bound" style={{ flex: 1, minHeight: 0, padding: "16px 10px 26px" }}>
+        {/* Pinned Butlers: above every project, in each list but PLUGINS. */}
+        {mode !== "plugins" && <PinnedButlers selectedId={selectedSessionId}
+          onOpen={(id) => { const s = props.sessions.find((x) => x.id === id); if (s) onSelectSession(s); }} />}
         {npOpen && mode !== "plugins" && npForm}
         {/* Pending plugin requests sit above the sessions they become on accept. */}
         {plugins.rivendell && <RivendellQueue active={mode === "plugins"} />}
