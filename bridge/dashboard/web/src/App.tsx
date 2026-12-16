@@ -41,7 +41,8 @@ import {
   type Transcript,
   type TermList,
 } from "./api";
-import { modelOptions, latestPerFamily, runPicks, snapModel, DEFAULT_SLOT, loginUsage, spendingSlot, chipWindow, loginWindows } from "./models";
+import { modelOptions, latestPerFamily, runPicks, snapModel, DEFAULT_SLOT, loginUsage, spendingSlot, chipWindow, loginWindows, meterWindows } from "./models";
+import { meterFor } from "./lib/providerusage";
 import type { ProfilesInfo } from "./lib/profiles";
 import { agentLabel, agentPickers, NO_PICKS, sendPicks, setAgentLabels, machineName, setMachineNames } from "./lib/agents";
 import { latestActivity } from "./lib/multi";
@@ -1517,7 +1518,7 @@ export function App() {
     const say = (t: string, i: string[]) => void send(t, i, { sessionId: c.id, picks: c.picks, force: true }).then(c.kick);
     return (
       <Composer secondary sessionId={c.id} running={c.running} disabled={false}
-        model={c.picks.model as ModelId} models={composerModels} usage={spentUsage} effort={c.picks.effort as EffortLevel | ""}
+        model={c.picks.model as ModelId} models={composerModels} usage={spentUsage} meter={agentMeter} effort={c.picks.effort as EffortLevel | ""}
         perm={c.picks.perm} accounts={accounts} agentPick={pick} profile={b?.profile_id ?? ""} overrides={b?.overrides}
         onModel={(m) => c.pick("model", m)} onEffort={(e) => c.pick("effort", e)} onPerm={(p) => c.pick("permission_mode", p)}
         ponytail={ponytail} onPonytail={setPonytail} showPonytail={false}
@@ -3748,7 +3749,12 @@ export function App() {
   const spender = accounts.find((a) => a.slot === spendSlot) ?? null;
   // USAGE's tile is that login's window as a ring: the PROFILE chip's window
   // (chipWindow), printed as a number only once it runs low.
-  const usageWin = chipWindow(loginWindows(spender));
+  // Every provider account's meter (bridge/provider_usage). A chat on another agent
+  // (Codex, Kimi) spends its own account, so the ring and the composer read that one.
+  const providerMeters = useQuery(main.providerUsage()).data?.providers;
+  const onAgentChat = !!selected?.agent && selected.agent !== "claude";
+  const agentMeter = onAgentChat ? meterFor(providerMeters, selected!.agent, selected!.account ?? "") : null;
+  const usageWin = onAgentChat ? chipWindow(meterWindows(agentMeter)) : chipWindow(loginWindows(spender));
 
   // PROJECT's tile (lib/projectpane projectTile): the tasks that wait on you (bridge/worklist.py
   // groups them; one whose chat asks you something counts too). Branches ready to land show on
@@ -3932,7 +3938,7 @@ export function App() {
       id: "usage", short: "USAGE", label: "Usage", group: "you", ownScroll: true,
       icon: usageWin ? <RailRing left={usageWin.left} /> : <Gauge {...RAIL} />,
       badge: usageWin && usageWin.left < 25 ? `${usageWin.left}%` : null, low: true,
-      hint: usageWin ? `${usageWin.left}% of the ${usageWin.tag === "WK" ? "week" : "5-hour window"} left · refills in ${fmtReset(usageWin.resets_at)}` : undefined,
+      hint: usageWin ? `${agentMeter ? `${agentMeter.label}: ` : ""}${usageWin.left}% of the ${usageWin.tag === "WK" ? "week" : usageWin.tag === "5H" ? "5-hour window" : usageWin.name} left · refills in ${fmtReset(usageWin.resets_at)}` : undefined,
       render: () => (
         <UsagePanel onOpenProject={(rel) => openAnalyze(rel)} />
       ),
@@ -4914,7 +4920,7 @@ export function App() {
                           onSteer={(t, f) => void queue.steer(t, f).then((ok) => { if (!ok) void send(t, f); })}
                           bind={setAskMode} stashed={!!sessionId && sessionId in stashedDrafts.current} />
                       ) : undefined}
-                      ask={dock ? askMode : null} model={model} models={composerModels} usage={spentUsage} effort={effort}
+                      ask={dock ? askMode : null} model={model} models={composerModels} usage={spentUsage} meter={agentMeter} effort={effort}
                       node={sessionNode} nodes={nodeChoices} onNode={(id) => void pickNode(id)}
                       // Only a chat you drive takes a style (bridge/outputstyles.py): a Part's or a helper's never would.
                       style={style} onStyle={selected?.takes_style ? setStyle : undefined}

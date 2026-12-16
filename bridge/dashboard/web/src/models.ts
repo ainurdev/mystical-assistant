@@ -154,6 +154,12 @@ export interface Window { tag: string; name: string; left: number; severity: str
 const win = (tag: string, name: string, b: { percent: number; severity: string; resets_at: string | null }): Window =>
   ({ tag, name, left: Math.max(0, 100 - Math.round(b.percent)), severity: b.severity, resets: resetAt(b.resets_at), resets_at: b.resets_at });
 
+/** An agent account's windows (bridge/provider_usage: Codex, Kimi) as the composer's
+ *  chip and pills read them. Empty for none. */
+export function meterWindows(m?: { windows: { tag: string; name: string; percent: number; severity: string; resets_at: string | null }[] } | null): Window[] {
+  return (m?.windows ?? []).map((w) => win(w.tag, w.name, w));
+}
+
 /** The window with the least left — the "headroom" the account fallback
  *  reads. null for no windows. */
 export function tightest(ws: Window[]): Window | null {

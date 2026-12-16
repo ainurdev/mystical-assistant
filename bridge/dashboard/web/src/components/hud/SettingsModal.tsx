@@ -98,6 +98,7 @@ import {
 } from "../../lib/theme";
 import { describe, importLegacy, type Profile, type ProfilesInfo, type ProfileWrite } from "../../lib/profiles";
 import { AGENT_DEFAULT, agentLabel, agentUsageLine, optionRows, setAgentLabels } from "../../lib/agents";
+import { meterFor, meterLine } from "../../lib/providerusage";
 import { notify } from "./Notifications";
 import { NYAN_MODES, nyanLabel, nyanThumb, type NyanSound } from "../../lib/nyan";
 import { useAiFeatures } from "../../lib/ai";
@@ -2813,12 +2814,16 @@ function AgentRow({ p, first, accounts, onChanged, options, signIn }: {
     setTests((t) => ({ ...t, [acct]: r }));
   }
 
+  const meters = useQuery(main.providerUsage()).data?.providers;
   const result = (acct: string) => {
     const t = tests[acct];
     if (!t || "busy" in t) {
-      // The account's own limits as its last turn reported them (Codex only).
-      const usage = t ? null : agentUsageLine({ presets: [], accounts: [], options }, p.id, acct);
-      return usage ? <span style={{ fontSize: "var(--t10)", color: "var(--txd)" }} title="Usage this account's last turn reported">{usage}</span> : null;
+      // The account's own windows and credits (bridge/provider_usage), read with no turn;
+      // a bridge older than that has only what its last turn reported (Codex).
+      const m = meterFor(meters, p.id, acct);
+      const usage = t ? null : meterLine(m) ?? agentUsageLine({ presets: [], accounts: [], options }, p.id, acct);
+      return usage ? <span style={{ fontSize: "var(--t10)", color: m?.blocked ? "var(--err)" : "var(--txd)" }}
+        title={m?.reason ?? "What this account has left"}>{usage}</span> : null;
     }
     return t.ok
       ? <span style={{ fontSize: "var(--t10)", color: "var(--ok)" }}>✓ {t.n} MODEL{t.n === 1 ? "" : "S"}</span>

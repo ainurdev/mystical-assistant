@@ -1,19 +1,22 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Copy } from "lucide-react";
-import { rail } from "../../lib/queries";
+import { main, rail } from "../../lib/queries";
 import { projectName, projectTint } from "../../lib/surfaces";
 import { useStickyFlag } from "../../lib/prefs";
 import { notify } from "./Notifications";
 import { TabKick } from "./TabKick";
 import { WeekGrid } from "./WeekGrid";
+import { ProviderMeters } from "./ProviderMeters";
 import { daysOf, dur, fmtTokens, pct, timesheet } from "../../lib/week";
 
 /** The USAGE tab (drafts/usage-rail): where the week went. It replaced the week
  *  report that hung off the brand cap as a popover over the sessions list.
  *
- *  What each login has left lives in the composer's PROFILE and MODEL menus;
- *  this tab's limits and Logins fold repeated them and went (drafts/usage-time).
+ *  What each login has left lives in the composer's PROFILE and MODEL menus too;
+ *  this tab's "Left to spend" fold is the one place every provider's account
+ *  shows side by side (Claude's logins, Codex, Kimi: bridge/provider_usage), so a
+ *  Codex workspace out of credits shows here before a turn fails on it.
  *  Your week leads (day x hour grid, two numbers each for today and the
  *  week, one stacked bar for where it went); no battery, since the rail's
  *  ring already says what's left. The week is bridge/report.py's:
@@ -51,6 +54,9 @@ export function UsagePanel({ onOpenProject }: { onOpenProject: (rel: string) => 
   const [more, setMore] = useState(false);   // "N more" opens the legend in place
   const [stClosed, setStClosed] = useStickyFlag("usage-stopped-closed");
   const [tkClosed, setTkClosed] = useStickyFlag("usage-tokens-closed");
+  const [puClosed, setPuClosed] = useStickyFlag("usage-left-closed");
+  const meters = useQuery(main.providerUsage()).data?.providers ?? null;
+  const out = (meters ?? []).filter((m) => m.blocked).length;
 
   const days = rep ? daysOf(rep) : [];
   const today = new Date().toLocaleDateString("sv-SE");
@@ -118,6 +124,10 @@ export function UsagePanel({ onOpenProject }: { onOpenProject: (rel: string) => 
     <div className="panel gp us" style={{ border: "1px solid color-mix(in srgb, var(--acc) 16%, transparent)", background: "color-mix(in srgb, var(--panel) 86%, transparent)", display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
       <TabKick name="USAGE" tools={seg} />
       <div className="mscroll" style={{ flex: 1, minHeight: 0 }}>
+        <Fold title="Left to spend" em={meters ? (out ? `${out} out` : `${meters.length} account${meters.length === 1 ? "" : "s"}`) : "…"}
+          closed={puClosed} onToggle={() => setPuClosed((v) => !v)}>
+          {meters ? <ProviderMeters list={meters} /> : <div className="us-note">reading…</div>}
+        </Fold>
         {body()}
 
         {stops.length > 0 && (

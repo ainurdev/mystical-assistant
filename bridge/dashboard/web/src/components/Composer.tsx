@@ -5,7 +5,8 @@ import { Blocks, Brain, Bug, ChevronDown, ChevronRight, ChevronsRight, DraftingC
 import { ModeIcon } from "./ui/ModeIcon";
 import { api, type AccountInfo, type FlowChange, type FlowSetting, type FlowSettings, type FlowStep, type EffortLevel, type GitStatus, type GraphState, type ModelId, type Route, type SlashCommand, type UsageInfo } from "../api";
 import { ASK_FIRST, KIND_ORDER, boldShows, kindFacts, kindOf, skillKinds, nextKind, presetFor, sendPlan, shownKind, type Fact, type KindId, type KindPick, type KindRun, type LastCheck } from "../lib/kinds";
-import { chipWindow, deadLogin, loginSlot, loginWindows, modelName, modelRows, type Window } from "../models";
+import { chipWindow, deadLogin, loginSlot, loginWindows, meterWindows, modelName, modelRows, type Window } from "../models";
+import { creditsText, sendWarning, type ProviderUsage } from "../lib/providerusage";
 import { describe, slotHue, type Profile } from "../lib/profiles";
 import type { AgentPickers } from "../lib/agents";
 import { ago, fmtReset, hhmm } from "../lib/surfaces";
@@ -736,7 +737,7 @@ export function FlowsSettings({ models }: { models: DropOption<string>[] }) {
 }
 
 export function Composer({
-  disabled, running, model, models, usage, accounts, agentPick, profile, profiles, onProfile, defaultProfile, onDefaultProfile, overrides, effort, style = "", onStyle, perm, onPerm, ponytail, onPonytail, showPonytail, injectedText, injectNonce, sessionId,
+  disabled, running, model, models, usage, accounts, meter, agentPick, profile, profiles, onProfile, defaultProfile, onDefaultProfile, overrides, effort, style = "", onStyle, perm, onPerm, ponytail, onPonytail, showPonytail, injectedText, injectNonce, sessionId,
   draft, onDraft, images, onImages, contextTokens, contextWindow, onModel, onEffort, onSend, onSteer, onStop, onCompact, autocompact, onAutocompact,
   queued, onCancelQueued, onEjectQueued, onSteerQueued, project, onOpenMap, paused, onTogglePause, pills, fileSink, placeholder,
   dock, ask, bg = 0, onAccounts, routing, routeCtx, helper, onRouteFresh, flowQueued, smartZone, flowChip, runningFlow = null, designPack, onFlow, multi, git, lastCheck, words,
@@ -777,6 +778,9 @@ export function Composer({
   usage?: UsageInfo | null;
   // Every login with its meter: the PROFILE menu shows what each profile's has left.
   accounts?: AccountInfo[];
+  // The open chat's provider account meter (bridge/provider_usage), for a chat on another
+  // agent: its chip reads it, and a used-up one warns before a send. null: none read.
+  meter?: ProviderUsage | null;
   // The session runs on another agent (lib/agents): its own options replace
   // Claude's lists, a picker it advertised nothing for hides, and a ◇ chip
   // names it beside PROFILE. null/undefined = a Claude session.
@@ -1476,6 +1480,9 @@ export function Composer({
       return;
     }
     if (!(t || bareSkill) || disabled) return;
+    // A send on an agent account that's out (Codex out of credits, a spent window) would only
+    // fail: the first Enter shows why and when it comes back; a second one sends anyway.
+    if (agentOut && outAck !== agentOut) { setOutAck(agentOut); return; }
     // The kind on show sends its preset with the prompt, and the flow when the prompt starts one.
     const plan = sendPlan({ kind, how: kindHow, text: t || ASK_FIRST, running: runningFlow, flows: flowsOn,
                             answering: !!ask?.send, agent: onAgent, run, bold: boldOn && bold });
@@ -1573,7 +1580,12 @@ export function Composer({
   // it refills at in place of the countdown.
   const chipSlot = agentPick || (profile && !bound) ? null : loginSlot(bound?.agent, bound?.account);
   const chipAcct = chipSlot === null ? undefined : accounts?.find((a) => a.slot === chipSlot);
-  const chipWins = loginWindows(chipAcct);
+  // A chat on another agent reads its own account's meter (Codex, Kimi): the same chip.
+  const agentMeter = agentPick ? meter ?? null : null;
+  const chipWins = agentPick ? meterWindows(agentMeter) : loginWindows(chipAcct);
+  // An agent account refused for credits with windows to spare is out all the same.
+  const agentOut = agentMeter?.blocked ? sendWarning(agentMeter) : null;
+  const [outAck, setOutAck] = useState<string | null>(null);
   const chipWin = chipWindow(chipWins);
   const chipTone = chipWin ? meterTone(chipWin.left, chipWin.severity, chipAcct?.status) : "";
   const chipClock = !chipWin ? "" : chipWin.left === 0 && chipWin.resets_at ? hhmm(Date.parse(chipWin.resets_at) / 1000) : fmtReset(chipWin.resets_at);
@@ -1591,6 +1603,9 @@ export function Composer({
   const chipTitle = chipWins.length
     ? `${chipName} · ${chipWins.map((w) => `${w.name}: ${w.left}% left${w.resets}`).join(" · ")}${chipRead}`
     : chipMeter ? `${chipName} · reading this login's usage through Claude Code…` : undefined;
+  const chipTitleAgent = agentMeter && chipWins.length
+    ? `${agentMeter.label} · ${agentMeter.who} · ${chipWins.map((w) => `${w.name}: ${w.left}% left${w.resets}`).join(" · ")}`
+      + (creditsText(agentMeter.credits) ? ` · ${creditsText(agentMeter.credits)}` : "") : undefined;
   // The PROFILE menu reads idle logins as it opens (any reading over a minute
   // old) and every login on Check now; `reading` is that age while the read
   // runs, so the rows it redoes say checking (lib/clisignals freshness).
@@ -1618,7 +1633,7 @@ export function Composer({
       face={ring && chipWin && boundDead === null ? <UsageRing left={chipWin.left} tone={chipTone} clock={chipClock} /> : undefined}
       fallback={{ id: profile, label: profile || "NO PROFILE" }} minWidth={104} align={right ? "right" : "left"} open={openDrop === "profile"}
       tone={boundDead !== null ? "var(--err)" : undefined} meter={boundDead !== null ? undefined : chipMeter}
-      title={boundDead !== null ? `PROFILE — ${bound?.name}: account ${boundDead}'s Claude login has expired; pick it in this menu to sign in again.` : chipTitle}
+      title={boundDead !== null ? `PROFILE — ${bound?.name}: account ${boundDead}'s Claude login has expired; pick it in this menu to sign in again.` : chipTitleAgent ?? chipTitle}
       onToggle={() => { if (openDrop !== "profile") readMeters(60); setOpenDrop((d) => (d === "profile" ? "" : "profile")); }}
       onPick={pickProfileRow}
       menu={<ProfileRows profiles={profiles} accounts={accounts} value={profile} defaultId={defaultProfile} onPick={pickProfileRow} onDefault={onDefaultProfile}
@@ -1885,10 +1900,20 @@ export function Composer({
   // another login has more left (design-drafts/cli-signals, row 2).
   const dry = chipWins.find((w) => w.left === 0);
   const low = dry ? null : lowWindow(chipWins, chipAcct?.status);
-  const other = dry || low ? otherLogin(accounts ?? [], chipSlot) : null;
+  // An agent account refused for credits with windows to spare is out all the same.
+
+  const other = (dry || low) && !agentPick ? otherLogin(accounts ?? [], chipSlot) : null;
   const room = other && (dry || (other.left !== null && low && other.left > low.left)) ? other : null;
   const roomProfile = room ? profiles?.find((p) => loginSlot(p.agent, p.account) === room.slot) : undefined;
-  const dryPill = (dry || low) && (
+  const dryPill = agentPick ? (agentOut || low) && (
+    <span className="pb-dry" data-agent={agentMeter?.provider} title={agentOut ?? `${low!.name}: ${low!.left}% left${low!.resets}.`}>
+      <TriangleAlert size={11} strokeWidth={2} aria-hidden />
+      {agentOut
+        ? <span><b>{agentMeter!.label}</b> is out: {agentMeter!.reason ?? "a limit is used up"}{dry?.resets_at ? ` · back ${hhmm(Date.parse(dry.resets_at) / 1000)}` : ""}
+            {outAck === agentOut && <b> · send again to try anyway</b>}</span>
+        : <span><b>{agentMeter!.label}</b> has <b>{low!.left}%</b> of its {low!.name}{low!.resets_at ? ` · refills ${hhmm(Date.parse(low!.resets_at) / 1000)}` : ""}</span>}
+    </span>
+  ) : (dry || low) && (
     <span className="pb-dry" title={dry ? `${dry.name}: used up. A prompt sent now stops at once, then moves to another login or waits for the refill.`
       : `${low!.name}: ${low!.left}% left${low!.resets}. Claude Code warns before the limit; a turn that hits it stops, then moves to another login or waits for the refill.`}>
       <TriangleAlert size={11} strokeWidth={2} aria-hidden />

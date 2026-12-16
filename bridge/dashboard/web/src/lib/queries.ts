@@ -38,6 +38,7 @@ import type { HandoffPreview, SkillShareRow } from "./multistore.ts";
 import type { ProfilesInfo } from "./profiles.ts";
 import type { NodeProjects, NodesInfo } from "./nodes.ts";
 import type { TabStrip } from "./maintabs.ts";
+import type { ProviderUsageInfo } from "./providerusage.ts";
 import type { GitLevelState } from "./gitlevel.ts";
 import type { CriticProblem, DesignBoard, DesignComment } from "./designframe.ts";
 import type {
@@ -142,6 +143,10 @@ export const main = {
   // A node's workspaces, for the sidebar on that node (lib/nodescope, lib/workspaces).
   nodeWorkspaces: read<WorkspaceSet, { id: string }>("/local/nodes/:id/api/workspaces", { ms: 60000 }),
   usage: read<UsageInfo>("/local/usage", { ms: 60000 }),
+  // Every provider account's windows and credits (bridge/provider_usage): Claude's logins,
+  // Codex, Kimi. The bridge keeps each 5 min and reads an older one behind, so this poll
+  // never reaches a provider more often than that.
+  providerUsage: read<ProviderUsageInfo>("/local/provider-usage", { ms: 60000 }),
   acpAgents: read<AcpAgentsInfo>("/local/acp/agents", { ms: 60000 }),
   profiles: read<ProfilesInfo>("/local/profiles"),
   projectSettings: read<ProjectSettings, { cwd?: string; cwd_rel?: string; project?: string; branch?: string }>("/local/project/settings"),
