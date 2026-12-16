@@ -45,32 +45,30 @@ class _Env:
         runner._CLAUDE_FALLBACKS = self._fb
 
 
-def test_resolves_via_path_when_present():
+def test_resolves_via_path_fallback_or_override_else_the_bare_name():
     with _Env():
         d = tempfile.mkdtemp()
         fake = _fake_claude(d)
         os.environ["PATH"] = d
         assert runner.claude_bin() == fake
-
-
-def test_resolves_via_fallback_when_path_stripped():
     # The bug: PATH has no claude, but a known install location does. The turn
     # used to die here with "claude not found on PATH".
     with _Env():
-        d = tempfile.mkdtemp()
-        fake = _fake_claude(d)
+        fake = _fake_claude(tempfile.mkdtemp())
         os.environ["PATH"] = os.path.join(tempfile.mkdtemp(), "empty")
         runner._CLAUDE_FALLBACKS = (fake,)  # stands in for ~/.local/bin/claude
         assert runner.claude_bin() == fake
-
-
-def test_explicit_override_is_honored():
     with _Env():
-        d = tempfile.mkdtemp()
-        fake = _fake_claude(d)
+        fake = _fake_claude(tempfile.mkdtemp())
         os.environ["PATH"] = os.path.join(tempfile.mkdtemp(), "empty")
         config.CLAUDE_BIN = fake  # absolute-path override wins over PATH/fallbacks
         assert runner.claude_bin() == fake
+    # Nothing on PATH, no fallback present -> return the bare name so the
+    # existing FileNotFoundError branch surfaces the friendly message.
+    with _Env():
+        os.environ["PATH"] = os.path.join(tempfile.mkdtemp(), "empty")
+        runner._CLAUDE_FALLBACKS = (os.path.join(tempfile.mkdtemp(), "nope"),)
+        assert runner.claude_bin() == "claude"
 
 
 def test_base_cmd_uses_resolved_bin():
@@ -82,25 +80,3 @@ def test_base_cmd_uses_resolved_bin():
         assert cmd[0] == fake and cmd[1] == "-p"
 
 
-def test_unresolvable_falls_back_to_name_for_friendly_error():
-    # Nothing on PATH, no fallback present -> return the bare name so the
-    # existing FileNotFoundError branch surfaces the friendly message.
-    with _Env():
-        os.environ["PATH"] = os.path.join(tempfile.mkdtemp(), "empty")
-        runner._CLAUDE_FALLBACKS = (os.path.join(tempfile.mkdtemp(), "nope"),)
-        assert runner.claude_bin() == "claude"
-
-
-if __name__ == "__main__":
-    fns = [v for k, v in sorted(globals().items())
-           if k.startswith("test_") and callable(v)]
-    failed = 0
-    for fn in fns:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}")
-        except Exception as e:  # noqa: BLE001
-            failed += 1
-            print(f"FAIL {fn.__name__}: {type(e).__name__}: {e}")
-    print(f"\n{len(fns) - failed}/{len(fns)} passed")
-    raise SystemExit(1 if failed else 0)

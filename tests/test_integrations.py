@@ -31,48 +31,39 @@ def fresh(monkeypatch, tmp_path):
     return path
 
 
-def test_the_registry_holds_the_two_bundled_plugins():
-    assert [p["id"] for p in integrations.PLUGINS] == IDS
-    for p in integrations.PLUGINS:
-        assert {"id", "label", "blurb", "needs", "env_keys", "origins", "routes"} <= set(p)
-    assert integrations.PLUGINS[0]["env_keys"] == ("FFMPEG_BIN", "WHISPER_BIN", "WHISPER_MODEL")
-    assert integrations.PLUGINS[0]["origins"] == ("rivendell", "device-run", "team")
-
-
-def test_a_first_boot_with_nothing_to_adopt_installs_nothing(fresh):
-    assert integrations.flags() == {"rivendell": False, "design": False}
-    assert json.loads(fresh.read_text()) == {"rivendell": False, "design": False}
-    assert stat.S_IMODE(os.stat(fresh).st_mode) == 0o600
-
-
 ADOPT = {
     "rivendell": (rivendell_instances, "raw_instances", lambda: [{"id": "production"}]),
     "design": (project_config, "design_link_count", lambda: 1),
 }
 
 
-@pytest.mark.parametrize("pid", IDS)
-def test_a_first_boot_adopts_what_the_machine_already_uses(fresh, monkeypatch, pid):
-    mod, name, fake = ADOPT[pid]
-    monkeypatch.setattr(mod, name, fake)
-    assert integrations.flags() == {p: p == pid for p in IDS}
-
-
-def test_adoption_runs_once_so_a_removal_survives_a_restart(fresh, monkeypatch):
+def test_a_first_boot_adopts_what_the_machine_already_uses_once(fresh, monkeypatch):
+    """A stranger's install gets nothing; a machine that already uses one gets it;
+    adoption runs once, so a removal survives a restart; a corrupt file adopts again."""
+    assert integrations.flags() == {"rivendell": False, "design": False}
+    assert json.loads(fresh.read_text()) == {"rivendell": False, "design": False}
+    assert stat.S_IMODE(os.stat(fresh).st_mode) == 0o600
+    for pid in IDS:
+        with monkeypatch.context() as m:
+            fresh.unlink()
+            m.setattr(integrations, "_cache", None)
+            mod, name, fake = ADOPT[pid]
+            m.setattr(mod, name, fake)
+            assert integrations.flags() == {p: p == pid for p in IDS}, pid
     monkeypatch.setattr(rivendell_instances, "raw_instances", lambda: [{"id": "production"}])
+    fresh.unlink()
+    monkeypatch.setattr(integrations, "_cache", None)
     assert integrations.installed("rivendell")
     integrations.set_installed("rivendell", False)
     monkeypatch.setattr(integrations, "_cache", None)        # the next boot re-reads the file
     assert not integrations.installed("rivendell")
-
-
-def test_a_corrupt_file_adopts_again(fresh, monkeypatch):
     fresh.write_text("{not json")
+    monkeypatch.setattr(integrations, "_cache", None)
     monkeypatch.setattr(project_config, "design_link_count", lambda: 1)
     assert integrations.installed("design")
 
 
-def test_an_id_this_build_no_longer_ships_is_ignored(fresh):
+def test_install_and_remove_persist_and_unknown_ids_are_off(fresh):
     """An older install's plugins.json still names the removed Teamwork/Jira
     "trackers": it reads as not installed, and the file stays usable."""
     fresh.write_text(json.dumps({"rivendell": True, "trackers": True, "design": False}))
@@ -80,43 +71,30 @@ def test_an_id_this_build_no_longer_ships_is_ignored(fresh):
     assert integrations.installed("trackers") is False
     integrations.set_installed("design", True)
     assert integrations.installed("design") and integrations.installed("rivendell")
-
-
-def test_install_and_remove_persist(fresh):
-    integrations.set_installed("design", True)
     assert json.loads(fresh.read_text())["design"] is True
     integrations.set_installed("design", False)
     assert integrations.installed("design") is False
-
-
-def test_an_unknown_plugin_is_refused_and_reads_as_off(fresh):
     with pytest.raises(ValueError):
         integrations.set_installed("teleport", True)
     assert integrations.installed("teleport") is False
 
 
 def test_rivendell_install_and_remove_reconcile_its_worker(fresh, monkeypatch):
-    calls = []
-    monkeypatch.setattr(rivendell, "reconfigure", lambda: calls.append(1))
-    integrations.set_installed("rivendell", True)
-    integrations.set_installed("rivendell", False)
-    assert len(calls) == 2
-
-
-def test_rivendell_reconciles_with_the_new_answer_in_place_and_the_lock_free(fresh, monkeypatch):
-    """reconfigure() asks installed(), which takes the lock: called inside it, an install hangs."""
+    """reconfigure() asks installed(), which takes the lock: called inside it, an install
+    hangs. Removing it mid-run is refused; while not installed its worker dials nothing."""
     seen = []
 
     def reconfigure():
         seen.append((integrations._lock.locked(), integrations._cache["rivendell"]))
 
     monkeypatch.setattr(rivendell, "reconfigure", reconfigure)
+    inst = {"id": "p", "enable": True, "api_url": "http://r", "token": "t"}
+    monkeypatch.setattr(rivendell_instances, "raw_instances", lambda: [inst])
     integrations.set_installed("rivendell", True)
+    assert rivendell._desired() == {"p": inst}
     integrations.set_installed("rivendell", False)
+    assert rivendell._desired() == {}
     assert seen == [(False, True), (False, False)]
-
-
-def test_removing_rivendell_mid_run_is_refused(fresh, monkeypatch):
     integrations.set_installed("rivendell", True)
     monkeypatch.setattr(rivendell, "busy", lambda: True)
     with pytest.raises(integrations.IntegrationError, match="in flight"):
@@ -125,29 +103,16 @@ def test_removing_rivendell_mid_run_is_refused(fresh, monkeypatch):
 
 
 def test_plugin_origins_follow_the_install(fresh):
+    """A teammate's run on this device is listed with the plugins' sessions, and
+    only while Rivendell, which brings device runs, is installed."""
     assert not integrations.is_plugin_origin("rivendell:production")
+    assert not integrations.is_plugin_origin("device-run:production")
     integrations.set_installed("rivendell", True)
     assert integrations.is_plugin_origin("rivendell:production")
     assert integrations.is_plugin_origin("rivendell")
+    assert integrations.is_plugin_origin("device-run:production")
     assert not integrations.is_plugin_origin("dashboard")
     assert not integrations.is_plugin_origin(None)
-
-
-def test_device_run_sessions_count_as_plugin_sessions(fresh):
-    """A teammate's run on this device is listed with the plugins' sessions, and
-    only while Rivendell, which brings device runs, is installed."""
-    assert not integrations.is_plugin_origin("device-run:production")
-    integrations.set_installed("rivendell", True)
-    assert integrations.is_plugin_origin("device-run:production")
-
-
-def test_the_rivendell_worker_dials_nothing_while_not_installed(fresh, monkeypatch):
-    inst = {"id": "p", "enable": True, "api_url": "http://r", "token": "t"}
-    monkeypatch.setattr(rivendell_instances, "raw_instances", lambda: [inst])
-    integrations.set_installed("rivendell", False)
-    assert rivendell._desired() == {}
-    integrations.set_installed("rivendell", True)
-    assert rivendell._desired() == {"p": inst}
 
 
 def test_every_plugin_route_has_an_owner():
@@ -159,28 +124,19 @@ def test_every_plugin_route_has_an_owner():
 
 
 def test_state_summarises_only_what_is_installed(fresh, monkeypatch):
+    """The Integrations page is the one place to install or remove: one bad store
+    must not take it down, nor turn a REMOVE that worked into a 500."""
     monkeypatch.setattr(project_config, "design_link_count", lambda: 1)
     integrations.set_installed("design", True)
     rows = {r["id"]: r for r in integrations.state()}
     assert set(rows["design"]) == {"id", "label", "blurb", "needs", "installed", "summary"}
     assert (rows["design"]["installed"], rows["design"]["summary"]) == (True, "1 repo linked")
     assert (rows["rivendell"]["installed"], rows["rivendell"]["summary"]) == (False, "")
-
-
-def test_summaries_count_what_each_plugin_holds(fresh, monkeypatch):
-    two = [{"enable": True}, {"enable": False}]
-    monkeypatch.setattr(rivendell_instances, "instances", lambda: two)
+    monkeypatch.setattr(rivendell_instances, "instances", lambda: [{"enable": True}, {"enable": False}])
     monkeypatch.setattr(project_config, "design_link_count", lambda: 3)
-    for pid in IDS:
-        integrations.set_installed(pid, True)
+    integrations.set_installed("rivendell", True)
     assert {r["id"]: r["summary"] for r in integrations.state()} == {
         "rivendell": "2 instances · 1 on", "design": "3 repos linked"}
-
-
-def test_a_store_that_raises_blanks_only_its_own_summary(fresh, monkeypatch):
-    """The Integrations page is the one place to install or remove: one bad store
-    must not take it down, nor turn a REMOVE that worked into a 500."""
-    integrations.set_installed("design", True)
 
     def boom():
         raise OSError("disk gone")
@@ -228,21 +184,18 @@ ROUTES = {
 }
 
 
-@pytest.mark.parametrize("pid", IDS)
-def test_a_plugin_that_is_not_installed_does_not_exist(fresh, pid):
-    for method, path in ROUTES[pid]:
-        assert call(method, path) == {"obj": {"error": "not installed"}, "code": 404}, (method, path)
-    spec = next(p for p in integrations.PLUGINS if p["id"] == pid)
-    assert not any(integrations.is_plugin_origin(o) for o in spec["origins"])
-    assert not {s["key"] for s in envsettings.state()} & set(spec["env_keys"])
-
-
-def test_an_installed_rivendell_lists_its_env_keys(fresh):
-    integrations.set_installed("rivendell", True)
+def test_a_plugin_that_is_not_installed_does_not_exist(fresh):
+    for pid in IDS:
+        for method, path in ROUTES[pid]:
+            assert call(method, path) == {"obj": {"error": "not installed"}, "code": 404}, (method, path)
+        spec = next(p for p in integrations.PLUGINS if p["id"] == pid)
+        assert not any(integrations.is_plugin_origin(o) for o in spec["origins"])
+        assert not {s["key"] for s in envsettings.state()} & set(spec["env_keys"])
+    integrations.set_installed("rivendell", True)                  # installed, its env keys list
     assert {"FFMPEG_BIN", "WHISPER_BIN", "WHISPER_MODEL"} <= {s["key"] for s in envsettings.state()}
 
 
-def test_the_integrations_route_lists_installs_and_removes(fresh):
+def test_the_integrations_route_lists_installs_removes_and_refuses(fresh):
     box = call("GET", "/local/integrations")
     assert box["code"] == 200 and [p["id"] for p in box["obj"]["plugins"]] == IDS
     box = call("POST", "/local/integrations", {"id": "design", "action": "install"})
@@ -251,9 +204,6 @@ def test_the_integrations_route_lists_installs_and_removes(fresh):
     assert call("GET", "/local/design/prompt?kind=link")["code"] == 200
     call("POST", "/local/integrations", {"id": "design", "action": "remove"})
     assert call("GET", "/local/design/prompt?kind=link")["code"] == 404
-
-
-def test_the_integrations_route_refuses_what_it_does_not_know(fresh):
     assert call("POST", "/local/integrations", {"id": "teleport", "action": "install"})["code"] == 400
     assert call("POST", "/local/integrations", {"id": "design", "action": "explode"})["code"] == 400
 

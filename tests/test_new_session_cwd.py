@@ -51,28 +51,20 @@ def _mini(body):
     return store.get_session(box["obj"]["session"]["id"])
 
 
-def test_miniapp_new_session_runs_in_the_given_worktree(dirs):
-    _proj, wt = dirs
+def test_miniapp_new_session_runs_in_the_given_worktree_or_the_project(dirs):
+    proj, wt = dirs
     assert _mini({"project": PROJ, "cwd": wt, "title": "Add CSV Export"})["cwd"] == wt
-
-
-def test_miniapp_new_session_without_a_cwd_uses_the_project(dirs):
-    proj, _wt = dirs
+    # Without a cwd, or with one outside the workspace, it uses the project.
     assert _mini({"project": PROJ})["cwd"] == proj
-
-
-def test_miniapp_rejects_a_cwd_outside_the_workspace(dirs):
-    proj, _wt = dirs
     assert _mini({"project": PROJ, "cwd": "/etc"})["cwd"] == proj
 
 
-def test_dashboard_new_session_runs_in_the_given_worktree(dirs):
-    _proj, wt = dirs
-    h = dash.Handler.__new__(dash.Handler)
-    box = {}
-    h._json = lambda obj, code=200: box.update(obj=obj, code=code)
-    h._post_api("/local/sessions", {"project": PROJ, "cwd": wt})
-    assert store.get_session(box["obj"]["session"]["id"])["cwd"] == wt
+def test_dashboard_new_session_runs_in_the_given_or_the_branchs_worktree(dirs):
+    proj, wt = dirs
+    assert _dash({"project": PROJ, "cwd": wt})["cwd"] == wt
+    # A failed push opens a session by branch, not path: it lands in the branch's tree.
+    assert _dash({"project": PROJ, "branch": "feat/x"})["cwd"] == wt
+    assert _dash({"project": PROJ, "branch": "main"})["cwd"] == proj
 
 
 def _dash(body):
@@ -83,12 +75,3 @@ def _dash(body):
     return store.get_session(box["obj"]["session"]["id"])
 
 
-def test_dashboard_new_session_for_a_branch_runs_in_its_worktree(dirs):
-    """A failed push opens a session by branch, not path: it lands in the branch's tree."""
-    _proj, wt = dirs
-    assert _dash({"project": PROJ, "branch": "feat/x"})["cwd"] == wt
-
-
-def test_dashboard_new_session_for_a_branch_without_a_worktree_uses_the_project(dirs):
-    proj, _wt = dirs
-    assert _dash({"project": PROJ, "branch": "main"})["cwd"] == proj

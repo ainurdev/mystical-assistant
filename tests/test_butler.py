@@ -95,26 +95,20 @@ def test_a_chat_becomes_a_butler_and_gets_the_butler_tools_instead_of_becoming_o
     plain = store.create_session(CHAT, "/shop", cwd=world.shop)
     assert "become_butler" in gateway.tool_names(plain) and "butler_start" not in gateway.tool_names(plain)
     assert "become_butler" not in gateway.tool_names({**plain, "parent_session": b.s["id"]})   # a helper can't
-
-
-def test_a_chat_can_elevate_itself_through_its_tool(b, world):
+    # A chat can elevate itself through its tool.
     plain = store.create_session(CHAT, "/shop", cwd=world.shop)
     out = gateway._call(plain, "become_butler", {})
     assert "now a Butler" in out["content"][0]["text"]
     assert butler.meta(store.get_session(plain["id"]))["by"] == "agent"
     refused = gateway._call(store.create_session(CHAT, "/shop", cwd=world.shop), "butler_start", {"tasks": []})
     assert refused.get("isError") and "isn't a Butler" in refused["content"][0]["text"]
-
-
-def test_a_butlers_run_carries_its_note_and_no_editing_tools():
+    # A Butler's run carries its note and no editing tools.
     assert butler.NOTE in runner._compose_system_prompt(butler=True)
     assert butler.NOTE not in runner._compose_system_prompt()
     cmd = runner._base_cmd("hi", CHAT, stream=True, interactive=True, claude_session_id="c" * 8, new_session=True,
                            disabled_tools=["Edit", "Write"], butler=True)
     assert "Edit" in cmd[cmd.index("--disallowedTools") + 1]
-
-
-def test_a_task_cant_be_a_butler_nor_a_helper(b, world):
+    # A task can't be a Butler, nor a helper.
     butler.add(b.s, [{"title": "Fix the voucher", "brief": "x", "flow": "fix"}])
     (t,) = butler.tasks(b.s["id"])
     child = store.get_session(t["session"])
@@ -135,12 +129,22 @@ def test_tasks_start_in_their_own_sessions_and_code_work_gets_its_own_worktree(b
     first = b.runs[0]
     assert "It drops on return." in first["prompt"] and "wait_for" in first["prompt"] and "chat_plan" in first["prompt"]
     assert first["sent_by"] == butler.SENT_BY and first["flow"] == "fix"
+    # The bot never routes your message into a Butler's task.
+    t = made[1]
+    store.touch_session(t["session"])
+    assert store.latest_session(CHAT, "/shop")["id"] != t["session"]
+    # Another project is placed by name.
+    (t,) = butler.add(b.s, [{"title": "Board sync", "brief": "x", "project": "ainurdev/rivendell"}])
+    assert t["project"] == "/ainur/rivendell"
+    assert os.path.realpath(store.get_session(t["session"])["cwd"]) == world.riv
 
 
 def test_a_task_after_another_waits_and_starts_when_that_one_is_done(b):
     first, second = butler.add(b.s, [{"title": "Migrate", "brief": "m"}, {"title": "Backfill", "brief": "b", "after": 1}])
     assert second["state"] == "waiting" and second["session"] is None
     assert "starts after #1" in butler.view_task(second)["label"]
+    butler.tell(b.s, "2", "also the docs")                      # telling one that hasn't started adds to its brief
+    assert "also the docs" in butler.task(second["id"])["brief"]
     butler.update(b.s, "1", "done", "merged")
     assert butler.task(second["id"])["state"] == "running" and len(b.runs) == 2
 
@@ -155,26 +159,17 @@ def test_more_than_the_running_cap_wait_queued_and_start_as_slots_free(b, monkey
 
 
 def test_a_task_that_cant_start_fails_with_why_and_the_butler_hears(b, monkeypatch):
-    monkeypatch.setattr(runner, "start_streaming_job", lambda *a, **k: SimpleNamespace(refusal="busy machine"))
-    (t,) = butler.add(b.s, [{"title": "x", "brief": "y"}])
-    t = butler.task(t["id"])
-    assert t["state"] == "failed" and "busy machine" in t["note"]
-    assert len(b.timers) == 1
-
-
-def test_bad_tasks_are_refused_with_a_reason(b):
     for rows, said in (([], "at least one"), ([{"title": " "}], "no title"),
                        ([{"title": "a", "project": "nowhere-at-all"}], "No project"),
                        ([{"title": "a", "after": 1}], "earlier task"),
                        ([{"title": "a", "node": "gondor"}], "No paired machine")):
         with pytest.raises(butler.Refused, match=said):
             butler.add(b.s, rows)
-
-
-def test_another_project_is_placed_by_name(b, world):
-    (t,) = butler.add(b.s, [{"title": "Board sync", "brief": "x", "project": "ainurdev/rivendell"}])
-    assert t["project"] == "/ainur/rivendell"
-    assert os.path.realpath(store.get_session(t["session"])["cwd"]) == world.riv
+    monkeypatch.setattr(runner, "start_streaming_job", lambda *a, **k: SimpleNamespace(refusal="busy machine"))
+    (t,) = butler.add(b.s, [{"title": "x", "brief": "y"}])
+    t = butler.task(t["id"])
+    assert t["state"] == "failed" and "busy machine" in t["note"]
+    assert len(b.timers) == 1
 
 
 # --- the board ----------------------------------------------------------------------
@@ -201,12 +196,7 @@ def test_the_board_shows_each_tasks_plan_as_steps_and_its_cards_with_its_session
     assert card["request_id"] == "r1" and card["job_id"] == job.id
     assert row["session"] == child["id"] and row["session_title"] == "Fix the voucher"   # the card links to its chat
     assert v["needs"] == 1 and v["counts"]["needs"] == 1
-
-
-def test_your_tap_on_the_board_answers_the_childs_card_directly(b, monkeypatch):
-    (t,) = butler.add(b.s, [{"title": "x", "brief": "y"}])
-    job = FakeJob(t["session"], [{"request_id": "r1", "kind": "permission", "tool_name": "Bash", "summary": "rm"}])
-    monkeypatch.setattr(runner, "live_job", lambda sid: job if sid == t["session"] else None)
+    # Your tap on the board answers the child's card directly.
     body, status = multi_api.post("butler/respond", {"session_id": b.s["id"], "task": t["id"], "request_id": "r1",
                                                      "behavior": "deny", "message": "not that"}, CHAT)
     assert status == 200 and job.answered == [("r1", "deny", None, "not that")]
@@ -214,7 +204,7 @@ def test_your_tap_on_the_board_answers_the_childs_card_directly(b, monkeypatch):
     assert status == 409
 
 
-def test_the_butler_may_answer_a_question_but_never_a_permission(b, monkeypatch):
+def test_the_butler_answers_a_question_never_a_permission_tells_and_cancels(b, monkeypatch):
     (t,) = butler.add(b.s, [{"title": "x", "brief": "y"}])
     job = FakeJob(t["session"], [{"request_id": "p1", "kind": "permission", "tool_name": "Bash"}])
     monkeypatch.setattr(runner, "live_job", lambda sid: job)
@@ -224,10 +214,7 @@ def test_the_butler_may_answer_a_question_but_never_a_permission(b, monkeypatch)
     said = butler.answer(b.s, "1", [{"header": "Env", "labels": ["staging"]}])
     assert "staging" in said and job.answered[0][0] == "q1"
     assert "The Butler answered" in butler.task(t["id"])["note"]
-
-
-def test_telling_a_task_steers_its_running_turn_or_queues_its_next(b, monkeypatch):
-    (t,) = butler.add(b.s, [{"title": "x", "brief": "y"}])
+    # Telling a task steers its running turn, or queues its next.
     steered = []
     monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None: steered.append(text) or True)
     assert "running turn" in butler.tell(b.s, "1", "use the staging DB")
@@ -235,25 +222,14 @@ def test_telling_a_task_steers_its_running_turn_or_queues_its_next(b, monkeypatc
     monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None: False)
     assert "Queued" in butler.tell(b.s, "1", "and the EU region")
     assert b.sent[-1]["sid"] == t["session"] and b.sent[-1]["sent_by"] == butler.SENT_BY
-
-
-def test_telling_a_task_that_hasnt_started_adds_to_its_brief(b):
-    _, second = butler.add(b.s, [{"title": "a", "brief": "a"}, {"title": "b", "brief": "b", "after": 1}])
-    butler.tell(b.s, "2", "also the docs")
-    assert "also the docs" in butler.task(second["id"])["brief"]
-
-
-def test_cancel_stops_its_running_turn(b, monkeypatch):
-    (t,) = butler.add(b.s, [{"title": "x", "brief": "y"}])
-    job = FakeJob(t["session"])
-    monkeypatch.setattr(runner, "live_job", lambda sid: job)
+    # Cancel stops its running turn.
     butler.update(b.s, "x", "cancelled")
     assert job.interrupted and butler.task(t["id"])["state"] == "cancelled"
 
 
 # --- hearing back ---------------------------------------------------------------------
 
-def test_children_that_stop_close_together_make_one_follow_turn_once(b):
+def test_children_that_stop_close_together_make_one_follow_turn_once(b, monkeypatch):
     a, c = butler.add(b.s, [{"title": "A", "brief": "a"}, {"title": "C", "brief": "c"}])
     butler.turn_ended(_end(a["session"], result="Done: PR #4."), resumed=False)
     butler.turn_ended(_end(c["session"]), resumed=False)
@@ -266,15 +242,13 @@ def test_children_that_stop_close_together_make_one_follow_turn_once(b):
     butler.queue_follow(b.s["id"], a["id"], "again")    # nothing new: told once
     b.fire()
     assert len(b.sent) == 1
-
-
-def test_a_childs_card_reaches_its_butler(b, monkeypatch):
+    # A child's card reaches its Butler.
     (t,) = butler.add(b.s, [{"title": "x", "brief": "y"}])
     job = FakeJob(t["session"], [{"request_id": "q1", "kind": "question", "questions": [{"question": "Ship it?"}]}])
     monkeypatch.setattr(runner, "live_job", lambda sid: job)
     butler.asked(t["session"], "question", "Ship it?")
     b.fire()
-    (turn,) = b.sent
+    turn = b.sent[-1]
     assert "ASKS: Ship it? (card q1)" in turn["prompt"]
 
 
@@ -296,9 +270,7 @@ def test_a_message_of_yours_goes_ahead_of_the_butlers_own_follow_turns():
     q.enqueue("s", text="follow", prompt="follow", sent_by=queue_manager._FOLLOW_LAST, **kw)
     q.enqueue("s", text="mine", prompt="mine", **kw)
     assert started[-1] == "mine"
-
-
-def test_a_message_of_yours_folds_into_a_running_butler_turn():
+    # And folds into a running Butler turn; its own turns never steer.
     steered = []
     q = queue_manager.PreviewQueue(lambda it: None, steer_fn=lambda sid, t, i: steered.append(t) or True,
                                    prefer_steer_fn=lambda sid: True)
@@ -310,12 +282,6 @@ def test_a_message_of_yours_folds_into_a_running_butler_turn():
     assert steered == ["look at the logs too"]
 
 
-def test_the_bot_never_routes_your_message_into_a_butlers_task(b):
-    (t,) = butler.add(b.s, [{"title": "x", "brief": "y"}])
-    store.touch_session(t["session"])
-    assert store.latest_session(CHAT, "/shop")["id"] != t["session"]
-
-
 # --- routes, new chats and other machines ----------------------------------------------
 
 def test_the_new_chat_screen_can_make_a_butler_and_any_chat_can_elevate_from_the_board(b, world):
@@ -325,6 +291,22 @@ def test_the_new_chat_screen_can_make_a_butler_and_any_chat_can_elevate_from_the
     assert butler.is_butler_id(plain["id"])
     body, status = multi_api.post("butler/step-down", {"session_id": plain["id"]}, CHAT)
     assert status == 200 and not butler.is_butler_id(plain["id"])
+    # Its session brief says Butler, and a task links back.
+    from bridge.miniapp.server import _session_brief
+    (t,) = butler.add(b.s, [{"title": "x", "brief": "y"}])
+    assert _session_brief(store.get_session(b.s["id"]))["butler"] is True
+    kid = _session_brief(store.get_session(t["session"]))
+    assert kid["butler"] is False and kid["butler_of"] == {"butler": b.s["id"], "title": b.s["title"] or "Butler",
+                                                          "task": t["id"], "seq": 1}
+    # A new Butler gets a placeholder its first turn renames.
+    s = store.create_session(CHAT, "/shop", cwd=world.shop)
+    butler.elevate(s)
+    butler.placeholder(store.get_session(s["id"]))
+    got = store.get_session(s["id"])
+    assert (got["title"], got["title_source"]) == ("Butler · shop", "auto")   # the titler still names it
+    store.rename(s["id"], "Release train")
+    butler.placeholder(store.get_session(s["id"]))                            # a name it has stays
+    assert store.get_session(s["id"])["title"] == "Release train"
 
 
 def test_a_butler_on_another_machine_is_asked_there(b, world, monkeypatch):
@@ -352,15 +334,6 @@ def test_a_butler_on_another_machine_is_asked_there(b, world, monkeypatch):
     assert status == 503 and v["offline"]
 
 
-def test_its_session_brief_says_butler_and_a_task_links_back(b):
-    from bridge.miniapp.server import _session_brief
-    (t,) = butler.add(b.s, [{"title": "x", "brief": "y"}])
-    assert _session_brief(store.get_session(b.s["id"]))["butler"] is True
-    kid = _session_brief(store.get_session(t["session"]))
-    assert kid["butler"] is False and kid["butler_of"] == {"butler": b.s["id"], "title": b.s["title"] or "Butler",
-                                                          "task": t["id"], "seq": 1}
-
-
 def test_wait_for_takes_a_ci_run(world, monkeypatch):
     from bridge import timed_waits
     monkeypatch.setattr(timed_waits, "_path", lambda: os.path.join(world.base, "waits.json"))
@@ -374,19 +347,6 @@ def test_wait_for_takes_a_ci_run(world, monkeypatch):
     assert "must be" in timed_waits.add(s, {"kind": "run", "run": "nope", "then": "x"})
     monkeypatch.setattr(timed_waits, "_run_state", lambda w: "success")
     assert timed_waits._done(w) == "CI run 123 finished: success."
-
-
-def test_a_new_butler_gets_a_placeholder_its_first_turn_renames(b, world):
-    from bridge.miniapp.server import _session_brief  # noqa: F401 — the route below builds it
-    s = store.create_session(CHAT, "/shop", cwd=world.shop)
-    butler.elevate(s)
-    butler.placeholder(store.get_session(s["id"]))
-    got = store.get_session(s["id"])
-    assert (got["title"], got["title_source"]) == ("Butler · shop", "auto")   # the titler still names it
-    store.rename(s["id"], "Release train")
-    butler.placeholder(store.get_session(s["id"]))                            # a name it has stays
-    assert store.get_session(s["id"])["title"] == "Release train"
-
 
 
 def test_a_task_takes_its_butlers_git_level_and_mode(b, world):
@@ -406,10 +366,10 @@ def test_a_task_takes_its_butlers_git_level_and_mode(b, world):
     gitlevel.put("chat", b.s["id"], None)
     butler.sync_levels(b.s["id"])
     assert gitlevel.load()["chats"].get(t["session"]) is None, "cleared with it: the project's level decides again"
-
-
-def test_a_butler_in_plan_mode_doesnt_hand_plan_to_its_tasks(b, world):
+    # A Butler in plan mode doesn't hand plan to its tasks.
     store.set_permission_mode(b.s["id"], "plan")
     butler.add(b.s, [{"title": "Fix the cart"}])
-    t = butler.tasks(b.s["id"])[0]
+    t = butler.tasks(b.s["id"])[-1]
     assert store.get_session(t["session"])["permission_mode"] != "plan"
+
+

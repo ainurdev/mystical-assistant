@@ -50,16 +50,14 @@ def world(tmp_path, monkeypatch):
     return {"session": {"id": "x", "claude_session_id": SID}, "agent": agent, "sub": sub, "main": main}
 
 
-def test_the_tree_and_who_is_finished(world):
+def test_the_tree_who_is_finished_and_who_told_whom(world):
     r = T.team(world["session"])
     rows = {a["id"]: a for a in r["agents"]}
     assert rows["agent-kid"]["parent"] == "agent-lead" and rows["agent-lead"]["parent"] == "main" and r["depth"] == 2
     assert rows["agent-kid"]["status"] == "done", "a sub-agent's sub-agent is done when the CLI says so, though the main chat never saw its result"
     assert rows["agent-lead"]["status"] == "running" and rows["agent-lead"]["now"].startswith("Sent a message")
     assert agents.session_agents(world["session"])["running"] == 1, "and the sidebar's count agrees"
-
-
-def test_the_conversation_says_who_told_whom(world):
+    # The conversation says who told whom.
     r = T.team(world["session"])
     got = [(m["kind"], m["from"], m["to"], m["text"]) for m in r["messages"]]
     assert ("you", "you", "main", "do it all with subagents") in got
@@ -108,15 +106,11 @@ def test_one_agent_up_close_shows_its_edit_as_a_diff(world):
     assert [(x["k"], x["t"]) for x in edit["diff"]["lines"]] == [("c", "a"), ("r", 'them "No."'), ("a", 'them "Not tonight."'), ("a", "return"), ("c", "z")]
     assert T.agent(world["session"], "main")["steps"][0]["kind"] == "agent"
     assert T.agent(world["session"], "../../etc/passwd") is None and T.agent(world["session"], "agent-nope") is None
-
-
-def test_a_new_file_and_a_long_edit(world):
+    # A new file, and a long edit.
     assert T._diff("Write", {"file_path": "/r/a.py", "content": "one\ntwo\n"}) == {"path": "/r/a.py", "added": 2, "removed": 0, "lines": [{"k": "a", "t": "one"}, {"k": "a", "t": "two"}], "more": 0, "new": True}
     long = T._diff("Edit", {"file_path": "f", "old_string": "", "new_string": "\n".join(str(i) for i in range(40))})
     assert len(long["lines"]) == T.DIFF_LINES and long["more"] == 40 - T.DIFF_LINES and T._diff("Bash", {}) is None
-
-
-def test_a_chat_without_agents_answers_empty():
+    # A chat without agents answers empty.
     assert T.team({"id": "x"})["agents"] == [] and T.agent({"id": "x"}, "main") is None
 
 
@@ -142,9 +136,7 @@ def test_a_sub_agents_steps_stay_out_of_the_chat(monkeypatch):
     runner._handle_event(job, sub_res)
     assert job.events == [] and job.sub_cmds == ["./strings.sh test"]
     assert rules._TEST_CMD.search(job.sub_cmds[0]), "and a sub-agent's test run still counts as tested"
-
-
-def test_a_held_plan_line_goes_in_after_the_tools_result():
+    # A held plan line goes in after the tool's result.
     job = Job()
     job.after_tool = [{"type": "plan"}]
     job.open_tools = {"t1": ("mcp__mystical__chat_plan", time.time()), "t2": ("Bash", time.time())}
@@ -154,3 +146,5 @@ def test_a_held_plan_line_goes_in_after_the_tools_result():
     assert [e["type"] for e in job.events] == ["tool_done"], "another call is still open"
     runner._handle_event(job, res("t2"))
     assert [e["type"] for e in job.events] == ["tool_done", "tool_done", "plan"]
+
+

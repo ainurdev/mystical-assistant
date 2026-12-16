@@ -66,12 +66,7 @@ def _raw():
     return h, box
 
 
-def test_the_tab_reads_the_overview(monkeypatch):
-    monkeypatch.setattr(team, "overview", lambda: {"roster": [], "inbox": [], "outbox": [], "error": None})
-    assert dget("/local/rivendell/team") == {"obj": {"roster": [], "inbox": [], "outbox": [], "error": None}, "code": 200}
-
-
-def test_send_hands_each_kind_through(monkeypatch, tmp_path):
+def test_send_hands_each_kind_through_or_says_why_not(monkeypatch, tmp_path):
     got = []
     monkeypatch.setattr(team, "send", lambda kind, to, note, **kw: got.append((kind, to, note, kw)) or {"id": "s-1"})
     proj = tmp_path / "proj"
@@ -93,22 +88,21 @@ def test_send_hands_each_kind_through(monkeypatch, tmp_path):
                                          "title": "Board · screenshot", "when": None}),
                    ("session", "u", "", {"session_id": "sid", "pictures": True, "code": False, "path": None,
                                          "title": None, "when": "end"})]
-
-
-def test_send_refuses_a_file_outside_its_project(monkeypatch, tmp_path):
+    # A file outside its project is refused.
     monkeypatch.setattr(team, "send", lambda *a, **k: pytest.fail("sent"))
     monkeypatch.setattr(dash, "_worktree_cwd", lambda project, branch: str(tmp_path))
     for rel in ("../outside.txt", "/etc/passwd", ""):
         r = dpost("/local/rivendell/team/send", {"kind": "file", "to": "u", "project": "/proj", "file": rel})
         assert r == {"obj": {"error": "That file isn't in this project."}, "code": 400}, rel
-
-
-def test_a_refused_send_says_why(monkeypatch):
+    # A refused send says why.
     def refuse(*a, **k):
         raise team.TeamError("Rivendell can't be reached right now.")
     monkeypatch.setattr(team, "send", refuse)
     r = dpost("/local/rivendell/team/send", {"kind": "session", "to": "u", "session": "sid"})
     assert r == {"obj": {"error": "Rivendell can't be reached right now."}, "code": 400}
+    # The tab reads the overview.
+    monkeypatch.setattr(team, "overview", lambda: {"roster": [], "inbox": [], "outbox": [], "error": None})
+    assert dget("/local/rivendell/team") == {"obj": {"roster": [], "inbox": [], "outbox": [], "error": None}, "code": 200}
 
 
 def test_a_send_that_crashes_the_route_is_logged_but_a_hang_up_isnt(capsys):
@@ -160,17 +154,12 @@ def test_a_received_file_goes_out_only_as_a_download(monkeypatch, tmp_path):
     assert box["headers"]["Content-Disposition"] == 'attachment; filename="evil.html"'
     assert box["headers"]["X-Content-Type-Options"] == "nosniff"
     assert dget("/local/rivendell/team/file", {"id": ["s-2"]}) == {"obj": {"error": "not found"}, "code": 404}
-
-
-def test_the_transcript_comes_as_markdown(monkeypatch):
+    # The transcript and an update come as markdown, the earlier hop as JSON.
     monkeypatch.setattr(team, "transcript_md", lambda sid: "# t\n" if sid == "s-1" else None)
     h, box = _raw()
     h._get_api("/local/rivendell/team/transcript.md", {"id": ["s-1"]})
     assert box["body"].getvalue() == b"# t\n" and box["headers"]["Content-Type"] == "text/markdown; charset=utf-8"
     assert dget("/local/rivendell/team/transcript.md", {"id": ["x"]})["code"] == 404
-
-
-def test_the_update_comes_as_markdown_and_the_earlier_hop_as_json(monkeypatch):
     monkeypatch.setattr(team, "update_md", lambda sid: "# new\n" if sid == "s-1" else None)
     monkeypatch.setattr(team, "earlier", lambda sid: {"from": {"id": "e", "name": "Erfan"}, "turns": []} if sid == "s-1" else None)
     h, box = _raw()

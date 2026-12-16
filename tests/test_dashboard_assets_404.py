@@ -39,16 +39,10 @@ def get(url):
         return e.code, e.read().decode()
 
 
-def test_a_missing_asset_is_a_404(url):
+def test_a_missing_asset_is_a_404_and_everything_else_is_served(url):
     code, body = get(url + "/assets/Settings-gone.js")
     assert code == 404 and "page" not in body
-
-
-def test_a_present_asset_is_served(url):
     assert get(url + "/assets/index-abc.js") == (200, "export {}")
-
-
-@pytest.mark.parametrize("path", ["/", "/some/unknown/path"])
-def test_the_page_and_unknown_paths_still_get_the_page(url, path):
-    code, body = get(url + path)
-    assert code == 200 and "page" in body
+    for path in ("/", "/some/unknown/path"):                    # the page, for unknown paths too
+        code, body = get(url + path)
+        assert code == 200 and "page" in body, path

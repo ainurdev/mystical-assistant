@@ -10,7 +10,6 @@ import subprocess
 import sys
 import tempfile
 
-import pytest
 
 from bridge import config, startup
 from bridge.dashboard import server as dash
@@ -24,71 +23,41 @@ def _file(*parts):
     return p
 
 
-def test_a_file_in_the_workspace_is_allowed():
+def test_a_file_folder_or_attachment_in_the_workspace_is_allowed():
     p = _file(config.BASE_PATH, "reveal_proj", "src", "a.ts")
     assert dash._reveal_target(p) == os.path.realpath(p)
-
-
-def test_a_folder_in_the_workspace_is_allowed():
-    d = os.path.join(config.BASE_PATH, "reveal_dir", "src")
-    os.makedirs(d, exist_ok=True)
+    d = os.path.dirname(p)
     assert dash._reveal_target(d) == os.path.realpath(d)
-
-
-def test_an_attachment_is_allowed():
     p = _file(config.UPLOAD_DIR, "reveal_job", "shot1.png")
     assert dash._reveal_target(p) == os.path.realpath(p)
 
 
-@pytest.mark.parametrize("bad", [None, 3, ["/x"], "", "reveal_proj/src/a.ts", "/a\x00b"])
-def test_junk_is_refused(bad):
-    assert dash._reveal_target(bad) is None
-
-
-def test_a_relative_path_is_refused_even_where_it_resolves(monkeypatch):
-    _file(config.BASE_PATH, "reveal_rel", "a.ts")
+def test_anything_else_is_refused(monkeypatch):
+    for bad in (None, 3, ["/x"], "", "/a\x00b"):
+        assert dash._reveal_target(bad) is None, bad
+    _file(config.BASE_PATH, "reveal_rel", "a.ts")                   # relative, even where it resolves
     monkeypatch.chdir(config.BASE_PATH)
     assert dash._reveal_target("reveal_rel/a.ts") is None
-
-
-def test_a_missing_file_is_refused():
-    assert dash._reveal_target(os.path.join(config.BASE_PATH, "reveal_gone.png")) is None
-
-
-def test_a_file_outside_the_workspace_is_refused():
-    assert dash._reveal_target(_file(tempfile.mkdtemp(), "secret.txt")) is None
-
-
-def test_dotdot_out_of_the_workspace_is_refused():
-    outside = tempfile.mkdtemp()      # a sibling of BASE_PATH
-    _file(outside, "x.txt")
+    assert dash._reveal_target(os.path.join(config.BASE_PATH, "reveal_gone.png")) is None    # missing
+    outside = tempfile.mkdtemp()                                    # a sibling of BASE_PATH
+    assert dash._reveal_target(_file(outside, "x.txt")) is None
     sneaky = os.path.join(config.BASE_PATH, "..", os.path.basename(outside), "x.txt")
     assert os.path.exists(sneaky) and dash._reveal_target(sneaky) is None
-
-
-def test_a_symlink_out_of_the_workspace_is_refused():
     link = os.path.join(config.BASE_PATH, "reveal_link.txt")
-    os.symlink(_file(tempfile.mkdtemp(), "x.txt"), link)
+    if not os.path.lexists(link):
+        os.symlink(_file(tempfile.mkdtemp(), "x.txt"), link)
     assert dash._reveal_target(link) is None
+    assert dash._reveal_target(_file(config.BASE_PATH + "-evil", "x.txt")) is None   # shares the prefix
 
 
-def test_a_sibling_sharing_the_workspace_prefix_is_refused():
-    assert dash._reveal_target(_file(config.BASE_PATH + "-evil", "x.txt")) is None
-
-
-def test_mac_selects_it_in_finder(monkeypatch):
+def test_each_os_shows_it_in_its_file_manager(monkeypatch):
+    """Mac selects it in Finder; Linux opens the containing folder; WSL selects it in
+    Explorer by its Windows path."""
     monkeypatch.setattr(sys, "platform", "darwin")
     assert dash._reveal_argv("/w/a b.png") == ["open", "-R", "/w/a b.png"]
-
-
-def test_linux_opens_the_containing_folder(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(startup, "_wsl", lambda: False)
     assert dash._reveal_argv("/w/src/a.ts") == ["xdg-open", "/w/src"]
-
-
-def test_wsl_selects_it_in_explorer_by_its_windows_path(monkeypatch):
-    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(startup, "_wsl", lambda: True)
     win = r"\\wsl.localhost\Ubuntu\w\a b.png"
     asked = []
@@ -107,7 +76,7 @@ def _handler(monkeypatch):
     return h, box
 
 
-def test_the_route_starts_the_file_manager_without_a_shell(monkeypatch):
+def test_the_route_starts_the_file_manager_without_a_shell_or_nothing(monkeypatch):
     p = _file(config.BASE_PATH, "reveal_route", "a.png")
     monkeypatch.setattr(sys, "platform", "darwin")
     h, box = _handler(monkeypatch)
@@ -115,9 +84,6 @@ def test_the_route_starts_the_file_manager_without_a_shell(monkeypatch):
     assert box["code"] == 200 and box["obj"] == {"ok": True}
     [(argv, kw)] = box["spawned"]
     assert argv == ["open", "-R", os.path.realpath(p)] and not kw.get("shell")
-
-
-def test_the_route_refuses_without_starting_anything(monkeypatch):
-    h, box = _handler(monkeypatch)
+    h, box = _handler(monkeypatch)                  # a refused path starts nothing
     h._post_api("/local/files/reveal", {"path": _file(tempfile.mkdtemp(), "x.png")})
     assert box["code"] == 404 and box["spawned"] == []

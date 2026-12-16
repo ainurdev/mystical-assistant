@@ -35,7 +35,7 @@ def _tmpfile():
     return path
 
 
-def test_first_poll_does_not_replay_history_as_live():
+def test_the_tracker_reads_working_only_from_fresh_complete_records():
     # A transcript that already has content, last written long ago, should NOT
     # look 'working' the first time the watcher sees it.
     path = _tmpfile()
@@ -44,18 +44,7 @@ def test_first_poll_does_not_replay_history_as_live():
     tr = native_activity._Tracker("s1", path)
     tr.poll(now=2000.0)
     assert tr.state == "idle"
-
-
-def test_fresh_append_marks_working():
-    path = _tmpfile()
-    tr = native_activity._Tracker("s1", path)
-    tr.poll(now=100.0)                 # prime at current (empty) end
-    _append(path, _assistant("thinking out loud"))
-    tr.poll(now=100.5)
-    assert tr.state == "working"
-
-
-def test_goes_idle_after_quiet_window():
+    # A fresh append marks working, and it goes idle after the quiet window.
     path = _tmpfile()
     tr = native_activity._Tracker("s1", path)
     tr.poll(now=100.0)
@@ -64,18 +53,14 @@ def test_goes_idle_after_quiet_window():
     assert tr.state == "working"
     tr.poll(now=100.5 + native_activity.WORKING_WINDOW + 1)   # no new writes
     assert tr.state == "idle"
-
-
-def test_housekeeping_write_does_not_count_as_working():
+    # A housekeeping write does not count as working.
     path = _tmpfile()
     tr = native_activity._Tracker("s1", path)
     tr.poll(now=100.0)
     _append(path, {"type": "file-history-snapshot", "uuid": "x"})
     tr.poll(now=100.5)
     assert tr.state == "idle"
-
-
-def test_partial_line_is_not_consumed_until_complete():
+    # A partial line is not consumed until complete.
     path = _tmpfile()
     tr = native_activity._Tracker("s1", path)
     tr.poll(now=100.0)
@@ -87,9 +72,6 @@ def test_partial_line_is_not_consumed_until_complete():
         f.write("\n")                      # complete the line
     tr.poll(now=101.0)
     assert tr.state == "working"
-
-
-def test_seeds_working_from_recent_mtime_on_first_sight():
     # If the watcher first sees a session whose file was written moments ago,
     # it should report 'working' immediately rather than waiting for the next write.
     path = _tmpfile()

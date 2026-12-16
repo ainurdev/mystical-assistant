@@ -22,25 +22,19 @@ def _run(args, home):
     return subprocess.run([MYSTICAL, *args], capture_output=True, text=True, env=env)
 
 
-def test_design_link_writes_the_link(tmp_path):
+def test_design_link_writes_unlinks_and_refuses_the_wrong_arity(tmp_path):
     p = _run(["design-link", "myrepo", "aaaa-1111"], tmp_path)
     assert p.returncode == 0, p.stderr
     cfg = json.loads((tmp_path / ".bridge_state" / "project_config.json").read_text())
     assert cfg["myrepo"]["design_project"] == "aaaa-1111"
-
-
-def test_design_link_rejects_wrong_arity(tmp_path):
-    p = _run(["design-link", "myrepo"], tmp_path)
-    assert p.returncode == 2
-    assert "usage" in (p.stdout + p.stderr).lower()
-
-
-def test_design_link_with_a_blank_id_unlinks(tmp_path):
-    _run(["design-link", "myrepo", "aaaa-1111"], tmp_path)
+    # A blank id unlinks; the wrong arity is refused.
     p = _run(["design-link", "myrepo", ""], tmp_path)
     assert p.returncode == 0, p.stderr
     cfg = json.loads((tmp_path / ".bridge_state" / "project_config.json").read_text())
     assert "myrepo" not in cfg
+    p = _run(["design-link", "myrepo"], tmp_path)
+    assert p.returncode == 2
+    assert "usage" in (p.stdout + p.stderr).lower()
 
 
 def test_design_link_works_without_a_dot_env(tmp_path):

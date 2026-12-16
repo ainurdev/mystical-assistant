@@ -22,39 +22,36 @@ def _run(status, jobs=(), watched=False):
     return {"status": status, "jobs": list(jobs), "watched": watched}
 
 
-def test_the_first_poll_is_a_baseline():
+def test_alerts_ring_for_news_only():
     assert tray.alerts(None, {"a": {"state": "awaiting", "label": "Which DB?"}}, {}) == []
-
-
-def test_a_session_that_starts_waiting_alerts_once():
     prev = {"a": {"state": "working", "label": "running Bash"}}
     cur = {"a": {"state": "awaiting", "label": "Which DB?"}}
     assert tray.alerts(prev, cur, {"a": "fix login"}) == [
         {"id": "a", "title": "⏸ fix login", "body": "Which DB?"}]
     assert tray.alerts(cur, cur, {"a": "fix login"}) == []      # still waiting: not news
-
-
-def test_parked_on_a_limit_alerts():
     cur = {"a": {"state": "parked", "label": "usage limit — resuming ~14:00"}}
     assert tray.alerts({}, cur, {"a": "x"}) == [
         {"id": "a", "title": "⏳ x", "body": "usage limit — resuming ~14:00"}]
-
-
-def test_a_working_session_that_leaves_is_done():
     prev = {"a": {"state": "working", "label": "running Bash"}}
     assert tray.alerts(prev, {}, {"a": "fix login"}) == [
         {"id": "a", "title": "✓ fix login", "body": "finished"}]
     # No title known: "session", never the activity label.
     assert tray.alerts(prev, {}, {})[0]["title"] == "✓ session"
-
-
-def test_working_into_awaiting_or_parked_is_not_done():
     prev = {"a": {"state": "working"}, "b": {"state": "working"}}
     cur = {"a": {"state": "awaiting"}, "b": {"state": "parked"}}
     assert sorted(n["title"][0] for n in tray.alerts(prev, cur, {})) == ["⏳", "⏸"]
+    # A VS Code or terminal session reads `working` only within 3 s of its last transcript write
+    # (native_activity.WORKING_WINDOW), so every long tool call flips it to `live`. Counting that as done would
+    # alert on every pause.
+    prev = {"n": {"state": "working", "source": "native", "label": "working…"}}
+    assert tray.alerts(prev, {"n": {"state": "live", "source": "native"}}, {}) == []
+    assert tray.alerts(prev, {}, {}) == []
+    status = {"b": {"state": "awaiting", "label": "Zed?"}, "a": {"state": "awaiting"},
+              "c": {"state": "working"}}
+    assert tray.waiting(status, {"b": "alpha"}) == [("b", "alpha"), ("a", "waiting on you")]
 
 
-def test_titles_outlive_the_job_that_carried_them():
+def test_step_keeps_titles_and_baselines():
     titles = {}
     _, prev, _ = tray.step(None, _run({"a": {"state": "working"}},
                                       [{"session_id": "a", "title": "fix login"}]), titles)
@@ -62,15 +59,7 @@ def test_titles_outlive_the_job_that_carried_them():
         prev, _run({"a": {"state": "awaiting", "label": "Which DB?"}}), titles)
     assert news[0]["title"] == "⏸ fix login"
     assert rows == [("a", "fix login")]
-
-
-def test_waiting_rows_fall_back_to_the_label_and_sort_by_title():
-    status = {"b": {"state": "awaiting", "label": "Zed?"}, "a": {"state": "awaiting"},
-              "c": {"state": "working"}}
-    assert tray.waiting(status, {"b": "alpha"}) == [("b", "alpha"), ("a", "waiting on you")]
-
-
-def test_watched_moves_state_on_without_alerting():
+    # A watched session moves state on without alerting.
     titles = {}
     _, prev, _ = tray.step(None, _run({"a": {"state": "working"}}), titles)
     news, prev, _ = tray.step(prev, _run({"a": {"state": "awaiting"}}, watched=True), titles)
@@ -78,22 +67,12 @@ def test_watched_moves_state_on_without_alerting():
     # The window closes: the question it already rang for must not ring again.
     news, _, _ = tray.step(prev, _run({"a": {"state": "awaiting"}}), titles)
     assert news == []
-
-
-def test_a_bridge_that_comes_back_starts_a_fresh_baseline():
+    # A bridge that comes back starts a fresh baseline.
     titles = {}
     _, prev, _ = tray.step(None, _run({"a": {"state": "working"}}), titles)
     assert tray.step(prev, None, titles) == ([], None, [])               # down
     news, _, _ = tray.step(None, _run({"a": {"state": "awaiting"}}), titles)  # back up
     assert news == []
-
-
-def test_session_url_carries_the_token_only_when_there_is_one():
-    assert tray.session_url(8790, "/?token=abc", "s 1") == \
-        "http://localhost:8790/?token=abc&s=s%201&skipboot"
-    assert tray.session_url(8790, "/", "s1") == "http://localhost:8790/?s=s1&skipboot"
-    assert tray.session_url(8790, None) == "http://localhost:8790/"      # manifest unreachable
-    assert tray.session_url(8790, "/?token=abc") == "http://localhost:8790/?token=abc"
 
 
 def test_a_second_tray_backs_off(tmp_path, monkeypatch):
@@ -107,15 +86,13 @@ def test_a_second_tray_backs_off(tmp_path, monkeypatch):
     again.close()
 
 
-def test_missing_bindings_name_the_packages(monkeypatch):
+def test_missing_bindings_name_the_packages(monkeypatch, capsys):
     def gone():
         raise ImportError("No module named 'gi'")
     monkeypatch.setattr(tray, "bindings", gone)
     why = tray.missing()
     assert "gir1.2-ayatanaappindicator3-0.1" in why and "libayatana-appindicator-gtk3" in why
-
-
-def test_check_exits_1_and_names_the_packages(monkeypatch, capsys):
+    # --check exits 1 and names them.
     def gone():
         raise ValueError("Namespace AyatanaAppIndicator3 not available")
     monkeypatch.setattr(tray, "bindings", gone)
@@ -123,7 +100,7 @@ def test_check_exits_1_and_names_the_packages(monkeypatch, capsys):
     assert "gir1.2-notify-0.7" in capsys.readouterr().err
 
 
-def test_the_windows_tray_stays_readable_by_windows_powershell_5_1():
+def test_the_windows_tray_stays_readable_by_windows_powershell_5_1_and_startup_passes_what_each_tray_takes():
     """5.1 reads a BOM-less script as ANSI, so the file stays ASCII (glyphs come
     from code points); and it has none of PowerShell 7's operators."""
     raw = open(os.path.join(_ROOT, "windows", "tray.ps1"), "rb").read()
@@ -131,18 +108,12 @@ def test_the_windows_tray_stays_readable_by_windows_powershell_5_1():
     code = [ln for ln in raw.decode("ascii").splitlines() if not ln.lstrip().startswith("#")]
     for op in ("??", "?.", "&&", "||"):
         assert not any(op in ln for ln in code), f"{op} is PowerShell 7 only"
-
-
-def test_startup_passes_only_arguments_the_linux_tray_takes():
+    # startup passes only arguments the Linux tray takes, and parameters the Windows one declares.
     from bridge import startup
     argv = startup._tray_argv(False, "/usr/bin/google-chrome", "Profile 5")
     assert argv[:2] == ["/usr/bin/python3", os.path.join(startup._REPO, "linux", "tray.py")]
     a = tray.parser().parse_args(argv[2:])
     assert (a.browser, a.profile) == ("/usr/bin/google-chrome", "Profile 5")
-
-
-def test_startup_passes_only_parameters_the_windows_tray_declares():
-    from bridge import startup
     argv = startup._tray_argv(
         True, "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe", "Profile 2")
     passed = {name[1:] for name in argv[argv.index("-File") + 2:][::2]}
@@ -150,15 +121,6 @@ def test_startup_passes_only_parameters_the_windows_tray_declares():
     declared = set(re.findall(r"\$(\w+)", text.split("param(", 1)[1].split("\n)", 1)[0]))
     assert passed == {"Port", "Distro", "User", "Repo", "Browser", "BrowserProfile"}
     assert passed <= declared, passed - declared
-
-
-def test_a_native_session_pausing_is_not_done():
-    """A VS Code or terminal session reads `working` only within 3 s of its last
-    transcript write (native_activity.WORKING_WINDOW), so every long tool call
-    flips it to `live`. Counting that as done would alert on every pause."""
-    prev = {"n": {"state": "working", "source": "native", "label": "working…"}}
-    assert tray.alerts(prev, {"n": {"state": "live", "source": "native"}}, {}) == []
-    assert tray.alerts(prev, {}, {}) == []
 
 
 def test_the_trays_call_the_bridge_on_the_address_it_binds(monkeypatch):
@@ -209,9 +171,7 @@ def test_open_window_carries_the_manifest_token(monkeypatch):
     monkeypatch.setattr(tray.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("up already")))
     assert tray.open_window(8790, "chrome", "Default") is True
     assert opened == [("http://localhost:8790/?token=abc", "chrome", "Default")]
-
-
-def test_open_window_starts_the_unit_and_still_opens_when_it_never_answers(monkeypatch):
+    # It starts the unit, and still opens when it never answers.
     opened, ran = [], []
     monkeypatch.setattr(tray, "fetch", lambda port, path: None)
     monkeypatch.setattr(tray, "open_url", lambda *a: opened.append(a))
@@ -220,3 +180,11 @@ def test_open_window_starts_the_unit_and_still_opens_when_it_never_answers(monke
     assert tray.open_window(8790, None, None, wait_s=0) is False
     assert ran == [["systemctl", "--user", "start", "mystical-assistant.service"]]
     assert opened == [("http://localhost:8790/", None, None)]
+    # A session URL carries the token only when there is one.
+    assert tray.session_url(8790, "/?token=abc", "s 1") == \
+        "http://localhost:8790/?token=abc&s=s%201&skipboot"
+    assert tray.session_url(8790, "/", "s1") == "http://localhost:8790/?s=s1&skipboot"
+    assert tray.session_url(8790, None) == "http://localhost:8790/"      # manifest unreachable
+    assert tray.session_url(8790, "/?token=abc") == "http://localhost:8790/?token=abc"
+
+

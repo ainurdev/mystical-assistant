@@ -36,12 +36,12 @@ def test_concurrent_pollers_share_one_build_and_clear_rebuilds(monkeypatch):
 
     server._sessions_cache.clear()
     assert server._sessions_cached(1, None) == {"sessions": [3]}
-
-
-def test_a_stale_entry_is_rebuilt(monkeypatch):
+    # A stale entry is rebuilt.
     n = []
     monkeypatch.setattr(server, "_sessions_payload", lambda c, p: n.append(1) or {"n": len(n)})
     server._sessions_cache.clear()
     server._sessions_cached(1, "proj")
     server._sessions_cache[(1, "proj")] = (time.time() - server._SESSIONS_TTL - 1, {"n": 1})
     assert server._sessions_cached(1, "proj") == {"n": 2}
+
+

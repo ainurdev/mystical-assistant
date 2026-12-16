@@ -51,13 +51,36 @@ def _end(sid, interrupted=False, status="done", result="Pushed it. Tests pass.")
     return SimpleNamespace(store_session_id=sid, interrupted=interrupted)
 
 
-def test_each_spin_off_runs_on_its_own_branch_in_its_own_worktree(world, follow):
+def test_each_spin_off_runs_in_its_own_worktree_and_every_surface_shows_how_it_stands(world, follow):
     a, b = (store.get_session(k) for k in follow.kids)
     assert a["cwd"] != b["cwd"]
     for s in (a, b):
         assert os.path.realpath(s["cwd"]) not in (world.riv, world.shop)     # never the shared checkout
         assert git.current_branch(s["cwd"]) not in ("master", "main")
         assert s["cwd"].startswith(os.path.join(world.base, ".worktrees"))
+    # The card draws each started row live.
+    sf._prs.clear()
+    a = follow.kids[0]
+    sf._pr(store.get_session(a)["cwd"], git.current_branch(store.get_session(a)["cwd"]),
+           sf._git(store.get_session(a)["cwd"], "rev-parse", "HEAD"), wait=True)   # what the background lookup leaves
+    body, _ = multi_api.get("spinoffs", {"session": [world.s["id"]]}, CHAT)
+    r1, r2, r3 = body["cards"][0]["rows"]
+    assert r1["live"]["state"] == "working"            # no turn ended yet
+    assert r1["live"]["own_checkout"] is True and r1["live"]["branch"].startswith("fix/")
+    assert r1["live"]["pr"]["number"] == 12 and "live" in r2 and "live" not in r3
+    # spinoff_status tells the agent how each stands.
+    assert "spinoff_status" in gateway.tool_names(world.s)
+    text = gateway._call(world.s, "spinoff_status", {})["content"][0]["text"]
+    assert "Board sync reads a card with no list" in text and "Voucher lost on return" in text
+    assert "own worktree" in text
+    assert "Voucher" not in sf.tool(world.s, {"which": "board"})
+    other = store.create_session(CHAT, "/shop", cwd=world.shop)
+    assert sf.tool(store.get_session(other["id"]), {}).startswith("Nothing has been spun off")
+    # The phone gets a live card.
+    from bridge import spinoffs
+    text = spinoffs.status_text(world.s["id"], "c1")
+    assert text.startswith("⑂ Spin-offs") and "Board sync reads a card with no list — ◌ working · fix/" in text
+    assert spinoffs.status_text(world.s["id"], "c9") == "That card is gone."
 
 
 def test_children_that_stop_close_together_make_one_follow_turn_with_their_facts(world, follow):
@@ -81,14 +104,11 @@ def test_children_that_stop_close_together_make_one_follow_turn_with_their_facts
     sf._queue(a, "again")
     follow.fire()
     assert len(follow.sent) == 1                       # the same stop is told once
-
-
-def test_a_stop_you_made_or_a_flow_carrying_on_wakes_nobody(world, follow):
-    a, _ = follow.kids
+    # A stop you made, or a flow carrying on, wakes nobody.
     sf.turn_ended(_end(a, interrupted=True), resumed=False)
     sf.turn_ended(_end(a), resumed=True)
     sf.turn_ended(_end(world.s["id"]), resumed=False)  # not a spin-off
-    assert not follow.timers and not follow.sent
+    assert not follow.timers and len(follow.sent) == 1
 
 
 def test_a_limit_park_and_an_ask_are_news(world, follow, monkeypatch):
@@ -115,30 +135,3 @@ def test_a_card_you_stopped_following_stays_quiet(world, follow):
     assert body["cards"][0]["follow"] is True
 
 
-def test_the_card_draws_each_started_row_live(world, follow):
-    sf._prs.clear()
-    a = follow.kids[0]
-    sf._pr(store.get_session(a)["cwd"], git.current_branch(store.get_session(a)["cwd"]),
-           sf._git(store.get_session(a)["cwd"], "rev-parse", "HEAD"), wait=True)   # what the background lookup leaves
-    body, _ = multi_api.get("spinoffs", {"session": [world.s["id"]]}, CHAT)
-    r1, r2, r3 = body["cards"][0]["rows"]
-    assert r1["live"]["state"] == "working"            # no turn ended yet
-    assert r1["live"]["own_checkout"] is True and r1["live"]["branch"].startswith("fix/")
-    assert r1["live"]["pr"]["number"] == 12 and "live" in r2 and "live" not in r3
-
-
-def test_spinoff_status_tells_the_agent_how_each_stands(world, follow):
-    assert "spinoff_status" in gateway.tool_names(world.s)
-    text = gateway._call(world.s, "spinoff_status", {})["content"][0]["text"]
-    assert "Board sync reads a card with no list" in text and "Voucher lost on return" in text
-    assert "own worktree" in text
-    assert "Voucher" not in sf.tool(world.s, {"which": "board"})
-    other = store.create_session(CHAT, "/shop", cwd=world.shop)
-    assert sf.tool(store.get_session(other["id"]), {}).startswith("Nothing has been spun off")
-
-
-def test_the_phone_gets_a_live_card(world, follow):
-    from bridge import spinoffs
-    text = spinoffs.status_text(world.s["id"], "c1")
-    assert text.startswith("⑂ Spin-offs") and "Board sync reads a card with no list — ◌ working · fix/" in text
-    assert spinoffs.status_text(world.s["id"], "c9") == "That card is gone."

@@ -4,8 +4,6 @@ token (only the Host header is checked), so before this an <img> on any page
 could fire one at localhost. Drives do_GET without a socket.
 Run: python3 -m pytest tests/test_dashboard_cross_site.py -q"""
 
-import pytest
-
 from bridge import config
 from bridge.dashboard import server as dash
 
@@ -24,29 +22,23 @@ def _handler(path, site=None):
     return h, box
 
 
-@pytest.mark.parametrize("site", ["cross-site", "same-site"])
-def test_a_read_from_another_sites_page_is_refused(site):
-    h, box = _handler("/local/git/compare?project=p&base=a&head=b", site)
-    h.do_GET()
-    assert box["code"] == 403 and box["routed"] is None
+def test_a_read_from_another_sites_page_is_refused():
+    for site in ("cross-site", "same-site"):
+        h, box = _handler("/local/git/compare?project=p&base=a&head=b", site)
+        h.do_GET()
+        assert box["code"] == 403 and box["routed"] is None, site
 
 
-@pytest.mark.parametrize("site", ["same-origin", "none", None])
-def test_the_dashboard_itself_and_non_browser_callers_still_read(site):
+def test_the_dashboard_itself_and_non_browser_callers_still_read():
     # same-origin: the dashboard's own fetches. none: a URL typed or opened
     # directly. None: curl, the bridge's agents (MYSTICAL_DASH), the probe proxy.
-    h, box = _handler("/local/state", site)
-    h.do_GET()
-    assert box["routed"] == "/local/state"
-
-
-def test_the_dashboards_own_event_streams_still_open():
-    h, box = _handler("/local/stream/logs?token=x", "same-origin")
+    for site in ("same-origin", "none", None):
+        h, box = _handler("/local/state", site)
+        h.do_GET()
+        assert box["routed"] == "/local/state", site
+    h, box = _handler("/local/stream/logs?token=x", "same-origin")      # its own event streams
     h.do_GET()
     assert box["routed"] == "stream:logs"
-
-
-def test_a_top_level_page_load_is_not_a_local_read():
-    h, box = _handler("/", "cross-site")
+    h, box = _handler("/", "cross-site")                                # a top-level page load isn't a /local/ read
     h.do_GET()
     assert box["routed"] == "static:/"

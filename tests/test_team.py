@@ -143,34 +143,49 @@ def _gunzip_json(data: bytes) -> dict:
 
 # --- read only ------------------------------------------------------------------------------------
 
-def test_refusal_names_both_kinds_of_someone_elses_session():
+def test_a_team_session_is_read_only_everywhere(monkeypatch):
     assert team.refusal("device-run:prod") == device_view.REFUSAL
     assert team.refusal("team:prod") == team.REFUSAL
     for mine in (None, "", "dashboard", "telegram", "rivendell:prod", "teammate"):
         assert team.refusal(mine) is None, mine
-
-
-def test_a_team_session_is_never_a_projects_latest_session():
+    # Never a project's latest session.
     chat = 777_101
     mine = store.create_session(chat, "/")
     store.create_session(chat, "/", origin="team:prod")      # newer
     assert store.latest_session(chat, "/")["id"] == mine["id"]
     assert store.ensure_session(chat, "/")["id"] == mine["id"]
-
-
-def test_a_team_sessions_running_turn_is_never_resumed():
+    # Its running turn is never resumed.
     sid = store.create_session(CHAT, "/", origin="team:prod")["id"]
     store.start_turn(sid, sid, "their prompt", None)
     assert sid not in {r["session_id"] for r in store.claim_orphaned_turns()}
-
-
-def test_no_relevance_check_reads_a_team_session(monkeypatch):
+    # No relevance check reads it.
     monkeypatch.setattr(config, "RELEVANCE_CHECK", True)
     long = "x" * (config.RELEVANCE_MIN_CHARS + 1)
     for origin, expect in (("dashboard", True), ("team:prod", False)):
         sid = store.create_session(CHAT, "/", origin=origin)["id"]
         store.start_turn(sid, uuid_hex(), "an earlier prompt", None)
         assert relevance.should_check(store.get_session(sid), long) is expect, origin
+    # Its facts reach the dashboard.
+    from bridge.miniapp import server as mini
+    sid = store.create_session(CHAT, "/", origin="team:prod")["id"]
+    facts = {"share": "s-1", "instance": "prod", "kind": "session", "from": {"id": "u-2", "name": "Erfan"},
+             "note": "can you take it from here?", "sent": "2026-10-19T20:00:00Z", "meta": {"turns": 1}}
+    store.set_team(sid, facts)
+    assert mini._session_brief(store.get_session(sid))["team"] == facts
+    other = store.create_session(CHAT, "/")["id"]
+    assert mini._session_brief(store.get_session(other))["team"] is None
+    # Redaction counts and blanks.
+    text = ("key sk-ant-api03-abcDEF_123 rvd_0123456789abcdef ghp_" + "a" * 36 + " github_pat_" + "b" * 30
+            + " AKIAABCDEFGHIJKLMNOP xoxb-1234567890-abc\n-----BEGIN RSA PRIVATE KEY-----\nMIIEsecret\n"
+            "-----END RSA PRIVATE KEY-----\nSTRIPE_SECRET_KEY=sk_live_abc DB_PASSWORD = hunter2 harmless=1")
+    out, n = team.redact(text)
+    assert n == 9
+    for secret in ("sk-ant-api03", "rvd_0123", "ghp_aaa", "github_pat_bbb", "AKIAABC", "xoxb-", "MIIEsecret",
+                   "sk_live_abc", "hunter2"):
+        assert secret not in out, secret
+    assert "STRIPE_SECRET_KEY=[redacted]" in out and "DB_PASSWORD=[redacted]" in out and "harmless=1" in out
+    assert team.redact(out) == (out, 0)         # what is already blanked counts nothing
+    assert team.redact("") == ("", 0) and team.redact(None) == (None, 0)
 
 
 def test_runs_are_refused_on_team_sessions(monkeypatch):
@@ -202,36 +217,9 @@ def test_runs_are_refused_on_team_sessions(monkeypatch):
     assert row["claude_session_id"] is None and row["profile_id"] is None
 
 
-def test_a_team_session_carries_its_facts_to_the_dashboard():
-    from bridge.miniapp import server as mini
-    sid = store.create_session(CHAT, "/", origin="team:prod")["id"]
-    facts = {"share": "s-1", "instance": "prod", "kind": "session", "from": {"id": "u-2", "name": "Erfan"},
-             "note": "can you take it from here?", "sent": "2026-10-19T20:00:00Z", "meta": {"turns": 1}}
-    store.set_team(sid, facts)
-    assert mini._session_brief(store.get_session(sid))["team"] == facts
-    other = store.create_session(CHAT, "/")["id"]
-    assert mini._session_brief(store.get_session(other))["team"] is None
-
-
 def uuid_hex():
     import uuid
     return uuid.uuid4().hex
-
-
-# --- redaction ------------------------------------------------------------------------------------
-
-def test_redact_counts_and_blanks():
-    text = ("key sk-ant-api03-abcDEF_123 rvd_0123456789abcdef ghp_" + "a" * 36 + " github_pat_" + "b" * 30
-            + " AKIAABCDEFGHIJKLMNOP xoxb-1234567890-abc\n-----BEGIN RSA PRIVATE KEY-----\nMIIEsecret\n"
-            "-----END RSA PRIVATE KEY-----\nSTRIPE_SECRET_KEY=sk_live_abc DB_PASSWORD = hunter2 harmless=1")
-    out, n = team.redact(text)
-    assert n == 9
-    for secret in ("sk-ant-api03", "rvd_0123", "ghp_aaa", "github_pat_bbb", "AKIAABC", "xoxb-", "MIIEsecret",
-                   "sk_live_abc", "hunter2"):
-        assert secret not in out, secret
-    assert "STRIPE_SECRET_KEY=[redacted]" in out and "DB_PASSWORD=[redacted]" in out and "harmless=1" in out
-    assert team.redact(out) == (out, 0)         # what is already blanked counts nothing
-    assert team.redact("") == ("", 0) and team.redact(None) == (None, 0)
 
 
 # --- packing and sending ----------------------------------------------------------------------
@@ -261,7 +249,7 @@ def _my_session(tmp_path):
     return sid
 
 
-def test_pack_session_keeps_whitelist(riv, tmp_path):
+def test_pack_session_keeps_whitelist(riv, tmp_path, monkeypatch):
     sid = _my_session(tmp_path)
     p = team.pack_session(sid)
     doc = _gunzip_json(p["payload"])
@@ -278,6 +266,17 @@ def test_pack_session_keeps_whitelist(riv, tmp_path):
     assert p["meta"]["turns"] == 1 and p["meta"]["pictures"] == 2 and p["meta"]["redacted"] == 2
     assert p["meta"]["code"] is False and p["meta"]["project"] == "/ainurhq/rivendell"
     assert team.pack_session(sid, pictures=False)["pictures"] == []
+    # Your home folder leaves as a tilde.
+    home = str(tmp_path / "home" / "bob")
+    monkeypatch.setattr(team, "_home", lambda: home)
+    sid = _mine(tmp_path)
+    tid = uuid.uuid4().hex
+    store.start_turn(sid, tid, f"look at {home}/x.py", None)
+    store.append_event(sid, tid, {"type": "tool_done", "id": "t1", "output": f"{home}/a.py, {home}by/b.py and {home}"})
+    store.finish_turn(tid, "done", 0.1, 1.0)
+    (turn,) = _gunzip_json(team.pack_session(sid)["payload"])["turns"]
+    assert turn["prompt"] == "look at ~/x.py"
+    assert turn["events"][0]["output"] == f"~/a.py, {home}by/b.py and ~"
 
 
 def _shots_session(tmp_path, n):
@@ -294,13 +293,10 @@ def _shots_session(tmp_path, n):
     return sid
 
 
-def test_a_session_with_48_pictures_sends_them_all(riv, tmp_path):
+def test_a_session_with_48_pictures_sends_them_all_and_a_bitten_cap_says_how_many(riv, tmp_path):
     """Erfan's 48-shot plan arrived with 20 (2026-10-25): the cap was 20 on both sides."""
     p = team.pack_session(_shots_session(tmp_path, 48))
     assert len(p["pictures"]) == 48 and p["meta"]["pictures"] == 48 == p["meta"]["pictures_total"]
-
-
-def test_a_bitten_cap_says_how_many_pictures_there_were(riv, tmp_path):
     sid = _shots_session(tmp_path, team._PICS + 3)
     p = team.pack_session(sid)
     assert len(p["pictures"]) == team._PICS
@@ -322,6 +318,10 @@ def test_send_session_uploads_then_sends(riv, tmp_path):
                     f"/plugin/shares/{share['id']}/files/pic-1.png?role=picture",
                     f"/plugin/shares/{share['id']}/files/pic-2.png?role=picture"]
     assert share["sentAt"] and {f["role"] for f in share["files"]} == {"transcript", "picture"}
+    # A note is blanked whole, then kept within Rivendell's cap.
+    team.send("session", ERFAN, "x" * 1975 + " GITHUB=ghp_" + "a" * 36, session_id=sid)
+    note = [c for c in riv.calls if c[1] == "/plugin/shares"][-1][2]["note"]
+    assert len(note) <= 2000 and "ghp_" not in note and note.endswith("[redacted]")
 
 
 def test_a_failed_send_says_what_rivendell_said_and_logs_it(riv, tmp_path, monkeypatch, capsys):
@@ -337,11 +337,8 @@ def test_a_failed_send_says_what_rivendell_said_and_logs_it(riv, tmp_path, monke
         team.send("session", ERFAN, session_id=sid)
     assert f"[team] sending a session failed: <HTTPError 500: 'Internal Server Error'> ({said})" \
         in capsys.readouterr().err
-
-
-def test_why_says_when_rivendell_failed_on_its_side_or_was_slow():
-    """Nest answers any crash of its own (a storage hiccup, a redeploy) as "Internal server
-    error", which read in the send sheet as if the share itself were wrong."""
+    # Nest answers any crash of its own (a storage hiccup, a redeploy) as "Internal server error", which read in
+    # the send sheet as if the share itself were wrong.
     def err(code, body):
         return urllib.error.HTTPError(INST["api_url"], code, "x", {}, io.BytesIO(body))
     assert team._why(err(502, b"<html>Bad gateway</html>")) == \
@@ -352,23 +349,7 @@ def test_why_says_when_rivendell_failed_on_its_side_or_was_slow():
     assert team._why(TimeoutError("The read operation timed out")) == "Rivendell didn't answer in time. Try again in a moment."
 
 
-def test_a_note_is_blanked_whole_then_kept_within_rivendells_cap(riv, tmp_path):
-    sid = _my_session(tmp_path)
-    team.send("session", ERFAN, "x" * 1975 + " GITHUB=ghp_" + "a" * 36, session_id=sid)
-    note = riv.calls[0][2]["note"]
-    assert len(note) <= 2000 and "ghp_" not in note and note.endswith("[redacted]")
-
-
-def test_only_your_own_sessions_go(riv):
-    theirs = store.create_session(CHAT, "/", origin="team:prod")["id"]
-    run = store.create_session(CHAT, "/", origin="device-run:prod")["id"]
-    for sid in (theirs, run):
-        with pytest.raises(team.TeamError, match="^Only your own sessions can be sent"):
-            team.send("session", ERFAN, session_id=sid)
-    assert riv.calls == []
-
-
-def test_send_file_refuses_env_and_paths_outside(riv, tmp_path):
+def test_send_refuses_others_sessions_env_files_and_paths_outside(riv, tmp_path):
     proj = os.path.join(config.BASE_PATH, "acme")
     os.makedirs(proj, exist_ok=True)
     open(os.path.join(proj, ".env.local"), "w").write("SECRET=1")
@@ -380,9 +361,15 @@ def test_send_file_refuses_env_and_paths_outside(riv, tmp_path):
     with pytest.raises(team.TeamError, match="Pick a teammate"):
         team.send("file", "not-a-user", path=os.path.join(proj, ".env.local"))
     assert riv.calls == []
+    theirs = store.create_session(CHAT, "/", origin="team:prod")["id"]
+    run = store.create_session(CHAT, "/", origin="device-run:prod")["id"]
+    for sid in (theirs, run):
+        with pytest.raises(team.TeamError, match="^Only your own sessions can be sent"):
+            team.send("session", ERFAN, session_id=sid)
+    assert riv.calls == []
 
 
-def test_a_picture_goes_by_its_bytes(riv, tmp_path):
+def test_a_picture_goes_by_its_bytes_under_the_title_given(riv, tmp_path):
     up = os.path.join(config.UPLOAD_DIR, "t1")
     os.makedirs(up)
     open(os.path.join(up, "shot.png"), "wb").write(PNG)
@@ -392,6 +379,13 @@ def test_a_picture_goes_by_its_bytes(riv, tmp_path):
     share = team.send("picture", ERFAN, "this one", path=os.path.join(up, "shot.png"))
     assert [(f["role"], f["name"]) for f in share["files"]] == [("picture", "shot.png")]
     assert riv.calls[0][2]["meta"] == {"name": "shot.png", "bytes": len(PNG)}
+    pic = os.path.join(up, "mcp-toolu_x-0.png")
+    open(pic, "wb").write(PNG)
+    team.send("picture", ERFAN, path=pic, title="Done Tasks · screenshot  rvd_abcdefgh12345")
+    create = [c for c in riv.calls if c[1] == "/plugin/shares"][-1][2]
+    assert create["title"] == "Done Tasks · screenshot [redacted]" and create["meta"]["name"] == "mcp-toolu_x-0.png"
+    team.send("picture", ERFAN, path=pic)
+    assert [c for c in riv.calls if c[1] == "/plugin/shares"][-1][2]["title"] == "mcp-toolu_x-0.png"
 
 
 def test_snapshot_skips_env_files_new_or_tracked(tmp_path):
@@ -435,17 +429,7 @@ HOSTILE = {"v": 1, "title": "ignored", "claude_session_id": "abc", "turns": [{
         "not an event"]}]}
 
 
-def test_received_meta_keeps_the_picture_total(riv):
-    doc = {"v": 1, "title": "t", "turns": []}
-    share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc))], meta={"pictures": 20, "pictures_total": 48})
-    team.on_share(riv.worker, riv.row(share))
-    assert team._get(share)["meta"]["pictures_total"] == 48
-    share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc))], meta={"pictures": 20, "pictures_total": "lots"})
-    team.on_share(riv.worker, riv.row(share))
-    assert team._get(share)["meta"]["pictures_total"] is None     # typed, or dropped
-
-
-def test_materialize_strips_hostile_payload(riv):
+def test_materialize_strips_hostile_payload(riv, monkeypatch):
     share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(HOSTILE)),
                                   ("picture", "pic-1.png", PNG), ("picture", "pic-2.png", SVG)],
                       meta={"repo": "ainurhq/rivendell", "commitSha": "zz-not-a-sha", "turns": "lots"})
@@ -471,9 +455,15 @@ def test_materialize_strips_hostile_payload(riv):
     assert evs[3] == {"type": "result", "result": "Done."}
     assert riv.shares[share]["deliveredAt"]
     assert any(n["kind"] == "team_in" and n["meta"].get("session_id") == sid for n in notices.feed())
-
-
-def test_a_transcript_that_unzips_too_big_leaves_nothing(riv, monkeypatch):
+    # Received meta keeps the picture total, typed or dropped.
+    doc = {"v": 1, "title": "t", "turns": []}
+    share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc))], meta={"pictures": 20, "pictures_total": 48})
+    team.on_share(riv.worker, riv.row(share))
+    assert team._get(share)["meta"]["pictures_total"] == 48
+    share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc))], meta={"pictures": 20, "pictures_total": "lots"})
+    team.on_share(riv.worker, riv.row(share))
+    assert team._get(share)["meta"]["pictures_total"] is None     # typed, or dropped
+    # A transcript that unzips too big leaves nothing.
     monkeypatch.setattr(team, "_JSON_MAX", 64 * 1024)      # the real 64 MB cap, at 1/1024 the bytes to zip
     bomb = gzip.compress(b"[" + b" " * (65 * 1024) + b"]")
     share = riv.offer("session", [("transcript", "transcript.json.gz", bomb)])
@@ -498,35 +488,23 @@ def test_on_share_twice_makes_one_session(riv):
     assert len(origins) == 1
 
 
-def test_catch_up_takes_what_arrived_while_away(riv):
-    doc = {"v": 1, "title": "t", "turns": [{"prompt": "p", "events": []}]}
-    first = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc))])
-    team.on_share(riv.worker, riv.row(first))
-    second = riv.offer("file", [("file", "notes.txt", b"hello")], title="notes.txt")
-    team.catch_up(riv.worker)
-    assert team._get(second)["file"] and len([c for c in riv.calls if c[1] == f"/plugin/shares/{first}/delivered"]) == 1
-
-
-def test_picture_share_saved_servable(riv):
+def test_a_picture_share_is_servable_and_a_file_share_kept_out_of_uploads(riv, tmp_path):
     share = riv.offer("picture", [("picture", "board.png", PNG)], title="board.png", meta={"name": "board.png"})
     team.on_share(riv.worker, riv.row(share))
     rec = team._get(share)
     assert rec["file"] == os.path.join(config.UPLOAD_DIR, f"team-{share}", "board.png")
     (row,) = team.inbox()
     assert row["url"] == "/local/attachment?path=" + urllib.parse.quote(rec["file"]) and row["session"] is None
-
-
-def test_file_share_kept_out_of_uploads(riv, tmp_path):
     share = riv.offer("file", [("file", "..evil.sh", b"rm -rf /")], title="evil.sh")
     team.on_share(riv.worker, riv.row(share))
     rec = team._get(share)
     assert rec["file"] == str(tmp_path / "state" / "team" / share / "evil.sh")
     assert not rec["file"].startswith(config.UPLOAD_DIR)
     assert team.file_path(share) == (rec["file"], "evil.sh")
-    assert team.inbox()[0]["url"] == f"/local/rivendell/team/file?id={share}"
+    assert next(r for r in team.inbox() if r["id"] == share)["url"] == f"/local/rivendell/team/file?id={share}"
 
 
-def test_dismiss_drops_the_local_copy_and_tells_rivendell(riv):
+def test_dismiss_drops_the_local_copy_and_tells_rivendell(riv, monkeypatch):
     doc = {"v": 1, "title": "t", "turns": [{"prompt": "p", "events": [{"type": "text", "text": "hi"}]}]}
     share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc))])
     team.on_share(riv.worker, riv.row(share))
@@ -535,6 +513,12 @@ def test_dismiss_drops_the_local_copy_and_tells_rivendell(riv):
     assert store.get_session(sid) is None and team.inbox() == [] and riv.shares[share]["dismissedAt"]
     with pytest.raises(team.TeamError):
         team.mark(share, "sideways")
+    # Without a link, the overview still lists what came.
+    share = riv.offer("file", [("file", "a.txt", b"a")], title="a.txt")
+    team.on_share(riv.worker, riv.row(share))
+    monkeypatch.setattr(rivendell_instances, "raw_instances", lambda: [])
+    o = team.overview()
+    assert o["error"] == team.NO_LINK and o["roster"] == [] and [r["id"] for r in o["inbox"]] == [share]
 
 
 def test_a_share_frame_is_taken_in_off_the_listener(monkeypatch, riv):
@@ -567,24 +551,13 @@ def test_continue_without_checkout(riv):
     assert plan["attachments"][0] == {"name": "transcript.md", "url": f"/local/rivendell/team/transcript.md?id={share}"}
     md = team.transcript_md(share)
     assert md.startswith("# Done Tasks Still Show Due Alerts\n") and "## Turn 1" in md and "hi" in md
-
-
-def test_continue_finds_your_checkout_and_names_the_branch(riv):
-    repo = os.path.join(config.BASE_PATH, "ainurhq", "rivendell")
-    os.makedirs(repo, exist_ok=True)
-    g = lambda *a: subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True)  # noqa: E731
-    g("init", "-q")
-    g("remote", "add", "origin", "git@github.com:ainurhq/rivendell.git")
-    doc = {"v": 1, "title": "t", "turns": [{"prompt": "p", "events": []}]}
-    share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc))],
-                      meta={"repo": "ainurhq/rivendell", "code": True, "commitSha": "abc1234"})
+    # A picture that was a turn's attachment is also linked into that turn's folder.
+    doc = {"v": 1, "title": "t", "turns": [{"prompt": "p", "attachments": ["pic-1.png"],
+                                             "events": [{"type": "tool_done", "id": "t1", "images": ["pic-2.png"]}]}]}
+    share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc)),
+                                  ("picture", "pic-1.png", PNG), ("picture", "pic-2.png", PNG)])
     team.on_share(riv.worker, riv.row(share))
-    plan = team.continue_plan(share)
-    assert plan["project"] == "/ainurhq/rivendell" and plan["title"] == "Done Tasks Still Show Due Alerts"
-    assert plan["branch"] == "from-erfan/done-tasks-still-show-due-alerts"
-    assert plan["base"] is None                       # that commit isn't here
-    assert plan["draft"].startswith("Erfan Besharat sent me this session to pick up. Read the attached "
-                                    "transcript first, then look at their code on this branch.")
+    assert [a["name"] for a in team.continue_plan(share)["attachments"]] == ["transcript.md", "tp-1.png", "tp-2.png"]
 
 
 def test_each_continue_with_code_gets_a_branch_of_its_own(riv):
@@ -600,25 +573,29 @@ def test_each_continue_with_code_gets_a_branch_of_its_own(riv):
     assert team.continue_plan(again)["branch"] == branch + "-2"
     g("branch", branch + "-2")
     assert team.continue_plan(third)["branch"] == branch + "-3"
-
-
-def test_their_code_lands_on_a_branch_named_after_their_feature_branch(riv):
+    # Your checkout is found and the branch named.
+    repo = os.path.join(config.BASE_PATH, "ainurhq", "rivendell")
+    os.makedirs(repo, exist_ok=True)
+    g = lambda *a: subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True)  # noqa: E731
+    g("init", "-q")
+    g("remote", "add", "origin", "git@github.com:ainurhq/rivendell.git")
+    doc = {"v": 1, "title": "t", "turns": [{"prompt": "p", "events": []}]}
+    share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc))],
+                      meta={"repo": "ainurhq/rivendell", "code": True, "commitSha": "abc1234"})
+    team.on_share(riv.worker, riv.row(share))
+    plan = team.continue_plan(share)
+    assert plan["project"] == "/ainurhq/rivendell" and plan["title"] == "Done Tasks Still Show Due Alerts"
+    assert plan["branch"] == "from-erfan/done-tasks-still-show-due-alerts"
+    assert plan["base"] is None                       # that commit isn't here
+    assert plan["draft"].startswith("Erfan Besharat sent me this session to pick up. Read the attached "
+                                    "transcript first, then look at their code on this branch.")
+    # Their code lands on a branch named after their feature branch.
     _checkout("/ainurhq/atlas", "ainurhq/atlas")
     theirs = _session_share(riv, {"repo": "ainurhq/atlas", "code": True, "branch": "fix/NRA-61-Login redirect"})
     assert team.continue_plan(theirs)["branch"] == "from-erfan/nra-61-login-redirect"
     for no_feature in ("main", "1383914"):                     # the default branch, a detached HEAD: the title
         share = _session_share(riv, {"repo": "ainurhq/atlas", "code": True, "branch": no_feature})
         assert team.continue_plan(share)["branch"] == "from-erfan/done-tasks-still-show-due-alerts"
-
-
-def test_continue_attaches_each_picture_once(riv):
-    """A picture that was a turn's attachment is also linked into that turn's folder."""
-    doc = {"v": 1, "title": "t", "turns": [{"prompt": "p", "attachments": ["pic-1.png"],
-                                             "events": [{"type": "tool_done", "id": "t1", "images": ["pic-2.png"]}]}]}
-    share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc)),
-                                  ("picture", "pic-1.png", PNG), ("picture", "pic-2.png", PNG)])
-    team.on_share(riv.worker, riv.row(share))
-    assert [a["name"] for a in team.continue_plan(share)["attachments"]] == ["transcript.md", "tp-1.png", "tp-2.png"]
 
 
 def _git_dir(path: str) -> str:
@@ -644,7 +621,7 @@ def _tgz(members) -> bytes:
     return buf.getvalue()
 
 
-def test_unpack_refuses_escape(riv):
+def test_unpack_refuses_escape_and_goes_only_into_a_worktree_under_worktrees(riv):
     code = _tgz([("src/app.py", "file", b"print(1)"), ("src", "dir", None), ("/etc/evil", "file", b"x"),
                  ("../escape.txt", "file", b"x"), ("sub/../../escape2", "file", b"x"),
                  (".git/hooks/post-checkout", "file", b"#!/bin/sh"), (".git", "file", b"gitdir: /tmp/evil"),
@@ -661,9 +638,19 @@ def test_unpack_refuses_escape(riv):
     assert not os.path.exists(os.path.join(config.BASE_PATH, ".worktrees", "rivendell", "escape.txt"))
     with pytest.raises(team.TeamError, match="only goes into a new worktree"):
         team.unpack(share, "/tmp")
+    share = _code_share(riv, _tgz([("run.sh", "file", b"#!/bin/sh\necho pwned")]))
+    project = _git_dir(os.path.join(config.BASE_PATH, "acme"))          # a project's own checkout
+    for where in ("", "relative/path", project, None):
+        with pytest.raises(team.TeamError, match="only goes into a new worktree"):
+            team.unpack(share, where)
+    plain = os.path.join(config.BASE_PATH, ".worktrees", "acme", "not-git")
+    os.makedirs(plain, exist_ok=True)
+    with pytest.raises(team.TeamError, match="state couldn't be read"):  # fails closed
+        team.unpack(share, plain)
+    assert not os.path.exists(os.path.join(project, "run.sh")) and not os.path.exists(os.path.join(plain, "run.sh"))
 
 
-def test_unpack_never_lands_on_your_changes(riv):
+def test_unpack_never_lands_on_your_changes_caps_entries_and_says_why_it_failed(riv, monkeypatch):
     code = _tgz([("app.py", "file", b"theirs")])
     doc = {"v": 1, "title": "t", "turns": [{"prompt": "p", "events": []}]}
     share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc)), ("code", "code.tar.gz", code)],
@@ -674,14 +661,24 @@ def test_unpack_never_lands_on_your_changes(riv):
     with pytest.raises(team.TeamError, match="already has changes"):
         team.unpack(share, wt)
     assert open(os.path.join(wt, "app.py")).read() == "mine, unsaved"
+    # It caps entries and survives a broken archive.
+    share = _code_share(riv, _tgz([(f"f{i}.txt", "file", b"") for i in range(10)]))
+    wt = _git_dir(os.path.join(config.BASE_PATH, ".worktrees", "acme", "many"))
+    monkeypatch.setattr(team, "_UNPACK_FILES", 5)
+    with pytest.raises(team.TeamError, match="too many files"):
+        team.unpack(share, wt)
+    broken = _code_share(riv, _tgz([("a.txt", "file", b"x" * 5000)])[:40])
+    with pytest.raises(team.TeamError, match="couldn't be unpacked"):
+        team.unpack(broken, _git_dir(os.path.join(config.BASE_PATH, ".worktrees", "acme", "broken")))
+    # Code gone from storage says so, not that Rivendell is old.
+    share = _code_share(riv, _tgz([("app.py", "file", b"theirs")]))
 
-
-def test_overview_without_a_link_still_lists_what_came(monkeypatch, riv):
-    share = riv.offer("file", [("file", "a.txt", b"a")], title="a.txt")
-    team.on_share(riv.worker, riv.row(share))
-    monkeypatch.setattr(rivendell_instances, "raw_instances", lambda: [])
-    o = team.overview()
-    assert o["error"] == team.NO_LINK and o["roster"] == [] and [r["id"] for r in o["inbox"]] == [share]
+    def gone(url, timeout=None):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b"<Error><Code>NoSuchKey</Code></Error>"))
+    monkeypatch.setattr(team.urllib.request, "urlopen", gone)
+    with pytest.raises(team.TeamError, match=r"^Their code couldn't be unpacked: Rivendell's storage answered 404 "
+                                             r"for code\.tar\.gz$"):
+        team.unpack(share, _git_dir(os.path.join(config.BASE_PATH, ".worktrees", "acme", "gone")))
 
 
 def _until(cond, timeout=5.0):
@@ -736,41 +733,6 @@ def _code_share(riv, code: bytes) -> str:
     return share
 
 
-def test_code_gone_from_storage_says_so_not_that_rivendell_is_old(riv, monkeypatch):
-    share = _code_share(riv, _tgz([("app.py", "file", b"theirs")]))
-
-    def gone(url, timeout=None):
-        raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b"<Error><Code>NoSuchKey</Code></Error>"))
-    monkeypatch.setattr(team.urllib.request, "urlopen", gone)
-    with pytest.raises(team.TeamError, match=r"^Their code couldn't be unpacked: Rivendell's storage answered 404 "
-                                             r"for code\.tar\.gz$"):
-        team.unpack(share, _git_dir(os.path.join(config.BASE_PATH, ".worktrees", "acme", "gone")))
-
-
-def test_unpack_goes_only_into_a_worktree_under_worktrees(riv, monkeypatch):
-    share = _code_share(riv, _tgz([("run.sh", "file", b"#!/bin/sh\necho pwned")]))
-    project = _git_dir(os.path.join(config.BASE_PATH, "acme"))          # a project's own checkout
-    for where in ("", "relative/path", project, None):
-        with pytest.raises(team.TeamError, match="only goes into a new worktree"):
-            team.unpack(share, where)
-    plain = os.path.join(config.BASE_PATH, ".worktrees", "acme", "not-git")
-    os.makedirs(plain, exist_ok=True)
-    with pytest.raises(team.TeamError, match="state couldn't be read"):  # fails closed
-        team.unpack(share, plain)
-    assert not os.path.exists(os.path.join(project, "run.sh")) and not os.path.exists(os.path.join(plain, "run.sh"))
-
-
-def test_unpack_caps_entries_and_survives_a_broken_archive(riv, monkeypatch):
-    share = _code_share(riv, _tgz([(f"f{i}.txt", "file", b"") for i in range(10)]))
-    wt = _git_dir(os.path.join(config.BASE_PATH, ".worktrees", "acme", "many"))
-    monkeypatch.setattr(team, "_UNPACK_FILES", 5)
-    with pytest.raises(team.TeamError, match="too many files"):
-        team.unpack(share, wt)
-    broken = _code_share(riv, _tgz([("a.txt", "file", b"x" * 5000)])[:40])
-    with pytest.raises(team.TeamError, match="couldn't be unpacked"):
-        team.unpack(broken, _git_dir(os.path.join(config.BASE_PATH, ".worktrees", "acme", "broken")))
-
-
 def test_one_payload_never_multiplies_its_pictures(riv, monkeypatch):
     fetched = []
     real = riv.urlopen
@@ -789,7 +751,19 @@ def test_one_payload_never_multiplies_its_pictures(riv, monkeypatch):
     assert sum(len(x["attachments"]) for x in t["turns"]) == team._PICS
 
 
-def test_upload_pruning_spares_what_teammates_sent(riv):
+def test_an_interrupted_receive_is_taken_in_again_cleanly(riv):
+    doc = {"v": 1, "title": "t", "turns": [{"prompt": "p", "events": [{"type": "text", "text": "hi"}]}]}
+    share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc))])
+    left = store.create_session(CHAT, "/", origin="team:prod", cwd=config.BASE_PATH)["id"]   # a restart mid-way
+    store.set_ref(left, f"share:{share}")
+    stray = os.path.join(config.UPLOAD_DIR, f"team-{share}", "half.png")
+    os.makedirs(os.path.dirname(stray))
+    open(stray, "wb").write(b"\x89PNG half")
+    team.on_share(riv.worker, riv.row(share))
+    sid = team._get(share)["session"]
+    assert store.get_session(left) is None and store.get_session(sid) and not os.path.exists(stray)
+    assert store.sessions_for_refs([f"share:{share}"]) == {f"share:{share}": sid}
+    # Upload pruning spares what teammates sent.
     doc = {"v": 1, "title": "t", "turns": [{"prompt": "p", "attachments": ["pic-1.png"],
                                              "events": [{"type": "tool_done", "id": "t1", "images": ["pic-1.png"]}]}]}
     share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc)), ("picture", "pic-1.png", PNG)])
@@ -805,21 +779,10 @@ def test_upload_pruning_spares_what_teammates_sent(riv):
     assert all(os.path.isdir(os.path.join(config.UPLOAD_DIR, d)) for d in [rec["session"], *rec["turns"]])
 
 
-def test_an_interrupted_receive_is_taken_in_again_cleanly(riv):
-    doc = {"v": 1, "title": "t", "turns": [{"prompt": "p", "events": [{"type": "text", "text": "hi"}]}]}
-    share = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc))])
-    left = store.create_session(CHAT, "/", origin="team:prod", cwd=config.BASE_PATH)["id"]   # a restart mid-way
-    store.set_ref(left, f"share:{share}")
-    stray = os.path.join(config.UPLOAD_DIR, f"team-{share}", "half.png")
-    os.makedirs(os.path.dirname(stray))
-    open(stray, "wb").write(b"\x89PNG half")
-    team.on_share(riv.worker, riv.row(share))
-    sid = team._get(share)["session"]
-    assert store.get_session(left) is None and store.get_session(sid) and not os.path.exists(stray)
-    assert store.sessions_for_refs([f"share:{share}"]) == {f"share:{share}": sid}
-
-
-def test_a_failed_file_share_leaves_nothing_and_comes_again(riv, monkeypatch):
+def test_a_failed_file_share_leaves_nothing_and_catch_up_takes_it_and_what_else_arrived(riv, monkeypatch):
+    doc = {"v": 1, "title": "t", "turns": [{"prompt": "p", "events": []}]}
+    first = riv.offer("session", [("transcript", "transcript.json.gz", _transcript(doc))])
+    team.on_share(riv.worker, riv.row(first))
     share = riv.offer("file", [("file", "notes.txt", b"hello")], title="notes.txt")
     real = riv.urlopen
 
@@ -831,6 +794,7 @@ def test_a_failed_file_share_leaves_nothing_and_comes_again(riv, monkeypatch):
     monkeypatch.setattr(team.urllib.request, "urlopen", real)
     team.catch_up(riv.worker)
     assert open(team._get(share)["file"], "rb").read() == b"hello"
+    assert len([c for c in riv.calls if c[1] == f"/plugin/shares/{first}/delivered"]) == 1
 
 
 def test_their_words_reach_telegram_as_typed_and_the_draft_calls_them_data(riv, monkeypatch):
@@ -871,7 +835,7 @@ def _at(rel: str) -> str:
     return os.path.join(config.BASE_PATH, rel.lstrip("/"))
 
 
-def test_a_client_folder_full_of_that_owners_mirrors_doesnt_pull_the_clone_in(riv):
+def test_where_the_clone_of_their_repository_would_go(riv, monkeypatch):
     # This Mac's layout: ainurdev repos under ainurhq/, and five client mirrors (with an ainurdev remote) under
     # ainurhq/nationale-rijschool/. A new ainurdev repo belongs in ainurhq/, not in the client's folder.
     for rel in ("/org/elvou", "/org/invoicer", "/org/client/apex", "/org/client/app", "/org/client/cbrmux",
@@ -879,9 +843,7 @@ def test_a_client_folder_full_of_that_owners_mirrors_doesnt_pull_the_clone_in(ri
         _checkout(rel, "mirror-owner/" + rel.rsplit("/", 1)[1])
     share = _session_share(riv, {"repo": "mirror-owner/osanwe", "project": "/ainur/osanwe"})
     assert team.continue_plan(share)["clone"] == _at("/org/osanwe")
-
-
-def test_the_clone_goes_in_the_folder_that_holds_your_checkouts_from_that_owner(riv):
+    # The clone goes in the folder that holds your checkouts from that owner.
     _checkout("/work/elvou", "SibOwner/elvou")
     _checkout("/work/invoicer", "sibowner/invoicer")
     _checkout("/loose", "sibowner/loose")
@@ -889,25 +851,14 @@ def test_the_clone_goes_in_the_folder_that_holds_your_checkouts_from_that_owner(
     plan = team.continue_plan(share)
     assert plan["project"] is None and plan["repo"] == "sibowner/osanwe"
     assert plan["clone"] == _at("/work/osanwe") and plan["code"] is True     # the ask then says their scripts run
-
-
-def test_with_none_from_that_owner_it_goes_where_they_keep_it_then_by_its_name(riv):
+    # With none from that owner it goes where they keep it, then by its name.
     share = _session_share(riv, {"repo": "lone-owner/thing", "project": "/their/stuff/thing"})
     assert team.continue_plan(share)["clone"] == _at("/their/stuff/thing")
     os.makedirs(os.path.join(config.BASE_PATH, "their", "stuff", "thing"))
     assert team.continue_plan(share)["clone"] == _at("/thing")
     os.makedirs(os.path.join(config.BASE_PATH, "thing"))
     assert team.continue_plan(share)["clone"] is None     # nowhere free: nothing is offered
-
-
-def test_the_offer_names_the_sender_and_writes_home_as_a_tilde(riv, monkeypatch):
-    monkeypatch.setenv("HOME", os.path.dirname(config.BASE_PATH))
-    plan = team.continue_plan(_session_share(riv, {"repo": "tilde-owner/thing3"}))
-    assert plan["from"] == "Erfan Besharat" and plan["code"] is False
-    assert plan["clone"] == f"~/{os.path.basename(config.BASE_PATH)}/thing3"
-
-
-def test_their_path_is_taken_only_as_a_plain_project_path(riv):
+    # Their path is taken only as a plain project path.
     _checkout("/nest/host", "someone-else/host")
     for bad in ("/../escape", "/.worktrees/x", "/a/b/c/d", "/-rf/x", "/a//b", "/node_modules/x", "/nest/host/inner", "x"):
         share = _session_share(riv, {"repo": "odd-owner/thing2", "project": bad})
@@ -915,6 +866,11 @@ def test_their_path_is_taken_only_as_a_plain_project_path(riv):
     for repo in ("../..", "-x/y", "owner/.hidden"):
         share = _session_share(riv, {"repo": repo, "project": "/fine/path"})
         assert team.continue_plan(share)["clone"] is None, repo
+    # The offer names the sender and writes home as a tilde.
+    monkeypatch.setenv("HOME", os.path.dirname(config.BASE_PATH))
+    plan = team.continue_plan(_session_share(riv, {"repo": "tilde-owner/thing3"}))
+    assert plan["from"] == "Erfan Besharat" and plan["code"] is False
+    assert plan["clone"] == f"~/{os.path.basename(config.BASE_PATH)}/thing3"
 
 
 def _fake_gh(ran, rc=0, err=""):
@@ -941,9 +897,7 @@ def test_clone_uses_your_github_login_and_continue_then_finds_the_checkout(riv, 
     assert plan["project"] == "/gh-team/fresh" and plan["clone"] is None
     assert plan["branch"] == "from-erfan/done-tasks-still-show-due-alerts"
     assert team.clone(share) == "/gh-team/fresh" and len(ran) == 1    # there already: never cloned twice
-
-
-def test_a_failed_clone_leaves_no_folder_and_says_why(riv, monkeypatch):
+    # A failed clone leaves no folder and says why.
     ran = []
     monkeypatch.setattr(subprocess, "run", _fake_gh(ran, rc=1, err="Cloning into 'x'...\nGraphQL: Could not resolve "
                                                     "to a Repository with the name 'fail-owner/private'. (repository)\n"))
@@ -952,9 +906,7 @@ def test_a_failed_clone_leaves_no_folder_and_says_why(riv, monkeypatch):
         team.clone(share)
     assert ran[0][4] == os.path.join(config.BASE_PATH, "nobody-has", "private")
     assert not os.path.exists(os.path.join(config.BASE_PATH, "nobody-has"))
-
-
-def test_a_failed_clone_keeps_what_someone_else_put_in_a_folder_it_made(riv, monkeypatch):
+    # A failed clone keeps what someone else put in a folder it made.
     def run(argv, *a, **k):
         if argv[0] == "gh":
             assert argv[4] == os.path.join(config.BASE_PATH, "raced-team", "deep", "raced")
@@ -966,9 +918,7 @@ def test_a_failed_clone_keeps_what_someone_else_put_in_a_folder_it_made(riv, mon
     with pytest.raises(team.TeamError, match="hung up"):
         team.clone(share)
     assert os.listdir(os.path.join(config.BASE_PATH, "raced-team", "deep")) == ["theirs.txt"]
-
-
-def test_clone_without_the_github_cli_says_how_to_get_it(riv, monkeypatch):
+    # Without the GitHub CLI it says how to get it.
     tried = []
 
     def no_gh(argv, *a, **k):
@@ -1087,6 +1037,15 @@ def test_a_session_carries_its_thread_and_one_continued_from_a_share_takes_the_s
     other = _thread_share(riv, [("q", 1.0)], thread="fedcba9876543210")
     team.mark(other, "continued", session=theirs)
     assert team._get(other)["continued_session"] is None
+    yours = _my_session(tmp_path)                              # your session sent back is yours, their turns on top
+    team.send("session", ERFAN, session_id=yours)
+    back = _thread_share(riv, [("Mahziyar sent me this session to pick up.", 500.0), ("split it", 600.0)],
+                         thread=team.thread_of(yours), note="back to you")
+    (row,) = [r for r in team.inbox() if r["id"] == back]
+    assert row["relation"] == "back" and row["yours"]["id"] == yours and row["new_turns"] == 2 and row["version"] == 1
+    store.delete_session(yours)                               # yours is gone: an ordinary share again
+    (row,) = [r for r in team.inbox() if r["id"] == back]
+    assert row["yours"] is None
 
 
 def test_an_update_folds_the_older_version_in_and_says_whats_new(riv, tmp_path):
@@ -1103,20 +1062,12 @@ def test_an_update_folds_the_older_version_in_and_says_whats_new(riv, tmp_path):
     assert team.owned_uploads() >= {team._get(v2)["session"]} and old_copy not in team.owned_uploads()
     with pytest.raises(team.TeamError, match="newer version"):        # a card the tab still shows for a moment
         team.continue_plan(v1)
+    # "42 new turns" read as too few next to the TURNS tab's 95: the count says which ones.
+    assert "2 new turns (3–4 of 4) Erfan Besharat sent on 2026-10-19, after the 2 you had." in team.update_md(v2)
+    assert team.continue_plan(v2, into="yours")["draft"].startswith(
+        "Erfan Besharat sent an update to this session: 2 new turns (3–4 of 4), in the attached update.md.")
     other = _thread_share(riv, [("x", 1.0)], thread="fedcba9876543210", frm=PAYAM)    # another thread stays its own card
     assert {r["id"] for r in team.inbox()} == {v2, other} and team._get(v2)["folded_into"] is None
-
-
-def test_your_session_sent_back_is_yours_with_their_turns_on_top(riv, tmp_path):
-    sid = _my_session(tmp_path)
-    team.send("session", ERFAN, session_id=sid)
-    back = _thread_share(riv, [("Mahziyar sent me this session to pick up.", 500.0), ("split it", 600.0)],
-                         thread=team.thread_of(sid), note="back to you")
-    (row,) = [r for r in team.inbox() if r["id"] == back]
-    assert row["relation"] == "back" and row["yours"]["id"] == sid and row["new_turns"] == 2 and row["version"] == 1
-    store.delete_session(sid)                               # yours is gone: an ordinary share again
-    (row,) = [r for r in team.inbox() if r["id"] == back]
-    assert row["yours"] is None
 
 
 def test_continue_in_yours_attaches_only_the_new_turns(riv, tmp_path):
@@ -1145,6 +1096,8 @@ def test_the_session_it_was_continued_from_travels_one_hop_back(riv, tmp_path):
     team.mark(first, "continued", session=mine)
     doc = _gunzip_json(team.pack_session(mine)["payload"])
     assert [t["prompt"] for t in doc["turns"]] == ["my follow up"]
+    assert team.preview(mine)["earlier"] == {"from": "Erfan Besharat", "turns": 1}     # the sheet says whose go with it
+    assert team.preview(_my_session(tmp_path))["earlier"] is None
     assert doc["earlier"]["from"] == {"id": ERFAN, "name": "Erfan Besharat"} and doc["earlier"]["sent"] == "2026-10-19T20:00:00Z"
     assert [t["prompt"] for t in doc["earlier"]["turns"]] == ["their first"]
     assert doc["earlier"]["turns"][0]["events"] == [{"type": "text", "text": "answer to their first"}]
@@ -1180,35 +1133,12 @@ def test_a_turn_still_running_when_sent_arrives_unfinished(riv, tmp_path):
     assert team.pack_session(sid)["meta"]["unfinished"] == 1
 
 
-def test_your_home_folder_leaves_as_a_tilde(riv, tmp_path, monkeypatch):
-    home = str(tmp_path / "home" / "bob")
-    monkeypatch.setattr(team, "_home", lambda: home)
-    sid = _mine(tmp_path)
-    tid = uuid.uuid4().hex
-    store.start_turn(sid, tid, f"look at {home}/x.py", None)
-    store.append_event(sid, tid, {"type": "tool_done", "id": "t1", "output": f"{home}/a.py, {home}by/b.py and {home}"})
-    store.finish_turn(tid, "done", 0.1, 1.0)
-    (turn,) = _gunzip_json(team.pack_session(sid)["payload"])["turns"]
-    assert turn["prompt"] == "look at ~/x.py"
-    assert turn["events"][0]["output"] == f"~/a.py, {home}by/b.py and ~"
-
-
-def test_a_picture_goes_under_the_title_given(riv, tmp_path):
-    up = os.path.join(config.UPLOAD_DIR, "t1")
-    os.makedirs(up)
-    pic = os.path.join(up, "mcp-toolu_x-0.png")
-    open(pic, "wb").write(PNG)
-    team.send("picture", ERFAN, path=pic, title="Done Tasks · screenshot  rvd_abcdefgh12345")
-    create = riv.calls[0][2]
-    assert create["title"] == "Done Tasks · screenshot [redacted]" and create["meta"]["name"] == "mcp-toolu_x-0.png"
-    team.send("picture", ERFAN, path=pic)
-    assert [c for c in riv.calls if c[1] == "/plugin/shares"][-1][2]["title"] == "mcp-toolu_x-0.png"
-
-
 def test_a_send_waits_for_the_running_turn_and_goes_when_it_ends(riv, tmp_path, monkeypatch):
     sid = _my_session(tmp_path)
     tid = uuid.uuid4().hex
+    assert team.preview(sid)["thread"] == team.thread_of(sid)
     store.start_turn(sid, tid, "still going", None)
+    assert team.preview(sid)["running"] is True                 # the send sheet learns a running turn
     got = team.send("session", ERFAN, "after it", session_id=sid, when="end")
     assert got["queued"] is True and riv.calls == []
     (row,) = [r for r in team.overview()["outbox"] if r.get("queued")]
@@ -1256,14 +1186,6 @@ def test_a_session_from_no_repository_continues_in_a_project_you_pick(riv):
         team.continue_plan(known, project="/acme")
 
 
-def test_the_send_sheet_learns_the_thread_and_a_running_turn(riv, tmp_path):
-    sid = _my_session(tmp_path)
-    p = team.preview(sid)
-    assert p["thread"] == team.thread_of(sid) and p["running"] is False
-    store.start_turn(sid, uuid.uuid4().hex, "again", None)
-    assert team.preview(sid)["running"] is True
-
-
 def test_whats_new_counts_from_the_version_you_saw_not_one_that_folded_unopened(riv, tmp_path):
     v1 = _thread_share(riv, [("p1", 100.0), ("p2", 200.0)], sent="2026-10-20T01:00:00Z")
     team.mark(v1, "continued", session=_mine(tmp_path))
@@ -1275,14 +1197,13 @@ def test_whats_new_counts_from_the_version_you_saw_not_one_that_folded_unopened(
     assert row["prev"]["state"] == "continued" and row["prev"]["version"] == 1
     md = team.update_md(v3)
     assert all(f"answer to p{i}" in md for i in (3, 4, 5, 6)) and "answer to p2" not in md
-
-
-def test_a_turn_sent_unfinished_counts_as_new_once_it_finishes(riv, tmp_path):
+    # A turn sent unfinished counts as new once it finishes (another thread).
+    OTHER = "fedcba9876543210"
     v1 = _thread_share(riv, [("p1", 100.0), ("p2", 200.0, "running", [{"type": "text", "text": "building…"}])],
-                       sent="2026-10-20T01:00:00Z")
+                       sent="2026-10-20T01:00:00Z", thread=OTHER)
     team.mark(v1, "continued", session=_mine(tmp_path))
-    v2 = _thread_share(riv, [("p1", 100.0), ("p2", 200.0)], sent="2026-10-20T02:00:00Z")
-    (row,) = team.inbox()
+    v2 = _thread_share(riv, [("p1", 100.0), ("p2", 200.0)], sent="2026-10-20T02:00:00Z", thread=OTHER)
+    (row,) = [r for r in team.inbox() if r["id"] == v2]
     assert row["new_turns"] == 1 and "answer to p2" in team.update_md(v2)
 
 
@@ -1311,14 +1232,6 @@ def test_a_continued_session_keeps_its_thread_after_the_share_expires(riv, tmp_p
     later = _thread_share(riv, [("p1", 100.0), ("p2", 200.0)], sent="2026-11-20T01:00:00Z")
     (row,) = [r for r in team.inbox() if r["id"] == later]
     assert row["yours"]["id"] == mine
-
-
-def test_the_sheet_says_whose_earlier_turns_go_with_it(riv, tmp_path):
-    first = _thread_share(riv, [("their first", 100.0)])
-    mine = _mine(tmp_path, "my follow up")
-    team.mark(first, "continued", session=mine)
-    assert team.preview(mine)["earlier"] == {"from": "Erfan Besharat", "turns": 1}
-    assert team.preview(_my_session(tmp_path))["earlier"] is None
 
 
 def _long(tmp_path, turns, *, tools_last=0, tools_each=0, output=""):
@@ -1354,16 +1267,6 @@ def test_every_turn_arrives_with_its_work_however_long_the_newest_ran(riv, tmp_p
     assert all(f"answer {i}" in md for i in range(1, 7)) and "step 6.2499" in md
 
 
-def test_past_the_ceiling_every_turns_words_come_before_any_tool(riv, tmp_path, monkeypatch):
-    """The receiver takes at most _EVENTS_MAX: a session past it keeps each turn's words, and the
-    tools fill what is left, newest turn first, each turn's events in their own order."""
-    monkeypatch.setattr(team, "_EVENTS_MAX", 6)
-    sid = _long(tmp_path, 4, tools_each=1)                 # 4 words + 8 tool events
-    turns = _gunzip_json(team.pack_session(sid)["payload"])["turns"]
-    assert [t["prompt"] for t in turns] == ["p1", "p2", "p3", "p4"]
-    assert [[e["type"] for e in t["events"]] for t in turns] == [["text"], ["text"], ["text"], ["text", "tool", "tool_done"]]
-
-
 def test_a_session_over_the_share_limit_drops_tool_output_then_tools_never_words(riv, tmp_path, monkeypatch):
     """9 MB is Rivendell's cap on one upload. Too big: tool output goes first, then the tools
     themselves; what was said always goes, and the meta says what was left out."""
@@ -1383,6 +1286,13 @@ def test_a_session_over_the_share_limit_drops_tool_output_then_tools_never_words
     monkeypatch.setattr(team, "_RAW_MAX", 50)
     with pytest.raises(team.TeamError, match="9 MB"):
         team.pack_session(sid)
+    # The receiver takes at most _EVENTS_MAX: a session past it keeps each turn's words, and the tools fill what
+    # is left, newest turn first, each turn's events in their own order.
+    monkeypatch.setattr(team, "_EVENTS_MAX", 6)
+    sid = _long(tmp_path, 4, tools_each=1)                 # 4 words + 8 tool events
+    turns = _gunzip_json(team.pack_session(sid)["payload"])["turns"]
+    assert [t["prompt"] for t in turns] == ["p1", "p2", "p3", "p4"]
+    assert [[e["type"] for e in t["events"]] for t in turns] == [["text"], ["text"], ["text"], ["text", "tool", "tool_done"]]
 
 
 def test_a_share_shows_how_far_it_has_come_while_it_comes_in(riv, monkeypatch):
@@ -1397,17 +1307,6 @@ def test_a_share_shows_how_far_it_has_come_while_it_comes_in(riv, monkeypatch):
     assert row["id"] == share and row["title"] == "Done Tasks Still Show Due Alerts" and row["from"] == "Erfan Besharat"
     assert row["stage"] == "filing" and 90 <= row["pct"] < 100
     assert team.receiving() == [] and team.overview()["receiving"] == []
-
-
-def test_update_md_and_its_draft_say_which_turns_are_new_of_how_many(riv, tmp_path):
-    """"42 new turns" read as too few next to the TURNS tab's 95: the count says which ones."""
-    v1 = _thread_share(riv, [("p1", 100.0), ("p2", 200.0)])
-    team.mark(v1, "continued", session=_mine(tmp_path))
-    v2 = _thread_share(riv, [("p1", 100.0), ("p2", 200.0), ("p3", 300.0), ("p4", 400.0)])
-    md = team.update_md(v2)
-    assert "2 new turns (3–4 of 4) Erfan Besharat sent on 2026-10-19, after the 2 you had." in md
-    assert team.continue_plan(v2, into="yours")["draft"].startswith(
-        "Erfan Besharat sent an update to this session: 2 new turns (3–4 of 4), in the attached update.md.")
 
 
 def test_continue_here_makes_the_shared_session_yours_with_its_history(riv, tmp_path):
@@ -1436,6 +1335,12 @@ def test_continue_here_makes_the_shared_session_yours_with_its_history(riv, tmp_
     store.finish_turn(tid, "done", 0.1, 1.0)
     assert team.seed(sid, "job-3") == (None, [])
     assert team.seed(_mine(tmp_path), "job-4") == (None, [])
+    # It refuses a project that isn't one of yours.
+    share = _thread_share(riv, [("p1", 100.0)])
+    with pytest.raises(team.TeamError, match="isn't one of your projects"):
+        team.adopt(share, "/nowhere/at-all")
+    with pytest.raises(team.TeamError, match="gone"):
+        team.adopt("nope", "/ainurhq/rivendell")
 
 
 def test_a_session_continued_here_sends_its_history_once(riv):
@@ -1451,14 +1356,6 @@ def test_a_session_continued_here_sends_its_history_once(riv):
     p = team.pack_session(sid)
     assert p["earlier"] is None and p["meta"]["turns"] == 3
     assert [x["prompt"] for x in _gunzip_json(p["payload"])["turns"]] == ["p1", "p2", "mine"]
-
-
-def test_continue_here_refuses_a_project_that_isnt_one_of_yours(riv):
-    share = _thread_share(riv, [("p1", 100.0)])
-    with pytest.raises(team.TeamError, match="isn't one of your projects"):
-        team.adopt(share, "/nowhere/at-all")
-    with pytest.raises(team.TeamError, match="gone"):
-        team.adopt("nope", "/ainurhq/rivendell")
 
 
 def test_the_first_run_in_a_continued_share_carries_its_history_to_claude(riv, monkeypatch):

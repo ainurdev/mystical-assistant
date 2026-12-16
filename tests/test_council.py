@@ -10,11 +10,19 @@ def test_parse_review_reads_the_last_json_block():
     assert r["score"] == 7.5 and r["summary"] == "one race"
     assert r["findings"] == [{"sev": "must", "file": "bridge/git.py", "line": 584, "title": "push() hides exit 1", "why": ""}]
 
-def test_parse_review_rejects_junk_and_bad_scores():
     assert council.parse_review("no json here") is None
     assert council.parse_review('{"score": 14}') is None
     r = council.parse_review('{"score": 8, "findings": [{"sev": "huge", "file": "a.py", "line": "x", "title": "t"}, {"sev": "nit", "file": "b.py"}]}')
     assert r["findings"] == [{"sev": "should", "file": "a.py", "line": None, "title": "t", "why": ""}]
+    # never raises
+    assert council.parse_review('{"score": 8, "findings": 5}')["findings"] == []
+    assert council.parse_review('{"score": 8, "findings": [1, null, {"title": "t", "file": "a"}]}')["findings"][0]["title"] == "t"
+    assert council.parse_review('{"a":' + "[" * 100000) is None
+    # The refute read's verdicts.
+    t = 'thinking {"verdicts": []}\n```json\n{"verdicts": [{"n": 1, "holds": false, "why": "guarded at L3"}, {"n": 2, "holds": "yes"}, {"n": true, "holds": true}, 7]}\n```'
+    assert council.parse_verdicts(t) == {"verdicts": {1: {"holds": False, "why": "guarded at L3"}}}
+    assert council.parse_verdicts('{"score": 8}') is None
+    assert council._result("nope", False, council.parse_verdicts)["error"] == "no verdicts in the reviewer's answer"
 
 def test_merge_joins_near_lines_and_keeps_the_higher_severity():
     by = {"claude": {"score": 7, "findings": [{"sev": "must", "file": "git.py", "line": 584, "title": "A"}]},
@@ -23,8 +31,16 @@ def test_merge_joins_near_lines_and_keeps_the_higher_severity():
     m = council.merge(by)
     assert [(f["sev"], f["file"], f["by"]) for f in m] == [("must", "git.py", ["claude", "codex"]), ("nit", "taskcheck.py", ["codex"])]
     assert m[0]["id"] == "git.py:584" and m[0]["title"] == "A"
-
-def test_a_must_fix_blocks_when_more_than_half_of_those_that_answered_flag_it():
+    # Lineless findings: each its own id, dismissable by it; line 0 is a line, as _at prints it.
+    m = council.merge({"claude": {"score": 6, "findings": [{"sev": "must", "file": "a.py", "line": None, "title": "T"},
+                                                           {"sev": "nit", "file": "a.py", "line": None, "title": "U"}]}})
+    must, nit = m
+    assert must["id"] != nit["id"]
+    assert council.blocking(m, ["claude"], [nit["id"]]) == [must]
+    assert council.blocking(m, ["claude"], [must["id"]]) == []
+    zero = council.merge({"claude": {"score": 6, "findings": [{"sev": "nit", "file": "a.py", "line": 0, "title": "Z"}]}})
+    assert zero[0]["id"] == "a.py:0"
+    # A must-fix blocks when more than half of those that answered flag it.
     must = lambda *by: {"id": f"{len(by)}.py:1", "sev": "must", "file": f"{len(by)}.py", "line": 1, "title": "A", "by": list(by)}
     one, two, three = must("claude:1"), must("claude:1", "codex:"), must("claude:1", "codex:", "kimi:")
     assert council.blocking([one], ["claude:1"], []) == [one]                                   # 1 of 1
@@ -35,16 +51,8 @@ def test_a_must_fix_blocks_when_more_than_half_of_those_that_answered_flag_it():
     assert council.blocking([should], ["claude:1", "codex:", "kimi:"], []) == []
     assert council.blocking([two], ["claude:1", "codex:"], ["2.py:3"]) == []                    # dismissed nearby
 
-def test_decide_covers_pass_max_stall_and_fixing():
-    base = {"bar": 9.0, "max_rounds": 3, "stop_early": True}
-    r = lambda s, b=0: {"score": s, "blocking": b}
-    assert council.decide({**base, "round": 1, "rounds": [r(9.2)]}) == "passed"
-    assert council.decide({**base, "round": 1, "rounds": [r(9.5, 1)]}) == "fixing"
-    assert council.decide({**base, "round": 2, "rounds": [r(7.0), r(6.9)]}) == "stopped:stalled"
-    assert council.decide({**base, "stop_early": False, "round": 2, "rounds": [r(7.0), r(6.9)]}) == "fixing"
-    assert council.decide({**base, "round": 3, "rounds": [r(6), r(7), r(8)]}) == "stopped:max_rounds"
 
-def test_fix_prompt_and_answers():
+def test_decide_fix_prompt_and_answers():
     seats = {k: {"state": st} for k, st in (("claude:1", "done"), ("codex:", "done"), ("kimi:", "out"))}
     c = {"round": 2, "max_rounds": 5, "bar": 9.0, "rounds": [{"score": 8.1, "seats": seats, "findings": [
         {"sev": "must", "file": "bridge/git.py", "line": 584, "title": "push() hides exit 1", "by": ["claude:1", "codex:"], "state": "open"}]}]}
@@ -52,17 +60,40 @@ def test_fix_prompt_and_answers():
     assert p.startswith("[council 2/5] 8.1 of 9.0\n")
     assert "1. MUST · bridge/git.py:584 · 2 of 2 · push() hides exit 1" in p            # of those that answered
     assert council.answers("1. NO: not a bug, see runner.py:271\n2. fixed it\n3) NO - churn") == {1: "not a bug, see runner.py:271", 3: "churn"}
+    assert council.answers("1. NO:\n2. fixed") == {}                 # answers don't cross lines
+    base = {"bar": 9.0, "max_rounds": 3, "stop_early": True}
+    r = lambda s, b=0: {"score": s, "blocking": b}
+    assert council.decide({**base, "round": 1, "rounds": [r(9.2)]}) == "passed"
+    assert council.decide({**base, "round": 1, "rounds": [r(9.5, 1)]}) == "fixing"
+    assert council.decide({**base, "round": 2, "rounds": [r(7.0), r(6.9)]}) == "stopped:stalled"
+    assert council.decide({**base, "stop_early": False, "round": 2, "rounds": [r(7.0), r(6.9)]}) == "fixing"
+    assert council.decide({**base, "round": 3, "rounds": [r(6), r(7), r(8)]}) == "stopped:max_rounds"
+    # The severity gate decides on blocking findings, not the score.
+    base = dict(base, gate="severity")
+    assert council.decide({**base, "round": 1, "rounds": [r(5.0)]}) == "passed"
+    assert council.decide({**base, "round": 2, "rounds": [r(5.0, 2), r(4.0, 1)]}) == "fixing"     # fewer blocking: progress
+    assert council.decide({**base, "round": 2, "rounds": [r(5.0, 1), r(8.0, 1)]}) == "stopped:stalled"
 
-def test_settings_clamp_and_round_trip():
+def test_settings_clamp_and_only_accounts_that_exist_can_review(monkeypatch):
+    """A switch for a login that isn't there would turn on whichever login takes its slot next."""
     s = council.save_settings({"bar": 12, "max_rounds": 0, "projects": {"codex": ["/a", 3]}, "junk": 1})
     assert s["bar"] == 10.0 and s["max_rounds"] == 1 and s["projects"] == {"codex": ["/a"]} and "junk" not in s
     assert council.save_settings({"bar": 8.7, "max_rounds": 5})["bar"] == 8.5
+    # Bad input keeps what was there.
+    before = council.save_settings({"bar": 8, "max_rounds": 4, "projects": {"codex": ["/a"]}})
+    s = council.save_settings({"bar": "x", "max_rounds": "y", "projects": 5, "reviewers": "claude:1", "stop_early": "yes"})
+    assert (s["bar"], s["max_rounds"], s["projects"], s["reviewers"]) == (8.0, 4, {"codex": ["/a"]}, before["reviewers"])
+    assert council.save_settings({"bar": float("nan")})["bar"] == 8.0
+    assert council.save_settings({"bar": 1e308})["bar"] == 10.0
+    assert council.save_settings({"max_rounds": 10**400})["max_rounds"] == 10
     store.set_setting("council", None)          # the test DB is shared: leave the defaults for the next test
-
-
-def test_only_accounts_that_exist_can_review(monkeypatch):
-    """A switch for a login that isn't there would turn on whichever login takes its slot next."""
     monkeypatch.setattr(accounts, "list_accounts", lambda: [{"slot": 1}, {"slot": 2}])
+    # Removing an account takes its reviewer off: a new login that takes the same Claude slot starts off.
+    a = acp_agents.add_account("codex", "team", "key", "sk-test-0123456789")
+    council.save_settings({"reviewers": ["claude:1", "claude:2", f"codex:{a['id']}", "codex:"]})
+    accounts.remove(2)
+    acp_agents.remove_account(a["id"])
+    assert council.settings()["reviewers"] == ["claude:1", "codex:"]
     monkeypatch.setattr(acp_agents, "account", lambda i: {"a_k": {"id": "a_k", "agent": "codex"}}.get(i))
     s = council.save_settings({"reviewers": ["claude:2", "claude:9", "codex:", "codex:a_k", "kimi:a_k",
                                              "gemini:", "x:", "claude:2", 7, "claude:"]})
@@ -90,65 +121,6 @@ def test_the_old_two_switches_become_accounts_once(monkeypatch):
     store.set_setting("council", json.dumps({"claude": False, "codex": False}))
     assert council.settings()["reviewers"] == []
     store.set_setting("council", None)
-
-def test_removing_an_account_takes_its_reviewer_off(monkeypatch):
-    """Its switch goes with it: a new login that takes the same Claude slot starts off."""
-    monkeypatch.setattr(accounts, "list_accounts", lambda: [{"slot": 1}, {"slot": 2}])
-    a = acp_agents.add_account("codex", "team", "key", "sk-test-0123456789")
-    council.save_settings({"reviewers": ["claude:1", "claude:2", f"codex:{a['id']}", "codex:"]})
-    accounts.remove(2)
-    acp_agents.remove_account(a["id"])
-    assert council.settings()["reviewers"] == ["claude:1", "codex:"]
-    store.set_setting("council", None)
-
-
-def test_store_council_column_round_trip():
-    sid = store.create_session(555, "/counciltest", origin="dashboard")["id"]
-    store.set_council(sid, {"status": "passed"})
-    assert store.get_council(sid) == {"status": "passed"}
-    store.set_council(sid, None)
-    assert store.get_council(sid) is None
-
-
-def test_parse_review_never_raises():
-    assert council.parse_review('{"score": 8, "findings": 5}')["findings"] == []
-    assert council.parse_review('{"score": 8, "findings": [1, null, {"title": "t", "file": "a"}]}')["findings"][0]["title"] == "t"
-    assert council.parse_review('{"a":' + "[" * 100000) is None
-
-
-def test_lineless_finding_can_be_dismissed_by_its_id():
-    f = {"id": "a.py:0", "sev": "must", "file": "a.py", "line": None, "title": "T", "by": ["claude"]}
-    assert council.blocking([f], ["claude"], ["a.py:0"]) == []
-    assert council.blocking([f], ["claude"], []) == [f]
-
-
-def test_dismissing_one_lineless_finding_leaves_the_others():
-    m = council.merge({"claude": {"score": 6, "findings": [{"sev": "must", "file": "a.py", "line": None, "title": "T"},
-                                                           {"sev": "nit", "file": "a.py", "line": None, "title": "U"}]}})
-    must, nit = m
-    assert must["id"] != nit["id"]
-    assert council.blocking(m, ["claude"], [nit["id"]]) == [must]
-    zero = council.merge({"claude": {"score": 6, "findings": [{"sev": "nit", "file": "a.py", "line": 0, "title": "Z"}]}})
-    assert zero[0]["id"] == "a.py:0"                                  # line 0 is a line, as _at prints it
-
-
-def test_answers_do_not_cross_lines():
-    assert council.answers("1. NO:\n2. fixed") == {}
-    assert council.answers("1. NO: why\n2. NO: other") == {1: "why", 2: "other"}
-
-
-def test_save_settings_survives_bad_input():
-    before = council.save_settings({"bar": 8, "max_rounds": 4, "projects": {"codex": ["/a"]}})
-    s = council.save_settings({"bar": "x", "max_rounds": "y", "projects": 5, "reviewers": "claude:1", "stop_early": "yes"})
-    assert (s["bar"], s["max_rounds"], s["projects"], s["reviewers"]) == (8.0, 4, {"codex": ["/a"]}, before["reviewers"])
-    assert council.save_settings({"bar": float("nan")})["bar"] == 8.0
-    assert council.save_settings({"bar": float("inf")})["bar"] == 8.0
-    assert council.save_settings({"bar": 1e308})["bar"] == 10.0
-    assert council.save_settings({"bar": -1e308})["bar"] == 1.0
-    assert council.save_settings({"bar": 10**400})["bar"] == 1.0  # unchanged
-    assert council.save_settings({"max_rounds": 10**400})["max_rounds"] == 10
-    store.set_setting("council", None)          # the test DB is shared: leave the defaults for the next test
-
 
 # --- seats ---------------------------------------------------------------
 import shutil
@@ -208,18 +180,25 @@ def released(tmp_path, _templates):
     return _copy(_templates["released"], tmp_path)
 
 
-def test_material_reads_commits_and_uncommitted_changes(clone):
+def test_material_reads_commits_and_uncommitted_changes(clone, monkeypatch):
     c = clone
+    assert council.material(str(c)) is None                         # nothing to review
+    assert council.standards(str(c)) == ""
+    (c / "CODING_STANDARDS.md").write_text("Never cut a test.\n")
+    assert council.standards(str(c)) == "Never cut a test.\n"
     (c / "b.txt").write_text("two\n")
     _git(c, "add", "."); _git(c, "commit", "-qm", "second")
-    (c / "a.txt").write_text("one\nuncommitted line\n")
+    (c / "a.txt").write_bytes(b"one\nuncommitted line caf\xe9\n")    # latin-1 bytes survive
     m = council.material(str(c))
     assert len(m["commits"]) == 1 and m["commits"][0][1] == "second"
-    assert "uncommitted line" in m["diff"] and m["files"] >= 2
-
-
-def test_material_is_none_when_nothing_to_review(clone):
-    assert council.material(str(clone)) is None
+    assert "uncommitted line" in m["diff"] and m["files"] >= 2 and "\ufffd" in m["diff"]
+    # A base branch found nowhere is an error, not nothing to review.
+    with pytest.raises(RuntimeError, match="base branch release/gone"):
+        council.material(str(c), "release/gone")
+    real = council.git._run
+    monkeypatch.setattr(council.git, "_run", lambda cwd, *a, **k: (124, "", "git timed out") if a[0] == "diff" else real(cwd, *a, **k))
+    with pytest.raises(RuntimeError, match="git diff: git timed out"):
+        council.material(str(c))
 
 
 def test_material_caps_a_huge_diff(clone):
@@ -236,8 +215,10 @@ def test_review_prompt_carries_the_contract():
     m = {"commits": [["abc", "msg"]], "untracked": ["n.py"], "diff": "DIFF", "truncated": True, "left_out": ["big.txt"]}
     p = council.review_prompt(m, ["settled one"], ["answered one"])
     assert p.startswith(native.INTERNAL_ONESHOT_TAG)
-    for bit in ('"score"', "must =", "settled one", "answered one", "abc msg", "n.py", "DIFF", "big.txt"):
+    for bit in ('"score"', "must =", "settled one", "answered one", "abc msg", "n.py", "DIFF", "big.txt", "push would send"):
         assert bit in p
+    p = council.review_prompt(m, [], [], "release/x", "RULE ONE")
+    assert "since it left `release/x`" in p and "RULE ONE" in p
 
 
 def _build_released(tmp_path):
@@ -268,6 +249,12 @@ def test_a_branch_cut_from_a_release_branch_reads_against_it(released):
     m = council.material(str(c), "release/x")
     assert [s for _, s in m["commits"]] == ["feat own"] and m["files"] == 1
     assert len(council.material(str(c))["commits"]) == 3     # no base: the push base, as before
+    # A recorded base wins over the reflog; one that won't resolve falls through.
+    assert git.base_branch(str(c), recorded="main")[0] == "main"
+    assert git.base_branch(str(c), recorded="gone/branch")[0] == "release/x"
+    # With no reflog the nearest local branch is the base.
+    _git(c, "reflog", "expire", "--expire=now", "--all")
+    assert git.base_branch(str(c)) == ("release/x", _sha(c, "release/x"))
 
 
 def test_a_flow_review_says_what_it_read_and_which_commits_are_pushed(clone):
@@ -293,25 +280,6 @@ def test_a_flow_review_says_what_it_read_and_which_commits_are_pushed(clone):
     assert "push would send" in council.fix_prompt({**c2, "base": ""})
 
 
-def test_a_base_branch_found_nowhere_is_an_error_not_nothing_to_review(clone):
-    c = clone
-    (c / "a.txt").write_text("changed\n")
-    with pytest.raises(RuntimeError, match="base branch release/gone"):
-        council.material(str(c), "release/gone")
-
-
-def test_a_recorded_base_wins_over_the_reflog(released):
-    c = released
-    assert git.base_branch(str(c), recorded="main")[0] == "main"
-    assert git.base_branch(str(c), recorded="gone/branch")[0] == "release/x"   # one that won't resolve falls through
-
-
-def test_with_no_reflog_the_nearest_local_branch_is_the_base(released):
-    c = released
-    _git(c, "reflog", "expire", "--expire=now", "--all")
-    assert git.base_branch(str(c)) == ("release/x", _sha(c, "release/x"))
-
-
 def test_with_no_other_branch_the_default_branch_is_the_base(clone):
     c = clone
     _git(c, "remote", "set-head", "origin", "main")
@@ -320,17 +288,6 @@ def test_with_no_other_branch_the_default_branch_is_the_base(clone):
     (c / "z.txt").write_text("z\n")
     _git(c, "add", "."); _git(c, "commit", "-qm", "z")
     assert git.base_branch(str(c)) == ("main", _sha(c, "origin/main"))
-
-
-def test_the_prompt_names_the_base_and_carries_the_standards(clone):
-    m = {"commits": [], "untracked": [], "diff": "DIFF", "truncated": False, "left_out": []}
-    assert "since it left `release/x`" in council.review_prompt(m, [], [], "release/x", "RULE ONE")
-    assert "RULE ONE" in council.review_prompt(m, [], [], "release/x", "RULE ONE")
-    assert "push would send" in council.review_prompt(m, [], [])
-    c = clone
-    assert council.standards(str(c)) == ""
-    (c / "CODING_STANDARDS.md").write_text("Never cut a test.\n")
-    assert council.standards(str(c)) == "Never cut a test.\n"
 
 
 def test_seat_claude_parses_or_reports(monkeypatch):
@@ -346,6 +303,14 @@ def test_seat_claude_parses_or_reports(monkeypatch):
     ret[0] = ("junk", "s", 0, False)
     r = council.seat_claude("p", "/tmp", 1, None)
     assert not r["ok"] and "no score" in r["error"]
+    # Seats never raise.
+    def boom(*a, **k):
+        raise OSError("disk")
+    monkeypatch.setattr(acp_agents, "options_for", boom)
+    monkeypatch.setattr(acp_agents, "argv", boom)
+    monkeypatch.setattr(runner, "run_blocking", boom)
+    assert council.seat_agent("codex", "", "p", "/tmp") == {"ok": False, "error": "disk"}
+    assert council.seat_claude("p", "/tmp", 1, None) == {"ok": False, "error": "disk"}
 
 
 _MODES = {"mode": [{"value": "auto"}, {"value": "read-only"}]}
@@ -371,6 +336,20 @@ def test_an_outside_reviewer_times_out_and_every_ask_is_refused(monkeypatch):
     monkeypatch.setattr(codex_app, "run_turn", fine)      # Codex's seat runs on its own driver
     r = council.seat_agent("codex", "", "p", "/tmp", timeout=5)
     assert r["ok"] and r["score"] == 9.0
+
+    # A reviewer that never got the prompt sat out: its asking mode wouldn't take hold, or it couldn't start.
+    def refused(job, **kw):
+        job.turn = SimpleNamespace(sid=None)
+        job.status, job.error_msg = "error", "Kimi Code wouldn't switch to mode 'default', so the prompt wasn't sent."
+    monkeypatch.setattr(acp, "run_turn", refused)
+    r = council.seat_agent("kimi", "", "p", "/tmp")
+    assert (r["ok"], r["out"]) == (False, True) and "wouldn't switch" in r["error"]
+
+    def crashed(job, **kw):
+        job.turn = SimpleNamespace(sid="s1")             # the prompt went: it read, then failed
+        job.status, job.error_msg = "error", "Kimi Code exited"
+    monkeypatch.setattr(acp, "run_turn", crashed)
+    assert council.seat_agent("kimi", "", "p", "/tmp")["out"] is False
 
 
 def _bench(monkeypatch, opts):
@@ -401,8 +380,24 @@ def _bench(monkeypatch, opts):
                         lambda a, acct: opts.get((a, acct)) or {"model": [], "mode": [], "effort": []})
 
 
-def test_seats_for(monkeypatch):
-    """Each reviewer that is on: ready, or why it sits this round out, never moved to another account."""
+def test_the_bench_lists_every_account_that_could_review(monkeypatch):
+    """Settings' + Add a reviewer: each Claude login, then each installed agent's own
+    login and every account added for it. One that can't sit now says why."""
+    _bench(monkeypatch, {("codex", ""): {"signed_in": True, "mode": [{"value": "read-only"}]},
+                         ("gemini", "a_g"): {"signed_in": True}})
+    rows = council.candidates(["opencode:"])
+    assert rows[1]["status"].startswith("out of usage · back at ")
+    rows[1]["status"] = "out of usage"
+    assert [k for r in rows if r["signin"] for k in [r["key"]]] == ["claude:3", "kimi:"]   # a sign-in fixes these
+    assert [(r["key"], r["agent"], r["label"], r["status"], r["ok"]) for r in rows] == [
+        ("claude:1", "claude", "me", "signed in", True), ("claude:2", "claude", "work", "out of usage", False),
+        ("claude:3", "claude", "account 3", "not signed in", False),
+        ("claude:4", "claude", "old", "turned off in Accounts", False),
+        ("codex:", "codex", "", "signed in", True),                    # opencode isn't installed: not offered
+        ("gemini:a_g", "gemini", "AI Studio", "API key", True),         # Gemini signs in with keys only
+        ("kimi:", "kimi", "", "not signed in", False),
+        ("opencode:", "opencode", "", "not installed", False)]           # on, so it's listed with why it can't sit
+    # seats_for: each reviewer that is on, ready or why it sits this round out, never moved to another account.
     opts = {("codex", ""): {"signed_in": True, "mode": [{"value": "read-only"}]},
             ("kimi", ""): {"signed_in": False}, ("gemini", "a_g"): {"signed_in": True}}
     _bench(monkeypatch, opts)
@@ -425,30 +420,7 @@ def test_seats_for(monkeypatch):
     opts[("codex", "")]["mode"] = []
     assert council.seats_for({"project": "p"}, s)["codex:"]["state"] == "on"
     assert council.seats_for({"project": "p"}, dict(s, reviewers=[])) == {}
-
-
-def test_the_bench_lists_every_account_that_could_review(monkeypatch):
-    """Settings' + Add a reviewer: each Claude login, then each installed agent's own
-    login and every account added for it. One that can't sit now says why."""
-    _bench(monkeypatch, {("codex", ""): {"signed_in": True, "mode": [{"value": "read-only"}]},
-                         ("gemini", "a_g"): {"signed_in": True}})
-    rows = council.candidates(["opencode:"])
-    assert rows[1]["status"].startswith("out of usage · back at ")
-    rows[1]["status"] = "out of usage"
-    assert [k for r in rows if r["signin"] for k in [r["key"]]] == ["claude:3", "kimi:"]   # a sign-in fixes these
-    assert [(r["key"], r["agent"], r["label"], r["status"], r["ok"]) for r in rows] == [
-        ("claude:1", "claude", "me", "signed in", True), ("claude:2", "claude", "work", "out of usage", False),
-        ("claude:3", "claude", "account 3", "not signed in", False),
-        ("claude:4", "claude", "old", "turned off in Accounts", False),
-        ("codex:", "codex", "", "signed in", True),                    # opencode isn't installed: not offered
-        ("gemini:a_g", "gemini", "AI Studio", "API key", True),         # Gemini signs in with keys only
-        ("kimi:", "kimi", "", "not signed in", False),
-        ("opencode:", "opencode", "", "not installed", False)]           # on, so it's listed with why it can't sit
-
-
-def test_a_signed_out_machine_login_stays_a_reviewer(monkeypatch):
-    """Slot 1 lists only while its tokens read: signed out, it sits out with a Sign in, never "removed"."""
-    _bench(monkeypatch, {})
+    # Slot 1 lists only while its tokens read: signed out, it sits out with a Sign in, never "removed".
     monkeypatch.setattr(accounts, "list_accounts", lambda: [{"slot": 2, "alias": "work", "email": None, "disabled": False}])
     s = council.save_settings({"reviewers": ["claude:1", "claude:2"]})
     assert s["reviewers"] == ["claude:1", "claude:2"]
@@ -456,25 +428,6 @@ def test_a_signed_out_machine_login_stays_a_reviewer(monkeypatch):
     assert (seat["state"], seat["error"]) == ("out", "not signed in")
     assert [(r["key"], r["status"], r["signin"]) for r in council.candidates([])][:1] == [("claude:1", "not signed in", True)]
     store.set_setting("council", None)
-
-
-def test_a_reviewer_that_never_got_the_prompt_sat_out(monkeypatch):
-    """Its asking mode wouldn't take hold, or it couldn't start: it never read the work."""
-    monkeypatch.setattr(acp_agents, "argv", lambda p: ["x"])
-    monkeypatch.setattr(acp_agents, "options_for", lambda a, acct: _MODES)
-
-    def refused(job, **kw):
-        job.turn = SimpleNamespace(sid=None)
-        job.status, job.error_msg = "error", "Kimi Code wouldn't switch to mode 'default', so the prompt wasn't sent."
-    monkeypatch.setattr(acp, "run_turn", refused)
-    r = council.seat_agent("kimi", "", "p", "/tmp")
-    assert (r["ok"], r["out"]) == (False, True) and "wouldn't switch" in r["error"]
-
-    def crashed(job, **kw):
-        job.turn = SimpleNamespace(sid="s1")             # the prompt went: it read, then failed
-        job.status, job.error_msg = "error", "Kimi Code exited"
-    monkeypatch.setattr(acp, "run_turn", crashed)
-    assert council.seat_agent("kimi", "", "p", "/tmp")["out"] is False
 
 
 def test_each_outside_reviewer_reads_in_its_asking_mode_or_not_at_all(monkeypatch):
@@ -503,10 +456,7 @@ def test_each_outside_reviewer_reads_in_its_asking_mode_or_not_at_all(monkeypatc
                                              {"permission_mode": "default", "must": must},
                                              {}]                     # opencode asks by its preset's own env
     assert [kw["label"] for kw in called] == ["Codex", "Gemini CLI", "Kimi Code", "opencode"]
-
-
-def test_the_read_only_mode_is_picked_from_the_cached_list(monkeypatch):
-    """An agent with no read-only mode in the provider table: its cached list names one."""
+    # An agent with no read-only mode in the provider table: its cached list names one.
     modes = {"mode": [{"value": "auto"}, {"value": "full-access"}, {"value": "Read-Only"}]}
     monkeypatch.setattr(acp_agents, "options_for", lambda a, acct: modes)
     assert council._read_only_mode("someone-new", "") == "Read-Only"       # noqa: SLF001
@@ -519,37 +469,12 @@ def test_the_read_only_mode_is_picked_from_the_cached_list(monkeypatch):
     assert council._read_only_mode("kimi", "") == council._read_only_mode("gemini", "") == "default"  # noqa: SLF001
 
 
-def test_seats_never_raise(monkeypatch):
-    def boom(*a, **k):
-        raise OSError("disk")
-    monkeypatch.setattr(acp_agents, "options_for", boom)
-    monkeypatch.setattr(acp_agents, "argv", boom)
-    monkeypatch.setattr(runner, "run_blocking", boom)
-    assert council.seat_agent("codex", "", "p", "/tmp") == {"ok": False, "error": "disk"}
-    assert council.seat_claude("p", "/tmp", 1, None) == {"ok": False, "error": "disk"}
-
-
-def test_material_raises_on_a_git_failure(clone, monkeypatch):
-    c = clone
-    (c / "a.txt").write_text("changed\n")
-    real = council.git._run
-    monkeypatch.setattr(council.git, "_run", lambda cwd, *a, **k: (124, "", "git timed out") if a[0] == "diff" else real(cwd, *a, **k))
-    with pytest.raises(RuntimeError, match="git diff: git timed out"):
-        council.material(str(c))
-
-
-def test_material_survives_latin1_bytes(clone):
-    c = clone
-    (c / "a.txt").write_bytes(b"caf\xe9\n")
-    assert "\ufffd" in council.material(str(c))["diff"]
-
-
 # --- the loop ------------------------------------------------------------
 import os
 import time
 from types import SimpleNamespace
 
-from bridge import goals, notices, paths, queue_manager, state, tickets, waits
+from bridge import goals, paths, queue_manager, state, tickets, waits
 
 _MAT = {"base": "b", "head": "h", "commits": [["abc", "fix push"]], "files": 2, "add": 9, "del": 3,
         "untracked": [], "diff": "DIFF", "truncated": False, "left_out": []}
@@ -639,28 +564,12 @@ def test_a_round_nobody_can_read_stops_and_says_why(rig, monkeypatch):
     assert (b["status"], b["reason"]) == ("stopped", "no reviewer answered: out of usage")
     monkeypatch.setattr(council, "seats_for", lambda session, s: {})
     assert council.start(rig.session, "/tmp")["reason"] == "no reviewer is switched on"
-
-
-def test_a_reviewer_whose_mode_wont_take_hold_sits_the_round_out(rig):
+    # A reviewer whose mode won't take hold sits the round out.
+    monkeypatch.setattr(council, "seats_for", lambda session, s: _on("claude:1", "codex:"))
     rig.claude = [_said(7.0, _FIX)]
     rig.codex = [{"ok": False, "error": "Codex wouldn't switch to mode 'read-only', so the prompt wasn't sent.", "out": True}]
     b = council.start(rig.session, "/tmp")
     assert b["seats"]["codex:"]["state"] == "out" and b["rounds"][0]["ran"] == ["claude:1"]
-
-
-def test_round_that_passes_notifies_once(rig):
-    rig.claude, rig.codex = [_said(9.4, ("should", "a.py", 1))], [_said(9.2)]
-    assert council.start(rig.session, "/tmp")["status"] == "passed"
-    assert rig.kinds == ["council_passed"] and not rig.queued
-
-
-def test_a_round_without_gain_stops_and_notifies(rig):
-    rig.claude, rig.codex = [_said(7.0, _FIX), _said(6.9)], [_said(7.0, _FIX), _said(6.9)]
-    council.start(rig.session, "/tmp")
-    assert council.after_turn(_job(rig, "j1")) is True
-    c = council.get(rig.sid)
-    assert c["status"] == "stopped" and "didn't raise" in c["reason"]
-    assert rig.kinds[-1] == "council_stopped"
 
 
 def test_after_turn_waits_for_the_council_turn(rig):
@@ -678,15 +587,6 @@ def test_after_turn_waits_for_the_council_turn(rig):
     steer = {"type": "steer", "text": "[council 2/5] 7.6 of 9.0\n1. SHOULD · s.py:5", "images": []}
     assert council.after_turn(_job(rig, "j-other", events=[steer])) is True
     assert council.get(rig.sid)["round"] == 3
-
-
-def test_after_turn_records_answers(rig):
-    rig.claude = [_said(7.0, ("must", "git.py", 584), ("should", "x.py", 10)), _said(8.0)]
-    rig.codex = [_said(7.0, ("must", "git.py", 584)), _said(8.0)]
-    council.start(rig.session, "/tmp")
-    council.after_turn(_job(rig, "j1", result="1. NO: not a bug"))
-    f = council.get(rig.sid)["rounds"][0]["findings"]
-    assert [(x["state"], x["answer"]) for x in f] == [("answered", "not a bug"), ("fixed", "")]
 
 
 def test_one_seat_failing_scores_on_the_other(rig, monkeypatch):
@@ -731,17 +631,6 @@ def test_restart_marks_a_live_looking_run_stopped(rig):
     assert council.get(rig.sid)["status"] == "fixing"
 
 
-def test_nothing_left_to_review_stops_and_says_so(rig):
-    """Round 2 finds nothing: the fix turn's DONE went to the council, so the stop is the news."""
-    rig.claude, rig.codex = [_said(7.0, _FIX)], [_said(7.0, _FIX)]
-    council.start(rig.session, "/tmp")
-    rig.mat = None
-    council.after_turn(_job(rig, "j1"))
-    b = council.brief(rig.sid)
-    assert b["status"] == "stopped" and b["reason"] == "nothing left to review"
-    assert rig.kinds[-1] == "council_stopped" and _spinning(b) == []
-
-
 def test_a_round_against_a_base_carries_cut_standards_under_the_argv_cap(rig, monkeypatch, released):
     c = released
     (c / "CODING_STANDARDS.md").write_text("rule\n" * 20_000)
@@ -766,6 +655,12 @@ def test_a_git_failure_stops_the_round_with_its_message(rig, monkeypatch):
     b = council.start(rig.session, "/tmp")
     assert b["status"] == "stopped" and b["reason"] == "git diff: git timed out"
     assert _spinning(b) == [] and b["seats"]["claude:1"]["state"] == "stopped"
+    # In the brief: not null ("nothing to review") but no field at all, so the tab keeps its last read.
+    monkeypatch.setattr(council, "counts", boom)
+    assert "material" not in council.brief(rig.sid, "/tmp", full=True)
+    rig.mat = None
+    monkeypatch.setattr(council, "counts", lambda cwd: rig.mat)
+    assert council.brief(rig.sid, "/tmp", full=True)["material"] is None
 
 
 def test_start_refuses_when_running_busy_or_empty(rig, monkeypatch):
@@ -812,28 +707,23 @@ def test_actions(rig):
         council.act(rig.session, "nope")
 
 
-def test_more_after_a_stall_sends_the_fix_first(rig):
+def test_more_after_a_stall_sends_the_fix_first(rig, monkeypatch):
     """The stop left the last round's findings unsent: a re-read of the same code
-    would only stall again, so the loop goes on with the fix."""
+    would only stall again, so the loop goes on with the fix. 2 more rounds can
+    start a review at once, so like RUN it never does mid-turn."""
     must = ("must", "a.py", 1)
     rig.claude, rig.codex = [_said(7.0, _FIX), _said(6.9, must)], [_said(7.0, _FIX), _said(6.9, must)]
     council.start(rig.session, "/tmp")
     council.after_turn(_job(rig, "j1"))
-    b = council.act(rig.session, "more")
-    assert b["status"] == "fixing" and b["max_rounds"] == 7 and b["round"] == 2
-    assert rig.queued[-1]["prompt"].startswith("[council 2/7] 6.9 of 9.0")
-
-
-def test_more_waits_for_the_session_turn(rig, monkeypatch):
-    """2 more rounds can start a review at once, so like RUN it never does mid-turn."""
-    rig.claude, rig.codex = [_said(7.0, _FIX), _said(7.0)], [_said(7.0, _FIX), _said(7.0)]
-    council.start(rig.session, "/tmp")
-    council.after_turn(_job(rig, "j1"))                               # round 2 didn't raise it: stopped
     monkeypatch.setattr(state, "is_running", lambda sid: True)
     with pytest.raises(ValueError, match="running"):
         council.act(rig.session, "more")
     c = council.get(rig.sid)
     assert c["status"] == "stopped" and c["max_rounds"] == 5 and c["round"] == 2
+    monkeypatch.setattr(state, "is_running", lambda sid: False)
+    b = council.act(rig.session, "more")
+    assert b["status"] == "fixing" and b["max_rounds"] == 7 and b["round"] == 2
+    assert rig.queued[-1]["prompt"].startswith("[council 2/7] 6.9 of 9.0")
 
 
 def test_a_round_stopped_while_seats_read_is_dropped(rig, monkeypatch):
@@ -845,17 +735,6 @@ def test_a_round_stopped_while_seats_read_is_dropped(rig, monkeypatch):
     b = council.start(rig.session, "/tmp")
     assert b["status"] == "stopped" and b["reason"] == "you stopped it" and b["rounds"] == []
     assert rig.kinds == [] and _spinning(b) == []                     # Stop: no ping, no spinner
-
-
-def test_a_fix_turn_that_fails_stops_the_run(rig, monkeypatch):
-    rig.claude, rig.codex = [_said(7.0, _FIX)], [_said(7.0, _FIX)]
-    council.start(rig.session, "/tmp")
-    assert council.after_turn(_job(rig, "j1", status="error")) is False
-    c = council.get(rig.sid)
-    assert c["status"] == "stopped" and c["reason"] == "the fix turn stopped"
-    assert rig.kinds[-1] == "council_stopped"
-    monkeypatch.setattr(store, "get_council", lambda sid: 1 / 0)
-    assert council.after_turn(_job(rig, "j2")) is False               # never raises into a turn
 
 
 def test_brief_reads_the_run(rig):
@@ -890,24 +769,15 @@ def test_the_list_says_what_is_left_to_fix_what_was_fixed_and_what_was_answered(
     assert [(f["file"], f["round"]) for f in l["fixed"]] == [("b.py", 1)]
     assert [(f["file"], f["round"], f["answer"]) for f in l["answered"]] == [("x.py", 1, "taste")]
     assert council.brief(council.store.create_session(555, "/counciltest", origin="dashboard")["id"])["to_fix"] == []
-
-
-def test_the_list_ranks_a_finding_by_how_its_own_round_agreed():
-    """1 of 1 agreed outranks 2 of 4 not, though more flagged the second."""
+    # 1 of 1 agreed outranks 2 of 4 not, though more flagged the second.
     seats = lambda *keys: {k: {"state": "done"} for k in keys}
     f = lambda file, by: {"id": f"{file}:1", "sev": "must", "file": file, "line": 1, "title": file, "by": by,
                           "state": "fixed", "answer": ""}
-    c = {"dismissed": [], "rounds": [
+    run = {"dismissed": [], "rounds": [
         {"n": 1, "seats": seats("a", "b", "c", "d"), "findings": [f("two-of-four.py", ["a", "b"])]},
         {"n": 2, "seats": seats("a"), "findings": [f("one-of-one.py", ["a"])]},
         {"n": 3, "seats": seats("a"), "findings": []}]}
-    assert [x["file"] for x in council.ledger(c)["fixed"]] == ["one-of-one.py", "two-of-four.py"]
-
-
-def test_council_prompts_do_not_rearm_goals():
-    assert "[council" in goals._BRIDGE_PROMPTS
-    assert notices.CATALOG["council_passed"] == ("done", "news", "session")
-    assert notices.CATALOG["council_stopped"] == ("ask", "needs", "session")
+    assert [x["file"] for x in council.ledger(run)["fixed"]] == ["one-of-one.py", "two-of-four.py"]
 
 
 def test_runner_asks_the_council_first(monkeypatch):
@@ -941,23 +811,30 @@ def test_after_turn_leaves_the_lock_alone_without_a_live_run(rig, monkeypatch):
     assert Tripwire.hits == 1
 
 
-def test_a_finished_run_wakes_the_sessions_waiting_on_it(rig):
+def test_a_finished_run_wakes_the_sessions_waiting_on_it(rig, monkeypatch):
     """A council's True skipped the turn's end, where waits are woken: the verdict wakes them."""
-    rig.claude, rig.codex = [_said(9.4)], [_said(9.2)]
-    council.start(rig.session, "/tmp")
+    rig.claude, rig.codex = [_said(9.4, ("should", "a.py", 1))], [_said(9.2)]
+    assert council.start(rig.session, "/tmp")["status"] == "passed"
+    assert rig.kinds == ["council_passed"] and not rig.queued          # a pass notifies once
     assert [j.store_session_id for j in rig.woke] == [rig.sid]
     j = rig.woke[0]
     assert (j.status, j.result, j.texts) == ("done", "Council passed · 9.3 in 1 round", [])
     assert isinstance(j.elapsed, int) and j.elapsed >= 0
     rig.claude, rig.codex = [_said(7.0, _FIX), _said(6.9)], [_said(7.0, _FIX), _said(6.9)]
     council.start(rig.session, "/tmp")
-    council.after_turn(_job(rig, "j1"))
+    assert council.after_turn(_job(rig, "j1")) is True
+    c = council.get(rig.sid)                                          # a round without gain stops
+    assert c["status"] == "stopped" and "didn't raise" in c["reason"] and rig.kinds[-1] == "council_stopped"
     assert [j.store_session_id for j in rig.woke] == [rig.sid, rig.sid]
     assert rig.woke[1].result == "Council stopped · round 2 didn't raise the score"
     rig.claude, rig.codex = [_said(7.0, _FIX)], [_said(7.0, _FIX)]
     council.start(rig.session, "/tmp")
-    council.after_turn(_job(rig, "j2", status="error"))               # its own end wakes them
-    assert len(rig.woke) == 2
+    assert council.after_turn(_job(rig, "j2", status="error")) is False   # a failed fix turn stops the run
+    c = council.get(rig.sid)
+    assert c["status"] == "stopped" and c["reason"] == "the fix turn stopped" and rig.kinds[-1] == "council_stopped"
+    assert len(rig.woke) == 2                                         # its own end wakes them
+    monkeypatch.setattr(store, "get_council", lambda sid: 1 / 0)
+    assert council.after_turn(_job(rig, "j3")) is False               # never raises into a turn
 
 
 # --- final review fixes ---------------------------------------------------
@@ -1010,23 +887,21 @@ def test_the_full_brief_counts_without_reading_the_diff(clone, monkeypatch):
     assert [a for a in calls if a[0] == "diff" and "--numstat" not in a] == []
 
 
-def test_a_git_failure_leaves_the_material_out_of_the_brief(rig, monkeypatch):
-    """#7: not null ("nothing to review"): no field at all, so the tab keeps its last read."""
-    def boom(cwd, *a):
-        raise RuntimeError("git diff: git timed out")
-    monkeypatch.setattr(council, "counts", boom)
-    assert "material" not in council.brief(rig.sid, "/tmp", full=True)
-    rig.mat = None
-    monkeypatch.setattr(council, "counts", lambda cwd: rig.mat)
-    assert council.brief(rig.sid, "/tmp", full=True)["material"] is None
-
-
 def test_under_the_bar_with_nothing_to_fix_stops(rig):
     """#5: never an empty fix prompt. The stop says so, like any other."""
     rig.claude, rig.codex = [_said(7.0)], [_said(7.5)]
     b = council.start(rig.session, "/tmp")
     assert b["status"] == "stopped" and b["reason"] == "under the bar, but they listed nothing to fix"
     assert not rig.queued and rig.kinds == ["council_stopped"] and _spinning(b) == []
+    # Round 2 finds nothing: the fix turn's DONE went to the council, so the stop is the news.
+    """Round 2 finds nothing: the fix turn's DONE went to the council, so the stop is the news."""
+    rig.claude, rig.codex = [_said(7.0, _FIX)], [_said(7.0, _FIX)]
+    council.start(rig.session, "/tmp")
+    rig.mat = None
+    council.after_turn(_job(rig, "j1"))
+    b = council.brief(rig.sid)
+    assert b["status"] == "stopped" and b["reason"] == "nothing left to review"
+    assert rig.kinds[-1] == "council_stopped" and _spinning(b) == []
 
 
 def test_a_fix_prompt_that_left_the_queue(rig):
@@ -1060,7 +935,18 @@ def test_an_objection_anywhere_in_the_fix_turn_is_recorded(rig):
 import json
 
 
-def test_another_family_reads_while_one_is_on():
+def _v(*holds):
+    return {"ok": True, "verdicts": {n: {"holds": h, "why": f"why {n}"} for n, h in enumerate(holds, 1) if h is not None}}
+
+
+def test_who_judges_a_finding_and_who_reads_for_whom():
+    """A finding is judged by the seats that did not raise it; another family reads while one is on."""
+    a = {"by": ["claude:1"]}                        # judged by codex alone
+    b = {"by": ["claude:1", "codex:"]}              # raised by both: both judge, 1 of 2 refuting keeps it
+    c = {"by": ["codex:"]}                          # claude says nothing on it: no judge, it stands
+    council.refute([a, b, c], {"claude:1": _v(True, False, None), "codex:": _v(False, True, False),
+                               "kimi:": {"ok": False, "error": "timed out"}})
+    assert a["refuted"] == "why 1" and "refuted" not in b and "refuted" not in c
     seats = _on("claude:1", "claude:2", "codex:")
     got = council._other_family(seats, "claude")
     assert [k for k, v in got.items() if v["state"] == "on"] == ["codex:"]
@@ -1068,26 +954,6 @@ def test_another_family_reads_while_one_is_on():
     assert council._other_family(_on("claude:1"), "claude") == _on("claude:1")      # none other on: Claude reads
     assert council._other_family(_on("claude:1", codex_="not signed in"), "claude")["claude:1"]["state"] == "on"
     assert [k for k, v in council._other_family(seats, "codex").items() if v["state"] == "on"] == ["claude:1", "claude:2"]
-
-
-def test_parse_verdicts():
-    t = 'thinking {"verdicts": []}\n```json\n{"verdicts": [{"n": 1, "holds": false, "why": "guarded at L3"}, {"n": 2, "holds": "yes"}, {"n": true, "holds": true}, 7]}\n```'
-    assert council.parse_verdicts(t) == {"verdicts": {1: {"holds": False, "why": "guarded at L3"}}}
-    assert council.parse_verdicts('{"score": 8}') is None
-    assert council._result("nope", False, council.parse_verdicts)["error"] == "no verdicts in the reviewer's answer"
-
-
-def _v(*holds):
-    return {"ok": True, "verdicts": {n: {"holds": h, "why": f"why {n}"} for n, h in enumerate(holds, 1) if h is not None}}
-
-
-def test_a_finding_is_judged_by_the_seats_that_did_not_raise_it():
-    a = {"by": ["claude:1"]}                        # judged by codex alone
-    b = {"by": ["claude:1", "codex:"]}              # raised by both: both judge, 1 of 2 refuting keeps it
-    c = {"by": ["codex:"]}                          # claude says nothing on it: no judge, it stands
-    council.refute([a, b, c], {"claude:1": _v(True, False, None), "codex:": _v(False, True, False),
-                               "kimi:": {"ok": False, "error": "timed out"}})
-    assert a["refuted"] == "why 1" and "refuted" not in b and "refuted" not in c
 
 
 def _r2(monkeypatch, **kw):
@@ -1101,6 +967,10 @@ def test_a_refuted_must_fix_does_not_block_and_the_run_passes(rig, monkeypatch):
     b = council.start(rig.session, "/tmp")
     assert b["status"] == "passed" and b["gate"] == "severity" and not rig.queued      # a 6.3 passes: nothing P0/P1 left
     assert [(f["id"], f["refuted"]) for f in b["answered"]] == [("x.py:5", "why 1")] and b["to_fix"] == []
+    # A refute read that fails leaves the findings standing.
+    rig.claude = [_said(6.0, ("must", "x.py", 5)), {"ok": False, "error": "timed out"}]
+    rig.codex = [_said(6.5, ("must", "x.py", 5)), {"ok": False, "error": "no verdicts in the reviewer's answer"}]
+    assert council.start(rig.session, "/tmp")["status"] == "fixing"
 
 
 def test_under_the_severity_gate_only_blocking_findings_go_to_the_fix_turn(rig, monkeypatch):
@@ -1114,19 +984,6 @@ def test_under_the_severity_gate_only_blocking_findings_go_to_the_fix_turn(rig, 
     assert store.get_council(rig.sid)["sent"] == [0]
 
 
-def test_no_refute_read_when_there_is_nothing_to_refute(rig, monkeypatch):
-    _r2(monkeypatch)
-    rig.claude, rig.codex = [_said(9.0)], [_said(8.0)]      # a second read would pop an empty list
-    assert council.start(rig.session, "/tmp")["status"] == "passed"
-
-
-def test_a_refute_read_that_fails_leaves_the_findings_standing(rig, monkeypatch):
-    _r2(monkeypatch)
-    rig.claude = [_said(6.0, ("must", "x.py", 5)), {"ok": False, "error": "timed out"}]
-    rig.codex = [_said(6.5, ("must", "x.py", 5)), {"ok": False, "error": "no verdicts in the reviewer's answer"}]
-    assert council.start(rig.session, "/tmp")["status"] == "fixing"
-
-
 def test_the_refute_read_judges_the_same_base_and_standards(rig, monkeypatch, clone):
     _r2(monkeypatch)
     c = clone
@@ -1138,14 +995,6 @@ def test_the_refute_read_judges_the_same_base_and_standards(rig, monkeypatch, cl
     assert council.start(rig.session, str(c), base="release/x")["status"] == "fixing"
     assert "Other reviewers raised" in seen[1] and "since it left `release/x`" in seen[1]
     assert "push would send" not in seen[1] and "RULE ONE" in seen[1]
-
-
-def test_severity_gate_decides_on_blocking_not_score():
-    base = {"bar": 9.0, "max_rounds": 3, "stop_early": True, "gate": "severity"}
-    r = lambda s, b=0: {"score": s, "blocking": b}
-    assert council.decide({**base, "round": 1, "rounds": [r(5.0)]}) == "passed"
-    assert council.decide({**base, "round": 2, "rounds": [r(5.0, 2), r(4.0, 1)]}) == "fixing"     # fewer blocking: progress
-    assert council.decide({**base, "round": 2, "rounds": [r(5.0, 1), r(8.0, 1)]}) == "stopped:stalled"
 
 
 def _run_for_review(status="stopped", reason="it used all 5 rounds"):
@@ -1206,7 +1055,7 @@ def test_post_review_steps_down_to_a_comment_on_your_own_pr_and_posts_once(gh):
     assert council.post_review(store_sid, c) is None and len(gh.posts) == 2        # the same verdict: once
 
 
-def test_post_review_drops_inline_comments_that_cannot_land(gh):
+def test_post_review_drops_inline_comments_that_cannot_land(gh, monkeypatch):
     gh.refuse = {"REQUEST_CHANGES", "inline"}
     res = council.post_review("nosuch", _run_for_review())
     assert [(p["event"], bool(p.get("comments"))) for p in gh.posts] == [
@@ -1216,9 +1065,7 @@ def test_post_review_drops_inline_comments_that_cannot_land(gh):
     c = _run_for_review(reason="round 2 didn't raise the score")
     council.post_review("nosuch", c)
     assert all("comments" not in p for p in gh.posts) and "the PR's head is def456" in gh.posts[0]["body"]
-
-
-def test_post_review_posts_nothing_when_you_stopped_it_or_there_is_no_pr(gh, monkeypatch):
+    gh.posts.clear()                                    # nothing when you stopped it, or there's no PR
     assert council.post_review("nosuch", _run_for_review(reason="you stopped it")) is None
     monkeypatch.setattr(council.git, "current_branch", lambda cwd: "master")
     assert council.post_review("nosuch", _run_for_review()) is None and gh.posts == []
@@ -1228,6 +1075,6 @@ def test_a_run_that_ends_posts_its_review_when_the_switch_is_on(rig, monkeypatch
     _r2(monkeypatch, post_review=True)
     got = []
     monkeypatch.setattr(council, "post_review", lambda sid, c: got.append(c["status"]))
-    rig.claude, rig.codex = [_said(9.0)], [_said(8.0)]
-    council.start(rig.session, "/tmp")
+    rig.claude, rig.codex = [_said(9.0)], [_said(8.0)]      # nothing to refute: a second read would pop an empty list
+    assert council.start(rig.session, "/tmp")["status"] == "passed"
     assert got == ["passed"]

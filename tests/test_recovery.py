@@ -79,7 +79,7 @@ def test_recover_resumes_dashboard_session_without_telegram():
         config.ALLOWED_CHAT_IDS, config.DASH_CHAT_ID = saved_allowed, saved_dash
 
 
-def test_claim_orphaned_turns_flips_and_returns():
+def test_claim_and_recover_resume_each_eligible_turn_once():
     sid = _orphan("clp", claude_sid="c-1", model="opus")
     rows = store.claim_orphaned_turns()
     mine = [r for r in rows if r["session_id"] == sid]
@@ -90,9 +90,7 @@ def test_claim_orphaned_turns_flips_and_returns():
     # No longer running, and a second claim doesn't re-yield it.
     assert sid not in store.running_session_ids(CHAT)
     assert all(x["session_id"] != sid for x in store.claim_orphaned_turns())
-
-
-def test_recover_resumes_eligible():
+    # An eligible turn resumes.
     sid = _orphan("rez", claude_sid="c-2", cwd="/tmp/rez", model="sonnet")
     run, notify = _Rec(), _Rec()
     n = _recover(run, notify=notify)
@@ -110,14 +108,42 @@ def test_recover_resumes_eligible():
     from bridge import notices
     assert notify.calls == []
     assert (notices.feed()[0]["kind"], notices.feed()[0]["subject"]) == ("resumed", sid)
-
-
-def test_recover_skips_turn_without_claude_session_id():
+    # One that died before Claude init is skipped.
     sid = _orphan("nosid", claude_sid=None)          # died before Claude init
     run = _Rec()
     n = _recover(run)
     assert n == 0 and run.calls == []
     assert sid not in store.running_session_ids(CHAT)  # still flipped to error
+    # Back-to-back restarts each resume the interrupted turn — no cooldown skip (every boot-resume traces to a
+    # human restarting the bridge, so it can't loop).
+    sid = _orphan("warm", claude_sid="c-4")
+    run = _Rec()
+    assert _recover(run) == 1
+    store.start_turn(sid, f"{sid}-again", "still going", [])   # next restart hits it too
+    assert _recover(run) == 1
+    assert [c["session_id"] for c in run.calls] == [sid, sid]
+    # Another chat's is skipped.
+    sid = _orphan("foreign", claude_sid="c-5", chat=999)  # 999 not in ALLOWED_CHAT_IDS
+    run = _Rec()
+    n = _recover(run)                                     # allowed set forced to {555}
+    assert n == 0 and run.calls == []
+    assert sid not in store.running_session_ids(999)
+    # Two running turns on one session resume once.
+    sid = _orphan("dup", claude_sid="c-6", turn_ids=("a", "b"))  # two running turns
+    run = _Rec()
+    n = _recover(run)
+    assert n == 1 and len(run.calls) == 1 and run.calls[0]["session_id"] == sid
+    # Switched off: flipped, never resumed.
+    sid = _orphan("off", claude_sid="c-7")
+    run = _Rec()
+    saved = config.AUTO_RESUME
+    config.AUTO_RESUME = False
+    try:
+        n = _recover(run)
+    finally:
+        config.AUTO_RESUME = saved
+    assert n == 0 and run.calls == []
+    assert sid not in store.running_session_ids(CHAT)  # claim still ran (UI hygiene)
 
 
 def test_recover_resumes_an_agent_turn_on_its_agent_session():
@@ -132,45 +158,6 @@ def test_recover_resumes_an_agent_turn_on_its_agent_session():
     assert [c["session_id"] for c in mine] == [sid]
     assert mine[0]["prompt"] == recovery.NUDGE
     assert mine[0]["account_slot"] is None and mine[0]["runtime"] is None
-
-
-def test_recover_resumes_on_every_boot():
-    """Back-to-back restarts each resume the interrupted turn — no cooldown skip
-    (every boot-resume traces to a human restarting the bridge, so it can't loop)."""
-    sid = _orphan("warm", claude_sid="c-4")
-    run = _Rec()
-    assert _recover(run) == 1
-    store.start_turn(sid, f"{sid}-again", "still going", [])   # next restart hits it too
-    assert _recover(run) == 1
-    assert [c["session_id"] for c in run.calls] == [sid, sid]
-
-
-def test_recover_skips_disallowed_chat():
-    sid = _orphan("foreign", claude_sid="c-5", chat=999)  # 999 not in ALLOWED_CHAT_IDS
-    run = _Rec()
-    n = _recover(run)                                     # allowed set forced to {555}
-    assert n == 0 and run.calls == []
-    assert sid not in store.running_session_ids(999)
-
-
-def test_recover_dedups_multiple_running_turns_on_one_session():
-    sid = _orphan("dup", claude_sid="c-6", turn_ids=("a", "b"))  # two running turns
-    run = _Rec()
-    n = _recover(run)
-    assert n == 1 and len(run.calls) == 1 and run.calls[0]["session_id"] == sid
-
-
-def test_recover_disabled_flips_but_does_not_resume():
-    sid = _orphan("off", claude_sid="c-7")
-    run = _Rec()
-    saved = config.AUTO_RESUME
-    config.AUTO_RESUME = False
-    try:
-        n = _recover(run)
-    finally:
-        config.AUTO_RESUME = saved
-    assert n == 0 and run.calls == []
-    assert sid not in store.running_session_ids(CHAT)  # claim still ran (UI hygiene)
 
 
 def _queue_with(sid, ref):
@@ -196,9 +183,7 @@ def test_recover_leaves_a_session_whose_queue_owns_its_next_turn():
     finally:
         restore()
     assert sid not in store.running_session_ids(CHAT)  # still flipped (UI hygiene)
-
-
-def test_recover_still_nudges_a_session_holding_only_composer_items():
+    # One holding only composer items is still carried on.
     sid = _orphan("composer", claude_sid="c-cmp")
     restore = _queue_with(sid, None)
     try:
@@ -274,11 +259,8 @@ def test_recover_resumes_on_the_account_the_turn_was_running_on():
         assert call["account_slot"] == 2
     finally:
         restore()
-
-
-def test_recover_falls_back_to_the_ambient_login_when_the_account_is_gone():
-    """The account was removed while the bridge was down: resume anyway rather
-    than lose the turn."""
+    # The account was removed while the bridge was down: resume anyway on the ambient login.
+    # The account was removed while the bridge was down: resume anyway rather than lose the turn.
     restore = _live_slots(1)
     try:
         sid = _orphan("acct9", claude_sid="c-9", runtime="claude:9")
@@ -288,3 +270,5 @@ def test_recover_falls_back_to_the_ambient_login_when_the_account_is_gone():
         assert call["account_slot"] is None and call["runtime"] is None
     finally:
         restore()
+
+

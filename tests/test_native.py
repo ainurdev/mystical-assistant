@@ -60,76 +60,84 @@ def _write_registry(uuid, cwd, entrypoint="cli"):
                    "entrypoint": entrypoint, "startedAt": 1700000000.0}, f)
 
 
-def test_scan_indexes_running_session_outside_base():
-    # A `claude` started in your home dir writes no transcript under BASE_PATH, so
-    # the disk scan can never see it — but it is live and yours, so it must list.
+def test_scan_indexes_what_is_yours_and_skips_the_rest():
+    # Live registry rows: a `claude` started in your home dir writes no transcript under
+    # BASE_PATH, so the disk scan can never see it, but it is live and yours, so it must
+    # list. A VS Code session seconds old has an empty transcript dir; the registry is the
+    # only place it exists yet. A dead pid and the bridge's own sdk child never list.
     outside = tempfile.mkdtemp()
     _write_registry("uuid-live-outside", outside)
-    native.scan(chat_id=OWNER)
-    row = store.get_by_claude_session_id("uuid-live-outside")
-    assert row is not None and row["origin"] == "terminal"
-    assert row["cwd"] == outside and row["project"] == outside   # no ~ to collapse
-    assert browser.project_exists(row["project"])                # survives the list filter
-
-
-def test_scan_indexes_running_session_before_first_turn():
-    # A VS Code session seconds old has an empty transcript dir; the registry is
-    # the only place it exists yet.
-    cwd = os.path.join(_BASE, "fresh")
-    os.makedirs(cwd, exist_ok=True)
-    _write_registry("uuid-live-fresh", cwd, entrypoint="claude-vscode")
-    native.scan(chat_id=OWNER)
-    row = store.get_by_claude_session_id("uuid-live-fresh")
-    assert row is not None and row["origin"] == "vscode" and row["project"] == "/fresh"
-
-
-def test_scan_skips_dead_and_bridge_registry_rows():
-    _write_registry("uuid-dead", _BASE)
+    fresh = os.path.join(_BASE, "fresh")
+    os.makedirs(fresh, exist_ok=True)
+    _write_registry("uuid-live-fresh", fresh, entrypoint="claude-vscode")
     with open(os.path.join(machine.SESSIONS_DIR, "uuid-dead.json"), "w") as f:
         json.dump({"sessionId": "uuid-dead", "pid": 2 ** 30, "cwd": _BASE,
                    "entrypoint": "cli"}, f)          # pid nobody owns
     _write_registry("uuid-sdk", _BASE, entrypoint="sdk-cli")   # the bridge's own child
-    native.scan(chat_id=OWNER)
-    assert store.get_by_claude_session_id("uuid-dead") is None
-    assert store.get_by_claude_session_id("uuid-sdk") is None
-
-
-def test_scan_indexes_session_under_base():
-    cwd = os.path.join(_BASE, "repo")
-    os.makedirs(cwd, exist_ok=True)
-    _write_native("uuid-in-base", cwd, first_user="build the thing")
-    native.scan(chat_id=OWNER)
-    row = store.get_by_claude_session_id("uuid-in-base")
-    assert row is not None
-    assert row["origin"] == "vscode"
-    assert row["claude_session_id"] == "uuid-in-base" and row["id"] == "uuid-in-base"
-    assert row["project"] == "/repo" and row["cwd"] == cwd
-    assert row["title"] == "build the thing"
-
-
-def test_scan_groups_a_worktree_session_under_its_repo():
-    """A worktree is a branch of a project, not a project — the row keeps the
-    worktree as its cwd but groups under the repo it was added from."""
-    import subprocess
-    repo = os.path.join(_BASE, "folded")
+    # A live session outside base is titled from its first prompt (else it lists as
+    # "untitled session" here and on every machine that lists this one's chats).
+    titled = tempfile.mkdtemp()
+    _write_registry("uuid-live-titled", titled)
+    _write_native("uuid-live-titled", titled, first_user="check this meeting with circleback")
+    # Transcripts: under base; labelled by entrypoint (a terminal `claude` session must not
+    # land on the VS Code chip; a missing one keeps the old default); outside base; in a
+    # folder since removed; with no recoverable cwd; internal and legacy one-shots.
+    repo = os.path.join(_BASE, "repo")
     os.makedirs(repo, exist_ok=True)
-    run = lambda *a: subprocess.run(["git", "-C", repo, *a], capture_output=True)
-    subprocess.run(["git", "init", "-q", repo], capture_output=True)
-    run("config", "user.email", "t@t"), run("config", "user.name", "t")
-    open(os.path.join(repo, "a.txt"), "w").write("x\n")
-    run("add", "-A"), run("commit", "-qm", "init")
-    wt = os.path.join(_BASE, ".worktrees", "folded", "side")
-    run("worktree", "add", "-q", "-b", "side", wt)
-    _write_native("uuid-in-worktree", wt, first_user="work the branch")
-    native.scan(chat_id=OWNER)
-    row = store.get_by_claude_session_id("uuid-in-worktree")
-    assert row["project"] == "/folded", row["project"]
-    assert row["cwd"] == wt
+    _write_native("uuid-in-base", repo, first_user="build the thing")
+    origins = (("uuid-term", "cli", "terminal"), ("uuid-code", "claude-vscode", "vscode"), ("uuid-none", None, "vscode"))
+    for uid, entry, _ in origins:
+        _write_native(uid, os.path.join(_BASE, "surf"), entrypoint=entry)
+    out_repo = os.path.realpath(tempfile.mkdtemp())
+    _repo(out_repo)
+    _write_native("uuid-old-out", out_repo)
+    gone = os.path.join(tempfile.mkdtemp(), "removed")   # parent exists, cwd does not
+    _write_native("uuid-gone-out", gone)
+    _write_native("uuid-nocwd", os.path.join(_BASE, "y"), with_cwd=False)
+    first = native.INTERNAL_ONESHOT_TAG + "\nWrite a single git commit message..."
+    _write_native("uuid-oneshot", os.path.join(_BASE, "oneshot"), first_user=first)
+    _write_native("uuid-oneshot-out", os.path.realpath(tempfile.mkdtemp()), first_user=first)
+    # Pre-tag one-shots persist untagged on disk: skipped by prompt signature.
+    _write_native("uuid-legacy", os.path.join(_BASE, "legacy"),
+                  first_user="You are configuring a one-click 'preview' button for this project.")
+    # A rescan heals a native row's origin, but never a bridge-run one's.
+    heal = os.path.join(_BASE, "heal")
+    _write_native("uuid-heal", heal, entrypoint="cli")
+    store.upsert_native_session("uuid-heal", OWNER, "/heal", heal, origin="vscode")
+    store.upsert_native_session("uuid-bridge", OWNER, "/heal", heal, origin="dashboard")
+
+    n = native.scan(chat_id=OWNER)
+    assert isinstance(n, int) and n >= 1
+    native.scan(chat_id=OWNER)                                  # idempotent
+
+    row = store.get_by_claude_session_id("uuid-live-outside")
+    assert row is not None and row["origin"] == "terminal"
+    assert row["cwd"] == outside and row["project"] == outside   # no ~ to collapse
+    assert browser.project_exists(row["project"])                # survives the list filter
+    row = store.get_by_claude_session_id("uuid-live-fresh")
+    assert row is not None and row["origin"] == "vscode" and row["project"] == "/fresh"
+    assert store.get_by_claude_session_id("uuid-live-titled")["title"] == "check this meeting with circleback"
+    row = store.get_by_claude_session_id("uuid-in-base")
+    assert row["origin"] == "vscode" and row["claude_session_id"] == "uuid-in-base" and row["id"] == "uuid-in-base"
+    assert row["project"] == "/repo" and row["cwd"] == repo and row["title"] == "build the thing"
+    assert len([r for r in store.list_sessions_all(OWNER) if r["claude_session_id"] == "uuid-in-base"]) == 1
+    for uid, _, want in origins:
+        assert store.get_by_claude_session_id(uid)["origin"] == want, uid
+    assert store.get_by_claude_session_id("uuid-old-out")["project"] == out_repo
+    row = store.get_by_claude_session_id("uuid-gone-out")
+    assert row is not None and row["project"] == gone and browser.gone(row["project"]) is True
+    for uid in ("uuid-dead", "uuid-sdk", "uuid-nocwd", "uuid-oneshot", "uuid-oneshot-out", "uuid-legacy"):
+        assert store.get_by_claude_session_id(uid) is None, uid
+    assert store.get_by_claude_session_id("uuid-heal")["origin"] == "terminal"
+    store.upsert_native_session("uuid-bridge", OWNER, "/heal", heal, origin="terminal")
+    assert store.get_by_claude_session_id("uuid-bridge")["origin"] == "dashboard"
 
 
-def test_rescan_heals_a_stale_worktree_project():
-    """Rows indexed before the fold existed carry the worktree's own rel; the
-    next cold scan re-derives project from cwd and folds them."""
+def test_upsert_folds_a_stale_worktree_project_and_keeps_it_when_the_cwd_is_gone():
+    """Rows indexed before the fold existed carry the worktree's own rel; the next cold
+    scan re-derives project from cwd and folds them. A transcript whose first folder was a
+    since-removed worktree can't be folded, so the rescan keeps the row's project instead
+    of re-filing it under that dead dir, which every list hides."""
     os.makedirs(os.path.join(_BASE, ".worktrees", "folded", "side"), exist_ok=True)
     store.upsert_native_session("uuid-stale-wt", OWNER, "/.worktrees/folded/side",
                                 os.path.join(_BASE, ".worktrees", "folded", "side"),
@@ -139,117 +147,12 @@ def test_rescan_heals_a_stale_worktree_project():
                                 os.path.join(_BASE, ".worktrees", "folded", "side"),
                                 title="old row", origin="terminal")
     assert store.get_by_claude_session_id("uuid-stale-wt")["project"] == "/folded"
-
-
-def test_rescan_keeps_the_project_when_the_cwd_is_gone():
-    """A transcript whose first folder was a since-removed worktree can't be
-    folded, so the rescan keeps the row's project instead of re-filing it under
-    that dead dir, which every list hides."""
     store.upsert_native_session("uuid-gone-wt", OWNER, "/folded", os.path.join(_BASE, "folded"),
                                 title="moved on", origin="terminal")
     store.upsert_native_session("uuid-gone-wt", OWNER, "/.worktrees/folded/removed",
                                 os.path.join(_BASE, ".worktrees", "folded", "removed"),
                                 title="moved on", origin="terminal")
     assert store.get_by_claude_session_id("uuid-gone-wt")["project"] == "/folded"
-
-
-def test_scan_labels_origin_from_entrypoint():
-    # Claude Code stamps the surface on every record; a terminal `claude` session
-    # must not land on the VS Code chip. Missing entrypoint keeps the old default.
-    for uid, entry, want in (("uuid-term", "cli", "terminal"),
-                             ("uuid-code", "claude-vscode", "vscode"),
-                             ("uuid-none", None, "vscode")):
-        _write_native(uid, os.path.join(_BASE, "surf"), entrypoint=entry)
-    native.scan(chat_id=OWNER)
-    for uid, _, want in (("uuid-term", "cli", "terminal"),
-                         ("uuid-code", "claude-vscode", "vscode"),
-                         ("uuid-none", None, "vscode")):
-        assert store.get_by_claude_session_id(uid)["origin"] == want, uid
-
-
-def test_rescan_heals_native_origin_but_not_bridge():
-    cwd = os.path.join(_BASE, "heal")
-    _write_native("uuid-heal", cwd, entrypoint="cli")
-    store.upsert_native_session("uuid-heal", OWNER, "/heal", cwd, origin="vscode")
-    store.upsert_native_session("uuid-bridge", OWNER, "/heal", cwd, origin="dashboard")
-    native.scan(chat_id=OWNER)
-    assert store.get_by_claude_session_id("uuid-heal")["origin"] == "terminal"
-    # A bridge-run row keeps its surface even though its JSONL says otherwise.
-    store.upsert_native_session("uuid-bridge", OWNER, "/heal", cwd, origin="terminal")
-    assert store.get_by_claude_session_id("uuid-bridge")["origin"] == "dashboard"
-
-
-def test_scan_indexes_a_transcript_outside_base():
-    repo = os.path.realpath(tempfile.mkdtemp())
-    _repo(repo)
-    _write_native("uuid-old-out", repo)
-    native.scan(chat_id=OWNER)
-    row = store.get_by_claude_session_id("uuid-old-out")
-    assert row is not None and row["project"] == repo
-
-
-def test_scan_indexes_a_transcript_whose_folder_is_gone():
-    base = tempfile.mkdtemp()
-    cwd = os.path.join(base, "removed")   # parent exists, cwd does not
-    _write_native("uuid-gone-out", cwd)
-    native.scan(chat_id=OWNER)
-    row = store.get_by_claude_session_id("uuid-gone-out")
-    assert row is not None and row["project"] == cwd
-    assert browser.gone(row["project"]) is True
-
-
-def test_scan_skips_transcript_without_recoverable_cwd():
-    _write_native("uuid-nocwd", os.path.join(_BASE, "y"), with_cwd=False)
-    native.scan(chat_id=OWNER)
-    assert store.get_by_claude_session_id("uuid-nocwd") is None
-
-
-def test_scan_skips_internal_oneshot():
-    # Commit-message / preview one-shots persist a JSONL but must stay off the list.
-    cwd = os.path.join(_BASE, "oneshot")
-    first = native.INTERNAL_ONESHOT_TAG + "\nWrite a single git commit message..."
-    _write_native("uuid-oneshot", cwd, first_user=first)
-    outside = os.path.realpath(tempfile.mkdtemp())
-    _write_native("uuid-oneshot-out", outside, first_user=first)
-    native.scan(chat_id=OWNER)
-    assert store.get_by_claude_session_id("uuid-oneshot") is None
-    assert store.get_by_claude_session_id("uuid-oneshot-out") is None
-
-
-def test_scan_skips_legacy_untagged_oneshot():
-    # Pre-tag one-shots persist untagged on disk; scan must still skip them by
-    # prompt signature so cleaned-up rows don't resurface on the next rescan.
-    cwd = os.path.join(_BASE, "legacy")
-    first = "You are configuring a one-click 'preview' button for this project."
-    _write_native("uuid-legacy", cwd, first_user=first)
-    native.scan(chat_id=OWNER)
-    assert store.get_by_claude_session_id("uuid-legacy") is None
-
-
-def test_scan_is_idempotent():
-    cwd = os.path.join(_BASE, "idem")
-    _write_native("uuid-idem", cwd)
-    native.scan(chat_id=OWNER)
-    native.scan(chat_id=OWNER)
-    rows = [r for r in store.list_sessions_all(OWNER)
-            if r["claude_session_id"] == "uuid-idem"]
-    assert len(rows) == 1
-
-
-def test_scan_returns_count_of_indexed():
-    n = native.scan(chat_id=OWNER)
-    assert isinstance(n, int) and n >= 1
-
-
-def test_a_live_session_outside_base_is_titled_from_its_first_prompt():
-    # Started in ~: the disk scan never titles it, so it listed as "untitled session"
-    # here and on every machine that lists this one's chats (bridge/node_mirror.py).
-    outside = tempfile.mkdtemp()
-    _write_registry("uuid-live-titled", outside)
-    _write_native("uuid-live-titled", outside, first_user="check this meeting with circleback")
-    native.scan(chat_id=OWNER)
-    row = store.get_by_claude_session_id("uuid-live-titled")
-    assert row["title"] == "check this meeting with circleback"
 
 
 def test_an_untitled_outside_session_is_titled_once_it_stops_running():
@@ -295,33 +198,32 @@ def _repo(path):
     return run
 
 
-def test_an_outside_worktree_session_lists_under_its_repo():
-    # Orca puts each task in a worktree of its own folder: the repo is the project.
+def test_a_worktree_or_subfolder_session_lists_under_its_repo():
+    """A worktree is a branch of a project, not a project: the row keeps the worktree as
+    its cwd but groups under the repo it was added from, under base or outside it (Orca
+    puts each task in a worktree of its own folder). Rows stored before this, labelled
+    with their folder, heal on the next scan."""
+    repo = os.path.join(_BASE, "folded")
+    wt = os.path.join(_BASE, ".worktrees", "folded", "side")
+    _repo(repo)("worktree", "add", "-q", "-b", "side", wt)
+    _write_native("uuid-in-worktree", wt, first_user="work the branch")
     top = os.path.realpath(tempfile.mkdtemp())
-    repo, wt = os.path.join(top, "Work", "Khadang"), os.path.join(top, "orca", "Khadang", "call-booking")
-    _repo(repo)("worktree", "add", "-q", "-b", "call", wt)
-    _write_registry("uuid-outside-wt", wt)
-    native.scan(chat_id=OWNER)
-    row = store.get_by_claude_session_id("uuid-outside-wt")
-    assert row["project"] == repo and row["cwd"] == wt
-
-
-def test_an_outside_session_in_a_subfolder_lists_under_the_repo():
-    repo = os.path.realpath(os.path.join(tempfile.mkdtemp(), "segmentation"))
-    _repo(repo)
-    sub = os.path.join(repo, "notebooks")
+    orepo, owt = os.path.join(top, "Work", "Khadang"), os.path.join(top, "orca", "Khadang", "call-booking")
+    _repo(orepo)("worktree", "add", "-q", "-b", "call", owt)
+    _write_registry("uuid-outside-wt", owt)
+    seg = os.path.join(top, "segmentation")
+    _repo(seg)
+    sub = os.path.join(seg, "notebooks")
     os.makedirs(sub)
     _write_registry("uuid-outside-sub", sub)
-    native.scan(chat_id=OWNER)
-    assert store.get_by_claude_session_id("uuid-outside-sub")["project"] == repo
-
-
-def test_stored_outside_rows_move_to_their_repo_without_running():
-    # Rows indexed before this, labelled with their folder, heal on the next scan.
-    top = os.path.realpath(tempfile.mkdtemp())
-    repo, wt = os.path.join(top, "ranker"), os.path.join(top, "ws", "investigation")
-    _repo(repo)("worktree", "add", "-q", "-b", "inv", wt)
-    row = store.upsert_native_session("uuid-old-outside", OWNER, wt, wt, origin="terminal")
+    ranker, inv = os.path.join(top, "ranker"), os.path.join(top, "ws", "investigation")
+    _repo(ranker)("worktree", "add", "-q", "-b", "inv", inv)
+    store.upsert_native_session("uuid-old-outside", OWNER, inv, inv, origin="terminal")
     native._healed = False
     native.scan(chat_id=OWNER)
-    assert store.get_by_claude_session_id("uuid-old-outside")["project"] == repo, row
+    row = store.get_by_claude_session_id("uuid-in-worktree")
+    assert row["project"] == "/folded" and row["cwd"] == wt, row["project"]
+    row = store.get_by_claude_session_id("uuid-outside-wt")
+    assert row["project"] == orepo and row["cwd"] == owt
+    assert store.get_by_claude_session_id("uuid-outside-sub")["project"] == seg
+    assert store.get_by_claude_session_id("uuid-old-outside")["project"] == ranker

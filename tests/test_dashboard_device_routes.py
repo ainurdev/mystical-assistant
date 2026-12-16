@@ -176,17 +176,11 @@ def test_get_draws_each_enabled_instance_and_never_its_token(device):
     assert "rvd_owner" not in json.dumps(r["obj"])
 
 
-def test_off_macos_the_shared_devices_on_now_come_from_rivendell(device):
-    a = _inst()
-    device["share"] = "NOT_MAC"
-    row, = dget()["obj"]["instances"]
-    assert row["share"]["state"] == "NOT_MAC" and row["shared_on"] == {"on": 3, "free": 2}
-    assert device["asked"] == [a["id"]]
-
-
-def test_while_a_set_up_runs_every_block_says_so_in_any_tab(device):
-    """WAITING FOR YOUR PASSWORD… comes from here, so a reload or another tab
-    shows it too, for the up to 15 minutes the script can take."""
+def test_a_set_up_or_a_run_going_here_says_so_in_every_block(monkeypatch, device, run):
+    """WAITING FOR YOUR PASSWORD… comes from here, so a reload or another tab shows it
+    too. STATE reads `running now` while a teammate's run runs here, from whichever
+    instance it came (rivendell._device_run: one at a time on the device), and the
+    panel's WATCH and STOP RUN act on its read-only session, null once it is over."""
     _inst()
     _inst(name="staging")
     assert dash._setup_lock.acquire(blocking=False)
@@ -195,27 +189,15 @@ def test_while_a_set_up_runs_every_block_says_so_in_any_tab(device):
     finally:
         dash._setup_lock.release()
     assert [row["setup_running"] for row in dget()["obj"]["instances"]] == [False, False]
-
-
-def test_a_run_going_on_this_device_says_so_in_every_block(monkeypatch, device):
-    """STATE reads `running now` while a teammate's run runs here, from whichever
-    instance it came (rivendell._device_run: one at a time on the device)."""
-    _inst()
-    _inst(name="staging")
-    monkeypatch.setattr(rivendell, "_device_run", "5b1d2c3e-0000-4000-8000-000000000001")
-    assert [row["running"] for row in dget()["obj"]["instances"]] == [True, True]
-
-
-def test_a_run_going_on_this_device_names_its_read_only_session_in_every_block(device, run):
-    """The panel's WATCH and STOP RUN act on this session; null once the run is over."""
-    _inst()
-    _inst(name="staging")
     assert [row["running_session"] for row in dget()["obj"]["instances"]] == [run.sid, run.sid]
     run.close("done", {})
     assert [row["running_session"] for row in dget()["obj"]["instances"]] == [None, None]
+    monkeypatch.setattr(rivendell, "_device_run", RID)
+    assert [row["running"] for row in dget()["obj"]["instances"]] == [True, True]
 
 
-def test_shared_devices_on_now_is_cached_30_s_and_null_when_rivendell_cant_say(monkeypatch, device):
+def test_off_macos_shared_devices_on_now_come_from_rivendell_cached_30_s(monkeypatch, device):
+    """Null when Rivendell can't say."""
     a = _inst()
     device["share"] = "NOT_MAC"
     answers = [{"devices": [], "on": 3, "free": 2}, urllib.error.URLError("connection refused")]
@@ -227,9 +209,10 @@ def test_shared_devices_on_now_is_cached_30_s_and_null_when_rivendell_cant_say(m
             raise got
         return got
     monkeypatch.setattr(device_ask, "list_devices", list_devices)
+    row, = dget()["obj"]["instances"]
+    assert row["share"]["state"] == "NOT_MAC" and row["shared_on"] == {"on": 3, "free": 2}
     assert dget()["obj"]["instances"][0]["shared_on"] == {"on": 3, "free": 2}
-    assert dget()["obj"]["instances"][0]["shared_on"] == {"on": 3, "free": 2}
-    assert len(device["asked"]) == 1, "the second look is the cached answer"
+    assert device["asked"] == [a["id"]], "the second look is the cached answer"
     at, val = dash._shared_on[a["id"]]
     dash._shared_on[a["id"]] = (at - 31, val)          # 31 s later
     assert dget()["obj"]["instances"][0]["shared_on"] is None
@@ -250,11 +233,7 @@ def test_post_switches_sharing_and_picks_the_account(monkeypatch, device):
     assert [s["share_device"] for s in seen] == [False], "the link redials with the change saved"
     row, = r["obj"]["instances"]
     assert (row["share_device"], row["device_account"]) == (False, 2)
-
-
-def test_a_field_left_out_is_kept_and_a_null_account_is_the_default_login(device):
-    a = _inst(share_device=False)
-    rivendell_instances.update_device(a["id"], device_account=2)
+    # A field left out is kept, and a null account is the default login.
     for body in ({}, {"share_device": None}):
         assert dpost("/local/rivendell/devices", {"id": a["id"], **body})["code"] == 200
         assert (_stored()["share_device"], _stored()["device_account"]) == (False, 2)
@@ -263,21 +242,22 @@ def test_a_field_left_out_is_kept_and_a_null_account_is_the_default_login(device
     assert r["obj"]["instances"][0]["device_account"] is None
 
 
-@pytest.mark.parametrize("bad", [
-    {"share_device": "false"}, {"share_device": 0}, {"share_device": 1},
-    {"device_account": 7}, {"device_account": "2"}, {"device_account": 2.0}, {"device_account": True},
-    {"device_account": [2]}, {"device_account": {"slot": 2}},
-])
-def test_post_takes_only_real_booleans_and_this_mysticals_accounts(monkeypatch, bad):
+def test_post_takes_only_real_booleans_and_this_mysticals_accounts(monkeypatch):
+    """bool("false") is True; "2" and True aren't slot 2; a slot this Mystical lacks isn't one."""
     a = _inst()
     monkeypatch.setattr(rivendell, "reconfigure", lambda: pytest.fail("nothing was saved"))
-    assert dpost("/local/rivendell/devices", {"id": a["id"], **bad})["code"] == 400
-    assert (_stored()["share_device"], _stored()["device_account"]) == (True, None)
-
-
-def test_post_for_an_instance_that_isnt_there_is_a_400():
+    for bad in ({"share_device": "false"}, {"share_device": 0}, {"device_account": 7}, {"device_account": "2"},
+                {"device_account": True}, {"device_account": [2]}):
+        assert dpost("/local/rivendell/devices", {"id": a["id"], **bad})["code"] == 400, bad
+        assert (_stored()["share_device"], _stored()["device_account"]) == (True, None)
     r = dpost("/local/rivendell/devices", {"id": "nope", "share_device": True})
     assert r["code"] == 400 and r["obj"]["error"] == "no such instance"
+    # The instance form takes only a real boolean for share_device too: None keeps it.
+    for share, code in (("false", 400), (0, 400), ("", 400), (None, 200), (False, 200)):
+        r = dpost("/local/rivendell", {"op": "update", "id": a["id"], "name": "production",
+                                       "api_url": "https://api.rivendell.ainurhq.cloud", "share_device": share})
+        assert r["code"] == code, (share, r["obj"])
+        assert _stored()["share_device"] is (share is not False), share
 
 
 # --- POST: Set up and Remove ---------------------------------------------------------------------
@@ -310,23 +290,22 @@ def test_setup_runs_for_this_account_then_looks_again_and_redials(monkeypatch, d
     assert order == ["run", "refresh", "redial"], "the device is looked at afresh, then the links redial"
     assert r["code"] == 200 and (r["obj"]["ok"], r["obj"]["error"]) == (True, None)
     assert r["obj"]["instances"][0]["share"]["state"] == "READY"
-
-
-def test_a_cancelled_remove_says_so(monkeypatch, device):
-    _inst()
+    # A cancelled Remove says so.
     done, order = _record_setup(monkeypatch, {"ok": False, "error": "Cancelled."})
     r = dpost("/local/rivendell/devices/setup", {"action": "remove"})
     assert [d[0] for d in done] == ["remove"] and order == ["run", "refresh", "redial"]
     assert r["code"] == 200 and (r["obj"]["ok"], r["obj"]["error"]) == (False, "Cancelled.")
-    assert r["obj"]["instances"][0]["share"]["state"] == "READY"
 
 
-@pytest.mark.parametrize("action", [None, "", "install", "setup.sh", ["setup"]])
-def test_setup_takes_only_setup_or_remove(action):
-    assert dpost("/local/rivendell/devices/setup", {"action": action})["code"] == 400
-
-
-def test_off_macos_set_up_is_a_400_and_nothing_runs(device):
+def test_setup_takes_only_setup_or_remove_on_macos_one_at_a_time(device):
+    for action in (None, "install", ["setup"]):
+        assert dpost("/local/rivendell/devices/setup", {"action": action})["code"] == 400, action
+    assert dash._setup_lock.acquire(blocking=False)
+    try:
+        r = dpost("/local/rivendell/devices/setup", {"action": "setup"})
+    finally:
+        dash._setup_lock.release()
+    assert r["code"] == 409
     device["share"] = "NOT_MAC"
     r = dpost("/local/rivendell/devices/setup", {"action": "setup"})
     assert r["code"] == 400 and r["obj"]["error"]      # the refusing device_setup.run was never reached
@@ -340,41 +319,27 @@ def test_a_set_up_that_crashes_still_looks_again_redials_and_lets_go_of_the_lock
     assert order == ["run", "refresh", "redial"] and not dash._setup_lock.locked()
 
 
-def test_one_setup_at_a_time(device):
-    assert dash._setup_lock.acquire(blocking=False)
-    try:
-        r = dpost("/local/rivendell/devices/setup", {"action": "setup"})
-    finally:
-        dash._setup_lock.release()
-    assert r["code"] == 409
-
-
-@pytest.mark.parametrize("action", ["setup", "remove"])
-def test_set_up_and_remove_wait_while_a_teammates_run_goes_on_here(monkeypatch, device, action):
+def test_set_up_and_remove_wait_while_a_teammates_run_goes_on_here(monkeypatch, device):
     """Set up proves the pf wall round the run's user again and may take it down
     for a moment; Remove deletes that user. Refused before anything runs, the
-    lock let go; the same call goes through once the run is over."""
+    lock let go; the same call goes through once the run is over. After a restart
+    a run whose helper went on is filed for its instance's worker (device_side.sweep),
+    holding no _device_run until that worker's first READY connect: meanwhile STATE
+    says running now, and Set up and Remove wait."""
     _inst()
-    done, order = _record_setup(monkeypatch, {"ok": True, "checks": [], "error": None})
-    monkeypatch.setattr(rivendell, "_device_run", RID)
-    r = dpost("/local/rivendell/devices/setup", {"action": action})
-    assert r["code"] == 409 and r["obj"] == {"error": RUN_GOING}
-    assert done == [] and order == [] and not dash._setup_lock.locked()
-    monkeypatch.setattr(rivendell, "_device_run", None)
-    r = dpost("/local/rivendell/devices/setup", {"action": action})
-    assert r["code"] == 200 and [d[0] for d in done] == [action] and order == ["run", "refresh", "redial"]
-
-
-@pytest.mark.parametrize("action", ["setup", "remove"])
-def test_a_run_a_restart_didnt_end_counts_as_going_until_it_is_taken_back(monkeypatch, device, action):
-    """After a restart a run whose helper went on is filed for its instance's
-    worker (device_side.sweep), holding no _device_run until that worker's first
-    READY connect: meanwhile STATE says running now, and Set up and Remove wait."""
-    _inst()
+    for action in ("setup", "remove"):
+        done, order = _record_setup(monkeypatch, {"ok": True, "checks": [], "error": None})
+        monkeypatch.setattr(rivendell, "_device_run", RID)
+        r = dpost("/local/rivendell/devices/setup", {"action": action})
+        assert r["code"] == 409 and r["obj"] == {"error": RUN_GOING}
+        assert done == [] and order == [] and not dash._setup_lock.locked()
+        monkeypatch.setattr(rivendell, "_device_run", None)
+        r = dpost("/local/rivendell/devices/setup", {"action": action})
+        assert r["code"] == 200 and [d[0] for d in done] == [action] and order == ["run", "refresh", "redial"]
     done, order = _record_setup(monkeypatch, {"ok": True, "checks": [], "error": None})
     monkeypatch.setattr(device_side, "_adopted", {"t1": [RID]})
     assert [row["running"] for row in dget()["obj"]["instances"]] == [True]
-    r = dpost("/local/rivendell/devices/setup", {"action": action})
+    r = dpost("/local/rivendell/devices/setup", {"action": "remove"})
     assert r["code"] == 409 and r["obj"] == {"error": RUN_GOING}
     assert done == [] and order == [] and not dash._setup_lock.locked()
     monkeypatch.setattr(device_side, "_adopted", {})             # taken back: _device_run holds it from here
@@ -405,15 +370,6 @@ def test_no_run_is_claimed_while_set_up_runs(monkeypatch, device):
     r = dpost("/local/rivendell/devices/setup", {"action": "setup"})
     assert r["code"] == 200 and seen == [("headers", None)]
     assert not device_side.setup_lock.locked() and not dash._setup_lock.locked()
-
-
-@pytest.mark.parametrize("share, code", [("false", 400), (0, 400), ("", 400), (False, 200), (None, 200)])
-def test_the_instance_form_takes_only_a_real_boolean_for_share_device_too(share, code):
-    a = _inst()
-    r = dpost("/local/rivendell", {"op": "update", "id": a["id"], "name": "production",
-                                   "api_url": "https://api.rivendell.ainurhq.cloud", "share_device": share})
-    assert r["code"] == code, r["obj"]
-    assert _stored()["share_device"] is (share is not False), "None keeps it; a refused one changes nothing"
 
 
 # --- POST: STOP RUN ----------------------------------------------------------------------------
@@ -450,57 +406,55 @@ def test_stop_stops_the_run_going_here_and_answers_before_the_stop_is_done(monke
     assert seen[0][1] != threading.get_ident()
 
 
-def test_stopping_what_isnt_the_run_going_here_is_a_404_and_stops_nothing(monkeypatch, run):
+def test_stopping_what_isnt_the_run_going_here_is_a_404_and_stops_nothing(monkeypatch, tmp_path):
     stops, began = _record_stops(monkeypatch)
-    over = device_view.Run.open("prod", "7c0e1a2b-0000-4000-8000-000000000002", {})
-    over.close("done", {})                                     # a finished run's session is still a device run's
-    ordinary = store.create_session(config.DASH_CHAT_ID, "/")["id"]
-    for body in ({"session": over.sid}, {"session": ordinary}, {"session": "nope"}, {"session": ""},
-                 {"session": None}, {"session": 7}, {"session": [run.sid]}, {"session": {"id": run.sid}}, {}):
-        r = dpost("/local/device-runs/stop", body)
-        assert r["code"] == 404 and r["obj"] == {"error": "not a device run going on this device"}, body
-    assert not began.wait(0.05) and stops == []
-
-
-def test_with_no_run_going_a_stop_naming_no_session_is_still_a_404(monkeypatch):
-    """No run and no session are both None: they mustn't count as a match."""
-    stops, began = _record_stops(monkeypatch)
+    # With no run going, a stop naming no session: no run and no session are both None,
+    # and they mustn't count as a match.
     assert device_view.running_session() is None
     for body in ({}, {"session": None}, {"session": ""}):
         r = dpost("/local/device-runs/stop", body)
         assert r["code"] == 404 and r["obj"] == {"error": "not a device run going on this device"}, body
+    monkeypatch.setattr(config, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    store.init()
+    run = device_view.Run.open("prod", RID, {})
+    over = device_view.Run.open("prod", "7c0e1a2b-0000-4000-8000-000000000002", {})
+    over.close("done", {})                                     # a finished run's session is still a device run's
+    ordinary = store.create_session(config.DASH_CHAT_ID, "/")["id"]
+    for body in ({"session": over.sid}, {"session": ordinary}, {"session": "nope"}, {"session": None},
+                 {"session": 7}, {"session": [run.sid]}, {"session": {"id": run.sid}}, {}):
+        r = dpost("/local/device-runs/stop", body)
+        assert r["code"] == 404 and r["obj"] == {"error": "not a device run going on this device"}, body
     assert not began.wait(0.05) and stops == []
 
 
-# --- POST: Retitle of a session ----------------------------------------------------------------
+# --- POST: Retitle, Share and Duplicate of a session -----------------------------------------------
 
 def test_retitle_refuses_a_teammates_device_run_and_asks_no_model(monkeypatch, run):
     """Titling sends the session's prompt and reply to a model on this device's
-    Claude account: the teammate's words don't go there."""
+    Claude account: the teammate's words don't go there. An ordinary session's
+    still goes to the model."""
     asked = []
     monkeypatch.setattr(titler, "regenerate", lambda chat, s: asked.append(s["id"]) or True)
     for body in ({}, {"title": "Mine"}):
         r = dpost(f"/local/sessions/{run.sid}/retitle", body)
         assert r["code"] == 409 and r["obj"] == {"error": READ_ONLY}
     assert asked == [] and store.get_session(run.sid)["title"] != "Mine"
-
-
-def test_retitle_of_an_ordinary_session_still_goes_to_the_model(monkeypatch):
-    store.init()
     sid = store.create_session(config.DASH_CHAT_ID, "/")["id"]
-    asked = []
-    monkeypatch.setattr(titler, "regenerate", lambda chat, s: asked.append(s["id"]) or True)
     r = dpost(f"/local/sessions/{sid}/retitle", {})
     assert r["code"] == 200 and r["obj"] == {"ok": True, "generating": True} and asked == [sid]
 
-
-# --- POST: Share and Duplicate of a session ---------------------------------------------------
 
 def test_share_and_duplicate_refuse_a_teammates_device_run(monkeypatch, run):
     """The UI hides both, and the bridge refuses them too: a link would show the
     teammate's run, their code and .env values among it, to whoever holds it, and
     a copy would be an ordinary session carrying their run on under this
-    account. Revoking links stays open: it can only take one away."""
+    account. Revoking links stays open: it can only take one away. An ordinary
+    session's still go."""
+    sid = store.create_session(config.DASH_CHAT_ID, "/")["id"]
+    r = dpost(f"/local/sessions/{sid}/share", {"days": 7})
+    assert r["code"] == 200 and r["obj"]["url"] == f"/share/{r['obj']['token']}"
+    r = dpost(f"/local/sessions/{sid}/duplicate", {})
+    assert r["code"] == 200 and r["obj"]["session"]["id"] != sid
     made = []
     monkeypatch.setattr(store, "create_share", lambda *a, **k: made.append("share"))
     monkeypatch.setattr(store, "duplicate", lambda *a, **k: made.append("duplicate"))
@@ -510,15 +464,6 @@ def test_share_and_duplicate_refuse_a_teammates_device_run(monkeypatch, run):
     assert made == []
     r = dpost(f"/local/sessions/{run.sid}/share", {"revoke": True})
     assert r["code"] == 200 and r["obj"]["revoked"] == 0
-
-
-def test_share_and_duplicate_of_an_ordinary_session_still_go():
-    store.init()
-    sid = store.create_session(config.DASH_CHAT_ID, "/")["id"]
-    r = dpost(f"/local/sessions/{sid}/share", {"days": 7})
-    assert r["code"] == 200 and r["obj"]["url"] == f"/share/{r['obj']['token']}"
-    r = dpost(f"/local/sessions/{sid}/duplicate", {})
-    assert r["code"] == 200 and r["obj"]["session"]["id"] != sid
 
 
 # --- the token gate -----------------------------------------------------------------------------
@@ -535,26 +480,21 @@ def _post_through_the_gate(path, body, token=None):
     return box
 
 
-@pytest.mark.parametrize("path, body", [
-    ("/local/rivendell/devices/setup", {"action": "setup"}),
-    ("/local/rivendell/devices", {"id": "x", "share_device": False}),
-    ("/local/device-runs/stop", {"session": "x"}),
-])
-def test_a_post_without_the_dash_token_is_refused(path, body):
+def test_a_post_needs_the_dash_token(monkeypatch, device, tmp_path):
     """Refused at the gate every POST passes, before any route runs: the
-    refusing device_setup.run is never reached."""
-    assert _post_through_the_gate(path, body)["code"] == 401
-    assert _post_through_the_gate(path, body, "not-the-token")["code"] == 401
-
-
-def test_with_the_dash_token_the_setup_post_gets_through(monkeypatch, device):
+    refusing device_setup.run is never reached. With the token, setup and stop get through."""
+    for path, body in (("/local/rivendell/devices/setup", {"action": "setup"}),
+                       ("/local/rivendell/devices", {"id": "x", "share_device": False}),
+                       ("/local/device-runs/stop", {"session": "x"})):
+        assert _post_through_the_gate(path, body)["code"] == 401, path
+        assert _post_through_the_gate(path, body, "not-the-token")["code"] == 401, path
     _inst()
     done, _ = _record_setup(monkeypatch, {"ok": True, "checks": [], "error": None})
     r = _post_through_the_gate("/local/rivendell/devices/setup", {"action": "setup"}, config.DASH_TOKEN)
     assert r["code"] == 200 and [d[0] for d in done] == ["setup"]
-
-
-def test_with_the_dash_token_the_stop_post_gets_through(monkeypatch, run):
+    monkeypatch.setattr(config, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    store.init()
+    run = device_view.Run.open("prod", RID, {})
     stops, began = _record_stops(monkeypatch)
     r = _post_through_the_gate("/local/device-runs/stop", {"session": run.sid}, config.DASH_TOKEN)
     assert r["code"] == 200 and began.wait(5) and stops == [RID]

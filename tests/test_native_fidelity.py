@@ -32,67 +32,32 @@ def _turn(records):
     return tj.parse_jsonl(_write(records))["turns"][0]
 
 
-def test_cost_recovered_from_usage_tokens():
-    t = _turn([
-        {"type": "user", "cwd": "/x", "uuid": "u",
-         "message": {"role": "user", "content": "hi"}},
-        {"type": "assistant", "uuid": "a",
-         "message": {"role": "assistant", "model": "claude-opus-4-20260101",
-                     "usage": {"input_tokens": 1000, "output_tokens": 500,
-                               "cache_creation_input_tokens": 0,
-                               "cache_read_input_tokens": 0},
-                     "content": [{"type": "text", "text": "ok"}]}},
-    ])
+def _pair(model, usage=None, at=None):
+    """One user prompt and the assistant's answer on `model`, with `usage` and timestamps (start, end)."""
+    user = {"type": "user", "cwd": "/x", "uuid": "u", "message": {"role": "user", "content": "hi"}}
+    msg = {"role": "assistant", "model": model, "content": [{"type": "text", "text": "ok"}]}
+    if usage:
+        msg["usage"] = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0,
+                        "cache_read_input_tokens": 0, **usage}
+    reply = {"type": "assistant", "uuid": "a", "message": msg}
+    if at:
+        user["timestamp"], reply["timestamp"] = at
+    return _turn([user, reply])
+
+
+def test_cost_is_recovered_from_usage_tokens_cache_included():
     # opus list price 15/Mtok in, 75/Mtok out -> (1000*15 + 500*75)/1e6 = 0.0525
+    t = _pair("claude-opus-4-20260101", {"input_tokens": 1000, "output_tokens": 500})
     assert abs(t["cost"] - 0.0525) < 1e-9
-
-
-def test_model_normalized_to_family():
-    t = _turn([
-        {"type": "user", "cwd": "/x", "uuid": "u",
-         "message": {"role": "user", "content": "hi"}},
-        {"type": "assistant", "uuid": "a",
-         "message": {"role": "assistant", "model": "claude-sonnet-4-6-20260101",
-                     "content": [{"type": "text", "text": "ok"}]}},
-    ])
-    assert t["model"] == "sonnet"
-
-
-def test_elapsed_from_timestamps():
-    t = _turn([
-        {"type": "user", "cwd": "/x", "uuid": "u", "timestamp": "2026-01-01T00:00:00Z",
-         "message": {"role": "user", "content": "hi"}},
-        {"type": "assistant", "uuid": "a", "timestamp": "2026-01-01T00:00:12Z",
-         "message": {"role": "assistant", "model": "claude-haiku",
-                     "content": [{"type": "text", "text": "ok"}]}},
-    ])
-    assert t["elapsed"] == 12
-
-
-def test_no_usage_leaves_cost_none():
-    t = _turn([
-        {"type": "user", "cwd": "/x", "uuid": "u",
-         "message": {"role": "user", "content": "hi"}},
-        {"type": "assistant", "uuid": "a",
-         "message": {"role": "assistant", "model": "claude-opus",
-                     "content": [{"type": "text", "text": "ok"}]}},
-    ])
-    assert t["cost"] is None
-
-
-def test_cache_tokens_included_in_cost():
-    t = _turn([
-        {"type": "user", "cwd": "/x", "uuid": "u",
-         "message": {"role": "user", "content": "hi"}},
-        {"type": "assistant", "uuid": "a",
-         "message": {"role": "assistant", "model": "claude-sonnet-4",
-                     "usage": {"input_tokens": 0, "output_tokens": 0,
-                               "cache_creation_input_tokens": 1_000_000,
-                               "cache_read_input_tokens": 1_000_000},
-                     "content": [{"type": "text", "text": "ok"}]}},
-    ])
     # sonnet cache_write 3.75/Mtok + cache_read 0.30/Mtok = 4.05 for 1M each
+    t = _pair("claude-sonnet-4", {"cache_creation_input_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000})
     assert abs(t["cost"] - 4.05) < 1e-6
+    assert _pair("claude-opus")["cost"] is None                   # no usage: no cost
+
+
+def test_model_is_normalized_to_its_family_and_elapsed_read_from_timestamps():
+    assert _pair("claude-sonnet-4-6-20260101")["model"] == "sonnet"
+    assert _pair("claude-haiku", at=("2026-01-01T00:00:00Z", "2026-01-01T00:00:12Z"))["elapsed"] == 12
 
 
 if __name__ == "__main__":
