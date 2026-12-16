@@ -34,71 +34,31 @@ def _tray_entry_in_tmp(monkeypatch, tmp_path):
                         str(tmp_path / "autostart/mystical-tray.desktop"))
 
 
-def test_win_path_converts_wsl_mounts():
+def test_script_boots_wsl_waits_for_the_port_and_opens_a_window_when_asked(monkeypatch):
+    # _win_path converts WSL mounts.
     assert startup._win_path("/mnt/c/Program Files/Google/chrome.exe") == \
         r"C:\Program Files\Google\chrome.exe"
     # A drive other than C, and a path that is not a mount at all.
     assert startup._win_path("/mnt/d/tools/x.exe") == r"D:\tools\x.exe"
     assert startup._win_path("/usr/bin/curl") == "/usr/bin/curl"
 
-
-def test_script_is_crlf_so_cmd_can_parse_the_if_block():
-    # cmd.exe mis-parses a multi-line `if (...)` block written with bare LFs.
-    text = startup._script(True)
-    assert "\r\n" in text
-    assert "\n" not in text.replace("\r\n", "")
-
-
-def test_script_opens_a_window_only_when_asked(monkeypatch):
-    # a browser of the test's own: the real lookup finds one only on a WSL box that has Chrome
-    monkeypatch.setattr(startup, "_browser", lambda: "/mnt/c/x/chrome.exe")
-    assert "--app=" in startup._script(True)
-    assert "--app=" not in startup._script(False)
-    # Either way it still has to boot WSL and wait for the port.
-    for text in (startup._script(True), startup._script(False)):
-        assert "wsl.exe" in text
-        assert "curl -sf" in text
-
-
-def test_script_waits_rather_than_sleeping():
-    """A fixed sleep races WSL boot; the loop is the whole point of the file.
-    Quarter-second polls, so the window opens the moment the port answers."""
-    text = startup._script(True)
-    assert "for i in $(seq 1 240)" in text
-    assert "sleep 0.25" in text
-    # Captured, not tested in place: the tray's `start` line runs in between.
-    assert 'set "UP=%errorlevel%"' in text and 'if not "%UP%"=="0" (' in text
-
-
-def test_script_takes_an_explicit_profile_over_the_guess(monkeypatch):
     monkeypatch.setattr(startup, "_browser",
                         lambda: "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe")
     monkeypatch.setattr(startup, "_profile", lambda *_: "Profile 2")
+    text = startup._script(True)
+    # cmd.exe mis-parses a multi-line `if (...)` block written with bare LFs.
+    assert "\r\n" in text and "\n" not in text.replace("\r\n", "")
+    assert "--app=" in text and "--app=" not in startup._script(False)
+    # Either way it still has to boot WSL and wait for the port: a fixed sleep
+    # races WSL boot; quarter-second polls open the window the moment it answers.
+    for t in (text, startup._script(False)):
+        assert "wsl.exe" in t and "curl -sf" in t
+    assert "for i in $(seq 1 240)" in text and "sleep 0.25" in text
+    # Captured, not tested in place: the tray's `start` line runs in between.
+    assert 'set "UP=%errorlevel%"' in text and 'if not "%UP%"=="0" (' in text
+    # An explicit profile beats the guess; no choice made, the guess decides.
     assert '--profile-directory="Profile 4"' in startup._script(True, "Profile 4")
-    # No choice made: the guess still decides, as it always has.
-    assert '--profile-directory="Profile 2"' in startup._script(True)
-
-
-def test_profiles_lists_what_the_browser_knows(tmp_path, monkeypatch):
-    """The selector needs every profile with its human name, not just the guess."""
-    win = tmp_path / "Users/me"
-    startup_dir = win / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup"
-    startup_dir.mkdir(parents=True)
-    data = win / "AppData/Local/Google/Chrome/User Data"
-    data.mkdir(parents=True)
-    (data / "Local State").write_text(
-        '{"profile":{"info_cache":{"Default":{"name":"Alice"},'
-        '"Profile 2":{"name":"Work"},"Profile 3":{}}}}')
-    monkeypatch.setattr(startup, "_startup_dir", lambda: str(startup_dir))
-    chrome = "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe"
-    assert startup._profiles(chrome) == [
-        {"dir": "Default", "name": "Alice"},
-        {"dir": "Profile 2", "name": "Work"},
-        {"dir": "Profile 3", "name": "Profile 3"},   # no name recorded: the dir stands in
-    ]
-    # No Local State at all — an empty list, never a raise.
-    monkeypatch.setattr(startup, "_startup_dir", lambda: str(tmp_path / "no/x"))
-    assert startup._profiles(chrome) == []
+    assert '--profile-directory="Profile 2"' in text
 
 
 def test_state_reports_the_profile_written_into_the_launcher(tmp_path, monkeypatch):
@@ -117,23 +77,27 @@ def test_state_reports_the_profile_written_into_the_launcher(tmp_path, monkeypat
     assert st["profile"] == "Profile 2"
     assert st["profiles"] == [{"dir": "Profile 2", "name": "Work"}]
 
+    # The window switch must read on for the .cmd the app writes, or every
+    # toggle would rewrite it forever.
+    (tmp_path / startup.CMD_NAME).write_text(f'wsl.exe ...\r\nstart "" "{_EXE_WIN}"\r\n')
+    monkeypatch.setattr(startup, "_win_app", lambda: _EXE, raising=False)
+    st = startup.state()
+    assert st["window"] is True
+    assert st["browser"] == "Mystical.exe"
 
-def test_state_reports_why_when_there_is_no_windows_side(monkeypatch):
+
+def test_state_reports_why_it_is_unsupported_and_apply_refuses(monkeypatch):
     monkeypatch.setattr(startup, "_wsl", lambda: True)   # holds off WSL too
     monkeypatch.setattr(startup, "_has_systemd", lambda: True)
-    monkeypatch.setattr(startup, "_startup_dir", lambda: None)
+    monkeypatch.setattr(startup, "_startup_dir", lambda: None)    # no Windows side
     monkeypatch.setattr(startup, "_systemctl", _fake_systemctl([]))   # else the host's own, and a Mac has none
     st = startup.state()
-    assert st["supported"] is False
-    assert st["reason"]
-    assert st["login"] is False
-
-
-def test_state_reports_why_when_there_is_no_systemd(monkeypatch):
+    assert st["supported"] is False and st["reason"] and st["login"] is False
     monkeypatch.setattr(startup, "_has_systemd", lambda: False)
     st = startup.state()
-    assert st["supported"] is False
-    assert "systemd" in st["reason"]
+    assert st["supported"] is False and "systemd" in st["reason"]
+    with pytest.raises(RuntimeError):
+        startup.apply(True, True)
 
 
 def test_several_windows_profiles_is_declined_not_guessed(monkeypatch):
@@ -143,9 +107,7 @@ def test_several_windows_profiles_is_declined_not_guessed(monkeypatch):
     ])
     monkeypatch.setattr(os.path, "isdir", lambda _p: True)
     assert startup._startup_dir() is None
-
-
-def test_shared_windows_profiles_are_not_counted_as_a_second_user(monkeypatch):
+    # Shared profiles are not counted as a second user.
     monkeypatch.setattr(startup.glob, "glob", lambda _p: [
         "/mnt/c/Users/alice/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
         "/mnt/c/Users/Public/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
@@ -153,12 +115,6 @@ def test_shared_windows_profiles_are_not_counted_as_a_second_user(monkeypatch):
     ])
     monkeypatch.setattr(os.path, "isdir", lambda _p: True)
     assert startup._startup_dir().startswith("/mnt/c/Users/alice/")
-
-
-def test_apply_refuses_when_unsupported(monkeypatch):
-    monkeypatch.setattr(startup, "_has_systemd", lambda: False)
-    with pytest.raises(RuntimeError):
-        startup.apply(True, True)
 
 
 def test_turning_login_off_never_stops_the_running_bridge(monkeypatch, tmp_path):
@@ -200,14 +156,11 @@ def test_unit_pins_a_path_without_pyenv_shims(monkeypatch):
     assert ".pyenv/shims" not in path
     assert "/usr/bin" in path
     assert "Restart=on-failure" in text
-
-
-def test_unit_lets_the_bridge_stop_its_own_children():
-    """KillMode=mixed: a stop SIGTERMs the bridge alone, which stops its Claude
-    children after raising shutting_down; leftovers get SIGKILL once it exits.
-    The default SIGTERMed them all at once, and a child that died first read as
-    a crash."""
-    assert "KillMode=mixed" in startup._unit_text().splitlines()
+    # KillMode=mixed: a stop SIGTERMs the bridge alone, which stops its Claude
+    # children after raising shutting_down; leftovers get SIGKILL once it exits.
+    # The default SIGTERMed them all at once, and a child that died first read as
+    # a crash.
+    assert "KillMode=mixed" in text.splitlines()
 
 
 def test_profile_picks_the_one_that_has_used_the_dashboard(tmp_path, monkeypatch):
@@ -227,6 +180,15 @@ def test_profile_picks_the_one_that_has_used_the_dashboard(tmp_path, monkeypatch
     monkeypatch.setattr(startup, "_startup_dir", lambda: str(startup_dir))
     chrome = "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe"
     assert startup._profile(chrome, 8790) == "Profile 2"
+    # The selector needs every profile with its human name, not just the guess.
+    (data / "Local State").write_text(
+        '{"profile":{"info_cache":{"Default":{"name":"Alice"},'
+        '"Profile 2":{"name":"Work"},"Profile 3":{}}}}')
+    assert startup._profiles(chrome) == [
+        {"dir": "Default", "name": "Alice"},
+        {"dir": "Profile 2", "name": "Work"},
+        {"dir": "Profile 3", "name": "Profile 3"},   # no name recorded: the dir stands in
+    ]
 
     # Nothing has visited it yet — fall back to whatever Chrome last had open.
     (data / "Profile 2" / "Preferences").write_text("{}")
@@ -236,10 +198,9 @@ def test_profile_picks_the_one_that_has_used_the_dashboard(tmp_path, monkeypatch
     # No Chrome data at all: no flag, and Chrome picks as it does today.
     monkeypatch.setattr(startup, "_startup_dir", lambda: str(tmp_path / "no/AppData/x"))
     assert startup._profile(chrome, 8790) is None
+    assert startup._profiles(chrome) == []            # never a raise
 
-
-def test_profile_reads_the_linux_chrome_dir(tmp_path, monkeypatch):
-    """Same idea off WSL, where Chrome keeps its profiles under ~/.config."""
+    # Same idea off WSL, where Chrome keeps its profiles under ~/.config.
     monkeypatch.setenv("HOME", str(tmp_path))
     prof = tmp_path / ".config/google-chrome/Profile 5"
     prof.mkdir(parents=True)
@@ -250,10 +211,15 @@ def test_profile_reads_the_linux_chrome_dir(tmp_path, monkeypatch):
 
 def test_linux_gets_an_autostart_entry_instead_of_a_windows_launcher(tmp_path, monkeypatch):
     """No distro to wake here, so start-at-login is the unit plus a .desktop —
-    and a machine without /mnt/c must not be told it is unsupported."""
+    and a machine without /mnt/c must not be told it is unsupported. The tray's
+    entry follows the window switch."""
+    from bridge import config
     entry = tmp_path / "autostart/mystical-assistant.desktop"
+    tray = tmp_path / "autostart/mystical-tray.desktop"
     monkeypatch.setattr(startup, "_wsl", lambda: False)
     monkeypatch.setattr(startup, "_AUTOSTART", str(entry))
+    monkeypatch.setattr(startup, "_TRAY_AUTOSTART", str(tray))
+    monkeypatch.setattr(startup, "_REPO", "/home/u/m")
     monkeypatch.setattr(startup, "_has_systemd", lambda: True)
     monkeypatch.setattr(startup, "_browser", lambda: "/usr/bin/google-chrome")
     monkeypatch.setattr(startup, "_profile", lambda *_: "Profile 5")
@@ -264,6 +230,8 @@ def test_linux_gets_an_autostart_entry_instead_of_a_windows_launcher(tmp_path, m
 
     st = startup.apply(True, True)
     assert st["supported"] is True
+    assert (f"Exec=/usr/bin/python3 /home/u/m/linux/tray.py --port {config.DASH_PORT} "
+            '--browser /usr/bin/google-chrome --profile "Profile 5"\n') in tray.read_text()
     text = entry.read_text()
     assert "Exec=sh -c" in text and "--app=http://localhost:" in text
     assert "'--profile-directory=Profile 5'" in text
@@ -277,8 +245,11 @@ def test_linux_gets_an_autostart_entry_instead_of_a_windows_launcher(tmp_path, m
     assert "'--profile-directory=Profile 7'" in entry.read_text()
     assert st["profile"] == "Profile 7"
 
-    startup.apply(True, False)          # window off, login still on
-    assert not entry.exists()
+    startup.apply(True, False)          # window off, login still on: both entries go
+    assert not entry.exists() and not tray.exists()
+    startup.apply(True, True)
+    startup.apply(False, False)         # login off: both go too
+    assert not tray.exists() and not entry.exists()
 
 
 def _fake_systemctl(calls):
@@ -317,39 +288,20 @@ def test_script_starts_the_tray_with_the_window(monkeypatch):
     # Ahead of the bail-out: a bridge that didn't answer still gets its tray.
     assert text.index("tray.ps1") < text.index('if not "%UP%"=="0"')
     assert "tray.ps1" not in startup._script(False)
-
-
-def test_a_checkout_on_a_windows_drive_runs_the_tray_from_there(monkeypatch):
-    _wsl_box(monkeypatch)
+    # A checkout on a Windows drive runs the tray from there.
     monkeypatch.setattr(startup, "_REPO", "/mnt/d/src/mystical-assistant")
     assert r"-File D:\src\mystical-assistant\windows\tray.ps1" in startup._script(True)
 
-
-def test_linux_tray_entry_follows_the_window_switch(tmp_path, monkeypatch):
-    from bridge import config
-    entry = tmp_path / "autostart/mystical-assistant.desktop"
-    tray = tmp_path / "autostart/mystical-tray.desktop"
-    monkeypatch.setattr(startup, "_wsl", lambda: False)
-    monkeypatch.setattr(startup, "_AUTOSTART", str(entry))
-    monkeypatch.setattr(startup, "_TRAY_AUTOSTART", str(tray))
-    monkeypatch.setattr(startup, "_REPO", "/home/u/m")
-    monkeypatch.setattr(startup, "_has_systemd", lambda: True)
-    monkeypatch.setattr(startup, "_browser", lambda: "/usr/bin/google-chrome")
-    monkeypatch.setattr(startup, "_profile", lambda *_: "Profile 5")
-    monkeypatch.setattr(startup, "_profiles", lambda _b: [])
-    monkeypatch.setattr(startup, "_unit_text", lambda: "[Unit]\n")
-    monkeypatch.setattr(startup, "_systemctl", _fake_systemctl([]))
-    monkeypatch.setattr(startup.subprocess, "run", lambda *a, **k: None)
-    monkeypatch.setattr(startup, "_UNIT_DIR", str(tmp_path / "systemd"))
-
-    startup.apply(True, True)
-    assert (f"Exec=/usr/bin/python3 /home/u/m/linux/tray.py --port {config.DASH_PORT} "
-            '--browser /usr/bin/google-chrome --profile "Profile 5"\n') in tray.read_text()
-    startup.apply(True, False)                    # window off: both entries go
-    assert not tray.exists() and not entry.exists()
-    startup.apply(True, True)
-    startup.apply(False, False)                   # login off: both go too
-    assert not tray.exists() and not entry.exists()
+    # Once `mystical app` has built the app, it is the window and the tray:
+    # neither the PowerShell tray nor the browser window is started beside it.
+    monkeypatch.setattr(startup, "_win_app", lambda: _EXE)
+    text = startup._script(True)
+    assert f'start "" "{_EXE_WIN}"' in text
+    assert "tray.ps1" not in text and "--app=" not in text
+    # Ahead of the bail-out, like the tray: the app has its own placeholder.
+    assert text.index("Mystical.exe") < text.index('if not "%UP%"=="0"')
+    off = startup._script(False)
+    assert "Mystical.exe" not in off and "tray.ps1" not in off and "--app=" not in off
 
 
 def test_launch_tray_on_wsl_runs_windows_powershell_from_a_windows_dir(tmp_path, monkeypatch):
@@ -365,10 +317,13 @@ def test_launch_tray_on_wsl_runs_windows_powershell_from_a_windows_dir(tmp_path,
     assert seen["argv"][0] == str(ps) and "-File" in seen["argv"]
     assert seen["cwd"] == str(tmp_path) and seen["start_new_session"] is True
 
+    # `mystical app open`: the exe, through Start-Process — cmd's `start` run
+    # from WSL waits for its GUI child.
+    monkeypatch.setattr(startup, "_win_app", lambda: _EXE)
+    startup.launch_tray()
+    assert seen["argv"][0] == str(ps) and "-File" not in seen["argv"]
+    assert "Start-Process" in seen["argv"][-1] and _EXE_WIN in seen["argv"][-1]
 
-def test_launch_tray_on_wsl_says_when_there_is_no_powershell(tmp_path, monkeypatch):
-    _wsl_box(monkeypatch)
-    monkeypatch.setattr(startup, "_wsl", lambda: True)
     monkeypatch.setattr(startup, "_POWERSHELL", str(tmp_path / "nope.exe"))
     with pytest.raises(RuntimeError, match="PowerShell"):
         startup.launch_tray()
@@ -398,54 +353,6 @@ def test_launch_tray_on_linux_checks_the_bindings_first(monkeypatch):
 # --- Windows (WSL): Mystical.exe takes over from the tray ----------------------
 _EXE = "/mnt/c/Users/u/AppData/Local/Programs/Mystical/Mystical.exe"
 _EXE_WIN = r"C:\Users\u\AppData\Local\Programs\Mystical\Mystical.exe"
-
-
-def test_script_starts_the_exe_instead_of_the_tray_when_installed(monkeypatch):
-    """Once `mystical app` has built the app, it is the window and the tray:
-    neither the PowerShell tray nor the browser window is started beside it."""
-    _wsl_box(monkeypatch)
-    monkeypatch.setattr(startup, "_win_app", lambda: _EXE)
-    text = startup._script(True)
-    assert f'start "" "{_EXE_WIN}"' in text
-    assert "tray.ps1" not in text and "--app=" not in text
-    # Ahead of the bail-out, like the tray: the app has its own placeholder.
-    assert text.index("Mystical.exe") < text.index('if not "%UP%"=="0"')
-    off = startup._script(False)
-    assert "Mystical.exe" not in off and "tray.ps1" not in off and "--app=" not in off
-
-
-def test_state_reads_the_exe_line_as_the_window_half(tmp_path, monkeypatch):
-    """The window switch must read on for the .cmd the app writes, or every
-    toggle would rewrite it forever."""
-    (tmp_path / startup.CMD_NAME).write_text(f'wsl.exe ...\r\nstart "" "{_EXE_WIN}"\r\n')
-    monkeypatch.setattr(startup, "_wsl", lambda: True)
-    monkeypatch.setattr(startup, "_has_systemd", lambda: True)
-    monkeypatch.setattr(startup, "_startup_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(startup, "_systemctl", _fake_systemctl([]))
-    monkeypatch.setattr(startup, "_browser", lambda: "/mnt/c/x/chrome.exe")
-    monkeypatch.setattr(startup, "_profiles", lambda _b: [])
-    monkeypatch.setattr(startup, "_win_app", lambda: _EXE, raising=False)
-    st = startup.state()
-    assert st["window"] is True
-    assert st["browser"] == "Mystical.exe"
-
-
-def test_launch_tray_opens_the_exe_when_installed(tmp_path, monkeypatch):
-    """`mystical app open`: the exe, through Start-Process — cmd's `start` run
-    from WSL waits for its GUI child."""
-    _wsl_box(monkeypatch)
-    ps = tmp_path / "powershell.exe"
-    ps.write_text("")
-    monkeypatch.setattr(startup, "_wsl", lambda: True)
-    monkeypatch.setattr(startup, "_POWERSHELL", str(ps))
-    monkeypatch.setattr(startup, "_win_app", lambda: _EXE)
-    seen = {}
-    monkeypatch.setattr(startup.subprocess, "Popen",
-                        lambda argv, **kw: seen.update(argv=argv, **kw))
-    startup.launch_tray()
-    assert seen["argv"][0] == str(ps) and "-File" not in seen["argv"]
-    assert "Start-Process" in seen["argv"][-1] and _EXE_WIN in seen["argv"][-1]
-    assert seen["cwd"] == str(tmp_path) and seen["start_new_session"] is True
 
 
 def test_refresh_launcher_rewrites_only_when_login_is_on(tmp_path, monkeypatch):
@@ -514,7 +421,7 @@ def _plist(mac, label):
         return plistlib.load(f)
 
 
-def test_mac_bridge_agent_pins_a_path_python3_310_can_be_found_on(monkeypatch, mac):
+def test_mac_bridge_agent_login_on_and_off(monkeypatch, mac):
     """launchd's default PATH finds the system python3 (3.9, refused) and no claude."""
     monkeypatch.setattr(startup.shutil, "which", lambda exe: {
         "claude": "/Users/u/.local/bin/claude",
@@ -532,17 +439,14 @@ def test_mac_bridge_agent_pins_a_path_python3_310_can_be_found_on(monkeypatch, m
     assert p["KeepAlive"] == {"SuccessfulExit": False}   # crash restart only
     assert p["StandardOutPath"].endswith("mystical.log")
 
-
-def test_mac_login_on_enables_and_never_starts_a_second_bridge(mac):
+    # Login on enables and never starts a second bridge.
     st = startup.apply(True, False)
     verbs = [c[0] for c in mac["calls"]]
     assert ("enable", f"gui/{os.getuid()}/{startup.BRIDGE_LABEL}") in mac["calls"]
     assert "bootstrap" not in verbs and "kickstart" not in verbs, verbs
     assert st["login"] is True and st["window"] is False
 
-
-def test_mac_login_off_never_stops_the_running_bridge(mac):
-    startup.apply(True, False)
+    # Login off never stops the running bridge.
     mac["calls"].clear()
     st = startup.apply(False, False)
     verbs = [c[0] for c in mac["calls"]]
@@ -598,11 +502,7 @@ def test_linux_launcher_entry_opens_the_window_even_when_the_bridge_is_down(tmp_
     assert sorted(p.name for p in apps.iterdir()) == [entry.name], \
         "named after the window's app_id, and the old name is gone"
 
-
-def test_linux_launcher_entry_needs_a_chromium_browser(monkeypatch):
-    monkeypatch.setattr(startup, "_wsl", lambda: False)
-    monkeypatch.setattr(startup, "_window_ok", lambda: False)
-    monkeypatch.setattr(startup, "_browser", lambda: None)
+    monkeypatch.setattr(startup, "_browser", lambda: None)     # it needs a chromium browser
     with pytest.raises(RuntimeError, match="Chrome"):
         startup.install_launcher()
 

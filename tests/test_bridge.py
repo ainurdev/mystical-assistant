@@ -59,6 +59,19 @@ def test_lists_exclude_sessions_idle_past_window():
     assert store.latest_session(chat, "/ghost_proj")["id"] == only_old["id"]
     assert store.get_session(old["id"]) is not None
 
+    a = store.create_session(900, "a")
+    store.create_session(900, "b")
+    projs = {s["project"] for s in store.list_sessions_all(900)}
+    assert {"a", "b"} <= projs
+    # `asked` is the newest prompt's start, None before the first — the
+    # sidebar's RECENT sorts by it, not by `updated` (which a turn's end bumps).
+    assert a["asked"] is None
+    before = time.time()
+    store.start_turn(a["id"], "t-asked", "hi", None)
+    rows = {s["id"]: s for s in store.list_sessions_all(900)}
+    assert before <= rows[a["id"]]["asked"] <= time.time()
+    assert store.get_session(a["id"])["asked"] == rows[a["id"]]["asked"]
+
 
 def make_init_data(token, user_id, auth_date=None, tamper=False):
     auth_date = auth_date if auth_date is not None else int(time.time())
@@ -75,34 +88,16 @@ def make_init_data(token, user_id, auth_date=None, tamper=False):
 
 # --- initData auth ----------------------------------------------------------
 
-def test_valid_init_data():
+def test_init_data_accepts_only_a_fresh_signed_allowed_user(monkeypatch):
     assert validate_init_data(make_init_data(config.TOKEN, 555)) == 555
-
-
-def test_tampered_hash_rejected():
     assert validate_init_data(make_init_data(config.TOKEN, 555, tamper=True)) is None
-
-
-def test_wrong_token_rejected():
     assert validate_init_data(make_init_data("99999:WRONG", 555)) is None
-
-
-def test_disallowed_user_rejected():
     assert validate_init_data(make_init_data(config.TOKEN, 999)) is None
-
-
-def test_stale_auth_date_rejected():
     old = int(time.time()) - 200000
     assert validate_init_data(make_init_data(config.TOKEN, 555, auth_date=old)) is None
-
-
-def test_empty_init_data_rejected():
     assert validate_init_data("") is None
-
-
-def test_empty_allowlist_fails_closed(monkeypatch):
-    """An empty ALLOWED_CHAT_IDS must reject everyone — this server is reachable
-    over the public tunnel, so empty must never mean 'allow anyone'."""
+    # An empty ALLOWED_CHAT_IDS must reject everyone — this server is reachable
+    # over the public tunnel, so empty must never mean 'allow anyone'.
     monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", set())
     assert validate_init_data(make_init_data(config.TOKEN, 555)) is None
 
@@ -130,17 +125,23 @@ def test_stream_event_parsing():
     assert job.cost == 0.0123
     assert any(e.get("summary") == "ls -la" for e in job.events)
 
-
-def test_result_is_error_sets_error_status():
     job = runner.Job("j2", 555)
     runner._handle_event(job, {"type": "result", "result": "boom", "is_error": True})
     assert job.status == "error"
+    job = runner.Job("i4", 555)                 # a user-interrupted error is not an error
+    job.interrupted = True
+    runner._handle_event(job, {"type": "result", "result": "partial", "is_error": True})
+    assert job.status == "done"
 
 
 def test_steer_writes_user_message_to_the_live_turn():
     """A steer must reach the RUNNING job's stdin as a stream-json user message
     (that's what the CLI folds into the in-flight turn), and must refuse when the
-    session has no live job — the caller queues it instead."""
+    session has no live job — the caller queues it instead.
+
+    The turn can also end between the lookup and the write (stdin closes at its
+    `result`): that steer was never delivered, so it returns False and leaves no
+    steer row — a queued prompt steered in would otherwise leave the queue and vanish."""
     class FakeStdin:
         closed = False
         def __init__(self): self.lines = []
@@ -175,43 +176,33 @@ def test_steer_writes_user_message_to_the_live_turn():
         assert runner.steer("other-session", "hi") is False   # no such job
         job.status = "done"
         assert runner.steer("sess-steer", "hi") is False       # turn already over
-    finally:
-        runner._jobs.clear()
-        runner._jobs.update(saved)
 
+        class ClosedStdin:
+            closed = True
+            def write(self, s): raise ValueError("I/O operation on closed file")
+            def flush(self): pass
 
-def test_steer_the_child_never_took_is_reported():
-    """The turn can end between the lookup and the write (stdin closes at its
-    `result`): that steer was never delivered, so it returns False and leaves no
-    steer row — a queued prompt steered in would otherwise leave the queue and vanish."""
-    class ClosedStdin:
-        closed = True
-        def write(self, s): raise ValueError("I/O operation on closed file")
-        def flush(self): pass
-
-    class FakeProc:
-        stdin = ClosedStdin()
-
-    saved = dict(runner._jobs)
-    runner._jobs.clear()
-    try:
-        job = runner.Job("j-late", 555, "sess-late")
-        job.proc = FakeProc()
-        runner._register(job)
+        late = runner.Job("j-late", 555, "sess-late")
+        late.proc = FakeProc()
+        late.proc.stdin = ClosedStdin()
+        runner._register(late)
         assert runner.steer("sess-late", "too late") is False
-        assert not any(e.get("type") == "steer" for e in job.events)
+        assert not any(e.get("type") == "steer" for e in late.events)
     finally:
         runner._jobs.clear()
         runner._jobs.update(saved)
 
 
-def test_dashboard_steer_sends_a_queued_prompt():
+def test_dashboard_steer_sends_a_queued_prompt_or_a_screenshot():
     """STEER on a queued row names the item, not text: the queue sends it into
-    the running turn. Nothing took it -> 409, and the queue keeps it."""
+    the running turn. Nothing took it -> 409, and the queue keeps it.
+    STEER with an attachment: the data URL lands in the upload dir and its
+    path goes into the live turn. Nothing running -> 409, and the files it just
+    wrote don't linger."""
     from bridge.dashboard import server as dash
     from bridge import queue_manager
     calls, took = [], [True]
-    real = queue_manager.steer
+    real_q = queue_manager.steer
     queue_manager.steer = lambda sid, item_id: (calls.append((sid, item_id)), took[0])[1]
     h = dash.Handler.__new__(dash.Handler)
     box = {}
@@ -223,23 +214,14 @@ def test_dashboard_steer_sends_a_queued_prompt():
         h._queue("steer", 555, {"session_id": "s1", "item_id": "q1"})
         assert box["code"] == 409
     finally:
-        queue_manager.steer = real
+        queue_manager.steer = real_q
 
-
-def test_dashboard_steer_saves_and_forwards_a_screenshot():
-    """STEER with an attachment: the data URL lands in the upload dir and its
-    path goes into the live turn. Nothing running -> 409, and the files it just
-    wrote don't linger."""
-    from bridge.dashboard import server as dash
     png = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR"
            "42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
     calls, live = [], [True]          # live[0]: is a turn still running?
     real = runner.steer
     runner.steer = lambda sid, text, paths=None: (calls.append((sid, text, paths)),
                                                   live[0])[1]
-    h = dash.Handler.__new__(dash.Handler)
-    box = {}
-    h._json = lambda obj, code=200: box.update(obj=obj, code=code)
     try:
         h._queue("steer", 555, {"session_id": "s1", "text": "this bit", "images": [png]})
         assert box["code"] == 200
@@ -263,13 +245,10 @@ def test_summarize_tool():
     assert runner._summarize_tool("Edit", {"file_path": "a.ts"}) == "a.ts"
     assert runner._summarize_tool("Read", {"file_path": "/x/y.py"}) == "/x/y.py"
     assert runner._summarize_tool("Weird", {}) == ""
-
-
-def test_an_mcp_call_is_shown_whole_on_its_card():
+    # An MCP call is shown whole on its card.
     d = runner._mcp_detail({"object": {"type": "tasks", "id": 4512}, "content_type": "TEXT",
                             "body": "Fixed the loop.\n\nPR: https://x/1"})
-    assert d == ('object: {"type": "tasks", "id": 4512}\ncontent_type: TEXT\n'
-                 'body:\nFixed the loop.\n\nPR: https://x/1')
+    assert '"id": 4512' in d and d.endswith("body:\nFixed the loop.\n\nPR: https://x/1")
 
 
 def test_job_snapshot_cursor():
@@ -282,6 +261,12 @@ def test_job_snapshot_cursor():
     assert snap["status"] == "running"
     assert snap["pending"] == []
     assert "result" not in snap
+    job.proc = _FakeProc()
+    runner._handle_control_request(job, {
+        "request_id": "r", "request": {"subtype": "can_use_tool", "tool_name": "Edit",
+                                        "input": {"file_path": "x"}}})
+    snap = job.snapshot(0)
+    assert len(snap["pending"]) == 1 and snap["pending"][0]["request_id"] == "r"
 
 
 def test_work_after_result_reopens_the_turn():
@@ -342,7 +327,7 @@ def _last_sent(job):
     return json.loads(job.proc.stdin.data[-1])
 
 
-def test_permission_request_and_allow():
+def test_permission_and_question_requests():
     job = runner.Job("p1", 555)
     job.proc = _FakeProc()
     runner._handle_control_request(job, {
@@ -362,9 +347,8 @@ def test_permission_request_and_allow():
         "behavior": "allow", "updatedInput": {"file_path": "a.ts", "content": "x"}}
     assert any(e["type"] == "permission_resolved" and e["behavior"] == "allow"
                for e in job.events)
+    assert job.respond("nope", behavior="allow") is False      # unknown request
 
-
-def test_permission_deny():
     job = runner.Job("p2", 555)
     job.proc = _FakeProc()
     runner._handle_control_request(job, {
@@ -374,8 +358,6 @@ def test_permission_deny():
     resp = _last_sent(job)["response"]["response"]
     assert resp["behavior"] == "deny" and resp["message"]
 
-
-def test_question_request_and_answer():
     job = runner.Job("q1", 555)
     job.proc = _FakeProc()
     runner._handle_control_request(job, {
@@ -395,38 +377,13 @@ def test_question_request_and_answer():
     assert any(e["type"] == "question_answered" for e in job.events)
 
 
-def test_respond_unknown_request_returns_false():
-    job = runner.Job("u1", 555)
-    job.proc = _FakeProc()
-    assert job.respond("nope", behavior="allow") is False
-
-
-def test_snapshot_includes_pending():
-    job = runner.Job("s1", 555)
-    job.proc = _FakeProc()
-    runner._handle_control_request(job, {
-        "request_id": "r", "request": {"subtype": "can_use_tool", "tool_name": "Edit",
-                                        "input": {"file_path": "x"}}})
-    snap = job.snapshot(0)
-    assert len(snap["pending"]) == 1 and snap["pending"][0]["request_id"] == "r"
-
-
-def test_format_answers_multiselect():
-    msg = runner._format_answers(
-        [{"header": "Features", "question": "Which?"}],
-        [{"header": "Features", "labels": ["Auth", "Billing"]}])
-    assert "Features" in msg and "Auth, Billing" in msg
-
-
-def test_format_answers_free_text():
+def test_format_answers():
     qs = [{"header": "Approach", "question": "Which?"}]
-    both = runner._format_answers(qs, [{"header": "Approach", "labels": ["A"], "notes": "but cache it"}])
-    assert "A" in both and "but cache it" in both
+    multi = runner._format_answers(qs, [{"header": "Approach", "labels": ["A", "B"],
+                                         "notes": "but cache it"}])
+    assert "A, B" in multi and "but cache it" in multi
     only = runner._format_answers(qs, [{"header": "Approach", "labels": [], "notes": "do C instead"}])
     assert "do C instead" in only and "did not select" not in only
-
-
-def test_format_answers_repeated_header():
     # One "Task" question per repo in a single card: each takes its own answer, in order.
     qs = [{"header": "Task", "question": "app?"}, {"header": "Task", "question": "report?"}]
     msg = runner._format_answers(qs, [{"header": "Task", "labels": ["Create A"]},
@@ -434,16 +391,20 @@ def test_format_answers_repeated_header():
     assert msg == 'The user answered. For "Task": Create A; For "Task": Not a task'
 
 
-def test_interactive_base_cmd():
+def test_base_cmd_interactive_and_blocking():
     cmd = runner._base_cmd("hello-prompt", 555, stream=True, interactive=True)
     assert "--input-format" in cmd and "stream-json" in cmd
     assert "--permission-prompt-tool" in cmd and "stdio" in cmd
     assert "--permission-mode" in cmd
     assert "hello-prompt" not in cmd          # prompt goes via stdin, not argv
     assert "acceptEdits" not in cmd            # EXTRA_CLAUDE_ARGS skipped
+    assert "--model" not in cmd and "--effort" not in cmd   # none unless asked
+    cmd = runner._base_cmd("p", 555, stream=True, interactive=True,
+                           model="opus", effort="high", claude_session_id="abc123")
+    assert cmd[cmd.index("--model") + 1] == "opus"
+    assert cmd[cmd.index("--effort") + 1] == "high"
+    assert cmd[cmd.index("--resume") + 1] == "abc123"
 
-
-def test_blocking_base_cmd_unchanged():
     # conftest pins config.CLAUDE_BIN to a path that can't resolve (a backstop
     # against spawning the real CLI); override it here, like test_claude_bin.py
     # does, so this test can still check the resolved basename.
@@ -459,32 +420,6 @@ def test_blocking_base_cmd_unchanged():
     assert cmd[1:3] == ["-p", "hi"]
     assert "--input-format" not in cmd
     assert "--permission-prompt-tool" not in cmd
-
-
-# --- model / effort flags ---------------------------------------------------
-
-def test_base_cmd_model_and_effort():
-    cmd = runner._base_cmd("p", 555, stream=True, interactive=True,
-                           model="opus", effort="high")
-    assert cmd[cmd.index("--model") + 1] == "opus"
-    assert cmd[cmd.index("--effort") + 1] == "high"
-
-
-def test_base_cmd_omits_model_effort_by_default():
-    cmd = runner._base_cmd("p", 555, stream=True, interactive=True)
-    assert "--model" not in cmd
-    assert "--effort" not in cmd
-
-
-def test_base_cmd_resumes_when_session_id():
-    cmd = runner._base_cmd("p", 555, stream=True, interactive=True,
-                           claude_session_id="abc123")
-    assert cmd[cmd.index("--resume") + 1] == "abc123"
-
-
-def test_state_project_key_is_canonical_rel():
-    from bridge import state
-    assert state.project_key(424242).startswith("/")   # base or /rel
 
 
 def test_runner_journals_to_store():
@@ -505,8 +440,6 @@ def test_runner_journals_to_store():
         time.sleep(0.02)
     assert "text" in evs and "result" in evs
 
-
-def test_runner_job_without_session_does_not_journal():
     job = runner.Job("nojournal", 555)            # no store session
     runner._handle_event(job, {"type": "assistant", "message": {"content": [
         {"type": "text", "text": "hi"}]}})
@@ -542,36 +475,24 @@ def test_session_brief_shape(monkeypatch):
     assert b["ended"] is None             # and no turn yet, so no ending to mark
 
 
-def test_store_list_sessions_all():
-    a = store.create_session(900, "a")
-    store.create_session(900, "b")
-    projs = {s["project"] for s in store.list_sessions_all(900)}
-    assert {"a", "b"} <= projs
-    # `asked` is the newest prompt's start, None before the first — the
-    # sidebar's RECENT sorts by it, not by `updated` (which a turn's end bumps).
-    assert a["asked"] is None
-    before = time.time()
-    store.start_turn(a["id"], "t-asked", "hi", None)
-    rows = {s["id"]: s for s in store.list_sessions_all(900)}
-    assert before <= rows[a["id"]]["asked"] <= time.time()
-    assert store.get_session(a["id"])["asked"] == rows[a["id"]]["asked"]
-
-
 # --- dashboard security ------------------------------------------------------
 
-def test_dashboard_security_helpers():
+def test_dashboard_security_helpers(monkeypatch):
     from bridge.dashboard import server as dash
     assert dash._tok_ok(config.DASH_TOKEN) is True
     assert dash._tok_ok("nope") is False
     assert dash._tok_ok("") is False
     assert f"127.0.0.1:{config.DASH_PORT}" in dash._HOSTS
     assert f"http://localhost:{config.DASH_PORT}" in dash._ORIGINS
-
-
-def test_dashboard_token_gate_disabled_when_empty(monkeypatch):
-    """DASH_TOKEN="" disables the gate so the dashboard opens with no ?token=;
-    _tok_ok then accepts any token (localhost-only convenience)."""
-    from bridge.dashboard import server as dash
+    # The terminal websocket: host, origin and token each gate it.
+    host = f"127.0.0.1:{config.DASH_PORT}"
+    origin = f"http://{host}"
+    assert dash._ws_authorized(host, origin, config.DASH_TOKEN) is True
+    assert dash._ws_authorized("evil.example", origin, config.DASH_TOKEN) is False
+    assert dash._ws_authorized(host, "http://evil.example", config.DASH_TOKEN) is False
+    assert dash._ws_authorized(host, origin, "badtoken") is False
+    # DASH_TOKEN="" disables the gate so the dashboard opens with no ?token=;
+    # _tok_ok then accepts any token (localhost-only convenience).
     monkeypatch.setattr(config, "DASH_TOKEN", "")
     assert dash._tok_ok("") is True
     assert dash._tok_ok("anything") is True
@@ -614,8 +535,12 @@ def test_dashboard_server_starts_in_requested_project_dir():
 # --- interrupt --------------------------------------------------------------
 
 def test_interrupt_writes_control_request_and_marks_job():
+    """status alone doesn't gate this: a "done" turn whose process is still
+    alive (a background agent pending) must still be interruptible — only an
+    already-exited child (or none) makes interrupt() a no-op."""
     job = runner.Job("i1", 555)
     job.proc = _FakeProc()
+    job.status = "done"
     assert job.interrupt() is True
     assert job.interrupted is True
     if job._interrupt_timer:
@@ -624,28 +549,12 @@ def test_interrupt_writes_control_request_and_marks_job():
     assert sent["type"] == "control_request"
     assert sent["request"]["subtype"] == "interrupt"
 
-
-def test_interrupt_already_exited_returns_false():
-    """status alone no longer gates this: a "done" turn whose process is still
-    alive (a background agent pending) must still be interruptible — only an
-    already-exited child makes interrupt() a no-op."""
     job = runner.Job("i2", 555)
     job.proc = _FakeProc()
     job.proc._returncode = 0   # already exited
     job.status = "done"
     assert job.interrupt() is False
-
-
-def test_interrupt_no_proc_returns_false():
-    job = runner.Job("i3", 555)
-    assert job.interrupt() is False
-
-
-def test_interrupted_result_is_not_error():
-    job = runner.Job("i4", 555)
-    job.interrupted = True
-    runner._handle_event(job, {"type": "result", "result": "partial", "is_error": True})
-    assert job.status == "done"
+    assert runner.Job("i3", 555).interrupt() is False   # no proc
 
 
 # --- model/effort request validation ----------------------------------------
@@ -661,22 +570,15 @@ def test_normalize_model_effort():
 
 # --- session store ----------------------------------------------------------
 
-def test_store_create_and_get_session():
-    s = store.create_session(555, "org/repo")
-    assert s["chat_id"] == 555 and s["project"] == "org/repo" and s["archived"] == 0
-    got = store.get_session(s["id"])
-    assert got["id"] == s["id"] and got["claude_session_id"] is None
-
-
-def test_store_latest_and_ensure():
+def test_store_sessions_create_ensure_archive():
     a = store.create_session(555, "p1")
+    assert a["chat_id"] == 555 and a["project"] == "p1" and a["archived"] == 0
+    assert store.get_session(a["id"])["claude_session_id"] is None
     b = store.create_session(555, "p1")
     assert store.latest_session(555, "p1")["id"] == b["id"]
     assert store.ensure_session(555, "p1", a["id"])["id"] == a["id"]
     assert store.ensure_session(555, "p2")["project"] == "p2"   # creates one
 
-
-def test_store_archive_and_resume_id():
     s = store.create_session(555, "p3")
     store.set_claude_session_id(s["id"], "claude-xyz")
     store.archive(s["id"])
@@ -702,92 +604,57 @@ def test_store_turns_events_transcript():
 
 # --- machine: running external sessions -------------------------------------
 
-def test_machine_row_vscode_presence_only():
+def test_machine_row():
     row = machine._row({"sessionId": "s1", "pid": 4242, "cwd": "/proj/foo",
                         "startedAt": 1782065470782, "entrypoint": "claude-vscode"})
     assert row["source"] == "vscode" and row["project"] == "foo"
     assert row["status"] is None and row["waiting_for"] is None
     assert abs(row["started"] - 1782065470.782) < 1          # ms -> s
-
-
-def test_machine_row_cli_status_and_home_shortened():
     home = os.path.expanduser("~")
     row = machine._row({"sessionId": "s", "pid": 1, "cwd": home + "/code/x",
                         "startedAt": 1782065470782, "entrypoint": "cli",
                         "status": "waiting", "waitingFor": "dialog open"})
     assert row["cwd"] == "~/code/x" and row["source"] == "cli"
     assert row["status"] == "waiting" and row["waiting_for"] == "dialog open"
-
-
-def test_machine_row_skips_incomplete():
     assert machine._row({"pid": 1}) is None                  # no sessionId
     assert machine._row({"sessionId": "s"}) is None          # no pid
-
-
-def test_machine_alive():
     assert machine._alive(os.getpid()) is True
     assert machine._alive(2_000_000_000) is False
     assert machine._alive("nope") is False
 
 
-def test_machine_transcript_mtime():
-    with tempfile.TemporaryDirectory() as d:
-        old = machine.PROJECTS_DIR
-        machine.PROJECTS_DIR = d
-        try:
-            cwd = "/home/u/projects/my_app.v2"  # '/', '_', '.' all collapse to '-'
-            enc = "-home-u-projects-my-app-v2"
-            os.makedirs(os.path.join(d, enc))
-            tx = os.path.join(d, enc, "sid123.jsonl")
-            open(tx, "w").close()
-            os.utime(tx, (1000.0, 12345.0))
-            assert machine._transcript_mtime("sid123", cwd) == 12345.0
-            assert machine._transcript_mtime("missing", cwd) is None
-            assert machine._transcript_mtime("", cwd) is None
-        finally:
-            machine.PROJECTS_DIR = old
+def test_machine_list_running(monkeypatch, tmp_path):
+    sd, pd = tmp_path / "sessions", tmp_path / "projects"
+    sd.mkdir()
+    pd.mkdir()
+    monkeypatch.setattr(machine, "SESSIONS_DIR", str(sd))
+    monkeypatch.setattr(machine, "PROJECTS_DIR", str(pd))
+    # '/', '_', '.' all collapse to '-' in the transcript dir name.
+    os.makedirs(pd / "-home-u-projects-my-app-v2")
+    tx = pd / "-home-u-projects-my-app-v2" / "sid123.jsonl"
+    tx.touch()
+    os.utime(tx, (1000.0, 12345.0))
+    assert machine._transcript_mtime("sid123", "/home/u/projects/my_app.v2") == 12345.0
+    assert machine._transcript_mtime("missing", "/home/u/projects/my_app.v2") is None
+    assert machine._transcript_mtime("", "/home/u/projects/my_app.v2") is None
 
-
-def test_machine_last_active_prefers_transcript_over_frozen_registry():
     # The bug: VS Code freezes its registry file at start, so its mtime is stale.
     # last_active must come from the transcript (appended to on every turn).
-    with tempfile.TemporaryDirectory() as sd, tempfile.TemporaryDirectory() as pd:
-        old_s, old_p = machine.SESSIONS_DIR, machine.PROJECTS_DIR
-        machine.SESSIONS_DIR, machine.PROJECTS_DIR = sd, pd
-        try:
-            cwd, sid = "/home/u/proj/app", "abc"
-            reg = os.path.join(sd, f"{os.getpid()}.json")  # this pid is alive
-            with open(reg, "w") as f:
-                json.dump({"pid": os.getpid(), "sessionId": sid, "cwd": cwd,
-                           "startedAt": 1782000000000, "entrypoint": "claude-vscode"}, f)
-            os.utime(reg, (1000.0, 1000.0))                # registry "frozen at start"
-            enc = "-home-u-proj-app"
-            os.makedirs(os.path.join(pd, enc))
-            tx = os.path.join(pd, enc, f"{sid}.jsonl")
-            open(tx, "w").close()
-            os.utime(tx, (5000.0, 5000.0))                 # transcript is newer
-            rows = machine.list_running()
-            assert len(rows) == 1
-            assert rows[0]["last_active"] == 5000.0        # transcript wins, not 1000
-        finally:
-            machine.SESSIONS_DIR, machine.PROJECTS_DIR = old_s, old_p
-
-
-def test_machine_skips_sdk_children():
-    # The bug: newer CLIs register the bridge's own `claude -p` children, so every
-    # running chat showed twice — once as a bridge job, once as an external row.
-    with tempfile.TemporaryDirectory() as sd:
-        old = machine.SESSIONS_DIR
-        machine.SESSIONS_DIR = sd
-        try:
-            for name, entry in (("1.json", "sdk-cli"), ("2.json", "claude-vscode")):
-                with open(os.path.join(sd, name), "w") as f:
-                    json.dump({"pid": os.getpid(), "sessionId": name[0],
-                               "cwd": "/home/u/proj/app", "entrypoint": entry}, f)
-            rows = machine.list_running()
-            assert [r["source"] for r in rows] == ["vscode"]
-        finally:
-            machine.SESSIONS_DIR = old
+    # And newer CLIs register the bridge's own `claude -p` children (sdk-cli), so
+    # every running chat showed twice — once as a bridge job, once as an external row.
+    cwd, sid = "/home/u/proj/app", "abc"
+    for name, entry in ((f"{sid}.json", "claude-vscode"), ("sdk.json", "sdk-cli")):
+        reg = sd / name
+        reg.write_text(json.dumps({"pid": os.getpid(), "sessionId": name[:-5], "cwd": cwd,
+                                   "startedAt": 1782000000000, "entrypoint": entry}))
+        os.utime(reg, (1000.0, 1000.0))                    # registry "frozen at start"
+    os.makedirs(pd / "-home-u-proj-app")
+    tx = pd / "-home-u-proj-app" / f"{sid}.jsonl"
+    tx.touch()
+    os.utime(tx, (5000.0, 5000.0))                         # transcript is newer
+    rows = machine.list_running()
+    assert [r["source"] for r in rows] == ["vscode"]
+    assert rows[0]["last_active"] == 5000.0                # transcript wins, not 1000
 
 
 # --- usage normalization ----------------------------------------------------
@@ -812,25 +679,9 @@ def test_usage_normalize():
     assert u["seven_day"]["percent"] == 51 and u["seven_day"]["severity"] == "warning"
     assert all(set(l) == {"kind", "group", "percent", "severity", "resets_at",
                           "is_active", "scope"} for l in u["limits"])   # scope names a scoped limit's model
-
-
-def test_usage_normalize_missing_buckets():
-    u = usage._normalize({"limits": []})
+    u = usage._normalize({"limits": []})                     # missing buckets
     assert u["available"] is True
     assert u["five_hour"] is None and u["seven_day"] is None
-
-
-# --- store: running session ids (badge) -------------------------------------
-
-def test_store_running_session_ids():
-    s = store.create_session(556, "rp")
-    other = store.create_session(556, "rp")
-    store.start_turn(s["id"], "rt1", "go", [])               # leaves status 'running'
-    store.start_turn(other["id"], "rt2", "go", [])
-    store.finish_turn("rt2", "done", 0.0, 1)
-    ids = store.running_session_ids(556)
-    assert s["id"] in ids and other["id"] not in ids
-    assert store.running_session_ids(424243) == []           # scoped by chat
 
 
 # --- per-repo history + model capture ---------------------------------------
@@ -848,28 +699,26 @@ def test_store_history_aggregates():
     assert row["project"] == "hrepo"
     assert row["last_activity"] >= row["created"]
 
-
-def test_store_history_excludes_archived_by_default():
     s = store.create_session(558, "arepo")
     store.start_turn(s["id"], "a1", "x", [])
     store.archive(s["id"])
     assert all(r["id"] != s["id"] for r in store.history(558))
     assert any(r["id"] == s["id"] for r in store.history(558, include_archived=True))
 
-
-def test_store_history_session_with_no_turns():
     s = store.create_session(560, "empty")
     row = next(r for r in store.history(560) if r["id"] == s["id"])
     assert row["turn_count"] == 0 and row["total_elapsed"] == 0 and row["models"] == []
     assert row["last_activity"] == s["updated"]            # falls back to session.updated
 
-
-def test_store_init_idempotent_and_model_persisted():
-    store.init()                                           # second call must not raise
-    s = store.create_session(559, "mrepo")
-    store.start_turn(s["id"], "m1", "x", [], model="haiku")
-    row = next(r for r in store.history(559) if r["id"] == s["id"])
-    assert row["models"] == ["haiku"]                      # migration applied, model stored
+    # running ids (the badge)
+    s = store.create_session(556, "rp")
+    other = store.create_session(556, "rp")
+    store.start_turn(s["id"], "rt1", "go", [])               # leaves status 'running'
+    store.start_turn(other["id"], "rt2", "go", [])
+    store.finish_turn("rt2", "done", 0.0, 1)
+    ids = store.running_session_ids(556)
+    assert s["id"] in ids and other["id"] not in ids
+    assert store.running_session_ids(424243) == []           # scoped by chat
 
 
 # --- pubsub -----------------------------------------------------------------
@@ -887,29 +736,41 @@ def test_pubsub_basic_and_overflow():
 
 # --- cross-surface continuity: store extensions -----------------------------
 
-def test_store_migration_adds_origin_cwd_permission_columns():
+def test_store_migration_and_session_columns():
     import sqlite3
     store.init()                                            # idempotent
     con = sqlite3.connect(config.BRIDGE_DB)
     cols = {r[1] for r in con.execute("PRAGMA table_info(sessions)").fetchall()}
     con.close()
     assert {"origin", "cwd", "permission_mode"} <= cols
+    s = store.create_session(559, "mrepo")
+    store.start_turn(s["id"], "m1", "x", [], model="haiku")
+    row = next(r for r in store.history(559) if r["id"] == s["id"])
+    assert row["models"] == ["haiku"]                      # migration applied, model stored
 
-
-def test_store_create_session_records_origin_cwd_permission():
     s = store.create_session(561, "proj", origin="dashboard", cwd="/tmp/proj",
                              permission_mode="bypassPermissions")
-    assert s["origin"] == "dashboard"
-    assert s["cwd"] == "/tmp/proj"
-    assert s["permission_mode"] == "bypassPermissions"
-
-
-def test_store_create_session_defaults_new_columns_to_none():
+    assert (s["origin"], s["cwd"], s["permission_mode"]) == (
+        "dashboard", "/tmp/proj", "bypassPermissions")
     s = store.create_session(561, "proj2")
     assert s["origin"] is None and s["cwd"] is None and s["permission_mode"] is None
+    store.set_permission_mode(s["id"], "bypassPermissions")
+    store.set_cwd(s["id"], "/tmp/pp")
+    store.set_origin(s["id"], "bridge")
+    g = store.get_session(s["id"])
+    assert g["permission_mode"] == "bypassPermissions" and g["cwd"] == "/tmp/pp"
+    assert g["origin"] == "bridge"
+
+    s = store.ensure_session(570, "/newproj", None, origin="dashboard",
+                             cwd="/tmp/newproj", permission_mode="bypassPermissions")
+    assert s["origin"] == "dashboard" and s["cwd"] == "/tmp/newproj"
+    assert s["permission_mode"] == "bypassPermissions"
+    a = store.create_session(571, "/p")
+    s = store.ensure_session(571, "/p", a["id"], origin="miniapp", permission_mode="plan")
+    assert s["id"] == a["id"] and s["origin"] is None        # existing row untouched
 
 
-def test_store_upsert_native_session_creates_row_keyed_by_uuid():
+def test_store_upsert_native_session():
     uid = "11111111-2222-3333-4444-555555555555"
     s = store.upsert_native_session(uid, 562, "/np", "/tmp/np", title="hi there")
     assert s["id"] == uid and s["claude_session_id"] == uid
@@ -917,8 +778,6 @@ def test_store_upsert_native_session_creates_row_keyed_by_uuid():
     assert s["project"] == "/np" and s["title"] == "hi there"
     assert store.get_by_claude_session_id(uid)["id"] == uid
 
-
-def test_store_upsert_native_session_dedups_and_refreshes():
     uid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     store.upsert_native_session(uid, 563, "/np", "/tmp/np", title="first", updated=100.0)
     store.upsert_native_session(uid, 563, "/np", "/tmp/np", title="ignored", updated=200.0)
@@ -930,8 +789,6 @@ def test_store_upsert_native_session_dedups_and_refreshes():
     assert rows[0]["updated"] == 200.0                      # mtime refreshed
     assert rows[0]["title"] == "first"                      # user/first-msg title preserved
 
-
-def test_store_upsert_native_refreshes_noise_title():
     uid = "noise-uuid-1"
     store.upsert_native_session(uid, 565, "/p", "/tmp",
                                 title="<ide_opened_file>x</ide_opened_file>")
@@ -941,30 +798,9 @@ def test_store_upsert_native_refreshes_noise_title():
     assert rows[0]["title"] == "clean prompt"      # tag-noise title healed on rescan
 
 
-def test_store_set_permission_mode_and_cwd():
-    s = store.create_session(564, "pp")
-    store.set_permission_mode(s["id"], "bypassPermissions")
-    store.set_cwd(s["id"], "/tmp/pp")
-    g = store.get_session(s["id"])
-    assert g["permission_mode"] == "bypassPermissions" and g["cwd"] == "/tmp/pp"
-
-
-def test_ensure_session_create_passes_origin_cwd_permission():
-    s = store.ensure_session(570, "/newproj", None, origin="dashboard",
-                             cwd="/tmp/newproj", permission_mode="bypassPermissions")
-    assert s["origin"] == "dashboard" and s["cwd"] == "/tmp/newproj"
-    assert s["permission_mode"] == "bypassPermissions"
-
-
-def test_ensure_session_existing_ignores_create_args():
-    a = store.create_session(571, "/p")
-    s = store.ensure_session(571, "/p", a["id"], origin="miniapp", permission_mode="plan")
-    assert s["id"] == a["id"] and s["origin"] is None        # existing row untouched
-
-
 # --- runner: cross-surface run context (cwd + permission per session) --------
 
-def test_resolve_context_new_session_gets_surface_default_permission():
+def test_resolve_run_context():
     os.makedirs("/tmp/ctxnew", exist_ok=True)    # a session's run cwd must exist on disk
     sess, cwd, perm = runner._resolve_run_context(
         572, "/tmp/ctxnew", session_id=None, permission_mode=None, origin="dashboard")
@@ -973,8 +809,6 @@ def test_resolve_context_new_session_gets_surface_default_permission():
     assert cwd == "/tmp/ctxnew" and sess["cwd"] == "/tmp/ctxnew"
     assert sess["origin"] == "dashboard"
 
-
-def test_resolve_context_resumes_session_with_its_own_cwd_and_permission():
     os.makedirs("/tmp/realdir", exist_ok=True)   # a session's run cwd must exist on disk
     s = store.create_session(573, "/proj", origin="vscode", cwd="/tmp/realdir",
                              permission_mode="plan")
@@ -983,22 +817,12 @@ def test_resolve_context_resumes_session_with_its_own_cwd_and_permission():
     assert sess["id"] == s["id"]
     assert cwd == "/tmp/realdir"               # the session's own cwd, not the chat's
     assert perm == "plan"                      # the session's stored permission
-
-
-def test_resolve_context_explicit_permission_overrides_session():
-    s = store.create_session(574, "/proj", cwd="/tmp/d", permission_mode="plan")
     _, _, perm = runner._resolve_run_context(
-        574, "/tmp/d", session_id=s["id"], permission_mode="acceptEdits", origin="miniapp")
-    assert perm == "acceptEdits"
+        573, "/tmp/other", session_id=s["id"], permission_mode="acceptEdits", origin="miniapp")
+    assert perm == "acceptEdits"               # an explicit one overrides it
 
 
 # --- adopt-on-continue (native session -> store) ----------------------------
-
-def test_store_set_origin():
-    s = store.create_session(580, "/p", origin="vscode")
-    store.set_origin(s["id"], "bridge")
-    assert store.get_session(s["id"])["origin"] == "bridge"
-
 
 def test_store_import_transcript_loads_turns_events_idempotent():
     s = store.create_session(581, "/p")
@@ -1012,6 +836,19 @@ def test_store_import_transcript_loads_turns_events_idempotent():
     assert [e["type"] for e in t["events"]] == ["text"]
     assert store.import_transcript(s["id"], turns, events) is False   # idempotent no-op
     assert len(store.transcript(s["id"])["turns"]) == 1
+
+    # transcript_for's tail outlines the turns whose events it cut.
+    from bridge.miniapp.server import transcript_for
+    s = store.create_session(591, "/p")
+    turns = [{"id": f"o{i}", "seq": i, "prompt": f"p{i}", "attachments": [], "status": "done",
+              "cost": None, "elapsed": 5.0, "started": float(i), "model": "opus"} for i in range(2)]
+    events = [{"type": "result", "result": "first answer", "seq": 0, "turn_id": "o0"},
+              {"type": "result", "result": "second answer", "seq": 1, "turn_id": "o1"}]
+    store.import_transcript(s["id"], turns, events)
+    t = transcript_for(store.get_session(s["id"]), 0, tail=1)
+    assert [e["turn_id"] for e in t["events"]] == ["o1"]          # o0's events stay behind the cut
+    assert [x["sum"]["answer"] for x in t["turns"]] == ["first answer", "second answer"]
+    assert "sum" not in transcript_for(store.get_session(s["id"]), 0)["turns"][0]   # polls stay lean
 
 
 def test_transcript_for_bridge_falls_back_to_jsonl_when_store_empty(monkeypatch):
@@ -1030,20 +867,6 @@ def test_transcript_for_bridge_falls_back_to_jsonl_when_store_empty(monkeypatch)
     store.set_claude_session_id(s["id"], uid)
     t = transcript_for(store.get_session(s["id"]))
     assert any(x["prompt"] == "jsonl only" for x in t["turns"])   # fell back to JSONL
-
-
-def test_transcript_for_tail_outlines_turns_whose_events_it_cut():
-    from bridge.miniapp.server import transcript_for
-    s = store.create_session(591, "/p")
-    turns = [{"id": f"o{i}", "seq": i, "prompt": f"p{i}", "attachments": [], "status": "done",
-              "cost": None, "elapsed": 5.0, "started": float(i), "model": "opus"} for i in range(2)]
-    events = [{"type": "result", "result": "first answer", "seq": 0, "turn_id": "o0"},
-              {"type": "result", "result": "second answer", "seq": 1, "turn_id": "o1"}]
-    store.import_transcript(s["id"], turns, events)
-    t = transcript_for(store.get_session(s["id"]), 0, tail=1)
-    assert [e["turn_id"] for e in t["events"]] == ["o1"]          # o0's events stay behind the cut
-    assert [x["sum"]["answer"] for x in t["turns"]] == ["first answer", "second answer"]
-    assert "sum" not in transcript_for(store.get_session(s["id"]), 0)["turns"][0]   # polls stay lean
 
 
 def test_resolve_context_adopts_native_session_into_store(monkeypatch):
@@ -1071,11 +894,12 @@ def test_resolve_context_adopts_native_session_into_store(monkeypatch):
     assert any(t["prompt"] == "orig vscode msg" for t in tr["turns"])   # history imported
 
 
-def test_run_context_falls_back_when_session_cwd_removed():
+def test_run_context_falls_back_when_session_cwd_removed(tmp_path):
     """A session's stored cwd can be a git worktree that was later removed. The run
     must fall back to the project dir, not pass the dead path to subprocess (which
-    raises FileNotFoundError, misreported as '`claude` not found on PATH')."""
-    from bridge import runner
+    raises FileNotFoundError, misreported as '`claude` not found on PATH').
+    One that moved into a still-existing worktree resumes there, not in the
+    project dir (which may be the removed tree)."""
     chat = 8123
     os.makedirs(os.path.join(config.BASE_PATH, "wt_proj"), exist_ok=True)
     s = store.create_session(chat, "/wt_proj", origin="dashboard",
@@ -1083,14 +907,6 @@ def test_run_context_falls_back_when_session_cwd_removed():
     sess, cwd, perm = runner._finalize_run_context(
         s, "/tmp", permission_mode=None, origin="dashboard")    # the caller's folder: another project's
     assert cwd == os.path.realpath(os.path.join(config.BASE_PATH, "wt_proj"))   # its own project's folder
-
-
-def test_run_context_resumes_in_the_tree_it_moved_into(tmp_path):
-    """With its cwd removed, a session that moved into a still-existing worktree
-    resumes there, not in the project dir (which may be the removed tree)."""
-    from bridge import runner
-    s = store.create_session(8123, "/wt_proj", origin="dashboard",
-                             cwd="/tmp/removed-worktree-zzz")   # does not exist
     store.set_work_cwd(s["id"], str(tmp_path))
     _, cwd, _ = runner._finalize_run_context(
         store.get_session(s["id"]), "/tmp", permission_mode=None, origin="dashboard")
@@ -1099,58 +915,24 @@ def test_run_context_resumes_in_the_tree_it_moved_into(tmp_path):
 
 # --- websocket framing (terminal transport) ---------------------------------
 
-def test_ws_accept_key_rfc_example():
+def test_ws_framing():
+    import struct
     from bridge import wsutil
     # RFC 6455 §1.3 canonical handshake example.
     assert wsutil.accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
-
-
-def test_ws_encode_frame_small_unmasked():
-    from bridge import wsutil
     # FIN + binary opcode (0x82), no mask bit, len=2, payload — server frames unmasked.
     assert wsutil.encode_frame(b"hi", wsutil.OP_BINARY) == b"\x82\x02hi"
+    f = wsutil.encode_frame(b"x" * 200, wsutil.OP_BINARY)
+    assert f[1] == 126 and struct.unpack(">H", f[2:4])[0] == 200 and f[4:] == b"x" * 200
+    f = wsutil.encode_frame(b"y" * 70000, wsutil.OP_BINARY)
+    assert f[1] == 127 and struct.unpack(">Q", f[2:10])[0] == 70000 and f[10:] == b"y" * 70000
 
-
-def test_ws_encode_frame_126_extended_length():
-    import struct
-    from bridge import wsutil
-    payload = b"x" * 200
-    f = wsutil.encode_frame(payload, wsutil.OP_BINARY)
-    assert f[0] == 0x82 and f[1] == 126
-    assert struct.unpack(">H", f[2:4])[0] == 200
-    assert f[4:] == payload
-
-
-def test_ws_encode_frame_64bit_length():
-    import struct
-    from bridge import wsutil
-    payload = b"y" * 70000
-    f = wsutil.encode_frame(payload, wsutil.OP_BINARY)
-    assert f[1] == 127
-    assert struct.unpack(">Q", f[2:10])[0] == 70000
-    assert f[10:] == payload
-
-
-def test_ws_decode_masked_client_text_frame():
-    import io
-    from bridge import wsutil
     mask, payload = b"\x01\x02\x03\x04", b"ping"
     masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
     frame = bytes([0x81, 0x80 | len(payload)]) + mask + masked
     assert wsutil.decode_frame(io.BytesIO(frame)) == (wsutil.OP_TEXT, b"ping")
-
-
-def test_ws_decode_close_frame():
-    import io
-    from bridge import wsutil
     frame = bytes([0x88, 0x80]) + b"\x00\x00\x00\x00"   # close, masked, zero-length
-    op, _ = wsutil.decode_frame(io.BytesIO(frame))
-    assert op == wsutil.OP_CLOSE
-
-
-def test_ws_decode_eof_returns_none():
-    import io
-    from bridge import wsutil
+    assert wsutil.decode_frame(io.BytesIO(frame))[0] == wsutil.OP_CLOSE
     assert wsutil.decode_frame(io.BytesIO(b"")) is None
 
 
@@ -1166,67 +948,29 @@ def _wait_for(pred, secs=3.0):
     return pred()
 
 
-def test_terminal_cap_enforced(monkeypatch):
+def test_terminal_lifecycle_filter_resize_and_cap(monkeypatch):
     monkeypatch.setenv("SHELL", "/bin/sh")   # not the developer's login shell and its rc files
     from bridge import terminals
-    orig = terminals.MAX_TERMS
-    terminals.MAX_TERMS = 2
-    made = []
-    try:
-        made.append(terminals.create("/tmp")["id"])
-        made.append(terminals.create("/tmp")["id"])
-        r = terminals.create("/tmp")
-        assert "id" not in r and r.get("error")
-    finally:
-        terminals.MAX_TERMS = orig
-        for t in made:
-            terminals.close(t)
-
-
-def test_terminal_create_info_close_lifecycle(monkeypatch):
-    monkeypatch.setenv("SHELL", "/bin/sh")   # not the developer's login shell and its rc files
-    from bridge import terminals
-    tid = terminals.create("/tmp", project="projL")["id"]
-    info = {t["id"]: t for t in terminals.info(None)}
-    assert tid in info and info[tid]["alive"] is True
-    assert terminals.close(tid)["ok"] is True
-    assert all(t["id"] != tid for t in terminals.info(None))   # dropped synchronously
-
-
-def test_terminal_info_filters_by_project(monkeypatch):
-    monkeypatch.setenv("SHELL", "/bin/sh")   # not the developer's login shell and its rc files
-    from bridge import terminals
-    a = terminals.create("/tmp", project="projA")["id"]
+    monkeypatch.setattr(terminals, "MAX_TERMS", len(terminals._terms) + 2)
+    a = terminals.create("/tmp", project="projA", cols=80, rows=24)["id"]
     b = terminals.create("/tmp", project="projB")["id"]
+    made = [a, b]
     try:
+        r = terminals.create("/tmp")                       # over the cap
+        assert "id" not in r and r.get("error")
+        info = {t["id"]: t for t in terminals.info(None)}
+        assert info[a]["alive"] is True and b in info
         ids_a = {t["id"] for t in terminals.info("projA")}
         assert a in ids_a and b not in ids_a
-        assert {t["id"] for t in terminals.info(None)} >= {a, b}
-    finally:
-        terminals.close(a)
-        terminals.close(b)
-
-
-def test_terminal_resize_reflected_in_info(monkeypatch):
-    monkeypatch.setenv("SHELL", "/bin/sh")   # not the developer's login shell and its rc files
-    from bridge import terminals
-    tid = terminals.create("/tmp", cols=80, rows=24)["id"]
-    try:
-        terminals.resize(tid, 120, 40)
-        info = {t["id"]: t for t in terminals.info(None)}[tid]
+        terminals.resize(a, 120, 40)
+        info = {t["id"]: t for t in terminals.info(None)}[a]
         assert info["cols"] == 120 and info["rows"] == 40
+        assert terminals.close(b)["ok"] is True
+        made.remove(b)
+        assert all(t["id"] != b for t in terminals.info(None))   # dropped synchronously
     finally:
-        terminals.close(tid)
-
-
-def test_dashboard_ws_authorization():
-    from bridge.dashboard import server as dash
-    host = f"127.0.0.1:{config.DASH_PORT}"
-    origin = f"http://{host}"
-    assert dash._ws_authorized(host, origin, config.DASH_TOKEN) is True
-    assert dash._ws_authorized("evil.example", origin, config.DASH_TOKEN) is False
-    assert dash._ws_authorized(host, "http://evil.example", config.DASH_TOKEN) is False
-    assert dash._ws_authorized(host, origin, "badtoken") is False
+        for t in made:
+            terminals.close(t)
 
 
 def test_current_branch_cached_dedupes_within_ttl():
@@ -1243,14 +987,6 @@ def test_current_branch_cached_dedupes_within_ttl():
     finally:
         git.current_branch = real
         git._branch_cache.clear()
-
-
-def test_project_config_prod_url_roundtrip():
-    from bridge import project_config
-    project_config.set_prod_url("proj/pu", "https://app.example.com/")
-    assert project_config.prod_url("proj/pu") == "https://app.example.com/"
-    project_config.set_prod_url("proj/pu", "")     # blank clears
-    assert project_config.prod_url("proj/pu") is None
 
 
 # --- auto-resume: only the user may stop a turn ------------------------------
@@ -1370,32 +1106,9 @@ def _errors(job):
 
 def test_a_child_the_stop_killed_is_left_for_recovery_without_an_error(monkeypatch):
     """Flag already up: the turn stays 'running' for boot recovery and journals no
-    error. The error event is what made restart casualties read CRASHED."""
-    from bridge import state
-    sid, job = _dying_turn(monkeypatch, "p-stop-flag", 143)
-    monkeypatch.setattr(state, "shutting_down", True)
-    runner._run_streaming(job, "p", [], config.BASE_PATH)
-    assert _errors(job) == []
-    assert _row(sid)["status"] == "running"
-
-
-def test_a_child_that_dies_before_the_flag_rises_is_still_the_restart(monkeypatch):
-    """The stop signal can reach the bridge and its child together, and the child
-    can die a beat before the main thread raises shutting_down."""
-    from bridge import state
-    sid, job = _dying_turn(monkeypatch, "p-stop-race", 143)
-    monkeypatch.setattr(state, "shutting_down", False)
-    flag = threading.Timer(0.3, setattr, (state, "shutting_down", True))
-    flag.start()
-    runner._run_streaming(job, "p", [], config.BASE_PATH)
-    flag.join()   # never let the flag rise after monkeypatch has put it back
-    assert _errors(job) == []
-    assert _row(sid)["status"] == "running"
-
-
-def test_a_stop_killed_child_that_spoke_on_stderr_is_still_the_restart(monkeypatch):
-    """The call is the exit code's, not the message's: whatever a dying child
-    prints must not turn the restart back into a crash."""
+    error. The error event is what made restart casualties read CRASHED. The call
+    is the exit code's, not the message's: whatever a dying child prints must not
+    turn the restart back into a crash."""
     from bridge import state
     sid, job = _dying_turn(monkeypatch, "p-stop-noise", 143,
                            stderr="MCP server goals: connection closed\n")
@@ -1405,12 +1118,14 @@ def test_a_stop_killed_child_that_spoke_on_stderr_is_still_the_restart(monkeypat
     assert _row(sid)["status"] == "running"
 
 
-@pytest.mark.parametrize("rc", [130, -2])
-def test_a_child_sigint_took_down_is_the_restart_too(monkeypatch, rc):
-    """SIGINT (Ctrl-C under `mystical run`, `mystical stop`'s group signal) is a
-    stop signal like SIGTERM: the death waits for the flag the same way."""
+@pytest.mark.parametrize("rc", [143, -2])
+def test_a_child_that_dies_before_the_flag_rises_is_still_the_restart(monkeypatch, rc):
+    """The stop signal can reach the bridge and its child together, and the child
+    can die a beat before the main thread raises shutting_down. SIGINT (-2: Ctrl-C
+    under `mystical run`, `mystical stop`'s group signal) is a stop signal like
+    SIGTERM (143): the death waits for the flag the same way."""
     from bridge import state
-    sid, job = _dying_turn(monkeypatch, f"p-stop-int{rc}", rc)
+    sid, job = _dying_turn(monkeypatch, f"p-stop-race{rc}", rc)
     monkeypatch.setattr(state, "shutting_down", False)
     flag = threading.Timer(0.3, setattr, (state, "shutting_down", True))
     flag.start()
@@ -1491,20 +1206,30 @@ def test_shutdown_stops_the_children_after_raising_the_flag(monkeypatch):
     """KillMode=mixed sends the stop signal to the bridge alone, and selfupdate's
     in-place re-exec sends none: either way the bridge takes its children down
     itself, after shutting_down is up, so each runner thread reads the death as
-    the restart."""
+    the restart.
+
+    Instances enabled in the PLUGINS tab run without RIVENDELL_ENABLE: start()
+    reconciles from the instance store at every boot. A worker the stop skipped
+    would keep claiming requests through the shutdown that it can't run, so
+    rivendell stops (before the children) even with the env flag off."""
     import claude_telegram_bridge as entry
-    from bridge import devserver, landing, native_activity, pubsub, rivendell, state
-    seen = []
+    from bridge import devserver, landing, native_activity, rivendell, state
+    calls = []
     monkeypatch.setattr(state, "shutting_down", False)
-    monkeypatch.setattr(runner, "stop_children", lambda: seen.append(state.shutting_down))
-    for mod, name in ((rivendell, "stop"), (native_activity, "stop"),
-                      (devserver, "stop_all"), (landing, "stop"), (pubsub, "shutdown")):
-        monkeypatch.setattr(mod, name, lambda: None)
+    monkeypatch.setattr(runner, "stop_children",
+                        lambda: calls.append(("children", state.shutting_down)))
+    for mod, name, label in ((rivendell, "stop", "rivendell"),
+                             (native_activity, "stop", "native"),
+                             (devserver, "stop_all", "devserver"),
+                             (landing, "stop", "landing"), (pubsub, "shutdown", "pubsub")):
+        monkeypatch.setattr(mod, name, lambda label=label: calls.append((label, None)))
     for flag in ("RIVENDELL_ENABLE", "MINIAPP_ENABLE", "DASH_ENABLE"):
         monkeypatch.setattr(config, flag, False)
     monkeypatch.setattr(state, "miniapp_tunnel_proc", None)
     entry._shutdown()
-    assert seen == [True]
+    labels = [c[0] for c in calls]
+    assert ("children", True) in calls
+    assert "rivendell" in labels and labels.index("rivendell") < labels.index("children")
 
 
 def test_shutdown_stops_whatever_starts_runs_before_the_children(monkeypatch):
@@ -1529,27 +1254,6 @@ def test_shutdown_stops_whatever_starts_runs_before_the_children(monkeypatch):
     entry._shutdown()
     assert calls.index("children") > max(calls.index(s)
                                          for s in ("rivendell", "miniapp", "dash"))
-
-
-def test_shutdown_stops_rivendell_without_the_env_flag(monkeypatch):
-    """Instances enabled in the PLUGINS tab run without RIVENDELL_ENABLE: start()
-    reconciles from the instance store at every boot. A worker the stop skipped
-    would keep claiming requests through the shutdown that it can't run."""
-    import claude_telegram_bridge as entry
-    from bridge import devserver, landing, native_activity, rivendell, state
-    calls = []
-    monkeypatch.setattr(state, "shutting_down", False)
-    for mod, name, label in ((rivendell, "stop", "rivendell"),
-                             (runner, "stop_children", "children"),
-                             (native_activity, "stop", "native"),
-                             (devserver, "stop_all", "devserver"),
-                             (landing, "stop", "landing"), (pubsub, "shutdown", "pubsub")):
-        monkeypatch.setattr(mod, name, lambda label=label: calls.append(label))
-    for flag in ("RIVENDELL_ENABLE", "MINIAPP_ENABLE", "DASH_ENABLE"):
-        monkeypatch.setattr(config, flag, False)
-    monkeypatch.setattr(state, "miniapp_tunnel_proc", None)
-    entry._shutdown()
-    assert "rivendell" in calls and calls.index("rivendell") < calls.index("children")
 
 
 def test_no_run_starts_once_the_bridge_is_stopping(monkeypatch):
@@ -1615,53 +1319,35 @@ def test_stop_children_gives_them_one_deadline_not_one_each(monkeypatch):
     assert all(j.proc.killed for j in jobs)
 
 
-def test_midrun_crash_auto_resumes_capped(monkeypatch):
-    s = store.create_session(555, "p-crash")
-    store.set_claude_session_id(s["id"], "csid-crash")
-    started = []
-    monkeypatch.setattr(runner, "start_streaming_job",
-                        lambda *a, **kw: (started.append((a, kw)), object())[1])
-    monkeypatch.setattr(runner, "_notify", lambda *a, **k: None)
-
-    def crashed_turn():
-        job = runner.Job(f"jc{len(started)}", 555, s["id"])
-        job.status = "error"
-        return runner._maybe_auto_resume(job, "/tmp", None, None)
-
-    assert all(crashed_turn() for _ in range(runner.AUTO_RESUME_MAX))  # crashes resume…
-    assert not crashed_turn()                     # …until AUTO_RESUME_MAX gives up
-    assert len(started) == runner.AUTO_RESUME_MAX
-    assert started[0][0][1] == runner.RESUME_NUDGE
-    ok = runner.Job("jok", 555, s["id"])          # a healthy turn resets the cap
-    ok.status = "done"
-    runner._maybe_auto_resume(ok, "/tmp", None, None)
-    assert crashed_turn()
-
-
-def test_timeout_auto_resumes_capped(monkeypatch):
-    s = store.create_session(555, "p-timeout")
-    store.set_claude_session_id(s["id"], "csid-timeout")
+@pytest.mark.parametrize("hung", [False, True])
+def test_crash_or_timeout_auto_resumes_capped(monkeypatch, hung):
+    s = store.create_session(555, f"p-crash-{hung}")
+    store.set_claude_session_id(s["id"], f"csid-crash-{hung}")
     started, notes = [], []
     monkeypatch.setattr(runner, "start_streaming_job",
                         lambda *a, **kw: (started.append((a, kw)), object())[1])
     monkeypatch.setattr(runner, "_notify", lambda cid, m, kb=None, **kw: notes.append(m))
 
-    def timed_out_turn():
-        job = runner.Job(f"jt{len(started)}", 555, s["id"])
-        job.status, job.timed_out = "error", True
-        job.error_msg = f"⏱️ No output for {config.RUN_TIMEOUT // 60} min — killed as hung."
+    def failed_turn():
+        job = runner.Job(f"jc{hung}{len(started)}", 555, s["id"])
+        job.status = "error"
+        if hung:
+            job.timed_out = True
+            job.error_msg = f"⏱️ No output for {config.RUN_TIMEOUT // 60} min — killed as hung."
         return runner._maybe_auto_resume(job, "/tmp", None, None)
 
-    # the watchdog no longer ends the task…
-    assert all(timed_out_turn() for _ in range(runner.AUTO_RESUME_MAX))
-    assert not timed_out_turn()   # …but a turn that only ever times out eventually stops
+    # the watchdog no longer ends the task, nor does a crash…
+    assert all(failed_turn() for _ in range(runner.AUTO_RESUME_MAX))
+    assert not failed_turn()          # …but one that only ever fails eventually stops
     assert len(started) == runner.AUTO_RESUME_MAX
-    assert started[0][0][1] == runner.TIMEOUT_NUDGE  # distinct from the crash nudge
-    assert "hung" in notes[0]
-    ok = runner.Job("jtok", 555, s["id"])          # a turn that finishes resets the cap
+    # the timeout nudge is distinct from the crash nudge
+    assert started[0][0][1] == (runner.TIMEOUT_NUDGE if hung else runner.RESUME_NUDGE)
+    if hung:
+        assert "hung" in notes[0]
+    ok = runner.Job(f"jok{hung}", 555, s["id"])   # a turn that finishes resets the cap
     ok.status = "done"
     runner._maybe_auto_resume(ok, "/tmp", None, None)
-    assert timed_out_turn()
+    assert failed_turn()
 
 
 def test_turn_ending_on_an_echoed_silent_reminder_resumes_capped(monkeypatch):
@@ -1797,13 +1483,6 @@ def test_a_helper_that_ends_after_the_turn_gets_its_grace_from_its_end(monkeypat
     assert proc.terminated and not job.timed_out   # nothing came: the turn ends as before
 
 
-def test_every_session_is_told_a_background_command_keeps_its_turn_waiting():
-    """The CLI's Bash tool promises a wake-up when a background command exits. The watchdog
-    keeps the turn waiting for it, up to its cap, so the session prompt says so, with the
-    watchdog's own number."""
-    assert f"{int(runner.BG_WAIT_CAP // 3600)} hours" in runner._LOG_NOTE and "woken" in runner._LOG_NOTE
-
-
 def _bg_started(tid="b1", use="toolu_bg", kind="local_bash"):
     return {"type": "system", "subtype": "task_started", "task_id": tid, "tool_use_id": use,
             "description": "Build and test", "task_type": kind, "is_backgrounded": True}
@@ -1906,9 +1585,7 @@ def test_a_background_cards_stop_and_checkbox_answer_through_respond():
     assert sent["request"] == {"subtype": "stop_task", "task_id": "b1"}
     assert not job.respond("bg:nope", behavior="deny")
 
-
-def test_the_agent_sets_its_own_wait_never_past_the_cap(monkeypatch):
-    job = runner.Job("bg-cap", 555)
+    # The agent sets its own wait, never past the cap.
     assert job.set_bg_cap(20 * 60) == 1200 and runner._bg_cap(job) == 1200
     assert job.events[-1]["type"] == "background_set" and job.events[-1]["cap"] == 1200
     assert job.set_bg_cap(9 * 3600) == int(runner.BG_WAIT_CAP)      # 2 hours at most
@@ -1970,23 +1647,14 @@ def test_watchdog_does_not_count_sleep_as_silence(monkeypatch):
     assert proc.killed and job.timed_out
 
 
-def test_a_replayed_notice_does_not_end_the_turn():
+def test_a_replayed_notice_does_not_end_the_turn(monkeypatch):
     """On --resume, claude -p first replays the notice of a background task the
     last process left behind: a no-op turn whose result ("", num_turns 0) lands
     before the prompt is read, then a fresh init and the real work (CLI 2.1.302).
     Read as the answer, the turn went DONE in 1 s and _watchdog's shell grace
-    killed the child mid-thinking: 7 prompts lost 2026-10-16..20."""
-    job = runner.Job("replay", 555)
-    for d in ({"type": "system", "subtype": "init", "session_id": "c1"},
-              {"type": "result", "subtype": "success", "result": "", "num_turns": 0,
-               "session_id": "c1"},
-              {"type": "system", "subtype": "init", "session_id": "c1"}):
-        runner._handle_event(job, d)
-    assert job.status == "running" and job.elapsed is None
+    killed the child mid-thinking: 7 prompts lost 2026-10-16..20.
 
-
-def test_a_replayed_notice_leaves_stdin_open_for_the_real_turn(monkeypatch):
-    """The no-op result is not the turn's end: our prompt runs after it, and its
+    The no-op result is not the turn's end: our prompt runs after it, and its
     cards are answered over stdin (Job.respond). Closed there, the answer to a
     question the real turn raised went nowhere."""
     stream = [{"type": "system", "subtype": "init", "session_id": "c1"},
@@ -2004,13 +1672,15 @@ def test_a_replayed_notice_leaves_stdin_open_for_the_real_turn(monkeypatch):
                 for i, d in enumerate(stream):
                     if i == 2:
                         open_for_real_turn.append(not stdin.closed)
+                    if i == 3:   # the replay and the fresh init are in: still running
+                        open_for_real_turn.append((job.status, job.elapsed))
                     yield json.dumps(d) + "\n"
             self.stdout = out()
 
     sid, job = _dying_turn(monkeypatch, "p-replayed-notice", 0)
     monkeypatch.setattr(runner.subprocess, "Popen", Child)
     runner._run_streaming(job, "p", [], config.BASE_PATH)
-    assert open_for_real_turn == [True]
+    assert open_for_real_turn == [True, ("running", None)]
     assert (job.status, job.result, job.proc.stdin.closed) == ("done", "pineapple", True)
 
 

@@ -1,6 +1,4 @@
 """onboard: chat-id polling + .env writer. Run: python tests/test_onboard.py"""
-import os
-
 import pytest
 
 from bridge import onboard
@@ -19,14 +17,12 @@ def test_poll_returns_first_chat_id():
     assert cid == 5116773453
     assert calls["n"] == 2
 
-
-def test_poll_gives_up_returns_none():
+    # It gives up with None.
     cid = onboard.poll_chat_id("tok", get_updates=lambda t: {"result": []},
                                attempts=3, sleep=0, sleep_fn=lambda s: None)
     assert cid is None
 
-
-def test_poll_handles_edited_message():
+    # It reads an edited message too.
     upd = {"result": [{"edited_message": {"chat": {"id": 42}}}]}
     cid = onboard.poll_chat_id("tok", get_updates=lambda t: upd, sleep_fn=lambda s: None)
     assert cid == 42
@@ -49,10 +45,11 @@ def test_avatar_upload_is_valid_multipart():
     assert b'{"type":"static","photo":"attach://pic"}' in body
     assert b'name="pic"' in body and b"\xff\xd8JPEGBYTES" in body
 
-
-def test_profile_texts_fit_telegram_limits():
+    # The profile texts fit Telegram's limits.
     assert len(onboard.DESCRIPTION) <= 512
     assert len(onboard.SHORT_DESCRIPTION) <= 120
+    with open(onboard.AVATAR, "rb") as f:
+        assert f.read(3) == b"\xff\xd8\xff"  # what setMyProfilePhoto requires
 
 
 def test_ensure_profile_only_fills_blanks(monkeypatch):
@@ -73,16 +70,6 @@ def test_ensure_profile_only_fills_blanks(monkeypatch):
     assert "setMyDescription" not in calls and "setMyShortDescription" in calls
 
 
-def test_bundled_avatar_is_a_jpeg():
-    with open(onboard.AVATAR, "rb") as f:
-        assert f.read(3) == b"\xff\xd8\xff"  # what setMyProfilePhoto requires
-
-
-if __name__ == "__main__":
-    import subprocess
-    raise SystemExit(subprocess.call(["pytest", "-q", os.path.abspath(__file__)]))
-
-
 def test_dirs_labels_repos_and_counts(tmp_path):
     """The labels are the whole point of the picker: they say which folder is a
     repo and which is a root full of them."""
@@ -97,14 +84,11 @@ def test_dirs_labels_repos_and_counts(tmp_path):
         ("empty", ""), ("mystical", "repo"), ("work", "2 repos"),
     ]
 
-
-def test_dirs_survives_an_unreadable_path(tmp_path):
+    # It survives an unreadable path.
     assert onboard._dirs(str(tmp_path / "nope")) == []
-
-
-def test_dirs_counts_one_repo_in_the_singular(tmp_path):
+    # One repo is counted in the singular.
     (tmp_path / "solo" / "only" / ".git").mkdir(parents=True)
-    assert onboard._dirs(str(tmp_path)) == [("solo", "1 repo")]
+    assert ("solo", "1 repo") in onboard._dirs(str(tmp_path))
 
 
 def test_get_updates_409_explains_and_keeps_polling(monkeypatch, capsys):

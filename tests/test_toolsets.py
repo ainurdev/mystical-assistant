@@ -27,20 +27,26 @@ SAMPLE_NAMES = {"plugin:cloudflare:cloudflare-api", "claude.ai Slack", "github",
                 "figma", "chrome-devtools", "railway"}
 
 
-def test_parses_every_server_shape():
+def test_parses_every_server_shape_and_cleans_switches(monkeypatch):
     got = {s["name"]: s for s in toolsets._parse(SAMPLE)}
     assert set(got) == SAMPLE_NAMES
     assert got["github"]["ok"] and not got["figma"]["ok"]
     assert not got["railway"]["ok"]
     assert got["claude.ai Slack"]["rule"] == "mcp__claude_ai_Slack"
 
-
-def test_plugin_servers_get_the_plugin_prefixed_rule():
-    # A rule written against the bare server key never matches a plugin server.
+    # Plugin servers get the plugin-prefixed rule: a rule written against the bare
+    # server key never matches a plugin server.
     assert toolsets.rule_for("plugin:cloudflare:cloudflare-api") == \
         "mcp__plugin_cloudflare_cloudflare-api"
     assert toolsets.rule_for("chrome-devtools") == "mcp__chrome-devtools"
     assert toolsets.rule_for("my server!") == "mcp__my_server_"
+
+    # clean() drops anything not offered as a switch.
+    monkeypatch.setattr(toolsets, "servers", lambda: [{"rule": "mcp__github"}])
+    assert toolsets.clean(["Bash", "mcp__github"]) == ["Bash", "mcp__github"]
+    # Not a known tool, and not a shell fragment we'd hand to claude either.
+    assert toolsets.clean(["Bash; rm -rf /", "mcp__nope", 7]) == []
+    assert toolsets.clean("Bash") == []
 
 
 def test_disabled_rules_reach_the_claude_command_line():
@@ -53,14 +59,6 @@ def test_disabled_rules_reach_the_claude_command_line():
     # as a deny rule named "").
     assert "--disallowedTools" not in runner._base_cmd(
         "hi", 555, stream=True, interactive=True, disabled_tools=[])
-
-
-def test_clean_drops_anything_not_offered_as_a_switch(monkeypatch):
-    monkeypatch.setattr(toolsets, "servers", lambda: [{"rule": "mcp__github"}])
-    assert toolsets.clean(["Bash", "mcp__github"]) == ["Bash", "mcp__github"]
-    # Not a known tool, and not a shell fragment we'd hand to claude either.
-    assert toolsets.clean(["Bash; rm -rf /", "mcp__nope", 7]) == []
-    assert toolsets.clean("Bash") == []
 
 
 def test_a_stale_cache_is_served_without_waiting_for_the_health_check(monkeypatch):

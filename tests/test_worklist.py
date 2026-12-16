@@ -30,15 +30,13 @@ def titles(root):
     return [i["title"] for i in wl.load(root)["items"]]
 
 
-def test_ids_stay_unique_after_a_removal(world):
+def test_ids_titles_links_dependencies_and_groups(world):
     r = world["root"]
     a, b = wl.add(r, [{"title": "one"}, {"title": "two"}])
     wl.remove(r, [b["id"]])
     assert wl.add(r, [{"title": "three"}])[0]["id"] not in (a["id"], b["id"])
 
-
-def test_it_needs_a_title_and_a_real_link(world):
-    r = world["root"]
+    # It needs a title and a real link.
     with pytest.raises(wl.Refused):
         wl.add(r, [{"title": "  "}])
     item = wl.add(r, [{"title": "x", "source": {"kind": "jira", "ref": "A-1", "url": "javascript:alert(1)"}}])[0]
@@ -53,21 +51,6 @@ def test_the_list_lives_at_the_main_checkout_from_a_worktree(world, tmp_path):
     assert wl.root_of(other) == r
 
 
-def test_an_agent_cant_claim_a_flows_states_or_edit_a_live_one(world):
-    r = world["root"]
-    item = wl.add(r, [{"title": "x"}])[0]
-    with pytest.raises(wl.Refused, match="by hand"):
-        wl.update(r, [{"id": item["id"], "state": "doing"}])
-
-    def live(data):
-        data["items"][0]["state"] = "doing"
-    wl.mutate(r, live)
-    with pytest.raises(wl.Refused, match="in its session"):
-        wl.update(r, [{"id": item["id"], "state": "done"}])
-    with pytest.raises(wl.Refused, match="in its session"):
-        wl.remove(r, [item["id"]])
-
-
 def test_replace_keeps_state_by_id_or_ref_and_keeps_the_record(world):
     r = world["root"]
     a, b, c, d = wl.add(r, [{"title": "a", "source": {"ref": "A-1"}}, {"title": "b"}, {"title": "c"}, {"title": "d"}])
@@ -80,22 +63,33 @@ def test_replace_keeps_state_by_id_or_ref_and_keeps_the_record(world):
     wl.replace(r, [], clear_done=True)
     assert titles(r) == []
 
-
-def test_removing_an_item_clears_it_from_dependencies(world):
-    r = world["root"]
+    # Removing an item clears it from dependencies.
     a = wl.add(r, [{"title": "a"}])[0]
     b = wl.add(r, [{"title": "b", "depends_on": [a["id"], "nope"]}])[0]
     assert b["depends_on"] == [a["id"]]
     wl.remove(r, [a["id"]])
     assert wl.load(r)["items"][0]["depends_on"] == []
+    wl.remove(r, [b["id"]])
 
-
-def test_items_group_as_the_panel_draws_them(world):
-    r = world["root"]
+    # Items group as the panel draws them.
     a, b, c = wl.add(r, [{"title": "a"}, {"title": "b"}, {"title": "c"}])
     wl.update(r, [{"id": a["id"], "state": "done"}, {"id": b["id"], "state": "blocked"}])
     groups = {i["id"]: i["group"] for i in wl.view(r)["items"]}
     assert groups == {a["id"]: "done", b["id"]: "needs", c["id"]: "next"}
+    wl.replace(r, [], clear_done=True)
+
+    # An agent can't claim a flow's states, or edit a live one.
+    item = wl.add(r, [{"title": "x"}])[0]
+    with pytest.raises(wl.Refused, match="by hand"):
+        wl.update(r, [{"id": item["id"], "state": "doing"}])
+
+    def live(data):
+        data["items"][0]["state"] = "doing"
+    wl.mutate(r, live)
+    with pytest.raises(wl.Refused, match="in its session"):
+        wl.update(r, [{"id": item["id"], "state": "done"}])
+    with pytest.raises(wl.Refused, match="in its session"):
+        wl.remove(r, [item["id"]])
 
 
 # --- a task starts a flow ------------------------------------------------------
@@ -118,8 +112,11 @@ def started(world, monkeypatch):
     return runs
 
 
-def test_start_opens_the_tasks_own_session_on_its_flow(world, started):
-    from bridge import paths
+def test_start_opens_the_tasks_own_session_on_its_flow(world, started, monkeypatch):
+    """The task's session files under its project and takes its profile."""
+    from bridge import paths, profiles
+    asked = []
+    monkeypatch.setattr(profiles, "claude_default", lambda project: asked.append(project) or None)
     r = world["root"]
     item = wl.add(r, [{"title": "Bell toast shows twice", "detail": "on answer"}])[0]
     got = wl.start(r, item["id"], "build", world["session"]["id"])
@@ -129,19 +126,11 @@ def test_start_opens_the_tasks_own_session_on_its_flow(world, started):
     assert (run["sid"], run["flow"], s["origin"], s["title"]) == (got["session_id"], "build", "work", "Bell toast shows twice")
     assert run["prompt"].startswith("Bell toast shows twice\n\non answer") and item["id"] in run["prompt"]
     assert paths.get(got["session_id"])["branch"] == "feat/bell-toast-shows-twice"
+    assert s["project"] == "/shop" and asked == ["/shop"]
     with pytest.raises(wl.Refused, match="only a task not started"):
         wl.start(r, item["id"], "build", world["session"]["id"])
     with pytest.raises(wl.Refused, match="build, fix or design"):
         wl.start(r, wl.add(r, [{"title": "y"}])[0]["id"], "ship", world["session"]["id"])
-
-
-def test_a_tasks_session_files_under_its_project_and_takes_its_profile(world, started, monkeypatch):
-    from bridge import profiles
-    asked = []
-    monkeypatch.setattr(profiles, "claude_default", lambda project: asked.append(project) or None)
-    r = world["root"]
-    got = wl.start(r, wl.add(r, [{"title": "x"}])[0]["id"], "build", world["session"]["id"])
-    assert store.get_session(got["session_id"])["project"] == "/shop" and asked == ["/shop"]
 
 
 def test_a_fix_starts_on_its_own_branch_never_the_default_one(world, started):
@@ -150,6 +139,10 @@ def test_a_fix_starts_on_its_own_branch_never_the_default_one(world, started):
     assert got["branch"] == "fix/login-loops" and started[0]["project"] != r
     out = subprocess.run(["git", "-C", started[0]["project"], "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True)
     assert out.stdout.strip() == "fix/login-loops"
+    # On its review step it is in review.
+    from bridge import paths
+    paths.mark_done(got["session_id"], "diagnose")
+    assert (wl.view(r)["items"][0]["state"], wl.view(r)["items"][0]["now"]) == ("review", "Reviewing")
 
 
 def test_a_started_tasks_state_follows_its_flow(world, started, monkeypatch):
@@ -202,14 +195,6 @@ def test_a_task_waiting_on_another_starts_at_its_merge_not_its_retro(world, star
     assert len(started) == 2 and wl.load(r)["items"][1]["state"] == "doing"
 
 
-def test_a_fix_on_its_review_step_is_in_review(world, started):
-    from bridge import paths
-    r = world["root"]
-    got = wl.start(r, wl.add(r, [{"title": "Login loops"}])[0]["id"], "fix", world["session"]["id"])
-    paths.mark_done(got["session_id"], "diagnose")
-    assert (wl.view(r)["items"][0]["state"], wl.view(r)["items"][0]["now"]) == ("review", "Reviewing")
-
-
 def test_a_task_that_cant_start_goes_back_with_why(world, started, monkeypatch):
     from bridge import runner
     r = world["root"]
@@ -219,22 +204,21 @@ def test_a_task_that_cant_start_goes_back_with_why(world, started, monkeypatch):
     assert got["note"].startswith("Didn't start") and got["session_id"]
 
 
-def test_a_chats_agent_has_the_tool_and_a_helper_doesnt(world):
+def test_the_tool_fills_and_reads_the_list_for_a_chat_not_a_helper(world):
+    from bridge import mystical_dir
     s = world["session"]
     assert "work_list" in gateway.tool_names(s)
     assert "work_list" not in gateway.tool_names({**s, "parent_session": "x"})
-
-
-def test_the_tool_fills_and_reads_the_list(world):
-    s = world["session"]
     out = wl.tool(s, {"action": "add", "items": [{"title": "Fix login", "source": {"kind": "rivendell", "ref": "MA-12"}}]})
     assert "w1" in out and "Fix login" in out and "MA-12" in out
     assert "Fix login" in wl.tool(s, {"action": "read"})
     with pytest.raises(wl.Refused):
         wl.tool(s, {"action": "explode"})
+    with pytest.raises(ValueError):                 # the panel can't clear the file
+        mystical_dir.delete(world["root"], "worklist.json")
 
 
-def test_routes_are_the_same_for_both_apps(world):
+def test_routes_are_the_same_for_both_apps_and_only_for_this_chat(world):
     s = world["session"]
     body, status = multi_api.post("worklist/add", {"session_id": s["id"], "items": [{"title": "x"}]}, CHAT)
     assert status == 200 and body["items"][0]["group"] == "next"
@@ -243,22 +227,10 @@ def test_routes_are_the_same_for_both_apps(world):
     body, status = multi_api.get("worklist", {"session": [s["id"]]}, CHAT)
     assert status == 200 and body["items"][0]["title"] == "x"
     assert multi_api.post("worklist/add", {"session_id": s["id"], "items": []}, CHAT)[1] == 400
-
-
-def test_someone_elses_chat_gets_nothing(world):
-    s = world["session"]
+    # Someone else's chat gets nothing.
     assert multi_api.get("worklist", {"session": [s["id"]]}, 999)[1] == 404
     assert multi_api.post("worklist/add", {"session_id": s["id"], "items": [{"title": "x"}]}, 999)[1] == 400
-
-
-def test_the_switch_being_off_stops_it(world):
+    # The switch being off stops it.
     experimental.set_enabled(False)
     assert multi_api.get("worklist", {}, CHAT)[1] == 409
     assert multi_api.post("worklist/add", {}, CHAT)[1] == 409
-
-
-def test_the_panel_cant_clear_the_file(world):
-    from bridge import mystical_dir
-    wl.add(world["root"], [{"title": "x"}])
-    with pytest.raises(ValueError):
-        mystical_dir.delete(world["root"], "worklist.json")

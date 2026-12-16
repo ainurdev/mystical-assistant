@@ -39,12 +39,35 @@ def _handler():
 
 # --- duplicate ---------------------------------------------------------------
 
-def test_duplicate_copies_turns_and_events():
+def test_duplicate_copies_the_transcript_and_never_the_sources_claude_session():
+    """The whole point: continuing a copy must not append to the original's
+    transcript. The copy holds the source id as fork_from, not as its own."""
+    from bridge import goals
     sid = _seeded()
+    store.rename(sid, "Original Work")
+    goals.create(sid, "ship it")
+    before = store.transcript(sid)
     copy = store.duplicate(sid)
     t = store.transcript(copy["id"])
     assert [x["prompt"] for x in t["turns"]] == ["read /repo/main/app.py", "and again"]
     assert len(t["events"]) == 1
+    assert copy["claude_session_id"] is None
+    assert copy["fork_from"] == "src-csid"
+    assert store.get_session(sid)["claude_session_id"] == "src-csid"  # untouched
+    assert store.transcript(sid) == before                            # the source transcript too
+    assert not ({x["id"] for x in before["turns"]} & {x["id"] for x in t["turns"]})   # fresh turn ids
+    assert copy["title"] == "Original Work (copy)"
+    # 'manual' or the auto-titler would rename the copy after its first turn.
+    assert copy["title_source"] == "manual"
+    # A copy is a fresh line of work; two sessions looping on one objective
+    # would both nudge themselves toward it.
+    assert goals.get(copy["id"]) is None
+    assert goals.get(sid) is not None            # source keeps its goal
+    # Setting a real id spends the pending fork, or every later run would
+    # re-fork off the original.
+    store.set_claude_session_id(copy["id"], "new-csid")
+    assert store.get_session(copy["id"])["fork_from"] is None
+    assert store.duplicate("nope") is None
 
 
 def test_duplicate_keeps_what_each_turn_ran_with():
@@ -55,86 +78,19 @@ def test_duplicate_keeps_what_each_turn_ran_with():
     assert (t["model"], t["effort"], t["permission_mode"]) == ("claude-opus-5-5", "max", "bypassPermissions")
 
 
-def test_duplicate_does_not_adopt_the_sources_claude_session():
-    """The whole point: continuing a copy must not append to the original's
-    transcript. The copy holds the source id as fork_from, not as its own."""
-    sid = _seeded()
-    copy = store.duplicate(sid)
-    assert copy["claude_session_id"] is None
-    assert copy["fork_from"] == "src-csid"
-    assert store.get_session(sid)["claude_session_id"] == "src-csid"  # untouched
-
-
-def test_duplicate_gives_turns_fresh_ids():
-    sid = _seeded()
-    copy = store.duplicate(sid)
-    src_ids = {t["id"] for t in store.transcript(sid)["turns"]}
-    copy_ids = {t["id"] for t in store.transcript(copy["id"])["turns"]}
-    assert not (src_ids & copy_ids)
-
-
-def test_duplicate_leaves_the_source_transcript_alone():
-    sid = _seeded()
-    before = store.transcript(sid)
-    store.duplicate(sid)
-    assert store.transcript(sid) == before
-
-
-def test_duplicate_names_the_copy_and_keeps_the_name():
-    sid = _seeded()
-    store.rename(sid, "Original Work")
-    copy = store.duplicate(sid)
-    assert copy["title"] == "Original Work (copy)"
-    # 'manual' or the auto-titler would rename the copy after its first turn.
-    assert copy["title_source"] == "manual"
-
-
-def test_duplicate_does_not_carry_the_goal():
-    """A copy is a fresh line of work; two sessions looping on one objective
-    would both nudge themselves toward it."""
-    from bridge import goals
-    sid = _seeded()
-    goals.create(sid, "ship it")
-    copy = store.duplicate(sid)
-    assert goals.get(copy["id"]) is None
-    assert goals.get(sid) is not None            # source keeps its goal
-
-
-def test_duplicate_of_a_missing_session_is_none():
-    assert store.duplicate("nope") is None
-
-
-def test_setting_a_real_id_spends_the_pending_fork():
-    """Otherwise every later run would re-fork off the original."""
-    sid = _seeded()
-    copy = store.duplicate(sid)
-    store.set_claude_session_id(copy["id"], "new-csid")
-    assert store.get_session(copy["id"])["fork_from"] is None
-
-
 # --- relocate ----------------------------------------------------------------
 
 def test_relocate_rewrites_paths_in_prompts_and_events():
     sid = _seeded("/repo/main")
-    n = store.relocate(sid, "/repo/wt-feature")
+    assert store.relocate(sid, "/repo/main") == 0             # to the same place: a no-op
+    n = store.relocate(sid, "/repo/wt-feature/")              # a trailing slash is tolerated
     assert n >= 2                                 # the turn and the event
     t = store.transcript(sid)
     assert t["turns"][0]["prompt"] == "read /repo/wt-feature/app.py"
     blob = str(t["events"])
     assert "/repo/wt-feature/app.py" in blob and "/repo/main" not in blob
-
-
-def test_relocate_retargets_the_session():
-    sid = _seeded("/repo/main")
-    store.relocate(sid, "/repo/wt-feature")
-    assert store.get_session(sid)["cwd"] == "/repo/wt-feature"
-
-
-def test_relocate_tolerates_a_trailing_slash():
-    sid = _seeded("/repo/main")
-    store.relocate(sid, "/repo/wt-feature/")
-    assert store.get_session(sid)["cwd"] == "/repo/wt-feature"
-    assert "/repo/wt-feature/app.py" in store.transcript(sid)["turns"][0]["prompt"]
+    assert store.get_session(sid)["cwd"] == "/repo/wt-feature"   # the session is retargeted
+    assert store.relocate("nope", "/repo/wt") == 0
 
 
 def test_relocate_with_no_old_cwd_only_retargets():
@@ -150,36 +106,17 @@ def test_relocate_with_no_old_cwd_only_retargets():
     assert store.get_session(sid)["cwd"] == "/repo/wt"
 
 
-def test_relocating_to_the_same_place_is_a_noop():
-    sid = _seeded("/repo/main")
-    assert store.relocate(sid, "/repo/main") == 0
-    assert store.transcript(sid)["turns"][0]["prompt"] == "read /repo/main/app.py"
-
-
-def test_relocate_of_a_missing_session_is_zero():
-    assert store.relocate("nope", "/repo/wt") == 0
-
-
 # --- endpoints ---------------------------------------------------------------
 
-def test_duplicate_endpoint_refuses_another_chats_session():
-    sid = store.create_session(999, "/notyours")["id"]
-    h, box = _handler()
-    h._post_api(f"/local/sessions/{sid}/duplicate", {})            # noqa: SLF001
-    assert box["code"] == 404
-
-
-def test_relocate_endpoint_refuses_another_chats_session():
-    sid = store.create_session(999, "/notyours")["id"]
-    h, box = _handler()
-    h._post_api(f"/local/sessions/{sid}/relocate", {"project": "x"})  # noqa: SLF001
-    assert box["code"] == 404
-
-
-def test_relocate_endpoint_rejects_a_path_outside_base():
+def test_endpoints_refuse_another_chats_session_and_a_path_outside_base():
     """Relocating is not a way to point a session outside BASE_PATH."""
-    sid = _seeded()
+    other = store.create_session(999, "/notyours")["id"]
     h, box = _handler()
+    h._post_api(f"/local/sessions/{other}/duplicate", {})            # noqa: SLF001
+    assert box["code"] == 404
+    h._post_api(f"/local/sessions/{other}/relocate", {"project": "x"})  # noqa: SLF001
+    assert box["code"] == 404
+    sid = _seeded()
     h._post_api(f"/local/sessions/{sid}/relocate",                 # noqa: SLF001
                 {"project": "../../etc"})
     assert box["code"] == 400

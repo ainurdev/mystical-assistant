@@ -64,9 +64,28 @@ def repo_on_feature(repo):
 
 
 def test_default_branch_gets_feature_worktree(repo):
+    repo.write(".env")
     branch, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "x")
     assert branch == "feat/x" and co != repo.main and repo.branch_of(co) == "feat/x"
     assert co == os.path.join(config.BASE_PATH, ".worktrees", "proj", "feat-x")
+    assert os.path.isfile(os.path.join(co, ".env"))                         # env is copied
+    assert flowbranch.ensure_feature_branch({"cwd": repo.main}, "x") == (branch, co)   # found again
+
+    first = flowbranch.ensure_feature_branch({"cwd": repo.main}, "NRA-61-login", "fix")
+    assert flowbranch.ensure_feature_branch({"cwd": repo.main}, "nra-61-login", "fix") == first   # a Mac's disk holds one
+
+    _git(repo.main, "branch", "docs")                        # git can't hold docs and docs/naming-rules
+    branch, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "naming-rules", "docs")
+    assert branch == "feat/naming-rules" and repo.branch_of(co) == "feat/naming-rules"
+
+    os.makedirs(repo.path("sub"))                            # a subdir of main
+    branch, co = flowbranch.ensure_feature_branch({"cwd": repo.path("sub")}, "y")
+    assert branch == "feat/y" and repo.branch_of(co) == "feat/y"
+
+    wt = os.path.join(os.path.dirname(repo.main), "det")     # a detached linked worktree
+    _git(repo.main, "worktree", "add", "-q", "--detach", wt)
+    branch, co = flowbranch.ensure_feature_branch({"cwd": wt}, "z")
+    assert branch == "feat/z" and co != wt and repo.branch_of(co) == "feat/z"
 
 
 def test_a_repo_with_no_commits_says_so(tmp_path, monkeypatch):
@@ -79,35 +98,15 @@ def test_a_repo_with_no_commits_says_so(tmp_path, monkeypatch):
         flowbranch.ensure_feature_branch({"cwd": str(main)}, "x")
 
 
-def test_feature_worktree_is_reused(repo_on_feature):
-    assert flowbranch.ensure_feature_branch({"cwd": repo_on_feature.wt}, "x") == ("feat/y", repo_on_feature.wt)
-
-
-def test_work_cwd_wins_over_cwd(repo_on_feature):
-    s = {"cwd": repo_on_feature.main, "work_cwd": repo_on_feature.wt}
-    assert flowbranch.ensure_feature_branch(s, "x") == ("feat/y", repo_on_feature.wt)
-
-
-def test_existing_feature_branch_worktree_is_found_again(repo):
-    first = flowbranch.ensure_feature_branch({"cwd": repo.main}, "x")
-    assert flowbranch.ensure_feature_branch({"cwd": repo.main}, "x") == first
-
-
-def test_a_name_that_differs_only_by_case_is_the_branch_that_exists(repo):
-    first = flowbranch.ensure_feature_branch({"cwd": repo.main}, "NRA-61-login", "fix")
-    assert flowbranch.ensure_feature_branch({"cwd": repo.main}, "nra-61-login", "fix") == first   # a Mac's disk holds one
-
-
-def test_a_type_the_repo_has_as_a_branch_goes_under_feat(repo):
-    _git(repo.main, "branch", "docs")                        # git can't hold docs and docs/naming-rules
-    branch, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "naming-rules", "docs")
-    assert branch == "feat/naming-rules" and repo.branch_of(co) == "feat/naming-rules"
-
-
-def test_env_is_copied(repo):
-    repo.write(".env")
-    _, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "x")
-    assert os.path.isfile(os.path.join(co, ".env"))
+def test_a_feature_worktree_is_reused(repo_on_feature):
+    r = repo_on_feature
+    assert flowbranch.ensure_feature_branch({"cwd": r.wt}, "x") == ("feat/y", r.wt)
+    s = {"cwd": r.main, "work_cwd": r.wt}                    # work_cwd wins over cwd
+    assert flowbranch.ensure_feature_branch(s, "x") == ("feat/y", r.wt)
+    # Files already committed in the feature checkout are nothing to carry.
+    r.write("GLOSSARY.md", r.wt)
+    _git(r.wt, "add", "GLOSSARY.md"); _git(r.wt, "commit", "-qm", "g")
+    assert flowbranch.carry_and_commit(r.wt, r.wt, [r.path("GLOSSARY.md", r.wt)], "x") is False
 
 
 def test_only_flow_files_move_and_master_untouched(repo):
@@ -117,10 +116,6 @@ def test_only_flow_files_move_and_master_untouched(repo):
     assert repo.dirty(repo.main) == {"other.txt"} and repo.head_moved("master") is False
     assert repo.last_subject(co) == "docs: decisions from the x flow"
     assert os.path.isfile(repo.path("GLOSSARY.md", co)) and repo.dirty(co) == set()
-
-
-def test_no_files_no_commit(repo):
-    _, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "x")
     assert flowbranch.carry_and_commit(repo.main, co, [], "x") is False
 
 
@@ -163,89 +158,52 @@ def test_flow_files_leaves_out_what_git_cannot_carry(repo, monkeypatch, capsys):
     assert f"[flowbranch] {gone} stays out of the carry: missing" in err
 
 
-def test_files_already_committed_in_the_feature_checkout_are_nothing_to_carry(repo_on_feature):
-    r = repo_on_feature
-    r.write("GLOSSARY.md", r.wt)
-    _git(r.wt, "add", "GLOSSARY.md"); _git(r.wt, "commit", "-qm", "g")
-    assert flowbranch.carry_and_commit(r.wt, r.wt, [r.path("GLOSSARY.md", r.wt)], "x") is False
+def _valid_branch(name):
+    return subprocess.run(["git", "check-ref-format", "--branch", name]).returncode == 0
 
 
-def test_pop_conflict_restores_files_and_raises(repo):
-    repo.write("GLOSSARY.md")
-    _git(repo.main, "add", "GLOSSARY.md"); _git(repo.main, "commit", "-qm", "g")
-    repo.start = repo.rev("master")
-    with open(repo.path("GLOSSARY.md"), "w") as f:
-        f.write("flow edit")
-    _, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "x")
-    with open(repo.path("GLOSSARY.md", co), "w") as f:   # dst already changes the same file
-        f.write("someone else's edit")
-    with pytest.raises(flowbranch.FlowBranchError):
-        flowbranch.carry_and_commit(repo.main, co, [repo.path("GLOSSARY.md")], "x")
-    assert open(repo.path("GLOSSARY.md")).read() == "flow edit"
-    assert repo.dirty(repo.main) == {"GLOSSARY.md"} and _git(repo.main, "stash", "list") == ""
-    assert repo.last_subject(co) == "g"
-
-
-@pytest.mark.parametrize("title", ["v1.2..", "x.lock", "...", "a" * 39 + ".b", "", "Fix: the *thing*"])
-def test_slug_is_always_a_valid_branch(title):
-    s = flowbranch.feature_slug(title)
-    assert s and subprocess.run(["git", "check-ref-format", "--branch", f"feat/{s}"]).returncode == 0
-    assert not s.endswith((".", ".lock", "-"))
-
-
-def test_slug_values():
+def test_slug_is_always_a_valid_branch():
+    for title in ["v1.2..", "x.lock", "...", "a" * 39 + ".b", "", "Fix: the *thing*"]:
+        s = flowbranch.feature_slug(title)
+        assert s and _valid_branch(f"feat/{s}"), title
+        assert not s.endswith((".", ".lock", "-"))
     assert flowbranch.feature_slug("v1.2..") == "v1.2"
     assert flowbranch.feature_slug("x.lock") == "x"
     assert flowbranch.feature_slug("...") == "flow"
     assert flowbranch.feature_slug("") == "flow"
+    # A long name is cut at a whole word; one long word is cut where it must be.
+    assert flowbranch.feature_slug("Better Branch Naming Convention for Projects") == "better-branch-naming-convention-for"
+    assert flowbranch.feature_slug("a" * 50) == "a" * 40
 
 
 # --- the name: the agent's `type/short-name`, else the session's title, repaired ----
 
-def test_a_long_name_is_cut_at_a_whole_word():
-    assert flowbranch.feature_slug("Better Branch Naming Convention for Projects") == "better-branch-naming-convention-for"
-    assert flowbranch.feature_slug("a" * 50) == "a" * 40                      # one long word: cut where it must be
+def test_the_agents_name_is_a_type_and_a_short_name():
+    for given, want in [
+        ("fix/NRA-61-Login-Redirect", ("fix", "NRA-61-login-redirect")),         # lower case, but a task's key as written
+        ("fix/nra-61-login-redirect", ("fix", "nra-61-login-redirect")),         # a repo may write its keys small
+        ("Docs/Branch naming rules", ("docs", "branch-naming-rules")),
+        ("feature/globe-prototype", ("feat", "globe-prototype")),                # not a Conventional Commits type
+        ("globe-prototype", ("feat", "globe-prototype")),                        # no type given
+        ("feat/ui/globe", ("feat", "ui-globe")),                                 # one level: git can't hold feat/ui and feat/ui/globe
+        ("refactor/split-the-session-store-into-readers-and-writers", ("refactor", "split-the-session-store-into-readers-and")),
+        ("feat/", None), ("", None), (None, None), ("fix/...", None),
+    ]:
+        assert flowbranch.branch_name(given) == want, given
+        if want:
+            assert _valid_branch("/".join(want))
 
 
-@pytest.mark.parametrize("given, want", [
-    ("fix/NRA-61-Login-Redirect", ("fix", "NRA-61-login-redirect")),         # lower case, but a task's key as written
-    ("fix/nra-61-login-redirect", ("fix", "nra-61-login-redirect")),         # a repo may write its keys small
-    ("Docs/Branch naming rules", ("docs", "branch-naming-rules")),
-    ("feature/globe-prototype", ("feat", "globe-prototype")),                # not a Conventional Commits type
-    ("globe-prototype", ("feat", "globe-prototype")),                        # no type given
-    ("feat/ui/globe", ("feat", "ui-globe")),                                 # one level: git can't hold feat/ui and feat/ui/globe
-    ("refactor/split-the-session-store-into-readers-and-writers", ("refactor", "split-the-session-store-into-readers-and")),
-    ("feat/", None), ("", None), (None, None), ("fix/...", None),
-])
-def test_the_agents_name_is_a_type_and_a_short_name(given, want):
-    assert flowbranch.branch_name(given) == want
-    if want:
-        assert subprocess.run(["git", "check-ref-format", "--branch", "/".join(want)]).returncode == 0
-
-
-@pytest.mark.parametrize("title, want", [
-    ("/design-first update modal redesign", "update-modal-redesign"),
-    ("Design-First Update Modal Redesign", "update-modal-redesign"),         # the titler's wording of the same prompt
-    ("/mattpocock-skills:grill-with-docs better branch names", "better-branch-names"),
-    ("Run the arda project", "run-the-arda-project"),                        # no command in front: as it is
-    ("/etc/hosts is wrong", "etc-hosts-is-wrong"),                           # a path, not a command
-    ("/design-first", "flow"),
-])
-def test_a_title_loses_the_command_it_began_with(title, want):
-    assert flowbranch.title_slug(title) == want
-
-
-def test_subdir_of_main_gets_a_feature_worktree(repo):
-    os.makedirs(repo.path("sub"))
-    branch, co = flowbranch.ensure_feature_branch({"cwd": repo.path("sub")}, "x")
-    assert branch == "feat/x" and repo.branch_of(co) == "feat/x"
-
-
-def test_detached_linked_worktree_gets_a_feature_worktree(repo):
-    wt = os.path.join(os.path.dirname(repo.main), "det")
-    _git(repo.main, "worktree", "add", "-q", "--detach", wt)
-    branch, co = flowbranch.ensure_feature_branch({"cwd": wt}, "x")
-    assert branch == "feat/x" and co != wt and repo.branch_of(co) == "feat/x"
+def test_a_title_loses_the_command_it_began_with():
+    for title, want in [
+        ("/design-first update modal redesign", "update-modal-redesign"),
+        ("Design-First Update Modal Redesign", "update-modal-redesign"),         # the titler's wording of the same prompt
+        ("/mattpocock-skills:grill-with-docs better branch names", "better-branch-names"),
+        ("Run the arda project", "run-the-arda-project"),                        # no command in front: as it is
+        ("/etc/hosts is wrong", "etc-hosts-is-wrong"),                           # a path, not a command
+        ("/design-first", "flow"),
+    ]:
+        assert flowbranch.title_slug(title) == want
 
 
 def _sha_list(repo):
@@ -265,6 +223,7 @@ def test_leftover_same_message_stash_is_not_popped(repo):
 
 
 def test_two_files_one_conflicts_both_come_back(repo):
+    """A pop conflict restores the flow's files and raises; nothing is committed."""
     for n in ("A.md", "B.md"):
         repo.write(n)
     _git(repo.main, "add", "-A"); _git(repo.main, "commit", "-qm", "ab")
@@ -281,6 +240,7 @@ def test_two_files_one_conflicts_both_come_back(repo):
     assert _sha_list(repo) == []
     assert repo.dirty(co) == {"A.md"} and open(repo.path("A.md", co)).read() == "theirs"
     assert not os.path.exists(repo.path("C.md", co))
+    assert repo.dirty(repo.main) == {"A.md", "B.md", "C.md"} and repo.last_subject(co) == "ab"
 
 
 def test_a_subdir_cwd_carries_files_by_their_repo_path(repo):

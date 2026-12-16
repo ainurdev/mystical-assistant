@@ -25,26 +25,15 @@ def _on(monkeypatch, value=True):
 
 # --- when it runs ------------------------------------------------------------
 
-def test_first_ever_pass_is_due():
-    assert dream.due(NOON, None) == FOUR_AM
-
-
-def test_not_due_twice_for_the_same_night():
-    assert dream.due(NOON, FOUR_AM) is None
-
-
-def test_due_again_the_next_day():
-    assert dream.due(NOON + 86400, FOUR_AM) is not None
-
-
-def test_a_night_with_the_laptop_shut_runs_at_the_next_start():
-    """Due-ness is a function of (now, marker), not of a timer having fired —
-    booting at noon still owes this morning's pass."""
+def test_when_it_is_due():
+    assert dream.due(NOON, None) == FOUR_AM                    # the first ever pass
+    assert dream.due(NOON, FOUR_AM) is None                    # not twice for the same night
+    assert dream.due(NOON + 86400, FOUR_AM) is not None        # again the next day
+    # A night with the laptop shut runs at the next start: due-ness is a function
+    # of (now, marker), not of a timer having fired — booting at noon still owes
+    # this morning's pass.
     assert dream.due(NOON, FOUR_AM - 86400) == FOUR_AM
-
-
-def test_before_four_am_the_slot_is_yesterdays():
-    two_am = time.mktime((2026, 9, 12, 2, 0, 0, 0, 0, -1))
+    two_am = time.mktime((2026, 9, 12, 2, 0, 0, 0, 0, -1))     # before 04:00 the slot is yesterday's
     assert dream.due(two_am, None) == FOUR_AM - 86400
 
 
@@ -57,54 +46,39 @@ def test_only_bullets_survive_the_clean():
            "Let me know if you want more.")
     assert dream._clean(raw) == ("- the store is the single source of truth\n"
                                  "- events are append-only")
-
-
-def test_a_fenced_reply_is_unwrapped():
-    assert dream._clean("```markdown\n- one thing\n```") == "- one thing"
-
-
-def test_prose_with_no_bullets_writes_nothing():
-    """The prompt offers an empty reply when there is no durable lesson; a model
-    that narrates instead must not leave narration in every future prompt."""
+    assert dream._clean("```markdown\n- one thing\n```") == "- one thing"   # a fenced reply is unwrapped
+    # The prompt offers an empty reply when there is no durable lesson; a model
+    # that narrates instead must not leave narration in every future prompt.
     assert dream._clean("There were no notable lessons this period.") == ""
-
-
-def test_the_digest_is_capped():
     raw = "\n".join(f"- lesson {i}" for i in range(40))
-    assert len(dream._clean(raw).splitlines()) == dream._MAX_LINES
+    assert len(dream._clean(raw).splitlines()) == dream._MAX_LINES          # the digest is capped
 
 
 # --- what a session carries --------------------------------------------------
 
-def test_pack_is_empty_while_the_switch_is_off(monkeypatch):
+def _digest(d, text):
+    os.makedirs(os.path.join(d, ".mystical", "docs"), exist_ok=True)
+    with open(os.path.join(d, ".mystical", "docs", "dream.md"), "w") as f:
+        f.write(text)
+
+
+def test_pack_is_empty_while_the_switch_is_off_and_truncated_when_long(monkeypatch):
     with tempfile.TemporaryDirectory() as d:
-        os.makedirs(os.path.join(d, ".mystical", "docs"))
-        with open(os.path.join(d, ".mystical", "docs", "dream.md"), "w") as f:
-            f.write("- something the repo taught us")
+        _on(monkeypatch, True)
+        assert dream.pack(d) == ""                     # a repo that never dreamt
+        _digest(d, "- something the repo taught us")
         _on(monkeypatch, False)
         assert dream.pack(d) == ""
         _on(monkeypatch, True)
         assert "something the repo taught us" in dream.pack(d)
-
-
-def test_pack_of_a_repo_that_never_dreamt_is_empty(monkeypatch):
-    _on(monkeypatch)
-    with tempfile.TemporaryDirectory() as d:
-        assert dream.pack(d) == ""
-
-
-def test_pack_is_truncated_rather_than_allowed_to_flood_the_prompt(monkeypatch):
-    _on(monkeypatch)
-    with tempfile.TemporaryDirectory() as d:
-        os.makedirs(os.path.join(d, ".mystical", "docs"))
-        with open(os.path.join(d, ".mystical", "docs", "dream.md"), "w") as f:
-            f.write("\n".join(f"- a fairly wordy lesson number {i}" for i in range(300)))
+        # truncated rather than allowed to flood the prompt
+        _digest(d, "\n".join(f"- a fairly wordy lesson number {i}" for i in range(300)))
         assert len(dream.pack(d)) < dream._MAX_CHARS + 400
 
 
 # --- the pass itself ---------------------------------------------------------
 
-def test_a_repo_with_nothing_new_is_not_asked(monkeypatch):
+def test_the_pass_asks_only_with_material_and_replaces_the_digest(monkeypatch):
     """No lessons, no failures — no call. A quiet repo costs nothing."""
     monkeypatch.setattr(dream, "_material", lambda *a: ([], []))
     called = []
@@ -113,61 +87,33 @@ def test_a_repo_with_nothing_new_is_not_asked(monkeypatch):
         assert dream.dream_repo("/p", d, 0) is False
     assert not called
 
-
-def test_a_written_digest_replaces_the_previous_one(monkeypatch):
     monkeypatch.setattr(dream, "_material",
                         lambda *a: ([{"title": "t", "concept": "c", "at": 1}], []))
-    monkeypatch.setattr(dream, "_ask", lambda *a: "- the new lesson")
     with tempfile.TemporaryDirectory() as d:
-        os.makedirs(os.path.join(d, ".mystical", "docs"))
-        with open(os.path.join(d, ".mystical", "docs", "dream.md"), "w") as f:
-            f.write("- the old lesson\n")
+        _digest(d, "- yesterday's memory\n")
+        monkeypatch.setattr(dream, "_ask", lambda *a: "")       # a declining model
+        assert dream.dream_repo("/p", d, 0) is False
+        assert "yesterday's memory" in dream.read(d)            # leaves the previous digest alone
+        monkeypatch.setattr(dream, "_ask", lambda *a: "- the new lesson")
         assert dream.dream_repo("/p", d, 0) is True
         body = dream.read(d)
     assert "the new lesson" in body
-    assert "the old lesson" not in body        # replaced, never appended
+    assert "yesterday's memory" not in body     # replaced, never appended
 
-
-def test_a_declining_model_leaves_the_previous_digest_alone(monkeypatch):
-    monkeypatch.setattr(dream, "_material",
-                        lambda *a: ([{"title": "t", "concept": "c", "at": 1}], []))
-    monkeypatch.setattr(dream, "_ask", lambda *a: "")
-    with tempfile.TemporaryDirectory() as d:
-        os.makedirs(os.path.join(d, ".mystical", "docs"))
-        with open(os.path.join(d, ".mystical", "docs", "dream.md"), "w") as f:
-            f.write("- yesterday's memory\n")
-        assert dream.dream_repo("/p", d, 0) is False
-        assert "yesterday's memory" in dream.read(d)
-
-
-def test_failures_reach_the_prompt():
     p = dream._prompt("/repo", [], [("API OVERLOADED", 7), ("NO ANSWER", 2)])
-    assert "7× API OVERLOADED" in p and "2× NO ANSWER" in p
+    assert "7× API OVERLOADED" in p and "2× NO ANSWER" in p     # failures reach the prompt
 
 
 # --- the one integration point ------------------------------------------------
 
-def test_the_digest_reaches_the_system_prompt(monkeypatch):
+def test_the_digest_reaches_the_system_prompt_only_while_on(monkeypatch):
     """The whole feature is this line. A digest that is written, read and shown
     but never injected is a diary, not a memory."""
     from bridge import runner
-    _on(monkeypatch)
     with tempfile.TemporaryDirectory() as d:
-        os.makedirs(os.path.join(d, ".mystical", "docs"))
-        with open(os.path.join(d, ".mystical", "docs", "dream.md"), "w") as f:
-            f.write("- the store is the single source of truth\n")
-        cmd = runner._base_cmd("hi", 555, stream=False, cwd=d)
-    appended = cmd[cmd.index("--append-system-prompt") + 1]
-    assert "the store is the single source of truth" in appended
-
-
-def test_nothing_is_injected_while_the_switch_is_off(monkeypatch):
-    from bridge import runner
-    _on(monkeypatch, False)
-    with tempfile.TemporaryDirectory() as d:
-        os.makedirs(os.path.join(d, ".mystical", "docs"))
-        with open(os.path.join(d, ".mystical", "docs", "dream.md"), "w") as f:
-            f.write("- a lesson nobody asked for\n")
-        cmd = runner._base_cmd("hi", 555, stream=False, cwd=d)
-    appended = cmd[cmd.index("--append-system-prompt") + 1]
-    assert "a lesson nobody asked for" not in appended
+        _digest(d, "- the store is the single source of truth\n")
+        for on in (True, False):
+            _on(monkeypatch, on)
+            cmd = runner._base_cmd("hi", 555, stream=False, cwd=d)
+            appended = cmd[cmd.index("--append-system-prompt") + 1]
+            assert ("the store is the single source of truth" in appended) is on

@@ -74,8 +74,7 @@ def test_a_question_pings_with_its_options_two_to_a_row():
     assert [[b["callback_data"] for b in row] for row in kb["inline_keyboard"]] == [
         ["ta:tok:0", "ta:tok:1"], ["ta:tok:2"]]
 
-
-def test_what_a_chat_cant_answer_whole_keeps_only_the_panel():
+    # What a chat can't answer whole keeps only the panel.
     many = {**QUESTION, "questions": QUESTION["questions"] * 2}
     panel = {"inline_keyboard": [[{"text": "Open session ↗", "url": "https://x"}]]}
     html, kb, options, simple = tgask.message("Fix <login>", many, "tok", panel)
@@ -94,10 +93,8 @@ def test_an_approval_is_allow_in_green_deny_in_red_and_a_command_to_copy():
     html, kb, _, _ = tgask.message("Fix login", long, "tok", None)
     assert f"<pre>{'x' * 257}</pre>" in html and len(kb["inline_keyboard"]) == 1   # whole; half a command: no copy
 
-
-def test_an_approval_shows_all_it_approves_or_offers_no_allow():
-    """The summary is cut (120 chars of a command, 3×40 of an MCP call), but Allow
-    approves the whole input: the card shows that, or it can't be allowed here."""
+    # The summary is cut (120 chars of a command, 3×40 of an MCP call), but Allow
+    # approves the whole input: the card shows that, or it can't be allowed here.
     mcp = {"request_id": "r3", "kind": "permission", "tool_name": "mcp__teamwork__comment",
            "summary": "body=Shipped the login fi", "input": {"task": 7, "body": "Shipped the login fix.\n" * 3}}
     html, kb, _, _ = tgask.message("Fix login", mcp, "tok", None)
@@ -135,19 +132,18 @@ def test_a_tap_answers_the_turn_once_and_the_ping_records_it(asks, tg):
     assert html.endswith("\n\n✓ <b>Leave them out</b>")
     assert kb == {"inline_keyboard": [[{"text": "✓ Leave them out", "disabled": {}}]]}
 
-
-def test_a_reply_to_an_approval_is_a_no_with_what_to_do_instead(asks, tg):
+    # A reply to an approval is a no, with what to do instead.
     sid = store.create_session(CHAT, "/tgask-deny")["id"]
     asks["j2"] = AskJob(BASH)
     assert tgask.ping(CHAT, sid, "j2", "r2")
+    mid = max(m for c, m in tgask._msgs if c == CHAT)                           # the second ping
     assert tgask.reply(CHAT, 9999, "whatever") == (None, None)                   # not a ping: a prompt
-    said, _ = tgask.reply(CHAT, 70, "use make clean")
+    said, _ = tgask.reply(CHAT, mid, "use make clean")
     assert said == "Denied: use make clean"
     assert asks["j2"].answers == [("r2", {"behavior": "deny", "message": "use make clean"})]
-    assert tgask.reply(CHAT, 70, "again")[0] is False
+    assert tgask.reply(CHAT, mid, "again")[0] is False
 
-
-def test_an_ask_that_moved_on_pings_the_old_way(asks):
+    # An ask that moved on pings the old way.
     asks["j3"] = AskJob()                                                       # nothing pending
     assert tgask.ping(CHAT, "s", "j3", "r9") is False
 
@@ -193,8 +189,7 @@ def test_the_bot_chat_keeps_its_permission_flags():
         finally:
             config.EXTRA_CLAUDE_ARGS = saved
 
-
-def test_the_draft_is_what_was_said_then_the_step():
+    # The draft is what was said, then the step.
     assert tglive.draft_text("Hi.", {"state": "tool", "label": "Reading x.py"}) == "Hi.\n\n_Reading x.py_"
     assert tglive.draft_text("", {"state": "awaiting"}) == "_Waiting for your answer above._"
     assert tglive.draft_text("", {"state": "thinking"}) == ""                 # Telegram's "Thinking…"
@@ -229,7 +224,7 @@ def test_stop_stops_only_its_own_draft_in_its_own_chat(tg):
     assert _draft_id(job) not in tglive._live
 
 
-def test_a_limit_or_a_login_says_so_once(tg):
+def test_a_limit_or_a_login_says_so_once(tg, monkeypatch):
     job = LiveJob(status="error", result="You've hit your usage limit · resets 3pm")
     job.error_msg, job.told = job.result, True                    # the parked notice came here
     job.exited.set()
@@ -241,8 +236,19 @@ def test_a_limit_or_a_login_says_so_once(tg):
     tglive._watch(job, CHAT, 10, None)
     assert tg["send"][-1][0][1].startswith("⚠️ You've hit your usage limit") and tg["react"][-1] == (CHAT, 10, "😢")
 
+    # A turn picked up again is followed to its end.
+    first, second = LiveJob(status="error", result="boom"), LiveJob(result="Recovered.")
+    first.store_session_id = "s-picked-up"
+    first.exited.set()
+    second.exited.set()
+    monkeypatch.setattr(runner, "live_job", lambda sid: second if sid == "s-picked-up" else None)
+    tglive._watch(first, CHAT, None, 4)
+    (chat, text, kb), k = tg["send"][-1]
+    assert text.startswith("Recovered.") and k["thread"] == 4 and second.tg_live is True
+    tg["send"].clear()
+    tg["react"].clear()
 
-def test_a_restart_or_a_lost_answer_never_says_ok(tg, monkeypatch):
+    # A restart or a lost answer never says ok.
     job = LiveJob(status="error", result="")
     job.exited.set()
     monkeypatch.setattr(state, "shutting_down", True)
@@ -267,26 +273,16 @@ def test_a_group_gets_no_drafts(tg):
     assert tg["draft"] == [] and tg["send"][-1][0][0] == -100123
 
 
-def test_an_agent_session_stays_in_the_panel(tg, monkeypatch):
+def test_an_agent_session_stays_in_the_panel_and_a_busy_one_says_so(tg, monkeypatch):
     from bridge import profiles
+    real_effective = profiles.effective
     monkeypatch.setattr(profiles, "effective", lambda s: {"agent": "codex", "permission_mode": None})
     monkeypatch.setattr(runner, "start_streaming_job", lambda *a, **k: pytest.fail("ran it"))
     assert tglive.start(CHAT, store.create_session(CHAT, "/tglive-acp"), "hi") is False
     assert "another agent" in tg["send"][-1][0][1]
 
-
-def test_a_turn_picked_up_again_is_followed_to_its_end(tg, monkeypatch):
-    first, second = LiveJob(status="error", result="boom"), LiveJob(result="Recovered.")
-    first.store_session_id = "s-picked-up"
-    first.exited.set()
-    second.exited.set()
-    monkeypatch.setattr(runner, "live_job", lambda sid: second)
-    tglive._watch(first, CHAT, None, 4)
-    (chat, text, kb), k = tg["send"][-1]
-    assert text.startswith("Recovered.") and k["thread"] == 4 and second.tg_live is True
-
-
-def test_a_busy_session_keeps_the_files_and_says_so(tg, monkeypatch):
+    # A busy session keeps the files and says so.
+    monkeypatch.setattr(profiles, "effective", real_effective)
     monkeypatch.setattr(runner, "start_streaming_job", lambda *a, **k: None)
     monkeypatch.setattr(runner, "adopt_uploads", lambda job_id, files: list(files or []))
     held = []
@@ -300,18 +296,18 @@ def test_a_busy_session_keeps_the_files_and_says_so(tg, monkeypatch):
 
 # --- tgtopics: a thread per session ----------------------------------------------------
 
-def test_topics_off_change_nothing(monkeypatch):
-    monkeypatch.setattr(state, "tg_topics", False)
-    made = []
-    monkeypatch.setattr(telegram, "create_topic", lambda *a: made.append(a) or 1)
-    s = store.create_session(CHAT, "/topics-off")
-    assert tgtopics.thread_for(CHAT, s["id"]) is None and made == []
-
-
 def test_a_session_gets_one_topic_the_first_time_one_is_wanted(monkeypatch):
-    monkeypatch.setattr(state, "tg_topics", True)
     made = []
     monkeypatch.setattr(telegram, "create_topic", lambda chat, name, color: made.append((chat, name, color)) or 9101)
+    # Topics follow what getMe says; off, they change nothing.
+    monkeypatch.setattr(state, "tg_topics", False)
+    tgtopics.boot(None)
+    assert not tgtopics.on()
+    off = store.create_session(CHAT, "/topics-off")
+    assert tgtopics.thread_for(CHAT, off["id"]) is None and made == []
+    tgtopics.boot({"has_topics_enabled": True})
+    assert tgtopics.on()
+    monkeypatch.setattr(state, "tg_topics", True)
     s = store.create_session(CHAT, "/org/topics-on")
     assert tgtopics.thread_for(CHAT, s["id"], create=False) is None and made == []
     assert tgtopics.thread_for(CHAT, s["id"]) == 9101 == tgtopics.thread_for(CHAT, s["id"])
@@ -331,9 +327,7 @@ def test_a_topic_the_user_makes_is_a_new_session_named_after_it(monkeypatch):
     tgtopics.rename(s["id"])
     assert renamed == [(CHAT, 9102, "Login redirect")]
 
-
-def test_a_deleted_topic_sends_to_the_main_chat_and_gets_replaced(monkeypatch):
-    monkeypatch.setattr(state, "tg_topics", True)
+    # A deleted topic sends to the main chat and gets replaced.
     calls = []
 
     def tg(method, **p):
@@ -354,14 +348,6 @@ def test_a_deleted_topic_sends_to_the_main_chat_and_gets_replaced(monkeypatch):
     telegram._last.error = "Bad Request: message is too long"
     monkeypatch.setattr(telegram, "tg", lambda method, **p: None)
     assert telegram.send(CHAT, "x", markdown=False, thread=9402) is None and not telegram.gone_threads
-
-
-def test_topics_follow_what_getme_says(monkeypatch):
-    monkeypatch.setattr(state, "tg_topics", False)
-    tgtopics.boot({"has_topics_enabled": True})
-    assert tgtopics.on()
-    tgtopics.boot(None)
-    assert not tgtopics.on()
 
 
 # --- dispatch: taps, Stop, topics, replies ---------------------------------------------
@@ -394,8 +380,7 @@ def test_a_tap_answers_and_a_stale_one_loses_its_buttons(chat, monkeypatch):
     dispatch._ask_callback(_cb("ta:ok:y", who=424242), CHAT, 7, "ta:ok:y")      # not someone allowed here
     assert chat["acks"][-1] == "" and len(chat["edits"]) == 1
 
-
-def test_stop_reaches_the_draft_it_was_pressed_under(chat):
+    # Stop reaches the draft it was pressed under.
     dispatch.on_stop({"chat": {"id": CHAT}, "draft_id": 42})
     dispatch.on_stop({"chat": {"id": 999}, "draft_id": 43})
     assert chat["stops"] == [(CHAT, 42)]
@@ -413,9 +398,9 @@ def test_words_in_a_topic_run_in_its_session(chat, monkeypatch):
                          "message_thread_id": 9201, "is_topic_message": True, "text": "and the test"})
     assert chat["runs"][1][0][1]["id"] == args[1]["id"]                          # the same session
 
-
-def test_a_new_topic_is_a_new_session_unless_the_bridge_made_it(chat, monkeypatch):
-    monkeypatch.setattr(state, "tg_topics", True)
+    # A new topic is a new session, unless the bridge made it.
+    chat["runs"].clear()
+    chat["sent"].clear()
     made = {"name": "Login bug", "icon_color": 7322096}
     dispatch.on_message({"chat": {"id": CHAT}, "from": {"id": 4242, "is_bot": True}, "message_id": 8,
                          "message_thread_id": 9301, "is_topic_message": True, "forum_topic_created": made})
@@ -471,8 +456,7 @@ def test_only_what_needs_you_rings_and_an_ask_sends_itself(monkeypatch):
     runner._notify(CHAT, "chat turn", None, kind="question", sid=sid, always=True)
     assert sent[-1] == ("chat turn", False) and ("routed", False) not in sent
 
-
-def test_a_chat_started_turn_always_gets_its_ask(monkeypatch):
+    # A chat-started turn always gets its ask.
     seen = []
     monkeypatch.setattr(runner, "_notify", lambda *a, **k: seen.append(k["always"]))
     job = runner.Job("j-always", CHAT, "s-always")
@@ -497,9 +481,7 @@ def test_quiet_hours_hold_what_would_have_pinged_and_say_it_in_one_message():
     assert text.splitlines() == ["🌙 While it was quiet", "• DONE · Fix login: done body",
                                  "• FAILED · Fix login: failed body"]
     assert notices.held_text(rows * 10, most=12).endswith("\n…and 8 more in the bell.")
-
-
-def test_quiet_hours_began_at_their_last_start():
+    # Quiet hours began at their last start.
     assert notices._quiet_began(datetime(2026, 10, 25, 9, 0, 30), "22:00") == datetime(2026, 10, 24, 22, 0).timestamp()
     assert notices._quiet_began(datetime(2026, 10, 25, 14, 0, 30), "13:00") == datetime(2026, 10, 25, 13, 0).timestamp()
 
@@ -517,8 +499,7 @@ def test_a_reset_time_shows_in_the_readers_clock_and_survives_markdown(monkeypat
     telegram.send(CHAT, f"resets ~{tag}")
     assert calls[-1]["text"] == f"resets ~{limits.when_str(at)}"            # refused HTML: just the time
 
-
-def test_logs_come_folded_and_as_typed(monkeypatch):
+    # Logs come folded and as typed.
     sent = []
     monkeypatch.setattr(devserver, "send", lambda chat, text, *a, **k: sent.append((text, k)))
     monkeypatch.setattr(devserver, "_tail", lambda d, n: ["GET / 200", "<b>not bold</b> & co"])

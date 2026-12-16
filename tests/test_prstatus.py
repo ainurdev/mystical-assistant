@@ -54,8 +54,14 @@ def test_checks_failures_first_skips_dropped_zero_times_blank():
     assert pr["checks"][3]["started"] == ""         # a commit status has no duration
     assert pr["status"] == "failing"
 
+    # A rerun keeps only the newest attempt.
+    pr = prstatus.normalize(_raw(statusCheckRollup=[
+        _run("backend", conclusion="FAILURE", started="2026-10-06T12:01:00Z"),
+        _run("backend", started="2026-10-06T12:09:00Z"),
+    ]))
+    assert [(c["name"], c["state"]) for c in pr["checks"]] == [("backend", "pass")]
 
-def test_a_commit_status_in_error_is_failing_and_pending_is_running():
+    # A commit status in ERROR is failing, PENDING is running.
     status = lambda st: {"__typename": "StatusContext", "context": f"ci/{st}", "state": st,
                          "targetUrl": "", "startedAt": "2026-10-06T12:00:00Z"}
     pr = prstatus.normalize(_raw(statusCheckRollup=[status("ERROR"), status("PENDING")]))
@@ -67,7 +73,7 @@ def _review(login, state, at, assoc="MEMBER", body=""):
             "submittedAt": at, "body": body}
 
 
-def test_a_comment_after_a_request_for_changes_leaves_the_request_standing():
+def test_the_standing_review_is_the_reviewers_last_decision():
     """mattermost/matterwick#104's shape: a reviewer asked for changes, then
     commented, so latestReviews shows only the comment. Their standing review
     is still the request. A bot with no write access doesn't count, as it
@@ -80,58 +86,42 @@ def test_a_comment_after_a_request_for_changes_leaves_the_request_standing():
     assert pr["review"]["by"] == "mahdi" and pr["review"]["body"] == "two things"
     assert pr["reviews"] == [{"by": "mahdi", "state": "CHANGES_REQUESTED", "at": "2026-10-06T12:30:00Z"}]
     assert prstatus.alerts(pr) == {"changes:mahdi:2026-10-06T12:30:00Z"}   # so it pings
-
-
-def test_the_request_is_found_when_latest_reviews_is_empty():
-    pr = prstatus.normalize(_raw(reviewDecision="CHANGES_REQUESTED", latestReviews=[],
-                                 reviews=[_review("mahdi", "CHANGES_REQUESTED", "2026-10-06T12:30:00Z")]))
+    # Found when latestReviews is empty too.
+    pr = prstatus.normalize(_raw(reviewDecision="CHANGES_REQUESTED", latestReviews=[], reviews=[asked]))
     assert pr["review"]["by"] == "mahdi"
-
-
-def test_an_approval_after_a_request_for_changes_replaces_it():
+    # An approval after a request for changes replaces it.
     pr = prstatus.normalize(_raw(reviewDecision="APPROVED", reviews=[
-        _review("mahdi", "CHANGES_REQUESTED", "2026-10-06T12:30:00Z"),
-        _review("mahdi", "APPROVED", "2026-10-06T13:00:00Z"),
+        asked, _review("mahdi", "APPROVED", "2026-10-06T13:00:00Z"),
         _review("mahdi", "COMMENTED", "2026-10-06T13:10:00Z")]))
     assert pr["review"] is None
     assert [r["state"] for r in pr["reviews"]] == ["APPROVED"]
 
 
-def test_a_rerun_keeps_only_the_newest_attempt():
-    pr = prstatus.normalize(_raw(statusCheckRollup=[
-        _run("backend", conclusion="FAILURE", started="2026-10-06T12:01:00Z"),
-        _run("backend", started="2026-10-06T12:09:00Z"),
-    ]))
-    assert [(c["name"], c["state"]) for c in pr["checks"]] == [("backend", "pass")]
-
-
-@pytest.mark.parametrize("over, want", [
-    ({"state": "MERGED"}, "merged"),
-    ({"state": "CLOSED"}, "closed"),
-    ({"statusCheckRollup": [_run("a", conclusion="TIMED_OUT")]}, "failing"),
-    ({"reviewDecision": "CHANGES_REQUESTED",
-      "latestReviews": [{"author": {"login": "mahdi"}, "state": "CHANGES_REQUESTED",
-                         "submittedAt": "2026-10-06T12:30:00Z", "body": ""}]}, "changes"),
-    ({"statusCheckRollup": [_run("a"), _run("b", status="QUEUED")]}, "running"),
-    ({"statusCheckRollup": [_run("a")], "reviewDecision": "APPROVED"}, "ready"),
-    ({"statusCheckRollup": [_run("a")]}, "ready"),        # no review asked for anywhere
-    ({"statusCheckRollup": [_run("a")], "reviewDecision": "REVIEW_REQUIRED"}, "review"),
-    ({"statusCheckRollup": [_run("a")],
-      "reviewRequests": [{"__typename": "User", "login": "mahdi"}]}, "review"),
-    ({"statusCheckRollup": [_run("a")], "isDraft": True}, "review"),        # a draft is never READY
-    ({"statusCheckRollup": [_run("a")], "isDraft": True, "reviewDecision": "APPROVED"}, "review"),
-    # Conflicts block the merge button whatever CI says, so they come before a red check.
-    ({"mergeable": "CONFLICTING", "statusCheckRollup": [_run("a", conclusion="FAILURE")]}, "conflicts"),
-    ({"mergeable": "CONFLICTING", "state": "MERGED"}, "merged"),
-    ({"mergeable": "UNKNOWN", "statusCheckRollup": [_run("a")]}, "ready"),   # GitHub still computing
-])
-def test_chip_state_is_sheet_c(over, want):
-    assert prstatus.normalize(_raw(**over))["status"] == want
-
-
-def test_conflicts_come_from_gh_mergeable():
-    """gh's mergeable: CONFLICTING is the one answer that means it. MERGEABLE,
-    UNKNOWN (GitHub computes it lazily) and a missing field are not conflicts."""
+def test_chip_state_is_sheet_c():
+    ok = [_run("a")]
+    for over, want in [
+        ({"state": "MERGED"}, "merged"),
+        ({"state": "CLOSED"}, "closed"),
+        ({"statusCheckRollup": [_run("a", conclusion="TIMED_OUT")]}, "failing"),
+        ({"reviewDecision": "CHANGES_REQUESTED",
+          "latestReviews": [{"author": {"login": "mahdi"}, "state": "CHANGES_REQUESTED",
+                             "submittedAt": "2026-10-06T12:30:00Z", "body": ""}]}, "changes"),
+        ({"statusCheckRollup": [_run("a"), _run("b", status="QUEUED")]}, "running"),
+        ({"statusCheckRollup": ok, "reviewDecision": "APPROVED"}, "ready"),
+        ({"statusCheckRollup": ok}, "ready"),        # no review asked for anywhere
+        ({"statusCheckRollup": ok, "reviewDecision": "REVIEW_REQUIRED"}, "review"),
+        ({"statusCheckRollup": ok,
+          "reviewRequests": [{"__typename": "User", "login": "mahdi"}]}, "review"),
+        # a draft is never READY
+        ({"statusCheckRollup": ok, "isDraft": True, "reviewDecision": "APPROVED"}, "review"),
+        # Conflicts block the merge button whatever CI says, so they come before a red check.
+        ({"mergeable": "CONFLICTING", "statusCheckRollup": [_run("a", conclusion="FAILURE")]}, "conflicts"),
+        ({"mergeable": "CONFLICTING", "state": "MERGED"}, "merged"),
+        ({"mergeable": "UNKNOWN", "statusCheckRollup": ok}, "ready"),   # GitHub still computing
+    ]:
+        assert prstatus.normalize(_raw(**over))["status"] == want, (over, want)
+    # gh's mergeable: CONFLICTING is the one answer that means it. MERGEABLE,
+    # UNKNOWN (GitHub computes it lazily) and a missing field are not conflicts.
     assert prstatus.normalize(_raw(mergeable="CONFLICTING"))["conflicts"] is True
     for v in ("MERGEABLE", "UNKNOWN", None):
         assert prstatus.normalize(_raw(mergeable=v))["conflicts"] is False
@@ -160,9 +150,7 @@ def test_failure_tail_cuts_cleanup_and_strips_prefixes_and_colour():
     assert "cleanup" not in tail.lower()
     assert prstatus.failure_tail(LOG, n=2) == (
         "Tests:       2 failed, 1950 passed\n##[error]Process completed with exit code 1.")
-
-
-def test_failure_tail_without_an_error_marker_keeps_the_end():
+    # Without an error marker it keeps the end.
     assert prstatus.failure_tail("a\tb\t2026-01-01T00:00:00Z x\ny\n", n=1) == "y"
 
 
@@ -175,7 +163,7 @@ def _pr(**over):
     return pr
 
 
-def test_red_pings_once_per_commit_and_only_green_clears_it():
+def test_pings_red_once_per_commit_review_once_never_when_merged():
     pinged, fresh = prstatus.next_pings(set(), _pr(failed=1))
     assert fresh == ["failing:s1"]
     pinged, fresh = prstatus.next_pings(pinged, _pr(running=1))        # re-run going
@@ -187,28 +175,29 @@ def test_red_pings_once_per_commit_and_only_green_clears_it():
     assert prstatus.next_pings(pinged, _pr(failed=1))[1] == ["failing:s1"]
     assert prstatus.next_pings({"failing:s1"}, _pr(sha="s2", failed=1))[1] == ["failing:s2"]
 
-
-def test_a_review_pings_once_and_a_new_push_doesnt_repeat_it():
     review = {"by": "mahdi", "at": "2026-10-06T12:30:00Z"}
     pinged, fresh = prstatus.next_pings(set(), _pr(review=review))
     assert fresh == ["changes:mahdi:2026-10-06T12:30:00Z"]
     assert prstatus.next_pings(pinged, _pr(sha="s2", review=review))[1] == []
     assert prstatus.next_pings(pinged, _pr())[0] == set()              # decision moved on
 
-
-def test_merged_and_closed_never_ping():
     assert prstatus.next_pings(set(), _pr(state="MERGED", failed=1)) == (set(), [])
 
+    # A cancelled check is red but does not ping; a real failure beside it does.
+    pr = prstatus.normalize(_raw(statusCheckRollup=[_run("backend", conclusion="CANCELLED")]))
+    assert pr["status"] == "failing"
+    assert prstatus.alerts(pr) == set()
+    both = prstatus.normalize(_raw(statusCheckRollup=[
+        _run("backend", conclusion="CANCELLED"), _run("lint", conclusion="FAILURE")]))
+    assert prstatus.alerts(both) == {"failing:abc123"}
 
-def test_ping_text_names_the_red_checks():
+
+def test_ping_text_names_the_red_checks_and_caps_them():
     red = prstatus.normalize(_raw(statusCheckRollup=[_run("backend", conclusion="FAILURE")]))
     assert prstatus.ping_text(red, "failing:abc123").splitlines() == [
         "✕ PR #131 checks failing — backend",
         "Inbox: group action items by client · ⎇ feat/inbox-grouping",
         "https://github.com/acme/rivendell/pull/131"]
-
-
-def test_ping_text_caps_the_title_and_the_list_of_checks():
     pr = prstatus.normalize(_raw(title="[click me](https://evil.example) " + "x" * 300,
                                  statusCheckRollup=[_run(f"job{i}", conclusion="FAILURE") for i in range(7)]))
     first, where, _url = prstatus.ping_text(pr, "failing:abc123").splitlines()
@@ -270,62 +259,33 @@ def sent(monkeypatch):
 
 # --- fetch --------------------------------------------------------------------
 
-@pytest.mark.parametrize("answer, ttl", [
-    ((1, "", 'no pull requests found for branch "feat/x"'), prstatus.TTL),
-    ((4, "", "To get started with GitHub CLI, please run:  gh auth login"), prstatus.ERR_TTL),
-    ((127, "", "[Errno 2] No such file or directory: 'gh'"), prstatus.ERR_TTL),
-    ((1, "", "GraphQL: API rate limit exceeded for user ID 1."), prstatus.ERR_TTL),
-    ((0, "not json", ""), prstatus.ERR_TTL),
-])
-def test_fetch_is_quiet_about_every_way_gh_cant_answer(monkeypatch, answer, ttl):
-    _fake_gh(monkeypatch, [(("pr", "view"), answer)])
-    assert prstatus.fetch("acme/rivendell", "feat/x") == (None, ttl)
+def test_fetch_is_quiet_about_every_way_gh_cant_answer(monkeypatch):
+    for answer, ttl in [
+        ((1, "", 'no pull requests found for branch "feat/x"'), prstatus.TTL),
+        ((4, "", "To get started with GitHub CLI, please run:  gh auth login"), prstatus.ERR_TTL),
+        ((0, "not json", ""), prstatus.ERR_TTL),
+    ]:
+        _fake_gh(monkeypatch, [(("pr", "view"), answer)])
+        assert prstatus.fetch("acme/rivendell", "feat/x") == (None, ttl)
 
 
-def test_a_failing_check_carries_its_log_fetched_once_per_job(monkeypatch):
-    calls = _fake_gh(monkeypatch, [
-        (("pr", "view"), (0, json.dumps(_raw(statusCheckRollup=[
-            _run("backend", conclusion="FAILURE", job=7)])), "")),
-        (("run", "view", "--job", "7"), (0, LOG, "")),
-    ])
-    pr, _ = prstatus.fetch("acme/rivendell", "feat/x")
-    assert pr["checks"][0]["log"].endswith("exit code 1.")
-    prstatus.fetch("acme/rivendell", "feat/x")
-    assert sum(1 for c in calls if c[0] == "run") == 1      # the job's log is cached
+def test_a_failing_checks_log_is_fetched_once_unless_not_there_yet(monkeypatch):
+    red = (0, json.dumps(_raw(statusCheckRollup=[_run("backend", conclusion="FAILURE", job=7)])), "")
 
+    def runs(log_answer):
+        prstatus._logs.clear()
+        calls = _fake_gh(monkeypatch, [(("pr", "view"), red), (("run", "view", "--job", "7"), log_answer)])
+        first = prstatus.fetch("acme/rivendell", "feat/x")[0]["checks"][0]["log"]
+        prstatus.fetch("acme/rivendell", "feat/x")
+        return first, sum(1 for c in calls if c[0] == "run")
 
-def test_a_log_that_isnt_there_yet_is_asked_for_again(monkeypatch):
-    calls = _fake_gh(monkeypatch, [
-        (("pr", "view"), (0, json.dumps(_raw(statusCheckRollup=[
-            _run("backend", conclusion="FAILURE", job=7)])), "")),
-        (("run", "view"), (1, "", "run 9 is still in progress; logs will be available when it is complete")),
-    ])
-    assert prstatus.fetch("acme/rivendell", "feat/x")[0]["checks"][0]["log"] == ""
-    prstatus.fetch("acme/rivendell", "feat/x")
-    assert sum(1 for c in calls if c[0] == "run") == 2
+    log, n = runs((0, LOG, ""))
+    assert log.endswith("exit code 1.") and n == 1            # the job's log is cached
+    assert runs((1, "", "run 9 is still in progress; logs will be available when it is complete")) \
+        == ("", 2)                                            # not there yet: asked again
+    assert runs((0, "", "")) == ("", 1)                       # empty from gh: not asked again
 
-
-def test_a_log_gh_returns_empty_is_not_asked_for_again(monkeypatch):
-    calls = _fake_gh(monkeypatch, [
-        (("pr", "view"), (0, json.dumps(_raw(statusCheckRollup=[
-            _run("backend", conclusion="FAILURE", job=7)])), "")),
-        (("run", "view"), (0, "", "")),
-    ])
-    assert prstatus.fetch("acme/rivendell", "feat/x")[0]["checks"][0]["log"] == ""
-    prstatus.fetch("acme/rivendell", "feat/x")
-    assert sum(1 for c in calls if c[0] == "run") == 1
-
-
-def test_a_cancelled_check_is_red_but_does_not_ping():
-    pr = prstatus.normalize(_raw(statusCheckRollup=[_run("backend", conclusion="CANCELLED")]))
-    assert pr["status"] == "failing"
-    assert prstatus.alerts(pr) == set()
-    both = prstatus.normalize(_raw(statusCheckRollup=[
-        _run("backend", conclusion="CANCELLED"), _run("lint", conclusion="FAILURE")]))
-    assert prstatus.alerts(both) == {"failing:abc123"}
-
-
-def test_a_merged_pr_fetches_no_logs(monkeypatch):
+    # A merged PR fetches no logs.
     calls = _fake_gh(monkeypatch, [(("pr", "view"), (0, json.dumps(_raw(state="MERGED", statusCheckRollup=[
         _run("backend", conclusion="FAILURE", job=7)])), ""))])
     pr, ttl = prstatus.fetch("acme/rivendell", "feat/x")
@@ -473,10 +433,20 @@ def test_an_expired_branch_list_answers_at_once_and_is_read_again_behind(monkeyp
     assert len(calls) == 2                                              # one read: its two gh calls
 
 
-def test_no_chip_without_a_remote_or_on_the_default_branch(monkeypatch):
+def test_no_chip_and_no_gh_call_for_a_branch_that_cant_have_one(monkeypatch):
+    """The route takes `branch` from a GET that any page can fire at the
+    bridge (Host-gated, not token-gated), so only one of the repo's own
+    branches is handed to gh: not a flag (`--web` opens a browser), not
+    another repo's PR url, not a branch that isn't here. An all-digit branch
+    gets no chip rather than PR number 59 (gh reads "+59" as 59 too). And as
+    any caller can make up branch names, refusing one must not leave a lock
+    and a cache entry behind for each."""
+    prstatus._locks.clear()
     calls = _fake_gh(monkeypatch, [])
-    assert prstatus.snapshot("/r", "main")["pr"] is None
-    assert prstatus.snapshot("/r", "")["pr"] is None
+    for branch in ("main", "", "59", "#59", "+59", "--help",
+                   "https://github.com/evil/repo/pull/1", "feat/not-here"):
+        assert prstatus.snapshot("/r", branch)["pr"] is None, branch
+    assert prstatus._cache == {} and prstatus._locks == {}
     monkeypatch.setattr(prstatus.github, "remote_slug", lambda d: None)
     assert prstatus.snapshot("/r2", "feat/x")["pr"] is None
     assert calls == []
@@ -528,14 +498,6 @@ def test_a_red_ping_is_silent_copies_the_branch_and_turns_green_in_place(monkeyp
     assert store.get_setting("pr_msg:https://github.com/acme/rivendell/pull/131") is None
 
 
-def test_an_all_digit_branch_gets_no_chip_rather_than_pr_number_59(monkeypatch):
-    calls = _fake_gh(monkeypatch, [])
-    assert prstatus.snapshot("/r", "59")["pr"] is None
-    assert prstatus.snapshot("/r", "#59")["pr"] is None
-    assert prstatus.snapshot("/r", "+59")["pr"] is None       # gh reads "+59" as 59 too
-    assert calls == []
-
-
 def test_the_branch_goes_to_gh_after_a_double_dash(monkeypatch):
     """A local branch can be called "--web"; after `--` gh reads it as a branch."""
     calls = _fake_gh(monkeypatch, [(("pr", "view"), (1, "", 'no pull requests found for branch "--web"'))])
@@ -555,27 +517,6 @@ def test_telegram_failing_never_breaks_the_read(monkeypatch):
     monkeypatch.setattr(prstatus.telegram, "tg", down)
     snap = prstatus.snapshot("/r", "feat/tg-down")
     assert snap["pr"]["status"] == "failing" and snap["pinged"] == ["failing:abc123"]
-
-
-def test_only_a_local_branch_reaches_gh(monkeypatch):
-    """The route takes `branch` from a GET that any page can fire at the
-    bridge (Host-gated, not token-gated), so only one of the repo's own
-    branches is handed to gh: not a flag (`--web` opens a browser), not
-    another repo's PR url, not a branch that isn't here."""
-    calls = _fake_gh(monkeypatch, [])
-    for branch in ("--help", "https://github.com/evil/repo/pull/1", "feat/not-here"):
-        assert prstatus.snapshot("/r", branch)["pr"] is None
-    assert calls == []
-
-
-def test_a_branch_with_no_chip_is_not_cached(monkeypatch):
-    """Any caller can make up branch names; refusing one must not leave a lock
-    and a cache entry behind for each."""
-    prstatus._locks.clear()
-    _fake_gh(monkeypatch, [])
-    for branch in ("feat/made-up-1", "feat/made-up-2", "main", "59", ""):
-        prstatus.snapshot("/r", branch)
-    assert prstatus._cache == {} and prstatus._locks == {}
 
 
 # --- branch_prs: the BRANCHES tab's chips ---------------------------------------

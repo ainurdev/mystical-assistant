@@ -32,61 +32,33 @@ def _stub_pack(monkeypatch, pack: str) -> None:
     monkeypatch.setattr(runner, "_dream_pack_for", lambda *a, **k: pack)
 
 
-def test_pack_resent_every_turn(monkeypatch):
-    _stub_pack(monkeypatch, "GRAPH")
-    sid = str(uuid.uuid4())
-
-    assert "GRAPH" in _sysprompt(_cmd(sid, new=True))
-    assert "GRAPH" in _sysprompt(_cmd(sid))
-
-
-def test_appended_prompt_is_byte_stable_across_turns(monkeypatch):
+def test_pack_resent_every_turn_byte_stable_and_per_session(monkeypatch):
     """The actual cache contract: turn 2 and turn 3 must be identical bytes even
     though the pack changed underneath (a re-mapped repo bumps it)."""
     _stub_pack(monkeypatch, "GRAPH v1")
-    sid = str(uuid.uuid4())
-    _cmd(sid, new=True)
-
-    turn2 = _sysprompt(_cmd(sid))
+    a, b = str(uuid.uuid4()), str(uuid.uuid4())
+    assert "GRAPH v1" in _sysprompt(_cmd(a, new=True))
+    turn2 = _sysprompt(_cmd(a))
+    assert "GRAPH v1" in turn2                         # resent every turn
     _stub_pack(monkeypatch, "GRAPH v2 — the map was rebuilt mid-session")
-    turn3 = _sysprompt(_cmd(sid))
+    assert "GRAPH v2" in _sysprompt(_cmd(b, new=True))  # b is not muted by a
+    turn3 = _sysprompt(_cmd(a))
     assert turn2 == turn3
     assert "GRAPH v1" in turn3          # the session keeps the pack it started with
 
 
-def test_each_session_gets_its_own_injection(monkeypatch):
-    _stub_pack(monkeypatch, "GRAPH")
-    a, b = str(uuid.uuid4()), str(uuid.uuid4())
-    assert "GRAPH" in _sysprompt(_cmd(a, new=True))
-    assert "GRAPH" in _sysprompt(_cmd(b, new=True))   # b is not muted by a
-    _stub_pack(monkeypatch, "OTHER")
-    assert "GRAPH" in _sysprompt(_cmd(a))             # a keeps its own, not b's or a new one
-
-
-def test_skip_pack_still_wins(monkeypatch):
-    """Internal one-shots stay pack-free and must not mark the session packed."""
+def test_skip_pack_still_wins_and_the_notes_are_always_there(monkeypatch):
+    """Internal one-shots stay pack-free and must not mark the session packed.
+    Muting the pack must not mute the dev-log note — it is not volatile — nor
+    the note that a failed push goes to a new session, never a retry."""
     _stub_pack(monkeypatch, "GRAPH")
     sid = str(uuid.uuid4())
     assert "GRAPH" not in _sysprompt(
         runner._base_cmd("hi", 555, stream=False, claude_session_id=sid,
                          skip_pack=True))
     assert "GRAPH" in _sysprompt(_cmd(sid, new=True))
-
-
-def test_stable_content_always_present(monkeypatch):
-    """Muting the pack must not mute the dev-log note — it is not volatile."""
-    _stub_pack(monkeypatch, "GRAPH")
-    sid = str(uuid.uuid4())
-    _cmd(sid, new=True)
-    assert runner._LOG_NOTE in _sysprompt(_cmd(sid))
-
-
-def test_push_note_always_present(monkeypatch):
-    """Every session is told a failed push goes to a new session, never a retry."""
-    _stub_pack(monkeypatch, "GRAPH")
-    sid = str(uuid.uuid4())
-    _cmd(sid, new=True)
-    assert runner._PUSH_NOTE in _sysprompt(_cmd(sid))
+    later = _sysprompt(_cmd(sid))
+    assert runner._LOG_NOTE in later and runner._PUSH_NOTE in later
 
 
 def test_repo_gets_self_ignoring_mystical_dir(tmp_path):

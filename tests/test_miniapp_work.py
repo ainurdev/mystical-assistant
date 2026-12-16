@@ -50,7 +50,7 @@ def _queue():
     return q
 
 
-def test_enqueue_then_list():
+def test_enqueue_list_remove_and_reject():
     _queue()
     sid = _session()
     h, box = _handler()
@@ -63,8 +63,17 @@ def test_enqueue_then_list():
     assert len(queues) == 1 and queues[0]["session_id"] == sid
     assert queues[0]["items"][0]["status"] == "queued"
 
+    item_id = queues[0]["items"][0]["id"]
+    h._api_queue_post(CHAT, {"op": "remove", "session_id": sid, "item_id": item_id})
+    assert box["obj"]["items"] == []
 
-def test_enqueue_carries_a_screenshot():
+    h._api_queue_post(CHAT, {"op": "enqueue", "session_id": sid, "prompt": "   "})
+    assert box["code"] == 400                     # an empty prompt
+    h._api_queue_post(CHAT, {"op": "detonate", "session_id": sid})
+    assert box["code"] == 404                     # an unknown op
+
+
+def test_enqueue_carries_a_screenshot_but_not_too_many():
     """A prompt queued from the phone keeps its attachment: the data URL is
     written into the run's upload dir and the item carries that path, so the run
     that eventually starts sees the screenshot the prompt was about."""
@@ -79,17 +88,12 @@ def test_enqueue_carries_a_screenshot():
     assert item.images[0].startswith(os.path.join(config.UPLOAD_DIR, item.run_job_id))
     assert os.path.isfile(item.images[0])
 
-
-def test_enqueue_rejects_too_many_screenshots():
-    _queue()
-    sid = _session()
-    h, box = _handler()
     h._api_queue_post(CHAT, {"op": "enqueue", "session_id": sid, "prompt": "spam",
                              "images": ["x"] * (config.UPLOAD_MAX_COUNT + 1)})
     assert box["code"] == 413
 
 
-def test_list_hides_another_chats_queue():
+def test_another_chats_queue_is_hidden_and_not_found():
     _queue()
     mine, theirs = _session(), _session(OTHER)
     h, box = _handler()
@@ -98,43 +102,12 @@ def test_list_hides_another_chats_queue():
     h._api_queue_get(CHAT)
     assert [q["session_id"] for q in box["obj"]["queues"]] == [mine]
 
-
-def test_ops_on_a_foreign_session_are_not_found():
-    _queue()
-    theirs = _session(OTHER)
-    h, box = _handler()
     h._api_queue_post(CHAT, {"op": "enqueue", "session_id": theirs, "prompt": "pwn"})
     assert box["code"] == 404
-    assert queue_manager.snapshot(theirs)["items"] == []
+    assert [i["text"] for i in queue_manager.snapshot(theirs)["items"]] == ["theirs"]
 
 
-def test_remove_takes_an_item_off():
-    _queue()
-    sid = _session()
-    h, box = _handler()
-    h._api_queue_post(CHAT, {"op": "enqueue", "session_id": sid, "prompt": "drop me"})
-    item_id = box["obj"]["items"][0]["id"]
-    h._api_queue_post(CHAT, {"op": "remove", "session_id": sid, "item_id": item_id})
-    assert box["obj"]["items"] == []
-
-
-def test_empty_prompt_is_rejected():
-    _queue()
-    sid = _session()
-    h, box = _handler()
-    h._api_queue_post(CHAT, {"op": "enqueue", "session_id": sid, "prompt": "   "})
-    assert box["code"] == 400
-
-
-def test_unknown_op_is_not_found():
-    _queue()
-    sid = _session()
-    h, box = _handler()
-    h._api_queue_post(CHAT, {"op": "detonate", "session_id": sid})
-    assert box["code"] == 404
-
-
-def test_goal_reads_the_sessions_objective():
+def test_goal_reads_the_sessions_objective_and_not_another_chats():
     sid = _session()
     h, box = _handler()
     h._api_goal(CHAT, {"session": [sid]})
@@ -144,18 +117,7 @@ def test_goal_reads_the_sessions_objective():
     h._api_goal(CHAT, {"session": [sid]})
     assert box["obj"]["goal"]["objective"] == "ship the redesign"
 
-
-def test_goal_of_another_chat_is_not_found():
     theirs = _session(OTHER)
     goals.create(theirs, "secret")
-    h, box = _handler()
     h._api_goal(CHAT, {"session": [theirs]})
     assert box["code"] == 404
-
-
-if __name__ == "__main__":
-    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    for fn in fns:
-        fn()
-        print(f"ok - {fn.__name__}")
-    print(f"\n{len(fns)} passed")
