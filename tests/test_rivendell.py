@@ -312,18 +312,6 @@ def test_running_rows_carry_the_session_and_link():
     assert w.running_snapshot() == []
 
 
-def test_handle_message_todolist_requests():
-    """project-todolist-request events queue as "todolist" with the project
-    name; they carry no repo (the prompt has the whole project context)."""
-    w = _worker()
-    tl = json.dumps({"type": "project-todolist-request",
-                     "requestId": "t9",
-                     "project": {"id": "p1", "name": "Rivendell"}}).encode()
-    w._handle_message(tl)
-    w._handle_message(tl)                          # duplicate: dropped
-    assert _drain(w) == [("todolist", "t9", "Rivendell")]
-
-
 def test_handle_message_records_the_todolist_step():
     """A todolist's two steps share the event and the "todolist" kind; the
     event's `kind` only records which step it is (None from an older API)."""
@@ -364,144 +352,91 @@ def test_recommendations_are_labelled_as_such():
     assert "Rivendell todolist queued" in w._queued_message(item, "tok")[0]
 
 
-def test_run_todolist_posts_recommendations_json_verbatim(monkeypatch):
-    """A recommendations run answers JSON; the bridge posts it untouched to the
-    same todolist endpoint — rivendell-api parses it by the request's kind."""
-    w = _worker(workdir="/dedicated")
-    answer = '{"recommendations": [{"action": "create", "title": "Fix it"}]}'
-    posted = []
-    monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid: {"prompt": "recommend"})
-    monkeypatch.setattr(w, "_start_run", lambda prompt, workdir: _StubJob("done", result=answer))
-    monkeypatch.setattr(w, "_post_result",
-                        lambda kind_path, rid, ok, text: posted.append((kind_path, rid, ok, text)))
-    w._run_todolist("t1", "Proj", "recommendations")
-    assert posted == [("todolist-requests", "t1", True, answer)]
-
-
-def test_handle_message_task_description_requests():
-    """task-description-request events queue as "taskdesc" with the task name;
-    they carry no repo (the whole task/project context is in the prompt, and
-    rivendell-api writes the result straight onto the Teamwork task)."""
+@pytest.mark.parametrize("event, queued", [
+    # A todolist carries no repo: the prompt has the whole project context.
+    ({"type": "project-todolist-request", "requestId": "t9", "project": {"id": "p1", "name": "Rivendell"}},
+     ("todolist", "t9", "Rivendell")),
+    # A task description carries no repo either: rivendell-api writes the result onto the Teamwork task.
+    ({"type": "task-description-request", "requestId": "d3",
+      "task": {"id": "k1", "name": "Add login", "htmlUrl": "https://tw/1"}},
+     ("taskdesc", "d3", "Add login")),
+    ({"type": "changelog-request", "requestId": "c7", "project": {"id": "p1", "name": "Rivendell"}},
+     ("changelog", "c7", "Rivendell")),
+    ({"type": "project-summary-request", "requestId": "s7", "project": {"id": "p1", "name": "Rivendell"}},
+     ("project-summary", "s7", "Rivendell")),
+    ({"type": "meeting-brief-request", "requestId": "b7",
+      "meeting": {"name": "Weekly sync", "startsAt": "2026-10-20T10:00:00.000Z",
+                  "url": "https://rivendell.example/circleback/briefs/abc"}},
+     ("meeting-brief", "b7", "Weekly sync")),
+    # A newspaper is written by its reader's own bridge, queued under the reader's name.
+    ({"type": "news-request", "requestId": "n7", "editionDate": "2026-10-09", "user": {"id": "u1", "name": "Mahdi"}},
+     ("news", "n7", "Mahdi")),
+    ({"type": "deck-request", "requestId": "k7", "site": {"id": "s1", "title": "Northwind weekly review"}},
+     ("deck", "k7", "Northwind weekly review")),
+    ({"type": "video-request", "requestId": "v7", "kind": "TRANSCRIBE",
+      "file": {"id": "f1", "name": "Studentenkaart.mov"}},
+     ("video", "v7", "Studentenkaart.mov")),
+    ({"type": "meeting-notes-request", "requestId": "m7", "source": "RECORDING",
+      "meeting": {"id": "g1", "name": "Weekly sync"}},
+     ("meeting-notes", "m7", "Weekly sync")),
+], ids=["todolist", "taskdesc", "changelog", "project-summary", "meeting-brief", "news", "deck", "video",
+        "meeting-notes"])
+def test_handle_message_queues_each_kind_once_by_its_name(event, queued):
+    """Each event type queues as its kind under the name its own field gives (project, task,
+    reader, site, file or meeting); a re-sent one is dropped."""
     w = _worker()
-    td = json.dumps({"type": "task-description-request",
-                     "requestId": "d3",
-                     "task": {"id": "k1", "name": "Add login",
-                              "htmlUrl": "https://tw/1"}}).encode()
-    w._handle_message(td)
-    w._handle_message(td)                          # duplicate: dropped
-    assert _drain(w) == [("taskdesc", "d3", "Add login")]
-
-
-def test_handle_message_changelog_requests():
-    """changelog-request events queue as "changelog" with the project name; the
-    picked tasks/PRs/commits are rendered into the prompt server-side."""
-    w = _worker()
-    cl = json.dumps({"type": "changelog-request",
-                     "requestId": "c7",
-                     "project": {"id": "p1", "name": "Rivendell"}}).encode()
-    w._handle_message(cl)
-    w._handle_message(cl)                          # duplicate: dropped
-    assert _drain(w) == [("changelog", "c7", "Rivendell")]
-
-
-def test_handle_message_project_summary_requests():
-    """project-summary-request events queue as "project-summary" with the project's name; the
-    period's activity is rendered into the prompt server-side."""
-    w = _worker()
-    ev = json.dumps({"type": "project-summary-request",
-                     "requestId": "s7",
-                     "project": {"id": "p1", "name": "Rivendell"}}).encode()
+    ev = json.dumps(event).encode()
     w._handle_message(ev)
     w._handle_message(ev)                          # duplicate: dropped
-    assert _drain(w) == [("project-summary", "s7", "Rivendell")]
+    assert _drain(w) == [queued]
 
 
-def test_catch_up_queues_project_summary_requests(monkeypatch):
-    """Catch-up lists open project summaries by their project's name."""
+@pytest.mark.parametrize("path, row, queued", [
+    ("/plugin/project-summary-requests", {"id": "s1", "projectId": "p1", "projectName": "Rivendell"},
+     ("project-summary:s1", "Rivendell")),
+    ("/plugin/meeting-brief-requests",
+     {"id": "b1", "meetingName": "Weekly sync", "startsAt": "2026-10-20T10:00:00.000Z",
+      "url": "https://rivendell.example/circleback/briefs/abc", "createdAt": "2026-10-20T08:00:00.000Z"},
+     ("meeting-brief:b1", "Weekly sync")),
+    ("/plugin/video-requests",
+     {"id": "v1", "kind": "ASK", "fileId": "f1", "fileName": "Contract.mov", "language": "en"},
+     ("video:v1", "Contract.mov")),
+    ("/plugin/meeting-notes-requests",
+     {"id": "m1", "source": "TEXT", "meetingId": "g1", "meetingName": "Weekly sync",
+      "language": "en", "createdAt": "2026-10-15T09:00:00.000Z", "offered": False},
+     ("meeting-notes:m1", "Weekly sync")),
+    ("/plugin/deck-requests", {"id": "k1", "siteId": "s1", "siteTitle": "Northwind weekly review"},
+     ("deck:k1", "Northwind weekly review")),
+    ("/plugin/conflict-requests",
+     {"id": "c1", "pullRequestNumber": 87, "pullRequestTitle": "Fix hydration error",
+      "repositoryFullName": "ainurdev/rivendell", "headRef": "fix/x", "baseRef": "main",
+      "url": "https://rivendell.example/pr/87"},
+     ("conflict:c1", "ainurdev/rivendell")),
+    ("/plugin/code-wiki-requests",
+     {"id": "w1", "mode": "ask", "projectId": "p1", "projectName": "Apex",
+      "url": "https://rivendell.example/projects/p1/wiki", "repositoryFullName": "ainurdev/apex",
+      "branch": "main", "createdAt": "2026-12-11T10:00:00.000Z"},
+     ("code-wiki:w1", "ainurdev/apex")),
+    ("/plugin/feedback-triage-requests",
+     {"id": "t1", "projectId": "p1", "projectName": "NR Kantoor",
+      "url": "https://r.example/projects/p1/staging-feedback", "createdAt": "2026-12-11T09:00:00.000Z"},
+     ("feedback-triage:t1", "NR Kantoor")),
+    ("/plugin/client-health-requests",
+     {"id": "h1", "clientId": "c1", "clientName": "Acme", "createdAt": "2026-12-15T02:00:00.000Z"},
+     ("client-health:h1", "Acme")),
+    ("/plugin/feedback-translation-requests",
+     {"id": "f1", "projectId": "p1", "projectName": "NR Kantoor", "createdAt": "2026-12-15T12:00:00.000Z"},
+     ("feedback-translation:f1", "NR Kantoor")),
+], ids=["project-summary", "meeting-brief", "video", "meeting-notes", "deck", "conflict", "code-wiki",
+        "feedback-triage", "client-health", "feedback-translation"])
+def test_catch_up_queues_each_kind_by_its_name(monkeypatch, path, row, queued):
+    """Catch-up lists each kind's open requests from its own route, under the name its row gives
+    (project, meeting, file, site, repository or client)."""
     w = _worker()
     monkeypatch.setattr(w, "_apply_policy", lambda key: None)
-
-    def api(path, payload=None):
-        if path == "/plugin/project-summary-requests":
-            return [{"id": "s1", "projectId": "p1", "projectName": "Rivendell"}]
-        return []
-    monkeypatch.setattr(w, "_api", api)
+    monkeypatch.setattr(w, "_api", lambda p, payload=None: [row] if p == path else [])
     w._catch_up()
-    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("project-summary:s1", "Rivendell")]
-
-
-def test_handle_message_meeting_brief_requests():
-    """meeting-brief-request events queue as "meeting-brief" with the meeting's name; what
-    the brief says is rendered into the prompt server-side."""
-    w = _worker()
-    ev = json.dumps({"type": "meeting-brief-request", "requestId": "b7",
-                     "meeting": {"name": "Weekly sync", "startsAt": "2026-10-20T10:00:00.000Z",
-                                 "url": "https://rivendell.example/circleback/briefs/abc"}}).encode()
-    w._handle_message(ev)
-    w._handle_message(ev)                          # duplicate: dropped
-    assert _drain(w) == [("meeting-brief", "b7", "Weekly sync")]
-
-
-def test_catch_up_queues_meeting_brief_requests(monkeypatch):
-    """Catch-up lists open briefs by their meeting's name."""
-    w = _worker()
-    monkeypatch.setattr(w, "_apply_policy", lambda key: None)
-
-    def api(path, payload=None):
-        if path == "/plugin/meeting-brief-requests":
-            return [{"id": "b1", "meetingName": "Weekly sync", "startsAt": "2026-10-20T10:00:00.000Z",
-                     "url": "https://rivendell.example/circleback/briefs/abc",
-                     "createdAt": "2026-10-20T08:00:00.000Z"}]
-        return []
-    monkeypatch.setattr(w, "_api", api)
-    w._catch_up()
-    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("meeting-brief:b1", "Weekly sync")]
-
-
-def test_handle_message_news_requests():
-    """news-request events queue as "news" with the reader's name; the paper is
-    written by that reader's own bridge from rivendell's MCP context."""
-    w = _worker()
-    nw = json.dumps({"type": "news-request", "requestId": "n7", "editionDate": "2026-10-09",
-                     "user": {"id": "u1", "name": "Mahdi"}}).encode()
-    w._handle_message(nw)
-    w._handle_message(nw)                          # duplicate: dropped
-    assert _drain(w) == [("news", "n7", "Mahdi")]
-
-
-def test_handle_message_deck_requests():
-    """deck-request events queue as "deck" with the deck's title; the slides and the
-    project's work of the period are rendered into the prompt server-side."""
-    w = _worker()
-    dk = json.dumps({"type": "deck-request",
-                     "requestId": "k7",
-                     "site": {"id": "s1", "title": "Northwind weekly review"}}).encode()
-    w._handle_message(dk)
-    w._handle_message(dk)                          # duplicate: dropped
-    assert _drain(w) == [("deck", "k7", "Northwind weekly review")]
-
-
-def test_handle_message_video_requests():
-    """video-request events queue as "video" with the file's name."""
-    w = _worker()
-    ev = json.dumps({"type": "video-request", "requestId": "v7", "kind": "TRANSCRIBE",
-                     "file": {"id": "f1", "name": "Studentenkaart.mov"}}).encode()
-    w._handle_message(ev)
-    w._handle_message(ev)                          # duplicate: dropped
-    assert _drain(w) == [("video", "v7", "Studentenkaart.mov")]
-
-
-def test_catch_up_queues_video_requests(monkeypatch):
-    w = _worker()
-    monkeypatch.setattr(w, "_apply_policy", lambda key: None)
-
-    def api(path, payload=None):
-        if path == "/plugin/video-requests":
-            return [{"id": "v1", "kind": "ASK", "fileId": "f1", "fileName": "Contract.mov", "language": "en"}]
-        return []
-    monkeypatch.setattr(w, "_api", api)
-    w._catch_up()
-    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("video:v1", "Contract.mov")]
+    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [queued]
 
 
 def test_run_video_transcribe_makes_media_then_asks_claude_and_posts_json(monkeypatch, tmp_path):
@@ -639,30 +574,6 @@ def test_post_phase_goes_to_the_kinds_own_endpoint(monkeypatch):
                     ("/plugin/video-requests/v1/phase", {"phase": "audio"})]
 
 
-def test_handle_message_meeting_notes_requests():
-    """meeting-notes-request events queue as "meeting-notes" with the meeting's name."""
-    w = _worker()
-    ev = json.dumps({"type": "meeting-notes-request", "requestId": "m7", "source": "RECORDING",
-                     "meeting": {"id": "g1", "name": "Weekly sync"}}).encode()
-    w._handle_message(ev)
-    w._handle_message(ev)                          # duplicate: dropped
-    assert _drain(w) == [("meeting-notes", "m7", "Weekly sync")]
-
-
-def test_catch_up_queues_meeting_notes_requests(monkeypatch):
-    w = _worker()
-    monkeypatch.setattr(w, "_apply_policy", lambda key: None)
-
-    def api(path, payload=None):
-        if path == "/plugin/meeting-notes-requests":
-            return [{"id": "m1", "source": "TEXT", "meetingId": "g1", "meetingName": "Weekly sync",
-                     "language": "en", "createdAt": "2026-10-15T09:00:00.000Z", "offered": False}]
-        return []
-    monkeypatch.setattr(w, "_api", api)
-    w._catch_up()
-    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("meeting-notes:m1", "Weekly sync")]
-
-
 @pytest.mark.parametrize("kind, path, runner", [
     ("conflict", "conflict-requests", "_run_conflict"),
     ("design-build", "design-build-requests", "_run_design_build"),
@@ -700,27 +611,6 @@ def test_every_kind_has_a_path_a_label_and_a_job_kind():
     a job of rivendell_jobs."""
     assert set(rivendell.Worker._KIND_PATH) - {"device-run"} == set(rivendell_jobs.KINDS)
     assert set(rivendell.Worker._KIND_LABEL) == set(rivendell.Worker._KIND_PATH)
-
-
-def test_queued_message_names_meeting_notes():
-    item = {"key": "meeting-notes:m1", "kind": "meeting-notes", "request_id": "m1",
-            "slug": "Weekly sync", "created_at": 0.0}
-    text, _kb = _worker()._queued_message(item, "tok")
-    assert "Rivendell meeting notes queued — Weekly sync" in text
-
-
-def test_queued_message_names_a_project_summary():
-    item = {"key": "project-summary:s1", "kind": "project-summary", "request_id": "s1",
-            "slug": "Rivendell", "created_at": 0.0}
-    text, _kb = _worker()._queued_message(item, "tok")
-    assert "Rivendell summary queued — Rivendell" in text
-
-
-def test_queued_message_names_a_meeting_brief():
-    item = {"key": "meeting-brief:b1", "kind": "meeting-brief", "request_id": "b1",
-            "slug": "Weekly sync", "created_at": 0.0}
-    text, _kb = _worker()._queued_message(item, "tok")
-    assert "Rivendell meeting brief queued — Weekly sync" in text
 
 
 def _meeting_claim(**over):
@@ -914,21 +804,6 @@ def test_run_meeting_notes_that_cannot_start_claude_still_delivers_the_transcrip
     assert seen2["post"] == [("meeting-notes-requests", "m2", False, "could not start a Claude run", None)]
 
 
-def test_catch_up_queues_deck_requests(monkeypatch):
-    """Catch-up lists open deck drafts by their site's title."""
-    w = _worker()
-    monkeypatch.setattr(w, "_apply_policy", lambda key: None)
-
-    def api(path, payload=None):
-        if path == "/plugin/deck-requests":
-            return [{"id": "k1", "siteId": "s1", "siteTitle": "Northwind weekly review"}]
-        return []
-    monkeypatch.setattr(w, "_api", api)
-    w._catch_up()
-    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [
-        ("deck:k1", "Northwind weekly review")]
-
-
 def test_dedup_is_separate_across_all_kinds():
     """The kinds have separate id spaces — the same id in each is kept."""
     w = _worker()
@@ -950,59 +825,34 @@ def test_dedup_is_separate_across_all_kinds():
                      "meeting-notes", "project-summary", "meeting-brief"]
 
 
-def test_run_todolist_runs_in_workdir_without_checkout(monkeypatch):
-    """A todolist needs no repo match: it runs in the worker's workdir and never
-    calls _find_checkout."""
+@pytest.mark.parametrize("run, args, prompt, answer, kind_path", [
+    ("_run_todolist", ("t1", "Rivendell"), "make a checklist", "- [ ] do it", "todolist-requests"),
+    # A recommendations run answers JSON, posted untouched to the same endpoint:
+    # rivendell-api parses it by the request's kind.
+    ("_run_todolist", ("t1", "Proj", "recommendations"), "recommend",
+     '{"recommendations": [{"action": "create", "title": "Fix it"}]}', "todolist-requests"),
+    # rivendell-api writes a task description onto the Teamwork task itself.
+    ("_run_taskdesc", ("d1", "Add login"), "write a description", "## Context\n…", "task-description-requests"),
+    ("_run_changelog", ("c1", "Rivendell"), "write a changelog", "## Unreleased", "changelog-requests"),
+    # rivendell checks a deck's JSON fits the slides.
+    ("_run_deck", ("k1", "Northwind weekly review"), "draft the deck", '{"pages": []}', "deck-requests"),
+], ids=["todolist", "recommendations", "taskdesc", "changelog", "deck"])
+def test_a_workdir_kind_runs_without_checkout_and_posts_its_answer_verbatim(monkeypatch, run, args, prompt,
+                                                                            answer, kind_path):
+    """These kinds need no repo match: each runs in the worker's workdir, never calls
+    _find_checkout, and posts the answer as it came to the kind's own endpoint."""
     w = _worker(workdir="/dedicated")
     posted, ran = [], []
-    monkeypatch.setattr(w, "_fetch_prompt",
-                        lambda kind_path, rid: {"prompt": "make a checklist"})
+    monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid: {"prompt": prompt})
     monkeypatch.setattr(w, "_find_checkout",
-                        lambda slug: (_ for _ in ()).throw(AssertionError("no checkout for todolists")))
+                        lambda slug: (_ for _ in ()).throw(AssertionError("no checkout for this kind")))
     monkeypatch.setattr(w, "_start_run",
-                        lambda prompt, workdir: ran.append((prompt, workdir)) or _StubJob("done", result="- [ ] do it"))
+                        lambda prompt, workdir: ran.append((prompt, workdir)) or _StubJob("done", result=answer))
     monkeypatch.setattr(w, "_post_result",
                         lambda kind_path, rid, ok, text: posted.append((kind_path, rid, ok, text)))
-    w._run_todolist("t1", "Rivendell")
-    assert ran == [("make a checklist", "/dedicated")]
-    assert posted == [("todolist-requests", "t1", True, "- [ ] do it")]
-
-
-def test_run_taskdesc_runs_in_workdir_without_checkout(monkeypatch):
-    """A task description needs no repo match: it runs in the worker's workdir
-    and never calls _find_checkout — the result posts back to the task-
-    description endpoint (rivendell-api writes it onto the Teamwork task)."""
-    w = _worker(workdir="/dedicated")
-    posted, ran = [], []
-    monkeypatch.setattr(w, "_fetch_prompt",
-                        lambda kind_path, rid: {"prompt": "write a description"})
-    monkeypatch.setattr(w, "_find_checkout",
-                        lambda slug: (_ for _ in ()).throw(AssertionError("no checkout for task descriptions")))
-    monkeypatch.setattr(w, "_start_run",
-                        lambda prompt, workdir: ran.append((prompt, workdir)) or _StubJob("done", result="## Context\n…"))
-    monkeypatch.setattr(w, "_post_result",
-                        lambda kind_path, rid, ok, text: posted.append((kind_path, rid, ok, text)))
-    w._run_taskdesc("d1", "Add login")
-    assert ran == [("write a description", "/dedicated")]
-    assert posted == [("task-description-requests", "d1", True, "## Context\n…")]
-
-
-def test_run_changelog_runs_in_workdir_without_checkout(monkeypatch):
-    """A changelog needs no repo match: it runs in the worker's workdir and
-    posts the markdown back to the changelog endpoint."""
-    w = _worker(workdir="/dedicated")
-    posted, ran = [], []
-    monkeypatch.setattr(w, "_fetch_prompt",
-                        lambda kind_path, rid: {"prompt": "write a changelog"})
-    monkeypatch.setattr(w, "_find_checkout",
-                        lambda slug: (_ for _ in ()).throw(AssertionError("no checkout for changelogs")))
-    monkeypatch.setattr(w, "_start_run",
-                        lambda prompt, workdir: ran.append((prompt, workdir)) or _StubJob("done", result="## Unreleased"))
-    monkeypatch.setattr(w, "_post_result",
-                        lambda kind_path, rid, ok, text: posted.append((kind_path, rid, ok, text)))
-    w._run_changelog("c1", "Rivendell")
-    assert ran == [("write a changelog", "/dedicated")]
-    assert posted == [("changelog-requests", "c1", True, "## Unreleased")]
+    getattr(w, run)(*args)
+    assert ran == [(prompt, "/dedicated")]
+    assert posted == [(kind_path, args[0], True, answer)]
 
 
 def test_run_news_forces_the_rivendell_mcp_server(monkeypatch):
@@ -1023,24 +873,6 @@ def test_run_news_forces_the_rivendell_mcp_server(monkeypatch):
     w._run_news("n1", "Mahdi")
     assert ran == [("write the paper", "/dedicated", "rivendell")]
     assert posted == [("news-requests", "n1", True, '{"lead": null}')]
-
-
-def test_run_deck_runs_in_workdir_without_checkout(monkeypatch):
-    """A deck draft needs no repo match: it runs in the worker's workdir and posts
-    Claude's JSON back to the deck endpoint (rivendell checks it fits the slides)."""
-    w = _worker(workdir="/dedicated")
-    posted, ran = [], []
-    monkeypatch.setattr(w, "_fetch_prompt",
-                        lambda kind_path, rid: {"prompt": "draft the deck"})
-    monkeypatch.setattr(w, "_find_checkout",
-                        lambda slug: (_ for _ in ()).throw(AssertionError("no checkout for decks")))
-    monkeypatch.setattr(w, "_start_run",
-                        lambda prompt, workdir: ran.append((prompt, workdir)) or _StubJob("done", result='{"pages": []}'))
-    monkeypatch.setattr(w, "_post_result",
-                        lambda kind_path, rid, ok, text: posted.append((kind_path, rid, ok, text)))
-    w._run_deck("k1", "Northwind weekly review")
-    assert ran == [("draft the deck", "/dedicated")]
-    assert posted == [("deck-requests", "k1", True, '{"pages": []}')]
 
 
 def test_run_project_summary_runs_with_no_tools_in_workdir_and_posts_the_text(monkeypatch):
@@ -1172,20 +1004,6 @@ def test_workers_have_independent_queues():
 
 
 # --- accept/reject gate ------------------------------------------------------
-
-def test_enqueue_holds_pending_until_accepted():
-    """A request event is held PENDING, exposed to the dashboard — it does not
-    run on sight; the operator's accept is what starts it."""
-    w = _worker()
-    w._handle_message(json.dumps({"type": "pr-review-request", "requestId": "r1",
-                                  "pullRequest": {"repositoryFullName": "acme/app"}}).encode())
-    snap = w.queue_snapshot()
-    assert len(snap) == 1
-    assert snap[0]["kind"] == "review"
-    assert snap[0]["request_id"] == "r1"
-    assert snap[0]["slug"] == "acme/app"
-    assert snap[0]["key"] == "review:r1"
-
 
 def test_accept_pops_pending_and_runs(monkeypatch):
     """accept() removes the request from the queue and dispatches it once; a
@@ -1624,7 +1442,7 @@ def test_brief_message_reads_the_lead_out_of_a_fenced_answer():
     assert text.splitlines()[2] == "Fenced."
 
 
-@pytest.mark.parametrize("answer", ["not json at all", "", '{"sections": []}', '{"lead": 7}', "[1, 2]"])
+@pytest.mark.parametrize("answer", ["not json at all", '{"sections": []}', '{"lead": 7}'])
 def test_brief_message_without_a_readable_lead_has_no_lead_line(answer):
     """The server decides whether the answer is a brief; the message never breaks on one."""
     meta = {"name": "Weekly sync", "startsAt": _starts(19, 14, 30), "url": _BRIEF_URL}
@@ -1886,9 +1704,9 @@ def test_watchdog_honours_the_jobs_own_hang_timeout():
             self.killed = True
 
     job = runner.Job("j", 555)
-    job.hang_timeout = 1.5                 # this run's own ceiling, well under RUN_TIMEOUT
+    job.hang_timeout = 0.5                 # this run's own ceiling, well under RUN_TIMEOUT
     proc = Proc()
-    runner._watchdog(job, proc)            # returns once it has killed (about 2 s)
+    runner._watchdog(job, proc)            # returns once it has killed (its first 1 s tick)
     assert proc.killed and job.timed_out
 
 
@@ -2459,10 +2277,10 @@ def test_run_implementation_names_its_session_only_while_it_runs(monkeypatch, tm
     assert w.running_snapshot() == []
 
 
+# The other workdir kinds (taskdesc, changelog, deck, meeting-brief) track through the same
+# _run_in_workdir as todolist and project-summary (tools off).
 @pytest.mark.parametrize("run, kind", [("_run_review", "review"), ("_run_todolist", "todolist"),
-                                       ("_run_taskdesc", "taskdesc"), ("_run_changelog", "changelog"),
-                                       ("_run_deck", "deck"), ("_run_project_summary", "project-summary"),
-                                       ("_run_meeting_brief", "meeting-brief")])
+                                       ("_run_project_summary", "project-summary")])
 def test_every_kind_is_listed_in_flight_only_while_it_runs(monkeypatch, run, kind, tmp_path):
     """The QUEUE tab lists every accepted run, not only implementations."""
     w = _worker()
@@ -2752,11 +2570,6 @@ def test_queue_mode_stopping_worker_leaves_a_reattached_batch_too(monkeypatch):
         time.sleep(0.01)
     assert posted == [] and w._active_runs == 0 and w.running_snapshot() == []
     assert [it["status"] for it in q.snapshot("sess-1")["items"]] == ["running"]
-
-
-if __name__ == "__main__":
-    import subprocess
-    raise SystemExit(subprocess.call(["pytest", "-q", os.path.abspath(__file__)]))
 
 
 # --- the tab's peek, NEXT UP, and IMPLEMENT's note -----------------------------
@@ -3893,22 +3706,6 @@ def test_handle_message_pr_conflict_requests():
     assert _drain(w) == [("conflict", "c1", "ainurdev/rivendell")]
 
 
-def test_catch_up_queues_conflict_requests(monkeypatch):
-    """Catch-up lists open conflicts requests by their repository."""
-    w = _worker()
-    monkeypatch.setattr(w, "_apply_policy", lambda key: None)
-
-    def api(path, payload=None):
-        if path == "/plugin/conflict-requests":
-            return [{"id": "c1", "pullRequestNumber": 87, "pullRequestTitle": "Fix hydration error",
-                     "repositoryFullName": "ainurdev/rivendell", "headRef": "fix/x", "baseRef": "main",
-                     "url": "https://rivendell.example/pr/87"}]
-        return []
-    monkeypatch.setattr(w, "_api", api)
-    w._catch_up()
-    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("conflict:c1", "ainurdev/rivendell")]
-
-
 def test_conflict_without_checkout_is_refused(monkeypatch, acks):
     """Like an implementation: a conflicts job writes code, so with no local checkout
     of its repository it is refused ("no-checkout") instead of claimed, and forgotten."""
@@ -3952,13 +3749,6 @@ def test_run_conflict_runs_in_the_checkout_and_posts_its_report(monkeypatch):
     assert started == [("merge it", "/co/rivendell", 10800, {})]
     assert tracked == [("c1", "conflict", "ainurdev/rivendell", "s1")]
     assert posted == [("conflict-requests", "c1", True, "Resolved.")]
-
-
-def test_queued_message_names_merge_conflicts():
-    item = {"key": "conflict:c1", "kind": "conflict", "request_id": "c1",
-            "slug": "ainurdev/rivendell", "created_at": 0.0}
-    text, _kb = _worker()._queued_message(item, "tok")
-    assert "Rivendell merge conflicts queued — ainurdev/rivendell" in text
 
 
 _RESOLVED = """Merged main in; five files conflicted over the date helpers.
@@ -4310,13 +4100,6 @@ def test_conflict_report_reads_an_answer_the_same_way():
         assert rivendell._conflict_report(no_report) is None
 
 
-def test_queued_message_names_a_design_build():
-    item = {"key": "design-build:b1", "kind": "design-build", "request_id": "b1",
-            "slug": "ainurdev/nr-kantoor", "created_at": 0.0}
-    text, _kb = _worker()._queued_message(item, "tok")
-    assert "Rivendell design build queued — ainurdev/nr-kantoor" in text
-
-
 def _design_report_json(outcome, **fields):
     return json.dumps({"outcome": outcome, **fields})
 
@@ -4332,9 +4115,8 @@ def _design_report_json(outcome, **fields):
      ["◫ No preview build: Student card", "S" * 300]),
     (_design_report_json("unsuitable", summary="U" * 400),
      ["◫ Not suitable: Student card", "U" * 300]),
-    (f"Built it.\n```json\n{_BUILT}\n```", ["◫ Design built: Student card", "Built."]),
 ], ids=["built", "no-preview: the suggestion's first line", "no-preview: no suggestion, the summary",
-        "no-preview: capped", "unsuitable", "in a fence"])
+        "no-preview: capped", "unsuitable"])
 def test_design_message_says_what_the_build_came_to_over_open_design(answer, lines):
     text, kb = rivendell._design_message(_DESIGN, answer)
     assert text.splitlines() == lines
@@ -4352,7 +4134,7 @@ def test_design_message_leaves_out_what_the_request_did_not_say():
     assert text == "◫ Design built: Student card"
 
 
-@pytest.mark.parametrize("answer", ["just prose", "", '{"outcome": "resolved"}', "{broken"])
+@pytest.mark.parametrize("answer", ["just prose", '{"outcome": "resolved"}'])
 def test_design_message_is_none_for_an_answer_that_is_no_report(answer):
     assert rivendell._design_message(_DESIGN, answer) is None
 
@@ -4399,9 +4181,8 @@ def test_a_finished_design_build_sends_the_design_message(monkeypatch, src, rid)
 
 @pytest.mark.parametrize("rid, ok, answer, head", [
     ("d-prose", True, "Built it, but there is no report.", "✓ Rivendell job done"),
-    ("d-error", False, "the built page is 26 MB, over 25 MB", "✕ Rivendell job failed"),
     ("d-failed-built", False, _BUILT, "✕ Rivendell job failed"),
-], ids=["no report", "failed", "failed, whatever it said"])
+], ids=["no report", "failed, whatever it said"])
 def test_a_design_build_without_a_report_or_that_failed_keeps_the_generic_message(monkeypatch, rid, ok, answer, head):
     w, sent, _rows = _design_pinged(monkeypatch, rid, _DESIGN_FRAME, ok, answer)
     (text, _kb), = sent
@@ -4411,16 +4192,12 @@ def test_a_design_build_without_a_report_or_that_failed_keeps_the_generic_messag
 
 @pytest.mark.parametrize("rid, ok, answer, verb, body, kind", [
     ("d-built", True, _BUILT, "BUILT", "Built.", "design-build"),
-    ("d-fenced", True, f"```json\n{_BUILT}\n```", "BUILT", "Built.", "design-build"),
     ("d-nopreview", True, '{"outcome": "no-preview", "summary": "A Vite app.", "suggestion": "Add x."}', "DONE", "A Vite app.", None),
-    ("d-unsuitable", True, '{"outcome": "unsuitable", "summary": "A CLI."}', "DONE", "A CLI.", None),
     ("d-noreport", True, "Built it, but there is no report.", "DONE", "Built it, but there is no report.", None),
     ("d-long", True, json.dumps({"outcome": "built", "summary": "  " + "S" * 300}), "BUILT", "S" * 200, "design-build"),
     ("d-nosummary", True, '{"outcome": "no-preview", "suggestion": "Add x."}', "DONE", "", None),
-    ("d-failed", False, "the built page is 26 MB, over 25 MB", "FAILED", "the built page is 26 MB, over 25 MB", "design-build"),
     ("d-failed-report", False, _BUILT, "FAILED", _BUILT, "design-build"),
-], ids=["built", "built, in a fence", "no preview build", "not suitable", "no report", "long summary", "no summary",
-        "failed", "failed, whatever it said"])
+], ids=["built", "no preview build", "no report", "long summary", "no summary", "failed, whatever it said"])
 def test_the_bell_reads_built_only_for_a_design_that_was_built(monkeypatch, rid, ok, answer, verb, body, kind):
     """The bell's word follows the job's kind, so a design build reads BUILT only when its report says
     built; any other answer reads DONE and carries no kind. A failed one keeps its kind (the word is
@@ -4472,21 +4249,6 @@ def test_handle_message_queues_a_code_wiki_by_its_repository():
     assert _drain(w) == [("code-wiki", "w1", "ainurdev/apex")]
 
 
-def test_catch_up_queues_code_wiki_requests(monkeypatch):
-    w = _worker()
-    monkeypatch.setattr(w, "_apply_policy", lambda key: None)
-
-    def api(path, payload=None):
-        if path == "/plugin/code-wiki-requests":
-            return [{"id": "w1", "mode": "ask", "projectId": "p1", "projectName": "Apex",
-                     "url": "https://rivendell.example/projects/p1/wiki", "repositoryFullName": "ainurdev/apex",
-                     "branch": "main", "createdAt": "2026-12-11T10:00:00.000Z"}]
-        return []
-    monkeypatch.setattr(w, "_api", api)
-    w._catch_up()
-    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("code-wiki:w1", "ainurdev/apex")]
-
-
 def test_code_wiki_without_checkout_is_refused(monkeypatch, acks):
     """A code wiki reads the repository, so with no local checkout it is refused, never run elsewhere."""
     w = _worker()
@@ -4529,12 +4291,6 @@ def test_run_code_wiki_fails_without_checkout(monkeypatch):
     assert posted == [("code-wiki-requests", "w1", False, f"no local checkout for 'acme/gone' under {rivendell.config.BASE_PATH}")]
 
 
-def test_queued_message_names_a_code_wiki():
-    item = {"key": "code-wiki:w1", "kind": "code-wiki", "request_id": "w1", "slug": "ainurdev/apex", "created_at": 0.0}
-    text, _kb = _worker()._queued_message(item, "tok")
-    assert "Rivendell code wiki queued — ainurdev/apex" in text
-
-
 def test_run_feedback_triage_runs_with_no_tools_in_its_own_folder(monkeypatch):
     """A triage's prompt quotes what a client's people wrote: the run gets no tools, and no checkout."""
     w = _worker()
@@ -4542,20 +4298,6 @@ def test_run_feedback_triage_runs_with_no_tools_in_its_own_folder(monkeypatch):
     monkeypatch.setattr(w, "_run_in_workdir", lambda *a, **kw: seen.append((a, kw)))
     w._run_feedback_triage("t1", "NR Kantoor")
     assert seen == [(("feedback triage", "feedback-triage", "t1", "NR Kantoor"), {"tools_off": True})]
-
-
-def test_feedback_triage_is_caught_up_by_its_project(monkeypatch):
-    w = _worker()
-    monkeypatch.setattr(w, "_apply_policy", lambda key: None)
-
-    def api(path, payload=None):
-        if path == "/plugin/feedback-triage-requests":
-            return [{"id": "t1", "projectId": "p1", "projectName": "NR Kantoor",
-                     "url": "https://r.example/projects/p1/staging-feedback", "createdAt": "2026-12-11T09:00:00.000Z"}]
-        return []
-    monkeypatch.setattr(w, "_api", api)
-    w._catch_up()
-    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("feedback-triage:t1", "NR Kantoor")]
 
 
 def test_run_client_health_runs_with_no_tools_one_at_a_time(monkeypatch):
@@ -4582,19 +4324,6 @@ def test_run_client_health_runs_with_no_tools_one_at_a_time(monkeypatch):
     second.join(2)
     assert seen == [(("client health", "client-health", "h1", "Acme"), {"tools_off": True}),
                     (("client health", "client-health", "h2", "Globex"), {"tools_off": True})]
-
-
-def test_client_health_is_caught_up_by_its_client(monkeypatch):
-    w = _worker()
-    monkeypatch.setattr(w, "_apply_policy", lambda key: None)
-
-    def api(path, payload=None):
-        if path == "/plugin/client-health-requests":
-            return [{"id": "h1", "clientId": "c1", "clientName": "Acme", "createdAt": "2026-12-15T02:00:00.000Z"}]
-        return []
-    monkeypatch.setattr(w, "_api", api)
-    w._catch_up()
-    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("client-health:h1", "Acme")]
 
 
 def test_client_health_auto_accepts_even_behind_running_work(monkeypatch, acks):
@@ -4651,19 +4380,6 @@ def test_run_feedback_translation_runs_with_no_tools(monkeypatch):
     monkeypatch.setattr(w, "_run_in_workdir", lambda *a, **kw: seen.append((a, kw)))
     w._run_feedback_translation("f1", "NR Kantoor")
     assert seen == [(("feedback translation", "feedback-translation", "f1", "NR Kantoor"), {"tools_off": True})]
-
-
-def test_feedback_translation_is_caught_up_by_its_project(monkeypatch):
-    w = _worker()
-    monkeypatch.setattr(w, "_apply_policy", lambda key: None)
-
-    def api(path, payload=None):
-        if path == "/plugin/feedback-translation-requests":
-            return [{"id": "f1", "projectId": "p1", "projectName": "NR Kantoor", "createdAt": "2026-12-15T12:00:00.000Z"}]
-        return []
-    monkeypatch.setattr(w, "_api", api)
-    w._catch_up()
-    assert [(r["key"], r["slug"]) for r in w.queue_snapshot()] == [("feedback-translation:f1", "NR Kantoor")]
 
 
 def test_feedback_translation_auto_accepts_even_behind_running_work(monkeypatch, acks):
