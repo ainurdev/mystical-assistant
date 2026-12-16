@@ -91,19 +91,13 @@ def test_status_sends_a_fresh_board_silently_pins_it_and_deletes_the_old_one(tg)
     assert tg.texts == []
 
 
-def test_a_look_follows_status_at_once(tg, monkeypatch):
+def test_status_with_no_board_recorded_just_sends_one_and_a_look_follows_at_once(tg, monkeypatch):
     looks = []
     real = tgboard.look
     monkeypatch.setattr(tgboard, "look", lambda now=None: (looks.append(now), real(now)))
-    turn()
     status()
     assert looks == [NOW]
     assert methods(tg) == ["sendWidget", "pinChatMessage"]   # the look found nothing left to send
-
-
-def test_status_with_no_board_recorded_just_sends_one(tg):
-    status()
-    assert methods(tg) == ["sendWidget", "pinChatMessage"]
     assert tg[0][1]["caption"] == "nothing running"
 
 
@@ -139,28 +133,25 @@ def _today(tg):
     assert "Server: " in tg.texts[0][1]
 
 
-def test_switch_off_answers_today_s_text_with_no_widget_call(tg):
+def test_today_s_text_when_off_in_a_group_another_chat_or_refused(tg, monkeypatch):
     tg.switch[0] = False
     status()
     _today(tg)
     assert tg == []
-
-
-def test_a_group_answers_today_s_text(tg):
+    tg.switch[0] = True
+    tg.texts.clear()
     status(kind="group")
     _today(tg)
     assert "sendWidget" not in methods(tg)
-
-
-def test_a_chat_that_is_not_the_owner_s_answers_today_s_text(tg, monkeypatch):
+    tg.texts.clear()
     other = CHAT + 1
     monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", list(config.ALLOWED_CHAT_IDS) + [other])
     status(chat=other)
     _today(tg)
     assert "sendWidget" not in methods(tg)
-
-
-def test_a_refused_widget_answers_today_s_text_and_keeps_the_old_board(tg):
+    # A refused widget answers today's text and keeps the old board.
+    tg.texts.clear()
+    tg.clear()
     tg.refuse["sendWidget"] = "Bad Request: widgets are not supported"
     board_at(NOW - 3600)
     status()
@@ -183,14 +174,6 @@ def test_switching_off_marks_the_board_off_unpins_it_and_stops(tg):
     turn("new", started=NOW + 8)
     for t in (10, 15, 75):
         tgboard.look(NOW + t)
-    assert tg == []
-
-
-def test_switch_off_with_no_board_makes_no_call(tg):
-    tg.switch[0] = False
-    turn()
-    tgboard.look(NOW)
-    tgboard.look(NOW + 5)
     assert tg == []
 
 

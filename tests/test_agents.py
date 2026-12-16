@@ -66,7 +66,10 @@ def _fixture(alive=True):
     return root, sid
 
 
-def test_session_agents_roster_and_status():
+def test_session_agents_roster_status_and_activity_with_its_cursor():
+    out = agents.session_agents({"claude_session_id": "nope-no-such-uuid"})
+    assert out == {"running": 0, "total": 0, "agents": [], "workflows": []}
+    assert agents.session_agents({"claude_session_id": None})["total"] == 0
     root, sid = _fixture()
     orig = transcript_jsonl.PROJECTS_DIR
     transcript_jsonl.PROJECTS_DIR = root
@@ -80,21 +83,6 @@ def test_session_agents_roster_and_status():
         assert by_id["agent-a1"]["agent_type"] == "general-purpose"
         assert by_id["agent-a2"]["status"] == "running"
         assert by_id["agent-a2"]["spawn_depth"] == 2
-    finally:
-        transcript_jsonl.PROJECTS_DIR = orig
-
-
-def test_session_agents_empty_when_no_dir():
-    out = agents.session_agents({"claude_session_id": "nope-no-such-uuid"})
-    assert out == {"running": 0, "total": 0, "agents": [], "workflows": []}
-    assert agents.session_agents({"claude_session_id": None})["total"] == 0
-
-
-def test_agent_activity_parses_and_cursors():
-    root, sid = _fixture()
-    orig = transcript_jsonl.PROJECTS_DIR
-    transcript_jsonl.PROJECTS_DIR = root
-    try:
         act = agents.agent_activity({"claude_session_id": sid}, "agent-a1")
         kinds = [(e["type"], e.get("name") or e.get("text")) for e in act["events"]]
         assert ("text", "working on it") in kinds
@@ -106,6 +94,8 @@ def test_agent_activity_parses_and_cursors():
         act2 = agents.agent_activity({"claude_session_id": sid}, "agent-a1",
                                      cursor=act["next_cursor"])
         assert act2["events"] == []
+        act = agents.agent_activity({"claude_session_id": sid}, "../../etc/passwd")
+        assert act["events"] == []                      # no traversal
     finally:
         transcript_jsonl.PROJECTS_DIR = orig
 
@@ -120,7 +110,7 @@ def _agent(root, sid, aid, meta, records):
             f.write(json.dumps({"isSidechain": True, **r}) + "\n")
 
 
-def test_roster_times_an_agent_by_its_records_not_the_file_clock():
+def test_roster_times_an_agent_by_its_records_and_activity_is_the_run_as_a_turn():
     """started_at/updated_at were st_ctime/st_mtime, and ctime is the inode-change
     time, i.e. mtime: every finished agent spanned 0 s and the roster sorted by
     last write. The records carry their own timestamps, and the model and the
@@ -147,13 +137,9 @@ def test_roster_times_an_agent_by_its_records_not_the_file_clock():
         assert a4["tools"] == 2
     finally:
         transcript_jsonl.PROJECTS_DIR = orig
-
-
-def test_agent_activity_is_the_run_as_a_turn():
-    """The modal draws an agent's run the way the chat draws a turn, so activity
-    comes back in the transcript's shape: the brief as the turn's prompt, and
-    each result paired to its call for the WORK zone."""
-    root, sid = _fixture()
+    # The modal draws an agent's run the way the chat draws a turn, so activity
+    # comes back in the transcript's shape: the brief as the turn's prompt, and
+    # each result paired to its call for the WORK zone.
     _agent(root, sid, "agent-a5", {"agentType": "general-purpose", "toolUseId": "T5"}, [
         {"type": "user", "uuid": "u1", "message": {"role": "user", "content": "check the build"}},
         {"type": "assistant", "message": {"role": "assistant", "content": [
@@ -170,17 +156,6 @@ def test_agent_activity_is_the_run_as_a_turn():
         assert [t["prompt"] for t in act["turns"]] == ["check the build"]
         assert [e["type"] for e in act["events"]] == ["tool", "tool_done", "text"]
         assert act["events"][1]["id"] == "b1"
-    finally:
-        transcript_jsonl.PROJECTS_DIR = orig
-
-
-def test_agent_activity_rejects_traversal():
-    root, sid = _fixture()
-    orig = transcript_jsonl.PROJECTS_DIR
-    transcript_jsonl.PROJECTS_DIR = root
-    try:
-        act = agents.agent_activity({"claude_session_id": sid}, "../../etc/passwd")
-        assert act["events"] == []
     finally:
         transcript_jsonl.PROJECTS_DIR = orig
 
@@ -233,6 +208,16 @@ def test_session_agents_includes_workflows():
         # regular agents untouched; total counts workflow sub-agents too (2 + 2)
         assert len(out["agents"]) == 2
         assert out["total"] == 4
+        # A workflow's sub-agent reads like any other, under its run id only.
+        act = agents.agent_activity({"claude_session_id": sid}, "agent-w1",
+                                    workflow_id="wf_test1")
+        kinds = [(e["type"], e.get("name") or e.get("text")) for e in act["events"]]
+        assert ("text", "wf agent working") in kinds
+        assert ("tool", "Grep") in kinds
+        assert act["status"] == "done"                    # parent workflow completed
+        act = agents.agent_activity({"claude_session_id": sid}, "agent-w1",
+                                    workflow_id="../../etc")
+        assert act["events"] == []
     finally:
         transcript_jsonl.PROJECTS_DIR = orig
 
@@ -248,35 +233,6 @@ def test_workflow_running_when_status_absent():
         assert wf["status"] == "running"
         assert wf["agents"][0]["status"] == "running"    # sub-agents mirror the run
         assert out["running"] == 2                        # a2 (regular) + 1 wf sub-agent
-    finally:
-        transcript_jsonl.PROJECTS_DIR = orig
-
-
-def test_agent_activity_reads_workflow_subagent():
-    root, sid = _fixture()
-    _add_workflow(root, sid)
-    orig = transcript_jsonl.PROJECTS_DIR
-    transcript_jsonl.PROJECTS_DIR = root
-    try:
-        act = agents.agent_activity({"claude_session_id": sid}, "agent-w1",
-                                    workflow_id="wf_test1")
-        kinds = [(e["type"], e.get("name") or e.get("text")) for e in act["events"]]
-        assert ("text", "wf agent working") in kinds
-        assert ("tool", "Grep") in kinds
-        assert act["status"] == "done"                    # parent workflow completed
-    finally:
-        transcript_jsonl.PROJECTS_DIR = orig
-
-
-def test_agent_activity_workflow_rejects_bad_run_id():
-    root, sid = _fixture()
-    _add_workflow(root, sid)
-    orig = transcript_jsonl.PROJECTS_DIR
-    transcript_jsonl.PROJECTS_DIR = root
-    try:
-        act = agents.agent_activity({"claude_session_id": sid}, "agent-w1",
-                                    workflow_id="../../etc")
-        assert act["events"] == []
     finally:
         transcript_jsonl.PROJECTS_DIR = orig
 

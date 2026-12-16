@@ -32,17 +32,21 @@ def kb(calls):
     return json.loads([p for m, p in calls if m in ("sendWidget", "editMessageCaption")][-1]["reply_markup"])
 
 
-@pytest.mark.parametrize("kind,v", [
-    ("question", "asks"), ("approve", "approve"), ("login", "sign in"), ("limit_choice", "limit"),
-    ("goal_blocked", "goal"), ("credits", "credits"), ("rv_offer", "offered")])
-def test_each_kind_of_needs_you_is_one_row_with_its_verb_text_and_wait(tg, needing, kind, v):
+def test_each_kind_of_needs_you_is_one_row_with_its_verb_text_and_wait(tg, needing):
     turn("busy")
-    needing["list"] = [need(kind, "s-" + kind + "-123456", "pr review flow", "which layout? · 3 options")]
-    tgboard.look(NOW)
-    row = sent_data(tg)["rows"][-1]
-    assert row == {"k": ("s-" + kind + "-123456")[:8], "c": "n", "t": "pr review flow", "s": "which layout? · 3 options",
-                   "a": int(NOW - 120), "v": v}
-    assert needing["status"] is not None
+    for i, (kind, v) in enumerate((
+            ("question", "asks"), ("approve", "approve"), ("login", "sign in"), ("limit_choice", "limit"),
+            ("goal_blocked", "goal"), ("credits", "credits"), ("rv_offer", "offered"))):
+        needing["list"] = [need(kind, "s-" + kind + "-123456", "pr review flow", "which layout? · 3 options")]
+        tgboard.look(NOW + 5 * i)
+        row = sent_data(tg)["rows"][-1]
+        assert row == {"k": ("s-" + kind + "-123456")[:8], "c": "n", "t": "pr review flow",
+                       "s": "which layout? · 3 options", "a": int(NOW - 120), "v": v}
+        assert needing["status"] is not None
+    # A needs row with no known wait carries no time.
+    needing["list"] = [need("question", "s-ask-123", "ask", at=None)]
+    tgboard.look(NOW + 40)
+    assert "a" not in sent_data(tg)["rows"][-1]
 
 
 def test_a_real_ask_comes_through_the_bells_list(tg):
@@ -59,16 +63,7 @@ def test_a_real_ask_comes_through_the_bells_list(tg):
     assert tg[0][1]["caption"] == "1 running · 1 needs you"   # held on its ask, and still running
 
 
-def test_running_rows_first_then_needs_each_newest_first(tg, needing):
-    a, _ = turn("old run", started=NOW - 300)
-    b, _ = turn("new run", started=NOW - 10)
-    needing["list"] = [need("question", "q-new", "new ask", at=NOW - 5),
-                       need("login", "q-old", "old ask", at=NOW - 500)]
-    tgboard.look(NOW)
-    assert [r["t"] for r in sent_data(tg)["rows"]] == ["new run", "old run", "new ask", "old ask"]
-
-
-def test_past_seven_rows_running_rows_go_first(tg, needing):
+def test_running_rows_first_each_newest_first_and_past_seven_running_rows_go(tg, needing):
     for i in range(6):
         turn(f"run{i}", started=NOW - 100 + i)
     needing["list"] = [need("question", f"ask{i}xxxxx", f"ask{i}", at=NOW - i) for i in range(4)]
@@ -91,16 +86,7 @@ def test_the_byte_limit_drops_running_rows_before_any_needs_row(tg, needing):
     assert kinds.count("n") == 3 and kinds == sorted(kinds, key=lambda c: c == "n")
 
 
-def test_caption_reads_nothing_running_with_needs(tg, needing):
-    _, job = turn()
-    tgboard.look(NOW)
-    job.status = "done"
-    needing["list"] = [need("login", "s-login-1", "Fix login")]
-    tgboard.look(NOW + 5)
-    assert [p for m, p in tg if m == "editMessageCaption"][-1]["caption"] == "nothing running · 1 needs you"
-
-
-def test_buttons_one_per_session_newest_first_at_most_three_then_open_panel(tg, needing):
+def test_buttons_one_per_session_newest_first_at_most_three_then_open_panel(tg, needing, monkeypatch):
     turn()
     needing["list"] = [
         need("question", "sid-ask", "pr review flow", at=NOW - 1),
@@ -116,12 +102,9 @@ def test_buttons_one_per_session_newest_first_at_most_three_then_open_panel(tg, 
         [{"text": "◈ Answer · deploy", "web_app": {"url": u + "?s=sid-apr"}}],
         [{"text": "◈ Open · Fix login", "web_app": {"url": u + "?s=sid-log"}}],
         [{"text": "◈ Open panel", "web_app": {"url": u}}]]}
-
-
-def test_buttons_follow_the_mini_apps_address_and_vanish_without_one(tg, needing, monkeypatch):
-    turn()
+    # They follow the Mini App's address, and vanish without one.
     needing["list"] = [need("question", "sid-ask", "pr review flow")]
-    tgboard.look(NOW)
+    tgboard.look(NOW + 2)
     monkeypatch.setattr(state, "miniapp_url", "https://moved.example")
     tgboard.look(NOW + 5)
     assert all("moved.example" in b[0]["web_app"]["url"] for b in kb(tg)["inline_keyboard"])
@@ -147,7 +130,7 @@ def test_quiet_board_carries_the_last_two_turns_that_ended(tg, needing):
     assert all(isinstance(x["a"], int) for x in last)
 
 
-def test_no_last_turns_while_anything_runs_or_waits(tg, needing):
+def test_no_last_turns_while_anything_runs_or_waits_and_the_caption_says_so(tg, needing):
     sid, _ = turn()
     notices.emit("done", sid)
     tgboard.look(NOW)
@@ -156,10 +139,4 @@ def test_no_last_turns_while_anything_runs_or_waits(tg, needing):
     needing["list"] = [need("login", "s-login-1", "Fix login")]
     tgboard.look(NOW + 5)
     assert "last" not in sent_data(tg) and sent_data(tg)["rows"][0]["c"] == "n"
-
-
-def test_a_needs_row_with_no_known_wait_carries_no_time(tg, needing):
-    turn()
-    needing["list"] = [need("question", "s-ask-123", "ask", at=None)]
-    tgboard.look(NOW)
-    assert "a" not in sent_data(tg)["rows"][-1]
+    assert [p for m, p in tg if m == "editMessageCaption"][-1]["caption"] == "nothing running · 1 needs you"

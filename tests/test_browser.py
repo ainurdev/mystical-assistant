@@ -16,7 +16,7 @@ def _mk(base, *parts, git=None):
     return p
 
 
-def test_list_projects_recurses_org_folders(tmp_path, monkeypatch):
+def test_list_projects_recurses_org_folders_and_only_live_dirs_under_base_exist(tmp_path, monkeypatch):
     base = os.path.realpath(str(tmp_path))
     monkeypatch.setattr(config, "BASE_PATH", base)
 
@@ -36,11 +36,6 @@ def test_list_projects_recurses_org_folders(tmp_path, monkeypatch):
         "/ainurhq/invoicer",
         "/aligned",
     ]
-
-
-def test_project_exists_only_for_live_dirs_under_base(tmp_path, monkeypatch):
-    base = os.path.realpath(str(tmp_path))
-    monkeypatch.setattr(config, "BASE_PATH", base)
     _mk(base, "alive")
 
     assert browser.project_exists("/alive")
@@ -49,8 +44,6 @@ def test_project_exists_only_for_live_dirs_under_base(tmp_path, monkeypatch):
     assert not browser.project_exists("/gone")          # deleted worktree checkout
     assert not browser.project_exists("/../outside")    # escapes the workspace
 
-
-def test_a_home_scan_skips_the_folders_that_hold_no_projects(tmp_path, monkeypatch):
     # BASE_PATH as your home (setup's default): ~/Library alone made the scan 16 s.
     home = tmp_path / "home"
     for d in ("Library", "Pictures", "Work", "Documents"):

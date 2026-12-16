@@ -243,10 +243,49 @@ def _state_of(repo):
 
 
 # --- the round trip ----------------------------------------------------------
+# Each test builds the whole two-machine world, so one world carries as many
+# read-only checks as it can: plan, export, a dry run and READ before the import,
+# then the import, a second import and a top-up on the same new machine.
 
-def test_export_writes_one_private_file_and_leaves_the_repos_alone(world):
+
+def test_plan_export_dry_run_and_read_change_nothing_and_say_what_would_move(world):
+    old, new = world["old"], world["new"]
+    world["fake"].machine = old
+    world["fake"].marketplaces = [{"name": "mk1", "source": "github", "repo": "acme/mk1"}]
+    world["fake"].plugins = [{"id": "p1@mk1", "scope": "user", "enabled": True}]
     before = _state_of(world["app"])
-    path = _export(world)
+    p = move.plan(m=old)
+    assert _state_of(world["app"]) == before, "the plan reads, it never writes"
+    repos = _items(p["sections"], "repos")
+    assert set(repos) == {"acme/app", "solo"}
+    app = repos["acme/app"]
+    assert app["unpushed"] >= 2 and app["uncommitted"] and app["stashes"] == 1
+    assert app["worktrees"] == 1 and app["config"] == 1 and app["mystical"] > 0 and app["remote"]
+    assert repos["solo"]["remote"] is False and repos["solo"]["unpushed"] == 2
+    assert p["loose"] == ["notes"]
+    mcp = _items(p["sections"], "mcp")
+    assert set(mcp) == {"ctx", "docs", "web", "db (acme/app)", "g (gone)"}
+    assert mcp["web"]["oauth"] and not mcp["ctx"]["oauth"]
+    assert set(_items(p["sections"], "plugins")) == {"marketplace mk1", "p1@mk1"}
+    claude = _items(p["sections"], "claude")
+    assert {"settings.json", "CLAUDE.md", "skills/mine", "hooks/stop.sh",
+            "~/.claude/statusline.sh"} <= set(claude)
+    assert "skills/synced" not in claude
+    history = _items(p["sections"], "history")
+    assert history[move._enc(world["app"])]["label"] == "acme/app"
+    assert history[move._enc(world["app"])]["transcripts"] == 1
+    assert history[move._enc(old.home)]["label"] == "~"
+    assert "prompts" in history
+    bridge = _items(p["sections"], "bridge")
+    assert bridge[".env"]["local"] == 3, "BASE_PATH, the bot token and RIVENDELL_ENABLE stay"
+    assert {"rivendell_instances.json", "plugins.json", "freeagents.json", "bridge.db"} <= set(bridge)
+    assert "nextup.json" not in bridge
+
+    # Export: one private file, each step reported, the repos left alone.
+    rec = Recorder()
+    path = _export(world, progress=rec)
+    assert [k for k, _ in rec.steps] == ["repos", "mcp", "plugins", "claude", "history", "bridge"]
+    assert rec.steps[0] == ("repos", 2)
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert _state_of(world["app"]) == before
     assert "refs/mystical" not in _git(world["app"], "for-each-ref")
@@ -257,19 +296,96 @@ def test_export_writes_one_private_file_and_leaves_the_repos_alone(world):
     assert all(x.isfile() for x in members), "no links for the import's filter to refuse"
     assert man["loose"] == ["notes/"]
     assert [r["path"] for r in man["repos"]] == ["acme/app", "solo"]
-    app = man["repos"][0]
-    assert app["unpushed"] == 4      # main's, feat's, and the stash's work + index commits
+    assert man["repos"][0]["unpushed"] == 4      # main's, feat's, and the stash's work + index commits
     assert "nextup.json" not in man["bridge"]["state"], "a cache is not configuration"
     assert not any(n.startswith("claude/skills/synced") for n in names)
     assert not any(n.endswith("dev.log") for n in names)
 
+    # A dry run changes nothing.
+    env_before = open(new.env_file).read()
+    settings_before = open(os.path.join(new.claude, "settings.json")).read()
+    rep = _import(world, path, dry=True)
+    assert os.listdir(new.base) == []
+    assert open(new.env_file).read() == env_before
+    assert open(os.path.join(new.claude, "settings.json")).read() == settings_before
+    assert not os.path.exists(new.projects)
+    assert not os.path.exists(os.path.join(new.state, "moved"))
+    assert not world["fake"].added(["mcp", "add-json"])
+    assert sorted(rep["repos"]["clone"][i].split(" ")[0] for i in range(2)) == ["acme/app", "solo"]
+    assert rep["mcp"]["add"] == ["ctx", "docs", "db (acme/app)"]
+    assert not any("stop.sh" in x for x in rep["claude"].get("hooks left behind", [])), \
+        "a hook whose script this import brings is judged as if it were here"
 
-def test_repos_come_back_exactly(world):
+    # READ unpacks with progress and says what each item would do, changing nothing.
+    root = os.path.join(world["root"], "read")
+    rec = Recorder()
+    man = move.unpack(path, root, progress=rec)
+    assert man["from"]["home"] == old.home
+    assert rec.read[-1][0] == rec.read[-1][1] == os.path.getsize(path)
+    got = move.inspect(root, m=new)
+    assert os.listdir(new.base) == [], "READ changes nothing"
+    assert not os.path.exists(os.path.join(new.state, "moved"))
+    secs = got["sections"]
+    assert {r: i["do"] for r, i in _items(secs, "repos").items()} == \
+        {"acme/app": "clone", "solo": "clone"}
+    assert _items(secs, "repos")["acme/app"]["worktrees"] == 1
+    mcp = _items(secs, "mcp")
+    assert mcp["web"]["do"] == "present" and mcp["docs"]["do"] == "add" and mcp["docs"]["oauth"]
+    assert mcp["g (gone)"]["do"] == "behind"
+    assert _items(secs, "claude")["settings.json"]["do"] == "merge"
+    assert _items(secs, "claude")["skills/mine"]["do"] == "add"
+    assert _items(secs, "history")[move._enc(world["app"])]["label"] == "acme/app"
+    bridge = _items(secs, "bridge")
+    assert bridge[".env"]["do"] == "merge" and bridge[".env"]["behind"] == 3
+    assert bridge["rivendell_instances.json"]["off"] == ["production"]
+    assert bridge["bridge.db"]["do"] == "park"
+
+    # Only: the named repo and nothing else.
+    top = move.export(os.path.join(world["root"], "top-up.tar.gz"), m=old,
+                      only=["solo"], log=lambda *a: None)
+    with tarfile.open(top) as tar:
+        man = json.load(tar.extractfile("manifest.json"))
+        names = tar.getnames()
+    assert [r["path"] for r in man["repos"]] == ["solo"]
+    assert man["claude"] == {} and man["mcp"] == {} and man["bridge"] == {}
+    assert man["history"] == {"skipped": True} and man["loose"] == []
+    assert not any(n.startswith(("claude/", "bridge/")) for n in names)
+    with pytest.raises(SystemExit):
+        move.export(os.path.join(world["root"], "x.tar.gz"), m=old, only=["nope"],
+                    log=lambda *a: None)
+
+    # Skip leaves unticked items out of the file.
+    path = _export(world, skip={"repos:solo", "mcp:web", "mcp:db (acme/app)", "history",
+                                "claude:skills/mine", "plugins:p1@mk1", "bridge:bridge.db"})
+    with tarfile.open(path) as tar:
+        names = tar.getnames()
+        man = json.load(tar.extractfile("manifest.json"))
+    assert [r["path"] for r in man["repos"]] == ["acme/app"]
+    assert man["loose"] == ["notes/"], "an unticked repo is not 'not git'"
+    assert set(man["mcp"]["user"]) == {"ctx", "docs"}
+    assert list(man["mcp"]["local"]) == [os.path.join(old.base, "gone")]
+    assert man["plugins"]["plugins"] == []
+    assert man["history"] == {"skipped": True}
+    assert not any(n.startswith(("claude/projects", "claude/skills/mine")) for n in names)
+    assert man["bridge"]["db"] is False and "bridge/bridge.db" not in names
+
+    # A cancelled export leaves no partial file.
+    os.remove(path)
+    with pytest.raises(move.Cancelled):
+        _export(world, progress=Recorder(stop_at=1))
+    assert not os.path.exists(path), "a cancelled export leaves no partial file"
+
+
+def test_a_round_trip_brings_everything_back_and_a_second_import_changes_nothing(world):
     old_main = _git(world["app"], "rev-parse", "main")
     old_feat = _git(world["app"], "rev-parse", "feat")
     old_stash = _git(world["app"], "rev-parse", "stash@{0}")
-    rep = _import(world, _export(world))
-    app = os.path.join(world["new"].base, "acme", "app")
+    path = _export(world)
+    rep = _import(world, path)
+    fake, new = world["fake"], world["new"]
+
+    # The repos come back exactly.
+    app = os.path.join(new.base, "acme", "app")
     assert _git(app, "rev-parse", "main") == old_main
     assert _git(app, "rev-parse", "feat") == old_feat
     assert _git(app, "symbolic-ref", "--short", "HEAD") == "main"
@@ -281,22 +397,17 @@ def test_repos_come_back_exactly(world):
     assert os.path.isfile(os.path.join(app, ".mystical", "learn", "l.md"))
     assert not os.path.exists(os.path.join(app, ".mystical", "dev.log"))
     assert "refs/mystical-move" not in _git(app, "for-each-ref")
-
-    wt = os.path.join(world["new"].base, ".worktrees", "acme-app", "wt")
+    wt = os.path.join(new.base, ".worktrees", "acme-app", "wt")
     assert _git(wt, "symbolic-ref", "--short", "HEAD") == "wtb"
     assert open(os.path.join(wt, "a.txt")).read() == "one\nwt change\n"
     assert open(os.path.join(wt, "wt-new.txt")).read() == "wt untracked\n"
-
-    solo = os.path.join(world["new"].base, "solo")
+    solo = os.path.join(new.base, "solo")
     assert _git(solo, "rev-list", "--count", "HEAD") == "2"
     assert _git(solo, "remote") == "", "a repo with no remote gets none, not the bundle path"
-    assert not os.path.exists(os.path.join(world["new"].base, "notes"))
+    assert not os.path.exists(os.path.join(new.base, "notes"))
     assert not rep["repos"].get("failed"), rep["repos"]
 
-
-def test_mcp_and_plugins_go_through_the_cli(world):
-    rep = _import(world, _export(world))
-    fake, new = world["fake"], world["new"]
+    # MCP servers and plugins go through the CLI.
     adds = {a[2]: (a, cwd) for a, cwd in fake.added(["mcp", "add-json"])}
     assert set(adds) == {"ctx", "docs", "db"}, "web was already here; g's folder isn't"
     ctx_args, _ = adds["ctx"]
@@ -304,17 +415,14 @@ def test_mcp_and_plugins_go_through_the_cli(world):
     assert ctx_args[4:] == ["--scope", "user"]
     db_args, db_cwd = adds["db"]
     assert db_args[4:] == ["--scope", "local"]
-    assert db_cwd == os.path.join(new.base, "acme", "app")
+    assert db_cwd == app
     assert rep["mcp"]["may need a login"] == ["docs"]
     assert [a for a, _ in fake.added(["plugin", "marketplace", "add"])] == \
         [["plugin", "marketplace", "add", "acme/mk1"]]
     assert [a for a, _ in fake.added(["plugin", "install"])] == \
         [["plugin", "install", "p1@mk1", "--scope", "user"]]
 
-
-def test_claude_settings_merge_and_machine_specific_hooks_stay(world):
-    rep = _import(world, _export(world))
-    new = world["new"]
+    # Claude settings merge, and machine-specific hooks stay behind.
     s = json.load(open(os.path.join(new.claude, "settings.json")))
     assert s["theme"] == "dark" and s["model"] == "sonnet", "this machine wins a conflict"
     assert s["permissions"]["allow"] == ["Bash(ls:*)"]
@@ -331,11 +439,7 @@ def test_claude_settings_merge_and_machine_specific_hooks_stay(world):
     assert not os.path.exists(os.path.join(new.claude, "skills", "synced"))
     assert os.access(os.path.join(new.claude, "hooks", "stop.sh"), os.X_OK)
 
-
-def test_history_lands_under_this_machines_paths(world):
-    _import(world, _export(world))
-    new = world["new"]
-    app = os.path.join(new.base, "acme", "app")
+    # History lands under this machine's paths.
     tdir = os.path.join(new.projects, move._enc(app))
     s1 = os.path.join(tdir, "s1.jsonl")
     lines = [json.loads(x) for x in open(s1)]
@@ -348,10 +452,7 @@ def test_history_lands_under_this_machines_paths(world):
     prompts = [json.loads(x) for x in open(os.path.join(new.claude, "history.jsonl"))]
     assert prompts == [{"display": "old prompt", "timestamp": 1000, "project": app}]
 
-
-def test_bridge_config_merges_and_per_machine_keys_stay_behind(world):
-    rep = _import(world, _export(world))
-    new = world["new"]
+    # Bridge config merges, and per-machine keys stay behind.
     env = open(new.env_file).read()
     assert stat.S_IMODE(os.stat(new.env_file).st_mode) == 0o600
     assert env.count("TELEGRAM_BOT_TOKEN") == 1 and 'TELEGRAM_BOT_TOKEN="new-bot"' in env
@@ -364,11 +465,11 @@ def test_bridge_config_merges_and_per_machine_keys_stay_behind(world):
         assert line in env
     assert not any(".bak" in n for n in os.listdir(os.path.dirname(new.env_file))), \
         "no secrets copy left in the repo folder"
-    host = os.listdir(os.path.join(new.state, "moved"))[0]
-    assert any(n.startswith("env.bak-") for n in os.listdir(os.path.join(new.state, "moved", host)))
+    parked = os.path.join(new.state, "moved")
+    host = os.listdir(parked)[0]
+    assert any(n.startswith("env.bak-") for n in os.listdir(os.path.join(parked, host)))
     assert set(rep["bridge"][".env left behind (per machine)"][0].split(", ")) == \
         {"TELEGRAM_BOT_TOKEN", "BASE_PATH", "RIVENDELL_ENABLE"}
-
     inst = json.load(open(os.path.join(new.state, "rivendell_instances.json")))
     prod = inst["instances"]["production"]
     assert prod["enable"] is False, "two linked bridges would both run every job"
@@ -378,66 +479,50 @@ def test_bridge_config_merges_and_per_machine_keys_stay_behind(world):
     assert json.load(open(os.path.join(new.state, "ai_features.json"))) == \
         {"title": True, "ponytail": True}
     assert json.load(open(new.freeagents)) == {"groq": "k"}
-    parked = os.path.join(new.state, "moved")
-    host = os.listdir(parked)[0]
     db = sqlite3.connect(os.path.join(parked, host, "bridge.db"))
     assert db.execute("SELECT id FROM sessions").fetchall() == [("s",)]
     db.close()
 
+    # A second import changes nothing.
+    snap = (open(new.env_file).read(), open(os.path.join(new.claude, "settings.json")).read(),
+            _git(app, "stash", "list"), _git(app, "for-each-ref"),
+            _git(app, "status", "--porcelain"))
+    fake.calls.clear()
+    rep = _import(world, path)
+    assert snap == (open(new.env_file).read(),
+                    open(os.path.join(new.claude, "settings.json")).read(),
+                    _git(app, "stash", "list"), _git(app, "for-each-ref"),
+                    _git(app, "status", "--porcelain"))
+    assert not fake.added(["mcp", "add-json"])
+    assert sorted(rep["repos"]["present"]) == [".worktrees/acme-app/wt", "acme/app", "solo"]
+    assert not rep["repos"].get("parked"), rep["repos"]
 
-def test_a_machine_that_booted_takes_the_old_machines_installs(world):
+    # A top-up fills in an existing worktree, applied once, not twice.
+    os.remove(os.path.join(wt, "wt-new.txt"))
+    top = move.export(os.path.join(world["root"], "top-up.tar.gz"), m=world["old"],
+                      only=["acme/app"], log=lambda *a: None)
+    _import(world, top)
+    assert open(os.path.join(wt, "wt-new.txt")).read() == "wt untracked\n"
+    assert open(os.path.join(wt, "a.txt")).read() == "one\nwt change\n", "applied once, not twice"
+
+    # An old tip this machine already holds gets no side branch.
+    _git(app, "stash", "-q")
+    _write(os.path.join(app, "later.txt"), "later\n")
+    _git(app, "add", "later.txt")
+    _git(app, "commit", "-qm", "work done on the new machine")
+    _import(world, path)
+    assert "moved/" not in _git(app, "branch", "--list")
+
+
+def test_an_existing_different_repo_is_never_overwritten_and_old_installs_win(world):
     """Any bridge that booted once has a plugins.json, and a fresh machine's is
     adoption's all-false answer, not a choice: mine winning would land the move
     with every integration uninstalled. A true from the old machine wins."""
     new = world["new"]
     _write(os.path.join(new.state, "plugins.json"),
            json.dumps({"rivendell": False, "design": False}))
-    rep = _import(world, _export(world))
-    assert json.load(open(os.path.join(new.state, "plugins.json"))) == \
-        {"rivendell": True, "design": False}
-    assert "plugins.json" in rep["bridge"]["state merged"]
-
-
-def test_a_second_import_changes_nothing(world):
     path = _export(world)
-    _import(world, path)
-    new = world["new"]
-    app = os.path.join(new.base, "acme", "app")
-    snap = (open(new.env_file).read(), open(os.path.join(new.claude, "settings.json")).read(),
-            _git(app, "stash", "list"), _git(app, "for-each-ref"),
-            _git(app, "status", "--porcelain"))
-    world["fake"].calls.clear()
-    rep = _import(world, path)
-    assert snap == (open(new.env_file).read(),
-                    open(os.path.join(new.claude, "settings.json")).read(),
-                    _git(app, "stash", "list"), _git(app, "for-each-ref"),
-                    _git(app, "status", "--porcelain"))
-    assert not world["fake"].added(["mcp", "add-json"])
-    assert sorted(rep["repos"]["present"]) == [".worktrees/acme-app/wt", "acme/app", "solo"]
-    assert not rep["repos"].get("parked"), rep["repos"]
-
-
-def test_dry_run_changes_nothing(world):
-    path = _export(world)
-    new = world["new"]
-    env_before = open(new.env_file).read()
-    settings_before = open(os.path.join(new.claude, "settings.json")).read()
-    rep = _import(world, path, dry=True)
-    assert os.listdir(new.base) == []
-    assert open(new.env_file).read() == env_before
-    assert open(os.path.join(new.claude, "settings.json")).read() == settings_before
-    assert not os.path.exists(new.projects)
-    assert not os.path.exists(os.path.join(new.state, "moved"))
-    assert not world["fake"].added(["mcp", "add-json"])
-    assert sorted(rep["repos"]["clone"][i].split(" ")[0] for i in range(2)) == ["acme/app", "solo"]
-    assert rep["mcp"]["add"] == ["ctx", "docs", "db (acme/app)"]
-    assert not any("stop.sh" in x for x in rep["claude"].get("hooks left behind", [])), \
-        "a hook whose script this import brings is judged as if it were here"
-
-
-def test_an_existing_different_repo_is_never_overwritten(world):
-    path = _export(world)
-    taken = os.path.join(world["new"].base, "acme", "app")
+    taken = os.path.join(new.base, "acme", "app")
     os.makedirs(taken)
     _write(os.path.join(taken, "mine.txt"), "keep me\n")
     rep = _import(world, path)
@@ -446,9 +531,16 @@ def test_an_existing_different_repo_is_never_overwritten(world):
     parked = rep["repos"]["parked"][0]
     assert "acme/app: kept at" in parked
     assert os.path.isfile(os.path.join(parked.split("kept at ")[1], "unpushed.bundle"))
+    assert json.load(open(os.path.join(new.state, "plugins.json"))) == \
+        {"rivendell": True, "design": False}
+    assert "plugins.json" in rep["bridge"]["state merged"]
 
 
-def test_a_checkout_already_here_on_other_work_gets_the_patch_parked(world):
+def test_a_checkout_already_here_gets_the_patch_parked_and_an_empty_repo_is_recreated(world):
+    fresh = os.path.join(world["old"].base, "fresh")
+    os.makedirs(fresh)
+    _git(fresh, "init", "-q", "-b", "trunk")
+    _write(os.path.join(fresh, "notes.md"), "idea\n")
     path = _export(world)
     app = os.path.join(world["new"].base, "acme", "app")
     subprocess.run(["git", "clone", "-q", os.path.join(world["root"], "remotes", "app.git"),
@@ -460,6 +552,11 @@ def test_a_checkout_already_here_on_other_work_gets_the_patch_parked(world):
     assert _git(app, "rev-parse", f"moved/{host}/main") == _git(world["app"], "rev-parse", "main")
     assert any(x.startswith("acme/app: was already here") for x in rep["repos"]["parked"])
     assert _git(app, "rev-parse", "feat") == _git(world["app"], "rev-parse", "feat")
+    # A repo with no commits is recreated.
+    new = os.path.join(world["new"].base, "fresh")
+    assert _git(new, "symbolic-ref", "--short", "HEAD") == "trunk"
+    assert open(os.path.join(new, "notes.md")).read() == "idea\n"
+    assert any(x.startswith("fresh (recreated") for x in rep["repos"]["cloned"])
 
 
 def test_work_is_carried_before_mystical_extras(world, monkeypatch):
@@ -479,32 +576,6 @@ def test_work_is_carried_before_mystical_extras(world, monkeypatch):
                for s in app["main"]["skipped"])
 
 
-def test_only_exports_the_named_repo_and_nothing_else(world):
-    path = move.export(os.path.join(world["root"], "top-up.tar.gz"), m=world["old"],
-                       only=["solo"], log=lambda *a: None)
-    with tarfile.open(path) as tar:
-        man = json.load(tar.extractfile("manifest.json"))
-        names = tar.getnames()
-    assert [r["path"] for r in man["repos"]] == ["solo"]
-    assert man["claude"] == {} and man["mcp"] == {} and man["bridge"] == {}
-    assert man["history"] == {"skipped": True} and man["loose"] == []
-    assert not any(n.startswith(("claude/", "bridge/")) for n in names)
-    with pytest.raises(SystemExit):
-        move.export(os.path.join(world["root"], "x.tar.gz"), m=world["old"], only=["nope"],
-                    log=lambda *a: None)
-
-
-def test_a_top_up_fills_in_an_existing_worktree(world):
-    _import(world, _export(world))
-    wt = os.path.join(world["new"].base, ".worktrees", "acme-app", "wt")
-    os.remove(os.path.join(wt, "wt-new.txt"))
-    top = move.export(os.path.join(world["root"], "top-up.tar.gz"), m=world["old"],
-                      only=["acme/app"], log=lambda *a: None)
-    _import(world, top)
-    assert open(os.path.join(wt, "wt-new.txt")).read() == "wt untracked\n"
-    assert open(os.path.join(wt, "a.txt")).read() == "one\nwt change\n", "applied once, not twice"
-
-
 def test_a_repo_that_moved_is_recognised_by_its_history(world):
     """The old machine still knew the repo by its old URL (a transferred GitHub
     repo keeps answering there); this machine cloned the new one."""
@@ -521,52 +592,7 @@ def test_a_repo_that_moved_is_recognised_by_its_history(world):
     assert _git(app, "rev-parse", f"moved/{host}/main") == _git(world["app"], "rev-parse", "main")
 
 
-def test_an_old_tip_this_machine_already_holds_gets_no_side_branch(world):
-    path = _export(world)
-    _import(world, path)
-    app = os.path.join(world["new"].base, "acme", "app")
-    _git(app, "stash", "-q")
-    _write(os.path.join(app, "later.txt"), "later\n")
-    _git(app, "add", "later.txt")
-    _git(app, "commit", "-qm", "work done on the new machine")
-    _import(world, path)
-    assert "moved/" not in _git(app, "branch", "--list")
-
-
-def test_a_repo_with_no_commits_is_recreated(world):
-    fresh = os.path.join(world["old"].base, "fresh")
-    os.makedirs(fresh)
-    _git(fresh, "init", "-q", "-b", "trunk")
-    _write(os.path.join(fresh, "notes.md"), "idea\n")
-    rep = _import(world, _export(world))
-    new = os.path.join(world["new"].base, "fresh")
-    assert _git(new, "symbolic-ref", "--short", "HEAD") == "trunk"
-    assert open(os.path.join(new, "notes.md")).read() == "idea\n"
-    assert any(x.startswith("fresh (recreated") for x in rep["repos"]["cloned"])
-
-
-def test_hooks_follow_the_plugin_version_installed_here(tmp_path):
-    home = os.path.realpath(str(tmp_path))
-    imp = move._Import.__new__(move._Import)
-    imp.m = move.Machine(home=home, base=home, db=os.path.join(home, "db"),
-                         env_file=os.path.join(home, ".env"), mystical=home)
-    cache = os.path.join(home, ".claude", "plugins", "cache", "mk", "pony")
-    _write(os.path.join(cache, "4.9.0", "hooks", "status.sh"), "#!/bin/sh\n", 0o755)
-    old = f'bash "{cache}/4.8.4/hooks/status.sh"'
-    assert imp._installed_version(old) == f'bash "{cache}/4.9.0/hooks/status.sh"'
-    assert imp._installed_version("bash /usr/bin/true") == "bash /usr/bin/true"
-
-
 # --- the pieces --------------------------------------------------------------
-
-def test_claude_calls_target_the_main_login(monkeypatch):
-    seen = {}
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/somewhere/accounts/2")
-    monkeypatch.setattr(move.subprocess, "run", lambda argv, **kw: seen.update(kw) or
-                        subprocess.CompletedProcess(argv, 0, b"", b""))
-    move._claude(["mcp", "list"])
-    assert "CLAUDE_CONFIG_DIR" not in seen["env"], "a second account's slot isn't where MCPs live"
-
 
 def test_remap_matches_whole_path_segments_longest_first():
     r = move.Remap([("/home/u/projects", "/Users/m/Projects"), ("/home/u", "/Users/m")])
@@ -582,15 +608,14 @@ def test_remap_matches_whole_path_segments_longest_first():
     assert move.Remap([("/home/u", "/home/u")]).text("/home/u/x") == "/home/u/x"
 
 
-def test_one_spelling_per_remote():
+def test_the_small_pieces(tmp_path, monkeypatch):
+    # One spelling per remote.
     same = {move._norm_url(u) for u in (
         "git@github.com:Acme/App.git", "https://github.com/acme/app",
         "ssh://git@github.com/acme/app.git", "https://user@github.com/acme/app.git/")}
     assert same == {"github.com/acme/app"}
     assert move._norm_url("ssh://git@host:2222/a/b.git") == "host:2222/a/b"
-
-
-def test_github_ssh_remotes_move_to_https_when_the_key_is_refused():
+    # GitHub ssh remotes move to https when the key is refused.
     imp = move._Import.__new__(move._Import)
     imp._https = True
     assert imp._transport("git@github.com:acme/app.git") == "https://github.com/acme/app.git"
@@ -598,19 +623,32 @@ def test_github_ssh_remotes_move_to_https_when_the_key_is_refused():
     assert imp._transport("git@gitlab.com:acme/app.git") == "git@gitlab.com:acme/app.git"
     imp._https = False
     assert imp._transport("git@github.com:acme/app.git") == "git@github.com:acme/app.git"
-
-
-def test_env_parsing_keeps_values_as_written():
+    # .env values are kept as written.
     got = move._parse_env('# c\nA="x y"\nexport B=2\nC="multi\nline"\nD=\'q\'\n  \nnot a line\n')
     assert got == [("A", '"x y"'), ("B", "2"), ("C", '"multi\nline"'), ("D", "'q'")]
-
-
-def test_config_files_are_carried_and_examples_are_not():
+    # Config files are carried, examples are not.
     for p in (".env", "apps/web/.env.local", "prod.env", ".envrc", "CLAUDE.local.md",
               ".claude/settings.local.json", "x/.claude/settings.local.json", ".mcp.json"):
         assert move._is_config(p), p
     for p in (".env.example", ".env.sample", "node_modules/x.js", "dist/app.js"):
         assert not move._is_config(p), p
+    # Hooks follow the plugin version installed here.
+    home = os.path.realpath(str(tmp_path))
+    imp = move._Import.__new__(move._Import)
+    imp.m = move.Machine(home=home, base=home, db=os.path.join(home, "db"),
+                         env_file=os.path.join(home, ".env"), mystical=home)
+    cache = os.path.join(home, ".claude", "plugins", "cache", "mk", "pony")
+    _write(os.path.join(cache, "4.9.0", "hooks", "status.sh"), "#!/bin/sh\n", 0o755)
+    old = f'bash "{cache}/4.8.4/hooks/status.sh"'
+    assert imp._installed_version(old) == f'bash "{cache}/4.9.0/hooks/status.sh"'
+    assert imp._installed_version("bash /usr/bin/true") == "bash /usr/bin/true"
+    # Claude calls target the main login.
+    seen = {}
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/somewhere/accounts/2")
+    monkeypatch.setattr(move.subprocess, "run", lambda argv, **kw: seen.update(kw) or
+                        subprocess.CompletedProcess(argv, 0, b"", b""))
+    move._claude(["mcp", "list"])
+    assert "CLAUDE_CONFIG_DIR" not in seen["env"], "a second account's slot isn't where MCPs live"
 
 
 # --- the dashboard's MOVE tab: plan, skip, inspect, progress, cancel -----------
@@ -645,100 +683,7 @@ def _items(sections, key):
     return {i["ref"]: i for s in sections if s["key"] == key for i in s["items"]}
 
 
-def test_plan_lists_every_item_with_what_it_would_carry(world):
-    world["fake"].machine = world["old"]
-    world["fake"].marketplaces = [{"name": "mk1", "source": "github", "repo": "acme/mk1"}]
-    world["fake"].plugins = [{"id": "p1@mk1", "scope": "user", "enabled": True}]
-    before = _state_of(world["app"])
-    p = move.plan(m=world["old"])
-    assert _state_of(world["app"]) == before, "the plan reads, it never writes"
-    old = world["old"]
-    repos = _items(p["sections"], "repos")
-    assert set(repos) == {"acme/app", "solo"}
-    app = repos["acme/app"]
-    assert app["unpushed"] >= 2 and app["uncommitted"] and app["stashes"] == 1
-    assert app["worktrees"] == 1 and app["config"] == 1 and app["mystical"] > 0 and app["remote"]
-    assert repos["solo"]["remote"] is False and repos["solo"]["unpushed"] == 2
-    assert p["loose"] == ["notes"]
-    mcp = _items(p["sections"], "mcp")
-    assert set(mcp) == {"ctx", "docs", "web", "db (acme/app)", "g (gone)"}
-    assert mcp["web"]["oauth"] and not mcp["ctx"]["oauth"]
-    assert set(_items(p["sections"], "plugins")) == {"marketplace mk1", "p1@mk1"}
-    claude = _items(p["sections"], "claude")
-    assert {"settings.json", "CLAUDE.md", "skills/mine", "hooks/stop.sh",
-            "~/.claude/statusline.sh"} <= set(claude)
-    assert "skills/synced" not in claude
-    history = _items(p["sections"], "history")
-    assert history[move._enc(world["app"])]["label"] == "acme/app"
-    assert history[move._enc(world["app"])]["transcripts"] == 1
-    assert history[move._enc(old.home)]["label"] == "~"
-    assert "prompts" in history
-    bridge = _items(p["sections"], "bridge")
-    assert bridge[".env"]["local"] == 3, "BASE_PATH, the bot token and RIVENDELL_ENABLE stay"
-    assert {"rivendell_instances.json", "plugins.json", "freeagents.json", "bridge.db"} <= set(bridge)
-    assert "nextup.json" not in bridge
-
-
-def test_skip_leaves_unticked_items_out_of_the_file(world):
-    path = _export(world, skip={"repos:solo", "mcp:web", "mcp:db (acme/app)", "history",
-                                "claude:skills/mine", "plugins:p1@mk1", "bridge:bridge.db"})
-    with tarfile.open(path) as tar:
-        names = tar.getnames()
-        man = json.load(tar.extractfile("manifest.json"))
-    assert [r["path"] for r in man["repos"]] == ["acme/app"]
-    assert man["loose"] == ["notes/"], "an unticked repo is not 'not git'"
-    assert set(man["mcp"]["user"]) == {"ctx", "docs"}
-    assert list(man["mcp"]["local"]) == [os.path.join(world["old"].base, "gone")]
-    assert man["plugins"]["plugins"] == []
-    assert man["history"] == {"skipped": True}
-    assert not any(n.startswith(("claude/projects", "claude/skills/mine")) for n in names)
-    assert man["bridge"]["db"] is False and "bridge/bridge.db" not in names
-
-
-def test_export_reports_each_step_and_a_cancel_removes_the_file(world):
-    rec = Recorder()
-    _export(world, progress=rec)
-    assert [k for k, _ in rec.steps] == ["repos", "mcp", "plugins", "claude", "history", "bridge"]
-    assert rec.steps[0] == ("repos", 2)
-    out = os.path.join(world["root"], "move.tar.gz")
-    os.remove(out)
-    with pytest.raises(move.Cancelled):
-        _export(world, progress=Recorder(stop_at=1))
-    assert not os.path.exists(out), "a cancelled export leaves no partial file"
-
-
-def test_read_unpacks_with_progress_and_says_what_each_item_would_do(world):
-    path = _export(world)
-    new = world["new"]
-    world["fake"].machine = new
-    world["fake"].marketplaces = [{"name": "claude-plugins-official", "source": "github",
-                                   "repo": "anthropics/claude-plugins-official"}]
-    world["fake"].plugins = []
-    root = os.path.join(world["root"], "read")
-    rec = Recorder()
-    man = move.unpack(path, root, progress=rec)
-    assert man["from"]["home"] == world["old"].home
-    assert rec.read[-1][0] == rec.read[-1][1] == os.path.getsize(path)
-    got = move.inspect(root, m=new)
-    assert os.listdir(new.base) == [], "READ changes nothing"
-    assert not os.path.exists(os.path.join(new.state, "moved"))
-    secs = got["sections"]
-    assert {r: i["do"] for r, i in _items(secs, "repos").items()} == \
-        {"acme/app": "clone", "solo": "clone"}
-    assert _items(secs, "repos")["acme/app"]["worktrees"] == 1
-    mcp = _items(secs, "mcp")
-    assert mcp["web"]["do"] == "present" and mcp["docs"]["do"] == "add" and mcp["docs"]["oauth"]
-    assert mcp["g (gone)"]["do"] == "behind"
-    assert _items(secs, "claude")["settings.json"]["do"] == "merge"
-    assert _items(secs, "claude")["skills/mine"]["do"] == "add"
-    assert _items(secs, "history")[move._enc(world["app"])]["label"] == "acme/app"
-    bridge = _items(secs, "bridge")
-    assert bridge[".env"]["do"] == "merge" and bridge[".env"]["behind"] == 3
-    assert bridge["rivendell_instances.json"]["off"] == ["production"]
-    assert bridge["bridge.db"]["do"] == "park"
-
-
-def test_import_skips_what_was_unticked_and_lists_whats_left(world):
+def test_a_cancelled_import_keeps_its_report_and_a_ticked_one_skips_the_rest(world):
     path = _export(world)
     new = world["new"]
     world["fake"].machine = new
@@ -746,6 +691,12 @@ def test_import_skips_what_was_unticked_and_lists_whats_left(world):
     world["fake"].plugins = []
     root = os.path.join(world["root"], "read")
     move.unpack(path, root)
+    with pytest.raises(move.Cancelled):
+        move.apply(root, m=new, progress=Recorder(stop_at=1), log=lambda *a: None)
+    assert os.listdir(new.base) == [], "no repo started after the cancel"
+    host = os.listdir(os.path.join(new.state, "moved"))[0]
+    assert any(f.startswith("import-") for f in os.listdir(os.path.join(new.state, "moved", host)))
+    # Again, with items unticked: those are skipped, and what's left is listed.
     rec = Recorder()
     got = move.apply(root, m=new, skip={"repos:solo", "mcp:docs", "history:prompts"},
                      progress=rec, log=lambda *a: None)
@@ -756,19 +707,6 @@ def test_import_skips_what_was_unticked_and_lists_whats_left(world):
     assert [k for k, _ in rec.steps] == ["repos", "plugins", "claude", "mcp", "history", "bridge"]
     assert {n["key"] for n in got["next"]} == {"restart", "rivendell", "parked"}
     assert any(f.startswith("import-") for f in os.listdir(got["park"]))
-
-
-def test_a_cancelled_import_stops_before_the_next_repo_and_keeps_its_report(world):
-    path = _export(world)
-    new = world["new"]
-    world["fake"].machine = new
-    root = os.path.join(world["root"], "read")
-    move.unpack(path, root)
-    with pytest.raises(move.Cancelled):
-        move.apply(root, m=new, progress=Recorder(stop_at=1), log=lambda *a: None)
-    assert os.listdir(new.base) == [], "no repo started after the cancel"
-    host = os.listdir(os.path.join(new.state, "moved"))[0]
-    assert any(f.startswith("import-") for f in os.listdir(os.path.join(new.state, "moved", host)))
 
 
 def test_a_file_that_is_not_a_move_is_refused(tmp_path):

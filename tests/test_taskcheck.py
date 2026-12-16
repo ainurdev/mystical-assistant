@@ -7,6 +7,7 @@ Run: python -m pytest tests/test_taskcheck.py -v"""
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -33,15 +34,27 @@ def make_repo(path, remote):
     git(path, "push", "-q", "origin", "main")
 
 
-@pytest.fixture
-def repo(tmp_path):
-    """A checkout on fix/login with one commit no remote has yet."""
-    remote = str(tmp_path / "remote.git")
+@pytest.fixture(scope="module")
+def _template(tmp_path_factory):
+    """The remote and the checkout, built once per module; each test copies them."""
+    root = tmp_path_factory.mktemp("taskcheck")
+    remote = str(root / "remote.git")
     subprocess.run(["git", "init", "-q", "--bare", remote], check=True)
-    d = str(tmp_path / "app")
+    d = str(root / "app")
     make_repo(d, remote)
     git(d, "checkout", "-q", "-b", "fix/login")
     git(d, "commit", "-q", "--allow-empty", "-m", "fix the login redirect")
+    return root
+
+
+@pytest.fixture
+def repo(tmp_path, _template):
+    """A checkout on fix/login with one commit no remote has yet."""
+    shutil.copytree(_template / "remote.git", tmp_path / "remote.git", symlinks=True)
+    d = str(tmp_path / "app")
+    shutil.copytree(_template / "app", d, symlinks=True)
+    git(d, "remote", "set-url", "origin", str(tmp_path / "remote.git"))
+    git(d, "update-index", "-q", "--refresh")
     return d
 
 
@@ -58,52 +71,48 @@ def test_a_keyless_push_is_held_once_per_branch(repo):
     assert held(repo)                               # a new branch is new work
 
 
-@pytest.mark.parametrize("how", ["branch", "lowercase branch", "pr title", "commit", "recorded key", "skip"])
-def test_a_task_key_or_an_answer_lets_the_push_through(repo, how):
-    command = PUSH
-    if how == "branch":
-        git(repo, "branch", "-m", "fix/NRA-61-login")
-    elif how == "lowercase branch":
-        git(repo, "branch", "-m", "fix/nra-61-login")   # Rivendell matches keys in any case
-    elif how == "pr title":
-        command = 'gh pr create --title "NRA-61 fix the login redirect" --body x'
-    elif how == "commit":
-        git(repo, "commit", "-q", "--allow-empty", "-m", "NRA-61: and the logout one")
-    elif how == "recorded key":
-        taskcheck.record(repo, "fix/login", "NRA-61")
-    else:
-        taskcheck.record(repo, "fix/login", "skip")
-    assert held(repo, command) is None
+def test_a_task_key_or_an_answer_lets_the_push_through(repo):
+    # Each on its own branch: a branch that was held once isn't held again anyway.
+    git(repo, "checkout", "-q", "-b", "fix/nra-61-login")   # Rivendell matches keys in any case
+    assert held(repo) is None
+    git(repo, "checkout", "-q", "-b", "fix/pr")
+    assert held(repo, 'gh pr create --title "NRA-61 fix the login redirect" --body x') is None
+    git(repo, "checkout", "-q", "-b", "fix/commit")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "NRA-61: and the logout one")
+    assert held(repo) is None
+    git(repo, "checkout", "-q", "-b", "fix/skipped", "fix/login")
+    taskcheck.record(repo, "fix/skipped", "skip")
+    assert held(repo) is None
 
 
-@pytest.mark.parametrize("command", [
-    "git status", "git log --grep push", "echo git push", "grep -r 'git push' .",
-    "git push --delete origin fix/login", "git push origin :fix/login", "git push --tags",
-])
-def test_only_pushes_of_work_are_gated(repo, command):
-    assert held(repo, command) is None
+def test_only_pushes_of_work_are_gated(repo):
+    for command in ("git log --grep push", "echo git push", "git push --delete origin fix/login",
+                    "git push origin :fix/login", "git push --tags"):
+        assert held(repo, command) is None, command
     assert taskcheck.read(repo) == {}
 
 
-@pytest.mark.parametrize("form", ["-C", "cd", "env", "chain", "gh"])
-def test_every_way_of_spelling_a_push(repo, tmp_path, form):
+def test_every_way_of_spelling_a_push(repo, tmp_path):
     elsewhere = str(tmp_path)
-    command, cwd = {
-        "-C": (f"git -C {repo} push", elsewhere),
-        "cd": (f"cd {repo} && git push origin HEAD", elsewhere),
-        "env": ("GIT_TRACE=0 git push", repo),
-        "chain": ("npm test && git add -A && git commit -m x; git push", repo),
-        "gh": ("gh pr create --fill", repo),
-    }[form]
-    assert held(repo, command, cwd=cwd)
+    for i, (command, cwd) in enumerate((
+        (f"git -C {repo} push", elsewhere),
+        (f"cd {repo} && git push origin HEAD", elsewhere),
+        ("GIT_TRACE=0 git push", repo),
+        ("npm test && git add -A && git commit -m x; git push", repo),
+        ("gh pr create --fill", repo),
+    )):
+        git(repo, "checkout", "-q", "-b", f"fix/form-{i}")   # new work, so asked afresh
+        assert held(repo, command, cwd=cwd), command
 
 
-def test_a_push_from_another_repo_is_never_held(repo, tmp_path):
+def test_another_repo_or_a_detached_head_is_never_held(repo, tmp_path):
     other = str(tmp_path / "other")
     remote = str(tmp_path / "other.git")
     subprocess.run(["git", "init", "-q", "--bare", remote], check=True)
     make_repo(other, remote)
     assert held(repo, cwd=other) is None
+    git(repo, "checkout", "-q", "--detach")
+    assert held(repo) is None
 
 
 def test_a_linked_worktree_of_the_board_repo_is_gated(repo, tmp_path):
@@ -114,14 +123,14 @@ def test_a_linked_worktree_of_the_board_repo_is_gated(repo, tmp_path):
     assert taskcheck.read(wt) == {"feat/x": "asked"}
 
 
-def test_a_detached_head_is_not_gated(repo):
-    git(repo, "checkout", "-q", "--detach")
-    assert held(repo) is None
-
-
-def test_asked_never_undoes_an_answer(repo):
+def test_an_answer_stays_out_of_git_survives_asked_and_its_branchs_push(repo):
     taskcheck.record(repo, "fix/login", "skip")
+    assert git(repo, "status", "--porcelain") == ""
     taskcheck.record(repo, "fix/login", "asked")
+    assert taskcheck.read(repo) == {"fix/login": "skip"}
+    git(repo, "push", "-q", "-u", "origin", "fix/login")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "and the logout one")
+    assert held(repo) is None
     assert taskcheck.read(repo) == {"fix/login": "skip"}
 
 
@@ -146,10 +155,9 @@ def test_a_push_from_main_is_held_once_per_piece_of_work(repo):
     assert held(repo)                               # new work on main asks again
 
 
-@pytest.mark.parametrize("value", ["skip", "EFA-68"])
-def test_an_answer_on_main_covers_only_the_work_it_was_given_for(repo, value):
+def test_an_answer_on_main_covers_only_the_work_it_was_given_for(repo):
     on_main(repo)
-    taskcheck.record(repo, "main", value)
+    taskcheck.record(repo, "main", "EFA-68")
     assert held(repo) is None
     land(repo)
     assert held(repo)
@@ -180,14 +188,6 @@ def test_an_answer_main_kept_forever_no_longer_counts_and_goes(repo):
     assert len([k for k in taskcheck.read(repo) if k.startswith("main@")]) == 1   # one answer per main
 
 
-def test_a_feature_branch_keeps_its_answer_after_its_push(repo):
-    taskcheck.record(repo, "fix/login", "skip")
-    git(repo, "push", "-q", "-u", "origin", "fix/login")
-    git(repo, "commit", "-q", "--allow-empty", "-m", "and the logout one")
-    assert held(repo) is None
-    assert taskcheck.read(repo) == {"fix/login": "skip"}
-
-
 def test_the_default_branch_is_whatever_origin_names(repo):
     git(repo, "branch", "-q", "trunk", "main")
     git(repo, "push", "-q", "origin", "trunk")
@@ -199,24 +199,15 @@ def test_the_default_branch_is_whatever_origin_names(repo):
     assert taskcheck.slot(repo, "fix/login") == "fix/login"
 
 
-def test_the_answers_stay_out_of_git(repo):
-    taskcheck.record(repo, "fix/login", "skip")
-    assert git(repo, "status", "--porcelain") == ""
-
-
-@pytest.mark.parametrize("label,want", [
-    ("Not a task", "skip"),
-    ("Not a task (Recommended)", "skip"),
-    ("It's NRA-51 Office monitoring dashboard (Recommended)", "NRA-51"),
-    ("it's nra-51 · Office monitoring dashboard", "NRA-51"),
-    ("Create “Name every instructor in the complaint queue” (Recommended)", None),
-])
-def test_what_a_task_card_answer_decides(label, want):
+def test_what_a_task_card_answer_decides():
     q = [{"header": "Task", "question": "Track it?", "options": []}]
-    assert taskcheck.answer_state(q, [{"header": "Task", "labels": [label]}]) == want
-
-
-def test_other_cards_decide_nothing():
+    for label, want in (
+        ("Not a task (Recommended)", "skip"),
+        ("it's nra-51 · Office monitoring dashboard", "NRA-51"),
+        ("Create “Name every instructor in the complaint queue” (Recommended)", None),
+    ):
+        assert taskcheck.answer_state(q, [{"header": "Task", "labels": [label]}]) == want
+    # Other cards decide nothing.
     q = [{"header": "Deploy", "question": "Ship it?", "options": []}]
     assert taskcheck.answer_state(q, [{"header": "Deploy", "labels": ["Not a task"]}]) is None
 

@@ -32,14 +32,11 @@ def _png(name="a.png"):
 
 # --- the Stop hook's reading -------------------------------------------------
 
-def test_lettered_options_under_a_choice_question_are_caught():
+def test_lettered_options_under_a_choice_question_are_caught_and_a_report_is_not():
     assert askhook.offers_choice(SLASH_PROSE)
     assert askhook.offers_choice("Two ways:\n\nA) Redis, fast\nB) SQLite, simple\n\nWhich one?")
     assert askhook.offers_choice("1. keep the cache\n2. drop it\n\nShould I keep it or drop it?")
     assert askhook.offers_choice("**Option 1 —** rail\n**Option 2 —** grid\n\nWhich do you prefer?**")
-
-
-def test_a_report_that_asks_no_choice_stops_as_written():
     report = "Done.\n\n1. Fixed the parser\n2. Added a test\n\nWant me to commit?"
     assert not askhook.offers_choice(report)                      # no choice asked
     assert not askhook.offers_choice(SLASH_PROSE.rsplit("\n", 1)[0])   # no closing question
@@ -59,32 +56,25 @@ def test_the_hook_blocks_once_then_lets_the_stop_through():
     assert code == 0 and json.loads(out) == {"decision": "block", "reason": askhook.REASON}
     code, out = _hook(json.dumps({"last_assistant_message": SLASH_PROSE, "stop_hook_active": True}))
     assert code == 0 and out == ""
-
-
-def test_a_broken_hook_input_never_holds_the_turn():
+    # A broken hook input never holds the turn.
     assert _hook("not json") == (0, "")
     assert _hook(json.dumps({"last_assistant_message": None})) == (0, "")
 
 
 # --- the run's argv and env --------------------------------------------------
 
-def test_runs_are_told_options_can_carry_a_preview():
-    assert runner._run_env(None)["CLAUDE_CODE_QUESTION_PREVIEW_FORMAT"] == "markdown"
-
-
 def _settings(cmd):
     return json.loads(cmd[cmd.index("--settings") + 1]) if "--settings" in cmd else None
 
 
-def test_an_interactive_run_gets_the_stop_hook():
+def test_only_an_interactive_run_gets_the_stop_hook_and_every_run_the_preview_format():
+    assert runner._run_env(None)["CLAUDE_CODE_QUESTION_PREVIEW_FORMAT"] == "markdown"
     cmd = runner._base_cmd("hi", 555, stream=True, interactive=True,
                            claude_session_id="c-pc", cwd=tempfile.mkdtemp())
     stop = _settings(cmd)["hooks"]["Stop"][0]["hooks"][0]
     assert stop["type"] == "command"
     assert shlex.split(stop["command"])[1:] == ["-I", os.path.join(runner._REPO_ROOT, "bridge", "askhook.py")]
-
-
-def test_no_stop_hook_where_nobody_can_answer_a_card():
+    # No stop hook where nobody can answer a card.
     plain = runner._base_cmd("hi", 555, stream=False, cwd=tempfile.mkdtemp())
     one_shot = runner._base_cmd("hi", 555, stream=True, interactive=True,
                                 cwd=tempfile.mkdtemp(), skip_pack=True)
@@ -109,7 +99,7 @@ def _q(*previews):
              "options": [{"label": f"{k} · X", "preview": p} for k, p in zip("ABC", previews)]}]
 
 
-def test_preview_images_are_copied_into_the_runs_uploads():
+def test_preview_images_are_copied_into_the_runs_uploads_once_each():
     a, b = _png("a.png"), _png("a.png")      # same name, different files
     got = runner._adopt_preview_images("job_pc", "req/1", _q(
         f"![In the box]({a})\n![Sent](<{b}>)", "no picture here"))
@@ -121,9 +111,7 @@ def test_preview_images_are_copied_into_the_runs_uploads():
     assert len(set(paths)) == 2 and all("req1-" in os.path.basename(p) for p in paths)
     assert got[0]["options"][1]["preview"] == "no picture here"
     assert os.path.isfile(a)                     # copied, not moved: the file is not ours
-
-
-def test_a_shot_two_options_share_is_copied_once():
+    # A shot two options share is copied once.
     shared, a, b = _png("sales.png"), _png("head.png"), _png("head.png")
     got = runner._adopt_preview_images("job_pc4", "r", _q(
         f"![Header]({a})\n![Sales]({shared})", f"![Header]({b})\n![Same sales]({shared})"))
@@ -133,9 +121,7 @@ def test_a_shot_two_options_share_is_copied_once():
     assert pb[1].startswith("![Same sales](")         # each keeps its own alt
     assert path(pa[0]) != path(pb[0])                  # same name, different files: two copies
     assert len(os.listdir(os.path.join(config.UPLOAD_DIR, "job_pc4"))) == 3
-
-
-def test_anything_that_is_not_a_local_image_stays_as_written():
+    # Anything that is not a local image stays as written.
     txt = os.path.join(tempfile.mkdtemp(), "notes.txt")
     open(txt, "w").close()
     previews = (f"![x]({txt})", "![x](/no/such/shot.png)", "![x](relative/shot.png)")

@@ -37,7 +37,7 @@ def _write(d, name, text):
         f.write(text)
 
 
-def test_list_tree_tracked_untracked_and_ignored():
+def test_list_tree_tracked_untracked_and_ignored_once_each_without_dependency_dirs():
     d = _mkrepo()
     _write(d, "a.txt", "one\n")
     _write(d, "src/b.ts", "x\n")
@@ -47,14 +47,14 @@ def test_list_tree_tracked_untracked_and_ignored():
     _write(d, "new.py", "n\n")          # untracked, not ignored
     _write(d, "debug.log", "l\n")       # ignored by pattern
     _write(d, "ignored/x.txt", "z\n")   # ignored by directory
+    _write(d, "node_modules/pkg/index.js", "x\n")
+    _write(d, "web/node_modules/pkg/index.js", "x\n")
+    _write(d, "bridge/__pycache__/git.pyc", "x\n")
+    _write(d, "node_modules.txt", "not a dir\n")   # name match must be exact
     tree = g.list_tree(d)
-    assert "a.txt" in tree, tree
-    assert "src/b.ts" in tree, tree
-    assert "new.py" in tree, tree       # untracked-but-not-ignored is editable
-    assert ".gitignore" in tree, tree
-    assert "debug.log" in tree, tree            # gitignore no longer hides it
-    assert "ignored/x.txt" in tree, tree
-    assert tree == sorted(tree), tree   # stable, sorted
+    assert tree == [".gitignore", "a.txt", "debug.log", "ignored/x.txt", "new.py",
+                    "node_modules.txt", "src/b.ts"], tree   # sorted, once each
+    assert g.list_tree(tempfile.mkdtemp()) == []
 
 
 def test_list_tree_without_ignored_is_the_mention_list():
@@ -74,87 +74,37 @@ def test_list_tree_without_ignored_is_the_mention_list():
     assert g.list_tree(d, ignored=False) == [".gitignore", "a.txt", "kept.log", "new.py"]
 
 
-def test_list_tree_skips_dependency_dirs():
-    d = _mkrepo()
-    _write(d, "a.txt", "one\n")
-    _run(d, "add", "-A")
-    _run(d, "commit", "-qm", "init")
-    _write(d, "node_modules/pkg/index.js", "x\n")
-    _write(d, "web/node_modules/pkg/index.js", "x\n")
-    _write(d, "bridge/__pycache__/git.pyc", "x\n")
-    _write(d, "node_modules.txt", "not a dir\n")   # name match must be exact
-    tree = g.list_tree(d)
-    assert tree == ["a.txt", "node_modules.txt"], tree
-
-
-def test_list_tree_non_repo():
-    assert g.list_tree(tempfile.mkdtemp()) == []
-
-
-def test_list_tree_dedupes():
-    d = _mkrepo()
-    _write(d, "a.txt", "one\n")
-    _run(d, "add", "-A")
-    _run(d, "commit", "-qm", "init")
-    tree = g.list_tree(d)
-    assert tree.count("a.txt") == 1, tree
-
-
-def test_read_file_text():
+def test_read_file_text_binary_too_large_missing_and_escape(monkeypatch):
+    monkeypatch.setattr(g, "_MAX_FILE", 100)   # read at call time
     d = _mkrepo()
     _write(d, "a.txt", "hello\nworld\n")
     r = g.read_file(d, "a.txt")
     assert r["ok"] is True
     assert r["content"] == "hello\nworld\n"
     assert r["binary"] is False and r["too_large"] is False
-
-
-def test_read_file_escape_rejected():
-    d = _mkrepo()
-    r = g.read_file(d, "../etc/passwd")
-    assert r["ok"] is False
-
-
-def test_read_file_missing():
-    d = _mkrepo()
-    r = g.read_file(d, "nope.txt")
-    assert r["ok"] is False
-
-
-def test_read_file_binary_flagged():
-    d = _mkrepo()
     with open(os.path.join(d, "b.bin"), "wb") as f:
         f.write(b"\x00\x01\x02BINARY")
     r = g.read_file(d, "b.bin")
     assert r["ok"] is True and r["binary"] is True and r["content"] == ""
-
-
-def test_read_file_too_large_flagged():
-    d = _mkrepo()
     with open(os.path.join(d, "big.txt"), "w") as f:
         f.write("x" * (g._MAX_FILE + 10))
     r = g.read_file(d, "big.txt")
     assert r["ok"] is True and r["too_large"] is True and r["content"] == ""
+    assert g.read_file(d, "nope.txt")["ok"] is False
+    assert g.read_file(d, "../etc/passwd")["ok"] is False
 
 
-def test_write_file_roundtrip():
+def test_write_file_roundtrips_creates_parents_keeps_lf_and_refuses_escape():
     d = _mkrepo()
     _write(d, "a.txt", "old\n")
-    ok, _ = g.write_file(d, "a.txt", "new content\n")
+    ok, _ = g.write_file(d, "a.txt", "a\nb\nc\n")
     assert ok is True
-    with open(os.path.join(d, "a.txt")) as f:
-        assert f.read() == "new content\n"
-
-
-def test_write_file_creates_parents():
-    d = _mkrepo()
-    ok, _ = g.write_file(d, "sub/deep/x.txt", "hi\n")
+    with open(os.path.join(d, "a.txt"), "rb") as f:
+        assert f.read() == b"a\nb\nc\n"     # no CRLF translation on write
+    ok, _ = g.write_file(d, "sub/deep/u.txt", "café ☕\n")
     assert ok is True
-    assert os.path.isfile(os.path.join(d, "sub/deep/x.txt"))
-
-
-def test_write_file_escape_rejected():
-    d = _mkrepo()
+    r = g.read_file(d, "sub/deep/u.txt")
+    assert r["ok"] is True and r["content"] == "café ☕\n"
     outside = os.path.join(os.path.dirname(d), "evil.txt")
     if os.path.exists(outside):
         os.remove(outside)
@@ -163,23 +113,7 @@ def test_write_file_escape_rejected():
     assert not os.path.exists(outside)
 
 
-def test_write_preserves_lf():
-    d = _mkrepo()
-    ok, _ = g.write_file(d, "a.txt", "a\nb\nc\n")
-    assert ok is True
-    with open(os.path.join(d, "a.txt"), "rb") as f:
-        assert f.read() == b"a\nb\nc\n"     # no CRLF translation on write
-
-
-def test_read_after_write_roundtrips_unicode():
-    d = _mkrepo()
-    ok, _ = g.write_file(d, "u.txt", "café ☕\n")
-    assert ok is True
-    r = g.read_file(d, "u.txt")
-    assert r["ok"] is True and r["content"] == "café ☕\n"
-
-
-def test_grep_finds_tracked_and_untracked():
+def test_grep_finds_tracked_and_untracked_not_ignored():
     d = _mkrepo()
     _write(d, "a.py", "def hello():\n    pass\n")
     _run(d, "add", "-A")
@@ -192,17 +126,12 @@ def test_grep_finds_tracked_and_untracked():
     assert "a.py" in paths and "b.ts" in paths, hits
     assert "skip/c.ts" not in paths, hits
     assert [h for h in hits if h["path"] == "a.py"][0]["line"] == 1, hits
-
-
-def test_grep_empty_and_no_match():
-    d = _mkrepo()
-    _write(d, "a.txt", "one\n")
     assert g.grep(d, "") == []
     assert g.grep(d, "nothing-here") == []
     assert g.grep(tempfile.mkdtemp(), "x") == []        # not a repo
 
 
-def test_create_file_and_dir():
+def test_create_rename_delete_and_the_paths_they_refuse():
     d = _mkrepo()
     ok, _ = g.create_path(d, "src/new.ts")
     assert ok is True and os.path.isfile(os.path.join(d, "src/new.ts"))
@@ -210,21 +139,12 @@ def test_create_file_and_dir():
     assert ok is True and os.path.isdir(os.path.join(d, "src/sub"))
     ok, err = g.create_path(d, "src/new.ts")            # no clobbering
     assert ok is False and err == "already exists"
-
-
-def test_rename_and_delete():
-    d = _mkrepo()
-    _write(d, "src/a.txt", "hi\n")
-    ok, _ = g.rename_path(d, "src/a.txt", "src/deep/b.txt")
+    ok, _ = g.rename_path(d, "src/new.ts", "src/deep/b.txt")
     assert ok is True
     assert os.path.isfile(os.path.join(d, "src/deep/b.txt"))
-    assert not os.path.exists(os.path.join(d, "src/a.txt"))
+    assert not os.path.exists(os.path.join(d, "src/new.ts"))
     ok, _ = g.delete_path(d, "src")                     # directory + contents
     assert ok is True and not os.path.exists(os.path.join(d, "src"))
-
-
-def test_mutating_ops_refuse_git_dir_and_root():
-    d = _mkrepo()
     assert g.delete_path(d, ".git")[0] is False
     assert g.delete_path(d, ".")[0] is False
     assert g.write_file(d, ".git/config", "boom")[0] is False

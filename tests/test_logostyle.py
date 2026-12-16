@@ -129,9 +129,18 @@ def test_a_run_applies_each_line_as_it_streams_and_tells_the_bell(world):
     assert logostyle.live() is None
 
 
-def test_start_refuses_a_stale_sheet_a_bad_sheet_and_a_second_run(world):
+def test_start_refuses_nothing_to_style_the_switch_off_a_stale_or_bad_sheet_and_a_second_run(world, monkeypatch):
+    rel = repo(world["base"], "mine", {"public/icon.svg": svg(1)})
+    projectmarks.set_mark(rel, {"kind": "icon", "icon": "car"})
+    with pytest.raises(ValueError, match="nothing to style"):          # costs nothing
+        logostyle.start(SHEET, projectmarks.style_candidates()["sig"])
+    assert not (world["dir"] / "got.json").exists()
     repo(world["base"], "shop", {"public/favicon.svg": svg(1)})
     sig = projectmarks.style_candidates()["sig"]
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
+    with pytest.raises(ValueError, match="off"):
+        logostyle.start(SHEET, sig)
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: key == "logostyle")
     with pytest.raises(ValueError, match="changed"):
         logostyle.start(SHEET, "stale")
     with pytest.raises(ValueError, match="PNG"):
@@ -146,13 +155,6 @@ def test_start_refuses_a_stale_sheet_a_bad_sheet_and_a_second_run(world):
     finally:
         os.environ.pop("FAKE_PAUSE")
     wait()
-
-
-def test_the_switch_off_runs_nothing(world, monkeypatch):
-    repo(world["base"], "shop", {"public/favicon.svg": svg(1)})
-    monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
-    with pytest.raises(ValueError, match="off"):
-        logostyle.start(SHEET, projectmarks.style_candidates()["sig"])
 
 
 def test_a_failed_call_says_why_and_keeps_what_landed(world):
@@ -191,16 +193,6 @@ def test_stop_ends_the_run_and_drops_what_comes_after(world):
     assert world["sent"] == []                                        # you stopped it: nothing to tell you
 
 
-def test_the_model_s_none_is_auto(world):
-    shop = repo(world["base"], "shop", {"public/favicon.svg": svg(1)})
-    answer(world, {"p": "P1", "pick": "keep", "bg": "none", "why": "already right"})
-    logostyle.start(SHEET, projectmarks.style_candidates()["sig"])
-    s = wait()
-    assert s["items"][0]["how"] == [] and project_config.mark(shop) is None      # "none" asked for no plate: AUTO
-    argv = json.loads((world["dir"] / "argv.json").read_text())
-    assert argv[argv.index("--effort") + 1] == "low"
-
-
 def test_a_pick_that_is_a_copy_of_what_it_wears_keeps_it(world):
     shop = repo(world["base"], "shop", {"public/favicon.svg": svg(1), "public/icon-512.png": b"\x89PNG\r\n\x1a\n" + b"\x01" * 24,
                                         "src/brand/shop-logo.svg": svg(2)})
@@ -231,14 +223,6 @@ def test_the_last_run_and_its_undo_outlive_a_restart(world, monkeypatch):
     assert {i["rel"]: i["undone"] for i in logostyle.state()["items"]} == {a: True, b: False}
 
 
-def test_nothing_to_style_costs_nothing(world):
-    rel = repo(world["base"], "mine", {"public/icon.svg": svg(1)})
-    projectmarks.set_mark(rel, {"kind": "icon", "icon": "car"})
-    with pytest.raises(ValueError, match="nothing to style"):
-        logostyle.start(SHEET, projectmarks.style_candidates()["sig"])
-    assert not (world["dir"] / "got.json").exists()
-
-
 def test_a_call_that_runs_too_long_says_so(world, monkeypatch):
     repo(world["base"], "shop", {"public/favicon.svg": svg(1)})
     answer(world, {"p": "P1", "pick": "keep", "why": "x"})
@@ -252,8 +236,8 @@ def test_a_call_that_runs_too_long_says_so(world, monkeypatch):
     assert s["state"] == "failed" and "longer than" in s["error"]
 
 
-def test_a_run_goes_out_on_the_login_you_picked(world, monkeypatch):
-    repo(world["base"], "shop", {"public/favicon.svg": svg(1)})
+def test_a_run_goes_out_on_the_login_you_picked_and_the_model_s_none_is_auto(world, monkeypatch):
+    shop = repo(world["base"], "shop", {"public/favicon.svg": svg(1)})
     sig = projectmarks.style_candidates()["sig"]
     monkeypatch.setattr(accounts, "list_accounts", lambda: [{"slot": 1, "disabled": False}, {"slot": 2, "disabled": False},
                                                            {"slot": 3, "disabled": True}])
@@ -262,9 +246,12 @@ def test_a_run_goes_out_on_the_login_you_picked(world, monkeypatch):
     for bad in (3, 9, "2", True):                       # switched off, unknown, not a slot
         with pytest.raises(ValueError, match="login"):
             logostyle.start(SHEET, sig, account=bad)
-    answer(world, {"p": "P1", "pick": "keep", "why": "x"})
+    answer(world, {"p": "P1", "pick": "keep", "bg": "none", "why": "already right"})
     logostyle.start(SHEET, sig, account=2)
-    wait()
+    s = wait()
+    assert s["items"][0]["how"] == [] and project_config.mark(shop) is None      # "none" asked for no plate: AUTO
+    argv = json.loads((world["dir"] / "argv.json").read_text())
+    assert argv[argv.index("--effort") + 1] == "low"
     logostyle.start(SHEET, sig)                         # none named: the default login, as before
     wait()
     assert slots == [2, None]

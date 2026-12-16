@@ -43,7 +43,7 @@ def _names(cmds):
     return [c["name"] for c in cmds]
 
 
-def test_project_and_user_skills_and_commands(home, tmp_path):
+def test_project_and_user_skills_and_commands_one_per_name(home, tmp_path):
     proj = str(tmp_path / "proj")
     _skill(os.path.join(proj, ".claude"), "bridge-ship", "build, restart, verify")
     _skill(home, "stop-slop", "remove AI tells")
@@ -60,9 +60,7 @@ def test_project_and_user_skills_and_commands(home, tmp_path):
     assert by["review"]["description"] == "review the diff"
     assert by["commit"] == {"name": "commit", "description": "Write a commit for the staged changes.", "scope": "user"}
 
-
-def test_project_wins_a_name_over_user_and_each_name_appears_once(home, tmp_path):
-    proj = str(tmp_path / "proj")
+    # The project wins a name over the user, and each name appears once.
     _skill(os.path.join(proj, ".claude"), "brainstorming", "project flavour")
     _skill(home, "brainstorming", "user flavour")
 
@@ -72,8 +70,7 @@ def test_project_wins_a_name_over_user_and_each_name_appears_once(home, tmp_path
     assert next(c for c in got if c["name"] == "brainstorming")["scope"] == "project"
     assert len(_names(got)) == len(set(_names(got)))
 
-
-def test_front_matter_name_beats_the_directory(home):
+    # A front-matter name beats the directory.
     _skill(home, "dir-name", "x", fm_name="real-name")
     assert "real-name" in _names(commands.available(None))
     assert "dir-name" not in _names(commands.available(None))
@@ -97,7 +94,7 @@ def _plugin(home, pid, enabled=True, skills=(), cmds=()):
     json.dump(s, open(sp, "w"))
 
 
-def test_enabled_plugins_contribute_namespaced_skills_and_commands(home):
+def test_enabled_plugins_contribute_namespaced_skills_and_commands(home, tmp_path):
     _plugin(home, "superpowers@claude-plugins-official", skills=["brainstorming"])
     _plugin(home, "ponytail@ponytail", skills=["ponytail"], cmds=["ponytail-review.md", "ponytail.toml"])
     _plugin(home, "dead@claude-plugins-official", enabled=False, skills=["gone"])
@@ -111,8 +108,7 @@ def test_enabled_plugins_contribute_namespaced_skills_and_commands(home):
     assert "ponytail:ponytail.toml" not in by           # only .md is a command
     assert not [n for n in by if n.startswith("dead:")]  # disabled = not offered
 
-
-def test_project_settings_can_enable_a_plugin_the_user_settings_do_not(home, tmp_path):
+    # Project settings can enable a plugin the user settings do not.
     _plugin(home, "cf@cloudflare", enabled=False, skills=["wrangler"])
     proj = str(tmp_path / "proj")
     os.makedirs(os.path.join(proj, ".claude"))
@@ -149,7 +145,7 @@ def test_a_plugin_manifest_lists_skills_deeper_than_skills_star(home):
     assert "mattpocock-skills:teach" not in _names(commands.available(None))
 
 
-def test_bundled_commands_are_always_offered_and_never_shadow_disk(home):
+def test_bundled_commands_are_always_offered_never_shadow_disk_and_garbage_never_raises(home, tmp_path):
     _skill(home, "compact", "my own compact")
     got = commands.available(None)
     by = {c["name"]: c for c in got}
@@ -157,8 +153,7 @@ def test_bundled_commands_are_always_offered_and_never_shadow_disk(home):
     assert by["init"]["scope"] == "builtin"
     assert by["code-review"]["scope"] == "builtin"
 
-
-def test_garbage_on_disk_never_raises(home, tmp_path):
+    # Garbage on disk never raises.
     os.makedirs(os.path.join(home, "plugins"))
     with open(os.path.join(home, "plugins", "installed_plugins.json"), "w") as f:
         f.write("{not json")
@@ -181,15 +176,13 @@ def _dash():
     return h, box
 
 
-def test_dashboard_route_serves_the_list(home, monkeypatch):
+def test_both_routes_serve_the_list(home, tmp_path, monkeypatch):
     _skill(home, "only-here", "seen")
     h, box = _dash()
     h._get_api("/local/commands", {})
     assert box["code"] == 200
     assert "only-here" in _names(box["obj"]["commands"])
-
-
-def test_miniapp_route_serves_the_active_projects_list(home, tmp_path, monkeypatch):
+    # The Mini App's serves the active project's list.
     from bridge.miniapp import server as mini
     proj = str(tmp_path / "proj")
     _skill(os.path.join(proj, ".claude"), "proj-only", "seen")
@@ -203,7 +196,7 @@ def test_miniapp_route_serves_the_active_projects_list(home, tmp_path, monkeypat
 
 
 def test_available_lists_bundled_pack_once(home, monkeypatch):
-    from bridge import aifeatures, paths
+    from bridge import aifeatures
     monkeypatch.setattr(aifeatures, "enabled", lambda key: key == "router")
     _plugin(home, "mattpocock-skills@claude-plugins-official", skills=["grill-with-docs"])
     names = [c["name"] for c in commands.available(None)]

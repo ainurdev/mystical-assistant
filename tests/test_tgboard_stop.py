@@ -78,50 +78,45 @@ def test_a_stop_from_the_owner_on_the_board_interrupts_once_answers_ok_and_looks
     assert tg.stopped == [job.id]
     assert answers(tg) == [("q1", "ok")]
     assert tg[0][0] == "answerWidgetQuery"         # answered first, then the look
-    job.status = "done"                               # the turn has stopped: the look drops its row
-    runner._jobs.clear()
+    job.status = "done"                               # the turn has stopped (or ended after the board last showed it)
     tg.clear()
     ask(msg, f"s:{sid[:8]}", qid="q2")
     assert answers(tg) == [("q2", "gone")]
+    runner._jobs.clear()                              # and the look drops its row
+    tg.clear()
+    ask(msg, f"s:{sid[:8]}", qid="q3")
+    assert answers(tg) == [("q3", "gone")]
 
 
-@pytest.mark.parametrize("case", ["unknown key", "old board", "stranger", "other chat", "not a stop", "helpers row"])
-def test_anything_else_stops_nothing_and_is_answered_no(tg, case):
+def test_anything_else_stops_nothing_and_is_answered_no_once(tg, monkeypatch):
     sid, job, msg = board_up(tg)
     key = f"s:{sid[:8]}"
-    if case == "unknown key":
-        ask(msg, "s:deadbeef")
-    elif case == "old board":
-        ask(msg - 1, key)
-    elif case == "stranger":
-        ask(msg, key, sender=777)
-    elif case == "other chat":
-        ask(msg, key, chat=777, sender=777)
-    elif case == "not a stop":
-        ask(msg, f"x:{sid[:8]}")
-    else:
-        helper_parent, _ = turn("parent")
-        runner._jobs.clear()
-        turn("helper", parent=helper_parent)
-        tgboard.look(NOW + 1)                      # the parent now shows as one "helpers working" row
+    shapes = {
+        "unknown key": lambda q: ask(msg, "s:deadbeef", qid=q),
+        "old board": lambda q: ask(msg - 1, key, qid=q),
+        "stranger": lambda q: ask(msg, key, sender=777, qid=q),
+        "other chat": lambda q: ask(msg, key, chat=777, sender=777, qid=q),
+        "not a stop": lambda q: ask(msg, f"x:{sid[:8]}", qid=q),
+    }
+    for case, go in shapes.items():
         tg.clear()
-        ask(msg, f"s:{helper_parent[:8]}")
+        go(case)
+        assert tg.stopped == [], case
+        assert answers(tg) == [(case, "no")], case
+    # A helpers row: the parent shows as one "helpers working" row, and has no stop.
+    helper_parent, _ = turn("parent")
+    runner._jobs.clear()
+    turn("helper", parent=helper_parent)
+    tgboard.look(NOW + 1)
+    tg.clear()
+    ask(msg, f"s:{helper_parent[:8]}", qid="helpers")
     assert tg.stopped == []
-    assert answers(tg) == [("q1", "no")]
-
-
-def test_a_turn_that_already_ended_is_answered_gone(tg):
-    sid, job, msg = board_up(tg)
-    job.status = "done"                               # ended after the board last showed it
-    ask(msg, f"s:{sid[:8]}")
-    assert answers(tg) == [("q1", "gone")]
-
-
-def test_a_failing_handler_still_answers_once(tg, monkeypatch):
-    sid, job, msg = board_up(tg)
+    assert answers(tg) == [("helpers", "no")]
+    # A failing handler still answers once.
     monkeypatch.setattr(runner, "live_job", lambda sid: 1 / 0)
-    ask(msg, f"s:{sid[:8]}")
-    assert answers(tg) == [("q1", "no")]
+    tg.clear()
+    ask(msg, key, qid="boom")
+    assert answers(tg) == [("boom", "no")]
 
 
 def test_queries_are_handled_off_the_poll_thread(tg, monkeypatch):
@@ -143,10 +138,14 @@ def _poll(monkeypatch, replies):
     return urls
 
 
-def test_the_poll_asks_for_widget_queries(monkeypatch):
+def test_the_poll_asks_for_widget_queries_and_a_conflict_is_no_reason_to_fall_back(monkeypatch):
     urls = _poll(monkeypatch, [{"ok": True, "result": [{"update_id": 1}]}])
     assert telegram.get_updates(0) == [{"update_id": 1}]
     assert urls == [["message", "callback_query", "stopped_message_generation", "widget_query"]]
+    urls = _poll(monkeypatch, [{"ok": False, "error_code": 409, "description": "Conflict"}, {"ok": True, "result": []}])
+    telegram.get_updates(0)
+    telegram.get_updates(0)
+    assert urls == [telegram.UPDATES, telegram.UPDATES]
 
 
 def test_a_refused_update_list_falls_back_logs_once_and_keeps_polling(monkeypatch, capsys):
@@ -160,9 +159,3 @@ def test_a_refused_update_list_falls_back_logs_once_and_keeps_polling(monkeypatc
     assert urls == [telegram.UPDATES, old, old, old]
     assert capsys.readouterr().err.count("back to") == 1
 
-
-def test_a_conflict_is_no_reason_to_fall_back(monkeypatch):
-    urls = _poll(monkeypatch, [{"ok": False, "error_code": 409, "description": "Conflict"}, {"ok": True, "result": []}])
-    telegram.get_updates(0)
-    telegram.get_updates(0)
-    assert urls == [telegram.UPDATES, telegram.UPDATES]

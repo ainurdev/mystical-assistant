@@ -66,11 +66,17 @@ def epoch(at):
     return int(usage.resets_epoch(at))
 
 
-def test_the_footer_carries_both_windows_percent_reset_and_severity(tg):
+def test_the_footer_carries_both_windows_and_a_changed_reading_is_one_data_edit(tg):
     reading()
     turn()
     tgboard.look(NOW)
     assert sent(tg)[-1]["u"] == {"w": [[42, epoch(FIVE), 0], [61, epoch(WEEK), 1]]}
+    tgboard.look(NOW + 5)
+    assert len(sent(tg)) == 1                     # nothing changed: no edit
+    reading(five=(55, FIVE, "normal"))
+    tgboard.look(NOW + 10)
+    edits = [m for m, _ in tg if m == "editMessageWidgetData"]
+    assert len(edits) == 1 and sent(tg)[-1]["u"]["w"][0][0] == 55
 
 
 def test_it_is_the_most_recently_started_running_turns_login(tg, monkeypatch):
@@ -83,47 +89,24 @@ def test_it_is_the_most_recently_started_running_turns_login(tg, monkeypatch):
     assert sent(tg)[-1]["u"] == {"l": "b@x.io", "w": [[97, epoch(FIVE), 2], [61, epoch(WEEK), 1]]}
 
 
-def test_with_nothing_running_it_is_the_default_login(tg, monkeypatch):
+def test_with_nothing_running_it_is_the_default_login_named_only_beside_others(tg, monkeypatch):
+    reading()
+    assert "l" not in tgboard.footer([])          # one login is not named
     monkeypatch.setattr(accounts, "_load", lambda: {"2": {"alias": "work"}})
     monkeypatch.setattr(accounts, "_email_at", lambda path: "me@x.io")
-    reading()
     reading(2, five=(5, FIVE, "normal"))
     assert tgboard.footer([]) == {"l": "me@x.io", "w": [[42, epoch(FIVE), 0], [61, epoch(WEEK), 1]]}
 
 
-def test_one_login_is_not_named(tg):
-    reading()
-    assert "l" not in tgboard.footer([])
-
-
-def test_no_reading_no_footer(tg):
+def test_no_reading_a_stale_one_or_a_missing_window_is_no_footer_or_null(tg):
     turn()
     tgboard.look(NOW)
     assert "u" not in sent(tg)[-1]
     assert tgboard.footer([]) is None
-
-
-def test_a_reading_past_its_stale_limit_is_no_reading(tg):
-    reading()
-    usage._entry(accounts.credentials_path(None))["ts"] = time.time() - usage.STALE_MAX - 1
-    assert tgboard.footer([]) is None
-
-
-def test_a_missing_window_is_null(tg):
     reading(week=None)
     assert tgboard.footer([])["w"] == [[42, epoch(FIVE), 0], None]
-
-
-def test_a_changed_reading_is_one_data_edit(tg):
-    reading()
-    turn()
-    tgboard.look(NOW)
-    tgboard.look(NOW + 5)
-    assert len(sent(tg)) == 1                     # nothing changed: no edit
-    reading(five=(55, FIVE, "normal"))
-    tgboard.look(NOW + 10)
-    edits = [m for m, _ in tg if m == "editMessageWidgetData"]
-    assert len(edits) == 1 and sent(tg)[-1]["u"]["w"][0][0] == 55
+    usage._entry(accounts.credentials_path(None))["ts"] = time.time() - usage.STALE_MAX - 1
+    assert tgboard.footer([]) is None
 
 
 def test_seven_full_rows_and_the_footer_fit_and_rows_go_when_they_dont():

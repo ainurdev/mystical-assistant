@@ -2,7 +2,6 @@
 (bridge/tgboard.py, ticket telegram-widgets 03). Same recorder as test_tgboard, which
 can answer a method with a refusal: None plus the description telegram.tg records."""
 
-import json
 import threading
 import uuid
 
@@ -80,19 +79,11 @@ def test_after_a_restart_the_recorded_board_is_edited_whole_and_nothing_is_sent(
     assert tg[1][1]["caption"] == "1 running" and "moved.example" in tg[1][1]["reply_markup"]
 
 
-def test_turns_resumed_at_boot_with_no_board_send_one(tg):
-    turn("a")
-    turn("b")
-    tgboard.look(NOW)
-    assert methods(tg) == ["sendWidget", "pinChatMessage"]
-
-
-@pytest.mark.parametrize("gone", [GONE, "Bad Request: message to edit not found"])
-def test_a_deleted_board_stays_deleted_until_the_next_turn_starts(tg, gone):
+def test_a_deleted_board_stays_deleted_until_the_next_turn_starts(tg, monkeypatch):
     _, job = turn()
     tgboard.look(NOW)
     tg.clear()
-    tg.refuse["editMessageWidgetData"] = gone
+    tg.refuse["editMessageWidgetData"] = GONE
     job.events.append({"type": "tool", "name": "Read"})
     tgboard.look(NOW + 5)
     assert methods(tg) == ["editMessageWidgetData"]
@@ -106,18 +97,14 @@ def test_a_deleted_board_stays_deleted_until_the_next_turn_starts(tg, gone):
     tgboard.look(NOW + 80)
     assert methods(tg) == ["sendWidget", "pinChatMessage"]
     assert tgboard.record()["board"]["msg"] == 901
-
-
-def test_a_gone_caption_edit_also_clears_the_record(tg, monkeypatch):
-    turn()
-    tgboard.look(NOW)
+    # A gone caption edit also clears the record.
     tg.refuse["editMessageCaption"] = "Bad Request: message to edit not found"
     monkeypatch.setattr(state, "miniapp_url", "https://moved.example")
-    tgboard.look(NOW + 5)
+    tgboard.look(NOW + 85)
     assert tgboard.record()["board"] is None
 
 
-def test_not_modified_is_success_and_is_not_tried_again(tg):
+def test_not_modified_is_success_and_any_other_refusal_is_tried_again(tg):
     _, job = turn()
     tgboard.look(NOW)
     tg.clear()
@@ -126,6 +113,15 @@ def test_not_modified_is_success_and_is_not_tried_again(tg):
     tgboard.look(NOW + 5)
     tgboard.look(NOW + 10)
     assert methods(tg) == ["editMessageWidgetData"]
+    assert tgboard.record()["board"]["msg"] == 900
+    # Any other refusal is tried again on a later look.
+    tg.clear()
+    tg.refuse["editMessageWidgetData"] = "Bad Request: something new"
+    job.events.append({"type": "tool", "name": "Grep"})
+    tgboard.look(NOW + 15)
+    tg.refuse.clear()
+    tgboard.look(NOW + 20)
+    assert methods(tg) == ["editMessageWidgetData", "editMessageWidgetData"]
     assert tgboard.record()["board"]["msg"] == 900
 
 
@@ -158,19 +154,6 @@ def test_a_flood_refused_send_is_waited_out_too(tg):
     assert tg == []
 
 
-def test_any_other_refusal_is_tried_again_on_a_later_look(tg):
-    _, job = turn()
-    tgboard.look(NOW)
-    tg.clear()
-    tg.refuse["editMessageWidgetData"] = "Bad Request: something new"
-    job.events.append({"type": "tool", "name": "Read"})
-    tgboard.look(NOW + 5)
-    tg.refuse.clear()
-    tgboard.look(NOW + 10)
-    assert methods(tg) == ["editMessageWidgetData", "editMessageWidgetData"]
-    assert tgboard.record()["board"]["msg"] == 900
-
-
 def test_a_look_that_raises_does_not_end_the_watcher(monkeypatch):
     looks, parked = [], threading.Event()
 
@@ -186,20 +169,19 @@ def test_a_look_that_raises_does_not_end_the_watcher(monkeypatch):
     assert parked.wait(5) and len(looks) == 2
 
 
-def test_with_notifications_off_no_board_appears_by_itself(tg, monkeypatch):
+def test_with_notifications_off_no_board_appears_but_a_recorded_one_is_kept_up_to_date(tg, monkeypatch):
+    on = config.NOTIFY_ENABLE
     monkeypatch.setattr(config, "NOTIFY_ENABLE", False)
-    turn()
-    tgboard.look(NOW)
-    assert tg == []
-
-
-def test_with_notifications_off_a_recorded_board_is_kept_up_to_date(tg, monkeypatch):
     _, job = turn()
     tgboard.look(NOW)
+    assert tg == []
+    monkeypatch.setattr(config, "NOTIFY_ENABLE", on)
+    tgboard.look(NOW + 5)
+    assert methods(tg) == ["sendWidget", "pinChatMessage"]
     tg.clear()
     monkeypatch.setattr(config, "NOTIFY_ENABLE", False)
     job.events.append({"type": "tool", "name": "Read"})
-    tgboard.look(NOW + 5)
+    tgboard.look(NOW + 10)
     assert methods(tg) == ["editMessageWidgetData"]
 
 

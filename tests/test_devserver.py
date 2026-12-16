@@ -45,7 +45,7 @@ def _wait_url(cwd: str, timeout: float = 6.0):
     return devserver.state_for(cwd)
 
 
-def test_concurrent_servers_keyed_by_directory():
+def test_concurrent_servers_one_per_directory_and_an_immediate_exit_reports_failure():
     base = os.environ["BASE_PATH"]
     a = os.path.join(base, "proj-a"); os.makedirs(a, exist_ok=True)
     b = os.path.join(base, "proj-b"); os.makedirs(b, exist_ok=True)
@@ -58,27 +58,15 @@ def test_concurrent_servers_keyed_by_directory():
         assert len(running) == 2
         assert sa["url"] == "http://localhost:4101" and sa["port"] == 4101
         assert sa["branch"] == "main" and sb["branch"] == "dev"
+        # One server per directory: a second start is a no-op.
+        msg = devserver.start(a, _fake(4199))
+        assert "already running" in msg.lower()
+        assert devserver.state_for(a)["port"] == 4101
     finally:
         devserver.stop(a)
         devserver.stop(b)
     assert devserver.state_for(a)["status"] == "not started"
-
-
-def test_one_server_per_directory():
-    base = os.environ["BASE_PATH"]
-    c = os.path.join(base, "proj-c"); os.makedirs(c, exist_ok=True)
-    try:
-        devserver.start(c, _fake(4201))
-        _wait_url(c)
-        msg = devserver.start(c, _fake(4299))  # second start is a no-op
-        assert "already running" in msg.lower()
-        assert devserver.state_for(c)["port"] == 4201
-    finally:
-        devserver.stop(c)
-
-
-def test_immediate_exit_reports_failure():
-    base = os.environ["BASE_PATH"]
+    # An immediate exit reports failure.
     d = os.path.join(base, "proj-d"); os.makedirs(d, exist_ok=True)
     msg = devserver.start(d, "echo boom; exit 7")
     assert "exited" in msg.lower() and "boom" in msg

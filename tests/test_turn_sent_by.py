@@ -9,7 +9,7 @@ store.init()
 CHAT = 556
 
 
-def test_a_queued_bridge_prompt_lands_on_its_turn_as_mystical(monkeypatch):
+def test_a_queued_bridge_prompt_lands_on_its_turn_as_mystical_and_a_copy_keeps_it(monkeypatch):
     from bridge import titler
     monkeypatch.setattr(runner, "_jobs", {})
     monkeypatch.setattr(titler, "kick", lambda *a, **k: None)
@@ -28,9 +28,7 @@ def test_a_queued_bridge_prompt_lands_on_its_turn_as_mystical(monkeypatch):
     state.release_run(s["id"])
     turn = store.transcript(s["id"])["turns"][-1]
     assert (turn["sent_by"], turn["sent_why"]) == ("mystical:mcp", "you turned playwright on")
-
-
-def test_a_prompt_you_typed_has_no_sender_and_a_copy_keeps_it():
+    # A prompt you typed has no sender, and a copy keeps it.
     s = store.create_session(CHAT, "/sent-by-copy")
     store.start_turn(s["id"], "typed", "hi", [])
     store.start_turn(s["id"], "bridge", "carry on", [], sent_by="mystical:nudge", sent_why="no StepDone")

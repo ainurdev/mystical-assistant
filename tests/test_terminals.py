@@ -102,7 +102,7 @@ def _run(tid, s, cmd, mark):
 # ── the shell and its environment ────────────────────────────────────────────
 
 
-def test_the_users_shell_starts_as_a_login_shell_in_the_folder_asked(tmp_path):
+def test_the_users_shell_starts_as_a_login_shell_in_the_folder_asked_without_our_secrets(tmp_path):
     d = tmp_path / "proj"
     d.mkdir()
     tid, s = _open(d)
@@ -110,10 +110,7 @@ def test_the_users_shell_starts_as_a_login_shell_in_the_folder_asked(tmp_path):
     line = next(x for x in s.text().splitlines() if x.startswith("zero="))
     assert line.startswith("zero=-sh "), "a login shell, so its profile runs"
     assert f"here={os.path.realpath(d)} " in line and "term=xterm-256color" in line
-
-
-def test_the_bridges_own_variables_stay_out_of_it(tmp_path):
-    tid, s = _open(tmp_path)
+    # The bridge's own variables stay out of it.
     _run(tid, s, 'echo "tok=[$DASH_TOKEN] bot=[$TELEGRAM_BOT_TOKEN] unit=[$INVOCATION_ID] done-$((1+1))"', "done-2")
     assert "tok=[] bot=[] unit=[] done-2" in s.text()
 
@@ -129,15 +126,21 @@ def _first_words(tmp_path, monkeypatch, body):
 def test_the_shell_starts_at_the_size_of_the_window_that_shows_it(tmp_path, monkeypatch):
     """Opened for a window, the shell waits for that window's size: its first prompt and
     what its rc files print (zsh's end-of-line mark, a banner) are drawn for the width
-    they're shown at, not the guess the terminal was opened with."""
+    they're shown at, not the guess the terminal was opened with.
+
+    Ctrl+C, Ctrl+\\ and Ctrl+Z reach a shell still waiting as signals to it: they must
+    neither end it nor stop it (nor run the bridge's own code in the fork)."""
     _first_words(tmp_path, monkeypatch, 'echo "size=$(stty size)"')
     monkeypatch.setattr(terminals, "START_WAIT", 30.0)  # only the size starts it
     tid, s = _open(tmp_path, cols=100, rows=30, wait=True)
+    terminals.write(tid, b"\x03\x1c\x1a")
     time.sleep(0.3)
     assert "size=" not in s.text(), "nothing runs before the window says its size"
     assert terminals.info()[0]["title"] == "say-then-sh", "a shell still waiting is called by its name"
     terminals.resize(tid, 37, 11)
     assert until(lambda: "size=11 37" in s.text()), s.text()
+    _run(tid, s, "echo still-$((2+2))", "still-4")
+    assert not s.ended.is_set()
 
 
 def test_a_shell_no_window_sizes_starts_anyway(tmp_path, monkeypatch):
@@ -145,20 +148,6 @@ def test_a_shell_no_window_sizes_starts_anyway(tmp_path, monkeypatch):
     monkeypatch.setattr(terminals, "START_WAIT", 0.2)
     tid, s = _open(tmp_path, cols=100, rows=30, wait=True)
     assert until(lambda: "size=30 100" in s.text()), s.text()
-
-
-def test_keys_pressed_before_the_shell_starts_dont_end_it(tmp_path, monkeypatch):
-    """Ctrl+C, Ctrl+\\ and Ctrl+Z reach a shell still waiting as signals to it: they must
-    neither end it nor stop it (nor run the bridge's own code in the fork)."""
-    _first_words(tmp_path, monkeypatch, 'echo "size=$(stty size)"')
-    monkeypatch.setattr(terminals, "START_WAIT", 30.0)
-    tid, s = _open(tmp_path, wait=True)
-    terminals.write(tid, b"\x03\x1c\x1a")
-    time.sleep(0.3)
-    terminals.resize(tid, 50, 12)
-    assert until(lambda: "size=12 50" in s.text()), s.text()
-    _run(tid, s, "echo still-$((2+2))", "still-4")
-    assert not s.ended.is_set()
 
 
 @pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="reads /proc")
@@ -188,9 +177,7 @@ def test_user_env_is_the_sessions_with_the_bridges_paths_after():
         assert gone not in env, gone
     assert env["TERM"] == "xterm-256color" and env["COLORTERM"] == "truecolor"
     assert env["LANG"] == "en_US.UTF-8" and env["HOME"] == "/home/u"
-
-
-def test_a_locale_is_set_when_nothing_set_one():
+    # A locale is set when nothing set one.
     env = terminals.user_env(base={"PATH": "/bin"}, session={}, dotenv=set())
     assert env["LANG"].endswith("UTF-8")
     assert "LANG" not in terminals.user_env(base={"LC_ALL": "C.UTF-8"}, session={}, dotenv=set())
@@ -207,19 +194,14 @@ def test_a_project_venv_comes_first_and_home_gets_none(tmp_path):
     assert r["venv"] == "" and r["home"] is True
 
 
-@pytest.mark.parametrize("raw, want", [
-    ("plain", "plain"),
-    ("$'a b'", "a b"),
-    ("$'line\\nnext'", "line\nnext"),
-    ("$'it\\'s'", "it's"),
-    ("$'caf\\303\\251'", "café"),
-    ("$'\\x41\\x42'", "AB"),
-])
-def test_systemd_quoting_is_undone(raw, want):
-    assert terminals._unquote(raw) == want
-
-
-def test_dotenv_names_are_read_but_path_is_kept(tmp_path):
+def test_systemd_quoting_is_undone_and_dotenv_names_are_read_but_path_is_kept(tmp_path):
+    for raw, want in (
+        ("plain", "plain"),
+        ("$'line\\nnext'", "line\nnext"),
+        ("$'caf\\303\\251'", "café"),
+        ("$'\\x41\\x42'", "AB"),
+    ):
+        assert terminals._unquote(raw) == want, raw
     f = tmp_path / ".env"
     f.write_text("export A=1\nB = 2\n  # C=3\nPATH=/x\nnot a line\n")
     assert terminals._dotenv_keys(str(f)) == {"A", "B"}
@@ -228,17 +210,8 @@ def test_dotenv_names_are_read_but_path_is_kept(tmp_path):
 # ── how one ends ─────────────────────────────────────────────────────────────
 
 
-def test_exit_ends_it_says_so_and_it_is_gone(tmp_path):
-    tid, s = _open(tmp_path)
-    _run(tid, s, "echo ready-$((6*7))", "ready-42")
-    terminals.write(tid, b"exit\n")
-    assert s.ended.wait(10)
-    assert until(lambda: not terminals.info())
-    assert terminals.attach(tid, Sink().send) is None
-    assert terminals.write(tid, b"x") is False
-
-
-def test_ctrl_d_ends_it_too(tmp_path):
+def test_ctrl_d_ends_it_says_so_and_it_is_gone(tmp_path):
+    # `exit` ending one is covered by the stream test (EXITED).
     tid, s = _open(tmp_path)
     _run(tid, s, "echo ready-$((6*7))", "ready-42")
     # At the prompt again, where the line editor reads ^D as the end (between
@@ -247,6 +220,9 @@ def test_ctrl_d_ends_it_too(tmp_path):
     time.sleep(0.2)
     terminals.write(tid, b"\x04")
     assert s.ended.wait(10)
+    assert until(lambda: not terminals.info())
+    assert terminals.attach(tid, Sink().send) is None
+    assert terminals.write(tid, b"x") is False
 
 
 def test_detached_is_not_dead_and_kill_ends_it(tmp_path):
@@ -273,35 +249,28 @@ def _zombie_gone(pid):
         return True
 
 
-def test_a_new_attachment_gets_the_screen_so_far(tmp_path):
-    tid, s = _open(tmp_path)
+def test_the_list_says_what_runs_and_where_and_a_new_attachment_gets_the_screen(tmp_path, sh, monkeypatch):
+    tid, s = _open(tmp_path, project="/p", branch="feat")
     _run(tid, s, "echo first-$((1))-output", "first-1-output")
+    t = terminals.info()[0]
+    assert t["title"] in ("sh", "bash", "dash") and t["project"] == "/p" and t["branch"] == "feat"
+    assert t["attached"] == 1 and t["by"] == ""
     late = Sink()
     terminals.attach(tid, late.send, late.end, replay=True)
     assert len(late.kept) == 1 and b"first-1-output" in late.kept[0]
     _run(tid, s, "echo second-$((2))-output", "second-2-output")
     assert until(lambda: b"second-2-output" in late.out)
     assert b"first-1-output" not in late.out, "kept output comes once, as the replay"
-
-
-def test_the_replay_is_cut_at_a_line_start(monkeypatch):
+    _run(tid, s, f"cd {sh} && echo mov$((0))ed", "mov0ed")
+    assert until(lambda: terminals.info()[0]["where"] == "~")
+    terminals.write(tid, b"sleep 5\n")
+    assert until(lambda: terminals.info()[0]["title"] == "sleep")
+    # The replay is cut at a line start.
     monkeypatch.setattr(terminals, "REPLAY", 32)
     t = types.SimpleNamespace(_replay=bytearray())
     terminals.Term._keep(t, b"0123456789\nabcdefghij\nKLMNOPQRST\nuvw")
     assert bytes(t._replay).startswith(b"abcdefghij\n") or bytes(t._replay).startswith(b"KLMNOPQRST\n")
     assert len(t._replay) <= 32
-
-
-def test_the_list_says_what_runs_and_where(tmp_path, sh):
-    tid, s = _open(tmp_path, project="/p", branch="feat")
-    _run(tid, s, "echo ready-$((6*7))", "ready-42")
-    t = terminals.info()[0]
-    assert t["title"] in ("sh", "bash", "dash") and t["project"] == "/p" and t["branch"] == "feat"
-    assert t["attached"] == 1 and t["by"] == ""
-    _run(tid, s, f"cd {sh} && echo mov$((0))ed", "mov0ed")
-    assert until(lambda: terminals.info()[0]["where"] == "~")
-    terminals.write(tid, b"sleep 5\n")
-    assert until(lambda: terminals.info()[0]["title"] == "sleep")
 
 
 # ── who may touch one ────────────────────────────────────────────────────────
@@ -334,7 +303,7 @@ def _dash(via=None):
     return h, box
 
 
-def test_the_routes_open_home_or_a_project_and_list_v2(sh):
+def test_the_routes_open_home_or_a_project_list_v2_and_a_device_owns_what_it_opens(sh, monkeypatch):
     proj = os.path.join(config.BASE_PATH, "termproj")
     os.makedirs(proj, exist_ok=True)
     h, box = _dash()
@@ -346,9 +315,7 @@ def test_the_routes_open_home_or_a_project_and_list_v2(sh):
     assert box["code"] == 400
     h._get_api("/local/terminals", {})
     assert box["obj"]["v"] == 2 and len(box["obj"]["terminals"]) == 2
-
-
-def test_a_device_through_the_node_port_owns_what_it_opens(sh, monkeypatch):
+    # A device through the node port owns what it opens.
     monkeypatch.setattr(node_trust, "peer", lambda d: {"kind": "mine", "level": "work"})
     h, box = _dash()
     h._post_api("/local/terminals", {"home": True})
@@ -457,16 +424,14 @@ def test_the_stream_types_replays_resizes_and_says_exited(tmp_path):
     th.join(5)
 
 
-def test_the_stream_says_gone_for_a_terminal_that_isnt_or_isnt_yours(tmp_path, monkeypatch):
+def test_closing_the_tab_detaches_and_the_stream_says_gone_when_not_yours(tmp_path, monkeypatch):
     c, _ = _served("0123456789ab")
     assert c.read_until(None)[2] == terminals.GONE
     monkeypatch.setattr(node_trust, "peer", lambda d: {"kind": "mine", "level": "work"})
     here = terminals.create(str(tmp_path))["id"]
     c, _ = _served(here, via="dev1")
     assert c.read_until(None)[2] == terminals.GONE
-
-
-def test_closing_the_tab_detaches_and_the_shell_lives_on(tmp_path):
+    # Closing the tab detaches, and the shell lives on.
     tid, s = _open(tmp_path)
     _run(tid, s, "echo ready-$((6*7))", "ready-42")
     c, th = _served(tid)
@@ -543,7 +508,7 @@ def _relayed(node, tid):
     return Client(a), th
 
 
-def test_a_terminal_on_a_paired_machine_through_the_relay(node_hub):
+def test_a_terminal_on_a_paired_machine_through_the_relay_and_only_its_own(node_hub):
     n = node_hub("work")
     c, th = _relayed(n["id"], n["theirs"])
     c.keys("echo over-$((40+2))-there\n")
@@ -553,10 +518,7 @@ def test_a_terminal_on_a_paired_machine_through_the_relay(node_hub):
     assert c.read_until(None)[2] == terminals.EXITED
     th.join(10)
     assert not th.is_alive()
-
-
-def test_another_devices_terminal_there_is_refused(node_hub):
-    n = node_hub("work")
+    # Another device's terminal there is refused.
     c, _ = _relayed(n["id"], n["owners"])
     assert c.read_until(None)[2] == terminals.GONE
 

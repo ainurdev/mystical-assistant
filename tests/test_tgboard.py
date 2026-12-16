@@ -55,8 +55,10 @@ def sent_data(calls):
     return json.loads([p for m, p in calls if m in ("sendWidget", "editMessageWidgetData")][-1]["chat_data"])
 
 
-def test_a_turn_start_sends_one_silent_widget_and_pins_it(tg):
-    turn("Fix login", out=12400)
+def test_a_turn_start_sends_one_silent_widget_in_the_shared_shape_and_pins_it(tg):
+    tgboard.look(NOW)
+    assert tg == [], "no board without a turn start"
+    sid, _ = turn("Fix login", started=NOW - 90, out=12400)
     tgboard.look(NOW)
     assert methods(tg) == ["sendWidget", "pinChatMessage"]
     p = tg[0][1]
@@ -69,19 +71,16 @@ def test_a_turn_start_sends_one_silent_widget_and_pins_it(tg):
     rec = tgboard.record()
     assert rec["board"] == {"chat": CHAT, "msg": 900, "at": int(NOW), "v": tgboard.PAGE_V}
     assert rec["cards"] == {}             # limit cards have their place from the start
+    assert sent_data(tg) == {"v": 1, "at": int(NOW), "rows": [
+        {"k": sid[:8], "c": "r", "t": "Fix login", "s": "Bash: ls", "a": int(NOW - 90), "n": "12.4k"}]}
+    for secret in (config.TOKEN, config.DASH_TOKEN, "mini.example"):   # the data holds nothing secret
+        assert secret not in p["chat_data"] and secret not in p["html"]
     tg.clear()
     tgboard.look(NOW + 5)
     assert tg == []
 
 
-def test_the_data_follows_the_shared_shape(tg):
-    sid, _ = turn("Fix login", started=NOW - 90, out=12400)
-    tgboard.look(NOW)
-    assert sent_data(tg) == {"v": 1, "at": int(NOW), "rows": [
-        {"k": sid[:8], "c": "r", "t": "Fix login", "s": "Bash: ls", "a": int(NOW - 90), "n": "12.4k"}]}
-
-
-def test_a_changed_step_sends_one_data_edit_and_nothing_else(tg):
+def test_a_changed_step_sends_one_data_edit_and_the_last_end_reads_nothing_running(tg):
     _, job = turn()
     tgboard.look(NOW)
     tg.clear()
@@ -89,6 +88,15 @@ def test_a_changed_step_sends_one_data_edit_and_nothing_else(tg):
     tgboard.look(NOW + 5)
     assert methods(tg) == ["editMessageWidgetData"]
     assert sent_data(tg)["rows"][0]["s"] == "Read: a.py" and sent_data(tg)["at"] == int(NOW + 5)
+    # The last turn ending reads nothing running.
+    tg.clear()
+    job.status = "done"
+    tgboard.look(NOW + 10)
+    assert methods(tg) == ["editMessageWidgetData", "editMessageCaption"]
+    assert sent_data(tg)["rows"] == [] and tg[1][1]["caption"] == "nothing running"
+    tg.clear()
+    tgboard.look(NOW + 130)               # nothing runs: no minute refresh
+    assert tg == []
 
 
 def test_an_unchanged_board_waits_for_the_minute_refresh(tg):
@@ -117,40 +125,19 @@ def test_caption_and_buttons_change_together_only_when_they_change(tg, monkeypat
     assert "moved.example" in tg[0][1]["reply_markup"]
 
 
-def test_the_last_turn_ending_reads_nothing_running(tg):
-    _, job = turn()
-    tgboard.look(NOW)
-    tg.clear()
-    job.status = "done"
-    tgboard.look(NOW + 5)
-    assert methods(tg) == ["editMessageWidgetData", "editMessageCaption"]
-    assert sent_data(tg)["rows"] == [] and tg[1][1]["caption"] == "nothing running"
-    tg.clear()
-    tgboard.look(NOW + 125)               # nothing runs: no minute refresh
-    assert tg == []
-
-
-def test_no_board_without_a_turn_start(tg):
-    tgboard.look(NOW)
-    assert tg == []
-
-
-@pytest.mark.parametrize("off", ["switch", "token", "chat"])
-def test_off_makes_no_widget_call(tg, monkeypatch, off):
-    if off == "switch":
-        monkeypatch.setattr(experimental, "enabled", lambda: False)
-    elif off == "token":
-        monkeypatch.setattr(config, "TOKEN", "")
-    else:
-        monkeypatch.setattr(config, "DASH_CHAT_ID", 0)
+def test_off_makes_no_widget_call_and_no_mini_app_address_means_no_buttons(tg, monkeypatch):
     turn()
-    tgboard.look(NOW)
-    assert tg == []
-
-
-def test_no_mini_app_address_means_no_buttons(tg, monkeypatch):
+    token, chat = config.TOKEN, config.DASH_CHAT_ID
+    for off in ("switch", "token", "chat"):
+        monkeypatch.setattr(experimental, "enabled", lambda: off != "switch")
+        monkeypatch.setattr(config, "TOKEN", "" if off == "token" else token)
+        monkeypatch.setattr(config, "DASH_CHAT_ID", 0 if off == "chat" else chat)
+        tgboard.look(NOW)
+        assert tg == [], off
+    monkeypatch.setattr(experimental, "enabled", lambda: True)
+    monkeypatch.setattr(config, "TOKEN", token)
+    monkeypatch.setattr(config, "DASH_CHAT_ID", chat)
     monkeypatch.setattr(state, "miniapp_url", None)
-    turn()
     tgboard.look(NOW)
     assert tg[0][1]["reply_markup"] is None
 
@@ -204,38 +191,22 @@ def test_the_data_fits_with_twelve_long_multibyte_titles(tg):
     assert "\\u" not in raw               # written without escaping non-ASCII
 
 
-def test_the_data_holds_nothing_secret(tg):
-    turn()
-    tgboard.look(NOW)
-    raw = [p for m, p in tg if m == "sendWidget"][0]
-    for secret in (config.TOKEN, config.DASH_TOKEN, "mini.example"):
-        assert secret not in raw["chat_data"] and secret not in raw["html"]
-
-
-def test_the_pin_line_for_the_boards_pin_is_deleted(tg):
+def test_the_pin_line_for_the_boards_pin_is_deleted_and_nothing_else(tg, monkeypatch):
     turn()
     tgboard.look(NOW)
     tg.clear()
     line = {"message_id": 901, "chat": {"id": CHAT}, "pinned_message": {"message_id": 900}}
     assert tgboard.pin_line(line) is True
     assert tg == [("deleteMessage", {"chat_id": CHAT, "message_id": 901})]
-
-
-def test_a_refused_delete_leaves_the_line_and_nothing_else_happens(tg, monkeypatch):
-    turn()
-    tgboard.look(NOW)
-    monkeypatch.setattr(telegram, "tg", lambda m, **p: tg.append((m, p)) and None)
-    assert tgboard.pin_line({"message_id": 901, "chat": {"id": CHAT}, "pinned_message": {"message_id": 900}})
-
-
-def test_other_messages_and_other_pins_pass_through(tg):
-    turn()
-    tgboard.look(NOW)
+    # Other messages and other pins pass through.
     tg.clear()
     assert not tgboard.pin_line({"message_id": 5, "chat": {"id": CHAT}, "text": "hi"})
     assert not tgboard.pin_line({"message_id": 6, "chat": {"id": CHAT}, "pinned_message": {"message_id": 3}})
     assert not tgboard.pin_line({"message_id": 7, "chat": {"id": 42}, "pinned_message": {"message_id": 900}})
     assert tg == []
+    # A refused delete leaves the line, and nothing else happens.
+    monkeypatch.setattr(telegram, "tg", lambda m, **p: tg.append((m, p)) and None)
+    assert tgboard.pin_line({"message_id": 902, "chat": {"id": CHAT}, "pinned_message": {"message_id": 900}})
 
 
 

@@ -90,7 +90,7 @@ def offer(sess, monkeypatch, chat=CHAT):
 
 # --- the sender ----------------------------------------------------------------
 
-def test_switch_off_the_plain_notice_is_todays_text(tg, monkeypatch):
+def test_switch_off_both_notices_are_todays_text_and_wait_rewrites_it(tg, monkeypatch):
     monkeypatch.setattr(experimental, "enabled", lambda: False)
     hit_limit(session())
     assert methods(tg) == ["sendMessage"]
@@ -98,19 +98,22 @@ def test_switch_off_the_plain_notice_is_todays_text(tg, monkeypatch):
     assert "usage limit hit" in p["text"] and "will auto-resume" in p["text"]
     assert p["disable_notification"] == "true"
     assert "Open Panel" in p["reply_markup"]
-
-
-def test_switch_off_the_choice_is_todays_text_with_switch_and_wait(tg, monkeypatch):
-    monkeypatch.setattr(experimental, "enabled", lambda: False)
-    offer(session(), monkeypatch)
+    # The choice: today's text, with Switch and Wait, and it rings.
+    tg.clear()
+    sess = session()
+    offer(sess, monkeypatch)
     assert methods(tg) == ["sendMessage"]
     p = tg[0][1]
     assert p["text"].startswith("⛔ Usage limit reached.")
     assert not p.get("disable_notification")             # the choice rings
     assert "fb:a:" in p["reply_markup"] and "fb:w:" in p["reply_markup"]
+    # Wait on today's text still rewrites the text.
+    tg.clear()
+    tap(f"fb:w:{sess['id']}", 701, widget=False)   # the plain notice above took 700
+    assert [p["text"] for m, p in tg if m == "editMessageText"] == ["⏳ Waiting for the usage limit to reset."]
 
 
-def test_switch_on_the_plain_notice_is_a_card_with_todays_caption_and_silence(tg):
+def test_switch_on_both_notices_are_cards_recorded_beside_the_board(tg, monkeypatch):
     sess = session()
     hit_limit(sess)
     assert methods(tg) == ["sendWidget"]
@@ -122,9 +125,10 @@ def test_switch_on_the_plain_notice_is_a_card_with_todays_caption_and_silence(tg
     assert d["t"] == "Fix login" and d["s"] == "w"
     assert d["a"] == int(limits.parked()[sess["id"]]["at"])
     assert "<script>" in p["html"]
-
-
-def test_switch_on_the_choice_is_a_card_that_rings_with_switch_and_wait(tg, monkeypatch):
+    card = tgboard.record()["cards"][sess["id"]]
+    assert (card["chat"], card["msg"], card["s"]) == (CHAT, 700, "w")
+    # The choice is a card that rings, with Switch and Wait.
+    tg.clear()
     offer(session(), monkeypatch)
     assert methods(tg) == ["sendWidget"]
     p = tg[0][1]
@@ -134,7 +138,11 @@ def test_switch_on_the_choice_is_a_card_that_rings_with_switch_and_wait(tg, monk
     assert json.loads(p["chat_data"])["s"] == "c"
 
 
-def test_a_group_gets_todays_text(tg):
+def test_a_group_gets_todays_text_even_as_the_owners_chat(tg, monkeypatch):
+    hit_limit(session(chat=-100123), chat=-100123)
+    assert methods(tg) == ["sendMessage"]
+    tg.clear()
+    monkeypatch.setattr(config, "DASH_CHAT_ID", -100123)
     hit_limit(session(chat=-100123), chat=-100123)
     assert methods(tg) == ["sendMessage"]
 
@@ -147,13 +155,6 @@ def test_a_refused_card_falls_back_to_todays_text(tg):
     assert tgboard.record()["cards"] == {}
 
 
-def test_the_card_is_recorded_beside_the_board(tg):
-    sess = session()
-    hit_limit(sess)
-    card = tgboard.record()["cards"][sess["id"]]
-    assert (card["chat"], card["msg"], card["s"]) == (CHAT, 700, "w")
-
-
 # --- the buttons ---------------------------------------------------------------
 
 def tap(data, msg_id, widget=True):
@@ -161,7 +162,7 @@ def tap(data, msg_id, widget=True):
     dispatch._fallback_callback({"id": "cb1", "message": msg}, CHAT, msg_id, data)
 
 
-def test_wait_on_a_card_writes_todays_line_to_the_caption(tg, monkeypatch):
+def test_wait_on_a_card_writes_todays_line_to_the_caption_once(tg, monkeypatch):
     sess = session()
     offer(sess, monkeypatch)
     tg.clear()
@@ -170,24 +171,25 @@ def test_wait_on_a_card_writes_todays_line_to_the_caption(tg, monkeypatch):
     assert [p["caption"] for p in edits] == ["⏳ Waiting for the usage limit to reset."]
     assert "editMessageText" not in methods(tg)
     assert limits.parked()[sess["id"]]["offer"] is None
-
-
-def test_wait_on_todays_text_still_rewrites_the_text(tg, monkeypatch):
-    monkeypatch.setattr(experimental, "enabled", lambda: False)
-    sess = session()
-    offer(sess, monkeypatch)
+    # The next look moves the card to waiting, and doesn't write the caption twice.
     tg.clear()
-    tap(f"fb:w:{sess['id']}", 700, widget=False)
-    assert [p["text"] for m, p in tg if m == "editMessageText"] == ["⏳ Waiting for the usage limit to reset."]
+    tgboard.look(NOW)
+    assert [d["s"] for d in card_edits(tg)] == ["w"]
+    assert "editMessageCaption" not in methods(tg)
 
 
-def test_switch_on_a_card_writes_todays_line_to_the_caption(tg, monkeypatch):
+def test_switch_on_a_card_writes_the_caption_and_a_refused_caption_keeps_the_buttons(tg, monkeypatch):
     sess = session()
     offer(sess, monkeypatch)
     monkeypatch.setattr(ladder, "take", lambda s, chat, rung: rung)
     tg.clear()
     tap(f"fb:a:{sess['id']}:2", 700)
     assert [p["caption"] for m, p in tg if m == "editMessageCaption"] == ["↪ Continuing on account 2."]
+    other = session()
+    offer(other, monkeypatch)
+    tg.refuse["editMessageCaption"] = "Too Many Requests: retry after 3"
+    tap(f"fb:w:{other['id']}", 701)
+    assert tgboard.record()["cards"][other["id"]]["k"] is True
 
 
 # --- the look ------------------------------------------------------------------
@@ -196,12 +198,18 @@ def card_edits(calls):
     return [json.loads(p["chat_data"]) for m, p in calls if m == "editMessageWidgetData" and p["message_id"] == 700]
 
 
-def test_a_look_with_nothing_changed_edits_nothing(tg):
-    hit_limit(session())
+def test_a_look_edits_nothing_until_the_resume_time_moves(tg):
+    sess = session()
+    hit_limit(sess)
     tg.clear()
     tgboard.look(NOW)
     tgboard.look(NOW + 5)
     assert card_edits(tg) == [] and "editMessageCaption" not in methods(tg)
+    later = RESET[0] + 1800
+    with limits._lock:
+        limits._pending[sess["id"]]["at"] = later
+    tgboard.look(NOW + 10)
+    assert [(d["s"], d["a"]) for d in card_edits(tg)] == [("w", int(later))]
 
 
 def test_a_choice_answered_elsewhere_becomes_waiting_without_switch_or_wait(tg, monkeypatch):
@@ -219,27 +227,6 @@ def test_a_choice_answered_elsewhere_becomes_waiting_without_switch_or_wait(tg, 
     assert tg == []
 
 
-def test_a_wait_tapped_on_the_card_is_not_written_twice(tg, monkeypatch):
-    sess = session()
-    offer(sess, monkeypatch)
-    tap(f"fb:w:{sess['id']}", 700)
-    tg.clear()
-    tgboard.look(NOW)
-    assert [d["s"] for d in card_edits(tg)] == ["w"]
-    assert "editMessageCaption" not in methods(tg)
-
-
-def test_a_moved_resume_time_moves_the_countdown(tg):
-    sess = session()
-    hit_limit(sess)
-    later = RESET[0] + 1800
-    with limits._lock:
-        limits._pending[sess["id"]]["at"] = later
-    tg.clear()
-    tgboard.look(NOW)
-    assert [(d["s"], d["a"]) for d in card_edits(tg)] == [("w", int(later))]
-
-
 def test_running_again_says_resumed_then_the_card_is_dropped(tg):
     sess = session()
     hit_limit(sess)
@@ -251,18 +238,6 @@ def test_running_again_says_resumed_then_the_card_is_dropped(tg):
     tgboard.look(NOW)
     d = card_edits(tg)
     assert [x["s"] for x in d] == ["r"] and d[0]["e"] == int(NOW)
-    assert tgboard.record()["cards"] == {}
-
-
-def test_no_longer_parked_and_not_running_says_so_on_the_second_look_then_the_card_is_dropped(tg):
-    sess = session()
-    hit_limit(sess)
-    limits.cancel(sess["id"])
-    tg.clear()
-    tgboard.look(NOW)
-    assert card_edits(tg) == [], "one look could fall between the park's end and its resumed turn's start"
-    tgboard.look(NOW + 5)
-    assert [d["s"] for d in card_edits(tg)] == ["g"]
     assert tgboard.record()["cards"] == {}
 
 
@@ -278,20 +253,6 @@ def test_a_resumed_turn_that_already_ended_still_says_resumed(tg):
     assert [d["s"] for d in card_edits(tg)] == ["r"]
 
 
-def test_a_refused_caption_keeps_the_buttons_on_record(tg, monkeypatch):
-    sess = session()
-    offer(sess, monkeypatch)
-    tg.refuse["editMessageCaption"] = "Too Many Requests: retry after 3"
-    tap(f"fb:w:{sess['id']}", 700)
-    assert tgboard.record()["cards"][sess["id"]]["k"] is True
-
-
-def test_a_group_that_is_the_owners_chat_still_gets_todays_text(tg, monkeypatch):
-    monkeypatch.setattr(config, "DASH_CHAT_ID", -100123)
-    hit_limit(session(chat=-100123), chat=-100123)
-    assert methods(tg) == ["sendMessage"]
-
-
 def test_a_resumed_choice_loses_its_buttons(tg, monkeypatch):
     sess = session()
     offer(sess, monkeypatch)
@@ -303,7 +264,7 @@ def test_a_resumed_choice_loses_its_buttons(tg, monkeypatch):
     assert len(cap) == 1 and "fb:" not in cap[0]["reply_markup"]
 
 
-def test_a_restart_keeps_the_link(tg):
+def test_after_a_restart_no_longer_parked_says_so_on_the_second_look_then_drops_the_card(tg):
     sess = session()
     hit_limit(sess)
     tgboard._seen.clear()
@@ -313,21 +274,13 @@ def test_a_restart_keeps_the_link(tg):
     assert card_edits(tg) == []
     limits.cancel(sess["id"])
     tgboard.look(NOW + 5)
+    assert card_edits(tg) == [], "one look could fall between the park's end and its resumed turn's start"
     tgboard.look(NOW + 10)
     assert [d["s"] for d in card_edits(tg)] == ["g"]
-
-
-def test_a_deleted_card_is_forgotten(tg):
-    sess = session()
-    hit_limit(sess)
-    limits.cancel(sess["id"])
-    tg.refuse["editMessageWidgetData"] = "Bad Request: message with widget to edit not found"
-    tgboard.look(NOW)
-    tgboard.look(NOW + 5)
     assert tgboard.record()["cards"] == {}
 
 
-def test_a_refused_card_edit_is_tried_again(tg):
+def test_a_refused_card_edit_is_tried_again_and_a_deleted_card_is_forgotten(tg):
     sess = session()
     hit_limit(sess)
     limits.cancel(sess["id"])
@@ -335,6 +288,18 @@ def test_a_refused_card_edit_is_tried_again(tg):
     tgboard.look(NOW)
     tgboard.look(NOW + 5)
     assert sess["id"] in tgboard.record()["cards"]
+    tg.refuse["editMessageWidgetData"] = "Bad Request: message with widget to edit not found"
+    tgboard.look(NOW + 10)
+    assert tgboard.record()["cards"] == {}
+
+
+def test_a_refused_card_edit_succeeds_when_tried_again(tg):
+    sess = session()
+    hit_limit(sess)
+    limits.cancel(sess["id"])
+    tg.refuse["editMessageWidgetData"] = "Internal Server Error"
+    tgboard.look(NOW)
+    tgboard.look(NOW + 5)
     del tg.refuse["editMessageWidgetData"]
     tg.clear()
     tgboard.look(NOW + 10)

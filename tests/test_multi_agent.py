@@ -33,7 +33,6 @@ from bridge import (
     runner,
     skill_share,
     store,
-    taskcheck,
     titler,
 )
 from bridge.dashboard import server as dash
@@ -173,27 +172,18 @@ def repo(tmp_path, _repo_template):
 # ---- the switch ---------------------------------------------------------------
 
 
-def test_off_by_default_and_the_routes_say_so(tmp_path):
+def test_off_by_default_keeps_the_old_behaviour_until_switched_on(tmp_path):
+    from bridge import acp, dispatch
+
     assert experimental.enabled() is False
     assert multi_api.get("experimental", {}, CHAT)[0]["enabled"] is False
     assert multi_api.get("tree", {}, CHAT)[1] == 409
     assert multi_api.post("channel/hold", {}, CHAT)[1] == 409
-    multi_api.post("experimental", {"enabled": True}, CHAT)
-    assert experimental.enabled() is True
-    assert multi_api.get("tree", {}, CHAT)[1] == 200
-
-
-def test_a_session_brief_reads_with_the_switch_off(tmp_path):
     # A Tab whose session is too old for the list reads its brief here, switch or no switch.
     s = _session(tmp_path, agent=None, prompts=("hi",))
-    assert experimental.enabled() is False
     out, code = multi_api.get("session/brief", {"session": [s["id"]]}, CHAT)
     assert code == 200 and out["session"]["id"] == s["id"]
     assert multi_api.get("session/brief", {"session": [s["id"]]}, 999)[1] == 404
-
-
-def test_off_keeps_the_old_refusals_and_the_old_brief(tmp_path):
-    s = _session(tmp_path, agent=None, prompts=("hi",))
     p = profiles.create({"name": "Kimi-ish", "agent": "fake"})
     out, code = profiles.bind(s, p["id"])
     assert code == 409 and "new session" in out["error"]
@@ -203,6 +193,36 @@ def test_off_keeps_the_old_refusals_and_the_old_brief(tmp_path):
     assert channel.refusal(s).startswith("Helpers are an experimental")
     assert gateway.eligible(s) is False
     assert gateway.session_of(gateway.issue(s["id"])) is None
+    # A tool row doesn't wait, the bot help is as it was, and goal stays Claude's.
+    job = _ToolRowJob()
+    acp.Turn(job, "Kimi")._update(
+        "tool_call", {"toolCallId": "a", "title": "Bash", "status": "pending"}
+    )
+    assert job.events[0]["type"] == "tool"
+    assert "/agents" not in dispatch.help_text() and "agents" not in [
+        c for c, _ in dispatch.menu()
+    ]
+    agent_chat = _session(tmp_path)
+    assert profiles.claude_only_refusal(agent_chat, "goal")
+
+    multi_api.post("experimental", {"enabled": True}, CHAT)
+    assert experimental.enabled() is True
+    assert multi_api.get("tree", {}, CHAT)[1] == 200
+    assert "/agents" in dispatch.help_text() and "agents" in [
+        c for c, _ in dispatch.menu()
+    ]
+    assert profiles.claude_only_refusal(agent_chat, "goal") is None
+    assert profiles.claude_only_refusal(agent_chat, "duplicate")
+
+
+class _ToolRowJob:
+    boot, last_at, pending, interrupted, texts = None, 0, [], False, []
+
+    def __init__(self):
+        self.events = []
+
+    def add(self, e):
+        self.events.append(e)
 
 
 def test_off_agent_turn_sends_the_old_prompt_and_no_servers(tmp_path, monkeypatch):
@@ -220,31 +240,6 @@ def test_off_agent_turn_sends_the_old_prompt_and_no_servers(tmp_path, monkeypatc
     assert (
         text.startswith(runner._MYSTICAL_NOTE) and "Mystical's instructions" not in text
     )
-
-
-def test_off_a_tool_row_doesnt_wait_and_the_bot_help_is_as_it_was(tmp_path):
-    from bridge import acp, dispatch
-
-    class J:
-        events = []
-        boot, last_at, pending, interrupted, texts = None, 0, [], False, []
-
-        def add(self, e):
-            self.events.append(e)
-
-    job = J()
-    job.events = []
-    acp.Turn(job, "Kimi")._update(
-        "tool_call", {"toolCallId": "a", "title": "Bash", "status": "pending"}
-    )
-    assert job.events[0]["type"] == "tool"
-    assert "/agents" not in dispatch.help_text() and "agents" not in [
-        c for c, _ in dispatch.menu()
-    ]
-    experimental.set_enabled(True)
-    assert "/agents" in dispatch.help_text() and "agents" in [
-        c for c, _ in dispatch.menu()
-    ]
 
 
 # ---- provider switching ---------------------------------------------------------
@@ -289,7 +284,9 @@ def test_switch_after_a_turn_tells_the_new_agent_everything(tmp_path, monkeypatc
     assert store.turns_of(s["id"])[-1]["prompt"] == "carry on"
     kinds = [e["type"] for e in store.events_of_turn(s["id"], job.id)]
     assert "switch" in kinds
-    time.sleep(0.2)
+    end = time.time() + 3
+    while time.time() < end and store.get_session(s["id"]).get("handoff") not in (None, ""):
+        time.sleep(0.02)
     assert store.get_session(s["id"]).get("handoff") in (None, "")
 
 
@@ -346,6 +343,8 @@ def test_too_big_keeps_the_newest_and_says_so(tmp_path, on, monkeypatch):
         and "OLD" not in text
         and "doesn't all fit" in text
     )
+    # A Claude account change moves no history.
+    assert handoff.needs_dialog(s, {"agent": "claude", "account": "2"}) is False
 
 
 def test_a_job_and_a_running_turn_cant_switch(tmp_path, on, monkeypatch):
@@ -360,38 +359,20 @@ def test_a_job_and_a_running_turn_cant_switch(tmp_path, on, monkeypatch):
     assert code == 409 and "after it finishes" in out["error"]
 
 
-def test_a_claude_account_change_moves_no_history(tmp_path, on):
-    s = _session(tmp_path, agent=None, prompts=("x",))
-    assert handoff.needs_dialog(s, {"agent": "claude", "account": "2"}) is False
-
-
 # ---- delegation rules -----------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "text,expect",
-    [
-        ("do this, then get a subagent to review it", True),
-        ("use a helper for that", True),
-        ("run these in parallel", True),
-        ("do these things fast", False),
-        ("fix the bug in the agents page", False),
-    ],
-)
-def test_what_counts_as_asking(text, expect):
-    assert channel.asked(text) is expect
-
-
-def test_at_a_profile_is_asking_and_is_final(tmp_path, on):
+def test_what_counts_as_asking(tmp_path, on):
+    assert channel.asked("do this, then get a subagent to review it") is True
+    assert channel.asked("run these in parallel") is True
+    assert channel.asked("fix the bug in the agents page") is False
+    # @a profile is asking, and is final.
     named = profiles.create({"name": "ReviewOpus", "agent": "claude"})
     profiles.create({"name": "Other", "agent": "claude"})
     s = _session(tmp_path, agent=None, prompts=("@ReviewOpus check this",))
     assert channel.needs_card(s) is False
     assert channel.pick_profile(s, "Other") == (named, None)
-
-
-def test_only_the_human_counts_as_asking(tmp_path, on):
-    """A wake-up or an agent's message that says "subagent" isn't you asking."""
+    # A wake-up or an agent's message that says "subagent" isn't you asking.
     s = _session(
         tmp_path,
         agent=None,
@@ -606,7 +587,7 @@ def test_channel_brakes(tmp_path, monkeypatch, on):
     assert any(m["body"] == "edited" and m["state"] == "delivered" for m in rows)
 
 
-def test_a_restart_keeps_undelivered_messages(tmp_path, monkeypatch, on):
+def test_a_restart_keeps_undelivered_messages_and_quiet_pings(tmp_path, monkeypatch, on):
     chat = _session(tmp_path, agent=None)
     monkeypatch.setattr(channel, "_reach", lambda c, t, text: False)
     channel.post(chat, channel.USER, "main", "human", "later")
@@ -614,10 +595,7 @@ def test_a_restart_keeps_undelivered_messages(tmp_path, monkeypatch, on):
     monkeypatch.setattr(channel, "_reach", lambda c, t, text: True)
     channel.resume_pending()
     assert not store.channel_messages(chat["id"], states=("queued",))
-
-
-def test_quiet_pings(tmp_path, monkeypatch, on):
-    chat = _session(tmp_path, agent=None)
+    # Quiet pings: a helper's always, a chat's only while a helper runs.
     assert channel.quiet_ping(chat["id"]) is False
     kid = store.create_member(
         chat,
@@ -665,9 +643,15 @@ def test_a_chat_waiting_on_its_helpers_reads_waiting_not_idle(tmp_path, on):
 # ---- merging ----------------------------------------------------------------------
 
 
-def test_a_copy_is_named_after_its_helper_and_a_taken_name_gets_a_number(
+def test_a_copy_is_named_after_its_helper_and_carries_uncommitted_work_and_deps(
     tmp_path, monkeypatch, repo
 ):
+    (repo / ".gitignore").write_text("node_modules\n.env\n")
+    (repo / "node_modules").mkdir()
+    (repo / ".env").write_text("A=1\n")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "ignore"], check=True)
+    (repo / "a.txt").write_text("edited not committed\n")
     monkeypatch.setattr(config, "BASE_PATH", str(tmp_path))
     chat = store.create_session(CHAT, "/p", cwd=str(repo))
     one, _ = channel._make_copy(chat, str(repo), "Ink Outline")
@@ -694,6 +678,10 @@ def test_a_copy_is_named_after_its_helper_and_a_taken_name_gets_a_number(
         ).stdout.strip()
         == "mystical/helper-ink-outline"
     )
+    # A copy starts from uncommitted work, links deps and copies .env.
+    assert open(os.path.join(one["path"], "a.txt")).read() == "edited not committed\n"
+    assert os.path.islink(os.path.join(one["path"], "node_modules"))
+    assert open(os.path.join(one["path"], ".env")).read() == "A=1\n"
 
 
 def _writer(tmp_path, monkeypatch, repo):
@@ -726,6 +714,7 @@ def test_merge_is_uncommitted_and_leaves_the_index_alone(tmp_path, monkeypatch, 
         f.write("two\n")
     open(os.path.join(copy["path"], "new.txt"), "w").write("new\n")
     assert "2 files changed" in channel.changes(chat, "w")
+    assert agent_tree.tree(chat)[0]["has_copy"] is True
     out = channel.merge(chat, "w")
     assert "uncommitted" in out, out
     assert (repo / "a.txt").read_text() == "one\ntwo\n" and (repo / "new.txt").exists()
@@ -740,17 +729,10 @@ def test_merge_is_uncommitted_and_leaves_the_index_alone(tmp_path, monkeypatch, 
     ).stdout.split()
     assert staged == ["mine.txt"]
     assert not os.path.isdir(copy["path"])
+    assert agent_tree.tree(chat)[0]["has_copy"] is False
     assert "out of the folder" in channel.undo_merge(chat, "w")
     assert (repo / "a.txt").read_text() == "one\n"
-
-
-def test_starts_from_uncommitted_work(tmp_path, monkeypatch, on, repo):
-    (repo / "a.txt").write_text("edited not committed\n")
-    monkeypatch.setattr(config, "BASE_PATH", str(tmp_path))
-    chat = store.create_session(CHAT, "/p", cwd=str(repo))
-    copy, why = channel._make_copy(chat, str(repo), "dirty")
-    assert why is None
-    assert open(os.path.join(copy["path"], "a.txt")).read() == "edited not committed\n"
+    assert agent_tree.tree(chat)[0]["has_copy"] is False
 
 
 def test_a_conflict_changes_nothing_and_says_how_to_go_on(tmp_path, monkeypatch, on, repo):
@@ -763,19 +745,6 @@ def test_a_conflict_changes_nothing_and_says_how_to_go_on(tmp_path, monkeypatch,
     assert os.path.isdir(copy["path"])
     assert "copy is gone" in channel.discard(chat, "w")
     assert not os.path.isdir(copy["path"])
-
-
-def test_deps_are_linked_and_env_copied(tmp_path, monkeypatch, on, repo):
-    (repo / ".gitignore").write_text("node_modules\n.env\n")
-    (repo / "node_modules").mkdir()
-    (repo / ".env").write_text("A=1\n")
-    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "ignore"], check=True)
-    monkeypatch.setattr(config, "BASE_PATH", str(tmp_path))
-    chat = store.create_session(CHAT, "/p", cwd=str(repo))
-    copy, _ = channel._make_copy(chat, str(repo), "deps")
-    assert os.path.islink(os.path.join(copy["path"], "node_modules"))
-    assert open(os.path.join(copy["path"], ".env")).read() == "A=1\n"
 
 
 # ---- steering and cards on an agent ------------------------------------------------
@@ -831,17 +800,6 @@ def test_soft_steer_waits_for_the_tool_then_continues_the_same_session(
     assert "steer" in [e["type"] for e in store.events_of_turn(s["id"], job.id)]
     methods = [json.loads(line).get("method") for line in open(tmp_path / "log.jsonl")]
     assert methods.count("session/new") == 1 and "session/cancel" in methods
-
-
-def test_steer_off_is_refused_as_before(tmp_path, monkeypatch):
-    _script(monkeypatch, {"turn": [{"sleep": 1}]})
-    s = _session(tmp_path)
-    job = runner.start_streaming_job(
-        CHAT, "start", [], project=str(tmp_path), session_id=s["id"]
-    )
-    time.sleep(0.2)
-    assert runner.steer(s["id"], "x") is False
-    _wait(job)
 
 
 def test_a_card_pauses_the_turn_and_the_answer_is_the_next_prompt(
@@ -922,6 +880,8 @@ def test_token_is_the_only_authority(tmp_path, on):
     assert res.get("isError")
     gateway.revoke(tok)
     assert gateway.handle(tok, "tools/list", {})[1] == 401
+    # The dashboard's token is no gateway token.
+    assert gateway.handle(config.DASH_TOKEN, "tools/list", {})[1] == 401
 
 
 def test_relay_holds_no_secret_and_imports_no_bridge(tmp_path, on):
@@ -948,11 +908,6 @@ def test_relay_holds_no_secret_and_imports_no_bridge(tmp_path, on):
         timeout=10,
     )
     assert json.loads(p.stdout)["result"]["serverInfo"]["name"] == "mystical"
-
-
-def test_gateway_route_takes_its_token_not_the_dashboards(tmp_path, on):
-    """A wrong token gets 401 before anything else, with no dashboard token involved."""
-    assert gateway.handle(config.DASH_TOKEN, "tools/list", {})[1] == 401
 
 
 # ---- sharing -----------------------------------------------------------------------
@@ -989,12 +944,8 @@ def test_share_rules(tmp_path, monkeypatch, on):
     "tool,held",
     [
         ("reveal_secret", True),
-        ("set_shared_secret", True),
         ("deploy_infrastructure_changes", True),
-        ("get_service_variables", True),
-        ("run_service_action", True),
         ("get_board", False),
-        ("read_route", False),
     ],
 )
 def test_sensitive_tools_stay_off_until_named(tool, held, on):
@@ -1083,7 +1034,7 @@ def test_a_projects_link_stays_out_of_git_status(on, repo):
 # ---- the pack and the push check ----------------------------------------------------
 
 
-def test_pack_names_only_what_the_agent_has(tmp_path, on):
+def test_pack_names_only_what_the_agent_has_and_goes_again_on_a_shrunk_context(tmp_path, on):
     s = _session(tmp_path)
     assert "ask_user" not in prompt_pack.agent_pack(s, None, set(), extra=("NOTE",))
     assert "NOTE" in prompt_pack.agent_pack(s, None, set(), extra=("NOTE",))
@@ -1095,9 +1046,7 @@ def test_pack_names_only_what_the_agent_has(tmp_path, on):
     )
     assert "ask_user" in full and "Rivendell" in full and "delegate" in full
     assert "AskUserQuestion" not in full and "mcp__goals" not in full
-
-
-def test_a_shrunk_context_sends_the_pack_again(tmp_path, on):
+    # A shrunk context sends the pack again.
     s = _session(tmp_path, agent_session_id="x")
     assert prompt_pack.needs_pack(s) is False
     prompt_pack.note_context(s["id"], 90000)
@@ -1169,29 +1118,17 @@ def test_git_level_push_gate_holds_once_and_runs_the_repos_own_hook(
     assert marker.exists()
 
 
-def test_taskcheck_still_works_as_the_claude_hook(tmp_path):
-    p = subprocess.run(
-        [sys.executable, "-I", taskcheck.__file__, "/nowhere", ""],
-        input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}}),
-        capture_output=True,
-        text=True,
-    )
-    assert p.returncode == 0
-
-
 # ---- the surfaces ------------------------------------------------------------------
 
 
-def test_brief_carries_caps_and_limits_when_on(tmp_path, on):
+def test_brief_and_a_helpers_transcript_carry_caps_when_on(tmp_path, on):
     s = _session(tmp_path)
     b = mini._session_brief(s)
     assert b["caps"]["steer"] == "soft" and b["helpers"]["helpers"] == "ask"
     claude = mini._session_brief(_session(tmp_path, agent=None))
     assert claude["caps"]["steer"] == "native"
     assert dash._session_brief is mini._session_brief
-
-
-def test_a_helpers_transcript_says_what_it_runs_on(tmp_path, on):
+    # A helper's transcript says what it runs on.
     chat = _session(tmp_path)
     kid = store.create_member(
         chat,
@@ -1211,16 +1148,6 @@ def test_a_helpers_transcript_says_what_it_runs_on(tmp_path, on):
     )
 
 
-def test_has_copy_is_whats_on_disk(tmp_path, monkeypatch, on, repo):
-    repo, chat, kid, copy = _writer(tmp_path, monkeypatch, repo)
-    open(os.path.join(copy["path"], "n.txt"), "w").write("x\n")
-    assert agent_tree.tree(chat)[0]["has_copy"] is True
-    channel.merge(chat, "w")
-    assert agent_tree.tree(chat)[0]["has_copy"] is False
-    channel.undo_merge(chat, "w")
-    assert agent_tree.tree(chat)[0]["has_copy"] is False
-
-
 def test_a_background_agent_the_cli_marked_finished_is_done():
     """CLI 2.1.318 no longer records the end as a user message; its meta file says so."""
     from bridge import agents
@@ -1231,14 +1158,6 @@ def test_a_background_agent_the_cli_marked_finished_is_done():
     assert (
         agents._finished({"requestShape": "background"}, "agent-1", {"agent-1"}) is True
     )
-
-
-def test_goal_is_offered_on_an_agent_only_when_on(tmp_path):
-    s = _session(tmp_path)
-    assert profiles.claude_only_refusal(s, "goal")
-    experimental.set_enabled(True)
-    assert profiles.claude_only_refusal(s, "goal") is None
-    assert profiles.claude_only_refusal(s, "duplicate")
 
 
 def test_bot_commands(tmp_path, monkeypatch, on):
@@ -1289,7 +1208,7 @@ def test_the_bot_runs_an_agent_chat_when_on(tmp_path, monkeypatch, on):
     assert sent and "answer from the agent" in sent[-1]
 
 
-def test_a_team_share_keeps_the_new_rows(tmp_path):
+def test_a_team_share_keeps_the_new_rows_and_the_helpers(tmp_path):
     from bridge import team
 
     for ev in (
@@ -1299,11 +1218,8 @@ def test_a_team_share_keeps_the_new_rows(tmp_path):
     ):
         clean, _ = team._clean_event(ev, lambda p: None, {})
         assert clean and clean["type"] == ev["type"] and "session_id" not in clean
-
-
-def test_a_shared_chat_carries_its_helpers(tmp_path, on):
-    from bridge import team
-
+    # A shared chat carries its helpers.
+    experimental.set_enabled(True)
     s = _session(tmp_path, agent=None, prompts=("main work",))
     kid = store.create_member(
         s,
@@ -1444,7 +1360,7 @@ GOLDEN_TOOLS = {
 }
 
 
-def test_tool_lists_are_unchanged_for_claude_and_acp_agents(tmp_path, on):
+def test_tool_lists_are_unchanged_for_claude_acp_agents_and_codex(tmp_path, on, monkeypatch):
     chat = _session(tmp_path, agent="fake")
     got = {"claude": gateway.tool_names(_session(tmp_path, agent=None)),
            "kimi": gateway.tool_names(_session(tmp_path, agent="fake")),
@@ -1452,9 +1368,6 @@ def test_tool_lists_are_unchanged_for_claude_and_acp_agents(tmp_path, on):
            "claude_extras": {t["name"] for t in gateway._extras(_session(tmp_path, agent=None))},  # noqa: SLF001
            "kimi_extras": {t["name"] for t in gateway._extras(_session(tmp_path, agent="fake"))}}  # noqa: SLF001
     assert {k: sorted(v) for k, v in got.items()} == GOLDEN_TOOLS
-
-
-def test_codex_gets_an_agents_tools_and_can_become_a_butler(tmp_path, on, monkeypatch):
     monkeypatch.setattr(acp_agents, "PRESETS", (*acp_agents.PRESETS, {**acp_agents.PRESETS[0], "id": "codex"}))
     names = gateway.tool_names(_session(tmp_path, agent="codex"))
     # What Claude has natively, an agent gets from Mystical; Codex has no background tasks

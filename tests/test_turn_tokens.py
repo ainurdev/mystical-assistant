@@ -26,23 +26,17 @@ def _result(job, usage):
     runner._handle_event(job, {"type": "result", "result": "ok", "usage": usage})
 
 
-def test_a_message_split_into_blocks_counts_once():
+def test_a_message_split_into_blocks_counts_once_until_the_result_gives_the_exact_spend():
     job = runner.Job("tt1", 555)
     _block(job, "m1", _usage(2, 5, 24098, 11382), "thinking")
     _block(job, "m1", _usage(2, 5, 24098, 11382), "tool_use")
     _block(job, "m2", _usage(2, 3, 490, 35480))
     assert job.tokens == {"in": 4, "out": 8, "cache_w": 24588, "cache_r": 46862}
-
-
-def test_the_result_replaces_the_estimate_with_the_exact_spend():
-    job = runner.Job("tt2", 555)
-    _block(job, "m1", _usage(2, 5, 24098, 11382))
-    _block(job, "m2", _usage(2, 3, 490, 35480))
     _result(job, _usage(4, 230, 24588, 46862))
     assert job.tokens == {"in": 4, "out": 230, "cache_w": 24588, "cache_r": 46862}
 
 
-def test_a_woken_turns_results_add_up():
+def test_a_woken_turns_results_add_up_and_no_usage_stays_unknown():
     job = runner.Job("tt3", 555)
     _block(job, "m1", _usage(2, 1, 19020, 11384))
     _result(job, _usage(2, 160, 19020, 11384))
@@ -51,9 +45,6 @@ def test_a_woken_turns_results_add_up():
     assert job.tokens == {"in": 4, "out": 161, "cache_w": 24868, "cache_r": 41794}
     _result(job, _usage(2, 3, 5848, 30410))
     assert job.tokens == {"in": 4, "out": 163, "cache_w": 24868, "cache_r": 41794}
-
-
-def test_a_turn_that_never_reported_usage_stays_unknown():
     job = runner.Job("tt4", 555)
     _block(job, "m1", {})
     _result(job, None)

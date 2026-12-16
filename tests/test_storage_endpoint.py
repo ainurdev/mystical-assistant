@@ -12,23 +12,17 @@ def _handler():
     return h, box
 
 
-def test_get_storage_answers_the_scan(monkeypatch):
+def test_the_routes_answer_the_scan_pass_ticked_items_through_and_refuse_a_wrong_shape(monkeypatch):
     monkeypatch.setattr(storage, "scan", lambda: {"projects": [], "move_files": [], "bytes": 0})
     h, box = _handler()
     h._get_api("/local/storage", {})
     assert box["code"] == 200 and box["obj"] == {"projects": [], "move_files": [], "bytes": 0}
-
-
-def test_clear_passes_the_ticked_items_through(monkeypatch):
     got = {}
     monkeypatch.setattr(storage, "clear", lambda items, moves: got.update(items=items, moves=moves) or {"freed": 3, "errors": []})
     h, box = _handler()
     h._post_api("/local/storage/clear", {"clear": [{"project": "/a", "entries": ["x"]}], "move_files": ["/m"]})
     assert box["code"] == 200 and box["obj"] == {"freed": 3, "errors": []}
     assert got == {"items": [{"project": "/a", "entries": ["x"]}], "moves": ["/m"]}
-
-
-def test_clear_refuses_a_body_of_the_wrong_shape(monkeypatch):
     monkeypatch.setattr(storage, "clear", lambda *a: (_ for _ in ()).throw(AssertionError("called")))
     for body in ({"clear": "all"}, {"clear": ["/a"]}, {"clear": [], "move_files": "/m"}):
         h, box = _handler()

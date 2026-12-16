@@ -33,7 +33,7 @@ def _repo(tmp_path):
     return repo, web, git, log
 
 
-def test_a_claude_commit_checks_the_staged_web_app_only(tmp_path):
+def test_a_claude_commit_checks_the_staged_web_app_only_and_a_failing_check_blocks_only_it(tmp_path):
     repo, web, git, log = _repo(tmp_path)
     (web / "x.ts").write_text("staged\n")
     git("add", "-A")
@@ -45,9 +45,6 @@ def test_a_claude_commit_checks_the_staged_web_app_only(tmp_path):
     assert where.endswith("/bridge/dashboard/web") and not where.startswith(str(repo))
     assert seen == "staged"
 
-
-def test_a_failing_check_blocks_only_a_claude_commit_of_web_files(tmp_path):
-    repo, web, git, log = _repo(tmp_path)
     (web / "x.ts").write_text("broken\n")
     git("add", "-A")
     r = git("commit", "-qm", "c", CLAUDECODE="1", FAKE_NPM_RC="1")
@@ -56,12 +53,12 @@ def test_a_failing_check_blocks_only_a_claude_commit_of_web_files(tmp_path):
     (repo / "notes.md").write_text("n\n")
     git("add", "-A")
     assert git("commit", "-qm", "d", CLAUDECODE="1", FAKE_NPM_RC="1").returncode == 0   # no web file
-    assert len(log.read_text().splitlines()) == 1
+    assert len(log.read_text().splitlines()) == 2     # the staged check, then the failing one
 
 
 # --- commit-msg: a Claude Code commit message is one line of at most 72 characters ---
 
-def test_a_claude_commit_message_is_one_short_line(tmp_path):
+def test_a_claude_commit_message_is_one_short_line_unless_git_wrote_it(tmp_path):
     repo, web, git, log = _repo(tmp_path)
 
     def commit(message, **env):
@@ -76,9 +73,6 @@ def test_a_claude_commit_message_is_one_short_line(tmp_path):
     assert commit("é" * 72, CLAUDECODE="1").returncode == 0      # 72 characters in 144 bytes
     assert commit("y" * 90 + "\n\nand a body").returncode == 0    # not a Claude shell: the user's or the bridge's commit
 
-
-def test_a_message_git_wrote_itself_passes(tmp_path):
-    repo, web, git, log = _repo(tmp_path)
     side = "side/a-branch-name-long-enough-to-push-the-merge-subject-well-past-72-characters"
     git("checkout", "-qb", side)
     (repo / "a.md").write_text("a\n")
