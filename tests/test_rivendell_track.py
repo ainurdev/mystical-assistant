@@ -30,43 +30,11 @@ def _names():
     return {t["name"] for t in out["result"]["tools"]}
 
 
-def test_rivendell_tools_are_listed_only_where_they_can_work(monkeypatch):
+def test_rivendell_tools_are_listed_only_where_they_can_work_and_post_to_the_bridge(monkeypatch):
     monkeypatch.setattr(goal_mcp, "_rivendell_on", lambda: True)
     assert RV_TOOLS <= _names()
     monkeypatch.setattr(goal_mcp, "_rivendell_on", lambda: False)
     assert not RV_TOOLS & _names()
-
-
-@pytest.fixture
-def connected(monkeypatch):
-    """Rivendell installed with one enabled connection, the switch on, and the
-    tool server bound to an ordinary dashboard session."""
-    monkeypatch.setattr(integrations, "installed", lambda pid: pid == "rivendell")
-    monkeypatch.setattr(rivendell_instances, "instances", lambda: [{"id": "a", "enable": True}])
-    monkeypatch.setattr(aifeatures, "enabled", lambda key: key == "rvtrack")
-    s = store.create_session(555, "/app")
-    store.set_claude_session_id(s["id"], "csid-" + s["id"])
-    monkeypatch.setenv("MYSTICAL_CLAUDE_SESSION_ID", "csid-" + s["id"])
-    return s
-
-
-@pytest.mark.parametrize("missing", ["installed", "connection", "switch", "user session", "binding"])
-def test_rivendell_on_needs_install_connection_switch_and_a_user_session(connected, monkeypatch, missing):
-    assert goal_mcp._rivendell_on() is True                       # noqa: SLF001
-    if missing == "installed":
-        monkeypatch.setattr(integrations, "installed", lambda pid: False)
-    elif missing == "connection":
-        monkeypatch.setattr(rivendell_instances, "instances", lambda: [{"id": "a", "enable": False}])
-    elif missing == "switch":
-        monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
-    elif missing == "user session":
-        store.set_origin(connected["id"], "rivendell:a")
-    else:
-        monkeypatch.delenv("MYSTICAL_CLAUDE_SESSION_ID")
-    assert goal_mcp._rivendell_on() is False                      # noqa: SLF001
-
-
-def test_the_rivendell_tools_post_to_the_bridge(monkeypatch):
     seen = []
 
     class R:
@@ -88,6 +56,37 @@ def test_the_rivendell_tools_post_to_the_bridge(monkeypatch):
          {"action": "create", "title": "T", "claude_session_id": "csid-x"}, "tok"),
         ("http://127.0.0.1:1/local/rivendell/work",
          {"action": "list", "repo": "apex", "claude_session_id": "csid-x"}, "tok")]
+
+
+@pytest.fixture
+def connected(monkeypatch):
+    """Rivendell installed with one enabled connection, the switch on, and the
+    tool server bound to an ordinary dashboard session."""
+    monkeypatch.setattr(integrations, "installed", lambda pid: pid == "rivendell")
+    monkeypatch.setattr(rivendell_instances, "instances", lambda: [{"id": "a", "enable": True}])
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: key == "rvtrack")
+    s = store.create_session(555, "/app")
+    store.set_claude_session_id(s["id"], "csid-" + s["id"])
+    monkeypatch.setenv("MYSTICAL_CLAUDE_SESSION_ID", "csid-" + s["id"])
+    return s
+
+
+def test_rivendell_on_needs_install_connection_switch_and_a_user_session(connected, monkeypatch):
+    assert goal_mcp._rivendell_on() is True                       # noqa: SLF001
+    for missing in ("installed", "connection", "switch", "binding"):
+        with monkeypatch.context() as m:
+            if missing == "installed":
+                m.setattr(integrations, "installed", lambda pid: False)
+            elif missing == "connection":
+                m.setattr(rivendell_instances, "instances", lambda: [{"id": "a", "enable": False}])
+            elif missing == "switch":
+                m.setattr(aifeatures, "enabled", lambda key: False)
+            else:
+                m.delenv("MYSTICAL_CLAUDE_SESSION_ID")
+            assert goal_mcp._rivendell_on() is False, missing     # noqa: SLF001
+    assert goal_mcp._rivendell_on() is True                       # noqa: SLF001
+    store.set_origin(connected["id"], "rivendell:a")              # one of Rivendell's own runs
+    assert goal_mcp._rivendell_on() is False                      # noqa: SLF001
 
 
 # --- the runner's note -----------------------------------------------------------
@@ -115,48 +114,28 @@ def _appended(csid, **kw):
     return cmd[cmd.index("--append-system-prompt") + 1]
 
 
-def test_a_session_in_a_repo_on_a_board_gets_the_note(note):
-    assert runner._RIVENDELL_NOTE in _appended("c-1")
-
-
-def test_no_note_without_a_board(note):
-    note["on"] = False
-    assert runner._RIVENDELL_NOTE not in _appended("c-1")
-
-
-def test_no_note_for_rivendells_own_runs(note):
-    s = store.create_session(555, "/app", origin="rivendell:a")
-    store.set_claude_session_id(s["id"], "c-rv")
-    assert runner._RIVENDELL_NOTE not in _appended("c-rv")
-    assert note["calls"] == 0
-
-
-def test_no_note_while_the_switch_is_off(note):
-    note["switch"] = False
-    assert runner._RIVENDELL_NOTE not in _appended("c-1")
-    assert note["calls"] == 0
-
-
-def test_the_note_is_decided_once_per_session(note):
+def test_a_session_on_a_board_gets_the_note_decided_once_until_the_switch_goes_off(note):
     assert runner._RIVENDELL_NOTE in _appended("c-1")
     note["on"] = False                  # a board unlinked, or Rivendell down, mid-session
     assert runner._RIVENDELL_NOTE in _appended("c-1")
     assert note["calls"] == 1
     assert runner._RIVENDELL_NOTE not in _appended("c-2")
-
-
-def test_switching_off_mid_session_drops_the_note_next_turn(note):
-    assert runner._RIVENDELL_NOTE in _appended("c-1")
-    note["switch"] = False
+    note["on"] = True
+    note["switch"] = False              # switching off mid-session drops it next turn
     assert runner._RIVENDELL_NOTE not in _appended("c-1")
     note["switch"] = True
     assert runner._RIVENDELL_NOTE in _appended("c-1")
-    assert note["calls"] == 1
+    assert note["calls"] == 2
 
 
-def test_one_shots_and_bot_runs_never_get_the_note(note):
+def test_no_note_for_rivendells_own_runs_one_shots_bot_runs_or_with_the_switch_off(note):
+    s = store.create_session(555, "/app", origin="rivendell:a")
+    store.set_claude_session_id(s["id"], "c-rv")
+    assert runner._RIVENDELL_NOTE not in _appended("c-rv")
     assert runner._RIVENDELL_NOTE not in _appended("c-1", skip_pack=True)
     assert runner._RIVENDELL_NOTE not in _appended("c-1", interactive=False)
+    note["switch"] = False
+    assert runner._RIVENDELL_NOTE not in _appended("c-1")
     assert note["calls"] == 0
 
 
@@ -181,22 +160,17 @@ def _gated(cwd, csid):
     return {"hooks": hooks} if "PreToolUse" in hooks else None
 
 
-def test_a_session_with_the_note_gets_the_push_gate(note, checkout, monkeypatch):
+def test_the_push_gate_goes_with_the_note_and_a_task_card_answer_is_kept_for_the_branch(note, checkout, monkeypatch):
     monkeypatch.setattr(rivendell, "key_prefixes", lambda path: ["NRA"])
     hook = _gated(checkout, "c-g")["hooks"]["PreToolUse"][0]
     assert hook["matcher"] == "Bash"
     argv = shlex.split(hook["hooks"][0]["command"])
     assert argv[1:] == ["-I", os.path.join(runner._REPO_ROOT, "bridge", "taskcheck.py"),
                         taskcheck.repo_id(checkout), "NRA"]
-
-
-def test_no_push_gate_without_the_note_or_a_repo(note, checkout):
     assert _gated(tempfile.mkdtemp(), "c-g1") is None        # nothing to gate outside git
     note["on"] = False
     assert _gated(checkout, "c-g2") is None
 
-
-def test_a_task_card_answer_is_kept_for_the_branch(checkout):
     job = runner.Job("j-task", 555)
     job.cwd = checkout
     q = [{"header": "Task", "question": "Track it?", "options": [{"label": "Not a task"}]}]

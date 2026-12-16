@@ -7,7 +7,7 @@ import pytest
 from bridge import rivendell_video as rv
 
 
-def test_transcribe_runs_whisper_and_reads_its_json(tmp_path, monkeypatch):
+def test_transcribe_runs_whisper_and_reads_its_json_and_a_missing_tool_is_a_readable_error(tmp_path, monkeypatch):
     """whisper-cli writes <wav>.json; its offsets are the segments' milliseconds."""
     wav = str(tmp_path / "audio.wav")
     calls = []
@@ -32,38 +32,31 @@ def test_transcribe_runs_whisper_and_reads_its_json(tmp_path, monkeypatch):
     assert "-l" in cmd and cmd[cmd.index("-l") + 1] == "en"
     assert "-oj" in cmd and "-of" in cmd and cmd[cmd.index("-of") + 1] == wav
 
-
-def test_missing_tool_is_a_readable_error(tmp_path, monkeypatch):
-    def run(cmd, **kw):
+    def missing(cmd, **kw):
         raise FileNotFoundError(2, "No such file", cmd[0])
-    monkeypatch.setattr(rv.subprocess, "run", run)
+    monkeypatch.setattr(rv.subprocess, "run", missing)
     with pytest.raises(rv.VideoToolError, match="whisper-cli: command not found"):
         rv.transcribe(str(tmp_path / "a.wav"), "en")
     with pytest.raises(rv.VideoToolError, match="ffmpeg: command not found"):
         rv.extract_audio("in.mov", "out.wav")
 
 
-def test_tools_says_which_video_tools_are_found(monkeypatch, tmp_path):
+def test_tools_and_the_header_say_which_video_tools_this_machine_has(monkeypatch, tmp_path):
     model = tmp_path / "ggml.bin"
     model.write_bytes(b"x")
     monkeypatch.setattr(rv.config, "FFMPEG_BIN", "/bin/sh")               # any executable
     monkeypatch.setattr(rv.config, "WHISPER_BIN", str(tmp_path / "no-whisper"))
     monkeypatch.setattr(rv.config, "WHISPER_MODEL", str(model))
     assert rv.tools() == {"ffmpeg": True, "whisper": False, "model": True}
-
-
-def test_tools_header_names_the_tools_this_machine_has(monkeypatch):
-    """Rivendell sends a transcript only to a Mystical with all three (X-Mystical-Tools)."""
+    # Rivendell sends a transcript only to a Mystical with all three (X-Mystical-Tools).
     monkeypatch.setattr(rv, "tools", lambda: {"ffmpeg": True, "whisper": True, "model": True})
     assert rv.tools_header() == "X-Mystical-Tools: ffmpeg,whisper,whisper-model"
     monkeypatch.setattr(rv, "tools", lambda: {"ffmpeg": True, "whisper": False, "model": False})
     assert rv.tools_header() == "X-Mystical-Tools: ffmpeg"
     monkeypatch.setattr(rv, "tools", lambda: {"ffmpeg": False, "whisper": False, "model": False})
     assert rv.tools_header() == "X-Mystical-Tools: "     # has none, which is not the same as not saying
+    # No header when the check fails reads as an older Mystical on Rivendell's side: its jobs still come.
 
-
-def test_tools_header_says_nothing_when_the_check_fails(monkeypatch):
-    """No header reads as an older Mystical on Rivendell's side: its jobs still come."""
     def broken():
         raise OSError("no PATH")
     monkeypatch.setattr(rv, "tools", broken)
@@ -94,16 +87,13 @@ def test_pick_frames_reads_showinfo_moments_and_caps_the_count(tmp_path, monkeyp
     assert all(os.path.exists(f["path"]) for f in frames)
 
 
-def test_prompt_filling_and_rendering():
+def test_prompt_filling_rendering_and_the_result_with_or_without_claudes_json():
     segs = [{"startMs": 95000, "endMs": 97000, "text": "The Exact number."}]
     frames = [{"index": 1, "timeMs": 12000, "path": "/w/screens/1.jpg"}]
     assert rv.render_transcript(segs) == "1:35  The Exact number."
     assert rv.render_screens(frames) == "1. 0:12 — /w/screens/1.jpg"
     out = rv.fill_prompt("T:\n{{TRANSCRIPT}}\nS:\n{{SCREENS}}", rv.render_transcript(segs), rv.render_screens(frames))
     assert "{{" not in out and "1:35  The Exact number." in out
-
-
-def test_transcribe_result_merges_claude_json_or_leaves_summary_empty():
     segs = [{"startMs": 0, "endMs": 1, "text": "hi"}]
     frames = [{"index": 1, "timeMs": 0, "path": "/w/1.jpg"}, {"index": 2, "timeMs": 5000, "path": "/w/2.jpg"}]
     answer = "```json\n" + json.dumps({"summary": "A walkthrough.", "chapters": [{"timeMs": 0, "title": "Intro"}],

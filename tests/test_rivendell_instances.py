@@ -26,96 +26,42 @@ def _fresh_db(monkeypatch):
 
 # --- CRUD --------------------------------------------------------------------
 
-def test_add_lists_masked_and_keeps_token(monkeypatch):
+def test_add_lists_masked_keeps_token_and_removes(monkeypatch):
     _fresh_db(monkeypatch)
-    inst = ri.add_instance(name="production", api_url="http://localhost:3001",
-                           token="rvd_supersecret")
+    assert ri.instances() == []
+    assert not os.path.exists(ri._path()), "nothing to migrate -> no file written"
+    inst = ri.add_instance(name="production", api_url="localhost:3001/", token="rvd_supersecret")
     assert inst["name"] == "production"
-    assert inst["api_url"] == "http://localhost:3001"
+    assert inst["api_url"] == "http://localhost:3001", "scheme added, slash trimmed"
     assert inst["token"] == "…cret", "the panel only ever sees the last 4"
     assert inst["origin"] == "rivendell:production"
-
-    listed = ri.instances()
-    assert [i["name"] for i in listed] == ["production"]
-    assert "supersecret" not in json.dumps(listed), "the full token never leaves"
-    # The worker view keeps the real token.
-    assert ri.raw_instances()[0]["token"] == "rvd_supersecret"
-
-
-def test_url_is_normalised(monkeypatch):
-    _fresh_db(monkeypatch)
-    inst = ri.add_instance(name="p", api_url="localhost:3001/", token="t")
-    assert inst["api_url"] == "http://localhost:3001", "scheme added, slash trimmed"
-
-
-def test_defaults_filled(monkeypatch):
-    _fresh_db(monkeypatch)
-    inst = ri.add_instance(name="p", api_url="http://x", token="t")
     assert inst["model"] == "opus"
     assert inst["review_timeout"] == 3600 and inst["impl_timeout"] == 10800
     assert inst["enable"] is True
+    local = ri.add_instance(name="local", api_url="http://localhost:3001", token="t2")
+    listed = ri.instances()
+    assert {i["name"]: i["origin"] for i in listed} == {"production": "rivendell:production",
+                                                        "local": "rivendell:local"}
+    assert "supersecret" not in json.dumps(listed), "the full token never leaves"
+    # The worker view keeps the real token.
+    assert ri.raw_instances()[0]["token"] == "rvd_supersecret"
+    assert ri.remove_instance(local["id"]) is True
+    assert [i["name"] for i in ri.instances()] == ["production"]
+    assert ri.remove_instance(local["id"]) is False, "removing twice is a no-op"
 
 
-def test_add_rejects_missing_fields(monkeypatch):
+def test_add_and_update_reject_what_they_cannot_store(monkeypatch):
     _fresh_db(monkeypatch)
     for bad in (dict(name="", api_url="http://x", token="t"),
                 dict(name="p", api_url="", token="t"),
-                dict(name="p", api_url="http://x", token="")):
+                dict(name="p", api_url="http://x", token=""),
+                dict(name="p", api_url="http://x", token="t", review_timeout=5)):   # under the minimum
         try:
             ri.add_instance(**bad)
             raised = False
         except ri.RivendellError:
             raised = True
         assert raised, f"expected rejection for {bad}"
-
-
-def test_timeout_bounds(monkeypatch):
-    _fresh_db(monkeypatch)
-    try:
-        ri.add_instance(name="p", api_url="http://x", token="t", review_timeout=5)
-        raised = False
-    except ri.RivendellError:
-        raised = True
-    assert raised, "a review timeout under the minimum must be rejected"
-
-
-def test_update_keeps_token_when_blank(monkeypatch):
-    _fresh_db(monkeypatch)
-    a = ri.add_instance(name="p", api_url="http://x", token="rvd_original")
-    ri.update_instance(a["id"], name="renamed", api_url="http://y", token="")
-    raw = ri.raw_instances()[0]
-    assert raw["name"] == "renamed" and raw["api_url"] == "http://y"
-    assert raw["token"] == "rvd_original", "a blank token on edit keeps the old one"
-
-
-def test_update_replaces_token_when_given(monkeypatch):
-    _fresh_db(monkeypatch)
-    a = ri.add_instance(name="p", api_url="http://x", token="rvd_old")
-    ri.update_instance(a["id"], name="p", api_url="http://x", token="rvd_new")
-    assert ri.raw_instances()[0]["token"] == "rvd_new"
-
-
-def test_update_without_a_ws_url_keeps_the_stored_one(monkeypatch):
-    """Review focus 3: the panel's form lost its ws url field; REPLACE TOKEN must not wipe it."""
-    _fresh_db(monkeypatch)
-    a = ri.add_instance(name="p", api_url="http://x", token="rvd_original", ws_url="wss://x/agent")
-    ri.update_instance(a["id"], name="p", api_url="http://x", token="rvd_new")
-    assert ri.raw_instances()[0]["ws_url"] == "wss://x/agent"
-    ri.update_instance(a["id"], name="p", api_url="http://x", token="", ws_url="")
-    assert ri.raw_instances()[0]["ws_url"] == "", "an explicit empty value still clears it"
-
-
-def test_an_api_url_edit_without_a_ws_url_drops_the_stored_one(monkeypatch):
-    """The stored ws_url pointed at the old host: kept, the worker would keep dialing
-    it, and the form has no field to clear it. It is derived from the new URL instead."""
-    _fresh_db(monkeypatch)
-    a = ri.add_instance(name="p", api_url="http://old:3001", token="t", ws_url="ws://old:3001/agent")
-    ri.update_instance(a["id"], name="p", api_url="https://new.example", token="")
-    assert ri.raw_instances()[0]["ws_url"] == ""
-
-
-def test_update_unknown_raises(monkeypatch):
-    _fresh_db(monkeypatch)
     try:
         ri.update_instance("nope", name="p", api_url="http://x", token="t")
         raised = False
@@ -124,46 +70,42 @@ def test_update_unknown_raises(monkeypatch):
     assert raised
 
 
-def test_remove(monkeypatch):
+def test_update_keeps_or_replaces_the_token_and_ws_url(monkeypatch):
     _fresh_db(monkeypatch)
-    a = ri.add_instance(name="p", api_url="http://x", token="t")
-    assert ri.remove_instance(a["id"]) is True
-    assert ri.instances() == []
-    assert ri.remove_instance(a["id"]) is False, "removing twice is a no-op"
-
-
-def test_two_instances_are_independent(monkeypatch):
-    _fresh_db(monkeypatch)
-    ri.add_instance(name="production", api_url="http://prod", token="t1")
-    ri.add_instance(name="local", api_url="http://localhost:3001", token="t2")
-    got = {i["name"]: i for i in ri.instances()}
-    assert set(got) == {"production", "local"}
-    assert got["production"]["origin"] == "rivendell:production"
-    assert got["local"]["origin"] == "rivendell:local"
+    a = ri.add_instance(name="p", api_url="http://x", token="rvd_original", ws_url="wss://x/agent")
+    ri.update_instance(a["id"], name="renamed", api_url="http://x", token="")
+    raw = ri.raw_instances()[0]
+    assert raw["name"] == "renamed"
+    assert raw["token"] == "rvd_original", "a blank token on edit keeps the old one"
+    # Review focus 3: the panel's form lost its ws url field; REPLACE TOKEN must not wipe it.
+    ri.update_instance(a["id"], name="p", api_url="http://x", token="rvd_new")
+    assert ri.raw_instances()[0]["token"] == "rvd_new"
+    assert ri.raw_instances()[0]["ws_url"] == "wss://x/agent"
+    ri.update_instance(a["id"], name="p", api_url="http://x", token="", ws_url="")
+    assert ri.raw_instances()[0]["ws_url"] == "", "an explicit empty value still clears it"
+    # An api_url edit without a ws_url drops the stored one: it pointed at the old host,
+    # and the form has no field to clear it.
+    b = ri.add_instance(name="q", api_url="http://old:3001", token="t", ws_url="ws://old:3001/agent")
+    ri.update_instance(b["id"], name="q", api_url="https://new.example", token="")
+    raw = {i["id"]: i for i in ri.raw_instances()}[b["id"]]
+    assert raw["api_url"] == "https://new.example" and raw["ws_url"] == ""
 
 
 # --- device runs: Share this device and the device-run token ------------------
 
-def test_share_device_defaults_on_and_an_edit_can_switch_it_off(monkeypatch):
+def test_share_device_defaults_on_and_only_an_edit_that_says_so_switches_it(monkeypatch):
     _fresh_db(monkeypatch)
     a = ri.add_instance(name="p", api_url="http://x", token="t")
     assert a["share_device"] is True and ri.raw_instances()[0]["share_device"] is True
     ri.update_instance(a["id"], name="p", api_url="http://x", token="", share_device=False)
     assert ri.raw_instances()[0]["share_device"] is False
     assert ri.instances()[0]["share_device"] is False
-
-
-def test_an_edit_that_does_not_mention_share_device_leaves_it_alone(monkeypatch):
-    """The instance form never sends it; saving the form must not switch sharing back on."""
-    _fresh_db(monkeypatch)
-    a = ri.add_instance(name="p", api_url="http://x", token="t", share_device=False)
+    # The instance form never sends it; saving the form must not switch sharing back on.
     ri.update_instance(a["id"], name="renamed", api_url="http://x", token="")
     assert ri.raw_instances()[0]["share_device"] is False
     ri.update_instance(a["id"], name="renamed", api_url="http://x", token="", share_device=None)
     assert ri.raw_instances()[0]["share_device"] is False, "null is not an answer either"
-
-
-def test_an_instance_stored_before_device_runs_shares_by_default_on_the_default_account(monkeypatch):
+    # An instance stored before device runs shares by default, on the default account.
     d = _fresh_db(monkeypatch)
     with open(os.path.join(d, "rivendell_instances.json"), "w") as f:
         json.dump({"instances": {"old": {"id": "old", "name": "old", "enable": True,
@@ -272,8 +214,3 @@ def test_env_seeds_one_production_instance(monkeypatch):
     ri.remove_instance("production")
     assert ri.instances() == []
 
-
-def test_no_seed_without_env(monkeypatch):
-    _fresh_db(monkeypatch)
-    assert ri.instances() == []
-    assert not os.path.exists(ri._path()), "nothing to migrate -> no file written"

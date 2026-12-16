@@ -43,20 +43,17 @@ def _run(monkeypatch, w, claim, sessions=(), busy=()):
     return did
 
 
-def test_it_reports_the_session_a_run_starts_in(monkeypatch):
+def test_it_reports_the_session_a_run_starts_in_to_a_rivendell_that_asked(monkeypatch):
     did = _run(monkeypatch, _worker(), {"prompt": "Build it.", "fixRounds": 2})
     assert did["api"] == [("PUT", "/plugin/implementation-requests/r1/session",
                            {"sessionId": "s-new", "url": f"http://127.0.0.1:{config.DASH_PORT}/?s=s-new"})]
     assert "goldfish review" in did["starts"][0][0]
-
-
-def test_a_rivendell_that_did_not_say_agent_sessions_is_told_nothing(monkeypatch):
     did = _run(monkeypatch, _worker(features=()), {"prompt": "Build it.", "fixRounds": 2})
-    assert did["api"] == []
+    assert did["api"] == []                         # a Rivendell that did not say agent-sessions
     assert did["results"][0][0] is True
 
 
-def test_a_continuation_runs_on_in_the_session_it_names(monkeypatch):
+def test_a_continuation_runs_on_in_its_session_or_a_fresh_one_when_it_cannot(monkeypatch):
     did = _run(monkeypatch, _worker(), {"prompt": "Build the approved plan.", "resumeSessionId": "s-7", "fixRounds": 2},
                sessions={"s-7"})
     prompt, kw = did["starts"][0]
@@ -64,15 +61,11 @@ def test_a_continuation_runs_on_in_the_session_it_names(monkeypatch):
     assert "goldfish review" not in prompt          # the task was reviewed when the session began
     assert did["after"] == ["s-7"]                  # its pull request is watched as usual
     assert did["api"][0][2]["sessionId"] == "s-7"
-
-
-def test_a_session_this_machine_no_longer_has_starts_fresh(monkeypatch):
+    # A session this machine no longer has starts fresh.
     did = _run(monkeypatch, _worker(), {"prompt": "Build the approved plan.", "resumeSessionId": "gone", "fixRounds": 2})
     assert "session_id" not in did["starts"][0][1]
     assert "goldfish review" in did["starts"][0][0]
-
-
-def test_a_busy_session_falls_back_to_a_fresh_one(monkeypatch):
+    # A busy one falls back to a fresh one.
     did = _run(monkeypatch, _worker(), {"prompt": "Fix these.", "resumeSessionId": "s-7", "reviewRound": True,
                                         "fixRounds": 2}, sessions={"s-7"}, busy={"s-7"})
     assert [kw.get("session_id") for _, kw in did["starts"]] == ["s-7", None]

@@ -31,68 +31,52 @@ def test_the_note_names_its_folder_and_makes_it_git_ignored(tmp_path):
     assert "don't commit them" in text
 
 
-def test_a_trusted_run_is_told_to_take_screenshots_before_the_operators_note(monkeypatch, tmp_path):
-    w = rivendell.Worker(_INST)
-    w._notes["r1"] = "Mind the footer."
-    started = []
-    monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid:
-                        {"prompt": "Implement T26.", "repositoryFullName": "acme/app"})
-    monkeypatch.setattr(w, "_find_checkout", lambda slug: str(tmp_path))
-    monkeypatch.setattr(w, "_post_result", lambda *a: None)
-    monkeypatch.setattr(w, "_start_run", lambda prompt, *a, **k: started.append(prompt))
-    w._run_implementation("r1", "acme/app")
-    p = started[0]
-    assert p.index("goldfish") < p.index("Show the change") < p.index("Mind the footer.")
-
-
-def test_a_locked_run_is_not_told_to_take_screenshots(monkeypatch, tmp_path):
-    w = rivendell.Worker(_INST)
-    started = []
-    monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid:
-                        {"prompt": "Implement T26.", "repositoryFullName": "acme/app", "untrusted": True})
-    monkeypatch.setattr(w, "_find_checkout", lambda slug: str(tmp_path))
-    monkeypatch.setattr(w, "_post_result", lambda *a: None)
-    monkeypatch.setattr(w, "_start_run", lambda prompt, *a, **k: started.append(prompt))
-    w._run_implementation("r1", "acme/app")
-    assert "Show the change" not in started[0]
+def test_only_a_trusted_run_is_told_to_take_screenshots_before_the_operators_note(monkeypatch, tmp_path):
+    for untrusted in (False, True):
+        w = rivendell.Worker(_INST)
+        w._notes["r1"] = "Mind the footer."
+        started = []
+        monkeypatch.setattr(w, "_fetch_prompt", lambda kind_path, rid, u=untrusted:
+                            {"prompt": "Implement T26.", "repositoryFullName": "acme/app", "untrusted": u})
+        monkeypatch.setattr(w, "_find_checkout", lambda slug: str(tmp_path))
+        monkeypatch.setattr(w, "_post_result", lambda *a: None)
+        monkeypatch.setattr(w, "_start_run", lambda prompt, *a, **k: started.append(prompt))
+        w._run_implementation("r1", "acme/app")
+        p = started[0]
+        if untrusted:
+            assert "Show the change" not in p
+        else:
+            assert p.index("goldfish") < p.index("Show the change") < p.index("Mind the footer.")
 
 
 # --- reading the folder --------------------------------------------------------
 
-def test_collect_takes_images_sorted_and_names_what_it_leaves(tmp_path):
+def test_collect_takes_images_sorted_and_names_what_it_leaves(tmp_path, monkeypatch):
+    monkeypatch.setattr(rivendell_evidence, "MAX_BYTES", 1024 * 1024)        # read at call time: a 1 MB file will do
+    assert rivendell_evidence.collect(str(tmp_path), "nope") == ([], [])      # no folder: nothing
     d = _shots(tmp_path, cart__after__png=PNG, cart__before__png=PNG, demo__webm=b"x", notes__txt=b"x")
     (d / "big.png").write_bytes(b"0" * (rivendell_evidence.MAX_BYTES + 1))
     os.symlink("/etc/hosts", d / "link.png")
     shots, skipped = rivendell_evidence.collect(str(tmp_path), "r1")
     assert [(n, m) for n, _, m in shots] == [("cart.after.png", "image/png"), ("cart.before.png", "image/png")]
-    assert any(s.startswith("big.png: 11 MB") for s in skipped)
+    assert any(s.startswith("big.png: 2 MB") for s in skipped)
     assert any(s.startswith("demo.webm: a recording") for s in skipped)
     assert not any("link.png" in s or "notes.txt" in s for s in skipped)
 
 
-def test_collect_without_a_folder_is_empty(tmp_path):
-    assert rivendell_evidence.collect(str(tmp_path), "nope") == ([], [])
-
-
 # --- the Markdown --------------------------------------------------------------
 
-def test_a_before_and_after_make_one_row_and_a_lone_shot_stands_alone():
+def test_the_section_pairs_before_and_after_and_is_replaced_not_stacked():
     sec = rivendell_evidence.section([("empty-cart.before.png", "u1"), ("empty-cart.after.png", "u2"),
                                       ("new_badge.png", "u3")], ["demo.webm: a recording"])
     assert "| ![empty cart, before](u1) | ![empty cart, after](u2) |" in sec
     assert "**new badge**\n\n![new badge](u3)" in sec
     assert "Not attached: demo.webm: a recording." in sec
-
-
-def test_the_pr_section_is_replaced_not_stacked():
     body = rivendell_evidence.with_section("Did the thing.", "A")
     assert body.startswith("Did the thing.\n\n" + rivendell_evidence.OPEN)
     again = rivendell_evidence.with_section(body, "B")
     assert again.count(rivendell_evidence.OPEN) == 1 and "\nB\n" in again and "\nA\n" not in again
     assert again.startswith("Did the thing.")
-
-
-def test_a_mark_quoted_in_the_text_is_not_the_section():
     # Found on PR #26: its description named the mark in prose ("between `<!-- mystical:evidence -->`
     # marks"), and a second run replaced everything from there to the section's end.
     body = rivendell_evidence.with_section(
@@ -117,13 +101,6 @@ def test_update_pr_edits_the_body_through_gh(monkeypatch):
     assert written[0].startswith("Summary\n\n" + rivendell_evidence.OPEN + "\nSEC\n")
 
 
-def test_multipart_carries_the_file():
-    body, ctype = rivendell_evidence.multipart("file", 'a"b.png', PNG, "image/png")
-    boundary = ctype.split("boundary=")[1]
-    assert body.startswith(f"--{boundary}\r\n".encode()) and body.endswith(f"--{boundary}--\r\n".encode())
-    assert b'name="file"; filename="ab.png"' in body and PNG in body
-
-
 # --- the worker ----------------------------------------------------------------
 
 def _evidence_worker(monkeypatch, tmp_path, comment_fails=False):
@@ -144,8 +121,10 @@ def _evidence_worker(monkeypatch, tmp_path, comment_fails=False):
 
 
 def test_the_worker_puts_the_shots_on_the_pr_and_the_task(monkeypatch, tmp_path):
-    _shots(tmp_path, cart__before__png=PNG, cart__after__png=PNG)
     w, sid, calls, uploads, prs = _evidence_worker(monkeypatch, tmp_path)
+    assert w._attach_evidence(sid, str(tmp_path), "r1", "Done.", "acme/app") == "Done."   # no shots: nothing
+    assert calls == uploads == prs == []
+    _shots(tmp_path, cart__before__png=PNG, cart__after__png=PNG)
     text = "Done. https://github.com/acme/app/pull/7"
     assert w._attach_evidence(sid, str(tmp_path), "r1", text, "acme/app") == text
     assert uploads == ["/task-management/projects/b1/images"] * 2
@@ -153,21 +132,11 @@ def test_the_worker_puts_the_shots_on_the_pr_and_the_task(monkeypatch, tmp_path)
     assert calls[-1] == ("/task-management/tasks/t1/comments", {"body": prs[0][1]})
 
 
-def test_a_failed_comment_puts_the_shots_in_the_result(monkeypatch, tmp_path):
+def test_a_failed_comment_or_upload_never_fails_the_job(monkeypatch, tmp_path):
     _shots(tmp_path, cart__after__png=PNG)
     w, sid, _, _, _ = _evidence_worker(monkeypatch, tmp_path, comment_fails=True)
     out = w._attach_evidence(sid, str(tmp_path), "r1", "Done.", "acme/app")
-    assert out.startswith("Done.\n\n### Screenshots") and "https://rv/i/1" in out
-
-
-def test_no_shots_touch_nothing(monkeypatch, tmp_path):
-    w, sid, calls, uploads, prs = _evidence_worker(monkeypatch, tmp_path)
-    assert w._attach_evidence(sid, str(tmp_path), "r1", "Done.", "acme/app") == "Done."
-    assert calls == uploads == prs == []
-
-
-def test_a_failed_upload_never_fails_the_job(monkeypatch, tmp_path):
-    _shots(tmp_path, cart__after__png=PNG)
+    assert out.startswith("Done.\n\n### Screenshots") and "https://rv/i/1" in out     # the shots go in the result
     w, sid, _, _, prs = _evidence_worker(monkeypatch, tmp_path)
 
     def boom(*a):
@@ -178,6 +147,10 @@ def test_a_failed_upload_never_fails_the_job(monkeypatch, tmp_path):
 
 
 def test_api_upload_posts_multipart_with_the_token(monkeypatch):
+    body, ctype = rivendell_evidence.multipart("file", 'a"b.png', PNG, "image/png")
+    boundary = ctype.split("boundary=")[1]
+    assert body.startswith(f"--{boundary}\r\n".encode()) and body.endswith(f"--{boundary}--\r\n".encode())
+    assert b'name="file"; filename="ab.png"' in body and PNG in body
     w = rivendell.Worker(_INST)
     seen = {}
 

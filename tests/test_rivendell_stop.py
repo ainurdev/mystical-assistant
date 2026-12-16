@@ -66,7 +66,7 @@ def test_the_frame_is_routed_to_the_stop(monkeypatch):
     assert got.wait(2) and seen == [("r1", "gone")]
 
 
-def test_a_running_implementation_is_interrupted_and_posts_failed(monkeypatch):
+def test_a_running_implementation_is_interrupted_once_and_posts_failed(monkeypatch):
     w = _worker()
     did = _run(monkeypatch, w, during_wait=lambda: w.stop_implementation("r1", "done"))
     assert did["job"].interrupts == 1
@@ -74,11 +74,9 @@ def test_a_running_implementation_is_interrupted_and_posts_failed(monkeypatch):
     assert did["results"] == [(False, "Stopped: the task is done.\n\nIts worktree /wt was removed.", {})]
     assert w._impls == {}
 
-
-def test_a_resent_stop_acts_once(monkeypatch):
     w = _worker()
 
-    def twice():
+    def twice():                                    # a resent stop acts once
         w.stop_implementation("r1", "gone")
         w.stop_implementation("r1", "gone")
 
@@ -87,14 +85,12 @@ def test_a_resent_stop_acts_once(monkeypatch):
     assert did["results"][0][1].startswith("Stopped: the task left the board.")
 
 
-def test_a_stop_during_the_claim_never_starts_a_run(monkeypatch):
+def test_a_stop_before_a_run_starts_never_starts_one_and_answers_failed(monkeypatch):
     w = _worker()
     did = _run(monkeypatch, w, during_claim=lambda: w.stop_implementation("r1", "done"))
     assert did["starts"] == []
     assert did["results"] == [(False, "Stopped: the task is done.", {})]
-
-
-def test_a_stop_for_a_run_not_here_answers_failed_and_drops_it_from_the_queue(monkeypatch):
+    # A run not here yet: answered FAILED and dropped from the queue.
     w, posted = _worker(), []
     w._pending["impl:r9"] = {"kind": "impl", "request_id": "r9"}
     monkeypatch.setattr(w, "_post_result", lambda kind, rid, ok, text, **kw: posted.append((kind, rid, ok, text)))
@@ -132,34 +128,19 @@ def _drop(monkeypatch, main, wt, running=False):
     return _worker()._drop_worktree(main, "s-1")
 
 
-def test_a_pushed_worktree_is_removed(tmp_path, monkeypatch):
-    main, wt = _repo(tmp_path)
-    note = _drop(monkeypatch, main, wt)
-    assert "was removed" in note and not wt.exists()
-
-
-def test_a_worktree_with_uncommitted_work_is_kept(tmp_path, monkeypatch):
-    main, wt = _repo(tmp_path)
-    (wt / "b.txt").write_text("b\n")
-    assert "unpushed work" in _drop(monkeypatch, main, wt) and wt.exists()
-
-
-def test_a_worktree_with_an_unpushed_commit_is_kept(tmp_path, monkeypatch):
-    main, wt = _repo(tmp_path)
-    for k, v in (("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false")):
-        _git(wt, "config", k, v)
-    (wt / "b.txt").write_text("b\n")
-    _git(wt, "add", "b.txt")
-    _git(wt, "commit", "-q", "-m", "b")
-    assert "unpushed work" in _drop(monkeypatch, main, wt) and wt.exists()
-
-
-def test_a_worktree_another_run_is_in_is_kept(tmp_path, monkeypatch):
-    main, wt = _repo(tmp_path)
-    assert "another run" in _drop(monkeypatch, main, wt, running=True) and wt.exists()
-
-
-def test_a_run_in_the_main_checkout_has_no_worktree_to_remove(tmp_path, monkeypatch):
+def test_a_worktree_goes_only_once_nothing_in_it_is_unpushed_or_running(tmp_path, monkeypatch):
+    """One checkout walked through each case, last to first, so git builds it once."""
     main, wt = _repo(tmp_path)
     monkeypatch.setattr(store, "get_session", lambda sid: {"id": sid, "work_cwd": main})
-    assert _worker()._drop_worktree(main, "s-1") == ""
+    assert _worker()._drop_worktree(main, "s-1") == ""            # a run in the main checkout: no worktree
+    assert "another run" in _drop(monkeypatch, main, wt, running=True) and wt.exists()
+    (wt / "b.txt").write_text("b\n")
+    assert "unpushed work" in _drop(monkeypatch, main, wt) and wt.exists()      # uncommitted
+    for k, v in (("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false")):
+        _git(wt, "config", k, v)
+    _git(wt, "add", "b.txt")
+    _git(wt, "commit", "-q", "-m", "b")
+    assert "unpushed work" in _drop(monkeypatch, main, wt) and wt.exists()      # committed, not pushed
+    _git(wt, "push", "-q", "origin", "feat/x")
+    note = _drop(monkeypatch, main, wt)
+    assert "was removed" in note and not wt.exists()

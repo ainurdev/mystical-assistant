@@ -49,34 +49,22 @@ def repo(tmp_path, monkeypatch):
     return tmp_path.name, d
 
 
-def test_get_reads_the_branchs_checkout(repo):
+def test_get_reads_the_branchs_checkout_only_inside_the_workspace_and_with_the_switch_on(repo, monkeypatch):
     rel, d = repo
     r = dget(f"/local/rivendell/taskstate?project={rel}&branch=fix/login")
     assert r["code"] == 200 and r["obj"]["task"] == {"state": "none", "cwd": d}
-
-
-def test_get_draws_nothing_while_the_switch_is_off(repo, monkeypatch):
-    monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
-    assert dget(f"/local/rivendell/taskstate?project={repo[0]}&branch=fix/login")["obj"] == {"task": None}
-
-
-def test_get_rejects_a_project_outside_the_workspace(repo):
     assert dget("/local/rivendell/taskstate?project=../../etc&branch=x")["code"] == 400
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
+    assert dget(f"/local/rivendell/taskstate?project={rel}&branch=fix/login")["obj"] == {"task": None}
 
 
-def test_post_records_not_a_task_for_the_branch(repo):
+def test_post_records_only_a_skip_of_the_checked_out_branch(repo):
     rel, d = repo
+    for body, code in (({"branch": "fix/login", "state": "linked"}, 400),   # only NOT A TASK is the tab's to say
+                       ({"branch": "fix/other", "state": "skip"}, 409),     # not the branch checked out there
+                       ({"branch": "", "state": "skip"}, 409)):
+        assert dpost({"project": rel, **body})["code"] == code, body
+        assert taskcheck.read(d) == {}
     r = dpost({"project": rel, "branch": "fix/login", "state": "skip"})
     assert r["code"] == 200 and r["obj"]["task"]["cwd"] == d
     assert taskcheck.read(taskcheck.toplevel(d)) == {"fix/login": "skip"}
-
-
-@pytest.mark.parametrize("body,code", [
-    ({"branch": "fix/login", "state": "linked"}, 400),     # only NOT A TASK is the tab's to say
-    ({"branch": "fix/other", "state": "skip"}, 409),       # not the branch checked out there
-    ({"branch": "", "state": "skip"}, 409),
-])
-def test_post_refuses_anything_but_a_skip_of_the_checked_out_branch(repo, body, code):
-    rel, d = repo
-    assert dpost({"project": rel, **body})["code"] == code
-    assert taskcheck.read(d) == {}
