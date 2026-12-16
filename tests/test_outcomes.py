@@ -20,21 +20,25 @@ def _sig(**kw):
     return base
 
 
-def test_healthy_turn_has_no_outcome():
+def test_a_healthy_or_running_turn_has_no_outcome():
     assert outcomes.outcome(_turn(status="done"), _sig(has_text=True)) is None
-
-
-def test_running_turn_has_no_outcome():
     assert outcomes.outcome(_turn(status="running"), _sig()) is None
 
 
-def test_a_complete_result_that_still_says_error():
+def test_a_complete_result_that_still_says_error_is_delivered():
     """17 real turns. The answer is there; only the status is broken."""
     o = outcomes.outcome(_turn(elapsed=210, cost=6.23),
                          _sig(has_text=True, has_result=True, result_empty=False,
                               result_text="Here is the refactor, all tests pass."))
     assert o["code"] == "delivered"
     assert "re-sending" in o["detail"]
+    # a long answer that merely mentions an error is still delivered
+    answer = ("I looked into it. " * 40) + "the API Error you saw was a 529."
+    o = outcomes.outcome(_turn(), _sig(has_text=True, has_result=True, result_text=answer[:300]))
+    assert o["code"] == "delivered"
+    # RUN_TIMEOUT is a silence watchdog, so elapsed must never imply a timeout
+    o = outcomes.outcome(_turn(elapsed=99_999, cost=15.15), _sig(has_text=True, has_result=True))
+    assert o["code"] == "delivered"
 
 
 def test_a_failure_that_rode_the_result_string_is_not_delivered():
@@ -53,13 +57,6 @@ def test_a_failure_that_rode_the_result_string_is_not_delivered():
         assert o["detail"]
 
 
-def test_a_long_answer_that_merely_mentions_an_error_is_still_delivered():
-    answer = ("I looked into it. " * 40) + "the API Error you saw was a 529."
-    o = outcomes.outcome(_turn(), _sig(has_text=True, has_result=True,
-                                       result_text=answer[:300]))
-    assert o["code"] == "delivered"
-
-
 def test_no_result_and_no_message_is_the_orphan_flip():
     """52 real turns: claim_orphaned_turns flipped them at boot, silently."""
     o = outcomes.outcome(_turn(), _sig(has_text=True))
@@ -74,68 +71,31 @@ def test_both_timeout_strings_read_as_a_timeout():
         assert o["code"] == "timeout", msg
 
 
-def test_long_healthy_turn_is_not_a_timeout():
-    """RUN_TIMEOUT is a silence watchdog, so elapsed must never imply a timeout."""
-    o = outcomes.outcome(_turn(elapsed=99_999, cost=15.15),
-                         _sig(has_text=True, has_result=True))
-    assert o["code"] == "delivered"
-
-
-def test_restart_kill():
-    o = outcomes.outcome(_turn(elapsed=None, cost=None),
-                         _sig(errors=["claude exited -9"], has_text=True))
-    assert o["code"] == "restarted"
-
-
-def test_an_oom_kill_with_the_bridge_up_is_a_crash():
-    """The runner journals a -9 and finishes the turn itself when the bridge
-    stays up (the OOM killer, a `kill -9`): elapsed is set, nothing restarted."""
-    o = outcomes.outcome(_turn(), _sig(errors=["claude exited -9"], has_text=True))
-    assert o["code"] == "crashed"
-
-
-def test_a_restart_kill_left_for_recovery_reads_restarted():
-    """22 of 54 failures in 30 days ended "claude exited 143", the stop's SIGTERM.
-    With no elapsed the row is the boot-time orphan flip's: the restart's doing,
-    not a crash."""
-    o = outcomes.outcome(_turn(elapsed=None, cost=None),
-                         _sig(errors=["claude exited 143"], has_text=True))
-    assert o["code"] == "restarted"
-
-
-def test_the_same_exit_on_a_turn_the_runner_finished_is_a_crash():
-    """The runner finishes a SIGTERM death itself only when the bridge stayed up
-    through STOP_GRACE: someone killed claude, and CRASHED is the honest word."""
+def test_a_kill_reads_restarted_with_no_elapsed_and_crashed_once_the_runner_finished_it():
+    restart = dict(elapsed=None, cost=None)
+    # A -9 with the bridge up (the OOM killer, a `kill -9`): the runner journals it and
+    # finishes the turn itself, elapsed set, nothing restarted.
+    assert outcomes.outcome(_turn(**restart), _sig(errors=["claude exited -9"], has_text=True))["code"] == "restarted"
+    assert outcomes.outcome(_turn(), _sig(errors=["claude exited -9"], has_text=True))["code"] == "crashed"
+    # 22 of 54 failures in 30 days ended "claude exited 143", the stop's SIGTERM. With no
+    # elapsed the row is the boot-time orphan flip's: the restart's doing, not a crash. The
+    # runner finishes a SIGTERM death itself only when the bridge stayed up through
+    # STOP_GRACE: someone killed claude, and CRASHED is the honest word.
+    assert outcomes.outcome(_turn(**restart), _sig(errors=["claude exited 143"], has_text=True))["code"] == "restarted"
     o = outcomes.outcome(_turn(), _sig(errors=["claude exited 143"], has_text=True))
-    assert o["code"] == "crashed"
-    assert "143" in o["detail"]
-
-
-def test_a_known_cause_beats_the_restart_reading():
-    o = outcomes.outcome(_turn(elapsed=None, cost=None),
-                         _sig(errors=["Claude usage limit reached"]))
-    assert o["code"] == "limit"
-
-
-def test_a_bot_turn_cut_by_a_restart_reads_restarted():
-    """The bot's blocking path journals its failure as the result string and
-    leaves the turn running for boot recovery the same way."""
-    o = outcomes.outcome(_turn(elapsed=None, cost=None),
-                         _sig(has_result=True,
-                              result_text="❌ No output.\nclaude exited 143"))
+    assert o["code"] == "crashed" and "143" in o["detail"]
+    # a known cause beats the restart reading
+    assert outcomes.outcome(_turn(**restart), _sig(errors=["Claude usage limit reached"]))["code"] == "limit"
+    # The bot's blocking path journals its failure as the result string and leaves the
+    # turn running for boot recovery the same way.
+    o = outcomes.outcome(_turn(**restart), _sig(has_result=True, result_text="❌ No output.\nclaude exited 143"))
     assert o["code"] == "restarted"
 
 
-def test_missing_binary_reads_as_auth():
-    o = outcomes.outcome(_turn(), _sig(errors=["`claude` not found on PATH."]))
-    assert o["code"] == "auth"
-
-
-def test_usage_limit_and_server_error_use_the_limits_classifiers():
-    limit = outcomes.outcome(_turn(), _sig(errors=["Claude usage limit reached"]))
-    assert limit["code"] == "limit"
-    over = outcomes.outcome(_turn(), _sig(errors=["API Error: 529 overloaded_error"]))
-    assert over["code"] == "overloaded"
+def test_the_error_classifiers():
+    assert outcomes.outcome(_turn(), _sig(errors=["`claude` not found on PATH."]))["code"] == "auth"
+    assert outcomes.outcome(_turn(), _sig(errors=["Claude usage limit reached"]))["code"] == "limit"
+    assert outcomes.outcome(_turn(), _sig(errors=["API Error: 529 overloaded_error"]))["code"] == "overloaded"
 
 
 def test_an_unrecognised_error_event_still_shows_its_message():
@@ -158,22 +118,13 @@ def test_old_cli_rejected_by_the_api_reads_as_outdated_not_out_of_context():
     assert o["code"] == "outdated"
 
 
-def test_stopped_by_the_user_is_not_a_failure_to_explain():
-    o = outcomes.outcome(_turn(), _sig(stopped=True, has_text=True))
-    assert o["code"] == "stopped"
-
-
-def test_blank_result_after_real_talking():
-    """57 real turns: partial work, no answer."""
-    o = outcomes.outcome(_turn(elapsed=210, cost=6.23),
-                         _sig(has_text=True, has_result=True, result_empty=True))
+def test_stopped_empty_and_silent():
+    assert outcomes.outcome(_turn(), _sig(stopped=True, has_text=True))["code"] == "stopped"   # not a failure to explain
+    # 57 real turns: partial work, no answer.
+    o = outcomes.outcome(_turn(elapsed=210, cost=6.23), _sig(has_text=True, has_result=True, result_empty=True))
     assert o["code"] == "empty"
-
-
-def test_died_before_saying_anything():
-    """19 real turns: blank result, never spoke, nothing spent."""
-    o = outcomes.outcome(_turn(elapsed=0, cost=0),
-                         _sig(has_result=True, result_empty=True))
+    # 19 real turns: blank result, never spoke, nothing spent.
+    o = outcomes.outcome(_turn(elapsed=0, cost=0), _sig(has_result=True, result_empty=True))
     assert o["code"] == "silent"
 
 

@@ -1,4 +1,5 @@
 """Derived canvas cards: watermark caching, model-call guards, registry shape."""
+import datetime
 import os
 import sys
 
@@ -22,36 +23,23 @@ def test_facts_are_the_body_when_there_is_no_prompt(tmp_path, monkeypatch):
     _reg(monkeypatch)
     out = cards.render("t", {"id": "s1"})
     assert out["body"] == {"n": 1} and out["stale"] is False
+    assert cards.card("nope") is None                 # an unknown key
 
 
-def test_same_watermark_is_served_from_cache(tmp_path, monkeypatch):
+def test_a_watermark_caches_the_answer_until_it_moves_or_force(tmp_path, monkeypatch):
     monkeypatch.setattr(cards, "_cache_path", lambda: str(tmp_path / "cards.json"))
+    mark = {"w": "w1"}
+    _reg(monkeypatch, prompt="say {facts}", watermark=lambda ctx: mark["w"])
+    answers = iter(["first", "second", "third"])
     calls = []
-    _reg(monkeypatch, prompt="say {facts}")
-    monkeypatch.setattr(cards, "_one_shot", lambda *a, **k: calls.append(1) or "first")
+    monkeypatch.setattr(cards, "_one_shot", lambda *a, **k: calls.append(1) or next(answers))
     a = cards.render("t", {"id": "s1"})
     b = cards.render("t", {"id": "s1"})
     assert a["body"] == b["body"] == "first"
     assert len(calls) == 1, "a second render at the same watermark must not spend"
-
-
-def test_moved_watermark_recomputes(tmp_path, monkeypatch):
-    monkeypatch.setattr(cards, "_cache_path", lambda: str(tmp_path / "cards.json"))
-    marks = iter(["w1", "w2"])
-    _reg(monkeypatch, prompt="p", watermark=lambda ctx: next(marks))
-    answers = iter(["one", "two"])
-    monkeypatch.setattr(cards, "_one_shot", lambda *a, **k: next(answers))
-    assert cards.render("t", {"id": "s1"})["body"] == "one"
-    assert cards.render("t", {"id": "s1"})["body"] == "two"
-
-
-def test_force_ignores_the_watermark(tmp_path, monkeypatch):
-    monkeypatch.setattr(cards, "_cache_path", lambda: str(tmp_path / "cards.json"))
-    _reg(monkeypatch, prompt="p")
-    answers = iter(["one", "two"])
-    monkeypatch.setattr(cards, "_one_shot", lambda *a, **k: next(answers))
-    cards.render("t", {"id": "s1"})
-    assert cards.render("t", {"id": "s1"}, force=True)["body"] == "two"
+    mark["w"] = "w2"                                  # a moved watermark recomputes
+    assert cards.render("t", {"id": "s1"})["body"] == "second"
+    assert cards.render("t", {"id": "s1"}, force=True)["body"] == "third"   # force ignores it
 
 
 def test_a_failed_call_leaves_the_last_answer_standing(tmp_path, monkeypatch):
@@ -69,52 +57,30 @@ def test_a_failed_call_leaves_the_last_answer_standing(tmp_path, monkeypatch):
     assert out["body"] == "good" and out["stale"] is True
 
 
-def test_facts_raising_yields_an_error_body_not_an_exception(tmp_path, monkeypatch):
-    monkeypatch.setattr(cards, "_cache_path", lambda: str(tmp_path / "cards.json"))
+def test_nothing_a_card_reads_takes_it_down(tmp_path, monkeypatch, capsys):
+    p = tmp_path / "cards.json"
+    monkeypatch.setattr(cards, "_cache_path", lambda: str(p))
 
     def boom(ctx):
         raise OSError("no repo")
 
-    _reg(monkeypatch, facts=boom)
+    _reg(monkeypatch, facts=boom)                     # facts that raise: an error body, not an exception
     out = cards.render("t", {"id": "s1"})
     assert out["body"] is None and out["stale"] is True
-
-
-def test_a_corrupt_cache_file_does_not_take_the_card_down(tmp_path, monkeypatch):
-    p = tmp_path / "cards.json"
-    p.write_text("{not json")
-    monkeypatch.setattr(cards, "_cache_path", lambda: str(p))
+    p.write_text("{not json")                         # a corrupt cache file
     _reg(monkeypatch)
     assert cards.render("t", {"id": "s1"})["body"] == {"n": 1}
-
-
-def test_unknown_key_returns_none():
-    assert cards.card("nope") is None
-
-
-def test_non_json_serializable_facts_render_without_raising(tmp_path, monkeypatch):
-    """A card's facts may contain datetime or other non-JSON values; _save catches it."""
-    import datetime
-    monkeypatch.setattr(cards, "_cache_path", lambda: str(tmp_path / "cards.json"))
-    _reg(monkeypatch, facts=lambda ctx: {"last_at": datetime.datetime(2026, 8, 25)})
-    # render() must not raise, even though json.dump() would fail on datetime
+    # A card's facts may contain datetime or other non-JSON values; _save catches it.
+    _reg(monkeypatch, facts=lambda ctx: {"last_at": datetime.datetime(2026, 8, 25)}, watermark=lambda ctx: "w2")
     out = cards.render("t", {"id": "s1"})
-    assert out["body"] == {"last_at": datetime.datetime(2026, 8, 25)}
-    assert out["stale"] is False
-
-
-def test_watermark_failure_logs_and_still_renders(tmp_path, monkeypatch, capsys):
-    """A watermark that raises logs the error and renders from facts anyway."""
-    monkeypatch.setattr(cards, "_cache_path", lambda: str(tmp_path / "cards.json"))
+    assert out["body"] == {"last_at": datetime.datetime(2026, 8, 25)} and out["stale"] is False
 
     def watermark_boom(ctx):
         raise ValueError("no git repo")
 
-    _reg(monkeypatch, watermark=watermark_boom)
+    _reg(monkeypatch, watermark=watermark_boom)       # a watermark that raises logs and renders from facts
+    capsys.readouterr()
     out = cards.render("t", {"id": "s1"})
-    assert out["body"] == {"n": 1}
-    assert out["stale"] is False
-    # Verify the error was logged to stderr
-    captured = capsys.readouterr()
-    assert "[cards] t watermark failed:" in captured.err
-    assert "no git repo" in captured.err
+    assert out["body"] == {"n": 1} and out["stale"] is False
+    err = capsys.readouterr().err
+    assert "[cards] t watermark failed:" in err and "no git repo" in err

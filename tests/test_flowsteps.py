@@ -132,12 +132,13 @@ def test_a_build_with_its_grill_off_runs_in_its_branch(repo_session, monkeypatch
     assert seen["cwd"] == store.get_session(sid)["cwd"] != main and config
 
 
-def test_design_with_its_grill_off_starts_at_design(sess):  # noqa: F811
+def test_design_with_its_grill_off_starts_at_design_and_keeps_it_when_the_grill_comes_on(sess):  # noqa: F811
     _off("design", "grill")
     prompt = paths.start_flow(sess, "design", "guess", "a calmer header")
     assert prompt == f"/design-first a calmer header\n\n{paths.DESIGN_STEP}"
     assert _steps(sess)[0] == "design" and paths.get(sess)["path"] == "design-here"
-    assert paths.step_done(sess, "t1") == "build-here"                # Approve: the build follows
+    _off("design", "grill", on=True)                                  # switched on before the Approve
+    assert paths.step_done(sess, _turn(sess, prompt)) == "build-here"  # Approve: the design was this turn's step
 
 
 def test_design_with_its_build_off_ends_at_the_approved_design(sess, fake_queue):  # noqa: F811
@@ -176,20 +177,17 @@ def test_the_councils_review_off_is_passed_over_and_settled_when_merge_ends(sess
     assert paths.get(sess)["next"]["station"] == "review"
 
 
-def test_ponytail_off_marks_audit_alone_in_the_sheet(monkeypatch):
-    monkeypatch.setattr(aifeatures, "enabled", lambda key: key == "router")
-    marks = {(f["id"], s["step"]): s["ponytail_off"] for f in flowsettings.state()["flows"] for s in f["steps"]}
-    assert marks[("build", "audit")] is True and marks[("fix", "review")] is False
-    assert marks[("build", "review")] is False and marks[("build", "retro")] is False
-
-
-def test_get_flows_shows_a_switched_off_step(monkeypatch):
+def test_get_flows_shows_a_switched_off_step_and_marks_audit_alone_with_ponytail_off(monkeypatch):
     _off("build", "audit")
     b = next(f for f in flowsettings.state()["flows"] if f["id"] == "build")
     assert [(s["step"], s["on"], s["fixed"]) for s in b["steps"]] == [
         ("grill", True, False), ("build", True, True), ("review", True, False),
         ("retro", True, False), ("audit", False, False)]
     assert os.path.exists(flowsettings._file())                       # saved on the bridge
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: key == "router")
+    marks = {(f["id"], s["step"]): s["ponytail_off"] for f in flowsettings.state()["flows"] for s in f["steps"]}
+    assert marks[("build", "audit")] is True and marks[("fix", "review")] is False
+    assert marks[("build", "review")] is False and marks[("build", "retro")] is False
 
 
 def test_a_finished_flow_stays_finished_when_a_step_it_passed_comes_back(sess, fake_queue):  # noqa: F811
@@ -209,10 +207,3 @@ def test_a_flow_that_ends_at_its_merge_stays_finished(sess):  # noqa: F811
     _off("build", "retro", "audit", on=True)
     f = paths.get(sess)
     assert f["next"] is None and all(st[0] in f["done"] for st in f["stations"])
-
-
-def test_design_with_its_grill_off_keeps_its_design_step_when_the_grill_comes_on(sess):  # noqa: F811
-    _off("design", "grill")
-    prompt = paths.start_flow(sess, "design", "you", "a calmer header")
-    _off("design", "grill", on=True)                                  # switched on before the Approve
-    assert paths.step_done(sess, _turn(sess, prompt)) == "build-here"  # the design was this turn's step

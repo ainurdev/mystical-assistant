@@ -45,10 +45,8 @@ def test_transcript_carries_the_outcome_of_a_failed_turn():
     turn = store.transcript(sid)["turns"][0]
     assert turn["outcome"]["code"] == "delivered"
     assert turn["outcome"]["label"] and turn["outcome"]["detail"]
-
-
-def test_a_healthy_turn_carries_no_outcome_key():
-    """Absent, not null-with-a-label: the badge must not render on a green turn."""
+    # A healthy turn carries no outcome key. Absent, not null-with-a-label: the badge
+    # must not render on a green turn.
     _, sid = _session()
     store.start_turn(sid, "t-ok", "prompt", None)
     store.append_event(sid, "t-ok", {"type": "result", "result": "done"})
@@ -56,40 +54,27 @@ def test_a_healthy_turn_carries_no_outcome_key():
     assert "outcome" not in store.transcript(sid)["turns"][0]
 
 
-def test_the_orphan_flip_reads_as_interrupted_through_the_store():
-    """claim_orphaned_turns leaves no reason behind; the transcript supplies one."""
-    _, sid = _session()
+def test_the_orphan_flip_reads_through_the_store_and_skips_device_runs():
+    chat, sid = _session()
+    _, sid143 = _session()
+    # claim_orphaned_turns leaves no reason behind; the transcript supplies one.
     store.start_turn(sid, "t-orph", "prompt", None)
     store.append_event(sid, "t-orph", {"type": "text", "text": "half a thought"})
-    assert store.claim_orphaned_turns()          # running -> error, silently
-    turn = next(t for t in store.transcript(sid)["turns"] if t["id"] == "t-orph")
-    assert turn["outcome"]["code"] == "interrupted"
-
-
-def test_a_journaled_exit_on_a_turn_left_for_recovery_reads_restarted():
-    """The path the 22 took: the child's exit is journaled, finish_turn is skipped
-    while the bridge stops, and boot's claim_orphaned_turns flips the row without
-    an elapsed, which is the fact outcomes reads it by."""
-    _, sid = _session()
-    store.start_turn(sid, "t-orph-143", "prompt", None)
-    store.append_event(sid, "t-orph-143",
-                       {"type": "error", "message": "claude exited 143"})
-    assert store.claim_orphaned_turns()
-    turn = next(t for t in store.transcript(sid)["turns"] if t["id"] == "t-orph-143")
-    assert turn["elapsed"] is None
-    assert turn["outcome"]["code"] == "restarted"
-
-
-def test_claim_orphaned_turns_skips_device_runs():
-    """A teammate's device run outlives a restart (its helper runs on its own), so
-    boot neither flips its turn nor hands it to recovery to resume on this account."""
-    chat, sid = _session()
-    store.start_turn(sid, "t-mine-orph", "prompt", None)
+    # The path the 22 took: the child's exit is journaled, finish_turn is skipped while
+    # the bridge stops, and boot's claim_orphaned_turns flips the row without an
+    # elapsed, which is the fact outcomes reads it by.
+    store.start_turn(sid143, "t-orph-143", "prompt", None)
+    store.append_event(sid143, "t-orph-143", {"type": "error", "message": "claude exited 143"})
+    # A teammate's device run outlives a restart (its helper runs on its own), so boot
+    # neither flips its turn nor hands it to recovery to resume on this account.
     run = store.create_session(chat, "/", origin="device-run:prod")["id"]
     store.start_turn(run, run, "a teammate's ask", None)
-    claimed = {t["turn_id"] for t in store.claim_orphaned_turns()}
-    assert "t-mine-orph" in claimed and run not in claimed
-    assert [t["status"] for t in store.transcript(sid)["turns"]] == ["error"]
+    claimed = {t["turn_id"] for t in store.claim_orphaned_turns()}     # running -> error, silently
+    assert {"t-orph", "t-orph-143"} <= claimed and run not in claimed
+    turn = next(t for t in store.transcript(sid)["turns"] if t["id"] == "t-orph")
+    assert turn["status"] == "error" and turn["outcome"]["code"] == "interrupted"
+    turn = next(t for t in store.transcript(sid143)["turns"] if t["id"] == "t-orph-143")
+    assert turn["elapsed"] is None and turn["outcome"]["code"] == "restarted"
     assert [t["status"] for t in store.transcript(run)["turns"]] == ["running"]
     store.finish_turn(run, "error", None, None)
 
@@ -121,10 +106,7 @@ def test_week_failures_groups_by_code_in_the_report():
     assert "2 turns ended badly" not in body      # 3 failed, not 2
     assert "3 turns ended badly" in body
     assert "2× answer delivered" in body
-
-
-def test_a_clean_week_gets_no_failure_section():
-    chat, sid = _session()
+    chat, sid = _session()                        # a clean week gets no failure section
     store.start_turn(sid, "ok1", "prompt", None)
     store.finish_turn("ok1", "done", 0.1, 30)
     with closing(store._connect()) as c:

@@ -36,17 +36,13 @@ def _check(sessions, own, default):
         assert b["disabled_tools"] == (["mcp__own"] if b["id"] == own else default)
 
 
-def test_dashboard_list_reads_the_default_once(monkeypatch):
+def test_both_lists_read_the_default_once(monkeypatch):
     rel, own = _project_with_sessions()
     reads, default = _count_default_reads(monkeypatch)
     out = dash._sessions_payload(CHAT, rel)
     assert len(reads) == 1
     _check(out["sessions"], own, default)
-
-
-def test_miniapp_list_reads_the_default_once(monkeypatch):
-    rel, own = _project_with_sessions()
-    reads, default = _count_default_reads(monkeypatch)
+    reads.clear()
     h = mini.Handler.__new__(mini.Handler)
     box = {}
     h._json = lambda obj, code=200: box.update(obj=obj)

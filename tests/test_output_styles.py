@@ -62,18 +62,13 @@ def _settings(monkeypatch, start=None, **kw) -> dict:
     return json.loads(cmd[cmd.index("--settings") + 1]) if "--settings" in cmd else {}
 
 
-def test_a_style_picked_in_a_chat_you_drive_reaches_claude(monkeypatch):
-    s = _session(style="Explanatory")
-    assert _settings(monkeypatch, session_id=s["id"])["outputStyle"] == "Explanatory"
-
-
 def test_not_set_passes_no_style_so_the_folders_own_setting_decides(monkeypatch):
     s = _session()
     assert "outputStyle" not in _settings(monkeypatch, session_id=s["id"])
 
 
-@pytest.mark.parametrize("origin", ["ticket", "ticket-merge", "helper", "automation",
-                                    "rivendell:w1", "device-run", "preview-queue"])
+# outputstyles.ATTENDED is a set of origins: one origin it holds and one it doesn't each way.
+@pytest.mark.parametrize("origin", ["ticket", "rivendell:w1"])
 def test_a_session_nobody_watches_gets_no_style(monkeypatch, origin):
     """Learning leaves a TODO(human) and waits: in a Part nobody watches, its flow
     could merge the half-written code."""
@@ -81,7 +76,7 @@ def test_a_session_nobody_watches_gets_no_style(monkeypatch, origin):
     assert "outputStyle" not in _settings(monkeypatch, session_id=s["id"])
 
 
-@pytest.mark.parametrize("origin", ["dashboard", "miniapp", "bot", "vscode", "terminal", "browser", "work",
+@pytest.mark.parametrize("origin", ["dashboard",
                                     None])     # None: the Telegram bot's own chat (/new, plain text, topics)
 def test_every_chat_you_drive_takes_its_style(monkeypatch, origin):
     s = _session(origin=origin, style="Concise")

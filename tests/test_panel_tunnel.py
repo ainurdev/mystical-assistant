@@ -19,7 +19,7 @@ def _configure_named(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "TUNNEL_CREDENTIALS_FILE", str(cred))
 
 
-def test_panel_uses_named_tunnel_when_configured(monkeypatch, tmp_path):
+def test_panel_uses_named_tunnel_when_configured_and_falls_back_to_quick(monkeypatch, tmp_path):
     _configure_named(monkeypatch, tmp_path)
 
     def _no_quick(port):
@@ -31,11 +31,7 @@ def test_panel_uses_named_tunnel_when_configured(monkeypatch, tmp_path):
 
     _, url = tunnel.open_panel_tunnel(8787)
     assert url == "https://panel.example.com"
-
-
-def test_panel_falls_back_to_quick(monkeypatch, tmp_path):
-    """No named tunnel configured, or it fails to register -> quick tunnel, not nothing."""
-    _configure_named(monkeypatch, tmp_path)
+    # No named tunnel configured, or it fails to register -> quick tunnel, not nothing.
     monkeypatch.setattr(tunnel, "_spawn_named", lambda port: (None, "no-connection"))
     monkeypatch.setattr(tunnel, "open_quick_tunnel",
                         lambda port: (_FakeProc(), "https://demo.example-tunnel.com"))

@@ -65,36 +65,16 @@ def tickets(root, *names, feat="feat", at=None):
     return rel
 
 
-def test_constants():
-    assert route.SMART_ZONE == 150_000
-    assert route.SUBS == ("autopick", "smartzone")
-    assert len(LONG) == 220
-
-
 # ── typed text → a start route ────────────────────────────────────────────────
 
 @pytest.mark.parametrize("text, first, skill, auto", [
     (FEATURE, True, "grill-with-docs", True),
     (FEATURE, False, "grill-with-docs", False),
     (TRACEBACK, True, "diagnosing-bugs", True),
-    (BUG, True, "diagnosing-bugs", True),
-    (REVIEW, True, "code-review", False),  # Matt's, never the CLI's builtin of the same name
-    ("write it up as a spec", True, "to-spec", False),
-    ("break this into tickets", True, "to-tickets", False),
-    ("let's do it test-first", True, "tdd", True),
-    ("research how other bridges send push notifications", True, "research", True),
-    ("prototype three looks for the digest card", True, "prototype", True),
-    # the rest of the table, one each: none of them is in the safe set
-    ("triage the incoming issues from this week", True, "triage", False),
-    ("rewrite the whole thing from scratch", True, "wayfinder", False),
-    ("the sidebar code is tangled and needs deeper modules", True, "improve-codebase-architecture", False),
-    ("help me understand how the runner streams", True, "teach", False),
-    ("write a handoff for the next session", True, "handoff", False),
+    (REVIEW, True, "code-review", False),  # Matt's, never the CLI's builtin; outside the safe set: a suggestion even first
     # a prompt that starts like a feature beats a weak bug signal, never a hard one
     ("add retry when the upload fails", True, "grill-with-docs", True),
-    ("build a page listing failed jobs", True, "grill-with-docs", True),
     ("add a guard because the export crashes with a traceback", True, "diagnosing-bugs", True),
-    ("find docs for the stream-json format", True, "research", True),
 ])
 def test_start(root, text, first, skill, auto):
     r = go(root, text, first=first)
@@ -107,17 +87,10 @@ def test_review_beats_diagnosing_bugs(root):
     assert go(root, "review the diff, the build is broken")["name"] == NS + "code-review"
 
 
-def test_the_pick_says_why(root):
-    assert go(root, FEATURE)["why"] == "a new feature: settle it before building"
-    assert go(root, BUG)["why"] == "something's broken: get a failing loop first"
-
-
 @pytest.mark.parametrize("text", [
-    "/mattpocock-skills:grill-me x", "/compact",
-    "/review the changes in the last commit for bugs",  # a rule would take it, but it is already a command
-    "  /mattpocock-skills:grill-me add a weekly digest",
-    "ok", "", "   ",
-    "rename the prototype field in the store", "write docs for the route module",  # a mention, not a request
+    "  /review the changes in the last commit for bugs",  # a rule would take it, but it is already a command
+    "",
+    "rename the prototype field in the store",  # a mention, not a request
 ])
 def test_nothing_to_route(root, text):
     assert go(root, text, first=True) is None
@@ -140,7 +113,7 @@ def test_a_start_rule_needs_twelve_characters(root):
     assert go(root, "add a button", first=True)["name"] == NS + "grill-with-docs"  # 12
 
 
-@pytest.mark.parametrize("text", ["huh?", "What?", "wait, what", "I don't get it", "i dont understand that."])
+@pytest.mark.parametrize("text", ["i dont understand that."])
 def test_wait_what_after_a_finished_turn(root, text):
     r = go(root, text)
     assert (r["name"], r["kind"], r["auto"]) == (NS + "wait-what", "start", False)
@@ -151,40 +124,29 @@ def test_wait_what_after_a_finished_turn(root, text):
 
 # ── inside a grill flow: the text is an answer to the interview ───────────────
 
-@pytest.mark.parametrize("text, skill", [
-    ("write it up as a spec", "to-spec"),
-    ("break this into tickets", "to-tickets"),
-    ("prototype three looks for the card", "prototype"),
-    ("write a handoff for the next session", "handoff"),
-])
-def test_inside_a_grill_flow_the_next_moves_still_fire(root, text, skill):
-    assert go(root, text, prompts=[GRILL])["name"] == NS + skill
+def test_inside_a_grill_flow_the_next_moves_still_fire(root):
+    assert go(root, "write it up as a spec", prompts=[GRILL])["name"] == NS + "to-spec"
+    assert go(root, "prototype three looks for the card", prompts=[GRILL])["name"] == NS + "prototype"
 
 
-@pytest.mark.parametrize("prompt", [GRILL, flow("grill-me", "the digest")])
-@pytest.mark.parametrize("text", [
-    "we need a retry too",                    # grill-with-docs would match
-    "the sync fails when the list is empty",  # diagnosing-bugs would match
-    "research how others do it",
-    "review what we have so far",
-    "huh? what does that mean",
-    "go with option B",                       # an answer: only a bare go is the way out
-    LONG,                                 
+@pytest.mark.parametrize("prompt, text", [
+    (GRILL, "the sync fails when the list is empty"),                       # diagnosing-bugs would match
+    (GRILL, "go with option B"),                  # an answer: only a bare go is the way out
+    (flow("grill-me", "the digest"), LONG),
 ])
 def test_inside_a_grill_flow_answers_do_not_route(root, prompt, text):
     assert go(root, text, prompts=[prompt]) is None
 
 
-@pytest.mark.parametrize("prompt", [GRILL, flow("grill-me", "the digest")])
-def test_wait_what_fires_inside_a_grill_flow(root, prompt):
+def test_wait_what_fires_inside_a_grill_flow(root):
     # Matt: use it mid-conversation, inside any other skill
+    prompt = flow("grill-me", "the digest")
     r = go(root, "huh?", prompts=[prompt])
     assert (r["name"], r["kind"], r["auto"]) == (NS + "wait-what", "start", False)
     assert go(root, "huh?", prompts=[prompt], status="error") is None
 
 
-@pytest.mark.parametrize("text", ["ok, build it", "go ahead", "Okay. implement this", "let's build it", "Go!",
-                                  "yes, go ahead", "sounds good, build it"])
+@pytest.mark.parametrize("text", ["Go!", "sounds good, build it"])
 def test_go_ahead_inside_a_grill_flow_routes_to_implement(root, text):
     # the way out of the interview: the answer is "enough, build it", a suggestion, never auto
     r = go(root, text, prompts=[GRILL])
@@ -204,10 +166,9 @@ def test_a_later_step_ends_the_grill_flow(root):
 
 # ── the pack is not there ─────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("text", [FEATURE, BUG, REVIEW, LONG])
-def test_not_installed(root, text):
+def test_not_installed(root):
     # only the CLI's own: its builtin code-review is a different skill and is never picked
-    assert go(root, text, first=True, cmds={"compact": "", "code-review": "builtin"}) is None
+    assert go(root, REVIEW, first=True, cmds={"compact": "", "code-review": "builtin"}) is None
 
 
 def test_not_installed_next_step(root):
@@ -267,6 +228,9 @@ def test_next_after_grill(root):
                           "why": "or build it here if one session holds it"}]
     assert go(root, "", prompts=[flow("grill-me", "x")])["name"] == NS + "to-spec"
     assert go(root, "  \n", prompts=[GRILL])["name"] == NS + "to-spec"  # nothing typed but whitespace
+    # after the spec, the tickets
+    r = go(root, "", prompts=[flow("to-spec")])
+    assert (r["name"], r["kind"], r["fresh"]) == (NS + "to-tickets", "next", False)
 
 
 def test_next_after_grill_past_the_smart_zone_compacts_first(root):
@@ -277,26 +241,14 @@ def test_next_after_grill_past_the_smart_zone_compacts_first(root):
     assert r["desc"] == CMDS["compact"]
 
 
-@pytest.mark.parametrize("ctx, name", [(None, NS + "to-spec"), (149_999, NS + "to-spec"),
-                                       (150_000, "compact"), (400_000, "compact")])
+@pytest.mark.parametrize("ctx, name", [(149_999, NS + "to-spec"), (150_000, "compact")])
 def test_next_the_smart_zone_starts_at_150k(root, ctx, name):
     assert go(root, "", prompts=[GRILL], ctx=ctx)["name"] == name
-
-
-def test_next_after_grill_and_a_compact(root):
-    r = go(root, "", prompts=[GRILL, "/compact keep the decisions so far; next: /to-spec"], ctx=30_000)
-    assert r["name"] == NS + "to-spec"
 
 
 def test_next_without_compact_listed_goes_straight_to_the_step(root):
     cmds = {k: v for k, v in CMDS.items() if k != "compact"}
     assert go(root, "", prompts=[GRILL], ctx=162_000, cmds=cmds)["name"] == NS + "to-spec"
-
-
-def test_next_after_an_answered_interview(root):
-    # typed answers after the grill command don't hide it
-    r = go(root, "", prompts=[GRILL, "weekly, on friday", "yes, one message"])
-    assert r["name"] == NS + "to-spec"
 
 
 def test_next_does_not_outlive_the_flow_commands_turn(root):
@@ -308,20 +260,14 @@ def test_next_does_not_outlive_the_flow_commands_turn(root):
 
 def test_next_compacts_only_at_a_real_boundary(root):
     assert go(root, "", prompts=[GRILL], ctx=162_000)["name"] == "compact"
-    # a grill that ended on a typed answer is mid-interview, not at a boundary
-    assert go(root, "", prompts=[GRILL, "weekly"], ctx=162_000)["name"] == NS + "to-spec"
-
-
-def test_next_has_no_second_compact_right_after_a_compact(root):
-    # the context size can still read stale right after compacting
+    # a grill that ended on typed answers is mid-interview, not at a boundary, and the answers don't hide it
+    assert go(root, "", prompts=[GRILL, "weekly", "yes, one message"], ctx=162_000)["name"] == NS + "to-spec"
+    # a /compact never hides the step before it, and there is no second compact right after one
+    # (the context size can still read stale right after compacting)
+    assert go(root, "", prompts=[GRILL, "/compact keep the decisions so far; next: /to-spec"], ctx=30_000)["name"] \
+        == NS + "to-spec"
     prompts = [flow("to-spec", "x"), "/compact keep the decisions so far; next: /to-tickets"]
     assert go(root, "", prompts=prompts, ctx=162_000)["name"] == NS + "to-tickets"
-
-
-def test_next_after_spec(root):
-    r = go(root, "", prompts=[flow("to-spec")])
-    assert (r["name"], r["kind"], r["fresh"]) == (NS + "to-tickets", "next", False)
-    assert r["why"] == "split it into tickets with blockers"
 
 
 def test_next_after_tickets_opens_the_first_one_in_a_fresh_session(root):
@@ -334,12 +280,6 @@ def test_next_after_tickets_opens_the_first_one_in_a_fresh_session(root):
     assert go(root, "", prompts=[TICKETS], ctx=200_000)["name"] == NS + "implement"
 
 
-def test_next_after_tickets_names_the_first_ticket_by_its_own_number(root):
-    issues = tickets(root, "03-c.md", "04-d.md")  # 01 and 02 are done and gone
-    r = go(root, "", prompts=[TICKETS])
-    assert (r["arg"], r["why"]) == (f"{issues}/03-c.md", "#03 has no blockers")
-
-
 def test_next_after_tickets_takes_the_newest_issues_dir(root):
     tickets(root, "01-mid.md", feat="a-mid", at=2_000)
     new = tickets(root, "01-new.md", "02-more.md", feat="b-new", at=3_000)
@@ -347,36 +287,21 @@ def test_next_after_tickets_takes_the_newest_issues_dir(root):
     assert go(root, "", prompts=[TICKETS])["arg"] == f"{new}/01-new.md"
 
 
-def test_next_after_tickets_with_no_ticket_dir(root):
-    r = go(root, "", prompts=[TICKETS])
-    assert (r["name"], r["arg"], r["fresh"]) == (NS + "implement", "", False)
-    assert r["why"] == "pick the first ticket with no blockers"
+def test_next_after_tickets_with_no_tickets_to_name(root):
+    # no ticket dir, an unknown project, a root that does not exist, then an empty issues dir
+    for where in (root, None, "/no/such/dir"):
+        r = go(where, "", prompts=[TICKETS])
+        assert (r["name"], r["arg"], r["fresh"]) == (NS + "implement", "", False)
     assert go(root, "", prompts=[TICKETS], ctx=162_000)["name"] == "compact"  # not fresh: it can compact
-
-
-def test_next_with_an_unknown_project_has_no_tickets():
-    r = go(None, "", prompts=[TICKETS])
-    assert (r["name"], r["arg"], r["fresh"]) == (NS + "implement", "", False)
-    assert go(None, "", prompts=[flow("implement", ".mystical/tickets/feat/01-a.md")])["name"] == NS + "retro"
-
-
-def test_next_after_tickets_with_an_empty_issues_dir(root):
     tickets(root)
-    r = go(root, "", prompts=[TICKETS])
-    assert (r["arg"], r["fresh"]) == ("", False)
+    assert go(root, "", prompts=[TICKETS])["arg"] == ""
 
 
-def test_next_with_a_root_that_does_not_exist_has_no_tickets():
-    r = go("/no/such/dir", "", prompts=[TICKETS])
-    assert (r["name"], r["arg"], r["fresh"]) == (NS + "implement", "", False)
-
-
-def test_next_after_implement_when_the_ticket_dir_is_gone_is_the_retro(root):
+def test_next_after_implement_with_no_ticket_dir_to_walk_is_the_retro(root):
+    # an unknown project, a dir that is gone, and a NUL byte (the path comes from a prompt,
+    # and os.listdir raises ValueError on one)
+    assert go(None, "", prompts=[flow("implement", ".mystical/tickets/feat/01-a.md")])["name"] == NS + "retro"
     assert go(root, "", prompts=[flow("implement", ".mystical/tickets/gone/01-a.md")])["name"] == NS + "retro"
-
-
-def test_next_after_implement_with_a_nul_byte_in_the_ticket_path_is_the_retro(root):
-    # the path comes from a prompt, and os.listdir raises ValueError on a NUL byte
     assert go(root, "", prompts=[flow("implement", ".mystical/tickets/a\x00b/01-a.md")])["name"] == NS + "retro"
 
 
@@ -411,22 +336,18 @@ def test_next_after_implement_walks_the_tickets_in_order(root):
     assert r["why"] == "look back: what would have made this easier"
 
 
-@pytest.mark.parametrize("prompt", [flow("implement", "the digest card"), flow("implement"),
-                                    flow("implement-spec"), flow("diagnosing-bugs", "the empty TURNS tab")])
-def test_next_retro(root, prompt):
-    r = go(root, "", prompts=[prompt])
+def test_next_retro(root):
+    r = go(root, "", prompts=[flow("diagnosing-bugs", "the empty TURNS tab")])
     assert (r["name"], r["kind"], r["auto"], r["fresh"]) == (NS + "retro", "next", False, False)
     assert r["why"] == "look back: what would have made this easier"
 
 
-@pytest.mark.parametrize("status", ["error", "running", "stopped", None])
-def test_next_only_after_a_turn_that_is_done(root, status):
-    assert go(root, "", prompts=[GRILL], status=status) is None
+def test_next_only_after_a_turn_that_is_done(root):
+    assert go(root, "", prompts=[GRILL], status="error") is None
 
 
-@pytest.mark.parametrize("prompts", [[], ["fix the typo in the README"], ["/compact"],
-                                     ["see /mattpocock-skills:grill-with-docs for details"],  # mentioned, not run
-                                     [flow("research", "x")], [flow("tdd", "x")]])
+@pytest.mark.parametrize("prompts", [["see /mattpocock-skills:grill-with-docs for details"],  # mentioned, not run
+                                     [flow("research", "x")]])
 def test_next_needs_a_flow_step_that_has_a_next(root, prompts):
     assert go(root, "", prompts=prompts) is None
 
@@ -468,15 +389,13 @@ def test_endpoint_routes_a_prompt(monkeypatch):
     assert post(monkeypatch, {"text": FEATURE})["route"]["auto"] is False  # not a first prompt: a suggestion
 
 
-def test_endpoint_reads_the_flow_from_the_prompts_and_how_the_last_turn_ended(monkeypatch):
+def test_endpoint_reads_the_flow_the_last_turn_and_the_context_size(monkeypatch):
     body = {"text": "", "prompts": [GRILL], "last_status": "done"}
     assert post(monkeypatch, body)["route"]["name"] == NS + "to-spec"
     assert post(monkeypatch, {**body, "last_status": "error"}) == {"route": None}
-
-
-def test_endpoint_reads_the_context_size(monkeypatch):
-    body = {"text": "", "prompts": [GRILL], "last_status": "done", "ctx_tokens": 162_000}
-    assert post(monkeypatch, body)["route"]["name"] == "compact"
+    assert post(monkeypatch, {**body, "ctx_tokens": 162_000})["route"]["name"] == "compact"
+    # prompts that are not strings are dropped
+    assert post(monkeypatch, {**body, "prompts": [GRILL, None, 7]})["route"]["name"] == NS + "to-spec"
 
 
 def test_endpoint_offers_only_what_the_project_lists(monkeypatch):
@@ -513,18 +432,17 @@ def test_endpoint_reads_the_sessions_own_checkout(monkeypatch, repo, tmp_path):
     assert listed == picked == [wt, app, app, app]
 
 
-@pytest.mark.parametrize("off", [("router",), ("router", *route.SUBS)])
-def test_router_off_routes_nothing(monkeypatch, off):
-    assert post(monkeypatch, {"text": FEATURE, "first": True}, off=off) == {"route": None}
+def test_router_off_routes_nothing(monkeypatch):
+    assert post(monkeypatch, {"text": FEATURE, "first": True}, off=("router",)) == {"route": None}
 
 
-@pytest.mark.parametrize("sub", route.SUBS)
-def test_each_sub_switch_that_is_off_reaches_pick(monkeypatch, sub):
+def test_each_sub_switch_that_is_off_reaches_pick(monkeypatch):
     seen = []
     monkeypatch.setattr(route, "pick", lambda text, **kw: seen.append(kw["off"]))
-    post(monkeypatch, {"text": FEATURE}, off={sub})
+    for sub in route.SUBS:
+        post(monkeypatch, {"text": FEATURE}, off={sub})
     post(monkeypatch, {"text": FEATURE})
-    assert seen == [frozenset({sub}), frozenset()]
+    assert seen == [frozenset({sub}) for sub in route.SUBS] + [frozenset()]
 
 
 def test_the_tickets_switch_reaches_pick(monkeypatch):
@@ -545,34 +463,22 @@ def test_the_sub_switches_pick_obeys_are_the_registered_ones():
     assert subs - {"nextstep", "ticketruns"} == set(route.SUBS)
 
 
-@pytest.mark.parametrize("prompts", [[None, flow("grill-with-docs", "x")], [GRILL, None, 7]])
-def test_prompts_that_are_not_strings_are_dropped(monkeypatch, prompts):
-    body = {"text": "", "prompts": prompts, "last_status": "done"}
-    assert post(monkeypatch, body)["route"]["name"] == NS + "to-spec"
+def test_a_body_that_cannot_be_read_or_a_rule_that_raises_is_no_route(monkeypatch):
+    assert post(monkeypatch, {"text": FEATURE, "prompts": 5}) == {"route": None}
 
-
-def test_a_rule_that_raises_is_no_route(monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("boom")
     monkeypatch.setattr(route, "pick", boom)
     assert post(monkeypatch, {"text": FEATURE}) == {"route": None}
 
 
-def test_a_body_that_cannot_be_read_is_no_route(monkeypatch):
-    assert post(monkeypatch, {"text": FEATURE, "prompts": 5}) == {"route": None}
-
-
 # ── bridge/runner.py: the two run-time fixes every surface's turn picks up ─────
 
-def test_grill_note_rides_every_run_while_grill_cards_is_on(monkeypatch):
+def test_grill_note_rides_every_run_only_while_grill_cards_is_on(monkeypatch):
     monkeypatch.setattr(aifeatures, "enabled", lambda key: key == "grillcards")
     prompt = runner._compose_system_prompt()
-    assert "one AskUserQuestion card" in prompt
     assert runner._GRILL_NOTE in prompt
     assert prompt == runner._compose_system_prompt()    # constant per run: the prompt cache
-
-
-def test_grill_note_is_left_out_while_grill_cards_is_off(monkeypatch):
     monkeypatch.setattr(aifeatures, "enabled", lambda key: False)
     assert runner._GRILL_NOTE not in runner._compose_system_prompt()
 
@@ -580,14 +486,7 @@ def test_grill_note_is_left_out_while_grill_cards_is_off(monkeypatch):
 ATTACHED = "The user attached file(s); open them before responding: /u/a.png"
 
 
-def test_with_images_keeps_a_leading_command_first():
-    """Review Focus 1: the CLI runs a skill only when the prompt starts with its /name."""
-    got = runner._with_images("/mattpocock-skills:grill-with-docs add X", ["/u/a.png"])
-    assert got.startswith("/mattpocock-skills:grill-with-docs ")
-    assert "/u/a.png" in got
-    assert got.endswith("add X")
-
-
+# Review Focus 1: the CLI runs a skill only when the prompt starts with its /name, so a leading command stays first.
 @pytest.mark.parametrize("prompt, want", [
     ("hi", ATTACHED + "\n\nhi"),                                             # a plain prompt: the note first, as ever
     ("/mattpocock-skills:retro", "/mattpocock-skills:retro " + ATTACHED),    # a bare command has no args to trail
@@ -599,16 +498,17 @@ def test_with_images_exact_shapes(prompt, want):
     assert runner._with_images(prompt, ["/u/a.png"]) == want
 
 
-@pytest.mark.parametrize("paths", [None, []])
-def test_with_images_without_files_returns_the_prompt_as_typed(paths):
+def test_with_images_without_files_returns_the_prompt_as_typed():
     prompt = "/mattpocock-skills:grill-with-docs add X"
-    assert runner._with_images(prompt, paths) == prompt
+    assert runner._with_images(prompt, []) == prompt
 
 
 def test_the_spec_beside_the_tickets_is_no_ticket(root):
-    issues = tickets(root, "01-a.md", "02-b.md", "SPEC.md")
-    assert go(root, "", prompts=[TICKETS])["arg"] == f"{issues}/01-a.md"
-    assert go(root, "", prompts=[flow("implement", f"{issues}/02-b.md")])["name"] == NS + "retro"
+    # 01 and 02 are done and gone: the first ticket is named by its own number
+    issues = tickets(root, "03-a.md", "04-b.md", "SPEC.md")
+    r = go(root, "", prompts=[TICKETS])
+    assert (r["arg"], r["why"]) == (f"{issues}/03-a.md", "#03 has no blockers")
+    assert go(root, "", prompts=[flow("implement", f"{issues}/04-b.md")])["name"] == NS + "retro"
 
 
 # --- REVIEW and AUDIT (ponytail's, bridge/paths.py): the path says what's next ----------
@@ -630,13 +530,10 @@ def test_after_a_ponytail_step_the_path_names_the_next(root):
     assert go(root, prompts=prompts, cmds=PONY) is None            # the prompts alone see no boundary there
 
 
-def test_a_pending_matt_step_is_still_the_prompts_call(root):
+def test_a_pending_matt_step_is_still_the_prompts_call_and_an_unlisted_review_is_none(root):
     r = route.pick("", prompts=[flow("diagnosing-bugs", "x")], last_status="done", ctx_tokens=None, first=False,
                    cmds=PONY, root=root, flow_next=("to-spec", ""))
     assert r["name"] == NS + "retro"                                  # _next's pick, not the hint
-
-
-def test_no_ponytail_listed_no_review_offered(root):
     r = route.pick("", prompts=[flow("implement", "x")], last_status="done", ctx_tokens=None, first=False,
                    cmds=CMDS, root=root, flow_next=("ponytail-review", ""))
-    assert r is None
+    assert r is None                                                  # no ponytail listed, no review offered

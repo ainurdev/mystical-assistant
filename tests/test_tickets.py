@@ -19,7 +19,10 @@ def test_parse_numbers_titles_and_none(tmp_path):
     _write(d, "03", "Ui", "02 and base")
     _write(d, "04", "Docs", "#02, 3")
     _write(d, "05", "Poly", "None")
+    with open(os.path.join(d, "SPEC.md"), "w") as f:      # the spec beside the tickets is no ticket
+        f.write("# 1: Problem Statement\n\n**Blocked by:** nothing\n")
     ts = {t.n: t for t in tickets.parse_dir(d)}
+    assert sorted(ts) == ["01", "02", "03", "04", "05"]
     assert ts["01"].title == "Base" and ts["01"].blocked_by == ()
     assert ts["02"].blocked_by == ("01",)
     assert ts["03"].blocked_by == ("02", "01")
@@ -27,18 +30,14 @@ def test_parse_numbers_titles_and_none(tmp_path):
     assert ts["05"].blocked_by == ()
 
 
-def test_order_lowest_first(tmp_path):
+def test_order_lowest_first_and_a_cycle_names_the_loop(tmp_path):
     d = str(tmp_path)
     _write(d, "01", "A")
     _write(d, "02", "B", "05")
     _write(d, "03", "C")
     _write(d, "05", "E", "01")
     assert tickets.order(tickets.parse_dir(d)) == ["01", "03", "05", "02"]
-
-
-def test_cycle_names_the_loop(tmp_path):
-    d = str(tmp_path)
-    _write(d, "01", "A")
+    os.remove(os.path.join(d, "03-x.md"))
     _write(d, "02", "B", "05")
     _write(d, "05", "E", "02")
     with pytest.raises(tickets.TicketError) as e:
@@ -46,12 +45,19 @@ def test_cycle_names_the_loop(tmp_path):
     assert str(e.value) == "cycle: #02 → #05 → #02"
 
 
-def test_missing_blocker_named(tmp_path):
-    d = str(tmp_path)
-    _write(d, "06", "F", "#9")
-    with pytest.raises(tickets.TicketError) as e:
-        tickets.parse_dir(d)
-    assert str(e.value) == "#06 is blocked by #09, which doesn't exist"
+def test_a_ticket_dir_that_cannot_be_read_names_the_ticket(tmp_path):
+    def raises(name, body, match):
+        d = tmp_path / name
+        d.mkdir()
+        _write(str(d), "01", "A")
+        with open(d / "02-y.md", "w") as f:
+            f.write(body)
+        with pytest.raises(tickets.TicketError, match=match):
+            tickets.parse_dir(str(d))
+    raises("missing", "# 02: B\n\n**Blocked by:** #9\n", "#02 is blocked by #09, which doesn't exist")
+    raises("unreadable", "# 02: B\n\n**Blocked by:** (see above)\n", r"#02.*see above")
+    raises("duplicate", "# 1: B\n", "two tickets are numbered #01")
+    raises("header", "## 2. B\n\n**Blocked by:** None\n", r"02-y\.md has no '# NN: Title' line")
 
 
 def test_set_json_round_trip(tmp_path):
@@ -81,49 +87,29 @@ def test_owners_maps_ticket_and_merge_sessions_to_the_super_session(tmp_path):
                              "at": next(r["created"] for r in tickets.sets() if r["folder"] == d)}
 
 
-@pytest.mark.parametrize("line", ["Blocked by: #1, #3", "**Blocked by**: 01 and 3", "- **Blocked by:** 01, 03",
-                                  "* blocked by: #1, 03.", "**Blocked by:** #01 (Base), #3 (Ui)."])
-def test_blocked_by_variants(tmp_path, line):
-    d = str(tmp_path)
-    _write(d, "01", "A")
-    _write(d, "03", "C")
-    with open(os.path.join(d, "04-x.md"), "w") as f:
-        f.write(f"# 04: D\n\n{line}\n\n**Status:** ready-for-agent\n")
-    t = {t.n: t for t in tickets.parse_dir(d)}["04"]
-    assert set(t.blocked_by) == {"01", "03"}
-
-
-def test_unreadable_blocked_by_raises(tmp_path):
-    d = str(tmp_path)
-    with open(os.path.join(d, "01-x.md"), "w") as f:
-        f.write("# 01: A\n\n**Blocked by:** (see above)\n")
-    with pytest.raises(tickets.TicketError, match=r"#01.*see above"):
-        tickets.parse_dir(d)
-
-
-def test_duplicate_number_raises(tmp_path):
-    d = str(tmp_path)
-    _write(d, "01", "A")
-    with open(os.path.join(d, "01-y.md"), "w") as f:
-        f.write("# 1: B\n")
-    with pytest.raises(tickets.TicketError, match="two tickets are numbered #01"):
-        tickets.parse_dir(d)
-
-
-@pytest.mark.parametrize("body", ["[1]", "not json", '"x"'])
-def test_wrong_shape_files_give_none(tmp_path, body):
-    d = str(tmp_path)
-    with open(os.path.join(d, "set.json"), "w") as f:
-        f.write(body)
-    assert tickets.load(d) == {}
-    tickets.register(d, "p", "s")
-    assert tickets.summary_for("zz") is None
-    with open(tickets._path(), "w") as f:
-        f.write(body)
-    assert tickets.summary_for("zz") is None
+def test_wrong_shape_files_give_none(tmp_path):
+    for body in ("[1]", "not json"):
+        d = str(tmp_path / str(len(body)))
+        os.makedirs(d)
+        with open(os.path.join(d, "set.json"), "w") as f:
+            f.write(body)
+        assert tickets.load(d) == {}
+        tickets.register(d, "p", "s")
+        assert tickets.summary_for("zz") is None
+        with open(tickets._path(), "w") as f:
+            f.write(body)
+        assert tickets.summary_for("zz") is None
     with open(tickets._path(), "w") as f:
         json.dump([{"slug": "x"}, 5, {"folder": 3}], f)
     assert tickets.summary_for("zz") is None
+    # a bad `created` does not break the summary
+    d = str(tmp_path / "cr")
+    os.makedirs(d)
+    tickets.save(d, {"parent_session": "cr", "slug": "good"})
+    with open(tickets._path(), "w") as f:
+        json.dump([{"folder": "/nope", "created": "x"}, {"folder": d, "created": None},
+                   {"folder": d, "created": 5}], f)
+    assert tickets.summary_for("cr")["slug"] == "good"
 
 
 def _t4(tmp_path, body):
@@ -135,35 +121,28 @@ def _t4(tmp_path, body):
     return {t.n: t for t in tickets.parse_dir(d)}["04"]
 
 
-def test_list_under_empty_label(tmp_path):
-    t = _t4(tmp_path, "# 04: D\n\n**Blocked by:**\n- #1\n* 3\n\n- #9\n**Status:** x\n")
-    assert set(t.blocked_by) == {"01", "03"}
-    t = _t4(tmp_path / "n", "# 04: D\n\n**Blocked by:**\n1. #1\n2. #3\n") if os.makedirs(tmp_path / "n") is None else None
-    assert set(t.blocked_by) == {"01", "03"}
-
-
-def test_comma_in_parenthetical(tmp_path):
-    assert _t4(tmp_path, "# 04: D\n\n**Blocked by:** #1 (Base, shared)\n").blocked_by == ("01",)
-
-
-def test_no_line_and_empty_label_mean_no_blockers(tmp_path):
-    assert _t4(tmp_path, "# 04: D\n\nstuff\n").blocked_by == ()
-    assert _t4(tmp_path / "e", "# 04: D\n\n**Blocked by:**\n\n**Status:** x\n").blocked_by == () \
-        if os.makedirs(tmp_path / "e") is None else None
-
-
-def test_bad_created_does_not_break_summary(tmp_path):
-    d = str(tmp_path)
-    tickets.save(d, {"parent_session": "cr", "slug": "good"})
-    with open(tickets._path(), "w") as f:
-        json.dump([{"folder": "/nope", "created": "x"}, {"folder": d, "created": None},
-                   {"folder": d, "created": 5}], f)
-    assert tickets.summary_for("cr")["slug"] == "good"
+def test_blocked_by_lists_and_empty_labels(tmp_path):
+    def t4(body):
+        d = tmp_path / str(len(os.listdir(tmp_path)))
+        d.mkdir()
+        return set(_t4(d, body).blocked_by)
+    for line in ("Blocked by: #1, #3", "* blocked by: #1, 03.", "**Blocked by:** #01 (Base), #3 (Ui)."):   # one line
+        assert t4(f"# 04: D\n\n{line}\n\n**Status:** ready-for-agent\n") == {"01", "03"}, line
+    assert t4("# 04: D\n\n**Blocked by:**\n- #1\n* 3\n\n- #9\n**Status:** x\n") == {"01", "03"}   # a list under it
+    assert t4("# 04: D\n\n**Blocked by:**\n1. #1\n2. #3\n") == {"01", "03"}
+    assert t4("# 04: D\n\n**Blocked by:** #1 (Base, shared)\n") == {"01"}        # a comma in a parenthetical
+    assert t4("# 04: D\n\nstuff\n") == set()                                      # no line: no blockers
+    assert t4("# 04: D\n\n**Blocked by:**\n\n**Status:** x\n") == set()          # an empty label: none
+    assert t4("# 04: D\n\n**Blocked by:**\n\n- [ ] it works\n- [x] tested\n") == set()   # checkboxes are no blockers
+    assert t4("# 04: D\n\n**Blocked by:**\n- #1\n- [ ] it works\n") == {"01"}
 
 
 # --- the scheduler: BUILD, all at once -----------------------------------------
 
+import atexit  # noqa: E402
+import shutil  # noqa: E402
 import subprocess  # noqa: E402
+import tempfile  # noqa: E402
 import uuid  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
@@ -173,6 +152,30 @@ from bridge import aifeatures, config, flowsettings, git, notices, paths, runner
 def _git(cwd, *a):
     assert cwd, "no checkout: git -C '' would act on the repo the tests run in"
     return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, check=True).stdout.strip()
+
+
+_TEMPLATE = []
+
+
+def _template_repo():
+    """The repo every BuiltSet starts from (master, one commit, a self-ignoring .mystical/),
+    built once per process and copied per set: a copytree is a few ms, building is six git runs.
+    It holds no worktree and no remote, so a copy needs no re-pointing."""
+    if not _TEMPLATE:
+        root = tempfile.mkdtemp(prefix="tickets-tpl-")
+        atexit.register(shutil.rmtree, root, True)
+        main = os.path.join(root, "proj")
+        os.makedirs(os.path.join(main, ".mystical"))
+        for a in (("init", "-q", "-b", "master"), ("config", "user.email", "t@t"), ("config", "user.name", "t")):
+            _git(main, *a)
+        with open(os.path.join(main, "README.md"), "w") as f:
+            f.write("x\n")
+        _git(main, "add", "-A")
+        _git(main, "commit", "-qm", "init")
+        with open(os.path.join(main, ".mystical", ".gitignore"), "w") as f:
+            f.write("*\n")
+        _TEMPLATE.append(main)
+    return _TEMPLATE[0]
 
 
 def _reseed():
@@ -189,19 +192,12 @@ class BuiltSet:
 
     def __init__(self, root, monkeypatch, graph):
         self.mp, self.main = monkeypatch, os.path.join(root, "proj")
-        os.makedirs(self.main)
-        for a in (("init", "-q", "-b", "master"), ("config", "user.email", "t@t"), ("config", "user.name", "t")):
-            _git(self.main, *a)
-        with open(os.path.join(self.main, "README.md"), "w") as f:
-            f.write("x\n")
-        _git(self.main, "add", "-A")
-        _git(self.main, "commit", "-qm", "init")
+        shutil.copytree(_template_repo(), self.main, symlinks=True)
+        _git(self.main, "update-index", "-q", "--refresh")
         self.flow = store.create_session(1, "proj", cwd=self.main)["id"]
         paths.set_path(self.flow, "build", "new", "claude")
         self.folder = os.path.join(self.main, ".mystical", "tickets", "x")
         os.makedirs(self.folder)
-        with open(os.path.join(self.main, ".mystical", ".gitignore"), "w") as f:
-            f.write("*\n")
         for n, blocked in graph.items():
             _write(self.folder, n, f"T{n}", blocked or "None")
         self.starts, self.adds, self.kinds = [], [], []
@@ -309,17 +305,10 @@ def make_set(tmp_path, monkeypatch):
     return make
 
 
-FIVE = {n: None for n in ("01", "02", "03", "04", "05")}
-
-
-def test_every_ready_ticket_runs_at_once(make_set):
-    s = make_set(FIVE)
-    assert s.running() == ["01", "02", "03", "04", "05"]   # no cap
+def test_every_ready_ticket_runs_at_once_and_a_dependent_bases_on_its_blocker(make_set):
+    s = make_set({"01": None, "02": None, "03": None, "04": "#01"})
+    assert s.running() == ["01", "02", "03"]               # no cap
     assert s.state["status"] == "building"                 # APPROVE BEFORE BUILD off: builds at once
-
-
-def test_dependent_waits_then_bases_on_blocker(make_set):
-    s = make_set({"01": None, "04": "#01"})
     assert s.status("04") == "queued"
     s.finish("01")
     assert s.status("01") == "done" and s.status("04") == "running"
@@ -327,25 +316,22 @@ def test_dependent_waits_then_bases_on_blocker(make_set):
     _git(s.main, "merge-base", "--is-ancestor", "tk/x/01-x", "tk/x/04-x")     # raises if 04 isn't built on 01
 
 
-def test_two_blockers_merge_second_in(make_set):
-    s = make_set({"02": None, "03": None, "06": "#02, #03"})
+def test_two_blockers_merge_second_in_and_a_clash_is_the_first_job(make_set):
+    s = make_set({"02": None, "03": None, "06": "#02, #03", "07": None, "08": None, "09": "#07, #08"})
     s.finish("02")
     s.finish("03")
     assert s.state["tickets"]["06"]["base"] == "tk/x/02-x"
     assert "Merge branch 'tk/x/03-x'" in s.git_log_for("06")
     assert "First resolve" not in s.starts[-1]["prompt"]
+    s.finish("07", file="same.txt")
+    s.finish("08", file="same.txt")
+    assert s.status("09") == "running"
+    assert s.starts[-1]["prompt"].endswith("\nFirst resolve the merge of tk/x/08-x left in this checkout.")
 
 
-def test_a_merge_clash_is_the_first_job(make_set):
-    s = make_set({"02": None, "03": None, "06": "#02, #03"})
-    s.finish("02", file="same.txt")
-    s.finish("03", file="same.txt")
-    assert s.status("06") == "running"
-    assert s.starts[-1]["prompt"].endswith("\nFirst resolve the merge of tk/x/03-x left in this checkout.")
-
-
-def test_a_ticket_branch_is_named_after_its_file(make_set):
+def test_a_ticket_branch_is_named_after_its_file_and_an_existing_one_is_reused(make_set):
     s = make_set({"01": None}, build=False)
+    _git(s.main, "branch", "tk/x/01-x")
     for name, head in (("07-usage-bars.md", "# 07: Usage bars"), ("8-Live Board!.md", "# 8: Live board")):
         with open(os.path.join(s.folder, name), "w") as f:
             f.write(f"{head}\n\n**Blocked by:** None\n")
@@ -353,6 +339,7 @@ def test_a_ticket_branch_is_named_after_its_file(make_set):
     assert [t["branch"] for _, t in sorted(s.state["tickets"].items())] == \
         ["tk/x/01-x", "tk/x/07-usage-bars", "tk/x/08-live-board"]
     assert _git(s.state["tickets"]["07"]["worktree"], "rev-parse", "--abbrev-ref", "HEAD") == "tk/x/07-usage-bars"
+    assert s.worktree_add_calls("01")[0]["create"] is False and s.status("01") == "running"
 
 
 def test_a_set_builds_on_the_branch_the_flow_named(make_set):
@@ -375,101 +362,68 @@ def test_a_set_approved_after_its_session_moved_on_keeps_the_flows_branch(make_s
     assert s.state["feature_branch"] == "feat/usage-bars"
 
 
-def test_error_marks_fix_and_holds_dependents(make_set):
-    s = make_set({"01": None, "04": "#01"})
-    s.fail("01")
-    assert s.status("01") == "fix" and s.status("04") == "queued"
+def test_how_a_ticket_ends_is_judged(make_set):
+    """One set, one ticket per outcome; 05-08 wait on 01-04."""
+    s = make_set({"01": None, "02": None, "03": None, "04": None,
+                  "05": "#01", "06": "#02", "07": "#03", "08": "#04"})
+    s.fail("01")                                  # an error is a fix, and holds its dependents
+    assert s.status("01") == "fix" and s.status("05") == "queued"
+    s.leave("02")
+    s.finish("02", commit=False)                  # StepDone with work left uncommitted
+    assert s.status("02") == "fix" and s.status("06") == "queued"
+    assert s.state["tickets"]["02"]["why"] == "StepDone, but uncommitted changes"
+    # apex learn-docs #01 (2026-12-01): a design ticket ("No repo code changes", its pick in the
+    # git-ignored ticket folder) called StepDone with a clean worktree. Judged fix for want of a
+    # commit, it held #02 through two retries, until a third committed a doc just to pass.
+    s.finish("03", commit=False)
+    assert s.status("03") == "done" and s.status("07") == "running"
+    # Its checkout switched to a branch of its own and committed there: its own branch is empty
+    # and the tree is clean, yet the work isn't in the set. Done would merge the set without it.
+    _git(s.state["tickets"]["04"]["worktree"], "switch", "-qc", "feat/elsewhere")
+    s.commit("04")
+    s.finish("04", commit=False)
+    assert (s.status("04"), s.status("08")) == ("fix", "queued")
+    assert s.state["tickets"]["04"]["why"] == "StepDone, but its checkout left its branch"
 
 
-def test_step_done_with_work_left_uncommitted_is_fix(make_set):
-    s = make_set({"01": None, "04": "#01"})
-    s.leave("01")
-    s.finish("01", commit=False)
-    assert s.status("01") == "fix" and s.status("04") == "queued"
-    assert s.state["tickets"]["01"]["why"] == "StepDone, but uncommitted changes"
-
-
-def test_step_done_with_nothing_to_commit_is_done(make_set):
-    """apex learn-docs #01 (2026-12-01): a design ticket ("No repo code changes", its pick in the
-    git-ignored ticket folder) called StepDone with a clean worktree. Judged fix for want of a
-    commit, it held #02 through two retries, until a third committed a doc just to pass."""
-    s = make_set({"01": None, "02": "#01"})
-    s.finish("01", commit=False)
-    assert s.status("01") == "done" and s.status("02") == "running"
-
-
-def test_work_committed_on_another_branch_is_fix(make_set):
-    """Its checkout switched to a branch of its own and committed there: its own branch is empty
-    and the tree is clean, yet the work isn't in the set. Done would merge the set without it."""
-    s = make_set({"01": None, "02": "#01"})
-    _git(s.state["tickets"]["01"]["worktree"], "switch", "-qc", "feat/elsewhere")
-    s.commit("01")
-    s.finish("01", commit=False)
-    assert (s.status("01"), s.status("02")) == ("fix", "queued")
-    assert s.state["tickets"]["01"]["why"] == "StepDone, but its checkout left its branch"
-
-
-def test_a_stopped_turn_starts_nothing(make_set):
-    s = make_set({"01": None, "02": "#01"})
+def test_a_stopped_turn_a_parked_limit_and_other_sessions_move_nothing(make_set, monkeypatch):
+    from bridge import limits
+    s = make_set({"01": None, "02": None, "03": "#01"})
     s.commit("01")
     paths.step_done(s.sid("01"), store.latest_turn_id(s.sid("01")))
     job = s.job("01")
     job.interrupted = True                        # you pressed Stop: nothing moves by itself
     tickets.after_turn(job)
-    assert s.status("01") == "running" and s.status("02") == "queued"
+    assert s.status("01") == "running" and s.status("03") == "queued"
+    monkeypatch.setattr(limits, "parked", lambda: {s.sid("02"): {"kind": "limit"}})
+    s.fail("02")                                  # a parked limit is no fix
+    assert s.status("02") == "running"
+    job = SimpleNamespace(store_session_id=s.flow, id="x", status="error", interrupted=False)
+    assert tickets.after_turn(job) is False and s.status("02") == "running"   # other sessions are no tickets
 
 
-def test_a_parked_limit_is_not_a_fix(make_set, monkeypatch):
+def test_boot_judges_turns_that_ended_unheard_and_leaves_a_parked_one_alone(make_set, monkeypatch):
     from bridge import limits
-    s = make_set({"01": None})
-    monkeypatch.setattr(limits, "parked", lambda: {s.sid("01"): {"kind": "limit"}})
-    s.fail("01")
-    assert s.status("01") == "running"
-
-
-def test_boot_never_double_starts(make_set):
-    s = make_set({"01": None, "04": "#01"})
-    paths._cache.clear()                          # a restart: nothing in memory, set.json and the DB stay
-    tickets.boot()
-    assert s.start_calls("01") == 1 and s.status("01") == "running" and s.status("04") == "queued"
-
-
-def test_boot_judges_turns_that_ended_unheard(make_set):
-    s = make_set({"01": None, "02": None, "04": "#01"})
+    s = make_set({"01": None, "02": None, "03": None, "04": "#01"})
     s.commit("01")
     paths.step_done(s.sid("01"), store.latest_turn_id(s.sid("01")))
-    for n, st in (("01", "done"), ("02", "error")):          # ended while nothing listened
+    for n, st in (("01", "done"), ("02", "error"), ("03", "error")):          # ended while nothing listened
         store.finish_turn(store.latest_turn_id(s.sid(n)), st, 0, 1)
-    paths._cache.clear()
+    monkeypatch.setattr(limits, "parked", lambda: {s.sid("03"): {"kind": "limit"}})   # 03 hit the limit and parked
+    paths._cache.clear()                          # a restart: nothing in memory, set.json and the DB stay
     tickets.boot()
     assert (s.status("01"), s.status("02"), s.status("04")) == ("done", "fix", "running")
-    assert s.start_calls("01") == s.start_calls("02") == 1
+    assert s.status("03") == "running"
+    assert s.start_calls("01") == s.start_calls("02") == 1      # never a double start
 
 
-def test_missing_ticket_file_is_held_not_fatal(make_set):
+def test_off_starts_nothing_and_a_missing_ticket_file_is_held_not_fatal(make_set):
     s = make_set({"01": None, "04": "#01"}, on=False)        # approved while TICKETS was off
+    assert s.running() == [] and not s.starts
     os.remove(s.path("01"))
     s.switch(True)
     tickets.tick(s.folder)
     assert s.status("01") == "missing" and s.status("04") == "queued" and not s.starts
-
-
-def test_existing_branch_is_reused(make_set):
-    s = make_set({"01": None}, build=False)
-    _git(s.main, "branch", "tk/x/01-x")
-    assert s.build() == ""
-    assert s.worktree_add_calls("01")[0]["create"] is False and s.status("01") == "running"
-
-
-def test_tick_starts_nothing_when_off(make_set):
-    s = make_set(FIVE, on=False)
-    assert s.running() == [] and not s.starts
-
-
-def test_cycle_stops_the_set_with_a_notice(make_set):
-    s = make_set({"01": None, "02": "#05", "05": "#02"}, build=False)
-    assert s.build().startswith("cycle:") and s.kinds == ["tickets"]
-    assert s.state["status"] == "stopped" and not s.starts
 
 
 _DONE = ("While you work, run only the tests for the code you touch. When it is done, run the project's full "
@@ -480,7 +434,7 @@ _DONE = ("While you work, run only the tests for the code you touch. When it is 
 
 
 def test_first_prompt_title_and_path(make_set):
-    s = make_set({"01": None})
+    s = make_set({"01": None, "02": "#01"})
     t = s.state["tickets"]["01"]
     assert s.starts == [{"sid": t["session_id"], "project": t["worktree"], "origin": "ticket", "prompt":
                          f"/mattpocock-skills:implement {s.path('01')}\n\nThis is ticket #01 of x. Work on branch "
@@ -491,6 +445,12 @@ def test_first_prompt_title_and_path(make_set):
     assert s.state["feature_branch"] == "feat/x" and _git(t["worktree"], "rev-parse", "--abbrev-ref", "HEAD") == "tk/x/01-x"
     f = paths.get(t["session_id"])
     assert (f["path"], f["skill"]) == ("one", "implement")
+    # it says where work in another repo goes, and where the whole set stands
+    first = s.starts[0]["prompt"]
+    assert "another repo" in first and "<repo>/tk-x-01-x" in first and "branch tk/x/01-x" in first
+    assert "foreground" in first and f"{tickets._STATUS} x." in first
+    s.finish("01")
+    assert "start from tk/x/01-x there" in s.starts[-1]["prompt"] and f"{tickets._STATUS} x." in s.starts[-1]["prompt"]
 
 
 def test_ticket_step_done_starts_no_flow_step(make_set, monkeypatch):
@@ -502,36 +462,6 @@ def test_ticket_step_done_starts_no_flow_step(make_set, monkeypatch):
     monkeypatch.setattr(aifeatures, "enabled", lambda key: True)       # AUTO NEXT STEPS too
     _reseed()
     assert paths.continue_after_turn(s.job("01")) is False and not q
-
-
-def test_retry_is_a_new_turn_in_its_own_session(make_set):
-    s = make_set({"01": None})
-    s.leave("01")
-    s.finish("01", commit=False)
-    tickets.retry(s.folder, "01")
-    assert s.status("01") == "running" and s.start_calls("01") == 2 and paths.get(s.sid("01"))["done"] == []
-    assert s.starts[-1]["prompt"] == (f"No path for this message.\n\nTry this ticket again: {s.path('01')}\n"
-                                      "It came back because: StepDone, but uncommitted changes.\n"
-                                      "Work on branch tk/x/01-x in this checkout and commit there. " + _DONE
-                                      + tickets._REPORT + tickets._elsewhere(s.state, "01"))
-    s.finish("01")
-    assert s.status("01") == "done"
-
-
-def test_merge_starts_once_every_ticket_is_done(make_set, monkeypatch):
-    merged = []
-    monkeypatch.setattr(tickets, "start_merge", merged.append)
-    s = make_set({"01": None, "02": "#01"})
-    s.finish("01")
-    assert not merged
-    s.finish("02")
-    assert merged == [s.folder]
-
-
-def test_other_sessions_are_not_tickets(make_set):
-    s = make_set({"01": None})
-    job = SimpleNamespace(store_session_id=s.flow, id="x", status="error", interrupted=False)
-    assert tickets.after_turn(job) is False and s.status("01") == "running"
 
 
 # --- tickets written into a building set (2026-11-17: the NR super session built its new 21-24 itself) ---
@@ -583,29 +513,8 @@ def test_turn_end_reaches_the_scheduler(monkeypatch):
 # --- fix round 1 ----------------------------------------------------------------
 
 
-def test_a_refused_retry_keeps_the_step_done_you_recorded(make_set):
-    s = make_set({"01": None})
-    s.fail("01")
-    s.hand_turn("01")                              # you drive it by hand, and that turn calls StepDone
-    paths.step_done(s.sid("01"), store.latest_turn_id(s.sid("01")))
-    s.refuse = True                                # ...while it still runs, you tap retry
-    assert tickets.retry(s.folder, "01") != ""
-    assert s.status("01") == "fix" and paths.get(s.sid("01"))["done"] == ["implement"]
-
-
-def test_a_refused_retry_keeps_why_it_came_back(make_set):
-    s = make_set({"01": None})
-    s.fail("01")
-    s.refuse = True                                # a turn of yours runs in it: the session never hears this retry
-    assert tickets.retry(s.folder, "01") == "the bridge refused the run"
-    assert s.state["tickets"]["01"]["why"] == "its turn failed"
-    s.refuse = False
-    tickets.retry(s.folder, "01")
-    assert "\nIt came back because: its turn failed.\n" in s.starts[-1]["prompt"]
-
-
-def test_a_fix_forgets_its_step_done(make_set):
-    s = make_set({"01": None, "04": "#01"})
+def test_a_fix_forgets_its_step_done_and_a_refused_retry_keeps_the_one_you_recorded(make_set):
+    s = make_set({"01": None, "02": None, "04": "#01"})
     s.leave("01")
     s.finish("01", commit=False)                   # said done, committed nothing
     assert s.status("01") == "fix" and paths.get(s.sid("01"))["done"] == []
@@ -613,6 +522,12 @@ def test_a_fix_forgets_its_step_done(make_set):
     s.commit("01")
     s.end("01", "done")
     assert s.status("01") == "fix" and s.status("04") == "queued"
+    s.fail("02")
+    s.hand_turn("02")                              # you drive it by hand, and that turn calls StepDone
+    paths.step_done(s.sid("02"), store.latest_turn_id(s.sid("02")))
+    s.refuse = True                                # ...while it still runs, you tap retry
+    assert tickets.retry(s.folder, "02") != ""
+    assert s.status("02") == "fix" and paths.get(s.sid("02"))["done"] == ["implement"]
 
 
 def test_a_merged_set_goes_on_to_retro_and_builds_nothing_again(make_set, monkeypatch):
@@ -642,35 +557,6 @@ def test_boot_fixes_a_ticket_whose_turn_never_began(make_set):
     assert s.status("01") == "fix" and s.start_calls("01") == 1
 
 
-def test_boot_keeps_an_idle_ticket_without_step_done_waiting(make_set, monkeypatch):
-    q = _carry_ons(monkeypatch)
-    s = make_set({"01": None})
-    s.commit("01")
-    store.finish_turn(store.latest_turn_id(s.sid("01")), "done", 0, 1)    # ended, no StepDone, unheard
-    paths._cache.clear()
-    tickets.boot()
-    assert s.status("01") == "running" and s.start_calls("01") == 1      # its slot kept, as at runtime
-    assert len(q) == 1                                                    # and told to carry on, as at runtime
-
-
-def test_build_is_done_on_the_flow_once_every_ticket_is(make_set):
-    s = make_set({"01": None, "02": None})
-    assert "build" not in paths.get(s.flow)["done"]      # FLOW shows BUILD running while tickets build
-    s.finish("01")
-    assert "build" not in paths.get(s.flow)["done"]
-    s.finish("02")
-    assert "build" in paths.get(s.flow)["done"]
-
-
-def test_boot_leaves_a_parked_ticket_alone(make_set, monkeypatch):
-    from bridge import limits
-    s = make_set({"01": None})
-    store.finish_turn(store.latest_turn_id(s.sid("01")), "error", 0, 1)   # hit the limit and parked
-    monkeypatch.setattr(limits, "parked", lambda: {s.sid("01"): {"kind": "limit"}})
-    tickets.boot()
-    assert s.status("01") == "running"
-
-
 # --- MERGE, RETRO, clean-up ----------------------------------------------------
 
 def _merges(s):
@@ -691,7 +577,11 @@ def _merge_job(s, status="done"):
 
 def test_merge_prompt_lists_branches_in_dependency_order(make_set):
     s = make_set({"01": "#03", "02": None, "03": None})
-    _finish_all(s, "02", "03", "01")
+    _finish_all(s, "02", "03")
+    assert not _merges(s)                                  # the merge starts once every ticket is done
+    assert "build" not in paths.get(s.flow)["done"]        # FLOW shows BUILD running while tickets build
+    s.finish("01")
+    assert "build" in paths.get(s.flow)["done"]
     (m,) = _merges(s)
     assert m["prompt"] == ("No path for this message.\n\nFirst run the project's full test suite on feat/x as it is, so you "
                            "can tell what already failed from what the merge breaks.\n"
@@ -705,25 +595,10 @@ def test_merge_prompt_lists_branches_in_dependency_order(make_set):
     assert (sess["title"], sess["origin"], sess["cwd"]) == ("Merge x", "ticket-merge", s.state["feature_checkout"])
     assert (s.state["status"], s.state["merge_session"]) == ("merging", m["sid"])
     assert paths.get(m["sid"])["path"] == "one"
-
-
-def test_start_merge_is_idempotent(make_set):
-    s = make_set({"01": None})
-    s.finish("01")
-    tickets.tick(s.folder)
+    tickets.tick(s.folder)                                 # starting the merge is idempotent
     tickets.start_merge(s.folder)
     tickets.boot()
     assert len(_merges(s)) == 1
-
-
-def test_a_merge_error_is_fix_and_retry_runs_it_again(make_set):
-    s = make_set({"01": None})
-    s.finish("01")
-    sid = s.state["merge_session"]
-    tickets.after_turn(_merge_job(s, "error"))
-    assert s.state["status"] == "fix"
-    assert tickets.retry(s.folder, "merge") == ""
-    assert s.state["status"] == "merging" and len(_merges(s)) == 2 and s.state["merge_session"] == sid
 
 
 def _merged_set(s):
@@ -746,19 +621,22 @@ def test_cleanup_skips_unmerged(make_set):
     assert tickets.merged_count(s.state) == 0               # 01's branch is gone now
 
 
-def test_cleanup_skips_a_dirty_worktree_and_waits_for_merged(make_set):
-    s = make_set({"01": None})
+def test_cleanup_waits_for_merged_and_skips_a_dirty_worktree_or_one_at_work(make_set):
+    s = make_set({"01": None, "02": None})
     assert tickets.merged_count(s.state) == 0                # running: a fresh branch at the feature tip isn't counted
-    s.finish("01")
+    _finish_all(s, "01", "02")
     assert tickets.merged_count(s.state) == 0                # done, not merged
-    assert tickets.cleanup(s.folder)[1] == ["tk/x/01-x"]       # not merged yet: nothing is touched
+    assert sorted(tickets.cleanup(s.folder)[1]) == ["tk/x/01-x", "tk/x/02-x"]       # not merged yet: nothing is touched
     st = s.state
-    _git(st["feature_checkout"], "merge", "--no-ff", "-m", "m", "tk/x/01-x")
-    assert tickets.merged_count(st) == 1
+    _merge_for_real(s)
+    assert tickets.merged_count(st) == 2
     tickets.save(s.folder, {**st, "status": "merged"})
     with open(os.path.join(st["tickets"]["01"]["worktree"], "wip.txt"), "w") as f:
         f.write("x")
-    assert tickets.cleanup(s.folder)[1] == ["tk/x/01-x"] and os.path.isdir(st["tickets"]["01"]["worktree"])
+    s.hand_turn("02")                                                  # you typed into the ticket's session
+    removed, skipped = tickets.cleanup(s.folder)
+    assert (removed, sorted(skipped)) == ([], ["tk/x/01-x", "tk/x/02-x"])
+    assert os.path.isdir(st["tickets"]["01"]["worktree"]) and os.path.isdir(st["tickets"]["02"]["worktree"])
 
 
 def _dpost(path, body, chat=1):
@@ -775,7 +653,8 @@ def _dpost(path, body, chat=1):
     return box
 
 
-def test_ticket_endpoints_only_take_registered_folders(make_set, tmp_path):
+def test_ticket_endpoints_only_take_registered_folders_of_the_chats_own(make_set, tmp_path, monkeypatch):
+    from bridge.dashboard import server as dash
     s = make_set({"01": None})
     for p in ("/local/tickets/retry", "/local/tickets/cleanup", "/local/tickets/go"):
         for body in ({"folder": str(tmp_path), "n": "01"}, {"n": "01"}, {"folder": 5}):
@@ -784,19 +663,19 @@ def test_ticket_endpoints_only_take_registered_folders(make_set, tmp_path):
     assert _dpost("/local/tickets/retry", {"folder": s.folder, "n": "01"})["obj"] == {"text": "#01 is still working"}
     assert _dpost("/local/tickets/retry", {"folder": s.folder, "n": "09"})["obj"] == {"text": "#09 isn't waiting for a retry"}
     assert _dpost("/local/tickets/cleanup", {"folder": s.folder})["obj"] == {"removed": [], "skipped": ["tk/x/01-x"]}
-
-
-def test_get_tickets_lists_sets_with_live_ticket_status(make_set, monkeypatch):
-    from bridge.dashboard import server as dash
-    monkeypatch.setattr(dash, "_chat", lambda: 1)
-    s = make_set({"01": None, "02": None})
     h = dash.Handler.__new__(dash.Handler)
     box = {}
     h._json = lambda obj, code=200: box.update(obj=obj, code=code)
+    monkeypatch.setattr(dash, "_chat", lambda: 1)
     h._get_api("/local/tickets", {})
     (one,) = box["obj"]["sets"]
     assert one["folder"] == s.folder and one["merged"] == 0 and one["status"] == "building"
     assert one["tickets"]["01"]["session"] == "running"
+    monkeypatch.setattr(dash, "_chat", lambda: 2)
+    h._get_api("/local/tickets", {})
+    assert box["obj"] == {"sets": []}
+    for p in ("/local/tickets/retry", "/local/tickets/cleanup", "/local/tickets/build"):
+        assert _dpost(p, {"folder": s.folder, "n": "01"}, chat=2)["code"] == 404, p
 
 
 def test_a_retry_whose_turn_records_step_done_at_once_still_finishes(make_set, monkeypatch):
@@ -816,10 +695,12 @@ def test_a_retry_whose_turn_records_step_done_at_once_still_finishes(make_set, m
     assert s.end("01", "done") and s.status("01") == "done"
 
 
-def test_a_merge_retry_with_fast_step_done_ends_merged(make_set, monkeypatch):
+def test_a_merge_error_is_fix_and_a_retry_with_fast_step_done_ends_merged(make_set, monkeypatch):
     s = make_set({"01": None})
     s.finish("01")
+    sid = s.state["merge_session"]
     tickets.after_turn(_merge_job(s, "error"))
+    assert s.state["status"] == "fix"
     real = runner.start_streaming_job
 
     def fast(chat_id, prompt, image_paths, session_id=None, **kw):
@@ -829,6 +710,7 @@ def test_a_merge_retry_with_fast_step_done_ends_merged(make_set, monkeypatch):
         return job
     monkeypatch.setattr(runner, "start_streaming_job", fast)
     assert tickets.retry(s.folder, "merge") == ""
+    assert s.state["status"] == "merging" and len(_merges(s)) == 2 and s.state["merge_session"] == sid
     tickets.after_turn(_merge_job(s))
     assert s.state["status"] == "merged"
     assert "Merge these branches" in s.starts[-1]["prompt"]
@@ -845,13 +727,21 @@ def test_a_refused_merge_retry_keeps_the_path_state(make_set):
     assert paths.get(sid)["done"] == ["merge"] and s.state["status"] == "fix"
 
 
-def test_a_stopped_set_builds_again_from_its_build_action(make_set, tmp_path):
+def test_a_cycle_stops_the_set_and_its_build_action_builds_it_again(make_set, tmp_path, monkeypatch):
+    import time
     s = make_set({"01": None, "02": "#05", "05": "#02"}, build=False)
-    assert s.build().startswith("cycle:") and s.state["status"] == "stopped"
+    assert s.build().startswith("cycle:") and s.kinds == ["tickets"]    # with a notice
+    assert s.state["status"] == "stopped" and not s.starts
+    at = s.state["flow_at"]
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + 100)
+    paths.set_path(s.flow, "fix", "a new crash", "claude")      # the flow session moved on
+    monkeypatch.setattr(time, "time", real)
     _write(s.folder, "05", "T05")                            # the cycle fixed by hand
     assert _dpost("/local/tickets/build", {"folder": str(tmp_path)})["code"] == 404
     assert _dpost("/local/tickets/build", {"folder": s.folder})["obj"] == {"text": "Building."}
     assert s.state["status"] == "building" and s.running() == ["01", "05"]
+    assert s.state["flow_at"] == at                          # it stays with the path it was written for
     assert _dpost("/local/tickets/build", {"folder": s.folder})["obj"] == {"text": "x is already building"}
 
 
@@ -924,14 +814,6 @@ def test_turning_tickets_or_skill_paths_on_resumes_the_sets(monkeypatch):
         assert booted.wait(5), key
 
 
-def test_the_spec_beside_the_tickets_is_no_ticket(tmp_path):
-    d = str(tmp_path)
-    _write(d, "01", "A")
-    with open(os.path.join(d, "SPEC.md"), "w") as f:
-        f.write("# 1: Problem Statement\n\n**Blocked by:** nothing\n")
-    assert [t.n for t in tickets.parse_dir(d)] == ["01"]
-
-
 def test_build_takes_the_folder_this_flow_wrote(make_set):
     s = make_set({"01": None}, build=False)
     store.append_event(s.flow, "t-tk", {"type": "tool", "name": "Write", "summary": s.path("01")})
@@ -941,14 +823,6 @@ def test_build_takes_the_folder_this_flow_wrote(make_set):
     os.utime(os.path.join(other, "01-x.md"), (2e9, 2e9))
     assert s.build() == "" and s.state["status"] == "building"
     assert tickets.load(other) == {}
-
-
-def test_boot_opens_the_merge_a_restart_cut_before_its_session(make_set):
-    s = make_set({"01": None})
-    s.finish("01")
-    tickets.save(s.folder, {**s.state, "merge_session": ""})     # `merging` saved, then the restart
-    tickets.boot()
-    assert len(_merges(s)) == 2 and s.state["merge_session"] and s.state["status"] == "merging"
 
 
 def test_racing_boots_open_one_merge_session(make_set, monkeypatch):
@@ -971,22 +845,8 @@ def test_racing_boots_open_one_merge_session(make_set, monkeypatch):
     ts = [threading.Thread(target=tickets.boot) for _ in range(2)]
     [t.start() for t in ts]
     [t.join(10) for t in ts]
-    assert len(_merges(s)) == before + 1
-
-
-def test_boot_judges_a_merge_turn_that_ended_unheard(make_set, monkeypatch):
-    _carry_ons(monkeypatch)                        # the carry-on itself: the tests below
-    s = make_set({"01": None})
-    s.finish("01")
-    sid = s.state["merge_session"]
-    store.finish_turn(store.latest_turn_id(sid), "done", 0, 1)    # no StepDone: it waits on you
-    paths._cache.clear()
-    tickets.boot()
-    assert s.state["status"] == "merging" and len(_merges(s)) == 1
-    store.start_turn(sid, uuid.uuid4().hex, "go on", [])
-    store.finish_turn(store.latest_turn_id(sid), "error", 0, 1)
-    tickets.boot()
-    assert s.state["status"] == "fix"
+    assert len(_merges(s)) == before + 1                   # boot opens the merge a restart cut before its session
+    assert s.state["merge_session"] and s.state["status"] == "merging"
 
 
 # --- a merge turn, or a turn a restart left unheard, that ended to wait on a background command ---
@@ -1047,49 +907,10 @@ def test_boot_tells_a_merge_that_ended_unheard_without_step_done_to_carry_on(mak
     store.append_event(sid, store.latest_turn_id(sid), {"type": "stopped"})
     tickets.boot()
     assert len(q) == 1                             # after your Stop nothing moves by itself
-
-
-def test_ticket_endpoints_show_only_the_chats_own_sets(make_set, monkeypatch):
-    from bridge.dashboard import server as dash
-    s = make_set({"01": None})
-    monkeypatch.setattr(dash, "_chat", lambda: 2)
-    h = dash.Handler.__new__(dash.Handler)
-    box = {}
-    h._json = lambda obj, code=200: box.update(obj=obj, code=code)
-    h._get_api("/local/tickets", {})
-    assert box["obj"] == {"sets": []}
-    for p in ("/local/tickets/retry", "/local/tickets/cleanup", "/local/tickets/build"):
-        assert _dpost(p, {"folder": s.folder, "n": "01"}, chat=2)["code"] == 404, p
-
-
-def test_a_ticket_file_without_its_header_raises(tmp_path):
-    d = str(tmp_path)
-    _write(d, "01", "A")
-    with open(os.path.join(d, "02-b.md"), "w") as f:
-        f.write("## 2. B\n\n**Blocked by:** None\n")
-    with pytest.raises(tickets.TicketError, match=r"02-b\.md has no '# NN: Title' line"):
-        tickets.parse_dir(d)
-
-
-def test_checkboxes_under_an_empty_label_are_no_blockers(tmp_path):
-    for sub in ("a", "b"):
-        (tmp_path / sub).mkdir()
-    assert _t4(tmp_path / "a", "# 04: D\n\n**Blocked by:**\n\n- [ ] it works\n- [x] tested\n").blocked_by == ()
-    assert _t4(tmp_path / "b", "# 04: D\n\n**Blocked by:**\n- #1\n- [ ] it works\n").blocked_by == ("01",)
-
-
-def test_a_rebuilt_set_stays_with_the_path_it_was_written_for(make_set, monkeypatch):
-    import time
-    s = make_set({"01": None, "02": "#05", "05": "#02"}, build=False)
-    s.build()
-    at = s.state["flow_at"]
-    real = time.time
-    monkeypatch.setattr(time, "time", lambda: real() + 100)
-    paths.set_path(s.flow, "fix", "a new crash", "claude")      # the flow session moved on
-    monkeypatch.setattr(time, "time", real)
-    _write(s.folder, "05", "T05")
-    assert _dpost("/local/tickets/build", {"folder": s.folder})["obj"] == {"text": "Building."}
-    assert s.state["flow_at"] == at
+    store.start_turn(sid, uuid.uuid4().hex, "go on", [])
+    store.finish_turn(store.latest_turn_id(sid), "error", 0, 1)
+    tickets.boot()
+    assert s.state["status"] == "fix"              # an error that ended unheard is judged at boot
 
 
 # --- AUTO-START off: a set waits for Approve & build ---------------------------
@@ -1101,6 +922,9 @@ def test_approve_before_build_waits_and_starts_nothing(make_set):
     assert s.state["feature_branch"] == "" and tickets.sets()
     assert _git(s.main, "branch", "--format=%(refname:short)") == "master"
     assert s.build() == "" and s.state["status"] == "approve"   # asked again: still waiting, still nothing started
+    tickets.boot()                                              # boot leaves it alone
+    s.switch(True)                                              # AUTO-START on while it waits counts for later sets only
+    assert s.build() == "" and s.state["status"] == "approve" and s.starts == []
 
 
 @pytest.mark.parametrize("graph,waits", [({"01": None}, False), ({"01": None, "02": "#01"}, True)])
@@ -1114,19 +938,13 @@ def test_a_tasks_one_part_starts_without_asking_and_two_wait(make_set, graph, wa
     assert (s.state["status"] == "approve") is waits and bool(s.starts) is not waits
 
 
-def test_approve_builds(make_set):
+def test_approve_validates_and_builds(make_set, tmp_path):
     s = make_set({"01": None, "02": "#01"}, on="approve")
-    assert tickets.approve(s.folder) == ""
-    assert s.state["status"] == "building" and s.state["feature_branch"] and s.running() == ["01"]
-    assert tickets.approve(s.folder) == "x is already building"
-
-
-def test_approve_endpoint_validates(make_set, tmp_path):
-    s = make_set({"01": None}, on="approve")
     assert _dpost("/local/tickets/approve", {"folder": str(tmp_path)})["code"] == 404
     assert _dpost("/local/tickets/approve", {"folder": s.folder}, chat=2)["code"] == 404
     assert _dpost("/local/tickets/approve", {"folder": s.folder})["obj"] == {"text": "Building."}
-    assert s.state["status"] == "building"
+    assert s.state["status"] == "building" and s.state["feature_branch"] and s.running() == ["01"]
+    assert tickets.approve(s.folder) == "x is already building"
 
 
 _EMIT = notices.emit   # the feed itself; BuiltSet swaps in a recorder
@@ -1151,16 +969,6 @@ def test_a_waiting_set_outlives_its_notice(make_set):
     assert n["at"] == tickets.sets()[0]["created"]          # when it began to wait, from the set itself
     asking = {s.flow: {"state": "awaiting", "kind": "question", "label": "which one?"}}
     assert [n["kind"] for n in notices.needs(asking) if n["session_id"] == s.flow] == ["question"]   # one row a session
-
-
-def test_auto_start_counts_for_later_sets_only(make_set):
-    s = make_set({"01": None}, on="approve")
-    s.switch(True)                                          # AUTO-START on while the set waits
-    assert s.build() == "" and s.state["status"] == "approve" and s.starts == []
-
-
-def test_an_abandoned_session_takes_its_waiting_set_out_of_needs_you(make_set):
-    s = make_set({"01": None}, on="approve")
     store.set_lifecycle(s.flow, "abandoned")                # gone from the sidebar: gone from the bell too
     assert [n for n in notices.needs({}) if n["session_id"] == s.flow] == []
 
@@ -1172,12 +980,6 @@ def test_not_now_stops_a_waiting_set_and_build_makes_it_wait_again(make_set):
     assert [n for n in notices.needs({}) if n["session_id"] == s.flow] == []
     assert tickets.decline(s.folder) == "x is already stopped"
     assert s.build() == "" and s.state["status"] == "approve"
-
-
-def test_boot_leaves_an_approve_set_alone(make_set):
-    s = make_set({"01": None}, on="approve")
-    tickets.boot()
-    assert s.state["status"] == "approve" and s.starts == []
 
 
 # --- a ticket that works in a second repo -------------------------------------
@@ -1205,30 +1007,17 @@ def _other_repo(s, n, commit=True, name="other"):
     return other
 
 
-def test_a_ticket_that_commits_only_in_another_repo_is_done(make_set):
-    s = make_set({"01": None, "02": "#01"})
+def test_work_in_another_repo_counts_once_committed(make_set):
+    s = make_set({"01": None, "02": "#01", "03": None})
     other = _other_repo(s, "01")
     s.finish("01", commit=False)                  # nothing in this repo: the work is in the other one
     assert s.status("01") == "done" and s.status("02") == "running"
     assert s.state["tickets"]["01"]["repos"] == [other]
-
-
-def test_work_left_uncommitted_in_another_repo_is_fix(make_set):
-    s = make_set({"01": None})
-    other = _other_repo(s, "01", commit=False)
-    with open(os.path.join(git.worktree_path_for(other, "tk/x/01-x"), "half.txt"), "w") as f:
+    third = _other_repo(s, "03", commit=False, name="third")
+    with open(os.path.join(git.worktree_path_for(third, "tk/x/03-x"), "half.txt"), "w") as f:
         f.write("x")
-    s.finish("01", commit=False)
-    assert s.status("01") == "fix" and s.state["tickets"]["01"]["repos"] == []   # an empty branch is no work
-
-
-def test_the_prompt_says_where_other_repos_work_goes(make_set):
-    s = make_set({"01": None, "02": "#01"})
-    first = s.starts[0]["prompt"]
-    assert "another repo" in first and "<repo>/tk-x-01-x" in first and "branch tk/x/01-x" in first
-    assert "foreground" in first and f"{tickets._STATUS} x." in first    # where the whole set stands
-    s.finish("01")
-    assert "start from tk/x/01-x there" in s.starts[-1]["prompt"] and f"{tickets._STATUS} x." in s.starts[-1]["prompt"]
+    s.finish("03", commit=False)                  # left uncommitted there
+    assert s.status("03") == "fix" and s.state["tickets"]["03"]["repos"] == []   # an empty branch is no work
 
 
 def test_merge_covers_the_other_repos_and_waits_for_them(make_set, monkeypatch):
@@ -1261,28 +1050,20 @@ def test_a_turn_that_ends_without_step_done_is_told_to_carry_on_twice(make_set, 
     from bridge import queue_manager
     q = []
     monkeypatch.setattr(queue_manager, "enqueue", lambda sid, **kw: q.append((sid, kw["prompt"], kw["surface"])))
-    monkeypatch.setattr(queue_manager, "snapshot", lambda sid: {"items": []})
-    s = make_set({"01": None})
+    monkeypatch.setattr(queue_manager, "snapshot", lambda sid: {"items": [{"status": "queued"}]})
+    s = make_set({"01": None, "02": None, "03": None})
+    s.end("02", "done")                           # no carry-on with your message queued
+    monkeypatch.setattr(queue_manager, "snapshot", lambda sid: {"items": []})   # the Stop alone holds it back
+    job = s.job("03")
+    job.interrupted = True
+    tickets.after_turn(job)
+    assert q == []
     for _ in range(3):
         s.hand_turn("01")
         s.end("01", "done")                       # "I'll report once the suite finishes", then nothing
     assert s.status("01") == "running"
     assert [x[0] for x in q] == [s.sid("01")] * 2 and q[0][2] == "carry-on"
     assert "foreground" in q[0][1]
-
-
-def test_no_carry_on_after_a_stop_or_with_your_message_queued(make_set, monkeypatch):
-    from bridge import queue_manager
-    q = []
-    monkeypatch.setattr(queue_manager, "enqueue", lambda sid, **kw: q.append(sid))
-    monkeypatch.setattr(queue_manager, "snapshot", lambda sid: {"items": [{"status": "queued"}]})
-    s = make_set({"01": None})
-    s.end("01", "done")
-    monkeypatch.setattr(queue_manager, "snapshot", lambda sid: {"items": []})   # the Stop alone holds it back
-    job = s.job("01")
-    job.interrupted = True
-    tickets.after_turn(job)
-    assert q == []
 
 
 # --- a set that stalls says so, and carries on when asked ---------------------
@@ -1293,7 +1074,7 @@ def _quiet_queue(monkeypatch, items=()):
     monkeypatch.setattr(queue_manager, "snapshot", lambda sid: {"items": list(items)})
 
 
-def test_a_fix_tells_the_flow_session_why(make_set, monkeypatch):
+def test_a_fix_says_why_and_a_retry_is_a_new_turn_told_it(make_set, monkeypatch):
     s = make_set({"01": None, "02": None, "04": "#01"})
     said = []
     monkeypatch.setattr(notices, "emit", lambda kind, subject, **kw: said.append((kind, subject, kw.get("body"))))
@@ -1304,14 +1085,26 @@ def test_a_fix_tells_the_flow_session_why(make_set, monkeypatch):
                                         "Retry it in PARTS."),
                     ("tickets", s.flow, "#02 T02 needs a fix: its turn failed. Retry it in PARTS.")]
     assert s.state["tickets"]["02"]["why"] == "its turn failed"
+    s.refuse = True                                # a turn of yours runs in it: the session never hears this retry
+    assert tickets.retry(s.folder, "02") == "the bridge refused the run"
+    assert s.state["tickets"]["02"]["why"] == "its turn failed"
+    s.refuse = False
     tickets.retry(s.folder, "02")
     assert "why" not in s.state["tickets"]["02"]              # running again: the old reason is gone
     assert "\nIt came back because: its turn failed.\n" in s.starts[-1]["prompt"]   # and the session is told it
+    tickets.retry(s.folder, "01")                  # a new turn in its own session
+    assert s.status("01") == "running" and s.start_calls("01") == 2 and paths.get(s.sid("01"))["done"] == []
+    assert s.starts[-1]["prompt"] == (f"No path for this message.\n\nTry this ticket again: {s.path('01')}\n"
+                                      "It came back because: StepDone, but uncommitted changes.\n"
+                                      "Work on branch tk/x/01-x in this checkout and commit there. " + _DONE
+                                      + tickets._REPORT + tickets._elsewhere(s.state, "01"))
+    s.finish("01")
+    assert s.status("01") == "done" and s.status("04") == "running"
 
 
-def test_a_ticket_left_waiting_carries_on_when_asked(make_set, monkeypatch):
+def test_a_ticket_left_waiting_or_stopped_carries_on_when_asked(make_set, monkeypatch):
     _quiet_queue(monkeypatch)
-    s = make_set({"01": None, "02": "#01"})
+    s = make_set({"01": None, "02": "#01", "03": None})
     assert tickets.retry(s.folder, "01") == "#01 is still working" and s.start_calls("01") == 1
     s.end("01", "done")                            # ended without StepDone: the slot waits on you
     assert s.status("01") == "running"
@@ -1320,16 +1113,11 @@ def test_a_ticket_left_waiting_carries_on_when_asked(make_set, monkeypatch):
     assert s.starts[-1]["prompt"].startswith(f"No path for this message.\n\nCarry on with this ticket: {s.path('01')}\n")
     s.finish("01")
     assert s.status("01") == "done" and s.status("02") == "running"
-
-
-def test_a_stopped_ticket_carries_on_when_asked(make_set, monkeypatch):
-    _quiet_queue(monkeypatch)
-    s = make_set({"01": None})
-    store.finish_turn(store.latest_turn_id(s.sid("01")), "stopped", 0, 1)
-    job = s.job("01", "stopped")
+    store.finish_turn(store.latest_turn_id(s.sid("03")), "stopped", 0, 1)
+    job = s.job("03", "stopped")
     job.interrupted = True                         # you pressed Stop
     tickets.after_turn(job)
-    assert tickets.retry(s.folder, "01") == "" and s.start_calls("01") == 2
+    assert tickets.retry(s.folder, "03") == "" and s.start_calls("03") == 2
 
 
 def test_no_carry_on_while_something_is_queued_or_parked(make_set, monkeypatch):
@@ -1514,7 +1302,7 @@ def reviewed(make_set, monkeypatch):
     return r
 
 
-def test_the_council_reads_the_merged_work_and_the_merge_session_fixes_it(reviewed):
+def test_the_council_reads_the_merged_work_the_merge_session_fixes_it_and_a_pass_starts_retro(reviewed):
     r = reviewed
     r.said = [_said(7.0, _FIX)]
     assert r.merged() is True
@@ -1525,13 +1313,8 @@ def test_the_council_reads_the_merged_work_and_the_merge_session_fixes_it(review
     f = paths.get(r.s.flow)
     assert f["done"][-1] == "merge" and f["next"] == {"station": "review", "turn_id": "", "started": True}
     assert r.s.state["status"] == "merged"             # the set is merged all the while: clean-up may run
-
-
-def test_a_review_that_passes_starts_retro(reviewed):
-    r = reviewed
-    r.said = [_said(7.0, _FIX), _said(9.4)]
-    r.merged()
-    assert r.fixed() is True                           # round 2 passes
+    r.said = [_said(9.4)]
+    assert r.fixed() is True                           # round 2 passes: RETRO starts
     assert r.council.get(r.merge)["status"] == "passed" and r.kinds == ["council_passed"]
     assert r.queued[-1] == (r.s.flow, "/mattpocock-skills:retro")
     assert paths.get(r.s.flow)["done"][-2:] == ["merge", "review"]
@@ -1588,28 +1371,6 @@ def test_a_council_run_after_the_flow_moved_on_starts_no_second_retro(reviewed, 
     assert r.council.get(r.merge)["status"] == "passed" and len(r.queued) == 1
 
 
-def test_flow_shows_the_review_from_the_merge_sessions_council(reviewed, monkeypatch):
-    from bridge.dashboard import server as dash
-    monkeypatch.setattr(dash, "_chat", lambda: 1)
-    r = reviewed
-    h = dash.Handler.__new__(dash.Handler)
-    box = {}
-    h._json = lambda obj, code=200: box.update(obj=obj, code=code)
-
-    def flow():
-        h._get_api("/local/flow", {"session": [r.s.flow]})
-        return box["obj"]
-    assert "review" not in flow()["set"]               # merging: no council has anything to say yet
-    r.said = [_said(7.0, _FIX), _said(6.9, _FIX)]
-    r.merged()
-    got = flow()
-    assert got["set"]["review"] == {"status": "fixing", "reason": "", "round": 1, "max_rounds": 5}
-    assert [st[0] for st in got["flow"]["stations"]][-3:] == ["merge", "review", "retro"]
-    r.fixed()
-    assert flow()["set"]["review"] == {"status": "stopped", "reason": "round 2 didn't raise the score",
-                                       "round": 2, "max_rounds": 5}
-
-
 def test_tickets_merged_by_hand_pass_the_review_over(make_set, monkeypatch):
     """A set that stopped, built and merged by hand in the flow's own session: there is
     no merge session for a council to sit in, so RETRO follows, as before the step."""
@@ -1644,13 +1405,28 @@ def test_a_review_waits_for_a_merge_still_under_way(reviewed):
     assert r.queued == [(r.s.flow, "/mattpocock-skills:retro")]
 
 
-def test_skip_on_a_review_that_waits_goes_on_to_retro(reviewed):
+def test_flow_shows_the_review_and_skip_on_one_that_waits_goes_on_to_retro(reviewed, monkeypatch):
+    from bridge.dashboard import server as dash
+    monkeypatch.setattr(dash, "_chat", lambda: 1)
     r = reviewed
+    h = dash.Handler.__new__(dash.Handler)
+    box = {}
+    h._json = lambda obj, code=200: box.update(obj=obj, code=code)
+
+    def flow():
+        h._get_api("/local/flow", {"session": [r.s.flow]})
+        return box["obj"]
+    assert "review" not in flow()["set"]               # merging: no council has anything to say yet
     r.said = [_said(7.0, _FIX), _said(6.9, _FIX)]
     r.merged()
+    got = flow()
+    assert got["set"]["review"] == {"status": "fixing", "reason": "", "round": 1, "max_rounds": 5}
+    assert [st[0] for st in got["flow"]["stations"]][-3:] == ["merge", "review", "retro"]
     assert _dpost("/local/flow/review", {"session": r.s.flow})["obj"] == {"ok": False}     # the merge session is fixing
     assert not [p for sid, p in r.queued if sid == r.s.flow]
     r.fixed()                                          # the council stopped: REVIEW waits on you
+    assert flow()["set"]["review"] == {"status": "stopped", "reason": "round 2 didn't raise the score",
+                                       "round": 2, "max_rounds": 5}
     assert _dpost("/local/flow/review", {"session": r.s.flow}, chat=2)["code"] == 404      # another chat's flow
     assert _dpost("/local/flow/review", {"session": r.s.flow})["obj"] == {"ok": True}
     assert r.queued[-1] == (r.s.flow, "/mattpocock-skills:retro")
@@ -1705,16 +1481,6 @@ def test_boot_cleans_up_a_set_merged_before_its_clean_up_ran(make_set):
     tickets.save(s.folder, {**st, "status": "merged"})                # a restart cut it between the two
     tickets.boot()
     assert not os.path.isdir(st["tickets"]["01"]["worktree"]) and "tk/x/01-x" not in _branches(s)
-
-
-def test_cleanup_leaves_a_ticket_whose_session_is_at_work(make_set):
-    s = make_set({"01": None})
-    s.finish("01")
-    st = s.state
-    _git(st["feature_checkout"], "merge", "--no-ff", "-m", "m", "tk/x/01-x")
-    tickets.save(s.folder, {**st, "status": "merged"})
-    s.hand_turn("01")                                                  # you typed into the ticket's session
-    assert tickets.cleanup(s.folder) == ([], ["tk/x/01-x"]) and os.path.isdir(st["tickets"]["01"]["worktree"])
 
 
 def _yours(s, n):

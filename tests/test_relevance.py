@@ -36,39 +36,19 @@ def _session(chat=901, project="/relproj", turns=1, title="Fix The Login Form", 
 
 # --- should_check truth table -----------------------------------------------
 
-def test_should_check_long_prompt_on_session_with_history():
-    assert relevance.should_check(_session(), LONG) is True
-
-
-def test_should_check_a_short_multiline_prompt_skips_too():
+def test_should_check_truth_table(monkeypatch):
+    s = _session()
+    assert relevance.should_check(s, LONG) is True                 # a long prompt on a session with history
     # Any multi-line prompt used to qualify: an 80-character follow-up waited ~4 s on it.
-    assert relevance.should_check(_session(), "add a\nsecond line") is False
-    assert relevance.should_check(_session(), LONG + "\nsecond line") is True
-
-
-def test_should_check_skips_short_single_line_prompt():
-    assert relevance.should_check(_session(), "fix that") is False
-
-
-def test_should_check_skips_session_without_turns():
+    assert relevance.should_check(s, "add a\nsecond line") is False
+    assert relevance.should_check(s, LONG + "\nsecond line") is True
+    assert relevance.should_check(s, "fix that") is False          # short, one line
     assert relevance.should_check(_session(turns=0), LONG) is False
-
-
-def test_should_check_skips_when_forced():
-    assert relevance.should_check(_session(), LONG, force=True) is False
-
-
-def test_should_check_skips_without_a_session():
+    assert relevance.should_check(s, LONG, force=True) is False
     assert relevance.should_check(None, LONG) is False
-
-
-def test_should_check_skips_a_teammates_device_run():
-    assert relevance.should_check(_session(origin="device-run:prod"), LONG) is False
-
-
-def test_should_check_skips_when_disabled(monkeypatch):
+    assert relevance.should_check(_session(origin="device-run:prod"), LONG) is False   # a teammate's device run
     monkeypatch.setattr(config, "RELEVANCE_CHECK", False)
-    assert relevance.should_check(_session(), LONG) is False
+    assert relevance.should_check(s, LONG) is False
 
 
 def test_settings_toggle_overrides_the_env_default(monkeypatch):
@@ -106,60 +86,42 @@ def test_gate_never_sends_a_teammates_device_run_to_the_model(monkeypatch):
     seen = _spy_model(monkeypatch)
     assert relevance.gate(907, None, s["id"], LONG) is None
     assert seen == []
-
-
-def test_gate_still_checks_an_ordinary_session_with_history(monkeypatch):
-    s = _session(chat=908)
-    seen = _spy_model(monkeypatch)
+    s = _session(chat=908)                       # an ordinary session with history is still checked
     assert relevance.gate(908, None, s["id"], LONG)["suggest_new"] is True
     assert seen == ["check_relevance"]
 
 
 # --- parsing + fail-open -----------------------------------------------------
 
-def test_parses_plain_json():
+def test_parses_plain_and_code_fenced_json():
+    s = _session()
     out = relevance.check_relevance(
-        _session(), LONG,
+        s, LONG,
         run=lambda _p: '{"related": false, "reason": "different feature",'
                        ' "suggested_title": "Add CSV Export"}')
     assert out == {"related": False, "reason": "different feature",
                    "suggested_title": "Add CSV Export"}
-
-
-def test_parses_code_fenced_json_and_null_title():
     out = relevance.check_relevance(
-        _session(), LONG,
+        s, LONG,
         run=lambda _p: '```json\n{"related": false, "reason": "new work",'
                        ' "suggested_title": null}\n```')
     assert out["related"] is False and out["suggested_title"] is None
 
 
-def test_bad_json_fails_open():
-    assert relevance.check_relevance(_session(), LONG, run=lambda _p: "garbage") \
+def test_every_model_call_failure_fails_open(monkeypatch):
+    s = _session()
+    assert relevance.check_relevance(s, LONG, run=lambda _p: "garbage") \
         == {"related": True, "reason": "", "suggested_title": None}
+    assert relevance.check_relevance(s, LONG, run=lambda _p: '{"reason": "hmm"}')["related"] is True   # no key
+    assert relevance.check_relevance(s, LONG, run=lambda _p: "")["related"] is True
 
-
-def test_missing_related_key_fails_open():
-    out = relevance.check_relevance(_session(), LONG,
-                                    run=lambda _p: '{"reason": "hmm"}')
-    assert out["related"] is True
-
-
-def test_empty_output_fails_open():
-    assert relevance.check_relevance(_session(), LONG, run=lambda _p: "")["related"] is True
-
-
-def test_raising_run_fails_open():
     def boom(_p):
         raise RuntimeError("subprocess died")
-    assert relevance.check_relevance(_session(), LONG, run=boom)["related"] is True
-
-
-def test_timeout_or_nonzero_exit_fails_open(monkeypatch):
-    # run_blocking reports both as data: (text, None, None, is_error=True).
+    assert relevance.check_relevance(s, LONG, run=boom)["related"] is True
+    # run_blocking reports a timeout or a nonzero exit as data: (text, None, None, is_error=True).
     monkeypatch.setattr(runner, "run_blocking",
                         lambda *a, **k: ("⏱️ Timed out after 0 min.", None, None, True))
-    assert relevance.check_relevance(_session(), LONG)["related"] is True
+    assert relevance.check_relevance(s, LONG)["related"] is True
 
 
 # --- the /local/run hold ------------------------------------------------------
@@ -195,36 +157,21 @@ def test_unrelated_prompt_is_held_and_starts_no_job(monkeypatch):
     assert started == []
 
 
-def test_force_bypasses_the_check_and_starts_a_job(monkeypatch):
+def test_force_or_a_short_prompt_skips_the_check_and_a_related_prompt_runs(monkeypatch):
     s = _session(chat=903)
     started = _no_jobs(monkeypatch)
     monkeypatch.setattr(relevance, "check_relevance",
                         lambda *a, **k: (_ for _ in ()).throw(
-                            AssertionError("force must not call the model")))
+                            AssertionError("force and short prompts must not call the model")))
     h, box = _handler()
     h._run(903, {"prompt": LONG, "session_id": s["id"], "force": True})
     assert box["obj"]["job_id"] == "job1" and len(started) == 1
-
-
-def test_short_prompt_skips_the_check_and_runs(monkeypatch):
-    s = _session(chat=904)
-    started = _no_jobs(monkeypatch)
-    monkeypatch.setattr(relevance, "check_relevance",
-                        lambda *a, **k: (_ for _ in ()).throw(
-                            AssertionError("short prompts must not call the model")))
-    h, box = _handler()
-    h._run(904, {"prompt": "fix that", "session_id": s["id"]})
-    assert box["obj"]["job_id"] == "job1" and len(started) == 1
-
-
-def test_related_prompt_runs_normally(monkeypatch):
-    s = _session(chat=905)
-    started = _no_jobs(monkeypatch)
+    h._run(903, {"prompt": "fix that", "session_id": s["id"]})
+    assert box["obj"]["job_id"] == "job1" and len(started) == 2
     monkeypatch.setattr(relevance, "check_relevance", lambda *a, **k: {
         "related": True, "reason": "", "suggested_title": None})
-    h, box = _handler()
-    h._run(905, {"prompt": LONG, "session_id": s["id"]})
-    assert box["obj"]["job_id"] == "job1" and len(started) == 1
+    h._run(903, {"prompt": LONG, "session_id": s["id"]})
+    assert box["obj"]["job_id"] == "job1" and len(started) == 3
 
 
 def test_the_check_is_left_out_of_the_run_calls_time(monkeypatch):

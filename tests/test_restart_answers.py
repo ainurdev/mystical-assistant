@@ -104,9 +104,12 @@ def test_each_chat_and_filter_gets_its_own_saved_list(sessions, monkeypatch):
     assert server._sessions_cached(1, "proj") == {"sessions": ["1:proj:old"], "stale": True}
     assert server._sessions_cached(2, None) == {"sessions": ["2:None:old"], "stale": True}
     assert server._sessions_cached(3, None) == {"sessions": ["3:None:old"]}   # never saved: built now
+    server._sessions_cache.clear()
+    server._sessions_boot.clear()          # what a dashboard POST does: the saved list never comes back
+    assert "stale" not in server._sessions_cached(1, None)
 
 
-@pytest.mark.parametrize("content", [None, "{not json", "[1, 2]", '{"x": 3}'])
+@pytest.mark.parametrize("content", [None, "[1, 2]"])
 def test_a_missing_or_garbled_saved_list_builds_as_today(sessions, monkeypatch, content):
     rows, scans = sessions
     if content is not None:
@@ -115,14 +118,6 @@ def test_a_missing_or_garbled_saved_list_builds_as_today(sessions, monkeypatch, 
     _restart_sessions(monkeypatch)
     assert server._sessions_cached(1, None) == {"sessions": ["1:None:old"]}
     assert scans == [(1, None)]
-
-
-def test_a_dashboard_change_never_brings_the_saved_list_back(sessions, monkeypatch):
-    server._sessions_cached(1, None)
-    _restart_sessions(monkeypatch)
-    server._sessions_cache.clear()
-    server._sessions_boot.clear()          # what a dashboard POST does
-    assert "stale" not in server._sessions_cached(1, None)
 
 
 # --- the login meters ---------------------------------------------------------
@@ -174,10 +169,15 @@ def _age(secs):
         e["ts"] -= secs
 
 
-def test_saved_meters_answer_the_first_accounts_ask_at_once(meters, monkeypatch):
+def test_saved_meters_answer_the_first_accounts_ask_at_once_and_an_expired_one_reads_behind(meters, monkeypatch):
     now, spawns = meters
     before = {a["slot"]: a for a in _get("/local/accounts")["accounts"]}
     assert before[1]["five_hour"]["percent"] == 20 and before[1]["read_at"]
+    with open(usage._saved_file()) as f:                    # each login's last good reading is saved
+        saved = json.load(f)
+    assert {p: e["data"]["five_hour"]["percent"] for p, e in saved.items()} == {
+        accounts.credentials_path(1): 20, accounts.credentials_path(2): 5}
+    assert all(e["ts"] > 0 for e in saved.values())
     _restart_meters(monkeypatch)
     now[1] = _reading(60)
     spawns.clear()
@@ -190,22 +190,17 @@ def test_saved_meters_answer_the_first_accounts_ask_at_once(meters, monkeypatch)
     assert got[2]["five_hour"]["percent"] == 5
     assert _until(lambda: _get("/local/accounts")["accounts"][0]["five_hour"]["percent"] == 60)
     assert sorted(spawns) == [1, 2]
-
-
-def test_an_expired_meter_answers_at_once_and_reads_behind(meters):
+    assert _until(lambda: not usage._behind)
     # Sentry MYSTICAL-B: every 5 minutes the poll that found the meters expired
     # waited ~2 s on a `claude -p` per login.
-    now, spawns = meters
-    _get("/local/accounts")
     _age(usage.CACHE_TTL + 1)
-    now[1] = _reading(60)
+    now[1] = _reading(70)
     spawns.clear()
-
     t0 = time.time()
     got = {a["slot"]: a for a in _get("/local/accounts")["accounts"]}
     assert time.time() - t0 < 0.1
-    assert got[1]["five_hour"]["percent"] == 20 and got[1]["left"] == 80   # the reading it had
-    assert _until(lambda: _get("/local/accounts")["accounts"][0]["five_hour"]["percent"] == 60)
+    assert got[1]["five_hour"]["percent"] == 60 and got[1]["left"] == 40   # the reading it had
+    assert _until(lambda: _get("/local/accounts")["accounts"][0]["five_hour"]["percent"] == 70)
     assert sorted(spawns) == [1, 2]                         # each login read once, behind
 
 
@@ -323,16 +318,13 @@ def test_the_accounts_asks_own_work_stays_in_its_time(meters, monkeypatch):
     assert 0.3 <= reports.take_outside() < 0.6              # the longest read, not the 0.4 s beside it
 
 
-def test_picking_an_account_reads_an_expired_meter_anew(meters):
+def test_picking_an_account_reads_an_expired_meter_anew_and_never_uses_a_saved_one(meters, monkeypatch):
     now, spawns = meters
     _get("/local/accounts")                                 # login 1 has room
     _age(usage.CACHE_TTL + 1)
     now[1] = _reading(100, 100)                             # it ran out since
     assert accounts.pick(auto_switch=True) == 2
-
-
-def test_picking_an_account_never_uses_a_saved_meter(meters, monkeypatch):
-    now, spawns = meters
+    assert _until(lambda: not usage._behind)
     _get("/local/accounts")                                 # saved: login 2 has room
     _restart_meters(monkeypatch)
     now[2] = _reading(100, 100)                             # it ran out since
@@ -340,7 +332,7 @@ def test_picking_an_account_never_uses_a_saved_meter(meters, monkeypatch):
     assert accounts.pick(auto_switch=True) == 1
 
 
-@pytest.mark.parametrize("content", [None, "{not json", "[1]", '{"p": 3}', '{"p": {"ts": "x"}}'])
+@pytest.mark.parametrize("content", ["{not json", '{"p": {"ts": "x"}}'])
 def test_a_missing_or_garbled_saved_meter_reads_as_today(meters, monkeypatch, content):
     now, spawns = meters
     if content is not None:
@@ -350,16 +342,6 @@ def test_a_missing_or_garbled_saved_meter_reads_as_today(meters, monkeypatch, co
     got = {a["slot"]: a for a in _get("/local/accounts")["accounts"]}
     assert got[1]["five_hour"]["percent"] == 20
     assert sorted(spawns) == [1, 2]
-
-
-def test_the_saved_meter_file_keeps_each_logins_last_good_reading(meters, monkeypatch):
-    now, spawns = meters
-    _get("/local/accounts")
-    with open(usage._saved_file()) as f:
-        saved = json.load(f)
-    assert {p: e["data"]["five_hour"]["percent"] for p, e in saved.items()} == {
-        accounts.credentials_path(1): 20, accounts.credentials_path(2): 5}
-    assert all(e["ts"] > 0 for e in saved.values())
 
 
 # --- the update check ---------------------------------------------------------

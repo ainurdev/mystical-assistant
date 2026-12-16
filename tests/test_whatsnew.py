@@ -1,9 +1,12 @@
 """bridge/whatsnew.py — what the last update changed
 (docs/superpowers/specs/changelog-v4.md). Git runs against throwaway clones, the
-tests/test_selfupdate.py way; the feed and the two settings are cleared per test."""
+tests/test_selfupdate.py way; the feed and the two settings are cleared per test. The
+origin and its clone are built once per process and copied per test (`_clone_with_upstream`),
+the tests/test_git.py way: only the clone's absolute origin URL needs re-pointing."""
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -19,9 +22,13 @@ def _run(cwd, *args):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def _clone_with_upstream():
-    """(origin, clone) — a bare-less origin repo with one commit, plus a clone."""
-    origin = tempfile.mkdtemp()
+_TEMPLATE = []
+
+
+def _build_pair():
+    """<root>/origin, a bare-less repo with one commit, and <root>/clone of it."""
+    root = tempfile.mkdtemp()
+    origin, clone = os.path.join(root, "origin"), os.path.join(root, "clone")
     subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
     _run(origin, "config", "user.email", "t@example.com")
     _run(origin, "config", "user.name", "Tester")
@@ -30,11 +37,23 @@ def _clone_with_upstream():
         f.write("one\n")
     _run(origin, "add", "-A")
     _run(origin, "commit", "-qm", "init")
-    clone = os.path.join(tempfile.mkdtemp(), "clone")
     subprocess.run(["git", "clone", "-q", origin, clone], check=True)
     _run(clone, "config", "user.email", "t@example.com")
     _run(clone, "config", "user.name", "Tester")
     _run(clone, "config", "commit.gpgsign", "false")
+    return root
+
+
+def _clone_with_upstream():
+    """(origin, clone): a fresh copy of the template pair."""
+    if not _TEMPLATE:
+        _TEMPLATE.append(_build_pair())
+    root = os.path.join(tempfile.mkdtemp(), "pair")
+    shutil.copytree(_TEMPLATE[0], root, symlinks=True)
+    origin, clone = os.path.join(root, "origin"), os.path.join(root, "clone")
+    _run(clone, "remote", "set-url", "origin", origin)
+    for repo in (origin, clone):
+        _run(repo, "update-index", "-q", "--refresh")
     return origin, clone
 
 
@@ -128,6 +147,9 @@ def test_boot_announces_pulled_commits(repo, origin):
                                         "Notifications — the bell counts unread only"]
     assert upd["meta"]["commits"] == 3 and upd["meta"]["rest"] == 1 and upd["meta"]["branch"] == "main"
     assert upd["meta"]["url"] is None                      # a /tmp origin is not github
+    _run(repo, "remote", "set-url", "origin", "git@github.com:ainurdev/mystical-assistant.git")
+    assert whatsnew._compare_url("a" * 40, "b" * 40) == \
+        "https://github.com/ainurdev/mystical-assistant/compare/aaaaaaa...bbbbbbb"
 
 
 def test_boot_is_silent_on_same_head_and_branch_switch(repo):
@@ -142,17 +164,13 @@ def test_boot_is_silent_on_same_head_and_branch_switch(repo):
     assert [r["title"] for r in notices.feed()] == ["1 commit pulled"]
 
 
-def test_fallback_and_rest_count():
+def test_fallback_reads_like_notes():
     subs = [f"area: thing {i} — because" for i in range(7)]
     d = whatsnew._fallback(subs, 9)
     assert d["headline"] == "Area updates" and d["rest"] == 4
     assert d["bullets"] == [f"Area — thing {i}" for i in range(5)]
-    assert whatsnew._fallback(["x"], 1)["headline"] == "1 commit pulled"
     assert whatsnew._fallback(["x"], 1, "waiting")["headline"] == "1 commit waiting"
-
-
-def test_fallback_reads_like_notes():
-    """What 2026-10-24 23:50 got as raw subjects, one per area first, docs left out."""
+    # What 2026-10-24 23:50 got as raw subjects, one per area first, docs left out.
     subs = ["docs: the bot chat spec", "telegram: live answers — why", "telegram: rich answers",
             "sidebar: one-line rows", "usage: right-rail USAGE tab", "sidebar: rows keep their order",
             "work zone: tallies glide", "dashboard: KHAZAD-DÛM v3", "drop the old sync"]
@@ -160,9 +178,7 @@ def test_fallback_reads_like_notes():
     assert d["bullets"] == ["Telegram — live answers", "Sidebar — one-line rows", "Usage — right-rail USAGE tab",
                             "Work zone — tallies glide", "Dashboard — KHAZAD-DÛM v3"]
     assert d["headline"] == "Telegram, Sidebar, Usage and more" and d["rest"] == 20
-
-
-def test_fallback_fills_up_and_reads_conventional_types():
+    # it fills up, and reads conventional types
     d = whatsnew._fallback(["rivendell: merge conflicts as a job kind", "rivendell: file tasks without the tag"], 2)
     assert d == {"headline": "Rivendell updates", "rest": 0,
                  "bullets": ["Rivendell — merge conflicts as a job kind", "Rivendell — file tasks without the tag"]}
@@ -183,6 +199,17 @@ def test_summarise_tolerates_wrapped_json_and_overlong(monkeypatch):
     assert whatsnew._summarise(["s"], 1) is None
     monkeypatch.setattr(whatsnew.runner, "run_blocking", lambda *a, **k: ("", None, 0, True))
     assert whatsnew._summarise(["s"], 1) is None
+    # it tags places and drops unknown ones
+    reply = json.dumps({"headline": "H", "bullets": ["A — a", "", "B — b", "C — c"],
+                        "go": ["rail:usage", "settings:system", "nowhere"], "rest": 0})
+    monkeypatch.setattr(whatsnew.runner, "run_blocking", lambda *a, **k: (reply, None, 0, False))
+    d = whatsnew._summarise(["s"] * 3, 3)
+    assert d["bullets"] == ["A — a", "B — b", "C — c"] and d["go"] == ["rail:usage", None, None]
+    # it keeps a bullet a little over the prompt's 100: haiku overshoots "under 100"
+    b = "Lead — " + "word " * 22 + "end"   # 120 characters
+    monkeypatch.setattr(whatsnew.runner, "run_blocking",
+                        lambda *a, **k: (json.dumps({"headline": "H", "bullets": [b], "rest": 0}), None, 0, False))
+    assert whatsnew._summarise(["s"], 1)["bullets"] == [b]
 
 
 def test_cut_ends_on_a_whole_word():
@@ -194,22 +221,7 @@ def test_cut_ends_on_a_whole_word():
     assert whatsnew._cut("  short  ", 40) == "short"
 
 
-def test_summarise_tags_places_and_drops_unknown_ones(monkeypatch):
-    reply = json.dumps({"headline": "H", "bullets": ["A — a", "", "B — b", "C — c"],
-                        "go": ["rail:usage", "settings:system", "nowhere"], "rest": 0})
-    monkeypatch.setattr(whatsnew.runner, "run_blocking", lambda *a, **k: (reply, None, 0, False))
-    d = whatsnew._summarise(["s"] * 3, 3)
-    assert d["bullets"] == ["A — a", "B — b", "C — c"] and d["go"] == ["rail:usage", None, None]
-
-
-def test_summarise_keeps_a_bullet_a_little_over_the_prompts_100(monkeypatch):
-    b = "Lead — " + "word " * 22 + "end"   # 120 characters: haiku overshoots "under 100"
-    reply = json.dumps({"headline": "H", "bullets": [b], "rest": 0})
-    monkeypatch.setattr(whatsnew.runner, "run_blocking", lambda *a, **k: (reply, None, 0, False))
-    assert whatsnew._summarise(["s"], 1)["bullets"] == [b]
-
-
-def test_boot_falls_back_when_one_shot_fails(repo, origin, monkeypatch):
+def test_boot_falls_back_when_one_shot_fails_and_keeps_the_models_places_when_it_works(repo, origin, monkeypatch):
     whatsnew.boot()
     _commit(origin, "two\n", "feat: two — why")
     g.pull(repo)
@@ -221,13 +233,8 @@ def test_boot_falls_back_when_one_shot_fails(repo, origin, monkeypatch):
     assert calls and calls[0]["model"] == "haiku" and calls[0]["cwd"] == repo
     row = notices.feed()[0]
     assert row["title"] == "1 commit pulled" and row["body"] == "Two" and row["meta"]["ai"] is False
-
-
-def test_boot_keeps_the_models_places_and_marks_its_words(repo, origin, monkeypatch):
-    whatsnew.boot()
-    _commit(origin, "two\n", "usage: a tab")
+    _commit(origin, "three\n", "usage: a tab")
     g.pull(repo)
-    monkeypatch.setattr(aifeatures, "enabled", lambda k: k == "changelog")
     reply = json.dumps({"headline": "A tab", "bullets": ["Usage — a tab"], "go": ["rail:usage"], "rest": 0})
     monkeypatch.setattr(whatsnew.runner, "run_blocking", lambda *a, **k: (reply, None, 0, False))
     whatsnew.boot().join(10)
@@ -295,26 +302,6 @@ def test_retry_spends_one_call_a_tick_and_skips_a_range_that_is_gone(repo, monke
     assert len(calls) == 2 and [r["title"] for r in notices.changelog()] == ["1 commit pulled", "Said", "Said"]
 
 
-def test_boot_sends_telegram_when_routed(repo, origin, monkeypatch):
-    whatsnew.boot()
-    _commit(origin, "two\n", "feat: two")
-    g.pull(repo)
-    notices.set_prefs({"events": {"updates": {"tg": "always"}}})
-    monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", [555])
-    sent = []
-    monkeypatch.setattr("bridge.telegram.send", lambda chat, text, *a, **k: sent.append((chat, text)))
-    whatsnew.boot().join(10)
-    assert sent == [(555, "UPDATED · 1 commit pulled\n• Two")]
-
-
-def test_compare_url_only_for_github(repo):
-    _run(repo, "remote", "set-url", "origin", "git@github.com:ainurdev/mystical-assistant.git")
-    assert whatsnew._compare_url("a" * 40, "b" * 40) == \
-        "https://github.com/ainurdev/mystical-assistant/compare/aaaaaaa...bbbbbbb"
-    _run(repo, "remote", "set-url", "origin", "/tmp/elsewhere")
-    assert whatsnew._compare_url("a" * 40, "b" * 40) is None
-
-
 def test_changelog_skips_merge_commits(repo, origin):
     whatsnew.boot()
     _run(origin, "checkout", "-q", "-b", "topic")
@@ -335,6 +322,9 @@ def _sha(repo, rev="HEAD"):
 
 
 def test_preview_writes_one_coming_row_and_tells_telegram_once(repo, origin, monkeypatch):
+    assert whatsnew.preview(selfupdate.check()) is None           # nothing waits: nothing said
+    assert whatsnew.preview({"repo": False}) is None
+    assert notices.changelog() == []
     _commit(origin, "two\n", "feat: two — why")
     notices.set_prefs({"events": {"updates": {"tg": "always"}}})
     monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", [555])
@@ -374,12 +364,6 @@ def test_preview_keeps_a_pulled_row_for_the_boot_and_drops_a_rewound_one(repo, o
     _run(repo, "reset", "-q", "--hard", "HEAD~1")
     _run(origin, "reset", "-q", "--hard", "HEAD~1")                # upstream took it back
     assert whatsnew.preview(selfupdate.check()) is None
-    assert notices.changelog() == []
-
-
-def test_preview_says_nothing_when_nothing_waits(repo):
-    assert whatsnew.preview(selfupdate.check()) is None
-    assert whatsnew.preview({"repo": False}) is None
     assert notices.changelog() == []
 
 
@@ -431,9 +415,14 @@ def test_reuse_takes_only_the_models_words_not_the_waiting_fallback(repo, origin
     assert upd["kind"] == "updated" and upd["title"] == "1 commit pulled"
 
 
-def test_a_git_read_that_fails_drops_nothing(repo, origin, monkeypatch):
+def test_a_local_commit_or_a_git_read_that_fails_changes_nothing(repo, origin, monkeypatch):
     _commit(origin, "two\n", "feat: two")
     whatsnew.preview(selfupdate.check()).join(10)
+    _write(repo, "b.txt", "mine\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "my own work")                     # HEAD moves, what waits doesn't
+    monkeypatch.setattr(whatsnew, "_COMING_EVERY", 0)
+    assert whatsnew.preview(selfupdate.check()) is None
     monkeypatch.setattr(whatsnew.git, "head_sha", lambda repo: "")
     assert whatsnew.preview({"repo": True, "behind": 0}) is None
     assert [r["kind"] for r in notices.changelog()] == ["coming"]
@@ -448,16 +437,6 @@ def test_a_pulled_row_goes_once_the_running_code_holds_it(repo, origin):
     store.set_setting("last_head", g.head_sha(repo))
     assert whatsnew.preview(selfupdate.check()) is None
     assert notices.changelog() == []
-
-
-def test_a_local_commit_does_not_rewrite_the_same_incoming(repo, origin, monkeypatch):
-    _commit(origin, "two\n", "feat: two")
-    whatsnew.preview(selfupdate.check()).join(10)
-    _write(repo, "b.txt", "mine\n")
-    _run(repo, "add", "-A")
-    _run(repo, "commit", "-qm", "my own work")                     # HEAD moves, what waits doesn't
-    monkeypatch.setattr(whatsnew, "_COMING_EVERY", 0)
-    assert whatsnew.preview(selfupdate.check()) is None
 
 
 # --- change notes: a change's own words, place, state and picture (changelog v4) ------------

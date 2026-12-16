@@ -22,10 +22,7 @@ def test_finds_what_was_said_one_row_per_chat(tmp_path):
     assert code == 200
     rows = [h for h in out["hits"] if h["session_id"] == a]
     assert len(rows) == 1 and rows[0]["title"] == "Old work" and word in rows[0]["snippet"]
-
-
-def test_under_three_letters_asks_nothing(tmp_path):
-    _chat_saying(tmp_path, "Short", "ab ab ab", "ab")
+    _chat_saying(tmp_path, "Short", "ab ab ab", "ab")              # under three letters asks nothing
     assert multi_api.get("chats-search", {"q": ["ab"]}, CHAT) == ({"hits": []}, 200)
 
 

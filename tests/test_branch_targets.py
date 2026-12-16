@@ -45,7 +45,7 @@ def _rows(d, targets=None):
     return st["base"], {r["name"]: r for r in st["branches"]}
 
 
-def test_each_branch_is_measured_against_the_branch_it_was_made_from():
+def test_each_branch_is_measured_against_the_branch_it_was_made_from_or_cut_from():
     d = _repo()
     base = git.current_branch(d)
     _git(d, "checkout", "-q", "-b", "staging")
@@ -61,11 +61,7 @@ def test_each_branch_is_measured_against_the_branch_it_was_made_from():
     assert feat["clash"] == []                      # a fast-forward always lands clean
     assert staging["target"] == base and (staging["ahead"], staging["behind"]) == (2, 0)
     assert rows[base]["target"] == "" and rows[base]["merged"] is False
-
-
-def test_created_from_head_finds_the_branch_it_was_cut_from():
-    d = _repo()
-    base = git.current_branch(d)
+    # "Created from HEAD" finds the branch it was cut from
     _git(d, "checkout", "-q", "-b", "videos")
     _commit(d, "v.txt", "v", "videos work")
     _git(d, "checkout", "-q", "-b", "pins")           # reflog: "branch: Created from HEAD", HEAD = videos

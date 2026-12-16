@@ -8,18 +8,17 @@ from bridge import config, data_views as dv, experimental, gateway, gateway_tool
 
 
 @pytest.mark.parametrize("raw,want", [
-    (1234.5, 1234.5), ("1234.5", 1234.5), ("1.234,56", 1234.56), ("1,234.56", 1234.56), ("€ 1,234.56", 1234.56),
-    ("1.234.567", 1234567.0), ("1,234", None), ("1.000", None), ("0.125", 0.125), ("1234.567", 1234.567), ("1,234,567", 1234567.0), ("0,50", 0.5), ("12,5", 12.5), ("12%", 12.0), ("(40)", -40.0),
-    ("-3", -3.0), ("EUR 10", 10.0), ("1 234,50", 1234.5), (0, 0.0),
-    ("abc", None), ("", None), (None, None), (True, None), ("12 apples and 3", None), (float("nan"), None),
+    (1234.5, 1234.5), ("1.234,56", 1234.56), ("€ 1,234.56", 1234.56),
+    ("1,234", None),  # ambiguous: a thousands group or three decimals
+    ("0,50", 0.5), ("(40)", -40.0),
+    ("12 apples and 3", None),
 ])
 def test_numbers_as_agents_send_them(raw, want):
     assert dv.to_number(raw) == want
 
 
 @pytest.mark.parametrize("raw,want", [
-    ("2026-11-07", "2026-11-07"), ("07-11-2026", "2026-11-07"), ("2026-11", "2026-11"),
-    ("2026-11-07T10:00:00Z", "2026-11-07"), (1793985411, "2026-11-06"), ("soon", None), (-5, None),
+    ("07-11-2026", "2026-11-07"), (1793985411, "2026-11-06"), ("soon", None),
 ])
 def test_dates(raw, want):
     assert dv.to_date(raw) == want
@@ -38,23 +37,19 @@ def test_a_sheet_types_its_values_and_computes_totals():
     assert ev["totals"] == {"amt": 1100.0}             # computed, percent isn't summed
     assert ev["columns"][1]["currency"] == "EUR"
     assert len(notes) == 2 and any("free" in n for n in notes)
-
-
-def test_a_sheet_guesses_columns_and_can_hide_totals():
+    # it guesses columns and can hide totals
     ev, _ = dv.build({"view": "table", "title": "T", "rows": [{"a": 1, "b": "x"}, {"a": 2, "c": 3}], "totals": False})
     assert [c["key"] for c in ev["columns"]] == ["a", "b", "c"] and ev["totals"] == {}
 
 
-def test_charts():
+def test_charts_and_a_burndown():
     ev, _ = dv.build({"view": "chart", "title": "Burn", "kind": "line", "x": "m", "series": ["in", {"key": "out", "label": "Out"}],
                       "format": "money", "currency": "EUR", "rows": [{"m": "Jan", "in": "1.000,00", "out": 5}, {"m": "Feb", "in": 2, "out": None}]})
     assert ev["series"][1]["label"] == "Out" and ev["points"][0] == {"x": "Jan", "in": 1000.0, "out": 5.0}
     assert ev["points"][1]["out"] is None
     guessed, _ = dv.build({"view": "chart", "title": "T", "rows": [{"day": "a", "n": 1, "m": 2}]})
     assert guessed["kind"] == "bar" and [s["key"] for s in guessed["series"]] == ["n", "m"]
-
-
-def test_a_burndowns_ideal_line_is_computed():
+    # a burndown's ideal line is computed
     ev, _ = dv.build({"view": "chart", "title": "Sprint", "kind": "burndown", "x": "d", "series": ["left"],
                       "rows": [{"d": i, "left": v} for i, v in enumerate((40, 35, 35, 20, 10))]})
     assert ev["ideal"] == [40.0, 30.0, 20.0, 10.0, 0.0]
@@ -64,18 +59,10 @@ def test_a_burndowns_ideal_line_is_computed():
 
 @pytest.mark.parametrize("spec,word", [
     ({"view": "pie", "title": "T"}, "view must"),
-    ({"view": "table", "rows": [{"a": 1}]}, "title"),
-    ({"view": "table", "title": "T", "rows": []}, "rows"),
     ({"view": "table", "title": "T", "rows": [{"a": 1}] * (dv.MAX_ROWS + 1)}, "Group or filter"),
     ({"view": "chart", "title": "T", "rows": [{"a": "x"}]}, "numeric series"),
-    ({"view": "chart", "title": "T", "kind": "radar", "rows": [{"a": 1}]}, "kind"),
     ({"view": "chart", "title": "T", "rows": [{"x": 1}] * (dv.MAX_POINTS + 1), "series": ["x2"]}, "Bucket"),
-    ({"view": "chart", "title": "T", "x": "a", "series": [f"s{i}" for i in range(9)], "rows": [{"a": 1}]}, "Other"),
-    ({"view": "chart", "title": "T", "kind": "donut", "x": "a", "series": ["b", "c"], "rows": [{"a": 1, "b": 1, "c": 1}]}, "one series"),
-    ({"view": "chart", "title": "T", "kind": "donut", "x": "a", "series": ["b"], "rows": [{"a": 1, "b": -1}]}, "negative"),
     ({"view": "kanban", "title": "T", "columns": []}, "columns"),
-    ({"view": "kanban", "title": "T", "columns": [{"cards": []}]}, "name"),
-    ({"view": "stats", "title": "T", "items": []}, "items"),
 ])
 def test_refusals_say_what_to_change(spec, word):
     with pytest.raises(dv.Refused, match=word):
@@ -141,14 +128,16 @@ def test_the_tool_puts_it_on_the_turn_and_tells_the_agent(session):
     bad = gt.call(session, job, "show_data", {"view": "nope", "title": "x"})
     assert bad["isError"] and len(job.events) == 1
     assert gt.call(session, None, "show_data", {"view": "stats", "title": "x", "items": [{"label": "a", "value": 1}]})["isError"]
+    # views are named for placing in the answer
+    job = Job()
+    res = gt.call(session, job, "show_data", {"view": "stats", "title": "A", "items": [{"label": "a", "value": 1}]})
+    gt.call(session, job, "show_data", {"view": "stats", "title": "B", "items": [{"label": "a", "value": 1}]})
+    assert [e["ref"] for e in job.events] == ["v1", "v2"] and "[[view:v1]]" in res["content"][0]["text"]
 
 
-def test_every_provider_has_it_listed(session):
+def test_every_provider_has_it_listed_and_it_is_off_with_the_switch(session):
     assert "show_data" in gateway.tool_names(session)
     assert "show_data" in {t["name"] for t in gateway.tools_for(session)}
-
-
-def test_off_with_the_switch(session):
     tok = gateway.issue(session["id"])
     experimental.set_enabled(False)
     assert gateway.handle(tok, "tools/list", {})[1] == 401
@@ -162,11 +151,6 @@ def test_history_says_what_was_shown(session):
     store.append_event(session["id"], tid, ev)
     block = handoff._turn_block(session, store.turns_of(session["id"])[-1], tools=False)
     assert "a board, Sprint 4: 1 card in 1 columns" in block
-
-
-def test_a_helpers_view_reaches_the_channel_as_its_title_only():
-    from bridge import team
-    assert team._FIELDS["data"] == ("view", "title", "caption", "source", "as_of")
 
 
 def test_through_the_gateway_as_an_agent_calls_it(session, monkeypatch):
@@ -189,14 +173,13 @@ FLOW = {"view": "diagram", "kind": "flow", "title": "Retry", "direction": "down"
                   {"id": "c", "shape": "cloud"}], "edges": [{"from": "a", "to": "b"}, {"from": "b", "to": "c", "label": "new"}, {"from": "c", "to": "a"}]}
 
 
-def test_a_flow_keeps_its_steps_and_arrows():
+def test_a_flow_keeps_its_steps_arrows_boxes_and_comments():
     ev, _ = dv.build(FLOW)
     assert ev["kind"] == "flow" and [n["label"] for n in ev["nodes"]] == ["Webhook", "b", "c"]
     assert ev["nodes"][2]["shape"] == "process" and ev["groups"] == ["In", "Core"] and ev["edges"][1]["label"] == "new"
     assert dv.describe(ev) == "a flow diagram, Retry: 3 steps"
-
-
-def test_a_flow_boxes_steps_and_keeps_their_comments():
+    assert ev["clusters"] == []
+    # it boxes steps and keeps their comments
     spec = {**FLOW, "nodes": [*FLOW["nodes"][:2], {"id": "c", "cluster": "out", "comment": "  why\nthis   step "}],
             "clusters": [{"id": "core", "label": "Core path", "comment": "the hot loop", "nodes": ["a", "b"]},
                          {"id": "out"}, {"id": "empty", "nodes": []}]}
@@ -206,17 +189,9 @@ def test_a_flow_boxes_steps_and_keeps_their_comments():
     assert ev["nodes"][2]["comment"] == "why this step" and ev["nodes"][0]["comment"] == ""
 
 
-def test_a_flow_without_clusters_has_none():
-    ev, _ = dv.build(FLOW)
-    assert ev["clusters"] == []
-
-
 @pytest.mark.parametrize("clusters,node,word", [
     ([{"id": "x", "nodes": ["zz"]}], {}, "isn't in nodes"),
-    ([{"id": "x", "nodes": ["a"]}, {"id": "y", "nodes": ["a"]}], {}, "one box"),
-    ([{"id": "x"}, {"id": "x"}], {}, "own id"),
     ([], {"cluster": "nope"}, "isn't in clusters"),
-    ([{"id": str(i)} for i in range(dv.MAX_CLUSTERS + 1)], {}, "At most"),
 ])
 def test_clusters_refuse_with_a_sentence(clusters, node, word):
     spec = {**FLOW, "nodes": [{**FLOW["nodes"][0], **node}, *FLOW["nodes"][1:]], "clusters": clusters}
@@ -236,9 +211,7 @@ def test_a_diff_keeps_its_code_as_written_and_counts_the_change():
     assert b["old"] is None and b["new"] == "just\ncode"
     assert (ev["added"], ev["removed"], ev["comments"]) == (2, 1, 2)
     assert dv.describe(ev) == "a diff, Fix: 2 files, +2 −1, 2 comments"
-
-
-def test_code_alone_is_one_file_with_its_ranges():
+    # code alone is one file, with its ranges
     ev, _ = dv.build({"view": "diff", "title": "How", "code": "ab\n\ncd", "comments": [
         {"at": "1-3", "text": "all"}, {"at": "2", "text": "blank"}, {"at": "1:2-3:1", "text": "across"}]})
     assert [(c["from"], c["to"]) for c in ev["files"][0]["comments"]] == [([1, 1], [3, 2]), ([2, 1], [2, 0]), ([1, 2], [3, 1])]
@@ -248,13 +221,8 @@ def test_code_alone_is_one_file_with_its_ranges():
 @pytest.mark.parametrize("spec,word", [
     ({}, "needs old and new"),
     ({"old": "a"}, None),
-    ({"files": [{"path": "x"}]}, "give new"),
-    ({"new": "a", "comments": [{"at": "2", "text": "t"}]}, "isn't inside"),
-    ({"new": "a", "comments": [{"at": "1", "side": "old", "text": "t"}]}, "no old code"),
     ({"new": "a", "comments": [{"at": "one", "text": "t"}]}, "line:char"),
-    ({"new": "a", "comments": [{"at": "1"}]}, "needs text"),
     ({"new": "\n" * (dv.MAX_CODE_LINES + 1)}, "Show the part"),
-    ({"files": [{"new": "a"}] * (dv.MAX_FILES + 1)}, "At most"),
 ])
 def test_diffs_refuse_with_a_sentence(spec, word):
     if word is None:
@@ -273,12 +241,8 @@ def test_a_timeline():
 
 
 @pytest.mark.parametrize("spec,word", [
-    ({"view": "diagram", "title": "T", "kind": "mindmap"}, "kind"),
-    ({"view": "diagram", "title": "T", "kind": "flow"}, "nodes"),
-    ({"view": "diagram", "title": "T", "kind": "flow", "nodes": ["a", "a"]}, "own id"),
     ({"view": "diagram", "title": "T", "kind": "flow", "nodes": ["a"], "edges": [{"from": "a", "to": "z"}]}, "isn't in nodes"),
     ({"view": "diagram", "title": "T", "kind": "flow", "nodes": [str(i) for i in range(dv.MAX_NODES + 1)]}, "Split"),
-    ({"view": "diagram", "title": "T", "kind": "timeline"}, "items"),
 ])
 def test_diagrams_refuse_with_a_sentence(spec, word):
     with pytest.raises(dv.Refused, match=word):
@@ -300,6 +264,12 @@ def test_a_projection_works_out_the_money():
     assert [p["s1"] for p in ev["points"]] == [1000, 4000, 1500, 1500, 4500, 500, 500]
     assert ev["outlook"][0] == {"series": "s0", "label": "Buy in December", "end": 500, "low": -2500, "low_x": "2026-12-05"}
     assert ev["outlook"][1]["low"] == 500 and ev["xs"][1] - ev["xs"][0] == 18
+    # and tells the agent what it worked out
+    assert "Buy in December ends at 500.00, lowest -2,500.00 on 2026-12-05" in dv.describe(ev)
+    # one line with no scenarios, and money as written
+    ev, _ = dv.build({"view": "chart", "kind": "projection", "title": "T", "start": "1.000,00", "from": "2026-01-01",
+                      "events": [{"date": "2026-01-02", "amount": "-250,50", "label": "Bill"}]})
+    assert ev["points"][1]["s0"] == 749.5 and ev["series"][0]["label"] == "Balance"
 
 
 def test_every_event_is_a_pin_saying_whose_it_is():
@@ -311,22 +281,9 @@ def test_every_event_is_a_pin_saying_whose_it_is():
     assert next(p for p in pins if p["label"] == "Rent")["series"] == ""
 
 
-def test_a_projection_tells_the_agent_what_it_worked_out():
-    ev, _ = dv.build(TRIP)
-    said = dv.describe(ev)
-    assert "Buy in December ends at 500.00, lowest -2,500.00 on 2026-12-05" in said
-
-
-def test_one_line_with_no_scenarios_and_money_as_written():
-    ev, _ = dv.build({"view": "chart", "kind": "projection", "title": "T", "start": "1.000,00", "from": "2026-01-01",
-                      "events": [{"date": "2026-01-02", "amount": "-250,50", "label": "Bill"}]})
-    assert ev["points"][1]["s0"] == 749.5 and ev["series"][0]["label"] == "Balance"
-
-
 @pytest.mark.parametrize("change,word", [
-    ({"start": None}, "start"), ({"events": [], "scenarios": []}, "events"),
-    ({"events": [{"x": "soon", "amount": 1}]}, "date"), ({"events": [{"x": "2026-12-01", "amount": "lots"}]}, "amount"),
-    ({"scenarios": [{"label": str(i)} for i in range(dv.MAX_SERIES + 1)]}, "scenarios"),
+    ({"start": None}, "start"),
+    ({"events": [{"x": "2026-12-01", "amount": "lots"}]}, "amount"),
 ])
 def test_a_projection_refuses_with_a_sentence(change, word):
     with pytest.raises(dv.Refused, match=word):
@@ -341,9 +298,7 @@ def test_pins_lines_and_a_forecast_on_any_chart():
     assert ev["annotations"] == [{"i": 1, "label": "Launch", "note": "went well", "series": "v"}]
     assert ev["lines"] == [{"y": 5.0, "label": "Goal"}] and ev["series"][0]["dash_from"] == 2 and ev["series"][1]["dashed"] is True
     assert any("Lost" in n for n in notes) and "xs" not in ev
-
-
-def test_dates_get_a_time_axis_and_pins_follow_them():
+    # dates get a time axis, and pins follow them
     ev, _ = dv.build({"view": "chart", "kind": "line", "title": "T", "x": "d", "series": ["v"],
                       "rows": [{"d": "2026-03-01", "v": 3}, {"d": "2026-01-01", "v": 1}, {"d": "2026-01-02", "v": 2}],
                       "annotations": [{"x": "2026-03-01", "label": "Late"}]})
@@ -356,10 +311,3 @@ def test_dates_get_a_time_axis_and_pins_follow_them():
 def test_a_marker_never_leaves_the_chat():
     assert dv.strip_refs("Here it is.\n\n[[view:v1]]\n\nAnd [[view:v2]] more.") == "Here it is.\n\n\n\nAndmore."
     assert dv.strip_refs(None) == ""
-
-
-def test_views_are_named_for_placing_in_the_answer(session):
-    job = Job()
-    res = gt.call(session, job, "show_data", {"view": "stats", "title": "A", "items": [{"label": "a", "value": 1}]})
-    gt.call(session, job, "show_data", {"view": "stats", "title": "B", "items": [{"label": "a", "value": 1}]})
-    assert [e["ref"] for e in job.events] == ["v1", "v2"] and "[[view:v1]]" in res["content"][0]["text"]

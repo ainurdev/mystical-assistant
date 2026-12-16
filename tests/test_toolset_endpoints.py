@@ -39,7 +39,7 @@ def test_toolsets_endpoint_lists_what_can_be_switched(monkeypatch):
     assert box["obj"]["servers"][0]["rule"] == "mcp__github"
 
 
-def test_setting_a_sessions_tools_persists_and_reaches_the_next_run(monkeypatch):
+def test_setting_a_sessions_tools_persists_and_drops_unknown_rules(monkeypatch):
     _no_mcp(monkeypatch)
     s = store.create_session(CHAT, "/tools1")
     h, box = _handler()
@@ -47,16 +47,14 @@ def test_setting_a_sessions_tools_persists_and_reaches_the_next_run(monkeypatch)
                 {"disabled_tools": ["Bash", "mcp__github"]})
     assert box["code"] == 200
     assert store.get_disabled_tools(s["id"]) == ["Bash", "mcp__github"]
-
-
-def test_unknown_rules_never_reach_the_command_line(monkeypatch):
-    _no_mcp(monkeypatch)
-    s = store.create_session(CHAT, "/tools2")
-    h, box = _handler()
+    # unknown rules never reach the command line
     h._post_api(f"/local/sessions/{s['id']}/tools",
                 {"disabled_tools": ["Bash", "--dangerously-skip-permissions"]})
     assert box["obj"]["disabled_tools"] == ["Bash"]
     assert store.get_disabled_tools(s["id"]) == ["Bash"]
+    # switching every server on is honoured over the default
+    h._post_api(f"/local/sessions/{s['id']}/tools", {"disabled_tools": []})
+    assert store.get_disabled_tools(s["id"]) == []
 
 
 def test_a_foreign_session_is_404_not_a_write(monkeypatch):
@@ -78,14 +76,6 @@ def test_a_new_session_denies_every_mcp_server_outside_the_allowlist(monkeypatch
     assert store.get_disabled_tools(s["id"]) == ["mcp__github"]
     monkeypatch.setattr(config, "MCP_SERVERS", "github")
     assert store.get_disabled_tools(s["id"]) == []      # allowlisted -> not denied
-
-
-def test_switching_every_server_on_is_honoured_over_the_default(monkeypatch):
-    _no_mcp(monkeypatch)
-    s = store.create_session(CHAT, "/tools5")
-    h, _ = _handler()
-    h._post_api(f"/local/sessions/{s['id']}/tools", {"disabled_tools": []})
-    assert store.get_disabled_tools(s["id"]) == []
 
 
 def test_the_run_does_not_re_deny_what_the_modal_switched_on(monkeypatch):
@@ -130,10 +120,6 @@ def test_inspector_endpoint_starts_and_stops_the_proxy():
         h._post_api("/local/inspector", {"action": "off"})
     assert box["obj"]["on"] is False
     assert inspector.base_url() is None
-
-
-def test_inspector_rejects_an_unknown_action():
-    h, box = _handler()
-    h._post_api("/local/inspector", {"action": "explode"})
+    h._post_api("/local/inspector", {"action": "explode"})     # an unknown action
     assert box["code"] == 400
     assert not inspector.running()

@@ -27,10 +27,8 @@ def test_reads_png_gif_and_webp_headers(tmp_path):
     junk.write_text("not a picture")
     assert imagesize.image_size(str(junk)) is None
     assert imagesize.image_size(str(tmp_path / "missing.png")) is None
-
-
-def test_sizes_of_keeps_order_and_leaves_unreadable_alone(tmp_path):
-    a = _png(tmp_path / "a.png", 10, 20)
+    # sizes_of keeps the order and leaves the unreadable alone
+    a = _png(tmp_path / "b.png", 10, 20)
     assert imagesize.sizes_of([a, str(tmp_path / "gone.png"), "https://x/y.png"]) == [[10, 20], None, None]
     assert imagesize.sizes_of(["relative.png", str(tmp_path / "gone.png")]) is None
 
