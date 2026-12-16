@@ -886,6 +886,8 @@ export const api = {
   getRunning: () => request<RunningInfo>("/api/running"),
 
   getUsage: () => request<UsageInfo>("/api/usage"),
+  // Every provider account's windows and credits (bridge/provider_usage): Claude, Codex, Kimi.
+  getProviderUsage: () => request<{ providers: ProviderUsage[] }>("/api/provider-usage"),
   // Every login with its meter. A bridge older than the route answers 404.
   getAccounts: () => request<{ accounts: AccountInfo[] }>("/api/accounts"),
 
@@ -1161,3 +1163,19 @@ export const api = {
   mysticalClear: (s: ToolScope, days: number) =>
     request<{ removed: number; freed: number }>("/api/mystical-dir/clear", { method: "POST", body: { ...scopeBody(s), days } }),
 };
+
+/** One provider account's meter (bridge/provider_usage.py), the dashboard's shape. */
+export interface ProviderUsage {
+  provider: string;
+  label: string;
+  account: string;
+  who: string;
+  available: boolean;
+  windows: { id: string; name: string; tag: string; percent: number; resets_at: string | null; severity: string }[];
+  credits: { has: boolean; unlimited: boolean; balance: string | null; currency?: string | null } | null;
+  blocked: boolean;
+  reason: string | null;
+  resets_free: number;
+  signed_out: boolean;
+  error: string | null;
+}

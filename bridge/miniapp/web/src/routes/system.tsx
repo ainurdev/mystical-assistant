@@ -1,7 +1,7 @@
 import { createRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { rootRoute } from "./root";
-import { api } from "../lib/api";
+import { api, type ProviderUsage } from "../lib/api";
 import { useSpentUsage } from "../lib/accounts";
 import { useChat } from "../lib/chat";
 import { useExperimental } from "../lib/multi";
@@ -17,7 +17,8 @@ import {
 
 /* SYSTEM — the controls that belong to the app rather than to one chat: what's
    left of the Claude limits this phone is spending (the login the open chat
-   runs on, which a profile pick or a fallback handover changes), then the
+   runs on, which a profile pick or a fallback handover changes), every
+   provider account's windows and credits (Codex, Kimi too), then the
    dashboard's appearance and transcript picks, phone-sized: the theme, how the
    header sits over the chat, and how the chat reads. */
 
@@ -63,11 +64,47 @@ function Bucket({
   );
 }
 
+/** Every provider account's meter, Claude's logins, Codex and Kimi alike: only the
+ *  windows each source reports, then its credits. */
+function Accounts({ list }: { list: ProviderUsage[] }) {
+  return (
+    <div className="space-y-2">
+      {list.map((m) => {
+        const credits = m.credits ? (m.credits.unlimited ? "unlimited credits"
+          : m.credits.balance ? `credits ${m.credits.balance}${m.credits.currency ? ` ${m.credits.currency}` : ""}`
+          : m.credits.has ? "has credits" : "no credits") : null;
+        return (
+          <div key={`${m.provider}|${m.account}`} className="space-y-1.5">
+            <div className="flex min-w-0 items-baseline gap-2 text-[11px]">
+              <span className="text-foreground-bright">{m.label}</span>
+              <span className="truncate text-[10px] text-[var(--tg-hint)]">{m.who}</span>
+              {(m.blocked || m.signed_out) && (
+                <span className={`ml-auto text-[10px] tracking-wider ${m.blocked ? "text-red-400" : "text-[var(--tg-hint)]"}`}>
+                  {m.blocked ? "OUT" : "NOT SIGNED IN"}
+                </span>
+              )}
+            </div>
+            {m.windows.map((w) => <Bucket key={w.id} label={w.name.toUpperCase()} bucket={w} />)}
+            {m.blocked && m.reason && <div className="text-[10px] text-red-400">{m.reason}</div>}
+            {(credits || m.resets_free > 0) && (
+              <div className="text-[10px] tracking-wider text-[var(--muted-2)]">
+                {[credits, m.resets_free ? `${m.resets_free} free reset${m.resets_free > 1 ? "s" : ""}` : null].filter(Boolean).join(" · ").toUpperCase()}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function SystemPage() {
   const { sessionSlot } = useChat();
   const { usage, tag, who } = useSpentUsage(sessionSlot);
   const { data: state } = useQuery({ queryKey: ["state"], queryFn: () => api.getState() });
   const experimental = useExperimental();
+  const { data: meters } = useQuery({ queryKey: ["provider-usage"], queryFn: () => api.getProviderUsage(),
+                                      refetchInterval: 60000 });
 
   return (
     <div className="space-y-5 pb-6">
@@ -92,10 +129,17 @@ function SystemPage() {
           </div>
         ) : (
           <div className="text-xs text-[var(--tg-hint)]">
-            {sessionSlot === null ? "This chat runs on another agent: no Claude limits." : "Usage unavailable."}
+            {sessionSlot === null ? "This chat runs on another agent: its limits are under Every account." : "Usage unavailable."}
           </div>
         )}
       </div>
+
+      {!!meters?.providers.length && (
+        <div className="space-y-2">
+          <div className="sset-head">Every account</div>
+          <Accounts list={meters.providers} />
+        </div>
+      )}
 
       {experimental && <AgentToolsEntry />}
 
