@@ -65,7 +65,6 @@ def test_on_macos_the_keychain_holds_the_login_and_the_tokens_never_ride_in_an_a
         seen = " ".join(argv)
         assert "sk-secret" not in seen and b"sk-secret".hex() not in seen
     assert credentials.load(p)["claudeAiOauth"]["accessToken"] == "sk-secret"
-    assert credentials.load(p)["claudeAiOauth"]["accessToken"] == "kc"
     credentials.forget(p)
     assert fake_keychain.get(_hashed(d)) is None
     assert credentials.read(p) == b""

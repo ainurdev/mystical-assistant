@@ -193,6 +193,7 @@ def test_seed_defaults_once_one_per_usable_login(monkeypatch):
         {"slot": 2, "disabled": False}, {"slot": 3, "disabled": True}])
     _mk(name="me@x.io", account="1")
     assert profiles.add_default(1)["name"] == "Account 1"    # email taken
+    assert profiles.add_default(2)["name"] == "Account 2"    # alias "Work" is taken, no email: the slot
     assert profiles.add_default(2) is None                   # both names taken
     assert profiles.add_default(3) is None                   # disabled
 

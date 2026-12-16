@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 
 import pytest
 
@@ -55,7 +56,7 @@ def _no_claude(*a, **k):
 
 
 def _session(**fields):
-    p = profiles.create({"name": "C", "agent": "codex", **fields})
+    p = profiles.create({"name": f"C {uuid.uuid4().hex[:6]}", "agent": "codex", **fields})   # merged tests make two
     return store.create_session(CHAT, "/codex-run", cwd=config.BASE_PATH, profile_id=p["id"])["id"]
 
 

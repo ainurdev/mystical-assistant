@@ -72,11 +72,12 @@ def test_add_refuses_what_it_cannot_wait_on(fresh):
     assert "then" in waits.add(CHAT, a, "docs pass one", "  ")
     assert "No session matches" in waits.add(CHAT, a, "waiter", "go"), "never itself"
     assert waits.get(a) is None
-    # A wait back on your own waiter would deadlock.
-    fresh["busy"][c] = {"state": "waiting", "label": "y"}
-    waits.add(CHAT, c, "waiter", "go")              # C waits on A
-    text = waits.add(CHAT, a, "docs pass one", "go")
-    assert "deadlock" in text and waits.get(a) is None
+    # A wait back on your own waiter would deadlock (two fresh sessions: the ones above all match "docs pass").
+    e, f = _session("A side"), _session("B side")
+    fresh["busy"] = {e: {"state": "working", "label": "x"}, f: {"state": "waiting", "label": "y"}}
+    waits.add(CHAT, f, "a side", "go")              # B waits on A
+    text = waits.add(CHAT, e, "b side", "go")
+    assert "deadlock" in text and waits.get(e) is None
 
 
 def test_waits_survive_a_restart(fresh, monkeypatch):

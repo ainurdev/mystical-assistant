@@ -245,6 +245,7 @@ def test_post_switches_sharing_and_picks_the_account(monkeypatch, device):
 def test_post_takes_only_real_booleans_and_this_mysticals_accounts(monkeypatch):
     """bool("false") is True; "2" and True aren't slot 2; a slot this Mystical lacks isn't one."""
     a = _inst()
+    reconfigure = rivendell.reconfigure
     monkeypatch.setattr(rivendell, "reconfigure", lambda: pytest.fail("nothing was saved"))
     for bad in ({"share_device": "false"}, {"share_device": 0}, {"device_account": 7}, {"device_account": "2"},
                 {"device_account": True}, {"device_account": [2]}):
@@ -253,6 +254,7 @@ def test_post_takes_only_real_booleans_and_this_mysticals_accounts(monkeypatch):
     r = dpost("/local/rivendell/devices", {"id": "nope", "share_device": True})
     assert r["code"] == 400 and r["obj"]["error"] == "no such instance"
     # The instance form takes only a real boolean for share_device too: None keeps it.
+    monkeypatch.setattr(rivendell, "reconfigure", reconfigure)     # the accepted ones save
     for share, code in (("false", 400), (0, 400), ("", 400), (None, 200), (False, 200)):
         r = dpost("/local/rivendell", {"op": "update", "id": a["id"], "name": "production",
                                        "api_url": "https://api.rivendell.ainurhq.cloud", "share_device": share})

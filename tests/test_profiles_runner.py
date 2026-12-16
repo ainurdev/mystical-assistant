@@ -193,8 +193,8 @@ def test_no_profile_on_that_login_leaves_the_binding_and_no_account_is_ambient(m
 def _mid_turn(path, pick=True):
     """A chat on account 2 with a turn running there, switched to account 1 mid-turn
     unless `pick` is False. Returns its id and both profiles."""
-    two = _profile(name="two", account="2", model="", mode="", effort="")
-    one = _profile(name="one", account="1", model="", mode="", effort="")
+    two = _profile(name=f"two{path}", account="2", model="", mode="", effort="")   # a merged test makes two chats
+    one = _profile(name=f"one{path}", account="1", model="", mode="", effort="")
     s = store.create_session(CHAT, path, cwd=config.BASE_PATH, profile_id=two["id"])
     store.set_claude_session_id(s["id"], f"csid{path}")
     store.start_turn(s["id"], f"{s['id']}-cut", "deploy it", [], runtime="claude:2")

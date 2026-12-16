@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 
 import pytest
 
@@ -71,7 +72,8 @@ def gemini_gone(monkeypatch):
     monkeypatch.setattr(acp_agents, "PRESETS", tuple(rows))
 
 
-def _claude(name="Me", **kw):
+def _claude(name=None, **kw):
+    name = name or f"Me {uuid.uuid4().hex[:6]}"       # a merged test makes more than one
     return profiles.create({"name": name, "agent": "claude", "account": "1", **kw})
 
 

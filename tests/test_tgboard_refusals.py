@@ -169,19 +169,20 @@ def test_a_look_that_raises_does_not_end_the_watcher(monkeypatch):
     assert parked.wait(5) and len(looks) == 2
 
 
-def test_with_notifications_off_no_board_appears_but_a_recorded_one_is_kept_up_to_date(tg, monkeypatch):
-    on = config.NOTIFY_ENABLE
+def test_with_notifications_off_no_board_appears_by_itself(tg, monkeypatch):
     monkeypatch.setattr(config, "NOTIFY_ENABLE", False)
-    _, job = turn()
+    turn()
     tgboard.look(NOW)
     assert tg == []
-    monkeypatch.setattr(config, "NOTIFY_ENABLE", on)
-    tgboard.look(NOW + 5)
-    assert methods(tg) == ["sendWidget", "pinChatMessage"]
+
+
+def test_with_notifications_off_a_recorded_board_is_kept_up_to_date(tg, monkeypatch):
+    _, job = turn()
+    tgboard.look(NOW)
     tg.clear()
     monkeypatch.setattr(config, "NOTIFY_ENABLE", False)
     job.events.append({"type": "tool", "name": "Read"})
-    tgboard.look(NOW + 10)
+    tgboard.look(NOW + 5)
     assert methods(tg) == ["editMessageWidgetData"]
 
 

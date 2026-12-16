@@ -931,7 +931,8 @@ def test_lone_request_auto_accepts_and_next_pings(monkeypatch, acks):
     # accept() was stubbed (r1 stays pending), so the queue is no longer idle.
     w._apply_policy(w._enqueue("changelog", "c1", "Proj"))
     assert accepted == ["review:r1"] and pinged == ["changelog:c1"]
-    assert acks == [("review:r1", "received"), ("changelog:c1", "queued")]
+    # The duplicate re-acks "queued" (test_duplicate_while_pending_re_acks_queued).
+    assert acks == [("review:r1", "received"), ("review:r1", "queued"), ("changelog:c1", "queued")]
 
 
 def test_a_quick_kind_auto_accepts_even_behind_running_work(monkeypatch, acks):
@@ -2381,6 +2382,7 @@ def test_a_ready_device_takes_a_device_run_at_once_whatever_the_owner_runs(monke
     w._handle_message(_device_frame())                 # duplicate: dropped
     assert _drain(w) == [("device-run", DRID, "ainurhq/app")]
 
+    acks.clear()                                          # the drained worker acked its run "queued"
     w = _worker()
     w._active_runs = 2
     w._enqueue("review", "r1", "acme/app")                # and one of the owner's held

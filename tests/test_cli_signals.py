@@ -63,8 +63,9 @@ def test_answered_with_background_tasks_is_background_not_working():
     # (the Agents modal's Command box shows all of it).
     cmd = "cd apps/apex/src && export GOTOOLCHAIN=go1.26.10 && " + "go test ./... -short; " * 10
     job.store_session_id = None                         # as _job left it: nothing journals
-    runner._handle_event(job, {**_bg("b"), "tasks": [{**_bg("b")["tasks"][0], "description": cmd}]})
-    assert list(job.bg) == ["b"] and job.bg_peak == 2
+    # A new id: a task already seen keeps the description it came with.
+    runner._handle_event(job, {**_bg("c"), "tasks": [{**_bg("c")["tasks"][0], "description": cmd}]})
+    assert list(job.bg) == ["c"] and job.bg_peak == 2
     assert _status(job, "s-bg")["bg"][0]["desc"] == cmd
     # An empty set ends background: the process is still closing.
     runner._handle_event(job, _bg())

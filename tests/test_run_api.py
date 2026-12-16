@@ -251,11 +251,14 @@ def test_the_default_model_is_a_setting_and_empty_means_the_bridges_own(world, m
     assert submit(world, model="")["model"] == "sonnet"
     assert submit(world, repo="shop", model="opus")["model"] == "opus"
     monkeypatch.setattr(config, "RUN_API_MODEL", "")
+
+    def all_done():           # a run queued behind the first starts its job only once a slot frees
+        for j in list(world["jobs"].values()):
+            if j.status == "running":
+                j.end("done")
+        return all(r["status"] == "done" for r in run_api.listed())
+    assert until(all_done)
     world["calls"].clear()
-    for j in world["jobs"].values():
-        if j.status == "running":
-            j.end("done")
-    assert until(lambda: all(r["status"] == "done" for r in run_api.listed()))
     run = submit(world)
     assert run["model"] is None and world["calls"][0]["model"] is None
     assert store.get_session(run["session_id"])["model"] is None

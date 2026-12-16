@@ -315,15 +315,21 @@ def test_nextstep_off_no_enqueue(fake_queue, flow_job_with_next, monkeypatch):
     assert paths.continue_after_turn(flow_job_with_next) is False
 
 
-def test_build_station_is_left_to_the_user_unless_tickets_run_it(fake_queue, nextstep_on, state_dir, monkeypatch):
-    from bridge import tickets
-    paths.set_path("f5", "build", "x", "claude")
+def test_build_station_is_left_to_the_user(fake_queue, nextstep_on):
+    paths.set_path("f2", "build", "x", "claude")
     for t in ("a", "b", "c"):
-        paths.step_done("f5", t)           # grill, spec, tickets done; build is next
-    assert paths.continue_after_turn(_job("f5", "c")) is False and not fake_queue.items
+        paths.step_done("f2", t)           # grill, spec, tickets done; build is next
+    assert paths.continue_after_turn(_job("f2", "c")) is False and not fake_queue.items
+
+
+def test_build_station_starts_tickets_when_on(fake_queue, state_dir, monkeypatch):
+    from bridge import tickets
     calls = []
     monkeypatch.setattr(tickets, "start_build", lambda sid: calls.append(sid) or "")
     monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "nextstep", "ticketruns"))
+    paths.set_path("f5", "build", "x", "claude")
+    for t in ("a", "b", "c"):
+        paths.step_done("f5", t)           # build is next
     assert paths.continue_after_turn(_job("f5", "c")) is True and calls == ["f5"] and not fake_queue.items
     monkeypatch.setattr(tickets, "start_build", lambda sid: "cycle: #01 → #02 → #01")
     assert paths._start("f5", "build") is False  # noqa: SLF001
@@ -431,14 +437,15 @@ def test_no_join_or_flow_while_paths_are_off(sess, router_off):
 def test_a_waiting_session_queues_nothing_and_a_flow_step_wins_over_an_active_goal(fake_queue, flow_job_with_next,
                                                                                     monkeypatch):
     from bridge import goals, waits
-    monkeypatch.setattr(waits, "waiting", lambda sid: True)
-    assert paths.continue_after_turn(flow_job_with_next) is False
-    assert paths.advance("f1", "spec") is False and not fake_queue.items
-    monkeypatch.setattr(waits, "waiting", lambda sid: False)
     monkeypatch.setattr(goals, "continue_after_turn",
                         lambda job, effort=None: fake_queue.items.append({"prompt": "goal"}) or True)
     assert runner._continue_after_turn(flow_job_with_next) is True    # noqa: SLF001
     assert [i["prompt"] for i in fake_queue.items] == ["/mattpocock-skills:to-spec"]
+    # Waiting runs second: its advance() moves f1 on, which the step above needs at spec.
+    fake_queue.items.clear()
+    monkeypatch.setattr(waits, "waiting", lambda sid: True)
+    assert paths.continue_after_turn(flow_job_with_next) is False
+    assert paths.advance("f1", "spec") is False and not fake_queue.items
 
 
 def test_build_here_failure_enqueues_nothing_and_tells_the_user(fake_queue, nextstep_on, state_dir, monkeypatch):
