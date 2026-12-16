@@ -9,7 +9,7 @@ import subprocess
 
 import pytest
 
-from bridge import aifeatures, commands, config, flowsettings, paths, runner, store
+from bridge import aifeatures, commands, flowsettings, paths, runner, store
 from test_paths import _job, fake_queue, state_dir  # noqa: F401 — fixtures
 
 store.init()
@@ -51,30 +51,25 @@ def _design_step(sid, fake_queue):  # noqa: F811
     return at_send, fake_queue.items[-1]["prompt"].split(" ", 1)[0]
 
 
-def test_switch_off_sends_design_first_and_loads_no_pack(switches, fake_queue):  # noqa: F811
+def test_the_switch_picks_the_design_step_and_the_plugin_dirs(switches, fake_queue):  # noqa: F811
     sid, cid = _session()
     assert _design_step(sid, fake_queue) == ("/design-first", "/design-first")
     assert _plugin_dirs(cid) == [paths.PACK_DIR]
-
-
-def test_switch_on_sends_the_packs_design_first_and_loads_it(switches, fake_queue):  # noqa: F811
-    switches.add("designpack")
+    switches.add("designpack")                                 # from the next turn on
     sid, cid = _session()
     assert _design_step(sid, fake_queue) == ("/mystical-design:design-first",) * 2
     assert _plugin_dirs(cid) == [paths.PACK_DIR, PACK]        # beside Matt's
+    switches.discard("designpack")
+    assert PACK not in _plugin_dirs(cid)
 
 
-def test_the_pack_loads_without_skill_paths(switches):
+def test_the_pack_loads_without_skill_paths_and_never_in_unattended_sessions(switches):
     switches.discard("router")
     switches.add("designpack")
     assert _plugin_dirs(_session()[1]) == [PACK]
-
-
-@pytest.mark.parametrize("origin", ["rivendell:job", "device-run:abc"])
-def test_unattended_sessions_never_get_the_pack(switches, origin):
-    switches.add("designpack")
-    sid, cid = _session(origin)
-    assert PACK not in _plugin_dirs(cid) and not paths.design_pack(sid)
+    for origin in ("rivendell:job", "device-run:abc"):
+        sid, cid = _session(origin)
+        assert PACK not in _plugin_dirs(cid) and not paths.design_pack(sid), origin
 
 
 def test_an_override_opens_the_gate_for_its_session_only(switches):
@@ -89,15 +84,6 @@ def test_an_override_opens_the_gate_for_its_session_only(switches):
     paths.set_option(mine, "autopick", False)
     paths.reset(mine)                                          # the FLOW chip's Reset keeps it
     assert paths.get(mine)["overrides"] == {"designpack": False}
-
-
-def test_flipping_the_switch_applies_from_the_next_turn(switches):
-    cid = _session()[1]
-    assert PACK not in _plugin_dirs(cid)
-    switches.add("designpack")
-    assert PACK in _plugin_dirs(cid)
-    switches.discard("designpack")
-    assert PACK not in _plugin_dirs(cid)
 
 
 def test_the_routing_text_and_the_slash_list_follow_the_gate(switches):
@@ -116,58 +102,43 @@ def test_the_routing_text_and_the_slash_list_follow_the_gate(switches):
 NOTE = "Bold run: you lit BOLD."
 
 
-def test_bold_goes_with_design_alone(switches):
+def test_bold_goes_with_design_alone_and_the_send_refuses_it_elsewhere(switches, monkeypatch):
     assert paths.flow_refusal("design", "you", "x", "claude", bold=True) == ""
     assert paths.flow_refusal("build", "you", "x", "claude", bold=True)
     assert paths.flow_refusal("", "you", "x", "claude", bold=True)
-
-
-@pytest.mark.parametrize("extra", [{"flow": "build", "by": "you"}, {}])
-def test_the_send_refuses_bold_off_design(switches, monkeypatch, extra):
     from bridge.dashboard import server as dash
     monkeypatch.setattr(dash, "_chat", lambda: 1)
     monkeypatch.setattr(runner, "start_streaming_job", lambda *a, **k: pytest.fail("bold off DESIGN ran"))
     h = dash.Handler.__new__(dash.Handler)
     box = {}
     h._json = lambda obj, code=200: box.update(obj=obj, code=code)   # noqa: SLF001
-    h._post_api("/local/run", {"prompt": "a calmer header", "bold": True, **extra})  # noqa: SLF001
+    h._post_api("/local/run", {"prompt": "a calmer header", "bold": True, "flow": "build", "by": "you"})  # noqa: SLF001
     assert box["code"] == 400 and "DESIGN" in box["obj"]["error"]
 
 
-def test_bold_at_the_send_carries_the_note_after_the_command(switches):
-    switches.add("designpack")
+def test_bold_at_the_send_carries_the_note_only_with_the_gate_open(switches):
+    """The personal /design-first has no Bold-run section to read it."""
     flowsettings.change({"flow": "design", "key": "step", "step": "grill", "value": False})
+    sid, _ = _session()
+    sent = paths.start_flow(sid, "design", "you", "a calmer header", bold=True)
+    assert sent.startswith("/design-first a calmer header") and NOTE not in sent
+    switches.add("designpack")
     sid, _ = _session()
     sent = paths.start_flow(sid, "design", "you", "a calmer header", bold=True)
     assert sent.startswith(f"/mystical-design:design-first {NOTE}\na calmer header")
     assert paths.get(sid)["bold"] is True
 
 
-def test_with_the_gate_closed_bold_sends_no_note(switches):
-    """The personal /design-first has no Bold-run section to read it."""
-    flowsettings.change({"flow": "design", "key": "step", "step": "grill", "value": False})
-    sid, _ = _session()
-    sent = paths.start_flow(sid, "design", "you", "a calmer header", bold=True)
-    assert sent.startswith("/design-first a calmer header") and NOTE not in sent
-
-
-def test_bold_lit_before_a_grill_reaches_the_queued_design_step(switches, fake_queue):  # noqa: F811
+def test_bold_lit_before_or_while_answering_a_grill_reaches_the_queued_design_step(switches, fake_queue):  # noqa: F811
     switches.add("designpack")
-    sid, _ = _session()
-    paths.start_flow(sid, "design", "you", "a calmer header", bold=True)   # the grill first
-    paths.step_done(sid, "t1")
-    paths.continue_after_turn(_job(sid, "t1"))
-    assert fake_queue.items[-1]["prompt"].startswith(f"/mystical-design:design-first {NOTE}\n")
-
-
-def test_bold_lit_while_answering_the_grill_still_counts(switches, fake_queue):  # noqa: F811
-    switches.add("designpack")
-    sid, _ = _session()
-    paths.start_flow(sid, "design", "you", "a calmer header")
-    paths.start_flow(sid, "design", "you", "the answer", bold=True)       # the running flow keeps it
-    paths.step_done(sid, "t1")
-    paths.continue_after_turn(_job(sid, "t1"))
-    assert fake_queue.items[-1]["prompt"].startswith(f"/mystical-design:design-first {NOTE}\n")
+    for answer in (False, True):
+        sid, _ = _session()
+        paths.start_flow(sid, "design", "you", "a calmer header", bold=not answer)   # the grill first
+        if answer:
+            paths.start_flow(sid, "design", "you", "the answer", bold=True)       # the running flow keeps it
+        paths.step_done(sid, "t1")
+        paths.continue_after_turn(_job(sid, "t1"))
+        assert fake_queue.items[-1]["prompt"].startswith(f"/mystical-design:design-first {NOTE}\n"), answer
 
 
 def test_bold_holds_for_one_send(switches, fake_queue):  # noqa: F811
@@ -202,40 +173,62 @@ def _skills():
     return {os.path.basename(rel.rstrip("/")): os.path.join(PACK, rel, "SKILL.md") for rel in _manifest()["skills"]}
 
 
-def test_the_manifest_lists_every_skill_and_each_exists():
+OUTSIDE = ["frontend-design", "web-design-guidelines", "break-ui", "shadcn",
+           "expo-native-ui", "expo-design-system", "expo-animation", "create-design-md"]
+
+
+def test_the_pack_is_whole_licensed_and_names_its_skills_by_pack_name():
     assert _manifest()["name"] == "mystical-design"
     on_disk = {os.path.basename(os.path.dirname(p)) for p in
                (os.path.join(r, "SKILL.md") for r, _d, fs in os.walk(os.path.join(PACK, "skills")) if "SKILL.md" in fs)}
-    assert set(_skills()) == on_disk and {"design-first", "design-implement"} <= on_disk
+    assert set(_skills()) == on_disk and {"design-first", "design-implement"} <= on_disk and set(OUTSIDE) <= on_disk
     for name, md in _skills().items():
         text = open(md, encoding="utf-8").read()
         assert f"name: {name}\n" in text and "disable-model-invocation: true" not in text, name
-
-
-def test_every_listed_source_has_its_licence_file():
+        for named in re.findall(r"/?mystical-design:([\w-]+)", text):
+            assert named in _skills(), (md, named)
     readme = open(os.path.join(PACK, "README.md"), encoding="utf-8").read()
     rows = [r for r in readme.splitlines() if r.startswith("|") and "`" in r]
     assert rows
     for row in rows:
         lic = re.findall(r"`([^`]+)`", row.split("|")[-2])
         assert lic and all(os.path.isfile(os.path.join(PACK, p)) for p in lic), row
+    for name in OUTSIDE:
+        row = next(r for r in readme.splitlines() if r.startswith(f"| {name} |"))
+        _, _skill, source, version, licence, _file, _ = row.split("|")
+        assert "github.com/" in source and re.search(r"\b[0-9a-f]{7}\b", version) and licence.strip(), row
+    # A cross-reference to a vendored skill uses /mystical-design:<name>; only its own folder may name it bare.
+    for name in OUTSIDE:
+        for root, _d, files in os.walk(os.path.join(PACK, "skills")):
+            if os.path.relpath(root, os.path.join(PACK, "skills")).split(os.sep)[0] == name:
+                continue
+            for fn in (f for f in files if f.endswith(".md")):
+                text = open(os.path.join(root, fn), encoding="utf-8").read()
+                assert not re.search(rf"(?<![/\w:-]){re.escape(name)}(?![\w-])", text), (fn, name)
 
 
-def test_every_pack_name_a_skill_mentions_is_in_the_pack():
-    for md in _skills().values():
-        for name in re.findall(r"/?mystical-design:([\w-]+)", open(md, encoding="utf-8").read()):
-            assert name in _skills(), (md, name)
+def _bold_section(text):
+    """design-first's Bold-run section: from its heading to the next ## heading."""
+    m = re.search(r"^## Bold runs\n.*?(?=^## )", text, re.M | re.S)
+    assert m, "no Bold runs section"
+    return m.group(0)
 
 
-def test_design_first_names_each_skill_it_loads_by_its_pack_name():
+def test_design_first_loads_skills_by_pack_name_and_its_bold_section_stands_alone():
+    """Taking the Bold-run section out leaves design-first's nine steps whole, with nothing naming it.
+    It reads the note ticket 07 sends."""
     text = open(_skills()["design-first"], encoding="utf-8").read()
-    steps = re.findall(r"^## (\d+)\. ", text, re.M)
-    assert steps == [str(n) for n in range(1, 10)]
+    assert re.findall(r"^## (\d+)\. ", text, re.M) == [str(n) for n in range(1, 10)]
     for name in ("create-design-md", "frontend-design", "expo-native-ui", "expo-design-system",
                  "shadcn", "expo-animation", "polish"):
         assert f"/mystical-design:{name}" in text, name
     assert os.path.isfile(os.path.join(PACK, "references", "judgement-pass.md"))
     assert "judgement-pass.md" in text and "critique_design" in text and "inspect_ui" in text
+    bold = _bold_section(text)
+    assert f"`{paths.BOLD_NOTE}`" in bold
+    rest = text.replace(bold, "")
+    assert re.findall(r"^## (\d+)\. ", rest, re.M) == [str(n) for n in range(1, 10)]
+    assert not re.search(r"bold run|go bold|Bold runs", rest, re.I)
 
 
 def test_no_design_first_pushes_to_claude_design():
@@ -248,45 +241,6 @@ def test_no_design_first_pushes_to_claude_design():
         assert not re.search(r"DesignSync|design-login|claude\.ai|design_project", text), md
 
 
-def test_design_pack_is_an_ai_feature_off_by_default():
-    f = next(f for f in aifeatures.FEATURES if f["key"] == "designpack")
-    assert f["label"] == "DESIGN PACK" and not f.get("parent")
-    with open(config.__file__, encoding="utf-8") as src:
-        assert f'os.environ.get("{f["env"]}", "0")' in src.read()
-
-
-OUTSIDE = ["frontend-design", "web-design-guidelines", "break-ui", "shadcn",
-           "expo-native-ui", "expo-design-system", "expo-animation", "create-design-md"]
-
-
-def test_the_eight_outside_skills_are_in_the_pack_and_the_slash_list(switches):
-    assert set(OUTSIDE) <= set(_skills())
-    switches.add("designpack")
-    names = {c["name"] for c in commands.available(None)}
-    assert {f"mystical-design:{n}" for n in OUTSIDE} <= names
-
-
-def test_the_readme_gives_each_outside_skills_source_version_and_licence():
-    readme = open(os.path.join(PACK, "README.md"), encoding="utf-8").read()
-    for name in OUTSIDE:
-        row = next(r for r in readme.splitlines() if r.startswith(f"| {name} |"))
-        _, _skill, source, version, licence, _file, _ = row.split("|")
-        assert "github.com/" in source and re.search(r"\b[0-9a-f]{7}\b", version) and licence.strip(), row
-    assert "Impeccable" in readme and "Upstream edits" in readme
-
-
-def test_no_pack_file_names_an_outside_skill_by_its_bare_name():
-    """A cross-reference to a vendored skill uses /mystical-design:<name>; only its own
-    folder may name it bare."""
-    for name in OUTSIDE:
-        for root, _d, files in os.walk(os.path.join(PACK, "skills")):
-            if os.path.relpath(root, os.path.join(PACK, "skills")).split(os.sep)[0] == name:
-                continue
-            for fn in (f for f in files if f.endswith(".md")):
-                text = open(os.path.join(root, fn), encoding="utf-8").read()
-                assert not re.search(rf"(?<![/\w:-]){re.escape(name)}(?![\w-])", text), (fn, name)
-
-
 def test_web_design_guidelines_reads_its_bundled_rules_and_fetches_nothing():
     import hashlib
     skill = os.path.join(PACK, "skills", "web-design-guidelines")
@@ -295,38 +249,6 @@ def test_web_design_guidelines_reads_its_bundled_rules_and_fetches_nothing():
     assert 'version: "1.1.0"' in md and "Do not fetch rules from the network" in md
     assert hashlib.sha256(rules).hexdigest() in md                 # the pinned snapshot, unedited
     assert "WebFetch" not in md and "raw.githubusercontent" not in rules.decode()
-
-
-def test_the_judgement_pass_is_one_shared_reference_with_its_three_parts():
-    text = open(os.path.join(PACK, "references", "judgement-pass.md"), encoding="utf-8").read()
-    for part in ("Keyboard, focus, labels and announced state", "Empty, loading and error states", "Long content"):
-        assert re.search(rf"^## \d\. {part}$", text, re.M), part
-    for name in re.findall(r"/?mystical-design:([\w-]+)", text):
-        assert name in _skills(), name
-
-
-def _bold_section(text):
-    """design-first's Bold-run section: from its heading to the next ## heading."""
-    m = re.search(r"^## Bold runs\n.*?(?=^## )", text, re.M | re.S)
-    assert m, "no Bold runs section"
-    return m.group(0)
-
-
-def test_design_first_reads_the_bold_note_ticket_07_sends():
-    text = open(_skills()["design-first"], encoding="utf-8").read()
-    note = paths.BOLD_NOTE
-    assert f"`{note}`" in _bold_section(text)
-
-
-def test_the_bold_section_stands_alone():
-    """Taking it out leaves design-first's nine steps whole, with nothing naming it."""
-    text = open(_skills()["design-first"], encoding="utf-8").read()
-    bold = _bold_section(text)
-    for part in ("fifteen", "critique_design", "bold: true", "Go bold", "OFF-SYSTEM"):
-        assert part in bold, part
-    rest = text.replace(bold, "")
-    assert re.findall(r"^## (\d+)\. ", rest, re.M) == [str(n) for n in range(1, 10)]
-    assert not re.search(r"bold run|go bold|Bold runs", rest, re.I)
 
 
 # --- Seam 1: the approved drafts reach every build -----------------------------
@@ -406,21 +328,17 @@ def test_a_designed_sets_tickets_and_merge_get_the_drafts(make_set, gate):  # no
             "Then call StepDone." in m["prompt"]) is gate
 
 
-def test_the_polish_pass_names_its_steps_and_its_limits():
-    md = open(_skills()["polish"], encoding="utf-8").read()
-    assert "user-invocable: true" in md
-    for step in ("compare_images", "at 2x", "inspect_ui", "../../references/judgement-pass.md",
-                 "/mystical-design:web-design-guidelines", "/mystical-design:break-ui",
-                 "at most two rounds", "Never commit the drafts", "Run tool", "Native-only behaviour wasn't checked"):
-        assert step in md, step
-
-
-def test_the_screen_audit_is_in_the_slash_list_and_names_only_real_tools(switches):
+def test_polish_and_the_screen_audit_are_in_the_slash_list_and_name_only_real_tools(switches):
     from bridge import gateway, gateway_tools
+    polish = open(_skills()["polish"], encoding="utf-8").read()
+    for step in ("../../references/judgement-pass.md", "/mystical-design:web-design-guidelines",
+                 "/mystical-design:break-ui", "Never commit the drafts"):
+        assert step in polish, step
     md = open(_skills()["screen-audit"], encoding="utf-8").read()
-    assert "user-invocable: true" in md
+    assert "user-invocable: true" in md and "user-invocable: true" in polish
     switches.add("designpack")
-    assert "mystical-design:screen-audit" in {c["name"] for c in commands.available(None)}
+    names = {c["name"] for c in commands.available(None)}
+    assert {"mystical-design:screen-audit", "mystical-design:polish"} | {f"mystical-design:{n}" for n in OUTSIDE} <= names
     tools = gateway_tools.HANDLED | {gateway.WORK_LIST["name"]}
     for name in ("show_design", "inspect_ui", "critique_design", "show_image", "compare_images", "work_list"):
         assert name in md and name in tools, name

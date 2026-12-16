@@ -78,16 +78,13 @@ def _claude(name="Me", **kw):
 # ---- what is offered ---------------------------------------------------------------
 
 
-def test_offered_is_claude_then_the_installed_agents(gemini_gone):
+def test_offered_is_claude_then_the_installed_agents_and_others_are_refused(gemini_gone):
     assert [p["id"] for p in profiles.offered_providers()] == ["claude", "codex", "kimi"]
     got = profiles.api_list()["providers"]
     assert {k: got[1][k] for k in ("id", "label")} == {"id": "codex", "label": "Codex"}
     # Codex's modes are Mystical's, so the Mini App's menu can offer them; Kimi's are its own.
     assert [m["value"] for m in got[1]["modes"]] == ["read-only", "ask", "auto", "full-access"]
     assert got[1]["default_mode"] == "auto" and "modes" not in got[2]
-
-
-def test_a_provider_not_offered_is_refused(gemini_gone):
     for agent in ("gemini", "nope"):
         with pytest.raises(ValueError, match="machine can run"):
             profiles.for_provider(agent)
@@ -99,22 +96,22 @@ def test_a_provider_not_offered_is_refused(gemini_gone):
 # ---- which profile a pick binds ----------------------------------------------------
 
 
-def test_the_sessions_own_profile_when_it_already_runs_there():
-    mine = profiles.create({"name": "My Codex", "agent": "codex"})
-    profiles.create({"name": "Other Codex", "agent": "codex"})
-    s = store.create_session(CHAT, "/pp-own", profile_id=mine["id"])
-    assert profiles.for_provider("codex", None, s)["id"] == mine["id"]
-
-
-def test_project_default_then_bridge_default_then_first(tmp_path):
+def test_the_sessions_own_then_project_default_then_bridge_default_then_first_and_the_route_answers_it():
     first = profiles.create({"name": "C1", "agent": "codex"})
     second = profiles.create({"name": "C2", "agent": "codex"})
     third = profiles.create({"name": "C3", "agent": "codex"})
+    s = store.create_session(CHAT, "/pp-own", profile_id=third["id"])
+    assert profiles.for_provider("codex", None, s)["id"] == third["id"]       # already runs there
     assert profiles.for_provider("codex", "proj")["id"] == first["id"]
+    assert profiles.api_provider({"agent": "codex"}, None)[0]["profile_id"] == first["id"]
     profiles.set_default_profile(third["id"])
     assert profiles.for_provider("codex", "proj")["id"] == third["id"]
     profiles.set_project_default("proj", second["id"])
     assert profiles.for_provider("codex", "proj")["id"] == second["id"]
+    # The route reads the session's project.
+    s = store.create_session(CHAT, "proj")
+    out, code = profiles.api_provider({"agent": "codex"}, s)
+    assert code == 200 and out["profile_id"] == second["id"] and out["profile"]["name"] == "C2"
     # A default on another provider is passed over, not bound.
     profiles.set_project_default("proj", _claude()["id"])
     assert profiles.for_provider("codex", "proj")["id"] == third["id"]
@@ -140,16 +137,6 @@ def test_a_missing_provider_gets_one_profile_made_once():
     assert sum(p["agent"] == "kimi" for p in profiles.all_profiles()) == 1
 
 
-def test_the_route_answers_the_profile_and_reads_the_sessions_project():
-    pc = profiles.create({"name": "C1", "agent": "codex"})
-    pc2 = profiles.create({"name": "C2", "agent": "codex"})
-    profiles.set_project_default("/pp-route", pc2["id"])
-    s = store.create_session(CHAT, "/pp-route")
-    out, code = profiles.api_provider({"agent": "codex"}, s)
-    assert code == 200 and out["profile_id"] == pc2["id"] and out["profile"]["name"] == "C2"
-    assert profiles.api_provider({"agent": "codex"}, None)[0]["profile_id"] == pc["id"]
-
-
 # ---- the switch itself -------------------------------------------------------------
 
 
@@ -160,27 +147,19 @@ def _turn(sid, text, runtime=None):
     return tid
 
 
-def test_an_empty_chat_switches_with_experimental_off():
+def test_an_empty_chat_switches_freely_one_with_history_needs_experimental_and_a_running_turn_holds(monkeypatch):
     assert experimental.enabled() is False
     s = store.create_session(CHAT, "/pp-empty", profile_id=_claude()["id"])
     pid = profiles.for_provider("codex", None, s)["id"]
     assert profiles.bind(s, pid)[1] == 200
     assert profiles.effective(store.get_session(s["id"]))["agent"] == "codex"
-
-
-def test_a_chat_with_history_needs_experimental_to_move():
     s = store.create_session(CHAT, "/pp-hist", profile_id=_claude()["id"])
     _turn(s["id"], "hello")
-    out, code = profiles.bind(store.get_session(s["id"]), profiles.for_provider("codex")["id"])
+    out, code = profiles.bind(store.get_session(s["id"]), pid)
     assert code == 409 and "another agent" in out["error"]
-
-
-def test_a_running_turn_holds_the_switch(monkeypatch):
     experimental.set_enabled(True)
-    s = store.create_session(CHAT, "/pp-live", profile_id=_claude()["id"])
-    _turn(s["id"], "hello")
     monkeypatch.setattr(runner, "live_job", lambda sid: object())
-    out, code = profiles.bind(store.get_session(s["id"]), profiles.for_provider("codex")["id"])
+    out, code = profiles.bind(store.get_session(s["id"]), pid)
     assert code == 409 and "after it finishes" in out["error"]
     assert profiles.effective(store.get_session(s["id"]))["agent"] == "claude"
 

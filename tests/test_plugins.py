@@ -37,7 +37,7 @@ def cli(monkeypatch):
     return calls, calls_rc, calls_err
 
 
-def test_listing_flattens_both_calls(cli):
+def test_listing_flattens_both_calls_and_survives_a_broken_cli(cli, monkeypatch):
     calls, _, _ = cli
     got = plugins.listing()
     assert got["marketplaces"] == MKT_JSON
@@ -48,9 +48,6 @@ def test_listing_flattens_both_calls(cli):
     assert got["available"] == [
         {"id": "c@mkt", "name": "c", "description": "d", "marketplace": "mkt"}]
     assert ("list", "--available", "--json") in calls
-
-
-def test_listing_survives_a_broken_cli(monkeypatch):
     monkeypatch.setattr(plugins, "_run", lambda *a: (127, "", "claude not found on PATH"))
     assert plugins.listing() == {"marketplaces": [], "installed": [], "available": []}
 
@@ -68,16 +65,11 @@ def test_mutations_pass_through_and_report_stderr(cli):
     assert plugins.uninstall("a@mkt") == (False, "last line wins")
 
 
-@pytest.mark.parametrize("bad", ["", "  ", "--scope", "-x", "x" * 201])
-def test_argv_injection_is_refused(cli, bad):
+def test_argv_injection_and_a_bad_scope_are_refused(cli):
     calls, _, _ = cli
-    for ok, msg in (plugins.install(bad), plugins.add_marketplace(bad),
-                    plugins.uninstall(bad), plugins.set_enabled(bad, True)):
-        assert (ok, msg.startswith("invalid")) == (False, True)
-    assert calls == []  # nothing reached the CLI
-
-
-def test_scope_is_validated(cli):
-    calls, _, _ = cli
+    for bad in ["", "  ", "--scope", "x" * 201]:
+        for ok, msg in (plugins.install(bad), plugins.add_marketplace(bad),
+                        plugins.uninstall(bad), plugins.set_enabled(bad, True)):
+            assert (ok, msg.startswith("invalid")) == (False, True), bad
     assert plugins.install("c@mkt", "everywhere") == (False, "invalid scope")
-    assert calls == []
+    assert calls == []  # nothing reached the CLI

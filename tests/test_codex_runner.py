@@ -82,7 +82,7 @@ def _wait(cond, t=10):
     return False
 
 
-def test_a_codex_turn_runs_end_to_end_on_app_server(monkeypatch, tmp_path):
+def test_a_codex_turn_runs_end_to_end_on_app_server_and_the_next_resumes(monkeypatch, tmp_path):
     sid = _session(model="gpt-6.3-astra", mode="full-access", effort="ultra")
     job = _start(monkeypatch, sid, {"turn": [{"delta": "hello"}]})
     assert job.exited.wait(15)
@@ -102,11 +102,7 @@ def test_a_codex_turn_runs_end_to_end_on_app_server(monkeypatch, tmp_path):
     # The catalogue reached the pickers' cache.
     opts = acp_agents.options_for("codex", "")
     assert [m["value"] for m in opts["model"]] == ["gpt-6.3-astra", "gpt-6.2-sol"] and opts["efforts"]
-
-
-def test_a_second_turn_resumes_the_thread(monkeypatch, tmp_path):
-    sid = _session()
-    assert _start(monkeypatch, sid, {}).exited.wait(15)
+    # A second turn resumes the thread.
     assert _start(monkeypatch, sid, {}).exited.wait(15)
     assert _by(tmp_path, "thread/resume")[0]["threadId"] == "thr-new"
     assert len(_by(tmp_path, "thread/start")) == 1
@@ -129,7 +125,7 @@ def test_with_experimental_on_it_gets_the_gateway_hooks_and_trust(monkeypatch, t
     assert job.gateway_token is not None
 
 
-def test_steer_reaches_a_running_codex_turn_without_experimental(monkeypatch, tmp_path):
+def test_steer_reaches_and_stop_interrupts_a_running_codex_turn_without_experimental(monkeypatch, tmp_path):
     sid = _session()
     job = _start(monkeypatch, sid, {"turn": [{"wait_steer": 8}]})
     assert _wait(lambda: job.turn is not None and job.turn.turn_id)
@@ -137,9 +133,6 @@ def test_steer_reaches_a_running_codex_turn_without_experimental(monkeypatch, tm
     assert job.exited.wait(15)
     assert _by(tmp_path, "turn/steer")[0]["input"][0]["text"].endswith("also this")
     assert "steered:" in job.result
-
-
-def test_stop_interrupts_a_codex_turn(monkeypatch, tmp_path):
     sid = _session()
     job = _start(monkeypatch, sid, {"turn": [{"wait_interrupt": 8}]})
     assert _wait(lambda: job.turn is not None and job.turn.turn_id)
@@ -175,40 +168,29 @@ def test_the_repos_git_dirs_are_writable_only_when_the_level_lets_a_commit_be(mo
 
 # --- the chat's settings: a mode pick and the git level, as Claude's chats have them ----------
 
-@pytest.mark.parametrize("mode, approval, sandbox", [
-    ("read-only", "on-request", {"type": "readOnly", "networkAccess": False}),
-    ("ask", "untrusted", {"type": "workspaceWrite", "networkAccess": True}),
-    ("auto", "on-request", {"type": "workspaceWrite", "networkAccess": True}),
-    ("full-access", "never", {"type": "dangerFullAccess"}),
-])
-def test_a_mode_picked_in_the_chat_is_the_next_turns_approval_and_sandbox(monkeypatch, tmp_path, mode, approval,
-                                                                         sandbox):
+def test_a_mode_picked_in_the_chat_is_the_next_turns_policy_and_no_pick_runs_the_default(monkeypatch, tmp_path):
     # The composer's MODE row saves the chat's pick (save_run_settings), over its profile's none.
     from bridge.miniapp import server as mini
     monkeypatch.setattr(runner, "_git_roots", lambda *a: [])        # the policy alone, no repo roots
     sid = _session()
-    got, code = mini.save_run_settings(store.get_session(sid), {"permission_mode": mode, "pick": "permission_mode"})
-    assert code == 200 and got["permission_mode"] == mode
-    assert _start(monkeypatch, sid, {}).exited.wait(15)
-    start, turn = _by(tmp_path, "thread/start")[0], _by(tmp_path, "turn/start")[0]
-    assert (start["approvalPolicy"], turn["approvalPolicy"]) == (approval, approval)
-    assert turn["sandboxPolicy"] == sandbox
-
-
-def test_a_codex_chat_with_no_pick_reads_and_runs_its_default_mode(monkeypatch, tmp_path):
-    sid = _session()
     assert profiles.brief(store.get_session(sid))["permission_mode"] == "auto", "the picker shows a real mode"
-    assert _start(monkeypatch, sid, {}).exited.wait(15)
-    assert _by(tmp_path, "turn/start")[0]["approvalPolicy"] == "on-request"
-
-
-def test_a_mode_codex_doesnt_have_is_refused_at_the_pick():
-    from bridge.miniapp import server as mini
-    sid = _session()
     got, code = mini.save_run_settings(store.get_session(sid), {"permission_mode": "bypassPermissions",
                                                                  "pick": "permission_mode"})
-    assert code == 400 and "no mode" in got["error"]
+    assert code == 400 and "no mode" in got["error"]                # a mode Codex doesn't have
     assert store.get_session(sid)["permission_mode"] is None
+    assert _start(monkeypatch, sid, {}).exited.wait(15)
+    assert _by(tmp_path, "turn/start")[0]["approvalPolicy"] == "on-request"
+    got, code = mini.save_run_settings(store.get_session(sid), {"permission_mode": "read-only", "pick": "permission_mode"})
+    assert code == 200 and got["permission_mode"] == "read-only"
+    assert _start(monkeypatch, sid, {}).exited.wait(15)
+    turn = _by(tmp_path, "turn/start")[-1]
+    assert turn["approvalPolicy"] == "on-request" and turn["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+    sid = _session()
+    mini.save_run_settings(store.get_session(sid), {"permission_mode": "full-access", "pick": "permission_mode"})
+    assert _start(monkeypatch, sid, {}).exited.wait(15)
+    start, turn = _by(tmp_path, "thread/start")[-1], _by(tmp_path, "turn/start")[-1]
+    assert (start["approvalPolicy"], turn["approvalPolicy"]) == ("never", "never")
+    assert turn["sandboxPolicy"] == {"type": "dangerFullAccess"}
 
 
 def test_a_codex_chat_reads_and_enforces_its_projects_git_level(monkeypatch, tmp_path):

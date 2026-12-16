@@ -31,90 +31,42 @@ def _dirty(d: str) -> set:
     return {f["path"] for f in git.status(d)["files"]}
 
 
-def test_commit_paths_commits_only_selected(tmp_path):
+def test_commit_paths_commits_only_the_selection_untracked_included(tmp_path):
     d = str(tmp_path)
     _init_repo(d)
+    assert not git.commit_paths(d, "noop", [])[0]      # an empty selection is refused
     (tmp_path / "a.txt").write_text("a1\n")
     (tmp_path / "b.txt").write_text("b1\n")
-    ok, _out = git.commit_paths(d, "touch a", ["a.txt"])
+    (tmp_path / "c.txt").write_text("c0\n")            # new, untracked
+    git._run(d, "add", "b.txt")                        # b staged but NOT selected
+    ok, _out = git.commit_paths(d, "a and c", ["a.txt", "c.txt"])
     assert ok
-    assert _dirty(d) == {"b.txt"}                     # b is left uncommitted
     _rc, out, _ = git._run(d, "show", "HEAD:a.txt")   # a's new content is committed
     assert out == "a1\n"
-
-
-def test_commit_paths_includes_untracked_selected(tmp_path):
-    d = str(tmp_path)
-    _init_repo(d)
-    (tmp_path / "c.txt").write_text("c0\n")            # new, untracked
-    (tmp_path / "a.txt").write_text("a1\n")            # modified, NOT selected
-    ok, _out = git.commit_paths(d, "add c", ["c.txt"])
-    assert ok
     _rc, out, _ = git._run(d, "ls-files", "c.txt")
     assert "c.txt" in out                             # now tracked
-    assert _dirty(d) == {"a.txt"}                     # a still dirty
+    assert _dirty(d) == {"b.txt"}                     # b stays out of the commit
 
 
-def test_commit_paths_ignores_other_staged_files(tmp_path):
+def test_diff_multi_concatenates_selected_paths_untracked_included_up_to_a_limit(tmp_path):
     d = str(tmp_path)
     _init_repo(d)
     (tmp_path / "a.txt").write_text("a1\n")
     (tmp_path / "b.txt").write_text("b1\n")
-    git._run(d, "add", "b.txt")                        # b staged but NOT selected
-    ok, _out = git.commit_paths(d, "only a", ["a.txt"])
-    assert ok
-    assert "b.txt" in _dirty(d)                        # b stays out of the commit
-
-
-def test_commit_paths_rejects_empty_selection(tmp_path):
-    d = str(tmp_path)
-    _init_repo(d)
-    ok, _out = git.commit_paths(d, "noop", [])
-    assert not ok
-
-
-def test_diff_multi_concatenates_selected_paths(tmp_path):
-    d = str(tmp_path)
-    _init_repo(d)
-    (tmp_path / "a.txt").write_text("a1\n")
-    (tmp_path / "b.txt").write_text("b1\n")
-    out = git.diff_multi(d, ["a.txt", "b.txt"])
+    (tmp_path / "c.txt").write_text("hello new file\n")
+    out = git.diff_multi(d, ["a.txt", "b.txt", "c.txt"])
     assert "a.txt" in out and "b.txt" in out
-    assert "a1" in out and "b1" in out
+    assert "a1" in out and "b1" in out and "hello new file" in out
     only_a = git.diff_multi(d, ["a.txt"])             # unselected file excluded
     assert "b.txt" not in only_a
-
-
-def test_diff_multi_includes_untracked(tmp_path):
-    d = str(tmp_path)
-    _init_repo(d)
-    (tmp_path / "c.txt").write_text("hello new file\n")
-    out = git.diff_multi(d, ["c.txt"])
-    assert "hello new file" in out
-
-
-def test_diff_multi_respects_limit(tmp_path):
-    d = str(tmp_path)
-    _init_repo(d)
     (tmp_path / "a.txt").write_text("x\n" * 5000)
-    out = git.diff_multi(d, ["a.txt"], limit=500)
-    assert len(out) <= 500
+    assert len(git.diff_multi(d, ["a.txt"], limit=500)) <= 500
 
 
-def test_clean_commit_message_strips_code_fence():
+def test_clean_commit_message():
     assert git.clean_commit_message("```\nfeat: add thing\n```") == "feat: add thing"
-
-
-def test_clean_commit_message_strips_fence_with_lang_and_keeps_body():
-    raw = "```text\nfix: bug\n\nbody line\n```"
-    assert git.clean_commit_message(raw) == "fix: bug\n\nbody line"
-
-
-def test_clean_commit_message_strips_wrapping_quotes():
+    assert git.clean_commit_message("```text\nfix: bug\n\nbody line\n```") == "fix: bug\n\nbody line"
     assert git.clean_commit_message('"feat: quoted"') == "feat: quoted"
-
-
-def test_clean_commit_message_leaves_plain_message():
     assert git.clean_commit_message("  chore: tidy  ") == "chore: tidy"
 
 

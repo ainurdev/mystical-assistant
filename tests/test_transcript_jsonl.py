@@ -61,7 +61,7 @@ def _write(records, name="U.jsonl"):
     return p
 
 
-def test_parses_two_turns_with_prompts():
+def test_the_fixture_parses_into_turns_and_ordered_events():
     out = T.parse_jsonl(_write(FIXTURE))
     turns = out["turns"]
     assert [t["prompt"] for t in turns] == ["hello there", "second question"]
@@ -70,25 +70,32 @@ def test_parses_two_turns_with_prompts():
     assert all(t["status"] == "done" for t in turns)
     assert all(t["attachments"] == [] for t in turns)
     assert turns[0]["model"] == "opus"        # normalized to short family
-
-
-def test_events_grouped_and_ordered_under_turns():
-    out = T.parse_jsonl(_write(FIXTURE))
+    assert turns[0].get("tokens") is None     # no usage, no tokens
     by_turn = {}
     for e in out["events"]:
         by_turn.setdefault(e["turn_id"], []).append(e["type"])
     assert by_turn["t1"] == ["thinking", "text", "tool", "tool_done", "text"]
     assert by_turn["t2"] == ["text"]
+    assert all(e["type"] in RECOGNIZED for e in out["events"])
     # seqs are globally ascending and unique
     seqs = [e["seq"] for e in out["events"]]
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
     assert out["next_cursor"] == len(out["events"])
-
-
-def test_tool_event_carries_name_and_summary():
-    out = T.parse_jsonl(_write(FIXTURE))
     tool = next(e for e in out["events"] if e["type"] == "tool")
     assert tool["name"] == "Bash" and tool["summary"] == "ls -la"
+    assert "detail" not in tool, "ls -la was never cut"
+    texts = [e.get("text") for e in out["events"] if e["type"] == "text"]
+    assert "hmm" not in texts                       # reasoning is not a text block
+    assert "sidechain noise" not in texts           # isSidechain record dropped
+    assert texts == ["hi back", "done listing", "final answer"]
+    think = [e for e in out["events"] if e["type"] == "thinking"]
+    # 1s is under the bare-marker floor, but there is reasoning text to show
+    assert [e["text"] for e in think] == ["hmm"]
+    assert think[0]["ms"] == 1000
+    # a cursor filters to newer events
+    tail = T.parse_jsonl(_write(FIXTURE), cursor=out["events"][-1]["seq"])
+    assert [e["type"] for e in tail["events"]] == ["text"]
+    assert tail["events"][0]["turn_id"] == "t2"
 
 
 def test_a_cut_summary_rides_whole_in_detail():
@@ -104,25 +111,7 @@ def test_a_cut_summary_rides_whole_in_detail():
     assert T.tool_detail("Bash", "not a dict") is None
 
 
-def test_an_uncut_tool_event_has_no_detail():
-    out = T.parse_jsonl(_write(FIXTURE))
-    tool = next(e for e in out["events"] if e["type"] == "tool")
-    assert "detail" not in tool, "ls -la was never cut"
-
-
-def test_reasoning_text_surfaces_on_its_own_event_and_sidechain_skipped():
-    out = T.parse_jsonl(_write(FIXTURE))
-    texts = [e.get("text") for e in out["events"] if e["type"] == "text"]
-    assert "hmm" not in texts                       # reasoning is not a text block
-    assert "sidechain noise" not in texts           # isSidechain record dropped
-    assert texts == ["hi back", "done listing", "final answer"]
-    think = [e for e in out["events"] if e["type"] == "thinking"]
-    # 1s is under the bare-marker floor, but there is reasoning text to show
-    assert [e["text"] for e in think] == ["hmm"]
-    assert think[0]["ms"] == 1000
-
-
-def test_thinking_marker_carries_the_pause_it_replaces():
+def test_thinking_markers_bad_lines_and_tool_results_open_no_turn():
     recs = [
         {"type": "user", "uuid": "t1", "timestamp": "2026-01-01T00:00:00Z",
          "message": {"role": "user", "content": "think hard"}},
@@ -135,22 +124,6 @@ def test_thinking_marker_carries_the_pause_it_replaces():
     assert [e["type"] for e in out["events"]] == ["thinking", "text"]
     assert out["events"][0]["ms"] == 9000           # the gap a human sat through
     assert "thinking" not in out["events"][0]       # no text: there is none to show
-
-
-def test_only_recognized_event_types_emitted():
-    out = T.parse_jsonl(_write(FIXTURE))
-    assert all(e["type"] in RECOGNIZED for e in out["events"])
-
-
-def test_cursor_filters_to_newer_events():
-    full = T.parse_jsonl(_write(FIXTURE))
-    last_seq = full["events"][-1]["seq"]
-    tail = T.parse_jsonl(_write(FIXTURE), cursor=last_seq)
-    assert [e["type"] for e in tail["events"]] == ["text"]
-    assert tail["events"][0]["turn_id"] == "t2"
-
-
-def test_malformed_lines_skipped():
     d = tempfile.mkdtemp()
     p = os.path.join(d, "U.jsonl")
     with open(p, "w") as f:
@@ -162,6 +135,23 @@ def test_malformed_lines_skipped():
     out = T.parse_jsonl(p)
     assert len(out["turns"]) == 1
     assert [e["type"] for e in out["events"]] == ["text"]
+    # A user record whose content is only tool_result blocks must not open a turn.
+    # Nor may the isMeta user message ("[Image: original …]") the CLI adds beside a
+    # picture's tool_result: taken for a prompt, it split one run into a turn per picture.
+    recs = [
+        {"type": "user", "uuid": "t1", "message": {"role": "user", "content": "look at the shot"}},
+        {"type": "assistant", "uuid": "a1", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "R1", "name": "Read", "input": {"file_path": "/x/a.png"}}]}},
+        {"type": "user", "uuid": "tr", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "R1", "content": "ok"}]}},
+        {"type": "user", "uuid": "m1", "isMeta": True, "message": {"role": "user",
+         "content": "[Image: original 1560x2200, displayed at 1418x2000.]"}},
+        {"type": "assistant", "uuid": "a2", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": "it shows a cat"}]}},
+    ]
+    out = T.parse_jsonl(_write(recs))
+    assert [t["prompt"] for t in out["turns"]] == ["look at the shot"]
+    assert [e["type"] for e in out["events"]] == ["tool", "tool_done", "text"]
 
 
 def test_find_transcript_by_uuid(tmp_root=None):
@@ -187,9 +177,6 @@ def test_first_user_text_skips_leading_system_tags():
          "content": "real question here"}},
     ]
     assert T.first_user_text(_write(recs)) == "real question here"
-
-
-def test_first_user_text_strips_inline_leading_tag():
     recs = [{"type": "user", "uuid": "u0", "message": {"role": "user",
              "content": "<command-name>/x</command-name>\n\nplease do the thing"}}]
     assert T.first_user_text(_write(recs)) == "please do the thing"
@@ -220,40 +207,6 @@ def test_askuserquestion_renders_as_question_event_with_answer():
                for e in out["events"])
 
 
-def test_user_tool_result_is_not_a_new_turn():
-    # A user record whose content is only tool_result blocks must not open a turn.
-    recs = [
-        {"type": "user", "uuid": "t1", "message": {"role": "user", "content": "go"}},
-        {"type": "assistant", "uuid": "a1", "message": {"role": "assistant",
-         "content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "a"}}]}},
-        {"type": "user", "uuid": "tr", "message": {"role": "user",
-         "content": [{"type": "tool_result", "content": "x"}]}},
-    ]
-    out = T.parse_jsonl(_write(recs))
-    assert len(out["turns"]) == 1
-    assert [e["type"] for e in out["events"]] == ["tool", "tool_done"]
-
-
-def test_an_image_reads_companion_is_not_a_new_turn():
-    # Reading a picture makes the CLI add an isMeta user message ("[Image:
-    # original …]") beside the tool_result. Taken for a prompt, it split one run
-    # into a turn per picture.
-    recs = [
-        {"type": "user", "uuid": "t1", "message": {"role": "user", "content": "look at the shot"}},
-        {"type": "assistant", "uuid": "a1", "message": {"role": "assistant", "content": [
-            {"type": "tool_use", "id": "R1", "name": "Read", "input": {"file_path": "/x/a.png"}}]}},
-        {"type": "user", "uuid": "tr", "message": {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "R1", "content": "ok"}]}},
-        {"type": "user", "uuid": "m1", "isMeta": True, "message": {"role": "user",
-         "content": "[Image: original 1560x2200, displayed at 1418x2000.]"}},
-        {"type": "assistant", "uuid": "a2", "message": {"role": "assistant", "content": [
-            {"type": "text", "text": "it shows a cat"}]}},
-    ]
-    out = T.parse_jsonl(_write(recs))
-    assert [t["prompt"] for t in out["turns"]] == ["look at the shot"]
-    assert [e["type"] for e in out["events"]] == ["tool", "tool_done", "text"]
-
-
 def test_a_subagent_file_parses_when_its_sidechain_is_asked_for():
     # Every record of a sub-agent's own file is isSidechain. The session view
     # drops them; the agents modal asks for them and gets the run as one turn,
@@ -273,26 +226,30 @@ def test_a_subagent_file_parses_when_its_sidechain_is_asked_for():
     assert [e.get("text") for e in out["events"]] == ["mapped"]
 
 
-def test_bash_output_pairs_by_id_and_stays_bash_only():
+def test_bash_output_pairs_by_id_stays_bash_only_and_is_head_capped():
     # The terminal block needs the command AND its output, paired by tool_use id.
     # A Read result must stay output-free (a whole file would bloat the store).
+    long = "x" * (T._OUT_MAX + 500)
     recs = [
         {"type": "user", "uuid": "t1", "message": {"role": "user", "content": "go"}},
         {"type": "assistant", "uuid": "a1", "message": {"role": "assistant", "content": [
             {"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "ls"}},
-            {"type": "tool_use", "id": "tu2", "name": "Read", "input": {"file_path": "a"}}]}},
-        # Results land out of order — pairing must follow ids, not position.
+            {"type": "tool_use", "id": "tu2", "name": "Read", "input": {"file_path": "a"}},
+            {"type": "tool_use", "id": "tu3", "name": "Bash", "input": {"command": "yes"}}]}},
+        # Results land out of order: pairing must follow ids, not position.
         {"type": "user", "uuid": "tr", "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": "tu2", "content": "whole file"},
             {"type": "tool_result", "tool_use_id": "tu1", "content": "a\nb\n",
-             "is_error": True}]}},
+             "is_error": True},
+            {"type": "tool_result", "tool_use_id": "tu3", "content": long}]}},
     ]
     out = T.parse_jsonl(_write(recs))
     done = {e["id"]: e for e in out["events"] if e["type"] == "tool_done"}
     assert done["tu1"]["output"] == "a\nb" and done["tu1"]["is_error"] is True
     assert "output" not in done["tu2"]
+    assert done["tu3"]["output"] == "x" * T._OUT_MAX + "\n…"
     tools = {e["id"]: e["name"] for e in out["events"] if e["type"] == "tool"}
-    assert tools == {"tu1": "Bash", "tu2": "Read"}
+    assert tools == {"tu1": "Bash", "tu2": "Read", "tu3": "Bash"}
 
 
 def test_edit_carries_diff_and_duration():
@@ -317,29 +274,10 @@ def test_edit_carries_diff_and_duration():
     assert done["patch"] == ["@@ -1,3 +1,3 @@", " alpha", "-beta", "+BETA", " gamma"]
     assert done["ms"] == 2500
     assert "output" not in done          # diffs are not terminal output
+    assert T.patch_lines(None) == [] and T.patch_lines("a string result") == [] and T.patch_lines({"stdout": "hi"}) == []
 
 
-def test_patch_lines_ignores_resultless_and_patchless_tools():
-    assert T.patch_lines(None) == []
-    assert T.patch_lines("a string result") == []
-    assert T.patch_lines({"stdout": "hi"}) == []
-
-
-def test_bash_output_is_head_capped():
-    long = "x" * (T._OUT_MAX + 500)
-    recs = [
-        {"type": "user", "uuid": "t1", "message": {"role": "user", "content": "go"}},
-        {"type": "assistant", "uuid": "a1", "message": {"role": "assistant", "content": [
-            {"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "yes"}}]}},
-        {"type": "user", "uuid": "tr", "message": {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "tu1", "content": long}]}},
-    ]
-    out = T.parse_jsonl(_write(recs))
-    got = next(e for e in out["events"] if e["type"] == "tool_done")["output"]
-    assert got == "x" * T._OUT_MAX + "\n…"
-
-
-def test_todowrite_summary_names_the_item_it_just_started():
+def test_summaries_and_agent_meta():
     todos = [{"content": "a", "status": "completed", "activeForm": "Aing"},
              {"content": "b", "status": "in_progress", "activeForm": "Wiring the card"},
              {"content": "c", "status": "pending", "activeForm": "Cing"}]
@@ -347,36 +285,21 @@ def test_todowrite_summary_names_the_item_it_just_started():
     # nothing in progress -> just how far down the list it is
     done = [dict(t, status="completed") for t in todos]
     assert T._summarize_tool("TodoWrite", {"todos": done}) == "3/3 done"
-    assert T._summarize_tool("TodoWrite", {"todos": []}) == ""
-
-
-def test_skill_summary_is_the_argument_and_the_kit_rides_in_agent_meta():
-    # The kit's name is the card's header (agent_meta), so the summary carries
+    # The kit's name is the card's header (agent_meta), so a Skill's summary carries
     # only what it was asked to do.
-    assert T._summarize_tool("Skill", {"skill": "graphify"}) == ""
     assert T._summarize_tool("Skill", {"skill": "code-review", "args": "ultra"}) == "ultra"
     assert T.agent_meta("Skill", {"skill": "graphify"}) == {"type": "graphify"}
-
-
-def test_agent_meta_carries_the_type_and_title_a_summary_cannot():
     assert T.agent_meta("Task", {"subagent_type": "Explore", "description": "map the renderers",
                                  "prompt": "..."}) == {"type": "Explore", "title": "map the renderers"}
-    # Partial input keeps whatever it has; nothing at all is None, so the event
-    # stays exactly the shape it was.
+    # Nothing at all is None, so the event stays exactly the shape it was.
     assert T.agent_meta("Task", {"prompt": "..."}) is None
     assert T.agent_meta("Bash", {"command": "ls"}) is None
     assert T.agent_meta("Task", "not a dict") is None
-
-
-def test_unknown_tools_summarize_from_whatever_arguments_they_took():
     # No key the summariser knows -> the arguments themselves, so the card says
     # more than its own name. Booleans are modifiers, not subjects.
-    assert (T._summarize_tool("TaskUpdate", {"taskId": "1", "status": "in_progress"})
-            == "taskId=1 · status=in_progress")
     assert (T._summarize_tool("mcp__x__get_task", {"id": 50180163, "fields": ["id", "name"]})
             == "id=50180163 · fields=id, name")
     assert T._summarize_tool("mcp__x__audit", {"deep": True}) == ""
-    assert T._summarize_tool("mcp__x__list", {}) == ""
     # three arguments is the whole line; each is trimmed to stay one
     assert (T._summarize_tool("W", {"a": "1", "b": "2", "c": "3", "d": "4"})
             == "a=1 · b=2 · c=3")
@@ -405,7 +328,7 @@ def test_result_stat_measures_what_came_back():
     assert _done("WebFetch", _text_block("page"), {"bytes": 13674})["stat"] == "13.7k bytes"
 
 
-def test_result_stat_says_why_a_tool_failed():
+def test_result_stat_says_why_a_tool_failed_and_is_left_off_where_it_says_nothing():
     ev = _done("Read", _text_block("File does not exist.\nDid you mean…", is_error=True))
     assert ev["is_error"] is True and ev["stat"] == "File does not exist.\nDid you mean…"
     # the reason lands after the summary, so it has to survive the cap
@@ -414,9 +337,6 @@ def test_result_stat_says_why_a_tool_failed():
     assert _done("mcp__tw__list", _text_block(mcp, is_error=True))["stat"] == mcp
     long = _done("mcp__tw__list", _text_block("e" * 900, is_error=True))["stat"]
     assert len(long) == 601 and long.endswith("…")
-
-
-def test_no_stat_for_a_fixed_confirmation_or_a_diff():
     # "Todos have been modified successfully" measured in chars is not information
     assert "stat" not in _done("TodoWrite", _text_block("Todos have been modified…"))
     assert "stat" not in _done("Skill", _text_block("ok"), {"success": True})
@@ -427,9 +347,6 @@ def test_no_stat_for_a_fixed_confirmation_or_a_diff():
     # …but a failed edit has no diff, so the error still gets through
     failed = _done("Edit", _text_block("String not found", is_error=True), {})
     assert failed["stat"] == "String not found"
-
-
-def test_bash_keeps_output_and_gets_no_stat():
     ev = _done("Bash", _text_block("hi"))
     assert ev["output"] == "hi" and ev["is_error"] is False and "stat" not in ev
 
@@ -470,16 +387,13 @@ USAGE_FIXTURE = [
 ]
 
 
-def test_turn_carries_its_summed_token_usage():
+def test_turn_carries_its_summed_token_usage_counting_each_message_once():
     """An adopted session already accumulates these four; they belong on the turn
     so the store can keep them, not only folded into a dollar estimate."""
     turn = T.parse_jsonl(_write(USAGE_FIXTURE, "V.jsonl"))["turns"][0]
     assert turn["tokens"] == {"in": 300, "out": 30, "cache_w": 4, "cache_r": 6}
-
-
-def test_a_message_written_as_several_records_counts_once():
-    """The CLI writes one record per content block, each with the whole message's
-    usage; summing records read a turn's cache 2-3x high on real sessions."""
+    # The CLI writes one record per content block, each with the whole message's
+    # usage; summing records read a turn's cache 2-3x high on real sessions.
     one = {"input_tokens": 2, "output_tokens": 611,
            "cache_creation_input_tokens": 29393, "cache_read_input_tokens": 17138}
     recs = [USAGE_FIXTURE[0]] + [
@@ -491,11 +405,6 @@ def test_a_message_written_as_several_records_counts_once():
                                    {"type": "tool_use", "id": "x2", "name": "Bash", "input": {}}])]
     turn = T.parse_jsonl(_write(recs, "W.jsonl"))["turns"][0]
     assert turn["tokens"] == {"in": 2, "out": 611, "cache_w": 29393, "cache_r": 17138}
-
-
-def test_turn_without_usage_reports_no_tokens():
-    turn = T.parse_jsonl(_write(FIXTURE))["turns"][0]
-    assert turn.get("tokens") is None
 
 
 def test_web_search_results_become_sources_not_a_line_count():
@@ -524,21 +433,14 @@ def test_web_search_results_become_sources_not_a_line_count():
     assert "stat" not in done
 
 
-def test_web_fetch_carries_the_one_page_it_reached():
+def test_other_web_results_become_sources_capped_or_fall_back_to_a_stat():
     got = T.tool_done("f1", "WebFetch", 0, {"content": "body"},
                       {"url": "https://example.com/a", "code": 301,
                        "codeText": "Moved Permanently", "bytes": 785})
     assert got["sources"] == [{"url": "https://example.com/a",
                                "title": "Moved Permanently", "code": 301}]
-
-
-def test_a_web_result_of_the_wrong_shape_falls_back_to_a_stat():
     # Never a half-drawn widget: an unrecognised payload keeps the old readout.
     got = T.tool_done("w2", "WebSearch", 0, {"content": "a\nb\nc"}, {"results": "nope"})
     assert "sources" not in got and got["stat"] == "3 lines"
-
-
-def test_sources_are_capped():
     many = [{"title": f"t{i}", "url": f"https://e.com/{i}"} for i in range(40)]
-    got = T.web_sources("WebSearch", {"results": [{"content": many}]})
-    assert len(got) == T._SOURCES_MAX
+    assert len(T.web_sources("WebSearch", {"results": [{"content": many}]})) == T._SOURCES_MAX

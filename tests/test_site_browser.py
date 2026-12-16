@@ -57,25 +57,21 @@ def _fake_bin(p):
     return str(p)
 
 
-def test_the_newest_playwright_chromium_is_picked(tmp_path, monkeypatch):
-    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "pw"))
+def test_the_newest_playwright_chromium_is_picked_or_none(tmp_path, monkeypatch):
     # keep this machine's own ~/.cache/ms-playwright out of the race
     monkeypatch.setattr(sb.os.path, "expanduser", lambda p: str(tmp_path / "nohome"))
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "empty"))
+    assert sb.chromium() is None
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "pw"))
     _fake_bin(tmp_path / "pw/chromium-1248/chrome-linux/chrome")
     new = _fake_bin(tmp_path / "pw/chromium-1254/chrome-linux/chrome")
     _fake_bin(tmp_path / "pw/chromium_headless_shell-9999/chrome-linux/headless_shell")
     assert sb.chromium() == new
 
 
-def test_no_chromium_is_none(tmp_path, monkeypatch):
-    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "empty"))
-    monkeypatch.setattr(sb.os.path, "expanduser", lambda p: str(tmp_path / "nohome"))
-    assert sb.chromium() is None
-
-
 # ------- opening -------------------------------------------------------------------------
 
-def test_open_site_remembers_the_chat_and_installs_the_extension():
+def test_open_site_remembers_the_chat_installs_the_extension_and_opens_only_web_addresses():
     s = _chat()
     got = sb.open_site(s["id"], "staging.example.nl/planning")
     assert got["url"] == "https://staging.example.nl/planning"
@@ -84,9 +80,13 @@ def test_open_site_remembers_the_chat_and_installs_the_extension():
     cfg = json.load(open(os.path.join(sb.home(), "ext", "config.json")))
     assert cfg["port"] == sb._server.server_address[1] and len(cfg["token"]) >= 32
     assert os.path.isfile(os.path.join(sb.home(), "ext", "manifest.json"))
+    with pytest.raises(sb.Refused):
+        sb.open_site(s["id"], "file:///etc/passwd")
 
 
-def test_a_restart_keeps_the_port_and_token_an_open_browser_has():
+def test_no_server_at_boot_unless_used_and_a_restart_keeps_the_port_and_token():
+    sb.serve_if_used()
+    assert sb._server is None
     sb.serve()
     before = (sb._server.server_address[1], sb._server.token)
     sb.stop_serving()
@@ -94,34 +94,22 @@ def test_a_restart_keeps_the_port_and_token_an_open_browser_has():
     assert (sb._server.server_address[1], sb._server.token) == before
 
 
-def test_no_server_at_boot_when_the_browser_was_never_used():
-    sb.serve_if_used()
-    assert sb._server is None
-
-
-def test_only_web_addresses_open():
-    with pytest.raises(sb.Refused):
-        sb.open_site(_chat()["id"], "file:///etc/passwd")
-
-
 # ------- who may ask ---------------------------------------------------------------------
 
-def test_a_wrong_token_or_host_is_refused():
+def test_a_wrong_token_or_host_is_refused_and_the_tray_wears_the_saved_theme(tmp_path, monkeypatch):
+    from bridge import design_board
     assert _ask("GET", "/chats?url=x", token="nope")[0] == 403
     assert _ask("GET", "/chats?url=x", host="evil.example:80")[0] == 403
     assert _ask("GET", "/chats?url=x")[0] == 200
+    monkeypatch.setattr(design_board, "_theme_path", lambda: str(tmp_path / "theme.json"))
+    assert _ask("GET", "/theme") == (200, {})                      # none saved: the tray keeps its own look
+    design_board.save_theme({"theme": "osgiliath", "fam": "middle-earth", "tokens": {"--acc": "#6775de"}})
+    code, got = _ask("GET", "/theme")
+    assert code == 200 and got["tokens"] == {"--acc": "#6775de"} and got["fam"] == "middle-earth"
+    assert _ask("GET", "/theme", token="nope")[0] == 403
 
 
-def test_chats_names_the_opener_first_and_the_others_apart():
-    a, b = _chat("Opener"), _chat("Other")
-    sb.open_site(a["id"], "https://site.test/x")
-    code, got = _ask("GET", "/chats?url=https%3A%2F%2Fsite.test%2Fy")
-    assert code == 200 and got["opener"]["id"] == a["id"]
-    ids = [c["id"] for c in got["chats"]]
-    assert b["id"] in ids and a["id"] not in ids
-
-
-def test_the_picker_says_who_is_working_and_puts_the_openers_project_first(monkeypatch):
+def test_the_picker_names_the_opener_apart_says_who_is_working_and_puts_its_project_first(monkeypatch):
     from bridge import runner
     opener, bug, other, copy = (_chat("Fix pricing page", "/lumen/web"), _chat("Coupon rounding bug", "/lumen/web"),
                                 _chat("Rate limit headers", "/lumen/api"), _chat("Checkout copy pass", "/lumen/web"))
@@ -131,6 +119,7 @@ def test_the_picker_says_who_is_working_and_puts_the_openers_project_first(monke
     monkeypatch.setattr(runner, "live_job", live.get)
     got = _ask("GET", "/chats?url=https%3A%2F%2Flumen.test%2Fcheckout")[1]
     assert (got["opener"]["status"], got["project"]) == ("working", "/lumen/web")
+    assert got["opener"]["id"] == opener["id"] and opener["id"] not in [c["id"] for c in got["chats"]]
     mine = [c for c in got["chats"] if c["id"] in (bug["id"], other["id"], copy["id"])]
     assert [(c["title"], c["status"]) for c in mine] == [
         ("Checkout copy pass", "idle"), ("Coupon rounding bug", "needs"),      # its project, the latest first
@@ -138,30 +127,16 @@ def test_the_picker_says_who_is_working_and_puts_the_openers_project_first(monke
     assert mine[0]["at"] == store.get_session(copy["id"])["updated"]
 
 
-def test_the_tray_wears_the_theme_the_dashboard_last_saved(tmp_path, monkeypatch):
-    from bridge import design_board
-    monkeypatch.setattr(design_board, "_theme_path", lambda: str(tmp_path / "theme.json"))
-    assert _ask("GET", "/theme") == (200, {})                      # none saved: the tray keeps its own look
-    design_board.save_theme({"theme": "osgiliath", "fam": "middle-earth", "tokens": {"--acc": "#6775de"}})
-    code, got = _ask("GET", "/theme")
-    assert code == 200 and got["tokens"] == {"--acc": "#6775de"} and got["fam"] == "middle-earth"
-    assert _ask("GET", "/theme", token="nope")[0] == 403
-
-
-def test_pins_count_once_per_site_whichever_page_reports_them():
-    s = _chat()
-    sb.open_site(s["id"], "https://site.test/a")
-    sb.pinned({"url": "https://site.test/a", "count": 3})
-    sb.pinned({"url": "https://site.test/b#/x", "count": 3})       # the same list of the site, told from another page
-    sb.pinned({"url": "https://other.test/", "count": 1})
-    assert sb.state(s["id"], "https://site.test/c")["pinned"] == 3
-
-
 # ------- Send all ------------------------------------------------------------------------
 
 def test_each_send_starts_a_new_chat_on_the_openers_project_never_its_queue():
     s = _chat()
     sb.open_site(s["id"], "https://site.test/planning")
+    # Pins count once per site, whichever page reports them.
+    sb.pinned({"url": "https://site.test/a", "count": 3})
+    sb.pinned({"url": "https://site.test/b#/x", "count": 3})
+    sb.pinned({"url": "https://other.test/", "count": 1})
+    assert sb.state(s["id"], "https://site.test/c")["pinned"] == 3
     sb.pinned({"url": "https://site.test/planning", "count": 2})
     assert sb.state(s["id"], "https://site.test/")["pinned"] == 2
     code, got = _ask("POST", "/send", {"url": "https://site.test/planning", "viewport": "1440×900", "comments": [
@@ -217,9 +192,14 @@ def test_a_send_can_start_from_another_chat_which_becomes_the_default():
     assert sb.opener("https://site.test/")["id"] == b["id"]
     assert sb.state(a["id"], "https://site.test/")["to"] == "Other"      # a's card says where new chats start from
     assert sb.state(b["id"], "https://site.test/")["to"] is None
+    # The turn goes under the chat it belongs to.
+    other_user = store.create_session(777, "/nr/kantoor")
+    sb.open_site(other_user["id"], "https://site2.test/")
+    sb.send({"url": "https://site2.test/", "comments": [{"text": "x"}]})
+    assert sent[-1][1]["chat_id"] == 777
 
 
-def test_send_refuses_empty_unknown_and_orphaned():
+def test_send_refuses_empty_unknown_orphaned_and_nonsense_and_drops_a_crop_that_isnt_a_png():
     with pytest.raises(sb.Refused):
         sb.send({"url": "https://nobody.test/", "comments": [{"text": "x"}]})     # no opener, no chat picked
     a = _chat()
@@ -228,19 +208,17 @@ def test_send_refuses_empty_unknown_and_orphaned():
         sb.send({"url": "https://site.test/", "comments": [{"text": "   "}]})
     with pytest.raises(sb.Refused):
         sb.send({"url": "https://site.test/", "chat": "nope", "comments": [{"text": "x"}]})
+    # Nonsense from the extension is a 400, not a dropped connection.
+    assert _ask("POST", "/send", {"url": "https://site.test/", "comments": ["just a string"]})[0] == 400
+    assert _ask("POST", "/pins", {"url": "https://site.test/", "count": "lots"})[0] == 400
     assert sent == []
-
-
-def test_a_crop_that_isnt_a_png_data_url_is_dropped():
-    a = _chat()
-    sb.open_site(a["id"], "https://site.test/")
     sb.send({"url": "https://site.test/", "comments": [{"text": "x", "crop": "file:///etc/passwd"}]})
     assert sent[0][1]["images"] == [] and "picture:" not in sent[0][1]["prompt"]
 
 
 # ------- the agent's tool and the card's route ------------------------------------------------
 
-def test_open_site_tool_puts_the_card_in_the_turn():
+def test_open_site_tool_puts_the_card_in_the_turn_and_a_helper_opens_for_its_chat():
     from bridge import gateway_tools as gt
     s = _chat()
     events = []
@@ -248,6 +226,10 @@ def test_open_site_tool_puts_the_card_in_the_turn():
     res = gt.call(s, job, "open_site", {"url": "site.test/a"})
     assert not res.get("isError") and events == [{"type": "browser", "url": "https://site.test/a", "profile": events[0]["profile"]}]
     assert gt.call(s, job, "open_site", {"url": "ftp://x"}).get("isError")
+    child = store.create_session(CHAT, s["project"])
+    child = {**child, "parent_session": s["id"]}
+    gt.call(child, None, "open_site", {"url": "https://site2.test/"})
+    assert sb.opener("https://site2.test/")["id"] == s["id"]
 
 
 def test_the_card_route_opens_reports_and_refuses(monkeypatch):
@@ -259,27 +241,3 @@ def test_the_card_route_opens_reports_and_refuses(monkeypatch):
     got, code = multi_api.post("chat/browser", {"session_id": s["id"], "op": "state", "url": "https://site.test"}, CHAT)
     assert code == 200 and got == {"running": False, "pinned": 0, "to": None}
     assert multi_api.post("chat/browser", {"session_id": s["id"], "op": "open", "url": ""}, CHAT)[1] == 400
-
-
-def test_a_helper_inside_a_chat_opens_the_site_for_that_chat():
-    from bridge import gateway_tools as gt
-    parent = _chat()
-    child = store.create_session(CHAT, parent["project"])
-    child = {**child, "parent_session": parent["id"]}
-    gt.call(child, None, "open_site", {"url": "https://site.test/"})
-    assert sb.opener("https://site.test/")["id"] == parent["id"]
-
-
-def test_the_turn_goes_under_the_chat_it_belongs_to(monkeypatch):
-    other_user = store.create_session(777, "/nr/kantoor")
-    sb.open_site(other_user["id"], "https://site.test/")
-    sb.send({"url": "https://site.test/", "comments": [{"text": "x"}]})
-    assert sent[0][1]["chat_id"] == 777
-
-
-def test_nonsense_from_the_extension_is_a_400_not_a_dropped_connection():
-    a = _chat()
-    sb.open_site(a["id"], "https://site.test/")
-    assert _ask("POST", "/send", {"url": "https://site.test/", "comments": ["just a string"]})[0] == 400
-    assert _ask("POST", "/pins", {"url": "https://site.test/", "count": "lots"})[0] == 400
-    assert sent == []

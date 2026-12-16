@@ -1,6 +1,5 @@
 """The design browser (bridge/design_browser.py): keys, storage names, the socket's rules, the
 frame queue, mode fallback, and a real streamed Chromium when one is installed."""
-import functools
 import http.server
 import json
 import os
@@ -33,7 +32,7 @@ class Sock:
 
 # ---- pure parts ---------------------------------------------------------------------------
 
-def test_keys_and_combos_become_cdp_events():
+def test_keys_combos_and_editing_shortcuts_become_cdp_events():
     down, up = db.key_events("Enter")
     assert down == {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 0, "text": "\r"}
     assert up["type"] == "keyUp"
@@ -45,16 +44,14 @@ def test_keys_and_combos_become_cdp_events():
         db.key_events("Hyper+x")
     with pytest.raises(db.Refused):
         db.key_events("Blorp")
-
-
-def test_editing_shortcuts_name_their_command():
+    # editing shortcuts name their command
     assert db.commands("z", 2) == ["undo"]
     assert db.commands("z", 2 | 8) == ["redo"]
     assert db.commands("v", 4) == ["paste"]
     assert db.commands("a", 0) == [] and db.commands("a", 1 | 2) == [] and db.commands("q", 2) == []
 
 
-def test_storage_is_per_project_and_stable(tmp_path):
+def test_storage_is_per_project_and_stable_tools_wait_and_addresses_normalize(tmp_path):
     a, b = tmp_path / "one", tmp_path / "two"
     a.mkdir()
     b.mkdir()
@@ -62,15 +59,10 @@ def test_storage_is_per_project_and_stable(tmp_path):
     assert db.profile_id(str(a)).startswith("p-")
     d = db.stream_dir(str(a))
     assert d.startswith(os.path.join(str(tmp_path / "state"), "design-browser")) and "one-" in os.path.basename(d)
-
-
-def test_design_tools_wait_for_the_document():
+    # design tools wait for the document
     assert db.later("") == ""
     w = db.later("go()")
     assert "go()" in w and "DOMContentLoaded" in w
-
-
-def test_addresses_are_normalized():
     assert db.normalize("localhost:5173") == "http://localhost:5173"
     assert db.normalize("example.com/x") == "https://example.com/x"
     assert db.normalize("") == "about:blank"
@@ -100,7 +92,7 @@ def test_input_before_hello_opens_nothing(tmp_path, monkeypatch):
     db.handle(v, s, {"t": "mouse", "type": "down", "x": 1, "y": 1})
 
 
-def test_a_browser_tab_streams_even_when_native_is_the_mode(tmp_path, monkeypatch):
+def test_a_browser_tab_streams_even_when_native_is_the_mode_and_native_without_an_app_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DESIGN_BROWSER", "native")
     v = db.view("s", str(tmp_path))
     tab, app = db.Sub(Sock(), v), db.Sub(Sock(), v)
@@ -109,11 +101,8 @@ def test_a_browser_tab_streams_even_when_native_is_the_mode(tmp_path, monkeypatc
     app.native, app.attached = True, True
     v.mode = "stream"
     assert not app.streams()             # attached natively: the native view is what it shows
-
-
-def test_native_without_an_app_runs_streamed_and_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "StreamDriver", lambda v, url="": type("D", (), {"mode": "stream"})())
-    v = db.view("s", str(tmp_path))
+    v = db.view("s2", str(tmp_path))
     d, note = db.driver_for(v, "native")
     assert d.mode == "stream" and "No desktop app" in note
     app = db.Sub(Sock(), v)
@@ -141,7 +130,7 @@ def test_native_orders_go_to_the_page_and_come_back(tmp_path):
     assert order["t"] == "order" and order["op"] == "eval"
 
 
-def test_the_route_switches_mode_and_refuses_a_bad_one(tmp_path):
+def test_the_route_switches_mode_and_refuses_a_bad_one_or_an_unknown_action(tmp_path):
     root = str(tmp_path)
     st, code = db.route("s", root, {"op": "state"})
     assert code == 200 and st["mode"] == "stream" and st["profile"] == db.profile_id(root)
@@ -149,17 +138,11 @@ def test_the_route_switches_mode_and_refuses_a_bad_one(tmp_path):
     with pytest.raises(db.Refused):
         db.route("s", root, {"op": "mode", "mode": "sideways"})
     assert db.route("s", root, {"op": "nope"})[1] == 400
-
-
-def test_clearing_native_storage_waits_for_the_app(tmp_path):
-    root = str(tmp_path)
+    with pytest.raises(db.Refused):
+        db.act("s", root, {"action": "dance"})
+    # clearing native storage waits for the app
     said = db.clear(root, "native")
     assert "next opens" in said and db.profile_id(root) in db._pending_native_clear
-
-
-def test_an_unknown_action_is_refused(tmp_path):
-    with pytest.raises(db.Refused):
-        db.act("s", str(tmp_path), {"action": "dance"})
 
 
 # ---- a real streamed browser ------------------------------------------------------------------
@@ -204,3 +187,4 @@ def test_the_streamed_browser_drives_a_page_and_keeps_its_storage(tmp_path, one_
         assert db.act("s", root, {"action": "eval", "js": "localStorage.getItem('k')"})["text"] == "null"
     finally:
         srv.shutdown()
+        srv.server_close()

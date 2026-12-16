@@ -39,44 +39,33 @@ TODOS = [
 ]
 
 
-def test_todowrite_becomes_the_job_plan():
+def test_todowrite_becomes_the_plan_and_clip_meta_keeps_only_real_indices():
     j = _job()
     runner._handle_event(j, _use("t1", "TodoWrite", {"todos": TODOS}))
     assert [t["content"] for t in j.todos] == [t["content"] for t in TODOS]
-
-
-def test_clip_meta_snapshots_the_plan_and_keeps_only_real_indices():
-    j = _job(TODOS)
     meta = runner._clip_meta(j, {"notes": "  the scroll holds now  ", "resolves": [1, 2, 9, -1, "x"]})
     assert meta["notes"] == "the scroll holds now"
     assert meta["resolves"] == [1, 2]           # 9, -1 and "x" point at no row
     assert [t["status"] for t in meta["todos"]] == ["completed", "completed", "pending"]
+    assert runner._clip_meta(_job(), {}) == {"notes": "", "todos": [], "resolves": []}   # a call that claims nothing
 
 
-def test_clip_meta_survives_a_call_that_claims_nothing():
-    meta = runner._clip_meta(_job(), {})
-    assert meta == {"notes": "", "todos": [], "resolves": []}
-
-
-def test_chapters_parse_off_the_second_line():
+def test_chapters_parse_off_the_second_line_and_stay_incurious_about_text_they_did_not_write():
     got = runner._clip_chapters([{"type": "text", "text": (
         '/tmp/rec-x/clip.webm\n'
         'CHAPTERS [{"t": 0, "text": "load"}, {"t": 2.5, "text": "sent"}]\n'
         'Recorded http://localhost:5173.')}])
     assert got == [{"t": 0.0, "text": "load"}, {"t": 2.5, "text": "sent"}]
+    for text in [
+        "/tmp/x.webm\nRecorded something.",                    # no marks: the normal case
+        "/tmp/x.webm\nCHAPTERS not-json\n",                    # our prefix, junk payload
+        "CHAPTERS [{\"t\": 0, \"text\": \"nope\"}]",           # right shape, wrong line
+        "/tmp/x.webm\nCHAPTERS [{\"text\": \"untimed\"}]",     # a mark with no clock
+    ]:
+        assert runner._clip_chapters([{"type": "text", "text": text}]) == [], text
 
 
-@pytest.mark.parametrize("text", [
-    "/tmp/x.webm\nRecorded something.",                    # no marks: the normal case
-    "/tmp/x.webm\nCHAPTERS not-json\n",                    # our prefix, junk payload
-    "CHAPTERS [{\"t\": 0, \"text\": \"nope\"}]",           # right shape, wrong line
-    "/tmp/x.webm\nCHAPTERS [{\"text\": \"untimed\"}]",     # a mark with no clock
-])
-def test_chapters_stay_incurious_about_text_they_did_not_write(text):
-    assert runner._clip_chapters([{"type": "text", "text": text}]) == []
-
-
-def test_record_result_carries_the_panel(tmp_path, monkeypatch):
+def test_record_result_carries_the_panel_only_when_it_claims_something(tmp_path, monkeypatch):
     monkeypatch.setattr(runner.config, "UPLOAD_DIR", str(tmp_path / "up"))
     clip = tmp_path / "clip.webm"
     clip.write_bytes(b"\x1a\x45\xdf\xa3")     # enough for mimetypes to call it webm
@@ -96,25 +85,17 @@ def test_record_result_carries_the_panel(tmp_path, monkeypatch):
     assert ev["images"] and ev["images"][0].endswith("clip.webm")
     assert not j.clip_meta                      # the pending entry was consumed
 
-
-def test_a_clip_claiming_nothing_gets_no_panel(tmp_path, monkeypatch):
-    monkeypatch.setattr(runner.config, "UPLOAD_DIR", str(tmp_path / "up"))
-    clip = tmp_path / "bare.webm"
-    clip.write_bytes(b"\x1a\x45\xdf\xa3")
-
+    bare = tmp_path / "bare.webm"
+    bare.write_bytes(b"\x1a\x45\xdf\xa3")
     j = _job()
     runner._handle_event(j, _use("t1", "mcp__verify__Record", {"url": "http://x"}))
-    runner._handle_event(j, _result("t1", f"{clip}\nRecorded http://x."))
-
+    runner._handle_event(j, _result("t1", f"{bare}\nRecorded http://x."))
     ev = next(e for e in j.events if e.get("type") == "tool_done")
     assert "clip" not in ev                     # no notes, no plan, no marks
     assert ev["images"]                         # but the clip still arrives
 
-
-def test_a_tool_that_saved_no_file_leaves_no_pending_meta(tmp_path, monkeypatch):
-    """A failed recording must not leave its metadata waiting for a file that
-    never lands — the next clip would inherit it."""
-    monkeypatch.setattr(runner.config, "UPLOAD_DIR", str(tmp_path / "up"))
+    # A failed recording must not leave its metadata waiting for a file that
+    # never lands: the next clip would inherit it.
     j = _job()
     runner._handle_event(j, _use("t1", "mcp__verify__Record", {"url": "http://x", "notes": "n"}))
     runner._handle_event(j, _result("t1", "Recording failed: chrome is not installed"))

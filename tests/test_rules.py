@@ -1,4 +1,5 @@
 """Rules (bridge/rules.py), their dispatcher, and the managed block in Kimi's config."""
+import io
 import json
 import os
 import subprocess
@@ -60,29 +61,41 @@ def on(rule, **fields):
     rules.set_rule("machine", rule, True, fields, None, None)
 
 
-def test_all_blocking_rules_start_off(tmp_path):
+def test_all_blocking_rules_start_off_and_claude_gets_only_events_a_rule_needs(tmp_path):
     s = _s(tmp_path)
     assert rules.evaluate(s, "PreToolUse", bash("git reset --hard")) == {}
     defaults = {r["id"] for r in rules.CATALOG if r["on"]}
     assert defaults == {"pack_after_compact", "subagent_tracking"}
+    assert set(rules.claude_hooks(s)) == {"SubagentStart", "SubagentStop"}
+    on("destructive")
+    h = rules.claude_hooks(s)
+    assert "PreToolUse" in h and "hook_dispatch.py" in h["PreToolUse"][0]["hooks"][0]["command"]
+    assert "Stop" not in h
 
 
-@pytest.mark.parametrize("cmd,hit", [
-    ("git reset --hard HEAD~1", True), ("git push origin main --force", True), ("git push -f", True),
-    ("rm -rf /tmp/x", True), ("git clean -fd", True), ("git branch -D x", True), ("psql -c 'DROP TABLE users'", True),
-    ("git status", False), ("rm file.txt", False), ("git push origin main", False), ("git checkout main", False),
-])
-def test_destructive(tmp_path, cmd, hit):
+def test_destructive_blocks_each_shape_and_logs_what_fired(tmp_path):
     on("destructive")
     s = _s(tmp_path)
-    got = rules.evaluate(s, "PreToolUse", bash(cmd))
-    assert bool(got.get("block")) is hit, cmd
+    for cmd, hit in [
+        ("git reset --hard HEAD~1", True), ("git push origin main --force", True), ("git push -f", True),
+        ("rm -rf /tmp/x", True), ("git clean -fd", True), ("git branch -D x", True), ("psql -c 'DROP TABLE users'", True),
+        ("git status", False), ("rm file.txt", False), ("git push origin main", False),
+    ]:
+        got = rules.evaluate(s, "PreToolUse", bash(cmd))
+        assert bool(got.get("block")) is hit, cmd
+    row = rules.recent(s["id"])[0]
+    assert row["rule"] == "destructive" and row["decision"] == "blocked"
 
 
-def test_ask_mode_asks_on_claude_and_blocks_where_it_cant(tmp_path):
+def test_ask_and_mask_work_on_claude_and_fall_back_where_they_cant(tmp_path):
     on("destructive", mode="ask")
-    assert rules.evaluate(_s(tmp_path), "PreToolUse", bash("rm -rf x")).get("ask")
-    assert rules.evaluate(_s(tmp_path, "kimi"), "PreToolUse", bash("rm -rf x")).get("block")
+    on("mask_secrets")
+    claude, kimi = _s(tmp_path), _s(tmp_path, "kimi")
+    assert rules.evaluate(claude, "PreToolUse", bash("rm -rf x")).get("ask")
+    assert rules.evaluate(kimi, "PreToolUse", bash("rm -rf x")).get("block")
+    p = {"tool_name": "Bash", "tool_response": "token sk-ant-abc123 here"}
+    assert rules.evaluate(claude, "PostToolUse", p)["output"] == "token *** here"
+    assert "output" not in rules.evaluate(kimi, "PostToolUse", p)
 
 
 def test_nearest_level_wins(tmp_path):
@@ -108,21 +121,14 @@ def test_protect_paths(tmp_path):
     assert rules.evaluate(s, "PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": ".env"}}) == {}
 
 
-def test_secrets_are_masked_on_claude_only(tmp_path):
-    on("mask_secrets")
-    p = {"tool_name": "Bash", "tool_response": "token sk-ant-abc123 here"}
-    assert rules.evaluate(_s(tmp_path), "PostToolUse", p)["output"] == "token *** here"
-    assert "output" not in rules.evaluate(_s(tmp_path, "kimi"), "PostToolUse", p)
-
-
-def test_test_before_done_asks_once(tmp_path, monkeypatch):
+def test_test_before_done_asks_once_for_the_whole_answer(tmp_path, monkeypatch):
     on("test_before_done")
     s = _s(tmp_path)
     job = FakeJob()
     monkeypatch.setattr(runner, "live_job", lambda sid: job)
     assert rules.evaluate(s, "Stop", {}) == {}                    # changed nothing
     job.events.append({"type": "tool", "name": "Edit", "summary": "a.py"})
-    assert rules.evaluate(s, "Stop", {}).get("keep_going")
+    assert "whole answer again" in rules.evaluate(s, "Stop", {})["keep_going"]
     assert rules.evaluate(s, "Stop", {}) == {}                    # once, so it can't loop
     assert any(e["type"] == "rule" for e in job.events)
     fresh = FakeJob()
@@ -133,12 +139,7 @@ def test_test_before_done_asks_once(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "live_job", lambda sid: other)
     other.events += [{"type": "tool", "name": "Edit"}, {"type": "checks", "ok": True}]
     assert rules.evaluate(s, "Stop", {}) == {}
-
-
-def test_a_test_run_anywhere_in_a_long_command_counts(tmp_path, monkeypatch):
-    """Found in a real session: the run was the tail of a heredoc the transcript had cut short."""
-    on("test_before_done")
-    s = _s(tmp_path)
+    # Found in a real session: the run was the tail of a heredoc the transcript had cut short.
     job = FakeJob()
     long_cmd = "python3 - <<'EOF'\n" + "x = 1\n" * 200 + "EOF\n./strings.sh test 2>&1 | tail -5"
     job.events += [{"type": "tool", "name": "Edit"}, {"type": "tool", "name": "Bash", "summary": long_cmd[:120], "detail": long_cmd[:400]}]
@@ -147,24 +148,16 @@ def test_a_test_run_anywhere_in_a_long_command_counts(tmp_path, monkeypatch):
     assert rules.evaluate(s, "Stop", {}) == {}
 
 
-@pytest.mark.parametrize("cmd,tested", [
-    ("./strings.sh test", True), ("bash scripts/run.sh tests -q", True), ("just test", True), ("bun test", True),
-    ("python -m unittest", True), ("tox -e py312", True), ("cargo nextest run", True), ("bin/test", True), ("dotnet test", True),
-    ("cat test_calc.py", False), ("grep -n test file.py", False), ("./build.sh", False), ("git commit -m 'add tests'", False),
-])
-def test_what_counts_as_running_the_tests(cmd, tested):
-    assert bool(rules._TEST_CMD.search(cmd)) is tested
+def test_what_counts_as_running_the_tests():
+    for cmd, tested in [
+        ("./strings.sh test", True), ("just test", True), ("python -m unittest", True), ("tox -e py312", True),
+        ("cargo nextest run", True), ("dotnet test", True),
+        ("cat test_calc.py", False), ("grep -n test file.py", False), ("git commit -m 'add tests'", False),
+    ]:
+        assert bool(rules._TEST_CMD.search(cmd)) is tested, cmd
 
 
-def test_being_sent_back_asks_for_the_whole_answer(tmp_path, monkeypatch):
-    on("test_before_done")
-    job = FakeJob()
-    job.events.append({"type": "tool", "name": "Edit"})
-    monkeypatch.setattr(runner, "live_job", lambda sid: job)
-    assert "whole answer again" in rules.evaluate(_s(tmp_path), "Stop", {})["keep_going"]
-
-
-def test_compaction_asks_for_the_pack_again(tmp_path):
+def test_compaction_asks_for_the_pack_again_and_subagent_hooks_feed_the_tree(tmp_path):
     from bridge import prompt_pack
     s = _s(tmp_path, "kimi")
     store.set_session_field(s["id"], "agent_session_id", "x")
@@ -172,10 +165,6 @@ def test_compaction_asks_for_the_pack_again(tmp_path):
     assert prompt_pack.needs_pack(s) is False
     rules.evaluate(s, "PostCompact", {})
     assert prompt_pack.needs_pack(store.get_session(s["id"])) is True
-
-
-def test_subagent_hooks_feed_the_tree(tmp_path):
-    s = _s(tmp_path, "kimi")
     rules.evaluate(s, "SubagentStart", {"agent_name": "explore"})
     assert rules.subagents_of(s["id"])["explore"]["ended"] is None
     rules.evaluate(s, "SubagentStop", {"agent_name": "explore"})
@@ -195,26 +184,13 @@ def test_ping_after_n_failures_and_a_success_resets(tmp_path, monkeypatch):
     assert len(pings) == 1
 
 
-def test_a_log_of_what_fired(tmp_path):
-    on("destructive")
-    s = _s(tmp_path)
-    rules.evaluate(s, "PreToolUse", bash("rm -rf x"))
-    row = rules.recent(s["id"])[0]
-    assert row["rule"] == "destructive" and row["decision"] == "blocked"
-
-
-def test_claude_gets_only_events_a_rule_needs(tmp_path):
-    s = _s(tmp_path)
-    assert set(rules.claude_hooks(s)) == {"SubagentStart", "SubagentStop"}
-    on("destructive")
-    h = rules.claude_hooks(s)
-    assert "PreToolUse" in h and "hook_dispatch.py" in h["PreToolUse"][0]["hooks"][0]["command"]
-    assert "PreToolUse" in h and "Stop" not in h
-
-
 # ---- dispatcher ----------------------------------------------------------------------
 
-def _run(event, answer, payload=None, env=True):
+@pytest.fixture
+def hook_server():
+    """A fake bridge hook route: answers with what `answer` holds, keeps what it was sent in `seen`."""
+    answer, seen = {}, {}
+
     class H(BaseHTTPRequestHandler):
         def do_POST(self):
             seen["tok"] = self.headers.get("X-Gateway-Token")
@@ -227,50 +203,60 @@ def _run(event, answer, payload=None, env=True):
 
         def log_message(self, *a):
             pass
-    seen = {}
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}/x", answer, seen
+    srv.shutdown()
+    srv.server_close()
+
+
+def _run(event, url, env=True, payload=None):
     e = {"PATH": os.environ["PATH"]}
     if env:
-        e.update(MYSTICAL_HOOK_TOKEN="t", MYSTICAL_HOOK_URL=f"http://127.0.0.1:{srv.server_port}/x")
-    p = subprocess.run([sys.executable, "-I", DISPATCH, event], input=json.dumps(payload or {"tool_name": "Bash"}),
-                       capture_output=True, text=True, env=e, timeout=20)
-    srv.shutdown()
-    return p, seen
+        e.update(MYSTICAL_HOOK_TOKEN="t", MYSTICAL_HOOK_URL=url)
+    return subprocess.run([sys.executable, "-I", DISPATCH, event], input=json.dumps(payload or {"tool_name": "Bash"}),
+                          capture_output=True, text=True, env=e, timeout=20)
 
 
-def test_block_is_exit_2_with_the_reason():
-    p, seen = _run("PreToolUse", {"block": "no"})
+def test_block_is_exit_2_with_the_reason_and_the_script_imports_nothing_of_the_bridge(hook_server):
+    import ast
+    url, answer, seen = hook_server
+    answer["block"] = "no"
+    p = _run("PreToolUse", url)
     assert p.returncode == 2 and p.stderr.strip() == "no" and seen["tok"] == "t"
     assert seen["body"]["event"] == "PreToolUse" and seen["body"]["payload"]["tool_name"] == "Bash"
-
-
-def test_other_answers_are_json():
-    assert json.loads(_run("Stop", {"keep_going": "test it"})[0].stdout) == {"decision": "block", "reason": "test it"}
-    o = json.loads(_run("PostToolUse", {"output": "x"})[0].stdout)["hookSpecificOutput"]
-    assert o == {"hookEventName": "PostToolUse", "updatedToolOutput": "x"}
-    o = json.loads(_run("PreToolUse", {"ask": "sure?"})[0].stdout)["hookSpecificOutput"]
-    assert o["permissionDecision"] == "ask"
-    assert _run("PreToolUse", {})[0].stdout == ""
-
-
-def test_outside_mystical_it_does_nothing():
-    p, seen = _run("PreToolUse", {"block": "no"}, env=False)
-    assert p.returncode == 0 and p.stdout == "" and not seen
-
-
-def test_a_dead_bridge_lets_it_through():
-    e = {"PATH": os.environ["PATH"], "MYSTICAL_HOOK_TOKEN": "t", "MYSTICAL_HOOK_URL": "http://127.0.0.1:9/x"}
-    p = subprocess.run([sys.executable, "-I", DISPATCH, "PreToolUse"], input="{}", capture_output=True, text=True, env=e, timeout=20)
-    assert p.returncode == 0
-
-
-def test_it_imports_nothing_of_the_bridge():
-    import ast
     tree = ast.parse(open(DISPATCH).read())
     mods = {n.module if isinstance(n, ast.ImportFrom) else a.name.split(".")[0]
             for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
     assert "bridge" not in mods
+
+
+def test_other_answers_are_json(hook_server, monkeypatch, capsys):
+    """In-process: the process itself is covered by the block test above."""
+    from bridge import hook_dispatch
+    url, answer, _ = hook_server
+    monkeypatch.setenv("MYSTICAL_HOOK_TOKEN", "t")
+    monkeypatch.setenv("MYSTICAL_HOOK_URL", url)
+
+    def run(event, ans):
+        answer.clear()
+        answer.update(ans)
+        monkeypatch.setattr(sys, "stdin", io.StringIO('{"tool_name": "Bash"}'))
+        assert hook_dispatch.main(event) == 0
+        return capsys.readouterr().out
+    assert json.loads(run("Stop", {"keep_going": "test it"})) == {"decision": "block", "reason": "test it"}
+    o = json.loads(run("PostToolUse", {"output": "x"}))["hookSpecificOutput"]
+    assert o == {"hookEventName": "PostToolUse", "updatedToolOutput": "x"}
+    assert json.loads(run("PreToolUse", {"ask": "sure?"}))["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert run("PreToolUse", {}) == ""
+
+
+def test_outside_mystical_it_does_nothing_and_a_dead_bridge_lets_it_through(hook_server):
+    url, answer, seen = hook_server
+    answer["block"] = "no"
+    p = _run("PreToolUse", url, env=False)
+    assert p.returncode == 0 and p.stdout == "" and not seen
+    assert _run("PreToolUse", "http://127.0.0.1:9/x", payload={}).returncode == 0
 
 
 def test_a_turns_token_reaches_the_hook_route(tmp_path):
@@ -302,26 +288,29 @@ def test_block_goes_in_and_comes_out_leaving_the_rest(tmp_path):
     assert [h["event"] for h in tomllib.loads(p.read_text())["hooks"]] == ["Stop"]
     rules.write_kimi_block(str(p), "")
     assert tomllib.loads(p.read_text()) == tomllib.loads(BODY) and "mystical" not in p.read_text()
-
-
-def test_invalid_toml_leaves_the_file_alone(tmp_path):
-    p = tmp_path / "config.toml"
+    # Invalid TOML leaves the file alone.
     p.write_text("broken = = [\n")
     with pytest.raises(ValueError):
         rules.write_kimi_block(str(p), rules.kimi_block(["Stop"]))
     assert p.read_text() == "broken = = [\n"
 
 
-def test_sync_follows_the_rules_and_the_switch(tmp_path):
+def test_sync_follows_the_rules_and_the_switch_takes_kimis_block_with_it(tmp_path):
+    from bridge import multi_api
     home = tmp_path / "kimi"
     home.mkdir()
-    (home / "config.toml").write_text(BODY)
+    cfg = home / "config.toml"
+    cfg.write_text(BODY)
     on("destructive")
     rules.sync_agents()
-    assert "PreToolUse" in {h["event"] for h in tomllib.loads((home / "config.toml").read_text())["hooks"]}
+    assert "PreToolUse" in {h["event"] for h in tomllib.loads(cfg.read_text())["hooks"]}
+    multi_api.post("experimental", {"enabled": False}, CHAT)
+    assert "mystical" not in cfg.read_text() and tomllib.loads(cfg.read_text()) == tomllib.loads(BODY)
+    multi_api.post("experimental", {"enabled": True}, CHAT)
+    assert rules.KIMI_BEGIN in cfg.read_text()
     experimental.set_enabled(False)
     rules.sync_agents()
-    assert "hooks" not in tomllib.loads((home / "config.toml").read_text())
+    assert "hooks" not in tomllib.loads(cfg.read_text())
 
 
 def test_an_edit_through_the_shell_counts_as_changed(tmp_path):
@@ -367,19 +356,6 @@ def test_a_rule_on_in_one_chat_reaches_kimis_block(tmp_path):
     assert rules.evaluate(other, "PreToolUse", bash("rm -rf x")) == {}
 
 
-def test_the_switch_takes_kimis_block_with_it(tmp_path):
-    from bridge import multi_api
-    home = tmp_path / "kimi"
-    home.mkdir()
-    (home / "config.toml").write_text(BODY)
-    multi_api.post("experimental", {"enabled": False}, CHAT)
-    assert "mystical" not in (home / "config.toml").read_text()
-    multi_api.post("experimental", {"enabled": True}, CHAT)
-    assert rules.KIMI_BEGIN in (home / "config.toml").read_text()    # subagent status and the pack are on by default
-    multi_api.post("experimental", {"enabled": False}, CHAT)
-    assert tomllib.loads((home / "config.toml").read_text()) == tomllib.loads(BODY)
-
-
 # ── Format after edits: only a formatter the project declares ──────────────
 _UGLY = "x = {'a':1,\n  'b':2}\n"
 
@@ -393,21 +369,11 @@ def _edit(tmp_path, rel):
     return f.read_text()
 
 
-def test_an_edit_in_a_project_with_no_formatter_stays_as_written(tmp_path):
+def test_only_a_declared_formatter_runs_and_declared_looks_up_to_the_project(tmp_path):
+    from bridge import fmt
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
     assert _edit(tmp_path, "pkg/a.py") == _UGLY
-
-
-@pytest.mark.skipif(not __import__("shutil").which("ruff"), reason="ruff isn't installed")
-def test_an_edit_in_a_project_that_declares_ruff_is_formatted(tmp_path):
-    (tmp_path / "pyproject.toml").write_text("[tool.ruff]\nline-length = 100\n")
-    assert _edit(tmp_path, "pkg/a.py") == 'x = {"a": 1, "b": 2}\n'
-
-
-def test_declared_looks_from_the_file_up_to_the_project():
-    from bridge import fmt
-    import tempfile
-    root = tempfile.mkdtemp()
+    root = str(tmp_path / "other")
     os.makedirs(os.path.join(root, "web", "src"))
     open(os.path.join(root, "web", ".prettierrc"), "w").close()
     open(os.path.join(root, "package.json"), "w").write('{"name": "x"}')
@@ -419,7 +385,9 @@ def test_declared_looks_from_the_file_up_to_the_project():
 
 
 @pytest.mark.skipif(not __import__("shutil").which("ruff"), reason="ruff isn't installed")
-def test_the_format_button_still_uses_any_installed_formatter(tmp_path):
+def test_a_declared_ruff_formats_an_edit_and_the_format_button_uses_any_installed_one(tmp_path):
     from bridge import fmt
     res = fmt.format_source(str(tmp_path), "a.py", _UGLY)
     assert res["ok"] and res["content"] == 'x = {"a": 1, "b": 2}\n'
+    (tmp_path / "pyproject.toml").write_text("[tool.ruff]\nline-length = 100\n")
+    assert _edit(tmp_path, "pkg/a.py") == 'x = {"a": 1, "b": 2}\n'

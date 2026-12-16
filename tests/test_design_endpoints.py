@@ -65,45 +65,26 @@ def tmp_repo(tmp_path, monkeypatch):
     return d
 
 
-def test_project_settings_reports_the_design_link(client, tmp_repo, monkeypatch):
-    project_config.set_design_project(browser.rel(tmp_repo), "aaaa-1")
-    body = client.get(f"/local/project/settings?cwd={tmp_repo}")
-    assert body["design_project"] == "aaaa-1"
-
-
-def test_project_settings_sets_the_design_link(client, tmp_repo):
+def test_project_settings_sets_and_reports_the_design_link(client, tmp_repo):
     body = client.post("/local/project/settings",
                        {"cwd": tmp_repo, "design_project": "bbbb-2"})
     assert body["design_project"] == "bbbb-2"
     assert project_config.design_project(browser.rel(tmp_repo)) == "bbbb-2"
+    project_config.set_design_project(browser.rel(tmp_repo), "aaaa-1")
+    assert client.get(f"/local/project/settings?cwd={tmp_repo}")["design_project"] == "aaaa-1"
 
 
-def test_design_prompt_is_gone_while_claude_design_is_not_installed(client, tmp_repo, monkeypatch):
-    monkeypatch.setattr(integrations, "_cache", {"rivendell": True, "design": False})
-    assert client.get(f"/local/design/prompt?kind=link&cwd={tmp_repo}") == {"error": "not installed"}
-
-
-def test_pull_prompt_needs_a_link(client, tmp_repo):
+def test_the_design_prompt_needs_the_plugin_and_a_link_and_carries_the_linked_id(client, tmp_repo, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(integrations, "_cache", {"rivendell": True, "design": False})
+        assert client.get(f"/local/design/prompt?kind=link&cwd={tmp_repo}") == {"error": "not installed"}
     body = client.get(f"/local/design/prompt?kind=pull&cwd={tmp_repo}")
     assert body["error"] == "no design project linked"
-
-
-def test_pull_prompt_carries_the_linked_id(client, tmp_repo):
     project_config.set_design_project(browser.rel(tmp_repo), "aaaa-1")
-    body = client.get(f"/local/design/prompt?kind=pull&cwd={tmp_repo}")
-    assert "aaaa-1" in body["prompt"]
-
-
-def test_unknown_kind_is_rejected(client, tmp_repo):
-    project_config.set_design_project(browser.rel(tmp_repo), "aaaa-1")
-    body = client.get(f"/local/design/prompt?kind=teleport&cwd={tmp_repo}")
-    assert body["error"] == "unknown kind"
-
-
-def test_push_prompt_carries_the_linked_id(client, tmp_repo):
-    """The push branch is structurally a twin of pull's gate-then-compose, and
-    was the one arm of the route nothing exercised."""
-    project_config.set_design_project(browser.rel(tmp_repo), "aaaa-1")
+    assert "aaaa-1" in client.get(f"/local/design/prompt?kind=pull&cwd={tmp_repo}")["prompt"]
+    # The push branch is structurally a twin of pull's gate-then-compose, and
+    # was the one arm of the route nothing exercised.
     body = client.get(f"/local/design/prompt?kind=push&cwd={tmp_repo}")
     assert "aaaa-1" in body["prompt"]
     assert "finalize_plan" in body["prompt"]   # the push prompt, not the pull's
+    assert client.get(f"/local/design/prompt?kind=teleport&cwd={tmp_repo}")["error"] == "unknown kind"

@@ -42,60 +42,32 @@ def _upload(job_id, name, data=PNG):
     return p
 
 
-def test_serves_uploaded_image():
-    p = _upload("job_ok", "shot1.png")
-    h, box = _handler()
-    h._get_api("/local/attachment", {"path": [p]})
-    assert box["code"] == 200 and box["data"] == PNG
-    assert box["ctype"] == "image/png"
+def test_serves_uploaded_images_and_videos():
+    """A screen recording is an attachment like any other: the route gates on
+    type, and video is the second type it lets through."""
+    for job, name, data, ctype in (("job_ok", "shot1.png", PNG, "image/png"), ("job_vid", "shot1.webm", WEBM, "video/webm")):
+        p = _upload(job, name, data)
+        h, box = _handler()
+        h._get_api("/local/attachment", {"path": [p]})
+        assert box["code"] == 200 and box["data"] == data and box["ctype"] == ctype
 
 
-def test_404_when_upload_cleaned_up():
-    p = os.path.join(config.UPLOAD_DIR, "job_gone", "shot1.png")
-    h, box = _handler()
-    h._get_api("/local/attachment", {"path": [p]})
-    assert box["code"] == 404
-
-
-def test_rejects_path_outside_upload_dir():
+def test_serves_nothing_but_media_under_upload_dir():
     outside = os.path.join(config.BASE_PATH, "private.png")
     with open(outside, "wb") as f:
         f.write(PNG)
+    cases = {
+        "outside the upload dir": [outside],
+        "traversal back out of it": [os.path.join(config.UPLOAD_DIR, "..", "private.png")],
+        "a non-image inside it": [_upload("job_txt", "notes.txt", b"secret")],
+        "an upload already cleaned up": [os.path.join(config.UPLOAD_DIR, "job_gone", "shot1.png")],
+    }
+    for what, path in cases.items():
+        h, box = _handler()
+        h._get_api("/local/attachment", {"path": path})
+        assert box["code"] == 404, what
     h, box = _handler()
-    h._get_api("/local/attachment", {"path": [outside]})
-    assert box["code"] == 404
-
-
-def test_rejects_traversal_out_of_upload_dir():
-    outside = os.path.join(config.BASE_PATH, "escaped.png")
-    with open(outside, "wb") as f:
-        f.write(PNG)
-    h, box = _handler()
-    h._get_api("/local/attachment",
-               {"path": [os.path.join(config.UPLOAD_DIR, "..", "escaped.png")]})
-    assert box["code"] == 404
-
-
-def test_rejects_non_image_inside_upload_dir():
-    p = _upload("job_txt", "notes.txt", b"secret")
-    h, box = _handler()
-    h._get_api("/local/attachment", {"path": [p]})
-    assert box["code"] == 404
-
-
-def test_serves_uploaded_video():
-    """A screen recording is an attachment like any other — the route gates on
-    type, and video is the second type it lets through."""
-    p = _upload("job_vid", "shot1.webm", WEBM)
-    h, box = _handler()
-    h._get_api("/local/attachment", {"path": [p]})
-    assert box["code"] == 200 and box["data"] == WEBM
-    assert box["ctype"] == "video/webm"
-
-
-def test_rejects_blank_path():
-    h, box = _handler()
-    h._get_api("/local/attachment", {})
+    h._get_api("/local/attachment", {})                                   # no path at all
     assert box["code"] == 404
 
 
@@ -108,20 +80,12 @@ def _mini_handler():
     return h, box
 
 
-def test_miniapp_serves_uploaded_image():
-    p = _upload("job_mini", "shot1.png")
-    h, box = _mini_handler()
-    h._api_attachment(p)
-    assert box["code"] == 200 and box["data"] == PNG
-    assert box["ctype"] == "image/png"
-
-
-def test_miniapp_serves_uploaded_video():
-    p = _upload("job_mini_vid", "shot1.webm", WEBM)
-    h, box = _mini_handler()
-    h._api_attachment(p)
-    assert box["code"] == 200 and box["data"] == WEBM
-    assert box["ctype"] == "video/webm"
+def test_miniapp_serves_uploaded_images_and_videos():
+    for job, name, data, ctype in (("job_mini", "shot1.png", PNG, "image/png"), ("job_mini_vid", "shot1.webm", WEBM, "video/webm")):
+        p = _upload(job, name, data)
+        h, box = _mini_handler()
+        h._api_attachment(p)
+        assert box["code"] == 200 and box["data"] == data and box["ctype"] == ctype
 
 
 def test_miniapp_serves_nothing_but_images_under_upload_dir():
@@ -182,7 +146,7 @@ if __name__ == "__main__":
     raise SystemExit(1 if failed else 0)
 
 
-def test_a_picture_on_another_machine_comes_from_there(monkeypatch):
+def test_a_picture_on_another_machine_comes_from_there_but_never_for_a_device_on_the_node_port(monkeypatch):
     from bridge import node_content
 
     asked = []
@@ -190,13 +154,7 @@ def test_a_picture_on_another_machine_comes_from_there(monkeypatch):
     h, box = _handler()
     h._get_api("/local/attachment", {"path": ["node:homelab:/up/t1/a.png"]})
     assert box["code"] == 200 and box["data"] == PNG and asked == [("homelab", "/up/t1/a.png")]
-
-
-def test_a_marked_picture_is_never_fetched_for_a_device_on_the_node_port(monkeypatch):
     # One hop: a paired device can't use this machine to read the machines it paired with.
-    from bridge import node_content
-
-    monkeypatch.setattr(node_content, "fetch", lambda node, path: (PNG, "image/png"))
     monkeypatch.setattr(dash, "_via", lambda self: "dev1")
     h, box = _handler()
     h._get_api("/local/attachment", {"path": ["node:homelab:/up/t1/a.png"]})

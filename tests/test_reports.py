@@ -99,24 +99,20 @@ def _no_leaks(receiver):
 
 # --- who sends -------------------------------------------------------------------
 
-@pytest.mark.parametrize("instances,env", [
-    ((), {}),
-    (({**TEAM, "enable": False},), {}),
-    (({**TEAM, "api_url": "https://rivendell.example.com"},), {}),
-    ((TEAM,), {"MYSTICAL_SENTRY": "0"}),
-], ids=["no-connection", "disabled", "other-rivendell", "opted-out"])
-def test_anything_but_a_team_install_sends_nothing_and_never_loads_the_sdk(receiver, instances, env):
-    out = _start(["status", "dash", "thread"], receiver.dsn, instances, env=env)
-    assert out["codes"] == [500]
-    assert out["status"] == {"on": False}
-    assert not out["booted"] and not out["sentry_imported"] and not out["vendor_on_path"]
+def test_anything_but_a_team_install_sends_nothing_and_never_loads_the_sdk(receiver):
+    """No connection, a disabled one, another Rivendell, an opt-out, an empty DSN: each its own start.
+    The first also runs a slow route: an off install times nothing either."""
+    for instances, env, dsn in [((), {}, receiver.dsn),
+                                (({**TEAM, "enable": False},), {}, receiver.dsn),
+                                (({**TEAM, "api_url": "https://rivendell.example.com"},), {}, receiver.dsn),
+                                ((TEAM,), {"MYSTICAL_SENTRY": "0"}, receiver.dsn),
+                                ((TEAM,), {}, "")]:
+        steps = ["status", "dash", "thread"] + (["GET /local/sessions", "GET /local/slow/7f3a9c01?sleep=0.6"] if not instances else [])
+        out = _start(steps, dsn, instances, env=env)
+        assert out["codes"] == [500]
+        assert out["status"] == {"on": False}
+        assert not out["booted"] and not out["sentry_imported"] and not out["vendor_on_path"], (instances, env, dsn)
     time.sleep(0.3)
-    assert receiver.raw == []
-
-
-def test_an_empty_dsn_keeps_a_team_install_off(receiver):
-    out = _start(["status", "dash"], "")
-    assert out["status"] == {"on": False} and not out["sentry_imported"] and not out["vendor_on_path"]
     assert receiver.raw == []
 
 
@@ -130,81 +126,49 @@ def test_an_sdk_that_fails_to_start_leaves_the_bridge_up_with_reports_off(receiv
 
 # --- what a crash carries -----------------------------------------------------------
 
-def test_a_route_that_raises_sends_one_scrubbed_crash_and_still_answers_500(receiver):
-    out = _start(["status", "crumbs", "dash"], receiver.dsn, outgoing=receiver.base + "/PLANTED-outgoing")
-    assert out["codes"] == [500]
-    assert out["status"] == {"on": True, "dsn": receiver.dsn, "user": "mahzi",
-                             "os": "macos" if sys.platform == "darwin" else out["status"]["os"]}
-    [ev] = receiver.events
-    assert ev["tags"]["route"] == "GET /local/boom/:id"
-    assert ev["tags"]["side"] == "bridge" and ev["tags"]["os"] == out["status"]["os"]
-    assert ev["user"] == {"username": "mahzi"} and ev["release"] == RELEASE
-    frames = ev["exception"]["values"][-1]["stacktrace"]["frames"]
-    assert frames[-1]["abs_path"] == os.path.join(HERE, "reports_child.py")   # full paths stay
-    assert not ev.get("breadcrumbs") and not any("vars" in f for f in frames)
-    _no_leaks(receiver)
-
-
-def test_a_mini_app_route_that_raises_sends_a_crash(receiver):
-    out = _start(["mini"], receiver.dsn)
-    assert out["mini"] == 500
-    [ev] = receiver.events
-    assert ev["tags"]["route"] == "GET /boom/:id" and ev["tags"]["surface"] == "miniapp"
-    assert ev["user"] == {"username": "mahzi"} and ev["release"] == RELEASE
-
-
-def test_a_bridge_thread_that_dies_sends_a_crash(receiver):
-    _start(["thread"], receiver.dsn)
-    [ev] = receiver.events
-    assert ev["exception"]["values"][-1]["value"] == "a bridge thread died"
-    assert ev["tags"]["side"] == "bridge"
-
-
-def test_a_turn_that_ends_crashed_sends_its_error_and_only_the_prompts_first_line(receiver, tmp_path):
+def test_crashes_from_a_route_the_mini_app_a_thread_and_a_turn_are_sent_once_and_scrubbed(receiver, tmp_path):
     cli = tmp_path / "claude"
     cli.write_text("#!/bin/sh\nsleep 0.2\necho 'Segfault in the CLI: last words' >&2\nexit 3\n")
     cli.chmod(0o755)
-    out = _start(["turn"], receiver.dsn, claude_bin=str(cli))
+    out = _start(["status", "crumbs", "dash2", "mini", "thread", "blank", "turn"], receiver.dsn,
+                 outgoing=receiver.base + "/PLANTED-outgoing", claude_bin=str(cli))
+    assert out["codes"] == [500, 500] and out["mini"] == 500
+    assert out["handler_errors"] == 0                     # a blank request line is refused without a crash
+    assert out["status"] == {"on": True, "dsn": receiver.dsn, "user": "mahzi",
+                             "os": "macos" if sys.platform == "darwin" else out["status"]["os"]}
+    for ev in receiver.events:
+        assert ev["user"] == {"username": "mahzi"} and ev["release"] == RELEASE and ev["tags"]["side"] == "bridge"
+    dash = [ev for ev in receiver.events if ev["tags"].get("route") == "GET /local/boom/:id"]
+    assert len(dash) == 1                                 # the same crash twice in a minute sends one
+    ev = dash[0]
+    assert ev["tags"]["os"] == out["status"]["os"]
+    frames = ev["exception"]["values"][-1]["stacktrace"]["frames"]
+    assert frames[-1]["abs_path"] == os.path.join(HERE, "reports_child.py")   # full paths stay
+    assert not ev.get("breadcrumbs") and not any("vars" in f for f in frames)
+    [mini] = [ev for ev in receiver.events if ev["tags"].get("route") == "GET /boom/:id"]
+    assert mini["tags"]["surface"] == "miniapp"
+    values = [v["value"] for ev in receiver.events for v in (ev.get("exception") or {}).get("values", [])[-1:]]
+    assert values.count("a bridge thread died") == 1
+    # A turn that ends crashed sends its error and only the prompt's first line.
     assert out["turn_status"] == "error"
-    [ev] = receiver.events
-    msg = ev.get("logentry", {}).get("formatted") or ev.get("logentry", {}).get("message") or ev.get("message")
-    assert "Segfault in the CLI" in msg
-    turn = ev["contexts"]["turn"]
+    [turn_ev] = [ev for ev in receiver.events if "turn" in (ev.get("contexts") or {})]
+    assert "Segfault in the CLI" in _name(turn_ev)
+    turn = turn_ev["contexts"]["turn"]
     assert turn["prompt"] == "fix the login page"
     assert turn["session"] == out["session"] and turn["project"] == "p-crash"
     assert turn["model"] == "claude-test-model" and turn["account"] == "default"
+    assert len(receiver.events) == 4
     raw = b"".join(receiver.raw).decode()
     assert "second line" not in raw
+    _no_leaks(receiver)
 
 
 # --- how much, and never in the way ------------------------------------------------------
-
-def test_the_same_crash_twice_in_a_minute_sends_one(receiver):
-    _start(["dash2"], receiver.dsn)
-    assert len(receiver.events) == 1
-
 
 def test_no_more_than_100_reports_an_hour(receiver):
     out = _start(["dash101"], receiver.dsn, distinct=True)
     assert out["codes"] == [500] * 101
     assert len(receiver.events) == 100
-
-
-@pytest.mark.parametrize("down", ["refusing", "hanging"])
-def test_a_dead_receiver_never_slows_a_request(down):
-    if down == "hanging":
-        r = _Receiver(hang=True)
-        dsn = r.dsn
-    else:
-        r = _Receiver()
-        dsn = r.dsn
-        r.close()                       # nothing listens on that port now
-    try:
-        out = _start(["dash"], dsn, flush=False)
-    finally:
-        r.close()
-    assert out["booted"] and out["codes"] == [500]
-    assert out["slowest"] < 0.5
 
 
 def _python310():
@@ -233,36 +197,6 @@ def _slow_spots(receiver):
 
 def _name(ev):
     return ev.get("logentry", {}).get("formatted") or ev.get("logentry", {}).get("message") or ev.get("message")
-
-
-def test_a_slow_route_sends_one_bridge_call_and_fast_streamed_or_long_ones_send_nothing(receiver):
-    out = _start(["GET /local/slow/7f3a9c01?sleep=0.7", "GET /local/fast?sleep=0",
-                  "GET /local/stream/session/abc123def?sleep=0.7", "GET /local/graph/explain?sleep=0.7",
-                  "GET /local/storage?sleep=0.7"],
-                 receiver.dsn)
-    assert [c for c, _ in out["calls"]] == [200, 200, 200, 200, 200]
-    [ev] = _slow_spots(receiver)
-    assert _name(ev) == "bridge call: GET /local/slow/:id"
-    assert ev["level"] == "warning" and ev["contexts"]["slow"]["status"] == 200
-    assert ev["contexts"]["slow"]["ms"] >= 700
-    assert ev["tags"]["side"] == "bridge" and ev["user"] == {"username": "mahzi"}
-
-
-def test_the_same_slow_spot_twice_in_ten_minutes_sends_one(receiver):
-    _start(["GET /local/slow/7f3a9c01?sleep=0.6", "GET /local/slow/9b2e4d07?sleep=0.6"], receiver.dsn)
-    assert len(_slow_spots(receiver)) == 1
-
-
-def test_a_wait_outside_the_bridge_leaves_the_requests_time(receiver):
-    # GitHub through gh, Rivendell, the weather service, a login's meter through the CLI:
-    # about 110 of the reports of 2026-11-25 and 26 were such reads, as slow as the network.
-    out = _start(["GET /local/waits/7f3a9c01?outside=0.7",
-                  "GET /local/both/7f3a9c01?outside=0.4&sleep=0.6",
-                  "GET /local/after/7f3a9c01?sleep=0.3"], receiver.dsn)
-    assert [c for c, _ in out["calls"]] == [200, 200, 200]
-    [ev] = _slow_spots(receiver)
-    assert _name(ev) == "bridge call: GET /local/both/:id"
-    assert 600 <= ev["contexts"]["slow"]["ms"] < 900          # its own time, the 0.4 s outside left out
 
 
 def test_a_long_poll_an_agents_tool_call_and_a_server_start_are_untimed(monkeypatch):
@@ -325,56 +259,58 @@ def _cli(tmp_path, wait):
     return str(cli)
 
 
-def test_a_turn_slow_to_start_sends_turn_start_naming_what_it_waited_on(receiver, tmp_path):
-    out = _start(["turn"], receiver.dsn, claude_bin=_cli(tmp_path, 2.5))
-    assert out["turn_status"] == "done"
-    [ev] = _slow_spots(receiver)
-    assert _name(ev) == "turn start"
+SLOW = "GET /local/slow/7f3a9c01?sleep=0.6"
+
+
+def test_slow_spots_and_a_dead_receiver_never_slowing_a_request_or_a_turn(receiver, tmp_path):
+    """One start, receiver up, times everything; two more, its receiver refusing then hanging,
+    must be no slower. A wait outside the bridge (gh, Rivendell, the weather service, a login's
+    meter through the CLI) leaves the request's time: about 110 of the reports of 2026-11-25
+    and 26 were such reads, as slow as the network."""
+    cli = _cli(tmp_path, 2.2)
+    up = _start(["GET /local/sessions", "GET /local/sessions", SLOW, "GET /local/slow/9b2e4d07?sleep=0.6",
+                 "GET /local/fast?sleep=0", "GET /local/stream/session/abc123def?sleep=0.7",
+                 "GET /local/graph/explain?sleep=0.7", "GET /local/storage?sleep=0.7",
+                 "GET /local/waits/7f3a9c01?outside=0.7", "GET /local/both/7f3a9c01?outside=0.4&sleep=0.6",
+                 "GET /local/after/7f3a9c01?sleep=0.3", "turn"], receiver.dsn, claude_bin=cli)
+    assert {c for c, _ in up["calls"][2:]} == {200} and up["turn_status"] == "done"
+    spots = _slow_spots(receiver)
+    calls = {_name(ev): ev for ev in spots if _name(ev).startswith("bridge call:") and "/local/sessions" not in _name(ev)}
+    # one per slow name in ten minutes; fast, streamed, long and outside waits send nothing
+    assert sorted(calls) == ["bridge call: GET /local/both/:id", "bridge call: GET /local/slow/:id"]
+    assert [_name(ev) for ev in spots].count("bridge call: GET /local/slow/:id") == 1
+    ev = calls["bridge call: GET /local/slow/:id"]
+    assert ev["level"] == "warning" and ev["contexts"]["slow"]["status"] == 200
+    assert ev["contexts"]["slow"]["ms"] >= 600
+    assert ev["tags"]["side"] == "bridge" and ev["user"] == {"username": "mahzi"}
+    assert 600 <= calls["bridge call: GET /local/both/:id"]["contexts"]["slow"]["ms"] < 900   # the 0.4 s outside left out
+    # Each bridge start sends its start-up, with four phases (a busy machine adds a bridge call).
+    [ev] = [e for e in spots if _name(e) == "start-up: bridge"]
+    phases = ev["contexts"]["slow"]["phases"]
+    assert list(phases) == ["imports", "store", "servers listening", "first session list"]
+    assert phases["imports"] <= phases["store"] <= phases["servers listening"] <= phases["first session list"]
+    # A turn slow to start sends turn start, naming what it waited on.
+    [ev] = [e for e in spots if _name(e) == "turn start"]
     slow = ev["contexts"]["slow"]
-    assert slow["waited_on"] == "starting Claude" and slow["ms"] >= 2500
-    assert slow["session"] == out["session"] and slow["project"] == "p-crash"
+    assert slow["waited_on"] == "starting Claude" and slow["ms"] >= 2200
+    assert slow["session"] == up["session"] and slow["project"] == "p-crash"
     assert slow["prompt"] == "fix the login page"
     _no_leaks(receiver)
+    for down in ("refusing", "hanging"):
+        r = _Receiver(hang=down == "hanging")
+        if down == "refusing":
+            r.close()                       # nothing listens on that port now
+        try:
+            out = _start(["dash", SLOW, "turn"], r.dsn, flush=False, claude_bin=cli)
+        finally:
+            r.close()
+        assert out["booted"] and out["codes"] == [500] and out["slowest"] < 0.5, down
+        assert out["turn_status"] == "done"
+        assert out["calls"][0][1] < up["calls"][2][1] + 0.3, down
+        assert out["turn_took"] < up["turn_took"] + 0.5, down
 
 
 def test_a_turn_quick_to_start_sends_nothing(receiver, tmp_path):
     out = _start(["turn"], receiver.dsn, claude_bin=_cli(tmp_path, 0))
     assert out["turn_status"] == "done"
     assert receiver.events == []
-
-
-def test_each_bridge_start_sends_its_start_up_with_four_phases(receiver):
-    _start(["GET /local/sessions", "GET /local/sessions"], receiver.dsn)
-    [ev] = [e for e in _slow_spots(receiver) if _name(e) == "start-up: bridge"]   # a busy machine adds a bridge call
-    phases = ev["contexts"]["slow"]["phases"]
-    assert list(phases) == ["imports", "store", "servers listening", "first session list"]
-    assert phases["imports"] <= phases["store"] <= phases["servers listening"] <= phases["first session list"]
-
-
-def test_off_installs_time_nothing_and_send_nothing(receiver, tmp_path):
-    out = _start(["GET /local/sessions", "GET /local/slow/7f3a9c01?sleep=0.6"], receiver.dsn, instances=())
-    assert not out["booted"] and not out["sentry_imported"]
-    time.sleep(0.3)
-    assert receiver.raw == []
-
-
-@pytest.mark.parametrize("down", ["refusing", "hanging"])
-def test_a_dead_receiver_never_slows_a_slow_route_or_a_turn(receiver, down, tmp_path):
-    steps, cli = ["GET /local/slow/7f3a9c01?sleep=0.6", "turn"], _cli(tmp_path, 2.2)
-    up = _start(steps, receiver.dsn, claude_bin=cli)
-    r = _Receiver(hang=down == "hanging")
-    if down == "refusing":
-        r.close()
-    try:
-        out = _start(steps, r.dsn, flush=False, claude_bin=cli)
-    finally:
-        r.close()
-    assert out["booted"] and out["turn_status"] == "done"
-    assert len(_slow_spots(receiver)) == 2                    # both were slow spots, sent with it up
-    assert out["calls"][0][1] < up["calls"][0][1] + 0.3
-    assert out["turn_took"] < up["turn_took"] + 0.5
-
-
-def test_a_blank_request_line_is_refused_without_a_crash(receiver):
-    out = _start(["blank"], receiver.dsn)
-    assert out["handler_errors"] == 0

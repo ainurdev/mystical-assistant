@@ -67,6 +67,9 @@ def _wait(cond, t=5):
 
 
 def test_a_turn_maps_text_thinking_tools_plans_and_usage(tmp_path):
+    """Notes between tools and the closing message are all plain `text` rows, and
+    the result carries the last one: every surface draws them as it draws Claude's
+    (interim notes inline, the last as the Answer card). No provider-only kind."""
     job, log = _run(tmp_path, {"turn": [
         {"reason": "hmm"}, {"delta": "Hel"}, {"delta": "lo."},
         {"cmd": "ls -la", "out": "a\nb"}, {"file": "a.py"}, {"mcp": "chat_plan"},
@@ -75,29 +78,18 @@ def test_a_turn_maps_text_thinking_tools_plans_and_usage(tmp_path):
     assert job.status == "done" and job.agent_session_id == job.saved == "thr-new"
     assert job.types() == ["thinking", "text", "tool", "tool_done", "tool", "tool_done", "tool", "tool_done",
                            "text", "result"]
+    assert set(job.events[1]) == {"type", "text"}         # the same shape runner writes for Claude
     bash, edit, mcp = job.events[2], job.events[4], job.events[6]
     assert (bash["name"], bash["detail"], job.events[3]["output"]) == ("Bash", "ls -la", "a\nb")
     assert edit["name"] == "Edit" and "+b" in job.events[5]["patch"]
     assert mcp["name"] == "mcp__mystical__chat_plan" and job.events[7]["stat"] == "2 lines"
     assert job.texts == ["Hello.", "Done"] and job.result == "Done"     # another thread's words aren't this turn's
+    assert job.events[-1]["result"] == "Done" and not job.events[-1]["is_error"]
     assert job.todos == [{"content": "Do it", "status": "in_progress", "activeForm": "Do it"}]
     assert job.ctx_tokens == 5010 and job.ctx_window == 400000
     init = _sent(log)[0]
     assert init["method"] == "initialize" and "experimentalApi" not in json.dumps(init)
     assert _by(log, "initialized")
-
-
-def test_a_turn_emits_the_rows_a_claude_turn_does(tmp_path):
-    """Notes between tools and the closing message are all plain `text` rows, and
-    the result carries the last one: every surface draws them as it draws Claude's
-    (interim notes inline, the last as the Answer card). No provider-only kind."""
-    job, _ = _run(tmp_path, {"turn": [
-        {"delta": "Looking first."}, {"cmd": "ls", "out": "a"},
-        {"delta": "Found it."}, {"cmd": "cat a", "out": "x"}, {"delta": "All done."}]})
-    assert job.types() == ["text", "tool", "tool_done", "text", "tool", "tool_done", "text", "result"]
-    assert [e["text"] for e in job.events if e["type"] == "text"] == ["Looking first.", "Found it.", "All done."]
-    assert set(job.events[0]) == {"type", "text"}         # the same shape runner writes for Claude
-    assert job.events[-1]["result"] == "All done." and not job.events[-1]["is_error"]
 
 
 def test_a_turn_records_its_token_spend_for_the_answer_footer(tmp_path):
@@ -116,11 +108,15 @@ def test_a_turn_records_its_token_spend_for_the_answer_footer(tmp_path):
     assert job.ctx_tokens == 1260
 
 
-def test_thread_and_turn_carry_the_mode_model_effort_mcp_and_instructions(tmp_path):
+def test_thread_and_turn_carry_the_mode_model_effort_mcp_instructions_roots_and_images(tmp_path):
     relay = {"name": "mystical", "command": "py", "args": ["-I", "relay.py"],
              "env": [{"name": "MYSTICAL_GATEWAY_TOKEN", "value": "tok"}]}
+    png = tmp_path / "shot.png"
+    png.write_bytes(b"\x89PNG")
+    (tmp_path / "notes.csv").write_text("a,b")
     job, log = _run(tmp_path, {}, opts={"model": "gpt-6.3-astra", "effort": "ultra", "permission_mode": "ask"},
-                    mcp_servers=[relay], instructions="Be Mystical.", images=[])
+                    mcp_servers=[relay], instructions="Be Mystical.", writable=["/r/.git"],
+                    images=[str(png), str(tmp_path / "notes.csv")])
     start = _by(log, "thread/start")[0]["params"]
     assert (start["model"], start["approvalPolicy"], start["sandbox"]) == ("gpt-6.3-astra", "untrusted", "workspace-write")
     assert start["developerInstructions"] == "Be Mystical."
@@ -128,11 +124,14 @@ def test_thread_and_turn_carry_the_mode_model_effort_mcp_and_instructions(tmp_pa
     assert cfg["mcp_servers"]["mystical"] == {"command": "py", "args": ["-I", "relay.py"],
                                               "env": {"MYSTICAL_GATEWAY_TOKEN": "tok"},
                                               "tool_timeout_sec": codex_app.MCP_TOOL_TIMEOUT, "startup_timeout_sec": 30}
-    assert cfg["model_reasoning_effort"] == "ultra" and cfg["sandbox_workspace_write"] == {"network_access": True}
+    assert cfg["model_reasoning_effort"] == "ultra"
+    assert cfg["sandbox_workspace_write"] == {"network_access": True, "writable_roots": ["/r/.git"]}
     turn = _by(log, "turn/start")[0]["params"]
     assert (turn["model"], turn["effort"], turn["approvalPolicy"]) == ("gpt-6.3-astra", "ultra", "untrusted")
-    assert turn["sandboxPolicy"] == {"type": "workspaceWrite", "networkAccess": True}
+    assert turn["sandboxPolicy"] == {"type": "workspaceWrite", "networkAccess": True, "writableRoots": ["/r/.git"]}
     assert turn["input"][0]["text"] == "hello"
+    assert turn["input"][1:] == [{"type": "localImage", "path": str(png)}]     # images go as images, only images
+    assert not _by(log, "model/list")         # a picked model skips the catalogue when nothing caches it
 
 
 def test_no_model_picked_runs_model_lists_default_not_config_tomls(tmp_path):
@@ -148,25 +147,21 @@ def test_no_model_picked_runs_model_lists_default_not_config_tomls(tmp_path):
     assert _by(log, "turn/start")[0]["params"]["model"] == "gpt-b"
 
 
-def test_a_picked_model_skips_the_catalogue_when_nothing_caches_it(tmp_path):
-    job, log = _run(tmp_path, {}, opts={"model": "gpt-6.3-astra"})
-    assert not _by(log, "model/list") and _by(log, "turn/start")[0]["params"]["model"] == "gpt-6.3-astra"
-
-
-def test_each_mode_is_a_real_policy_pair(tmp_path):
-    want = {"read-only": ("on-request", "read-only"), "ask": ("untrusted", "workspace-write"),
-            "auto": ("on-request", "workspace-write"), "full-access": ("never", "danger-full-access"),
-            None: ("on-request", "workspace-write")}
-    for mode, (approval, sandbox) in want.items():
-        assert codex_app.policy(mode) == {"approvalPolicy": approval, "sandbox": sandbox}
-    assert codex_app.policy("bypassPermissions") is None
-
-
 def test_a_mode_it_lacks_fails_a_must_and_falls_back_otherwise(tmp_path):
     job, log = _run(tmp_path, {}, opts={"permission_mode": "yolo", "must": ("permission_mode",)})
     assert job.status == "error" and "no mode 'yolo'" in job.error_msg and not _sent(log)
-    job, log = _run(tmp_path, {}, opts={"permission_mode": "yolo"})
+    seen = []
+    job, log = _run(tmp_path, {}, opts={"permission_mode": "yolo"}, cache=lambda o, m, mm, extra=None: seen.append((o, extra)))
     assert job.status == "done" and _by(log, "thread/start")[0]["params"]["approvalPolicy"] == "on-request"
+    # The catalogue becomes picker options.
+    opts, extra = seen[0]
+    by = {o["category"]: o for o in opts}
+    assert [x["value"] for x in by["model"]["options"]] == ["gpt-6.3-astra", "gpt-6.2-sol"]   # hidden ones left out
+    assert by["model"]["currentValue"] == "gpt-6.2-sol"
+    assert [x["value"] for x in by["mode"]["options"]] == ["read-only", "ask", "auto", "full-access"]
+    assert [x["value"] for x in by["thought_level"]["options"]] == ["low", "medium", "high", "xhigh", "max", "ultra"]
+    assert extra["efforts"]["gpt-6.2-sol"] == ["low", "medium", "high"]
+    assert extra["effort_default"]["gpt-6.3-astra"] == "low"
 
 
 def test_a_resumed_thread_keeps_its_instructions_and_an_archived_one_is_unarchived(tmp_path):
@@ -189,7 +184,7 @@ def test_a_thread_that_wont_resume_starts_fresh_and_says_so(tmp_path):
     assert _by(log, "turn/start")[0]["params"]["input"][0]["text"] == "RECAP hello" and seen == ["hello"]
 
 
-def test_a_command_card_round_trip(tmp_path):
+def test_card_round_trips_and_decisions_by_kind(tmp_path):
     job, log, t = _run(tmp_path, {"turn": [{"approve": "command"}, {"delta": "ok"}]}, background=True)
     assert _wait(lambda: job.pending)
     card = job.pending[0]
@@ -200,9 +195,6 @@ def test_a_command_card_round_trip(tmp_path):
     t.join(10)
     assert _answers(log) == [{"decision": "accept"}] and job.status == "done"
     assert next(e for e in job.events if e["type"] == "permission_resolved")["behavior"] == "allow"
-
-
-def test_card_decisions_by_kind(tmp_path):
     for kind, allow, scope, want in (
             ("command", True, "turn", {"decision": "acceptForSession"}),
             ("file", False, "", {"decision": "decline"}),
@@ -215,14 +207,6 @@ def test_card_decisions_by_kind(tmp_path):
         codex_app.answer(job, job.pending[0]["request_id"], allow, scope=scope)
         t.join(10)
         assert _answers(log) == [want], kind
-
-
-def test_writable_roots_reach_the_thread_and_the_turn(tmp_path):
-    job, log = _run(tmp_path, {}, opts={"permission_mode": "auto"}, writable=["/r/.git"])
-    assert _by(log, "thread/start")[0]["params"]["config"]["sandbox_workspace_write"] == {
-        "network_access": True, "writable_roots": ["/r/.git"]}
-    assert _by(log, "turn/start")[0]["params"]["sandboxPolicy"] == {
-        "type": "workspaceWrite", "networkAccess": True, "writableRoots": ["/r/.git"]}
 
 
 def test_mcp_tool_approval_own_server_runs_another_asks(tmp_path):
@@ -265,9 +249,12 @@ def test_stop_interrupts_and_cancels_cards(tmp_path):
     assert _by(log, "turn/interrupt")[0]["params"] == {"threadId": "thr-new", "turnId": "turn-1"}
 
 
-def test_steer_joins_the_running_turn(tmp_path):
+def test_a_mid_turn_switch_waits_and_steer_joins_the_running_turn(tmp_path):
     job, log, t = _run(tmp_path, {"turn": [{"wait_steer": 5}]}, background=True)
     assert _wait(lambda: job.turn and job.turn.turn_id)
+    assert codex_app.set_options(job, model="gpt-6-luna", mode="read-only") is False
+    assert job.turn.next == {"model": "gpt-6-luna", "mode": "read-only"}
+    assert any("next turn" in e.get("text", "") for e in job.events if e["type"] == "log")
     assert codex_app.steer(job, "look here", [])
     t.join(10)
     steer = _by(log, "turn/steer")[0]["params"]
@@ -275,14 +262,6 @@ def test_steer_joins_the_running_turn(tmp_path):
                      "input": [{"type": "text", "text": "look here", "text_elements": []}]}
     assert "steered:look here" in job.result
     assert not codex_app.steer(job, "too late")
-
-
-def test_images_go_as_images(tmp_path):
-    png = tmp_path / "shot.png"
-    png.write_bytes(b"\x89PNG")
-    (tmp_path / "notes.csv").write_text("a,b")
-    job, log = _run(tmp_path, {}, images=[str(png), str(tmp_path / "notes.csv")])
-    assert _by(log, "turn/start")[0]["params"]["input"][1:] == [{"type": "localImage", "path": str(png)}]
 
 
 def test_a_failed_turn_and_a_crash_say_why(tmp_path):
@@ -301,30 +280,13 @@ def test_no_login_parks_for_a_sign_in_and_a_key_signs_in(tmp_path):
     assert "sk-test-key-123456" not in json.dumps(job.events)
 
 
-def test_questions_and_unknown_requests_never_hang(tmp_path):
-    job, log = _run(tmp_path, {"turn": [{"ask_input": 1}, {"delta": "fine"}]})
-    assert job.status == "done" and _answers(log) == [{"answers": {}}]
-
-
-def test_usage_limits_and_compaction_reach_their_callbacks(tmp_path):
+def test_questions_never_hang_and_limits_and_compaction_reach_their_callbacks(tmp_path):
     limits, compacted = [], []
     snap = {"primary": {"usedPercent": 42, "windowDurationMins": 300, "resetsAt": 1797350000}}
-    job, _ = _run(tmp_path, {"turn": [{"limits": snap}, {"compacted": 1}]},
-                  on_limits=limits.append, on_compacted=lambda: compacted.append(1))
+    job, log = _run(tmp_path, {"turn": [{"ask_input": 1}, {"limits": snap}, {"compacted": 1}, {"delta": "fine"}]},
+                    on_limits=limits.append, on_compacted=lambda: compacted.append(1))
+    assert job.status == "done" and _answers(log) == [{"answers": {}}]
     assert limits == [snap] and compacted == [1]
-
-
-def test_the_catalogue_becomes_picker_options(tmp_path):
-    seen = []
-    job, _ = _run(tmp_path, {}, cache=lambda o, m, mm, extra=None: seen.append((o, extra)))
-    opts, extra = seen[0]
-    by = {o["category"]: o for o in opts}
-    assert [x["value"] for x in by["model"]["options"]] == ["gpt-6.3-astra", "gpt-6.2-sol"]   # hidden ones left out
-    assert by["model"]["currentValue"] == "gpt-6.2-sol"
-    assert [x["value"] for x in by["mode"]["options"]] == ["read-only", "ask", "auto", "full-access"]
-    assert [x["value"] for x in by["thought_level"]["options"]] == ["low", "medium", "high", "xhigh", "max", "ultra"]
-    assert extra["efforts"]["gpt-6.2-sol"] == ["low", "medium", "high"]
-    assert extra["effort_default"]["gpt-6.3-astra"] == "low"
 
 
 def test_probe_lists_models_and_starts_no_thread(tmp_path):
@@ -338,23 +300,16 @@ def test_probe_lists_models_and_starts_no_thread(tmp_path):
     assert not res["ok"] and res["needs_login"]
 
 
-def test_mid_turn_switch_waits_for_the_next_turn(tmp_path):
-    job, log, t = _run(tmp_path, {"turn": [{"wait_steer": 2}]}, background=True)
-    assert _wait(lambda: job.turn and job.turn.turn_id)
-    assert codex_app.set_options(job, model="gpt-6-luna", mode="read-only") is False
-    assert job.turn.next == {"model": "gpt-6-luna", "mode": "read-only"}
-    assert any("next turn" in e.get("text", "") for e in job.events if e["type"] == "log")
-    codex_app.steer(job, "go")
-    t.join(10)
-
-
-def test_driver_api_matches_acp():
+def test_policies_the_driver_api_and_the_version_floor(monkeypatch):
+    want = {"read-only": ("on-request", "read-only"), "ask": ("untrusted", "workspace-write"),
+            "auto": ("on-request", "workspace-write"), "full-access": ("never", "danger-full-access"),
+            None: ("on-request", "workspace-write")}
+    for mode, (approval, sandbox) in want.items():
+        assert codex_app.policy(mode) == {"approvalPolicy": approval, "sandbox": sandbox}
+    assert codex_app.policy("bypassPermissions") is None
     assert codex_app.pause_for_card(None) is False and codex_app.card_answered(None, "x") is None
     for fn in providers.DRIVER_API:
         assert callable(getattr(codex_app, fn))
-
-
-def test_version_floor(monkeypatch):
     monkeypatch.setattr(codex_app, "version_of", lambda exe: (0, 159, 1))
     assert "older than" in codex_app.version_problem("/x")
     monkeypatch.setattr(codex_app, "version_of", lambda exe: (0, 177, 4))
@@ -365,7 +320,7 @@ def test_version_floor(monkeypatch):
 
 # ------- hooks on the command line ---------------------------------------------------
 
-def test_hooks_have_fixed_commands_and_places(monkeypatch):
+def test_hooks_have_fixed_commands_and_places_and_go_as_toml(monkeypatch):
     every = codex_hooks.every_hook()
     assert every["PreToolUse"][0]["matcher"] == "Bash"
     assert every["PreToolUse"][0]["hooks"][0]["command"].endswith("gitlevel.py --hook-env")
@@ -379,9 +334,6 @@ def test_hooks_have_fixed_commands_and_places(monkeypatch):
     got = codex_hooks.hooks_for({"id": "s1", "project": "/p"})
     assert got["PreToolUse"] == every["PreToolUse"]       # same places as the trusted set
     assert codex_hooks.hooks_for(None) == {}
-
-
-def test_cli_args_are_toml(monkeypatch):
     import tomllib
     args = codex_hooks.cli_args({"PreToolUse": [{"matcher": "Bash", "hooks": [
         {"type": "command", "command": 'py -I "x y".py', "timeout": 30}]}]})
@@ -389,6 +341,8 @@ def test_cli_args_are_toml(monkeypatch):
     key, value = args[1].split("=", 1)
     assert key == "hooks.PreToolUse"
     assert tomllib.loads("v = " + value)["v"][0]["hooks"][0]["command"] == 'py -I "x y".py'
+
+
 
 
 def test_slash_compact_is_codexs_own_compaction(tmp_path):

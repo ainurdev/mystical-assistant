@@ -33,16 +33,13 @@ def fresh_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(pu, "_file", lambda: str(tmp_path / "agent_meters.json"))
 
 
-def test_codex_reads_every_window_its_credits_and_why_it_is_out():
+def test_codex_reads_every_window_its_credits_and_why_it_is_out_or_not():
     m = pu.from_codex(CODEX)
     assert [(w["tag"], w["percent"], w["severity"]) for w in m["windows"]] == [("5H", 100, "exceeded"), ("WK", 16, "normal")]
     assert m["windows"][0]["resets_at"].startswith("2100-01-01")
     assert m["credits"] == {"has": False, "unlimited": False, "balance": None, "currency": None}
     assert m["blocked"] and "out of credits" in m["reason"]
     assert (m["resets_free"], m["plan"]) == (1, "team")
-
-
-def test_a_codex_account_with_room_is_not_blocked():
     raw = {"rateLimits": {"primary": {"usedPercent": 12, "windowDurationMins": 300},
                           "credits": {"hasCredits": True, "unlimited": False, "balance": "40"}}}
     m = pu.from_codex(raw)
@@ -85,8 +82,9 @@ def test_a_failed_read_waits_before_the_next(monkeypatch):
     assert calls == [1]                     # within RETRY: no new read
 
 
-def test_claude_shows_only_the_windows_the_source_reports():
-    """A Max login with five_hour null: the week and Fable's own cap, no 5-hour row."""
+def test_claude_shows_only_the_windows_the_source_reports_and_its_extra_usage():
+    """A Max login with five_hour null: the week and Fable's own cap, no 5-hour row.
+    A spent model cap doesn't block the login; a spent 5-hour window does."""
     meter = {"available": True, "five_hour": None,
              "seven_day": {"percent": 8, "resets_at": "2026-12-20T11:00:00+00:00", "severity": "normal"},
              "limits": [{"kind": "weekly_all", "percent": 8},
@@ -96,17 +94,11 @@ def test_claude_shows_only_the_windows_the_source_reports():
     m = pu.from_claude(meter, 1, "a@x.com")
     assert [(w["id"], w["tag"]) for w in m["windows"]] == [("seven_day", "WK"), ("week_fable", "FABLE")]
     assert not m["blocked"] and m["account"] == "1"
-
-
-def test_a_spent_model_cap_does_not_block_the_claude_login():
     meter = {"seven_day": {"percent": 30, "resets_at": None, "severity": "normal"},
              "limits": [{"kind": "weekly_scoped", "percent": 100, "scope": {"model": {"display_name": "Fable"}}}]}
     assert not pu.from_claude(meter, 1)["blocked"]
     meter["five_hour"] = {"percent": 100, "resets_at": None, "severity": "exceeded"}
     assert pu.from_claude(meter, 1)["blocked"]
-
-
-def test_claude_extra_usage_shows_as_credits_when_it_is_on():
     n = usage._normalize({"five_hour": None, "seven_day": {"utilization": 3},
                           "extra_usage": {"is_enabled": True, "used_credits": 120, "monthly_limit": 5000,
                                           "currency": "USD"}})
@@ -115,7 +107,7 @@ def test_claude_extra_usage_shows_as_credits_when_it_is_on():
     assert usage._normalize({"extra_usage": {"is_enabled": False}})["extra"] is None
 
 
-def test_kimi_quota_reads_its_windows_and_wallet():
+def test_kimi_quota_reads_its_windows_and_wallet_and_no_login_starts_nothing(monkeypatch, tmp_path):
     q = {"usages": {"limit5h": {"usedRatio": 0.25, "resetAt": "2026-12-16T05:00:00Z"},
                     "limit7d": {"usedRatio": 1.0}, "monthTotal": None},
          "extraUsage": {"balanceCents": 0, "totalCents": 1000, "monthlyChargeLimitEnabled": False,
@@ -124,9 +116,6 @@ def test_kimi_quota_reads_its_windows_and_wallet():
     assert [(w["tag"], w["percent"]) for w in m["windows"]] == [("5H", 25), ("WK", 100)]
     assert m["credits"] == {"has": False, "unlimited": False, "balance": "0.00", "currency": "USD"}
     assert m["blocked"] and m["reason"] == "its week is used up"
-
-
-def test_kimi_without_a_login_starts_nothing(monkeypatch, tmp_path):
     monkeypatch.setenv("KIMI_CODE_HOME", str(tmp_path))
     monkeypatch.setattr(pu.subprocess, "Popen", lambda *a, **k: pytest.fail("spawned kimi"))
     assert pu._kimi_read("") == {"ok": False, "signed_out": True, "error": "not signed in"}
@@ -135,7 +124,7 @@ def test_kimi_without_a_login_starts_nothing(monkeypatch, tmp_path):
     assert pu.kimi_signed_in("")
 
 
-def test_providers_usage_is_the_one_entry_for_every_provider(monkeypatch):
+def test_providers_usage_is_the_one_entry_and_all_meters_lists_claude_logins_then_agents(monkeypatch):
     monkeypatch.setattr(accounts, "meter", lambda slot, *a: {
         "left": 91, "five_hour": {"percent": 9, "resets_at": None, "severity": "normal"},
         "seven_day": None, "limits": [], "logged_in": True})
@@ -145,9 +134,6 @@ def test_providers_usage_is_the_one_entry_for_every_provider(monkeypatch):
     monkeypatch.setitem(pu._READ, "codex", lambda acct: {"ok": False, "error": "offline"})
     x = providers.usage("codex", "")
     assert x["provider"] == "codex" and x["blocked"]
-
-
-def test_all_meters_lists_claude_logins_then_agents(monkeypatch):
     rows = [{"slot": 1, "email": "a@x.com", "alias": None, "disabled": False, "left": 92,
              "five_hour": None, "seven_day": {"percent": 8, "resets_at": None, "severity": "normal"}, "limits": []},
             {"slot": 2, "email": "b@x.com", "alias": None, "disabled": True, "left": 50,
@@ -160,7 +146,7 @@ def test_all_meters_lists_claude_logins_then_agents(monkeypatch):
     assert [(m["provider"], m["who"]) for m in got] == [("claude", "a@x.com"), ("codex", "machine login")]
 
 
-def test_a_codex_refusal_on_credits_reads_as_words_with_the_reset(monkeypatch):
+def test_a_codex_refusal_on_credits_reads_as_words_with_the_reset_and_others_keep_theirs(monkeypatch):
     pu.note("codex", "", CODEX["rateLimits"])
     monkeypatch.setitem(pu._READ, "codex", lambda acct: {"ok": False, "error": "offline"})
     events = []
@@ -171,9 +157,6 @@ def test_a_codex_refusal_on_credits_reads_as_words_with_the_reset(monkeypatch):
     assert "5-hour window resets at" in msg
     assert msg.endswith("Codex said: Your workspace is out of credits. Ask your workspace owner to refill in order to continue.")
     assert job.error_msg == msg and job.status == "error"
-
-
-def test_other_failures_keep_their_own_words():
     events = []
     job = SimpleNamespace(runtime="acp:codex", acp_account=None, add=events.append)
     acp._fail(job, "Codex: the model crashed")

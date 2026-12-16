@@ -50,17 +50,11 @@ def _enqueue(monkeypatch, body):
     return box, got
 
 
-def test_enqueue_carries_a_kinds_model_and_mode(monkeypatch):
+def test_enqueue_carries_a_kinds_model_and_mode_and_refuses_a_bad_one(monkeypatch):
     box, got = _enqueue(monkeypatch, {"model": "opus", "permission_mode": "plan"})
     assert box["code"] == 200
     assert got["model"] and got["permission_mode"] == "plan"
-
-
-def test_enqueue_without_model_or_mode_keeps_none(monkeypatch):
     box, got = _enqueue(monkeypatch, {})
     assert box["code"] == 200 and got["model"] is None and got["permission_mode"] is None
-
-
-def test_enqueue_refuses_a_bad_model_or_mode(monkeypatch):
     assert _enqueue(monkeypatch, {"model": "nope"})[0]["code"] == 400
     assert _enqueue(monkeypatch, {"permission_mode": "nope"})[0]["code"] == 400

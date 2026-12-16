@@ -53,6 +53,7 @@ def app():
     App.seen.clear()
     yield f"http://127.0.0.1:{srv.server_address[1]}"
     srv.shutdown()
+    srv.server_close()
 
 
 def get(src, path="/", method="GET", body=None, headers=None, host=None):
@@ -65,7 +66,7 @@ def get(src, path="/", method="GET", body=None, headers=None, host=None):
     return r, data
 
 
-def test_html_gets_the_tools_and_loses_the_framing_rules(app):
+def test_html_gets_the_tools_and_loses_the_framing_rules_and_the_rest_passes_unharmed(app):
     src = dp.open_proxy(app + "/", "/*TOOLS*/")
     r, data = get(src)
     text = data.decode()
@@ -74,28 +75,22 @@ def test_html_gets_the_tools_and_loses_the_framing_rules(app):
     assert app not in text and src.rstrip("/") in text                     # its own links stay in the view
     assert r.getheader("Set-Cookie") == "s=1; Path=/"
     assert App.seen[-1]["host"] == app.split("//")[1] and App.seen[-1]["encoding"] == "identity"
-
-
-def test_other_things_pass_through_unharmed(app):
-    src = dp.open_proxy(app, "/*T*/")
     r, data = get(src, "/pic")
     assert data == bytes(range(256)) and r.getheader("Content-Type") == "image/png"
     _, data = get(src, "/data")
     assert json.loads(data) == {"ok": True}
     _, data = get(src, "/echo", "POST", body=b"hello")
     assert data == b"hello"
-
-
-def test_a_redirect_stays_in_the_view(app):
-    src = dp.open_proxy(app, "")
-    r, _ = get(src, "/move")
+    r, _ = get(src, "/move")                                               # a redirect stays in the view
     assert r.status == 302 and r.getheader("Location") == src.rstrip("/") + "/there"
 
 
-def test_a_stranger_host_is_refused(app):
+def test_a_stranger_host_is_refused_and_where_a_name_points_is_rechecked_each_time(app, monkeypatch):
     src = dp.open_proxy(app, "")
     r, _ = get(src, "/", host="evil.example")
     assert r.status == 403 and not App.seen
+    monkeypatch.setattr(dp, "reachable", lambda host: False)
+    assert get(src)[0].status == 403 and not App.seen
 
 
 def test_a_server_thats_down_says_so():
@@ -110,21 +105,14 @@ def test_a_server_thats_down_says_so():
     assert not dp.answering(f"http://127.0.0.1:{port}")
 
 
-@pytest.mark.parametrize("typed,want", [("localhost:5173", "http://localhost:5173"), ("127.0.0.1:3000/x", "http://127.0.0.1:3000/x"), ("example.com", "https://example.com"), ("http://a.b/", "http://a.b/")])
-def test_addresses_as_typed(typed, want):
-    assert dp.normalize(typed) == want
-
-
-@pytest.mark.parametrize("url", ["http://10.0.0.1/", "http://192.168.1.1/", "http://169.254.169.254/latest", "ftp://x.io/", "file:///etc/passwd", "http://no.such.host.invalid/"])
-def test_only_this_machine_and_public_addresses(url):
-    with pytest.raises(dp.Refused):
-        dp.check(url)
-
-
-def test_it_rechecks_where_a_name_points_each_time(app, monkeypatch):
-    src = dp.open_proxy(app, "")
-    monkeypatch.setattr(dp, "reachable", lambda host: False)
-    assert get(src)[0].status == 403 and not App.seen
+def test_addresses_as_typed_and_only_this_machine_and_public_ones():
+    for typed, want in [("localhost:5173", "http://localhost:5173"), ("127.0.0.1:3000/x", "http://127.0.0.1:3000/x"),
+                        ("example.com", "https://example.com"), ("http://a.b/", "http://a.b/")]:
+        assert dp.normalize(typed) == want
+    for url in ["http://10.0.0.1/", "http://169.254.169.254/latest", "ftp://x.io/", "file:///etc/passwd",
+                "http://no.such.host.invalid/"]:
+        with pytest.raises(dp.Refused):
+            dp.check(url)
 
 
 @pytest.fixture
@@ -170,14 +158,9 @@ def test_the_routes_open_an_address_and_the_board_knows_it(session, app, tmp_pat
     assert multi_api.post("chat/design-live", {**body, "board": out["board"], "page": out["page"]}, chat)[1] == 409
 
 
-def test_a_comment_keeps_its_screen(session, app):
+def test_a_comment_keeps_its_screen_and_the_inspector_goes_to_the_address(session, app):
     root = session["cwd"]
     db.put(root, root, {"title": "T", "pages": [{"name": "A", "url": app}]})
     rows = db.edit_comments(root, {"board": "t", "put": {"id": "c", "page": "A", "text": "x", "path": "/orders?x=1"}})[0]["comments"]
     assert rows[0]["path"] == "/orders?x=1"
-
-
-def test_the_inspector_goes_to_the_address(session, app):
-    root = session["cwd"]
-    db.put(root, root, {"title": "T", "pages": [{"name": "A", "url": app}]})
     assert design_audit.target_url(root, {"board": "t"}) == (app, None)

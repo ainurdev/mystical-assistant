@@ -19,60 +19,35 @@ def _msgs(monkeypatch):
     return sent
 
 
-def test_map_no_graph_hints_build(monkeypatch):
-    sent = _msgs(monkeypatch)
-    monkeypatch.setattr(graphmap, "graph_state", lambda _c: {
-        "available": True, "exists": False, "built_commit": None,
-        "head": "abc", "stale": False, "building": False})
-    dispatch._handle_map(555, "")
-    assert "/map build" in sent[0]
-
-
-def test_map_not_installed(monkeypatch):
+def test_map_says_why_it_cant_run(monkeypatch):
     sent = _msgs(monkeypatch)
     monkeypatch.setattr(graphmap, "blocked_reason",
                         lambda *a: "graphify is not installed (pipx install graphifyy).")
     dispatch._handle_map(555, "")
     assert "not installed" in sent[0]
-
-
-def test_map_says_so_when_the_switch_is_off(monkeypatch):
-    """Off is not the same as missing — /map shouldn't send them hunting for pipx."""
-    sent = _msgs(monkeypatch)
+    # Off is not the same as missing: /map shouldn't send them hunting for pipx.
     monkeypatch.setattr(graphmap, "blocked_reason", lambda *a: graphmap.OFF_MSG)
     dispatch._handle_map(555, "")
-    assert sent[0] == graphmap.OFF_MSG
+    assert sent[1] == graphmap.OFF_MSG
 
 
-def test_map_summary(monkeypatch):
+def test_map_hints_build_then_summarizes_builds_and_explains(monkeypatch):
+    assert "/map" in dispatch.HELP
     sent = _msgs(monkeypatch)
-    monkeypatch.setattr(graphmap, "graph_state", lambda _c: {
-        "available": True, "exists": True, "built_commit": "abcd1234",
-        "head": "abcd1234", "stale": False, "building": False})
+    state = {"available": True, "exists": False, "built_commit": None,
+             "head": "abc", "stale": False, "building": False}
+    monkeypatch.setattr(graphmap, "graph_state", lambda _c: dict(state))
+    dispatch._handle_map(555, "")
+    assert "/map build" in sent[-1]
+    state.update(exists=True, built_commit="abcd1234", head="abcd1234")
     monkeypatch.setattr(graphmap, "graph_pack", lambda _c: "# Project map\n- core")
     dispatch._handle_map(555, "")
-    assert "abcd1234" in sent[0] and "- core" in sent[0]
-
-
-def test_map_build(monkeypatch):
-    sent = _msgs(monkeypatch)
+    assert "abcd1234" in sent[-1] and "- core" in sent[-1]
+    sent.clear()
     monkeypatch.setattr(graphmap, "update", lambda _c: (True, "graph updated"))
-    monkeypatch.setattr(graphmap, "graph_state", lambda _c: {
-        "available": True, "exists": True, "built_commit": "abcd1234",
-        "head": "abcd1234", "stale": False, "building": False})
     dispatch._handle_map(555, "build")
     assert any("graph updated" in m for m in sent)
-
-
-def test_map_explain(monkeypatch):
-    sent = _msgs(monkeypatch)
-    monkeypatch.setattr(graphmap, "graph_state", lambda _c: {
-        "available": True, "exists": True, "built_commit": "a",
-        "head": "a", "stale": False, "building": False})
+    sent.clear()
     monkeypatch.setattr(graphmap, "explain", lambda _c, q: f"NODE {q}")
     dispatch._handle_map(555, "queue_manager")
     assert sent == ["NODE queue_manager"]
-
-
-def test_help_mentions_map():
-    assert "/map" in dispatch.HELP

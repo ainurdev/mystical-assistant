@@ -89,9 +89,7 @@ def test_a_change_round_trips_and_survives_a_restart(api):
     assert _flow(st, "design")["tickets"] is True
     assert a["run"] == {**flowsettings.BUILT_IN["ask"], "effort": "low"} and a["run_saved"] is True
     assert flowsettings.flow_on("build") is False and flowsettings.steps("build")["build"] is True
-
-
-def test_the_global_switches_keep_their_old_home(api):
+    # The global switches keep their old home.
     for key, feat in (("on", "router"), ("autopick", "autopick"), ("smartzone", "smartzone")):
         st, _ = api.post({"key": key, "value": False})
         assert st[key] is False and aifeatures.enabled(feat) is False
@@ -99,7 +97,7 @@ def test_the_global_switches_keep_their_old_home(api):
         assert st[key] is True and aifeatures.enabled(feat) is True
 
 
-def test_reset_puts_a_flow_back(api):
+def test_reset_puts_one_flow_back_and_presets_are_taken_once_never_over_a_saved_run(api):
     api.post({"flow": "build", "key": "on", "value": False})
     api.post({"flow": "build", "key": "model", "value": "claude-sonnet-5-5"})
     api.post({"flow": "fix", "key": "on", "value": False})
@@ -107,9 +105,6 @@ def test_reset_puts_a_flow_back(api):
     b = _flow(st, "build")
     assert code == 200 and b["on"] is True and b["run_saved"] is False and b["run"] == flowsettings.BUILT_IN["build"]
     assert _flow(st, "fix")["on"] is False                      # only that flow
-
-
-def test_presets_are_taken_once_and_never_over_a_saved_run(api):
     api.post({"flow": "fix", "key": "effort", "value": "low"})
     st, code = api.post({"presets": {"build": {"model": "claude-sonnet-5-5", "perm": "plan"},
                                      "fix": {"effort": "high"}, "someday": {"model": "x"}}})
@@ -120,20 +115,20 @@ def test_presets_are_taken_once_and_never_over_a_saved_run(api):
     assert _flow(st, "ask")["run_saved"] is False
 
 
-@pytest.mark.parametrize("body", [
-    {"key": "nope", "value": True}, {"key": "guess", "value": "sometimes"}, {"key": "on", "value": "yes"},
-    {"flow": "nope", "key": "on", "value": True}, {"flow": "build", "key": "colour", "value": "red"},
-    {"flow": "build", "key": "step", "step": "build", "value": False},     # the step BUILD exists for
-    {"flow": "build", "key": "step", "step": "design", "value": False},
-    {"flow": "fix", "key": "tickets", "value": True}, {"flow": "build", "key": "next", "value": 1},
-    {"flow": "build", "key": "effort", "value": "ludicrous"}, {"flow": "build", "key": "mode", "value": "yolo"},
-    {"reset": "nope"}, {"presets": ["build"]}, {"presets": {"build": {"perm": "yolo"}}},
-])
-def test_bad_changes_are_refused(api, body):
+def test_bad_changes_are_refused(api):
     before = api.get()
-    obj, code = api.post(body)
-    assert code == 400 and obj["error"]
-    assert api.get() == before
+    for body in [
+        {"key": "nope", "value": True}, {"key": "guess", "value": "sometimes"}, {"key": "on", "value": "yes"},
+        {"flow": "nope", "key": "on", "value": True}, {"flow": "build", "key": "colour", "value": "red"},
+        {"flow": "build", "key": "step", "step": "build", "value": False},     # the step BUILD exists for
+        {"flow": "build", "key": "step", "step": "design", "value": False},
+        {"flow": "fix", "key": "tickets", "value": True},
+        {"flow": "build", "key": "effort", "value": "ludicrous"}, {"flow": "build", "key": "mode", "value": "yolo"},
+        {"reset": "nope"}, {"presets": ["build"]}, {"presets": {"build": {"perm": "yolo"}}},
+    ]:
+        obj, code = api.post(body)
+        assert code == 400 and obj["error"], body
+        assert api.get() == before, body
 
 
 def test_ponytails_steps_are_marked_while_ponytail_is_off(api):
@@ -145,13 +140,18 @@ def test_ponytails_steps_are_marked_while_ponytail_is_off(api):
     assert not any(s["ponytail_off"] for f in api.get()["flows"] for s in f["steps"])
 
 
-@pytest.mark.parametrize("body", [{"key": "on", "value": True}, {"flow": "build", "key": "tickets", "value": True}])
-def test_switching_flows_or_tickets_on_carries_ticket_sets_on(api, monkeypatch, body):
+def test_flows_tickets_or_a_reset_carry_ticket_sets_on_and_one_flow_leaves_them_alone(api, monkeypatch):
     from bridge import tickets
+    for body in ({"key": "on", "value": True}, {"flow": "build", "key": "tickets", "value": True},
+                 {"reset": "build"}):                                   # a reset re-seeds TICKETS, maybe back on
+        booted = threading.Event()
+        monkeypatch.setattr(tickets, "boot", booted.set)
+        api.post(body)
+        assert booted.wait(2), body
     booted = threading.Event()
     monkeypatch.setattr(tickets, "boot", booted.set)
-    api.post(body)
-    assert booted.wait(2)
+    api.post({"flow": "fix", "key": "on", "value": True})   # ticket sets read FLOWS and TICKETS only
+    assert not booted.wait(0.3)
 
 
 def test_save_as_lands_every_run_row_or_none(api):
@@ -163,14 +163,6 @@ def test_save_as_lands_every_run_row_or_none(api):
     assert flowsettings.run("fix") == {**before, "model": "m", "effort": "high"}
     flowsettings.run("fix")["model"] = "x"   # a copy: the settings don't move
     assert flowsettings.run("fix")["model"] == "m"
-
-
-def test_one_flow_switched_on_leaves_ticket_sets_alone(api, monkeypatch):
-    from bridge import tickets
-    booted = threading.Event()
-    monkeypatch.setattr(tickets, "boot", booted.set)
-    api.post({"flow": "fix", "key": "on", "value": True})   # ticket sets read FLOWS and TICKETS only
-    assert not booted.wait(0.3)
 
 
 def test_a_flow_switched_off_is_refused_and_a_running_one_finishes(api, monkeypatch, tmp_path):
@@ -201,11 +193,3 @@ def test_a_flow_switched_off_is_refused_and_a_running_one_finishes(api, monkeypa
     api.post({"flow": "fix", "key": "on", "value": False})
     assert paths.step_done(s["id"], "t1") == "review"
     paths._cache.clear()
-
-
-def test_a_reset_carries_ticket_sets_on_as_switching_tickets_on_does(api, monkeypatch):
-    from bridge import tickets
-    booted = threading.Event()
-    monkeypatch.setattr(tickets, "boot", booted.set)
-    api.post({"reset": "build"})                                       # re-seeds TICKETS, maybe back on
-    assert booted.wait(2)

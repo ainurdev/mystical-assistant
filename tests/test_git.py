@@ -68,57 +68,39 @@ def _init_repo():
     return _copy_of("init", _build_init)
 
 
-def test_not_a_repo():
+def test_outside_a_repo_and_a_path_escape():
     assert g.is_repo(tempfile.mkdtemp()) is False
     st = g.status(tempfile.mkdtemp())
     assert st["is_repo"] is False and st["files"] == []
+    d = tempfile.mkdtemp()                       # a path check: no repo needed
+    assert g._safe_path(d, "../outside") is None
+    assert g._safe_path(d, "a.txt") == "a.txt"
 
 
-def test_clean_repo():
+def test_status_counts_and_diffs_modified_and_untracked_files():
     d = _init_repo()
     st = g.status(d)
     assert st["is_repo"] is True
     assert st["dirty"] == 0 and st["files"] == []
     assert st["branch"]  # some branch name
-
-
-def test_modified_file_counts():
-    d = _init_repo()
     _write(d, "a.txt", "one\ntwo\n")
     st = g.status(d)
     assert st["dirty"] == 1
     f = st["files"][0]
     assert f["path"] == "a.txt" and f["status"] == "M"
     assert f["add"] == 1 and f["del"] == 0
-
-
-def test_untracked_files_listed_one_by_one():
-    d = _init_repo()
+    _write(d, "a.txt", "ONE\n")
+    out = g.diff(d, "a.txt")
+    assert "-one" in out and "+ONE" in out
     _write(d, "new.txt", "l1\nl2\nl3\n")
     os.makedirs(os.path.join(d, "sub"))
     _write(d, "sub/new.txt", "l1\nl2\n")
-    st = g.status(d)
-    paths = {f["path"]: f for f in st["files"]}
-    assert "new.txt" in paths
-    assert paths["new.txt"]["status"] == "?"
-    assert paths["new.txt"]["add"] == 3
+    paths = {f["path"]: f for f in g.status(d)["files"]}
+    assert paths["new.txt"]["status"] == "?" and paths["new.txt"]["add"] == 3
     # an untracked dir lists its files
     assert "sub/new.txt" in paths, paths       # not the collapsed "sub/"
     assert paths["sub/new.txt"]["add"] == 2
     assert "+l1" in g.diff(d, "sub/new.txt")
-
-
-def test_diff_has_changes():
-    d = _init_repo()
-    _write(d, "a.txt", "ONE\n")
-    out = g.diff(d, "a.txt")
-    assert "-one" in out and "+ONE" in out
-
-
-def test_path_escape_rejected():
-    d = tempfile.mkdtemp()                       # a path check: no repo needed
-    assert g._safe_path(d, "../outside") is None
-    assert g._safe_path(d, "a.txt") == "a.txt"
 
 
 def _commit_on_branch(d, branch, start=None):
@@ -128,110 +110,66 @@ def _commit_on_branch(d, branch, start=None):
         _run(d, "checkout", "-q", "-b", branch, start)
 
 
-def test_compare_renamed_file_is_diffable():
-    """A renamed file must list under its real (new) path so its diff renders —
-    not the `old => new` numstat form, which is not a usable pathspec."""
+def test_renamed_and_unicode_files_are_diffable():
+    """A renamed file must list under its real (new) path so its diff renders, not
+    the `old => new` numstat form, which is not a usable pathspec. A non-ASCII
+    filename must not be C-quoted in the file list (compare or status), or its
+    per-file diff lookup matches nothing and renders blank."""
     d = _mkrepo()
     _write(d, "old.txt", "k1\nk2\nk3\nk4\nk5\n")
+    _write(d, "café.txt", "u\n")
     _run(d, "add", "-A")
     _run(d, "commit", "-qm", "base")
     base = g.current_branch(d)
     _commit_on_branch(d, "feature")
     os.rename(os.path.join(d, "old.txt"), os.path.join(d, "new.txt"))
+    _write(d, "café.txt", "u\nmore\n")
     _run(d, "add", "-A")
-    _run(d, "commit", "-qm", "rename")
+    _run(d, "commit", "-qm", "rename and edit")
     cmp = g.compare(d, base, "feature", three_dot=False)
     names = [f["name"] for f in cmp["files"]]
-    assert "new.txt" in names, names
+    assert "new.txt" in names and "café.txt" in names, names
     assert not any("=>" in n for n in names), names
-    entry = next(f for f in cmp["files"] if f["name"] == "new.txt")
-    assert entry["mark"] == "R"
+    assert next(f for f in cmp["files"] if f["name"] == "new.txt")["mark"] == "R"
     assert g.diff_ref(d, base, "feature", "new.txt").strip()
-
-
-def test_compare_unicode_path_is_diffable():
-    """A non-ASCII filename must not be C-quoted in the file list, or its per-file
-    diff lookup matches nothing and renders blank."""
-    d = _mkrepo()
-    _write(d, "café.txt", "u\n")
-    _run(d, "add", "-A")
-    _run(d, "commit", "-qm", "base")
-    base = g.current_branch(d)
-    _commit_on_branch(d, "feature")
-    _write(d, "café.txt", "u\nmore\n")
-    _run(d, "add", "-A")
-    _run(d, "commit", "-qm", "edit")
-    cmp = g.compare(d, base, "feature", three_dot=False)
-    names = [f["name"] for f in cmp["files"]]
-    assert "café.txt" in names, names
     assert g.diff_ref(d, base, "feature", "café.txt").strip()
-
-
-def test_status_unicode_path_is_diffable():
-    """A non-ASCII filename in the working tree must list under its real path so
-    the working-tree diff renders."""
-    d = _mkrepo()
-    _write(d, "café.txt", "u\n")
-    _run(d, "add", "-A")
-    _run(d, "commit", "-qm", "init")
-    _write(d, "café.txt", "u\nmore\n")
+    _write(d, "café.txt", "u\nmore\nagain\n")
     paths = [f["path"] for f in g.status(d)["files"]]
     assert "café.txt" in paths, paths
     assert g.diff(d, "café.txt").strip()
 
 
-def test_push_to_bare_remote():
-    _bare, d, branch = _published()
-    _write(d, "a.txt", "one\ntwo\n")
-    g.commit(d, "second")
-    ok, _out = g.push(d)
-    assert ok is True
-    # Verify the remote advanced to our local HEAD (read via ls-remote from the
-    # working repo, so we don't touch the bare repo directly — global config may
-    # set safe.bareRepository=explicit, which blocks `git -C <bare>`).
-    local = subprocess.run(["git", "-C", d, "rev-parse", "HEAD"],
-                           capture_output=True, text=True).stdout.strip()
-    remote = subprocess.run(["git", "-C", d, "ls-remote", "origin", branch],
-                            capture_output=True, text=True).stdout.split("\t")[0].strip()
-    assert local and local == remote
+def _remote_head(d, branch):
+    # Read via ls-remote from the working repo, so we don't touch the bare repo directly:
+    # global config may set safe.bareRepository=explicit, which blocks `git -C <bare>`.
+    return subprocess.run(["git", "-C", d, "ls-remote", "origin", branch],
+                          capture_output=True, text=True).stdout.split("\t")[0].strip()
 
 
-def test_push_publishes_a_branch_with_no_upstream():
-    """The footer's PUBLISH button pushes a branch the remote has never seen —
+def test_push_publishes_a_new_branch_then_upstream_tells_unpushed_from_synced():
+    """The footer's PUBLISH button pushes a branch the remote has never seen:
     plain `git push` refuses that, so push() has to add -u itself."""
     bare = tempfile.mkdtemp()
     subprocess.run(["git", "init", "--bare", "-q", bare], check=True)
     d = _init_repo()
+    # Never pushed: no upstream, and ahead/behind are 0. The counts alone
+    # would read as "in sync with the remote", which is the bug this guards.
+    st = g.status(d)
+    assert st["upstream"] == "" and st["ahead"] == 0 and st["behind"] == 0, st
     _run(d, "remote", "add", "origin", bare)
-    assert g.status(d)["upstream"] == ""
     ok, out = g.push(d)
     assert ok is True, out
     branch = g.current_branch(d)
     assert g.status(d)["upstream"] == f"origin/{branch}"
-    local = subprocess.run(["git", "-C", d, "rev-parse", "HEAD"],
-                           capture_output=True, text=True).stdout.strip()
-    remote = subprocess.run(["git", "-C", d, "ls-remote", "origin", branch],
-                            capture_output=True, text=True).stdout.split("\t")[0].strip()
-    assert local and local == remote
-
-
-def test_upstream_distinguishes_unpushed_from_synced():
-    bare = tempfile.mkdtemp()
-    subprocess.run(["git", "init", "--bare", "-q", bare], check=True)
-    d = _init_repo()
-    # Never pushed: no upstream, and ahead/behind are 0 — the counts alone
-    # would read as "in sync with the remote", which is the bug this guards.
-    st = g.status(d)
-    assert st["upstream"] == "" and st["ahead"] == 0 and st["behind"] == 0, st
-    branch = g.current_branch(d)
-    _run(d, "remote", "add", "origin", bare)
-    _run(d, "push", "-q", "-u", "origin", branch)
-    assert g.status(d)["upstream"] == f"origin/{branch}"
     assert g.badge(d)["upstream"] == f"origin/{branch}"
+    assert _head(d) == _remote_head(d, branch)
     _write(d, "a.txt", "one\ntwo\n")
     g.commit(d, "second")
     st = g.status(d)
     assert st["ahead"] == 1 and st["behind"] == 0, st
+    ok, out = g.push(d)
+    assert ok is True, out
+    assert _head(d) == _remote_head(d, branch)
 
 
 def test_upstream_that_origin_does_not_have_reads_as_unpushed():
@@ -277,11 +215,18 @@ def _published():
     return bare, d, g.current_branch(d)
 
 
-def test_fetch_refreshes_behind_and_stamps_fetched_at():
+def test_fetch_refreshes_behind_stamps_fetched_at_and_says_why_it_failed(monkeypatch):
     """The GIT tab's ⟳ fetches: behind is only as true as the last fetch, and
-    fetched_at says how old that is."""
-    import time
+    fetched_at says how old that is. FETCH_HEAD is per worktree but the remote refs
+    it moves are shared, so a fetch run in a worktree is as fresh for the main checkout."""
     bare, a, branch = _published()
+    assert g.status(a)["fetched_at"] is None
+    w = os.path.join(tempfile.mkdtemp(), "w")
+    _run(a, "worktree", "add", "-q", "-b", "feat", w)
+    ok, out = g.fetch(w)
+    assert ok is True, out
+    at = g.status(a)["fetched_at"]
+    assert at is not None and g.status(w)["fetched_at"] == at
     b = tempfile.mkdtemp()
     subprocess.run(["git", "clone", "-q", "-b", branch, bare, b], check=True)
     _write(a, "a.txt", "one\ntwo\n")
@@ -293,17 +238,10 @@ def test_fetch_refreshes_behind_and_stamps_fetched_at():
     st = g.status(b)
     assert st["behind"] == 1, st
     assert st["fetched_at"] and abs(time.time() - st["fetched_at"]) < 60, st
-
-
-def test_fetch_says_why_it_failed():
-    d = _mkrepo()
-    _run(d, "remote", "add", "origin", os.path.join(tempfile.mkdtemp(), "gone"))
-    ok, out = g.fetch(d)
+    _run(b, "remote", "set-url", "origin", os.path.join(tempfile.mkdtemp(), "gone"))
+    ok, out = g.fetch(b)
     assert ok is False and out, out
-
-
-def test_fetch_never_waits_on_a_password_prompt(monkeypatch):
-    """Auto-fetch runs it unasked: a remote that wants a password must fail, not prompt."""
+    # Auto-fetch runs it unasked: a remote that wants a password must fail, not prompt.
     seen = {}
 
     def fake_run(cmd, **kw):
@@ -346,7 +284,8 @@ def _head(d):
 
 def test_merge_check_is_a_dry_run():
     """The hero's verdict before you press Merge: [] merges cleanly, a clash names
-    its files, and neither touches the tree or HEAD."""
+    its files, and neither touches the tree or HEAD. No upstream: it can't tell."""
+    assert g.merge_check(_init_repo()) is None
     clean = _diverged(clash=False)
     before = _head(clean)
     assert g.merge_check(clean) == []
@@ -359,15 +298,24 @@ def test_merge_check_is_a_dry_run():
     assert not os.path.exists(os.path.join(d, ".git", "MERGE_HEAD"))
 
 
-def test_merge_check_without_an_upstream_cannot_tell():
-    d = _mkrepo()
-    _write(d, "a.txt", "one\n")
-    g.commit(d, "init")
-    assert g.merge_check(d) is None
-
-
-def test_merge_upstream_makes_a_merge_commit_and_keeps_your_commits():
+def test_merge_upstream_keeps_your_edits_safe_then_makes_a_merge_commit(monkeypatch):
+    """Edits to a file origin changed: git refuses before starting, so they stay.
+    With no dry run it won't merge over edits at all, since an abort could lose them."""
     d = _diverged(clash=False)
+    got = g.incoming(d)
+    assert [c["subject"] for c in got] == ["theirs"] and got[0]["sha"] and got[0]["ts"] > 0, got
+    _write(d, "a.txt", "my uncommitted edit\n")
+    ok, out, clash = g.merge_upstream(d)
+    assert ok is False and clash == [] and out, out
+    assert open(os.path.join(d, "a.txt")).read() == "my uncommitted edit\n"
+    _run(d, "checkout", "-q", "--", "a.txt")
+    _write(d, "b.txt", "edited, not committed\n")
+    with monkeypatch.context() as m:
+        m.setattr(g, "merge_check", lambda cwd, **kw: None)
+        ok, out, clash = g.merge_upstream(d)
+    assert ok is False and "uncommitted" in out and clash == []
+    assert open(os.path.join(d, "b.txt")).read() == "edited, not committed\n"
+    _run(d, "checkout", "-q", "--", "b.txt")
     mine = _head(d)
     ok, out, clash = g.merge_upstream(d)
     assert ok is True and clash == [], out
@@ -377,60 +325,20 @@ def test_merge_upstream_makes_a_merge_commit_and_keeps_your_commits():
     assert len(parents) == 2 and parents[0] == mine, parents     # a merge, not a rebase: your commit kept its sha
 
 
-def test_merge_upstream_never_starts_a_clash():
+def test_merge_upstream_never_starts_a_clash_and_undoes_one_the_dry_run_missed(monkeypatch):
+    """A race (or a git too old for merge-tree): the real merge clashes, so it is
+    aborted at once and its files come back; nothing is left half-merged."""
     d = _diverged(clash=True)
     before = _head(d)
     ok, _out, clash = g.merge_upstream(d)
     assert ok is False and clash == ["a.txt"]
     assert _head(d) == before and g.status(d)["files"] == []
     assert not os.path.exists(os.path.join(d, ".git", "MERGE_HEAD"))
-
-
-def test_merge_upstream_undoes_a_clash_the_dry_run_missed(monkeypatch):
-    """A race (or a git too old for merge-tree): the real merge clashes, so it is
-    aborted at once and its files come back; nothing is left half-merged."""
-    d = _diverged(clash=True)
-    before = _head(d)
     monkeypatch.setattr(g, "merge_check", lambda cwd, **kw: [])
     ok, out, clash = g.merge_upstream(d)
     assert ok is False and clash == ["a.txt"] and "CONFLICT" in out, out
     assert _head(d) == before and g.status(d)["files"] == []
     assert not os.path.exists(os.path.join(d, ".git", "MERGE_HEAD"))
-
-
-def test_merge_upstream_keeps_your_edits_safe(monkeypatch):
-    """Edits to a file origin changed: git refuses before starting, so they stay.
-    With no dry run it won't merge over edits at all, since an abort could lose them."""
-    d = _diverged(clash=False)
-    _write(d, "a.txt", "my uncommitted edit\n")
-    ok, out, clash = g.merge_upstream(d)
-    assert ok is False and clash == [] and out, out
-    assert open(os.path.join(d, "a.txt")).read() == "my uncommitted edit\n"
-    d2 = _diverged(clash=False)
-    _write(d2, "b.txt", "edited, not committed\n")
-    monkeypatch.setattr(g, "merge_check", lambda cwd, **kw: None)
-    ok, out, clash = g.merge_upstream(d2)
-    assert ok is False and "uncommitted" in out and clash == []
-    assert open(os.path.join(d2, "b.txt")).read() == "edited, not committed\n"
-
-
-def test_incoming_commits_carry_their_time():
-    d = _diverged(clash=False)
-    got = g.incoming(d)
-    assert [c["subject"] for c in got] == ["theirs"] and got[0]["sha"] and got[0]["ts"] > 0, got
-
-
-def test_fetched_at_counts_a_fetch_from_any_worktree():
-    """FETCH_HEAD is per worktree but the remote refs it moves are shared, so a
-    fetch run in a worktree is as fresh for the main checkout, and back."""
-    _bare, d, _branch = _published()
-    assert g.status(d)["fetched_at"] is None
-    w = os.path.join(tempfile.mkdtemp(), "w")
-    _run(d, "worktree", "add", "-q", "-b", "feat", w)
-    ok, out = g.fetch(w)
-    assert ok is True, out
-    at = g.status(d)["fetched_at"]
-    assert at is not None and g.status(w)["fetched_at"] == at
 
 
 def test_unpublished_counts_what_a_publish_would_send():
@@ -450,10 +358,16 @@ def test_unpublished_counts_what_a_publish_would_send():
     assert g.status(lone)["unpublished"] is None
 
 
-def test_badge_counts_branches_and_worktrees():
+def test_badge_counts_branches_and_worktrees_in_three_git_runs(monkeypatch):
+    # GET /local/git/all badges every sidebar repo each 10 s (Sentry MYSTICAL-S):
+    # 7 runs a repo there, 3 of them the same is-it-a-repo question.
     d = _init_repo()
-    b = g.badge(d)
+    runs, real = [], g._run
+    with monkeypatch.context() as m:
+        m.setattr(g, "_run", lambda *a, **k: runs.append(a[1:3]) or real(*a, **k))
+        b = g.badge(d)
     assert b["branches"] == 1 and b["worktrees"] == 0
+    assert len(runs) <= 3, runs
     _run(d, "branch", "feat")
     _run(d, "worktree", "add", os.path.join(tempfile.mkdtemp(), "w1"), "feat")
     b = g.badge(d)
@@ -461,53 +375,35 @@ def test_badge_counts_branches_and_worktrees():
     assert g.badge(tempfile.mkdtemp()) is None          # not a repo
 
 
-def test_a_badge_is_three_git_runs(monkeypatch):
-    # GET /local/git/all badges every sidebar repo each 10 s (Sentry MYSTICAL-S):
-    # 7 runs a repo there, 3 of them the same is-it-a-repo question.
-    d = _init_repo()
-    runs, real = [], g._run
-    monkeypatch.setattr(g, "_run", lambda *a, **k: runs.append(a[1:3]) or real(*a, **k))
-    assert g.badge(d)["branches"] == 1
-    assert len(runs) <= 3, runs
-
-
-def test_commit_files_and_show_file():
+def test_commit_files_info_and_show_file():
     d = _mkrepo()
     _write(d, "a.txt", "one\ntwo\n")
     _write(d, "gone.txt", "bye\n")
     _run(d, "add", "-A")
     _run(d, "commit", "-qm", "init")
+    first = g.head_sha(d)
     _write(d, "a.txt", "one\ntwo\nthree\n")
     _write(d, "new.txt", "hi\n")
     os.remove(os.path.join(d, "gone.txt"))
     _run(d, "add", "-A")
-    _run(d, "commit", "-qm", "second")
+    _run(d, "commit", "-qm", "second line\n\nWhy it changed,\nover two lines.")
     sha = g.head_sha(d)
     r = g.commit_files(d, sha)
     marks = {f["name"]: f["mark"] for f in r["files"]}
     assert r["ok"] and marks == {"a.txt": "M", "new.txt": "A", "gone.txt": "D"}, r
     assert r["add"] == 2 and r["del"] == 1, r
     assert "+three" in g.show_file(d, sha, "a.txt")
-    # the first commit has no parent — still lists its files
+    # the first commit has no parent: still lists its files
     root = g.commit_files(d, g.log_graph(d, 10)[-1]["sha"])
     assert len(root["files"]) == 2, root
     # a sha-shaped argument is required, so no option injection through it
     assert g.commit_files(d, "--upload-pack=x")["ok"] is False
     assert g.show_file(d, sha, "../escape.txt") == ""
-
-
-def test_commit_info_tells_the_whole_commit():
-    d = _init_repo()
-    first = g.head_sha(d)
-    _write(d, "a.txt", "one\ntwo\n")
-    _run(d, "add", "-A")
-    _run(d, "commit", "-qm", "second line\n\nWhy it changed,\nover two lines.")
-    sha = g.head_sha(d)
     r = g.commit_info(d, sha[:10])
     assert r["ok"] and r["sha"] == sha and r["parents"] == [first], r
     assert r["subject"] == "second line" and r["body"] == "Why it changed,\nover two lines.", r
     assert r["author"] and r["ts"] > 0 and r["cts"] > 0, r
-    assert [f["name"] for f in r["files"]] == ["a.txt"] and r["add"] == 1 and r["del"] == 0, r
+    assert {f["name"] for f in r["files"]} == {"a.txt", "new.txt", "gone.txt"} and r["add"] == 2 and r["del"] == 1, r
     assert g.commit_info(d, first)["parents"] == []
     assert g.commit_info(d, "--upload-pack=x") == {"ok": False}
     assert g.commit_info(d, "0" * 40) == {"ok": False}
@@ -550,7 +446,7 @@ if __name__ == "__main__":
     raise SystemExit(1 if failed else 0)
 
 
-def test_status_splits_staged_from_unstaged():
+def test_staging_unstaging_discarding_and_committing_the_index():
     d = _mkrepo()
     _write(d, "a.txt", "one\n")
     _write(d, "b.txt", "one\n")
@@ -568,41 +464,19 @@ def test_status_splits_staged_from_unstaged():
     _write(d, "a.txt", "three\n")
     a = {f["path"]: f for f in g.status(d)["files"]}["a.txt"]
     assert (a["x"], a["y"]) == ("M", "M")
-
-
-def test_stage_unstage_round_trip():
-    d = _init_repo()
-    _write(d, "a.txt", "two\n")
+    # discard takes a tracked file back to the index and deletes an untracked one
+    ok, _out = g.discard(d, ["a.txt", "c.txt"])
+    assert ok and open(os.path.join(d, "a.txt")).read() == "two\n"
+    assert not os.path.exists(os.path.join(d, "c.txt"))
     assert g.stage(d, ["a.txt"])[0]
     assert {f["path"]: f["x"] for f in g.status(d)["files"]}["a.txt"] == "M"
     assert g.unstage(d, ["a.txt"])[0]
     assert {f["path"]: f["x"] for f in g.status(d)["files"]}["a.txt"] == "."
     assert g.stage(d, ["../escape.txt"]) == (False, "no files selected")
-
-
-def test_discard_restores_tracked_and_deletes_untracked():
-    d = _init_repo()
-    _write(d, "a.txt", "two\n")
-    _write(d, "u.txt", "new\n")
-    ok, _out = g.discard(d, ["a.txt", "u.txt"])
-    assert ok
-    assert open(os.path.join(d, "a.txt")).read() == "one\n"
-    assert not os.path.exists(os.path.join(d, "u.txt"))
-    assert g.status(d)["files"] == []
-
-
-def test_commit_takes_the_index_when_something_is_staged():
-    d = _mkrepo()
-    _write(d, "a.txt", "one\n")
-    _write(d, "b.txt", "one\n")
-    _run(d, "add", "-A")
-    _run(d, "commit", "-qm", "init")
-    _write(d, "a.txt", "two\n")
-    _write(d, "b.txt", "two\n")
-    _run(d, "add", "a.txt")
+    # something staged: commit takes the index, and b, left out on purpose, survives dirty
+    assert g.stage(d, ["a.txt"])[0]
     ok, _out = g.commit(d, "only a")
     assert ok
-    # b was left out of the index on purpose, so it survives the commit dirty
     assert [f["path"] for f in g.status(d)["files"]] == ["b.txt"]
     # nothing staged now: commit falls back to sweeping everything up
     assert g.commit(d, "the rest")[0]
@@ -775,30 +649,6 @@ def test_branch_status_asks_git_about_the_branches_side_by_side(monkeypatch):
     assert [r["clash"] for r in g.branch_status(d)["branches"] if r["name"] != base] == [[], [], None]
 
 
-def test_current_branch_detached_names_something_useful():
-    d = _init_repo()
-    base = g.current_branch(d)
-    assert base and base != "HEAD"
-    # detached at a commit a branch points at → that branch, not "HEAD"
-    _run(d, "checkout", "-q", "--detach", "HEAD")
-    assert g.current_branch(d) == base
-    # detached behind a branch (a worktree whose branch moved to another
-    # checkout) → that branch, without name-rev's "~1" distance
-    _run(d, "checkout", "-q", base)
-    _write(d, "a.txt", "two\n")
-    _run(d, "add", "-A")
-    _run(d, "commit", "-qm", "ahead")
-    _run(d, "checkout", "-q", "--detach", "HEAD~1")
-    assert g.current_branch(d) == base
-    # detached at a commit no branch contains → the short sha
-    _write(d, "a.txt", "three\n")
-    _run(d, "add", "-A")
-    _run(d, "commit", "-qm", "loose")
-    sha = subprocess.run(["git", "-C", d, "rev-parse", "--short", "HEAD"],
-                         capture_output=True, text=True).stdout.strip()
-    assert g.current_branch(d) == sha
-
-
 def test_worktree_name_and_main_checkout_of_a_linked_tree():
     d = _init_repo()
     # the main checkout is not a worktree anyone needs disambiguated
@@ -821,17 +671,37 @@ def test_worktree_name_and_main_checkout_of_a_linked_tree():
     assert g.main_checkout("") == ""
 
 
-def test_current_branch_detached_on_remote_ref_drops_the_remote():
+def test_current_branch_names_something_useful():
+    d = _init_repo()
+    base = g.current_branch(d)
+    assert base and base != "HEAD"
+    # detached at a commit a branch points at → that branch, not "HEAD"
+    _run(d, "checkout", "-q", "--detach", "HEAD")
+    assert g.current_branch(d) == base
+    # detached behind a branch (a worktree whose branch moved to another
+    # checkout) → that branch, without name-rev's "~1" distance
+    _run(d, "checkout", "-q", base)
+    _write(d, "a.txt", "two\n")
+    _run(d, "add", "-A")
+    _run(d, "commit", "-qm", "ahead")
+    _run(d, "checkout", "-q", "--detach", "HEAD~1")
+    assert g.current_branch(d) == base
+    # detached at a commit no branch contains → the short sha
+    _write(d, "a.txt", "three\n")
+    _run(d, "add", "-A")
+    _run(d, "commit", "-qm", "loose")
+    sha = subprocess.run(["git", "-C", d, "rev-parse", "--short", "HEAD"],
+                         capture_output=True, text=True).stdout.strip()
+    assert g.current_branch(d) == sha
     # a worktree parked on origin/foo after the local foo was deleted: the chip
     # should read "foo", not "origin/foo"
-    up = _init_repo()
-    _run(up, "branch", "feat/photos")
-
-    d = _mkrepo()
-    _run(d, "remote", "add", "origin", up)
-    _run(d, "fetch", "-q", "origin")
-    _run(d, "checkout", "-q", "--detach", "origin/feat/photos")
-    assert g.current_branch(d) == "feat/photos"
+    _run(d, "checkout", "-q", base)
+    _run(d, "branch", "feat/photos")
+    c = _mkrepo()
+    _run(c, "remote", "add", "origin", d)
+    _run(c, "fetch", "-q", "origin")
+    _run(c, "checkout", "-q", "--detach", "origin/feat/photos")
+    assert g.current_branch(c) == "feat/photos"
 
 
 def test_current_branch_of_a_removed_tree_runs_no_git(monkeypatch):
@@ -908,10 +778,8 @@ def test_ledger_splits_local_from_shipped_and_counts_the_base():
     for none in ("", "nope"):
         bare = g.ledger(d, none)
         assert bare["base"] == "" and bare["shipped"] == [] and len(bare["local"]) == 1, bare
-
-
-def test_ledger_without_an_upstream_lists_everything_the_base_lacks():
-    _bare, d, base = _published()
+    # No upstream: everything the base lacks.
+    _run(d, "checkout", "-q", base)
     _run(d, "checkout", "-q", "-b", "solo")
     _write(d, "s.txt", "s\n"); _run(d, "add", "-A"); _run(d, "commit", "-q", "-m", "never pushed")
     got = g.ledger(d, base)
