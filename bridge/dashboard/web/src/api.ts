@@ -2255,6 +2255,8 @@ export type RetroEdit = { item: string; state?: RetroItemState; picks?: number[]
 export interface ButlerBoard {
   butler: { id: string; title: string; since: number | null; by: string | null; busy: boolean; pinned?: boolean; name?: string; logo?: string } | null;
   retro?: RetroSummary | null;
+  /** Set when the Butler's machine runs a Mystical without the Retrospective: why Start is shut. */
+  retro_off?: string;
   tasks: ButlerTask[];
   counts?: Record<string, number>;
   needs?: number;

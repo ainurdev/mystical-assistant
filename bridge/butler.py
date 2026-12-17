@@ -1153,8 +1153,11 @@ def _forward(s: dict, method: str, sub: str, body: "dict | None" = None, timeout
             # Named, so the board says which machine needs the update: this one is new
             # enough, or it wouldn't have forwarded (a 404 there is a Mystical from before
             # Butlers, as node_run._butler_there says in the chat).
-            from bridge import node_trust
-            name = (node_trust.remote(node) or {}).get("name") or node[:8]
+            name = _node_name(node)
+            if status == 404 and sub.startswith("butler/retro") and str(e) != "No such chat.":
+                # That machine's Mystical is from before the Retrospective (2026-12-17): its
+                # butler route answers "No such route.", which read as this machine's bug.
+                return {"error": retro_off(name), "node": name, "old_node": True}, 409
             return {"error": str(e), "node": name}, status
         return {"error": f"The Butler's machine doesn't answer: {e}", "offline": True}, 503
     except Exception as e:  # noqa: BLE001 — offline: say so, the board keeps what it had
@@ -1164,15 +1167,29 @@ def _forward(s: dict, method: str, sub: str, body: "dict | None" = None, timeout
     return got, 200
 
 
+def _node_name(node: str) -> str:
+    from bridge import node_trust
+    return (node_trust.remote(node) or {}).get("name") or node[:8]
+
+
+def retro_off(name: str) -> str:
+    """What the board says when the Butler's machine runs a Mystical without the Retrospective."""
+    return f"{name} runs an older Mystical without Retro. Update {name} (pull there, then its ⟳)."
+
+
 def get(s: "dict | None") -> "tuple[dict, int]":
-    """GET butler?session=<id>"""
+    """GET butler?session=<id>. A board from another machine without a `retro` key comes from a
+    Mystical older than the Retrospective: `retro_off` says so, and the boards keep Start shut."""
     if not s:
         return {"error": "No such chat."}, 404
     if _remote(s):
         got, code = _forward(s, "GET", f"butler?session={s['id']}")
         if code == 200 and isinstance(got.get("butler"), dict):
-            if (_remote(s) or ("", ""))[1]:
+            node, rsid = _remote(s) or ("", "")
+            if rsid:
                 _keep_board(s["id"], got, True)
+                if "retro" not in got:
+                    got = {**got, "retro_off": retro_off(_node_name(node))}
             got = _own_pin(got, s)
         return got, code
     if not is_butler(s) and not tasks(s["id"]):
@@ -1211,7 +1228,11 @@ def post(path: str, body: dict, s: "dict | None") -> "tuple[dict, int]":
             node, rsid = _remote(s) or ("", "")
             if not rsid:
                 return get(store.get_session(s["id"]) or s)
-        return _forward(s, "POST", path, dict(body))
+        got, code = _forward(s, "POST", path, dict(body))
+        if code == 200 and what == "retro/item":
+            from bridge import retro
+            got = retro.mark_item(got, (_remote(s) or ("", ""))[0])
+        return got, code
     try:
         if what == "elevate":
             elevate(s, by="you")

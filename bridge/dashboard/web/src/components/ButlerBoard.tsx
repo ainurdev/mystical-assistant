@@ -135,7 +135,7 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
         <span className="bb-sp" />
         {/* A catch-up answered one item at a time (bridge/retro.py). */}
         <button type="button" className="bb-act bb-retro" data-on={mode !== "board" || undefined}
-          title={retro ? `Retro #${retro.seq}: ${retro.handled ?? 0} of ${retro.total ?? 0} handled${retro.state === "building" ? " · the Butler is adding its view" : ""}` : "A catch-up: what waits on you, what you missed, answered one at a time"}
+          title={board.retro_off && !retro ? board.retro_off : retro ? `Retro #${retro.seq}: ${retro.handled ?? 0} of ${retro.total ?? 0} handled${retro.state === "building" ? " · the Butler is adding its view" : ""}` : "A catch-up: what waits on you, what you missed, answered one at a time"}
           onClick={() => { onFold(false); setMode(mode !== "board" ? "board" : retro ? "retro" : "start"); }}>
           <RotateCcw size={12} aria-hidden />Retro{retro ? <> <b>{retro.handled ?? 0}/{retro.total ?? 0}</b></> : null}
         </button>
@@ -155,7 +155,7 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
       {!folded && mode === "retro" && retro ? (
         <RetroCard session={session} onBoard={() => setMode("board")} />
       ) : !folded && mode === "start" ? (
-        <div className="rt"><StartPanel busy={starting} err={err} onStart={(sc) => void startRetro(sc)} onCancel={() => setMode("board")} /></div>
+        <div className="rt"><StartPanel busy={starting} err={err} off={board.retro_off} onStart={(sc) => void startRetro(sc)} onCancel={() => setMode("board")} /></div>
       ) : !folded && (
         <div className="bb-body">
           {board.retro?.due?.length ? (

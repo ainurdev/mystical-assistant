@@ -423,10 +423,17 @@ function EndPanel({ items, busy, onFirst, onSubmit, onDismiss }: {
 }
 
 /** Before a retro: what it reads, and how far back. The bridge reads the facts now; the Butler adds its view in one turn. */
-export function StartPanel({ busy, err, onStart, onCancel }: {
-  busy: boolean; err: string; onStart: (scope: "since-last" | "24h" | "open") => void; onCancel?: () => void;
+export function StartPanel({ busy, err, off, onStart, onCancel }: {
+  busy: boolean; err: string; off?: string; onStart: (scope: "since-last" | "24h" | "open") => void; onCancel?: () => void;
 }) {
   const [scope, setScope] = useState<"since-last" | "24h" | "open">("since-last");
+  // The Butler's machine runs a Mystical without Retro (bridge/butler.py retro_off): say so, no Start.
+  if (off) return (
+    <div className="rt-start">
+      <p role="status">{off}</p>
+      {onCancel ? <div className="rt-row"><button type="button" className="bb-act" onClick={onCancel}>Back to the board</button></div> : null}
+    </div>
+  );
   return (
     <div className="rt-start">
       <p>A catch-up you answer one item at a time: what waits on you, the decisions and questions in the Butler's replies, what failed or finished while you were away. The bridge reads the facts now; the Butler adds why each matters in one short turn.</p>

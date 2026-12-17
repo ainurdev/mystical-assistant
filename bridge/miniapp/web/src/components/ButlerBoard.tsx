@@ -167,7 +167,7 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
           <button type="button" className="bt-x" onClick={onClose} aria-label="Close"><X size={16} aria-hidden /></button>
         </div>
         <div className="bt-body">
-          {retro ? <RetroSheet session={session} onBoard={() => setRetro(false)} onOpenChat={(sid) => go(sid)} /> : <>
+          {retro ? <RetroSheet session={session} off={board?.retro?.id ? undefined : board?.retro_off} onBoard={() => setRetro(false)} onOpenChat={(sid) => go(sid)} /> : <>
           {board?.retro?.due?.length ? <p className="bt-due">◷ {board.retro.due.length} you set aside {board.retro.due.length === 1 ? "is" : "are"} due: back in your next retro.</p> : null}
           {trouble ? <p className="bt-trouble" role="status">{TROUBLE[trouble]}</p> : null}
           {board?.note ? <p className="bt-note">{board.note}</p> : null}

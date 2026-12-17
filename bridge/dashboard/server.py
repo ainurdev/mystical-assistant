@@ -184,8 +184,10 @@ def _via_owns_upload(via: str, p: str) -> bool:
     name = fp[len(up) + 1:].split(os.sep, 1)[0]
     job = runner.get_job(name)
     # A turn long over has no job any more; its folder is named by its turn id
-    # (a job's id is its turn's), which the store still knows.
-    sid = job.store_session_id if job else store.turn_session(name)
+    # (a job's id is its turn's), which the store still knows. A retro reply's image
+    # (UPLOAD_DIR/retro-<item>) belongs to its Butler's chat.
+    from bridge import retro
+    sid = job.store_session_id if job else (store.turn_session(name) or retro.upload_owner(name))
     return bool(sid) and _via_owns(via, sid)
 
 

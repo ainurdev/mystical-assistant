@@ -19,10 +19,11 @@ import "./retro.css";
 
 const KEY = (session: string) => ["retro", session] as const;
 
-export function RetroSheet({ session, onBoard, onOpenChat }: {
-  session: string; onBoard: () => void; onOpenChat: (sid: string) => void;
+export function RetroSheet({ session, off, onBoard, onOpenChat }: {
+  session: string; off?: string; onBoard: () => void; onOpenChat: (sid: string) => void;
 }) {
-  const q = useQuery({ queryKey: KEY(session), queryFn: () => api.retro(session), refetchInterval: 3000, retry: false });
+  // `off`: the Butler's machine runs a Mystical without Retro (bridge/butler.py retro_off); nothing to read.
+  const q = useQuery({ queryKey: KEY(session), queryFn: () => api.retro(session), refetchInterval: 3000, retry: false, enabled: !off });
   const qc = useQueryClient();
   const v = q.data;
   const items = useMemo(() => v?.items ?? [], [v]);
@@ -117,6 +118,7 @@ export function RetroSheet({ session, onBoard, onOpenChat }: {
       <button type="button" className="dg-btn" onClick={onBoard}>Board</button>
     </div>
   );
+  if (off) return <div className="rt">{head}<p className="rt-note" role="status">{off}</p></div>;
   if (!v) return <div className="rt">{head}<p className="rt-note">{q.error ? (q.error as Error).message : "Reading…"}</p></div>;
   if (!r || (r.state !== "building" && r.state !== "ready")) return <div className="rt">{head}<StartPanel busy={busy === "start"} err={err} onStart={start} /></div>;
   if (!n) return (

@@ -235,3 +235,10 @@ Where it differs from the flow above:
 - Themes: corners, type, line ink and pop shadows come from each family's tokens (`--f-rad*`, `--ui-font`,
   `--f-disp`, `--line`, `--f-pop-shadow`; `--prad` in the Mini App). PEBBLE and MIDDLE-EARTH drop capitals,
   PEBBLE's choices are pills, AURORA glows where you are, and daylight themes get their own tints.
+- **A Butler on another machine** (2026-12-18): every retro route forwards to the machine that holds the
+  Butler (butler._forward), so its facts, its turn, its drafts and its ledger are that machine's. A board
+  sent without a `retro` key comes from a Mystical older than Retro: the hub adds `retro_off` ("arda runs
+  an older Mystical without Retro…") and both apps show it instead of Start; a 404 on a forwarded retro
+  route says the same. Retro reply images are marked `node:<id>:` (node_content) and that machine's node
+  port serves them to the Butler's owner (`retro.upload_owner`). The routes are on node_peer's "run" list.
+  Tests: tests/test_retro_node.py.

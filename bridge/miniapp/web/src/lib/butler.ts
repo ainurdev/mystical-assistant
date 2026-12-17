@@ -85,6 +85,8 @@ export interface ButlerBoard {
   error?: string;
   /** The open Retrospective's progress (bridge/retro.py summary). */
   retro?: import("./retro").RetroSummary | null;
+  /** Set when the Butler's machine runs a Mystical without the Retrospective: why Start is shut. */
+  retro_off?: string;
 }
 
 export type GroupKey = "needs" | "progress" | "waiting" | "finished";

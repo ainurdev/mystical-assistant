@@ -850,11 +850,34 @@ def get(b: "dict | None", rid: str = "") -> "tuple[dict, int]":
     from bridge import butler
     if not b:
         return {"error": "No such chat."}, 404
-    if butler._remote(b):  # noqa: SLF001 — a Butler on another machine: that machine holds it
-        return butler._forward(b, "GET", f"butler/retro?session={b['id']}" + (f"&retro={rid}" if rid else ""))  # noqa: SLF001
+    remote = butler._remote(b)  # noqa: SLF001
+    if remote:  # a Butler on another machine: that machine holds it
+        got, code = butler._forward(b, "GET", f"butler/retro?session={b['id']}" + (f"&retro={rid}" if rid else ""))  # noqa: SLF001
+        if code == 200 and isinstance(got.get("items"), list):
+            got = {**got, "items": [mark_item(it, remote[0]) for it in got["items"]]}
+        return got, code
     if not butler.is_butler(b):
         return {"error": "This chat isn't a Butler.", "retro": None, "items": []}, 200
     return view(b, rid), 200
+
+
+def mark_item(it, node: str):
+    """An item from a Butler on another machine, its images marked as that machine's
+    (bridge/node_content.py), so the card here draws them from there."""
+    if not node or not isinstance(it, dict) or not isinstance(it.get("images"), list):
+        return it
+    from bridge import node_content
+    return {**it, "images": [node_content.mark(node, p) if isinstance(p, str) else p for p in it["images"]]}
+
+
+def upload_owner(name: str) -> str:
+    """The Butler a retro item's image folder (UPLOAD_DIR/retro-<item>) belongs to, or "":
+    what the node port checks before it hands that image to a paired device."""
+    if not name.startswith("retro-"):
+        return ""
+    it = _item(name[len("retro-"):])
+    r = get_retro(it["retro"]) if it else None
+    return r["butler"] if r else ""
 
 
 def post(what: str, body: dict, b: dict) -> "tuple[dict, int]":
