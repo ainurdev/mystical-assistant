@@ -57,6 +57,11 @@ _GIT_REPO_ENV = (
 for _k in list(os.environ):
     if _k in _GIT_REPO_ENV or _k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
         os.environ.pop(_k)
+# Hook fixtures run simulated commands. A pre-push run inside a Codex chat
+# can inherit its live approval card transport. Only the card tests opt in,
+# with their own local gateway and token.
+for _k in ("MYSTICAL_GIT_ASK", "MYSTICAL_HOOK_URL", "MYSTICAL_HOOK_TOKEN"):
+    os.environ.pop(_k, None)
 # And a test whose own repo is missing (a typo, a failed init) must not climb out of the temp
 # root into whatever repo holds it: git stops discovery at the temp root's parent. Repos made
 # under the temp root still find themselves, from any folder inside them.
