@@ -135,9 +135,9 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
         <span className="bb-sp" />
         {/* A catch-up answered one item at a time (bridge/retro.py). */}
         <button type="button" className="bb-act bb-retro" data-on={mode !== "board" || undefined}
-          title={board.retro_off && !retro ? board.retro_off : retro ? `Retro #${retro.seq}: ${retro.handled ?? 0} of ${retro.total ?? 0} handled${retro.state === "building" ? " · the Butler is adding its view" : ""}` : "A catch-up: what waits on you, what you missed, answered one at a time"}
+          title={board.retro_off && !retro ? board.retro_off : retro ? `Retro #${retro.seq}: ${retro.handled ?? 0} of ${retro.total ?? 0} handled${retro.state === "building" ? " · reviewing conversations" : ""}` : "Review open decisions and follow-ups"}
           onClick={() => { onFold(false); setMode(mode !== "board" ? "board" : retro ? "retro" : "start"); }}>
-          <RotateCcw size={12} aria-hidden />Retro{retro ? <> <b>{retro.handled ?? 0}/{retro.total ?? 0}</b></> : null}
+          <RotateCcw size={12} aria-hidden />Retro{retro?.state === "building" ? "…" : retro ? <> <b>{retro.handled ?? 0}/{retro.total ?? 0}</b></> : null}
         </button>
         {/* Its card at the top of the sessions list (components/hud/PinnedButlers). */}
         {board.butler!.pinned !== undefined && (

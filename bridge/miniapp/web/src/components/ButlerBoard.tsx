@@ -116,7 +116,7 @@ export function ButlerStrip({ session }: { session: string }) {
             <span key={b.k}>{i ? " · " : ""}{b.k === "needs" ? <b>{b.text}</b> : b.text}</span>
           )) : line}
         </span>
-        {board?.retro?.id ? <span className="bt-cap" title="Your retro">↺ {board.retro.handled ?? 0}/{board.retro.total ?? 0}</span> : null}
+        {board?.retro?.id ? <span className="bt-cap" title="Your retro">↺ {board.retro.state === "building" ? "Reviewing…" : `${board.retro.handled ?? 0}/${board.retro.total ?? 0}`}</span> : null}
         {trouble === "offline" ? <span className="bt-off">offline</span> : null}
         {board?.butler?.busy ? <LoaderCircle size={12} className="flex-none animate-spin text-[var(--txl)]" aria-label="The Butler is answering" /> : null}
         <ChevronRight size={14} className="flex-none text-[var(--txl)]" aria-hidden />
@@ -161,7 +161,7 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
           {board?.butler ? (
             <button type="button" className="dg-btn bt-retro" data-on={retro || undefined} onClick={() => setRetro((x) => !x)}
               aria-label={board.retro?.id ? `Retro: ${board.retro.handled ?? 0} of ${board.retro.total ?? 0} handled` : "Start a retro"}>
-              <RotateCcw size={12} aria-hidden />Retro{board.retro?.id ? <b>{board.retro.handled ?? 0}/{board.retro.total ?? 0}</b> : null}
+              <RotateCcw size={12} aria-hidden />Retro{board.retro?.state === "building" ? "…" : board.retro?.id ? <b>{board.retro.handled ?? 0}/{board.retro.total ?? 0}</b> : null}
             </button>
           ) : null}
           <button type="button" className="bt-x" onClick={onClose} aria-label="Close"><X size={16} aria-hidden /></button>

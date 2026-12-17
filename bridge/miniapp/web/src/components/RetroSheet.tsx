@@ -112,7 +112,6 @@ export function RetroSheet({ session, off, onBoard, onOpenChat }: {
     <div className="rt-h">
       <RotateCcw size={13} aria-hidden className="rt-ic" />
       <span className="rt-k">Retro{r ? ` #${r.seq}` : ""}</span>
-      {r?.state === "building" ? <span className="rt-building"><i aria-hidden />adding its view…</span> : null}
       <span className="rt-sp" />
       {n > 1 ? <span className="rt-prog"><b>{h}</b>/{n}</span> : null}
       <button type="button" className="dg-btn" onClick={onBoard}>Board</button>
@@ -121,24 +120,49 @@ export function RetroSheet({ session, off, onBoard, onOpenChat }: {
   if (off) return <div className="rt">{head}<p className="rt-note" role="status">{off}</p></div>;
   if (!v) return <div className="rt">{head}<p className="rt-note">{q.error ? (q.error as Error).message : "Reading…"}</p></div>;
   if (!r || (r.state !== "building" && r.state !== "ready")) return <div className="rt">{head}<StartPanel busy={busy === "start"} err={err} onStart={start} /></div>;
-  if (!n) return (
-    <div className="rt">{head}
-      <div className="rt-end">
-        <h3>Nothing new</h3>
-        <p className="rt-dim">No task moved, no card waits on you, and the Butler hasn't written since your last message.</p>
-        <div className="rt-row">
-          <button type="button" className="dg-btn" onClick={() => void run("start", async () => { await api.retroDismiss(session); await api.retroStart(session, "open"); })}>Everything open</button>
-          <button type="button" className="dg-btn" onClick={dismiss}>Close</button>
-        </div>
-      </div>
+  const building = r.state === "building";
+  const progress = building && (
+    <div className="rt-review">
+      <span className="rt-building" role="status"><i aria-hidden />{r.note || "Reviewing conversations…"}</span>
+      {r.can_stop ? (
+        <button type="button" className="dg-btn" disabled={!!busy}
+          onClick={() => void run("stop", () => api.retroStop(session, r.id))}>{busy === "stop" ? "Stopping…" : "Stop review"}</button>
+      ) : <button type="button" className="dg-btn" onClick={dismiss} disabled={!!busy}>Dismiss</button>}
     </div>
   );
+  if (!n) {
+    const incomplete = r.note && r.note !== "nothing";
+    const retryScope = incomplete && (r.scope === "24h" || r.scope === "since-last") ? r.scope : "open";
+    return (
+      <div className="rt">
+        {head}
+        {progress}
+        {building ? <p className="rt-note">You can keep chatting with the Butler while Retro runs.</p> : (
+          <div className="rt-end">
+            <h3>{incomplete ? "Review incomplete" : "Nothing needs your attention"}</h3>
+            <p className="rt-dim">{incomplete ? r.note : "No open decisions or follow-ups surfaced in this review."}</p>
+            <div className="rt-row">
+              {incomplete || r.scope !== "open" ? (
+                <button type="button" className="dg-btn" disabled={!!busy} onClick={() => void run("start", async () => {
+                  await api.retroDismiss(session);
+                  await api.retroStart(session, retryScope);
+                })}>{incomplete ? "Retry review" : "Review everything open"}</button>
+              ) : null}
+              <button type="button" className="dg-btn" disabled={!!busy} onClick={dismiss}>Close</button>
+            </div>
+          </div>
+        )}
+        {err ? <p className="rt-err" role="alert">{err}</p> : null}
+      </div>
+    );
+  }
 
   const single = n === 1;
   return (
     <div className="rt" data-narrow="">
       {head}
-      {r.lede ? <p className="rt-lede">{r.lede}</p> : null}
+      {progress}
+      {!building && (r.lede || r.note) ? <p className="rt-lede">{r.lede || r.note}</p> : null}
       {!single && (
         <div className="rt-strip">
           {groups(items).map((g) => {
@@ -162,7 +186,7 @@ export function RetroSheet({ session, off, onBoard, onOpenChat }: {
       {end ? (
         <div className="rt-end">
           <h3>{n - h ? `${n - h} left untouched` : "All handled"}</h3>
-          <p className="rt-dim">{n - h ? "They come back in the next retro." : "Send it, and the Butler acts on each answer."}</p>
+          <p className="rt-dim">{n - h ? "Retro will check them again next time." : "Send it, and the Butler acts on each answer."}</p>
           <div className="rt-row">
             {n - h ? <button type="button" className="dg-btn" onClick={() => go(Math.max(0, nextOpen(items, 0)))}>First open one</button> : null}
             <button type="button" className="dg-btn" onClick={dismiss} disabled={!!busy}>Dismiss</button>
@@ -192,14 +216,12 @@ export function RetroSheet({ session, off, onBoard, onOpenChat }: {
                 {handled(it) ? "Next" : "Skip"}<ArrowRight size={13} aria-hidden /></button>
             )}
           </div>
-          {!single && (
-            <div className="rt-foot">
-              <span className="rt-dim">{Object.keys(drafts).length ? "Saving…" : "Saved as you go"}</span>
-              <span className="rt-sp" />
-              <button type="button" className="dg-btn" onClick={dismiss} disabled={!!busy}>Dismiss</button>
-              <button type="button" className="dg-btn" onClick={submit} disabled={!h || !!busy}>{busy === "submit" ? "Sending…" : `Submit ${h}`}</button>
-            </div>
-          )}
+          <div className="rt-foot">
+            <span className="rt-dim">{Object.keys(drafts).length ? "Saving…" : "Saved as you go"}</span>
+            <span className="rt-sp" />
+            <button type="button" className="dg-btn" onClick={dismiss} disabled={!!busy}>Dismiss</button>
+            {!single && <button type="button" className="dg-btn" onClick={submit} disabled={!h || !!busy}>{busy === "submit" ? "Sending…" : `Submit ${h}`}</button>}
+          </div>
         </>
       )}
       {err ? <p className="rt-err" role="alert">{err}</p> : null}
@@ -221,6 +243,8 @@ function Focus({ it, reply, onPick, onNone, onType, onImage, onUnImage, onReopen
       <div className="rt-l1">
         {it.ref.seq ? (it.ref.session ? <button type="button" className="rt-task rt-link" onClick={() => onOpenChat(it.ref.session!)}>#{it.ref.seq} ↗</button>
           : <span className="rt-task">#{it.ref.seq}</span>) : null}
+        {it.ref.improvement ? <span className="rt-src">Optional improvement</span>
+          : it.ref.promised ? <span className="rt-src">Follow-up</span> : null}
         {it.source === "butler" ? <span className="rt-src">from the Butler</span> : null}
         <span className="rt-sp" />
         {it.state !== "open" ? <span className="rt-st" data-s={it.state}>{it.state === "later" ? `later · ${laterWord(it.later_until)}` : it.state}</span> : null}
@@ -261,7 +285,7 @@ function Focus({ it, reply, onPick, onNone, onType, onImage, onUnImage, onReopen
         </div>
       ) : null}
       {closed ? (
-        <p className="rt-dim rt-closed">{it.state === "done" ? "Marked seen." : `Back ${laterWord(it.later_until)}.`}
+        <p className="rt-dim rt-closed">{it.state === "done" ? (it.kind === "action" ? "Marked done." : "Marked seen.") : `Back ${laterWord(it.later_until)}.`}
           <button type="button" className="dg-btn" onClick={onReopen}>Undo</button></p>
       ) : (
         <div className="rt-reply" data-big={it.kind === "text" || undefined}>
@@ -314,7 +338,7 @@ function StartPanel({ busy, err, onStart }: { busy: boolean; err: string; onStar
   const [scope, setScope] = useState<"since-last" | "24h" | "open">("since-last");
   return (
     <div className="rt-start">
-      <p>A catch-up you answer one at a time: what waits on you, the decisions and questions in the Butler's replies, what failed or finished.</p>
+      <p>Retro reads both sides of the Butler and task chats to find open decisions, follow-ups and optional improvements. It runs separately using the Butler’s model. Long histories take several calls. You can stop anytime.</p>
       <div className="rt-scope" role="radiogroup" aria-label="How far back">
         {([["since-last", "Since last retro"], ["24h", "Last 24 h"], ["open", "All open"]] as const).map(([id, word]) => (
           <button key={id} type="button" role="radio" aria-checked={scope === id} data-sel={scope === id || undefined} onClick={() => setScope(id)}>{word}</button>

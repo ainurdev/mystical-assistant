@@ -2235,13 +2235,13 @@ export interface RetroEmbed {
 }
 export interface RetroItem {
   id: string; retro: string; ord: number; section: RetroSection; kind: RetroKind; title: string; body: string; why: string;
-  ref: { task?: string; seq?: number; session?: string | null; request_id?: string; turn?: string; turns?: string[] };
-  presets: RetroPreset[]; embed: RetroEmbed | null; source: "fact" | "butler"; state: RetroItemState;
+  ref: { task?: string; seq?: number; session?: string | null; request_id?: string; improvement?: boolean; promised?: boolean; turn?: string; turns?: string[] };
+  presets: RetroPreset[]; embed: RetroEmbed | null; source: "fact" | "butler" | "review"; state: RetroItemState;
   picks: number[]; none: boolean; reply: string; images: string[]; later_until: string | null; decision: string | null; updated: number;
 }
 export interface RetroView {
   retro: { id: string; seq: number; since: number | null; scope: string; state: "building" | "ready" | "submitted" | "dismissed";
-    lede: string; note: string; created: number; updated: number } | null;
+    can_stop?: boolean; lede: string; note: string; created: number; updated: number } | null;
   items: RetroItem[]; counts?: Record<string, { total: number; open: number }>; handled?: number; total?: number;
   sections?: { id: RetroSection; word: string }[];
 }
@@ -2823,6 +2823,8 @@ export const api = {
   /** A Retrospective (bridge/retro.py): start one (or get the open one), save an item as you go, send or drop it. */
   retroStart: (session_id: string, scope: "since-last" | "24h" | "open") =>
     req<RetroView>("/local/butler/retro/start", { method: "POST", body: { session_id, scope } }),
+  retroStop: (session_id: string, retro: string) =>
+    req<RetroView>("/local/butler/retro/stop", { method: "POST", body: { session_id, retro } }),
   retroItem: (session_id: string, edit: RetroEdit) =>
     req<RetroItem>("/local/butler/retro/item", { method: "POST", body: { session_id, ...edit } }),
   retroSubmit: (session_id: string) =>

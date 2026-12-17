@@ -29,6 +29,7 @@ eq(pick({ kind: "multi", picks: [2] }, 0), [0, 2], "a multi toggles");
 
 eq(stateAfter({ kind: "choice", picks: [0], none: false, reply: "", state: "open" }), "answered", "a pick answers");
 eq(stateAfter({ kind: "choice", picks: [], none: true, reply: "", state: "open" }), "open", "none of these needs your words");
+eq(stateAfter({ kind: "action", picks: [], none: false, reply: "The phone test failed", state: "open" }), "answered", "an action can be answered with the outcome");
 eq(stateAfter({ kind: "text", picks: [], none: false, reply: "hi", state: "open" }), "answered", "typing answers a text item");
 eq(stateAfter({ kind: "choice", picks: [], none: false, reply: "a note", state: "open" }), "open", "a note alone doesn't answer a choice");
 eq(stateAfter({ kind: "choice", picks: [0], none: false, reply: "", state: "later" }), "later", "a Later stays Later");

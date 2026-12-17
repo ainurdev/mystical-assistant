@@ -8,8 +8,10 @@
 .rt-sp { flex: 1; }
 .rt-prog { font-size: 12px; color: var(--txl); font-variant-numeric: tabular-nums; }
 .rt-prog b { color: var(--txh); }
-.rt-building { display: inline-flex; align-items: center; gap: 6px; color: var(--txm); font-size: 11px; white-space: nowrap; }
-.rt-building i { width: 6px; height: 6px; border-radius: 50%; background: var(--acc); animation: rt-pulse 1.6s ease-in-out infinite; }
+.rt-review { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 2px 10px; }
+.rt-review button { flex: none; }
+.rt-building { display: inline-flex; align-items: center; gap: 6px; color: var(--txm); font-size: 12.5px; }
+.rt-building i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--acc); animation: rt-pulse 1.6s ease-in-out infinite; }
 .rt-note, .rt-lede { margin: 0; padding: 2px 14px 6px; color: var(--txm); font-size: 12.5px; line-height: 1.5; }
 .rt-dim { color: var(--txl); }
 

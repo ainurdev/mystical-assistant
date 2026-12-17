@@ -1,4 +1,59 @@
-# Butler Retrospective: a catch-up you answer one item at a time
+# Butler Retrospective
+
+## Current behavior · 2026-12-18
+
+On a board with about 130 sessions, completed tasks took every place on the card.
+The old request gave the Butler only the opening lines of 40 replies. It had no
+way to see a later answer. The independent review below replaces that generation
+flow and the old composition tool. The original interaction design is retained
+below for reference.
+
+**Start** takes a snapshot on the Butler’s machine. Real child questions and
+permissions, due reminders and saved drafts are available immediately. Routine
+task changes, completed work and guesses about what the user read get no slots.
+Untouched questions from earlier cards go back through review. A user who still
+has an old card open can dismiss it and start a fresh review.
+
+**Scope** covers the Butler chat and the task sessions still linked to that board.
+The default begins at the creation time of the last submitted, completed review.
+The first review reads the whole history, including after an old-style recap.
+The day scope covers the previous 24 hours. Everything open reads all available
+history again. Previous answers, deferred items and live cards inform all scopes.
+
+**Review** runs separately from the chat on the Butler’s provider and account.
+Claude gets a tool-free call. Other providers use the Council’s read-only runner
+with requests denied. Each reads an isolated directory and receives the journal
+as data. Nothing runs automatically at boot. Long histories take several calls.
+
+- Read the words of both sides in time order, including mid-turn messages, card
+  outcomes and task notes. Exclude thinking, tool logs and prior review instructions.
+  Split by encoded size and split oversized messages without losing the tail.
+- Find human actions, promises, decisions, open questions, concrete improvements
+  and evidence of resolution. Verify quotes against their message. Keep short
+  replies and card outcomes for the next pass even when the first reader misses them.
+- Check across chats for acknowledgements, answers, declined work and actual
+  results. A promise to test leaves a result outstanding. A user assigning work
+  to the agent creates no obligation for the user. If the evidence itself spans
+  windows, bring the strongest unresolved questions into the next window so
+  later replies can close them. A question left behind by a stopped job can
+  supply evidence, but only a real pending card can send an answer to a job.
+  A response with no valid sources shows an incomplete review and allows retry.
+- Prefer zero to five questions. Limit generated questions to ten, including at
+  most two opt-in improvements after the unresolved work. The overall card still
+  holds at most 60 items. Only the bridge can bind a source or a live permission.
+
+**Stop review** sends the review id to `POST butler/retro/stop` through the same
+routes as Start, including the node port. Stop keeps the saved items. Dismiss
+and early submission also cancel the worker. A stopped, failed or interrupted
+review doesn't advance the next review's starting point. Only a worker that
+still owns a building card can publish questions. The Butler receives a message
+only on submission and can read the saved answers with `butler_retro_result`.
+
+Code lives in `bridge/retro.py` and `bridge/retro_review.py`. The two web clients
+poll the same draft. Telegram keeps the existing ready notification. Tests in
+`tests/test_retro.py` and `tests/test_retro_node.py` use scripted model replies.
+
+## Original design and first implementation (historical)
 
 ## Why
 

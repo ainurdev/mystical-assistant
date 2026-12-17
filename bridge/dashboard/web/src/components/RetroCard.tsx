@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Clock, Copy, ImagePlus, RotateCcw, Send, X } from "lucide-react";
 import { api, type RetroItem, type RetroView, type RetroEdit } from "../api";
@@ -13,8 +13,8 @@ import { DataView } from "./DataView";
 import "./retro.css";
 
 /** A Butler's Retrospective (bridge/retro.py), one item at a time: a strip of the sections (one tinted
- *  box each, with what is still open), the item in focus with its source copied in, the answer the
- *  Butler asked for (presets with the recommended one on top, as the question card has them, or your
+ *  box each, with what is still open), the item in focus with its source copied in, the answer
+ *  type (presets with the recommended one on top, as the question card has them, or your
  *  words), a reply box that is always open, and Skip that turns Next once the item is handled. A pick
  *  doesn't move on: you may still want to add a note (2026-12-17, the user's call).
  *
@@ -131,6 +131,7 @@ export function RetroCard({ session, narrow = false, onBoard }: { session: strin
   const onKey = (e: React.KeyboardEvent) => {
     if (!it || end || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = (e.target as HTMLElement).tagName;
+    if (tag === "BUTTON" && e.key === "Enter") return;
     if (tag === "TEXTAREA" || tag === "INPUT") {
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go(k + 1); }
       return;
@@ -146,46 +147,67 @@ export function RetroCard({ session, narrow = false, onBoard }: { session: strin
   const r = v?.retro;
   const n = items.length;
   const h = items.filter(handled).length;
-  const head = (extra?: ReactNode) => (
+  const head = (
     <div className="rt-h">
       <RotateCcw size={13} aria-hidden className="rt-ic" />
       <span className="caps rt-k">Retro{r ? ` #${r.seq}` : ""}</span>
       {r?.since && !narrow ? <span className="rt-span">since {sinceWord(r.since)}</span> : null}
-      {extra}
       <span className="rt-sp" />
       {n > 1 ? <span className="rt-prog" title={`${h} of ${n} handled`}><b>{h}</b>/{n}</span> : null}
       <button type="button" className="bb-act" onClick={onBoard} title="Back to the board; the retro keeps its draft">Board</button>
     </div>
   );
 
-  if (!v) return <div className="rt">{head()}<p className="rt-note">{q.error ? (q.error as Error).message : "Reading…"}</p></div>;
+  if (!v) return <div className="rt">{head}<p className="rt-note">{q.error ? (q.error as Error).message : "Reading…"}</p></div>;
   if (!r || (r.state !== "building" && r.state !== "ready")) return (
-    <div className="rt">{head()}<StartPanel busy={busy === "start"} onStart={start} err={err} /></div>
+    <div className="rt">{head}<StartPanel busy={busy === "start"} onStart={start} err={err} /></div>
   );
-  if (!n) return (
-    <div className="rt">
-      {head()}
-      <div className="rt-end">
-        <h3>Nothing new since {r.since ? sinceWord(r.since) : "the start"}</h3>
-        <p className="rt-dim">No task moved, no card waits on you, and the Butler hasn't written since your last message. The bridge saw this from its DB, so it cost no Butler turn.</p>
-        <div className="rt-row">
-          <button type="button" className="bb-act" onClick={() => void run("start", async () => { await api.retroDismiss(session); await api.retroStart(session, "open"); })}>Look further back: everything open</button>
-          <button type="button" className="bb-act" onClick={dismiss}>Close</button>
-        </div>
-        {err ? <p className="bb-err" role="alert">{err}</p> : null}
-      </div>
+  const building = r.state === "building";
+  const progress = building && (
+    <div className="rt-review">
+      <span className="rt-building" role="status"><i aria-hidden />{r.note || "Reviewing conversations…"}</span>
+      {r.can_stop ? (
+        <button type="button" className="bb-act" disabled={!!busy}
+          onClick={() => void run("stop", () => api.retroStop(session, r.id))}>{busy === "stop" ? "Stopping…" : "Stop review"}</button>
+      ) : <button type="button" className="bb-act" onClick={dismiss} disabled={!!busy}>Dismiss</button>}
     </div>
   );
+  if (!n) {
+    const incomplete = r.note && r.note !== "nothing";
+    const retryScope = incomplete && (r.scope === "24h" || r.scope === "since-last") ? r.scope : "open";
+    return (
+      <div className="rt">
+        {head}
+        {progress}
+        {building ? <p className="rt-note">You can keep chatting with the Butler while Retro runs.</p> : (
+          <div className="rt-end">
+            <h3>{incomplete ? "Review incomplete" : "Nothing needs your attention"}</h3>
+            <p className="rt-dim">{incomplete ? r.note : "No open decisions or follow-ups surfaced in this review."}</p>
+            <div className="rt-row">
+              {incomplete || r.scope !== "open" ? (
+                <button type="button" className="bb-act" disabled={!!busy} onClick={() => void run("start", async () => {
+                  await api.retroDismiss(session);
+                  await api.retroStart(session, retryScope);
+                })}>{incomplete ? "Retry review" : "Review everything open"}</button>
+              ) : null}
+              <button type="button" className="bb-act" disabled={!!busy} onClick={dismiss}>Close</button>
+            </div>
+          </div>
+        )}
+        {err ? <p className="bb-err" role="alert">{err}</p> : null}
+      </div>
+    );
+  }
 
-  const building = r.state === "building";
   const single = n === 1;
   const gs = groups(items);
   const sec = it.section;
   const inSec = items.filter((x) => x.section === sec);
   return (
     <div className="rt" ref={box} tabIndex={-1} onKeyDown={onKey} data-narrow={narrow || undefined}>
-      {head(building ? <span className="rt-building" title="The Butler is adding its view: why each matters, and the decisions and questions in its replies"><i aria-hidden />the Butler is adding its view…</span> : null)}
-      {r.lede ? <p className="rt-lede">{r.lede}</p> : r.note && r.note !== "nothing" ? <p className="rt-lede rt-dim">{r.note}</p> : null}
+      {head}
+      {progress}
+      {!building && (r.lede || r.note) ? <p className="rt-lede">{r.lede || r.note}</p> : null}
       {!single && (
         <div className="rt-strip" role="tablist" aria-label="Sections">
           {gs.map((g) => {
@@ -239,7 +261,7 @@ export function RetroCard({ session, narrow = false, onBoard }: { session: strin
             <span className="rt-sp" />
             {single ? (
               <>
-                {!narrow && <button type="button" className="bb-act" onClick={dismiss} disabled={!!busy}>Dismiss</button>}
+                <button type="button" className="bb-act" onClick={dismiss} disabled={!!busy}>Dismiss</button>
                 <button type="button" className="bb-act rt-big" data-pri="" disabled={!handled(it) && !replyOf(it).trim() || !!busy} onClick={submit}>
                   <Send size={12} aria-hidden />{busy === "submit" ? "Sending…" : "Send to Butler"}
                 </button>
@@ -254,7 +276,7 @@ export function RetroCard({ session, narrow = false, onBoard }: { session: strin
             <div className="rt-foot">
               <span className="rt-dim">{Object.keys(drafts).length ? "Saving…" : "Draft saves as you go"}</span>
               <span className="rt-sp" />
-              <button type="button" className="bb-act" onClick={dismiss} disabled={!!busy} title="Close it unsent: what you left comes back next time">Dismiss</button>
+              <button type="button" className="bb-act" onClick={dismiss} disabled={!!busy} title="Close without sending. Retro checks open items again next time.">Dismiss</button>
               <button type="button" className="bb-act" onClick={submit} disabled={!h || !!busy}>{busy === "submit" ? "Sending…" : `Submit ${h} now`}</button>
             </div>
           )}
@@ -293,6 +315,8 @@ function Focus({ it, reply, narrow, onPick, onNone, onType, onImage, onUnImage, 
             <button type="button" className="bb-link rt-task" onClick={() => openSession(it.ref.session!)} title="Open its chat">#{seq}<ArrowUpRight size={11} aria-hidden /></button>
           ) : <span className="rt-task">#{seq}</span>
         ) : null}
+        {it.ref.improvement ? <span className="rt-src">Optional improvement</span>
+          : it.ref.promised ? <span className="rt-src">Follow-up</span> : null}
         {it.source === "butler" ? <span className="rt-src" title="The Butler added this from its replies">from the Butler</span> : null}
         <span className="rt-sp" />
         {it.state !== "open" ? <span className="rt-st" data-s={it.state}>{it.state === "later" ? `later · back ${laterWord(it.later_until)}` : it.state}</span> : null}
@@ -323,7 +347,7 @@ function Focus({ it, reply, narrow, onPick, onNone, onType, onImage, onUnImage, 
         </div>
       ) : null}
       {closed ? (
-        <p className="rt-dim rt-closed">{it.state === "done" ? "Marked seen." : `Set aside: back ${laterWord(it.later_until)}.`}
+        <p className="rt-dim rt-closed">{it.state === "done" ? (it.kind === "action" ? "Marked done." : "Marked seen.") : `Set aside: back ${laterWord(it.later_until)}.`}
           <button type="button" className="bb-link" onClick={onReopen}>Undo</button></p>
       ) : (
         <div className="rt-reply" data-big={it.kind === "text" || undefined}
@@ -346,7 +370,7 @@ function Focus({ it, reply, narrow, onPick, onNone, onType, onImage, onUnImage, 
   );
 }
 
-/** The source, copied in by the Butler (butler_retro copy) or the child's card itself, so you answer it here. */
+/** The cited passage or the live card, so you can answer here. */
 function Embed({ e }: { e: NonNullable<RetroItem["embed"]> }) {
   const card = e.card;
   return (
@@ -411,7 +435,7 @@ function EndPanel({ items, busy, onFirst, onSubmit, onDismiss }: {
   return (
     <div className="rt-end">
       <h3>{left ? `${left} left untouched` : "All handled"}</h3>
-      <p className="rt-dim">{left ? "They stay in your draft and come back in the next retro." : "Send it, and the Butler acts on each answer."}</p>
+      <p className="rt-dim">{left ? "Retro will check whether they still need you next time." : "Send it, and the Butler acts on each answer."}</p>
       <div className="rt-tot"><span><b>{h - l}</b>answered or seen</span><span><b>{l}</b>later</span><span><b>{left}</b>open</span></div>
       <div className="rt-row">
         {left ? <button type="button" className="bb-act" onClick={onFirst}>Go to the first open one</button> : null}
@@ -422,7 +446,7 @@ function EndPanel({ items, busy, onFirst, onSubmit, onDismiss }: {
   );
 }
 
-/** Before a retro: what it reads, and how far back. The bridge reads the facts now; the Butler adds its view in one turn. */
+/** Before a retro: what it reads, and how far back. The separate review can take several calls. */
 export function StartPanel({ busy, err, off, onStart, onCancel }: {
   busy: boolean; err: string; off?: string; onStart: (scope: "since-last" | "24h" | "open") => void; onCancel?: () => void;
 }) {
@@ -436,7 +460,7 @@ export function StartPanel({ busy, err, off, onStart, onCancel }: {
   );
   return (
     <div className="rt-start">
-      <p>A catch-up you answer one item at a time: what waits on you, the decisions and questions in the Butler's replies, what failed or finished while you were away. The bridge reads the facts now; the Butler adds why each matters in one short turn.</p>
+      <p>Retro reads both sides of the Butler and task chats to find open decisions, follow-ups and optional improvements. It runs separately using the Butler’s model. Long histories take several calls. You can stop anytime.</p>
       <div className="rt-scope" role="radiogroup" aria-label="How far back">
         {([["since-last", "Since the last retro"], ["24h", "The last 24 hours"], ["open", "Everything still open"]] as const).map(([id, word]) => (
           <button key={id} type="button" role="radio" aria-checked={scope === id} data-sel={scope === id || undefined} onClick={() => setScope(id)}>{word}</button>

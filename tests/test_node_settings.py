@@ -285,10 +285,14 @@ def test_with_no_turn_there_to_join_the_busy_error_stands(monkeypatch):
     real = node.api
     monkeypatch.setattr(node_client, "api", lambda n, m, p, *a, **k: {"jobs": []} if p == "/local/running" else real(n, m, p, *a, **k))
     monkeypatch.setattr(node_run, "BUSY_RETRY_S", 0)
-    monkeypatch.setattr(runner, "_announce_end", lambda job: None)
+    announced = []
+    monkeypatch.setattr(runner, "_announce_end", lambda job: announced.append(job.id))
     s = _chat()
     job = runner.start_streaming_job(CHAT, "hello", [], session_id=s["id"], origin="dashboard")
     assert job.exited.wait(5) and job.status == "error"
+    # node_run signals exited before it starts the ping. Keep our stub installed
+    # until that ping arrives so the next Butler follow-up cannot inherit it.
+    assert _until(lambda: job.id in announced)
 
 
 # ── following a turn the node started in our chat ───────────────────────────

@@ -947,6 +947,8 @@ export const api = {
   retro: (session: string) => request<RetroView>(`/api/butler/retro?session=${encodeURIComponent(session)}`),
   retroStart: (session_id: string, scope: "since-last" | "24h" | "open") =>
     request<RetroView>("/api/butler/retro/start", { method: "POST", body: { session_id, scope } }),
+  retroStop: (session_id: string, retro: string) =>
+    request<RetroView>("/api/butler/retro/stop", { method: "POST", body: { session_id, retro } }),
   retroItem: (session_id: string, edit: RetroEdit) =>
     request<RetroItem>("/api/butler/retro/item", { method: "POST", body: { session_id, ...edit } }),
   retroSubmit: (session_id: string) => request<{ ok: boolean; sent: string }>("/api/butler/retro/submit", { method: "POST", body: { session_id } }),

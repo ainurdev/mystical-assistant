@@ -93,9 +93,9 @@ for: done (call butler_task with state done), needs the user (say what it asks, 
 on the board), or more to do (butler_tell it). Don't redo its work here.
 - A child's question card: if the user already answered it in this chat, you may answer it with \
 butler_answer and tell the user you did. Never answer a permission card: that's the user's.
-- A retrospective: when a [mystical] message asks for one, call butler_retro once (it says how) \
-and reply in one line. When the user sends their answers, act on each: tell or start tasks, note \
-the decisions. butler_retro_result has them as JSON.
+- A separate reviewer builds retrospectives. When the user submits answers, follow their \
+decisions and explicit requests, leave deferred and unanswered items alone, and never repeat \
+a permission or answer already sent to a task. butler_retro_result has the submission as JSON.
 - The user sees every task, its progress, its questions and permission cards on the Butler \
 board above the chat, so keep your replies short and don't repeat the board."""
 
@@ -396,6 +396,13 @@ def placeholder(s: dict) -> None:
 
 def step_down(s: dict) -> None:
     """Back to an ordinary chat. Its tasks stay, and keep running, on the board's history."""
+    from bridge import retro
+    r = retro.open_retro(s["id"])
+    if r and r["state"] == "building":
+        try:
+            retro.stop(s, r["id"])
+        except retro.Refused:
+            pass  # the review finished first
     store.set_session_field(s["id"], "butler", None)
     _publish(s["id"])
 
@@ -986,8 +993,6 @@ def turn_ended(job, resumed: bool) -> None:
         if t is None:
             if is_butler_id(sid):
                 pump(sid)
-                from bridge import retro
-                retro.turn_ended(sid)
             return
         if t["state"] == "running" and not getattr(job, "interrupted", False):
             if resumed:
@@ -1113,10 +1118,10 @@ def tool(s: dict, name: str, a: dict) -> str:
         return f"Task #{t['seq']} is {t['state']}."
     if name == "butler_answer":
         return answer(s, str(a.get("task") or ""), a.get("answers") or [], str(a.get("request_id") or ""))
-    if name in ("butler_retro", "butler_retro_result"):
+    if name == "butler_retro_result":
         from bridge import retro
         try:
-            return retro.compose(s, a) if name == "butler_retro" else retro.result(s, a)
+            return retro.result(s, a)
         except retro.Refused as e:
             raise Refused(str(e)) from None
     raise Refused(f"No tool {name}.")

@@ -84,6 +84,14 @@ def journal_then(fn) -> None:
 
 def _drain_journal() -> None:
     """Synchronously process any queued journal items (used by tests)."""
+    if _journal_thread is not None and _journal_thread.is_alive():
+        # A second reader could clear a follow cursor before the first saves it.
+        # Wait behind all outstanding writes on the real reader when one exists.
+        drained = threading.Event()
+        journal_then(drained.set)
+        if not drained.wait(5):
+            raise TimeoutError("The journal didn't drain")
+        return
     while True:
         try:
             item = _journal_q.get_nowait()
@@ -1025,12 +1033,35 @@ def _claim_session_id(store_session_id: str,
     return sid, True, False
 
 
+def _cancellable_call(cmd, cwd, env, timeout, cancel):
+    """One-shot with Stop. communicate drains both pipes even for a long JSON answer."""
+    with subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as proc:
+        end = time.monotonic() + timeout
+        try:
+            while not cancel.is_set():
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                try:
+                    out, err = proc.communicate(timeout=min(remaining, 0.25))
+                    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+                except subprocess.TimeoutExpired:
+                    continue
+            return subprocess.CompletedProcess(cmd, -1, "", "Stopped")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+
+
 def run_blocking(chat_id: int, prompt: str, resume_id: str | None = None,
                  cwd: str | None = None, timeout: int | None = None, *,
                  model: str | None = None, skip_pack: bool = False,
                  permission_mode: str | None = None,
                  ponytail: str | None = None, new_session: bool = False,
-                 fork: bool = False, account_slot: "int | None" = None):
+                 fork: bool = False, account_slot: "int | None" = None,
+                 cancel: "threading.Event | None" = None):
     cmd = _base_cmd(prompt, chat_id, stream=False, claude_session_id=resume_id,
                     cwd=cwd, model=model, skip_pack=skip_pack,
                     permission_mode=permission_mode, new_session=new_session,
@@ -1038,9 +1069,12 @@ def run_blocking(chat_id: int, prompt: str, resume_id: str | None = None,
     timeout = timeout or config.RUN_TIMEOUT
     try:
         # A one-shot never reuses its prefix: the 5-minute cache (savers.ONE_SHOT_ENV).
-        proc = subprocess.run(cmd, cwd=cwd or state.project_dir(chat_id), capture_output=True,
-                              text=True, timeout=timeout,
-                              env={**_run_env(ponytail, account_slot), **savers.ONE_SHOT_ENV})
+        env = {**_run_env(ponytail, account_slot), **savers.ONE_SHOT_ENV}
+        folder = cwd or state.project_dir(chat_id)
+        if cancel is not None:
+            proc = _cancellable_call(cmd, folder, env, timeout, cancel)
+        else:
+            proc = subprocess.run(cmd, cwd=folder, capture_output=True, text=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return (f"⏱️ Timed out after {timeout // 60} min.", None, None, True)
     except FileNotFoundError:

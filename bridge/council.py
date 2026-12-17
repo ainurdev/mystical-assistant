@@ -588,17 +588,21 @@ def _ask(agent: str, acct: str) -> "dict | None":
     return {"permission_mode": mode, "must": ("permission_mode",)} if mode else None
 
 
-def seat_agent(agent: str, acct: str, prompt: str, cwd: str, timeout: float = SEAT_TIMEOUT, parse=parse_review) -> dict:
+def seat_agent(agent: str, acct: str, prompt: str, cwd: str, timeout: float = SEAT_TIMEOUT, parse=parse_review,
+               *, cancel=None, model=None) -> dict:
     try:
-        return _seat_agent(agent, acct, prompt, cwd, timeout, parse)
+        return _seat_agent(agent, acct, prompt, cwd, timeout, parse, cancel, model)
     except Exception as e:  # noqa: BLE001 - a seat never raises into the round
         return {"ok": False, "error": str(e)}
 
 
-def _seat_agent(agent: str, acct: str, prompt: str, cwd: str, timeout: float, parse=parse_review) -> dict:
+def _seat_agent(agent: str, acct: str, prompt: str, cwd: str, timeout: float, parse=parse_review,
+                cancel=None, model=None) -> dict:
     p, opts = acp_agents.preset(agent), _ask(agent, acct)
     if opts is None:
         return {"ok": False, "error": f"{p['label']} has no read-only mode yet: run TEST on it in Settings", "out": True}
+    if model:
+        opts["model"] = model
     job = types.SimpleNamespace(
         events=[], pending=[], texts=[], todos=[], awaiting=_Awaiting(), awaited=[],
         ctx_tokens=None, cost=None, result=None, error_msg=None, elapsed=None,
@@ -615,10 +619,10 @@ def _seat_agent(agent: str, acct: str, prompt: str, cwd: str, timeout: float, pa
         while not done.wait(0.1):
             for rid in [c["request_id"] for c in list(job.pending)] + list(job.awaiting):
                 drv.answer(job, rid, False)
-            if time.monotonic() >= end:
+            if time.monotonic() >= end or (cancel is not None and cancel.is_set()):
                 cut.append(1)
-                drv.cancel(job, 5)
-                return
+                if drv.cancel(job, 5) or job.conn is not None:
+                    return
     drv = providers.driver(agent)
     threading.Thread(target=watch, daemon=True).start()
     try:
@@ -629,7 +633,7 @@ def _seat_agent(agent: str, acct: str, prompt: str, cwd: str, timeout: float, pa
     finally:
         done.set()
     if cut:
-        return {"ok": False, "error": "timed out"}
+        return {"ok": False, "error": "stopped" if cancel is not None and cancel.is_set() else "timed out"}
     r = _result(job.error_msg if job.status != "done" else job.result, job.status != "done", parse)
     # The prompt never went (its mode wouldn't take hold, no login, no start): it sat out, it didn't fail a read.
     return r if r["ok"] else dict(r, out=not getattr(job.turn, "sid", None))

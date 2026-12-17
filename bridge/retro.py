@@ -1,36 +1,14 @@
-"""A Butler's Retrospective: a catch-up you answer one item at a time.
+"""A Butler's retrospective, shared by the dashboard and the Mini App.
 
-Why it exists. A Butler that runs a hundred tasks talks a lot, and what it finished, what failed
-while you were away, the questions only you can answer and the decisions only you can make scroll
-past in its chat (2026-12-17). Asking it "what did I miss?" isn't enough: its context gets compacted,
-so its memory misses things too. Spec: docs/superpowers/specs/butler-retrospective.md.
+Only real pending cards and things the user explicitly saved get a place up front.
+A task changing state says nothing about what the human owes. retro_review reads the
+journal independently, checks later replies and returns cited questions. Its worker
+never occupies the Butler's session. A guarded transition out of building prevents a
+late model answer from reopening a stopped, submitted or dismissed review.
 
-So the facts come from the bridge and the judgment from the Butler:
-  - facts(): what the DB knows since `since` — a child's open card (its question or permission),
-    a task that failed, parked or stalled, a task that went done, an answer the Butler gave in your
-    name, its replies since your last message, and items you set aside for later that are due. Each
-    makes an item at once, so the card is never empty and a fact is never lost to compaction.
-  - butler_retro (compose()): one Butler turn sharpens those items (a title that reads as news, the
-    "why it matters to you" line, the answer type, presets and the one it recommends) and adds the
-    decisions and questions buried in its own replies, each citing the turn it comes from. It may ask
-    for the source to be copied into the item (`copy`): a turn's answer with its views, frozen here,
-    so you answer in the step and never go looking.
-
-You answer on the board (ButlerBoard's Retro): every change is saved here as you make it (save()), so
-the dashboard and the Mini App edit one draft. submit() answers the children's cards straight through
-their jobs (as butler.respond does), writes the decisions to a ledger, and sends the Butler one
-message with everything, as you. Items left open come back in the next retro; Later ones come back
-when due, and show on the board meanwhile.
-
-Why not a card in the transcript (the mock had one): a turn's card scrolls away under the next reply,
-and the board above the composer is already where the Butler's "needs you" lives. The retro takes the
-board's place while it is open.
-
-Not built (shortcut:): there is no per-message read mark, so "replies you haven't read" are the
-Butler's turns after your last own message. Telegram gets one "ready" ping with a button to the Mini
-App, not one message per item. A copied turn's images stay where the chat keeps them.
-
-Stdlib only. Nothing here raises into a turn.
+Drafts save here. Submit sends a child's card directly to its job and records the
+user's decisions, then sends one message to the Butler. No review turn in that chat
+and no model between a permission and the job it belongs to.
 """
 
 import base64
@@ -39,6 +17,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import uuid
 from contextlib import closing
@@ -52,10 +31,10 @@ KINDS = ("choice", "multi", "text", "permission", "ack", "action")
 STATES = ("open", "answered", "done", "later")
 SCOPES = ("since-last", "24h", "open")
 OPEN_STATES = ("building", "ready")
-SENT_BY = "mystical:retro"   # the ask is Mystical's, so "your last message" (_replies) stays yours
+_lock = threading.Lock()
+_workers: dict[str, threading.Event] = {}
 MAX_PRESETS = 6
 MAX_ITEMS = 60
-EMBED_MAX = 20000
 REPLY_MAX = 8000
 IMAGES_MAX = 6
 
@@ -182,6 +161,7 @@ def view(b: dict, rid: str = "") -> dict:
         c["total"] += 1
         c["open"] += 0 if handled(i) else 1
     out = {k: r.get(k) for k in ("id", "seq", "since", "scope", "state", "lede", "note", "created", "updated")}
+    out["can_stop"] = r["state"] == "building"
     return {"retro": out, "items": its, "counts": counts, "handled": sum(1 for i in its if handled(i)),
             "total": len(its), "sections": [{"id": s, "word": SECTION_WORD[s]} for s in SECTIONS]}
 
@@ -195,12 +175,12 @@ def _since(b: dict, scope: str) -> "float | None":
     if scope == "open":
         return None
     with _c() as c:
-        r = c.execute("SELECT created FROM retros WHERE butler=? AND state='submitted' ORDER BY seq DESC LIMIT 1",
-                      (b["id"],)).fetchone()
-    if r:
-        return float(r["created"])
-    from bridge import butler
-    return (butler.meta(b) or {}).get("since")
+        # Old task recaps and interrupted reads never covered the conversation.
+        for r in c.execute("SELECT created, result FROM retros WHERE butler=? AND state='submitted' "
+                           "ORDER BY seq DESC", (b["id"],)):
+            if _j(r["result"], {}).get("reviewed"):
+                return float(r["created"])
+    return None
 
 
 def _strip_rec(label: str) -> str:
@@ -234,93 +214,35 @@ def _card_item(t: dict, c: dict) -> dict:
             "ref": ref, "embed": embed, "fact": f"card:{c.get('request_id')}"}
 
 
-def _replies(b: dict) -> list:
-    """The Butler's turns since your last own message (shortcut: no read marks; see the docstring)."""
-    with _c() as c:
-        rows = c.execute("SELECT id, seq, sent_by, started FROM turns WHERE session_id=? ORDER BY seq DESC LIMIT 200",
-                         (b["id"],)).fetchall()
-    out = []
-    for r in rows:
-        if not r["sent_by"]:
-            break
-        out.append(dict(r))
-    return list(reversed(out))
+def _cards(b: dict) -> list:
+    """Only real waiting jobs. Reading plans for 130 tasks could make a node request time out."""
+    from bridge import butler
+    return [_card_item(t, card) for t in butler.tasks(b["id"])
+            for card in butler._cards(t, butler._job_of(t))]  # noqa: SLF001
 
 
-def _result(session_id: str, turn_id: str) -> str:
-    with _c() as c:
-        r = c.execute("SELECT payload FROM events WHERE session_id=? AND turn_id=? AND type='result' "
-                      "ORDER BY seq DESC LIMIT 1", (session_id, turn_id)).fetchone()
-    return str(_j(r["payload"], {}).get("result") or "") if r else ""
-
-
-def _first_line(text: str, n: int = 140) -> str:
-    for ln in (text or "").splitlines():
-        ln = ln.strip().lstrip("#>*- ").strip()
-        if ln:
-            return ln[:n]
-    return ""
-
-
-def facts(b: dict, since: "float | None", scope: str = "since-last") -> list:
-    """What the DB knows: one item dict (no id yet) per thing to catch up on."""
-    from bridge import butler, runner
-    out: list = []
-    status = runner.bridge_status(b["chat_id"]) if b.get("chat_id") is not None else {}
-    changed = (lambda t: True) if since is None else (lambda t: (t.get("updated") or 0) >= since)
-    for t in butler.tasks(b["id"]):
-        try:
-            r = butler.view_task(t, status, git=False)
-        except Exception as e:  # noqa: BLE001 — one task that can't be read leaves the rest
-            print(f"[retro] task {t['id']}: {e!r}", file=sys.stderr)
-            continue
-        for card in r.get("cards") or []:
-            out.append(_card_item(t, card))
-        ref = {"task": t["id"], "seq": t["seq"], "session": t.get("session")}
-        note = (t.get("note") or "").strip()
-        if not changed(t):
-            continue
-        if r.get("live") in ("parked", "stalled") and not r.get("cards"):
-            word = "sat on the usage limit" if r["live"] == "parked" else "stopped moving"
-            out.append({"section": "miss", "kind": "ack", "title": f"#{t['seq']} {word}", "body": t["title"],
-                        "ref": ref, "fact": f"task:{t['id']}:{r['live']}"})
-        elif t["state"] == "failed":
-            out.append({"section": "miss", "kind": "ack", "title": f"#{t['seq']} failed: {t['title']}",
-                        "body": note, "ref": ref, "fact": f"task:{t['id']}:failed"})
-        elif t["state"] == "done" and scope != "open":
-            out.append({"section": "done", "kind": "ack", "title": t["title"], "body": note, "ref": ref,
-                        "fact": f"task:{t['id']}:done"})
-        if note.startswith("The Butler answered its question"):
-            out.append({"section": "miss", "kind": "ack", "title": f"The Butler answered #{t['seq']}'s question for you",
-                        "body": note, "ref": ref, "fact": f"answered:{t['id']}"})
-    reps = _replies(b)
-    if reps and scope != "open":
-        lines = [f"- {_first_line(_result(b['id'], x['id']))}" for x in reps[-8:]]
-        out.append({"section": "miss", "kind": "ack",
-                    "title": f"{len(reps)} {'reply' if len(reps) == 1 else 'replies'} since your last message",
-                    "body": "\n".join(x for x in lines if x.strip() != "-"), "ref": {"turns": [x["id"] for x in reps]},
-                    "fact": f"replies:{reps[-1]['id']}"})
-    return out
-
-
-def _carried(b: dict) -> list:
-    """Items from earlier retros that come back: set for later and due (or "next retro"), and those you
-    left untouched in the last one."""
-    now = time.time()
-    with _c() as c:
-        rows = c.execute("SELECT i.* FROM retro_items i JOIN retros r ON r.id=i.retro WHERE r.butler=? AND "
-                         "r.state IN ('submitted','dismissed') AND i.state IN ('later','open')",
-                         (b["id"],)).fetchall()
-    out = []
-    for x in (_item_row(r) for r in rows):
-        if x["state"] == "later" and not _due(x, now):
-            continue
-        if x["ref"].get("request_id") and x["section"] == "wait":
-            continue                                   # a card is read fresh from its job, or it's gone
-        keep = {k: x[k] for k in ("kind", "title", "body", "why", "ref", "presets", "embed", "reply", "images")}
-        out.append({**keep, "section": "back" if x["state"] == "later" else x["section"], "carried": x["id"],
-                    "fact": x.get("fact") or f"item:{x['id']}"})
-    return out
+def _prior(c, bid: str, now: float) -> tuple:
+    """Honor snoozes and drafts, recheck skipped questions, never import old automatic recaps."""
+    back, pending, blocked = [], [], []
+    rows = c.execute("SELECT i.*, r.state AS parent_state FROM retro_items i JOIN retros r ON r.id=i.retro "
+                     "WHERE r.butler=? AND r.state IN ('submitted','dismissed') AND i.state!='carried' "
+                     "ORDER BY r.seq DESC, i.ord", (bid,))
+    for row in rows:
+        i = _item_row(row)
+        state = i["state"]
+        if state == "later" and _due(i, now) and not i["ref"].get("request_id"):
+            if i["section"] == "dec":
+                i["ref"]["decision"] = True
+            back.append(dict(i, section="back"))
+        elif state == "open" and not i["ref"].get("request_id"):
+            if i["reply"] or i["images"] or i["section"] == "back":
+                back.append(i)
+            elif i["kind"] != "ack" and i["section"] in ("dec", "q"):
+                pending.append(dict(i, context=i["body"] or i["why"]))
+        elif state == "later" or (i["parent_state"] == "submitted" and state in ("done", "answered")):
+            if i["kind"] != "ack" or i["reply"]:
+                blocked.append(dict(i, context=f"{state} {i.get('decision') or _answer_of(i)}"))
+    return back, pending, blocked
 
 
 # ------- making one -------------------------------------------------------------------------
@@ -347,103 +269,111 @@ def _sort_key(it: dict) -> int:
 
 
 def start(b: dict, scope: str = "since-last") -> dict:
-    """POST butler/retro/start: the facts now, the Butler's view in one turn. One open retro at a time."""
+    """One review per Butler, even if the phone and dashboard both press Start."""
     if scope not in SCOPES:
         raise Refused(f"scope: one of {', '.join(SCOPES)}.")
-    have = open_retro(b["id"])
-    if have:
-        return view(b, have["id"])
-    since = _since(b, scope)
-    fresh = facts(b, since, scope)
-    seen = {f.get("fact") for f in fresh}
-    back = [x for x in _carried(b) if x.get("fact") not in seen]
-    found = sorted(back + fresh, key=_sort_key)[:MAX_ITEMS]
-    now = time.time()
-    rid = _id()
-    with _c() as c:
-        seq = (c.execute("SELECT COALESCE(MAX(seq), 0) FROM retros WHERE butler=?", (b["id"],)).fetchone()[0] or 0) + 1
-        c.execute("INSERT INTO retros (id, butler, seq, since, scope, state, lede, note, created, updated) "
-                  "VALUES (?,?,?,?,?,?,?,?,?,?)",
-                  (rid, b["id"], seq, since, scope, "building" if found else "ready", "",
-                   "" if found else "nothing", now, now))
+    since, cards = _since(b, scope), _cards(b)
+    rid, cancel = _id(), threading.Event()
+    with _lock, _c() as c:
+        c.execute("BEGIN IMMEDIATE")
+        last = c.execute("SELECT * FROM retros WHERE butler=? ORDER BY seq DESC LIMIT 1", (b["id"],)).fetchone()
+        if last and last["state"] in OPEN_STATES:
+            c.rollback()
+            return view(b, last["id"])
+        now = time.time()
+        seq = last["seq"] + 1 if last else 1
+        back, pending, blocked = _prior(c, b["id"], now)
+        found = sorted((cards + back)[:MAX_ITEMS], key=_sort_key)
+        c.execute("INSERT INTO retros (id, butler, seq, since, scope, state, note, created, updated) "
+                  "VALUES (?,?,?,?,?,'building',?,?,?)",
+                  (rid, b["id"], seq, since, scope, "Gathering conversations…", now, now))
         for k, it in enumerate(found):
             _insert(c, rid, k, it, "fact")
-        carried = [x["carried"] for x in back if x.get("carried")]
-        if carried:
-            c.execute(f"UPDATE retro_items SET state='carried', updated=? WHERE id IN ({','.join('?' * len(carried))})",
-                      (now, *carried))
-    if found:
-        _ask_butler(b, rid, seq, since)
+            if it.get("id"):
+                c.execute("UPDATE retro_items SET state='carried', updated=? WHERE id=?", (now, it["id"]))
+            blocked.append(dict(it, context="Already on this card", updated=now))
+        c.commit()
+        _workers[rid] = cancel
+    try:
+        threading.Thread(target=_build, args=(b, rid, pending, blocked, cancel),
+                         daemon=True, name=f"retro-{rid}").start()
+    except RuntimeError:
+        _finish(b, rid, [], "Couldn't start the reviewer. Please retry.")
+        with _lock:
+            _workers.pop(rid, None)
     _publish(b["id"])
     return view(b, rid)
 
 
-def _when(ts: "float | None") -> str:
-    if not ts:
-        return "the start"
-    return time.strftime("%a %d %b %H:%M", time.localtime(ts))
+def _build(b, rid, pending, blocked, cancel):
+    from bridge import retro_review
 
+    def progress(note):
+        if cancel.is_set():
+            raise retro_review.Failed("Review stopped.")
+        with _c() as c:
+            c.execute("UPDATE retros SET note=?, updated=? WHERE id=? AND state='building'", (note, time.time(), rid))
 
-def _prompt(b: dict, rid: str, seq: int, since: "float | None") -> str:
-    its = items(rid)
-    facts_txt = "\n".join(f"- {i['id']} [{i['section']}] {i['title']}" + (f" — {_first_line(i['body'], 200)}" if i["body"] else "")
-                          for i in its)
-    with _c() as c:
-        rows = c.execute("SELECT id, started FROM turns WHERE session_id=? AND started>=? ORDER BY seq DESC LIMIT 40",
-                         (b["id"], since or 0)).fetchall()
-    turns = "\n".join(f"- {r['id']}: {_first_line(_result(b['id'], r['id']), 120)}" for r in reversed(rows)) or "(none)"
-    return (f"[mystical] The user asked for a retrospective (retro {rid}, #{seq}): a catch-up since {_when(since)}. "
-            "The bridge already read these facts from its DB; each is an item on the card the user is looking at:\n\n"
-            f"{facts_txt}\n\nYour replies in this chat since then (turn id: first line):\n{turns}\n\n"
-            f"Call butler_retro once, with retro \"{rid}\":\n"
-            "- lede: two or three sentences on what matters most, for the user, in plain words.\n"
-            "- items: for each fact worth sharpening, {fact: <its id>, title (one line that reads as news), why "
-            "(one line: why it matters to the user), kind, presets, copy}. Leave a fact out and it stays as it is.\n"
-            "- Then add what no fact covers: decisions only the user can make (section dec) and questions you asked "
-            "them that are still open (section q), from your replies above. Each needs ref {turn: <turn id>} or "
-            "ref {task: \"#N\"}.\n"
-            "- kind is how the user answers: choice (one preset), multi (several), text (no sensible presets: they "
-            "type it), action (they do something: Done), ack (just so they know). Give 2-4 presets with a "
-            "description each and mark the one you recommend; it is shown first.\n"
-            "- copy: \"turn\" copies that turn's answer (its text, tables, images and views) into the item, so the "
-            "user answers it there and never goes looking. Use it whenever the item needs the source to be "
-            "answered. A card (section wait) carries its card already.\n"
-            "Then reply in one line. Don't repeat the items in your reply: the user reads them on the card.")
-
-
-def _ask_butler(b: dict, rid: str, seq: int, since: "float | None") -> None:
     try:
-        from bridge import queue_manager
-        text = f"↺ Retrospective requested · since {_when(since)}"
-        queue_manager.enqueue(b["id"], text=text, prompt=_prompt(b, rid, seq, since), images=[], model=None,
-                              effort=None, permission_mode=None, width=None, sel=[], surface="retro",
-                              chat_id=b["chat_id"], project=b.get("cwd") or b.get("project") or "",
-                              sent_by=SENT_BY, sent_why=f"retro {rid}")
-    except Exception as e:  # noqa: BLE001 — the facts stand alone
-        print(f"[retro] ask {rid}: {e!r}", file=sys.stderr)
-        _ready(rid, "The Butler couldn't be asked; these are the facts.")
+        r = get_retro(rid)
+        if not r or r["state"] != "building" or cancel.is_set():
+            return
+        limit = MAX_ITEMS - len(items(rid))
+        news = retro_review.review(b, r, pending, blocked, cancel, progress, limit) if limit else []
+        if not cancel.is_set():
+            _finish(b, rid, news, "" if limit else "This card is full. Review again after handling these items.",
+                    pending if limit else [])
+    except retro_review.Failed as e:
+        _finish(b, rid, [], str(e))
+    except Exception as e:  # noqa: BLE001 — no private prompt in the log
+        print(f"[retro] review {rid}: {type(e).__name__}", file=sys.stderr)
+        _finish(b, rid, [], "The review was interrupted. Please retry.")
+    finally:
+        with _lock:
+            _workers.pop(rid, None)
 
 
-def _ready(rid: str, note: str = "") -> None:
+def _finish(b: dict, rid: str, news: list, note: str, pending=()) -> bool:
+    """Claim the result before inserting anything. Never alter an item someone is editing."""
     with _c() as c:
-        c.execute("UPDATE retros SET state='ready', note=CASE WHEN ?='' THEN note ELSE ? END, updated=? "
-                  "WHERE id=? AND state='building'", (note, note, time.time(), rid))
+        c.execute("BEGIN IMMEDIATE")
+        if not c.execute("UPDATE retros SET state='ready', note=?, updated=? "
+                         "WHERE id=? AND butler=? AND state='building'", (note, time.time(), rid, b["id"])).rowcount:
+            return False
+        for i in pending:
+            c.execute("UPDATE retro_items SET state='carried' WHERE id=? AND state='open'", (i["id"],))
+        base = c.execute("SELECT count(*) FROM retro_items WHERE retro=?", (rid,)).fetchone()[0]
+        for k, item in enumerate(sorted(news, key=_sort_key)):
+            _insert(c, rid, base + k, item, "review")
+        c.commit()
+    _publish(b["id"])
+    if not note:
+        _ping(b["id"], rid)
+    return True
 
 
-def turn_ended(butler_id: str) -> None:
-    """The Butler's turn ended: a retro it didn't compose is ready with the facts alone."""
-    try:
-        r = open_retro(butler_id)
-        last = store.last_turn(butler_id) or {}
-        if r and r["state"] == "building" and r["id"] in str(last.get("sent_why") or "") + str(last.get("prompt") or ""):
-            _ready(r["id"], "The Butler didn't add its view; these are the facts.")
-            _publish(butler_id)
-            _ping(butler_id, r["id"])
-    except Exception as e:  # noqa: BLE001
-        print(f"[retro] turn_ended: {e!r}", file=sys.stderr)
+def _cancel(rid):
+    with _lock:
+        event = _workers.get(rid)
+        if event:
+            event.set()
 
 
-# ------- the Butler's view -----------------------------------------------------------------
+def stop(b: dict, rid: str) -> dict:
+    if not _finish(b, rid, [], "Review stopped. Your saved items are still here."):
+        raise Refused("This review is no longer running.")
+    _cancel(rid)
+    return view(b, rid)
+
+
+def recover() -> None:
+    """A bridge restart killed the reader. Keep its saved cards, never spend again at boot."""
+    with _lock, _c() as c:
+        for row in c.execute("SELECT id FROM retros WHERE state='building'").fetchall():
+            if row["id"] not in _workers:
+                c.execute("UPDATE retros SET state='ready', note=?, updated=? WHERE id=? AND state='building'",
+                          ("The bridge restarted during review. Please retry.", time.time(), row["id"]))
+
 
 def _presets(raw, recommended: str = "") -> list:
     if not isinstance(raw, list):
@@ -461,126 +391,6 @@ def _presets(raw, recommended: str = "") -> list:
     for p in out:              # one recommendation at most
         p["recommended"], seen = p["recommended"] and not seen, seen or p["recommended"]
     return _order(out)
-
-
-def _copy_turn(session_id: str, turn_id: str, label: str) -> "dict | None":
-    md = _result(session_id, turn_id)
-    views = [e["ev"] for e in store.data_events(session_id) if e["turn"] == turn_id][:6]
-    if not md and not views:
-        return None
-    return {"from": label, "md": md[:EMBED_MAX], "views": views, "session": session_id, "turn": turn_id}
-
-
-def _turn_in(session_id: str, turn_id: str) -> bool:
-    with _c() as c:
-        return c.execute("SELECT 1 FROM turns WHERE id=? AND session_id=?", (turn_id, session_id)).fetchone() is not None
-
-
-def _ref(b: dict, raw) -> dict:
-    """A Butler item's source, checked: a task on this board, or a turn in this chat."""
-    from bridge import butler
-    raw = raw if isinstance(raw, dict) else {}
-    out: dict = {}
-    if raw.get("task"):
-        try:
-            t = butler.find(b["id"], str(raw["task"]))
-        except butler.Refused as e:
-            raise Refused(str(e)) from None
-        out.update(task=t["id"], seq=t["seq"], session=t.get("session"))
-    if raw.get("turn"):
-        tid = str(raw["turn"])
-        sess = out.get("session") if out.get("session") and _turn_in(out["session"], tid) else b["id"]
-        if not _turn_in(sess, tid):
-            raise Refused(f"No turn {tid} in this chat. Cite one from the list you were given.")
-        out.update(turn=tid, turn_session=sess)
-    return out
-
-
-def compose(b: dict, a: dict) -> str:
-    """butler_retro: the Butler's view, merged into the open retro."""
-    rid = str(a.get("retro") or "")
-    r = get_retro(rid) if rid else open_retro(b["id"])
-    if not r or r["butler"] != b["id"]:
-        raise Refused("No such retro here. The [mystical] message names it.")
-    if r["state"] not in OPEN_STATES:
-        raise Refused(f"Retro #{r['seq']} is {r['state']} already.")
-    rows = a.get("items") or []
-    if not isinstance(rows, list):
-        raise Refused("items: a list.")
-    have = {i["id"]: i for i in items(r["id"])}
-    by_fact = {i.get("fact"): i for i in have.values() if i.get("fact")}
-    news, edits = [], []
-    for n, x in enumerate(rows, 1):
-        if not isinstance(x, dict):
-            raise Refused(f"Item {n}: an object.")
-        fact = str(x.get("fact") or "")
-        target = have.get(fact) or by_fact.get(fact) if fact else None
-        if fact and not target:
-            raise Refused(f"Item {n}: no fact {fact} on this retro.")
-        sec = str(x.get("section") or (target or {}).get("section") or "")
-        if sec not in SECTIONS:
-            raise Refused(f"Item {n}: section is one of {', '.join(SECTIONS)}.")
-        kind = str(x.get("kind") or (target or {}).get("kind") or "ack")
-        if kind not in KINDS:
-            raise Refused(f"Item {n}: kind is one of {', '.join(KINDS)}.")
-        if target and target["ref"].get("request_id"):
-            kind, sec = target["kind"], target["section"]          # a card answers as the card does
-        ref = dict((target or {}).get("ref") or {})
-        if x.get("ref"):
-            ref.update(_ref(b, x["ref"]))
-        if not target and sec in ("dec", "q") and not (ref.get("turn") or ref.get("task")):
-            raise Refused(f"Item {n}: a decision or question needs ref {{turn}} or {{task}}.")
-        title = str(x.get("title") or (target or {}).get("title") or "").strip()
-        if not title:
-            raise Refused(f"Item {n}: a title.")
-        presets = (target or {}).get("presets") or []
-        if "presets" in x and not (target and target["ref"].get("request_id")):
-            presets = _presets(x.get("presets"), str(x.get("recommended") or ""))
-        elif x.get("recommended") and presets:
-            presets = _order([{**p, "recommended": _strip_rec(p["label"]) == _strip_rec(str(x["recommended"]))}
-                              for p in presets])
-        if kind in ("choice", "multi") and not presets:
-            kind = "text"
-        embed = (target or {}).get("embed")
-        if x.get("copy") == "turn":
-            tid, sess = ref.get("turn"), ref.get("turn_session") or ref.get("session") or b["id"]
-            if not tid and ref.get("session"):
-                last = store.last_turn(ref["session"]) or {}
-                tid, sess = last.get("id"), ref["session"]
-            got = _copy_turn(sess, tid, f"#{ref['seq']} · its answer" if ref.get("seq") and sess != b["id"]
-                             else "the Butler's reply") if tid else None
-            if not got:
-                raise Refused(f"Item {n}: that turn has nothing to copy.")
-            embed = got
-        it = {"section": sec, "kind": kind, "title": title[:300],
-              "body": str(x.get("body") if x.get("body") is not None else (target or {}).get("body") or "")[:4000],
-              "why": str(x.get("why") or (target or {}).get("why") or "")[:500], "ref": ref, "presets": presets,
-              "embed": embed}
-        (edits if target else news).append((target, it))
-    if len(have) + len(news) > MAX_ITEMS:
-        raise Refused(f"At most {MAX_ITEMS} items: fold the small ones.")
-    now = time.time()
-    with _c() as c:
-        for target, it in edits:
-            c.execute("UPDATE retro_items SET section=?, kind=?, title=?, body=?, why=?, ref=?, presets=?, embed=?, "
-                      "updated=? WHERE id=?",
-                      (it["section"], it["kind"], it["title"], it["body"], it["why"], json.dumps(it["ref"]),
-                       json.dumps(it["presets"]), json.dumps(it["embed"]) if it["embed"] else None, now, target["id"]))
-        base = len(have)
-        for k, (_, it) in enumerate(news):
-            _insert(c, r["id"], base + k, it, "butler")
-        # The sections' order, then the Butler's own order inside each.
-        mine = {t["id"]: n for n, (t, _) in enumerate(edits)}
-        all_ = [_item_row(x) for x in c.execute("SELECT * FROM retro_items WHERE retro=?", (r["id"],))]
-        all_.sort(key=lambda i: (_sort_key(i), mine.get(i["id"], 1000 + i["ord"])))
-        for k, i in enumerate(all_):
-            c.execute("UPDATE retro_items SET ord=? WHERE id=?", (k, i["id"]))
-        c.execute("UPDATE retros SET state='ready', lede=?, note='', updated=? WHERE id=?",
-                  (str(a.get("lede") or r.get("lede") or "")[:1200], now, r["id"]))
-    _publish(b["id"])
-    _ping(b["id"], r["id"])
-    return (f"Retro #{r['seq']} is ready on the user's board: {len(have) + len(news)} items "
-            f"({len(edits)} sharpened, {len(news)} added). Reply in one line.")
 
 
 # ------- your answers -------------------------------------------------------------------------
@@ -700,6 +510,11 @@ def _to_card(it: dict) -> str:
     return "answered" if ok else "its card was answered before you sent this"
 
 
+def _decision(i: dict) -> bool:
+    """A choice still goes to the ledger if it came back under Later."""
+    return i["state"] == "answered" and (i["section"] == "dec" or bool(i["ref"].get("decision")))
+
+
 def _text(r: dict, its: list, card_said: dict) -> str:
     n, h = len(its), sum(1 for i in its if handled(i))
     lines = [f"↺ Retro #{r['seq']} · my answers · {h} of {n} handled (retro {r['id']}; butler_retro_result has it as JSON)"]
@@ -707,16 +522,17 @@ def _text(r: dict, its: list, card_said: dict) -> str:
     def lab(i: dict) -> str:
         return f"#{i['ref']['seq']} {i['title']}" if i["ref"].get("seq") else i["title"]
 
+    def answered(i: dict) -> bool:
+        return i["state"] == "answered" and bool(i["picks"] or i["none"] or i["kind"] in ("text", "action"))
+
     def group(title: str, rows: list) -> None:
         if rows:
             lines.append("")
             lines.append(title)
             lines.extend(rows)
-    group("DECISIONS (recorded)", [f"- {lab(i)} → {i.get('decision') or _answer_of(i)}" for i in its
-                                   if i["section"] == "dec" and i["state"] == "answered"])
+    group("DECISIONS (recorded)", [f"- {lab(i)} → {i.get('decision') or _answer_of(i)}" for i in its if _decision(i)])
     group("ANSWERS", [f"- {lab(i)} → {_answer_of(i)}" + (f" [{card_said[i['id']]}]" if i["id"] in card_said else "")
-                      for i in its if i["section"] != "dec" and i["state"] == "answered" and (i["picks"] or i["none"]
-                                                                                          or i["kind"] == "text")])
+                      for i in its if answered(i) and not _decision(i)])
     group("DONE", [f"- {lab(i)}" for i in its if i["state"] == "done" and i["kind"] == "action"])
     seen = [i for i in its if i["state"] == "done" and i["kind"] != "action"]
     if seen:
@@ -724,11 +540,10 @@ def _text(r: dict, its: list, card_said: dict) -> str:
     group("LATER", [f"- {lab(i)} → back {_later_word(i.get('later_until'))}" for i in its if i["state"] == "later"])
     group("REPLIES", [f"- {lab(i)}:\n  " + i["reply"].strip().replace("\n", "\n  ")
                       + (f"\n  [{len(i['images'])} image(s) attached]" if i["images"] else "")
-                      for i in its if i["reply"].strip() and not (i["state"] == "answered" and (i["picks"] or i["none"]
-                                                                                              or i["kind"] == "text"))])
+                      for i in its if i["reply"].strip() and not answered(i)])
     left = [i for i in its if not handled(i)]
     if left:
-        lines += ["", f"LEFT OPEN ({len(left)}, they come back next retro): " + "; ".join(lab(i) for i in left)]
+        lines += ["", f"LEFT OPEN ({len(left)}, review again next time): " + "; ".join(lab(i) for i in left)]
     return "\n".join(lines)
 
 
@@ -749,9 +564,12 @@ def submit(b: dict) -> dict:
     its = items(r["id"])
     if not any(handled(i) or i["reply"].strip() for i in its):
         raise Refused("Nothing to send yet: answer, mark or set aside at least one item.")
+    if r["state"] == "building":
+        stop(b, r["id"])
     card_said = {i["id"]: _to_card(i) for i in its if i["ref"].get("request_id") and i["state"] == "answered"}
     now = time.time()
-    payload = {"retro": r["id"], "seq": r["seq"], "items": []}
+    payload = {"retro": r["id"], "seq": r["seq"], "items": [],
+               "reviewed": r["state"] == "ready" and not r["note"]}
     for i in its:
         o = {"item": i["id"], "section": i["section"], "kind": i["kind"], "title": i["title"], "ref": i["ref"],
              "state": i["state"]}
@@ -767,7 +585,7 @@ def submit(b: dict) -> dict:
             o["later"] = i["later_until"]
         if i["id"] in card_said:
             o["card"] = card_said[i["id"]]
-        if i["section"] == "dec" and i["state"] == "answered":
+        if _decision(i):
             o["decision"] = i.get("decision") or _answer_of(i)
         payload["items"].append(o)
     text = _text(r, its, card_said)
@@ -798,6 +616,7 @@ def dismiss(b: dict) -> dict:
         raise Refused("No open retro.")
     with _c() as c:
         c.execute("UPDATE retros SET state='dismissed', updated=? WHERE id=?", (time.time(), r["id"]))
+    _cancel(r["id"])
     _publish(b["id"])
     return {"ok": True}
 
@@ -881,10 +700,12 @@ def upload_owner(name: str) -> str:
 
 
 def post(what: str, body: dict, b: dict) -> "tuple[dict, int]":
-    """POST butler/retro/<start|item|submit|dismiss>, from butler.post."""
+    """POST butler/retro/<start|stop|item|submit|dismiss>, from butler.post."""
     try:
         if what == "start":
             return start(b, str(body.get("scope") or "since-last")), 200
+        if what == "stop":
+            return stop(b, str(body.get("retro") or "")), 200
         if what == "item":
             return save(b, body), 200
         if what == "submit":

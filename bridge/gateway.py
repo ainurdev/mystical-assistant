@@ -302,29 +302,9 @@ BUTLER_ANSWER = _t("butler_answer", "Answer a task's open question card for the 
                         "labels": {"type": "array", "items": {"type": "string"}, "description": "The options picked."},
                         "notes": {"type": "string", "description": "Free text, when no option fits."}}}}},
                    ["task", "answers"])
-_PRESET = {"type": "object", "properties": {"label": {"type": "string"}, "description": {"type": "string"},
-                                           "recommended": {"type": "boolean", "description": "The one you recommend; shown first."}},
-           "required": ["label"]}
-BUTLER_RETRO = _t("butler_retro", "Compose a retrospective the user asked for: the [mystical] message lists the facts "
-                  "(each an item on their card) and your replies since. Sharpen the items, add the decisions and open "
-                  "questions buried in your replies, and copy a source in where the user needs it to answer. Once.",
-                  {"retro": {"type": "string", "description": "The retro's id, from the message."},
-                   "lede": {"type": "string", "description": "Two or three sentences: what matters most."},
-                   "items": {"type": "array", "items": {"type": "object", "properties": {
-                       "fact": {"type": "string", "description": "The item id it sharpens; leave out for a new item."},
-                       "section": {"type": "string", "enum": ["back", "wait", "dec", "q", "miss", "done"]},
-                       "kind": {"type": "string", "enum": ["choice", "multi", "text", "permission", "ack", "action"],
-                                "description": "How the user answers: choice/multi from presets, text they type, "
-                                               "action (they do it), ack (just so they know)."},
-                       "title": {"type": "string"}, "why": {"type": "string"}, "body": {"type": "string"},
-                       "presets": {"type": "array", "items": _PRESET},
-                       "ref": {"type": "object", "properties": {"turn": {"type": "string"}, "task": {"type": "string"}}},
-                       "copy": {"type": "string", "enum": ["turn"],
-                                "description": "Copy the ref's turn (text, tables, images, views) into the item."}}}}},
-                  ["retro", "items"])
 BUTLER_RETRO_RESULT = _t("butler_retro_result", "What the user answered in a retrospective, as JSON (the latest "
                          "submitted one, or the one named).", {"retro": {"type": "string"}})
-BUTLER_TOOLS = [BUTLER_START, BUTLER_TELL, BUTLER_STATUS, BUTLER_TASK, BUTLER_ANSWER, BUTLER_RETRO, BUTLER_RETRO_RESULT]
+BUTLER_TOOLS = [BUTLER_START, BUTLER_TELL, BUTLER_STATUS, BUTLER_TASK, BUTLER_ANSWER, BUTLER_RETRO_RESULT]
 FIND = _t("find_tools", "Find more tools: Mystical's rarer ones (reports, chat search, waiting, pinging the user, "
           "secrets) and MCP servers shared with you. Empty query lists servers.",
           {"query": {"type": "string"}, "server": {"type": "string"}})

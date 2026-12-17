@@ -38,6 +38,8 @@ def recover(*, run=None, notify=None) -> int:
     run = run or runner.start_streaming_job
     notify = notify or telegram.send
 
+    from bridge import retro
+    retro.recover()
     orphaned = store.claim_orphaned_turns()          # also flips them to 'error'
     # A turn another machine ran for a chat here kept running there through this
     # restart: follow it again (bridge/node_run.py reattach). Nothing runs here, so

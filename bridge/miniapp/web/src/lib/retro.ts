@@ -13,13 +13,13 @@ export interface RetroEmbed {
 }
 export interface RetroItem {
   id: string; retro: string; ord: number; section: RetroSection; kind: RetroKind; title: string; body: string; why: string;
-  ref: { task?: string; seq?: number; session?: string | null; request_id?: string; turn?: string };
-  presets: RetroPreset[]; embed: RetroEmbed | null; source: "fact" | "butler"; state: RetroItemState;
+  ref: { task?: string; seq?: number; session?: string | null; request_id?: string; improvement?: boolean; promised?: boolean; turn?: string };
+  presets: RetroPreset[]; embed: RetroEmbed | null; source: "fact" | "butler" | "review"; state: RetroItemState;
   picks: number[]; none: boolean; reply: string; images: string[]; later_until: string | null; decision: string | null; updated: number;
 }
 export interface RetroView {
   retro: { id: string; seq: number; since: number | null; scope: string; state: "building" | "ready" | "submitted" | "dismissed";
-    lede: string; note: string; created: number; updated: number } | null;
+    can_stop?: boolean; lede: string; note: string; created: number; updated: number } | null;
   items: RetroItem[]; handled?: number; total?: number;
 }
 export interface RetroSummary { id?: string; seq?: number; state?: "building" | "ready"; total?: number; handled?: number;
@@ -76,7 +76,7 @@ export function pick(it: Pick<RetroItem, "kind" | "picks">, k: number): number[]
 /** What the item's state is once you picked, typed or chose "none": answered when there is an answer. */
 export function stateAfter(it: Pick<RetroItem, "kind" | "picks" | "none" | "reply" | "state">): RetroItem["state"] {
   if (it.state === "later" || it.state === "done") return it.state;
-  const said = it.picks.length > 0 || (it.none && it.reply.trim() !== "") || (it.kind === "text" && it.reply.trim() !== "");
+  const said = it.picks.length > 0 || (it.none && it.reply.trim() !== "") || ((it.kind === "text" || it.kind === "action") && it.reply.trim() !== "");
   return said ? "answered" : "open";
 }
 

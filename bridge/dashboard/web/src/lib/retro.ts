@@ -52,7 +52,7 @@ export function pick(it: Pick<RetroItem, "kind" | "picks">, k: number): number[]
 /** What the item's state is once you picked, typed or chose "none": answered when there is an answer. */
 export function stateAfter(it: Pick<RetroItem, "kind" | "picks" | "none" | "reply" | "state">): RetroItem["state"] {
   if (it.state === "later" || it.state === "done") return it.state;
-  const said = it.picks.length > 0 || (it.none && it.reply.trim() !== "") || (it.kind === "text" && it.reply.trim() !== "");
+  const said = it.picks.length > 0 || (it.none && it.reply.trim() !== "") || ((it.kind === "text" || it.kind === "action") && it.reply.trim() !== "");
   return said ? "answered" : "open";
 }
 

@@ -4,12 +4,13 @@ the Butler; that machine is faked here by its real routes (node_peer's allow-lis
 the Butler `b`, so start, save, submit and dismiss run end to end. An older machine says so by name."""
 import base64
 import json
+import threading
 
 import pytest
 
-from bridge import butler, multi_api, node_peer, retro, store
+from bridge import butler, multi_api, node_peer, retro, retro_review, store
 from tests.test_butler import CHAT, b  # noqa: F401 — fixtures
-from tests.test_retro import _card_world, _no_retros_left  # noqa: F401 — fixtures
+from tests.test_retro import _card_world, _no_retros_left, _ready  # noqa: F401 — fixtures
 from tests.test_spinoffs import runs, world  # noqa: F401 — fixtures
 
 
@@ -67,9 +68,9 @@ def test_a_retro_on_a_node_butler_starts_saves_submits_and_dismisses_there(b, hu
     assert code == 200 and "retro_off" not in board, "a machine with Retro: Start is open"
     v, code = multi_api.post("butler/retro/start", {"session_id": sid, "scope": "since-last"}, CHAT)
     assert code == 200, v
-    assert v["retro"]["state"] == "building", "the facts are read there, from its DB"
-    asks = [x for x in b.sent if x.get("sent_by") == retro.SENT_BY]
-    assert len(asks) == 1 and asks[0]["sid"] == b.s["id"], "the Butler's turn is asked for there"
+    _ready(b)
+    v, code = multi_api.get("butler/retro", {"session": [sid]}, CHAT)
+    assert code == 200 and not b.sent and v["items"][1]["ref"]["turn_session"] == b.s["id"]
     assert all(c[2] is None or c[2]["session_id"] == b.s["id"] for c in node.calls), "its id there, not ours"
     # The board here shows its progress, read from there.
     board, _ = multi_api.get("butler", {"session": [sid]}, CHAT)
@@ -83,7 +84,7 @@ def test_a_retro_on_a_node_butler_starts_saves_submits_and_dismisses_there(b, hu
     assert retro.upload_owner(got["images"][0].split(":", 2)[2].split("/")[-2]) == b.s["id"]
     got, code = multi_api.get("butler/retro", {"session": [sid]}, CHAT)
     assert code == 200 and got["handled"] == 1 and got["items"][0]["images"][0].startswith("node:arda:")
-    got, code = multi_api.post("butler/retro/item", {"session_id": sid, "item": items["done"]["id"],
+    got, code = multi_api.post("butler/retro/item", {"session_id": sid, "item": items["dec"]["id"],
                                                      "later_until": "next"}, CHAT)
     assert code == 200 and got["state"] == "later"
     got, code = multi_api.post("butler/retro/submit", {"session_id": sid}, CHAT)
@@ -95,6 +96,25 @@ def test_a_retro_on_a_node_butler_starts_saves_submits_and_dismisses_there(b, hu
     assert code == 200 and any(i["section"] == "back" for i in v["items"])
     got, code = multi_api.post("butler/retro/dismiss", {"session_id": sid}, CHAT)
     assert code == 200 and retro.latest(b.s["id"])["state"] == "dismissed"
+
+
+def test_stop_reaches_the_worker_on_the_node(b, hub, monkeypatch):
+    sid, node = hub
+    _card_world(b, monkeypatch)
+    entered, stopped = threading.Event(), threading.Event()
+
+    def hold(b, r, pending, blocked, cancel, progress, limit):
+        entered.set()
+        if cancel.wait(3):
+            stopped.set()
+        return []
+
+    monkeypatch.setattr(retro_review, "review", hold)
+    v, code = multi_api.post("butler/retro/start", {"session_id": sid}, CHAT)
+    assert code == 200 and v["retro"]["can_stop"] and entered.wait(2)
+    v, code = multi_api.post("butler/retro/stop", {"session_id": sid, "retro": v["retro"]["id"]}, CHAT)
+    assert code == 200 and v["retro"]["state"] == "ready" and stopped.wait(2)
+    assert not b.sent
 
 
 def test_an_older_node_says_so_by_name_instead_of_no_such_route(b, hub, monkeypatch):  # noqa: F811
