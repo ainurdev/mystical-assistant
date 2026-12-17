@@ -1,9 +1,9 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CircleMinus,
-  CirclePause, CircleStop, CircleX, Clock, ConciergeBell, GitBranch, GitPullRequest, LoaderCircle, Minus, TriangleAlert, X,
+  CirclePause, CircleStop, CircleX, Clock, ConciergeBell, GitBranch, GitPullRequest, LoaderCircle, Minus, RotateCcw, TriangleAlert, X,
 } from "lucide-react";
 import { api, ApiError, type AnswerSelection, type SessionBrief } from "../lib/api";
 import {
@@ -13,6 +13,7 @@ import {
 import { useChat } from "../lib/chat";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionCard } from "./QuestionCard";
+import { RetroSheet } from "./RetroSheet";
 
 /* THE BUTLER on the phone (bridge/butler.py). A Butler chat runs its work as tasks, each in a
    child session of its own; this is the one place to see all of them: a strip under the header
@@ -115,6 +116,7 @@ export function ButlerStrip({ session }: { session: string }) {
             <span key={b.k}>{i ? " · " : ""}{b.k === "needs" ? <b>{b.text}</b> : b.text}</span>
           )) : line}
         </span>
+        {board?.retro?.id ? <span className="bt-cap" title="Your retro">↺ {board.retro.handled ?? 0}/{board.retro.total ?? 0}</span> : null}
         {trouble === "offline" ? <span className="bt-off">offline</span> : null}
         {board?.butler?.busy ? <LoaderCircle size={12} className="flex-none animate-spin text-[var(--txl)]" aria-label="The Butler is answering" /> : null}
         <ChevronRight size={14} className="flex-none text-[var(--txl)]" aria-hidden />
@@ -133,6 +135,13 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
   const trouble = troubleOf(q.error);
   const board = q.data;
   const groups = groupTasks(board?.tasks ?? []);
+  // The Retrospective (RetroSheet) takes the body's place; it opens on its own when one is open.
+  const [retro, setRetro] = useState<boolean>(() => !!q.data?.retro?.id);
+  const seenRetro = useRef(q.data?.retro?.id ?? "");
+  useEffect(() => {
+    const id = board?.retro?.id ?? "";
+    if (id && id !== seenRetro.current) { seenRetro.current = id; setRetro(true); }
+  }, [board?.retro?.id]);
   const go = (sid: string, project?: string | null) => { open(sid, project); onClose(); };
   const clear = async () => {
     setErr("");
@@ -149,9 +158,17 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
           <span className="bt-sheet-t">{board?.butler?.title ?? ""}</span>
           {trouble === "offline" ? <span className="bt-off">offline</span> : null}
           {board?.max_running ? <span className="bt-cap bt-dim" title="Tasks that run at once">{stripParts(board.tasks).working}/{board.max_running}</span> : null}
+          {board?.butler ? (
+            <button type="button" className="dg-btn bt-retro" data-on={retro || undefined} onClick={() => setRetro((x) => !x)}
+              aria-label={board.retro?.id ? `Retro: ${board.retro.handled ?? 0} of ${board.retro.total ?? 0} handled` : "Start a retro"}>
+              <RotateCcw size={12} aria-hidden />Retro{board.retro?.id ? <b>{board.retro.handled ?? 0}/{board.retro.total ?? 0}</b> : null}
+            </button>
+          ) : null}
           <button type="button" className="bt-x" onClick={onClose} aria-label="Close"><X size={16} aria-hidden /></button>
         </div>
         <div className="bt-body">
+          {retro ? <RetroSheet session={session} onBoard={() => setRetro(false)} onOpenChat={(sid) => go(sid)} /> : <>
+          {board?.retro?.due?.length ? <p className="bt-due">◷ {board.retro.due.length} you set aside {board.retro.due.length === 1 ? "is" : "are"} due: back in your next retro.</p> : null}
           {trouble ? <p className="bt-trouble" role="status">{TROUBLE[trouble]}</p> : null}
           {board?.note ? <p className="bt-note">{board.note}</p> : null}
           {err ? <p className="bt-trouble" role="alert">{err}</p> : null}
@@ -180,6 +197,7 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
               </section>
             );
           })}
+          </>}
         </div>
       </div>
     </div>

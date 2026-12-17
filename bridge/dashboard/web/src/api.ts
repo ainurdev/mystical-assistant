@@ -2223,8 +2223,38 @@ export interface ButlerTask {
   plan: ButlerPlan | null; cards: ButlerCard[];
   branch: string; base: string; ahead: number | null; own_checkout: boolean | null; pr: ButlerPr | null; line: string;
 }
+/** A Butler's Retrospective (bridge/retro.py): a catch-up you answer one item at a time. */
+export type RetroSection = "back" | "wait" | "dec" | "q" | "miss" | "done";
+export type RetroKind = "choice" | "multi" | "text" | "permission" | "ack" | "action";
+export type RetroItemState = "open" | "answered" | "done" | "later";
+export interface RetroPreset { label: string; description: string; recommended: boolean }
+/** A source copied into the item: a turn's answer (`md` and its `views`) or a child's card. */
+export interface RetroEmbed {
+  from: string; md?: string; views?: DataEv[]; session?: string; turn?: string;
+  card?: { kind?: string; tool_name?: string; summary?: string; questions?: Question[]; input?: Record<string, unknown> };
+}
+export interface RetroItem {
+  id: string; retro: string; ord: number; section: RetroSection; kind: RetroKind; title: string; body: string; why: string;
+  ref: { task?: string; seq?: number; session?: string | null; request_id?: string; turn?: string; turns?: string[] };
+  presets: RetroPreset[]; embed: RetroEmbed | null; source: "fact" | "butler"; state: RetroItemState;
+  picks: number[]; none: boolean; reply: string; images: string[]; later_until: string | null; decision: string | null; updated: number;
+}
+export interface RetroView {
+  retro: { id: string; seq: number; since: number | null; scope: string; state: "building" | "ready" | "submitted" | "dismissed";
+    lede: string; note: string; created: number; updated: number } | null;
+  items: RetroItem[]; counts?: Record<string, { total: number; open: number }>; handled?: number; total?: number;
+  sections?: { id: RetroSection; word: string }[];
+}
+/** The board's line for it: the open retro's progress, and Later items that are due. */
+export interface RetroSummary {
+  id?: string; seq?: number; state?: "building" | "ready"; total?: number; handled?: number;
+  due?: { id: string; title: string; section: RetroSection }[];
+}
+export type RetroEdit = { item: string; state?: RetroItemState; picks?: number[]; none?: boolean; reply?: string;
+  decision?: string; later_until?: number | "next"; add_image?: string; remove_image?: number };
 export interface ButlerBoard {
   butler: { id: string; title: string; since: number | null; by: string | null; busy: boolean; pinned?: boolean; name?: string; logo?: string } | null;
+  retro?: RetroSummary | null;
   tasks: ButlerTask[];
   counts?: Record<string, number>;
   needs?: number;
@@ -2788,6 +2818,15 @@ export const api = {
     req<ButlerBoard>("/local/butler/pin", { method: "POST", body: { session_id, on, ...(name === undefined ? {} : { name }), ...(logo_data === undefined ? {} : { logo_data }) } }),
   butlerClear: (session_id: string) =>
     req<ButlerBoard>("/local/butler/clear", { method: "POST", body: { session_id } }),
+  /** A Retrospective (bridge/retro.py): start one (or get the open one), save an item as you go, send or drop it. */
+  retroStart: (session_id: string, scope: "since-last" | "24h" | "open") =>
+    req<RetroView>("/local/butler/retro/start", { method: "POST", body: { session_id, scope } }),
+  retroItem: (session_id: string, edit: RetroEdit) =>
+    req<RetroItem>("/local/butler/retro/item", { method: "POST", body: { session_id, ...edit } }),
+  retroSubmit: (session_id: string) =>
+    req<{ ok: boolean; sent: string }>("/local/butler/retro/submit", { method: "POST", body: { session_id } }),
+  retroDismiss: (session_id: string) =>
+    req<{ ok: boolean }>("/local/butler/retro/dismiss", { method: "POST", body: { session_id } }),
   /** START or PARK the rows you ticked on a Spin-off card, each with the project and flow you left it on. */
   spinoffFollow: (session_id: string, card: string, on: boolean) =>
     req<{ cards: SpinCard[]; here: string }>("/local/spinoffs/follow", { method: "POST", body: { session_id, card, on } }),

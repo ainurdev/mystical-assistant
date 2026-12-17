@@ -1,5 +1,6 @@
 import type { DataEv } from "./dataview";
 import type { ButlerBoard } from "./butler";
+import type { RetroEdit, RetroItem, RetroView } from "./retro";
 import { getInitData } from "./telegram";
 import {
   scopeBody, scopeQuery,
@@ -942,6 +943,14 @@ export const api = {
   butlerTell: (session_id: string, task: string, text: string) =>
     request<{ ok: boolean; said?: string }>("/api/butler/tell", { method: "POST", body: { session_id, task, text } }),
   butlerClear: (session_id: string) => request<ButlerBoard>("/api/butler/clear", { method: "POST", body: { session_id } }),
+  // A Retrospective (bridge/retro.py; components/RetroSheet): one draft, shared with the dashboard.
+  retro: (session: string) => request<RetroView>(`/api/butler/retro?session=${encodeURIComponent(session)}`),
+  retroStart: (session_id: string, scope: "since-last" | "24h" | "open") =>
+    request<RetroView>("/api/butler/retro/start", { method: "POST", body: { session_id, scope } }),
+  retroItem: (session_id: string, edit: RetroEdit) =>
+    request<RetroItem>("/api/butler/retro/item", { method: "POST", body: { session_id, ...edit } }),
+  retroSubmit: (session_id: string) => request<{ ok: boolean; sent: string }>("/api/butler/retro/submit", { method: "POST", body: { session_id } }),
+  retroDismiss: (session_id: string) => request<{ ok: boolean }>("/api/butler/retro/dismiss", { method: "POST", body: { session_id } }),
 
   getSession: (id: string, cursor: number, opts?: { tail?: number; before?: number }) =>
     request<Transcript>(`/api/sessions/${encodeURIComponent(id)}?cursor=${cursor}` +

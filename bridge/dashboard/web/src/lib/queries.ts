@@ -27,7 +27,7 @@ import type {
   DashState, EnrichedSession, EnvSetting, FileContent, FlowSettings, GitBadge, GitCommit, GitLedger, GitStatus,
   GraphInstall, GraphState, GrepHit, HostStats, Integration, Lesson, McpInfo, MoveFile, MoveJob, MovePlan, MoveRead,
   NextBoard, Notice, NoticePrefs, Place, PluginsInfo, PrStatus, ProjectSettings, ProjectsListing, QueueSnapshot,
-  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, ButlerBoard, ButlerPin, StartupState, TelegramHold,
+  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, ButlerBoard, ButlerPin, RetroView, StartupState, TelegramHold,
   StorageScan, TermList, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
 } from "../api.ts";
 import type { AgentDetail, Team } from "./agentteam.ts";
@@ -125,6 +125,9 @@ export const main = {
   butler: read<ButlerBoard, { session: string }>("/local/butler", { ms: 4000 }),
   // The pinned Butlers' cards in the sessions list: polled, as the board is.
   butlers: read<{ butlers: ButlerPin[] }>("/local/butlers", { ms: 5000 }),
+  // A Butler's open Retrospective (RetroCard): polled while it is shown, so the dashboard and the
+  // Mini App edit one draft and "building" turns "ready" when the Butler composes it.
+  retro: read<RetroView, { session: string }>("/local/butler/retro", { ms: 3000 }),
   commands: read<{ commands: SlashCommand[] }, { project?: string }>("/local/commands"),
   accounts: read<AccountsInfo, { fresh?: number }>("/local/accounts", { ms: 60000 }),
   // Nodes (lib/nodes): this machine and the ones it paired with, every node's projects, and a
@@ -372,7 +375,7 @@ export const CHANGES: Record<string, string[]> = {
   "/local/roots/remove": [main.projects.route],
   "/local/worklist/*": [main.worklist.route],
   "/local/spinoffs/*": [main.spinoffs.route, main.worklist.route],
-  "/local/butler/*": [main.butler.route, main.sessions.route, main.butlers.route],
+  "/local/butler/*": [main.butler.route, main.sessions.route, main.butlers.route, main.retro.route],
   "/local/graph/*": [code.graphState.route, settings.graphInstall.route],
   "/local/git/*": GIT,
   "/local/git/checkout": FILES,

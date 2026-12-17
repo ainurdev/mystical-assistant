@@ -212,3 +212,26 @@ Both are added to `BUTLER_TOOLS`. `NOTE` gets one line telling the Butler how to
 - A Telegram ping when a timed "later" falls due.
 - "When #N moves" as a later option.
 - Copying a turn's images into the retro's own store, instead of linking to the chat's files.
+
+## As built (2026-12-17)
+
+Code: `bridge/retro.py` (module docstring has the rationale), `tests/test_retro.py`; dashboard
+`components/RetroCard.tsx`, `components/retro.css`, `lib/retro.ts`; Mini App `components/RetroSheet.tsx`,
+`components/retro.css`, `lib/retro.ts` (a copy: the two apps share no code; `lib/retro.check.ts` runs in both).
+Where it differs from the flow above:
+
+- **The card docks in the Butler board, not in the transcript.** It takes the board's body while it is open
+  (the board's **Board** button goes back; the header's **Retro h/n** opens it again). A card in a turn
+  scrolls away under the next reply; the board is where "needs you" already lives. In the Mini App it
+  takes the Butler sheet's body, and the strip under the chat header shows `↺ h/n`. No `retro` event is written.
+- The confirmation is the scope choice alone (no count line), and `/retro` in the composer isn't built.
+- A due Later item shows as one line on the board ("◷ N you set aside are due"), not as rows with verbs;
+  it comes back in the next retro under **Back from later**.
+- The request to the Butler is sent as Mystical's (`sent_by mystical:retro`), so "your last message" for
+  the unread count stays yours, and it waits for the Butler's running turn rather than folding into it.
+- Unread replies are approximated by the Butler's turns after your last own message (no read marks).
+- A child's card with several questions is answered as text (one note per question header).
+- Telegram gets one "Retro ready" ping with a button into the Mini App when the Butler composes it.
+- Themes: corners, type, line ink and pop shadows come from each family's tokens (`--f-rad*`, `--ui-font`,
+  `--f-disp`, `--line`, `--f-pop-shadow`; `--prad` in the Mini App). PEBBLE and MIDDLE-EARTH drop capitals,
+  PEBBLE's choices are pills, AURORA glows where you are, and daylight themes get their own tints.

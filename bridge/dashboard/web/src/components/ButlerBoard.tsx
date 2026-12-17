@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronUp, Circle, CircleAlert, CircleCheck, CircleMinus, CirclePause,
-  CircleStop, CircleX, Clock, ConciergeBell, GitBranch, GitPullRequest, Hourglass, LoaderCircle, Minus, Monitor, Send, TriangleAlert,
+  CircleStop, CircleX, Clock, ConciergeBell, GitBranch, GitPullRequest, Hourglass, LoaderCircle, Minus, Monitor, RotateCcw, Send, TriangleAlert,
 } from "lucide-react";
 import { api, type ButlerBoard as Board, type ButlerCard, type ButlerStepStatus, type ButlerTask } from "../api";
 import { main } from "../lib/queries";
@@ -13,6 +13,7 @@ import {
 import { ProjectTile } from "./ui/ProjectTile";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionCard } from "./QuestionCard";
+import { RetroCard, StartPanel } from "./RetroCard";
 import "./butler.css";
 
 /** A Butler chat's board (bridge/butler.py): every task it started, grouped by what is yours to do
@@ -84,6 +85,21 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
   const [open, setOpen] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
   const [err, setErr] = useState("");
+  // The Retrospective (RetroCard) takes the body's place while it is open; "start" asks how far back first.
+  const retro = board.retro?.id ? board.retro : null;
+  const [mode, setMode] = useState<"board" | "retro" | "start">(retro ? "retro" : "board");
+  const [starting, setStarting] = useState(false);
+  const seenRetro = useRef(retro?.id ?? "");
+  useEffect(() => {
+    if (retro?.id && retro.id !== seenRetro.current) { seenRetro.current = retro.id; setMode("retro"); }
+    if (!retro && mode === "retro") setMode("board");
+  }, [retro, mode]);
+  const startRetro = async (scope: "since-last" | "24h" | "open") => {
+    setStarting(true);
+    const ok = await act(() => api.retroStart(session, scope));
+    setStarting(false);
+    if (ok) { setMode("retro"); onAnswered(); void qc.invalidateQueries({ queryKey: main.retro({ session }).queryKey }); }
+  };
   const act = async (run: () => Promise<Board | unknown>) => {
     setErr("");
     try {
@@ -117,6 +133,12 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
         {board.butler!.busy && <span className="bb-busy" title="The Butler is answering"><i aria-hidden />answering</span>}
         {offline && <span className="bb-off" title="Its machine doesn't answer: this is the last board it sent">offline</span>}
         <span className="bb-sp" />
+        {/* A catch-up answered one item at a time (bridge/retro.py). */}
+        <button type="button" className="bb-act bb-retro" data-on={mode !== "board" || undefined}
+          title={retro ? `Retro #${retro.seq}: ${retro.handled ?? 0} of ${retro.total ?? 0} handled${retro.state === "building" ? " · the Butler is adding its view" : ""}` : "A catch-up: what waits on you, what you missed, answered one at a time"}
+          onClick={() => { onFold(false); setMode(mode !== "board" ? "board" : retro ? "retro" : "start"); }}>
+          <RotateCcw size={12} aria-hidden />Retro{retro ? <> <b>{retro.handled ?? 0}/{retro.total ?? 0}</b></> : null}
+        </button>
         {/* Its card at the top of the sessions list (components/hud/PinnedButlers). */}
         {board.butler!.pinned !== undefined && (
           <button type="button" className="bb-act bb-pinb" aria-pressed={board.butler!.pinned}
@@ -130,8 +152,17 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
           {folded ? <ChevronDown size={15} aria-hidden /> : <ChevronUp size={15} aria-hidden />}
         </button>
       </div>
-      {!folded && (
+      {!folded && mode === "retro" && retro ? (
+        <RetroCard session={session} onBoard={() => setMode("board")} />
+      ) : !folded && mode === "start" ? (
+        <div className="rt"><StartPanel busy={starting} err={err} onStart={(sc) => void startRetro(sc)} onCancel={() => setMode("board")} /></div>
+      ) : !folded && (
         <div className="bb-body">
+          {board.retro?.due?.length ? (
+            <p className="bb-due" title={board.retro.due.map((d) => d.title).join("\n")}>
+              ◷ {board.retro.due.length} you set aside {board.retro.due.length === 1 ? "is" : "are"} due: {board.retro.due.length === 1 ? `“${board.retro.due[0].title}”` : ""} it comes back in your next retro.
+            </p>
+          ) : null}
           {err || error ? <p className="bb-err" role="alert">{err || error}</p> : null}
           {board.tasks.length === 0 && (
             <p className="bb-empty">{board.note || "Tell the Butler a bug, a feature or a chore: each one runs as a task in a session of its own, listed here."}</p>

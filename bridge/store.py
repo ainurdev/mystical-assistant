@@ -179,6 +179,56 @@ CREATE TABLE IF NOT EXISTS butler_tasks (
 CREATE INDEX IF NOT EXISTS ix_butler_tasks_butler ON butler_tasks(butler, seq);
 CREATE INDEX IF NOT EXISTS ix_butler_tasks_session ON butler_tasks(session);
 
+-- A Butler's retrospectives (bridge/retro.py): one row per Retro press, one item per thing to
+-- catch up on, answered one at a time and saved as you go; decisions made there, in a ledger.
+CREATE TABLE IF NOT EXISTS retros (
+  id       TEXT PRIMARY KEY,
+  butler   TEXT NOT NULL,
+  seq      INTEGER NOT NULL,
+  since    REAL,
+  scope    TEXT NOT NULL,
+  state    TEXT NOT NULL,
+  lede     TEXT NOT NULL DEFAULT '',
+  note     TEXT NOT NULL DEFAULT '',
+  result   TEXT,
+  created  REAL NOT NULL,
+  updated  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_retros_butler ON retros(butler, seq);
+CREATE TABLE IF NOT EXISTS retro_items (
+  id          TEXT PRIMARY KEY,
+  retro       TEXT NOT NULL,
+  ord         INTEGER NOT NULL,
+  section     TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  body        TEXT NOT NULL DEFAULT '',
+  why         TEXT NOT NULL DEFAULT '',
+  ref         TEXT NOT NULL DEFAULT '{}',
+  presets     TEXT NOT NULL DEFAULT '[]',
+  embed       TEXT,
+  source      TEXT NOT NULL,
+  fact        TEXT,
+  state       TEXT NOT NULL DEFAULT 'open',
+  picks       TEXT NOT NULL DEFAULT '[]',
+  none        INTEGER NOT NULL DEFAULT 0,
+  reply       TEXT NOT NULL DEFAULT '',
+  images      TEXT NOT NULL DEFAULT '[]',
+  later_until TEXT,
+  decision    TEXT,
+  updated     REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_retro_items_retro ON retro_items(retro, ord);
+CREATE TABLE IF NOT EXISTS retro_decisions (
+  id      TEXT PRIMARY KEY,
+  butler  TEXT NOT NULL,
+  retro   TEXT,
+  item    TEXT,
+  text    TEXT NOT NULL,
+  ref     TEXT NOT NULL DEFAULT '{}',
+  at      REAL NOT NULL
+);
+
 """
 
 

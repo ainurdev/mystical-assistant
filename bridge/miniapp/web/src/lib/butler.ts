@@ -83,6 +83,8 @@ export interface ButlerBoard {
   max_running?: number;
   note?: string;
   error?: string;
+  /** The open Retrospective's progress (bridge/retro.py summary). */
+  retro?: import("./retro").RetroSummary | null;
 }
 
 export type GroupKey = "needs" | "progress" | "waiting" | "finished";

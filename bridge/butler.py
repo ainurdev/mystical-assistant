@@ -93,6 +93,9 @@ for: done (call butler_task with state done), needs the user (say what it asks, 
 on the board), or more to do (butler_tell it). Don't redo its work here.
 - A child's question card: if the user already answered it in this chat, you may answer it with \
 butler_answer and tell the user you did. Never answer a permission card: that's the user's.
+- A retrospective: when a [mystical] message asks for one, call butler_retro once (it says how) \
+and reply in one line. When the user sends their answers, act on each: tell or start tasks, note \
+the decisions. butler_retro_result has them as JSON.
 - The user sees every task, its progress, its questions and permission cards on the Butler \
 board above the chat, so keep your replies short and don't repeat the board."""
 
@@ -902,7 +905,13 @@ def view(butler: dict) -> dict:
     return {"butler": {"id": butler["id"], "title": butler.get("title") or "Butler", "since": m.get("since"),
                        "by": m.get("by"), "busy": runner.live_job(butler["id"]) is not None,
                        "pinned": bool(m.get("pin")), "name": m.get("name") or "", "logo": m.get("logo") or ""},
+            "retro": _retro_summary(butler["id"]),
             "tasks": rows, "counts": counts, "needs": sum(len(r["cards"]) for r in rows), "max_running": MAX_RUNNING}
+
+
+def _retro_summary(butler_id: str) -> "dict | None":
+    from bridge import retro
+    return retro.summary(butler_id)
 
 
 def describe(r: dict) -> str:
@@ -977,6 +986,8 @@ def turn_ended(job, resumed: bool) -> None:
         if t is None:
             if is_butler_id(sid):
                 pump(sid)
+                from bridge import retro
+                retro.turn_ended(sid)
             return
         if t["state"] == "running" and not getattr(job, "interrupted", False):
             if resumed:
@@ -1102,6 +1113,12 @@ def tool(s: dict, name: str, a: dict) -> str:
         return f"Task #{t['seq']} is {t['state']}."
     if name == "butler_answer":
         return answer(s, str(a.get("task") or ""), a.get("answers") or [], str(a.get("request_id") or ""))
+    if name in ("butler_retro", "butler_retro_result"):
+        from bridge import retro
+        try:
+            return retro.compose(s, a) if name == "butler_retro" else retro.result(s, a)
+        except retro.Refused as e:
+            raise Refused(str(e)) from None
     raise Refused(f"No tool {name}.")
 
 
@@ -1215,6 +1232,11 @@ def post(path: str, body: dict, s: "dict | None") -> "tuple[dict, int]":
         if what == "clear":
             remove_finished(s)
             return view(s), 200
+        if what.startswith("retro/"):
+            from bridge import retro
+            if not is_butler(s):
+                return {"error": "This chat isn't a Butler."}, 400
+            return retro.post(what.split("/", 1)[1], body, s)
     except Refused as e:
         return {"error": str(e)}, 400
     return {"error": "No such route."}, 404
