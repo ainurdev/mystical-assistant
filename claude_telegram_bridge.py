@@ -88,6 +88,10 @@ _TUNNEL_CHECK = 60.0
 # Checks in a row the public address must fail (with this machine online) before
 # the tunnel is reopened: one slow answer is not a dead tunnel.
 _TUNNEL_MISSES = 3
+# Failed opens in a row double the wait before the next one, up to this. Each
+# quick-tunnel request counts against trycloudflare's rate limit, failed ones too,
+# so a retry every minute kept the panel on 429 all day (2026-12-17).
+_TUNNEL_BACKOFF_MAX = 16 * 60.0
 
 
 def _keep_tunnel():
@@ -97,10 +101,13 @@ def _keep_tunnel():
     (ERR_NAME_NOT_RESOLVED on the phone, 2026-12-10). A client that outlived a
     network drop kept running on an address that no longer answered (2026-12-11),
     so the public address is checked too (bridge/panellink.py). A new address goes
-    on the chats' button, and in a fresh message, when this machine answers the bot."""
+    on the chats' button, and in a fresh message, when this machine answers the bot.
+    Failed opens back off (_TUNNEL_BACKOFF_MAX): retrying every minute kept
+    trycloudflare rate-limiting us (429, 2026-12-17)."""
     misses = 0
+    fails = 0
     while True:
-        time.sleep(_TUNNEL_CHECK)
+        time.sleep(min(_TUNNEL_CHECK * 2 ** fails, _TUNNEL_BACKOFF_MAX))
         if state.shutting_down:
             return
         proc = state.miniapp_tunnel_proc
@@ -118,7 +125,9 @@ def _keep_tunnel():
         misses = 0
         proc, url = tunnel.open_panel_tunnel(config.MINIAPP_PORT)
         if not url:
+            fails += 1
             continue
+        fails = 0
         state.miniapp_tunnel_proc, state.miniapp_url = proc, url
         print(f"Mini App live again: {url}")
         if tghold._role == tghold.HOLDING:
