@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ConciergeBell, ImageOff, ImagePlus, PinOff } from "lucide-react";
+import { ConciergeBell, ImageOff, ImagePlus, PinOff, Server } from "lucide-react";
 import { api, type ButlerPin } from "../../api";
+import { machineName } from "../../lib/agents";
 import { main } from "../../lib/queries";
 import { projectName } from "../../lib/surfaces";
 import { ProjectTile } from "../ui/ProjectTile";
@@ -10,7 +11,9 @@ import "../butler.css";
 /* Pinned Butlers: the Butlers you pinned, as cards at the top of the sessions list, apart from
    the projects and their chats (bridge/butler.py pins; pinned from the board's PIN). Each wears a
    short name of its own ("NR", "IB"): double-click it to rename. A card says how its Butler stands:
-   what it is on now, one segment per open task, and amber only for what waits on you. */
+   what it is on now, one segment per open task, and amber only for what waits on you. A Butler on
+   another machine wears that machine's badge, as its row below does; its pin, name and image are
+   this machine's (kept here, never sent there), and offline it shows the board it last sent. */
 
 /** The picked file as base64, small enough for a tile: an SVG as it is, a photo drawn down to 256px. */
 async function tileImage(f: File): Promise<string> {
@@ -56,7 +59,7 @@ export function PinnedButlers({ selectedId, onOpen }: { selectedId: string | nul
       {rows.map((b) => {
         const shown = b.name || projectName(b.project) || b.title;
         return (
-          <div key={b.id} className="pb-pin" data-s={b.state} data-on={b.id === selectedId || undefined} role="button" tabIndex={0}
+          <div key={b.id} className="pb-pin" data-s={b.state} data-off={b.offline || undefined} data-on={b.id === selectedId || undefined} role="button" tabIndex={0}
             title={b.title}
             onClick={() => naming !== b.id && onOpen(b.id)}
             onKeyDown={(e) => { if (e.key === "Enter" && naming !== b.id) onOpen(b.id); }}>
@@ -70,6 +73,11 @@ export function PinnedButlers({ selectedId, onOpen }: { selectedId: string | nul
                 <b onDoubleClick={(e) => { e.stopPropagation(); setNaming(b.id); }} title="Double-click to rename">{shown}</b>
               )}
               {b.name && naming !== b.id ? <small>{projectName(b.project)}</small> : null}
+              {b.node && naming !== b.id && (
+                <span className="sessmach pb-mach" title={`On ${machineName(b.node)}, a paired machine${b.offline ? ": it doesn't answer" : ""}`}>
+                  <Server size={10} strokeWidth={2.2} aria-hidden />{machineName(b.node)}
+                </span>
+              )}
             </div>
             <span className="pb-pin-st">
               {b.needs > 0 && <span className="pb-need">{b.needs} need{b.needs === 1 ? "s" : ""} you</span>}

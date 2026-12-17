@@ -202,3 +202,6 @@
 .pb-pin > .ptile[data-kind="logo"] { overflow: hidden; }
 .pb-pin > .ptile[data-kind="logo"] img { width: 100%; height: 100%; object-fit: contain; }
 .pb-err { margin: 0 2px 6px; font-size: var(--t10, 10.5px); color: var(--err, #d4564a); }
+.pb-pin-h .pb-mach { flex: 0 1 auto; font: 600 var(--t10, 10.5px)/1.2 var(--ui-font, inherit); }
+.pb-pin[data-off] .pb-mach { color: var(--txd); }
+.pb-pin[data-off] > p { color: var(--txd); }

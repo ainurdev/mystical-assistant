@@ -110,7 +110,17 @@ wait_for (find_tools) so the session wakes when it ends, and end your turn.
 
 # Pinned Butlers: a Butler pinned to the top of the sidebar under a short name of its own
 # ("NR", "IB"): `pin` and `name` in its meta. The sidebar's cards read pins().
+#
+# A Butler on another machine (a mirror here, or a chat here whose turns run there) is pinned HERE:
+# a pin, a name and an image are the viewer's choice, so they live in this machine's row of it
+# and are never forwarded. node_mirror only sets that row's `butler` when the flag there flips, so
+# a list refresh keeps them, and they don't depend on the node answering. The board that machine
+# sends back wears this machine's pin (_own_pin); the card reads that machine's board through
+# _remote_board, cached, so an offline machine costs one short wait per REMOTE_RETRY.
 NAME_MAX, PIN_SEGS = 24, 14
+REMOTE_FRESH, REMOTE_RETRY, REMOTE_WAIT = 8.0, 30.0, 4.0
+_boards: dict = {}       # remote Butler id -> {"at", "board", "ok", "tried"}
+_boards_lock = threading.Lock()
 
 
 # Its picture: a Butler often runs in a folder of its own, not the brand's project, so the card can
@@ -177,20 +187,43 @@ def set_pin(s: dict, on: bool, name: "str | None" = None, logo_data: "str | None
     _publish(s["id"])
 
 
-def _pin_row(b: dict, status: dict) -> dict:
-    from bridge import runner
+def _own_pin(board: dict, b: dict) -> dict:
+    """A board as the Butler's machine sent it, with the pin, name and image this machine keeps."""
     m = meta(b) or {}
-    project = b.get("project") or ""
-    out = {"id": b["id"], "name": m.get("name") or "", "logo": m.get("logo") or "", "title": b.get("title") or "Butler", "project": project,
-           "busy": runner.live_job(b["id"]) is not None, "remote": bool(_remote(b)),
-           "working": 0, "waiting": 0, "needs": 0, "segs": [], "line": "", "state": "idle"}
-    if out["remote"]:
-        out["line"] = "On another machine: open it for its board"
-        return out
-    rows = [view_task(t, status, git=False) for t in tasks(b["id"]) if t["state"] in OPEN]
+    if isinstance(board.get("butler"), dict):
+        board = {**board, "butler": {**board["butler"], "pinned": bool(m.get("pin")), "name": m.get("name") or "",
+                                     "logo": m.get("logo") or ""}}
+    return board
+
+
+def _keep_board(sid: str, board: "dict | None", ok: bool) -> None:
+    with _boards_lock:
+        had = _boards.get(sid) or {}
+        now = time.time()
+        _boards[sid] = {"at": now if ok else had.get("at", 0.0), "board": board if ok else had.get("board"),
+                        "ok": ok, "tried": now}
+
+
+def _remote_board(b: dict) -> "tuple[dict | None, bool]":
+    """(that machine's board for this Butler, whether it answered), from the cache while fresh."""
+    with _boards_lock:
+        c = dict(_boards.get(b["id"]) or {})
+    now = time.time()
+    if c and now - c["tried"] < (REMOTE_FRESH if c["ok"] else REMOTE_RETRY):
+        return c.get("board"), c["ok"]
+    got, code = _forward(b, "GET", f"butler?session={b['id']}", timeout=REMOTE_WAIT)
+    ok = code == 200 and isinstance(got.get("butler"), dict)
+    _keep_board(b["id"], got if ok else None, ok)
+    with _boards_lock:
+        c = _boards[b["id"]]
+    return c.get("board"), c["ok"]
+
+
+def _card(out: dict, rows: list) -> dict:
+    """Fill a pin's card from its board's task rows (view_task's, here or from its machine)."""
     asks = ""
     for r in rows:
-        live = r["live"] or r["state"]
+        live = r.get("live") or r.get("state")
         cards = r.get("cards") or []
         out["needs"] += len(cards)
         if cards and not asks:
@@ -201,16 +234,42 @@ def _pin_row(b: dict, status: dict) -> dict:
         out["working" if kind == "work" else "waiting"] += kind != "ask"
         out["segs"].append(kind)
     out["segs"] = out["segs"][:PIN_SEGS]
-    first = next((r for r in rows if (r["live"] or "") in ("working", "starting")), rows[0] if rows else None)
+    first = next((r for r in rows if (r.get("live") or "") in ("working", "starting")), rows[0] if rows else None)
     if asks:
         out["line"] = " ".join(asks.split())[:160]
     elif first:
-        now = next((x["title"] for x in ((first.get("plan") or {}).get("steps") or []) if x["status"] == "in_progress"), "")
-        out["line"] = f"#{first['seq']} {first['title']}" + (f": {now or first.get('label') or ''}".rstrip(": ") if (now or first.get("label")) else "")
+        now = next((x["title"] for x in ((first.get("plan") or {}).get("steps") or []) if x.get("status") == "in_progress"), "")
+        label = now or first.get("label") or ""
+        out["line"] = f"#{first['seq']} {first['title']}" + (f": {label}" if label else "")
     else:
         out["line"] = "Answering you" if out["busy"] else "No tasks running"
     out["state"] = "ask" if out["needs"] else "work" if out["working"] or out["busy"] else "idle"
     return out
+
+
+def _pin_row(b: dict, status: dict) -> dict:
+    from bridge import runner
+    m = meta(b) or {}
+    project = b.get("project") or ""
+    remote = _remote(b)
+    out = {"id": b["id"], "name": m.get("name") or "", "logo": m.get("logo") or "", "title": b.get("title") or "Butler", "project": project,
+           "busy": runner.live_job(b["id"]) is not None, "remote": bool(remote), "node": remote[0] if remote else "",
+           "offline": False, "working": 0, "waiting": 0, "needs": 0, "segs": [], "line": "", "state": "idle"}
+    if remote:
+        if remote[0] and not remote[1]:
+            out["line"] = "Starts on its machine with your first message"
+            return out
+        board, ok = _remote_board(b)
+        out["offline"] = not ok
+        if board is None:
+            out["line"] = "Its machine doesn't answer"
+            return out
+        out["busy"] = out["busy"] or bool((board.get("butler") or {}).get("busy"))
+        _card(out, [r for r in board.get("tasks") or [] if isinstance(r, dict) and r.get("state") in OPEN])
+        if not ok:
+            out["line"] = "Offline, as last seen: " + out["line"]
+        return out
+    return _card(out, [view_task(t, status, git=False) for t in tasks(b["id"]) if t["state"] in OPEN])
 
 
 def pins(chat_id: int) -> dict:
@@ -219,17 +278,21 @@ def pins(chat_id: int) -> dict:
     with closing(store._connect()) as c:  # noqa: SLF001
         ids = [r["id"] for r in c.execute("SELECT id FROM sessions WHERE chat_id=? AND butler IS NOT NULL AND "
                                           "COALESCE(archived,0)=0 ORDER BY created", (chat_id,)).fetchall()]
+    pinned = [b for b in (store.get_session(sid) for sid in ids) if b and (meta(b) or {}).get("pin")]
+    # The boards of Butlers on other machines are read side by side, so two slow nodes cost one wait.
+    asks = [threading.Thread(target=_remote_board, args=(b,), daemon=True) for b in pinned if _remote(b)]
+    for t in asks:
+        t.start()
+    for t in asks:
+        t.join(REMOTE_WAIT + 1)
     out, status = [], None
-    for sid in ids:
-        b = store.get_session(sid)
-        if not b or not (meta(b) or {}).get("pin"):
-            continue
+    for b in pinned:
         if status is None:
             status = runner.bridge_status(chat_id)
         try:
             out.append(_pin_row(b, status))
         except Exception as e:  # noqa: BLE001 — one Butler's board never takes the others' cards down
-            print(f"[butler] pin {sid[:8]}: {e!r}", file=sys.stderr)
+            print(f"[butler] pin {b['id'][:8]}: {e!r}", file=sys.stderr)
     return {"butlers": out}
 
 
@@ -1044,23 +1107,28 @@ def tool(s: dict, name: str, a: dict) -> str:
 
 # ------- routes (both servers, through multi_api) ----------------------------------------
 
-def _forward(s: dict, method: str, sub: str, body: "dict | None" = None) -> "tuple[dict, int]":
+def _stub_board(s: dict) -> dict:
+    """A board for a Butler on another machine that has none to send yet (or doesn't answer)."""
+    return {"butler": {"id": s["id"], "title": s.get("title") or "Butler", "since": None, "by": None,
+                       "busy": False}, "tasks": [], "counts": {}, "needs": 0, "max_running": MAX_RUNNING,
+            "note": "It starts on its machine with your first message."}
+
+
+def _forward(s: dict, method: str, sub: str, body: "dict | None" = None, timeout: float = 12) -> "tuple[dict, int]":
     """A Butler that lives on another machine: ask that machine, which holds it all. `sub` names this
     chat's id here; it is swapped for the chat's id there."""
     from bridge import node_client
     node, rsid = _remote(s) or ("", "")
     if not rsid:
         if method == "GET":
-            return {"butler": {"id": s["id"], "title": s.get("title") or "Butler", "since": None, "by": None,
-                               "busy": False}, "tasks": [], "counts": {}, "needs": 0, "max_running": MAX_RUNNING,
-                    "note": "It starts on its machine with your first message."}, 200
+            return _own_pin(_stub_board(s), s), 200
         return {"error": "Send it a first message: it starts on its machine then."}, 409
     sub = sub.replace(s["id"], rsid)
     if body is not None:
         body = {**body, "session_id": rsid}
     path, _, query = sub.partition("?")
     try:
-        got = node_client.api(node, method, "/local/" + path, body=body if method == "POST" else None, timeout=12,
+        got = node_client.api(node, method, "/local/" + path, body=body if method == "POST" else None, timeout=timeout,
                               query=query)
     except node_client.NodeError as e:
         status = getattr(e, "status", None)
@@ -1084,17 +1152,36 @@ def get(s: "dict | None") -> "tuple[dict, int]":
     if not s:
         return {"error": "No such chat."}, 404
     if _remote(s):
-        return _forward(s, "GET", f"butler?session={s['id']}")
+        got, code = _forward(s, "GET", f"butler?session={s['id']}")
+        if code == 200 and isinstance(got.get("butler"), dict):
+            if (_remote(s) or ("", ""))[1]:
+                _keep_board(s["id"], got, True)
+            got = _own_pin(got, s)
+        return got, code
     if not is_butler(s) and not tasks(s["id"]):
         return {"error": "This chat isn't a Butler.", "butler": None, "tasks": []}, 200
     return view(s), 200
 
 
 def post(path: str, body: dict, s: "dict | None") -> "tuple[dict, int]":
-    """POST butler/<what>: elevate, step-down, respond, tell, task, add, clear."""
+    """POST butler/<what>: elevate, step-down, respond, tell, task, add, pin, clear. A pin is kept here
+    even for a Butler on another machine (see NAME_MAX); the rest goes to that machine."""
     if not s:
         return {"error": "No such chat."}, 404
     what = path.split("/", 1)[1] if "/" in path else ""
+    if what == "pin":
+        # The viewer's choice, kept on this machine even for a Butler that lives on another.
+        try:
+            set_pin(s, bool(body.get("on")), body.get("name") if "name" in body else None,
+                    body.get("logo_data") if isinstance(body.get("logo_data"), str) else None)
+        except Refused as e:
+            return {"error": str(e)}, 400
+        s = store.get_session(s["id"]) or s
+        if not _remote(s):
+            return view(s), 200
+        # Answered from what that machine last sent, so a pin goes through while it is offline.
+        board = _remote_board(s)[0] if (_remote(s) or ("", ""))[1] else None
+        return _own_pin(board or _stub_board(s), s), 200
     if _remote(s):
         if what in ("elevate", "step-down"):
             # This machine's row says so too, for its lists and its composer; the other machine's
@@ -1125,10 +1212,6 @@ def post(path: str, body: dict, s: "dict | None") -> "tuple[dict, int]":
         if what == "add":
             add(s, body.get("tasks") or [], by="you")
             return view(s), 200
-        if what == "pin":
-            set_pin(s, bool(body.get("on")), body.get("name") if "name" in body else None,
-                    body.get("logo_data") if isinstance(body.get("logo_data"), str) else None)
-            return view(store.get_session(s["id"]) or s), 200
         if what == "clear":
             remove_finished(s)
             return view(s), 200

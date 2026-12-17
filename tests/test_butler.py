@@ -412,3 +412,119 @@ def test_a_pinned_butler_wears_an_image_of_its_own(b, monkeypatch, tmp_path):
     butler.post("butler/pin", {"on": True, "logo_data": ""}, s)                # "" takes it off
     assert card()["logo"] == ""
     assert butler.icon("../../etc/passwd") is None
+
+
+# --- pinning a Butler that lives on another machine ---
+
+class _Arda:
+    """node_client.api as the node 'arda': it lists a Butler of its own and sends its board."""
+
+    def __init__(self, sid):
+        self.sid, self.up, self.calls = sid, True, []
+        self.board = {"butler": {"id": sid, "title": "apex Butler", "since": 1.0, "by": "you", "busy": False,
+                                 "pinned": False, "name": "", "logo": "theirs.png"},
+                      "tasks": [{"id": "t1", "seq": 1, "title": "Cut CI cost", "state": "running", "live": "working",
+                                 "cards": [], "plan": None, "label": "reading logs"},
+                                {"id": "t2", "seq": 2, "title": "Old", "state": "done", "live": "done", "cards": []}],
+                      "counts": {}, "needs": 0, "max_running": 6}
+
+    def api(self, node, method, path, body=None, timeout=15, query=""):
+        from bridge import node_client
+        self.calls.append((node, method, path, body, timeout))
+        if not self.up:
+            raise node_client.NodeError("offline", 0)
+        if path == "/local/sessions":
+            now = time.time()
+            return {"sessions": [{"id": self.sid, "title": "apex Butler", "project": "/apex", "origin": "dashboard",
+                                  "created": now - 100, "updated": now - 50, "archived": 0, "butler": True}]}
+        if path == "/local/projects":
+            return {"remotes": {}}
+        if path == "/local/butler":
+            return self.board
+        raise AssertionError(f"unexpected {method} {path}")
+
+
+@pytest.fixture
+def arda(b, monkeypatch, tmp_path):
+    """This machine paired with 'arda', whose Butler is mirrored here by a real list sync."""
+    import uuid
+    from bridge import node_client, node_mirror, node_trust
+    d = tmp_path / "hub"
+    d.mkdir()
+    monkeypatch.setattr(node_trust, "state_dir", lambda: str(d))
+    monkeypatch.setattr(node_client, "_online", {})
+    monkeypatch.setattr(node_mirror, "_listed", {})
+    monkeypatch.setattr(node_mirror, "_synced", {})
+    monkeypatch.setattr(butler, "ICON_DIR", str(tmp_path / "icons"))
+    monkeypatch.setattr(butler, "_boards", {})
+    node_trust.add_remote({"id": "arda", "name": "arda", "host": "192.168.1.9", "port": 8792, "transport": "lan",
+                           "fingerprint": "f" * 64, "secret": "s" * 64})
+    node = _Arda(uuid.uuid4().hex)
+    monkeypatch.setattr(node_client, "api", node.api)
+    node_mirror.sync_list(CHAT, "arda", local=(set(), {}, {}))
+    assert butler.is_butler(store.get_session(node.sid)), "the mirror is a Butler here"
+    return node
+
+
+def _pins():
+    body, code = multi_api.get("butlers", {}, CHAT)
+    assert code == 200
+    return body["butlers"]
+
+
+def test_a_node_butler_is_pinned_here_and_never_asks_its_machine(arda):
+    from bridge import node_mirror
+    sid = arda.sid
+    v, code = multi_api.get("butler", {"session": [sid]}, CHAT)
+    assert code == 200 and v["butler"]["pinned"] is False, "the board offers PIN: it says this machine's pin"
+    assert v["butler"]["logo"] == "", "its machine's image is no file of ours to serve"
+    v, code = multi_api.post("butler/pin", {"session_id": sid, "on": True, "name": "AX"}, CHAT)
+    assert code == 200 and v["butler"]["pinned"] is True and v["butler"]["name"] == "AX"
+    assert not [c for c in arda.calls if c[1] == "POST"], "a pin is this machine's: nothing is sent there"
+    assert butler.meta(store.get_session(sid))["pin"] is True
+    (card,) = [c for c in _pins() if c["id"] == sid]
+    assert card["remote"] and card["node"] == "arda" and card["name"] == "AX" and not card["offline"]
+    assert card["segs"] == ["work"] and card["state"] == "work", "its open tasks, from its machine's board"
+    assert card["line"] == "#1 Cut CI cost: reading logs"
+    # The next list refresh from arda leaves the pin alone.
+    node_mirror.sync_list(CHAT, "arda", local=(set(), {}, {}))
+    assert butler.meta(store.get_session(sid)).get("pin") is True
+    assert multi_api.get("butler", {"session": [sid]}, CHAT)[0]["butler"]["name"] == "AX"
+
+
+def test_a_pinned_node_butler_outlives_its_machine_going_quiet(arda, monkeypatch):
+    import base64
+    from bridge import node_mirror
+    sid = arda.sid
+    multi_api.post("butler/pin", {"session_id": sid, "on": True}, CHAT)
+    assert _pins()[0]["offline"] is False                     # its board read once, kept
+    arda.up = False
+    monkeypatch.setattr(butler, "_boards", {k: {**v, "tried": 0} for k, v in butler._boards.items()})
+    (card,) = [c for c in _pins() if c["id"] == sid]
+    assert card["offline"] and card["line"].startswith("Offline, as last seen: #1 Cut CI cost")
+    # Named and given an image while that machine doesn't answer: kept here, answered here.
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+    v, code = multi_api.post("butler/pin", {"session_id": sid, "on": True, "name": "AX",
+                                            "logo_data": base64.b64encode(png).decode()}, CHAT)
+    assert code == 200 and v["butler"]["name"] == "AX" and v["butler"]["logo"].endswith(".png")
+    assert butler.icon(v["butler"]["logo"]) == (png, "image/png")
+    assert node_mirror._list_one(CHAT, "arda") == 0           # a refresh that fails changes nothing
+    # Back online, a reload of the list still has it pinned, named, with its image.
+    arda.up = True
+    node_mirror.sync_list(CHAT, "arda", local=(set(), {}, {}))
+    monkeypatch.setattr(butler, "_boards", {})
+    (card,) = [c for c in _pins() if c["id"] == sid]
+    assert card["name"] == "AX" and card["logo"] == v["butler"]["logo"] and not card["offline"]
+    multi_api.post("butler/pin", {"session_id": sid, "on": False}, CHAT)
+    assert not [c for c in _pins() if c["id"] == sid]
+
+
+def test_a_node_butler_that_has_no_session_there_yet_pins_here(b, monkeypatch):
+    from bridge import node_run
+    s = store.create_session(CHAT, "/shop", cwd=b.world.shop)
+    monkeypatch.setattr(node_run, "remote_of", lambda x: ("arda", "/apex") if x.get("id") == s["id"] else None)
+    butler.elevate(s)
+    v, code = butler.post("butler/pin", {"on": True, "name": "NX"}, store.get_session(s["id"]))
+    assert code == 200 and v["butler"]["pinned"] is True and v["butler"]["name"] == "NX"
+    (card,) = [c for c in butler.pins(CHAT)["butlers"] if c["id"] == s["id"]]
+    assert card["node"] == "arda" and card["line"].startswith("Starts on its machine")

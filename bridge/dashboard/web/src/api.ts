@@ -2205,6 +2205,7 @@ export interface ButlerPlan { done: number; total: number; steps: ButlerStep[] }
 /** A pinned Butler's card in the sessions list (GET /local/butlers, bridge/butler.py pins). */
 export interface ButlerPin {
   id: string; name: string; /** its own image, served at projectLogoUrl(); "" = the project's tile */ logo: string; title: string; project: string; busy: boolean; remote: boolean;
+  /** the paired machine it runs on ("" = this one), and whether that machine went quiet */ node?: string; offline?: boolean;
   working: number; waiting: number; needs: number; segs: ("work" | "wait" | "ask")[]; line: string; state: "idle" | "work" | "ask";
 }
 
