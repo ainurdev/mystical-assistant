@@ -11,6 +11,14 @@
 [ -x "$HOME/.cache/mystical-test-venv/bin/python3" ] && PATH="$HOME/.cache/mystical-test-venv/bin:$PATH"
 root=$(git rev-parse --show-toplevel)
 main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)   # a worktree borrows the main checkout's node_modules
+# git hands every hook GIT_DIR, GIT_INDEX_FILE and friends, and the tests and npm below inherit
+# them: on 2026-12-17 every `git init`/`git config`/`git branch` a test ran in its own temp repo
+# landed in this repo instead (core.bare=true, a fake user, 31 junk branches, two of them pushed).
+# So drop every repo-local variable git knows of, plus the usual four by name in case an old git
+# lists fewer, and find the repo again from its root, as a shell in it would.
+# shellcheck disable=SC2046  # one variable name per word
+unset $(git rev-parse --local-env-vars) GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+cd "$root" || exit 1
 zero=0000000000000000000000000000000000000000
 shas=""
 while read -r _lref lsha _rref _rsha; do

@@ -41,6 +41,27 @@ os.makedirs(os.path.join(_GIT_TEMPLATE, "info"))
 open(os.path.join(_GIT_TEMPLATE, "info", "exclude"), "w").close()
 os.environ["GIT_TEMPLATE_DIR"] = _GIT_TEMPLATE
 
+# A git hook (.githooks/pre-push runs this suite) hands its children GIT_DIR, GIT_INDEX_FILE and
+# the rest of `git rev-parse --local-env-vars`. With them set, every `git -C <tmp repo> init/
+# config/branch` a test runs goes to the repo that ran the hook, whatever folder it names: on
+# 2026-12-17 a push left the real checkout with core.bare=true, a t@t user, hooksPath=.husky and
+# 31 junk branches. Dropping them here makes the suite safe however it was started. The
+# GIT_CONFIG_COUNT/KEY_n/VALUE_n set goes too: it is how Mystical points a session's git at its
+# hook wrapper (~/.mystical/githooks), which a test's `git commit` in a temp repo must not run.
+_GIT_REPO_ENV = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+    "GIT_SHALLOW_FILE", "GIT_COMMON_DIR", "GIT_QUARANTINE_PATH", "GIT_NAMESPACE",
+)
+for _k in list(os.environ):
+    if _k in _GIT_REPO_ENV or _k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+        os.environ.pop(_k)
+# And a test whose own repo is missing (a typo, a failed init) must not climb out of the temp
+# root into whatever repo holds it: git stops discovery at the temp root's parent. Repos made
+# under the temp root still find themselves, from any folder inside them.
+os.environ["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.realpath(_TMP_ROOT))
+
 # The bridge package lives at the repo root (parent of tests/); put it on the
 # path once so every test module imports `bridge` without its own sys.path hack.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
