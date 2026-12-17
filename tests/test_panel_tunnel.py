@@ -112,6 +112,49 @@ def test_a_dead_address_is_one_cloudflare_errors_or_nothing_answers(monkeypatch)
         assert panellink.answers("https://x.trycloudflare.com") is ok, code
 
 
+def _run_keep_tunnel(monkeypatch, outcomes):
+    """Run the bridge's tunnel keeper against `outcomes` (one per reopen: a url or
+    None for a failed open) and return the sleeps it took before each attempt."""
+    import claude_telegram_bridge as entry
+    from bridge import state
+    monkeypatch.setattr(state, "miniapp_tunnel_proc", None)
+    monkeypatch.setattr(state, "miniapp_url", None)
+    monkeypatch.setattr(state, "shutting_down", False)
+    left = list(outcomes)
+    sleeps = []
+
+    def _open(port):
+        url = left.pop(0)
+        if not left:
+            state.shutting_down = True
+        return (_FakeProc() if url else None), url
+
+    def _sleep(s):
+        sleeps.append(s)
+        if url_up():   # healthy tunnel: let the next check find it gone again
+            state.miniapp_tunnel_proc = None
+
+    def url_up():
+        return state.miniapp_tunnel_proc is not None
+
+    monkeypatch.setattr(entry.tunnel, "open_panel_tunnel", _open)
+    monkeypatch.setattr(entry.time, "sleep", _sleep)
+    monkeypatch.setattr(entry.tghold, "_role", None)
+    entry._keep_tunnel()
+    return sleeps
+
+
+def test_failed_tunnel_opens_back_off(monkeypatch):
+    """Every failed quick-tunnel request counts against trycloudflare's rate limit,
+    so retrying each minute kept the panel rate-limited (429) all day (2026-12-17).
+    Failures in a row double the wait, up to a ceiling; a success resets it."""
+    import claude_telegram_bridge as entry
+    sleeps = _run_keep_tunnel(monkeypatch, [None] * 7 + ["https://a.trycloudflare.com", None])
+    c, top = entry._TUNNEL_CHECK, entry._TUNNEL_BACKOFF_MAX
+    assert sleeps[:8] == [min(c * 2 ** i, top) for i in range(8)]
+    assert sleeps[8] == c, "a working tunnel goes back to the one-minute check"
+
+
 if __name__ == "__main__":
     import subprocess
     raise SystemExit(subprocess.call(["pytest", "-q", os.path.abspath(__file__)]))
