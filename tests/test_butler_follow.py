@@ -175,6 +175,35 @@ def test_an_answer_without_its_source_says_what_to_pass_and_that_the_card_waits(
     assert not job.answered
 
 
+def test_your_answer_in_the_butlers_chat_reaches_the_task_by_itself(b, monkeypatch):
+    """Prod B sat on its card after you answered the Butler's copy of it, because only
+    the Butler model could pass it on and its call was refused (2026-12-19)."""
+    t1, t2 = butler.add(b.s, [{"title": "Prod B"}, {"title": "Prod C"}])
+    merge = {"header": "Ranker !6", "question": "When?", "options": [{"label": "After launch"}, {"label": "Merge now"}]}
+    other = {"header": "Region", "question": "Where?", "options": [{"label": "teh-1"}]}
+    jobs = {t1["session"]: FakeJob(t1["session"], [{"request_id": "c1", "kind": "question", "questions": [merge]}]),
+            t2["session"]: FakeJob(t2["session"], [{"request_id": "c2", "kind": "question", "questions": [other]}])}
+    monkeypatch.setattr(runner, "live_job", lambda sid: jobs.get(sid))
+    mine = [{"header": "Ranker !6", "labels": ["After launch"]}, {"header": "Refresh", "labels": ["Not yet"]}]
+    assert butler.forward(t1["session"], mine) is None, "only an answer in the Butler's own chat"
+    assert butler.forward(b.s["id"], [{"header": "Ranker !6", "labels": ["Someday"]}]) is None, "not one of its options"
+    assert butler.forward(b.s["id"], mine) == "task #1"
+    assert jobs[t1["session"]].answered == [("c1", "allow", [mine[0]], None)]
+    assert jobs[t2["session"]].answered == [], "a card the answer doesn't fit stays"
+    said = butler.answer(b.s, "1", mine[:1], "c1", None)
+    assert said.startswith("Already done"), "the Butler's own try afterwards says so, not 'refused'"
+
+
+def test_an_answer_two_cards_fit_is_left_to_the_butler(b, monkeypatch):
+    t1, t2 = butler.add(b.s, [{"title": "A"}, {"title": "B"}])
+    q = {"header": "Go", "question": "Ship?", "options": [{"label": "Yes"}]}
+    jobs = {t["session"]: FakeJob(t["session"], [{"request_id": t["seq"], "kind": "question", "questions": [q]}])
+            for t in (t1, t2)}
+    monkeypatch.setattr(runner, "live_job", lambda sid: jobs.get(sid))
+    assert butler.forward(b.s["id"], [{"header": "Go", "labels": ["Yes"]}]) is None
+    assert not any(j.answered for j in jobs.values())
+
+
 def test_public_work_in_progress_is_searchable_and_read_only_on_explicit_tap(b, hub, monkeypatch):
     proxy, _ = hub
     t, = butler.add(b.s, [{"title": "Orders"}])

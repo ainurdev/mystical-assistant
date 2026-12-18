@@ -478,6 +478,7 @@ def answer_card(job, entry: dict, answers: "list | None", behavior: str = "allow
     shots = {"images": list(images)} if images and (not perm or not allow) else {}
     if entry.get("kind") == "question":
         job.add({"type": "question_answered", "request_id": rid, "answers": answers or [], **shots})
+        runner._forward_to_task(getattr(job, "store_session_id", None), answers)
     elif perm:
         job.add({"type": "permission_resolved", "request_id": rid, "behavior": "allow" if allow else "deny",
                  **({"scope": scope} if scope else {}), **shots})

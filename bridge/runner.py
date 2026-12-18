@@ -1399,6 +1399,7 @@ class Job:
             self.add({"type": "question_answered", "request_id": request_id,
                       "answers": answers or [], **shots})
             _record_task_answer(self.work_cwd or self.cwd, entry.get("questions", []), answers or [])
+            _forward_to_task(self.store_session_id, answers)
         elif behavior == "allow":
             resp = {"behavior": "allow", "updatedInput": entry.get("input", {})}
             self.add({"type": "permission_resolved", "request_id": request_id,
@@ -2736,6 +2737,16 @@ def _format_answers(questions: list, answers: list) -> str:
     if not parts:
         return "The user did not select an option."
     return "The user answered. " + "; ".join(parts)
+
+
+def _forward_to_task(session: "str | None", answers: "list | None") -> None:
+    """An answer in a Butler's chat that answers one of its tasks' open cards goes
+    there too (butler.forward). Best-effort: never in the way of the answer itself."""
+    try:
+        from bridge import butler
+        butler.forward(session, answers)
+    except Exception as e:  # noqa: BLE001
+        print(f"[butler] passing an answer on failed: {e}", file=sys.stderr)
 
 
 def _record_task_answer(cwd: "str | None", questions: list, answers: list) -> None:
