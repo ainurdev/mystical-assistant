@@ -787,18 +787,17 @@ def answer(butler: dict, which: str, answers: list, request_id: str = "", source
     return f"Answered task #{t['seq']}'s question: {said}."
 
 
-def _labels(q: dict) -> set:
-    return {o.get("label") for o in q.get("options") or [] if isinstance(o, dict)}
-
-
 def _fits(card: dict, picks: dict) -> "list | None":
     """Your answers to the Butler's card, as an answer to `card` (a child's question),
     or None when they don't answer it: every one of its questions needs a pick under
-    the same header, and each picked label must be one of that question's options."""
+    the same header. The picks go as you made them. The Butler words the options its
+    own way when it asks again ("Task prunes, then retries" for the child's "You prune,
+    then I retry", 2026-12-19), so the child reads your choice in your words rather
+    than one of its own options picked for you."""
     out = []
     for q in card.get("questions") or []:
         a = picks.get(q.get("header"))
-        if not a or not set(a.get("labels") or []) <= _labels(q):
+        if not a or not (a.get("labels") or (a.get("notes") or "").strip()):
             return None
         out.append(a)
     return out or None
@@ -811,8 +810,8 @@ def forward(butler_sid: "str | None", answers: "list | None") -> "str | None":
     Before, only the Butler model could pass it on (answer()), and once it left out its
     citation, was refused, and told you it had passed it: the child (Prod B) sat on its
     card while you thought it answered (2026-12-19). Exactly one open child card must
-    fit the answers, header for header and option for option; two that fit are left
-    to the Butler, which can tell them apart. Returns what it did, for the log.
+    fit the answers, header for header; two that fit are left to the Butler, which
+    can tell them apart. Returns what it did, for the log.
     shortcut: a child on a paired node isn't reached here (its job is the node's); the
     Butler's answer() still covers it."""
     if not butler_sid or not answers or not is_butler_id(butler_sid):

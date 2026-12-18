@@ -186,12 +186,24 @@ def test_your_answer_in_the_butlers_chat_reaches_the_task_by_itself(b, monkeypat
     monkeypatch.setattr(runner, "live_job", lambda sid: jobs.get(sid))
     mine = [{"header": "Ranker !6", "labels": ["After launch"]}, {"header": "Refresh", "labels": ["Not yet"]}]
     assert butler.forward(t1["session"], mine) is None, "only an answer in the Butler's own chat"
-    assert butler.forward(b.s["id"], [{"header": "Ranker !6", "labels": ["Someday"]}]) is None, "not one of its options"
+    assert butler.forward(b.s["id"], [{"header": "Refresh", "labels": ["Not yet"]}]) is None, "no pick for its header"
     assert butler.forward(b.s["id"], mine) == "task #1"
     assert jobs[t1["session"]].answered == [("c1", "allow", [mine[0]], None)]
     assert jobs[t2["session"]].answered == [], "a card the answer doesn't fit stays"
     said = butler.answer(b.s, "1", mine[:1], "c1", None)
     assert said.startswith("Already done"), "the Butler's own try afterwards says so, not 'refused'"
+
+
+def test_options_the_butler_reworded_still_reach_the_task_in_your_words(b, monkeypatch):
+    """Prod C's card said "You prune, then I retry"; the Butler's copy said "Task
+    prunes, then retries", and that was what you picked (2026-12-19)."""
+    t, = butler.add(b.s, [{"title": "Prod C"}])
+    q = {"header": "teh-1 image", "question": "How?", "options": [{"label": "You prune, then I retry"}]}
+    job = FakeJob(t["session"], [{"request_id": "c9", "kind": "question", "questions": [q]}])
+    monkeypatch.setattr(runner, "live_job", lambda sid: job if sid == t["session"] else None)
+    mine = [{"header": "teh-1 image", "labels": ["Task prunes, then retries"], "notes": "merge longstreet too"}]
+    assert butler.forward(b.s["id"], mine) == "task #1"
+    assert job.answered == [("c9", "allow", mine, None)]
 
 
 def test_an_answer_two_cards_fit_is_left_to_the_butler(b, monkeypatch):
