@@ -162,6 +162,19 @@ def test_exact_answer_bound_to_question_task_and_latest_choice(b, monkeypatch):
         butler.answer(b.s, "1", answers, "q1", source)
 
 
+def test_an_answer_without_its_source_says_what_to_pass_and_that_the_card_waits(b, monkeypatch):
+    """A Butler that left out `source` was told only "cite a reply", believed it had passed
+    the answer on, and the child sat on its card (2026-12-19)."""
+    t, = butler.add(b.s, [{"title": "Prod"}])
+    q = {"header": "Env", "question": "Target?", "options": [{"label": "staging"}]}
+    job = FakeJob(t["session"], [{"request_id": "q1", "kind": "question", "questions": [q]}])
+    monkeypatch.setattr(runner, "live_job", lambda sid: job if sid == t["session"] else None)
+    with pytest.raises(butler.Refused) as e:
+        butler.answer(b.s, "1", [{"header": "Env", "labels": ["staging"]}], "q1", None)
+    assert "`source`" in str(e.value) and "butler_recall" in str(e.value) and "still open" in str(e.value)
+    assert not job.answered
+
+
 def test_public_work_in_progress_is_searchable_and_read_only_on_explicit_tap(b, hub, monkeypatch):
     proxy, _ = hub
     t, = butler.add(b.s, [{"title": "Orders"}])
