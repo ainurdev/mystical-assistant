@@ -311,6 +311,15 @@ def test_slow_spots_and_a_dead_receiver_never_slowing_a_request_or_a_turn(receiv
         assert out["turn_took"] < up["turn_took"] + 0.5, down
 
 
+def test_a_start_never_reads_the_developers_own_claude_transcripts():
+    """reports_child imports conftest: its first session list scanned the real ~/.claude/projects
+    (929 transcripts, 2.9 s on 2026-12-18) and timed out its 10 s GET under load."""
+    from bridge import machine, transcript_jsonl
+    real = os.path.expanduser("~/.claude")
+    assert not transcript_jsonl.PROJECTS_DIR.startswith(real)
+    assert not machine.PROJECTS_DIR.startswith(real)
+
+
 def test_a_turn_quick_to_start_sends_nothing(receiver, tmp_path):
     out = _start(["turn"], receiver.dsn, claude_bin=_cli(tmp_path, 0))
     assert out["turn_status"] == "done"

@@ -153,6 +153,10 @@ credentials.KEYCHAIN = False
 # very sessions running it. Empty temp dir; a test that wants rows writes them there.
 from bridge import machine  # noqa: E402
 machine.SESSIONS_DIR = tempfile.mkdtemp()
+# And its transcripts: native.scan() indexed every one in the real ~/.claude/projects into
+# each fresh store (929 on 2026-12-18, 2.9 s per cold session list, past 10 s under load).
+from bridge import transcript_jsonl  # noqa: E402
+machine.PROJECTS_DIR = transcript_jsonl.PROJECTS_DIR = tempfile.mkdtemp()
 
 # Same story for ~/.claude.json: toolsets merges other projects' local-scope MCP
 # servers straight from it, and the path is frozen at import with no env knob.
