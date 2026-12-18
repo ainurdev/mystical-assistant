@@ -175,7 +175,7 @@ def test_steer_writes_user_message_to_the_live_turn():
 
         assert runner.steer("other-session", "hi") is False   # no such job
         job.status = "done"
-        assert runner.steer("sess-steer", "hi") is False       # turn already over
+        assert runner.steer("sess-steer", "hi") is False       # turn over: nothing keeps its child
 
         class ClosedStdin:
             closed = True
@@ -204,15 +204,18 @@ def test_dashboard_steer_sends_a_queued_prompt_or_a_screenshot():
     calls, took = [], [True]
     real_q = queue_manager.steer
     queue_manager.steer = lambda sid, item_id: (calls.append((sid, item_id)), took[0])[1]
+    took[0] = (True, "steered")
     h = dash.Handler.__new__(dash.Handler)
     box = {}
     h._json = lambda obj, code=200: box.update(obj=obj, code=code)
     try:
         h._queue("steer", 555, {"session_id": "s1", "item_id": "q1"})
         assert box["code"] == 200 and calls == [("s1", "q1")]
-        took[0] = False
+        assert box["obj"]["sent"] == "steered"
+        took[0] = (False, "paused")       # refused: the reply says why, in words
         h._queue("steer", 555, {"session_id": "s1", "item_id": "q1"})
-        assert box["code"] == 409
+        assert box["code"] == 409 and box["obj"]["why"] == "paused"
+        assert "paused" in box["obj"]["error"]
     finally:
         queue_manager.steer = real_q
 
@@ -1820,6 +1823,44 @@ def test_boot_phase_names_the_wait_and_clears_on_the_first_token():
         job.boot = "starting Claude"
         job.status = "done"
         assert runner.boot_phase("sess-boot") is None
+    finally:
+        runner._jobs.clear()
+        runner._jobs.update(saved)
+
+
+def test_steer_reaches_an_answered_turn_whose_child_a_helper_keeps_alive():
+    """The turn answered (status done) but a Helper it started keeps the child,
+    its stdin and the run slot: a steer goes in as a follow-up turn in that
+    process, and the queue can see that child (answered_job) until it does."""
+    class FakeStdin:
+        closed = False
+        def __init__(self): self.lines = []
+        def write(self, s): self.lines.append(s)
+        def flush(self): pass
+
+    class FakeProc:
+        def __init__(self): self.stdin = FakeStdin()
+
+    saved = dict(runner._jobs)
+    runner._jobs.clear()
+    try:
+        job = runner.Job("j-kept", 555, "sess-kept")
+        job.proc = FakeProc()
+        runner._register(job)
+        assert runner.answered_job("sess-kept") is None          # still working
+        job.status = "done"
+        job.bg = {"t1": {"type": "agent", "desc": "P0-03", "since": 0}}
+        assert runner.answered_job("sess-kept") == "j-kept"
+        assert runner.steer("sess-kept", "is it done?") is True
+        assert json.loads(job.proc.stdin.lines[-1])["message"]["content"] == "is it done?"
+        assert runner.answered_job("sess-kept") is None          # it has its follow-up
+        runner._handle_event(job, {"type": "system", "subtype": "init"})
+        assert job.status == "running"
+        runner._handle_event(job, {"type": "result", "result": "yes", "num_turns": 1})
+        assert runner.answered_job("sess-kept") == "j-kept"          # answered again
+        job.exited.set()
+        assert runner.answered_job("sess-kept") is None
+        assert runner.steer("sess-kept", "hi") is False          # its child is gone
     finally:
         runner._jobs.clear()
         runner._jobs.update(saved)

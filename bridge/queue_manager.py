@@ -12,6 +12,15 @@ State is keyed by the store session id (the same key the run slot uses), so a
 queued item, the run it spawns, and the completion callback all line up. The
 whole per-session snapshot is published to the pubsub topic `queue:<session_id>`
 and persisted to JSON next to the bridge DB so it survives a server restart.
+
+A turn can answer while its child lives on (a Helper or background command it
+started keeps the process and the session's run slot): no new run can start,
+and nothing ends to call notify_job_done, for as long as those last. The next
+queued prompt then goes into that child as a follow-up turn (runner.steer),
+offered the moment the turn answers (runner._offer_queue -> kick_session) and on
+every enqueue; it stays "running" on that job until the child exits. Before
+this, a prompt queued there waited on the Helpers with nothing to wake it
+("redesign android to match ios", 2026-12-18).
 """
 
 import json
@@ -88,13 +97,16 @@ class PreviewQueue:
     as their first argument."""
 
     def __init__(self, run_fn, *, interrupt_fn=None, publish_fn=None,
-                 steer_fn=None, persist_path=None, prefer_steer_fn=None):
+                 steer_fn=None, persist_path=None, prefer_steer_fn=None, idle_job_fn=None):
         # run_fn(item) -> job_id | None  (None means the session was busy).
         self._run_fn = run_fn
         self._interrupt_fn = interrupt_fn      # interrupt_fn(job_id) -> None
         self._steer_fn = steer_fn              # steer_fn(sid, text, images) -> took it
         self._prefer_steer_fn = prefer_steer_fn  # prefer_steer_fn(sid) -> steer your message in, don't queue it
         self._publish_fn = publish_fn          # publish_fn(sid, snapshot) -> None
+        # idle_job_fn(sid) -> job id | None: the session's turn that answered while
+        # its child lives on (runner.answered_job), which takes the next prompt.
+        self._idle_job_fn = idle_job_fn
         self._path = persist_path
         self._lock = threading.RLock()
         self._q: dict = {}                     # sid -> {"items": [...], "paused": bool, "rev": int}
@@ -140,8 +152,7 @@ class PreviewQueue:
     def _advance(self, sid: str, b: dict) -> None:
         if b["paused"]:
             return
-        if any(it.status == "running" for it in b["items"]):
-            return
+        running = [it for it in b["items"] if it.status == "running"]
         # A tagged batch is over at its first failed turn: never start its next
         # one (its worker removes them, see rivendell.Worker._wait_queue).
         dead = {it.ref for it in b["items"] if it.ref and it.status == "failed"}
@@ -151,12 +162,38 @@ class PreviewQueue:
         nxt = next((it for it in ready if it.sent_by != _FOLLOW_LAST), None) or (ready[0] if ready else None)
         if nxt is None:
             return
+        if running:
+            self._follow_up(sid, nxt, running)
+            return
         job_id = self._run_fn(nxt)
         if not job_id:
-            return  # session busy — retry on the next notify/enqueue/resume
+            # Session busy: a turn that answered with its child kept takes it now,
+            # anything else retries on the next notify/enqueue/resume/kick.
+            self._follow_up(sid, nxt, running)
+            return
         nxt.status = "running"
         nxt.job_id = job_id
         nxt.started = time.time()
+
+    def _follow_up(self, sid: str, nxt: QueueItem, running: list) -> None:
+        """Send `nxt` into the session's answered turn whose child lives on
+        (runner.answered_job): a Helper or background command keeps the child and
+        the run slot, and a new run can't start until the last one ends -- hours,
+        maybe, with nothing to wake the queue when it does. It runs as a follow-up
+        turn in that child (runner.steer), with that turn's model and mode, and
+        stays "running" on its job until the child exits (notify_job_done). Only
+        when every running item is on that same job: one turn at a time."""
+        if self._idle_job_fn is None or self._steer_fn is None:
+            return
+        try:
+            jid = self._idle_job_fn(sid)
+            if not jid or any(it.job_id != jid for it in running):
+                return
+            if not self._steer_fn(sid, nxt.prompt, nxt.images):
+                return
+        except Exception:  # noqa: BLE001 — it stays queued, as for a busy session
+            return
+        nxt.status, nxt.job_id, nxt.started = "running", jid, time.time()
 
     # --- public API --------------------------------------------------------
 
@@ -194,9 +231,8 @@ class PreviewQueue:
         the matching item terminal, then starts the next queued one."""
         with self._lock:
             b = self._bucket(sid)
-            it = next((x for x in b["items"]
-                       if x.job_id == job_id and x.status == "running"), None)
-            if it is not None:
+            # More than one when prompts went into the same child as follow-ups.
+            for it in [x for x in b["items"] if x.job_id == job_id and x.status == "running"]:
                 if status == "done":
                     it.status = "done"
                     it.result = result
@@ -221,6 +257,18 @@ class PreviewQueue:
             it.status, it.job_id, it.started = "running", job_id, time.time()
             self._touch(sid, b)
             return True
+
+    def kick_session(self, sid: str) -> None:
+        """A turn here answered and its child stays up (runner._offer_queue):
+        send what's queued in, if it can take it now."""
+        with self._lock:
+            b = self._q.get(sid)
+            if not b or not any(it.status == "queued" for it in b["items"]):
+                return
+            before = [(it.id, it.status) for it in b["items"]]
+            self._advance(sid, b)
+            if [(it.id, it.status) for it in b["items"]] != before:
+                self._touch(sid, b)
 
     def kick(self) -> None:
         """Boot: start what a restart left queued. A prompt enqueued while the
@@ -306,22 +354,39 @@ class PreviewQueue:
             self._touch(dst, d)
             self._touch(sid, b)
 
-    def steer(self, sid: str, item_id: str) -> bool:
-        """Send a queued item into the session's running turn instead of after it
-        (runner.steer) — a prompt meant to steer that got queued. It leaves the
-        queue only once the turn took it; False, and it keeps its place,
-        otherwise. Under the lock, so the queue can't also start it on its own."""
+    def steer(self, sid: str, item_id: str) -> "tuple[bool, str]":
+        """Send a queued item now: into the session's running (or answered, still
+        live) turn instead of after it (runner.steer), or -- nothing running at
+        all -- as the next turn, started at once. (True, "steered" | "started"),
+        or (False, why) and it keeps its place: "gone" (not a queued prompt of
+        this session), "batch" (a batch's step), "paused" (the queue is held),
+        "busy" (a turn runs that can't take a message, e.g. it is ending).
+        Under the lock, so the queue can't also start it on its own."""
         with self._lock:
             b = self._bucket(sid)
             it = next((x for x in b["items"] if x.id == item_id), None)
-            # A batch's turn is its own step, as in move.
-            if it is None or it.status != "queued" or it.ref or self._steer_fn is None:
-                return False
-            if not self._steer_fn(sid, it.prompt, it.images):
-                return False
+            if it is None or it.status != "queued":
+                return False, "gone"
+            if it.ref:              # a batch's turn is its own step, as in move
+                return False, "batch"
+            if self._steer_fn is not None and self._steer_fn(sid, it.prompt, it.images):
+                b["items"].remove(it)
+                self._touch(sid, b)
+                return True, "steered"
+            if b["paused"]:
+                return False, "paused"
+            if any(x.status == "running" for x in b["items"]):
+                return False, "busy"
+            # Nothing running took it, and nothing in the queue is running: run it
+            # now, first in line (a session busy outside the queue says no).
             b["items"].remove(it)
+            fq = next((k for k, x in enumerate(b["items"]) if x.status == "queued"), len(b["items"]))
+            b["items"].insert(fq, it)
+            job_id = self._run_fn(it)
+            if job_id:
+                it.status, it.job_id, it.started = "running", job_id, time.time()
             self._touch(sid, b)
-            return True
+            return (True, "started") if job_id else (False, "busy")
 
     def edit(self, sid: str, item_id: str, text: str, prompt: str) -> None:
         with self._lock:
@@ -508,6 +573,11 @@ def _default_steer(sid: str, text: str, images: list) -> bool:
     return runner.steer(sid, text, list(images or []))
 
 
+def _default_idle_job(sid: str):
+    from bridge import runner
+    return runner.answered_job(sid)
+
+
 def get() -> PreviewQueue:
     global _instance
     with _instance_lock:
@@ -517,7 +587,7 @@ def get() -> PreviewQueue:
             _instance = PreviewQueue(
                 run_fn=_default_run_fn, interrupt_fn=_default_interrupt,
                 steer_fn=_default_steer, persist_path=path,
-                prefer_steer_fn=_default_prefer_steer)
+                prefer_steer_fn=_default_prefer_steer, idle_job_fn=_default_idle_job)
         return _instance
 
 
@@ -548,6 +618,10 @@ def owns_session(sid):
 
 def adopt(sid, turn_id, job_id):
     return get().adopt(sid, turn_id, job_id)
+
+
+def kick_session(sid):
+    return get().kick_session(sid)
 
 
 def pause(sid):

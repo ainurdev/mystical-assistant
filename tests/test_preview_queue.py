@@ -188,12 +188,12 @@ def test_steer_sends_a_queued_item_into_the_running_turn():
     q, fake = _q(steer_fn=lambda sid, text, images: (sent.append((sid, text, images)), True)[1])
     a = _enq(q, text="a")              # running
     c = _enq(q, text="c", ref="w:r1")
-    assert q.steer("s1", a) is False   # not the running one, an unknown one, or a batch's step
-    assert q.steer("s1", "nope") is False
-    assert q.steer("s1", c) is False
+    assert q.steer("s1", a) == (False, "gone")   # not the running one, an unknown one, or a batch's step
+    assert q.steer("s1", "nope") == (False, "gone")
+    assert q.steer("s1", c) == (False, "batch")
     assert sent == []
     b = _enq(q, text="b", prompt="b, composed", images=["/up/r/1.png"])
-    assert q.steer("s1", b) is True
+    assert q.steer("s1", b) == (True, "steered")
     assert sent == [("s1", "b, composed", ["/up/r/1.png"])]
     assert [it["text"] for it in _items(q)] == ["a", "c"]   # out of the queue
     assert len(fake.calls) == 1                             # and never runs on its own
@@ -203,7 +203,7 @@ def test_steer_keeps_the_item_when_the_turn_ended_first():
     q, _ = _q(steer_fn=lambda sid, text, images: False)
     _enq(q, text="a")
     b = _enq(q, text="b")
-    assert q.steer("s1", b) is False
+    assert q.steer("s1", b) == (False, "busy")
     assert [(it["text"], it["status"]) for it in _items(q)] == [("a", "running"), ("b", "queued")]
 
 
@@ -394,3 +394,65 @@ if __name__ == "__main__":
             print(f"FAIL {fn.__name__}: {type(e).__name__}: {e}")
     print(f"\n{len(fns) - failed}/{len(fns)} passed")
     raise SystemExit(1 if failed else 0)
+
+
+# --- a turn that answered while its child lives on (Helpers, background work) ---
+# "redesign android to match ios", 2026-12-18: the turn answered at 20:15, a
+# Helper it had resumed kept its child (and the session's run slot) alive, and a
+# prompt queued at 20:21 sat behind the item still "running" on it — while
+# STEER said nothing was running to steer into.
+
+def test_a_prompt_queued_behind_an_answered_turn_goes_into_its_live_child():
+    sent = []
+    live = {"job": None}
+    q, fake = _q(steer_fn=lambda sid, text, images: (sent.append(text), True)[1],
+                 idle_job_fn=lambda sid: live["job"])
+    _enq(q, text="a")                   # job1, still working
+    _enq(q, text="b")
+    assert sent == []                   # a running turn: b waits its turn
+    live["job"] = "job1"                # job1 answered; a Helper keeps its child up
+    q.kick_session("s1")
+    assert sent == ["b"]                # into that child, as a follow-up turn
+    assert [(it["text"], it["status"], it["job_id"]) for it in _items(q)] == [
+        ("a", "running", "job1"), ("b", "running", "job1")]
+    assert len(fake.calls) == 1         # never a second process beside the first
+    live["job"] = None                  # the follow-up is working: nothing more goes in
+    c = _enq(q, text="c")
+    q.kick_session("s1")
+    assert sent == ["b"]
+    q.notify_job_done("s1", "job1", "done", "ok", 1.0, 5)
+    assert [(it["text"], it["status"]) for it in _items(q)][:2] == [("a", "done"), ("b", "done")]
+    assert next(it for it in _items(q) if it["id"] == c)["status"] == "running"   # a fresh turn
+
+
+def test_enqueue_onto_an_answered_turn_sends_it_at_once():
+    sent = []
+    q, fake = _q(steer_fn=lambda sid, text, images: (sent.append(text), True)[1],
+                 idle_job_fn=lambda sid: "job1")
+    _enq(q, text="a")
+    _enq(q, text="b")
+    assert sent == ["b"]
+
+
+def test_an_answered_turn_of_another_run_takes_nothing_while_an_item_runs_elsewhere():
+    # The answered child is not the one the running item waits on: hold.
+    sent = []
+    q, _ = _q(steer_fn=lambda sid, text, images: (sent.append(text), True)[1],
+              idle_job_fn=lambda sid: "jobX")
+    _enq(q, text="a")
+    _enq(q, text="b")
+    assert sent == []
+
+
+def test_steer_on_a_queued_item_with_nothing_running_starts_it_now():
+    q, fake = _q(steer_fn=lambda sid, text, images: False)
+    q.pause("s1")
+    a = _enq(q, text="a")
+    b = _enq(q, text="b")
+    ok, why = q.steer("s1", b)
+    assert (ok, why) == (False, "paused")              # says why, keeps its place
+    q._bucket("s1")["paused"] = False                  # unpaused without advancing
+    ok, why = q.steer("s1", b)
+    assert (ok, why) == (True, "started")
+    assert [(it["text"], it["status"]) for it in _items(q)] == [("b", "running"), ("a", "queued")]
+    assert fake.calls[-1].text == "b"

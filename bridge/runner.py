@@ -1248,6 +1248,11 @@ class Job:
         # The background commands the watchdog took down with this finished turn
         # (their descriptions): carry_on tells the session at the turn's end.
         self.bg_ended: list[str] = []
+        # A message went into this answered turn's live child (steer) and its
+        # follow-up turn hasn't started yet: the queue sends nothing more till
+        # it has answered too (answered_job). Cleared at the follow-up's init
+        # and at any result.
+        self.followup = False
         self.answered_at: float | None = None   # this turn's first result
         # The CLI retrying a request (system/api_retry); the next assistant event
         # means it got through. rate_limit is the last rate_limit_event's info.
@@ -1750,7 +1755,7 @@ def steer(session_id: str, text: str, image_paths: list[str] | None = None) -> b
         # _run_streaming): the message starts a follow-up turn in that process
         # and the commands keep running.
         job = next((j for j in _jobs.values() if j.store_session_id == session_id
-                    and (j.status == "running" or j.bg_waiting())), None)
+                    and (j.status == "running" or j.bg_waiting() or _kept(j))), None)
     from bridge import node_run  # local import: node_run reaches this module
     if node_run._JOB_CLS is not None and isinstance(job, node_run._JOB_CLS):
         # A turn on a paired node: the node's job takes it.
@@ -1768,8 +1773,52 @@ def steer(session_id: str, text: str, image_paths: list[str] | None = None) -> b
                                                          "content": chat_images.note(text, job.cwd)
                                                          + _with_images(text, image_paths)}}):
         return False
+    if job.status != "running":
+        job.followup = True       # an answered turn: this starts its follow-up
     job.add({"type": "steer", "text": text, "images": list(image_paths or [])})
     return True
+
+
+def _kept(j: "Job") -> bool:
+    """An answered Claude turn whose child lives on for background work the
+    CLI reports (commands, monitors, Helpers: job.bg) -- the read loop keeps its
+    stdin open for exactly that, so a message written now runs as a follow-up
+    turn in that process. bg_waiting() is the narrower set the turn WAITS on
+    (commands and monitors, not Helpers); a Helper alone left steer() blind
+    while the slot stayed held ("redesign android to match ios", 2026-12-18)."""
+    return (j.status != "running" and getattr(j, "proc", None) is not None
+            and bool(getattr(j, "bg", None) or getattr(j, "bg_tasks", None))
+            and not j.exited.is_set() and not isinstance(j, AcpJob))
+
+
+def answered_job(session_id: str) -> "str | None":
+    """The id of the session's answered turn whose live child can take the
+    next queued prompt (_kept), or None -- also while a message sent into it
+    hasn't started its follow-up yet. The prompt queue's idle_job_fn: a prompt
+    queued behind such a turn would otherwise wait for its Helpers to end, with
+    nothing to tell it when."""
+    with _jobs_lock:
+        j = next((j for j in _jobs.values() if j.store_session_id == session_id
+                  and _kept(j) and not j.followup), None)
+    return j.id if j else None
+
+
+def _offer_queue(job: "Job") -> None:
+    """The turn answered and its child stays up (_kept): let the prompt queue
+    send its next prompt in. Its own thread: the queue's lock may be held by a
+    caller waiting on this very read loop (end_bg_wait)."""
+    sid = job.store_session_id
+    if not sid:
+        return
+
+    def go():
+        try:
+            from bridge import queue_manager   # local import: runner<->queue cycle
+            queue_manager.kick_session(sid)
+        except Exception as e:  # noqa: BLE001 - never let the queue break a run
+            print(f"[runner] queue offer dropped: {e}", file=sys.stderr)
+
+    threading.Thread(target=go, daemon=True).start()
 
 
 def boot_phase(session_id: str) -> "str | None":
@@ -3279,6 +3328,7 @@ def _handle_event(job: Job, d: dict):
         # no-op whose result ("", num_turns 0) beats our prompt (CLI 2.1.302).
         # Left done, _watchdog's shell grace killed the child mid-thinking.
         job.status, job.elapsed = "running", None
+        job.followup = False
     elif t == "system" and d.get("subtype") in ("task_started", "task_notification"):
         _note_background(job, d)
     elif t == "system" and d.get("subtype") == "hook_response":
@@ -3330,6 +3380,7 @@ def _handle_event(job: Job, d: dict):
             job.session_id = d["session_id"]
         # An interrupted turn may report is_error; treat it as a clean stop.
         job.status = "error" if (d.get("is_error") and not job.interrupted) else "done"
+        job.followup = False
         job.answered_at = job.answered_at or time.time()
         job.elapsed = int(time.time() - job.started)
         while job.after_tool:              # a turn that ended with a tool call still open
@@ -4057,6 +4108,11 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                 # without ending it (steer). A wait nothing wakes is ended by
                 # _watchdog.
                 job.close_stdin()
+            elif answered and (t == "result" or d.get("subtype") == "session_state_changed") \
+                    and _kept(job) and not job.followup:
+                # Answered, its child kept for background work: what's queued
+                # goes in now rather than when the last Helper ends.
+                _offer_queue(job)
         proc.wait()
 
         if job.resume_state == "declined" and job.status == "running":
