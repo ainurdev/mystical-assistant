@@ -682,6 +682,7 @@ def start(
     cls = _job_class()
     job = cls(job_id or uuid.uuid4().hex, chat_id, session["id"], node=node)
     job.model = model
+    job.sent_by = sent_by
     job.runtime = f"node:{node}"
     if not node_trust.remote(node):
         job.refusal = "This chat runs on a machine that isn't paired any more. Pick another in the model menu."

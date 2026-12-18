@@ -1,3 +1,9 @@
+export interface ButlerUpdates {
+  items: { id: number; session: string; turn: string; task: number; at: number; title: string; kind: string;
+    heading: string; body: string; path?: string | null; read: boolean }[];
+  before?: number;
+}
+
 import type { DataEv } from "./lib/dataview";
 import { viaNode, type FoundNode, type NodeRemote, type NodesInfo } from "./lib/nodes.ts";
 import { routeFor } from "./lib/machine.ts";
@@ -2253,6 +2259,7 @@ export interface RetroSummary {
 export type RetroEdit = { item: string; state?: RetroItemState; picks?: number[]; none?: boolean; reply?: string;
   decision?: string; later_until?: number | "next"; add_image?: string; remove_image?: number };
 export interface ButlerBoard {
+  updates?: { unread: number; highlight?: string };
   butler: { id: string; title: string; since: number | null; by: string | null; busy: boolean; pinned?: boolean; name?: string; logo?: string } | null;
   retro?: RetroSummary | null;
   /** Set when the Butler's machine runs a Mystical without the Retrospective: why Start is shut. */
@@ -2818,6 +2825,10 @@ export const api = {
   /** Pin a Butler to the top of the sessions list, name its card, or set its image ("" removes it). */
   butlerPin: (session_id: string, on: boolean, name?: string, logo_data?: string) =>
     req<ButlerBoard>("/local/butler/pin", { method: "POST", body: { session_id, on, ...(name === undefined ? {} : { name }), ...(logo_data === undefined ? {} : { logo_data }) } }),
+  butlerUpdates: (session: string, mode: string, query: string, before: number) =>
+    req<ButlerUpdates>(`/local/butler/updates?${new URLSearchParams({ session, mode, query, before: String(before) })}`),
+  butlerRead: (session_id: string, ids: number[]) =>
+    req<{ ok: boolean }>("/local/butler/read", { method: "POST", body: { session_id, ids } }),
   butlerClear: (session_id: string) =>
     req<ButlerBoard>("/local/butler/clear", { method: "POST", body: { session_id } }),
   /** A Retrospective (bridge/retro.py): start one (or get the open one), save an item as you go, send or drop it. */

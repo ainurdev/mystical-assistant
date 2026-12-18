@@ -103,3 +103,15 @@ export function troubleOf(e: { status?: number; message?: string; data?: unknown
 
 /** The board's collapsed state is remembered per Butler. */
 export const foldKey = (butler: string): string => `butler-fold:${butler}`;
+
+/** Hide only an automatic, successful check-in with no user interjection or other public output. */
+export function quietFollow(turn: {
+  sent_by?: string | null; status: string; events: { type: string; result?: string; text?: string }[];
+}): boolean {
+  const marker = "[butler:quiet]";
+  return turn.sent_by === "mystical:butler-follow" && turn.status === "done"
+    && turn.events.some((e) => e.type === "result" && e.result?.trim() === marker)
+    && turn.events.every((e) => e.type === "text" ? !e.text?.trim() || e.text.trim() === marker
+      : e.type === "result" ? e.result?.trim() === marker
+      : !["steer", "question", "permission", "report", "figure", "design", "data", "diff", "error"].includes(e.type));
+}

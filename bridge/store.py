@@ -172,12 +172,30 @@ CREATE TABLE IF NOT EXISTS butler_tasks (
   session  TEXT,
   note     TEXT NOT NULL DEFAULT '',
   told     TEXT,
+  cleared  INTEGER NOT NULL DEFAULT 0,
   created  REAL NOT NULL,
   started  REAL,
   updated  REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_butler_tasks_butler ON butler_tasks(butler, seq);
 CREATE INDEX IF NOT EXISTS ix_butler_tasks_session ON butler_tasks(session);
+
+-- Requeuing starts a fresh session. The old attempt's reports and replies still belong to the task.
+CREATE TABLE IF NOT EXISTS butler_attempts (
+  session TEXT PRIMARY KEY, task TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_butler_attempts_task ON butler_attempts(task);
+CREATE TABLE IF NOT EXISTS butler_memory (
+  id TEXT PRIMARY KEY, butler TEXT NOT NULL, task TEXT, topic TEXT NOT NULL,
+  kind TEXT NOT NULL, source TEXT NOT NULL, quote TEXT NOT NULL, at REAL NOT NULL,
+  replaces_id TEXT, UNIQUE(butler,source,topic,kind)
+);
+CREATE INDEX IF NOT EXISTS ix_butler_memory ON butler_memory(butler,at);
+CREATE TABLE IF NOT EXISTS butler_seen (
+  butler TEXT NOT NULL, session TEXT NOT NULL, seq INTEGER NOT NULL,
+  PRIMARY KEY(butler, session, seq)
+);
+CREATE INDEX IF NOT EXISTS ix_butler_output ON events(session_id, type, seq);
 
 -- A Butler's retrospectives (bridge/retro.py): one row per Retro press, one item per thing to
 -- catch up on, answered one at a time and saved as you go; decisions made there, in a ledger.
@@ -254,6 +272,8 @@ def init() -> None:
             pass
     with closing(_connect()) as c:
         c.executescript(_SCHEMA)
+        if "cleared" not in {r["name"] for r in c.execute("PRAGMA table_info(butler_tasks)")}:
+            c.execute("ALTER TABLE butler_tasks ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0")
         # Migration for DBs created before turns.model existed (idempotent).
         cols = {r["name"] for r in c.execute("PRAGMA table_info(turns)").fetchall()}
         if "model" not in cols:

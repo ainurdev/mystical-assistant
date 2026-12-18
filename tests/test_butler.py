@@ -211,7 +211,11 @@ def test_the_butler_answers_a_question_never_a_permission_tells_and_cancels(b, m
     with pytest.raises(butler.Refused, match="no open question"):
         butler.answer(b.s, "1", [{"labels": ["yes"]}])
     job.pending.append({"request_id": "q1", "kind": "question", "questions": [{"question": "Which env?", "header": "Env"}]})
-    said = butler.answer(b.s, "1", [{"header": "Env", "labels": ["staging"]}])
+    job.pending[-1]["questions"][0]["options"] = [{"label": "staging"}, {"label": "production"}]
+    tid = "choice-" + os.urandom(6).hex()
+    store.start_turn(b.s["id"], tid, "#1 use staging", None)
+    store.finish_turn(tid, "done", None, None)
+    said = butler.answer(b.s, "1", [{"header": "Env", "labels": ["staging"]}], "q1", tid)
     assert "staging" in said and job.answered[0][0] == "q1"
     assert "The Butler answered" in butler.task(t["id"])["note"]
     # Telling a task steers its running turn, or queues its next.

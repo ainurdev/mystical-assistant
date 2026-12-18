@@ -180,6 +180,12 @@ def get(path: str, qs: dict, chat_id: int) -> "tuple[dict, int] | None":
             return _OFF
         from bridge import butler
         return butler.get(_owned(chat_id, _one(qs, "session")))
+    if path == "butler/updates":
+        if not experimental.enabled():
+            return _OFF
+        from bridge import butler_updates
+        return butler_updates.get(_owned(chat_id, _one(qs, "session")), _one(qs, "before"),
+                                  _one(qs, "query"), _one(qs, "mode"))
     if path == "butler/retro":
         # A Butler's retrospective (bridge/retro.py): the open one, its items and counts.
         if not experimental.enabled():

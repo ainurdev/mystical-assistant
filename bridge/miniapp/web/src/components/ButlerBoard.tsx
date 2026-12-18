@@ -14,6 +14,7 @@ import { useChat } from "../lib/chat";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionCard } from "./QuestionCard";
 import { RetroSheet } from "./RetroSheet";
+import { ButlerUpdates } from "./ButlerUpdates";
 
 /* THE BUTLER on the phone (bridge/butler.py). A Butler chat runs its work as tasks, each in a
    child session of its own; this is the one place to see all of them: a strip under the header
@@ -116,6 +117,7 @@ export function ButlerStrip({ session }: { session: string }) {
             <span key={b.k}>{i ? " · " : ""}{b.k === "needs" ? <b>{b.text}</b> : b.text}</span>
           )) : line}
         </span>
+        {!!board?.updates?.unread && <span className="bt-cap">{board.updates.unread} new</span>}
         {board?.retro?.id ? <span className="bt-cap" title="Your retro">↺ {board.retro.state === "building" ? "Reviewing…" : `${board.retro.handled ?? 0}/${board.retro.total ?? 0}`}</span> : null}
         {trouble === "offline" ? <span className="bt-off">offline</span> : null}
         {board?.butler?.busy ? <LoaderCircle size={12} className="flex-none animate-spin text-[var(--txl)]" aria-label="The Butler is answering" /> : null}
@@ -137,6 +139,8 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
   const groups = groupTasks(board?.tasks ?? []);
   // The Retrospective (RetroSheet) takes the body's place; it opens on its own when one is open.
   const [retro, setRetro] = useState<boolean>(() => !!q.data?.retro?.id);
+  const [highlights, setHighlights] = useState(false);
+  const [updates, setUpdates] = useState(false);
   const seenRetro = useRef(q.data?.retro?.id ?? "");
   useEffect(() => {
     const id = board?.retro?.id ?? "";
@@ -158,8 +162,12 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
           <span className="bt-sheet-t">{board?.butler?.title ?? ""}</span>
           {trouble === "offline" ? <span className="bt-off">offline</span> : null}
           {board?.max_running ? <span className="bt-cap bt-dim" title="Tasks that run at once">{stripParts(board.tasks).working}/{board.max_running}</span> : null}
+          {board?.updates && <button type="button" className="dg-btn bt-retro" data-on={updates || undefined}
+            aria-pressed={updates} onClick={() => { setRetro(false); setHighlights(false); setUpdates(!updates); }}>
+            Updates{board.updates.unread > 0 && <b>{board.updates.unread}</b>}
+          </button>}
           {board?.butler ? (
-            <button type="button" className="dg-btn bt-retro" data-on={retro || undefined} onClick={() => setRetro((x) => !x)}
+            <button type="button" className="dg-btn bt-retro" data-on={(!updates && retro) || undefined} onClick={() => { setUpdates(false); setRetro(updates || !retro); }}
               aria-label={board.retro?.id ? `Retro: ${board.retro.handled ?? 0} of ${board.retro.total ?? 0} handled` : "Start a retro"}>
               <RotateCcw size={12} aria-hidden />Retro{board.retro?.state === "building" ? "…" : board.retro?.id ? <b>{board.retro.handled ?? 0}/{board.retro.total ?? 0}</b> : null}
             </button>
@@ -167,7 +175,13 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
           <button type="button" className="bt-x" onClick={onClose} aria-label="Close"><X size={16} aria-hidden /></button>
         </div>
         <div className="bt-body">
-          {retro ? <RetroSheet session={session} off={board?.retro?.id ? undefined : board?.retro_off} onBoard={() => setRetro(false)} onOpenChat={(sid) => go(sid)} /> : <>
+          {updates ? <ButlerUpdates key={session} session={session} highlights={highlights} onOpen={go} onBack={() => setUpdates(false)}
+            onRead={() => void qc.invalidateQueries({ queryKey: boardKey(session) })} />
+            : retro ? <RetroSheet session={session} off={board?.retro?.id ? undefined : board?.retro_off} onBoard={() => setRetro(false)} onOpenChat={(sid) => go(sid)} /> : <>
+          {board?.updates?.highlight && <button type="button" className="bu-highlight"
+            onClick={() => { setHighlights(true); setUpdates(true); }}>
+            <b>Unread finding ›</b>{board.updates.highlight}
+          </button>}
           {board?.retro?.due?.length ? <p className="bt-due">◷ {board.retro.due.length} you set aside {board.retro.due.length === 1 ? "is" : "are"} due: back in your next retro.</p> : null}
           {trouble ? <p className="bt-trouble" role="status">{TROUBLE[trouble]}</p> : null}
           {board?.note ? <p className="bt-note">{board.note}</p> : null}

@@ -1,0 +1,28 @@
+.bu-list { padding: 6px 6px 10px; color: var(--tx); font: 14px/1.45 var(--ui-font, system-ui); }
+.bu-list button { color: var(--txm); cursor: pointer; font: inherit; background: none; border: 0; }
+.bu-list button:hover, .bu-list button:focus-visible { color: var(--txb); background: var(--panel); }
+.bu-tools, .bu-bar, .bu-tools label, .bu-bar button { display: flex; align-items: center; gap: 5px; }
+.bu-tools > button, .bu-bar > button { border-radius: 6px; min-height: 32px; padding: 3px 8px; font-size: 13px; }
+.bu-tools label { flex: 1; min-width: 0; border: 1px solid var(--border-bright); padding: 4px 8px; border-radius: 8px; color: var(--txm); }
+.bu-tools label:focus-within { border-color: var(--acc); }
+.bu-tools input { background: none; color: var(--txb); width: 100%; min-width: 0; border: none; outline: none; font-size: 14px; }
+.bu-bar { flex-wrap: wrap; margin-block: 6px; }
+.bu-bar button[aria-pressed=true] { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+.bu-bar .bu-read { margin-left: auto; font-size: 12px; }
+.bu-list > article { border-top: 1px solid var(--border); }
+.bu-list .bu-head { width: 100%; text-align: left; padding: 10px 6px; display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: baseline; gap: 8px; border-radius: 6px; overflow-wrap: anywhere; }
+.bu-head > svg { align-self: start; margin-top: 3px; }
+.bu-ref, .bu-snip { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bu-ref, .bu-head time { color: var(--txm); font-size: 12px; }
+.bu-ref b, .bu-detail button { color: var(--acc); }
+.bu-ref b { font-size: 11px; text-transform: uppercase; margin-right: 4px; }
+.bu-head strong { display: block; color: var(--txh); font-weight: 600; }
+.bu-snip { font-size: 13px; }
+.bu-detail { padding: 0 12px 4px 28px; overflow-wrap: anywhere; }
+.bu-detail > code { color: var(--txm); font-size: 12px; }
+.bu-list > p { padding: 10px; color: var(--txm); }
+.bu-list > p[role=alert] { color: var(--err); }
+@container (max-width: 520px) { .bb-h { gap: 5px; flex-wrap: wrap; } .bb .bb-h .bb-act { padding-inline: 5px; } }
+.bu-highlight { width: 100%; padding: 9px 12px; text-align: left; cursor: pointer; border: 0; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--acc) 6%, transparent); color: var(--txh); font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bu-highlight b { font-size: 12px; font-weight: 600; color: var(--acc); margin-right: 7px; }
+.bu-highlight:hover { background: color-mix(in srgb, var(--acc) 12%, transparent); }

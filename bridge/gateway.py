@@ -274,6 +274,8 @@ BUTLER_START = _t("butler_start", "Start work, one task per separate piece: each
                       "title": {"type": "string", "description": "What the work is, short: its session's title."},
                       "brief": {"type": "string", "description": "Everything it needs, it sees nothing else: the goal, what "
                                 "you and the user know, files, what done means, and whether to commit, push or open a PR."},
+                      "decisions": {"type": "array", "items": {"type": "string"},
+                                    "description": "Only applicable project decision IDs from butler_recall."},
                       "project": {"type": "string", "description": "Another project than this chat's: its folder, GitHub "
                                   "owner/repo or name. Leave out for this one."},
                       "node": {"type": "string", "description": "A paired machine's name, to run it there. Leave out for this machine."},
@@ -288,23 +290,41 @@ BUTLER_TELL = _t("butler_tell", "Pass more context or an instruction to a task: 
                  {"task": _TASK, "text": {"type": "string"}}, ["task", "text"])
 BUTLER_STATUS = _t("butler_status", "Every task as it stands: state, what it does now, its plan's progress, its open "
                    "questions and permission cards, branch, commits ahead, PR and checks, and the end of its last message.",
-                   {"which": {"type": "string", "description": "Only tasks whose title contains this, a number, or a state "
+                   {"since": {"type": "number", "description": "Only tasks with changes since this Unix timestamp."},
+                    "which": {"type": "string", "description": "attention for blockers, cards and stopped work. Or a title, #number, or a state "
                               "(working, needs, waiting, stopped, stalled, queued, done, failed). Leave out for all."}})
 BUTLER_TASK = _t("butler_task", "Record a task's outcome once you checked it: done, failed or cancelled (cancelling stops its "
                  "running turn), or queued to start it again.",
                  {"task": _TASK, "state": {"type": "string", "enum": ["done", "failed", "cancelled", "queued"]},
-                  "note": {"type": "string", "description": "One line: what came of it."}}, ["task", "state"])
+                  "turn": {"type": "string", "description": "For done, the current verified turn ID from butler_inspect."},
+                  "evidence": {"type": "string", "description": "For done, quote up to 300 characters of the latest result that prove delivery."},
+                  "note": {"type": "string", "description": "For done, what was delivered and how you verified it."}}, ["task", "state"])
+BUTLER_INSPECT = _t("butler_inspect", "Read a task's brief, later instructions, latest outcome, checks, exact open choices "
+                    "and mid-work reports, even after clearing. Inspect before marking done. Older attempts are labelled by session.",
+                    {"task": _TASK, "query": {"type": "string"}, "before": {"type": "integer"}}, ["task"])
+BUTLER_RECALL = _t("butler_recall", "Search this board's human messages, Retro answers, decisions and outstanding commitments. "
+                  "Check later changes and scope before reusing a decision. A stored preference never grants permission.",
+                  {"query": {"type": "string", "description": "Literal words, or omit for recent entries."}, "task": _TASK})
+BUTLER_REMEMBER = _t("butler_remember", "Record an explicit decision or follow-up by exact user quote from butler_recall. "
+                    "An assignment is not a user commitment. Keep task-specific choices local. Use replaces to close or revise a record.",
+                    {"source": {"type": "string"}, "quote": {"type": "string"}, "topic": {"type": "string"},
+                     "task": _TASK, "replaces": {"type": "string"},
+                     "kind": {"type": "string", "enum": ["decision", "commitment", "acknowledged", "completed",
+                                                          "declined", "deferred", "superseded"]}},
+                    ["topic", "kind", "source", "quote"])
 BUTLER_ANSWER = _t("butler_answer", "Answer a task's open question card for the user, only when they already answered it in "
                    "this chat; then tell them you did. Never for a permission card.",
-                   {"task": _TASK, "request_id": {"type": "string", "description": "The card, when it has several."},
+                   {"task": _TASK, "request_id": {"type": "string", "description": "Exact live question ID."},
+                    "source": {"type": "string", "description": "Human message ID from butler_recall, explicitly naming this task and choice."},
                     "answers": {"type": "array", "items": {"type": "object", "properties": {
                         "header": {"type": "string", "description": "The question's header, as the card shows it."},
                         "labels": {"type": "array", "items": {"type": "string"}, "description": "The options picked."},
                         "notes": {"type": "string", "description": "Free text, when no option fits."}}}}},
-                   ["task", "answers"])
+                   ["task", "request_id", "source", "answers"])
 BUTLER_RETRO_RESULT = _t("butler_retro_result", "What the user answered in a retrospective, as JSON (the latest "
                          "submitted one, or the one named).", {"retro": {"type": "string"}})
-BUTLER_TOOLS = [BUTLER_START, BUTLER_TELL, BUTLER_STATUS, BUTLER_TASK, BUTLER_ANSWER, BUTLER_RETRO_RESULT]
+BUTLER_TOOLS = [BUTLER_START, BUTLER_TELL, BUTLER_STATUS, BUTLER_INSPECT, BUTLER_RECALL, BUTLER_REMEMBER,
+                BUTLER_TASK, BUTLER_ANSWER, BUTLER_RETRO_RESULT]
 FIND = _t("find_tools", "Find more tools: Mystical's rarer ones (reports, chat search, waiting, pinging the user, "
           "secrets) and MCP servers shared with you. Empty query lists servers.",
           {"query": {"type": "string"}, "server": {"type": "string"}})

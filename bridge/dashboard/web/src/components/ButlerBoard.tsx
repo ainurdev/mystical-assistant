@@ -14,6 +14,7 @@ import { ProjectTile } from "./ui/ProjectTile";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionCard } from "./QuestionCard";
 import { RetroCard, StartPanel } from "./RetroCard";
+import { ButlerUpdates } from "./ButlerUpdates";
 import "./butler.css";
 
 /** A Butler chat's board (bridge/butler.py): every task it started, grouped by what is yours to do
@@ -87,11 +88,12 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
   const [err, setErr] = useState("");
   // The Retrospective (RetroCard) takes the body's place while it is open; "start" asks how far back first.
   const retro = board.retro?.id ? board.retro : null;
-  const [mode, setMode] = useState<"board" | "retro" | "start">(retro ? "retro" : "board");
+  const [mode, setMode] = useState<"board" | "retro" | "start" | "updates">(retro ? "retro" : "board");
+  const [highlights, setHighlights] = useState(false);
   const [starting, setStarting] = useState(false);
   const seenRetro = useRef(retro?.id ?? "");
   useEffect(() => {
-    if (retro?.id && retro.id !== seenRetro.current) { seenRetro.current = retro.id; setMode("retro"); }
+    if (retro?.id && retro.id !== seenRetro.current) { seenRetro.current = retro.id; if (mode !== "updates") setMode("retro"); }
     if (!retro && mode === "retro") setMode("board");
   }, [retro, mode]);
   const startRetro = async (scope: "since-last" | "24h" | "open") => {
@@ -127,16 +129,20 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
         <span className="caps bb-k">Butler</span>
         {needs > 0 && (
           <button type="button" className="bb-badge" title={`${needs} card${needs === 1 ? "" : "s"} waiting on you`}
-            onClick={() => onFold(false)}>{needs} need{needs === 1 ? "s" : ""} you</button>
+            onClick={() => { onFold(false); setMode("board"); }}>{needs} need{needs === 1 ? "s" : ""} you</button>
         )}
         <span className="bb-facts">{facts || (board.tasks.length ? "" : board.note || "no tasks yet: tell it what to do")}</span>
         {board.butler!.busy && <span className="bb-busy" title="The Butler is answering"><i aria-hidden />answering</span>}
         {offline && <span className="bb-off" title="Its machine doesn't answer: this is the last board it sent">offline</span>}
         <span className="bb-sp" />
-        {/* A catch-up answered one item at a time (bridge/retro.py). */}
-        <button type="button" className="bb-act bb-retro" data-on={mode !== "board" || undefined}
+        {board.updates && <button type="button" className="bb-act bb-retro" aria-pressed={mode === "updates"}
+          data-on={mode === "updates" || undefined} title="Task messages and reports · tasks with unread updates"
+          onClick={() => { onFold(false); setHighlights(false); setMode(mode === "updates" && !folded ? "board" : "updates"); }}>
+          Updates{board.updates.unread > 0 && <b>{board.updates.unread}</b>}
+        </button>}
+        <button type="button" className="bb-act bb-retro" data-on={mode === "retro" || mode === "start" || undefined}
           title={board.retro_off && !retro ? board.retro_off : retro ? `Retro #${retro.seq}: ${retro.handled ?? 0} of ${retro.total ?? 0} handled${retro.state === "building" ? " · reviewing conversations" : ""}` : "Review open decisions and follow-ups"}
-          onClick={() => { onFold(false); setMode(mode !== "board" ? "board" : retro ? "retro" : "start"); }}>
+          onClick={() => { onFold(false); setMode(mode === "retro" || mode === "start" ? "board" : retro ? "retro" : "start"); }}>
           <RotateCcw size={12} aria-hidden />Retro{retro?.state === "building" ? "…" : retro ? <> <b>{retro.handled ?? 0}/{retro.total ?? 0}</b></> : null}
         </button>
         {/* Its card at the top of the sessions list (components/hud/PinnedButlers). */}
@@ -152,12 +158,19 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
           {folded ? <ChevronDown size={15} aria-hidden /> : <ChevronUp size={15} aria-hidden />}
         </button>
       </div>
-      {!folded && mode === "retro" && retro ? (
+      {!folded && mode === "updates" ? (
+        <div className="bb-body"><ButlerUpdates key={session} session={session} highlights={highlights} onOpen={openSession}
+          onRead={onAnswered} onBack={() => setMode("board")} /></div>
+      ) : !folded && mode === "retro" && retro ? (
         <RetroCard session={session} onBoard={() => setMode("board")} />
       ) : !folded && mode === "start" ? (
         <div className="rt"><StartPanel busy={starting} err={err} off={board.retro_off} onStart={(sc) => void startRetro(sc)} onCancel={() => setMode("board")} /></div>
       ) : !folded && (
         <div className="bb-body">
+          {board.updates?.highlight && <button type="button" className="bu-highlight"
+            onClick={() => { setHighlights(true); setMode("updates"); }}>
+            <b>Unread finding ›</b>{board.updates.highlight}
+          </button>}
           {board.retro?.due?.length ? (
             <p className="bb-due" title={board.retro.due.map((d) => d.title).join("\n")}>
               ◷ {board.retro.due.length} you set aside {board.retro.due.length === 1 ? "is" : "are"} due: {board.retro.due.length === 1 ? `“${board.retro.due[0].title}”` : ""} it comes back in your next retro.

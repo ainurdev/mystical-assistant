@@ -70,3 +70,11 @@ eq(troubleOf({ status: 409, message: "The experimental features are off. Turn th
 eq(troubleOf({ status: 503, message: "The Butler's machine doesn't answer: timeout", data: { offline: true } }), "offline", "its machine is away");
 eq(troubleOf({ status: 500, message: "boom" }), "error", "anything else is said as it is");
 eq(troubleOf(null), null, "no error, no trouble");
+
+import { quietFollow } from "./butler.ts";
+const quiet = { status: "done", sent_by: "mystical:butler-follow", events: [{ type: "result", result: "[butler:quiet]" }] };
+ok(quietFollow(quiet), "a routine check-in is quiet");
+ok(!quietFollow({ ...quiet, sent_by: "miniapp" }), "a user's turn is always visible");
+for (const type of ["steer", "report", "figure", "data", "design", "question", "permission", "error", "text"]) {
+  ok(!quietFollow({ ...quiet, events: [{ type, text: "A finding" }, ...quiet.events] }), type + " survives a quiet ending");
+}

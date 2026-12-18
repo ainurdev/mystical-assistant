@@ -1,3 +1,4 @@
+import { quietFollow } from "../lib/butler";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { LookoutScene } from "./hud/LookoutScene";
 import { turnEnding } from "../lib/ending";
@@ -331,7 +332,7 @@ function TurnBlock({
       data-ctx-label={promptLabel(turn.prompt || "reply").replace(/\s+/g, " ").slice(0, 60)}>
       <div className="dprompt" data-job={job ? "" : undefined} data-who={who ? "" : undefined}
         style={sent ? { animation: "streamIn .34s cubic-bezier(.2,.8,.2,1) backwards" } : undefined}>
-        {turn.prompt && !nudge && !seam && !follow && (
+        {turn.prompt && turn.sent_by !== "mystical:butler-follow" && !nudge && !seam && !follow && (
           <div data-prompt-idx={promptIdx}>
             {note ? <MysticalNote note={note} text={dropNoPath(turn.prompt)} at={turn.started} />
               : job ? <JobPlate job={job} prompt={turn.prompt} at={turn.started} title={jobTitle} />
@@ -513,7 +514,7 @@ export function Transcript({
   // Turns before the cut would render as prompt bubbles with missing bodies —
   // worse than absent — so they hide behind the "load older" control.
   const cut = renderFrom ? turns.findIndex((t) => t.id === renderFrom) : 0;
-  const visible = cut > 0 ? turns.slice(cut) : turns;
+  const visible = (cut > 0 ? turns.slice(cut) : turns).filter(t => !quietFollow(t));
 
   const rows = useMemo<Row[]>(() => {
     const r: Row[] = visible.map((turn) => ({ kind: "turn", turn }));
@@ -834,8 +835,8 @@ export function Transcript({
     row.kind === "turn" ? (
       <TurnBlock
         turn={row.turn}
-        prev={turns[cut + index - 1]}
-        next={turns[cut + index + 1]}
+        prev={visible[index - 1]}
+        next={visible[index + 1]}
         limit={row.turn.id === turns[turns.length - 1]?.id ? limit : null}
         logins={logins}
         bg={row.turn.id === turns[turns.length - 1]?.id ? bg : null}
@@ -846,7 +847,7 @@ export function Transcript({
         sessionId={sessionKey}
         boot={boot}
         isLast={index === visible.length - 1}
-        promptIdx={cut + index}
+        promptIdx={turns.indexOf(row.turn)}
         job={cut + index === 0 ? job : null}
         jobTitle={jobTitle}
         cmds={cmds}

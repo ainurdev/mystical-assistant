@@ -33,6 +33,42 @@ A Butler:
   child's job directly. The Butler may answer a *question* you already answered in its chat
   (`butler_answer`, recorded in the task's note), never a permission.
 
+## Outcomes and attention
+
+The Butler checks the original brief, later corrections, current result, reports
+and live cards with `butler_inspect`. Its `butler_task` completion needs the latest
+successful stopped turn, an outcome note and a literal quote from that result.
+The model judges whether the evidence covers the goal. The bridge verifies its
+source and freshness. A human can still set the outcome directly on the board.
+`butler_status` supports `which=attention` and a Unix timestamp in `since`.
+
+`butler_recall` searches this board's human messages, Retro submissions and
+recorded decisions. `butler_remember` keeps an exact quote with a task or project
+scope. Later evidence can replace an earlier record. Acknowledging a promise
+leaves the result outstanding for Retro. Only selected project decisions can
+travel into new briefs. To forward a choice the Butler needs the live request,
+matching headers and choices and an explicit human source such as “#12 use
+staging”. Ambiguity leaves the actual card open. Permissions stay with the owner.
+
+## Quiet follow-ups and Updates
+
+Routine automatic checks may end in `[butler:quiet]`. The web clients suppress
+that successful check-in only if no visible finding, card or user message would
+be lost. A child's ordinary completion can skip its duplicate ping while its
+Butler follows it. Errors, cards and report events retain their notification path.
+
+Updates reads public text, results and presentation cards across all attempts,
+including cleared tasks, through `GET butler/updates`. The shortcut for reports
+and findings uses event types and text cues. All messages stay searchable.
+`POST butler/read` marks only the supplied entries. Both routes run on the
+Butler's own machine. Telegram also supports `/butler updates [search]`.
+New task reports presented with `show_report` keep a UTF-8 snapshot up to
+256 KiB. Older and larger reports retain the available summary and file link.
+
+Clear hides terminal tasks and frees board capacity. Numbers stay stable,
+failed or missing prerequisites still block dependents, and requeuing keeps
+earlier attempts available in Updates and Retro.
+
 ## States
 
 `state` is the Butler's record: waiting → queued → running → done | failed | cancelled. Only the

@@ -34,7 +34,7 @@ HELP = (
     "with your next message.")
 
 
-_EXPERIMENTAL_HELP = ("/butler — the project's Butler: its tasks, and your messages go to it · /butler new\n"
+_EXPERIMENTAL_HELP = ("/butler — the project's Butler · /butler new · /butler updates [search]\n"
                       "/agents — this chat's agents · /agents stop|hold|release\n"
                       "/tell <agent> <text> — message one agent in this chat\n"
                       "/work — the project's work list\n")
@@ -469,6 +469,12 @@ def handle_butler_command(chat_id: int, text: str) -> "tuple[str, str | None]":
         return "No Butler in this project yet. /butler new starts one.", None
     store.touch_session(found["id"])
     b = store.get_session(found["id"]) or found
+    if arg == "updates" or arg.startswith("updates "):
+        from bridge import butler_updates
+        page = butler_updates.page(b, query=arg[7:].strip())
+        lines = [f"#{x['task']} {x['title']} · {x['heading'] or x['kind']}\n{x['body'][:450]}" for x in page["items"][:6]]
+        return ("\n\n".join(lines)[:3800] + "\n\nOpen Updates on the board for full messages and reports."
+                if lines else "No matching task updates."), b["id"]
     v = butler.view(b)
     lines = [f"🛎 {b.get('title') or 'Butler'} — your messages here go to it."]
     if not v["tasks"]:

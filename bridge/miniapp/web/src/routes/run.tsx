@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { quietFollow } from "../lib/butler";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoute } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown } from "lucide-react";
@@ -210,7 +211,7 @@ function RunPage({ barKey }: { barKey: string }) {
   // Turns before the cut hide behind the LOAD OLDER control (they'd render as
   // bare bubbles with missing bodies otherwise).
   const cutIdx = renderFrom ? turns.findIndex((t) => t.id === renderFrom) : 0;
-  const visibleTurns = cutIdx > 0 ? turns.slice(cutIdx) : turns;
+  const visibleTurns = useMemo(() => (cutIdx > 0 ? turns.slice(cutIdx) : turns).filter(t => !quietFollow(t)), [turns, cutIdx]);
 
   // Measured heights survive unmount so a revisited turn is estimated exactly
   // right — same "wrong only once" property the cards' content-visibility has.
@@ -495,7 +496,7 @@ function RunPage({ barKey }: { barKey: string }) {
                   </div>
                 )}
                 {resumed && <div className="ma-resumed" role="note">↻ {resumed}</div>}
-                {turn.prompt && !resumed && !(framed && !framed.own) && (
+                {turn.prompt && turn.sent_by !== "mystical:butler-follow" && !resumed && !(framed && !framed.own) && (
                   <div className="pbub whitespace-pre-wrap rounded-2xl rounded-br-sm bg-[var(--tg-button)] px-3 py-2 text-sm text-[var(--tg-button-text)]">
                     {experimental ? <PromptText text={framed ? framed.body : dropNoPath(turn.prompt)} /> : dropNoPath(turn.prompt)}
                     {turn.started != null && <span className="pstamp">{hhmm(turn.started)}</span>}

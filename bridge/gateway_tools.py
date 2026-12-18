@@ -788,8 +788,18 @@ def _report(s: dict, job, a: dict) -> dict:
         return _text(f"No Markdown file at {raw}.", error=True)
     if job is None:
         return _text("No turn is running to show this in.", error=True)
-    job.add({"type": "report", "path": os.path.relpath(path, root), "title": str(a.get("title"))[:200],
-             "summary": str(a.get("summary") or "")[:600], "bytes": os.path.getsize(path)})
+    card = {"type": "report", "path": os.path.relpath(path, root), "title": str(a.get("title"))[:200],
+            "summary": str(a.get("summary") or "")[:600], "bytes": os.path.getsize(path)}
+    # A task's worktree can disappear before its owner opens Updates. Preserve
+    # the user-facing report at presentation time, never read paths from events.
+    from bridge import butler
+    if card["bytes"] <= 256 * 1024 and (butler.task_of(s.get("id")) or (s.get("origin") or "").startswith("node:")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                card["snapshot"] = f.read(256 * 1024)
+        except (OSError, UnicodeError):
+            pass
+    job.add(card)
     return _text("It's in the chat as a card.")
 
 

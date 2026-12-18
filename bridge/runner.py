@@ -2240,7 +2240,10 @@ def _announce_end(job) -> None:
     """A turn that ended by itself: WAITING when it ended on WaitForSession (it
     wakes on its own), else DONE or FAILED; then wake whoever waited on it."""
     chat = None if job.tg_live else job.chat_id     # None: the bell only (_notify)
-    from bridge import goals  # local import: runner<->* cycle
+    from bridge import butler, goals  # local import: runner<->* cycle
+    if butler.quiet_end(job):
+        waits.target_ended(job)
+        return
     from bridge import channel                      # lazy: channel reaches this module
     if channel.quiet_ping(job.store_session_id) and job.status != "error":
         waits.target_ended(job)   # a helper's turn, or a chat waiting on helpers: no ping yet
@@ -3700,10 +3703,12 @@ def _agent_extras(job: AcpJob, sess: dict, cwd: str, env: dict, prompt: str,
         except Exception as e:  # noqa: BLE001 - the gate never blocks a turn
             print(f"[runner] push gate: {e!r}", file=sys.stderr)
     text = job.prefix + prompt
+    from bridge import butler
+    role = (butler.NOTE,) if "butler_inspect" in tools else ()
     if split:
         graph = "\n\n".join(p for p in (_graph_pack_for(job.chat_id, cwd), _dream_pack_for(job.chat_id, cwd)) if p)
         pack = prompt_pack.agent_pack(sess, cwd, tools, graph=graph, rivendell=rivendell_on,
-                                      extra=(_MYSTICAL_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE))
+                                      extra=(_MYSTICAL_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE, *role))
         if sess.get("agent_session_id") and prompt_pack.needs_pack(sess):
             text = prompt_pack.wrap(pack, text)
         prompt_pack.sent(sess["id"])
@@ -3711,7 +3716,7 @@ def _agent_extras(job: AcpJob, sess: dict, cwd: str, env: dict, prompt: str,
     if prompt_pack.needs_pack(sess):
         graph = "\n\n".join(p for p in (_graph_pack_for(job.chat_id, cwd), _dream_pack_for(job.chat_id, cwd)) if p)
         text = prompt_pack.wrap(prompt_pack.agent_pack(sess, cwd, tools, graph=graph, rivendell=rivendell_on,
-                                                       extra=(_MYSTICAL_NOTE, _PUSH_NOTE)), text)
+                                                       extra=(_MYSTICAL_NOTE, _PUSH_NOTE, *role)), text)
         prompt_pack.sent(sess["id"])
     return text, servers
 
@@ -4438,6 +4443,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                 told = ""
             if told:
                 run_prompt = f"{run_prompt}\n\n{told}"
+        job.sent_by = sent_by
         store.start_turn(session["id"], job.id, prompt,
                          [os.path.basename(p) for p in image_paths], model=model,
                          runtime=runtime, sha=git.head_sha(cwd),

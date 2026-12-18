@@ -74,3 +74,11 @@ ok(whereText(task({ node_name: "homelab" })) === "demo @homelab", "another machi
 ok(whereText(task({})) === "demo", "this machine isn't");
 ok(isOpen(task({ state: "waiting" })) && !isOpen(task({ state: "done" })), "open states");
 ok(canTell(task({})) && !canTell(task({ state: "queued", session: null })), "tell a running task with a session");
+
+import { quietFollow } from "./butler.ts";
+const quiet = { status: "done", sent_by: "mystical:butler-follow", events: [{ type: "result", result: "[butler:quiet]" }] };
+ok(quietFollow(quiet), "a routine check-in is quiet");
+ok(!quietFollow({ ...quiet, sent_by: "miniapp" }), "a user's turn is always visible");
+for (const type of ["steer", "report", "figure", "data", "design", "question", "permission", "error", "text"]) {
+  ok(!quietFollow({ ...quiet, events: [{ type, text: "A finding" }, ...quiet.events] }), type + " survives a quiet ending");
+}

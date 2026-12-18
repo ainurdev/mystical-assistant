@@ -134,6 +134,9 @@ def _history(b, since, until):
     with closing(store._connect()) as c:
         c.execute("BEGIN")
         tasks = [dict(t) for t in c.execute("SELECT * FROM butler_tasks WHERE butler=?", (b["id"],))]
+        for row in c.execute("SELECT t.id,t.seq,a.session FROM butler_attempts a JOIN butler_tasks t "
+                             "ON t.id=a.task WHERE t.butler=? AND a.session IS NOT t.session", (b["id"],)):
+            tasks.append(dict(row, updated=-1))
         for task in [None, *tasks]:
             sid = task["session"] if task else b["id"]
             ref = {"task": task["id"], "seq": task["seq"], "session": sid} if task else {}
@@ -164,7 +167,8 @@ def _history(b, since, until):
                     continue
                 ev = json.loads(e["payload"])
                 role, text = _event(ev)
-                if turns[tid]["sent_by"] == "mystical:retro" and role == "agent":
+                if role == "agent" and (turns[tid]["sent_by"] == "mystical:retro" or
+                                        (turns[tid]["sent_by"] == butler.FOLLOW_SENT_BY and text.strip() == butler.QUIET)):
                     continue
                 if ev["type"] == "result" and last_text.get(tid) == text:
                     continue  # the CLI echoes its last prose as the result
@@ -327,8 +331,26 @@ def review(b, r, pending, blocked, cancel, progress, limit):
     """A short history needs one reading and, only if there are asks, a second opinion."""
     refs = {}
     history = _history(b, r["since"] or 0, r["created"])
+    # A promise can outlive a submitted review. Keep it until a later result closes
+    # it, even when it predates the selected window. Do not revive retired records.
+    with closing(store._connect()) as c:
+        memory = list(c.execute(
+            "SELECT m.*,t.session_id AS original FROM butler_memory m JOIN turns t ON t.id="
+            "substr(m.source,1,instr(m.source||':',':')-1) WHERE m.butler=? AND m.at<=? "
+            "AND NOT EXISTS (SELECT 1 FROM butler_memory n WHERE n.butler=m.butler "
+            "AND n.replaces_id=m.id AND n.at<=?)", (b["id"], r["created"], r["created"])))
+    evidence = []
+    for m in memory:
+        source = m["source"].split(":")[0]
+        t = butler.task(m["task"]) if m["task"] else None
+        ref = {"turn": source, "turn_session": m["original"]}
+        if t:
+            ref.update(task=t["id"], seq=t["seq"], session=t["session"])
+        evidence.append({"at": m["at"], "chat": f"#{t['seq']}" if t else "Butler", "role": "human",
+                         "type": "promise" if m["kind"] == "commitment" else "resolution",
+                         "quote": m["quote"][:320], "meaning": m["kind"] + " · " + m["topic"], "ref": ref})
     batches = list(_windows(_messages(history, refs)))
-    if not batches and not pending:
+    if not batches and not pending and not any(map(_candidate, evidence)):
         return []
     profile = profiles.effective(b)
     if profiles.refusal(profile, b["chat_id"]):
@@ -341,7 +363,6 @@ def review(b, r, pending, blocked, cancel, progress, limit):
             raise Failed("The review was incomplete. Please retry.")
         return result[key]
 
-    evidence = []
     for n, batch in enumerate(batches, 1):
         progress(f"Reading conversations · part {n} of {len(batches)}")
         rows = ask(_READ, batch, "evidence")

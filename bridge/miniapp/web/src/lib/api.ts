@@ -1,3 +1,9 @@
+export interface ButlerUpdates {
+  items: { id: number; session: string; turn: string; task: number; at: number; title: string; kind: string;
+    heading: string; body: string; path?: string | null; read: boolean }[];
+  before?: number;
+}
+
 import type { DataEv } from "./dataview";
 import type { ButlerBoard } from "./butler";
 import type { RetroEdit, RetroItem, RetroView } from "./retro";
@@ -283,6 +289,7 @@ export interface TurnOutcome {
 }
 
 export interface StoreTurn {
+  sent_by?: string | null;
   id: string;
   seq: number;
   prompt: string;
@@ -942,6 +949,10 @@ export const api = {
     request<ButlerBoard>("/api/butler/task", { method: "POST", body: { session_id, task, state, ...(note ? { note } : {}) } }),
   butlerTell: (session_id: string, task: string, text: string) =>
     request<{ ok: boolean; said?: string }>("/api/butler/tell", { method: "POST", body: { session_id, task, text } }),
+  butlerUpdates: (session: string, mode: string, query: string, before: number) =>
+    request<ButlerUpdates>(`/api/butler/updates?${new URLSearchParams({ session, mode, query, before: String(before) })}`),
+  butlerRead: (session_id: string, ids: number[]) =>
+    request<{ ok: boolean }>("/api/butler/read", { method: "POST", body: { session_id, ids } }),
   butlerClear: (session_id: string) => request<ButlerBoard>("/api/butler/clear", { method: "POST", body: { session_id } }),
   // A Retrospective (bridge/retro.py; components/RetroSheet): one draft, shared with the dashboard.
   retro: (session: string) => request<RetroView>(`/api/butler/retro?session=${encodeURIComponent(session)}`),

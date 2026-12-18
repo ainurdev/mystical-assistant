@@ -42,6 +42,7 @@ export interface Attachment {
 }
 
 export interface Turn {
+  sent_by?: string | null;
   id: string; // == store turn id == job id
   prompt: string;
   attachments: Attachment[];
@@ -142,8 +143,8 @@ function mergeDelta(prev: Turn[], t: Transcript): Turn[] {
         ex.attachments.length || !st.attachments.length ? ex.attachments : fromStore();
       const prompt = ex.prompt || st.prompt;
       if (ex.status !== st.status || ex.prompt !== prompt || ex.attachments !== attachments
-          || ex.runtime !== st.runtime || ex.outcome?.code !== st.outcome?.code) {
-        map.set(st.id, { ...ex, status: st.status, prompt, attachments, runtime: st.runtime,
+          || ex.runtime !== st.runtime || ex.sent_by !== st.sent_by || ex.outcome?.code !== st.outcome?.code) {
+        map.set(st.id, { ...ex, status: st.status, prompt, attachments, runtime: st.runtime, sent_by: st.sent_by,
                          tokens: tokensOf(st), outcome: st.outcome });
       }
       if (ex.status !== st.status) touched.add(st.id);   // a turn ending clears its pending
@@ -151,6 +152,7 @@ function mergeDelta(prev: Turn[], t: Transcript): Turn[] {
       map.set(st.id, {
         id: st.id,
         prompt: st.prompt,
+        sent_by: st.sent_by,
         attachments: fromStore(),
         jobId: st.id,
         events: [],
