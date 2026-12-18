@@ -4,7 +4,10 @@ The *named* tunnel when one is configured, so the panel keeps one fixed hostname
 (https://config.PREVIEW_HOSTNAME — the name is historical; it fronts the panel,
 not a preview) across restarts and the link in Telegram never rots. Otherwise a
 quick tunnel, whose hostname is minted fresh on every run. Spawned with
-open_panel_tunnel() and owned by the caller.
+open_panel_tunnel() and owned by the caller. With MINIAPP_TUNNEL=tailscale, for a
+network that blocks Cloudflare's port, Tailscale Funnel instead (bridge/funnel.py).
+`last_failure` says why the last attempt failed, so nobody is sent looking for a
+missing client when the network is the problem.
 """
 
 import os
@@ -13,10 +16,19 @@ import subprocess
 import threading
 import time
 
-from bridge import config
+from bridge import config, funnel
 
 _TRYCF_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 _REGISTERED_RE = re.compile(r"Registered tunnel connection")
+# The client's own words when the network drops its edge port (7844): its pre-check
+# table, or a handshake that times out on every edge (2026-12-18, behind a VPN).
+_BLOCKED_RE = re.compile(r"Allow outbound (TCP|QUIC traffic) on port 7844|TLS handshake with edge error"
+                         r"|failed to dial to edge")
+_BLOCKED = ("This network blocks Cloudflare's tunnel port (7844), directly or through its VPN. "
+            "Try another VPN server, or set MINI APP TUNNEL to tailscale (System ▸ Servers) and press ⟳.")
+
+# Why the panel's last tunnel attempt failed, in words for the log, the bell and the chat.
+last_failure = ""
 # After the connector registers, the edge needs a moment to propagate the route
 # for the hostname (a cold route otherwise returns 1033 on the first request).
 _EDGE_SETTLE = 5.0
@@ -52,6 +64,7 @@ def _spawn_tunnel(port: int):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
             env=_cf_env())
     except FileNotFoundError:
+        _fail("cloudflared isn't installed on this machine: `brew install cloudflared`, then press ⟳.")
         return None, None
     # A reader thread scans for the URL and keeps draining the pipe; we bound the
     # wait with an Event (mirrors _spawn_named). A blocking readline() here would
@@ -61,7 +74,7 @@ def _spawn_tunnel(port: int):
     # to the edge. The hostname comes first, from an HTTPS call; with the edge
     # unreachable (UDP dropped, QUIC) it still comes, and handing it out put a dead
     # address on Telegram's panel button (2026-12-10).
-    found = {"url": None, "up": False}
+    found = {"url": None, "up": False, "blocked": False}
     ready = threading.Event()
 
     def _watch():
@@ -72,6 +85,8 @@ def _spawn_tunnel(port: int):
                     found["url"] = found["url"] or m.group(0)
                 if _REGISTERED_RE.search(line):
                     found["up"] = True
+                if _BLOCKED_RE.search(line):
+                    found["blocked"] = True
                 if found["url"] and found["up"]:
                     ready.set()
         ready.set()   # stdout closed (process exited) before it was up — unblock
@@ -81,8 +96,15 @@ def _spawn_tunnel(port: int):
     url = found["url"]
     if not (url and found["up"]) or proc.poll() is not None:
         proc.terminate()
+        _fail(_BLOCKED if found["blocked"] else
+              "Cloudflare's tunnel didn't come up within 45 seconds. Is this machine online?")
         return None, None
     return proc, url
+
+
+def _fail(why: str) -> None:
+    global last_failure
+    last_failure = why
 
 
 def open_quick_tunnel(port: int):
@@ -98,6 +120,12 @@ def open_panel_tunnel(port: int):
     link already baked into Telegram's menu button and every "Open Panel" button
     in past messages. The named tunnel's hostname is fixed, so those keep working.
     """
+    global last_failure
+    last_failure = ""
+    if config.MINIAPP_TUNNEL == "tailscale":
+        proc, url = funnel.open_funnel(port)
+        last_failure = funnel.last_failure
+        return proc, url
     if _named_configured():
         proc, info = _spawn_named(port)
         if proc:

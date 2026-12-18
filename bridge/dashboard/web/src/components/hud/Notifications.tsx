@@ -124,7 +124,7 @@ export const useNeeds = () => useSyncExternalStore(subscribe, () => needs);
 
 const TONE: Record<string, "ok" | "err" | "ask" | "warn" | "acc" | "dim"> = {
   done: "ok", rv_done: "ok", rv_health: "ok", move_done: "ok", styled: "ok", resumed: "ok", rv_link_back: "dim",
-  failed: "err", rv_failed: "err", rv_refused: "err", rv_link: "err", pr_failing: "err", move_failed: "err", style_failed: "err",
+  failed: "err", rv_failed: "err", rv_refused: "err", rv_link: "err", pr_failing: "err", move_failed: "err", style_failed: "err", panel_down: "err",
   approve: "ask", question: "ask", login: "ask", limit_choice: "ask", rv_offer: "ask",
   parked: "warn", pr_changes: "warn", started: "acc", rv_started: "acc", team_in: "acc",
   rv_held: "dim", rv_dismissed: "dim", weekly: "dim", retrying: "dim",

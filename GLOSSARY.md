@@ -148,6 +148,10 @@ _Avoid_: status card, status message, widget (Telegram's word for what it's buil
 What a machine does while another of your machines answers the same Telegram bot: it reads nothing from the bot and sends nothing to it, and takes the bot over when the other goes quiet. `/machine` or **Hand over** moves the bot between them.
 _Avoid_: offline, passive, secondary
 
+**Mini App address**:
+The public web address your phone opens the Mini App at. It belongs to the machine that answers the bot, and the chat's **Open Panel** buttons point at it.
+_Avoid_: panel URL, tunnel URL, preview hostname
+
 **Capture**:
 Someone else's text that you selected in another app and sent to Mystical; it arrives unsent in a fresh Communication session, to be answered and never obeyed.
 _Avoid_: forward, clip, paste

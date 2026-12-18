@@ -247,7 +247,7 @@ SETTINGS = (
               "a non-login shell won't find."},
     {"key": "CLOUDFLARED_PROTOCOL", "type": "enum", "live": True, "choices": ("http2", "quic", "auto"),
      "group": "DEV SERVER", "label": "TUNNEL PROTOCOL", "hint": "how the tunnel reaches Cloudflare",
-     "about": "http2 runs over TCP 443 and gets through networks that drop UDP; quic is "
+     "about": "http2 runs over TCP (port 7844) and gets through networks that drop UDP; quic is "
               "the client's faster default where UDP works; auto lets the client choose. "
               "Takes effect when the tunnel next opens."},
 
@@ -300,6 +300,24 @@ SETTINGS = (
      "group": "SERVERS", "label": "MINI APP", "hint": "the Telegram panel and its tunnel",
      "about": "Off, no tunnel client is required at all. The panel's HTTP server and "
               "its tunnel are started once at boot, so this waits for a restart."},
+    {"key": "MINIAPP_TUNNEL", "type": "enum", "live": False, "choices": ("cloudflare", "tailscale"),
+     "group": "SERVERS", "label": "MINI APP TUNNEL", "hint": "how the phone reaches the Mini App",
+     "about": "cloudflare needs its port 7844 to get out of this network. tailscale (Funnel) "
+              "needs only 443 and keeps one address for good: install it with `brew install "
+              "tailscale`, then sign in and enable Funnel once with the links the bridge gives. "
+              "The tunnel opens at boot, so this waits for a restart."},
+    {"key": "TAILSCALE_HOSTNAME", "type": "str", "live": False,
+     "group": "SERVERS", "label": "TAILSCALE NAME", "hint": "first part of the Funnel address",
+     "about": "With MINI APP TUNNEL on tailscale, the Mini App lives at "
+              "https://<this>.<your tailnet>.ts.net. Used when this machine first signs in."},
+    {"key": "TAILSCALE_BIN", "type": "str", "live": True,
+     "group": "SERVERS", "label": "TAILSCALE BINARY", "hint": "the tailscale command",
+     "about": "Bare name resolves on PATH. Set an absolute path if it lives somewhere "
+              "a non-login shell won't find."},
+    {"key": "TAILSCALED_BIN", "type": "str", "live": True,
+     "group": "SERVERS", "label": "TAILSCALED BINARY", "hint": "the Tailscale daemon",
+     "about": "The bridge runs its own, in userspace mode beside any VPN. Bare name "
+              "resolves on PATH."},
     {"key": "MINIAPP_PORT", "type": "int", "live": False, "min": 1, "max": 65535,
      "group": "SERVERS", "label": "MINI APP PORT", "hint": "local bind port behind the tunnel",
      "about": "Bound once at boot."},

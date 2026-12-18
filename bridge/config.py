@@ -152,11 +152,19 @@ NOTIFY_ENABLE = os.environ.get("NOTIFY_ENABLE", "1").lower() not in ("0", "false
 PREVIEW_PORT = int(os.environ.get("PREVIEW_PORT", "3000"))    # default dev port
 START_CMD = os.environ.get("START_CMD", "npm run dev")        # default /server cmd
 CLOUDFLARED_BIN = os.environ.get("CLOUDFLARED_BIN", "cloudflared")
-# How the tunnel client reaches Cloudflare. http2 runs over TCP 443, which gets through
-# networks that drop UDP; the client's own default (quic, then http2) timed out on QUIC
+# How the tunnel client reaches Cloudflare. http2 runs over TCP (port 7844), which gets
+# through networks that drop UDP; the client's own default (quic, then http2) timed out on QUIC
 # there and published a panel address that never worked (2026-12-10). "auto" or
 # "quic" for the client's choice.
 CLOUDFLARED_PROTOCOL = os.environ.get("CLOUDFLARED_PROTOCOL", "http2").strip()
+# Which tunnel carries the Mini App: cloudflare (the default), or tailscale for a
+# network that blocks Cloudflare's tunnel port 7844 (bridge/funnel.py,
+# docs/adr/0001-mini-app-tunnel-over-443.md).
+MINIAPP_TUNNEL = os.environ.get("MINIAPP_TUNNEL", "cloudflare").strip().lower() or "cloudflare"
+TAILSCALE_BIN = os.environ.get("TAILSCALE_BIN", "tailscale")
+TAILSCALED_BIN = os.environ.get("TAILSCALED_BIN", "tailscaled")
+# The first part of the Funnel address: https://<this>.<tailnet>.ts.net
+TAILSCALE_HOSTNAME = os.environ.get("TAILSCALE_HOSTNAME", "mystical").strip() or "mystical"
 # The `claude` launcher. Left as a bare name so it resolves on PATH; the runner
 # additionally falls back to known install dirs so a stripped PATH (systemd,
 # cron, a non-login shell) can't make it vanish. Set to an absolute path to pin.

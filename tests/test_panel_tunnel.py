@@ -84,7 +84,7 @@ def _tg_log(monkeypatch, tmp_path):
         {"text": "🛠 Open Panel", "web_app": {"url": "https://stale.example"}}]]})
     monkeypatch.setattr(panellink, "tg", lambda m, **kw: calls.append((m, kw)))
     n = iter(range(100, 200))
-    monkeypatch.setattr(panellink, "send", lambda chat, text, kb, **kw: (
+    monkeypatch.setattr(panellink, "send", lambda chat, text, kb=None, **kw: (
         calls.append(("send", {"chat": chat, "kb": kb, **kw})), {"message_id": next(n)})[1])
     return panellink, calls
 
@@ -153,6 +153,84 @@ def test_failed_tunnel_opens_back_off(monkeypatch):
     c, top = entry._TUNNEL_CHECK, entry._TUNNEL_BACKOFF_MAX
     assert sleeps[:8] == [min(c * 2 ** i, top) for i in range(8)]
     assert sleeps[8] == c, "a working tunnel goes back to the one-minute check"
+
+
+# --- why it failed, and the Tailscale Funnel option (2026-12-18) -------------
+
+def test_a_blocked_edge_port_is_named_not_a_missing_client(tmp_path, monkeypatch):
+    """The old message asked whether the client was installed; the network was
+    dropping Cloudflare's port 7844, directly and through the VPN."""
+    _fake_client(tmp_path, monkeypatch,
+                 "INF |  https://blocked-host.trycloudflare.com  |",
+                 'ERR Unable to establish connection with Cloudflare edge error="TLS handshake '
+                 'with edge error: read tcp 10.0.0.2:1->198.41.200.193:7844: i/o timeout"')
+    assert tunnel.open_quick_tunnel(8787) == (None, None)
+    assert "7844" in tunnel.last_failure and "tailscale" in tunnel.last_failure
+
+
+def test_tailscale_carries_the_panel_only_when_chosen(monkeypatch):
+    from bridge import funnel
+    monkeypatch.setattr(funnel, "open_funnel", lambda port: (_FakeProc(), "https://mystical.tail1.ts.net"))
+    monkeypatch.setattr(tunnel, "open_quick_tunnel", lambda port: (_FakeProc(), "https://q.trycloudflare.com"))
+    monkeypatch.setattr(config, "TUNNEL_ID", "")
+    monkeypatch.setattr(config, "MINIAPP_TUNNEL", "cloudflare")
+    assert tunnel.open_panel_tunnel(8787)[1] == "https://q.trycloudflare.com", "Cloudflare stays the default"
+    monkeypatch.setattr(config, "MINIAPP_TUNNEL", "tailscale")
+    assert tunnel.open_panel_tunnel(8787)[1] == "https://mystical.tail1.ts.net"
+
+
+def _tailscale(monkeypatch, state, funnel_out=(0, "Available on the internet")):
+    from bridge import funnel
+    monkeypatch.setattr(funnel, "_status", lambda: state)
+    monkeypatch.setattr(funnel, "_ts", lambda *a, **kw: funnel_out)
+    monkeypatch.setattr(funnel.time, "sleep", lambda s: None)
+    return funnel
+
+
+def test_funnel_gives_its_fixed_address(monkeypatch):
+    funnel = _tailscale(monkeypatch, {"BackendState": "Running", "Self": {"DNSName": "mystical.tail1.ts.net."}})
+    proc, url = funnel.open_funnel(8787)
+    assert url == "https://mystical.tail1.ts.net" and proc.poll() is None and funnel.last_failure == ""
+
+
+def test_funnel_waiting_on_a_sign_in_hands_out_the_link(monkeypatch):
+    funnel = _tailscale(monkeypatch, {"BackendState": "NeedsLogin", "AuthURL": "https://login.tailscale.com/a/abc"})
+    assert funnel.open_funnel(8787) == (None, None)
+    assert "https://login.tailscale.com/a/abc" in funnel.last_failure
+
+
+def test_funnel_not_enabled_hands_out_the_link(monkeypatch):
+    funnel = _tailscale(monkeypatch, {"BackendState": "Running", "Self": {"DNSName": "m.t.ts.net."}},
+                        (0, "Funnel is not enabled on your tailnet.\nTo enable, visit:\n\n"
+                            "         https://login.tailscale.com/f/funnel?node=n1\n"))
+    assert funnel.open_funnel(8787) == (None, None)
+    assert "https://login.tailscale.com/f/funnel?node=n1" in funnel.last_failure
+
+
+def test_funnel_without_tailscale_installed_says_how(monkeypatch, tmp_path):
+    funnel = _tailscale(monkeypatch, None)
+    monkeypatch.setattr(funnel, "STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "TAILSCALED_BIN", str(tmp_path / "no-such-tailscaled"))
+    assert funnel.open_funnel(8787) == (None, None)
+    assert "brew install tailscale" in funnel.last_failure
+
+
+def test_an_outage_is_told_once_and_cleared_when_the_panel_is_back(monkeypatch, tmp_path):
+    panellink, calls = _tg_log(monkeypatch, tmp_path)
+    bell = []
+    monkeypatch.setattr(panellink.notices, "emit", lambda kind, subj, **kw: bell.append((kind, kw["body"])))
+    panellink.announce("https://mystical.tail1.ts.net")
+    calls.clear()
+    panellink.down("Enable Funnel once.", tell=True)
+    panellink.down("Enable Funnel once.", tell=True)
+    sends = [c for c in calls if c[0] == "send"]
+    assert len(sends) == 1 and sends[0][1]["silent"] is True, "once per reason, no sound"
+    assert bell == [("panel_down", "Enable Funnel once.")]
+    down_id = 101
+    calls.clear()
+    panellink.announce("https://mystical.tail1.ts.net")   # same address, back after the outage
+    assert ("deleteMessage", {"chat_id": 42, "message_id": down_id}) in calls
+    assert [c for c in calls if c[0] == "send"], "the Open Panel button comes back"
 
 
 if __name__ == "__main__":
