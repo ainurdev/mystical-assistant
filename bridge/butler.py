@@ -771,6 +771,8 @@ def answer(butler: dict, which: str, answers: list, request_id: str = "", source
     if request_id:
         cards = [p for p in cards if p.get("request_id") == request_id]
     if not cards:
+        if (t.get("note") or "").startswith("Your answer in the Butler's chat went"):
+            return f"Already done: the bridge passed it to task #{t['seq']}. {t['note']}"
         raise Refused(f"Task #{t['seq']} has no open question" + (" with that id." if request_id else "."))
     if not request_id or len(cards) != 1:
         raise Refused("Name the exact open question with request_id.")
@@ -783,6 +785,55 @@ def answer(butler: dict, which: str, answers: list, request_id: str = "", source
     _set(t["id"], note=f"The Butler answered its question from {source}: {said}"[:600])
     _publish(butler["id"])
     return f"Answered task #{t['seq']}'s question: {said}."
+
+
+def _labels(q: dict) -> set:
+    return {o.get("label") for o in q.get("options") or [] if isinstance(o, dict)}
+
+
+def _fits(card: dict, picks: dict) -> "list | None":
+    """Your answers to the Butler's card, as an answer to `card` (a child's question),
+    or None when they don't answer it: every one of its questions needs a pick under
+    the same header, and each picked label must be one of that question's options."""
+    out = []
+    for q in card.get("questions") or []:
+        a = picks.get(q.get("header"))
+        if not a or not set(a.get("labels") or []) <= _labels(q):
+            return None
+        out.append(a)
+    return out or None
+
+
+def forward(butler_sid: "str | None", answers: "list | None") -> "str | None":
+    """You answered a question card in the Butler's own chat. When it asked a child's
+    open question again, the answer goes to that child now, by the bridge itself.
+
+    Before, only the Butler model could pass it on (answer()), and once it left out its
+    citation, was refused, and told you it had passed it: the child (Prod B) sat on its
+    card while you thought it answered (2026-12-19). Exactly one open child card must
+    fit the answers, header for header and option for option; two that fit are left
+    to the Butler, which can tell them apart. Returns what it did, for the log.
+    shortcut: a child on a paired node isn't reached here (its job is the node's); the
+    Butler's answer() still covers it."""
+    if not butler_sid or not answers or not is_butler_id(butler_sid):
+        return None
+    picks = {a.get("header"): a for a in answers if isinstance(a, dict) and a.get("header")}
+    fits = []
+    for t in tasks(butler_sid):
+        job = _job_of(t)
+        for card in [p for p in (getattr(job, "pending", None) or []) if p.get("kind") == "question"]:
+            if (reply := _fits(card, picks)) is not None:
+                fits.append((t, job, card, reply))
+    if len(fits) != 1:
+        return None
+    t, job, card, reply = fits[0]
+    if not job.respond(card["request_id"], behavior="allow", answers=reply):
+        return None
+    said = "; ".join(", ".join(a.get("labels") or []) or (a.get("notes") or "") for a in reply)
+    _set(t["id"], note=f"Your answer in the Butler's chat went to its question: {said}"[:600])
+    _publish(butler_sid)
+    print(f"[butler] {butler_sid[:8]}: passed your answer to task #{t['seq']}'s question")
+    return f"task #{t['seq']}"
 
 
 def respond(butler: dict, body: dict) -> "tuple[dict, int]":
