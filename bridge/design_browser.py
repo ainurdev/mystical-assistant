@@ -179,7 +179,10 @@ class Engine:
             if self.conn:
                 try:
                     self.conn.call("Browser.close", timeout=3)
-                except cdp.CDPError:
+                    # It answers before Chrome writes its storage; a SIGTERM now loses localStorage.
+                    if self.proc:
+                        self.proc.wait(5)
+                except (cdp.CDPError, subprocess.TimeoutExpired):
                     pass
                 self.conn.close()
             if self.proc and self.proc.poll() is None:
