@@ -5,6 +5,7 @@ export interface ButlerUpdates {
 }
 
 import type { DataEv } from "./dataview";
+import type { GitLevel, GitLevelState } from "./gitlevel";
 import type { ButlerBoard } from "./butler";
 import type { RetroEdit, RetroItem, RetroView } from "./retro";
 import { getInitData } from "./telegram";
@@ -1122,6 +1123,11 @@ export const api = {
   handoffPreview: (sessionId: string, profileId: string) =>
     request<HandoffPreview>(`/api/session/handoff?session=${encodeURIComponent(sessionId)}` +
       `&profile=${encodeURIComponent(profileId)}`),
+  // The run settings' GIT row (bridge/gitlevel.py): the level in force and each scope's pick.
+  gitLevel: (sessionId: string) =>
+    request<GitLevelState>(`/api/git-level?session=${encodeURIComponent(sessionId)}`),
+  setGitLevel: (sessionId: string, scope: "chat" | "project", level: GitLevel | null) =>
+    request<GitLevelState>("/api/git-level", { method: "POST", body: { session: sessionId, scope, level } }),
   setChatConfig: (sessionId: string, config: Partial<HelpersConfig>) =>
     request<{ ok: boolean; config: HelpersConfig }>("/api/chat/config", {
       method: "POST", body: { session_id: sessionId, config },
