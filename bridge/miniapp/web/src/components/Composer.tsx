@@ -10,6 +10,7 @@ import { isExact, rankCommands, slashQuery } from "../lib/slash";
 import { atQuery, insertName, isWholeName, rankNames } from "../lib/mention";
 import { providerName, useChannel } from "../lib/multi";
 import { HelpersRow } from "./HelpersRow";
+import { GitLevelRow } from "./GitLevelRow";
 import { ButlerMenuRow } from "./ButlerBoard";
 import { SwitchSheet } from "./SwitchSheet";
 import { Banner, Button } from "./ui";
@@ -705,6 +706,12 @@ export function Composer() {
             {helpersCfg && sessionId && (
               <>
                 <HelpersRow sessionId={sessionId} config={helpersCfg} />
+                {!onAgent && <DropdownMenuSeparator />}
+              </>
+            )}
+            {sessionId && (
+              <>
+                <GitLevelRow sessionId={sessionId} />
                 {!onAgent && <DropdownMenuSeparator />}
               </>
             )}

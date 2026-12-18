@@ -20,7 +20,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from bridge import (accounts, agent_caps, agents, browser, channel, config, devserver, experimental,
+from bridge import (accounts, agent_caps, agents, browser, channel, config, devserver, experimental, gitlevel,
                     git, github, goals, multi_api,
                     httpgz, integrations, models, native, outputstyles, profiles, project_config,
                     projectmarks, relevance, reports, runner, state, store, transcript_jsonl,
@@ -512,6 +512,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(styles_for(s))
                 if path == "/api/github/issues":
                     return self._json(github.issues(state.project_dir(chat_id)))
+                if path == "/api/git-level":
+                    return self._api_git_level(chat_id, qs.get("session", [""])[0], None)
                 if path == "/api/queue":
                     return self._api_queue_get(chat_id)
                 if path == "/api/commands":
@@ -554,6 +556,8 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json()
             if body is None:
                 return self._json({"error": "bad json"}, 400)
+            if path == "/api/git-level":
+                return self._api_git_level(chat_id, str(body.get("session") or ""), body)
             if path == "/api/hooks":
                 # A hook is a shell command that runs on every tool call: dashboard only.
                 return self._json({"error": "Change hooks on the dashboard."}, 403)
@@ -969,6 +973,31 @@ class Handler(BaseHTTPRequestHandler):
         if refusal:
             return self._json({"error": refusal}, 409)
         self._json({"ok": True, "goal": goals.brief(goal)})
+
+    def _api_git_level(self, chat_id: int, sid: str, body: "dict | None"):
+        """The run settings' GIT row (bridge/gitlevel.py), as the dashboard's session
+        popover has it: the level in force for this chat and each scope's pick. A
+        POST sets this chat's or its project's level ({scope, level}, null clears);
+        the key comes from the session, never the phone. This machine's own level
+        stays on the dashboard."""
+        s = self._owned_session(chat_id, sid)
+        if not s:
+            return self._json({"error": "not found"}, 404)
+        project = s.get("project") or None
+        if body is not None:
+            scope = body.get("scope")
+            key = sid if scope == "chat" else project if scope == "project" else None
+            if not key:
+                return self._json({"error": "scope must be chat or project"}, 400)
+            try:
+                gitlevel.put(scope, key, body.get("level"))
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+            from bridge import butler, node_run
+            if scope == "chat":
+                butler.sync_levels(sid)        # a Butler's pick holds for its tasks
+            node_run.push_git_level()          # a turn on a paired node holds it from its next command
+        return self._json({**gitlevel.state(sid, project), "project_key": project})
 
     def _owned_session(self, chat_id: int, sid: str):
         s = store.get_session(sid) if sid else None
