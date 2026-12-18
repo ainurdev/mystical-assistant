@@ -30,6 +30,7 @@ by refusing it (below):
     feedback-triage-request            |
     client-health-request              |
     feedback-translation-request       |
+    feedback-retest-request            |
     pr-conflict-request                |
     design-build-request               |
     code-wiki-request                  |
@@ -90,7 +91,7 @@ gets its own store session (origin "rivendell:<instance>"), so it shows up in
 the dashboard with a full transcript — and tagged with which Rivendell it came
 from — inherits the watchdog, journaling and auto-resume machinery, and never
 contends with other sessions' run slots. A meeting's notes, a project's summary,
-a meeting's brief, a client's health and a feedback's translation are the exception to the tools: their prompts carry what anyone
+a meeting's brief, a client's health, a feedback's translation and a fix's retest are the exception to the tools: their prompts carry what anyone
 pasted or said in the meeting, or wrote in a commit message, a comment, a title or a message, and
 need no tools, so those runs get none (and no auto-resume, which would).
 
@@ -121,6 +122,14 @@ a time, not as a nightly batch of every client. One tells nobody it started or e
 the card it sends is the news. A failed one is an ordinary failed job; Rivendell files
 it again as a new request while its card waits. A request still waiting when the card
 went without it is cancelled, and its claim refused (409), which _claim drops.
+
+A fix's retest (does a fix now live answer a client's feedback, and a reply to them
+drafted if it does) is filed in the runner account's name when the fix turns live, or
+on Retest now. Rivendell gives it only to the runner's tokens (FEEDBACK_RETEST), so a
+teammate's Mystical never hears of it. It is auto-accepted like a translation, runs
+with tools off in the workdir (its claim names no repositories), and its answer, one
+JSON object, goes back as it came: Rivendell reads it, the bridge never does. Unlike
+a translation it is an ordinary job for the bell: a failed one has no card waiting.
 
 A design build (Rivendell's Build version on a design, or its Set up the preview
 build) builds the design's prototype as one self-contained HTML page in the
@@ -205,7 +214,7 @@ comes back into the queue for a fresh accept rather than sticking IN_PROGRESS
 forever — except a queue-mode batch, which re-attaches to its persisted turns
 instead (below). In-process duplicates are prevented by each worker's _seen set (keys
 "review:<id>" / "impl:<id>" / "todolist:<id>" / "taskdesc:<id>" / "changelog:<id>" / "deck:<id>" /
-"project-summary:<id>" / "meeting-brief:<id>" / "spec-draft:<id>" / "feedback-triage:<id>" / "client-health:<id>" / "feedback-translation:<id>", since the request kinds have separate id
+"project-summary:<id>" / "meeting-brief:<id>" / "spec-draft:<id>" / "feedback-triage:<id>" / "client-health:<id>" / "feedback-translation:<id>" / "feedback-retest:<id>", since the request kinds have separate id
 spaces). A refused request leaves
 _seen (catch-up no longer lists it, so that costs no rescan per reconnect);
 on an older API a dismissed one is claimed+FAILED, so catch-up never
@@ -1213,6 +1222,11 @@ class Worker:
         except Exception as e:  # noqa: BLE001 — catch-up is best-effort; an older API 404s it
             print(f"rivendell[{self.name}]: feedback-translation catch-up failed: {e}")
         try:
+            for item in self._api("/plugin/feedback-retest-requests"):
+                self._apply_policy(self._enqueue("feedback-retest", item["id"], item.get("projectName"), offered=bool(item.get("offered")), src=item))
+        except Exception as e:  # noqa: BLE001 — catch-up is best-effort; an older API 404s it
+            print(f"rivendell[{self.name}]: feedback-retest catch-up failed: {e}")
+        try:
             for item in self._api("/plugin/conflict-requests"):
                 self._apply_policy(self._enqueue("conflict", item["id"], item.get("repositoryFullName"), offered=bool(item.get("offered")), src=item))
         except Exception as e:  # noqa: BLE001 — catch-up is best-effort
@@ -1372,8 +1386,8 @@ class Worker:
             idle = not others and self._active_runs == 0
         # A brief needs no checkout, runs with tools off and takes seconds, and is wanted before its meeting: never held for a tap.
         # A client's health arrives unattended (nightly, after a meeting's notes) and is as light: nobody is there to tap it.
-        # So does a feedback's translation, and a Lindir card waits for it.
-        if (idle or item.get("kind") in ("meeting-brief", "client-health", "feedback-translation")) and not item.get("offered"):
+        # So does a feedback's translation, and a Lindir card waits for it; and a fix's retest, filed when the fix turns live.
+        if (idle or item.get("kind") in ("meeting-brief", "client-health", "feedback-translation", "feedback-retest")) and not item.get("offered"):
             self._ack(key, "received")
             self.accept(key)            # auto-accept: run it now, no Telegram ping
         else:
@@ -1513,6 +1527,11 @@ class Worker:
             print(f"rivendell[{self.name}]: feedback translation requested for project "
                   f"{project.get('name', '?')}")
             return self._enqueue("feedback-translation", obj["requestId"], project.get("name"), offered=offered, src=obj)
+        if obj.get("type") == "feedback-retest-request" and obj.get("requestId"):
+            project = obj.get("project") or {}
+            print(f"rivendell[{self.name}]: feedback retest requested for project "
+                  f"{project.get('name', '?')}")
+            return self._enqueue("feedback-retest", obj["requestId"], project.get("name"), offered=offered, src=obj)
         if obj.get("type") == "spec-draft-request" and obj.get("requestId"):
             board = obj.get("board") or {}
             print(f"rivendell[{self.name}]: spec draft requested for board "
@@ -2476,6 +2495,12 @@ class Worker:
         JSON object (their language and the English), parsed in Rivendell."""
         self._run_in_workdir("feedback translation", "feedback-translation", request_id, project, tools_off=True)
 
+    def _run_feedback_retest(self, request_id: str, project: "str | None") -> None:
+        """Does a live fix answer a client's feedback, with a reply drafted if so — no
+        checkout (see _run_in_workdir), no tools: the prompt quotes the client and
+        carries the changes. The answer is a JSON object, parsed in Rivendell."""
+        self._run_in_workdir("feedback retest", "feedback-retest", request_id, project, tools_off=True)
+
     def _run_spec_draft(self, request_id: str, board: "str | None") -> None:
         """A brief turned into a spec and proposed tickets for a board — no checkout
         (see _run_in_workdir). The brief is often a client's text and the answer
@@ -2792,6 +2817,7 @@ class Worker:
         "feedback-triage": "feedback-triage-requests",
         "client-health": "client-health-requests",
         "feedback-translation": "feedback-translation-requests",
+        "feedback-retest": "feedback-retest-requests",
     }
 
     # -- Telegram ping for queued (non-auto-accepted) requests --
@@ -2814,6 +2840,7 @@ class Worker:
         "feedback-triage": "feedback triage",
         "client-health": "client health",
         "feedback-translation": "feedback translation",
+        "feedback-retest": "feedback retest",
     }
 
     def _label(self, item: dict) -> str:
@@ -3043,6 +3070,8 @@ class Worker:
                 self._run_client_health(request_id, slug)
             elif kind == "feedback-translation":
                 self._run_feedback_translation(request_id, slug)
+            elif kind == "feedback-retest":
+                self._run_feedback_retest(request_id, slug)
             elif kind == "device-run":
                 self._run_device_run(item)
             elif kind == "conflict":

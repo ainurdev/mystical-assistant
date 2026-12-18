@@ -156,6 +156,8 @@ def test_facts_name_a_job_by_its_project_meeting_design_board_or_client_in_every
     assert f("feedback-translation", "f1", "t1", {"id": "f1", "projectId": "p1", "projectName": "NR Kantoor"})["title"] \
         == "NR Kantoor"
     assert f("feedback-translation", "f1", "t1", None, {"projectName": "NR Kantoor"})["title"] == "NR Kantoor"
+    assert f("feedback-retest", "x1", "t1", {"id": "x1", "projectId": "p1", "projectName": "NR Kantoor"})["title"] \
+        == "NR Kantoor"
 
 
 # --- titles ---------------------------------------------------------------
@@ -358,6 +360,8 @@ def test_each_named_job_event_ends_up_on_its_session_under_its_name(monkeypatch)
          "Acme", {}, "Acme · health"),
         ("feedback-translation", "f1", {"project": {"id": "p1", "name": "NR Kantoor"}}, {"projectName": "NR Kantoor"},
          "NR Kantoor", {}, "NR Kantoor · translation"),
+        ("feedback-retest", "x1", {"project": {"id": "p1", "name": "NR Kantoor"}}, {"projectName": "NR Kantoor"},
+         "NR Kantoor", {}, "NR Kantoor · retest"),
     )
     for kind, rid, body, claim, name, extra, title in cases:
         w = _worker()

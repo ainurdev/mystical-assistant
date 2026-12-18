@@ -37,7 +37,7 @@ import time
 # A kind's tag in the dashboard is the PLUGINS queue's word for it (RivendellQueue.tsx).
 KINDS = ("review", "impl", "taskdesc", "todolist", "changelog", "news", "deck", "video", "meeting-notes",
          "project-summary", "meeting-brief", "conflict", "design-build", "code-wiki", "spec-draft",
-         "feedback-triage", "client-health", "feedback-translation")
+         "feedback-triage", "client-health", "feedback-translation", "feedback-retest")
 
 
 def _pick(*vals):
@@ -76,6 +76,7 @@ def facts(kind: str, request_id: str, instance_id: str,
         "project-summary": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "feedback-triage": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "feedback-translation": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
+        "feedback-retest": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "code-wiki": _pick(project.get("name"), s.get("projectName"), c.get("projectName")),
         "deck": _pick((s.get("site") or {}).get("title"), s.get("siteTitle")),
         "video": _pick(file.get("name"), s.get("fileName")),
@@ -146,6 +147,8 @@ def title(job: dict) -> "str | None":
         return f"{name} · health"
     if kind == "feedback-translation":
         return f"{name} · translation"
+    if kind == "feedback-retest":
+        return f"{name} · retest"
     return name
 
 

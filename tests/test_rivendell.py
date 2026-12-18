@@ -231,6 +231,8 @@ _EVENTS = [
     ({"type": "spec-draft-request", "requestId": "d1",
       "board": {"id": "b1", "name": "Harbor app", "url": "https://r.example/task-management/projects/b1/specs/d1"}},
      ("spec-draft", "d1", "Harbor app")),
+    ({"type": "feedback-retest-request", "requestId": "x7", "project": {"id": "p1", "name": "NR Kantoor"}},
+     ("feedback-retest", "x7", "NR Kantoor")),
 ]
 
 
@@ -360,6 +362,9 @@ _CATCH_UP_ROWS = [
     ("/plugin/feedback-translation-requests",
      {"id": "f1", "projectId": "p1", "projectName": "NR Kantoor", "createdAt": "2026-12-15T12:00:00.000Z"},
      ("feedback-translation:f1", "NR Kantoor")),
+    ("/plugin/feedback-retest-requests",
+     {"id": "x1", "projectId": "p1", "projectName": "NR Kantoor", "createdAt": "2026-12-18T12:00:00.000Z"},
+     ("feedback-retest:x1", "NR Kantoor")),
 ]
 
 
@@ -524,6 +529,7 @@ def test_each_kind_is_routed_by_its_own_path_never_the_review_fallback(monkeypat
         ("feedback-triage", "feedback-triage-requests", "_run_feedback_triage"),
         ("client-health", "client-health-requests", "_run_client_health"),
         ("feedback-translation", "feedback-translation-requests", "_run_feedback_translation"),
+        ("feedback-retest", "feedback-retest-requests", "_run_feedback_retest"),
         ("device-run", "device-run-requests", "_run_device_run"),
     ]:
         w = _worker()
@@ -936,9 +942,10 @@ def test_lone_request_auto_accepts_and_next_pings(monkeypatch, acks):
 
 
 def test_a_quick_kind_auto_accepts_even_behind_running_work(monkeypatch, acks):
-    """A meeting brief, a client-health check and a feedback translation need no checkout,
-    run with tools off and take seconds: they never wait for a tap behind other work, which
-    still does."""
+    """A meeting brief, a client-health check, a feedback translation and a fix's retest need no
+    checkout, run with tools off and take seconds: they never wait for a tap behind other work,
+    which still does. Only the runner's tokens are sent a retest (Rivendell's FEEDBACK_RETEST), so
+    a bridge that hears one is the runner."""
     w = _worker()
     accepted, pinged = [], []
     monkeypatch.setattr(w, "accept", lambda key: accepted.append(key) or True)
@@ -948,10 +955,12 @@ def test_a_quick_kind_auto_accepts_even_behind_running_work(monkeypatch, acks):
     w._apply_policy(w._enqueue("meeting-brief", "b1", "Weekly sync"))
     w._apply_policy(w._enqueue("client-health", "h1", "Acme"))
     w._apply_policy(w._enqueue("feedback-translation", "f1", "NR Kantoor"))
-    assert accepted == ["meeting-brief:b1", "client-health:h1", "feedback-translation:f1"]
+    w._apply_policy(w._enqueue("feedback-retest", "x1", "NR Kantoor"))
+    assert accepted == ["meeting-brief:b1", "client-health:h1", "feedback-translation:f1", "feedback-retest:x1"]
     assert pinged == ["review:r1"]
     assert acks == [("review:r1", "queued"), ("meeting-brief:b1", "received"),
-                    ("client-health:h1", "received"), ("feedback-translation:f1", "received")]
+                    ("client-health:h1", "received"), ("feedback-translation:f1", "received"),
+                    ("feedback-retest:x1", "received")]
 
 
 def test_held_request_starts_once_the_bridge_is_free(monkeypatch):
@@ -3527,6 +3536,29 @@ def test_feedback_triage_and_translation_run_with_no_tools_and_no_checkout(monke
     w._run_feedback_translation("f1", "NR Kantoor")
     assert seen == [(("feedback triage", "feedback-triage", "t1", "NR Kantoor"), {"tools_off": True}),
                     (("feedback translation", "feedback-translation", "f1", "NR Kantoor"), {"tools_off": True})]
+
+
+@pytest.mark.parametrize("ran, posted", [
+    ((True, '{"answers": true, "problem": null, "english": "Fixed.", "language": "nl", "native": "Opgelost."}'),
+     (True, '{"answers": true, "problem": null, "english": "Fixed.", "language": "nl", "native": "Opgelost."}')),
+    ((True, "not json at all"), (True, "not json at all")),          # Rivendell judges the answer, not the bridge
+    ((False, "run timed out after 3600s"), (False, "run timed out after 3600s")),
+])
+def test_a_feedback_retest_runs_tools_off_in_the_workdir_and_posts_the_answer_as_it_came(monkeypatch, tmp_path, ran, posted):
+    """A retest's claim names no repositories: it runs with no tools in the bridge's own folder, and
+    its answer goes back untouched as COMPLETED; a run that errors or times out goes back FAILED with
+    why."""
+    w = _worker(workdir=str(tmp_path))
+    started, sent = [], []
+    monkeypatch.setattr(w, "_claim", lambda kp, rid: {"requestId": rid, "status": "IN_PROGRESS",
+                                                      "prompt": "Retest it.", "projectName": "NR Kantoor",
+                                                      "repositories": []})
+    monkeypatch.setattr(w, "_start_run", lambda prompt, workdir, **kw: started.append((prompt, workdir, kw)) or _StubJob("done"))
+    monkeypatch.setattr(w, "_wait_job", lambda job, timeout: ran)
+    monkeypatch.setattr(w, "_post_result", lambda kp, rid, ok, text: sent.append((kp, rid, ok, text)))
+    w._run_accepted({"kind": "feedback-retest", "request_id": "x1", "slug": "NR Kantoor"})
+    assert started == [("Retest it.", w._workdir(), {"tools_off": True})]
+    assert sent == [("feedback-retest-requests", "x1", *posted)]
 
 
 def test_run_client_health_runs_with_no_tools_one_at_a_time(monkeypatch):
