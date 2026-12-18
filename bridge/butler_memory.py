@@ -74,11 +74,16 @@ def sources(c, bid, query="", key="", task=None):
 
 def evidence(b, source):
     if not source or not isinstance(source, str):
-        raise butler.Refused("Cite an explicit human reply from butler_recall.")
+        # Say exactly what's missing: "cite a reply" alone left a Butler sure it had
+        # passed the answer on, while the child sat on its card (2026-12-19).
+        raise butler.Refused("Missing `source`. Call butler_recall with words from the user's answer, "
+                             "then call butler_answer again with `source` set to that human message's "
+                             "`source` field. The card is still open until you do.")
     with closing(store._connect()) as c:
         row = next(sources(c, b["id"], key=source), None)
     if not row:
-        raise butler.Refused("That source is not a human reply on this board.")
+        raise butler.Refused("That `source` is not a human reply on this board: use the `source` "
+                             "field of a human message butler_recall returned. The card is still open.")
     return row
 
 
