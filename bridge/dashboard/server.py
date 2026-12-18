@@ -82,6 +82,15 @@ def _chat() -> int:
 # hidden window. -inf, not 0.0: monotonic() can be under 90 just after boot,
 # which is exactly when a login-started bridge comes up.
 _WATCH_S = 90
+
+# Why STEER on a queued prompt didn't send it (PreviewQueue.steer), said plainly.
+_STEER_REFUSED = {
+    "gone": "That prompt isn't waiting in the queue any more: it already ran or was removed.",
+    "batch": "That prompt is a step of a Rivendell batch: it runs in its turn, not into another.",
+    "paused": "The queue is paused, so nothing was sent: resume it and the prompt runs next.",
+    "busy": "The running turn can't take a message right now (it's ending, or its agent has no "
+            "mid-turn input): the prompt keeps its place and runs when that turn ends.",
+}
 _alerts_at = float("-inf")
 
 
@@ -3453,10 +3462,12 @@ class Handler(BaseHTTPRequestHandler):
         if not sid:
             return self._json({"error": "session required"}, 400)
         if op == "steer" and body.get("item_id"):
-            # A queued prompt that was meant to steer: into the running turn, out of the queue.
-            if not queue_manager.steer(sid, str(body["item_id"]).strip()):
-                return self._json({"error": "Nothing running to steer into — the prompt keeps its place in the queue."}, 409)
-            return self._json(queue_manager.snapshot(sid))
+            # A queued prompt sent now: into the running turn, or as the next turn
+            # when nothing runs. Refused, it keeps its place and the reply says why.
+            ok, why = queue_manager.steer(sid, str(body["item_id"]).strip())
+            if not ok:
+                return self._json({"error": _STEER_REFUSED.get(why, _STEER_REFUSED["busy"]), "why": why}, 409)
+            return self._json({"sent": why, **queue_manager.snapshot(sid)})
         if op == "steer":
             # Not a queue op: goes straight into the running turn (see runner.steer).
             text = (body.get("text") or "").strip()
