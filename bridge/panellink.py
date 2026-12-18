@@ -17,6 +17,12 @@ with that on 2026-12-11:
   deletes the one it posted for the previous address, so the newest working
   button is always at the bottom of the chat.
 
+While no tunnel comes up, `down()` says why, once per reason: a line in the log,
+a MINI APP DOWN notice in the dashboard's bell, and (on the machine that answers
+the bot) one silent message in the chat. The next `announce()` deletes that
+message and posts the Open Panel button, even on an address that hasn't changed
+(a Funnel address never does).
+
 Why not a named tunnel? It fixes the hostname for good (bridge/tunnel.py) but
 needs a Cloudflare login and a domain. This is for installs that use quick
 tunnels. A URL that is already announced (always the case with a named tunnel)
@@ -28,7 +34,7 @@ import os
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from bridge import config
+from bridge import config, notices
 from bridge.telegram import panel_kb, send, tg
 
 _STATE = os.path.join(os.path.dirname(config.BRIDGE_DB), "panel_link.json")
@@ -68,14 +74,28 @@ def _load() -> dict:
         return {}
 
 
+def _save(got: dict) -> None:
+    try:
+        with open(_STATE, "w") as f:
+            json.dump(got, f)
+    except OSError:
+        pass
+
+
+def _delete(msgs: "dict | None") -> None:
+    for chat, mid in (msgs or {}).items():
+        tg("deleteMessage", chat_id=int(chat), message_id=mid)
+
+
 def announce(url: str) -> None:
     """Post a silent "Open Panel" button on `url` to every allowed chat, once per
-    address, and delete the one posted for the address before."""
+    address and once after each outage, and delete the one posted before."""
     if not url or not config.ALLOWED_CHAT_IDS:
         return
     last = _load()
-    if last.get("url") == url:
+    if last.get("url") == url and not last.get("down"):
         return
+    _delete(last.get("down_msgs"))
     msgs = {}
     for chat in config.ALLOWED_CHAT_IDS:
         old = (last.get("msgs") or {}).get(str(chat))
@@ -84,13 +104,33 @@ def announce(url: str) -> None:
         kb = panel_kb(chat)
         if not kb:
             continue
-        sent = send(chat, "🛠 The Mini App has a new address. Use this button to open it.",
+        text = ("🛠 The Mini App is back. Use this button to open it." if last.get("url") == url
+                else "🛠 The Mini App has a new address. Use this button to open it.")
+        sent = send(chat, text,
                     {"inline_keyboard": [[{**kb["inline_keyboard"][0][0], "web_app": {"url": url}}]]},
                     silent=True)
         if isinstance(sent, dict) and sent.get("message_id"):
             msgs[str(chat)] = sent["message_id"]
-    try:
-        with open(_STATE, "w") as f:
-            json.dump({"url": url, "msgs": msgs}, f)
-    except OSError:
-        pass
+    _save({"url": url, "msgs": msgs})
+
+
+def down(reason: str, *, tell: bool) -> None:
+    """The Mini App's tunnel didn't come up, for `reason`. Said once per reason: in
+    the log, in the bell, and with `tell` (this machine answers the bot) as one
+    silent chat message that replaces the last one about it."""
+    reason = reason or "The Mini App's tunnel didn't come up."
+    last = _load()
+    if last.get("down") == reason:
+        return
+    print(f"⚠️  Mini App offline: {reason}")
+    notices.emit("panel_down", "miniapp", title="Mini App", body=reason)
+    _delete(last.get("down_msgs"))
+    msgs = {}
+    if tell:
+        for chat in config.ALLOWED_CHAT_IDS:
+            sent = send(chat, f"🛠 The Mini App is offline. {reason}\n\n"
+                              "The dashboard on the computer still works.",
+                        markdown=False, silent=True)
+            if isinstance(sent, dict) and sent.get("message_id"):
+                msgs[str(chat)] = sent["message_id"]
+    _save({**last, "down": reason, "down_msgs": msgs})

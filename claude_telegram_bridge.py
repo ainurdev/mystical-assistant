@@ -76,8 +76,9 @@ def _setup_miniapp():
     proc, url = tunnel.open_panel_tunnel(config.MINIAPP_PORT)
     threading.Thread(target=_keep_tunnel, name="panel-tunnel", daemon=True).start()
     if not url:
-        print("⚠️  Mini App tunnel failed (is the tunnel client installed? is Cloudflare "
-              "reachable?). Retrying every minute; panel on localhost until then.")
+        # Said to the chat too once the bot is up (_on_hold).
+        print(f"⚠️  Mini App tunnel failed: {tunnel.last_failure or 'no reason given'} "
+              "Retrying every minute; panel on localhost until then.")
         return
     state.miniapp_url = url
     state.miniapp_tunnel_proc = proc
@@ -107,7 +108,10 @@ def _keep_tunnel():
     misses = 0
     fails = 0
     while True:
-        time.sleep(min(_TUNNEL_CHECK * 2 ** fails, _TUNNEL_BACKOFF_MAX))
+        # Funnel has no such limit, and its failures wait on a step you take (a
+        # sign-in, enabling Funnel): it tries again every minute.
+        backoff = 1 if config.MINIAPP_TUNNEL == "tailscale" else 2 ** fails
+        time.sleep(min(_TUNNEL_CHECK * backoff, _TUNNEL_BACKOFF_MAX))
         if state.shutting_down:
             return
         proc = state.miniapp_tunnel_proc
@@ -126,6 +130,7 @@ def _keep_tunnel():
         proc, url = tunnel.open_panel_tunnel(config.MINIAPP_PORT)
         if not url:
             fails += 1
+            panellink.down(tunnel.last_failure, tell=tghold._role == tghold.HOLDING)
             continue
         fails = 0
         state.miniapp_tunnel_proc, state.miniapp_url = proc, url
@@ -159,6 +164,8 @@ def _on_hold(note: str):
     if state.miniapp_url:
         _panel_buttons()
         panellink.announce(state.miniapp_url)
+    elif config.MINIAPP_ENABLE and config.TOKEN:
+        panellink.down(tunnel.last_failure, tell=True)
     for chat in config.ALLOWED_CHAT_IDS:
         if note:
             send(chat, note)

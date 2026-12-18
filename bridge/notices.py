@@ -79,6 +79,7 @@ CATALOG = {
     "pr_changes": ("pr", "news", "pr"),
     "move_done": ("bridge", "news", "bridge"),
     "move_failed": ("bridge", "news", "bridge"),
+    "panel_down": ("bridge", "news", "bridge"),     # the Mini App's tunnel can't come up (panellink.py)
     "styled": ("bridge", "news", "bridge"),         # STYLE WITH AI finished (logostyle.py)
     "style_failed": ("bridge", "news", "bridge"),
     "weekly": ("weekly", "fyi", "bridge"),
@@ -102,7 +103,7 @@ VERBS = {
     "rv_refused": "REFUSED", "rv_link": "LINK DOWN", "rv_link_back": "LINK BACK",
     "rv_brief": "BRIEF READY", "rv_health": "SCORED", "team_in": "SENT YOU",
     "pr_failing": "CHECKS FAILING", "pr_changes": "CHANGES ASKED", "move_done": "MOVED",
-    "move_failed": "MOVE FAILED", "styled": "STYLED", "style_failed": "STYLE FAILED", "weekly": "WEEKLY REPORT", "saver_trial": "TRIAL DONE",
+    "move_failed": "MOVE FAILED", "panel_down": "MINI APP DOWN", "styled": "STYLED", "style_failed": "STYLE FAILED", "weekly": "WEEKLY REPORT", "saver_trial": "TRIAL DONE",
     "tickets": "PARTS", "tickets_wait": "PARTS", "tickets_yours": "YOURS",
     "updated": "UPDATED", "coming": "UPDATE READY",
 }
