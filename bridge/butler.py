@@ -787,41 +787,76 @@ def answer(butler: dict, which: str, answers: list, request_id: str = "", source
     return f"Answered task #{t['seq']}'s question: {said}."
 
 
-def _fits(card: dict, picks: dict) -> "list | None":
+_WORD = re.compile(r"[\w][\w.,/:-]*[\w]|\d")
+
+
+def _words(q: dict) -> set:
+    text = " ".join([q.get("header") or "", q.get("question") or "",
+                     *[o.get("label") or "" for o in q.get("options") or [] if isinstance(o, dict)]])
+    return {w for w in _WORD.findall(text.casefold()) if len(w) > 2 or w.isdigit()}
+
+
+def _same(mine: dict, theirs: dict) -> bool:
+    """The Butler's question asks the child's again: the same header, or the same
+    number of options and enough words in common. The Butler rewords both the
+    header and the options when it asks again ("Read (a)" -> "Candidate read",
+    2026-12-19), so neither alone can be matched exactly."""
+    if mine.get("header") and mine.get("header") == theirs.get("header"):
+        return True
+    if len(mine.get("options") or []) != len(theirs.get("options") or []):
+        return False
+    a, b = _words(mine), _words(theirs)
+    return bool(a and b) and len(a & b) / min(len(a), len(b)) >= 0.3
+
+
+def _fits(card: dict, answers: list, asked: list) -> "list | None":
     """Your answers to the Butler's card, as an answer to `card` (a child's question),
-    or None when they don't answer it: every one of its questions needs a pick under
-    the same header. The picks go as you made them. The Butler words the options its
-    own way when it asks again ("Task prunes, then retries" for the child's "You prune,
-    then I retry", 2026-12-19), so the child reads your choice in your words rather
-    than one of its own options picked for you."""
+    or None when it isn't the same card: as many questions, each the same question
+    as the Butler's at its place (by header when the Butler's card isn't known). The
+    picks go as you made them, under the child's headers, notes included: the child
+    reads your choice in your words rather than one of its options picked for you."""
+    theirs = card.get("questions") or []
+    if not theirs:
+        return None
+    if asked:
+        if len(asked) != len(theirs) or not all(_same(m, t) for m, t in zip(asked, theirs)):
+            return None
+        mine = {q.get("header"): i for i, q in enumerate(asked)}
+        out = []
+        for i, t in enumerate(theirs):
+            a = next((x for x in answers if isinstance(x, dict) and mine.get(x.get("header")) == i), None)
+            if not a or not (a.get("labels") or (a.get("notes") or "").strip()):
+                return None
+            out.append({**a, "header": t.get("header")})
+        return out
+    picks = {a.get("header"): a for a in answers if isinstance(a, dict) and a.get("header")}
     out = []
-    for q in card.get("questions") or []:
-        a = picks.get(q.get("header"))
+    for t in theirs:
+        a = picks.get(t.get("header"))
         if not a or not (a.get("labels") or (a.get("notes") or "").strip()):
             return None
         out.append(a)
-    return out or None
+    return out
 
 
-def forward(butler_sid: "str | None", answers: "list | None") -> "str | None":
+def forward(butler_sid: "str | None", answers: "list | None", asked: "list | None" = None) -> "str | None":
     """You answered a question card in the Butler's own chat. When it asked a child's
     open question again, the answer goes to that child now, by the bridge itself.
 
     Before, only the Butler model could pass it on (answer()), and once it left out its
     citation, was refused, and told you it had passed it: the child (Prod B) sat on its
-    card while you thought it answered (2026-12-19). Exactly one open child card must
-    fit the answers, header for header; two that fit are left to the Butler, which
-    can tell them apart. Returns what it did, for the log.
+    card while you thought it answered (2026-12-19). `asked` is the Butler's card (its
+    questions); exactly one open child card must be the same card (_fits). Two that
+    fit are left to the Butler, which can tell them apart. Returns what it did, for the log.
     shortcut: a child on a paired node isn't reached here (its job is the node's); the
     Butler's answer() still covers it."""
     if not butler_sid or not answers or not is_butler_id(butler_sid):
         return None
-    picks = {a.get("header"): a for a in answers if isinstance(a, dict) and a.get("header")}
     fits = []
     for t in tasks(butler_sid):
         job = _job_of(t)
         for card in [p for p in (getattr(job, "pending", None) or []) if p.get("kind") == "question"]:
-            if (reply := _fits(card, picks)) is not None:
+            if (reply := _fits(card, answers, asked or [])) is not None:
                 fits.append((t, job, card, reply))
     if len(fits) != 1:
         return None

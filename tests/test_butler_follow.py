@@ -206,6 +206,34 @@ def test_options_the_butler_reworded_still_reach_the_task_in_your_words(b, monke
     assert job.answered == [("c9", "allow", mine, None)]
 
 
+def test_a_butler_card_with_reworded_headers_reaches_the_same_card_not_a_lookalike(b, monkeypatch):
+    """Task #34's card asked "Read (a)"; the Butler's copy asked "Candidate read", so
+    no header matched and the answer sat in the Butler's chat (2026-12-19)."""
+    def q(header, text, *labels):
+        return {"header": header, "question": text, "options": [{"label": x} for x in labels]}
+    theirs = [q("Timeouts", "Re-ranker serial timeouts (b)/(c), today fetch 50 ms (60 on teh-2) and Findora's call 80 ms.",
+                "fetch 300 / call 350 (Recommended)", "fetch 250 / call 300", "Keep 50–60 / 80"),
+              q("Read (a)", "The candidate read (a): set it to 1,200 ms like favourite locations / frequent pins / history?",
+                "1,200 ms like FL/FP/history (Recommended)", "Same as the fetch value")]
+    lookalike = [q("Region", "Which cluster gets the canary first, given the quota?", "teh-1", "teh-2", "Both"),
+                 q("Alerts", "Page on-call for the canary's errors?", "Yes", "No")]
+    asked = [q("Timeouts", "Re-ranker timeouts that run after ES: today the re-ranker's DB read is 50 ms (60 on teh-2) "
+               "and Findora's whole call is 80 ms.", "read 300 / call 350 (Recommended)", "read 250 / call 300", "Keep 50–60 / 80"),
+             q("Candidate read", "Findora's candidate read (runs alongside ES): set it to 1,200 ms like the history, "
+               "saved-places and frequent-places reads?", "1,200 ms like the others (Recommended)", "Same as the re-ranker read")]
+    t1, t2 = butler.add(b.s, [{"title": "Timeouts"}, {"title": "Canary"}])
+    jobs = {t1["session"]: FakeJob(t1["session"], [{"request_id": "r34", "kind": "question", "questions": theirs}]),
+            t2["session"]: FakeJob(t2["session"], [{"request_id": "r35", "kind": "question", "questions": lookalike}])}
+    monkeypatch.setattr(runner, "live_job", lambda sid: jobs.get(sid))
+    mine = [{"header": "Timeouts", "labels": ["read 300 / call 350 (Recommended)"]},
+            {"header": "Candidate read", "labels": ["1,200 ms like the others (Recommended)"]}]
+    assert butler.forward(b.s["id"], mine, asked) == "task #1"
+    assert jobs[t1["session"]].answered == [("r34", "allow", [
+        {"header": "Timeouts", "labels": ["read 300 / call 350 (Recommended)"]},
+        {"header": "Read (a)", "labels": ["1,200 ms like the others (Recommended)"]}], None)]
+    assert jobs[t2["session"]].answered == []
+
+
 def test_an_answer_two_cards_fit_is_left_to_the_butler(b, monkeypatch):
     t1, t2 = butler.add(b.s, [{"title": "A"}, {"title": "B"}])
     q = {"header": "Go", "question": "Ship?", "options": [{"label": "Yes"}]}
