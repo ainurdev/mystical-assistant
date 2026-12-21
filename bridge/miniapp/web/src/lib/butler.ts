@@ -76,6 +76,7 @@ export interface ButlerTask {
 }
 
 export interface ButlerBoard {
+  health?: { turns: number; capacity: number; archived: number; context: number | null; compactions: number };
   updates?: { unread: number; highlight?: string };
   butler: { id: string; title: string; since?: number | null; by?: string | null; busy: boolean } | null;
   tasks: ButlerTask[];

@@ -296,11 +296,11 @@ BUTLER_STATUS = _t("butler_status", "Every task as it stands: state, what it doe
 BUTLER_TASK = _t("butler_task", "Record a task's outcome once you checked it: done, failed or cancelled (cancelling stops its "
                  "running turn), or queued to start it again.",
                  {"task": _TASK, "state": {"type": "string", "enum": ["done", "failed", "cancelled", "queued"]},
-                  "turn": {"type": "string", "description": "For done, the current verified turn ID from butler_inspect."},
+                  "turn": {"type": "string", "description": "For done, the current verified turn ID from butler_changes or butler_inspect."},
                   "evidence": {"type": "string", "description": "For done, quote up to 300 characters of the latest result that prove delivery."},
                   "note": {"type": "string", "description": "For done, what was delivered and how you verified it."}}, ["task", "state"])
 BUTLER_INSPECT = _t("butler_inspect", "Read a task's brief, later instructions, latest outcome, checks, exact open choices "
-                    "and mid-work reports, even after clearing. Inspect before marking done. Older attempts are labelled by session.",
+                    "and mid-work reports, even after clearing. Use after butler_changes for gaps, choices or missing evidence. Older attempts are labelled by session.",
                     {"task": _TASK, "query": {"type": "string"}, "before": {"type": "integer"}}, ["task"])
 BUTLER_RECALL = _t("butler_recall", "Search this board's human messages, Retro answers, decisions and outstanding commitments. "
                   "Check later changes and scope before reusing a decision. A stored preference never grants permission.",
@@ -323,7 +323,29 @@ BUTLER_ANSWER = _t("butler_answer", "Answer a task's open question card for the 
                    ["task", "request_id", "source", "answers"])
 BUTLER_RETRO_RESULT = _t("butler_retro_result", "What the user answered in a retrospective, as JSON (the latest "
                          "submitted one, or the one named).", {"retro": {"type": "string"}})
-BUTLER_TOOLS = [BUTLER_START, BUTLER_TELL, BUTLER_STATUS, BUTLER_INSPECT, BUTLER_RECALL, BUTLER_REMEMBER,
+BUTLER_CHANGES = _t("butler_changes", "Read the next page of a task's instructions and public output. Advances only your "
+                    "bookmark, never the owner's. Repeat while more. Use from to replay a page. For long output read its "
+                    "source and offset with butler_history. Verify the latest result before marking done.",
+                    {"task": _TASK, "after": {"type": "string", "description": "Omit to continue. Cursor or start to replay."}}, ["task"])
+BUTLER_HISTORY = _t("butler_history", "Search Butler and task messages and reports including previous attempts. "
+                    "Use a source with offset to read a passage in full. For human replies use butler_recall.",
+                    {"query": {"type": "string"}, "task": _TASK, "before": {"type": "integer"},
+                     "source": {"type": "string"}, "offset": {"type": "integer"}})
+BUTLER_SEARCH = _t("butler_search_tasks", "Find tasks by words, file, decision, outcome or #number, including the archive.",
+                   {"query": {"type": "string"}, "before": {"type": "integer"}, "archived": {"type": "boolean"}})
+BUTLER_REOPEN = _t("butler_reopen", "Restore an archived task by #number without starting work. Use butler_tell separately "
+                   "to continue authorized work in its original session.", {"task": _TASK}, ["task"])
+BUTLER_BRIEFING = _t("butler_briefing", "Short orientation after compaction. Read current choices, commitments, agent "
+                     "findings, unfinished work and report references. Check sources before acting.",
+                     {"task": _TASK, "page": {"type": "integer", "description": "Use next_page for older entries."}})
+BUTLER_CHECKPOINT = _t("butler_checkpoint", "Pin a finding or agent promise by exact quote from butler_history or "
+                       "butler_changes. Use later evidence and replaces to resolve. For user decisions use butler_remember.",
+                       {"source": {"type": "string"}, "quote": {"type": "string"}, "replaces": {"type": "string"},
+                        "kind": {"type": "string", "enum": ["finding", "promise", "resolved"]}}, ["source", "kind", "quote"])
+BUTLER_HEALTH = _t("butler_health", "Board capacity, observed compactions, last briefing, open promises, retries and "
+                   "possible duplicate work. Verify before acting.")
+BUTLER_TOOLS = [BUTLER_CHANGES, BUTLER_HISTORY, BUTLER_SEARCH, BUTLER_REOPEN, BUTLER_BRIEFING, BUTLER_CHECKPOINT,
+                BUTLER_HEALTH, BUTLER_START, BUTLER_TELL, BUTLER_STATUS, BUTLER_INSPECT, BUTLER_RECALL, BUTLER_REMEMBER,
                 BUTLER_TASK, BUTLER_ANSWER, BUTLER_RETRO_RESULT]
 FIND = _t("find_tools", "Find more tools: Mystical's rarer ones (reports, chat search, waiting, pinging the user, "
           "secrets) and MCP servers shared with you. Empty query lists servers.",

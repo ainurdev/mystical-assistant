@@ -178,6 +178,16 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
           {updates ? <ButlerUpdates key={session} session={session} highlights={highlights} onOpen={go} onBack={() => setUpdates(false)}
             onRead={() => void qc.invalidateQueries({ queryKey: boardKey(session) })} />
             : retro ? <RetroSheet session={session} off={board?.retro?.id ? undefined : board?.retro_off} onBoard={() => setRetro(false)} onOpenChat={(sid) => go(sid)} /> : <>
+          {board?.health && (board.health.archived > 0 || board.tasks.length > 0) && (
+            <details className="bu-health">
+              <summary>{board.tasks.length} / {board.health.capacity} on board · {board.health.archived} archived</summary>
+              <p>{board.health.turns} turns
+                {board.health.context != null && ` · ${board.health.context.toLocaleString()} context tokens`}
+                {board.health.compactions > 0 && ` · ${board.health.compactions} observed compactions`}
+              </p>
+              <p>Older completed tasks move to the archive. Reports stay in Updates. Ask Butler to find or reopen a task.</p>
+            </details>
+          )}
           {board?.updates?.highlight && <button type="button" className="bu-highlight"
             onClick={() => { setHighlights(true); setUpdates(true); }}>
             <b>Unread finding ›</b>{board.updates.highlight}
@@ -187,7 +197,7 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
           {board?.note ? <p className="bt-note">{board.note}</p> : null}
           {err ? <p className="bt-trouble" role="alert">{err}</p> : null}
           {!board && !trouble ? <p className="bt-empty">Reading the board…</p> : null}
-          {board && !board.tasks.length ? (
+          {board && !board.tasks.length && !board.health?.archived ? (
             <p className="bt-empty">No tasks yet. Tell the Butler what needs doing; it starts each piece of work in a chat of its own, and they show here.</p>
           ) : null}
           {groups.map((g) => {

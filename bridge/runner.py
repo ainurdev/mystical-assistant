@@ -1190,6 +1190,11 @@ class Job:
         self._controls: dict[str, tuple[str, str]] = {}
         self._held: dict[str, str] = {}   # a pick made before the child existed
         self.texts: list[str] = []       # assistant text this turn
+        self.butler_context = False
+        self.butler_briefed = False
+        self.compacted = False
+        self.context_shrank = False
+        self.prior_context = None
         self.ctx_tokens: int | None = None  # window fill on the last request (see _ctx_of)
         # What the turn spent: the same four counters, summed instead of last-wins.
         # None until a message actually reports usage, so a stream that never did
@@ -3242,6 +3247,9 @@ def _handle_event(job: Job, d: dict):
         usage = d.get("message", {}).get("usage") or {}
         ctx = _ctx_of(usage)
         if ctx:
+            previous = job.ctx_tokens or job.prior_context
+            if job.butler_context and previous and ctx < previous * 0.6:
+                job.context_shrank = True
             job.ctx_tokens = ctx      # last one wins; persisted at turn end
         _add_usage(job, usage, d.get("message", {}).get("id"))   # and the running total; also at turn end
         for b in d.get("message", {}).get("content", []):
@@ -3342,6 +3350,8 @@ def _handle_event(job: Job, d: dict):
         job.followup = False
     elif t == "system" and d.get("subtype") in ("task_started", "task_notification"):
         _note_background(job, d)
+    elif t == "system" and d.get("subtype") == "compact_boundary":
+        job.compacted = True
     elif t == "system" and d.get("subtype") == "hook_response":
         _hook_log(job, d)
     elif t == "system" and d.get("subtype") == "session_state_changed":
@@ -3783,6 +3793,18 @@ def _agent_extras(job: AcpJob, sess: dict, cwd: str, env: dict, prompt: str,
     return text, servers
 
 
+def _butler_briefing(job: Job, session: dict, prompt: str, force: bool) -> str:
+    """Only for the provider. Keep a model's memory out of the owner's journal."""
+    try:
+        from bridge import butler_continuity
+        prefix = butler_continuity.prefix(session, prompt, force=force, current_turn=job.id)
+        job.butler_briefed = bool(prefix)
+        return prefix
+    except Exception as e:  # noqa: BLE001 — journal and tools remain available
+        print(f"[butler] briefing: {e!r}", file=sys.stderr)
+        return ""
+
+
 def _multi_agent_turn_start(job: Job, session: dict, cwd: str, model: "str | None", prompt: str) -> None:
     """The EXPERIMENTAL switch's part of starting a turn: a provider switch's history
     and its row, and a direct prompt to a helper going on the channel's log."""
@@ -3901,6 +3923,7 @@ def _consume_codex(job: AcpJob, p: dict, sess: "dict | None", env: dict, acct: s
         provider_usage.note(agent, acct or "", snapshot)
 
     def compacted():
+        job.compacted = True
         if sid_of:
             prompt_pack.again(sid_of)
 
@@ -3911,7 +3934,10 @@ def _consume_codex(job: AcpJob, p: dict, sess: "dict | None", env: dict, acct: s
             return t
         try:
             from bridge import handoff
-            return handoff.recap(sid_of, cwd, model, job.id) + t
+            recap = handoff.recap(sid_of, cwd, model, job.id)
+            if job.butler_context and sess and not job.butler_briefed:
+                t = _butler_briefing(job, sess, prompt, force=True) + t
+            return recap + t
         except Exception as e:  # noqa: BLE001
             print(f"[runner] codex recap: {e!r}", file=sys.stderr)
             return t
@@ -4185,6 +4211,14 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             # Also on a killed turn: what it spent before dying was still spent,
             # and a capped turn is exactly the one worth accounting for.
             store.set_turn_tokens(job.id, job.tokens)
+            if job.butler_context:
+                try:
+                    from bridge import butler_continuity
+                    dropped = job.prior_context and job.ctx_tokens and job.ctx_tokens < job.prior_context * 0.6
+                    butler_continuity.observed(job.store_session_id, job.compacted, job.status == "done",
+                                                shrank=job.context_shrank or bool(dropped))
+                except Exception as e:  # noqa: BLE001 — no memory error should hold the run slot
+                    print(f"[butler] context: {e!r}", file=sys.stderr)
             if not restart_killed:   # else leave 'running' for boot recovery to resume
                 store.finish_turn(job.id, job.status, job.cost, job.elapsed)
                 savers.check_done()   # a trial that just got its sessions says so
@@ -4533,6 +4567,10 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         if not refusal:
             # Turns this chat ran on another machine since its last one here.
             job.prefix += node_run.local_prefix(session, job.id)
+        if experimental.enabled() and session.get("butler") and not (refusal or skip_pack or locked):
+            job.butler_context = True
+            job.prior_context = session.get("ctx_tokens")
+            job.prefix += _butler_briefing(job, session, prompt, force=bool(job.prefix))
         job.prefix += chat_images.note(prompt, cwd)
         threading.Thread(target=_run_streaming,
                          args=(job, run_prompt, image_paths, cwd, model, effort, perm,

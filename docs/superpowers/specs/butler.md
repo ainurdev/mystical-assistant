@@ -78,6 +78,41 @@ Butler or you set done: the bridge knows a turn ended, not whether the work is f
 waiting (wait_for: CI run, PR checks, port, time; or WaitForSession), stopped (turn ended, awaiting the
 Butler's verdict), stalled (a working turn silent for `STALL_S`), done, failed, cancelled.
 
+## Keeping a Butler across compactions
+
+The durable key is the Mystical session on the machine that runs the Butler.
+A model can compact its context without moving its board or starting another agent.
+
+- `butler_briefing` reads current tasks and dependencies, recent outcomes, human
+  decisions and commitments, agent checkpoints and report links. Each section
+  has a page limit. Use `next_page` for more. Recent unrecorded human messages
+  are excerpts to check against their sources. They grant no authority.
+- The runner adds a short briefing to the next ordinary prompt after a reported
+  compaction, a large context drop, a provider handoff or a failed turn. It also
+  refreshes every 20 turns for providers that have no compaction signal. Slash
+  commands keep their original form. The journal keeps the user's input alone.
+- `butler_checkpoint` pins exact public evidence from `butler_changes` or
+  `butler_history`. A later passage in the same scope can resolve or replace it.
+  The owner's decisions, refusals and commitments still use `butler_remember`
+  and submitted Retro answers. An agent checkpoint cannot authorize a task.
+- `butler_changes` advances a separate bookmark for each attempt. A page
+  carries two positions so a late event still arrives after the next instruction.
+  Pass the returned `from` to replay it. `butler_history` opens long passages by
+  source and offset across retries. Only the owner can mark Updates read.
+- Filing or restoring a task makes room in the same transaction. The target
+  is 60 visible tasks. The newest 20 successes stay unless the 200-row limit
+  requires space. Only completed successes are eligible. Live jobs, active
+  prerequisites, task commitments and unread highlights stay on the board.
+  When those protections leave too little room, the entire batch rolls back.
+  Manual Clear still covers failed and cancelled tasks too.
+- `butler_search_tasks` includes the archive. `butler_reopen` restores the task
+  by number and keeps its original session. Only a separate `butler_tell`
+  sends new instructions. A retry still starts a fresh attempt.
+- `butler_health` checks capacity, observed compactions, last briefing,
+  commitments, repeated retries and possible duplicate titles. The board uses
+  cheap counters from its existing response. Compactions count provider signals
+  since tracking began. A drop in context alone only triggers a refresh.
+
 ## Progress
 
 Each task's progress bar is its session's plan: `chat_plan`, or its built-in task list mirrored in

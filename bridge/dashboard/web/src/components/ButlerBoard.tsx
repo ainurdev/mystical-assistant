@@ -131,7 +131,7 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
           <button type="button" className="bb-badge" title={`${needs} card${needs === 1 ? "" : "s"} waiting on you`}
             onClick={() => { onFold(false); setMode("board"); }}>{needs} need{needs === 1 ? "s" : ""} you</button>
         )}
-        <span className="bb-facts">{facts || (board.tasks.length ? "" : board.note || "no tasks yet: tell it what to do")}</span>
+        <span className="bb-facts">{facts || (board.tasks.length ? "" : board.health?.archived ? "no active tasks" : board.note || "no tasks yet: tell it what to do")}</span>
         {board.butler!.busy && <span className="bb-busy" title="The Butler is answering"><i aria-hidden />answering</span>}
         {offline && <span className="bb-off" title="Its machine doesn't answer: this is the last board it sent">offline</span>}
         <span className="bb-sp" />
@@ -167,6 +167,16 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
         <div className="rt"><StartPanel busy={starting} err={err} off={board.retro_off} onStart={(sc) => void startRetro(sc)} onCancel={() => setMode("board")} /></div>
       ) : !folded && (
         <div className="bb-body">
+          {board?.health && (board.health.archived > 0 || board.tasks.length > 0) && (
+            <details className="bu-health">
+              <summary>{board.tasks.length} / {board.health.capacity} on board · {board.health.archived} archived</summary>
+              <p>{board.health.turns} turns
+                {board.health.context != null && ` · ${board.health.context.toLocaleString()} context tokens`}
+                {board.health.compactions > 0 && ` · ${board.health.compactions} observed compactions`}
+              </p>
+              <p>Older completed tasks move to the archive. Reports stay in Updates. Ask Butler to find or reopen a task.</p>
+            </details>
+          )}
           {board.updates?.highlight && <button type="button" className="bu-highlight"
             onClick={() => { setHighlights(true); setMode("updates"); }}>
             <b>Unread finding ›</b>{board.updates.highlight}
@@ -177,7 +187,7 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
             </p>
           ) : null}
           {err || error ? <p className="bb-err" role="alert">{err || error}</p> : null}
-          {board.tasks.length === 0 && (
+          {board.tasks.length === 0 && !board.health?.archived && (
             <p className="bb-empty">{board.note || "Tell the Butler a bug, a feature or a chore: each one runs as a task in a session of its own, listed here."}</p>
           )}
           {GROUPS.map(({ id, word }) => {

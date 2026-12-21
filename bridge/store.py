@@ -195,6 +195,23 @@ CREATE TABLE IF NOT EXISTS butler_seen (
   butler TEXT NOT NULL, session TEXT NOT NULL, seq INTEGER NOT NULL,
   PRIMARY KEY(butler, session, seq)
 );
+-- The model's inspection position is independent of the human's read receipts.
+-- Each attempt starts with a new session, even for an old task.
+CREATE TABLE IF NOT EXISTS butler_positions (
+  butler TEXT NOT NULL, session TEXT NOT NULL, turn_seq INTEGER NOT NULL, event_seq INTEGER NOT NULL,
+  PRIMARY KEY(butler, session)
+);
+-- Agent observations never participate in the owner's decision/permission ledger.
+CREATE TABLE IF NOT EXISTS butler_notes (
+  id TEXT PRIMARY KEY, butler TEXT NOT NULL, task TEXT, source TEXT NOT NULL,
+  kind TEXT NOT NULL, quote TEXT NOT NULL, at REAL NOT NULL, replaces_id TEXT,
+  UNIQUE(butler,source,kind,quote), UNIQUE(replaces_id)
+);
+CREATE INDEX IF NOT EXISTS ix_butler_notes ON butler_notes(butler,at);
+CREATE TABLE IF NOT EXISTS butler_context (
+  butler TEXT PRIMARY KEY, briefed INTEGER, at REAL, compactions INTEGER NOT NULL DEFAULT 0,
+  last_compaction REAL, pending INTEGER NOT NULL DEFAULT 0
+);
 CREATE INDEX IF NOT EXISTS ix_butler_output ON events(session_id, type, seq);
 
 -- A Butler's retrospectives (bridge/retro.py): one row per Retro press, one item per thing to
@@ -1387,13 +1404,6 @@ def running_turn_id(session_id: str) -> "str | None":
         row = c.execute("SELECT id FROM turns WHERE session_id=? AND status='running' "
                         "ORDER BY seq DESC LIMIT 1", (session_id,)).fetchone()
     return row["id"] if row else None
-
-
-def turn_session(turn_id: str) -> "str | None":
-    """The session a turn belongs to, or None."""
-    with closing(_connect()) as c:
-        row = c.execute("SELECT session_id FROM turns WHERE id=?", (turn_id,)).fetchone()
-    return row[0] if row else None
 
 
 def turn_prompt(turn_id: str) -> "str | None":

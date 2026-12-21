@@ -471,13 +471,21 @@ def handle_butler_command(chat_id: int, text: str) -> "tuple[str, str | None]":
     b = store.get_session(found["id"]) or found
     if arg == "updates" or arg.startswith("updates "):
         from bridge import butler_updates
-        page = butler_updates.page(b, query=arg[7:].strip())
-        lines = [f"#{x['task']} {x['title']} · {x['heading'] or x['kind']}\n{x['body'][:450]}" for x in page["items"][:6]]
+        page, code = butler_updates.get(b, 0, arg[7:].strip(), "")
+        if code != 200:
+            return page.get("error", "Could not reach this Butler."), b["id"]
+        lines = [f"#{x['task']} {x['title']} · {x['heading'] or x['kind']}\n{x['body'][:450]}" for x in page.get("items", [])[:6]]
         return ("\n\n".join(lines)[:3800] + "\n\nOpen Updates on the board for full messages and reports."
                 if lines else "No matching task updates."), b["id"]
-    v = butler.view(b)
+    v, code = butler.get(b)
+    if code != 200 or "tasks" not in v:
+        return v.get("error", "Could not reach this Butler."), b["id"]
     lines = [f"🛎 {b.get('title') or 'Butler'} — your messages here go to it."]
-    if not v["tasks"]:
+    health = v.get("health") or {}
+    if health:
+        lines.append(f"{len(v['tasks'])} / {health['capacity']} on board · {health['archived']} archived"
+                     f" · {health['turns']} turns")
+    if not v["tasks"] and not health.get("archived"):
         lines.append("No tasks yet.")
     for r in v["tasks"]:
         bar = ""

@@ -27,3 +27,8 @@
 .bu-highlight { width: 100%; padding: 9px 12px; text-align: left; cursor: pointer; border: 0; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--acc) 6%, transparent); color: var(--txh); font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .bu-highlight b { font-size: 12px; font-weight: 600; color: var(--acc); margin-right: 7px; }
 .bu-highlight:hover { background: color-mix(in srgb, var(--acc) 12%, transparent); }
+
+.bu-health { padding-inline: 12px; color: var(--txm); border-bottom: 1px solid var(--border); font: 13px/1.5 var(--ui-font, system-ui); }
+.bu-health summary { cursor: pointer; padding-block: 10px; font-variant-numeric: tabular-nums; }
+.bu-health summary:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.bu-health p { margin: 0 0 8px; }
