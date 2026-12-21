@@ -8,9 +8,11 @@ type Ask = { turn: string; seq: number };
 let ask: Ask | null = null;
 const subs = new Set<() => void>();
 
-export function requestReveal(turn: string, seq: number): void {
-  ask = { turn, seq };
+/** A prompt jump also supersedes any event still waiting on an older page. */
+export function requestReveal(turn: string, seq?: number | null): string | undefined {
+  ask = seq == null ? null : { turn, seq };
   subs.forEach((f) => f());
+  return seq == null ? undefined : revealKey(0, seq);
 }
 
 export function clearReveal(a: Ask): void {

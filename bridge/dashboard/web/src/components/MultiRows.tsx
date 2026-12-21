@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ArrowLeftRight, ChevronRight, GitMerge, UserPlus } from "lucide-react";
 import { openSession } from "../lib/devicerun";
 import { hhmm } from "../lib/surfaces";
@@ -15,7 +16,7 @@ export function RowTag({ text, tone, title }: { text: string; tone: string; titl
 }
 
 /** A ⇄ message: from another agent, so never drawn as something you typed. */
-export function IncomingNote({ frame, at }: { frame: Frame; at?: number }) {
+export function IncomingNote({ frame, at, pin }: { frame: Frame; at?: number; pin?: ReactNode }) {
   const who = frame.kind === "agent" ? `${frame.from} ${frame.verb}` : frame.kind === "brief" ? "Brief from the main agent" : "From Mystical";
   return (
     <div className="ma-in" role="note">
@@ -23,6 +24,7 @@ export function IncomingNote({ frame, at }: { frame: Frame; at?: number }) {
         <ArrowLeftRight size={12} strokeWidth={1.8} aria-hidden />
         <span>{who}</span>
         {at !== undefined && <span className="ma-in-at">{hhmm(at)}</span>}
+        {pin}
       </div>
       <Markdown className="leading-relaxed">{frame.body}</Markdown>
     </div>

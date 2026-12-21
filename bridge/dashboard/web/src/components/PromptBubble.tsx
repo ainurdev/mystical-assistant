@@ -87,12 +87,13 @@ function parseNudge(text: string): { n?: string; max?: string; title?: string; o
  *  recorded effort and mode shows only its model — nothing is borrowed from the
  *  session's current picks. Then your words. Geometry and colour live in
  *  `.pbub` / `.pline` / `.pmeta` (index.css, DOSSIER tier 1; spine.css). */
-export function PromptBubble({ text, at, runtime, run, prev, steer, who, via, commands, savers, children }: {
+export function PromptBubble({ text, at, runtime, run, prev, steer, who, via, commands, savers, pin, children }: {
   text: string;
   /** Where you sent it from when it wasn't the dashboard (lib/sender viaTag). */
   via?: string | null;
   /** The Savers trials this session drew the saver in (Transcript.savers). */
   savers?: string[];
+  pin?: ReactNode;
   at?: number;
   /** The project's command list: a leading `/name` it knows is drawn as a command. */
   commands?: SlashCommand[];
@@ -157,7 +158,7 @@ export function PromptBubble({ text, at, runtime, run, prev, steer, who, via, co
   return (
     <div className="pbub-row" data-kind={kind}>
       <div className="pbub">
-        <div className="pmeta">{meta}</div>
+        <div className="pmeta">{meta}{pin}</div>
         <div className="pline" data-glyph={glyph ? "" : undefined}>
           {glyph && <span className="pglyph" aria-hidden style={purple}>{glyph}</span>}
           <div className="min-w-0">

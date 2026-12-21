@@ -814,7 +814,7 @@ function ProseDock({ d, onAnswer, bind }: {
 /* ── in the transcript ── */
 
 /** Where a docked ask was asked. */
-export function AskMarker({ kind, topic }: { kind: "question" | "permission" | "plan" | "prose" | "secret"; topic: string }) {
+export function AskMarker({ kind, topic, pin }: { pin?: ReactNode; kind: "question" | "permission" | "plan" | "prose" | "secret"; topic: string }) {
   const icon = kind === "secret" ? <KeyRound size={12} strokeWidth={2.2} /> : kind === "permission" ? <SquareTerminal size={12} strokeWidth={2.2} /> : kind === "plan" ? <ListChecks size={12} strokeWidth={2.2} />
     : kind === "prose" ? <MessageCircleQuestion size={12} strokeWidth={2.2} /> : <CircleQuestionMark size={12} strokeWidth={2.2} />;
   const word = kind === "secret" ? "Secret" : kind === "permission" ? "Permission" : kind === "plan" ? "Plan" : kind === "prose" ? "Asked" : "Question";
@@ -827,6 +827,7 @@ export function AskMarker({ kind, topic }: { kind: "question" | "permission" | "
       <button type="button" className="ask-mark-go" onClick={() => window.dispatchEvent(new Event("ask:focus"))}>
         answer below <ArrowDown size={12} strokeWidth={2.4} aria-hidden />
       </button>
+      {pin}
     </div>
   );
 }
@@ -867,7 +868,7 @@ function RecordQuestion({ q, given, task }: { q: Question; given?: AnswerSelecti
  *  just that question read-only — every option, the ones you skipped and their
  *  pictures included; a permission keeps its one line and ▸. */
 export function AskRecord(p:
-  | { kind: "question"; questions: Question[]; answered?: AnswerSelection[]; stale?: boolean; at?: number }
+  | { kind: "question"; pin?: ReactNode; questions: Question[]; answered?: AnswerSelection[]; stale?: boolean; at?: number }
   | { kind: "permission"; tool: string; summary: string; detail?: string; resolved?: "allow" | "deny"; stale?: boolean; at?: number }) {
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState<number | null>(null);
@@ -889,6 +890,7 @@ export function AskRecord(p:
           <span className="ask-rec-k">{state === "ok" ? "Answered" : state === "gone" ? "Never answered" : "Asked"}</span>
           {(state === "gone" || count > 1) && <span className="ask-rec-n">{state === "gone" ? "the run ended first" : `${count} questions`}</span>}
           {p.at ? <span className="ask-rec-at">{clock(p.at, h12)}</span> : null}
+          {p.pin}
         </div>
         <div className="ask-rec-chips">
           {rows.map(({ q, given, names, rec }, qi) => (

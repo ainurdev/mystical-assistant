@@ -432,7 +432,16 @@ export type RunEvent =
 /** A run event with the clock the store kept for it. `at` is epoch seconds and
  *  is absent on a live event, which has not been stored yet — a surface that
  *  shows a turn-relative time leaves the cell empty rather than guessing. */
-export type TimedEvent = RunEvent & { at?: number };
+export type TimedEvent = RunEvent & { at?: number; seq?: number };
+
+export interface MessagePin {
+  turn: string;
+  seq: number | null;
+  kind: "prompt" | "steer" | "text" | "result" | "question";
+  text: string;
+  at?: number | null;
+  attachments: string[];
+}
 
 export type StoreEvent = TimedEvent & { seq: number; turn_id: string };
 
@@ -2290,6 +2299,8 @@ export const api = {
     req<{ ok: boolean; output: string; seconds: number }>("/local/live/build", { method: "POST", body: { ui } }),
   liveAfter: (cancel = false) => req<{ ok: boolean }>("/local/live/after", { method: "POST", body: { cancel } }),
   updateClaude: () => req<{ ok: boolean }>("/local/claude/update", { method: "POST", body: {} }),
+  pinMessage: (session_id: string, turn: string, seq: number | null, pinned: boolean) =>
+    req<{ ok: boolean }>("/local/message-pins", { method: "POST", body: { session_id, turn, seq, pinned } }),
   transcript: (id: string, cursor: number, opts?: { tail?: number; before?: number }) =>
     queryClient.fetchQuery({ ...main.session({ id, cursor, tail: opts?.tail || undefined, before: opts?.before || undefined }), staleTime: 0, gcTime: 0 }),
   // A rehydrated turn's attachments are server paths, not blobs — load them back

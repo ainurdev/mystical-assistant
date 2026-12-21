@@ -123,6 +123,14 @@ CREATE TABLE IF NOT EXISTS events (
   PRIMARY KEY (session_id, seq)
 );
 
+CREATE TABLE IF NOT EXISTS message_pins (
+  session_id TEXT NOT NULL,
+  turn_id    TEXT NOT NULL,
+  seq        INTEGER NOT NULL,
+  pinned     REAL NOT NULL,
+  PRIMARY KEY (session_id, turn_id, seq)
+);
+
 CREATE TABLE IF NOT EXISTS notices (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   at       REAL NOT NULL,
@@ -1091,7 +1099,7 @@ def delete_session(session_id: str) -> None:
     the asker's code."""
     with closing(_connect()) as c:
         c.execute("BEGIN IMMEDIATE")
-        for table in ("events", "turns", "shares", "agent_sessions"):
+        for table in ("message_pins", "events", "turns", "shares", "agent_sessions"):
             c.execute(f"DELETE FROM {table} WHERE session_id=?", (session_id,))
         c.execute("DELETE FROM channel_messages WHERE chat=?", (session_id,))
         c.execute("DELETE FROM sessions WHERE id=?", (session_id,))
@@ -2079,6 +2087,12 @@ def _outcome_signals(c, session_id: str, turn_ids: set) -> dict:
     return sig
 
 
+def attachment_paths(turn: str, filenames: str) -> list[str]:
+    """The journal stores bare filenames. Each turn has its own upload directory,
+    so a transcript and a pin can resolve the same files after a restart."""
+    return [os.path.join(config.UPLOAD_DIR, turn, os.path.basename(n)) for n in json.loads(filenames)]
+
+
 def transcript(session_id: str, cursor: int = 0) -> dict:
     """Session + its turns + events with seq >= cursor. `next_cursor` is the seq
     to pass next time to get only newer events."""
@@ -2105,12 +2119,7 @@ def transcript(session_id: str, cursor: int = 0) -> dict:
         d["at"] = r["ts"]
         events.append(d)
     for t in turns:
-        # Stored as bare filenames; handed out as the upload-dir paths both
-        # surfaces serve back (/local/attachment, /api/attachment) — so reopening
-        # a session shows the screenshots you sent, not a paperclip count. The
-        # turn id IS the run's upload dir, so old turns resolve too.
-        t["attachments"] = [os.path.join(config.UPLOAD_DIR, t["id"], os.path.basename(n))
-                            for n in json.loads(t["attachments"])]
+        t["attachments"] = attachment_paths(t["id"], t["attachments"])
         if t["id"] in signals:
             t["outcome"] = outcomes.outcome(t, signals[t["id"]])
     next_cursor = (events[-1]["seq"] + 1) if events else cursor

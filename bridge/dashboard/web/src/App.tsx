@@ -120,7 +120,7 @@ import { distinctDirs, fileRefCandidates, resolveFileRef } from "./lib/filepath"
 import { Composer } from "./components/Composer";
 import { AskDock, type AskMode } from "./components/AskDock";
 import { docked } from "./lib/askdock";
-import { requestReveal, revealKey } from "./lib/reveal";
+import { requestReveal } from "./lib/reveal";
 import { JobBar } from "./components/JobBar";
 import { DeviceRunPlate } from "./components/DeviceRunPlate";
 import { SuggestNewSessionCard } from "./components/SuggestNewSessionCard";
@@ -699,7 +699,9 @@ export function App() {
   // Mirror of stickRef for rendering — the ref drives the auto-scroll (no
   // re-render), the state drives the "jump to latest" button.
   const [atBottom, setAtBottom] = useState(true);
+  const jumpVersion = useRef(0);
   const jumpToBottom = useCallback(() => {
+    jumpVersion.current++;
     stickRef.current = true;
     setAtBottom(true);
     const el = scrollRef.current;
@@ -1865,6 +1867,9 @@ export function App() {
         const held = staleTurns.current;
         staleTurns.current = false;
         setTurns((prev) => mergeDelta(held ? [] : prev, t));
+        // A pinned card's reply may have come from a phone or another node.
+        if (!first && sessionId && t.events.some((e) => e.type === "question_answered"))
+          void reread(main.messagePins({ session: sessionId }).queryKey);
         setBoot(t.boot ?? null);
         setSavers((p) => (p.join() === (t.savers ?? []).join() ? p : t.savers ?? []));
         seqRef.current = t.next_cursor;
@@ -1913,20 +1918,30 @@ export function App() {
   // full turns list (empty), their events just fill in, and turn order comes
   // from store seq. seqRef is untouched on purpose — this response's
   // next_cursor is the live head, not a forward delta marker.
-  const loadOlder = useCallback(async () => {
+  const loadOlder = useCallback(async (tail = TAIL_TURNS) => {
     const o = olderRef.current;
     // staleTurns: mid-swap `older` still describes the session being left —
     // paging with its seq against the new session id would merge nonsense.
     if (!sessionId || staleTurns.current || !o.has || o.loading || o.seq == null) return;
     putOlder({ ...o, loading: true });
     try {
-      const t = await api.transcript(sessionId, 0, { tail: TAIL_TURNS, before: o.seq });
+      const t = await api.transcript(sessionId, 0, { tail, before: o.seq });
       if (sessionIdRef.current !== sessionId) return;   // switched away mid-flight
       setTurns((prev) => mergeDelta(prev, t));
       putOlder({ has: !!t.has_older, seq: t.oldest_seq ?? o.seq,
                  from: t.tail_from ?? null, loading: false });
-    } catch { putOlder({ ...olderRef.current, loading: false }); }
+    } catch {
+      if (sessionIdRef.current === sessionId) putOlder({ ...olderRef.current, loading: false });
+    }
   }, [sessionId]);
+
+  const endRestore = useCallback(() => {
+    restoreTo.current = null;
+    window.clearTimeout(restoreT.current);
+    restoreT.current = 0;
+    window.clearTimeout(pageT.current);
+    pageT.current = 0;
+  }, []);
 
   // Checkpoint navigation into the virtualized transcript. A jump to a turn
   // hidden behind the tail cut loads older pages until its row exists, then
@@ -1934,28 +1949,41 @@ export function App() {
   // even though only its tail is loaded.
   const transcriptNav = useRef<TranscriptNav | null>(null);
   const jumpTo = useCallback(async (turnId: string, key?: string) => {
-    // Asking for a checkpoint is asking to stop following the latest — and it
-    // has to be said here, before the walk: the follow policy's resize snap runs
-    // in the same frame as the jump but after it (rAF callbacks, then observer
-    // notifications), so a stick left armed pulls you back to the bottom before
-    // any scroll event gets the chance to disarm it.
-    stickRef.current = false;
-    setAtBottom(false);
+    const version = ++jumpVersion.current;
+    const session = sessionIdRef.current;
+    endRestore();
     const sub = key ? ckId(turnId, key) : undefined;
     // A page just merged reaches the nav a render or two later, so a pass that
     // misses waits a frame and tries again instead of giving up — and pages
     // again only while the turn is still behind the render cut: paging in that
     // gap prepended more turns under the jump and landed it a turn short.
     for (let idle = 0; idle < 30;) {
+      if (version !== jumpVersion.current || session !== sessionIdRef.current) return;
+      // Prepending a page while parked at the bottom can re-arm follow.
+      // Disarm on each attempt, especially the one that actually scrolls:
+      // the resize observer runs after it and would snap back to the end.
+      stickRef.current = false;
+      setAtBottom(false);
       if (transcriptNav.current?.jumpToTurn(turnId, sub)) return;
       const ids = turnsRef.current.map((t) => t.id);
-      const cut = olderRef.current.from;
-      const behind = cut != null && ids.indexOf(turnId) < ids.indexOf(cut);
-      if (behind && olderRef.current.has && !olderRef.current.loading) await loadOlder();
-      else idle++;
+      const { from, has, loading, seq } = olderRef.current;
+      const dest = ids.indexOf(turnId);
+      const distance = from && dest >= 0 ? ids.indexOf(from) - dest : 0;
+      if (distance > 0 && has && !staleTurns.current) {
+        // A pin can be hundreds of turns back. Batch the walk, limiting the
+        // response size, and stop if a failed page didn't move the cursor.
+        if (!loading) {
+          await loadOlder(Math.min(30, Math.max(TAIL_TURNS, distance)));
+          if (version !== jumpVersion.current || session !== sessionIdRef.current) return;
+          if (olderRef.current.has && olderRef.current.seq === seq) {
+            notify("error", "Couldn’t load older messages. Try again.");
+            return;
+          }
+        }
+      } else idle++;
       await new Promise((r) => requestAnimationFrame(() => r(null)));
     }
-  }, [loadOlder]);
+  }, [endRestore, loadOlder]);
 
   // ⌥↑ / ⌥↓: the previous / next of your turns, the SESSION tab open or not. A
   // turn you're halfway down takes you back to its own start first. Not inside
@@ -1996,14 +2024,6 @@ export function App() {
     if (!a || a === "bottom" || !el) return;
     const top = transcriptNav.current?.turnTop(a.turn);
     if (top != null) el.scrollTop = top + a.off;
-  }, []);
-
-  const endRestore = useCallback(() => {
-    restoreTo.current = null;
-    window.clearTimeout(restoreT.current);
-    restoreT.current = 0;
-    window.clearTimeout(pageT.current);
-    pageT.current = 0;
   }, []);
 
   useEffect(() => {
@@ -4785,10 +4805,7 @@ export function App() {
                 activeId={active?.id ?? null} onRespond={onRespondT}
                 scrollRef={scrollRef} contentRef={contentRef}
                 atBottom={atBottom} onJumpBottom={jumpToBottom}
-                onJumpTo={(id, seq) => {
-                  if (seq != null) requestReveal(id, seq);
-                  void jumpTo(id, seq != null ? revealKey(0, seq) : undefined);
-                }}
+                onJumpTo={(id, seq) => void jumpTo(id, requestReveal(id, seq))}
                 gridMain={gridMain}
                 statusAll={statusMap} superTitle={selected?.ticket_of ? sessions.find((x) => x.id === selected.ticket_of)?.title ?? undefined : undefined}
                 spunFrom={spunFrom}

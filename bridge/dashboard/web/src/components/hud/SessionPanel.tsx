@@ -17,6 +17,7 @@ import { fmtTokens } from "../../lib/week";
 import { anyOpen, flipFold, foldAll, readFolds, type Fold, type Folds } from "../../lib/sessionfolds";
 import type { TranscriptNav } from "../Transcript";
 import { FLOW_ICON, SteerIcon } from "../Composer";
+import { PinnedMessages, useMessagePins } from "../MessagePins";
 import { TabKick } from "./TabKick";
 
 // Which sections are open, kept across sessions (lib/sessionfolds: one list row at a time).
@@ -391,6 +392,7 @@ export function SessionPanel({
     watch.current.observe(el);
   }, []);
 
+  const { data: pins } = useMessagePins(sessionId);
   const [open, setOpen] = useState(readOpen);
   const keep = (next: Folds) => { try { localStorage.setItem(FOLDS, JSON.stringify(next)); } catch { /* ignore */ } return next; };
   const flip = (k: Fold) => setOpen((o) => keep(flipFold(o, k)));
@@ -412,7 +414,7 @@ export function SessionPanel({
     <>
       <button className={`gp-ib${find !== null ? " on" : ""}`} title="find a turn" aria-label="find a turn"
         onClick={() => { setFind(find === null ? "" : null); setSel(0); }}><Search size={14} /></button>
-      <button className="gp-ib" title="fold every section" aria-label="fold every section" disabled={!anyOpen(open)}
+      <button className="gp-ib" title="fold every section" aria-label="fold every section" disabled={!anyOpen(open, !!pins?.length)}
         onClick={() => setOpen((o) => keep(foldAll(o)))}><ChevronsDownUp size={14} /></button>
       <button className={`gp-ib${following ? " on" : ""}`} title={following ? "on the latest turn" : "go to the latest turn"}
         aria-label="go to the latest turn" onClick={onLatest}><ListEnd size={14} /></button>
@@ -806,6 +808,10 @@ export function SessionPanel({
       {/* the now bar stays in sight while the turns scroll */}
       {bar}
       <div className="mscroll">
+        {find === null && sessionId && !!pins?.length && (
+          <PinnedMessages key={sessionId} session={sessionId} pins={pins} onJump={onJump}
+            open={open.pins} onToggle={() => flip("pins")} />
+        )}
         {find === null && nowCard}
         {find === null && (flowsBlock || timeBlock || onWhat || helpers) && <div className="sq-isl sq-list">{flowsBlock}{timeBlock}{onWhat}{helpers}</div>}
         <section className="sq-isl sq-tcard">{turnList}</section>

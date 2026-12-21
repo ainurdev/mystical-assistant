@@ -1,8 +1,8 @@
 /** Which SESSION tab sections are open (B · NOW + MORE, .mystical/design-drafts/session-islands).
  *  The list card (FLOWS, TIME, ON WHAT, HELPERS) opens one row at a time, so the tab
- *  never grows four tall sections at once; the window's curve and the turns fold on
+ *  never grows four tall sections at once; pins, the window and the turns fold on
  *  their own. Kept in localStorage under the key the flat sections used. */
-export const OPEN0 = { window: false, flows: false, time: false, onwhat: false, helpers: false, turns: true };
+export const OPEN0 = { pins: true, window: false, flows: false, time: false, onwhat: false, helpers: false, turns: true };
 export type Folds = typeof OPEN0;
 export type Fold = keyof Folds;
 const LIST: Fold[] = ["flows", "time", "onwhat", "helpers"];
@@ -14,9 +14,9 @@ export function flipFold(open: Folds, k: Fold): Folds {
   return next;
 }
 
-/** Fold the window and the list; the turns are the tab's body and stay as they are. */
-export const foldAll = (open: Folds): Folds => ({ ...OPEN0, turns: open.turns });
-export const anyOpen = (open: Folds) => open.window || LIST.some((k) => open[k]);
+/** Fold pins, the window and the list; the turns are the tab's body and stay as they are. */
+export const foldAll = (open: Folds): Folds => ({ ...OPEN0, pins: false, turns: open.turns });
+export const anyOpen = (open: Folds, hasPins = false) => (hasPins && open.pins) || open.window || LIST.some((k) => open[k]);
 
 /** A stored set: unknown keys dropped, a set from before the list card keeps only its first open row. */
 export function readFolds(raw: string | null): Folds {

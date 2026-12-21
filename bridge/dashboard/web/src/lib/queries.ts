@@ -25,7 +25,7 @@ import { QueryClient, hashKey, queryOptions, type FetchQueryOptions } from "@tan
 import type {
   AccountsInfo, AcpAgentsInfo, AcpLogin, AgentActivity, AgentsInfo, AiFeature, CommitInfo, CompareFile, CouncilSettings,
   DashState, EnrichedSession, EnvSetting, FileContent, FlowSettings, GitBadge, GitCommit, GitLedger, GitStatus,
-  GraphInstall, GraphState, GrepHit, HostStats, Integration, Lesson, McpInfo, MoveFile, MoveJob, MovePlan, MoveRead,
+  GraphInstall, GraphState, GrepHit, HostStats, Integration, Lesson, McpInfo, MoveFile, MoveJob, MovePlan, MoveRead, MessagePin,
   NextBoard, Notice, NoticePrefs, Place, PluginsInfo, PrStatus, ProjectSettings, ProjectsListing, QueueSnapshot,
   RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, ButlerBoard, ButlerPin, RetroView, StartupState, TelegramHold,
   StorageScan, TermList, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
@@ -160,6 +160,7 @@ export const main = {
   filesTree: read<{ files: string[]; ignored?: string[]; root?: string }, { project: string; branch?: string; ignored?: 0 }>("/local/files/tree"),
   paths: read<{ paths: { text: string; name: string; dir: boolean }[] }, { project: string; prefix: string }>("/local/complete/paths"),
   symbols: read<{ symbols: { name: string; file: string }[] }, { project: string }>("/local/complete/symbols"),
+  messagePins: read<MessagePin[], { session: string }>("/local/message-pins"),
   chatSearch: read<{ hits: { turn: string; kind: string; seq: number | null; snippet: string; at?: number }[] }, { session: string; q: string }>("/local/chat-search"),
   // The sidebar search's IN TRANSCRIPTS (lib/sidesearch): one row per chat, its newest hit.
   chatsSearch: read<{ hits: { session_id: string; title: string; project: string; at: number; snippet: string }[] }, { q: string; limit?: number }>("/local/chats-search"),
@@ -375,6 +376,7 @@ export const CHANGES: Record<string, string[]> = {
   "/local/roots/remove": [main.projects.route],
   "/local/worklist/*": [main.worklist.route],
   "/local/spinoffs/*": [main.spinoffs.route, main.worklist.route],
+  "/local/message-pins": [main.messagePins.route],
   "/local/butler/*": [main.butler.route, main.sessions.route, main.butlers.route, main.retro.route],
   "/local/graph/*": [code.graphState.route, settings.graphInstall.route],
   "/local/git/*": GIT,

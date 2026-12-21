@@ -44,6 +44,8 @@ import { gitActsOf, type GitAct } from "../lib/gitacts";
 import { spinCardsOf } from "../lib/spinoffs";
 import { stripViews, viewsNamed } from "../lib/dataview";
 import { TurnReceipt } from "./TurnReceipt";
+import { PinMessage } from "./MessagePins";
+import { answerCopies } from "../lib/messagepins";
 import { PromptBubble } from "./PromptBubble";
 import { WorkingIndicator } from "./hud/WorkingIndicator";
 import { LookoutScene } from "./hud/LookoutScene";
@@ -2286,8 +2288,9 @@ function RailNode() {
  *  under it even unhovered. In flow they reserve their own width, so the bubble
  *  shrinks to make room instead of hiding behind them at any pane size. */
 function MessageBlock({
-  text, onQuote, tail, figure, children,
+  text, onQuote, tail, figure, pin, children,
 }: {
+  pin?: ReactNode;
   text: string;
   onQuote?: (text: string) => void;
   /** Shown with COPY and QUOTE while you hover the words (DOSSIER: the pause before them). */
@@ -2319,6 +2322,7 @@ function MessageBlock({
         {children}
         {tail ? <><span className="wsp"> </span>{tail}</> : null}
       </div>
+      {pin}
       <div className="flex flex-none gap-1 pl-1 pt-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100">
         {figure}
         <button
@@ -2650,8 +2654,7 @@ export const RunStream = memo(function RunStream({
   // same process and turn. Only the last is the answer; the rest read as updates.
   const lastResult = multiOn ? events.map((e) => e.type).lastIndexOf("result") : -1;
   const resultText = (events.find((e) => e.type === "result")?.result ?? "").trim();
-  const resultTexts = new Set(multiOn ? events.flatMap((e) => (e.type === "result" ? [(e.result ?? "").trim()] : []))
-    : resultText ? [resultText] : []);
+  const { results: resultTexts, copies } = answerCopies(events, multiOn);
   // A native session emits no result event, so its closing words are a plain
   // `text`. DOSSIER still has to draw them as the answer — the answer is half of
   // tier 1 — so in a finished turn with no result, the last text that nothing
@@ -2691,24 +2694,24 @@ export const RunStream = memo(function RunStream({
 
   // A row asked for, by a failure's "show" or by a search: every fold on the way opens,
   // and it wears an anchor (revealKey) for the scroll to land on.
-  const [reveal, setReveal] = useState<{ i: number; n: number } | null>(null);
-  const revealAt = (i: number) => {
+  const [reveal, setReveal] = useState<{ i: number; n: number; seq?: number } | null>(null);
+  const revealAt = (i: number, seq?: number) => {
     const fold = headOf.get(i) ?? (folds.has(i) ? i : undefined);
     if (fold !== undefined) setOpenFolds((s) => new Set(s).add(fold));
-    setReveal((r) => ({ i: groupOf.get(i) ?? i, n: (r?.n ?? 0) + 1 }));
+    setReveal((r) => ({ i: groupOf.get(i) ?? i, seq, n: (r?.n ?? 0) + 1 }));
   };
-  const revealId = (i: number) => ckId(turnId, revealKey(i, (events[i] as { seq?: number } | undefined)?.seq));
+  const revealId = (i: number) => ckId(turnId, revealKey(i, reveal?.seq ?? events[i]?.seq));
   const revealAsk = useRevealAsk(turnId);
   useEffect(() => {
-    if (!revealAsk || !mx) return;
-    const i = events.findIndex((e) => (e as { seq?: number }).seq === revealAsk.seq);
+    if (!revealAsk) return;
+    const i = events.findIndex((e) => e.seq === revealAsk.seq);
     if (i < 0) return;   // its events aren't here yet
     clearReveal(revealAsk);
     // The answer's streamed copy draws nothing: the answer is what it was asking for.
     const e = events[i];
-    const copy = e.type === "text" && resultTexts.has(e.text.trim());
-    revealAt(copy ? events.findIndex((r) => r.type === "result" && (r.result ?? "").trim() === e.text.trim()) : i);
-  }, [revealAsk, allEvents.length, mx]); // eslint-disable-line react-hooks/exhaustive-deps
+    const copy = e.type === "text" ? resultTexts.get(e.text.trim()) : undefined;
+    revealAt(copy ?? i, revealAsk.seq);
+  }, [revealAsk, allEvents.length]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!reveal) return;
     const id = revealId(reveal.i);
@@ -2763,6 +2766,7 @@ export const RunStream = memo(function RunStream({
   };
   const drawEvent = (i: number, part?: "pics" | "bare" | "solo", tail?: ReactNode): ReactNode => {
     const event = events[i];
+    const pin = () => <PinMessage turn={turnId} seq={event.seq} copies={copies.get(i)} />;
     switch (event.type) {
       case "text": {
         const text = event.text;
@@ -2772,6 +2776,7 @@ export const RunStream = memo(function RunStream({
           return (
             <FinalResult
               key={i}
+              pin={pin()}
               views={i === finalText ? placedViews : undefined}
               result={text}
               label={i === finalText || dossier ? "Answer" : "RESULT // ASK"}
@@ -2796,7 +2801,7 @@ export const RunStream = memo(function RunStream({
                 own (MessageBlock) and a node on the rail where it starts. The
                 pause before it shows while you hover it, with COPY and QUOTE:
                 at rest the right edge stays quiet. */}
-            <MessageBlock text={text} onQuote={onQuote} tail={tail}
+            <MessageBlock pin={pin()} text={text} onQuote={onQuote} tail={tail}
               figure={pause ? <span className="zpause" title={`${dur(pause)} before this note`}>{dur(pause)}</span> : undefined}>
               <Markdown className="leading-relaxed" onOpenFile={onOpenFile} toolStyle={toolStyle}>{text}</Markdown>
             </MessageBlock>
@@ -3045,13 +3050,13 @@ export const RunStream = memo(function RunStream({
         // A ⇄ steer is the channel delivering another agent's message, not you.
         const frame = parseFrame(event.text);
         if (frame && frame.kind !== "user")
-          return <div key={i} id={ckId(turnId, steerKey(i))} className="scroll-mt-[94px]"><IncomingNote frame={frame} at={event.at} /></div>;
+          return <div key={i} id={ckId(turnId, steerKey(i))} className="scroll-mt-[94px]"><IncomingNote frame={frame} at={event.at} pin={pin()} /></div>;
         // Sent into this turn while it was already running — still you, so it
         // reads the way your prompt does (lib/dossier TOP_TYPES keeps it out of
         // the work), between the work it interrupted and the work it caused.
         return (
           <div key={i} id={ckId(turnId, steerKey(i))} className="dprompt scroll-mt-[94px]">
-            <PromptBubble steer text={frame ? frame.body : event.text} at={event.at}>
+            <PromptBubble steer pin={pin()} text={frame ? frame.body : event.text} at={event.at}>
               {event.images && event.images.length > 0 && <ToolImages paths={event.images} all={galleryAt(i)} />}
             </PromptBubble>
           </div>
@@ -3061,6 +3066,7 @@ export const RunStream = memo(function RunStream({
         return (
           <FinalResult
             key={i}
+            pin={pin()}
             views={i === lastResult ? placedViews : undefined}
             result={event.result}
             update={lastResult >= 0 && i !== lastResult}
@@ -3134,7 +3140,7 @@ export const RunStream = memo(function RunStream({
         const live = !!onRespond && pendingIds.has(event.request_id);
         if (live && askDocked) return (
           <div key={i} id={ckId(turnId, event.request_id)} className="dask ml-[var(--rail)] scroll-mt-[94px]" data-wait="">
-            <AskMarker kind="question" topic={event.questions[0]?.computer ? "Computer · apps on your Mac"
+            <AskMarker kind="question" pin={pin()} topic={event.questions[0]?.computer ? "Computer · apps on your Mac"
               : event.questions.length > 1 ? `${event.questions.length} questions`
               : event.questions[0]?.header.trim().toLowerCase() === "task" ? "Rivendell task" : event.questions[0]?.header ?? ""} />
           </div>
@@ -3142,7 +3148,7 @@ export const RunStream = memo(function RunStream({
         if (!live) return (
           <Fragment key={i}>
             <div id={ckId(turnId, event.request_id)} className="dask ml-[var(--rail)] scroll-mt-[94px]">
-              <AskRecord kind="question" questions={event.questions}
+              <AskRecord kind="question" pin={pin()} questions={event.questions}
                 answered={qAnswered.get(event.request_id)} stale={ended && !qAnswered.has(event.request_id)}
                 at={answeredAt.get(event.request_id) ?? event.at} />
             </div>
@@ -3151,6 +3157,7 @@ export const RunStream = memo(function RunStream({
         );
         return (
           <div key={i} id={ckId(turnId, event.request_id)} className="dask ml-[var(--rail)] scroll-mt-[94px]" data-wait="">
+            <div className="float-right">{pin()}</div>
             <QuestionCard
               questions={event.questions}
               requestId={event.request_id}
@@ -3703,6 +3710,7 @@ function AskBackBar({
 const RESULT_FOLD_LINES = 30;
 
 export function FinalResult({
+  pin,
   result,
   at,
   elapsed,
@@ -3721,6 +3729,7 @@ export function FinalResult({
   update = false,
   tag,
 }: {
+  pin?: ReactNode;
   /** Beside the label: a Follow turn's spin-off tags. */
   tag?: ReactNode;
   /** The turn's views the answer names, to draw where it names them. */
@@ -3802,6 +3811,7 @@ export function FinalResult({
               </span>
             )}
           </span>
+          {pin}
           <span className="flex-none opacity-0 transition-opacity group-focus-within/res:opacity-100 group-hover/res:opacity-100">
             <CopyBtn text={stripViews(result)} title="copy result" />
           </span>

@@ -9,7 +9,11 @@ const ok = (cond: boolean, what: string) => {
   console.log(`ok - ${what}`);
 };
 
-ok(OPEN0.turns && !OPEN0.window && !OPEN0.flows, "a fresh tab: turns open, every other section folded");
+ok(OPEN0.turns && !OPEN0.window && !OPEN0.flows, "a fresh tab opens the turns and folds the metrics");
+
+ok(OPEN0.pins && anyOpen(OPEN0, true) && !anyOpen(OPEN0, false), "pins open only when the session has some");
+ok(!foldAll(OPEN0).pins && !flipFold(OPEN0, "pins").pins, "pins fold with the sections and independently");
+ok(readFolds('{"turns":false}').pins, "an older preference still shows the new section");
 
 const t = flipFold(OPEN0, "time");
 ok(t.time && !t.flows, "opening TIME opens it");

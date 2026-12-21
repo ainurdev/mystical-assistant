@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { main } from "../lib/queries";
 import { flushSync } from "react-dom";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { api, type AccountInfo, type CardAnswer, type RivendellJob, type SessionStatus, type SlashCommand, type TurnOutcome } from "../api";
+import type { AccountInfo, CardAnswer, RivendellJob, SessionStatus, SlashCommand, TurnOutcome } from "../api";
 import type { PendingRequest, Turn } from "../chat";
 import type { HudSettings } from "../lib/theme";
 import { RunStream, TURN_TAIL } from "./RunStream";
@@ -17,7 +17,8 @@ import { openSession } from "../lib/devicerun";
 import { GitFork } from "lucide-react";
 import { JobPlate } from "./JobPlate";
 import { Markdown, type OpenFile } from "./Markdown";
-import { ImageLightbox, MediaThumb, ZoomButton } from "./ImageLightbox";
+import { Attachments } from "./Attachments";
+import { PinMessage, PinProvider } from "./MessagePins";
 import { CONTINUED, ckId, RESTART_NUDGE } from "../lib/checkpoints";
 import { bgView, seamOf } from "../lib/clisignals";
 import { Spinner } from "./ui";
@@ -31,7 +32,7 @@ import { LimitBlock, LimitCredits, useLeaveIt, type LimitLive } from "./LimitCar
 import { limitNudge } from "../lib/limit";
 import { dropNoPath, parseFrame, promptLabel } from "../lib/multi";
 import { IncomingNote } from "./MultiRows";
-import { PicTurn, usePic } from "../lib/nav";
+import { PicTurn } from "../lib/nav";
 import { inTerminal } from "../lib/shortcuts";
 
 /** The virtualizer's window plus the last row: a running turn's WORK zone feeds the live row
@@ -49,42 +50,6 @@ const keepLast = (range: Range) => {
 const NO_CMDS: SlashCommand[] = [];
 function useCommands(project?: string | null): SlashCommand[] {
   return useQuery({ ...main.commands({ project: project || undefined }), staleTime: Infinity }).data?.commands ?? NO_CMDS;
-}
-
-function Attachments({ items }: { items: string[] }) {
-  const [gone, setGone] = useState<Set<string>>(new Set());
-  // A just-sent turn carries data: URLs; a rehydrated one carries server paths the
-  // dashboard serves back from the upload dir. Those files are cleaned up when the
-  // run ends, so an image that 404s collapses into the chip it used to be.
-  const srcs = items.map((a) =>
-    a.startsWith("data:") || a.startsWith("http") ? a : api.attachmentUrl(a));
-  const [zoom, setZoom] = usePic(srcs);
-  const missing = srcs.filter((s) => gone.has(s)).length;
-  return (
-    // Yours, so they hang off the right edge under your bubble.
-    <div className="flex justify-end">
-      {zoom && <ImageLightbox src={zoom} all={srcs.filter((s) => !gone.has(s)).map((src) => ({ src }))} onClose={() => setZoom(null)} />}
-      <div className="flex max-w-[78%] flex-wrap items-center justify-end gap-2">
-        {srcs.map((src, i) =>
-          gone.has(src) ? null : (
-            <ZoomButton key={i} onOpen={() => setZoom(src)}>
-              <MediaThumb
-                src={src}
-                alt="attachment"
-                onError={() => setGone((g) => new Set(g).add(src))}
-                className="h-16 w-16 border border-border object-cover"
-              />
-            </ZoomButton>
-          ),
-        )}
-        {missing > 0 && (
-          <span className="text-[length:var(--t11)] tracking-[0.5px] text-muted-2">
-            📎 {missing} image{missing > 1 ? "s" : ""}
-          </span>
-        )}
-      </div>
-    </div>
-  );
 }
 
 /** Why a failed turn failed. The whole point of the feature: before this, an
@@ -304,6 +269,7 @@ function TurnBlock({
       </button>
     )) : undefined;
   }, [follow, turn.prompt]);
+  const pin = <PinMessage turn={turn.id} seq={null} />;
   // ⇄: the channel handing this turn another agent's words (lib/multi parseFrame).
   const frame = parseFrame(turn.prompt);
   const events = useMemo(() => {
@@ -336,12 +302,15 @@ function TurnBlock({
           <div data-prompt-idx={promptIdx}>
             {note ? <MysticalNote note={note} text={dropNoPath(turn.prompt)} at={turn.started} />
               : job ? <JobPlate job={job} prompt={turn.prompt} at={turn.started} title={jobTitle} />
-              : frame && frame.kind !== "user" ? <IncomingNote frame={frame} at={turn.started} />
-              : <PromptBubble text={frame ? frame.body : dropNoPath(turn.prompt)} at={turn.started} runtime={turn.runtime} run={turn} prev={prev} commands={cmds} who={who} via={viaTag(turn.sent_by)} savers={savers} />}
+              : frame && frame.kind !== "user" ? <IncomingNote frame={frame} at={turn.started} pin={pin} />
+              : <PromptBubble pin={pin} text={frame ? frame.body : dropNoPath(turn.prompt)} at={turn.started} runtime={turn.runtime} run={turn} prev={prev} commands={cmds} who={who} via={viaTag(turn.sent_by)} savers={savers} />}
           </div>
         )}
         {turn.attachments && turn.attachments.length > 0 && (
-          <Attachments items={turn.attachments} />
+          <>
+            {!turn.prompt && pin}
+            <Attachments items={turn.attachments} />
+          </>
         )}
       </div>
       {seam && <Seam seam={seam} turnId={turn.id} last={isLast} onSend={onSend} />}
@@ -885,13 +854,15 @@ export function Transcript({
   // in normal flow, cards' own content-visibility carrying the weight.
   if (fullMount || !scrollRef) {
     return (
-      <div className="flex flex-col gap-3">
-        {top}
-        {olderButton}
-        {rows.map((row, i) => (
-          <div key={keyOf(row)} data-key={keyOf(row)}>{blockFor(row, i)}</div>
-        ))}
-      </div>
+      <PinProvider session={sessionKey}>
+        <div className="flex flex-col gap-3">
+          {top}
+          {olderButton}
+          {rows.map((row, i) => (
+            <div key={keyOf(row)} data-key={keyOf(row)}>{blockFor(row, i)}</div>
+          ))}
+        </div>
+      </PinProvider>
     );
   }
 
@@ -902,7 +873,7 @@ export function Transcript({
   // lives on the wrapper (absolute rows can't share a flex gap) so
   // measureElement counts the spacing a row owns.
   return (
-    <>
+    <PinProvider session={sessionKey}>
       {top}
       {olderButton}
       <div ref={listRefs} style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
@@ -922,6 +893,6 @@ export function Transcript({
           );
         })}
       </div>
-    </>
+    </PinProvider>
   );
 }

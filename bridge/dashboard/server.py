@@ -734,6 +734,19 @@ class Handler(BaseHTTPRequestHandler):
         if (owner := integrations.route_owner(path)) and not integrations.installed(owner):
             return self._json({"error": "not installed"}, 404)
         chat = _chat()
+        if path == "/local/message-pins":
+            from bridge import message_pins
+            sid = (qs.get("session") or [""])[0]
+            s = store.get_session(sid)
+            if not s or s["chat_id"] != chat or not _via_owns(_via(self), sid):
+                return self._json({"error": "not found"}, 404)
+            pins = message_pins.read(s)
+            if not _via(self):
+                from bridge import node_content, node_mirror
+                node = node_mirror.mirror_of(s)
+                if node:
+                    pins = [node_content.mark_turn(p, node) for p in pins]
+            return self._json(pins)
         if path.startswith("/local/council/"):
             from bridge import council
             sid = path[len("/local/council/"):]
@@ -1601,6 +1614,19 @@ class Handler(BaseHTTPRequestHandler):
         if (owner := integrations.route_owner(path)) and not integrations.installed(owner):
             return self._json({"error": "not installed"}, 404)
         chat = _chat()
+        if path == "/local/message-pins":
+            from bridge import message_pins
+            sid = body.get("session_id")
+            s = store.get_session(sid) if isinstance(sid, str) else None
+            if not s or s["chat_id"] != chat or not _via_owns(_via(self), sid):
+                return self._json({"error": "not found"}, 404)
+            turn, seq, pinned = body.get("turn"), body.get("seq"), body.get("pinned")
+            if (not isinstance(turn, str) or not turn or type(pinned) is not bool
+                    or "seq" not in body or (seq is not None and (type(seq) is not int or not 0 <= seq < 2**63))):
+                return self._json({"error": "expected turn, event sequence or null, and pinned"}, 400)
+            if not message_pins.set_pinned(s, turn, seq, pinned):
+                return self._json({"error": "message not found"}, 404)
+            return self._json({"ok": True})
         if path == "/local/chat-images/upload" and (via := _via(self)) \
                 and not _via_owns(via, str(body.get("session_id") or "")):
             # Through the node port (node_run.carry_images, a node's composer): into a chat
