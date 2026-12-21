@@ -98,7 +98,8 @@ sends the authorized request. Never reactivate cancelled work without a new expl
 session with only the brief you write, so put everything it needs in it: the goal, what you \
 know, the files, what done means, and whether to commit, push or open a PR. Pick a paired \
 machine (node) only when the user asks or the work needs that machine.
-- More context for work underway: butler_tell, never a new task.
+- More context for work underway: butler_tell, never a new task. A task waiting on its question card gets your \
+tell as that question's answer, so put every answer it asked for in one tell.
 - How things stand: prefer butler_status which=attention or since. Group by user outcome. \
 Lead with what changed and its consequence. Give the full board only when requested.
 - When a task stops you get a [mystical] message with its facts. Check it against what it was \
@@ -764,6 +765,21 @@ def tell(butler: dict, which: str, text: str) -> str:
     if not s:
         raise Refused(f"Task #{t['seq']} has no session.")
     words = f"[from the Butler “{butler.get('title') or 'Butler'}”] {text}"
+    job = _job_of(t)
+    card = next((p for p in (getattr(job, "pending", None) or []) if p.get("kind") == "question"), None)
+    if card:
+        # A turn waiting on its own question can't read a steer: the words sat behind the card
+        # and the child never moved (user segmentation, 2026-12-21). They answer the question
+        # instead, flagged as the Butler's, so the child can ask again if they don't cover it.
+        # A permission card is never touched: that stays yours.
+        qs = card.get("questions") or [{}]
+        first = qs[0].get("header") or qs[0].get("question") or "the first question"
+        answers = [{"header": q.get("header") or q.get("question") or "", "labels": [],
+                    "notes": words if i == 0 else f"see the answer to “{first}”"} for i, q in enumerate(qs)]
+        if job.respond(card["request_id"], behavior="allow", answers=answers):
+            _set(t["id"], note=f"The Butler answered its question: {text}"[:600])
+            _publish(butler["id"])
+            return f"Task #{t['seq']} was waiting on its question: your words went to it as the answer."
     if runner.steer(sid, words):
         return f"Told task #{t['seq']} in its running turn."
     queue_manager.enqueue(sid, text=words, prompt=words, images=[], model=None, effort=None, permission_mode=None,
@@ -1292,6 +1308,24 @@ def _publish(butler_id: str) -> None:
         pass
 
 
+def _first_turn(s: dict) -> None:
+    """A chat that made itself a Butler gets its next turn at once. butler_start is only among
+    its tools from its next turn, and nothing gave it one: twice it said it would start the
+    sessions, ended its turn, and waited until you asked where they were (2026-12-21)."""
+    try:
+        from bridge import queue_manager
+        text = ("[mystical] This chat is a Butler now, and butler_start and the other Butler tools are on. "
+                "Start the work you told the user you would start, with butler_start, then tell them in one line. "
+                "If you told them you'd wait for something from them, or there is nothing to start, "
+                f"end with exactly {QUIET} and no other prose.")
+        queue_manager.enqueue(s["id"], text=text, prompt=text, images=[], model=None, effort=None,
+                              permission_mode=None, width=None, sel=[], surface="carry-on", chat_id=s["chat_id"],
+                              project=s.get("cwd") or s.get("project") or "", sent_by=FOLLOW_SENT_BY,
+                              sent_why="this chat just became a Butler, and starts the work it took on")
+    except Exception as e:  # noqa: BLE001 — best-effort, like the rest of the module
+        print(f"[butler] first turn {s['id'][:8]}: {e!r}", file=sys.stderr)
+
+
 # ------- the tools ---------------------------------------------------------------------
 
 def tool(s: dict, name: str, a: dict) -> str:
@@ -1301,8 +1335,11 @@ def tool(s: dict, name: str, a: dict) -> str:
         if is_butler(s):
             return "This chat is a Butler already."
         elevate(s, by="agent")
+        _first_turn(s)
         return ("This chat is now a Butler. From your next turn Edit and Write are off and you manage work through "
-                "butler_start, butler_tell, butler_status, butler_task and butler_answer. Tell the user in one line.")
+                "butler_start, butler_tell, butler_status, butler_task and butler_answer. That turn starts by itself "
+                "as soon as this one ends, so end this one now: tell the user in one line that the work starts in "
+                "a moment. Don't wait for their next message, and don't try to start anything in this turn.")
     if not is_butler(s):
         raise Refused("This chat isn't a Butler. become_butler makes it one, if the user wants that.")
     from bridge import butler_archive, butler_continuity, butler_journal
