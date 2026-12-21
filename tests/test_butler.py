@@ -231,6 +231,37 @@ def test_the_butler_answers_a_question_never_a_permission_tells_and_cancels(b, m
     assert job.interrupted and butler.task(t["id"])["state"] == "cancelled"
 
 
+def test_telling_a_task_that_waits_on_its_question_answers_that_question(b, monkeypatch):
+    """A turn blocked on its own question card can't read a steer: the Butler's words
+    sat behind the card and the child never moved (user segmentation, 2026-12-21)."""
+    (t,) = butler.add(b.s, [{"title": "x", "brief": "y"}])
+    qs = [{"header": h, "question": h + "?", "options": [{"label": "a"}, {"label": "b"}]}
+          for h in ("Failure", "Reference", "Seed", "Full")]
+    job = FakeJob(t["session"], [{"request_id": "q1", "kind": "question", "questions": qs},
+                                 {"request_id": "p1", "kind": "permission", "tool_name": "Bash"}])
+    monkeypatch.setattr(runner, "live_job", lambda sid: job)
+    steered = []
+    monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None: steered.append(text) or True)
+    out = butler.tell(b.s, "1", "Try every target; check builds from staging.")
+    assert "question" in out and not steered
+    ((rid, behavior, answers, _msg),) = job.answered
+    assert rid == "q1" and [a["header"] for a in answers] == ["Failure", "Reference", "Seed", "Full"]
+    assert "Try every target" in answers[0]["notes"] and all(a["notes"] for a in answers)
+    assert [p["request_id"] for p in job.pending] == ["p1"]          # a permission stays yours
+
+
+def test_becoming_a_butler_gives_it_a_turn_of_its_own_to_start_the_work(b, world):
+    """It said it would start sessions, then its turn ended with nothing to start them:
+    butler_start only exists from its next turn, and nothing gave it one (2026-12-21, twice)."""
+    plain = store.create_session(CHAT, "/shop", cwd=world.shop)
+    out = gateway._call(plain, "become_butler", {})["content"][0]["text"]
+    assert "next turn" in out
+    (q,) = [x for x in b.sent if x["sid"] == plain["id"]]
+    assert q["sent_by"] == butler.FOLLOW_SENT_BY and "butler_start" in q["prompt"]
+    gateway._call(store.get_session(plain["id"]), "become_butler", {})   # already one: no second turn
+    assert len([x for x in b.sent if x["sid"] == plain["id"]]) == 1
+
+
 # --- hearing back ---------------------------------------------------------------------
 
 def test_children_that_stop_close_together_make_one_follow_turn_once(b, monkeypatch):
