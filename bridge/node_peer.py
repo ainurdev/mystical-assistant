@@ -40,8 +40,11 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import re
 import ssl
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -363,17 +366,100 @@ class _Server(ThreadingHTTPServer):
         pass
 
 
+class Awake:
+    """On a Mac, no idle sleep while the node port is open and the Mac is on power.
+    A sleeping node answers no one, and macOS idle-sleeps a Mac nobody touches,
+    on a charger after as little as a minute.
+
+    `caffeinate -i` holds PreventUserIdleSystemSleep, which stops idle sleep and
+    nothing else: the Apple menu, the power button and the lid still sleep it (the
+    lid needs `pmset disablesleep`, node_trust._mac_lid). `-w` ends it with this
+    process, a crash included; a ⟳ re-executes in place under the same pid, so
+    Supervisor.stop() ends it first, for good (`final`): a tick still running on
+    the supervisor's thread can't start another after it. On battery it lets go: a
+    laptop away from its charger sleeps as it always did. The power source is read
+    every 30 s."""
+
+    EVERY = 30.0
+
+    def __init__(self, popen=subprocess.Popen, run=subprocess.run):
+        self._popen, self._run = popen, run
+        self._p = None
+        self._ac: "bool | None" = None
+        self._looked = 0.0
+        self._said = ""
+        self._lock = threading.Lock()
+        self._done = False
+
+    def _on_power(self) -> bool:
+        now = time.monotonic()
+        if self._ac is None or now - self._looked >= self.EVERY:
+            self._looked = now
+            try:
+                r = self._run(
+                    ["pmset", "-g", "ps"], capture_output=True, text=True, timeout=5
+                )
+                self._ac = "'AC Power'" in (getattr(r, "stdout", "") or "")
+            except (OSError, subprocess.SubprocessError):
+                self._ac = False
+        return bool(self._ac)
+
+    def want(self, port_open: bool) -> None:
+        if not (sys.platform == "darwin" and port_open and self._on_power()):
+            self.release()
+            return
+        with self._lock:
+            if self._done or (self._p is not None and self._p.poll() is None):
+                return
+            self._hold()
+
+    def _hold(self) -> None:
+        try:
+            self._p = self._popen(
+                ["caffeinate", "-i", "-w", str(os.getpid())],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as e:
+            self._p = None
+            self._say(f"[nodes] can't keep this Mac awake: {e}")
+            return
+        self._say("[nodes] on power with the node port open: no idle sleep")
+
+    def release(self, final: bool = False) -> None:
+        with self._lock:
+            self._done = self._done or final
+            p, self._p = self._p, None
+            if p is None:
+                return
+            if p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+            self._say("[nodes] idle sleep back to this Mac's own settings")
+
+    def _say(self, line: str) -> None:
+        if line != self._said:
+            print(line)
+            self._said = line
+
+
 class Supervisor:
     """Keeps the server matching the access answer: opens it, moves it to a
-    new port, closes it on "off"; runs the mDNS announcer alongside. A loop,
-    because the questionnaire (`mystical setup`) writes nodes.json from another
-    process while this bridge runs."""
+    new port, closes it on "off"; runs the mDNS announcer alongside, and on a Mac
+    holds off idle sleep while the port is open (Awake). A loop, because the
+    questionnaire (`mystical setup`) writes nodes.json from another process
+    while this bridge runs."""
 
     def __init__(self):
         self._srv: "_Server | None" = None
         self._port = 0
         self._stop = threading.Event()
         self._ann = None
+        self._awake = Awake()
         self._said = (
             ""  # the last "can't open" said: the loop retries every 2 s, the log once
         )
@@ -389,6 +475,7 @@ class Supervisor:
     def stop(self):
         self._stop.set()
         self._close()
+        self._awake.release(final=True)
         if self._ann:
             self._ann.stop()
 
@@ -434,6 +521,7 @@ class Supervisor:
         elif self._srv is None or self._port != acc["port"]:
             self._close()
             self._open(acc["port"])
+        self._awake.want(self._srv is not None)
         lan_pairing = (
             acc["reach"] in ("lan", "both") and node_trust.pairing_state() is not None
         )

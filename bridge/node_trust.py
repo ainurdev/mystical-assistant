@@ -57,7 +57,9 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import secrets
+import shlex
 import socket
 import ssl
 import subprocess
@@ -352,7 +354,8 @@ def platform_warning(read_file=None, run=subprocess.run) -> "str | None":
     Mirrored networking keeps the real source address and shares Windows' own
     addresses, its Tailscale one too. `wslinfo --networking-mode` says which.
 
-    macOS: its firewall, when on (below)."""
+    macOS: its firewall while it doesn't let this Python in yet, and a MacBook's lid
+    (_mac_firewall, _mac_lid), one paragraph each."""
 
     def _read(path: str) -> str:
         if read_file is not None:
@@ -364,23 +367,8 @@ def platform_warning(read_file=None, run=subprocess.run) -> "str | None":
             return ""
 
     if sys.platform == "darwin":
-        # macOS's application firewall, when on, holds an unsigned program's incoming
-        # connections until someone clicks Allow on a dialog: on a Mac with nobody at
-        # it (a Mac mini), never.
-        fw = "/usr/libexec/ApplicationFirewall/socketfilterfw"
-        try:
-            r = run([fw, "--getglobalstate"], capture_output=True, text=True, timeout=5)
-            on = "enabled" in (getattr(r, "stdout", "") or "").lower()
-        except (OSError, subprocess.SubprocessError):
-            on = False
-        if not on:
-            return None
-        py = os.path.realpath(sys.executable)
-        return (
-            "macOS's firewall is on: let this bridge's Python take incoming connections "
-            "(System Settings ▸ Network ▸ Firewall ▸ Options), or in a terminal: "
-            f"sudo {fw} --add {py} && sudo {fw} --unblockapp {py}"
-        )
+        said = [w for w in (_mac_firewall(run), _mac_lid(run)) if w]
+        return "\n\n".join(said) or None
     if "microsoft" not in _read("/proc/sys/kernel/osrelease").lower():
         return None
     try:
@@ -400,6 +388,115 @@ def platform_warning(read_file=None, run=subprocess.run) -> "str | None":
         "run `wsl --shutdown`, and let the port through Windows' firewall. Don't "
         "forward the port with netsh portproxy: every device would then look like this "
         "machine's own local network."
+    )
+
+
+_FW = "/usr/libexec/ApplicationFirewall/socketfilterfw"
+
+
+def own_program() -> str:
+    """The program the kernel runs as this process. Not sys.executable: a framework
+    Python (Homebrew's, python.org's) starts as bin/python3.x, which re-executes
+    Resources/Python.app/Contents/MacOS/Python, and argv[0] (what ps shows) can be
+    anything."""
+    try:
+        import ctypes
+
+        buf = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+        lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+        if lib.proc_pidpath(os.getpid(), buf, ctypes.sizeof(buf)) > 0:
+            return buf.value.decode()
+    except (OSError, AttributeError, UnicodeDecodeError):
+        pass
+    return os.path.realpath(sys.executable)
+
+
+def firewall_app(program: str) -> str:
+    """What macOS's firewall calls a program: its .app when it runs inside one."""
+    cut = program.find(".app/Contents/MacOS/")
+    return program[: cut + 4] if cut >= 0 else program
+
+
+def _firewall_apps(text: str) -> "dict[str, bool]":
+    """`socketfilterfw --listapps` as {path: allowed}. Each entry is "N : <path>",
+    with "(Allow incoming connections)" or "(Block …)" on the line after it."""
+    apps: "dict[str, bool]" = {}
+    path = None
+    for line in text.splitlines():
+        if m := re.match(r"\s*\d+\s*:\s*(\S.*?)\s*$", line):
+            path = m.group(1)
+        elif path and "incoming connections" in line.lower():
+            apps[os.path.realpath(path)] = "allow" in line.lower()
+            path = None
+    return apps
+
+
+def _mac_firewall(run) -> "str | None":
+    """macOS's application firewall, while it doesn't let this Python in. With it on,
+    an unsigned or ad-hoc signed program's incoming connections wait on an Allow
+    dialog, which on a Mac nobody sits at (a closed MacBook, a Mac mini) nobody
+    answers; Homebrew's Python is ad-hoc signed. Says nothing once --listapps has it
+    allowed, so the warning going away is the check that the fix took. A Homebrew
+    update moves Python to a new Cellar path, and then it asks again."""
+
+    def ask(*args) -> str:
+        r = run([_FW, *args], capture_output=True, text=True, timeout=5)
+        return getattr(r, "stdout", "") or ""
+
+    try:
+        state = ask("--getglobalstate").lower()
+        m = re.search(r"state\s*=\s*(\d)", state)
+        if not (int(m.group(1)) > 0 if m else "enabled" in state):
+            return None
+        if (m and m.group(1) == "2") or "enabled" in ask("--getblockall").lower():
+            return (
+                "macOS's firewall blocks every incoming connection: turn off "
+                "Block all incoming connections (System Settings ▸ Network ▸ "
+                "Firewall ▸ Options)."
+            )
+        listed = _firewall_apps(ask("--listapps"))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    app = firewall_app(os.path.realpath(own_program()))
+    if listed.get(app):
+        return None
+    q = shlex.quote(app)
+    fix = f"sudo {_FW} --unblockapp {q}"
+    if app not in listed:
+        fix = f"sudo {_FW} --add {q} && {fix}"
+    return (
+        "macOS's firewall doesn't let this bridge's Python take incoming connections "
+        f"yet. In a terminal on this Mac: {fix} (or System Settings ▸ Network ▸ "
+        "Firewall ▸ Options ▸ +, and pick that Python.app)."
+    )
+
+
+def _mac_lid(run) -> "str | None":
+    """A MacBook sleeps when its lid closes, and a sleeping node answers no one. Two
+    things keep it up closed: an external display on power (clamshell mode, which
+    turns AppleClamshellCausesSleep off) or sleep turned off altogether (pmset
+    disablesleep, root only). No sleep assertion does it, caffeinate's included:
+    Apple's IOPMLib.h says the system still sleeps for lid close."""
+    try:
+        r = run(
+            ["ioreg", "-r", "-d", "1", "-c", "IOPMrootDomain"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        root = getattr(r, "stdout", "") or ""
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if '"AppleClamshellCausesSleep" = Yes' not in root:
+        return None
+    if '"SleepDisabled" = Yes' in root:
+        return None
+    return (
+        "Closing this MacBook's lid puts it to sleep, and a sleeping Mac answers no "
+        "one. To keep it up with the lid closed, in a terminal on it: "
+        "sudo pmset -a disablesleep 1. It then doesn't sleep at all, on battery in "
+        "a bag too, until sudo pmset -a disablesleep 0. An external display on "
+        "power keeps it up as well."
     )
 
 
