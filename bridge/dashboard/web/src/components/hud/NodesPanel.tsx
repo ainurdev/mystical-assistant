@@ -135,7 +135,7 @@ function ThisMachine({ info, busy, act, remote }: {
           </Row>
         )}
         {me.cert_error && <div style={err}>{me.cert_error}</div>}
-        {me.warning && <div style={err} role="note">{me.warning}</div>}
+        {me.warning && <div style={{ ...err, whiteSpace: "pre-line" }} role="note">{me.warning}</div>}
       </div>
       {pairing && <PairDevice info={info} invite={pairing === "open" ? me.pairing ?? undefined : undefined} onClose={() => setPairing(null)} />}
     </Section>
