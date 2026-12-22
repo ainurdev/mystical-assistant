@@ -262,6 +262,21 @@ def set_access(new: dict, keep_revert: bool = False) -> dict:
         return dict(data["access"])
 
 
+def lid_mode() -> bool:
+    """Settings ▸ Nodes' AWAKE WITH THE LID CLOSED (bridge/node_lid.py). Not an access
+    answer: it changes nothing about who gets in, so a change from another device
+    isn't undone after a minute (an asleep Mac couldn't undo it anyway)."""
+    return bool(read().get("lid"))
+
+
+def set_lid_mode(on: bool) -> bool:
+    with _lock:
+        data = _load()
+        data["lid"] = bool(on)
+        _save(data)
+        return data["lid"]
+
+
 def reset_access() -> dict:
     """`mystical access reset`: closed to everyone, every pairing forgotten."""
     with _lock:
@@ -355,7 +370,7 @@ def platform_warning(read_file=None, run=subprocess.run) -> "str | None":
     addresses, its Tailscale one too. `wslinfo --networking-mode` says which.
 
     macOS: its firewall while it doesn't let this Python in yet, and a MacBook's lid
-    (_mac_firewall, _mac_lid), one paragraph each."""
+    while nothing keeps it up closed (_mac_firewall, _mac_lid), one paragraph each."""
 
     def _read(path: str) -> str:
         if read_file is not None:
@@ -475,8 +490,12 @@ def _mac_lid(run) -> "str | None":
     """A MacBook sleeps when its lid closes, and a sleeping node answers no one. Two
     things keep it up closed: an external display on power (clamshell mode, which
     turns AppleClamshellCausesSleep off) or sleep turned off altogether (pmset
-    disablesleep, root only). No sleep assertion does it, caffeinate's included:
-    Apple's IOPMLib.h says the system still sleeps for lid close."""
+    disablesleep). No sleep assertion does it, caffeinate's included: Apple's
+    IOPMLib.h says the system still sleeps for lid close. Says nothing while
+    AWAKE WITH THE LID CLOSED is on and set up (node_lid): that row says how it
+    stands, plugged in or not."""
+    from bridge import node_lid
+
     try:
         r = run(
             ["ioreg", "-r", "-d", "1", "-c", "IOPMrootDomain"],
@@ -484,19 +503,18 @@ def _mac_lid(run) -> "str | None":
             text=True,
             timeout=5,
         )
-        root = getattr(r, "stdout", "") or ""
+        root = node_lid.parse_root(getattr(r, "stdout", "") or "")
     except (OSError, subprocess.SubprocessError):
         return None
-    if '"AppleClamshellCausesSleep" = Yes' not in root:
+    if not root["lid_sleeps"] or root["sleep_off"]:
         return None
-    if '"SleepDisabled" = Yes' in root:
+    if lid_mode() and node_lid.ready():
         return None
     return (
         "Closing this MacBook's lid puts it to sleep, and a sleeping Mac answers no "
-        "one. To keep it up with the lid closed, in a terminal on it: "
-        "sudo pmset -a disablesleep 1. It then doesn't sleep at all, on battery in "
-        "a bag too, until sudo pmset -a disablesleep 0. An external display on "
-        "power keeps it up as well."
+        "one. AWAKE WITH THE LID CLOSED keeps it up while it's plugged in (Settings ▸ "
+        "Nodes, or mystical lid on in a terminal on it); so does an external display "
+        "on power."
     )
 
 

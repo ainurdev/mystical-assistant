@@ -96,6 +96,22 @@ Example setup this was built for:
   `…/Resources/Python.app`, not the `bin/python3.x` in `sys.executable`. While the
   port is open and the Mac is on power, the bridge holds `caffeinate -i` (no idle
   sleep; the lid, the Apple menu and the power button still sleep it).
+- **A MacBook with its lid closed** (`bridge/node_lid.py`): no power assertion survives
+  a lid close, only `pmset disablesleep 1`, which is global and saved across reboots.
+  Settings ▸ Nodes ▸ AWAKE WITH THE LID CLOSED (or `mystical lid on`) turns it on only
+  while the switch is on, the Mac is on power and the port is open, and off on
+  battery (a closed MacBook then goes to sleep), when the port closes, when the
+  switch goes off and when the bridge stops. The first switch-on installs a sudoers
+  rule behind one Mac password prompt: this account may run `/usr/bin/pmset -a
+  disablesleep 0` and `… 1` without a password, nothing else
+  (`/etc/sudoers.d/mystical-disablesleep-<uid>`, checked by `visudo -cf` before it
+  goes in, 0440). Never from another device: nobody there sees the prompt. While
+  sleep is off, a keeper process (`node_lid.py keep`, its own session) puts it back
+  when the bridge's lease in `nodes/lid-hold.json` runs out (2 minutes unrenewed), on
+  battery once the bridge has been quiet for 30 s, and on SIGTERM. A ⟳ hands the hold
+  to the next image instead of letting go; a stop or `mystical restart` lets go. With
+  the switch on, the bridge owns the setting (a `pmset disablesleep 1` typed by hand
+  goes off on battery too); with it off, it only puts back what it turned off.
 - **WSL**: under the default NAT networking nothing outside reaches a port in WSL, and
   `netsh portproxy` would make every connection come from the Windows host's private
   address (taken for the local network, so the source check means nothing). A node in
@@ -106,8 +122,8 @@ Example setup this was built for:
 - **No IPv6**: where binding `::` fails (IPv6 turned off), the port binds IPv4 only.
 - **A laptop as a home server**: closing the lid sleeps it unless told not to
   (`HandleLidSwitch=ignore` in logind.conf; on a MacBook, an external display on power
-  or `sudo pmset -a disablesleep 1`, which Settings ▸ Nodes names while the lid would
-  sleep it: no sleep assertion survives a lid close). A turn here
+  or AWAKE WITH THE LID CLOSED above, which Settings ▸ Nodes names while the lid would
+  sleep it). A turn here
   waits out a sleep of up to 5 minutes; a longer one ends it here as an error. A new
   local address after waking: NODES ▸ ADDRESS on the device (the pinned certificate
   still has to match, so a new address can't swap the machine).
@@ -117,12 +133,13 @@ Example setup this was built for:
 | Module | Role |
 | --- | --- |
 | `bridge/node_trust.py` | identity, access answers, certificate, pairing, peers/remotes, signing, source check, prefs, revert |
-| `bridge/node_peer.py` | the node port: TLS server, supervisor that follows `nodes.json`, forward to the local dashboard by level |
+| `bridge/node_peer.py` | the node port: TLS server, supervisor that follows `nodes.json`, forward to the local dashboard by level, no sleep on power (`Awake`) |
+| `bridge/node_lid.py` | a MacBook awake with its lid closed while plugged in: the sudoers rule, the hold, the keeper |
 | `bridge/node_client.py` | the hub side: pairing, pinned and signed calls |
 | `bridge/node_discovery.py` | mDNS on the LAN (announced only while pairing is open), Tailscale peer probe |
 | `bridge/node_api.py` | `/local/nodes*` routes, remote session creation, proxy |
 | `bridge/node_run.py` | a turn on a node: `RemoteJob`, mirroring events and cards, catch-up text |
-| `bridge/node_setup.py` | `mystical setup`, `mystical pair [--guest]`, `mystical access [reset]` |
+| `bridge/node_setup.py` | `mystical setup`, `mystical pair [--guest]`, `mystical access [reset]`, `mystical lid [on/off]` |
 | `bridge/node_mirror.py` | another machine's chats listed here (mirrors) |
 | `bridge/node_content.py` | pictures in a chat on another machine, drawn from there |
 | `web/src/lib/nodes.ts` | settings switcher routing, project merge, default device |

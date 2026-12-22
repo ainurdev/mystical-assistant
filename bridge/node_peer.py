@@ -49,7 +49,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from bridge import config, node_trust
+from bridge import config, node_lid, node_trust
 
 MAX_BODY = 64 * 1024 * 1024
 SMALL_BODY = 16 * 1024  # pairing's nonce and proof, or an unsigned request
@@ -367,22 +367,26 @@ class _Server(ThreadingHTTPServer):
 
 
 class Awake:
-    """On a Mac, no idle sleep while the node port is open and the Mac is on power.
-    A sleeping node answers no one, and macOS idle-sleeps a Mac nobody touches,
-    on a charger after as little as a minute.
+    """On a Mac, no sleep while the node port is open and the Mac is on power. A
+    sleeping node answers no one, and macOS idle-sleeps a Mac nobody touches, on a
+    charger after as little as a minute.
 
     `caffeinate -i` holds PreventUserIdleSystemSleep, which stops idle sleep and
-    nothing else: the Apple menu, the power button and the lid still sleep it (the
-    lid needs `pmset disablesleep`, node_trust._mac_lid). `-w` ends it with this
-    process, a crash included; a ⟳ re-executes in place under the same pid, so
-    Supervisor.stop() ends it first, for good (`final`): a tick still running on
-    the supervisor's thread can't start another after it. On battery it lets go: a
-    laptop away from its charger sleeps as it always did. The power source is read
-    every 30 s."""
+    nothing else: the Apple menu, the power button and the lid still sleep it. The
+    lid takes sleep turned off altogether, which Settings ▸ Nodes' AWAKE WITH THE LID
+    CLOSED switch (`lid`) has node_lid.Hold do on the same terms. `-w` ends
+    caffeinate with this process, a crash included; a ⟳ re-executes in place under
+    the same pid, so Supervisor.stop() ends it first, for good (`final`): a tick still
+    running on the supervisor's thread can't start another after it. The lid hold is
+    handed over to the next image instead (`hand_over`), and let go on a real stop.
+    On battery both let go: a laptop away from its charger sleeps as it always did.
+    The power source is read every 30 s, and every 5 s while the lid is held, so a
+    closed MacBook taken off its charger goes to sleep within seconds."""
 
     EVERY = 30.0
+    HOLDING = 5.0
 
-    def __init__(self, popen=subprocess.Popen, run=subprocess.run):
+    def __init__(self, popen=subprocess.Popen, run=subprocess.run, lid=None):
         self._popen, self._run = popen, run
         self._p = None
         self._ac: "bool | None" = None
@@ -390,28 +394,31 @@ class Awake:
         self._said = ""
         self._lock = threading.Lock()
         self._done = False
+        # AWAKE WITH THE LID CLOSED on and the port open, as of the last tick: the bridge
+        # owns SleepDisabled then. With the port closed the switch isn't even shown, so
+        # it puts back only what it turned off itself.
+        self._owner = False
+        self.lid = lid or node_lid.Hold(run=run, popen=popen)
 
     def _on_power(self) -> bool:
+        every = self.HOLDING if self.lid.held() else self.EVERY
         now = time.monotonic()
-        if self._ac is None or now - self._looked >= self.EVERY:
+        if self._ac is None or now - self._looked >= every:
             self._looked = now
-            try:
-                r = self._run(
-                    ["pmset", "-g", "ps"], capture_output=True, text=True, timeout=5
-                )
-                self._ac = "'AC Power'" in (getattr(r, "stdout", "") or "")
-            except (OSError, subprocess.SubprocessError):
-                self._ac = False
+            self._ac = node_lid.on_power(self._run)
         return bool(self._ac)
 
-    def want(self, port_open: bool) -> None:
+    def want(self, port_open: bool, lid: bool = False) -> None:
+        self._owner = lid and port_open
         if not (sys.platform == "darwin" and port_open and self._on_power()):
             self.release()
             return
         with self._lock:
-            if self._done or (self._p is not None and self._p.poll() is None):
+            if self._done:
                 return
-            self._hold()
+            if self._p is None or self._p.poll() is not None:
+                self._hold()
+            self.lid.set(lid, owner=lid)
 
     def _hold(self) -> None:
         try:
@@ -427,19 +434,32 @@ class Awake:
             return
         self._say("[nodes] on power with the node port open: no idle sleep")
 
-    def release(self, final: bool = False) -> None:
+    def release(self, final: bool = False, hand_over: bool = False) -> None:
         with self._lock:
-            self._done = self._done or final
+            if self._done:
+                return  # after the last one: a ⟳'s hand-over stands
+            self._done = final
             p, self._p = self._p, None
-            if p is None:
+            if p is not None:
+                if p.poll() is None:
+                    p.terminate()
+                    try:
+                        p.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
+                self._say("[nodes] idle sleep back to this Mac's own settings")
+            if sys.platform != "darwin":
                 return
-            if p.poll() is None:
-                p.terminate()
-                try:
-                    p.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    p.kill()
-            self._say("[nodes] idle sleep back to this Mac's own settings")
+            if hand_over:
+                self.lid.hand_over()
+            elif final:
+                self.lid.stop(owner=self._owner)
+            else:
+                # Read again when the lid is held: the port can close between two reads,
+                # and a closed MacBook let go on battery has to sleep (node_lid._off).
+                if self._ac and self.lid.held():
+                    self._ac = node_lid.on_power(self._run)
+                self.lid.set(False, owner=self._owner, unplugged=self._ac is False)
 
     def _say(self, line: str) -> None:
         if line != self._said:
@@ -450,9 +470,9 @@ class Awake:
 class Supervisor:
     """Keeps the server matching the access answer: opens it, moves it to a
     new port, closes it on "off"; runs the mDNS announcer alongside, and on a Mac
-    holds off idle sleep while the port is open (Awake). A loop, because the
-    questionnaire (`mystical setup`) writes nodes.json from another process
-    while this bridge runs."""
+    holds off sleep while the port is open (Awake: idle sleep, and the lid's too
+    with the switch on). A loop, because the questionnaire (`mystical setup`,
+    `mystical lid`) writes nodes.json from another process while this bridge runs."""
 
     def __init__(self):
         self._srv: "_Server | None" = None
@@ -472,10 +492,11 @@ class Supervisor:
     def start(self):
         threading.Thread(target=self._loop, daemon=True, name="node-peer").start()
 
-    def stop(self):
+    def stop(self, hand_over: bool = False):
         self._stop.set()
+        # Before the port closes: a tick still running would take that as "let the lid go".
+        self._awake.release(final=True, hand_over=hand_over)
         self._close()
-        self._awake.release(final=True)
         if self._ann:
             self._ann.stop()
 
@@ -521,7 +542,7 @@ class Supervisor:
         elif self._srv is None or self._port != acc["port"]:
             self._close()
             self._open(acc["port"])
-        self._awake.want(self._srv is not None)
+        self._awake.want(self._srv is not None, lid=node_trust.lid_mode())
         lan_pairing = (
             acc["reach"] in ("lan", "both") and node_trust.pairing_state() is not None
         )
@@ -557,6 +578,13 @@ def start() -> None:
         _sup.start()
 
 
-def stop() -> None:
+def stop(hand_over: bool = False) -> None:
+    """hand_over: a ⟳ is about to re-execute this process, which keeps the lid held
+    for the next image (Awake)."""
     if _sup:
-        _sup.stop()
+        _sup.stop(hand_over)
+
+
+def lid_state() -> dict:
+    """Whether this bridge has sleep off for the lid now, and what went wrong last."""
+    return _sup._awake.lid.state() if _sup else {"held": False, "error": ""}

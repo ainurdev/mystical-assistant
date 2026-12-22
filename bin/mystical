@@ -62,6 +62,7 @@ ${c_c}✦ mystical${c_d}//${c_0}${c_c}assistant${c_0} ${c_d}— control the brid
   ${c_b}🛰${c_0}  mystical ${c_c}setup${c_0}     make this machine a node other devices can run chats on (questions, safest default first)
   ${c_b}🔑${c_0} mystical ${c_c}pair${c_0} ${c_c}[--guest]${c_0}  a 10-minute code to pair a device with this node
   ${c_b}🛡${c_0}  mystical ${c_c}access${c_0} ${c_c}[reset]${c_0}  who can reach this node; 'reset' closes it and forgets every pairing
+  ${c_b}💡${c_0} mystical ${c_c}lid${c_0} ${c_c}[on|off]${c_0}  a MacBook node: awake with its lid closed while it's plugged in ('on' asks for your Mac password once)
   ${c_b}🍎${c_0} mystical ${c_c}app${c_0} ${c_c}[open]${c_0}  macOS: build + install Mystical.app · Windows (WSL): build + install Mystical.exe · Linux: add the Mystical window (linux/window.py) to the app launcher + start the tray; 'app open' opens it
 EOF
 }
@@ -452,7 +453,7 @@ from bridge import project_config
 project_config.set_design_project(sys.argv[1], sys.argv[2])
 ' "$2" "$3"
     ;;
-  setup|pair|access)
+  setup|pair|access|lid)
     # This machine as a node (bridge/node_setup.py). .env only for BRIDGE_DB: the
     # answers live in nodes.json beside the DB, where the running bridge reads them.
     set -a; . "$ENV_FILE"; set +a

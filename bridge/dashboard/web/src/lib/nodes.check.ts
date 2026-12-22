@@ -1,4 +1,4 @@
-import { defaultNode, deviceChoices, holds, isSettingsRoute, mergeProjects, splitRemoteKey, viaNode } from "./nodes.ts";
+import { defaultNode, deviceChoices, holds, isSettingsRoute, lidLine, mergeProjects, splitRemoteKey, viaNode, type NodeLid } from "./nodes.ts";
 
 const ok = (c: unknown, m: string) => { if (!c) throw new Error(m); console.log(`ok - ${m}`); };
 const same = (a: unknown, b: unknown, m: string) => ok(JSON.stringify(a) === JSON.stringify(b), `${m} (${JSON.stringify(a)})`);
@@ -62,3 +62,14 @@ same(viaNode("/local/hooks", "n1"), "/local/nodes/n1/api/hooks", "its hooks ther
 same(viaNode("/local/move/plan", "n1"), "/local/nodes/n1/api/move/plan", "MOVE runs there");
 same(viaNode("/local/workspaces", "n1"), "/local/workspaces", "this window's workspaces stay here");
 same(viaNode("/local/projects", "n1"), "/local/projects", "the sidebar's project list stays here");
+
+// AWAKE WITH THE LID CLOSED: the line says what the lid does now, not what the switch is.
+const lid: NodeLid = { on: false, ready: false, power: "ac", closed: false, lid_sleeps: true, sleep_off: false, held: false, error: null };
+ok(lidLine(lid, false, false).endsWith("The first time asks for your Mac password."), "off and never set up: the password, once");
+ok(lidLine(lid, true, false).includes("mystical lid on in a terminal there"), "from another device: it's done on that Mac");
+ok(!lidLine({ ...lid, ready: true }, false, false).includes("password"), "set up: no password to mention");
+ok(lidLine({ ...lid, sleep_off: true }, false, false).includes("on battery too"), "sleep off by hand: switching on takes it over");
+ok(!lidLine({ ...lid, on: true, ready: true, sleep_off: true, held: true }, false, false).includes("pmset"), "its own hold isn't someone's pmset");
+same(lidLine({ ...lid, on: true, ready: true, held: true }, false, false), "Plugged in: closing the lid won't sleep it. On battery it sleeps as always.", "plugged in and held");
+ok(lidLine({ ...lid, on: true, ready: true, power: "battery" }, false, false).startsWith("On battery: closing the lid sleeps it"), "on battery it sleeps");
+same(lidLine(lid, false, true), "Waiting for your Mac password…", "the prompt is up");

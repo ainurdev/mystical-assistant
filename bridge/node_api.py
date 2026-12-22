@@ -27,9 +27,10 @@ somewhere, and admin can change who gets in anyway.
 
 from __future__ import annotations
 
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
-from bridge import node_client, node_trust, store
+from bridge import node_client, node_lid, node_trust, store
 
 
 def revert_if_due() -> None:
@@ -67,6 +68,8 @@ def overview(via: "str | None") -> dict:
         me["cert_error"] = str(e)
     if st["access"]["reach"] != "off" and (warn := node_trust.platform_warning()):
         me["warning"] = warn
+    if lid := _lid(st):
+        me["lid"] = lid
     remotes = node_trust.remotes()
     if remotes:
         with ThreadPoolExecutor(max_workers=min(8, len(remotes))) as ex:
@@ -80,6 +83,29 @@ def overview(via: "str | None") -> dict:
         "remotes": remotes,
         "prefs": node_trust.prefs(),
         "via": bool(via),
+    }
+
+
+def _lid(st: dict) -> "dict | None":
+    """AWAKE WITH THE LID CLOSED, on a MacBook only (bridge/node_lid.py): the switch,
+    whether the one-time step is in place, and how it stands now."""
+    from bridge import node_peer
+
+    if sys.platform != "darwin":
+        return None
+    root = node_lid.look()
+    if not root["lid"]:
+        return None
+    live = node_peer.lid_state()
+    return {
+        "on": bool(st.get("lid")),
+        "ready": node_lid.ready(),
+        "power": "ac" if node_lid.on_power() else "battery",
+        "closed": root["closed"],
+        "lid_sleeps": root["lid_sleeps"],
+        "sleep_off": root["sleep_off"],
+        "held": bool(live.get("held")),
+        "error": live.get("error") or None,
     }
 
 
@@ -105,6 +131,25 @@ def image(node: str, sub: str) -> "tuple[bytes, str] | None":
     if status != 200 or not data:
         return None
     return data, projectmarks.CTYPES[name.rsplit(".", 1)[1]]
+
+
+def _lid_set_up(via: "str | None") -> None:
+    """Turning AWAKE WITH THE LID CLOSED on: the one-time step first, unless sudo
+    already runs pmset without a password. It takes the Mac's own password, so it's
+    asked for on this Mac's screen, never from another device, which can't see the
+    prompt."""
+    if sys.platform != "darwin" or not node_lid.look()["lid"]:
+        raise ValueError("only a MacBook has a lid to keep awake")
+    if node_lid.ready() and node_lid.verify()["ok"]:
+        return
+    if via:
+        raise ValueError(
+            "that takes that Mac's own password, once: on it, Settings ▸ Nodes, or "
+            "mystical lid on in a terminal there"
+        )
+    got = node_lid.set_up_with_prompt()
+    if not got["ok"]:
+        raise ValueError(got["error"])
 
 
 def _show(code: str) -> str:
@@ -168,6 +213,11 @@ def post(body: dict, chat: int, via: "str | None") -> "tuple[dict, int]":
         elif a == "confirm":
             if not node_trust.confirm_revert():
                 return {"error": "nothing to confirm"}, 409
+        elif a == "lid":
+            on = bool(body.get("on"))
+            if on:
+                _lid_set_up(via)
+            node_trust.set_lid_mode(on)
         elif a == "pairing_open":
             if node_trust.access()["reach"] == "off":
                 raise ValueError("choose where this machine can be reached from first")
