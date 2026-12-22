@@ -179,7 +179,8 @@ import { Terminal } from "./components/hud/Terminal";
 import type { View } from "./components/hud/ViewTabs";
 import { lbody, rbody, rightBodyW, shellCols } from "./lib/shell";
 import { sideDrag } from "./lib/sidegrip";
-import { notify, PillHost, setLinks, setNeeds, setNoticeEnv, setNoticeSound, useNeeds } from "./components/hud/Notifications";
+import { dropPill, notify, PillHost, setLinks, setNeeds, setNoticeEnv, setNoticeSound, useNeeds } from "./components/hud/Notifications";
+import { butlerName } from "./lib/projectbutlers";
 import { MoveDock } from "./components/hud/MoveDock";
 import { openSettings } from "./lib/opensettings";
 import { isDeviceRun } from "./lib/devicerun";
@@ -3093,6 +3094,27 @@ export function App() {
     }
   }
 
+  /** Take a Butler out of its project title's shortcuts, or put it back (bridge/butler.py set_dismissed).
+   *  Its row and its pin stay. One Undo at a time; after it, your next message is the way back. */
+  const dismissedPill = useRef(0);
+  async function butlerDismiss(s: SessionBrief, on: boolean) {
+    const mark = (v: boolean) => setSessions((prev) => prev.map((x) => (x.id === s.id ? { ...x, butler_dismissed: v } : x)));
+    dropPill(dismissedPill.current);
+    mark(on);
+    try {
+      await api.butlerDismiss(s.id, on);
+    } catch (e) {
+      mark(!on);
+      const m = (e as Error).message;
+      notify("error", /^(HTTP 404|not found|No such route\.)$/i.test(m) ? "Restart the bridge (⟳) to dismiss a Butler." : m);
+      return;
+    }
+    if (on) dismissedPill.current = notify("info", `${butlerName(s)} shortcut dismissed`, undefined, {
+      sub: "Hidden from the project title until you message it. The chat is unchanged.", ttl: 8000,
+      actions: [{ label: "Undo", run: () => void butlerDismiss(s, false) }],
+    });
+  }
+
   /** A push button's HANDLE IN A NEW SESSION: a session on the branch that
    *  failed to push, with git's message as its unsent draft (lib/pushfailed). */
   function pushFailedSession(project: string | null | undefined, branch: string | null | undefined, output: string) {
@@ -4809,6 +4831,7 @@ export function App() {
                   onAnalyze={(rel) => openAnalyze(rel)}
                   onNewSession={(rel, node) => void newSession(rel, undefined, undefined, undefined, undefined, node)}
                   onNewButler={multiOn ? (rel) => void newSession(rel, undefined, undefined, undefined, undefined, undefined, true) : undefined}
+                  onDismissButler={(s) => void butlerDismiss(s, true)}
                   devices={pairedNodes.length ? devicesFor : undefined} deviceFor={pairedNodes.length ? deviceFor : undefined}
                   onWorktreeSession={(rel, branch, create, parent) => void worktreeSession(rel, branch, create, parent)}
                   // On another machine's list it is made on that machine, its chat running there.

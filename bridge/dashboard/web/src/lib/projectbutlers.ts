@@ -1,6 +1,7 @@
 // Butler shortcuts belong to the project, even when search, row limits or a
 // collapsed list hide the ordinary session row. Use the sidebar's held ranks
-// so a live update can't swap the buttons under the pointer.
+// so a live update can't swap the buttons under the pointer. One you dismissed is out until
+// you message it again (bridge/butler.py); its pin and its row in the list stay.
 import type { SessionBrief } from "../api";
 import { jobGroup } from "./jobs.ts";
 import { readOnly } from "./team.ts";
@@ -10,7 +11,7 @@ export const DIRECT_BUTLERS = 3;
 export function projectButlers(sessions: SessionBrief[], rank: (s: SessionBrief) => number) {
   const groups = new Map<string, SessionBrief[]>();
   for (const s of sessions) {
-    if (!s.butler || s.archived || s.lifecycle || s.parent_session || s.ticket_of || s.butler_of ||
+    if (!s.butler || s.butler_dismissed || s.archived || s.lifecycle || s.parent_session || s.ticket_of || s.butler_of ||
         readOnly(s.origin) || jobGroup(s) !== s.project) continue;
     const rows = groups.get(s.project) ?? [];
     rows.push(s);

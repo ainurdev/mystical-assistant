@@ -1140,6 +1140,10 @@ def test_a_steer_here_goes_to_the_nodes_turn_and_is_stored_once(monkeypatch):
         time.sleep(0.01)
     assert runner.steer(s["id"], "go left instead") is True
     assert steered == [{"text": "go left instead"}]
+    # One the queue sends in for the bridge says nobody typed it (butler.user_spoke).
+    from bridge import queue_manager
+    assert queue_manager._default_steer(s["id"], "MCP loaded", [], sent_by="mystical:mcp") is True
+    assert steered[1:] == [{"text": "MCP loaded", "auto": True}]
     deadline = time.time() + 5
     while not any(e.get("type") == "steer" for e in job.events) and time.time() < deadline:
         time.sleep(0.01)
@@ -1148,7 +1152,7 @@ def test_a_steer_here_goes_to_the_nodes_turn_and_is_stored_once(monkeypatch):
     steers = [e for e in job.events if e.get("type") == "steer"]
     assert [e["text"] for e in steers] == ["go left instead"], "stored once, from the node"
     assert runner.steer(s["id"], "too late") is False, "the turn is over"
-    assert len(steered) == 1
+    assert len(steered) == 2
 
 
 def test_the_nodes_steer_route_steers_only_its_own_running_job(monkeypatch):

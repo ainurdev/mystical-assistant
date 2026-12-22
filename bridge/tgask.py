@@ -137,6 +137,9 @@ def _answer(token: str, *, pick: "int | None" = None, words: str = "") -> "tuple
         ok = job.respond(a["rid"], behavior="allow" if allow else "deny",
                          message=words or None)
         said = "Allowed" if allow else (f"Denied: {words}" if words else "Denied")
+    if ok and words:
+        from bridge import butler
+        butler.user_spoke(a["sid"], words)
     return (said if ok else None), a
 
 

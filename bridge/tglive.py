@@ -102,6 +102,8 @@ def start(chat_id: int, session: dict, prompt: str, files: "list[str] | None" = 
         telegram.send(chat_id, "⏳ Still working on this session. Wait for it, or press Stop.",
                       thread=thread)
         return False
+    from bridge import butler  # local import: butler reaches runner
+    butler.user_spoke(session["id"], prompt or "(files)")
     job.tg_live = True
     notices.emit("started", session["id"], body="from Telegram")
     threading.Thread(target=_watch, args=(job, chat_id, msg_id, thread),

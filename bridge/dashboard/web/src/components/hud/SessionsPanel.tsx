@@ -79,6 +79,8 @@ interface Props {
   onNewSession: (rel: string, node?: { node: string; always: boolean }) => void;
   /** NEW BUTLER in a project (bridge/butler.py); absent while experimental features are off. */
   onNewButler?: (rel: string) => void;
+  /** Take a Butler out of its project title's shortcuts (ProjectButlers). */
+  onDismissButler?: (s: SessionBrief) => void;
   /** NEW SESSION's DEVICE row (NewSessionPop). */
   devices?: (rel: string) => { id: string; label: string; offline?: boolean }[];
   deviceFor?: (rel: string) => string;
@@ -936,7 +938,8 @@ export function SessionsPanel(props: Props) {
     const rows = byProject?.get(rel);
     return rows && <ProjectButlers rows={rows} selectedId={selectedSessionId}
       viewOf={(s) => views.get(s.id) ?? rowView(s, status, done, flags, (props.liftKids ?? props.ticketKids)?.get(s.id)).v}
-      onOpen={(s) => { setFly(null); setNsAt(null); onSelectSession(s); }} />;
+      onOpen={(s) => { setFly(null); setNsAt(null); onSelectSession(s); }}
+      onDismiss={props.onDismissButler} />;
   };
   const laneOf = (s: SessionBrief) => views.get(s.id)?.lane ?? "idle";
   const spins = spinCounts(sessions);

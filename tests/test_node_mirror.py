@@ -207,6 +207,33 @@ def test_a_turn_from_here_runs_in_the_nodes_own_session(monkeypatch):
     assert not state.is_running(a)
 
 
+@pytest.mark.parametrize("sent_by, prompt, auto", [
+    ("mystical:butler-follow", "a task moved", True), ("mystical:wait", "CI finished", True),
+    (None, "[goal] go on", True), (None, "ship it", False), ("telegram", "ship it", False)])
+def test_a_forwarded_turn_says_when_nobody_typed_it(monkeypatch, sent_by, prompt, auto):
+    """So a Butler dismissed on that machine is brought back by your words only (tests/test_butler_dismiss.py)."""
+    a = _sid()
+    arda = Arda([_brief(a)])
+    posted = {}
+
+    def api(node, method, path, body=None, timeout=15, query=""):
+        if path == "/local/run" and method == "POST":
+            posted.update(body)
+            return {"job_id": "remotejob8"}
+        if path == "/local/run/remotejob8":
+            return {"status": "done", "events": [], "next_cursor": 1, "pending": [], "result": "ok"}
+        return arda.api(node, method, path, body, timeout, query)
+
+    monkeypatch.setattr(node_client, "api", api)
+    monkeypatch.setattr(node_run, "POLL_FAST", 0.01)
+    monkeypatch.setattr(node_run, "POLL_SLOW", 0.01)
+    monkeypatch.setattr(runner, "_announce_end", lambda job: None)
+    node_mirror.sync_list(CHAT, "arda", local=LOCAL)
+    job = runner.start_streaming_job(CHAT, prompt, [], session_id=a, origin="dashboard", sent_by=sent_by)
+    assert job is not None and job.exited.wait(5)
+    assert posted["prompt"] == prompt and (posted.get("auto") is True) is auto
+
+
 def test_only_the_owners_own_admin_device_carries_on_this_machines_chats():
     from bridge.dashboard.server import _via_owns
 

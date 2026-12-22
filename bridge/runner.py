@@ -1734,7 +1734,8 @@ def _with_images(prompt: str, image_paths: list[str] | None) -> str:
     return f"{cmd} {note}" + (f"\n\n{args[0]}" if args else "")
 
 
-def steer(session_id: str, text: str, image_paths: list[str] | None = None) -> bool:
+def steer(session_id: str, text: str, image_paths: list[str] | None = None,
+          sent_by: "str | None" = None) -> bool:
     """Fold a message into a session's IN-FLIGHT turn instead of queueing a new
     one. A stream-json user message written to the live child mid-turn is picked
     up at the next tool-loop boundary (the CLI's queued_command fold-in), so the
@@ -1749,7 +1750,8 @@ def steer(session_id: str, text: str, image_paths: list[str] | None = None) -> b
     so a steer sent at the very end simply runs as a follow-up turn on the same
     process. Same job either way — nothing to clean up.
 
-    A turn on another node (node_run's RemoteJob) forwards it there.
+    A turn on another node (node_run's RemoteJob) forwards it there, saying so when
+    `sent_by` (store.start_turn) or the text shows that nobody typed it.
 
     An agent turn (AcpJob) can't take one: ACP has no mid-turn message, so the
     client queues instead. With the EXPERIMENTAL switch on it can come close
@@ -1765,7 +1767,7 @@ def steer(session_id: str, text: str, image_paths: list[str] | None = None) -> b
     from bridge import node_run  # local import: node_run reaches this module
     if node_run._JOB_CLS is not None and isinstance(job, node_run._JOB_CLS):
         # A turn on a paired node: the node's job takes it.
-        return job.steer(text, list(image_paths or []))
+        return job.steer(text, list(image_paths or []), sent_by=sent_by)
     if isinstance(job, AcpJob) and (experimental.enabled() or job.caps.get("steer") == "native"):
         # A native steer (Codex's turn/steer) needs no switch; ACP's soft one does.
         if not job.driver.steer(job, chat_images.note(text, job.cwd) + _with_images(text, image_paths),

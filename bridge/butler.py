@@ -189,27 +189,107 @@ def icon(name: str) -> "tuple[bytes, str] | None":
 
 
 def set_pin(s: dict, on: bool, name: "str | None" = None, logo_data: "str | None" = None) -> None:
-    m = meta(s)
-    if m is None:
+    if meta(s) is None:
         raise Refused("This chat isn't a Butler.")
-    m = dict(m)
+    new: dict = {"pin": True if on else None}
     if logo_data is not None:           # "" takes the image off; the file stays (another may wear it)
-        if logo_data:
-            m["logo"] = _put_icon(logo_data)
-        else:
-            m.pop("logo", None)
-    if on:
-        m["pin"] = True
-    else:
-        m.pop("pin", None)
+        new["logo"] = _put_icon(logo_data) if logo_data else None
     if name is not None:
-        name = " ".join(str(name).split())[:NAME_MAX]
-        if name:
-            m["name"] = name
-        else:
-            m.pop("name", None)
-    store.set_session_field(s["id"], "butler", json.dumps(m))
+        new["name"] = " ".join(str(name).split())[:NAME_MAX] or None
+
+    def change(m: dict) -> None:
+        for k, v in new.items():
+            if v is None:
+                m.pop(k, None)
+            else:
+                m[k] = v
+    store.edit_butler(s["id"], change)
     _publish(s["id"])
+
+
+# Dismissed Butlers: out of the shortcuts in their project's title row (web lib/projectbutlers.ts)
+# until you write to them again. Nothing else reads it: the chat, its row, tasks, pin and pings stay.
+# Kept beside the pin and for the same reason, in this machine's row even for a Butler elsewhere:
+#   dismissed  when you dismissed it here. Your next message takes it off.
+#   said       {source: stamp}: your last message to it, by the paired machine it came through ("" =
+#              typed here). GET /local/sessions sends it, so a machine that lists this Butler as a
+#              mirror hears of a message typed here (node_mirror.sync_list -> heard_there).
+#   heard      {machine: said}: what this machine last saw that one say. A stamp it hasn't seen is a
+#              new message; one it has is old news on every later sync. Stamps are only ever compared
+#              for being the same, never as times: two machines' clocks disagree. A machine skips its
+#              own source: it heard those messages as they left.
+# What counts is hooked where people's messages come in (the dashboard's run, queue and steer
+# routes, the Mini App's, tglive), not where turns start: goals and councils queue turns with no
+# sender, and a message folded into a running turn starts none. A turn forwarded from another
+# machine says `auto` when nobody typed it (node_run).
+# shortcut: a message typed on the other machine that no sync has brought yet when you dismiss here
+# counts as new and brings the Butler back once; telling would take asking that machine on every dismissal.
+_PEOPLE = ("", "dashboard", "miniapp", "telegram")
+
+
+def from_user(sent_by: "str | None", text: str) -> bool:
+    """Whether a person wrote this prompt, by its sender and by the marks the bridge's own wear."""
+    from bridge import channel, goals
+    return (sent_by or "") in _PEOPLE and not str(text or "").lstrip().startswith(
+        (*goals._BRIDGE_PROMPTS, channel.FRAME, "[mystical]", "[from the ", "↺ Retro #"))  # noqa: SLF001
+
+
+def set_dismissed(s: dict, on: bool) -> None:
+    if meta(s) is None:
+        raise Refused("This chat isn't a Butler.")
+    store.edit_butler(s["id"], lambda m: m.update(dismissed=time.time()) if on else m.pop("dismissed", None))
+    _publish(s["id"])
+
+
+def user_spoke(sid: "str | None", text: str, via: "str | None" = None, auto: bool = False) -> None:
+    """Your message went into this chat: a dismissed Butler lists again. Never raises."""
+    try:
+        if auto or not str(text or "").strip() or not from_user(None, text) or not is_butler_id(sid):
+            return
+
+        def change(m: dict) -> None:
+            said = m.get("said")
+            m["said"] = {**(said if isinstance(said, dict) else {}), via or "": time.time()}
+            m.pop("dismissed", None)
+        store.edit_butler(str(sid), change)
+    except Exception as e:  # noqa: BLE001 — never in the way of the message
+        print(f"[butler] spoke {str(sid)[:8]}: {e!r}", file=sys.stderr)
+
+
+def typed(answers, message: "str | None" = None) -> str:
+    """The words written into a card's answer, or "": the prompt box under a card answers it, and that
+    is a message to the chat. A tapped option is not."""
+    notes = [str(a.get("notes") or "") for a in answers or [] if isinstance(a, dict)] if isinstance(answers, list) else []
+    return "\n".join(filter(None, [*notes, message or ""])).strip()
+
+
+def heard_there(s: "dict | None", node: str, said, me: str) -> bool:
+    """`node`, which runs this Butler, lists your last messages to it. Remembers them, and says whether
+    one this machine hadn't seen brought the dismissed row here back."""
+    def fresh(m: dict) -> "dict | None":
+        """What to remember now, or None when it is no news."""
+        seen = (m.get("heard") or {}).get(node)
+        if not isinstance(said, dict):      # no message yet, or a machine from before this
+            return {} if seen is None else None
+        now = {**(seen or {}), **{str(k): v for k, v in said.items()}}
+        return None if now == seen else now
+
+    m = meta(s)
+    if not m or fresh(m) is None:
+        return False
+    back = False
+
+    def change(m: dict) -> None:
+        nonlocal back
+        now = fresh(m)
+        if now is None:
+            return
+        seen = (m.get("heard") or {}).get(node) or {}
+        m["heard"] = {**(m.get("heard") or {}), node: now}
+        if any(k != me and seen.get(k) != v for k, v in now.items()):
+            back = m.pop("dismissed", None) is not None
+    store.edit_butler(s["id"], change)
+    return back
 
 
 def _own_pin(board: dict, b: dict) -> dict:
@@ -1492,11 +1572,18 @@ def get(s: "dict | None") -> "tuple[dict, int]":
 
 
 def post(path: str, body: dict, s: "dict | None") -> "tuple[dict, int]":
-    """POST butler/<what>: elevate, step-down, respond, tell, task, add, pin, clear. A pin is kept here
-    even for a Butler on another machine (see NAME_MAX); the rest goes to that machine."""
+    """POST butler/<what>: elevate, step-down, respond, tell, task, add, pin, dismiss, clear. A pin and
+    a dismissal are kept here even for a Butler on another machine (see NAME_MAX); the rest goes to
+    that machine."""
     if not s:
         return {"error": "No such chat."}, 404
     what = path.split("/", 1)[1] if "/" in path else ""
+    if what == "dismiss":
+        try:
+            set_dismissed(s, body.get("on") is not False)
+        except Refused as e:
+            return {"error": str(e)}, 400
+        return {"ok": True}, 200
     if what == "pin":
         # The viewer's choice, kept on this machine even for a Butler that lives on another.
         try:

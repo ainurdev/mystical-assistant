@@ -256,6 +256,14 @@ from bridge import node_mirror as _node_mirror  # noqa: E402
 _node_mirror.on_change(_mirrors_changed)
 
 
+def _butler_brief(m: dict) -> dict:
+    """What a list says of a Butler: its short name and dismissal here, and your last message to it
+    (bridge/butler.py), which a machine that mirrors it reads."""
+    return {**({"butler_name": m["name"]} if m.get("name") else {}),
+            **({"butler_dismissed": True} if m.get("dismissed") else {}),
+            **({"butler_said": m["said"]} if m.get("said") else {})}
+
+
 def _sessions_payload(chat, project) -> dict:
     """The /local/sessions answer for one chat (and project, or all when None)."""
     native.refresh(chat)           # surface VSCode sessions started since last poll
@@ -284,7 +292,7 @@ def _sessions_payload(chat, project) -> dict:
     # Ticket and merge sessions name their super session; that one carries its set's count.
     from bridge import butler, tickets
     of, counts = tickets.owners()
-    names = {r["id"]: (butler.meta(r) or {}).get("name") for r in rows if r.get("butler")}
+    bms = {r["id"]: butler.meta(r) or {} for r in rows if r.get("butler")}
     dt = store.default_disabled_tools()
     # The workspace each lists in (bridge/workspaces.resolve): the sidebar filters
     # on this, so every surface and machine agrees. One read of the set per list.
@@ -293,7 +301,7 @@ def _sessions_payload(chat, project) -> dict:
     def brief(r):
         b = _session_brief(r, dt, gone)
         return {**b, "workspace": workspaces.row_workspace(r, wsd),
-                **({"butler_name": names[b["id"]]} if names.get(b["id"]) else {}),
+                **_butler_brief(bms.get(b["id"]) or {}),
                 **({"ticket_of": of[b["id"]]} if b["id"] in of else {}),
                 **({"tickets": counts[b["id"]]} if b["id"] in counts else {})}
 
@@ -3273,6 +3281,8 @@ class Handler(BaseHTTPRequestHandler):
         if job is None:
             runner._cleanup_uploads(job_id)
             return self._json({"error": "busy"}, 409)
+        from bridge import butler
+        butler.user_spoke(job.store_session_id, prompt or "(pictures)", via, body.get("auto") is True)
         # The picks this prompt was sent with are the session's now, on every
         # surface. After the start, so the row is the one the run resolved for
         # this chat (a fresh session is created by this very call) — through
@@ -3416,6 +3426,9 @@ class Handler(BaseHTTPRequestHandler):
                            images=paths or None):
             runner._cleanup_uploads(shot_id)
             return self._json({"error": "no such pending request"}, 409)
+        from bridge import butler
+        if words := butler.typed(body.get("answers"), note):
+            butler.user_spoke(job.store_session_id, words, _via(self), body.get("auto") is True)
         self._json({**job.snapshot(_cursor(body)), "noted": bool(note or paths) and job.takes_notes})
 
     def _interrupt(self, job_id, body):
@@ -3450,6 +3463,8 @@ class Handler(BaseHTTPRequestHandler):
         if job.status != "running" or not runner.steer(job.store_session_id, text, paths):
             runner._cleanup_uploads(shot_id)
             return self._json({"error": "nothing running"}, 409)
+        from bridge import butler
+        butler.user_spoke(job.store_session_id, text, _via(self), body.get("auto") is True)
         self._json(job.snapshot(_cursor(body)))
 
     def _queue(self, op, chat, body):
@@ -3510,6 +3525,8 @@ class Handler(BaseHTTPRequestHandler):
                 surface=(body.get("surface") or "dashboard"), chat_id=chat,
                 project=_abs_project(body.get("project")), run_job_id=run_job_id,
                 agent=agent or None, flow=flow, flow_by=body.get("by") if flow else None, style=style, bold=bold)
+            from bridge import butler
+            butler.user_spoke(sid, prompt, _via(self))
             return self._json({"item_id": item_id, **queue_manager.snapshot(sid)})
         if not sid:
             return self._json({"error": "session required"}, 400)
@@ -3539,6 +3556,8 @@ class Handler(BaseHTTPRequestHandler):
             if not runner.steer(sid, text, paths):
                 runner._cleanup_uploads(shot_id)
                 return self._json({"error": "nothing running"}, 409)
+            from bridge import butler
+            butler.user_spoke(sid, text, _via(self))
             return self._json(queue_manager.snapshot(sid))
         item_id = (body.get("item_id") or "").strip()
         if op == "remove":

@@ -53,7 +53,7 @@ def _enq(q, sid="s1", text="t", **kw):
         permission_mode=kw.get("permission_mode"), width=kw.get("width", 1280),
         sel=kw.get("sel", []), surface=kw.get("surface", "dashboard"),
         chat_id=kw.get("chat_id", 555), project=kw.get("project", "/repo"),
-        label=kw.get("label"), link=kw.get("link"), ref=kw.get("ref"),
+        label=kw.get("label"), link=kw.get("link"), ref=kw.get("ref"), sent_by=kw.get("sent_by"),
     )
 
 
@@ -401,6 +401,15 @@ if __name__ == "__main__":
 # Helper it had resumed kept its child (and the session's run slot) alive, and a
 # prompt queued at 20:21 sat behind the item still "running" on it — while
 # STEER said nothing was running to steer into.
+
+def test_a_steered_item_names_its_sender_only_when_nobody_typed_it():
+    seen = []
+    q, _ = _q(steer_fn=lambda sid, text, images, **who: (seen.append((text, who)), True)[1])
+    _enq(q, text="a")                   # job1, working
+    for text, by in (("typed", None), ("wake", "mystical:wait")):
+        assert q.steer("s1", _enq(q, text=text, sent_by=by))[0]
+    assert seen == [("typed", {}), ("wake", {"sent_by": "mystical:wait"})]
+
 
 def test_a_prompt_queued_behind_an_answered_turn_goes_into_its_live_child():
     sent = []

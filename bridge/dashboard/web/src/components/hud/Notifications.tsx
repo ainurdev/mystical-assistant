@@ -36,6 +36,7 @@ export interface NoticeAction { label: string; primary?: boolean; run: () => voi
 interface PillExtra {
   sub?: string;                                              // a quieter second line
   actions?: NoticeAction[];                                  // buttons: the pill waits for one
+  ttl?: number;                                              // ... for this many ms, when nothing is lost by missing it
 }
 interface Pill extends PillExtra { id: number; kind: NoticeKind; text: string; onClick?: () => void }
 
@@ -53,7 +54,7 @@ export function setNoticeSound(fn: ((kind: NoticeKind) => void) | null) { onNoti
 /** Feedback for something you just did: a pill, bottom centre, one at a time.
  *  Never stored — you already know it happened. `onClick` makes it a "Show".
  *  `extra.actions` make it a question (an UNDO): it stays until one is pressed
- *  or it's closed, with its `sub` line. */
+ *  or it's closed (or `ttl` runs out), with its `sub` line. */
 export function notify(kind: NoticeKind, text: string, onClick?: () => void, extra?: PillExtra): number {
   const id = nextPill++;
   pills = [...pills.slice(-4), { id, kind, text: text || "unknown error", onClick, ...extra }];
@@ -61,14 +62,14 @@ export function notify(kind: NoticeKind, text: string, onClick?: () => void, ext
   onNotice?.(kind);
   return id;
 }
-const dropPill = (id: number) => { pills = pills.filter((p) => p.id !== id); emitPills(); };
+export const dropPill = (id: number) => { pills = pills.filter((p) => p.id !== id); emitPills(); };
 
 export function PillHost() {
   const list = useSyncExternalStore((fn) => { pillSubs.add(fn); return () => { pillSubs.delete(fn); }; }, () => pills);
   const p = list[list.length - 1];
   useEffect(() => {
-    if (!p || p.actions?.length) return;          // a question waits for its answer
-    const t = window.setTimeout(() => dropPill(p.id), p.kind === "error" ? 6000 : 3000);
+    if (!p || (p.actions?.length && !p.ttl)) return;          // a question waits for its answer
+    const t = window.setTimeout(() => dropPill(p.id), p.ttl ?? (p.kind === "error" ? 6000 : 3000));
     return () => window.clearTimeout(t);
   }, [p]);
   if (!p) return null;

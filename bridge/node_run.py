@@ -536,7 +536,7 @@ def _job_class():
                 )
             return True
 
-        def steer(self, text: str, images: "list | None" = None) -> bool:
+        def steer(self, text: str, images: "list | None" = None, sent_by: "str | None" = None) -> bool:
             """runner.steer for a turn on a node: the message goes to the node's
             job, which folds it into its child's turn. Only while the turn runs
             there: a turn done here but waiting or lingering there would take it
@@ -546,6 +546,9 @@ def _job_class():
             if not self.remote_job or self.status != "running" or self.stop_asked:
                 return False
             body = {"text": text}
+            from bridge import butler
+            if not butler.from_user(sent_by, text):
+                body["auto"] = True      # as in _run: it brings back no dismissed Butler there
             if images:
                 body["images"] = [_data_url(p) for p in images if os.path.isfile(p)]
             try:
@@ -849,13 +852,17 @@ def _run(
         # file, where the node keeps this as its session's chat-scope level (git_level).
         if lvl := git_level(store.get_session(sid) or session):
             body["git_level"] = lvl
+        # Nobody typed this one: a Butler dismissed there stays dismissed (butler.user_spoke).
+        from bridge import butler
+        if not butler.from_user(job.sent_by, prompt):
+            body["auto"] = True
         if image_paths:
             body["images"] = [_data_url(p) for p in image_paths if os.path.isfile(p)]
         body["prompt"] = carry_images(job, store.get_session(sid) or session, body["prompt"], rsid)
         try:
             r = _post_run(job, body)
         except node_client.NodeError as e:
-            if e.status == 409 and (r := _join(job, rsid, prompt, body.get("images") or [])):
+            if e.status == 409 and (r := _join(job, rsid, prompt, body.get("images") or [], auto=body.get("auto") is True)):
                 pass     # its own turn there took the message: followed below like ours
             elif not (had and e.status == 403):
                 raise
@@ -897,7 +904,7 @@ def _run(
         _finish(job, runner)
 
 
-def _join(job, rsid: str, text: str, images: list) -> "dict | None":
+def _join(job, rsid: str, text: str, images: list, auto: bool = False) -> "dict | None":
     """The node's session is in a turn this machine didn't start (a Butler's own follow-up
     there, when a task stopped or asked; a turn sent from the node's own dashboard): put
     the message into that turn instead of failing, and follow it as this turn, so what it
@@ -924,11 +931,12 @@ def _join(job, rsid: str, text: str, images: list) -> "dict | None":
                         "labels": [], "notes": text}]
             node_client.api(job.node, "POST", f"/local/run/{jid}/respond",
                             {"request_id": q.get("request_id"), "behavior": "allow", "answers": answers,
-                             **({"images": images} if images else {})}, timeout=30)
+                             **({"images": images} if images else {}), **({"auto": True} if auto else {})}, timeout=30)
             how = "answered the question it was waiting on with your message"
         else:
             node_client.api(job.node, "POST", f"/local/run/{jid}/steer",
-                            {"text": text, **({"images": images} if images else {})}, timeout=60)
+                            {"text": text, **({"images": images} if images else {}), **({"auto": True} if auto else {})},
+                            timeout=60)
             how = "passed your message into it"
     except node_client.NodeError as e:
         print(f"[node_run] join {rsid[:8]} on {job.node[:8]}: {e}", file=sys.stderr)

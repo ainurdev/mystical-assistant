@@ -157,6 +157,7 @@ export interface SessionBrief {
   // `butler_of` names the Butler and the task a child session is. Absent from an older bridge.
   butler?: boolean;
   butler_name?: string; // Short name given to a pinned Butler, on this device.
+  butler_dismissed?: boolean; // Out of its project title's shortcuts until you message it, on this device.
   butler_of?: { butler: string; title: string; task: string; seq: number } | null;
   lifecycle?: Lifecycle | null; // null = active; anything else is why it's hidden
   /** How its newest turn ended, until the next one (store.ending); absent from an older bridge. */
@@ -2838,6 +2839,9 @@ export const api = {
   /** Pin a Butler to the top of the sessions list, name its card, or set its image ("" removes it). */
   butlerPin: (session_id: string, on: boolean, name?: string, logo_data?: string) =>
     req<ButlerBoard>("/local/butler/pin", { method: "POST", body: { session_id, on, ...(name === undefined ? {} : { name }), ...(logo_data === undefined ? {} : { logo_data }) } }),
+  /** Take a Butler out of its project title's shortcuts, or put it back. Your next message to it does too. */
+  butlerDismiss: (session_id: string, on: boolean) =>
+    req<{ ok: boolean }>("/local/butler/dismiss", { method: "POST", body: { session_id, on } }),
   butlerUpdates: (session: string, mode: string, query: string, before: number) =>
     req<ButlerUpdates>(`/local/butler/updates?${new URLSearchParams({ session, mode, query, before: String(before) })}`),
   butlerRead: (session_id: string, ids: number[]) =>

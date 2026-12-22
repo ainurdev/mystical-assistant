@@ -775,6 +775,23 @@ def set_session_field(session_id: str, field: str, value: "str | None") -> None:
         c.execute(f"UPDATE sessions SET {field}=? WHERE id=?", (value, session_id))
 
 
+def edit_butler(session_id: str, change) -> "dict | None":
+    """Change a Butler's meta (the `butler` column) in one write lock, so a pin, a dismissal and
+    a message arriving together each keep the others' keys. `change(meta)` edits the dict in
+    place. Returns the meta as kept, or None when the chat is no Butler."""
+    with closing(_connect()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        r = c.execute("SELECT butler FROM sessions WHERE id=?", (session_id,)).fetchone()
+        m = parse_json(r["butler"]) if r and r["butler"] else None
+        if isinstance(m, dict):
+            was = json.dumps(m)
+            change(m)
+            if json.dumps(m) != was:
+                c.execute("UPDATE sessions SET butler=? WHERE id=?", (json.dumps(m), session_id))
+        c.execute("COMMIT")
+    return m if isinstance(m, dict) else None
+
+
 def set_tg_thread(session_id: str, thread: "int | None") -> None:
     """The session's Telegram topic (bridge/tgtopics.py); None forgets it."""
     with closing(_connect()) as c:

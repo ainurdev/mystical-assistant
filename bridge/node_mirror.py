@@ -295,6 +295,7 @@ def _list_one(chat: int, node: str) -> int:
 
 def sync_list(chat: int, node: str, local=None) -> int:
     """Copy `node`'s list of chats here. Returns how many rows changed."""
+    from bridge import butler    # lazy: butler reaches the node modules
     me = node_trust.node_id()
     got = node_client.api(node, "GET", "/local/sessions", timeout=15)
     try:
@@ -311,6 +312,11 @@ def sync_list(chat: int, node: str, local=None) -> int:
     for b in [*(got.get("sessions") or []), *(got.get("old_tasks") or [])]:
         sid = str(b.get("id") or "")
         origin = str(b.get("origin") or "")
+        if sid and b.get("butler") and origin == f"node:{me}":
+            # A Butler of this machine's whose turns run there: written to over there.
+            for s in store.sessions_with_node_like(sid):
+                if _meta(s)["remote"].get(node) == sid and butler.heard_there(s, node, b.get("butler_said"), me):
+                    n += 1
         if not sid or origin.startswith(("node:", "mirror:")) or b.get("parent_session"):
             continue
         rel = str(b.get("project") or "/")
@@ -345,6 +351,9 @@ def sync_list(chat: int, node: str, local=None) -> int:
             want = json.dumps({"since": None, "by": "mirror"}) if b.get("butler") else None
             if bool((have or {}).get("butler")) != bool(want):
                 store.set_session_field(sid, "butler", want)
+                n += 1
+                have = store.get_session(sid)
+            if want and butler.heard_there(have, node, b.get("butler_said"), me):
                 n += 1
     if n:
         _changed()

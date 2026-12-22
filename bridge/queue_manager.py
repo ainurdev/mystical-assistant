@@ -101,7 +101,7 @@ class PreviewQueue:
         # run_fn(item) -> job_id | None  (None means the session was busy).
         self._run_fn = run_fn
         self._interrupt_fn = interrupt_fn      # interrupt_fn(job_id) -> None
-        self._steer_fn = steer_fn              # steer_fn(sid, text, images) -> took it
+        self._steer_fn = steer_fn              # steer_fn(sid, text, images[, sent_by]) -> took it
         self._prefer_steer_fn = prefer_steer_fn  # prefer_steer_fn(sid) -> steer your message in, don't queue it
         self._publish_fn = publish_fn          # publish_fn(sid, snapshot) -> None
         # idle_job_fn(sid) -> job id | None: the session's turn that answered while
@@ -175,6 +175,11 @@ class PreviewQueue:
         nxt.job_id = job_id
         nxt.started = time.time()
 
+    def _steer_item(self, sid: str, it: QueueItem) -> bool:
+        """steer_fn for a queued item, naming its sender when you didn't type it."""
+        who = {"sent_by": it.sent_by} if it.sent_by else {}
+        return self._steer_fn(sid, it.prompt, it.images, **who)
+
     def _follow_up(self, sid: str, nxt: QueueItem, running: list) -> None:
         """Send `nxt` into the session's answered turn whose child lives on
         (runner.answered_job): a Helper or background command keeps the child and
@@ -189,7 +194,7 @@ class PreviewQueue:
             jid = self._idle_job_fn(sid)
             if not jid or any(it.job_id != jid for it in running):
                 return
-            if not self._steer_fn(sid, nxt.prompt, nxt.images):
+            if not self._steer_item(sid, nxt):
                 return
         except Exception:  # noqa: BLE001 — it stays queued, as for a busy session
             return
@@ -216,7 +221,7 @@ class PreviewQueue:
                 # A Butler is always reachable: your message folds into its running turn
                 # rather than waiting for it to end. Nothing took it: it stays queued.
                 try:
-                    took = self._steer_fn(sid, item.prompt, item.images)
+                    took = self._steer_item(sid, item)
                 except Exception:  # noqa: BLE001 — a failed steer just leaves it queued
                     took = False
                 if took:
@@ -369,7 +374,7 @@ class PreviewQueue:
                 return False, "gone"
             if it.ref:              # a batch's turn is its own step, as in move
                 return False, "batch"
-            if self._steer_fn is not None and self._steer_fn(sid, it.prompt, it.images):
+            if self._steer_fn is not None and self._steer_item(sid, it):
                 b["items"].remove(it)
                 self._touch(sid, b)
                 return True, "steered"
@@ -568,9 +573,9 @@ def _default_prefer_steer(sid: str) -> bool:
     return butler.is_butler_id(sid) and runner.live_job(sid) is not None
 
 
-def _default_steer(sid: str, text: str, images: list) -> bool:
+def _default_steer(sid: str, text: str, images: list, sent_by: "str | None" = None) -> bool:
     from bridge import runner
-    return runner.steer(sid, text, list(images or []))
+    return runner.steer(sid, text, list(images or []), sent_by=sent_by)
 
 
 def _default_idle_job(sid: str):

@@ -726,6 +726,8 @@ class Handler(BaseHTTPRequestHandler):
         if job is None:
             runner._cleanup_uploads(job_id)
             return self._json({"error": "busy"}, 409)
+        from bridge import butler
+        butler.user_spoke(job.store_session_id, prompt or "(pictures)")
         # The picks this prompt was sent with are the session's now, on every
         # surface. After the start, so the row is the one the run resolved for
         # this chat (a fresh session is created by this very call) — through
@@ -919,6 +921,9 @@ class Handler(BaseHTTPRequestHandler):
         ok = job.respond(request_id, behavior=behavior, answers=body.get("answers"), message=note or None)
         if not ok:
             return self._json({"error": "no such pending request"}, 409)
+        from bridge import butler
+        if words := butler.typed(body.get("answers"), note):
+            butler.user_spoke(job.store_session_id, words)
         try:
             cursor = int(body.get("cursor") or 0)
         except (ValueError, TypeError):
@@ -1068,6 +1073,8 @@ class Handler(BaseHTTPRequestHandler):
                 width=0, sel=[], surface="miniapp", chat_id=chat_id,
                 project=project if browser.within_base(project) else None,
                 run_job_id=run_job_id, sent_by="miniapp")
+            from bridge import butler
+            butler.user_spoke(sid, prompt)
         elif op in ("pause", "resume", "clear_done"):
             getattr(queue_manager, op)(sid)
         elif op in ("remove", "bump", "cancel", "retry"):
