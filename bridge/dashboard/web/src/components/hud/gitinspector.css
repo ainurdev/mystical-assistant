@@ -7,7 +7,7 @@
 .gi-read, .gi-row em { font-size: var(--t11, 11px); font-weight: 500; color: var(--txm); }
 .gi-scope { margin: 0 8px; padding: 8px 10px 10px; background: color-mix(in srgb, var(--acc) 6%, transparent);
   border: 1px solid color-mix(in srgb, var(--acc) 24%, transparent); border-radius: var(--prad, 9px); }
-.gi-scope > div, .gi-scope button, .gi-row, .gi-diff header, .gi summary, .gi-shared {
+.gi-scope > div, .gi-scope button, .gi-row, .gi summary, .gi-shared {
   display: flex; align-items: center; gap: 7px; min-width: 0; }
 .gi-scope > div { color: var(--acc); }
 .gi-scope > div button { margin-left: auto; padding: 3px 6px; border-radius: var(--r, 5px);
@@ -18,10 +18,10 @@
   border-radius: var(--r, 5px); border: 1px solid var(--border); padding: 6px 8px; margin-top: 8px; }
 .gi .gi-select { font-family: var(--mono); text-align: left; }
 .gi .gi-select:hover, .gi .gi-select[aria-expanded=true] { border-color: var(--acc); }
-.gi-select span, .gi-row span, .gi-diff header span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.gi small, .gi-diff small { display: block; color: var(--txm); font-size: var(--t11, 11px); margin-top: 3px; overflow-wrap: anywhere; }
+.gi-select span, .gi-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gi small { display: block; color: var(--txm); font-size: var(--t11, 11px); margin-top: 3px; overflow-wrap: anywhere; }
 .gi-body { overflow-y: auto; min-height: 0; padding: 6px 8px 20px; }
-.gi-body p, .gi-diff p { color: var(--txm); margin: 8px 6px; overflow-wrap: anywhere; }
+.gi-body p { color: var(--txm); margin: 8px 6px; overflow-wrap: anywhere; }
 .gi-body [role=alert] { color: var(--err); }
 .gi-body .gi-shared { color: var(--purple, var(--txh)); }
 .gi h4 { margin: 14px 6px 4px; font-size: var(--t10, 10px); color: var(--txm); letter-spacing: .09em; }
@@ -36,8 +36,12 @@
 .gi-file { font: 400 var(--t11, 11px)/1.5 var(--mono); }
 .gi-file b, .gi-file i { font-weight: 500; font-style: normal; color: var(--ok); }
 .gi-file i { color: var(--err); }
-.gi-diff[open] { display: flex; flex-direction: column; margin: auto; width: min(94vw, 1024px); max-height: 85vh;
-  background: var(--panel); color: var(--txh); border: 1px solid var(--border); border-radius: var(--prad, 10px); }
-.gi-diff::backdrop { background: rgb(0 0 0 / 48%); }
-.gi-diff header { padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: var(--t13, 13px); }
-.gi-diff .mscroll { overflow: auto; padding-bottom: 8px; }
+
+.gi-pane { display: flex; flex-direction: column; min-width: 0; }
+.gi-pane > p, .gi-pane > .mscroll { flex: 1; min-height: 0; overflow: auto; }
+.gi-pane > p { padding: 12px; color: var(--txm); }
+.gi-pane > footer { display: flex; align-items: center; gap: 9px; height: 25px; padding-right: 6px;
+  background: color-mix(in srgb, var(--acc) 4%, transparent); border-top: 1px solid var(--border);
+  color: var(--txm); font: var(--t10, 11px) var(--mono); white-space: nowrap; }
+.gi-pane > footer b { background: var(--acc); color: var(--acc-on); padding: 0 9px; line-height: 24px; text-transform: uppercase; }
+.gi-pane > footer span { flex: 1; overflow: hidden; text-overflow: ellipsis; }

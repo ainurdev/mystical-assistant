@@ -246,7 +246,9 @@ export const code = {
   taskGit: read<TaskCheckouts, { session: string; visible?: string }>("/local/git/tasks", { ms: 15000 }),
   inspect: read<Inspection, InspectParams>("/local/git/inspect"),
   inspectCommit: read<{ files: import("../api.ts").CompareFile[] }, InspectParams & { sha: string }>("/local/git/inspect"),
-  inspectDiff: read<{ diff: string }, InspectParams & { path: string; sha?: string }>("/local/git/inspect"),
+  // Older nodes and combined merge diffs return a patch instead of two file versions.
+  inspectDiff: read<{ before: string; after: string } | { diff: string },
+    InspectParams & { path: string; sha?: string; pane: 1 }>("/local/git/inspect"),
   receipt: read<{ receipt: Receipt | null }, InspectParams & { receipt: 1 }>("/local/git/inspect"),
   git: read<GitStatus, Tree>("/local/git", { ms: 10000 }),
   gitAll: read<{ repos: Record<string, GitBadge> }>("/local/git/all", { ms: 10000 }),

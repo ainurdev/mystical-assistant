@@ -27,6 +27,7 @@ import { chatViews, listViews } from "../../lib/readapi";
 import { DocTab, type DocSend } from "../DocsPanel";
 import { DesignPane } from "../DesignPane";
 import { DataView } from "../DataView";
+import { InspectionPane } from "./InspectionPane";
 import { CommitTab } from "./CommitTab";
 import { AgentRunPane } from "../AgentRun";
 import { AutoTab } from "../AutoTab";
@@ -164,6 +165,8 @@ export function ItemPanes({ ids, active, jumps, hud, editedIn, onOpenFile, onAsk
             {it.kind === "file" ? (
               <FilePane id={id} project={it.project} branch={it.branch} path={it.path} jump={jumps[id]} edited={editedIn(it.project)}
                 onOpenOther={(p, line) => onOpenFile(it.project, it.branch, p, line)} onAsk={onAsk} />
+            ) : it.kind === "inspect" ? (
+              <InspectionPane file={it} visible={place ? !!at : id === active} />
             ) : it.kind === "doc" ? (
               <DocTab session={it.session} docKey={it.key} onSend={sendDocFor?.(it.session)} />
             ) : it.kind === "commit" ? (

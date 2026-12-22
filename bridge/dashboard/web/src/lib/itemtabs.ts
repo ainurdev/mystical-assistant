@@ -15,6 +15,12 @@
  * for itemtabs.check.ts. */
 
 export type FileItem = { kind: "file"; project: string; branch?: string; path: string };
+/** An inspected file belongs to the checkout or ref that was on screen when opened.
+ *  Never resolve it as an editable file in the current session's project. */
+export type InspectItem = { kind: "inspect"; session: string; task?: string; path: string; sha?: string } & (
+  | { tree: string; expected: string; ref?: never }
+  | { ref: string; tree?: never; expected?: never }
+);
 export type DocItem = { kind: "doc"; session: string; key: string; name?: string };
 /** A commit from GIT's lists or graph, read in its own worktree (branch). */
 export type CommitItem = { kind: "commit"; project: string; branch?: string; sha: string };
@@ -35,16 +41,17 @@ export type AgentItem = { kind: "agent"; session: string; agent: string };
 export type CouncilItem = { kind: "council"; session: string };
 /** An automation (bridge/automations.py) in its editor, or "new" for the New tab (lib/autos keeps their drafts). */
 export type AutoItem = { kind: "auto"; id: string };
-export type Item = FileItem | DocItem | CommitItem | DesignItem | ViewItem | ImageItem | TermItem | AgentItem | CouncilItem | AutoItem;
+export type Item = FileItem | InspectItem | DocItem | CommitItem | DesignItem | ViewItem | ImageItem | TermItem | AgentItem | CouncilItem | AutoItem;
 export type ItemKind = Item["kind"];
 
 // bridge/tabs.py ITEM_PREFIXES knows these too: a tab under any other prefix is pruned as a missing session.
-const PREFIX = { file: "file:", doc: "doc:", commit: "commit:", design: "design:", view: "view:", image: "image:", term: "term:", agent: "agent:", council: "council:", auto: "auto:" } as const;
+const PREFIX = { file: "file:", inspect: "inspect:", doc: "doc:", commit: "commit:", design: "design:", view: "view:", image: "image:", term: "term:", agent: "agent:", council: "council:", auto: "auto:" } as const;
 const KINDS = Object.keys(PREFIX) as ItemKind[];
 
 const parts = (it: Item): string[] => {
   switch (it.kind) {
     case "file": return [it.project, it.branch ?? "", it.path];
+    case "inspect": return [it.session, it.task ?? "", it.path, it.tree ?? "", it.expected ?? "", it.ref ?? "", it.sha ?? ""];
     case "doc": return [it.session, it.key];
     case "commit": return [it.project, it.branch ?? "", it.sha];
     case "design": return [it.session, it.board];
@@ -73,6 +80,13 @@ export function itemOf(id: string): Item | null {
   const [x, y, z] = a as string[];
   switch (kind) {
     case "file": return x !== undefined && z ? { kind, project: x, branch: y || undefined, path: z } : null;
+    case "inspect": {
+      const [session, task, path, tree, expected, ref, sha] = a as string[];
+      if (a.length !== 7 || !session || !path || (sha && !/^[0-9a-f]{7,40}$/.test(sha))) return null;
+      const file = { kind, session, task: task || undefined, path, sha: sha || undefined } as const;
+      if (tree && expected && !ref) return { ...file, tree, expected };
+      return !tree && !expected && /^refs\/(heads|remotes)\/.+/.test(ref) ? { ...file, ref } : null;
+    }
     case "doc": return x !== undefined && y ? { kind, session: x, key: y } : null;
     case "commit": return x !== undefined && z && /^[0-9a-f]{7,40}$/.test(z) ? { kind, project: x, branch: y || undefined, sha: z } : null;
     case "design": return x && y ? { kind, session: x, board: y } : null;
@@ -94,9 +108,13 @@ export const openItemTab = (item: Item, label?: string) =>
   window.dispatchEvent(new CustomEvent<OpenItem>(OPEN_ITEM, { detail: { item, label } }));
 
 /** What a file tab says: its name, then its folder (or the project when it sits at the top). */
-export function fileLabel(it: FileItem): { name: string; sub: string } {
+export function fileLabel(it: FileItem | InspectItem): { name: string; sub: string } {
   const i = it.path.lastIndexOf("/");
   const name = i < 0 ? it.path : it.path.slice(i + 1);
+  if (it.kind === "inspect") {
+    const branch = it.ref !== undefined ? it.ref.replace(/^refs\/(heads|remotes)\//, "") : it.expected;
+    return { name, sub: it.sha ? `${branch} · ${it.sha}` : branch };
+  }
   const folder = i < 0 ? "" : it.path.slice(0, i);
   const proj = it.project.replace(/^\/+/, "").split("/").pop() || it.project;
   return { name, sub: folder ? `${folder} · ${proj}` : proj };

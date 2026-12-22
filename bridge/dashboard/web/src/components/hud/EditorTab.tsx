@@ -363,6 +363,89 @@ const crtTheme = EditorView.theme({
 
 const NO_GIT_FILES: GitFile[] = [];
 
+function useEditorCursor() {
+  const [curStore] = useState(() => makeStore(CUR0));
+  const lastDoc = useRef<EditorState["doc"] | null>(null);
+
+  // Where the cursor is → the status bar, the breadcrumbs and OUTLINE (Cur).
+  function publish(st: EditorState | null) {
+    if (!st) { curStore.set(CUR0); return; }
+    const head = st.selection.main.head, ln = st.doc.lineAt(head);
+    const syms = symbolsIn(st, 100);
+    const chain = syms.filter((x) => x.from <= head && head <= x.to);
+    const w = st.selection.main.empty ? st.wordAt(head) : null;
+    const word = w && w.to - w.from > 1 && IDENT.test(st.sliceDoc(w.from, w.to)) ? st.sliceDoc(w.from, w.to) : "";
+    const prev = curStore.get();
+    let uses = 0;
+    if (word && word === prev.word && st.doc === lastDoc.current) uses = prev.uses;
+    else if (word && st.doc.length < 2_000_000) uses = st.doc.toString().match(new RegExp(`(?<![\\w$])${word.replace(/\$/g, "\\$")}(?![\\w$])`, "g"))?.length ?? 0;
+    lastDoc.current = st.doc;
+    const ch = getChunks(st)?.chunks;
+    const chunk = ch && ch.length ? { i: Math.max(1, ch.filter((c) => c.fromB <= head).length), n: ch.length } : null;
+    if (prev.line === ln.number && prev.col === head - ln.from + 1 && prev.syms === syms && prev.word === word && prev.uses === uses
+        && prev.chain.length === chain.length && prev.chain.every((c, i) => c === chain[i]) && prev.chunk?.i === chunk?.i && prev.chunk?.n === chunk?.n) return;
+    curStore.set({ line: ln.number, col: head - ln.from + 1, syms, chain, word, uses, chunk });
+  }
+
+  return { curStore, publish };
+}
+
+/** The same changes view for a pair of snapshots. It has no project, editor
+ *  registry entry, write commands or fallback to the current session's files. */
+export function ReadOnlyDiff({ path, before, after }: { path: string; before: string; after: string }) {
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const { curStore, publish } = useEditorCursor();
+  const [mode, setMode] = useState<"inline" | "gutter">("inline");
+
+  useEffect(() => {
+    const prefs = loadPrefs();
+    const editor = new EditorView({
+      parent: host.current!,
+      doc: after,
+      extensions: [
+        EditorState.readOnly.of(true), EditorView.editable.of(false),
+        EditorView.contentAttributes.of({ tabindex: "0", "aria-label": path + " · Read-only" }),
+        keymap.of([{ key: "Alt-F5", run: goToNextChunk }, { key: "Shift-Alt-F5", run: goToPreviousChunk }]),
+        syntaxHighlighting(crtHighlight), basicSetup, crtTheme,
+        wrapExt(prefs.wordWrap), fontExt(prefs.fontSize), langComp.of([]),
+        overviewRuler(), diffComp.of([]),
+        EditorView.updateListener.of((u) => {
+          if (u.selectionSet || u.transactions.some((tr) => tr.reconfigured)) publish(u.state);
+        }),
+      ],
+    });
+    view.current = editor;
+    void langFor(path)?.load().then((support) => {
+      if (view.current === editor) editor.dispatch({ effects: langComp.reconfigure(support) });
+    }).catch(() => { /* Keep the diff readable as plain text. */ });
+    return () => { view.current = null; editor.destroy(); };
+  }, [path, after]);
+
+  useEffect(() => {
+    const editor = view.current!;
+    editor.dispatch({ effects: diffComp.reconfigure(diffExt(before, mode)) });
+  }, [path, before, after, mode]);
+  useEffect(() => { firstChange(view.current!); }, [path, before, after]);
+
+  return <>
+    <Crumbs store={curStore} path={path}
+      onLine={(n) => gotoLine(view.current!, n)}
+      diff={{ mode, set: setMode, step: (dir) => stepChangeIn(view.current!, dir) }} />
+    <div className="mscroll" style={{ flex: 1, minHeight: 0, overflow: "hidden" }} ref={host} />
+  </>;
+}
+
+function firstChange(v: EditorView) {
+  const c = getChunks(v.state)?.chunks[0];
+  if (c) v.dispatch({ selection: { anchor: c.fromB }, effects: EditorView.scrollIntoView(c.fromB, { y: "center" }) });
+}
+
+function stepChangeIn(v: EditorView, dir: 1 | -1) {
+  (dir > 0 ? goToNextChunk : goToPreviousChunk)(v);
+  v.focus();
+}
+
 export function EditorTab({ project, branch, initialFile, initialLine, initialMode, bus, edited, onAsk, onOpenGit, onFile, mapView, drawer, onToggleTerm, single, onOpenOther }: Props) {
   const [hov, setHov] = useState("");
   const hp = (k: string) => ({ onMouseEnter: () => setHov(k), onMouseLeave: () => setHov("") });
@@ -418,8 +501,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
   const [diffs, setDiffs] = useState<Record<string, "inline" | "gutter">>(
     initialMode === "changes" && initialFile ? { [initialFile]: "inline" } : {});
   const firstChunk = useRef(initialMode === "changes" ? initialFile ?? "" : "");   // land on its first change once the diff is on
-  const [curStore] = useState(() => makeStore(CUR0));
-  const lastDoc = useRef<EditorState["doc"] | null>(null);
+  const { curStore, publish } = useEditorCursor();
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -435,26 +517,6 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
   const jumpRef = useRef(0);                      // line to scroll to once the buffer mounts
   const rowRef = useRef<HTMLButtonElement | null>(null); // the open file's tree row
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {}); // latest key handler (see CMDS)
-
-  // Where the cursor is → the status bar, the breadcrumbs and OUTLINE (Cur).
-  function publish(st: EditorState | null) {
-    if (!st) { curStore.set(CUR0); return; }
-    const head = st.selection.main.head, ln = st.doc.lineAt(head);
-    const syms = symbolsIn(st, 100);
-    const chain = syms.filter((x) => x.from <= head && head <= x.to);
-    const w = st.selection.main.empty ? st.wordAt(head) : null;
-    const word = w && w.to - w.from > 1 && IDENT.test(st.sliceDoc(w.from, w.to)) ? st.sliceDoc(w.from, w.to) : "";
-    const prev = curStore.get();
-    let uses = 0;
-    if (word && word === prev.word && st.doc === lastDoc.current) uses = prev.uses;
-    else if (word && st.doc.length < 2_000_000) uses = st.doc.toString().match(new RegExp(`(?<![\\w$])${word.replace(/\$/g, "\\$")}(?![\\w$])`, "g"))?.length ?? 0;
-    lastDoc.current = st.doc;
-    const ch = getChunks(st)?.chunks;
-    const chunk = ch && ch.length ? { i: Math.max(1, ch.filter((c) => c.fromB <= head).length), n: ch.length } : null;
-    if (prev.line === ln.number && prev.col === head - ln.from + 1 && prev.syms === syms && prev.word === word && prev.uses === uses
-        && prev.chain.length === chain.length && prev.chain.every((c, i) => c === chain[i]) && prev.chunk?.i === chunk?.i && prev.chunk?.n === chunk?.n) return;
-    curStore.set({ line: ln.number, col: head - ln.from + 1, syms, chain, word, uses, chunk });
-  }
 
   function flash(m: string) {
     setNote(m);
@@ -938,16 +1000,12 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
     v.dispatch({ effects: diffComp.reconfigure(diffExt(head, diffMode)) });
     if (head != null && diffMode && firstChunk.current === open) {
       firstChunk.current = "";
-      const c = getChunks(v.state)?.chunks[0];
-      if (c) v.dispatch({ selection: { anchor: c.fromB }, effects: EditorView.scrollIntoView(c.fromB, { y: "center" }) });
+      firstChange(v);
     }
   }, [open, head, diffMode, editable, meta]);
 
   function stepChange(dir: 1 | -1) {
-    const v = viewRef.current;
-    if (!v) return;
-    (dir > 0 ? goToNextChunk : goToPreviousChunk)(v);
-    v.focus();
+    if (viewRef.current) stepChangeIn(viewRef.current, dir);
   }
   function openChanged(path: string) {
     const v = viewRef.current;
@@ -1703,7 +1761,7 @@ const MONO = "'JetBrains Mono',monospace";
 /** ‹ › history, then path › file › the definitions the cursor is in (click one
  *  to go to its first line). With the diff on: INLINE | GUTTER and ‹ n/m ›. */
 function Crumbs({ store, path, canBack, canFwd, onBack, onFwd, onLine, diff }: {
-  store: CurStore; path: string; canBack: boolean; canFwd: boolean; onBack: () => void; onFwd: () => void;
+  store: CurStore; path: string; canBack?: boolean; canFwd?: boolean; onBack?: () => void; onFwd?: () => void;
   onLine: (n: number) => void;
   diff?: { mode: "inline" | "gutter"; set: (m: "inline" | "gutter") => void; step: (d: 1 | -1) => void };
 }) {
@@ -1722,22 +1780,23 @@ function Crumbs({ store, path, canBack, canFwd, onBack, onFwd, onLine, diff }: {
   );
   return (
     <div style={{ flex: "none", height: 27, display: "flex", alignItems: "center", gap: 5, padding: "0 10px 0 6px", borderBottom: "1px solid color-mix(in srgb, var(--acc) 10%, transparent)", fontFamily: MONO, fontSize: "var(--t10)", color: "var(--txl)", whiteSpace: "nowrap", overflow: "hidden" }}>
-      {nav(canBack, `back · ${IS_MAC ? "Ctrl -" : "Ctrl-Alt -"}`, onBack, ChevronLeft)}
-      {nav(canFwd, "forward · Ctrl-Shift -", onFwd, ChevronRight)}
+      {onBack && nav(!!canBack, `back · ${IS_MAC ? "Ctrl -" : "Ctrl-Alt -"}`, onBack, ChevronLeft)}
+      {onFwd && nav(!!canFwd, "forward · Ctrl-Shift -", onFwd, ChevronRight)}
       <span style={{ width: 4, flex: "none" }} />
-      {shown.map((d, i) => <Fragment key={i}><span style={{ flex: "none" }}>{d}</span>{sep}</Fragment>)}
-      <span style={{ display: "flex", alignItems: "center", gap: 5, color: "var(--txh)", flex: "none" }}><FileIcon name={file} size={13} />{file}</span>
-      {cur.chain.map((x, i) => {
-        const [g, c] = kindOf(x.kind);
-        return (
-          <Fragment key={x.from}>{sep}
-            <button onClick={() => onLine(x.line)} title={`${x.kind} · line ${x.line}`} className="trow"
-              style={{ appearance: "none", border: 0, background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", gap: 4, padding: "0 2px", color: i === cur.chain.length - 1 ? "var(--txb)" : "var(--txm)", fontFamily: "inherit", fontSize: "inherit", flex: "none" }}>
-              <span style={{ color: c, fontStyle: g === "ƒ" ? "italic" : "normal" }}>{g}</span>{x.name}</button>
-          </Fragment>
-        );
-      })}
-      <span style={{ flex: 1 }} />
+      <span title={path} style={{ display: "flex", alignItems: "center", gap: 5, flex: 1, minWidth: 0, overflow: "hidden" }}>
+        {shown.map((d, i) => <Fragment key={i}><span style={{ flex: "none" }}>{d}</span>{sep}</Fragment>)}
+        <span style={{ display: "flex", alignItems: "center", gap: 5, color: "var(--txh)", flex: "none" }}><FileIcon name={file} size={13} />{file}</span>
+        {cur.chain.map((x, i) => {
+          const [g, c] = kindOf(x.kind);
+          return (
+            <Fragment key={x.from}>{sep}
+              <button onClick={() => onLine(x.line)} title={`${x.kind} · line ${x.line}`} className="trow"
+                style={{ appearance: "none", border: 0, background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", gap: 4, padding: "0 2px", color: i === cur.chain.length - 1 ? "var(--txb)" : "var(--txm)", fontFamily: "inherit", fontSize: "inherit", flex: "none" }}>
+                <span style={{ color: c, fontStyle: g === "ƒ" ? "italic" : "normal" }}>{g}</span>{x.name}</button>
+            </Fragment>
+          );
+        })}
+      </span>
       {diff && <>
         <span style={{ display: "flex", border: "1px solid color-mix(in srgb, var(--acc) 22%, transparent)", overflow: "hidden", flex: "none" }}>{seg("inline")}{seg("gutter")}</span>
         {cur.chunk && <span style={{ display: "flex", alignItems: "center", gap: 2, marginLeft: 6, color: "var(--txm)", flex: "none" }}>

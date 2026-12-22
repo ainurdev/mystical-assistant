@@ -223,3 +223,54 @@ def test_a_local_commit_on_the_default_branch_without_an_upstream(world):
     view = request(w.s)[1]
     assert not view["upstream"] and not view["base"] and view["local"] == 1
     assert [c["subject"] for c in view["commits"]] == ["Not on the remote"]
+
+
+def test_split_reads_the_right_pair_for_a_worktree_branch_and_commit(world):
+    w = world
+    path = Path(w.shop) / "same.txt"
+    path.write_text("common\n")
+    git(w.shop, "add", path.name)
+    git(w.shop, "commit", "-qm", "Common base")
+    tree = worktree(w)
+    task(w, 1, tree)
+    source = dict(task=tid(w), tree="/billing", expected="feat/billing", path=path.name, pane="1")
+    (tree / path.name).write_text("first\n")
+    git(tree, "commit", "-qam", "First")
+    (tree / path.name).write_text("second\n")
+    git(tree, "commit", "-qam", "Second")
+    sha = git(tree, "rev-parse", "--short", "HEAD")
+    git(tree, "branch", "review")
+    (tree / path.name).write_text("working\n")
+    path.write_text("new main\n")
+    git(w.shop, "commit", "-qam", "Move main")
+    path.write_text("uncommitted on main\n")
+    assert request(w.s, **source) == (200, {"before": "second\n", "after": "working\n"})
+    assert request(w.s, **source, sha=sha) == (200, {"before": "first\n", "after": "second\n"})
+    assert request(w.s, ref="refs/heads/review", path=path.name, pane="1") == (
+        200, {"before": "common\n", "after": "second\n"})
+    assert request(w.s, ref="refs/heads/review", path=path.name, pane="1", sha=sha) == (
+        200, {"before": "first\n", "after": "second\n"})
+    assert path.read_text() == "uncommitted on main\n"
+    assert git(w.shop, "branch", "--show-current") == "main"
+    git(tree, "branch", "-m", "renamed")
+    assert request(w.s, **source)[0] == 409
+
+
+def test_split_reads_additions_and_deletions_and_rejects_unsafe_paths(world):
+    w = world
+    file = Path(w.shop) / "read me.txt"
+    params = dict(path=file.name, pane="1")
+    file.write_text("new\n")
+    assert request(w.s, **params)[1] == {"before": "", "after": "new\n"}
+    git(w.shop, "add", file.name)
+    git(w.shop, "commit", "-qm", "Add file")
+    file.unlink()
+    assert request(w.s, **params)[1] == {"before": "new\n", "after": ""}
+    git(w.shop, "commit", "-qam", "Delete file")
+    sha = git(w.shop, "rev-parse", "--short", "HEAD")
+    assert request(w.s, **params, sha=sha)[1] == {"before": "new\n", "after": ""}
+    assert request(w.s, **params)[0] == 409
+    file.write_bytes(b"binary\x00data")
+    assert request(w.s, **params)[0] == 422
+    for path in ("../file", ".git/config"):
+        assert request(w.s, pane="1", path=path)[0] == 400

@@ -31,7 +31,19 @@ tabs = pinTab(tabs, f);
 eq(tabs.map((t) => t.session + (t.pinned ? "*" : "")), [f + "*", "a", "b"], "and pins like any tab");
 eq(closeTab(tabs, f).map((t) => t.session), ["a", "b"], "and closes like any tab");
 
+const work = { kind: "inspect", session: "s1", task: "t5", path: "src/a.ts", tree: "/work dir", expected: "feat/a" } as const;
+const compare = { kind: "inspect", session: "s1", path: work.path, ref: "refs/heads/feat/b" } as const;
+const commit = { kind: "inspect", session: "s1", path: work.path, sha: "abcde12", ref: "refs/heads/feat/b" } as const;
+ok(new Set([itemId(work), itemId({ ...work, tree: "/other" }), itemId({ ...work, task: "t6" }),
+  itemId(compare), itemId(commit), itemId({ ...file, path: work.path })]).size === 6,
+  "same path in different tasks, trees, refs, commits and the writable editor never aliases");
+eq(fileLabel(work), { name: "a.ts", sub: "feat/a" }, "the inspection tab names its branch");
+eq(fileLabel(commit), { name: "a.ts", sub: "feat/b · abcde12" }, "a commit tab says which version");
+eq(itemOf('inspect:["s1","","p","","","",""]'), null, "an inspection cannot fall back to the session checkout");
+eq(itemOf('inspect:["s1","","p","/tree","main","refs/heads/a",""]'), null, "one source at a time");
+eq(itemOf('inspect:["s1","","p","/tree","main","","--stat"]'), null, "invalid saved commit");
 const round: Item[] = [
+  work, compare, commit,
   { kind: "commit", project: "/p", branch: "dev", sha: "97e6f315abc" },
   { kind: "commit", project: "/p", sha: "97e6f315" },
   { kind: "design", session: "s1", board: "b-123" },

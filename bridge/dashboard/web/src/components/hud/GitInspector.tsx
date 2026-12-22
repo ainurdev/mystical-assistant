@@ -1,12 +1,12 @@
 /** The read-only side of the Git rail. Nothing here changes the chat's cwd,
  *  active branch, or default target for Git actions. */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, GitBranch, GitCommitHorizontal, Link2, Link2Off, RefreshCw, Users, X } from "lucide-react";
+import { ChevronDown, ChevronRight, GitBranch, GitCommitHorizontal, Link2, Link2Off, RefreshCw, Users } from "lucide-react";
 import type { CompareFile, GitFile, LedgerCommit } from "../../api";
 import { inspectionParams, parts, sharedBy, type Inspection, type InspectParams, type InspectTarget, type Part } from "../../lib/gitinspect";
 import { code, main } from "../../lib/queries";
-import { DiffText } from "./CommitTab";
+import { openItemTab } from "../../lib/itemtabs";
 import { TabKick } from "./TabKick";
 import "./gitinspector.css";
 
@@ -109,36 +109,19 @@ function Changes({ data: g, params, part, open }: {
   </>;
 }
 
-function Diff({ params, branch, path, sha, close }: {
-  params: InspectParams; branch: string; path: string; sha?: string; close: () => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const q = useQuery({ ...code.inspectDiff({ ...params, sha, path }), staleTime: 0 });
-  useEffect(() => {
-    const dlg = ref.current!;
-    dlg.showModal();
-    return () => dlg.close();
-  }, []);
-  return <dialog className="gi-diff" ref={ref} aria-label={`Changes to ${path}`} onCancel={close}>
-    <header>
-      <span><b>{path}</b><small>{branch} · {sha || (params.ref ? "Branch comparison" : "Uncommitted")} · Read-only</small></span>
-      <button type="button" className="gp-ib" onClick={close} aria-label="Close diff"><X size={16} /></button>
-    </header>
-    <div className="mscroll">
-      {q.isPending ? <p>Reading diff…</p> : q.isError ? <p>{q.error.message}</p> : <DiffText path={path} diff={q.data.diff} />}
-    </div>
-  </dialog>;
-}
-
 export function GitInspector({ target, butler, onInspect, onReattach }: {
   target: InspectTarget; butler: boolean; onInspect: Pick; onReattach: () => void;
 }) {
   const [picker, setPicker] = useState(!!target.picker);
   useEffect(() => { setPicker(!!target.picker); }, [target]);
-  const [diff, setDiff] = useState<{ path: string; sha?: string } | null>(null);
   const params = inspectionParams(target);
   const q = useQuery({ ...code.inspect(params), staleTime: 0, refetchInterval: 15000 });
   const g = q.isError ? undefined : q.data;
+  const open: FilePick = (path, sha) => {
+    if (!g) return;
+    const source = g.ref !== undefined ? { ref: g.ref } : { tree: g.tree, expected: g.branch };
+    openItemTab({ kind: "inspect", session: target.session, task: target.task, path, sha, ...source });
+  };
   const label = target.seq ? `Inspecting #${target.seq}` : target.ref ? "Inspecting branch" : "Inspecting worktree";
   return <div className="panel gp gi">
     <TabKick name="GIT" chip={<span className="gi-read">Read-only</span>} tools={
@@ -161,9 +144,8 @@ export function GitInspector({ target, butler, onInspect, onReattach }: {
       {q.isError && <p role="alert">{q.error.message}</p>}
       {picker ? <Picker data={g} target={target} butler={butler} onInspect={onInspect} /> : g && !q.isError && <>
         {target.shared && <p className="gi-shared"><Users size={15} />Shared by {sharedBy(target.shared)}. Changes cover this whole checkout.</p>}
-        <Changes data={g} params={params} part={target.part} open={(path, sha) => setDiff({ path, sha })} />
+        <Changes data={g} params={params} part={target.part} open={open} />
       </>}
     </div>
-    {diff && g && <Diff params={params} branch={g.branch} {...diff} close={() => setDiff(null)} />}
   </div>;
 }

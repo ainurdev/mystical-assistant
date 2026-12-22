@@ -191,6 +191,41 @@ def _choices(cwd):
     return trees, refs
 
 
+def _pane(cwd, path, base, tip=None):
+    """Both sides for the editor's inline diff. A missing side is an addition or
+    deletion. Only a working-tree comparison may read the file on disk."""
+    def read(rev):
+        if rev is None:
+            if not os.path.exists(os.path.join(cwd, path)):
+                return None
+            file = git.read_file(cwd, path)
+            if not file["ok"]:
+                raise ValueError("Couldn't read this file.")
+            if file["binary"] or file["too_large"]:
+                raise ValueError("Binary or too large to display.")
+            return file["content"]
+        if not rev:
+            return None
+        obj = f"{rev}:./{path}"
+        rc, size, _ = git._run(cwd, "cat-file", "-s", obj)
+        if rc:
+            return None
+        if int(size) > git._MAX_FILE:
+            raise ValueError("File too large to display.")
+        rc, text, _ = git._run(cwd, "cat-file", "blob", obj, errors="replace")
+        if rc or "\x00" in text:
+            raise ValueError("No text available for this file.")
+        return text
+
+    try:
+        before, after = read(base), read(tip)
+    except ValueError as e:
+        return {"error": str(e)}, 422
+    if before is None and after is None:
+        return {"error": "File unavailable in this comparison."}, 409
+    return {"before": before or "", "after": after or ""}, 200
+
+
 def _inspect(s, q):
     home = _checkout(s)
     if not home:
@@ -223,7 +258,16 @@ def _inspect(s, q):
         return {"error": "Invalid commit."}, 400
     if path and ("\x00" in path or git._mutable_path(cwd, path) != path):
         return {"error": "Invalid file."}, 400
+    pane = q.get("pane") == "1"
     if sha:
+        if path and pane:
+            rc, line, _ = git._run(cwd, "rev-list", "--parents", "-1", sha, "--")
+            parents = line.split()
+            if rc or not parents:
+                return {"error": "Commit unavailable."}, 409
+            # A merge's combined diff cannot be represented by one parent.
+            if len(parents) <= 2:
+                return _pane(cwd, path, parents[1] if len(parents) == 2 else "", parents[0])
         if path:
             return {"diff": git.show_file(cwd, sha, path)}, 200
         return git.commit_files(cwd, sha), 200
@@ -237,12 +281,16 @@ def _inspect(s, q):
         if path:
             if rc:
                 return {"error": "No common base."}, 409
+            if pane:
+                return _pane(home, path, fork.strip(), ref)
             return {"diff": git.diff_ref(home, fork.strip(), ref, path)}, 200
         changes = git.compare(home, base, ref) if not rc else {}
         return {**common, "branch": branch, "ref": ref, "base": base if not rc else "",
                 "comparison": changes.get("files", []), "count": changes.get("ahead"),
                 "recent": git._commits(home, f"{base}..{ref}" if not rc else ref, 50)}, 200
     if path:
+        if pane:
+            return _pane(cwd, path, "HEAD")
         return {"diff": git.diff(cwd, path)}, 200
     state = _state(cwd, detail=True)
     return {**common, **state}, 409 if state.get("error") else 200

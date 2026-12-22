@@ -1188,7 +1188,7 @@ export function App() {
     // TERMINALS) the same way in the terminals pane, along the bottom (lib/splits openDocked).
     // A design board joins the files pane too, as a tab beside the files (its header's Focus
     // gives it the whole window: the design view), and so does a sub-agent's run.
-    else if ((item.kind === "file" || item.kind === "term" || item.kind === "design" || item.kind === "agent") && host)
+    else if ((item.kind === "file" || item.kind === "inspect" || item.kind === "term" || item.kind === "design" || item.kind === "agent") && host)
       changeTabs((t) => setTree(t, host, (n) => openDocked(n, id, item.kind === "term" ? "terminals" : "files")));
     else changeTabs((t) => openShown(t, id, true, openTabId));
     if (jump?.line || jump?.mode) setPaneJumps((j) => ({ ...j, [id]: { ...jump, n: (j[id]?.n ?? 0) + 1 } }));
@@ -1289,8 +1289,10 @@ export function App() {
   const itemView = (id: string): ItemView | null => {
     const it = itemOf(id);
     if (!it) return null;
-    if (it.kind === "file") {
+    if (it.kind === "file" || it.kind === "inspect") {
       const l = fileLabel(it);
+      if (it.kind === "inspect") return { name: l.name, sub: l.sub, icon: <FileIcon name={l.name} size={16} />,
+        hint: [it.path, l.sub, it.tree, "Read-only"].filter(Boolean).join(" · ") };
       return { name: l.name, sub: l.sub, icon: <FileIcon name={l.name} size={16} />, hint: `${it.path}${it.branch ? ` · ⎇ ${it.branch}` : ""}` };
     }
     let names: Record<string, string> = {};
@@ -1455,7 +1457,12 @@ export function App() {
   /** What a pane's title bar says: an item as its tab would, a chat by its title and project. */
   const paneLabel = (id: string): PaneLabel => {
     const v = itemView(id);
-    if (v) return { name: v.name, icon: v.icon, hint: v.hint };
+    if (v) {
+      // The pane strip only has one line. Keep parallel inspections of the same file distinct.
+      const it = itemOf(id);
+      const source = it?.kind === "inspect" ? it.sha || v.sub.split("/").pop() : "";
+      return { name: source ? v.name + " · " + source : v.name, icon: v.icon, hint: v.hint };
+    }
     const b = briefOf(id);
     return { name: b?.title || "untitled session", icon: b ? <ProjectTile project={b.project} /> : null, hint: b ? `${b.title} · ${b.project}` : id };
   };

@@ -128,7 +128,8 @@ def test_a_save_drops_missing_other_chats_hidden_and_helper_sessions():
 def test_file_doc_and_split_tabs_are_kept_as_given():
     a, b = new(), new()
     f, d = 'file:["/tabs-test","main","src/app.py"]', 'doc:["s1","path:docs/adr/0001.md"]'
-    more = ['commit:["/tabs-test","","97e6f315"]', 'design:["s1","b1"]', 'view:["s1","v1"]', 'image:["/local/attachment?path=a.png",""]']
+    more = ['inspect:["s1","t1","a.py","/fix","fix/a","",""]',
+            'commit:["/tabs-test","","97e6f315"]', 'design:["s1","b1"]', 'view:["s1","v1"]', 'image:["/local/attachment?path=a.png",""]']
     strip = [tab(f, True), tab(a), tab(d), *map(tab, more)]
     got = dpost({"base": 0, "tabs": strip})
     assert got["code"] == 200 and got["obj"]["tabs"] == strip
@@ -136,6 +137,7 @@ def test_file_doc_and_split_tabs_are_kept_as_given():
     tree = {"t": "split", "dir": "row", "sizes": [0.5, 0.5],
             "kids": [{"t": "leaf", "id": a}, {"t": "split", "dir": "col", "sizes": [1, 0],
                                               "kids": [{"t": "leaf", "id": b}, {"t": "leaf", "id": 'file:["/p","","a.py"]', "folded": True}]}]}
+    tree["kids"][1]["kids"][1].update(tabs=['file:["/p","","a.py"]', more[0]], dock="files")
     got = dpost({"base": 1, "tabs": [{**tab(a), "split": tree}]})
     assert got["code"] == 200 and got["obj"]["tabs"][0]["split"] == tree
     assert dget()["obj"]["tabs"][0]["split"] == tree
