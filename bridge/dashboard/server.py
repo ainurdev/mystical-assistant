@@ -1108,6 +1108,13 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 n = 200
             return self._json({"lines": devserver.log_tail(n)})
+        if path in ("/local/git/tasks", "/local/git/inspect"):
+            from bridge import git_inspect
+            sid = (qs.get("session") or [""])[0]
+            s = store.get_session(sid)
+            if not s or s["chat_id"] != chat or not _via_owns(_via(self), sid):
+                return self._json({"error": "No such chat."}, 404)
+            return self._json(*git_inspect.get(s, path, {k: v[0] for k, v in qs.items() if v}, _via(self)))
         if path == "/local/git":
             cwd = _worktree_cwd(qs.get("project", [None])[0],
                                 (qs.get("branch", [""])[0] or "").strip())

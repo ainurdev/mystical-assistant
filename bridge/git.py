@@ -137,7 +137,7 @@ def _porcelain(cwd: str) -> str | None:
     # which has no line count and no diff — the CHANGES panel drew it as an
     # unreadable +0 -0 row. Listing the files inside costs a deeper walk on a
     # dirty tree; ignored directories are still pruned, so it's bounded.
-    rc, out, _ = _run(cwd, "-c", "core.quotePath=false",
+    rc, out, _ = _run(cwd, "--no-optional-locks", "-c", "core.quotePath=false",
                       "status", "--porcelain=v2", "--branch", "-uall")
     return out if rc == 0 else None
 
@@ -806,6 +806,8 @@ def merge_upstream(cwd: str, theirs: str = "@{u}") -> tuple[bool, str, list[str]
 
 
 def _commits(cwd: str, rng: str, limit: int, *more: str) -> list[dict]:
+    if limit == 0:  # counts only, e.g. Butler's Git badge per checkout
+        return []
     rc, out, _ = _run(cwd, "log", f"-{limit}", "--format=%h\t%ct\t%s", rng, *more)
     if rc != 0:
         return []

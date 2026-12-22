@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type R
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, ExternalLink, FileDiff, GitMerge,
+  ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, ExternalLink, FileDiff, GitBranch, GitMerge,
   GitPullRequest, Laptop, LoaderCircle, Minus, Plus, RefreshCw, RotateCcw, Send, Sparkles, SquareArrowOutUpRight, SquarePen, TriangleAlert, Undo2, X,
 } from "lucide-react";
 import { api, type CompareFile, type GitFile, type GitStatus, type LedgerCommit } from "../../api";
@@ -52,6 +52,7 @@ import { itemDrag } from "../../lib/itemdrag";
    the card says when its findings block the push (`reviewWarn`). */
 
 interface Props {
+  onInspect?: () => void;
   project: string | null;
   branch?: string;
   // App's status poll for this worktree; null until its first answer.
@@ -214,7 +215,7 @@ function ChangeList({ items, render }: { items: ChangeItem[]; render: (it: Chang
   );
 }
 
-export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpenFile, onReveal, onHandOff, onSend, review, reviewWarn }: Props) {
+export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChanged, onOpenFile, onReveal, onHandOff, onSend, review, reviewWarn }: Props) {
   const files = git?.files ?? [];
   // A file is staged when the index half of porcelain's pair moved, and
   // unstaged when the working-tree half did. An old backend sends neither, so
@@ -244,7 +245,7 @@ export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpen
   const branchName = git?.branch || branch || "";
   const ahead = git?.ahead ?? 0;
   const behind = git?.behind ?? 0;
-  const brRef = useGlide<HTMLSpanElement>("branch", "width", false, [branchName]);
+  const brRef = useGlide<HTMLButtonElement>("branch", "width", false, [branchName]);
 
   async function commit() {
     if (!project || !msg.trim()) return;
@@ -762,9 +763,13 @@ export function GitPanel({ project, branch, git, autoFetch, onGitChanged, onOpen
     <div className="panel gp" style={{ border: "1px solid color-mix(in srgb, var(--acc) 16%, transparent)", background: "color-mix(in srgb, var(--panel) 86%, transparent)", display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
       <TabKick name="GIT"
         chip={branchName && (
-          <span ref={brRef} className="gp-branch" title={branchName}><i>⎇</i><Roll slot="branch" v={branchName} /></span>
+          <button type="button" ref={brRef} className="gp-branch" title={onInspect ? branchName + " · Inspect worktrees and branches" : branchName}
+            disabled={!onInspect} onClick={onInspect} aria-label="Inspect worktrees and branches">
+            <i>⎇</i><Roll slot="branch" v={branchName} />{onInspect && <ChevronDown size={11} />}
+          </button>
         )}
         tools={<>
+          {onInspect && !branchName && <button type="button" className="gp-ib" title="Inspect worktrees and branches" aria-label="Inspect worktrees and branches" onClick={onInspect}><GitBranch size={14} /></button>}
           {ready && right && <span className="gt-when" title={when || undefined}>{right}</span>}
           <button className={`gp-ib${fetching ? " spin" : ""}`} disabled={busy || fetching}
             title={s.kind === "none" ? "refresh" : "fetch from origin, then re-read"} onClick={() => void fetchNow()}>

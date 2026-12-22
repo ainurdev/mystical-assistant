@@ -160,7 +160,7 @@ def facts(sid: str, wait: bool = True, live: "dict | None" = None) -> "dict | No
         return None
     last = store.last_turn(sid) or {}
     state = _state(sid, s.get("chat_id"), last, live)
-    cwd = s.get("cwd") or ""
+    cwd = s.get("work_cwd") or s.get("cwd") or ""
     out = {"session": sid, "title": s.get("title") or "", "project": s.get("project") or "", "state": state,
            "turn": last.get("status") or "", "cwd": cwd, "branch": "", "base": "", "ahead": None,
            "own_checkout": None, "pr": None, "asks": _asks.get(sid, "") if state == "needs" else "",

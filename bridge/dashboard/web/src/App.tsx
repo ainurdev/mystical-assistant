@@ -168,6 +168,8 @@ import { ProjectTile } from "./components/ui/ProjectTile";
 import { siblings, sourceOf } from "./lib/spinfamily";
 import type { Jump } from "./components/hud/ItemPanes";
 import { FileIcon } from "./lib/fileicon";
+import { GitInspector } from "./components/hud/GitInspector";
+import type { InspectTarget } from "./lib/gitinspect";
 import { GitPanel } from "./components/hud/GitPanel";
 import { CouncilPanel, councilRead } from "./components/hud/CouncilPanel";
 import { blockLine, hero as councilHero, railTile, tileKey } from "./lib/council";
@@ -3532,6 +3534,14 @@ export function App() {
   }, [sessionProject, routeCwd, loadingSession, turns]);
   // This machine's git reads a chat on a node at the wrong checkout: its main checkout there.
   const sessionBranch = remoteAt ? undefined : selected?.branch;
+  // Inspection only replaces the Git pane. FILES, terminals and the running chat stay put.
+  const [viewGit, setViewGit] = useState<InspectTarget | null>(null);
+  const inspection = viewGit?.session === sessionId ? viewGit : null;
+  useEffect(() => { setViewGit(null); }, [sessionId]);
+  const inspectGit = (target: InspectTarget) => {
+    setViewGit(target);
+    patchSettings({ rightTab: "git", rightOpen: true });
+  };
   // What the session wrote, for FILES' ✦ marks, relative to the tree FILES shows:
   // the worktree its shell moved into, else its run dir.
   const filesEdits = useMemo(() => sessionEdits(turns, selected?.work_cwd || selected?.cwd),
@@ -3863,14 +3873,17 @@ export function App() {
       // GIT wears the review's tone (lib/council railTile, COUNCIL's tile until 2026-12-11): ok when
       // it passed, ask when it stopped on you, the accent while a run goes; its badge when git has none.
       id: "git", short: "GIT", label: "Git", group: "session",
-      hint: [dirtyFiles ? `${dirtyFiles} changed` : "", gitSync ?? "", treeFetch?.busy ? "checking origin" : "",
+      hint: inspection ? "Inspecting · read-only" : [dirtyFiles ? `${dirtyFiles} changed` : "", gitSync ?? "", treeFetch?.busy ? "checking origin" : "",
         council && council.status !== "idle" ? `review ${councilHero(council).pill.toLowerCase()}` : ""]
         .filter(Boolean).join(" · ") || undefined,
       icon: <GitBranch {...RAIL} />, ownScroll: true, scope: "worktree",
-      badge: (dirtyFiles ? dirtyFiles > 9 ? railCount(dirtyFiles) : `${dirtyFiles} EDITS` : gitSync) || councilTile.badge,
+      badge: inspection ? "VIEW" : (dirtyFiles ? dirtyFiles > 9 ? railCount(dirtyFiles) : `${dirtyFiles} EDITS` : gitSync) || councilTile.badge,
       tone: councilTile.tone, busy: !!treeFetch?.busy || councilTile.busy,
-      render: () => (
-        <GitPanel
+      render: () => inspection ? (
+        <GitInspector key={JSON.stringify(inspection)} target={inspection} onInspect={inspectGit}
+          butler={!!selected?.butler} onReattach={() => setViewGit(null)} />
+      ) : (
+        <GitPanel onInspect={sessionId ? () => inspectGit({ session: sessionId, picker: true }) : undefined}
           project={sessionProject} branch={sessionBranch} git={sessionGit} autoFetch={treeFetch}
           onGitChanged={() => setGitNonce((n) => n + 1)}
           onOpenFile={openFileFromPanel}
@@ -4892,7 +4905,7 @@ export function App() {
                     ) : (
                     <>
                     {/* A Butler chat's board: its tasks, their steps and the cards they wait on (components/ButlerBoard). */}
-                    {multiOn && sessionId && selected?.butler && <ButlerBoard key={`butler:${sessionId}`} session={sessionId} />}
+                    {multiOn && sessionId && selected?.butler && <ButlerBoard onInspect={inspectGit} key={`butler:${sessionId}`} session={sessionId} />}
                     {sessionId && <TicketMapCard key={sessionId} sessionId={selected?.ticket_of ?? sessionId} except={selected?.ticket_of ? sessionId : undefined} status={statusMap} onOpenSession={(id) => openSession(id)} />}
                     {/* A chat whose work is on another machine: that work, brought here to try (bridge/node_sync.py). */}
                     {selected?.node && selected.node_project && (

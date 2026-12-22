@@ -38,7 +38,7 @@ console.assert(main.tabs().refetchInterval === 3000 && main.tabs().refetchInterv
 eq(changedBy("/local/run/j1/interrupt"), LISTS, "a stop");
 eq(changedBy("/local/run"), LISTS, "a send");
 eq(changedBy("/local/channel/send"), ["/local/channel", "/local/tree"], "a helper message changes its channel and the tree");
-eq(changedBy("/local/git/fetch?x=1"), ["/local/git", "/local/git/all", "/local/git/branchstatus", "/local/git/branches",
+eq(changedBy("/local/git/fetch?x=1"), ["/local/git/tasks", "/local/git/inspect", "/local/git", "/local/git/all", "/local/git/branchstatus", "/local/git/branches",
   "/local/git/ledger", "/local/git/incoming", "/local/git/log", "/local/git/worktrees"], "a fetch, query ignored");
 eq(changedBy("/local/restart"), [], "nothing listed, nothing invalidated");
 // Settings: a switch shows at once wherever it's read (the prompt box, the rail, the sidebar).

@@ -30,6 +30,7 @@ import type {
   RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, ButlerBoard, ButlerPin, RetroView, StartupState, TelegramHold,
   StorageScan, TermList, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
 } from "../api.ts";
+import type { InspectParams, Inspection, Receipt, TaskCheckouts } from "./gitinspect.ts";
 import type { AgentDetail, Team } from "./agentteam.ts";
 import type { BranchPr, BranchStatus } from "./branchrows.ts";
 import type { Flow, FlowSet, PastFlow } from "./flowview.ts";
@@ -242,6 +243,11 @@ type Heads = Tree & { at: string };
 
 /** The rail's code tabs: GIT, FILES, BRANCHES, MAP, the editor and its terminal drawer. */
 export const code = {
+  taskGit: read<TaskCheckouts, { session: string; visible?: string }>("/local/git/tasks", { ms: 15000 }),
+  inspect: read<Inspection, InspectParams>("/local/git/inspect"),
+  inspectCommit: read<{ files: import("../api.ts").CompareFile[] }, InspectParams & { sha: string }>("/local/git/inspect"),
+  inspectDiff: read<{ diff: string }, InspectParams & { path: string; sha?: string }>("/local/git/inspect"),
+  receipt: read<{ receipt: Receipt | null }, InspectParams & { receipt: 1 }>("/local/git/inspect"),
   git: read<GitStatus, Tree>("/local/git", { ms: 10000 }),
   gitAll: read<{ repos: Record<string, GitBadge> }>("/local/git/all", { ms: 10000 }),
   // BRANCHES polls every 30 s while it's open, else every minute (useBranches).
@@ -319,7 +325,7 @@ export const rail = {
   // -- end rail D
 };
 
-const GIT = [code.git.route, code.gitAll.route, code.branchStatus.route, code.branches.route, code.ledger.route,
+const GIT = [code.taskGit.route, code.inspect.route, code.git.route, code.gitAll.route, code.branchStatus.route, code.branches.route, code.ledger.route,
   code.incoming.route, code.log.route, code.worktrees.route];
 const LISTS = [main.sessions.route, main.running.route, main.history.route];
 /** What a working tree's files read: a save, a file op, and every git move that rewrites files or HEAD. */

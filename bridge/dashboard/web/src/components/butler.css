@@ -205,3 +205,38 @@
 .pb-pin-h .pb-mach { flex: 0 1 auto; font: 600 var(--t10, 10.5px)/1.2 var(--ui-font, inherit); }
 .pb-pin[data-off] .pb-mach { color: var(--txd); }
 .pb-pin[data-off] > p { color: var(--txd); }
+
+/* Two independent targets: the task toggles its plan, Git opens the inspector. */
+.bb-line { display: flex; align-items: center; }
+.bb-line .bb-row { flex: 1; width: auto; }
+.bb .bb-git { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: var(--t115, 12px);
+  font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--txm); min-height: 24px;
+  padding: 2px 7px; border-radius: var(--r, 5px); background: color-mix(in srgb, currentColor 7%, transparent); }
+.bb-line > .bb-git { margin-right: 10px; }
+.bb-git[data-part="files"] { color: var(--acc); }
+.bb-git[data-part="local"] { color: var(--purple, var(--acc)); }
+.bb-git[data-part="shipped"] { color: var(--ok); }
+.bb button.bb-git:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
+.bb .bb-git:focus-visible { outline: 2px solid var(--acc); }
+.bb-checkout, .bb-checkout > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.bb-checkout { padding: 8px 0; color: var(--txm); font-size: var(--t12, 12px); overflow-wrap: anywhere; }
+.bb-checkout > div, .bb-share { width: 100%; }
+.bb-checkout .bb-mono { min-width: 0; white-space: normal; text-align: left; }
+.bb-share { color: var(--purple, var(--txh)); }
+@container (max-width: 720px) {
+  .bb-checkouts span { display: none; }
+  .bb-line:has(.bb-git) .bb-chip { display: none; }
+  .bb-h { gap: 5px; }
+}
+@container (max-width: 440px) {
+  .bb-h .bb-facts, .bb-h .bb-k, .bb-line:has(.bb-git) .bb-pw { display: none; }
+  .bb-line .bb-row { gap: 4px; padding-inline: 8px; }
+  .bb-line .bb-t { min-width: 0; flex: 1; }
+  .bb-line .bb-git { margin-right: 5px; padding-inline: 4px; }
+}
+
+.bb-extra { display: none; }
+@container (min-width: 800px) {
+  .bb-extra { display: inline; }
+  .bb-more { display: none; }
+}

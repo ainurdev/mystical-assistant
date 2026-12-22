@@ -5,7 +5,8 @@ import {
   CircleStop, CircleX, Clock, ConciergeBell, GitBranch, GitPullRequest, Hourglass, LoaderCircle, Minus, Monitor, RotateCcw, Send, TriangleAlert,
 } from "lucide-react";
 import { api, type ButlerBoard as Board, type ButlerCard, type ButlerStepStatus, type ButlerTask } from "../api";
-import { main } from "../lib/queries";
+import { code, main } from "../lib/queries";
+import { parts, plural, sharedBy, type Checkout, type InspectTarget, type Part, type TaskGit } from "../lib/gitinspect";
 import { openSession } from "../lib/devicerun";
 import {
   barOf, checksWord, foldKey, GROUPS, grouped, lookOf, LOOK_WORD, needsCount, planWord, segments, troubleOf, type Group, type Look,
@@ -30,7 +31,9 @@ import "./butler.css";
  *  Read every 4 s while the chat is shown (main.butler): the dashboard has no stream for the
  *  board's pubsub topic. A read that fails keeps the last board: the Butler's machine away (503)
  *  says "offline" on it, a bridge from before the route (404) says to restart it (⟳). */
-export function ButlerBoard({ session }: { session: string }) {
+type Inspect = (target: InspectTarget) => void;
+
+export function ButlerBoard({ session, onInspect }: { session: string; onInspect: Inspect }) {
   const read = main.butler({ session });
   const q = useQuery(read);
   const qc = useQueryClient();
@@ -70,12 +73,12 @@ export function ButlerBoard({ session }: { session: string }) {
     </div>
   );
   if (!board?.butler) return null;
-  return <BoardView ref_={ref} session={session} board={board} offline={trouble === "offline"}
+  return <BoardView onInspect={onInspect} ref_={ref} session={session} board={board} offline={trouble === "offline"}
     error={trouble === "error" ? err?.message ?? "" : ""} folded={folded} onFold={fold} onBoard={set} />;
 }
 
-function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoard }: {
-  ref_: React.RefObject<HTMLDivElement | null>; session: string; board: Board; offline: boolean; error: string;
+function BoardView({ onInspect, ref_, session, board, offline, error, folded, onFold, onBoard }: {
+  onInspect: Inspect; ref_: React.RefObject<HTMLDivElement | null>; session: string; board: Board; offline: boolean; error: string;
   folded: boolean; onFold: (on: boolean) => void; onBoard: (b: Board) => void;
 }) {
   const qc = useQueryClient();
@@ -89,6 +92,10 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
   // The Retrospective (RetroCard) takes the body's place while it is open; "start" asks how far back first.
   const retro = board.retro?.id ? board.retro : null;
   const [mode, setMode] = useState<"board" | "retro" | "start" | "updates">(retro ? "retro" : "board");
+  const visible = (showDone ? board.tasks : [...g.needs, ...g.progress, ...g.waiting])
+    .filter((t) => t.session).map((t) => t.seq).join(",");
+  const git = useQuery({ ...code.taskGit({ session, visible: showDone ? undefined : visible }),
+    enabled: !offline && !folded && mode === "board" && !!visible });
   const [highlights, setHighlights] = useState(false);
   const [starting, setStarting] = useState(false);
   const seenRetro = useRef(retro?.id ?? "");
@@ -120,7 +127,8 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
   ].filter(Boolean).join(" · ");
   const row = (t: ButlerTask) => (
     <TaskRow key={t.id} t={t} session={session} open={open === t.id} onToggle={() => setOpen((o) => (o === t.id ? null : t.id))}
-      act={act} />
+      act={act} onInspect={onInspect} device={git.data?.node}
+      git={t.session && (offline || git.isError) ? { error: offline ? "Offline" : git.error?.message || "Git unavailable" } : git.data?.tasks[t.id]} />
   );
   return (
     <div ref={ref_} className="bb" role="region" aria-label={`Butler: ${board.butler!.title}`} data-folded={folded || undefined}>
@@ -135,6 +143,8 @@ function BoardView({ ref_, session, board, offline, error, folded, onFold, onBoa
         {board.butler!.busy && <span className="bb-busy" title="The Butler is answering"><i aria-hidden />answering</span>}
         {offline && <span className="bb-off" title="Its machine doesn't answer: this is the last board it sent">offline</span>}
         <span className="bb-sp" />
+        <button type="button" className="bb-act bb-checkouts" title="Inspect worktrees and branches" aria-label="Checkouts"
+          onClick={() => onInspect({ session, picker: true })}><GitBranch size={13} /><span>Checkouts</span></button>
         {board.updates && <button type="button" className="bb-act bb-retro" aria-pressed={mode === "updates"}
           data-on={mode === "updates" || undefined} title="Task messages and reports · tasks with unread updates"
           onClick={() => { onFold(false); setHighlights(false); setMode(mode === "updates" && !folded ? "board" : "updates"); }}>
@@ -247,38 +257,81 @@ const STEP_WORD: Record<ButlerStepStatus, string> = { in_progress: "in progress"
 
 /** A task as one line (glyph, #n title, project and machine, its label), its bar under it, and on a
  *  click its steps, where its work is and what you can do with it. */
-function TaskRow({ t, session, open, onToggle, act }: {
+function TaskRow({ t, session, open, onToggle, act, git, onInspect, device }: {
+  git?: TaskGit; onInspect: Inspect; device?: string;
   t: ButlerTask; session: string; open: boolean; onToggle: () => void;
   act: (run: () => Promise<unknown>) => Promise<boolean>;
 }) {
   const look = lookOf(t);
   const bar = barOf(t);
   const pw = planWord(t.plan);
+  const g = git && !("error" in git) ? git : undefined;
+  const items = g && parts(g);
+  const inspect = (part: Part) => g && onInspect({ session, task: t.id, tree: g.tree, expected: g.branch,
+    title: t.title, seq: t.seq, shared: g.shared, part });
   return (
     <div className="bb-task" data-look={look} data-open={open || undefined}>
-      <button type="button" className="bb-row" aria-expanded={open} onClick={onToggle}
-        title={t.brief ? t.brief.slice(0, 400) : t.title}>
-        <span className="bb-glyph" title={LOOK_WORD[look]} role="img" aria-label={LOOK_WORD[look]}>{GLYPH[look]}</span>
-        <span className="bb-seq">#{t.seq}</span>
-        <span className="bb-t">{t.title}</span>
-        <span className="bb-chip" title={t.project}><ProjectTile project={t.project} /><span>{t.project_name}</span></span>
-        {t.node_name ? <span className="bb-chip bb-node" title={`Runs on ${t.node_name}`}><Monitor size={11} aria-hidden /><span>{t.node_name}</span></span> : null}
-        <span className="bb-lbl" title={t.label}>{t.label}</span>
-        {pw ? <span className="bb-pw">{pw}</span> : null}
-        <ChevronDown size={13} aria-hidden className="bb-cv" />
-      </button>
+      <div className="bb-line">
+        <button type="button" className="bb-row" aria-expanded={open} onClick={onToggle}
+          title={t.brief ? t.brief.slice(0, 400) : t.title}>
+          <span className="bb-glyph" title={LOOK_WORD[look]} role="img" aria-label={LOOK_WORD[look]}>{GLYPH[look]}</span>
+          <span className="bb-seq">#{t.seq}</span>
+          <span className="bb-t">{t.title}</span>
+          <span className="bb-chip" title={t.project}><ProjectTile project={t.project} /><span>{t.project_name}</span></span>
+          {t.node_name ? <span className="bb-chip bb-node" title={`Runs on ${t.node_name}`}><Monitor size={11} aria-hidden /><span>{t.node_name}</span></span> : null}
+          <span className="bb-lbl" title={t.label}>{t.label}</span>
+          {pw ? <span className="bb-pw">{pw}</span> : null}
+          <ChevronDown size={13} aria-hidden className="bb-cv" />
+        </button>
+        {g && items ? <button type="button" className="bb-git" data-part={items[0].part}
+          title={`Inspect #${t.seq} · ${g.branch} · ${items.map((i) => i.label).join(" · ")}${g.shared ? " · Shared by " + sharedBy(g.shared) : ""}`}
+          onClick={() => inspect(items[0].part)}>
+          <GitBranch size={12} />{items[0].short}
+          {items.length > 1 && <>
+            <span className="bb-extra">· {items[1].short}{items.length > 2 && " +1"}</span>
+            <span className="bb-more">+{items.length - 1}</span>
+          </>}
+        </button> : git && "error" in git ? <span className="bb-git" title={git.error}>Git unavailable</span> : null}
+      </div>
       {bar === "plan" ? (
         <div className="bb-bar" role="progressbar" aria-label={`${t.title}: ${pw} steps`} aria-valuemin={0}
           aria-valuemax={t.plan!.total} aria-valuenow={t.plan!.done}>
           {segments(t.plan).map((s, i) => <i key={i} data-s={s.status} title={`${s.title}: ${STEP_WORD[s.status]}`} />)}
         </div>
       ) : bar === "busy" ? <div className="bb-bar bb-busybar" aria-hidden><i /></div> : null}
-      {open && <Details t={t} session={session} act={act} />}
+      {open && <Details t={t} session={session} act={act} git={g
+        ? <CheckoutDetails session={session} t={t} g={g} inspect={inspect} device={g.node || device || t.node_name} />
+        : git && "error" in git ? <div className="bb-dim">{git.error}</div> : null} />}
     </div>
   );
 }
 
-function Details({ t, session, act }: {
+function CheckoutDetails({ session, t, g, inspect, device }: {
+  session: string; t: ButlerTask; g: Checkout; inspect: (part: Part) => void; device?: string;
+}) {
+  const receipt = useQuery(code.receipt({ session, task: t.id, receipt: 1 })).data?.receipt;
+  const items = parts(g);
+  return (
+    <div className="bb-checkout">
+      <button type="button" className="bb-link bb-mono" onClick={() => inspect(items[0].part)}>
+        <GitBranch size={13} />{g.branch}<ArrowUpRight size={12} />
+      </button>
+      <span>{device || "This device"} · {g.main ? "Main checkout" : "Worktree"} · {g.tree}</span>
+      {g.shared && <span className="bb-share">Shared by {sharedBy(g.shared)} · Counts cover the whole checkout.</span>}
+      <div>
+        {items.map((i) => <button type="button" className="bb-git" key={i.part} data-part={i.part}
+          onClick={() => inspect(i.part)}>{i.label}<ChevronRight size={11} /></button>)}
+      </div>
+      {receipt && <span title={new Date(receipt.ts * 1000).toLocaleString()}>
+        {receipt.kind === "push" ? "Pushed " + plural(receipt.count, "commit") : "Committed " + plural(receipt.count, "file")}
+        {receipt.sha && " · " + receipt.sha} · {new Date(receipt.ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+      </span>}
+    </div>
+  );
+}
+
+function Details({ t, session, act, git }: {
+  git: ReactNode;
   t: ButlerTask; session: string; act: (run: () => Promise<unknown>) => Promise<boolean>;
 }) {
   const [telling, setTelling] = useState<string | null>(null);
@@ -320,15 +373,16 @@ function Details({ t, session, act }: {
           ))}
         </ol>
       ) : null}
-      {t.branch || t.pr || t.ahead ? (
+      {git}
+      {(!git && (t.branch || t.ahead)) || t.pr ? (
         <div className="bb-facts2">
-          {t.branch ? (
+          {!git && t.branch ? (
             <span className="bb-mono" title={t.base ? `off ${t.base}` : undefined}>
               <GitBranch size={12} aria-hidden />{t.branch}
               {t.own_checkout ? <span className="bb-dim">own worktree</span> : t.own_checkout === false ? <span className="bb-warn">shared checkout</span> : null}
             </span>
           ) : null}
-          {t.ahead ? <span>{t.ahead} ahead of {t.base || "base"}</span> : null}
+          {!git && t.ahead ? <span>{t.ahead} ahead of {t.base || "base"}</span> : null}
           {t.pr ? (
             <a className="bb-pr" href={t.pr.url} target="_blank" rel="noreferrer noopener"
               data-checks={t.pr.checks.failed ? "fail" : t.pr.checks.pending ? "run" : t.pr.checks.passed ? "ok" : undefined}>

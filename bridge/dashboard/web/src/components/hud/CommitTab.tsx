@@ -34,9 +34,13 @@ const copy = (text: string) => { try { void navigator.clipboard?.writeText(text)
 
 function FileDiff({ project, branch, sha, path }: { project: string; branch?: string; sha: string; path: string }) {
   const q = useQuery({ ...code.show({ project, branch, sha, path }), staleTime: Infinity });
-  const rows = useMemo(() => diffRows(q.data?.diff ?? ""), [q.data?.diff]);
   if (q.isPending) return <div className="ct-diff"><Skeleton className="h-4 w-2/3" /></div>;
   if (q.isError) return <div className="ct-diff ct-note">Couldn't read this diff: {q.error.message}</div>;
+  return <DiffText path={path} diff={q.data?.diff ?? ""} />;
+}
+
+export function DiffText({ path, diff }: { path: string; diff: string }) {
+  const rows = useMemo(() => diffRows(diff), [diff]);
   if (!rows.length) return <div className="ct-diff ct-note">No text change (a mode change or an empty file).</div>;
   return (
     <div className="ct-diff" role="table" aria-label={`Changes to ${path}`}>

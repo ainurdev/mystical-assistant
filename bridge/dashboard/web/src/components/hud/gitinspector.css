@@ -1,0 +1,43 @@
+/* Read-only Git rail. Keep scope and Reattach fixed as long lists scroll. */
+.gp button.gp-branch:not(:disabled):hover { color: var(--acc); border-color: var(--acc); }
+.gp button.gp-branch svg { flex: none; }
+.panel.gi { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0;
+  color: var(--tx); background: var(--panel); font-size: var(--t12, 12px); }
+.gi svg { flex: none; }
+.gi-read, .gi-row em { font-size: var(--t11, 11px); font-weight: 500; color: var(--txm); }
+.gi-scope { margin: 0 8px; padding: 8px 10px 10px; background: color-mix(in srgb, var(--acc) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--acc) 24%, transparent); border-radius: var(--prad, 9px); }
+.gi-scope > div, .gi-scope button, .gi-row, .gi-diff header, .gi summary, .gi-shared {
+  display: flex; align-items: center; gap: 7px; min-width: 0; }
+.gi-scope > div { color: var(--acc); }
+.gi-scope > div button { margin-left: auto; padding: 3px 6px; border-radius: var(--r, 5px);
+  background: color-mix(in srgb, var(--acc) 12%, transparent); font-weight: 600; }
+.gi-scope > div button:hover { background: color-mix(in srgb, var(--acc) 24%, transparent); }
+.gi-scope > span { display: block; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gi .gi-select, .gi .gi-search { width: 100%; background: var(--panel2); color: var(--txh);
+  border-radius: var(--r, 5px); border: 1px solid var(--border); padding: 6px 8px; margin-top: 8px; }
+.gi .gi-select { font-family: var(--mono); text-align: left; }
+.gi .gi-select:hover, .gi .gi-select[aria-expanded=true] { border-color: var(--acc); }
+.gi-select span, .gi-row span, .gi-diff header span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gi small, .gi-diff small { display: block; color: var(--txm); font-size: var(--t11, 11px); margin-top: 3px; overflow-wrap: anywhere; }
+.gi-body { overflow-y: auto; min-height: 0; padding: 6px 8px 20px; }
+.gi-body p, .gi-diff p { color: var(--txm); margin: 8px 6px; overflow-wrap: anywhere; }
+.gi-body [role=alert] { color: var(--err); }
+.gi-body .gi-shared { color: var(--purple, var(--txh)); }
+.gi h4 { margin: 14px 6px 4px; font-size: var(--t10, 10px); color: var(--txm); letter-spacing: .09em; }
+.gi details { border-bottom: 1px solid var(--border); }
+.gi summary { padding: 10px 4px; list-style: none; cursor: pointer; color: var(--txh); font-weight: 600; overflow-wrap: anywhere; }
+.gi summary::-webkit-details-marker { display: none; }
+.gi details[open] > summary svg { transform: rotate(90deg); }
+.gi .gi-row { width: 100%; text-align: left; padding: 7px 6px; border-radius: var(--r, 5px); }
+.gi .gi-row:hover, .gi summary:hover { background: color-mix(in srgb, var(--acc) 8%, transparent); color: var(--acc); }
+.gi-row em { font-style: normal; color: var(--txm); }
+.gi-commit { padding-left: 12px; }
+.gi-file { font: 400 var(--t11, 11px)/1.5 var(--mono); }
+.gi-file b, .gi-file i { font-weight: 500; font-style: normal; color: var(--ok); }
+.gi-file i { color: var(--err); }
+.gi-diff[open] { display: flex; flex-direction: column; margin: auto; width: min(94vw, 1024px); max-height: 85vh;
+  background: var(--panel); color: var(--txh); border: 1px solid var(--border); border-radius: var(--prad, 10px); }
+.gi-diff::backdrop { background: rgb(0 0 0 / 48%); }
+.gi-diff header { padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: var(--t13, 13px); }
+.gi-diff .mscroll { overflow: auto; padding-bottom: 8px; }
