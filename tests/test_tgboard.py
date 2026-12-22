@@ -27,6 +27,8 @@ def tg(monkeypatch):
     monkeypatch.setattr(experimental, "enabled", lambda: True)
     monkeypatch.setattr(machine, "live_session_ids", lambda: set())
     monkeypatch.setattr(state, "miniapp_url", "https://mini.example")
+    # Other board tests simulate a flood wait past this fixture's fixed NOW.
+    monkeypatch.setattr(tgboard, "_wait", [0.0])
     store.set_setting(tgboard.KEY, None)
     tgboard._seen.clear()
     tgboard._sent.clear()
