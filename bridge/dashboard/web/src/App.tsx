@@ -345,6 +345,10 @@ export function App() {
   const labelVersion = useProjectTints(); // re-render on saved project name/colour edits
   const [state, setState] = useState<DashState | null>(null);
   const [sessions, setSessions] = useState<SessionBrief[]>([]);
+  // Task chats past the list's 30 days whose Butler still lists: PROJECTS nests them under it, and
+  // no other list has them (bridge _sessions_payload old_tasks). An open one joins `sessions`.
+  const [oldTasks, setOldTasks] = useState<SessionBrief[]>([]);
+  const chatOf = (id: string) => sessions.find((s) => s.id === id) ?? oldTasks.find((s) => s.id === id);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [loadingSession, setLoadingSession] = useState(false); // true from select until its transcript first resolves
   // The project a new session is being made in, until it opens (openBlank): the fresh screen's.
@@ -959,10 +963,17 @@ export function App() {
   // `reveal`: switch to its workspace (revealWorkspace); off for the boot's
   // reopen, which must leave you on the workspace you picked last.
   function openSession(id: string, fresh = false, reveal = true) {
-    if (reveal) revealWorkspace(sessions.find((s) => s.id === id));
+    if (reveal) revealWorkspace(chatOf(id));
     // Already the open one: re-opening would re-fetch and re-animate the chat
     // to land on what's already on screen.
     if (id === sessionIdRef.current) return;
+    // An old task chat is in `sessions` only while it is the open one (oldTasks).
+    const old = queryClient.getQueryData(main.sessions().queryKey)?.old_tasks;
+    if (old?.length) setSessions((prev) => {
+      const s = prev.some((x) => x.id === id) ? undefined : old.find((x) => x.id === id);
+      const rest = prev.filter((x) => x.id === id || !old.some((o) => o.id === x.id));
+      return s ? [s, ...rest] : rest.length === prev.length ? prev : rest;
+    });
     seqRef.current = 0;
     // `older` is NOT reset here: the outgoing session's turns stay on screen
     // (dimmed) until the new transcript lands, and zeroing `from` now would
@@ -1011,7 +1022,7 @@ export function App() {
   function selectSession(row: SessionBrief) {
     // The sidebar on a node lists a chat under that node's keys (lib/nodescope): the chat
     // itself is the list's, by its id.
-    const s = sessions.find((x) => x.id === row.id) ?? row;
+    const s = chatOf(row.id) ?? row;
     openSession(s.id);  // instant — the transcript keys off the id, not the active project
     // A teammate's device run sits in "/", no project of yours: opening it
     // leaves the bridge's active project (Telegram's too) where it was. Nor
@@ -1700,10 +1711,12 @@ export function App() {
     // it and would drop the chat you just opened (startIn/newSession add it
     // optimistically) out of the lists — keep the open one until a poll
     // carries it.
+    const old = sessionsQ.data?.old_tasks ?? [];
+    setOldTasks(old);
     setSessions((prev) => {
       const sid = sessionIdRef.current;
       const open = sid && !list.some((s) => s.id === sid)
-        ? prev.find((s) => s.id === sid) : undefined;
+        ? old.find((s) => s.id === sid) ?? prev.find((s) => s.id === sid) : undefined;
       return open ? [open, ...list] : list;
     });
     markBoot("sessions", "ok", bootCount(list.length, "CHAT"));
@@ -1764,9 +1777,11 @@ export function App() {
         // bridge never saved (version 0, empty: the first load after tabs
         // came) takes the chat you had open, as before, and it gets the first tab.
         const strip = tabsNow();
-        const live = prune(strip.tabs, (id) => ss.some((s) => s.id === id && !s.archived && !s.lifecycle));
+        // An old task chat (oldTasks) reopens too, though no list has it.
+        const known = [...ss, ...(queryClient.getQueryData(main.sessions().queryKey)?.old_tasks ?? [])];
+        const live = prune(strip.tabs, (id) => known.some((s) => s.id === id && !s.archived && !s.lifecycle));
         const lands = strip.version === 0 && !strip.tabs.length ? lastOpen() : landing(live, lastOpen());
-        const was = ss.find((s) => s.id === asked) ?? ss.find((s) => s.id === lands);
+        const was = known.find((s) => s.id === asked) ?? known.find((s) => s.id === lands);
         // Reopening what you had open keeps the workspace you picked last; a
         // URL that names a session brings that session's workspace.
         if (was) {
@@ -3456,6 +3471,8 @@ export function App() {
              sibs: sib.list.map((x) => x.id), at: sib.i };
   }, [selected, sessions]);
   const sidebarSessions = useMemo(() => viewSessions.filter((s) => !s.parent_session && !s.ticket_of && [ws.cur, HIDDEN_WS].includes(wsOf(s))), [viewSessions, wsOf, ws.cur]);
+  const sidebarOldTasks = useMemo(() => scopedSessions(oldTasks, scope, mergedKey).filter((s) => !s.ticket_of && [ws.cur, HIDDEN_WS].includes(wsOf(s))),
+    [oldTasks, scope, mergedKey, wsOf, ws.cur]);
   // Ticket and merge sessions fold under their super session's row instead of listing on their own.
   const ticketKids = useMemo(() => {
     const m = new Map<string, SessionBrief[]>();
@@ -3525,8 +3542,8 @@ export function App() {
   // The chats on other machines, by their id there: DOCS, DESIGN, VIEWS, WORK, COUNCIL and the
   // SESSION meter of one read that machine's (lib/machine).
   useEffect(() => {
-    for (const s of sessions) setChatRoute(s.id, s.node && s.node_session ? s.node : null, s.node_session);
-  }, [sessions]);
+    for (const s of [...sessions, ...oldTasks]) setChatRoute(s.id, s.node && s.node_session ? s.node : null, s.node_session);
+  }, [sessions, oldTasks]);
   // What SKILL ROUTER reads besides the composer's text (Composer routeCtx), rebuilt when the
   // turns change rather than per keystroke. None while a session loads: its turns are still the last one's.
   // The cwd is the session's checkout, whose tickets a worktree session works on; a turn you
@@ -4194,7 +4211,7 @@ export function App() {
   const [relocTargets, setRelocTargets] = useState<{ branch: string }[]>([]);
   useEffect(() => {
     const proj = ctxMenu?.type === "session"
-      ? sessions.find((s) => s.id === ctxMenu.id)?.project : null;
+      ? chatOf(ctxMenu.id)?.project : null;
     if (!proj) { setRelocTargets([]); return; }
     let live = true;
     void api.worktrees(proj)
@@ -4276,7 +4293,7 @@ export function App() {
       }
     }
     if (ctxMenu.type === "session") {
-      const s = sessions.find((x) => x.id === ctxMenu.id);
+      const s = chatOf(ctxMenu.id);
       const starred = stars.has(ctxMenu.id);
       // One exit, not a taxonomy — done/backlog sounded useful and weren't, so
       // a single Abandon replaces the lifecycle submenu. Its flip side shows
@@ -4537,7 +4554,7 @@ export function App() {
       items.push({ divider: true }, { icon: "⌾", label: "Browser", children: nativeCtx.page });
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctxMenu, nativeCtx, sessions, turns, stars, analyzeProject, activeProject, selected, relocTargets, ai, plugins, hiddenProjects,
+  }, [ctxMenu, nativeCtx, sessions, oldTasks, turns, stars, analyzeProject, activeProject, selected, relocTargets, ai, plugins, hiddenProjects,
       settings.rightHidden, settings.rightOrder, settings.rightStart, settings.railNames, settings.railReadouts, settings.railRules,
       settings.rightTab, railKeys, stripTabs, tabFor, multiOn]);
 
@@ -4604,7 +4621,7 @@ export function App() {
   // door. The branch is the session's own title — nothing to type on a phone — and
   // the branch list decides the suffix so a second press can't fail on the name.
   async function moveToNewWorktree(id: string) {
-    const s = sessions.find((x) => x.id === id);
+    const s = chatOf(id);
     if (!s) return;
     try {
       const { branches } = await api.branches(s.project);
@@ -4781,7 +4798,7 @@ export function App() {
                     : <WorkspaceButton news={wsNews} onManage={() => showSettings("workspaces")} />} />
                 <SessionsPanel
                   folded={!settings.leftOpen} onUnfold={() => patchSettings({ leftOpen: true })} workspace={onNode ? `${onNode}:${ws.cur}` : ws.cur}
-                  sessions={sidebarSessions} ticketKids={ticketKids} liftKids={liftKids} groups={visibleGroups} hidden={hiddenAll} status={statusMap} done={doneIds}
+                  sessions={sidebarSessions} oldTasks={sidebarOldTasks} ticketKids={ticketKids} liftKids={liftKids} groups={visibleGroups} hidden={hiddenAll} status={statusMap} done={doneIds}
                   show={showKinds} onShow={setShowKinds}
                   flags={promptFlags} stars={stars}
                   selectedSessionId={sessionId} booting={!booted}
@@ -5165,9 +5182,9 @@ export function App() {
             <ShortcutSheet open={sheetOpen} sendKey={settings.sendKey} onClose={() => setSheetOpen(false)} />
             {toolsFor && (
               <ToolsModal
-                title={sessions.find((s) => s.id === toolsFor)?.title || "session"}
+                title={chatOf(toolsFor)?.title || "session"}
                 sessionId={toolsFor}
-                disabled={sessions.find((s) => s.id === toolsFor)?.disabled_tools ?? []}
+                disabled={chatOf(toolsFor)?.disabled_tools ?? []}
                 onChange={(rules) => setSessionToolsFor(toolsFor, rules)}
                 onClose={() => setToolsFor(null)}
               />

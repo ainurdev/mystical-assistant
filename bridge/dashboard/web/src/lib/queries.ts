@@ -106,7 +106,8 @@ export type FlowAnswer = { flow: Flow | null; past?: PastFlow[]; set: FlowSet | 
 export const main = {
   state: read<DashState>("/local/state", { ms: 5000 }),
   projects: read<ProjectsListing, { dir?: string }>("/local/projects", { ms: 10000 }),
-  sessions: read<{ sessions: SessionBrief[] }, { project?: string }>("/local/sessions", { ms: 5000 }),
+  // `old_tasks`: task chats past the list's age cutoff whose Butler still lists, for PROJECTS alone.
+  sessions: read<{ sessions: SessionBrief[]; old_tasks?: SessionBrief[] }, { project?: string }>("/local/sessions", { ms: 5000 }),
   // The open session's transcript. The live read is keyed by the session alone: its cursor (and
   // the first read's tail) ride in meta.extra, and meta.take merges each delta once, in order
   // (App). Polled while a turn runs. An older page is a one-off read with `before`.
@@ -124,6 +125,9 @@ export const main = {
   // A Butler's board (ButlerBoard): about every 4 s while its chat is shown. No SSE carries its
   // pubsub topic (butler:<id>) to the page, so it polls; a move on the board re-reads it.
   butler: read<ButlerBoard, { session: string }>("/local/butler", { ms: 4000 }),
+  // Project shortcuts read counts only while their detail bubble is open.
+  butlerCounts: read<{ total: number; open: number; archived: number },
+    { session: string; summary: 1 }>("/local/butler", { ms: 4000 }),
   // The pinned Butlers' cards in the sessions list: polled, as the board is.
   butlers: read<{ butlers: ButlerPin[] }>("/local/butlers", { ms: 5000 }),
   // A Butler's open Retrospective (RetroCard): polled while it is shown, so the dashboard and the

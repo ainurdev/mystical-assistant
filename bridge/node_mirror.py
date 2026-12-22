@@ -306,7 +306,9 @@ def sync_list(chat: int, node: str, local=None) -> int:
         theirs = {}
     local = local or _local_projects()
     n = 0
-    for b in got.get("sessions") or []:
+    # `old_tasks`: its Butlers' task chats past the list's age cutoff (dashboard _sessions_payload).
+    # They keep their age here, so this machine's own cutoff holds them out of its lists too.
+    for b in [*(got.get("sessions") or []), *(got.get("old_tasks") or [])]:
         sid = str(b.get("id") or "")
         origin = str(b.get("origin") or "")
         if not sid or origin.startswith(("node:", "mirror:")) or b.get("parent_session"):

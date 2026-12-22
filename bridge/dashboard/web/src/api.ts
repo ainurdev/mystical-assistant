@@ -156,6 +156,7 @@ export interface SessionBrief {
   // A Butler (bridge/butler.py): a chat that runs its work as tasks in sessions of their own.
   // `butler_of` names the Butler and the task a child session is. Absent from an older bridge.
   butler?: boolean;
+  butler_name?: string; // Short name given to a pinned Butler, on this device.
   butler_of?: { butler: string; title: string; task: string; seq: number } | null;
   lifecycle?: Lifecycle | null; // null = active; anything else is why it's hidden
   /** How its newest turn ended, until the next one (store.ending); absent from an older bridge. */

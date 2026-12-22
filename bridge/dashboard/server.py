@@ -259,8 +259,9 @@ _node_mirror.on_change(_mirrors_changed)
 def _sessions_payload(chat, project) -> dict:
     """The /local/sessions answer for one chat (and project, or all when None)."""
     native.refresh(chat)           # surface VSCode sessions started since last poll
-    rows = (store.list_sessions(chat, project) if project is not None
-            else store.list_sessions_all(chat))
+    # Project shortcuts survive the ordinary list's age cutoff. Archived chats stay hidden.
+    rows = (store.list_sessions(chat, project, keep_butlers=True) if project is not None
+            else store.list_sessions_all(chat, keep_butlers=True))
     # Sessions of a since-deleted dir (e.g. a removed worktree checkout)
     # stay out of the lists; their transcripts remain viewable by id.
     # One that had moved into a tree that still exists is re-filed there
@@ -273,21 +274,39 @@ def _sessions_payload(chat, project) -> dict:
     # Home is no project, but one started there lists, as "~".
     # Each project's folder is looked at once a build: per session it was half the build.
     exists, gone = functools.cache(browser.project_exists), functools.cache(browser.gone)
-    rows = [r for r in rows if integrations.is_plugin_origin(r.get("origin"))
-            or exists(r["project"]) or _rehome_moved(r)
-            or gone(r["project"]) or r["project"] == "~"]
+
+    def there(rs):
+        return [r for r in rs if integrations.is_plugin_origin(r.get("origin"))
+                or exists(r["project"]) or _rehome_moved(r)
+                or gone(r["project"]) or r["project"] == "~"]
+
+    rows = there(rows)
     # Ticket and merge sessions name their super session; that one carries its set's count.
-    from bridge import tickets
+    from bridge import butler, tickets
     of, counts = tickets.owners()
+    names = {r["id"]: (butler.meta(r) or {}).get("name") for r in rows if r.get("butler")}
     dt = store.default_disabled_tools()
     # The workspace each lists in (bridge/workspaces.resolve): the sidebar filters
     # on this, so every surface and machine agrees. One read of the set per list.
     wsd = workspaces.listing()
-    wsof = {r["id"]: workspaces.row_workspace(r, wsd) for r in rows}
-    return {"sessions": [{**b, "workspace": wsof.get(b["id"], workspaces.DEFAULT),
-                          **({"ticket_of": of[b["id"]]} if b["id"] in of else {}),
-                          **({"tickets": counts[b["id"]]} if b["id"] in counts else {})}
-                         for b in (_session_brief(r, dt, gone) for r in rows)]}
+
+    def brief(r):
+        b = _session_brief(r, dt, gone)
+        return {**b, "workspace": workspaces.row_workspace(r, wsd),
+                **({"butler_name": names[b["id"]]} if names.get(b["id"]) else {}),
+                **({"ticket_of": of[b["id"]]} if b["id"] in of else {}),
+                **({"tickets": counts[b["id"]]} if b["id"] in counts else {})}
+
+    out = {"sessions": [brief(r) for r in rows]}
+    if project is None:
+        # Task chats past the cutoff whose Butler still lists. A key of their own, never in
+        # `sessions`: only PROJECTS draws them, nested, so no other list fills up with them.
+        have = {r["id"] for r in rows}
+        old = [brief(r) for r in there(store.old_butler_tasks(chat)) if r["id"] not in have]
+        old = [b for b in old if (b.get("butler_of") or {}).get("butler") in have]
+        if old:
+            out["old_tasks"] = old
+    return out
 
 
 # After a restart the first ask is answered from the last run's list, saved beside

@@ -1447,6 +1447,30 @@ def retro_off(name: str) -> str:
     return f"{name} runs an older Mystical without Retro. Update {name} (pull there, then its ⟳)."
 
 
+def task_counts(s: "dict | None") -> "tuple[dict, int]":
+    """Project shortcut hover. Count tasks without reading their sessions, plans, Git or cards."""
+    if not is_butler(s):
+        return {"error": "No such Butler."}, 404
+    if _remote(s):
+        got, code = _forward(s, "GET", f"butler?session={s['id']}&summary=1")
+        if code != 200:
+            return got, code
+        if "total" in got:
+            return got, code
+        # Older nodes answer the full board. Never put it in the tooltip's cache.
+        if not got.get("butler"):
+            return {"error": "No such Butler."}, 404
+        rows = got.get("tasks") or []
+        archived = (got.get("health") or {}).get("archived") or 0
+        return {"total": len(rows) + archived, "archived": archived,
+                "open": sum(r.get("state") in OPEN for r in rows)}, 200
+    with closing(store._connect()) as c:
+        row = c.execute("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE cleared=1) AS archived, "
+                        "COUNT(*) FILTER (WHERE cleared=0 AND state IN (?,?,?)) AS open "
+                        "FROM butler_tasks WHERE butler=?", (*OPEN, s["id"])).fetchone()
+    return dict(row), 200
+
+
 def get(s: "dict | None") -> "tuple[dict, int]":
     """GET butler?session=<id>. A board from another machine without a `retro` key comes from a
     Mystical older than the Retrospective: `retro_off` says so, and the boards keep Start shut."""

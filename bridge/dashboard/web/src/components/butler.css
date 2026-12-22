@@ -240,3 +240,78 @@
   .bb-extra { display: inline; }
   .bb-more { display: none; }
 }
+
+/* Butler shortcuts in the project's title row. Leave New its full hit area,
+   and give back its text width on narrow sidebars before losing the title. */
+.projhead:has(.proj-butlers) { container: pbut / inline-size; gap: 4px !important; }
+.proj-butlers, .pbut-tip, .pbut-menu { --pb-ink: var(--butler, var(--acc)); }
+.proj-butlers { display: inline-flex; flex: none; align-items: center; gap: 3px; margin: 0 9px 0 auto; color: var(--pb-ink); cursor: default; }
+.proj-butlers > svg { margin-right: 1px; }
+.proj-butlers button, .pbut-menu button {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  font: 650 var(--t105, 11px)/1 var(--mono); letter-spacing: 0; cursor: pointer;
+  height: 23px; min-width: 24px; padding: 0 4px; border-radius: var(--f-rad-s, 4px);
+  color: var(--pb-ink); border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.proj-butlers .pbut-more { color: var(--txm); }
+.proj-butlers button:is(:hover, :focus-visible, [aria-expanded=true]), .pbut-menu button:is(:hover, :focus-visible) {
+  color: var(--txh); border-color: var(--pb-ink); background: color-mix(in srgb, var(--pb-ink) 16%, transparent);
+}
+.proj-butlers button[aria-current], .pbut-menu button[aria-current] {
+  border-color: var(--pb-ink); color: var(--pb-ink); background: color-mix(in srgb, var(--pb-ink) 19%, transparent);
+}
+.pbut-open > i { position: absolute; width: 6px; height: 6px; top: -2px; right: -2px; border-radius: 50%; outline: 1px solid var(--panel); }
+@container pbut (max-width: 275px) {
+  .proj-butlers:has(button + button) ~ .rowact .new-label { display: none; }
+  .proj-butlers:has(button + button) { margin-right: 18px; }
+  .proj-butlers:has(button + button) ~ .pstate { right: 0; }
+}
+@container pbut (max-width: 225px) {
+  .projhead .ptile { margin-right: 1px !important; }
+  .proj-butlers { gap: 2px; }
+  .proj-butlers > svg { display: none; }
+  .proj-butlers button { min-width: 21px; padding-inline: 2px; }
+}
+@container pbut (max-width: 305px) {
+  .projhead .gone-chip { font-size: 0 !important; }
+  .projhead .gone-chip::before { content: "!"; font-size: var(--t105); }
+}
+.pbut-menu, .pbut-tip {
+  z-index: 1800; position: fixed; box-sizing: border-box; padding: 5px;
+  width: min(250px, 100vw - 16px); max-height: min(50vh, 360px); overflow-y: auto;
+  border: 1px solid color-mix(in srgb, var(--pb-ink) 30%, var(--border)); border-radius: var(--f-rad, 8px);
+  background: var(--panel); color: var(--txm); box-shadow: 0 8px 26px var(--shadow-pop);
+  font-family: var(--ui-font, inherit); font-size: var(--t115, 12px); letter-spacing: normal;
+}
+.pbut-menu button { display: flex; width: 100%; gap: 12px; height: 34px; padding: 0 9px; font: inherit; color: var(--txh);
+  border-color: transparent; background: transparent; }
+.pbut-menu button span { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pbut-menu small { color: var(--txm); }
+.pbut-menu .pbut-open > i { right: 0; top: 5px; }
+.pbut-tip { pointer-events: none; padding: 10px 12px; line-height: 1.65; overflow-wrap: anywhere;
+  width: max-content; max-width: min(320px, 100vw - 16px); max-height: calc(100vh - 16px); overflow: hidden; }
+.pbut-tip strong { display: flex; gap: 7px; align-items: center; font-size: var(--t13, 13px); color: var(--txh); }
+.pbut-tip strong svg { flex: none; color: var(--pb-ink); }
+.pbut-tip small { font-size: var(--t105); font-family: var(--mono); }
+
+/* A Butler's task chats under its row in PROJECTS (hud/ButlerTasks): AgentTree's fold and
+   rail, with less indent, as what hangs here are whole chat rows. */
+.btasks { padding-left: 3px; }
+.btasks > .ma-tr-head { padding-left: 5px; }
+.btasks-new { color: var(--acc); }
+.btasks-bar, .btasks-foot { display: flex; align-items: center; gap: 4px; padding: 3px 4px 5px 7px; color: var(--txl); }
+.btasks-q { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 7px; border-radius: var(--f-rad-s, 4px);
+  background: color-mix(in srgb, var(--txl) 10%, transparent); }
+.btasks-q:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 55%, transparent); }
+.btasks-q > svg { flex: none; }
+.btasks-q > input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; font: inherit; color: var(--txb); }
+.btasks-bar .ma-sort { max-width: 84px; height: 24px; }
+.btasks-b { appearance: none; flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0;
+  border-radius: var(--f-rad-s, 4px); background: none; color: var(--txd); cursor: pointer; }
+.btasks-b:not(:disabled):hover { color: var(--txb); background: color-mix(in srgb, var(--acc) 10%, transparent); }
+.btasks-b:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
+.btasks-b:disabled { opacity: .35; cursor: default; }
+.btasks-foot { justify-content: flex-end; font-variant-numeric: tabular-nums; }
+.btasks-foot > span { margin-right: auto; }
+.btasks-none { padding: 6px 7px 8px; color: var(--txl); overflow-wrap: anywhere; }

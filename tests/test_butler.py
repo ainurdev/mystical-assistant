@@ -563,3 +563,114 @@ def test_a_node_butler_that_has_no_session_there_yet_pins_here(b, monkeypatch):
     assert code == 200 and v["butler"]["pinned"] is True and v["butler"]["name"] == "NX"
     (card,) = [c for c in butler.pins(CHAT)["butlers"] if c["id"] == s["id"]]
     assert card["node"] == "arda" and card["line"].startswith("Starts on its machine")
+
+
+def test_project_shortcuts_keep_old_butlers_only_until_archived(b, monkeypatch):
+    from contextlib import closing
+    from bridge.dashboard import server
+    monkeypatch.setattr(server.native, "refresh", lambda chat: None)
+    sid = b.s["id"]
+    other = store.create_session(CHAT, "/shop", cwd=b.world.shop)["id"]
+    butler.set_pin(b.s, True, "AP")
+    with closing(store._connect()) as db:
+        db.execute("UPDATE sessions SET updated=? WHERE id IN (?,?)", (time.time() - 86400 * 90, sid, other))
+
+    def listed(project):
+        return {r["id"]: r for r in server._sessions_payload(CHAT, project)["sessions"]}
+
+    for project in (None, "/shop"):
+        rows = listed(project)
+        assert rows[sid]["butler"] and rows[sid]["butler_name"] == "AP"
+        assert other not in rows
+    with closing(store._connect()) as db:
+        db.execute("UPDATE sessions SET archived=1 WHERE id=?", (sid,))
+    assert sid not in listed(None)
+
+
+def test_shortcut_counts_include_archived_and_skip_the_full_board(b, monkeypatch):
+    from contextlib import closing
+    sid = b.s["id"]
+    query = {"session": [sid], "summary": ["1"]}
+    monkeypatch.setattr(butler, "get", lambda s: pytest.fail("summary built the full board"))
+    assert multi_api.get("butler", query, CHAT + 1)[1] == 404
+    assert multi_api.get("butler", query, CHAT) == ({"total": 0, "open": 0, "archived": 0}, 200)
+    with closing(store._connect()) as db:
+        states = ["running", "queued", "waiting"] + ["done"] * 300
+        db.executemany("INSERT INTO butler_tasks(id,butler,seq,title,state,cleared,created,updated) "
+                       "VALUES(?,?,?,?,?,?,1,1)", [(sid + str(i), sid, i, "Task", state, int(i > 200))
+                                                   for i, state in enumerate(states, 1)])
+    assert multi_api.get("butler", query, CHAT) == ({"total": 303, "open": 3, "archived": 103}, 200)
+
+
+def test_shortcut_counts_on_updated_and_older_nodes(b, monkeypatch):
+    from bridge import node_client
+    monkeypatch.setattr(butler, "_remote", lambda s: ("arda", "there"))
+    summary = {"total": 32, "open": 1, "archived": 30}
+    board = {"butler": {"id": "there"}, "health": {"archived": 30},
+             "tasks": [{"state": "running"}, {"state": "done"}]}
+
+    def api(node, method, path, query="", **kwargs):
+        assert (node, method, path, query) == ("arda", "GET", "/local/butler", "session=there&summary=1")
+        return response
+
+    monkeypatch.setattr(node_client, "api", api)
+    for response in (summary, board):
+        assert butler.task_counts(b.s) == (summary, 200)
+
+
+def _age(ids, days):
+    from contextlib import closing
+    with closing(store._connect()) as db:
+        db.executemany("UPDATE sessions SET updated=? WHERE id=?", [(time.time() - 86400 * days, i) for i in ids])
+
+
+def test_old_tasks_of_a_listed_butler_come_apart_from_the_list(b, monkeypatch):
+    """A Butler outlives the list's 30 days, so its older task chats do too, in a key only PROJECTS
+    reads: every other list, and the Mini App's, keeps its cutoff."""
+    from contextlib import closing
+    from bridge.dashboard import server
+    monkeypatch.setattr(server.native, "refresh", lambda chat: None)
+    made = butler.add(b.s, [{"title": t, "brief": "x"} for t in ("Fresh", "Old", "Archived")])
+    fresh, old, gone = (t["session"] for t in made)
+    plain = store.create_session(CHAT, "/shop", cwd=b.world.shop)["id"]
+    _age([old, gone, plain], 45)
+    with closing(store._connect()) as db:
+        db.execute("UPDATE sessions SET archived=1 WHERE id=?", (gone,))
+
+    got = server._sessions_payload(CHAT, None)
+    listed, aside = ({r["id"] for r in got.get(k, [])} for k in ("sessions", "old_tasks"))
+    assert {b.s["id"], fresh} <= listed and not {old, gone, plain} & listed
+    assert aside == {old}, "not an archived task, nor an ordinary old chat"
+    (row,) = got["old_tasks"]
+    assert row["butler_of"] == {"butler": b.s["id"], "title": b.s["title"] or "Butler", "task": made[1]["id"], "seq": 2}
+    assert row["workspace"] and row["archived"] == 0, "a whole brief, unarchived by nobody"
+    assert "old_tasks" not in server._sessions_payload(CHAT, "/shop"), "one project's list has no use for them"
+
+    _age([old], 0)
+    got = server._sessions_payload(CHAT, None)
+    assert old in {r["id"] for r in got["sessions"]} and "old_tasks" not in got, "in one list, never both"
+
+    _age([old], 45)
+    with closing(store._connect()) as db:
+        db.execute("UPDATE sessions SET archived=1 WHERE id=?", (b.s["id"],))
+    assert "old_tasks" not in server._sessions_payload(CHAT, None), "they go with their Butler"
+
+
+def test_a_nodes_old_tasks_are_mirrored_with_their_age(arda, monkeypatch):
+    from bridge import node_client, node_mirror
+    from bridge.dashboard import server
+    monkeypatch.setattr(server.native, "refresh", lambda chat: None)
+    then, real = time.time() - 86400 * 60, node_client.api
+
+    def api(node, method, path, *a, **kw):
+        out = real(node, method, path, *a, **kw)
+        if path == "/local/sessions":
+            out["old_tasks"] = [{"id": arda.sid + "-t", "title": "Long ago", "project": "/apex", "origin": "butler", "created": then,
+                                 "updated": then, "archived": 0, "butler_of": {"butler": arda.sid, "title": "apex", "task": "t7", "seq": 7}}]
+        return out
+    monkeypatch.setattr(node_client, "api", api)
+    node_mirror.sync_list(CHAT, "arda", local=(set(), {}, {}))
+    got = server._sessions_payload(CHAT, None)
+    assert arda.sid + "-t" not in {r["id"] for r in got["sessions"]}
+    (row,) = [r for r in got["old_tasks"] if r["id"] == arda.sid + "-t"]
+    assert row["butler_of"]["butler"] == arda.sid and row["butler_of"]["seq"] == 7 and row["mirror"]["node"] == "arda"

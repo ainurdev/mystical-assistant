@@ -9,7 +9,11 @@ import { ProjectTile } from "../ui/ProjectTile";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { BellRing, ConciergeBell, Folder, FolderTree, GitFork, Hand, History, Hourglass, Image as ImageIcon, ListFilter, PanelLeftOpen, Plus, Puzzle, Radar, Search, Server } from "lucide-react";
 import { machineName } from "../../lib/agents";
+import { ProjectButlers } from "./ProjectButlers";
+import { projectButlers } from "../../lib/projectbutlers";
 import { PinnedButlers } from "./PinnedButlers";
+import { ButlerTasks } from "./ButlerTasks";
+import { asOrder, orderKey, pageOf, projectTree, sortTasks, TASK_PAGE, taskMatches } from "../../lib/butlertasks";
 import type { LucideIcon } from "lucide-react";
 import type { NewProjectBody, NewProjectNote, SessionBrief, SessionStatus } from "../../api";
 import { NewProjectForm } from "./NewProjectForm";
@@ -18,7 +22,7 @@ import type { ProjectTint } from "../../lib/surfaces";
 import { dayLabel, isJob, JOB_LABEL, jobGroup, jobLabel, JOBS_REL, jobTarget } from "../../lib/jobs";
 import { JOB_ICON, JobsTile } from "./JobTag";
 import { useIntegrations } from "../../lib/integrations";
-import { useStickyObj } from "../../lib/prefs";
+import { useStickyObj, useStickyStr } from "../../lib/prefs";
 import { isDeviceRun, rowAge } from "../../lib/devicerun";
 import { isTeam, readOnly, shareFacts, SHARED_REL } from "../../lib/team";
 import { APP_NAME, APP_REL, isClaudeApp } from "../../lib/outside";
@@ -53,6 +57,8 @@ const FLAG_VIEW: Record<PromptFlag, { c: string; l: string; t: string }> = {
 
 interface Props {
   sessions: SessionBrief[]; // full list — RECENT and expanded projects need more than the capped group slices
+  /** Task chats older than `sessions` goes back, whose Butler is in it: PROJECTS nests them, nothing else lists them. */
+  oldTasks?: SessionBrief[];
   groups: ProjectGroup[];
   hidden: Record<string, boolean>; // HIDE's picks, folders and groups: their sessions list in PLUGINS only
   show: Show;                      // the funnel's filter (lib/sessionfilter)
@@ -194,7 +200,11 @@ const byCreated = (a: SessionBrief, b: SessionBrief) =>
  *  the field sends none. */
 const askedAt = (s: SessionBrief) => s.asked ?? s.updated;
 /** What a session ranks by: at work now, then when you last asked it. */
-type Rank = { busy: boolean; asked: number };
+type Rank = { busy: boolean; asked: number; changed: number };
+/** A Butler's list of tasks as you left it (ButlerTasks). `at` is the sidebar search `page` was
+ *  picked under, and `shut` the one you folded the matches of: another search starts afresh. */
+type TasksUi = { open?: boolean; q?: string; page?: number; at?: string; shut?: string };
+const NO_TASKS: SessionBrief[] = [];
 
 // Which mode you were on, how PROJECTS is ordered, and your hand-dragged order.
 // ponytail: localStorage = per-browser, like every other HUD pref (see lib/surfaces.ts).
@@ -281,9 +291,10 @@ function ButlerMark({ id }: { id: string }) {
 }
 
 function SessionRow({
-  s, i, on, v, st, flag, wait, shots, branch, starred, showDot, showProj, detail, pulse, onStar, onAttach, tk, spunFrom, spins, lean,
+  s, i, on, v, st, flag, wait, shots, branch, starred, showDot, showProj, detail, pulse, onStar, onAttach, tk, spunFrom, spins, lean, taskNo,
 }: {
   s: SessionBrief;
+  taskNo?: number;    // nested under its Butler: its task ID, which that list searches and orders by
   lean?: boolean;     // in a Source's spin-off tray: one line, its branch and worktree in the hover title (lib/spinsource)
   spunFrom?: string;  // a spin-off's source chat title (lib/spinfamily): lane rows name it, as no family head does there
   spins?: number;     // a source chat's open spin-offs, across projects
@@ -453,6 +464,7 @@ function SessionRow({
         ) : !one && (
           // A row with no branch known prints nothing here and still keeps the line's height.
           <div style={{ gridRow: 2, gridColumn: showDot ? 2 : 1, display: "flex", alignItems: "center", gap: 7, minWidth: 0, minHeight: "1em", fontSize: "var(--t95)", lineHeight: 1 }}>
+            {taskNo != null && <span title={`Task #${taskNo}`} style={{ flex: "none", fontFamily: "var(--mono)", color: "var(--txl)" }}>#{taskNo}</span>}
             {away && (
               <span className="sessmach" title={`On ${away}, a paired machine`}>
                 <Server size={10} strokeWidth={2.2} aria-hidden />{away}
@@ -729,7 +741,7 @@ export function SessionsPanel(props: Props) {
   const {
     sessions, groups, hidden, show, onShow, status, done, flags, stars, selectedSessionId, activeProject, booting,
     onToggleStar, onSelectSession, onNewSession, onNewButler, onWorktreeSession, onCreateProject, folded: asRail, onUnfold, devices, deviceFor,
-    workspace = "", pathOf,
+    workspace = "", pathOf, oldTasks = NO_TASKS,
   } = props;
 
   // NEW SESSION's popover: "" = the + beside the search, a rel = that project head's + New.
@@ -814,6 +826,11 @@ export function SessionsPanel(props: Props) {
     try { return new Set(JSON.parse(localStorage.getItem(TRAYS_KEY) || "[]") as string[]); } catch { return new Set(); }
   });
   useEffect(() => { try { localStorage.setItem(TRAYS_KEY, JSON.stringify([...trays])); } catch { /* ignore */ } }, [trays]);
+  // The Butlers' lists of tasks: how each was left (this window's), and one order for them all.
+  const [tasksUi, setTasksUi] = useState<Record<string, TasksUi>>({});
+  const setTasks = (id: string, p: TasksUi) => setTasksUi((m) => ({ ...m, [id]: { ...m[id], ...p } }));
+  const [taskOrderKey, setTaskOrderKey] = useStickyStr("hud-butler-tasks-order");
+  const taskOrder = asOrder(taskOrderKey);
   const flipTray = (id: string) => setTrays((c) => { const n = new Set(c); if (!n.delete(id)) n.add(id); return n; });
 
   // "/" jumps to the search box — the hint badge in it promises this. Folded,
@@ -887,30 +904,40 @@ export function SessionsPanel(props: Props) {
   const ownBusy = (s: SessionBrief) => { const st = status.get(s.id); return st?.source === "bridge" && BUSY_NOW.includes(st.state); };
   // A super session is at work while one of its parts is: their sessions are off the list.
   const busy = (s: SessionBrief) => ownBusy(s) || !!(props.liftKids ?? props.ticketKids)?.get(s.id)?.some(ownBusy);
-  const rankOf = (s: SessionBrief): Rank => held?.get(s.id) ?? { busy: busy(s), asked: askedAt(s) };
+  const rankOf = (s: SessionBrief): Rank => held?.get(s.id) ?? { busy: busy(s), asked: askedAt(s), changed: s.updated };
   // The ranks on screen now, kept while the pointer is over the sidebar. A
   // session started since has none, so it ranks live: new ones still show.
-  const hold = () => setHeld(new Map(sessions.map((s) => [s.id, rankOf(s)])));
+  const hold = () => setHeld(new Map([...sessions, ...oldTasks].map((s) => [s.id, rankOf(s)])));
   // Starred first, then most recent: at work, then your last prompt. Every list
   // below slices this one, so a star holds the top of its lane, its bucket, and
   // its project's rows alike — and the search applied here reaches every mode
   // from one place.
-  const sorted = [...sessions]
-    .filter((s) => chatMatches(sq, s.title, branchFor(s), projHay(s)))
-    .sort((a, b) => {
-      const x = rankOf(a), y = rankOf(b);
-      return Number(stars.has(b.id)) - Number(stars.has(a.id)) || Number(y.busy) - Number(x.busy) || y.asked - x.asked;
-    });
+  const all = [...sessions].sort((a, b) => {
+    const x = rankOf(a), y = rankOf(b);
+    return Number(stars.has(b.id)) - Number(stars.has(a.id)) || Number(y.busy) - Number(x.busy) || y.asked - x.asked;
+  });
+  const sorted = all.filter((s) => chatMatches(sq, s.title, branchFor(s), projHay(s)));
+  // PROJECTS nests a Butler's task chats under its row (lib/butlertasks), the older ones the list
+  // itself dropped included; every other tab lists them as before.
+  const nests = mode === "projects" || !!asRail;
 
   // One state resolution per session per render — lanes, dots and counts all
   // read this map so they can never disagree.
   const views = new Map<string, StateView>();
   const tkOf = new Map<string, TicketCount>();
-  for (const s of sorted) {
+  for (const s of nests ? [...oldTasks, ...all] : sorted) {   // a chat in both: the list's own wins
     const r = rowView(s, status, done, flags, (props.liftKids ?? props.ticketKids)?.get(s.id));
     views.set(s.id, r.v);
     if (r.tk) tkOf.set(s.id, r.tk);
   }
+  const byProject = multiOn && (mode === "projects" || asRail)
+    ? projectButlers(sessions, (s) => rankOf(s).asked) : null;
+  const shortcuts = (rel: string) => {
+    const rows = byProject?.get(rel);
+    return rows && <ProjectButlers rows={rows} selectedId={selectedSessionId}
+      viewOf={(s) => views.get(s.id) ?? rowView(s, status, done, flags, (props.liftKids ?? props.ticketKids)?.get(s.id)).v}
+      onOpen={(s) => { setFly(null); setNsAt(null); onSelectSession(s); }} />;
+  };
   const laneOf = (s: SessionBrief) => views.get(s.id)?.lane ?? "idle";
   const spins = spinCounts(sessions);
   // The open chat (a new one is empty until prompted), a star, a draft and a
@@ -924,6 +951,20 @@ export function SessionsPanel(props: Props) {
   // hid is out of your way: both live in PLUGINS only, out of every other tab
   // and the ATTENTION count.
   const mine = sorted.filter((s) => !readOnly(s.origin) && listed(s));
+
+  // A Butler carries its tasks only where its own row can show: listed, in a group on screen.
+  const rels = new Set(groups.map((g) => g.rel));
+  const taskable = (s: SessionBrief) => !readOnly(s.origin) && jobGroup(s) === s.project && listed(s);
+  const found = new Set(sorted.map((s) => s.id));
+  // A sidebar search lists the tasks it finds under their Butler. A project's name counts for a task
+  // only where it isn't the Butler's own: there it already finds the Butler, whose whole list then
+  // stands folded under it.
+  const { rows: treeRows, kids: taskKids, hits } = projectTree(nests ? all : NO_TASKS, nests ? oldTasks : NO_TASKS, {
+    owns: (s) => taskable(s) && rels.has(s.project), nests: taskable, found: (s) => found.has(s.id) && !readOnly(s.origin) && listed(s),
+    hit: sq ? (s, b) => chatMatches(sq, s.title, branchFor(s), s.project === b.project ? "" : projHay(s)) || sq === `#${s.butler_of?.seq}` : null,
+  });
+  /** A row and every task under it: what its project's dots and counts are about. */
+  const withTasks = (s: SessionBrief): SessionBrief[] => [s, ...(taskKids.get(s.id) ?? NO_TASKS).flatMap(withTasks)];
 
   // ATTENTION: the four lanes. Idle is the long tail, so it folds to four rows
   // and nothing else is capped. Searching drops the fold — a search is already
@@ -988,7 +1029,7 @@ export function SessionsPanel(props: Props) {
   }
 
   // Shared lists what teammates sent, which `mine` keeps out of every other group.
-  const rowsOf = (g: ProjectGroup) => (g.rel === SHARED_REL ? sorted.filter(listed) : mine).filter((s) => jobGroup(s) === g.rel);
+  const rowsOf = (g: ProjectGroup) => (g.rel === SHARED_REL ? sorted.filter(listed) : nests ? treeRows : mine).filter((s) => jobGroup(s) === g.rel);
   // The jobs and Shared groups aren't folders: with nothing left to list, they go.
   const gs = groups.filter((g) => (g.rel !== JOBS_REL && g.rel !== SHARED_REL && g.rel !== APP_REL) || rowsOf(g).length > 0);
 
@@ -1027,9 +1068,11 @@ export function SessionsPanel(props: Props) {
   const drilled = !sq && gs.some((g) => open.has(g.rel));
   // Newest rows *plus* anything live — a union, not a replacement: selecting
   // an idle row made it "live" and shoved its sibling out of the list.
+  const lively = (s: SessionBrief) => s.id === selectedSessionId || stars.has(s.id) || laneOf(s) !== "idle" || flags.has(s.id) || !!unseen.get(s.id);
   const capped = (f: SessionBrief[]) => {
     const keep = new Set(f.slice(0, 2).map((s) => s.id));
-    return f.filter((s) => keep.has(s.id) || s.id === selectedSessionId || stars.has(s.id) || laneOf(s) !== "idle" || flags.has(s.id) || !!unseen.get(s.id));
+    // A Butler stays for a task of its that would have: the task has no row of its own here.
+    return f.filter((s) => keep.has(s.id) || withTasks(s).some(lively));
   };
   // How many of a list's sessions sit in each lane, every session, not the
   // rows showing: a shut head's dots and amber wash, the rail's dots and New
@@ -1058,7 +1101,7 @@ export function SessionsPanel(props: Props) {
     const trayed = new Set(vis.flatMap((s) => (s.spun_from?.session ? [s.spun_from.session] : [])));
     const pulled = f.filter((s) => !listedIds.has(s.id) && s.lifecycle == null && trayed.has(s.spun_from?.session ?? "")).length;
     const rest = Math.max(0, f.length - vis.length - pulled);
-    return [{ g, f, isShut, vis, rest, listedIds, n: tallyOf(f) }];
+    return [{ g, f, isShut, vis, rest, listedIds, n: tallyOf(f.flatMap(withTasks)) }];
   });
 
   // A WAITING row's hourglass turns amber when the session it waits on waits on you.
@@ -1071,7 +1114,39 @@ export function SessionsPanel(props: Props) {
     return { needs: t.lane === "ask" };
   };
 
-  const rowFor = (s: SessionBrief, showDot: boolean, showProj: boolean, i?: number, lean?: boolean) => {
+  /** A Butler's tasks under its row, as the chat rows they are: one page of them once opened. */
+  const tasksFor = (b: SessionBrief): ReactNode => {
+    const kids = taskKids.get(b.id);
+    if (!kids) return null;
+    const ui = tasksUi[b.id] ?? {};
+    const hit = hits?.get(b.id);
+    const open = hit ? ui.shut !== sq : !!ui.open;
+    const q = ui.q ?? "";
+    const n = tallyOf(kids);
+    const row = (s: SessionBrief) => rowFor(s, true, s.project !== b.project, undefined, false, s.butler_of?.seq);
+    const nameOf = (s: SessionBrief) => nameOfRel(s.project);
+    const list = () => sortTasks((hit ?? kids).filter((s) => taskMatches(q, s, [branchFor(s), nameOf(s), s.node ? machineName(s.node) : ""].join("\n"))),
+      taskOrder, nameOf, (s) => rankOf(s).changed);
+    const page = open ? pageOf(list(), ui.at === sq ? ui.page ?? 0 : 0) : null;
+    // Folded, the chat on screen keeps its row: hiding the chat you are looking at reads as "it's gone".
+    const here = open ? undefined : kids.find((s) => s.id === selectedSessionId);
+    return (
+      <ButlerTasks
+        total={kids.length} found={hit?.length} working={(n.work ?? 0) + (n.watch ?? 0)} asks={n.ask ?? 0} fresh={n.done ?? 0}
+        q={q} onQ={(v) => setTasks(b.id, { q: v, page: 0 })}
+        order={taskOrder} onOrder={(o) => { setTaskOrderKey(orderKey(o)); setTasks(b.id, { page: 0 }); }}
+        page={page} onPage={(p) => setTasks(b.id, { page: p, at: sq })}
+        onToggle={() => {
+          if (hit) { setTasks(b.id, { shut: open ? sq : undefined }); return; }
+          // Opened on the page the chat on screen is on.
+          const at = open ? -1 : list().findIndex((s) => s.id === selectedSessionId);
+          setTasks(b.id, { open: !open, page: at < 0 ? 0 : Math.floor(at / TASK_PAGE), at: sq });
+        }}
+      >{page ? page.rows.map(row) : here && row(here)}</ButlerTasks>
+    );
+  };
+
+  const rowFor = (s: SessionBrief, showDot: boolean, showProj: boolean, i?: number, lean?: boolean, taskNo?: number): ReactNode => {
     // AGENTS unticked: no list under a row and no poll for one, a helper that
     // waits on you included (hidden means hidden). A tray row draws none either (SpinTray).
     const agents = detail.agents && !lean;
@@ -1079,7 +1154,9 @@ export function SessionsPanel(props: Props) {
     return (
     <Fragment key={s.id}>
     <SessionRow
-      s={s} i={i} showDot={showDot} showProj={showProj} detail={detail}
+      s={s} i={i} showDot={showDot} showProj={showProj} taskNo={taskNo}
+      // A task in another project than its Butler's names it: the head above it is the Butler's.
+      detail={taskNo != null && showProj ? { ...detail, proj: true } : detail}
       on={s.id === selectedSessionId}
       v={views.get(s.id) ?? SV.idle} st={status.get(s.id)} flag={flags.get(s.id)} wait={waitOf(s)} shots={unseen.get(s.id) ?? 0}
       pulse={(status.get(s.id)?.state ?? "idle") === "working"}
@@ -1093,6 +1170,7 @@ export function SessionsPanel(props: Props) {
       <TicketKids kids={props.ticketKids.get(s.id)!} selectedId={selectedSessionId} onOpen={onSelectSession}
                   views={(k) => resolve(status.get(k.id), done.has(k.id), flags.get(k.id))} />
     )}
+    {tasksFor(s)}
     </Fragment>
     );
   };
@@ -1221,7 +1299,12 @@ export function SessionsPanel(props: Props) {
     };
     const unpeek = () => {
       window.clearTimeout(flyT.current);
-      flyT.current = window.setTimeout(() => setFly(null), 220);
+      flyT.current = window.setTimeout(() => {
+        // Typing in a Butler's task search, or its order menu open: the pointer may be anywhere.
+        const at = document.activeElement;
+        if (at?.matches(".srail-fly :is(input, select)")) return;
+        setFly(null);
+      }, 220);
     };
     const tile = (g: ProjectGroup) =>
       g.rel === JOBS_REL ? <JobsTile /> : g.rel === SHARED_REL ? <TeamTile /> : g.rel === APP_REL ? <OutsideTile /> : <ProjectTile project={g.rel} />;
@@ -1241,8 +1324,8 @@ export function SessionsPanel(props: Props) {
         </button>
         <span className="srail-sep" />
         <div className="srail-tiles">
-          {ps.filter((g) => g.rel === openRel || rowsOf(g).some((x) => x.updated > week || laneOf(x) !== "idle")).map((g) => {
-            const n = tallyOf(rowsOf(g));
+          {ps.filter((g) => g.rel === openRel || byProject?.has(g.rel) || rowsOf(g).flatMap(withTasks).some((x) => x.updated > week || laneOf(x) !== "idle")).map((g) => {
+            const n = tallyOf(rowsOf(g).flatMap(withTasks));
             return (
               <button
                 key={g.rel} className="srail-tile" aria-label={[g.name, stateWords(n)].filter(Boolean).join(", ")}
@@ -1265,6 +1348,7 @@ export function SessionsPanel(props: Props) {
           // A popover like the order menu (--shadow-pop), so each family dresses it as one.
           <div
             className="srail-fly" onMouseEnter={() => window.clearTimeout(flyT.current)} onMouseLeave={unpeek}
+            onBlur={(e) => { if (!e.currentTarget.matches(":hover")) unpeek(); }}
             onClick={() => setFly(null)}
             style={{ left: (railRef.current?.getBoundingClientRect().right ?? 72) + 8,
                      top: Math.max(8, Math.min(fly.top - 8, window.innerHeight - 200)),
@@ -1277,6 +1361,7 @@ export function SessionsPanel(props: Props) {
                 {tile(flyG)}
                 <span style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
                                fontSize: "var(--t115)", letterSpacing: ".06em", color: "var(--txm)" }}>{flyG.name}</span>
+                {shortcuts(flyG.rel)}
               </div>
               <div className="projrail" style={{ margin: "1px 0 0 3px", borderLeft: `1px solid color-mix(in srgb, ${projectTint(flyG.rel).color} 20%, transparent)` }}>
                 {flyVis.map((x) => rowFor(x, true, false))}
@@ -1583,7 +1668,7 @@ export function SessionsPanel(props: Props) {
                     // The folder on disk leads, on a line of its own (where you are, as pwd says it).
                     title={`${pathOf?.(g.rel) ?? g.rel}\n${order === "custom" && !sq
                       ? `Drag to reorder, click to ${isShut ? "expand" : "collapse"}`
-                      : `${sq ? `${f.length} of ${g.sessionCount} match` : `${f.length} sessions`} — click to ${isShut ? "expand" : "collapse"}`}`}
+                      : `${sq ? `${f.filter((s) => found.has(s.id)).length + f.reduce((t, s) => t + (hits?.get(s.id)?.length ?? 0), 0)} match` : `${f.flatMap(withTasks).length} sessions`} — click to ${isShut ? "expand" : "collapse"}`}`}
                     style={{ position: "relative", display: "flex", alignItems: "center", gap: 9, height: 26, padding: "0 6px", userSelect: "none",
                              cursor: order === "custom" && !sq ? "grab" : "pointer",
                              // shut on a question: the head is the only thing left to say so
@@ -1592,7 +1677,7 @@ export function SessionsPanel(props: Props) {
                     <span className="pdot" style={{ flex: "none", width: 6, height: 6, background: tint.color }} />
                     {jobs ? <JobsTile /> : shared ? <TeamTile /> : outside ? <OutsideTile /> : <ProjectTile project={g.rel} />}
                     {/* A label, not a destination — a tier under the session titles so they read first. */}
-                    <span style={{ flex: "none", maxWidth: 210, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                    <span style={{ flex: "0 1 auto", minWidth: 0, maxWidth: 210, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
                                    fontSize: "var(--t115)", letterSpacing: ".06em", color: isShut ? "var(--txd)" : "var(--txm)" }}>{g.name}</span>
                     {g.missing && (
                       <span className="gone-chip" title={`${g.rel} isn't there any more (moved, renamed or deleted). Right-click to move its sessions to one of your projects.`}
@@ -1602,6 +1687,7 @@ export function SessionsPanel(props: Props) {
                       </span>
                     )}
                     <span style={{ flex: 1, minWidth: 6 }} />
+                    {shortcuts(g.rel)}
                     {/* shut, its rows can't say what they're doing; New's open form owns the spot */}
                     {isShut && !actOn && stateDots(n)}
                     {/* A teammate started Shared's, and each outside session has its own folder: nothing to open or start there. */}
@@ -1626,7 +1712,7 @@ export function SessionsPanel(props: Props) {
                           ? <path d="M1 2.5h10M1 6h10M1 9.5h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
                           : <path d="M6 1v10M1 6h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />}
                       </svg>
-                      {!actOn && (jobs ? "All" : "New")}
+                      {!actOn && <span className="new-label">{jobs ? "All" : "New"}</span>}
                     </button>}
                   </div>
                   {nsAt === g.rel && <div style={{ position: "relative", zIndex: 60 }}>{nsPop(g.rel)}</div>}
@@ -1659,7 +1745,8 @@ export function SessionsPanel(props: Props) {
                       : families(vis, sessions).map((it, i) => {
                         if (it.k === "row") return rowFor(it.s, true, false, i);
                         // Working, asking, done or open: a row. Idle: the tray's foot line, till you open it.
-                        const t = tray(it.rows, f, it.src.id, (s) => laneOf(s) === "idle" && s.id !== selectedSessionId);
+                        const t = tray(it.rows, f, it.src.id, (s) => laneOf(s) === "idle" && s.id !== selectedSessionId
+                          && !taskKids.get(s.id)?.flatMap(withTasks).some(lively));
                         const opened = trays.has(it.src.id);
                         return (
                           <SpinTray key={`fam:${it.src.id}`} src={it.src} head={!listedIds.has(it.src.id)} n={t.shown.length + t.idle.length}
@@ -1706,7 +1793,7 @@ export function SessionsPanel(props: Props) {
             {booting ? "LOADING SESSIONS…" : "No projects with sessions yet."}
           </div>
         )}
-        {groups.length > 0 && sq && sorted.length === 0 && (
+        {groups.length > 0 && sq && sorted.length === 0 && !hits?.size && (
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14, padding: "72px 16px" }}>
             <div style={{ fontSize: "var(--t11)", color: "var(--txf)" }}>Nothing matches “{sessionQ.trim()}”</div>
             <button

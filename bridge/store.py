@@ -614,14 +614,14 @@ def remap_projects(fix) -> int:
 
 
 def list_sessions(chat_id: int, project: str, include_archived: bool = False,
-                  max_age_secs: float | None = LIST_MAX_AGE_SECS) -> list[dict]:
+                  max_age_secs: float | None = LIST_MAX_AGE_SECS, *, keep_butlers: bool = False) -> list[dict]:
     # A helper (bridge/channel.py) lists under its chat, never as a chat of its own.
     q = f"SELECT {_COLS} FROM sessions WHERE chat_id=? AND project=? AND parent_session IS NULL"
     params: list = [chat_id, project]
     if not include_archived:
         q += " AND archived=0"
     if max_age_secs is not None:
-        q += " AND updated >= ?"
+        q += " AND (updated >= ? OR butler IS NOT NULL)" if keep_butlers else " AND updated >= ?"
         params.append(time.time() - max_age_secs)
     q += " ORDER BY updated DESC"
     with closing(_connect()) as c:
@@ -679,18 +679,32 @@ def projects_by_recency(chat_id: int) -> list[str]:
 
 
 def list_sessions_all(chat_id: int, include_archived: bool = False,
-                      max_age_secs: float | None = LIST_MAX_AGE_SECS) -> list[dict]:
+                      max_age_secs: float | None = LIST_MAX_AGE_SECS, *, keep_butlers: bool = False) -> list[dict]:
     """Every session for a chat across all projects (dashboard sidebar tree)."""
     q = f"SELECT {_COLS} FROM sessions WHERE chat_id=? AND parent_session IS NULL"
     params: list = [chat_id]
     if not include_archived:
         q += " AND archived=0"
     if max_age_secs is not None:
-        q += " AND updated >= ?"
+        q += " AND (updated >= ? OR butler IS NOT NULL)" if keep_butlers else " AND updated >= ?"
         params.append(time.time() - max_age_secs)
     q += " ORDER BY project, updated DESC"
     with closing(_connect()) as c:
         return [dict(r) for r in c.execute(q, params).fetchall()]
+
+
+def old_butler_tasks(chat_id: int, max_age_secs: float = LIST_MAX_AGE_SECS) -> list[dict]:
+    """The task chats list_sessions_all's age cutoff dropped while their Butler, which outlives
+    it, still lists: the dashboard nests them under that Butler in PROJECTS and shows them nowhere
+    else. Archived chats, and those of an archived or former Butler, stay out. Another machine's
+    (origin mirror:<node>) name their Butler in `node`, so the caller checks that one lists."""
+    with closing(_connect()) as c:
+        return [dict(r) for r in c.execute(
+            f"SELECT {_COLS} FROM sessions WHERE chat_id=? AND parent_session IS NULL AND archived=0 "
+            "AND updated < ? AND ((origin='butler' AND id IN (SELECT t.session FROM butler_tasks t "
+            "JOIN sessions b ON b.id=t.butler WHERE b.archived=0 AND b.butler IS NOT NULL)) "
+            "OR (origin LIKE 'mirror:%' AND node LIKE '%\"butler_of\"%')) ORDER BY updated DESC",
+            (chat_id, time.time() - max_age_secs)).fetchall()]
 
 
 def resolve_session(chat_id: int, project: str,

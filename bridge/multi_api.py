@@ -179,7 +179,10 @@ def get(path: str, qs: dict, chat_id: int) -> "tuple[dict, int] | None":
         if not experimental.enabled():
             return _OFF
         from bridge import butler
-        return butler.get(_owned(chat_id, _one(qs, "session")))
+        s = _owned(chat_id, _one(qs, "session"))
+        if _one(qs, "summary") == "1":
+            return butler.task_counts(s)
+        return butler.get(s)
     if path == "butler/updates":
         if not experimental.enabled():
             return _OFF
