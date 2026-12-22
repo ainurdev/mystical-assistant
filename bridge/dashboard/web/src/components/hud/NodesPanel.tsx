@@ -4,8 +4,8 @@ import { Laptop, Network, Radar, ShieldCheck } from "lucide-react";
 import { api } from "../../api";
 import { main, queryClient } from "../../lib/queries";
 import {
-  LEVEL_LABEL, REACH_LABEL, settingsNode,
-  type FoundNode, type NodeAccess, type NodeLevel, type NodeReach, type NodesInfo,
+  LEVEL_LABEL, REACH_LABEL, lidLine, settingsNode,
+  type FoundNode, type NodeAccess, type NodeLevel, type NodeLid, type NodeReach, type NodesInfo,
 } from "../../lib/nodes";
 import { CARD, MiniBtn, Row, Section, Segmented, Switch } from "./SettingsModal";
 
@@ -118,6 +118,7 @@ function ThisMachine({ info, busy, act, remote }: {
             <Row label="MANAGED FROM ANOTHER DEVICE" desc="For a machine with no screen: the first of your devices to pair gets everything, settings and accounts included.">
               <Switch on={a.managed} onClick={() => put({ managed: !a.managed })} label="Managed from another device" />
             </Row>
+            {me.lid && <LidRow lid={me.lid} busy={busy} remote={remote} act={act} />}
           </>
         )}
         <Row label="TELEGRAM ON THIS MACHINE" desc="Its own bot and Mini App. Off on a node another machine drives: that machine pings you, and the Mini App would open a public tunnel here. Takes effect at the next start.">
@@ -150,6 +151,32 @@ function ThisMachine({ info, busy, act, remote }: {
         {me.warning && <div style={{ ...err, whiteSpace: "pre-line" }} role="note">{me.warning}</div>}
       </div>
     </Section>
+  );
+}
+
+/* A MacBook only (bridge/node_lid.py). Its first switch-on puts up macOS's own password prompt on
+   that Mac, and the POST waits for it; through the node port it's refused instead: nobody at that
+   Mac's screen would see the prompt. */
+function LidRow({ lid, busy, remote, act }: {
+  lid: NodeLid; busy: boolean; remote: boolean;
+  act: (b: Record<string, unknown>) => Promise<unknown>;
+}) {
+  const [asking, setAsking] = useState(false);
+  async function turn(on: boolean) {
+    if (busy) return;
+    setAsking(on && !lid.ready && !remote);
+    await act({ action: "lid", on });
+    setAsking(false);
+  }
+  return (
+    <>
+      <Row label="AWAKE WITH THE LID CLOSED" desc={lidLine(lid, remote, asking)}
+        info="macOS sleeps a MacBook when its lid closes, whatever app asks it to stay up: only turning sleep off altogether (pmset disablesleep) beats the lid. This turns it off only while the Mac is plugged in and other devices can reach it, and back on on battery, when the node port closes, when Mystical stops, and within two minutes if Mystical stops answering. The one-time step is a sudoers rule that lets this account run pmset -a disablesleep 0 and 1 without a password, and nothing else.">
+        {lid.on && !lid.ready && !remote && <MiniBtn primary disabled={busy} onClick={() => void turn(true)}>SET UP</MiniBtn>}
+        <Switch on={lid.on} onClick={() => void turn(!lid.on)} label="Awake with the lid closed" />
+      </Row>
+      {lid.error && <div style={err} role="alert">{lid.error}</div>}
+    </>
   );
 }
 

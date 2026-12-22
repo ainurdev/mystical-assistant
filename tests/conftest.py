@@ -206,6 +206,15 @@ def _no_bot_api(*a, **k):
 
 telegram.urlopen = _no_bot_api
 
+# No test turns this Mac's sleep off or on, or puts up its admin-password prompt: once
+# AWAKE WITH THE LID CLOSED is set up on the machine running the suite, sudo runs pmset
+# there without asking. Tests hand node_lid their own runner; a call that slips past
+# them finds no program. Set once and never undone, like the Bot API above.
+from bridge import node_lid  # noqa: E402
+
+node_lid.SUDO = "/nonexistent/sudo-in-tests"
+node_lid.OSASCRIPT = "/nonexistent/osascript-in-tests"
+
 # A profiles.json one test leaves behind would bind every later test's new
 # sessions to its first profile (profiles.default_profile), so each test gets
 # an empty list and no picked default.

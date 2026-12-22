@@ -19,6 +19,7 @@ from bridge import (
     node_api,
     node_client,
     node_discovery,
+    node_lid,
     node_peer,
     node_run,
     node_setup,
@@ -1556,12 +1557,23 @@ def test_a_macbook_whose_lid_would_sleep_it_says_how_to_keep_it_up(monkeypatch):
     )
     off = "Firewall is disabled. (State = 0)"
     lid = node_trust.platform_warning(run=_mac(state=off, root=_LID))
-    assert "sudo pmset -a disablesleep 1" in lid and "disablesleep 0" in lid
+    # The switch that keeps it up only on power, not the global pmset that the old
+    # advice was: that one keeps it up on battery in a bag too.
+    assert "AWAKE WITH THE LID CLOSED" in lid and "mystical lid on" in lid
+    assert "disablesleep" not in lid
     # Sleep turned off, an external display on power, or no lid at all.
     for root in (_LID.replace('"SleepDisabled" = No', '"SleepDisabled" = Yes'), _NO_LID, ""):
         assert node_trust.platform_warning(run=_mac(state=off, root=root)) is None
     both = node_trust.platform_warning(run=_mac(root=_LID)).split("\n\n")
     assert len(both) == 2 and "firewall" in both[0] and "lid" in both[1]
+    # The switch on and set up: its row says how it stands, plugged in or not.
+    node_trust.set_lid_mode(True)
+    monkeypatch.setattr(node_lid, "ready", lambda: True)
+    assert node_trust.platform_warning(run=_mac(state=off, root=_LID)) is None
+    monkeypatch.setattr(node_lid, "ready", lambda: False)
+    assert "mystical lid on" in node_trust.platform_warning(run=_mac(state=off, root=_LID)), (
+        "on, but its one-time step was undone"
+    )
 
 
 def test_a_mac_node_on_power_holds_off_idle_sleep_while_its_port_is_open(
@@ -1620,6 +1632,182 @@ def test_a_mac_node_on_power_holds_off_idle_sleep_while_its_port_is_open(
     linux = node_peer.Awake(popen=P, run=run)
     linux.want(True)
     assert len(held) == 4, "a Mac only"
+
+
+class _Lid:
+    """node_lid.Hold as Awake drives it."""
+
+    def __init__(self):
+        self.calls, self.holding = [], False
+
+    def held(self):
+        return self.holding
+
+    def set(self, want, owner, unplugged=False):
+        self.calls.append(("set", want, owner, unplugged))
+
+    def stop(self, owner):
+        self.calls.append(("stop", owner))
+
+    def hand_over(self):
+        self.calls.append(("hand_over",))
+
+
+def test_the_lid_switch_holds_sleep_off_only_on_power_with_the_port_open(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    power, reads = ["'AC Power'"], []
+
+    class P:
+        def __init__(self, cmd, **kw):
+            self.code = None
+
+        def poll(self):
+            return self.code
+
+        def terminate(self):
+            self.code = -15
+
+        def wait(self, timeout=None):
+            return self.code
+
+    def run(cmd, **kw):
+        reads.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, power[0], "")
+
+    lid = _Lid()
+    awake = node_peer.Awake(popen=P, run=run, lid=lid)
+    awake.EVERY = awake.HOLDING = 0
+    awake.want(True, lid=True)
+    assert lid.calls[-1] == ("set", True, True, False)
+    awake.want(True, lid=False)
+    assert lid.calls[-1] == ("set", False, False, False), "off: only what it turned off goes back"
+    power[0] = "'Battery Power'"
+    awake.want(True, lid=True)
+    assert lid.calls[-1] == ("set", False, True, True), "unplugged: back on, and a shut lid sleeps"
+    power[0] = "'AC Power'"
+    awake.want(True, lid=True)
+    lid.holding = True
+    power[0] = "'Battery Power'"  # unplugged since the last read, then the port closes
+    awake.want(False, lid=True)
+    assert lid.calls[-1] == ("set", False, False, True), "read again as the held lid is let go"
+    power[0] = "'AC Power'"
+    awake.want(True, lid=True)
+    awake.want(False, lid=True)
+    assert lid.calls[-1] == ("set", False, False, False), (
+        "the port closed: the switch isn't shown, so only what it turned off goes back"
+    )
+    lid.holding = False
+    # The power source is read every 5 s while the lid is held, not every 30.
+    awake.EVERY, awake.HOLDING, lid.holding = 3600, 0, True
+    n = len(reads)
+    awake.want(True, lid=True)
+    awake.want(True, lid=True)
+    assert len(reads) == n + 2
+    lid.holding = False
+    awake.want(True, lid=True)
+    assert len(reads) == n + 2
+    # A ⟳ re-executes in place: the next image takes the hold over, nothing lets go,
+    # not even a tick that was still running when the port closed under it.
+    sup = node_peer.Supervisor()
+    sup._awake = awake
+
+    class Srv:
+        def shutdown(self):
+            awake.want(False, lid=True)
+
+        def server_close(self):
+            pass
+
+    sup._srv = Srv()
+    n = len(lid.calls)
+    sup.stop(hand_over=True)
+    assert lid.calls[n:] == [("hand_over",)]
+    awake.want(False, lid=True)
+    assert lid.calls[-1] == ("hand_over",), "a tick after it changes nothing"
+    # A real stop puts sleep back.
+    lid2 = _Lid()
+    awake2 = node_peer.Awake(popen=P, run=run, lid=lid2)
+    awake2.want(True, lid=True)
+    sup2 = node_peer.Supervisor()
+    sup2._awake = awake2
+    sup2.stop()
+    assert lid2.calls[-1] == ("stop", True)
+
+
+def test_settings_nodes_turns_the_lid_on_after_the_mac_password_once_and_never_from_afar(
+    monkeypatch,
+):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(node_trust, "platform_warning", lambda: None)
+    _open()
+    root = {"lid": True, "closed": False, "lid_sleeps": True, "sleep_off": False}
+    monkeypatch.setattr(node_lid, "look", lambda run=None: dict(root))
+    monkeypatch.setattr(node_lid, "on_power", lambda run=None: True)
+    rule = {"in": False}
+    monkeypatch.setattr(node_lid, "ready", lambda: rule["in"])
+    monkeypatch.setattr(node_lid, "verify", lambda run=None: {"ok": rule["in"], "error": None})
+    prompts, answer = [], {"ok": False, "error": "Cancelled."}
+
+    def prompt(run=None):
+        prompts.append(1)
+        rule["in"] = answer["ok"]
+        return dict(answer)
+
+    monkeypatch.setattr(node_lid, "set_up_with_prompt", prompt)
+    lid = node_api.overview(None)["self"]["lid"]
+    assert lid["on"] is False and lid["ready"] is False and lid["power"] == "ac"
+    out, code = node_api.post({"action": "lid", "on": True}, CHAT, "dev1")
+    assert code == 400 and "that Mac's own password" in out["error"] and prompts == [], (
+        "a device elsewhere can't answer a prompt on this screen"
+    )
+    out, code = node_api.post({"action": "lid", "on": True}, CHAT, None)
+    assert code == 400 and out["error"] == "Cancelled." and not node_trust.lid_mode()
+    answer.update(ok=True, error=None)
+    out, code = node_api.post({"action": "lid", "on": True}, CHAT, None)
+    assert code == 200 and out["self"]["lid"]["on"] and out["self"]["lid"]["ready"]
+    assert len(prompts) == 2
+    # Set up: on and off from any admin device, no prompt.
+    assert node_api.post({"action": "lid", "on": False}, CHAT, "dev1")[1] == 200
+    assert not node_trust.lid_mode()
+    assert node_api.post({"action": "lid", "on": True}, CHAT, "dev1")[1] == 200
+    assert node_trust.lid_mode() and len(prompts) == 2
+    assert node_trust.access()["reach"] == "lan" and node_trust.pending_revert() is None, (
+        "not an access answer: nothing to undo in a minute"
+    )
+    root["lid"] = False  # a Mac mini
+    assert "lid" not in node_api.overview(None)["self"]
+    out, code = node_api.post({"action": "lid", "on": True}, CHAT, None)
+    assert code == 400 and "MacBook" in out["error"]
+    monkeypatch.setattr(sys, "platform", "linux")
+    root["lid"] = True
+    assert "lid" not in node_api.overview(None)["self"]
+
+
+def test_mystical_lid_on_asks_for_the_password_in_the_terminal_once(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    root = {"lid": True, "closed": False, "lid_sleeps": True, "sleep_off": True}
+    monkeypatch.setattr(node_lid, "look", lambda run=None: dict(root))
+    monkeypatch.setattr(node_lid, "on_power", lambda run=None: False)
+    rule, asked, said = {"in": False}, [], []
+    monkeypatch.setattr(node_lid, "ready", lambda: rule["in"])
+    monkeypatch.setattr(node_lid, "verify", lambda run=None: {"ok": rule["in"], "error": None})
+
+    def terminal(run=None):
+        asked.append(1)
+        rule["in"] = True
+        return {"ok": True, "error": None}
+
+    monkeypatch.setattr(node_lid, "set_up_in_terminal", terminal)
+    assert node_setup.cmd_lid(["on"], out=said.append) == 0
+    assert asked == [1] and node_trust.lid_mode() and "nothing else" in said[0]
+    assert node_setup.cmd_lid(["on"], out=said.append) == 0 and asked == [1], "once"
+    said.clear()
+    assert node_setup.cmd_lid([], out=said.append) == 0
+    assert "on" in said[0] and "battery" in said[1] and "disablesleep 1" in said[2]
+    assert node_setup.cmd_lid(["off"], out=said.append) == 0 and not node_trust.lid_mode()
+    assert node_setup.cmd_lid(["sideways"], out=said.append) == 2
+    root["lid"] = False
+    assert node_setup.cmd_lid(["on"], out=said.append) == 1
 
 
 def test_the_certificate_is_made_in_two_steps_where_req_cant_make_an_ec_key():

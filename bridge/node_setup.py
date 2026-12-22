@@ -14,6 +14,9 @@ works whether it is running or not.
                             running bridge stops those devices' turns): the
                             way back in when a change from another device cut
                             you off
+  mystical lid [on|off]     a MacBook: awake with its lid closed while it's
+                            plugged in (bridge/node_lid.py); `on` asks for the
+                            Mac's password once, through sudo
 
 Reads and writes only nodes.json and the certificate, so it never needs the
 bridge's secrets; the .env is loaded by bin/mystical only for BRIDGE_DB.
@@ -230,6 +233,50 @@ def cmd_status(out=print) -> int:
     return 0
 
 
+def cmd_lid(rest: "list[str]", out=print, run=None) -> int:
+    """Settings ▸ Nodes' AWAKE WITH THE LID CLOSED, from a terminal: for a MacBook
+    set up over ssh, or when the dashboard's password prompt can't show."""
+    import subprocess
+
+    from bridge import node_lid
+
+    run = run or subprocess.run
+    if sys.platform != "darwin" or not node_lid.look(run)["lid"]:
+        out("This isn't a MacBook: there's no lid to keep awake.")
+        return 1
+    if rest[:1] == ["on"]:
+        if not (node_lid.ready() and node_lid.verify(run)["ok"]):
+            out(
+                "Once, with your Mac password: a sudoers rule that lets Mystical run "
+                f"{node_lid.PMSET} -a disablesleep 0 and 1, and nothing else "
+                f"({node_lid.rule_file()})."
+            )
+            got = node_lid.set_up_in_terminal(run)
+            if not got["ok"]:
+                out(got["error"])
+                return 1
+        node_trust.set_lid_mode(True)
+        out(
+            "On. While it's plugged in and other devices can reach it, closing the lid "
+            "won't sleep it. On battery it sleeps as always."
+        )
+        return 0
+    if rest[:1] == ["off"]:
+        node_trust.set_lid_mode(False)
+        out("Off. Closing the lid sleeps it again (a running Mystical puts sleep back within seconds).")
+        return 0
+    if rest:
+        return 2
+    root = node_lid.look(run)
+    on = node_trust.lid_mode()
+    out(f"  Awake with the lid closed  {'on' if on else 'off'}{'' if node_lid.ready() else ' (not set up: mystical lid on)'}")
+    out(f"  Power       {'plugged in' if node_lid.on_power(run) else 'battery'}")
+    out(f"  Sleep       {'off altogether now (pmset disablesleep 1)' if root['sleep_off'] else 'on'}")
+    if node_trust.access()["reach"] == "off":
+        out("  The node port is closed, so nothing holds sleep off: mystical setup opens it.")
+    return 0
+
+
 def _live_settings() -> None:
     """The SYSTEM tab's saved settings on top of .env, as the bridge puts them at its
     start (claude_telegram_bridge.main). nodes.json sits beside BRIDGE_DB, which that
@@ -267,13 +314,18 @@ def main(argv: "list[str]") -> int:
                 )
                 return 0
             return cmd_status()
+        if cmd == "lid":
+            if (code := cmd_lid(rest)) != 2:
+                return code
     except PermissionError as e:
         print(str(e))
         return 1
     except (KeyboardInterrupt, EOFError):
         print("\nNothing more changed.")
         return 130
-    print("usage: mystical setup | mystical pair [--guest] | mystical access [reset]")
+    print(
+        "usage: mystical setup | mystical pair [--guest] | mystical access [reset] | mystical lid [on|off]"
+    )
     return 2
 
 

@@ -272,7 +272,7 @@ const AT_SECS = new Set(["MCP SERVERS", "ADD A SERVER", "SKILLS"]);
 // the bridge, so search fetches that registry the first time you type and folds
 // it in row by row, which also means nobody has to keep a copy of them here.
 const INDEX: { tab: Tab; sec: string; terms: string }[] = [
-  { tab: "nodes", sec: "THIS MACHINE", terms: "node nodes pair pairing code tailscale tailnet local network lan wifi device machine home server headless access reach guest friend telegram managed" },
+  { tab: "nodes", sec: "THIS MACHINE", terms: "node nodes pair pairing code tailscale tailnet local network lan wifi device machine home server headless access reach guest friend telegram managed lid closed sleep awake macbook laptop clamshell caffeinate" },
   { tab: "nodes", sec: "FIND NODES", terms: "discover find scan pair node address mdns tailscale" },
   { tab: "appearance", sec: "THEME", terms: "colour color palette scheme aurora claude flint phosphor dark light day bright" },
   { tab: "appearance", sec: "CRT EFFECTS", terms: "scanlines scan sweep text glow bloom raster" },

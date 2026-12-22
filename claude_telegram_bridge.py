@@ -215,7 +215,7 @@ def _shutdown():
     # Unconditional, like start(): PLUGINS-tab instances run without RIVENDELL_ENABLE.
     rivendell.stop()
     from bridge import node_peer
-    node_peer.stop()
+    node_peer.stop(hand_over=selfupdate.restart_requested)   # a ⟳ keeps a held lid held
     if config.MINIAPP_ENABLE:
         from bridge.miniapp import server as miniapp
         miniapp.stop()

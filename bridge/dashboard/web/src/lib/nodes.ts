@@ -41,11 +41,50 @@ export interface NodesInfo {
     fingerprint?: string | null; cert_error?: string;
     /** What stops other devices reaching it on this kind of machine (WSL's NAT, macOS's firewall). */
     warning?: string;
+    /** A MacBook only: AWAKE WITH THE LID CLOSED (bridge/node_lid.py). */
+    lid?: NodeLid;
   };
   remotes: NodeRemote[];
   prefs: Record<string, { node: string; project: string }>;
   via?: boolean;
 }
+/** AWAKE WITH THE LID CLOSED, as bridge/node_api.py _lid reads it. */
+export interface NodeLid {
+  /** The switch. */
+  on: boolean;
+  /** The one-time sudoers rule is in place. */
+  ready: boolean;
+  power: "ac" | "battery";
+  closed: boolean;
+  /** Closing the lid sleeps it: no external display on power. */
+  lid_sleeps: boolean;
+  /** pmset disablesleep is on now, whoever turned it on. */
+  sleep_off: boolean;
+  /** This Mac's bridge has sleep off for the lid now. */
+  held: boolean;
+  error: string | null;
+}
+
+/** The AWAKE WITH THE LID CLOSED row's line: what the lid does now, and what the
+ *  switch needs first. `asking`: its password prompt is up on that Mac's screen. */
+export function lidLine(l: NodeLid, remote: boolean, asking: boolean): string {
+  if (asking) return "Waiting for your Mac password…";
+  if (l.on && l.ready) {
+    if (l.power === "battery") return "On battery: closing the lid sleeps it, as always. Plugged in, it won't.";
+    return l.held
+      ? "Plugged in: closing the lid won't sleep it. On battery it sleeps as always."
+      : "Plugged in: turning sleep off for the lid…";
+  }
+  const what = "While it's plugged in, closing the lid won't sleep it. On battery it sleeps as always.";
+  const step = l.ready ? "" : remote
+    ? " The first time takes that Mac's password: on it, Settings ▸ Nodes, or mystical lid on in a terminal there."
+    : " The first time asks for your Mac password.";
+  const typed = l.sleep_off && !l.on
+    ? " Sleep is off altogether now (pmset disablesleep 1), on battery too: on, this takes that over."
+    : "";
+  return what + step + typed;
+}
+
 export interface FoundNode {
   id: string; name: string; host: string; port: number; transport: "lan" | "tailscale";
   pairing?: boolean; paired?: boolean;
