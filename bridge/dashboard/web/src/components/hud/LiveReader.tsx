@@ -193,9 +193,9 @@ export function LiveReader({ info, reload, onFeed, onBusy, onClose }: {
         {view === "peek" && <div className="gl-cm rl-cm">
           {commits.slice(0, 4).map((c) => <div key={c.sha}><b>{c.sha}</b>{c.subject}</div>)}
           {commits.length > 4 && <div className="more">+ {plural(commits.length - 4, "more commit")}</div>}
-          {dirty > 0 && <div className="more">+ {plural(dirty, "uncommitted file")}</div>}
+          {dirty > 0 && <div className="more">+ {plural(dirty, "uncommitted path")}</div>}
           {parts.filter((p) => p.unknown).map((p) => <div key={p.key} className="more">{p.name}: {p.act === "restart" ? "a restart records what it runs" : "rebuilding it records what it's built from"}</div>)}
-          {!commits.length && !dirty && !parts.some((p) => p.unknown) && <div className="more">{plural(Math.max(0, ...parts.map((p) => p.files)), "file")} changed</div>}
+          {!commits.length && !dirty && !parts.some((p) => p.unknown) && <div className="more">{plural(Math.max(0, ...parts.map((p) => p.files)), "path")} changed</div>}
         </div>}
         {view === "peek" && waitable && <div className="gl-turns rl-dirty"><TriangleAlert size={13} strokeWidth={1.8} />
           <span>{plural(turns.length, "turn")} running. Going live now stops {turns.length === 1 ? "it" : "them"}; {turns.length === 1 ? "it resumes" : "they resume"} after the restart.</span></div>}

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { code, main, queryClient, reread } from "../lib/queries";
 import { Blocks, Brain, Bug, ChevronDown, ChevronRight, ChevronsRight, DraftingCompass, Boxes, Cloud, Compass, Cpu, Database, Feather, Flame, FlaskConical, GitBranch, Layers, Network, Rocket, Server, Shield, Sparkles, Workflow, Gauge, GitMerge, Hammer, Hand, Lock, Merge, MessageCircleQuestionMark, Monitor, Paperclip, Pause, Pin, Play, RotateCcw, Route as RouteIcon, Scissors, Settings, SkipForward, SlidersHorizontal, Square, TriangleAlert, UserRound, Users, Zap, type LucideIcon } from "lucide-react";
@@ -15,7 +15,7 @@ import { freshness, lowWindow, meterTone, readAgo, windowWord } from "../lib/cli
 import { Spinner } from "./ui";
 import { openSettings } from "../lib/opensettings";
 import { useIntegrations } from "../lib/integrations";
-import { ImageLightbox, MediaThumb, ZoomButton, isFileUrl, withName } from "./ImageLightbox";
+import { ImageLightbox, MediaThumb, ZoomButton, isFileUrl, withName, type Shown } from "./ImageLightbox";
 import { FileIcon } from "../lib/fileicon";
 import type { AskMode } from "./AskDock";
 import { ICON_BODY } from "../lib/fileicons.gen";
@@ -40,6 +40,7 @@ import { HelpersRow } from "./HelpersRow";
 import type { ProviderRow } from "../lib/providers";
 import { rankProfiles, skillQuery, STEER_SOFT_WORDS, type Caps, type HelperConfig } from "../lib/multi";
 import { multi as multiApi } from "../lib/multistore";
+import { pageable } from "../lib/draftpics";
 import { chatImagesInline, uploadChatImage, useChatImages } from "../lib/chatimages";
 import { imageSrc, isInlineImage } from "../lib/embeds";
 import { lendImage, probeImage } from "../lib/imageprobe";
@@ -878,7 +879,28 @@ export function Composer({
   const text = draft;
   const setText = onDraft;
   const setImages = (next: (files: string[]) => string[]) => { if (sessionId) onImages(sessionId, next); };
-  const [zoom, setZoom] = useState<string | null>(null);
+  // The draft's pictures in the viewer, as they were when one was clicked: an upload that
+  // lands while it's open doesn't swap the picture you're looking at.
+  const [zoom, setZoom] = useState<{ all: Shown[]; at: number } | null>(null);
+  const zoomBack = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => setZoom(null), [sessionId]);
+  /** `at` counts the tray first, then the pictures in the text. */
+  function openPic(at: number, inText: Shown[] = taRef.current?.pics() ?? []) {
+    const p = pageable<Shown>([...images.map((src) => (isFileUrl(src) ? null : { src })),
+      ...inText.map(({ src, name }) => ({ src, name }))], at);
+    if (!p) return;
+    // The viewer's keys are the window's: left in the box, ← would move the caret too and Enter send.
+    zoomBack.current = document.activeElement as HTMLElement | null;
+    zoomBack.current?.blur();
+    setZoom(p);
+  }
+  function closePic() {
+    setZoom(null);
+    const el = zoomBack.current;
+    // The editor's own focus() puts its caret back; the element's would start at the top.
+    if (el?.classList.contains("cm-content")) taRef.current?.focus();
+    else el?.focus({ preventScroll: true });
+  }
   const [dragging, setDragging] = useState(false);
   const [openDrop, setOpenDrop] = useState<"" | "profile" | "model" | "effort" | "style" | "mode" | "pony" | "verbs" | "preset" | "plus" | "queued" | "fits" | "helpers" | "flow" | "flows" | "ctx" | "node">("");
   // NOW|NEXT (B · DECK): what Enter does with the text while a turn runs. Alt+Enter does the other.
@@ -2012,13 +2034,15 @@ export function Composer({
   const ledger = (className: string) => (
     <div ref={countPills} className={`pb-ledger ${className}`}>{pills}</div>
   );
+  const thumb = (src: string) => (
+    <MediaThumb src={src} style={{ width: 48, height: 48, border: "1px solid color-mix(in srgb, var(--acc) 16%, transparent)", objectFit: "cover" }} />
+  );
   const attachRow = images.length > 0 && (
     <div className="pb-attach" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
       {images.map((src, i) => (
-        <div key={i} style={{ position: "relative", width: 48, height: 48 }}>
-          <ZoomButton onOpen={() => { if (!isFileUrl(src)) setZoom(src); }}>
-            <MediaThumb src={src} style={{ width: 48, height: 48, border: "1px solid color-mix(in srgb, var(--acc) 16%, transparent)", objectFit: "cover" }} />
-          </ZoomButton>
+        // Down doesn't take the focus, so the caret is where it was when the viewer shuts.
+        <div key={i} onMouseDown={(e) => e.preventDefault()} style={{ position: "relative", width: 48, height: 48 }}>
+          {isFileUrl(src) ? thumb(src) : <ZoomButton onOpen={() => openPic(i)}>{thumb(src)}</ZoomButton>}
           <button type="button" onClick={() => setImages((p) => p.filter((_, j) => j !== i))} aria-label="Remove attachment"
             style={{ position: "absolute", right: -6, top: -6, width: 18, height: 18, display: "flex", alignItems: "center", justifyContent: "center", border: "1px solid color-mix(in srgb, var(--acc) 40%, transparent)", background: "var(--panel3)", color: "var(--txd)", fontSize: "var(--t11)", lineHeight: 1, cursor: "pointer" }}>×</button>
         </div>
@@ -2140,6 +2164,7 @@ export function Composer({
       value={text}
       imageSession={sessionId}
       imageProject={project}
+      onViewPic={(pics, i) => openPic(images.length + i, pics)}
       commands={noList ? [] : cmds}
       words={words}
       files={tree}
@@ -2460,7 +2485,7 @@ export function Composer({
     // pieces of chrome bracketing the transcript, and a ground running under
     // them makes the chat look like it has no edges.
     <div className="composer" data-pb={shelled ? "tabs" : undefined} data-docked={dock ? "" : undefined} data-drag={shelled && dragging ? "" : undefined} style={{ flex: "none", borderTop: "1px solid color-mix(in srgb, var(--acc) 14%, transparent)", padding: "11px 16px", background: "color-mix(in srgb, var(--panel) 88%, transparent)" }}>
-      {zoom && <ImageLightbox src={zoom} all={images.map((src) => ({ src }))} onClose={() => setZoom(null)} />}
+      {zoom && <ImageLightbox src={zoom.all[zoom.at].src} all={zoom.all} at={zoom.at} onClose={closePic} />}
       {openDrop && <div onClick={() => setOpenDrop("")}
         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setOpenDrop(""); }}
         style={{ position: "fixed", inset: 0, zIndex: 25 }} />}

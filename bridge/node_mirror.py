@@ -444,7 +444,13 @@ def _sync(session: dict, node: str) -> int:
     n = 0
     for ev in d.get("events") or []:
         tid = ev.get("turn_id")
-        if not tid or tid in linked:
+        if tid in linked and ev.get("type") == "butler_activity":
+            # That turn's events came with the turn itself, but a card can join it after it
+            # ended (bridge/butler_activity.py): only those still go in, under their own turn here.
+            tid = store.place_activity(sid, ev)
+        elif tid in linked:
+            continue
+        if not tid:
             continue
         clean = {k: v for k, v in ev.items() if k not in ("seq", "turn_id", "at")}
         seq = store.append_event(sid, tid, clean)

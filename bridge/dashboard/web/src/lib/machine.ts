@@ -34,18 +34,39 @@ import { splitRemoteKey } from "./nodes.ts";
 /** Routes about a project, by its `project` parameter (query or body). */
 const PROJECT_ROUTE = /^\/local\/(files|git|github|complete|commands|skills|project\/settings)(\/|$)/;
 /** Routes about a chat, by its id: in the path, or as `session` / `session_id`. */
-const CHAT_ROUTE = /^\/local\/(agents(\/activity)?|chat\/(docs|doc-comments|doc-read|design-boards|views|design-url|design-delete|design|design-critique|browser|file-refs)|chat-images\/(file|upload)|saved-views(\/delete)?|worklist(\/.*)?|flow|council\/[^/?]+|sessions\/[^/?]+\/meter)$/;
+const CHAT_ROUTE = /^\/local\/(agents(\/activity)?|chat\/(docs|doc-comments|doc-read|design-boards|views|design-url|design-delete|design|design-critique|design-comments|design-version|design-references?|browser|file-refs)|chat-images\/(file|upload)|saved-views(\/delete)?|worklist(\/.*)?|flow|council\/[^/?]+|sessions\/[^/?]+\/meter)$/;
 
 const chats = new Map<string, { node: string; id: string }>();
 
+/** Designs on another machine whose chat no list here has (a Butler's old task there), by
+ *  "<chat> <board>": the Butler's board says where they are when you open one. Kept by this
+ *  browser, since the design's tab is. A chat a list does have is setChatRoute's alone. */
+const boards = new Map<string, { node: string; id: string }>();
+const BOARDS = "design-machines", BOARDS_MAX = 50;
+const keepBoards = () => { try { localStorage.setItem(BOARDS, JSON.stringify([...boards].slice(-BOARDS_MAX))); } catch { /* this window only */ } };
+try {
+  for (const [k, v] of JSON.parse(localStorage.getItem(BOARDS) ?? "[]") as [string, { node: string; id: string }][])
+    if (typeof k === "string" && typeof v?.node === "string" && typeof v.id === "string") boards.set(k, v);
+} catch { /* none kept, or no storage */ }
+export function setBoardRoute(local: string, board: string, node?: string, id?: string): void {
+  if (!node || !id || chats.has(local)) return;
+  boards.set(`${local} ${board}`, { node, id });
+  keepBoards();
+}
+
 /** A chat whose turns run on `node`, where it is `id` (null: back on this machine). */
 export function setChatRoute(local: string, node: string | null, id?: string | null): void {
+  for (const k of [...boards.keys()]) if (k.startsWith(`${local} `)) { boards.delete(k); keepBoards(); }
   if (node && id) chats.set(local, { node, id });
   else chats.delete(local);
 }
 
 /** The paired machine a chat's files are on, or null for this machine's. */
 export const chatMachine = (local: string | null | undefined): string | null => (local && chats.get(local)?.node) || null;
+
+/** The paired machine a design is on, or null for this one. */
+export const boardMachine = (local: string | null | undefined, board: string): string | null =>
+  chatMachine(local) ?? ((local && boards.get(`${local} ${board}`)?.node) || null);
 
 /** Is `project` a key for a project on another machine? */
 export const isRemoteProject = (project: string | null | undefined): boolean => !!project && project.startsWith("@");
@@ -96,7 +117,8 @@ export function routeFor(path: string, body?: unknown): { path: string; body?: u
     const seg = bare.match(/^\/local\/(?:sessions|council)\/([^/?]+)/);
     const id = seg ? decodeURIComponent(seg[1])
       : q.get("session") ?? (isBody(body) ? String(body.session_id ?? body.session ?? "") : "");
-    const c = id ? chats.get(id) : undefined;
+    const c = !id ? undefined : chats.get(id)
+      ?? (bare.startsWith("/local/chat/design") && isBody(body) ? boards.get(`${id} ${String(body.board ?? "")}`) : undefined);
     if (!c || id === "settings") return { path, body };
     let sub = bare;
     if (seg) sub = bare.replace(seg[1], encodeURIComponent(c.id));

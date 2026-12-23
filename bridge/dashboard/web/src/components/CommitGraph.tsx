@@ -3,10 +3,10 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Cloud, Copy, GitBranch, SquareArrowOutUpRight, Tag } from "lucide-react";
 import { openItemTab } from "../lib/itemtabs";
 import { itemDrag } from "../lib/itemdrag";
-import type { CompareFile } from "../api";
 import { code, queryClient } from "../lib/queries";
 import { diffColor } from "../lib/resultfields";
-import { FileIcon } from "../lib/fileicon";
+import { compareRows, type ChangeRow } from "../lib/changedfiles";
+import { ChangedFiles } from "./hud/ChangedFiles";
 import { DOT_Y, ROW_H, laneColor, layout, unpushed, type Seg } from "../lib/gitgraph";
 import { ago } from "../lib/surfaces";
 import { Skeleton } from "./ui";
@@ -33,10 +33,6 @@ function chip(r: string, remotes: string[]): { label: string; kind: "head" | "ta
   if (remotes.some((n) => r.startsWith(`${n}/`))) return { label: r, kind: "remote" };
   return { label: r, kind: "local" };
 }
-
-const MARK_COLOR: Record<string, string> = {
-  A: "var(--ok)", D: "var(--err)", R: "var(--info)", C: "var(--info)",
-};
 
 // "Oct 18 · 07:05" — the card is 275px wide; the full date is on hover.
 const when = (ts: number) => {
@@ -65,7 +61,7 @@ export function CommitGraph({ project, branch, upstream, ahead = 0, behind = 0 }
   const commits = logQ.data?.commits ?? (err ? [] : null);
   // Click a row → its changed files; click a file → that file's diff in the commit.
   const [openSha, setOpenSha] = useState<string | null>(null);
-  const [files, setFiles] = useState<CompareFile[] | null>(null);
+  const [files, setFiles] = useState<ChangeRow[] | null>(null);
   const [openFile, setOpenFile] = useState<string | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
 
@@ -76,7 +72,7 @@ export function CommitGraph({ project, branch, upstream, ahead = 0, behind = 0 }
     setOpenSha(sha);
     setFiles(null);
     void queryClient.fetchQuery(code.show({ project, sha }))
-      .then((r) => setFiles(r.files ?? []))
+      .then((r) => setFiles(compareRows(r.files ?? [])))
       .catch(() => setFiles([]));
   }
 
@@ -202,37 +198,10 @@ export function CommitGraph({ project, branch, upstream, ahead = 0, behind = 0 }
                 </div>
                 {files === null && <div className="gg-note">Loading files…</div>}
                 {files?.length === 0 && <div className="gg-note">No file changes.</div>}
-                {files?.map((f) => {
-                  const cut = f.name.lastIndexOf("/");
-                  const name = cut < 0 ? f.name : f.name.slice(cut + 1);
-                  return (
-                    <div key={f.name}>
-                      <div
-                        onClick={() => pickFile(c.sha, f.name)}
-                        title={f.name}
-                        className={`gg-file${openFile === f.name ? " open" : ""}`}
-                      >
-                        <FileIcon name={name} size={14} />
-                        <span className="gg-fname">{name}</span>
-                        {/* rtl keeps the nearest folder visible when the path is cut */}
-                        <span className="gg-fdir" dir="rtl">{cut < 0 ? "" : f.name.slice(0, cut)}</span>
-                        <span className="gg-fig"><i>+{f.add}</i><i>−{f.del}</i></span>
-                        <span className="gg-mark" style={{ color: MARK_COLOR[f.mark] ?? "var(--warn)" }}>{f.mark}</span>
-                      </div>
-                      {openFile === f.name && (
-                        <pre className="gg-diff">
-                          {diff === null
-                            ? "loading…"
-                            : diff.split("\n").map((l, i) => (
-                                <div key={i} style={{ color: diffColor(l) }}>
-                                  {l || " "}
-                                </div>
-                              ))}
-                        </pre>
-                      )}
-                    </div>
-                  );
-                })}
+                {files && <ChangedFiles rows={files} list={c.sha} onOpen={(name) => pickFile(c.sha, name)} open={openFile}
+                  under={<pre className="gg-diff">
+                    {diff === null ? "loading…" : diff.split("\n").map((l, i) => <div key={i} style={{ color: diffColor(l) }}>{l || " "}</div>)}
+                  </pre>} />}
               </div>
             )}
           </div>

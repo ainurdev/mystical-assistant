@@ -40,6 +40,7 @@ import {
   type NewProjectNote,
   type Transcript,
   type TermList,
+  type TimedEvent,
 } from "./api";
 import { modelOptions, latestPerFamily, runPicks, snapModel, DEFAULT_SLOT, loginUsage, spendingSlot, chipWindow, loginWindows, meterWindows } from "./models";
 import { meterFor } from "./lib/providerusage";
@@ -57,6 +58,7 @@ import { providerLock, providerRows } from "./lib/providers";
 import { activeOf, mergeDelta, type Turn } from "./chat";
 import { ckId, turnRows } from "./lib/checkpoints";
 import { cachedChat, keepChat } from "./lib/chatcache";
+import { hideQuiet } from "./lib/butler";
 import type { Launch, LaunchTask } from "./components/FreshLaunch";
 import type { TranscriptNav } from "./components/Transcript";
 import { useTelemetry } from "./lib/telemetry";
@@ -120,7 +122,7 @@ import { distinctDirs, fileRefCandidates, resolveFileRef } from "./lib/filepath"
 import { Composer } from "./components/Composer";
 import { AskDock, type AskMode } from "./components/AskDock";
 import { docked } from "./lib/askdock";
-import { requestReveal } from "./lib/reveal";
+import { clearFind, setFind, type Find } from "./lib/reveal";
 import { JobBar } from "./components/JobBar";
 import { DeviceRunPlate } from "./components/DeviceRunPlate";
 import { SuggestNewSessionCard } from "./components/SuggestNewSessionCard";
@@ -170,6 +172,7 @@ import type { Jump } from "./components/hud/ItemPanes";
 import { FileIcon } from "./lib/fileicon";
 import { GitInspector } from "./components/hud/GitInspector";
 import type { InspectTarget } from "./lib/gitinspect";
+import { fileCount } from "./lib/changedfiles";
 import { GitPanel } from "./components/hud/GitPanel";
 import { CouncilPanel, councilRead } from "./components/hud/CouncilPanel";
 import { blockLine, hero as councilHero, railTile, tileKey } from "./lib/council";
@@ -360,7 +363,8 @@ export function App() {
   // First list + first state have landed. Until then an empty sessions panel is
   // "still loading", not "you have no projects".
   const [booted, setBooted] = useState(false);
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [rawTurns, setTurns] = useState<Turn[]>([]);
+  const turns = useMemo(() => hideQuiet(rawTurns), [rawTurns]);   // what every reader below gets
   // The Savers trials the open session drew the saver in (its transcript's
   // `savers`): its prompts' tag says so. Kept as is while unchanged, so a poll
   // doesn't redraw the plates.
@@ -550,6 +554,9 @@ export function App() {
   // switch doesn't blank the chat. Whatever writes the new session's first
   // turns drops them.
   const staleTurns = useRef(false);
+  // A search hit picked in the sidebar, waiting for its chat to be on screen (openHit).
+  const hitAsk = useRef<Omit<Find, "n"> | null>(null);
+  const [hitTick, setHitTick] = useState(0);
   // The open session, readable from async work that outlives a session switch:
   // a send() awaiting its relevance check must know whether you're still here.
   const sessionIdRef = useRef(sessionId);
@@ -707,8 +714,14 @@ export function App() {
   // re-render), the state drives the "jump to latest" button.
   const [atBottom, setAtBottom] = useState(true);
   const jumpVersion = useRef(0);
+  // A search hit has the view (jumpTo with a find): nothing follows the latest, however near
+  // the end its words stand and whatever still lands, until your hand is on the scroller.
+  const findHold = useRef(false);
+  const goneT = useRef(0);   // the "couldn't show" toast up now
+  const dropFind = useCallback(() => { findHold.current = false; clearFind(); }, []);
   const jumpToBottom = useCallback(() => {
     jumpVersion.current++;
+    dropFind();
     stickRef.current = true;
     setAtBottom(true);
     const el = scrollRef.current;
@@ -968,6 +981,8 @@ export function App() {
     // Already the open one: re-opening would re-fetch and re-animate the chat
     // to land on what's already on screen.
     if (id === sessionIdRef.current) return;
+    hitAsk.current = null;
+    dropFind();
     // An old task chat is in `sessions` only while it is the open one (oldTasks).
     const old = queryClient.getQueryData(main.sessions().queryKey)?.old_tasks;
     if (old?.length) setSessions((prev) => {
@@ -1030,6 +1045,19 @@ export function App() {
     // another machine's chat in a project only it has.
     if (s.project !== activeProject && !isReadOnly(s.origin) && !(s.mirror && s.project.startsWith("@")))
       selectProjectBg(s.project);
+  }
+
+  /** A hit in the sidebar's search: its chat, at the words. The jump waits for the chat's own
+   *  turns to land (the effect by jumpTo); picking another chat meanwhile drops it. */
+  function openHit(row: SessionBrief, hit: { turn: string; seq: number | null; q: string }) {
+    const id = chatOf(row.id)?.id ?? row.id;
+    selectSession(row);
+    toChat();
+    setPane(null);
+    endRestore();            // the hit is the place, not where you last read
+    stickRef.current = false;
+    hitAsk.current = { session: id, ...hit };
+    setHitTick((n) => n + 1);
   }
 
   // The native app's menu bar or tray opens a session here in place, the way a
@@ -1880,7 +1908,9 @@ export function App() {
   const liveRead = main.session({ id: sessionId ?? "" });
   const liveQ = useQuery({
     ...liveRead, enabled: !!sessionId, staleTime: 0, gcTime: 0,
-    refetchInterval: running || openWorking ? liveRead.refetchInterval : false,
+    // A Butler's idle chat still gets cards: a task that waited starts, a queued message goes out
+    // (bridge/butler_activity.py). At ChatPane's idle pace.
+    refetchInterval: running || openWorking ? liveRead.refetchInterval : selected?.butler ? 6000 : false,
     meta: {
       extra: () => {
         firstAsk.current = seqRef.current === 0;
@@ -1935,8 +1965,8 @@ export function App() {
   // still the session left's (staleTurns) or the open one hasn't landed.
   useEffect(() => {
     if (!sessionId || staleTurns.current || loadingSession) return;
-    keepChat(sessionId, { turns, cursor: seqRef.current, older: olderRef.current, boot, savers });
-  }, [sessionId, turns, older, boot, savers, loadingSession]);
+    keepChat(sessionId, { turns: rawTurns, cursor: seqRef.current, older: olderRef.current, boot, savers });
+  }, [sessionId, rawTurns, older, boot, savers, loadingSession]);
 
   // Fetch the page of turns before the oldest loaded one and prepend it.
   // mergeDelta does the prepending for free: older turns already exist in the
@@ -1973,27 +2003,37 @@ export function App() {
   // scrolls to it — so the checkpoint list keeps covering the whole session
   // even though only its tail is loaded.
   const transcriptNav = useRef<TranscriptNav | null>(null);
-  const jumpTo = useCallback(async (turnId: string, key?: string) => {
+  const jumpTo = useCallback(async (turnId: string, key?: string, find?: Find) => {
     const version = ++jumpVersion.current;
     const session = sessionIdRef.current;
     endRestore();
+    if (find) findHold.current = true; else dropFind();
+    dropPill(goneT.current);   // the last match's, not this one's
+    const gone = () => { goneT.current = notify("error", "Couldn’t show that match.", undefined, {
+      sub: "It’s in a part of the chat that isn’t drawn as text, or it’s no longer there." }); };
     const sub = key ? ckId(turnId, key) : undefined;
     // A page just merged reaches the nav a render or two later, so a pass that
     // misses waits a frame and tries again instead of giving up — and pages
     // again only while the turn is still behind the render cut: paging in that
     // gap prepended more turns under the jump and landed it a turn short.
-    for (let idle = 0; idle < 30;) {
+    // A hit can be newer than the turns this window kept (lib/chatcache), so it waits out a read.
+    for (let idle = 0; idle < (find ? 150 : 30);) {
       if (version !== jumpVersion.current || session !== sessionIdRef.current) return;
+      if (find && !findHold.current) return;   // you took the scroll while it was paging
       // Prepending a page while parked at the bottom can re-arm follow.
       // Disarm on each attempt, especially the one that actually scrolls:
       // the resize observer runs after it and would snap back to the end.
       stickRef.current = false;
       setAtBottom(false);
-      if (transcriptNav.current?.jumpToTurn(turnId, sub)) return;
       const ids = turnsRef.current.map((t) => t.id);
       const { from, has, loading, seq } = olderRef.current;
       const dest = ids.indexOf(turnId);
-      const distance = from && dest >= 0 ? ids.indexOf(from) - dest : 0;
+      // The turn can be drawn before the page with the event in it is here.
+      const cut = find?.seq != null && dest >= 0 && has && seq != null && find.seq < seq
+        && !turnsRef.current[dest].events.some((e) => (e as TimedEvent).seq === find.seq);
+      if (!cut && (find ? transcriptNav.current?.find(find, () => { stickRef.current = false; }, gone)
+        : transcriptNav.current?.jumpToTurn(turnId, sub))) return;
+      const distance = Math.max(from && dest >= 0 ? ids.indexOf(from) - dest : 0, cut ? 1 : 0);
       if (distance > 0 && has && !staleTurns.current) {
         // A pin can be hundreds of turns back. Batch the walk, limiting the
         // response size, and stop if a failed page didn't move the cursor.
@@ -2008,7 +2048,19 @@ export function App() {
       } else idle++;
       await new Promise((r) => requestAnimationFrame(() => r(null)));
     }
-  }, [endRestore, loadOlder]);
+    if (find) gone();
+  }, [endRestore, loadOlder, dropFind]);
+
+  // The words picked in the sidebar's search, once the chat they're in is the one on screen
+  // (openHit). A place that changed some other way since drops them.
+  useEffect(() => {
+    const h = hitAsk.current;
+    if (!h) return;
+    if (h.session !== sessionId) { hitAsk.current = null; return; }
+    if (staleTurns.current || loadingSession) return;
+    hitAsk.current = null;
+    void jumpTo(h.turn, undefined, setFind(h));
+  }, [hitTick, sessionId, turns, loadingSession, jumpTo]);
 
   // ⌥↑ / ⌥↓: the previous / next of your turns, the SESSION tab open or not. A
   // turn you're halfway down takes you back to its own start first. Not inside
@@ -2078,6 +2130,19 @@ export function App() {
     el.addEventListener("pointerdown", press);
     window.addEventListener("pointerup", lift);
     window.addEventListener("keydown", keyHand);
+    // Your hand on this scroller, not a key in the search box: a search hit lets the view go.
+    const release = (e: Event) => { if (!(e instanceof KeyboardEvent) || !typing(e.target)) findHold.current = false; };
+    const keyRelease = (e: KeyboardEvent) => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) release(e); };
+    el.addEventListener("wheel", release, { passive: true });
+    el.addEventListener("touchmove", release, { passive: true });
+    el.addEventListener("pointerdown", release);
+    window.addEventListener("keydown", keyRelease);
+    const held = () => {
+      prev = el.scrollTop;
+      stickRef.current = false;
+      setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight <= 1);
+      keepPlace(false);
+    };
     const yours = () => pressed || performance.now() - handAt < 600;
     const sync = () => {
       // Keep `prev` fresh through a glide or a restore, or the first flick up
@@ -2086,6 +2151,7 @@ export function App() {
       // move there must not flip stick or be remembered under the new id.
       if (glideRef.current || restoreTo.current || staleTurns.current) { prev = el.scrollTop; return; }
       if (correctingRef.current) { correctingRef.current = false; prev = el.scrollTop; return; }
+      if (findHold.current) { held(); return; }
       // Not yours: it can re-arm follow by landing on the end (stickOnResize), never drop it.
       const stick = yours() ? stickToBottom(el, prev, stickRef.current) : stickOnResize(el, stickRef.current);
       prev = el.scrollTop;
@@ -2108,6 +2174,7 @@ export function App() {
       // the follow policy below see the half-settled positions on the way.
       if (restoreTo.current) { applyRestore(); prev = el.scrollTop; return; }
       if (landing) { prev = el.scrollTop; return; }
+      if (findHold.current) { held(); return; }
       if (!stickRef.current) {
         // Content moved, not you — so this can only re-arm follow by landing
         // exactly on the end (see stickOnResize). Running the gesture test here
@@ -2183,6 +2250,10 @@ export function App() {
       el.removeEventListener("pointerdown", press);
       window.removeEventListener("pointerup", lift);
       window.removeEventListener("keydown", keyHand);
+      el.removeEventListener("wheel", release);
+      el.removeEventListener("touchmove", release);
+      el.removeEventListener("pointerdown", release);
+      window.removeEventListener("keydown", keyRelease);
       el.removeEventListener("scroll", sync);
       el.removeEventListener("click", reading);
       el.removeEventListener("keydown", reading);
@@ -2797,6 +2868,7 @@ export function App() {
       // would throw that place away, so stay put and let the prompt land unseen.
       const sc = scrollRef.current;
       if (sc && nearBottom(sc)) {
+        dropFind();
         stickRef.current = true;
         setAtBottom(true);
         glideToBottom();
@@ -3790,7 +3862,8 @@ export function App() {
   // lists and what its rail badge counts. sessionGit is per-worktree, so two
   // branches of the same repo get their own number; gitBadges is only keyed by
   // project, so it's the fallback for the tick before sessionGit lands.
-  const dirtyFiles = sessionGit?.dirty ?? gitBadges.get(sessionProject ?? "")?.dirty ?? 0;
+  const treeFiles = useMemo(() => (sessionGit ? fileCount(sessionGit.files ?? []) : null), [sessionGit]);
+  const dirtyFiles = treeFiles ?? gitBadges.get(sessionProject ?? "")?.dirty ?? 0;
   // On a clean tree the badge says what the header's git dot used to: ↑n to
   // push, ↓n to pull, ↑↓ diverged.
   const gitSync = syncBadge(syncOf(sessionGit));
@@ -3919,7 +3992,7 @@ export function App() {
       // GIT wears the review's tone (lib/council railTile, COUNCIL's tile until 2026-12-11): ok when
       // it passed, ask when it stopped on you, the accent while a run goes; its badge when git has none.
       id: "git", short: "GIT", label: "Git", group: "session",
-      hint: inspection ? "Inspecting · read-only" : [dirtyFiles ? `${dirtyFiles} changed` : "", gitSync ?? "", treeFetch?.busy ? "checking origin" : "",
+      hint: inspection ? "Inspecting · read-only" : [dirtyFiles ? `${dirtyFiles} ${treeFiles === null ? "changed path" : "file"}${dirtyFiles === 1 ? "" : "s"}${treeFiles === null ? "" : " changed"}` : "", gitSync ?? "", treeFetch?.busy ? "checking origin" : "",
         council && council.status !== "idle" ? `review ${councilHero(council).pill.toLowerCase()}` : ""]
         .filter(Boolean).join(" · ") || undefined,
       icon: <GitBranch {...RAIL} />, ownScroll: true, scope: "worktree",
@@ -4828,6 +4901,7 @@ export function App() {
                   activeProject={onNode ? (() => { const r = activeProject ? rowOf(activeProject) : undefined; return r && onNode in r.on ? keyOfNode(onNode, r.on[onNode]) : null; })() : activeProject}
                   onToggleStar={toggleStar}
                   onSelectSession={(s) => void selectSession(s)}
+                  onSelectHit={openHit}
                   onAnalyze={(rel) => openAnalyze(rel)}
                   onNewSession={(rel, node) => void newSession(rel, undefined, undefined, undefined, undefined, node)}
                   onNewButler={multiOn ? (rel) => void newSession(rel, undefined, undefined, undefined, undefined, undefined, true) : undefined}
@@ -4865,7 +4939,7 @@ export function App() {
                 activeId={active?.id ?? null} onRespond={onRespondT}
                 scrollRef={scrollRef} contentRef={contentRef}
                 atBottom={atBottom} onJumpBottom={jumpToBottom}
-                onJumpTo={(id, seq) => void jumpTo(id, requestReveal(id, seq))}
+                onJumpTo={(turn, seq, q) => { if (sessionId) void jumpTo(turn, undefined, setFind({ session: sessionId, turn, seq, q })); }}
                 gridMain={gridMain}
                 statusAll={statusMap} superTitle={selected?.ticket_of ? sessions.find((x) => x.id === selected.ticket_of)?.title ?? undefined : undefined}
                 spunFrom={spunFrom}

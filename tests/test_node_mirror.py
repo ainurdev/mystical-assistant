@@ -232,6 +232,7 @@ def test_a_forwarded_turn_says_when_nobody_typed_it(monkeypatch, sent_by, prompt
     job = runner.start_streaming_job(CHAT, prompt, [], session_id=a, origin="dashboard", sent_by=sent_by)
     assert job is not None and job.exited.wait(5)
     assert posted["prompt"] == prompt and (posted.get("auto") is True) is auto
+    assert (posted.get("butler_follow") is True) is (sent_by == "mystical:butler-follow"), "its quiet marker hides there too"
 
 
 def test_only_the_owners_own_admin_device_carries_on_this_machines_chats():

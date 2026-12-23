@@ -6669,7 +6669,7 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
    history pane). Authored in FLINT's idiom — hairlines, the UI font for words,
    the mono for paths and figures, FLINT's radii — with fallbacks to the HUD's
    tokens, so AURORA draws the same bones square and in its phosphor. */
-.gp, .gg, .ct, .it-img {
+.gp, .gg, .ct, .it-img, .cf-side {
   --l: var(--line, var(--border)); --l2: var(--line2, var(--border-bright));
   --f: var(--ui-font, inherit); --m: var(--mono, var(--font-mono)); --r: var(--f-rad-s, 0px);
   --wash: var(--ac-06, color-mix(in srgb, var(--acc) 8%, transparent));
@@ -6814,13 +6814,13 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 .gp-row { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 12px; font: 400 var(--t11)/1 var(--m);
   white-space: nowrap; cursor: pointer; color: var(--txd); outline: none; }
 .gp-row:focus-visible { box-shadow: inset 0 0 0 1px var(--acc); }
-.gp-name, .gg-fname { color: var(--txh); flex: none; }
-.gp-dir, .gg-fdir { color: var(--txg); font-size: var(--t10); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.gp-fig, .gg-fig { display: flex; gap: 5px; font: 400 var(--t95)/1 var(--m); flex: none; }
-.gp-fig i, .gg-fig i { font-style: normal; }
-.gp-fig i:first-child, .gg-fig i:first-child { color: var(--ok); opacity: .8; }
-.gp-fig i:last-child, .gg-fig i:last-child { color: var(--err); opacity: .8; }
-.gp-st, .gg-mark { width: 10px; text-align: center; font-weight: 700; font-size: var(--t10); flex: none; }
+.gp-name { color: var(--txh); flex: none; }
+.gp-dir { color: var(--txg); font-size: var(--t10); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.gp-fig { display: flex; gap: 5px; font: 400 var(--t95)/1 var(--m); flex: none; }
+.gp-fig i { font-style: normal; }
+.gp-fig i:first-child { color: var(--ok); opacity: .8; }
+.gp-fig i:last-child { color: var(--err); opacity: .8; }
+.gp-st { width: 10px; text-align: center; font-weight: 700; font-size: var(--t10); flex: none; }
 /* hover trades the figures for the row's actions, as VS Code does */
 .gp-racts { display: none; flex: none; margin-right: -2px; }
 .gp-racts .gp-ib { width: 20px; height: 20px; color: var(--txd); }
@@ -6853,8 +6853,6 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 .gg-meta .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .gg-meta code { color: var(--txh); font: inherit; }
 .gg-meta .gg-ib { margin-left: auto; width: 18px; height: 18px; }
-.gg-file { display: flex; align-items: center; gap: 6px; height: 23px; padding: 0 8px 0 10px; font: 400 var(--t11)/1 var(--m); white-space: nowrap; cursor: pointer; color: var(--txd); }
-.gg-file:hover, .gg-file.open { background: var(--wash); }
 .gg-note { padding: 4px 10px 4px; font: 400 var(--t10)/1.45 var(--m); color: var(--txd); }
 .gg-diff { margin: 3px 8px 5px 10px; padding: 5px 7px; border: 1px solid var(--l); border-radius: var(--r); background: var(--panel3);
   font: 400 var(--t10)/1.55 var(--m); max-height: 288px; overflow: auto; }
@@ -9126,11 +9124,11 @@ button.sk-x:hover { color: var(--err); background: color-mix(in srgb, var(--err)
 .gs-lk { margin-left: auto; display: flex; align-items: center; gap: 2px; letter-spacing: 0; text-transform: none; }
 .gl-b.q { height: 22px; padding: 0 4px; background: none; color: var(--acc); }
 .gl-b.q.dim { color: var(--txl); font-weight: 700; }
-.gl .gp-row { height: 28px; padding: 0 10px 0 12px; font-family: var(--f); font-size: var(--t12); }
-.gl .gp-name { font-weight: 600; }
-.gl .gp-fig { font: 600 var(--t105)/1 var(--f); font-variant-numeric: tabular-nums; }
-.gl .gp-fig i, .gl .gp-fig i:first-child, .gl .gp-fig i:last-child { color: var(--txl); opacity: 1; }
-.gl .gp-st { font: 800 var(--t105)/1 var(--f); }
+:is(.gl, .gi-body, .cf-side) .gp-row { height: 28px; padding: 0 10px 0 12px; font-family: var(--f); font-size: var(--t12); }
+:is(.gl, .gi-body, .cf-side) .gp-name { font-weight: 600; }
+:is(.gl, .gi-body, .cf-side) .gp-fig { font: 600 var(--t105)/1 var(--f); font-variant-numeric: tabular-nums; }
+:is(.gl, .gi-body, .cf-side) .gp-fig i, :is(.gl, .gi-body, .cf-side) .gp-fig i:first-child, :is(.gl, .gi-body, .cf-side) .gp-fig i:last-child { color: var(--txl); opacity: 1; }
+:is(.gl, .gi-body, .cf-side) .gp-st { font: 800 var(--t105)/1 var(--f); }
 .gs-foot { display: flex; align-items: center; gap: 6px; height: 32px; margin: 10px 10px 0; padding: 0 6px 0 10px; border-radius: calc(var(--r) + 2px);
   background: var(--panel2, var(--panel)); font: 600 var(--t115)/1 var(--f); color: var(--txl); }
 .gs-foot > em { font-style: normal; white-space: nowrap; }

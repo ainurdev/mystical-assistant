@@ -3,12 +3,12 @@ import { createPortal } from "react-dom";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CircleMinus,
-  CirclePause, CircleStop, CircleX, Clock, ConciergeBell, GitBranch, GitPullRequest, LoaderCircle, Minus, RotateCcw, TriangleAlert, X,
+  CirclePause, CircleStop, CircleX, Clock, ConciergeBell, GitBranch, GitPullRequest, LoaderCircle, Minus, Palette, RotateCcw, TriangleAlert, X,
 } from "lucide-react";
 import { api, ApiError, type AnswerSelection, type SessionBrief } from "../lib/api";
 import {
-  GROUP_LABEL, canTell, groupTasks, isOpen, prText, progressText, segments, stripBits, stripParts, whereText,
-  type ButlerTask, type PlanStep, type StepStatus, type TaskCard, type TaskLive,
+  GROUP_LABEL, canTell, designLabel, designsOf, groupTasks, isOpen, prText, progressText, segments, stripBits, stripParts, whereText,
+  type ButlerDesign, type ButlerTask, type PlanStep, type StepStatus, type TaskCard, type TaskLive,
 } from "../lib/butler";
 import { useChat } from "../lib/chat";
 import { PermissionCard } from "./PermissionCard";
@@ -66,7 +66,7 @@ function useBoard(session: string) {
 }
 
 /** Opens a chat whatever project it's in, the way the spin-off bar does. */
-function useOpenChat() {
+export function useOpenChat() {
   const { openSessionInProject, selectSession } = useChat();
   return (session: string, project?: string | null) => (project ? void openSessionInProject(project, session) : selectSession(session));
 }
@@ -301,6 +301,8 @@ function TaskRow({ butler, t, onOpen }: { butler: string; t: ButlerTask; onOpen:
         {open ? <ChevronDown size={14} className="bt-chev" aria-hidden /> : <ChevronRight size={14} className="bt-chev" aria-hidden />}
       </button>
 
+      <TaskDesigns t={t} onOpen={onOpen} />
+
       {/* A card is never folded away: it's why the task is in NEEDS YOU. */}
       {t.cards.map((c) => <BoardCard key={c.request_id} butler={butler} t={t} c={c} onOpen={onOpen} />)}
 
@@ -341,6 +343,35 @@ function TaskRow({ butler, t, onOpen }: { butler: string; t: ButlerTask; onOpen:
         </div>
       ) : null}
     </li>
+  );
+}
+
+/** The task's design, under its row and never folded away. The phone's design view belongs to the open
+ *  chat (your comments go to it), so this opens the task's chat with the design over it: Close leaves
+ *  you there, with ButlerOfLink's way back. */
+function TaskDesigns({ t, onOpen }: { t: ButlerTask; onOpen: (sid: string, project?: string | null) => void }) {
+  const [all, setAll] = useState(false);
+  const { here, away } = designsOf(t);
+  const desk = t.designs?.some((d) => d.node);
+  if (!here.length) return away ? <p className="bt-design bt-dim bt-small"><Palette size={12} aria-hidden /> Its design is on {away}: open it {desk ? "from the dashboard" : "in Mystical there"}.</p> : null;
+  const show = (d: ButlerDesign) => {
+    onOpen(d.session, t.project);
+    window.dispatchEvent(new CustomEvent("mystical:design", { detail: { board: d.board } }));
+  };
+  return (
+    <div className="bt-design bt-acts">
+      <button type="button" className="dg-btn" aria-label={`Preview design: ${here[0].title}, task #${t.seq}`} onClick={() => show(here[0])}>
+        <Palette size={13} aria-hidden />Preview design
+      </button>
+      {here.length > 1 ? (
+        <button type="button" className="dg-btn" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+          All {here.length}{all ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+        </button>
+      ) : null}
+      {all ? here.map((d) => (
+        <button key={`${d.session}:${d.board}`} type="button" className="dg-btn bt-design-one" onClick={() => show(d)}>{designLabel(d)}</button>
+      )) : null}
+    </div>
   );
 }
 

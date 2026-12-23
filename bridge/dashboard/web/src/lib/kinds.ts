@@ -16,6 +16,7 @@
  *  slash prefix means nothing there. sendPlan returns the text untouched and no run override.
  *
  *  Pure: no React, no fetch. The UI owns state (the pick) and joins the facts with " · ". */
+import { changedCount } from "./changedfiles.ts";
 import type { GitStatus } from "../api.ts";
 import type { Turn } from "../chat.ts";
 import { checksLine } from "./receipt.ts";
@@ -160,7 +161,7 @@ export interface FactsCtx { git: GitStatus | null; lastCheck: LastCheck | null; 
 /** `lead`: plain words before the text, so a state colour lands on the state alone ("last check" stays plain). */
 export type Fact = { text: string; tone?: "ok" | "warn" | "err"; lead?: string };
 
-const uncommitted = (g: GitStatus | null): Fact | null => g?.dirty ? { text: `${g.dirty} uncommitted`, tone: "warn" } : null;
+const uncommitted = (g: GitStatus | null): Fact | null => g?.dirty ? { text: `${changedCount(g).text} uncommitted`, tone: "warn" } : null;
 const tree = (g: GitStatus | null): Fact[] => g?.is_repo ? [uncommitted(g) ?? { text: "working tree clean" }] : [];
 
 export function kindFacts(kind: KindId, c: FactsCtx): Fact[] {

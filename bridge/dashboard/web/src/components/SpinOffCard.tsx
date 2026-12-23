@@ -7,6 +7,7 @@ import { openSession } from "../lib/devicerun";
 import { ago, projectName } from "../lib/surfaces";
 import { CLONE, checksWord, counts, gone, LIVE_WORD, liveWarn, moving, placeCount, shortKeys, sourceCount, tappable, tickedAtFirst } from "../lib/spinoffs";
 import { ProjectTile } from "./ui/ProjectTile";
+import { From, Why } from "./RecsCard";
 import { Markdown } from "./Markdown";
 import { FLOW_ICON } from "./Composer";
 
@@ -38,6 +39,7 @@ export function SpinOffCard({ session, card }: { session: string; card: string }
   const shown = q.data?.cards.find((c) => c.id === card);
   const rows = useMemo(() => shown?.rows ?? [], [shown]);
   const here = q.data?.here ?? "";
+  const own = q.data?.own ?? "";   // a Butler's own project: its rows start as tasks on its board
   // null until the rows land; then the rows that can go as they are start ticked.
   const [ticked, setTicked] = useState<Set<number> | null>(null);
   const [placed, setPlaced] = useState<Record<number, string>>({});
@@ -64,12 +66,12 @@ export function SpinOffCard({ session, card }: { session: string; card: string }
     }
   };
   const rest = rows.filter((r) => !gone(r));
-  const n = counts(rest, ticks, placeOf);
+  const n = counts(rest, ticks, placeOf, own);
   const listing = projectsQ.data;
   const projects = (listing?.projects ?? []).filter((p) => !listing?.hidden?.includes(p));
 
   const tap = async (how: "start" | "park") => {
-    const picks = rest.filter((r) => ticks.has(r.n) && tappable(r) && placeOf(r) && (how === "start" || placeOf(r) !== CLONE))
+    const picks = rest.filter((r) => ticks.has(r.n) && tappable(r) && placeOf(r) && (how === "start" || (placeOf(r) !== CLONE && (!own || placeOf(r) !== own))))
       .map((r) => ({ n: r.n, project: placeOf(r), flow: flowOf(r) }));
     if (!picks.length) return;
     setBusy(true);
@@ -122,11 +124,13 @@ export function SpinOffCard({ session, card }: { session: string; card: string }
                   {ticks.has(r.n) ? <Check size={11} strokeWidth={3} aria-hidden /> : null}
                 </button>
                 <div className="so-tx">
-                  {r.brief || r.sources.some((x) => x.url) ? (
+                  {r.brief || r.origin || r.sources.some((x) => x.url) ? (
                     <button type="button" className="so-t1" aria-expanded={open === r.n} title="What its session gets"
                       onClick={() => setOpen((o) => (o === r.n ? null : r.n))}>{r.title}</button>
                   ) : <div className="so-t1" data-plain="">{r.title}</div>}
-                  <div className="so-t2"><Second r={r} place={placeOf(r)} /></div>
+                  {r.origin ? <Why why={r.why} /> : null}
+                  <div className="so-t2">{own && placeOf(r) === own ? <span className="so-after">starts as a Butler task</span> : null}<Second r={r} place={placeOf(r)} /></div>
+                  {r.origin ? <From o={r.origin} here={session} /> : null}
                 </div>
                 <div className="so-ctl">
                   <ProjectMenu r={r} place={placeOf(r)} here={here} projects={projects}
@@ -145,7 +149,7 @@ export function SpinOffCard({ session, card }: { session: string; card: string }
               <ListPlus size={14} aria-hidden />Park{n.park ? ` ${n.park}` : ""}
             </button>
             <button type="button" className="so-btn" data-pri={n.start ? "" : undefined} disabled={busy || !n.start} onClick={() => void tap("start")}>
-              <Play size={12} aria-hidden />Start{n.start ? ` ${n.start}` : ""}
+              <Play size={12} aria-hidden />Start{n.start ? ` ${n.start}` : ""}{n.tasks && n.tasks === n.start ? ` as Butler task${n.tasks === 1 ? "" : "s"}` : ""}
             </button>
           </div>
         </div>
@@ -160,7 +164,7 @@ function Chip({ r }: { r: SpinRow }) {
   const inner = (
     <>
       <ProjectTile project={r.project} />
-      <span className="so-ct">{r.title}</span>
+      <span className="so-ct">{r.butler_task ? `#${r.butler_task} ` : ""}{r.title}</span>
       {r.state === "waiting" ? <Clock size={13} className="so-wait" aria-hidden />
         : r.state === "parked" ? <ListPlus size={13} aria-hidden /> : <ArrowUpRight size={13} aria-hidden />}
     </>
@@ -170,7 +174,7 @@ function Chip({ r }: { r: SpinRow }) {
     <button type="button" className="so-chip" data-state={r.state} title={`${r.title}, in ${where}`} onClick={() => openSession(r.session)}>{inner}</button>
   ) : (
     <span className="so-chip" data-state={r.state}
-      title={r.state === "waiting" ? `${r.title}: starts in ${where} once the one before it is done` : `${r.title}: parked on the work list of ${where}`}>{inner}</span>
+      title={r.butler_task ? `${r.title}: task #${r.butler_task} on this Butler's board` : r.state === "waiting" ? `${r.title}: starts in ${where} once the one before it is done` : `${r.title}: parked on the work list of ${where}`}>{inner}</span>
   );
 }
 
@@ -248,6 +252,7 @@ function Brief({ r }: { r: SpinRow }) {
   const names = shortKeys(links.map((s) => s.ref || bare(s.url)));
   return (
     <div className="so-brief">
+      {r.origin?.finding ? <blockquote className="rc-q">{r.origin.finding.quote}</blockquote> : null}
       {r.brief ? <Markdown className="so-md">{r.brief}</Markdown> : null}
       {links.length ? (
         <div className="so-src">

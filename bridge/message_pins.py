@@ -7,7 +7,7 @@ import json
 import time
 from contextlib import closing
 
-from bridge import store
+from bridge import butler_quiet, store
 
 
 def _question(e, reply):
@@ -47,7 +47,7 @@ def _resolve(c, session, keys):
         turns = {t["id"]: t for t in data["turns"]}
         events = {(e["turn_id"], e["seq"]): e for e in data["events"]}
 
-    replies = None
+    replies = quiet = None
     for turn, seq in keys:
         if seq == -1:
             if native:
@@ -74,6 +74,11 @@ def _resolve(c, session, keys):
             continue
         kind = e["type"]
         text = e.get("result" if kind == "result" else "text")
+        if not native and kind in ("text", "result") and butler_quiet.QUIET in (text or ""):
+            if quiet is None:
+                quiet = butler_quiet.follows(c, sid)
+            if turn in quiet:
+                text = butler_quiet.strip(text)
         images = e.get("images") if kind == "steer" else None
         if kind == "question":
             if replies is None:

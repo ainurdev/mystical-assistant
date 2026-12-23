@@ -1,7 +1,7 @@
 """GET /local/chats-search: the sidebar search's IN TRANSCRIPTS (bridge/multi_api)."""
 import time
 
-from bridge import config, multi_api, store
+from bridge import config, gateway_tools, multi_api, store
 
 store.init()
 CHAT = config.DASH_CHAT_ID
@@ -36,3 +36,54 @@ def test_the_page_is_capped(tmp_path):
     assert len(out["hits"]) == 5
     out, _ = multi_api.get("chats-search", {"q": [word], "limit": ["x"]}, CHAT)
     assert len(out["hits"]) == 5
+
+
+def _hit(word, sid):
+    out, _ = multi_api.get("chats-search", {"q": [word]}, CHAT)
+    return next(h for h in out["hits"] if h["session_id"] == sid)
+
+
+def test_a_hit_says_which_message_it_is(tmp_path):
+    n = time.time_ns()
+    s = store.create_session(CHAT, "/proj", cwd=str(tmp_path))["id"]
+    store.start_turn(s, f"a{n}", f"ask askword{n}", [])
+    store.append_event(s, f"a{n}", {"type": "text", "text": f"Looking at noteword{n}."})
+    store.append_event(s, f"a{n}", {"type": "steer", "text": f"also steerword{n}"})
+    store.append_event(s, f"a{n}", {"type": "result", "result": f"First answerword{n}."})
+    store.append_event(s, f"a{n}", {"type": "result", "result": "Second, without it."})
+    store.start_turn(s, f"b{n}", "something else", [])
+    seq = {e["type"] + str(e.get("result", ""))[:5]: e["seq"] for e in store.transcript(s, 0)["events"]}
+    at = lambda w: (lambda h: (h["turn"], h["kind"], h["seq"]))(_hit(w, s))
+    assert at(f"ASKWORD{n}") == (f"a{n}", "prompt", None)
+    assert at(f"noteword{n}") == (f"a{n}", "text", seq["text"])
+    assert at(f"steerword{n}") == (f"a{n}", "steer", seq["steer"])
+    assert at(f"answerword{n}") == (f"a{n}", "result", seq["resultFirst"])
+
+
+def test_the_answer_wins_over_its_streamed_copy(tmp_path):
+    n = time.time_ns()
+    s = store.create_session(CHAT, "/proj", cwd=str(tmp_path))["id"]
+    store.start_turn(s, f"a{n}", "ask", [])
+    store.append_event(s, f"a{n}", {"type": "text", "text": f"copyword{n}"})
+    store.append_event(s, f"a{n}", {"type": "result", "result": f"copyword{n}"})
+    assert _hit(f"copyword{n}", s)["kind"] == "result"
+
+
+def test_only_the_sidebar_searches_messages_sent_during_a_turn(tmp_path):
+    """The agents' search_chats keeps to prompts and answers, and newer steers can't use up its page."""
+    n = time.time_ns()
+    word = f"steerscope{n}"
+    asker = store.create_session(CHAT, "/proj", cwd=str(tmp_path))
+    old = _chat_saying(tmp_path, f"Answered {n}", "ask", f"The {word} answer.")
+    only = _chat_saying(tmp_path, f"Steered {n}", "ask", "nothing here")
+    for sid in (old, only):
+        store.append_event(sid, store.latest_turn_id(sid), {"type": "steer", "text": f"newer {word} note"})
+    agent = lambda: gateway_tools.call(asker, None, "search_chats", {"query": word})["content"][0]["text"]
+
+    assert _hit(word, old)["kind"] == _hit(word, only)["kind"] == "steer"
+    assert f"The {word} answer." in agent()
+    assert f"Steered {n}" not in agent() and "newer" not in agent()
+
+    for _ in range(201):       # more than the query's LIMIT, all newer than the answer
+        store.append_event(only, store.latest_turn_id(only), {"type": "steer", "text": f"newer {word} note"})
+    assert f"The {word} answer." in agent() and f"Steered {n}" not in agent()

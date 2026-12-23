@@ -437,7 +437,7 @@ def _design_root(s: dict) -> str:
 
 def _show_design(s: dict, job, a: dict) -> dict:
     """A board, and the button that opens it (bridge/design_board.py)."""
-    from bridge import design_board
+    from bridge import butler_designs, design_board
     if job is None:
         return _text("No turn is running to show this in.", error=True)
     try:
@@ -446,7 +446,8 @@ def _show_design(s: dict, job, a: dict) -> dict:
     except (design_board.Refused, OSError) as e:
         return _text(str(e), error=True)
     ref = _next_ref(job)
-    job.add({"type": "design", "board": meta["id"], "title": meta["title"], "pages": [p["name"] for p in meta["pages"]], "ref": ref})
+    job.add({"type": "design", "board": meta["id"], "title": meta["title"], "pages": [p["name"] for p in meta["pages"]], "ref": ref,
+             **({"live": True} if butler_designs.all_live(meta) else {})})
     from bridge import design_proxy
     files = "\n".join(f"{p['name']}: {p['file']}" for p in meta["pages"] if p.get("file"))
     down = [p["url"] for p in meta["pages"] if p.get("url") and not design_proxy.answering(p["url"])]

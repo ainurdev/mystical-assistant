@@ -3,8 +3,8 @@ import { inspectionParams, parts, sharedBy } from "./gitinspect.ts";
 
 const g = { branch: "feat/import", tree: "/imports", main: false, base: "origin/main",
   upstream: "origin/feat/import", dirty: 2, local: 1, shipped: 3, behind: 0 };
-assert.deepEqual(parts(g).map((x) => x.label), ["2 files uncommitted", "1 commit to push", "3 commits on origin"]);
-assert.equal(parts({ ...g, shared: [1, 4] })[0].short, "2 shared edits");
+assert.deepEqual(parts(g).map((x) => x.label), ["2 changed paths uncommitted", "1 commit to push", "3 commits on origin"]);
+assert.equal(parts({ ...g, shared: [1, 4] })[0].short, "2 shared paths");
 assert.equal(parts({ ...g, dirty: 0, upstream: "", shipped: 0 })[0].label, "1 commit vs origin/main");
 assert.equal(parts({ ...g, dirty: 0, local: 0 })[0].part, "shipped");
 assert.equal(parts({ ...g, dirty: 0, local: 0, shipped: 0 })[0].part, "recent");

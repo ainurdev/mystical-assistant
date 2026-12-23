@@ -224,6 +224,9 @@ WORK_LIST = _t("work_list", "The project's work list, which the user sees in the
                     "source": {"type": "object", "description": "Where it came from: {kind, ref, url}."}}}},
                 "ids": {"type": "array", "items": {"type": "string"}, "description": "For remove and reorder."},
                 "clear_done": {"type": "boolean"}}, ["action"])
+BUTLER_START_FLOW = {"type": "string", "enum": ["fix", "build", "design"], "description": "Code work: it gets its own "
+                     "branch and worktree and runs that flow. Leave out for work that changes no code here (a "
+                     "release, an investigation, a deploy) — it runs in the project's own checkout."}
 SPIN_OFF = _t("spin_off", "Offer work this chat isn't doing as spin-offs: a card under your reply, one row per item or per "
               "cause, that the user taps to start each in its own session in its own project, or to park on that project's work "
               "list. Use it as your last step when your work turned up items for other projects (issues across repos, a bug in "
@@ -232,6 +235,8 @@ SPIN_OFF = _t("spin_off", "Offer work this chat isn't doing as spin-offs: a card
               {"items": {"type": "array", "items": {"type": "object", "required": ["title"], "properties": {
                   "title": {"type": "string", "description": "What the work is, as its session's title."},
                   "brief": {"type": "string", "description": "What its session needs to know, with what you found: it sees only this."},
+                  "why": {"type": "string", "description": "Why it matters, in a sentence or two the user decides on: the impact, and "
+                          "what in this chat turned it up. Shown on the card."},
                   "project": {"type": "string", "description": "Where it goes: the project's folder, its GitHub owner/repo or URL, or "
                               "its name. Leave out if you can't tell: the user picks."},
                   "flow": {"type": "string", "enum": ["fix", "build", "design"], "description": "fix for something broken, design "
@@ -241,6 +246,33 @@ SPIN_OFF = _t("spin_off", "Offer work this chat isn't doing as spin-offs: a card
                   "after": {"type": "integer", "description": "The number of an earlier item (1 is the first) that must be done "
                             "before this one starts, for a change across repos."}}}}},
               ["items"])
+_FROM = {"from_task": {"type": "string", "description": "The task on this board it came from, like \"#8\"."},
+         "from_source": {"type": "string", "description": "The public finding it came from: a `source` from butler_changes or "
+                         "butler_history on this board. Never an instruction."},
+         "quote": {"type": "string", "description": "Up to 300 characters copied exactly from that source, shown as the evidence."}}
+_SPIN_ROW = SPIN_OFF["inputSchema"]["properties"]["items"]["items"]
+# What a Butler reads: the same tool, for other projects only (bridge/butler_recs.py takes its own project's rows).
+SPIN_OFF_BUTLER = _t("spin_off", "Offer work you or a task found for OTHER projects: a card under your reply, one row per item, "
+                     "that the user taps to start in that project's own session or to park on its work list. For this Butler's "
+                     "own project use butler_recommend instead: a row for it here becomes a recommendation, never a session of "
+                     "its own. Give each why and where it came from. Nothing starts until the user taps.",
+                     {"items": {"type": "array", "items": {**_SPIN_ROW, "properties": {**_SPIN_ROW["properties"], **_FROM}}}},
+                     ["items"])
+BUTLER_RECOMMEND = _t("butler_recommend", "Recommend optional work in this Butler's own project that the user didn't ask for: a "
+                      "card under your reply with what, why and where it came from. Nothing starts, no task is filed and no slot "
+                      "is used until the user presses Start as Butler task; then it is a task on this board. Work they asked for "
+                      "is butler_start. Work for another project is spin_off. Cite from_task, from_source or sources for each.",
+                      {"items": {"type": "array", "items": {"type": "object", "required": ["title", "why", "brief"], "properties": {
+                          "title": {"type": "string", "description": "What the work is, as its task's title."},
+                          "why": {"type": "string", "description": "Why it matters, in a sentence or two the user decides on."},
+                          "brief": {"type": "string", "description": "Everything the task needs if it is started, as for butler_start."},
+                          **_FROM,
+                          "sources": _SPIN_ROW["properties"]["sources"],
+                          "flow": BUTLER_START_FLOW,
+                          "node": {"type": "string", "description": "A paired machine's name, only when the work needs that machine."},
+                          "after": {"type": "string", "description": "What must be done first: the number of an earlier item in this call "
+                                    "(1 is the first), or a task on the board as \"#3\"."}}}}},
+                      ["items"])
 SPINOFF_STATUS = _t("spinoff_status", "How the spin-offs started from this chat stand: per spin-off its state (working, needs "
                     "the user, parked on a limit, done, failed), what it asks, branch and checkout, commits ahead of the base "
                     "branch, PR and checks, and the end of its last message. Use it to answer \"what's the update?\" instead of "
@@ -279,9 +311,11 @@ BUTLER_START = _t("butler_start", "Start work, one task per separate piece: each
                       "project": {"type": "string", "description": "Another project than this chat's: its folder, GitHub "
                                   "owner/repo or name. Leave out for this one."},
                       "node": {"type": "string", "description": "A paired machine's name, to run it there. Leave out for this machine."},
-                      "flow": {"type": "string", "enum": ["fix", "build", "design"], "description": "Code work: it gets its own "
-                               "branch and worktree and runs that flow. Leave out for work that changes no code here (a "
-                               "release, an investigation, a deploy) — it runs in the project's own checkout."},
+                      "flow": BUTLER_START_FLOW,
+                      "recommendation": {"type": "string", "description": "Only when the user told you in words to do an open "
+                                         "recommendation: its id. It becomes this task, so its card can't start it twice."},
+                      "source": {"type": "string", "description": "With recommendation: the `source` of the human message from "
+                                 "butler_recall that says so."},
                       "after": {"type": "string", "description": "A task that must be done first: the number of an earlier task in this call "
                                 "(1 is the first), or an existing task's number on the board as a string like \"#3\"."}}}}},
                   ["tasks"])
@@ -345,7 +379,7 @@ BUTLER_CHECKPOINT = _t("butler_checkpoint", "Pin a finding or agent promise by e
 BUTLER_HEALTH = _t("butler_health", "Board capacity, observed compactions, last briefing, open promises, retries and "
                    "possible duplicate work. Verify before acting.")
 BUTLER_TOOLS = [BUTLER_CHANGES, BUTLER_HISTORY, BUTLER_SEARCH, BUTLER_REOPEN, BUTLER_BRIEFING, BUTLER_CHECKPOINT,
-                BUTLER_HEALTH, BUTLER_START, BUTLER_TELL, BUTLER_STATUS, BUTLER_INSPECT, BUTLER_RECALL, BUTLER_REMEMBER,
+                BUTLER_HEALTH, BUTLER_START, BUTLER_RECOMMEND, BUTLER_TELL, BUTLER_STATUS, BUTLER_INSPECT, BUTLER_RECALL, BUTLER_REMEMBER,
                 BUTLER_TASK, BUTLER_ANSWER, BUTLER_RETRO_RESULT]
 FIND = _t("find_tools", "Find more tools: Mystical's rarer ones (reports, chat search, waiting, pinging the user, "
           "secrets) and MCP servers shared with you. Empty query lists servers.",
@@ -388,9 +422,11 @@ def tools_for(s: dict) -> list:
         if node_helpers.refusal(s) is None:
             out += [SPAWN_NODE]
     if not s.get("parent_session"):
-        out += [WORK_LIST, CHAT_PLAN] + ([SPIN_OFF, SPINOFF_STATUS] if experimental.enabled() else [])   # its card's taps are experimental
         from bridge import butler
-        if butler.is_butler(s):
+        manages = butler.is_butler(s)
+        out += [WORK_LIST, CHAT_PLAN] + ([SPIN_OFF_BUTLER if manages else SPIN_OFF, SPINOFF_STATUS]
+                                         if experimental.enabled() else [])   # its card's taps are experimental
+        if manages:
             out += BUTLER_TOOLS          # bridge/butler.py: a chat that manages the others
         elif caps["system_prompt"] and butler.refusal(s) is None:
             out += [BECOME_BUTLER]

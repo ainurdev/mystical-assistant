@@ -1,3 +1,4 @@
+import { changedCount } from "../lib/changedfiles";
 import { useEffect, useRef, useState } from "react";
 import { code, queryClient } from "../lib/queries";
 import { api, type DevServerInfo, type GitCommit, type GitStatus,
@@ -115,7 +116,7 @@ export function FreshPanel({ project, branch, run, onOpenRun, local }: {
                     fontFamily: "var(--mono)", fontSize: "var(--t9)", color: "var(--txd)",
                     borderBottom: `1px solid ${RULE}` }}>
         <span style={{ color: "var(--txm)", flex: "none" }}>⎇ {git?.branch || branch || "—"}</span>
-        {!!git?.dirty && <><span style={hairline(11)} /><span>{git.dirty} dirty</span></>}
+        {!!git?.dirty && <><span style={hairline(11)} /><span>{changedCount(git).text} uncommitted</span></>}
         {!!git?.ahead && <><span style={hairline(11)} /><span>{git.ahead} ahead</span></>}
         <span style={{ flex: 1 }} />
         {runSlot === "run" && (

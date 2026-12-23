@@ -31,7 +31,7 @@ import { bashKind, testLine, testResult, type BashKind } from "../lib/bashkind";
 import { analyzeFailures } from "../lib/failures";
 import { isShowTool, lookedNotes, noteLine, proofsOf, withoutAnswered } from "../lib/pictures";
 import { receiptEmpty, receiptOf } from "../lib/receipt";
-import { clearReveal, revealKey, useRevealAsk } from "../lib/reveal";
+import { clearFind, clearReveal, revealKey, useFind, useRevealAsk } from "../lib/reveal";
 import { ROW_FILTERS, rowMatches, type RowFilter } from "../lib/rowfilter";
 import { ChecksRow, ReportCard, RuleRow, SecretCard, SecretRecord } from "./EvidenceRows";
 import { ProofBlock } from "./Proof";
@@ -39,7 +39,11 @@ import { AnswerParts, DataView } from "./DataView";
 import { BrowserCard, DesignCard } from "./DesignPane";
 import { OfferCard, offerOf } from "./OfferCard";
 import { SpinOffCard } from "./SpinOffCard";
+import { RecsCard } from "./RecsCard";
+import { recCardsOf } from "../lib/recs";
 import { GitActs } from "./GitActs";
+import { BotNote } from "./BotNote";
+import { openSession } from "../lib/devicerun";
 import { gitActsOf, type GitAct } from "../lib/gitacts";
 import { spinCardsOf } from "../lib/spinoffs";
 import { stripViews, viewsNamed } from "../lib/dataview";
@@ -2643,7 +2647,7 @@ export const RunStream = memo(function RunStream({
     if (!mx) return pictureRun(i);
     const t = events[i].type;
     if (t === "checks" || t === "rule" || t === "secret_request" || shownLive(i)) return true;
-    return !showAt(i) && t !== "figure" && t !== "report" && t !== "data" && t !== "design" && t !== "browser" && t !== "offer" && t !== "spinoffs" && pictureRun(i);
+    return !showAt(i) && t !== "figure" && t !== "report" && t !== "data" && t !== "design" && t !== "browser" && t !== "offer" && t !== "spinoffs" && t !== "recommendations" && pictureRun(i);
   };
 
   // The turn's closing text arrives twice — once streamed as a text block, once
@@ -2664,7 +2668,8 @@ export const RunStream = memo(function RunStream({
     for (let j = events.length - 1; j >= 0; j--) {
       const t = events[j].type;
       if (t === "text") return (events[j] as { text?: string }).text ? j : -1;
-      if (t === "tool" || t === "question" || t === "permission") return -1;
+      // A check-in that ended quietly has no answer: its last words are a note.
+      if (t === "tool" || t === "question" || t === "permission" || t === "quiet") return -1;
     }
     return -1;
   })();
@@ -2694,26 +2699,41 @@ export const RunStream = memo(function RunStream({
 
   // A row asked for, by a failure's "show" or by a search: every fold on the way opens,
   // and it wears an anchor (revealKey) for the scroll to land on.
-  const [reveal, setReveal] = useState<{ i: number; n: number; seq?: number } | null>(null);
-  const revealAt = (i: number, seq?: number) => {
+  const [reveal, setReveal] = useState<{ i: number; n: number; seq?: number; find?: boolean } | null>(null);
+  const revealAt = (i: number, seq?: number, find = false) => {
+    if (!find) clearFind();   // you went somewhere else
     const fold = headOf.get(i) ?? (folds.has(i) ? i : undefined);
     if (fold !== undefined) setOpenFolds((s) => new Set(s).add(fold));
-    setReveal((r) => ({ i: groupOf.get(i) ?? i, seq, n: (r?.n ?? 0) + 1 }));
+    setReveal((r) => ({ i: groupOf.get(i) ?? i, seq, find, n: (r?.n ?? 0) + 1 }));
   };
   const revealId = (i: number) => ckId(turnId, revealKey(i, reveal?.seq ?? events[i]?.seq));
   const revealAsk = useRevealAsk(turnId);
+  // The row that draws an event. The answer's streamed copy draws nothing: the answer is
+  // what it was asking for. -1: its events aren't here yet.
+  const rowOfSeq = (seq: number): number => {
+    const i = events.findIndex((e) => e.seq === seq), e = events[i];
+    return (e?.type === "text" ? resultTexts.get(e.text.trim()) : undefined) ?? i;
+  };
   useEffect(() => {
     if (!revealAsk) return;
-    const i = events.findIndex((e) => e.seq === revealAsk.seq);
-    if (i < 0) return;   // its events aren't here yet
+    const i = rowOfSeq(revealAsk.seq);
+    if (i < 0) return;
     clearReveal(revealAsk);
-    // The answer's streamed copy draws nothing: the answer is what it was asking for.
-    const e = events[i];
-    const copy = e.type === "text" ? resultTexts.get(e.text.trim()) : undefined;
-    revealAt(copy ?? i, revealAsk.seq);
+    revealAt(i, revealAsk.seq);
   }, [revealAsk, allEvents.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A search hit (lib/reveal Find) opens its row the same way, once per pick, and again when
+  // the virtualized turn comes back. The scroll is lib/findmark's: it aims at the words.
+  const find = useFind(turnId, "event");
+  const foundN = useRef(0);
   useEffect(() => {
-    if (!reveal) return;
+    if (find?.seq == null || foundN.current === find.n) return;
+    const i = rowOfSeq(find.seq);
+    if (i < 0) return;
+    foundN.current = find.n;
+    revealAt(i, find.seq, true);
+  }, [find, allEvents.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!reveal || reveal.find) return;
     const id = revealId(reveal.i);
     let tries = 0, raf = 0;
     const look = () => {
@@ -2762,6 +2782,10 @@ export const RunStream = memo(function RunStream({
   const renderEvent = (i: number, part?: "pics" | "bare" | "solo", tail?: ReactNode): ReactNode => {
     const node = drawEvent(i, part, tail);
     if (reveal?.i !== i || part === "pics" || node === null || node === undefined) return node;
+    // A find stays up while you read, so its row keeps its place on the spine: the sheets space
+    // a stream's own children, and a wrapper would shift it. An empty mark after it instead
+    // (lib/findmark targetOf reads the element before it).
+    if (reveal.find) return <Fragment key={i}>{node}<i hidden id={revealId(i)} /></Fragment>;
     return <div key={i} id={revealId(i)} className="ma-reveal">{node}</div>;
   };
   const drawEvent = (i: number, part?: "pics" | "bare" | "solo", tail?: ReactNode): ReactNode => {
@@ -2784,6 +2808,7 @@ export const RunStream = memo(function RunStream({
               idKey={`${turnId}:${i}`}
               view={i === finalText ? view : null}
               onOpenFile={onOpenFile}
+              found={reveal?.find && reveal.i === i ? reveal.n : 0}
             />
           );
         const pause = dossier ? pauseAt(i - 1) : 0;
@@ -3009,6 +3034,7 @@ export const RunStream = memo(function RunStream({
         return mx ? <RuleRow key={i} ev={event} /> : null;
       case "offer":
       case "spinoffs":
+      case "recommendations":
         return null;       // drawn after the answer, once the turn is over
       case "data":
         return mx && !ended ? <DataView key={i} ev={event} /> : null;
@@ -3042,6 +3068,8 @@ export const RunStream = memo(function RunStream({
       case "delegation":
         return <DelegationRow key={i} sessionId={event.session_id} name={event.name} brief={event.brief}
           agent={event.agent} profile={event.profile} write={event.write} />;
+      case "butler_activity":
+        return <BotNote key={i} ev={event} at={event.at} onOpen={openSession} />;
       case "merge":
         return <MergeLine key={i} name={event.name} state={event.state} />;
       case "plan":
@@ -3086,6 +3114,7 @@ export const RunStream = memo(function RunStream({
             onOpenFile={onOpenFile}
             view={view}
             askDocked={askDocked}
+            found={reveal?.find && reveal.i === i ? reveal.n : 0}
           />
         );
       case "error":
@@ -3555,11 +3584,16 @@ export const RunStream = memo(function RunStream({
   // Work it turned up for other chats (spin_off): a card under the answer that stays, on every turn that offered one.
   const spins = multiOn && ended && !unfinished && sessionId
     ? spinCardsOf(events).map((c) => <SpinOffCard key={`so${c}`} session={sessionId} card={c} />) : [];
+  // A Butler's recommended tasks, even from a turn that was cut off: they are open until you decide.
+  if (multiOn && ended && sessionId) spins.unshift(...recCardsOf(events).map((c) => <RecsCard key={`rc${c}`} session={sessionId} card={c} />));
   if (spins.length && !mx) rows.push(<Fragment key="turn-spins">{spins}</Fragment>);
   if (gitLeft.length && !(mx && ended)) rows.push(<GitActs key="turn-git" acts={gitLeft} onJump={revealAt} />);
   // What a finished turn did, around its answer: what it showed you above it, its receipt below.
   if (mx && ended) {
     const receipt = unfinished ? null : receiptOf(events, { elapsed, tokens, runtime, started: turnStarted });
+    // Ended quietly, with no answer to foot: a bare time and token line would stand where it was.
+    const hushed = lastResult < 0 && events.some((e) => e.type === "quiet");
+    const nothing = !receipt || receiptEmpty(hushed ? { ...receipt, secs: null, tokens: null, runtime: null } : receipt);
     const reports = events.flatMap((e, i) => (e.type === "report" ? [<ReportCard key={`rep${i}`} ev={e} session={sessionId} />] : []));
     const answerZone = zones.reduce((m, z, k) => {
       const j = z.kind === "top" ? z.segs[0].idx[0] : -1;
@@ -3571,10 +3605,10 @@ export const RunStream = memo(function RunStream({
         <GitActs acts={gitLeft} onJump={revealAt} />
         {reports}
         {spins}
-        {!unfinished && onAnswer && answerZone >= 0 && offerOf(events) ? (
+        {!unfinished && onAnswer && (answerZone >= 0 || hushed) && offerOf(events) ? (
           <div className="dask" data-k="review" data-wait=""><OfferCard offer={offerOf(events)!} onStart={onAnswer} /></div>
         ) : null}
-        {receipt && !receiptEmpty(receipt) ? <TurnReceipt r={receipt} onJump={revealAt} /> : null}
+        {receipt && !nothing ? <TurnReceipt r={receipt} onJump={revealAt} /> : null}
       </Fragment>);
     // What it showed comes first, then the answer that talks about it.
     const above = proofs.filter((p) => !named.has(refOfEvent(p.i)));
@@ -3728,7 +3762,10 @@ export function FinalResult({
   askDocked = false,
   update = false,
   tag,
+  found = 0,
 }: {
+  /** Counts up when a search hit is in here: a folded answer opens, or its words stay cut off. */
+  found?: number;
   pin?: ReactNode;
   /** Beside the label: a Follow turn's spin-off tags. */
   tag?: ReactNode;
@@ -3786,6 +3823,7 @@ export function FinalResult({
   // A live result stays open — you're watching it land. Long ones from earlier in
   // the session arrive folded.
   const [open, setOpen] = useState(update ? lines <= foldAt : land || lines <= foldAt || !!views?.size);
+  useEffect(() => { if (found) setOpen(true); }, [found]);
   return (
     // `--tone` rather than four inline colours: the answer is the loudest thing
     // in a turn, so every language has to be able to re-draw it (a plate, a pair

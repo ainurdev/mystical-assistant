@@ -73,7 +73,8 @@ export function receiptOf(events: Ev[], meta: { elapsed?: number | null; tokens?
   let resultSecs: number | null = null, first: number | null = null, last: number | null = null;
 
   for (const e of events) {
-    if (e.at != null) { first ??= e.at; last = e.at; }
+    // A Butler's card can join a turn that is over (bridge/butler_activity.py): not the turn's time.
+    if (e.at != null && e.type !== "butler_activity") { first ??= e.at; last = e.at; }
     if (e.type === "result" && typeof e.elapsed === "number" && e.elapsed > 0) resultSecs = e.elapsed;
     if (e.type === "checks") {
       fromChecks.push({ command: e.command ?? "", ok: !!e.ok, line: checksLine(e), fresh: e.new ?? [], known: e.known?.length ?? 0, from: "checks" });

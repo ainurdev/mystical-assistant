@@ -1,16 +1,30 @@
 """Read git status/diff and perform commit/push for a working tree. Stdlib only;
 every call shells out to `git -C <cwd> …` with a timeout. Callers pass an absolute
-cwd already confined to BASE_PATH by the dashboard's _abs_project."""
+cwd already confined to BASE_PATH by the dashboard's _abs_project.
+
+Moves. Every file list names a file by where it is now (`path`, or `name` in a
+commit or comparison) and adds `old_path` when it came from somewhere else; its
++/- are then the edits made on top of the move. In a commit, a comparison and the
+index, git's own rename detection says so and there is one row. A move nobody
+staged is two rows to git, a deletion and an untracked file, and status() keeps
+both: each still has its own stage and discard, and the dirty count still agrees
+with badge()'s, which never looks for moves. The new file's row gets `old_path`,
+the deleted one's `new_path`, and the deletion's lines aren't counted again. See
+_moves() for when the two are called one file."""
 
 import base64
+import bisect
+import codecs
 import glob
 import mimetypes
 import os
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 from bridge import config
@@ -26,6 +40,11 @@ def _run(cwd: str, *args: str, timeout: int = 8,
         return 124, "", "git timed out"
     except OSError as e:
         return 127, "", str(e)
+
+
+# `git diff` rewrites the index when a file's stat is stale, --no-optional-locks or
+# not. A look at someone's checkout must leave it alone, so it is told not to.
+_LOOK = ("--no-optional-locks", "-c", "diff.autoRefreshIndex=false")
 
 
 def is_repo(cwd: str) -> bool:
@@ -56,9 +75,17 @@ def _status_letter(xy: str) -> str:
     return s[0] if s else "M"
 
 
+def _unquote(path: str) -> str:
+    """Git C-quotes a path holding a quote, a tab or a newline, even with quotePath off."""
+    if len(path) < 2 or path[0] != '"' or path[-1] != '"':
+        return path
+    return codecs.escape_decode(path[1:-1].encode("utf-8", "surrogateescape"))[0].decode("utf-8", "replace")
+
+
 def _parse(raw: str):
-    """(branch, upstream, ahead, behind, [(status, path, untracked, xy)]) from
-    porcelain v2. `upstream` is "" when the branch has never been pushed —
+    """(branch, upstream, ahead, behind, [(status, path, untracked, xy, old, oid)])
+    from porcelain v2. `old` is where a renamed file was, else ""; `oid` is the
+    index's blob for a regular file, else "". `upstream` is "" when the branch has never been pushed —
     which is also when ahead/behind stay 0, so the two can't be told apart
     from the counts alone.
 
@@ -85,39 +112,37 @@ def _parse(raw: str):
                 elif tok.startswith("-"):
                     behind = int(tok[1:] or 0)
         elif line[:1] == "1":
-            xy = line.split(" ", 2)[1]
-            entries.append((_status_letter(xy),
-                            line.split(" ", 8)[8] if len(line.split(" ", 8)) > 8 else "", False, xy))
+            # 1 XY sub mH mI mW hH hI path
+            cols = line.split(" ", 8)
+            if len(cols) > 8:
+                xy = cols[1]
+                entries.append((_status_letter(xy), _unquote(cols[8]), False, xy, "",
+                                cols[7] if cols[4].startswith("100") else ""))
         elif line[:1] == "2":
             parts = line.split(" ", 9)
             rest = parts[9] if len(parts) > 9 else ""
             xy = line.split(" ", 2)[1]
-            entries.append((_status_letter(xy), rest.split("\t")[0], False, xy))
+            path, _, old = rest.partition("\t")
+            entries.append((_status_letter(xy), _unquote(path), False, xy, _unquote(old), ""))
         elif line.startswith("u "):
             # A conflict's XY is both sides (UU, AA…), which would file it under
             # staged AND unstaged. It belongs in neither until it's resolved, so
             # it reports as unstaged only.
-            entries.append(("U", line.rsplit(" ", 1)[-1], False, ".U"))
+            # u XY sub m1 m2 m3 mW h1 h2 h3 path
+            entries.append(("U", _unquote(line.split(" ", 10)[-1]), False, ".U", "", ""))
         elif line.startswith("? "):
-            entries.append(("?", line[2:], True, "??"))
+            entries.append(("?", _unquote(line[2:]), True, "??", "", ""))
     return branch, upstream if tracked else "", ahead, behind, entries
 
 
-def _numstat(cwd: str) -> dict:
-    res: dict[str, list[int]] = {}
-    for args in (("diff", "--numstat"), ("diff", "--cached", "--numstat")):
-        rc, out, _ = _run(cwd, *args)
-        if rc != 0:
-            continue
-        for line in out.splitlines():
-            parts = line.split("\t")
-            if len(parts) != 3:
-                continue
-            a, d, path = parts
-            cur = res.get(path, [0, 0])
-            res[path] = [cur[0] + (0 if a == "-" else int(a)),
-                         cur[1] + (0 if d == "-" else int(d))]
-    return res
+def _numstat(cwd: str) -> tuple[dict, dict]:
+    """({path: (add, del)} of the working tree against the index, the same of the
+    index against HEAD). A staged rename counts under its new path."""
+    halves = []
+    for args in (("diff",), ("diff", "--cached")):
+        rc, out, _ = _run(cwd, *_LOOK, *args, "--numstat", "-z", "-M", errors="replace")
+        halves.append({name: (add, dele) for name, add, dele in _numstat_z(out)} if rc == 0 else {})
+    return halves[0], halves[1]
 
 
 def _count_lines(path: str) -> int:
@@ -138,7 +163,7 @@ def _porcelain(cwd: str) -> str | None:
     # unreadable +0 -0 row. Listing the files inside costs a deeper walk on a
     # dirty tree; ignored directories are still pruned, so it's bounded.
     rc, out, _ = _run(cwd, "--no-optional-locks", "-c", "core.quotePath=false",
-                      "status", "--porcelain=v2", "--branch", "-uall")
+                      "status", "--porcelain=v2", "--branch", "-uall", "--find-renames")
     return out if rc == 0 else None
 
 
@@ -164,20 +189,246 @@ def status(cwd: str) -> dict:
         return {"is_repo": False, "branch": "", "upstream": "", "ahead": 0, "behind": 0,
                 "dirty": 0, "files": []}
     branch, upstream, ahead, behind, entries = _parse(_porcelain(cwd) or "")
-    nums = _numstat(cwd)
+    tree, index = _numstat(cwd)
+    moves = _moves(cwd, entries)
+    gone = {m["old"]: new for new, m in moves.items()}
     files = []
-    for st, path, untracked, xy in entries:
-        add, dele = nums.get(path, [0, 0])
-        if untracked:
-            add = _count_lines(os.path.join(cwd, path))
-        files.append({"path": path, "status": st, "add": add, "del": dele,
-                      "x": xy[0], "y": xy[1]})
+    for st, path, untracked, xy, old, _oid in entries:
+        a, b = tree.get(path, (0, 0)), index.get(path, (0, 0))
+        if path in moves:
+            a, old = (moves[path]["add"], moves[path]["del"]), moves[path]["old"]
+        elif untracked:
+            a = _count_lines(os.path.join(cwd, path)), 0
+        elif path in gone:
+            a = 0, 0      # its lines went with it; anything staged on it still counts
+        row = {"path": path, "status": st, "add": a[0] + b[0], "del": a[1] + b[1],
+               "x": xy[0], "y": xy[1]}
+        if old:
+            row["old_path"] = old
+        if path in gone:
+            row["new_path"] = gone[path]
+        files.append(row)
     st = {"is_repo": True, "branch": branch, "upstream": upstream,
           "ahead": ahead, "behind": behind,
           "dirty": len(files), "files": files, "fetched_at": _fetched_at(cwd)}
     if branch and branch != "(detached)" and not upstream:
         st["unpublished"] = _unpublished(cwd)
     return st
+
+
+# Moves nobody staged. Past these a deletion and a new file stay two rows.
+_MOVE_FILES = (500, 2000)     # deleted, and new ones about the size of one of them
+_MOVE_BYTES = 32_000_000      # read from disk and from the object store together
+_MOVE_WORK = 2_000_000        # lines weighed to score edited files against each other
+_MOVE_LEAD = 10               # how far (in %) a match must beat every other
+_WORDY = re.compile(rb"[^\W_]{2}|[\x80-\xff]")
+_moves_seen: dict[str, tuple] = {}     # checkout -> (what was compared, the answer)
+_moves_lock = threading.Lock()
+
+
+def _moves(cwd: str, entries: list) -> dict:
+    """{new path: {old, oid, sig, add, del}} for files deleted here and untracked
+    there that are one file moved, edited or not. add/del are against the index's
+    copy of the old one, as an unstaged change's are.
+
+    Git only finds renames among files it tracks, and staging the new one to ask
+    (even `add -N`) would change the user's index, so this reads both sides
+    itself. It writes nothing. Two files with the same content are one file moved;
+    otherwise they must share half their text by size (git's own bar), 60% when
+    the name changed too, and beat every other candidate by _MOVE_LEAD. Two equally
+    good answers mean no answer: two honest rows beat one wrong move.
+
+    status() polls this, so the answer is kept until a deleted file's blob or a new
+    file's stat changes; with no deletion or no new file it costs nothing. Only an
+    index entry HEAD also has is a source (.D, MD): a file staged as new or renamed
+    and then moved again has no original at that path to compare with."""
+    gone = {e[1]: e[5] for e in entries if e[3] in (".D", "MD") and e[5]}
+    fresh = [e[1] for e in entries if e[2]]
+    if not gone or not fresh or len(gone) > _MOVE_FILES[0]:
+        return {}
+    root = os.path.realpath(cwd)
+    stats = {}
+    for path in fresh:
+        try:
+            st = os.lstat(os.path.join(root, path))
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode) and 0 < st.st_size <= _MAX_FILE:
+            stats[path] = st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+    asked = gone, stats
+    seen = _moves_seen.get(root)
+    if seen and seen[0] == asked:
+        return seen[1]
+    found = {}
+    for old, new in _match_moves(root, gone, stats):
+        before = seen and seen[1].get(new)
+        if before and (before["oid"], before["sig"]) == (gone[old], stats[new]):
+            found[new] = {**before, "old": old}
+            continue
+        rc, out, _ = _run(cwd, *_LOOK, "--literal-pathspecs", "diff",
+                          "--numstat", "-z", gone[old], "--", new, errors="replace")
+        nums = _numstat_z(out)
+        if rc == 0:
+            add, dele = nums[0][1:] if nums else (0, 0)
+            found[new] = {"old": old, "oid": gone[old], "sig": stats[new], "add": add, "del": dele}
+    with _moves_lock:
+        _moves_seen.pop(root, None)
+        _moves_seen[root] = asked, found
+        while len(_moves_seen) > 64:
+            del _moves_seen[next(iter(_moves_seen))]
+    return found
+
+
+def _blobs(cwd: str, oids: list[str], check: bool = False) -> dict:
+    """{oid: bytes}, or {oid: size} with `check`, for the blobs this clone has."""
+    try:
+        # A partial clone would fetch a missing blob over the network from here.
+        p = subprocess.run(["git", "-C", cwd, "cat-file", "--batch-check" if check else "--batch"],
+                           input="".join(o + "\n" for o in oids).encode(), capture_output=True,
+                           timeout=8, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
+    except (subprocess.TimeoutExpired, OSError):
+        return {}
+    out, found, i = p.stdout, {}, 0
+    while i < len(out):
+        end = out.find(b"\n", i)
+        if end < 0:
+            break
+        head = out[i:end].split()
+        i = end + 1
+        if len(head) != 3 or head[1] != b"blob":
+            continue     # "<oid> missing"
+        size = int(head[2])
+        if check:
+            found[head[0].decode()] = size
+        else:
+            found[head[0].decode()] = out[i:i + size]
+            i += size + 1
+    return found
+
+
+def _match_moves(root: str, gone: dict, stats: dict) -> list[tuple[str, str]]:
+    """The [(old, new)] of _moves, from {old: oid} and {new: (ino, size, …)}."""
+    sizes = {o: n for o, n in _blobs(root, list(set(gone.values())), check=True).items()
+             if 0 < n <= _MAX_FILE}
+    olds = {p: o for p, o in gone.items() if o in sizes}
+    ladder = sorted(set(sizes.values()))
+
+    def near(size):       # some deleted file is within half to double of it
+        i = bisect.bisect_left(ladder, size / 2)
+        return i < len(ladder) and ladder[i] <= size * 2
+    news = [p for p, st in stats.items() if near(st[1])]
+    if (not olds or not news or len(news) > _MOVE_FILES[1]
+            or sum(sizes.values()) + sum(stats[p][1] for p in news) > _MOVE_BYTES):
+        return []
+    blobs = _blobs(root, list(sizes))
+    old_text = {p: blobs[o] for p, o in olds.items() if o in blobs}
+    new_text = {}
+    for path in news:
+        try:
+            with open(os.path.join(root, path), "rb") as f:
+                new_text[path] = f.read(_MAX_FILE + 1)
+        except OSError:
+            pass
+    pairs = []
+
+    # The same content, whatever the name. Several copies: only the ones whose
+    # path ends alike, further than any other's, are told apart.
+    same = defaultdict(lambda: ([], []))
+    for side, texts in enumerate((old_text, new_text)):
+        for path, text in texts.items():
+            same[text][side].append(path)
+    for text, (a, b) in same.items():
+        if not a or not b:
+            continue
+        for path in a:
+            del old_text[path]
+        for path in b:
+            del new_text[path]
+        if not text.strip():
+            continue
+        # A one-line file (`export {};`) is the same as many: its name must agree too.
+        if len(a) == len(b) == 1 and (len(text) >= 32 or _tail(a[0], b[0])):
+            pairs.append((a[0], b[0]))
+        elif len(a) * len(b) <= 10_000:
+            pairs += _clear({(o, n): _tail(o, n) for o in a for n in b if _tail(o, n)}, 1)
+
+    # Edited on the way: how much of the text is still there, line by line.
+    def lines(text):
+        c = Counter(ln.rstrip(b"\r") for ln in text.split(b"\n") if ln.strip())
+        return c, sum((len(ln) + 1) * n for ln, n in c.items())
+    olds, news = ({p: lines(t) for p, t in texts.items() if b"\0" not in t}
+                  for texts in (old_text, new_text))
+    todo = [(o, n) for o, (_c, a) in olds.items() for n, (_d, b) in news.items()
+            if a and b and 2 * min(a, b) >= max(a, b)]
+
+    def work(some):
+        return sum(min(len(olds[o][0]), len(news[n][0])) for o, n in some)
+    if work(todo) > _MOVE_WORK:
+        # shortcut: past this only files that kept their name are weighed, so a rival under
+        # another name goes unseen. Index the lines if someone moves this much at once.
+        todo = [(o, n) for o, n in todo if _tail(o, n)]
+        if work(todo) > _MOVE_WORK:
+            return pairs
+    scores = {}
+    for o, n in todo:
+        (a, asize), (b, bsize) = olds[o], news[n]
+        if len(a) > len(b):
+            a, b = b, a
+        kept = [(ln, min(c, b[ln])) for ln, c in a.items() if ln in b]
+        score = 100 * sum((len(ln) + 1) * c for ln, c in kept) // max(asize, bsize)
+        named = _tail(o, n) > 0
+        # Closing brackets alone aren't a likeness.
+        if score >= (50 if named else 60) and sum(bool(_WORDY.search(ln)) for ln, _c in kept) >= 3:
+            scores[o, n] = score + (_MOVE_LEAD if named else 0)
+    return pairs + _clear(scores, _MOVE_LEAD)
+
+
+def _tail(a: str, b: str) -> int:
+    """How many names two paths end in alike: 0 when the files' own names differ."""
+    n = 0
+    for x, y in zip(reversed(a.split("/")), reversed(b.split("/"))):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def _clear(scores: dict, lead: int) -> list[tuple[str, str]]:
+    """The pairs that beat every other pair with either file by `lead`; each one
+    settled takes its files out of the running, until nothing more is clear."""
+    pairs = []
+    while scores:
+        by = defaultdict(list)
+        for (o, n), score in scores.items():
+            by[0, o].append(score)
+            by[1, n].append(score)
+
+        def ahead(key, score):
+            return sum(s > score - lead for s in by[key]) == 1
+        won = [(o, n) for (o, n), s in scores.items() if ahead((0, o), s) and ahead((1, n), s)]
+        if not won:
+            break
+        pairs += won
+        used = {(0, o) for o, _ in won} | {(1, n) for _, n in won}
+        scores = {(o, n): s for (o, n), s in scores.items() if (0, o) not in used and (1, n) not in used}
+    return pairs
+
+
+def move_of(cwd: str, path: str) -> tuple[str, str] | None:
+    """(old path, new path) when `path` is either end of an uncommitted move, staged
+    or not. A file both HEAD and the disk have at this path isn't one, and says so
+    in one git run."""
+    there = os.path.lexists(os.path.join(cwd, path))
+    if there and _run(cwd, "cat-file", "-e", f"HEAD:./{path}")[0] == 0:
+        return None
+    entries = _parse(_porcelain(cwd) or "")[4]
+    pairs = {e[1]: e[4] for e in entries if e[4]}
+    pairs.update((new, m["old"]) for new, m in _moves(cwd, entries).items())
+    if path in pairs:
+        return pairs[path], path
+    if there:
+        return None      # something else is at the old path now
+    return next(((old, new) for new, old in pairs.items() if old == path), None)
 
 
 def _fetched_at(cwd: str) -> float | None:
@@ -209,17 +460,39 @@ def _unpublished(cwd: str) -> int | None:
 
 
 def diff(cwd: str, path: str) -> str:
+    """One file's uncommitted changes as a patch, against HEAD. A moved file's is
+    against the original, asked for by either path."""
     safe = _safe_path(cwd, path)
     if safe is None:
         return ""
-    rc, out, _ = _run(cwd, "status", "--porcelain", "--", safe)
+    if move := move_of(cwd, safe):
+        old, new = move
+        if os.path.lexists(os.path.join(cwd, new)):
+            return _moved_diff(cwd, old, new)
+        safe = old      # renamed in the index, then deleted
+    rc, out, _ = _run(cwd, *_LOOK, "status", "--porcelain", "--", safe)
     if out.startswith("??"):
         _rc, out, _err = _run(cwd, "diff", "--no-index", "--", os.devnull, safe)
         return out
     rc, _o, _e = _run(cwd, "rev-parse", "--verify", "HEAD")
-    args = ["diff"] + (["HEAD"] if rc == 0 else []) + ["--", safe]
+    args = [*_LOOK, "diff"] + (["HEAD"] if rc == 0 else []) + ["--", safe]
     _rc, out, _err = _run(cwd, *args)
     return out
+
+
+def _moved_diff(cwd: str, old: str, new: str) -> str:
+    """HEAD's `old` against `new` on disk, under git's rename header. Compared as two
+    named files: `diff HEAD -M` splits a rename again once the edits pass half of it,
+    and never sees an untracked file."""
+    rc, oid, _ = _run(cwd, "rev-parse", "--verify", "--quiet", f"HEAD:./{old}")
+    if rc != 0:
+        return ""
+    _rc, out, _err = _run(cwd, *_LOOK, "--literal-pathspecs", "diff",
+                          oid.strip(), "--", new, errors="replace")
+    head = f"diff --git a/{old} b/{new}\nrename from {old}\nrename to {new}\n"
+    if "\n@@ " in out:
+        return f"{head}--- a/{old}\n+++ b/{new}\n" + out[out.index("\n@@ ") + 1:]
+    return head + "".join(ln + "\n" for ln in out.splitlines() if ln.startswith("Binary files "))
 
 
 def _has_staged(cwd: str) -> bool:
@@ -247,11 +520,19 @@ def _safe_paths(cwd: str, paths: list[str]) -> list[str]:
     return [p for p in (_mutable_path(cwd, x) for x in paths) if p]
 
 
+def _addable(cwd: str, safe: list[str]) -> list[str]:
+    """`safe` without the paths git has nothing to add for. A staged rename's old path
+    is in neither the index nor the tree, and one such path fails the whole `add`."""
+    rc, out, _ = _run(cwd, "ls-files", "-z", "--", *safe)
+    known = set(_ztokens(out)) if rc == 0 else set()
+    return [p for p in safe if p in known or os.path.lexists(os.path.join(cwd, p))] or safe
+
+
 def stage(cwd: str, paths: list[str]) -> tuple[bool, str]:
     safe = _safe_paths(cwd, paths)
     if not safe:
         return False, "no files selected"
-    rc, out, err = _run(cwd, "add", "--", *safe)
+    rc, out, err = _run(cwd, "add", "--", *_addable(cwd, safe))
     return rc == 0, (out + err).strip()
 
 
@@ -266,17 +547,29 @@ def unstage(cwd: str, paths: list[str]) -> tuple[bool, str]:
 def discard(cwd: str, paths: list[str]) -> tuple[bool, str]:
     """Throw away working-tree changes. A tracked file goes back to the index;
     an untracked one is deleted, because there is no earlier version to go
-    back to — same as VS Code's Discard Changes, and just as unrecoverable."""
+    back to — same as VS Code's Discard Changes, and just as unrecoverable. To
+    undo an unstaged move, send both its paths: the original comes back first,
+    and if it can't, nothing is deleted. A file only announced to the index
+    (`git add -N`) is an untracked one here: what the index holds for it is empty."""
     safe = _safe_paths(cwd, paths)
     if not safe:
         return False, "no files selected"
     rc, out, _ = _run(cwd, "-c", "core.quotePath=false", "ls-files", "--", *safe)
     tracked = {p for p in out.splitlines() if p} if rc == 0 else set()
+    rc, out, _ = _run(cwd, *_LOOK, "diff", "--relative", "--no-renames", "--diff-filter=A", "--name-only", "-z", "--", *safe)
+    announced = tracked & set(_ztokens(out)) if rc == 0 else set()
+    tracked -= announced
     ok, notes = True, []
     if tracked:
         rc, out, err = _run(cwd, "restore", "--worktree", "--", *sorted(tracked))
         ok = rc == 0
         notes.append((out + err).strip())
+        if not ok:
+            return False, notes[0]
+    if announced:
+        rc, out, err = _run(cwd, "rm", "--cached", "-qf", "--", *sorted(announced))
+        if rc != 0:
+            return False, (out + err).strip()
     for rel in safe:
         if rel in tracked:
             continue
@@ -293,7 +586,7 @@ def commit_paths(cwd: str, message: str, paths: list[str]) -> tuple[bool, str]:
     safe = [p for p in (_safe_path(cwd, x) for x in paths) if p]
     if not safe:
         return False, "no files selected"
-    rc, out, err = _run(cwd, "add", "--", *safe)
+    rc, out, err = _run(cwd, "add", "--", *_addable(cwd, safe))
     if rc != 0:
         return False, (err or out or "git add failed").strip()
     rc, out, err = _run(cwd, "commit", "-m", message, "--", *safe)
@@ -492,15 +785,27 @@ def _guess_type(full: str) -> str:
 
 
 def read_head(cwd: str, path: str) -> dict:
-    """A working-tree file as committed at HEAD → {ok, path, exists, content}.
-    `cat-file blob` rather than file_at(): one call tells "absent" from "empty",
-    and a directory or a repo with no commits fails it instead of printing a
-    tree. `./` keeps the path cwd-relative like every other editor path."""
+    """What a working-tree file is compared with: its text at HEAD, from the path it
+    had there → {ok, path, exists, content}, plus `old_path` for a file that moved
+    here, or `new_path` for one that moved away. `binary` stands in for content that
+    isn't text or is over the editor's cap, which must not read as an empty original.
+    `cat-file` rather than file_at(): one call tells "absent" from "empty", and a
+    directory or a repo with no commits fails it instead of printing a tree. `./`
+    keeps the path cwd-relative like every other editor path."""
     safe = _safe_path(cwd, path)
     if safe is None:
         return {"ok": False, "error": "path escapes workspace"}
-    rc, out, _ = _run(cwd, "cat-file", "blob", f"HEAD:./{safe}")
-    return {"ok": True, "path": safe, "exists": rc == 0, "content": out if rc == 0 else ""}
+    out = {"ok": True, "path": safe}
+    if move := move_of(cwd, safe):
+        out.update({"old_path": move[0]} if move[1] == safe else {"new_path": move[1]})
+    obj = f"HEAD:./{out.get('old_path', safe)}"
+    rc, size, _ = _run(cwd, "cat-file", "-s", obj)
+    if rc == 0 and int(size) > _MAX_FILE:
+        return {**out, "exists": True, "content": "", "binary": True}
+    rc, text, _ = _run(cwd, "cat-file", "blob", obj, errors="replace")
+    if "\0" in text:
+        return {**out, "exists": True, "content": "", "binary": True}
+    return {**out, "exists": rc == 0, "content": text if rc == 0 else ""}
 
 
 def write_file(cwd: str, path: str, content: str) -> tuple[bool, str]:
@@ -702,7 +1007,11 @@ def diff_multi(cwd: str, paths: list[str], limit: int = 8000) -> str:
     `limit` chars — feeds commit-message generation without unbounded token cost."""
     chunks: list[str] = []
     total = 0
+    moves = _moves(cwd, _parse(_porcelain(cwd) or "")[4])
+    told = {moves[p]["old"] for p in paths if p in moves}    # with the file it became
     for p in paths:
+        if p in told:
+            continue
         d = diff(cwd, p)
         if not d:
             continue
@@ -1544,7 +1853,9 @@ def diff_ref(cwd: str, base: str, head: str, path: str) -> str:
     safe = _safe_path(cwd, path)
     if safe is None:
         return ""
-    _rc, out, _err = _run(cwd, "diff", f"{base}..{head}", "--", safe)
+    rng = f"{base}..{head}"
+    old = renames(cwd, "diff", rng).get(safe)
+    _rc, out, _err = _run(cwd, "diff", *_RENAMES, rng, "--", *([old] if old else []), safe)
     return out
 
 
@@ -1556,55 +1867,73 @@ def _ztokens(out: str) -> list[str]:
     return toks
 
 
+# Whatever the user's diff.renames says: a list and the diff it opens must agree.
+# An empty file is no evidence of anything, and past 1000 only identical files pair.
+_RENAMES = ("-M", "--no-rename-empty", "-l1000")
+
+
+def _numstat_z(out: str) -> list[tuple[str, int, int]]:
+    """[(path, add, del)] from `--numstat -z`; a rename is under its new path, and a
+    binary file counts nothing."""
+    toks, files, i = _ztokens(out), [], 0
+    while i < len(toks):
+        cols = toks[i].split("\t", 2)
+        i += 1
+        if len(cols) < 3:
+            continue
+        a, d, name = cols
+        if name == "":  # rename/copy → old, new follow as separate tokens
+            name = toks[i + 1] if i + 1 < len(toks) else ""
+            i += 2
+        if name:
+            files.append((name, 0 if a == "-" else int(a), 0 if d == "-" else int(d)))
+    return files
+
+
+def _name_status(cwd: str, *cmd: str) -> tuple[dict, dict]:
+    """({path: letter}, {new path: old path}) for a `git diff`/`git show` invocation."""
+    marks: dict[str, str] = {}
+    olds: dict[str, str] = {}
+    # Flags go right after the subcommand, so a caller's `--end-of-options`
+    # (before a range) can't turn them into revisions.
+    rc, out, _ = _run(cwd, cmd[0], "--name-status", "-z", *_RENAMES, *cmd[1:], errors="replace")
+    toks = _ztokens(out) if rc == 0 else []
+    i = 0
+    while i < len(toks):
+        st = toks[i]
+        i += 1
+        # R087: old, new follow; key on new. A merge's combined letters (RM) carry
+        # no score and only the one path.
+        if re.fullmatch(r"[RC]\d+", st):
+            if i + 1 < len(toks):
+                marks[toks[i + 1]] = st[0]
+                olds[toks[i + 1]] = toks[i]
+            i += 2
+        elif i < len(toks):
+            marks[toks[i]] = st[0] if st else "M"
+            i += 1
+    return marks, olds
+
+
+def renames(cwd: str, *cmd: str) -> dict[str, str]:
+    """{new path: old path} between two commits (`diff a b`) or in one (`show sha`)."""
+    return _name_status(cwd, *cmd)[1]
+
+
 def _diff_files(cwd: str, *cmd: str) -> tuple[list[dict], int, int]:
-    """([{name, mark, add, del}], total_add, total_del) for a `git diff`/`git show`
-    invocation, run twice: --name-status for the letter, --numstat for the counts.
+    """([{name, mark, add, del, old_path?}], total_add, total_del) for a `git diff`/
+    `git show` invocation, run twice: --name-status for the letter and a rename's old
+    path, --numstat for the counts.
 
     -z keeps paths verbatim (no C-quoting of non-ASCII) and splits rename/copy
     entries into separate NUL fields, so every `name` is a real, diffable path —
     not the `old => new` numstat form or a "caf\\303\\251" quoted name."""
-    marks: dict[str, str] = {}
-    # Flags go right after the subcommand, so a caller's `--end-of-options`
-    # (before a range) can't turn them into revisions.
-    rc, out, _ = _run(cwd, cmd[0], "--name-status", "-z", *cmd[1:])
-    if rc == 0:
-        toks = _ztokens(out)
-        i = 0
-        while i < len(toks):
-            st = toks[i]
-            i += 1
-            if st[:1] in ("R", "C"):  # rename/copy → old, new follow; key on new
-                if i + 1 < len(toks):
-                    marks[toks[i + 1]] = st[0]
-                i += 2
-            elif i < len(toks):
-                marks[toks[i]] = st[0] if st else "M"
-                i += 1
-    files = []
-    total_add = total_del = 0
-    rc, out, _ = _run(cwd, cmd[0], "--numstat", "-z", *cmd[1:])
-    if rc == 0:
-        toks = _ztokens(out)
-        i = 0
-        while i < len(toks):
-            cols = toks[i].split("\t")
-            i += 1
-            if len(cols) < 3:
-                continue
-            a, d, name = cols[0], cols[1], cols[2]
-            if name == "":  # rename/copy → old, new follow as separate tokens
-                if i + 1 < len(toks):
-                    name = toks[i + 1]
-                i += 2
-            if not name:
-                continue
-            add = 0 if a == "-" else int(a)
-            dele = 0 if d == "-" else int(d)
-            total_add += add
-            total_del += dele
-            files.append({"name": name, "mark": marks.get(name, "M"),
-                          "add": add, "del": dele})
-    return files, total_add, total_del
+    marks, olds = _name_status(cwd, *cmd)
+    rc, out, _ = _run(cwd, cmd[0], "--numstat", "-z", *_RENAMES, *cmd[1:], errors="replace")
+    files = [{"name": name, "mark": marks.get(name, "M"), "add": add, "del": dele,
+              **({"old_path": olds[name]} if name in olds else {})}
+             for name, add, dele in (_numstat_z(out) if rc == 0 else [])]
+    return files, sum(f["add"] for f in files), sum(f["del"] for f in files)
 
 
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
@@ -1653,7 +1982,8 @@ def show_file(cwd: str, sha: str, path: str) -> str:
     safe = _safe_path(cwd, path)
     if safe is None or not _SHA_RE.match(sha):
         return ""
-    _rc, out, _err = _run(cwd, "show", "--format=", sha, "--", safe)
+    old = renames(cwd, "show", "--format=", sha).get(safe)
+    _rc, out, _err = _run(cwd, "show", *_RENAMES, "--format=", sha, "--", *([old] if old else []), safe)
     return out
 
 

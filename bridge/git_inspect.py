@@ -191,10 +191,11 @@ def _choices(cwd):
     return trees, refs
 
 
-def _pane(cwd, path, base, tip=None):
+def _pane(cwd, path, base, tip=None, old=None):
     """Both sides for the editor's inline diff. A missing side is an addition or
-    deletion. Only a working-tree comparison may read the file on disk."""
-    def read(rev):
+    deletion. Only a working-tree comparison may read the file on disk. `old` is
+    where a moved file was at `base`; the answer then names both paths."""
+    def read(rev, path):
         if rev is None:
             if not os.path.exists(os.path.join(cwd, path)):
                 return None
@@ -218,12 +219,13 @@ def _pane(cwd, path, base, tip=None):
         return text
 
     try:
-        before, after = read(base), read(tip)
+        before, after = read(base, old or path), read(tip, path)
     except ValueError as e:
-        return {"error": str(e)}, 422
+        return {"error": (f"Moved from {old}. " if old else "") + str(e)}, 422
     if before is None and after is None:
         return {"error": "File unavailable in this comparison."}, 409
-    return {"before": before or "", "after": after or ""}, 200
+    return {"before": before or "", "after": after or "",
+            **({"path": path, "old_path": old} if old else {})}, 200
 
 
 def _inspect(s, q):
@@ -267,7 +269,10 @@ def _inspect(s, q):
                 return {"error": "Commit unavailable."}, 409
             # A merge's combined diff cannot be represented by one parent.
             if len(parents) <= 2:
-                return _pane(cwd, path, parents[1] if len(parents) == 2 else "", parents[0])
+                if len(parents) == 1:
+                    return _pane(cwd, path, "", parents[0])
+                return _pane(cwd, path, parents[1], parents[0],
+                             git.renames(cwd, "diff", parents[1], parents[0]).get(path))
         if path:
             return {"diff": git.show_file(cwd, sha, path)}, 200
         return git.commit_files(cwd, sha), 200
@@ -282,7 +287,8 @@ def _inspect(s, q):
             if rc:
                 return {"error": "No common base."}, 409
             if pane:
-                return _pane(home, path, fork.strip(), ref)
+                return _pane(home, path, fork.strip(), ref,
+                             git.renames(home, "diff", fork.strip(), ref).get(path))
             return {"diff": git.diff_ref(home, fork.strip(), ref, path)}, 200
         changes = git.compare(home, base, ref) if not rc else {}
         return {**common, "branch": branch, "ref": ref, "base": base if not rc else "",
@@ -290,7 +296,9 @@ def _inspect(s, q):
                 "recent": git._commits(home, f"{base}..{ref}" if not rc else ref, 50)}, 200
     if path:
         if pane:
-            return _pane(cwd, path, "HEAD")
+            # Either end of a move opens the move, not a whole file added or deleted.
+            old, new = git.move_of(cwd, path) or (None, path)
+            return _pane(cwd, new, "HEAD", old=old)
         return {"diff": git.diff(cwd, path)}, 200
     state = _state(cwd, detail=True)
     return {**common, **state}, 409 if state.get("error") else 200

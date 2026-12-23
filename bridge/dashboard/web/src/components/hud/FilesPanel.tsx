@@ -19,6 +19,7 @@ import { revealItems } from "../../lib/revealfile";
 import { PanelTabs, type PanelTab } from "./PanelTabs";
 import { FileOutline, FileSearch } from "./FilesViews";
 import { ChangesView } from "./EditorSide";
+import { deleteAsk, discardAsk, opPaths, statusRows } from "../../lib/changedfiles";
 import { MapTab } from "./MapTab";
 
 /* FILES — a VS Code-ish explorer for the ACTIVE SESSION's working tree
@@ -200,7 +201,8 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
     const t = requestAnimationFrame(() => listRef.current?.querySelector("[data-shown]")?.scrollIntoView({ block: "nearest" }));
     return () => cancelAnimationFrame(t);
   }, [shownId, shown, rows]);
-  const changedDirs = useMemo(() => countAbove(changed.keys()), [changed]);
+  const logical = useMemo(() => statusRows(files), [files]);   // a moved file once, where it is now
+  const changedDirs = useMemo(() => countAbove(new Set(logical.map((r) => r.path))), [logical]);
   // Marks only for files the tree may still have: an edit of a since-deleted file has no row.
   const mine = useMemo(() => new Set([...(edited ?? [])].filter((p) => mayExist(levels, p))), [edited, levels]);
   const mineDirs = useMemo(() => countAbove(mine), [mine]);
@@ -243,7 +245,11 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
     const reveal = revealItems(root && `${root}/${t.path}`);
     if (t.dir) return [{ icon: "⧉", label: "Copy Path", onClick: () => copyPath(t.path) }, ...reveal];
     const st = changed.get(t.path);
-    const untracked = st === "?";
+    // Half a move must not be staged or discarded alone (lib/gitmoves).
+    // The old path has a row here too: staging it takes the pair, discarding it only brings it back.
+    const rows = statusRows(files, "unstaged");
+    const row = rows.find((r) => r.path === t.path), pair = row ?? rows.find((r) => r.old === t.path);
+    const paths = (op: "stage" | "discard") => { const r = op === "stage" ? pair : row; return r ? opPaths([r], op) : [t.path]; };
     const items: CtxItem[] = [
       { icon: "▤", label: "Open File", onClick: () => onOpenFile(t.path, false) },
     ];
@@ -255,14 +261,14 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
     if (onAddToPrompt) items.push({ icon: "@", label: "Add to Prompt", onClick: () => onAddToPrompt(t.path) });
     if (st) {
       items.push({ divider: true });
-      items.push({ icon: "+", label: "Stage Changes", onClick: () => void gitOp("stage", [t.path]) });
+      items.push({ icon: "+", label: "Stage Changes", onClick: () => void gitOp("stage", paths("stage")) });
       items.push({
-        icon: "↺", label: "Discard Changes", danger: true,
-        hint: untracked ? "never committed — this deletes it" : undefined,
-        onClick: () => void askConfirm(untracked
-          ? `Delete ${t.path}? It was never committed, so there is nothing to restore.`
-          : `Discard your changes to ${t.path}? This can't be undone.`, { ok: untracked ? "Delete" : "Discard", danger: true })
-          .then((yes) => { if (yes) void gitOp("discard", [t.path]); }),
+        icon: "↺", label: row?.old ? "Undo Move" : "Discard Changes", danger: true,
+        hint: row?.old ? "the original comes back, this copy goes" : st === "?" ? "never committed — this deletes it" : undefined,
+        onClick: () => {
+          const { text, ok } = discardAsk(row ?? { key: "", path: t.path, mark: st, add: 0, del: 0 });
+          void askConfirm(text, { ok, danger: true }).then((yes) => { if (yes) void gitOp("discard", paths("discard")); });
+        },
       });
     }
     items.push({ divider: true });
@@ -272,7 +278,7 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
     items.push({ icon: "⧉", label: "Copy Path", onClick: () => copyPath(t.path) }, ...reveal);
     items.push({
       icon: "✕", label: "Delete File", danger: true,
-      onClick: () => void askConfirm(`Delete ${t.path} from disk?`, { ok: "Delete", danger: true })
+      onClick: () => void askConfirm(deleteAsk(t.path, logical.find((r) => r.path === t.path)?.old), { ok: "Delete", danger: true })
         .then((yes) => { if (yes) void del(t.path); }),
     });
     return items;
@@ -364,7 +370,7 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
         <PanelTabs<FilesView> label="Files views" value={view} onPick={setView} tabs={[
           { id: "explorer", label: "Explorer", icon: <Files size={13} strokeWidth={1.8} /> },
           { id: "search", label: "Search", icon: <Search size={13} strokeWidth={1.8} />, title: "Search in files" },
-          { id: "changes", label: "Changes", icon: <GitCompare size={13} strokeWidth={1.8} />, count: files.length },
+          { id: "changes", label: "Changes", icon: <GitCompare size={13} strokeWidth={1.8} />, count: logical.length },
           { id: "outline", label: "Outline", icon: <ListTree size={13} strokeWidth={1.8} />, title: last ? `Outline of ${last}` : "Outline" },
           { id: "map", label: "Map", icon: <Waypoints size={13} strokeWidth={1.8} />, title: "Project map" },
         ] satisfies PanelTab<FilesView>[]} />
@@ -372,7 +378,7 @@ export function FilesPanel({ project, branch, onOpenFile, onOpenSplit, onSendFil
       {project && view === "search" && <div className="ptab-body"><FileSearch project={project} branch={branch} onOpen={(p, line) => openFile(p, false, line)} /></div>}
       {project && view === "changes" && (
         <div className="ptab-body fv-col">
-          <ChangesView branch={branch ?? ""} files={files} loading={gitQ.isPending} edited={edited} open={last}
+          <ChangesView list={`changes|${project}|${branch ?? ""}`} branch={branch ?? ""} files={files} loading={gitQ.isPending} edited={edited} open={last}
             onOpen={(p) => openFile(p, true)} chunk={null} onPrev={() => {}} onNext={() => {}} />
         </div>
       )}

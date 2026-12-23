@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowUpRight, ChevronRight, Inbox } from "lucide-react";
 import type { RivendellJob } from "../api";
 import { dayOf, jobLabel } from "../lib/jobs";
@@ -37,11 +37,12 @@ const size = (s: string) => (s.length < 1000 ? `${s.length}` : `${(s.length / 10
  *  (the PR, the task, the paper's edition), its links out, and the prompt itself
  *  folded behind PROMPT. OPEN PR goes to GitHub; IN RIVENDELL shows only when
  *  Rivendell sent the job's page (the bridge knows its API, not its web app). */
-export function JobPlate({ job, prompt, at, title }: {
-  job: RivendellJob; prompt: string; at?: number; title?: string | null;
+export function JobPlate({ job, prompt, at, title, found = 0 }: {
+  job: RivendellJob; prompt: string; at?: number; title?: string | null; found?: number;
 }) {
   const h12 = useClock12();
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (found) setOpen(true); }, [found]);   // a search hit is in the folded prompt
   const Icon = job.kind ? JOB_ICON[job.kind] : Inbox;
   const head = job.kind === "news" && job.date ? `Your paper for ${longDay(job.date)}` : job.title || title || "Rivendell job";
   const sub = subLine(job, prompt);

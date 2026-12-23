@@ -44,11 +44,13 @@ export function sourceCount(sources: SpinRow["sources"]): string {
 }
 
 /** START n and PARK n: the ticked rows a tap can take that have somewhere to go. PARK can't take a row
- *  whose only place is a clone: a Task needs a checkout to be filed in. */
-export function counts(rows: readonly SpinRow[], ticked: ReadonlySet<number>, placeOf: (r: SpinRow) => string) {
+ *  whose only place is a clone: a Task needs a checkout to be filed in. Nor one of a Butler's `own`
+ *  project: that starts as a task on its board (`tasks` of the START ones), never on a work list. */
+export function counts(rows: readonly SpinRow[], ticked: ReadonlySet<number>, placeOf: (r: SpinRow) => string, own = "") {
   const on = rows.filter((r) => ticked.has(r.n) && tappable(r));
   const placed = on.filter((r) => placeOf(r));
-  return { start: placed.length, park: placed.filter((r) => placeOf(r) !== CLONE).length };
+  const tasks = own ? placed.filter((r) => placeOf(r) === own).length : 0;
+  return { start: placed.length, park: placed.filter((r) => placeOf(r) !== CLONE).length - tasks, tasks };
 }
 
 /** A started row's state as its live line says it. */

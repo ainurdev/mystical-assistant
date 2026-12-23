@@ -24,7 +24,7 @@ export interface BranchRow {
   unpushed: number | null; // its commits the remote lacks; null without an upstream
   worktree: string | null; // the checkout holding it
   main: boolean;           // that checkout is the repo folder itself
-  dirty: number | null;    // uncommitted files there; null without a checkout
+  dirty: number | null;    // uncommitted paths there, git's count (a move is two); null without a checkout
   merged: boolean;         // contained in its target
   worked?: boolean;        // it moved after it was made; a worktree opened a minute ago sits on its start
   clash?: string[] | null; // a dry-run merge into its target: [] clean, the files that clash, null not asked
@@ -89,7 +89,7 @@ export function landable(r: ShownRow): boolean {
 export function heldBy(r: ShownRow): string {
   if (r.activity === "asking") return "waits on you";
   if (r.activity === "working") return "is working";
-  if (r.dirty) return `has ${r.dirty} uncommitted`;
+  if (r.dirty) return `has ${plural(r.dirty, "changed path")}`;
   if (r.pr?.state === "OPEN" && r.pr.status !== "ready") return `PR #${r.pr.number} ${PR_WORD[r.pr.status] ?? "is open"}`;
   if (r.upstream && r.unpushed) return `has ${r.unpushed} to push`;
   return "";
@@ -123,7 +123,7 @@ export function facts(r: ShownRow, kids = 0): Fact[] {
     : { t: `PR #${r.pr.number} ${PR_WORD[r.pr.status] ?? "open"}`, p: 0,
         tone: r.pr.status === "failing" ? "err" : r.pr.status === "conflicts" ? "warn" : undefined });
   else if (r.landed) f.push({ t: `in ${short(r.into) || "its target"}`, tone: "merged", p: 0 });
-  if (r.dirty) f.push({ t: `${r.dirty} uncommitted`, tone: "warn", p: 1 });
+  if (r.dirty) f.push({ t: plural(r.dirty, "changed path"), tone: "warn", p: 1 });
   if (r.upstream && r.unpushed) f.push({ t: `${r.unpushed} to push`, tone: "warn", p: 2 });
   if (!r.landed && !r.base && r.into) {
     if (r.ahead) f.push({ t: r.parent ? `${r.ahead} ahead of ${short(r.into)}` : plural(r.ahead, "commit"), p: 3 });

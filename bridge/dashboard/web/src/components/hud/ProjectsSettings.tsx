@@ -552,7 +552,7 @@ export function ProjectsSettings(props: ProjectsSettingsProps) {
               <div className="prj-stats">
                 <div><small>Sessions</small><b>{g.sessionCount}</b></div>
                 <div><small>Last used</small><b>{g.running && <i className="prj-dot" data-k="ok" />}{ago(g.sessions[0]?.updated ?? null) || "—"}</b></div>
-                <div><small>Branch</small><b>{(g.badge?.dirty ?? 0) > 0 && <i className="prj-dot" data-k="warn" title={`${g.badge?.dirty} uncommitted`} />}
+                <div><small>Branch</small><b>{(g.badge?.dirty ?? 0) > 0 && <i className="prj-dot" data-k="warn" title={`${g.badge?.dirty} uncommitted ${g.badge?.dirty === 1 ? "path" : "paths"}`} />}
                   <GitBranch size={12} aria-hidden />{g.badge?.branch || "—"}</b></div>
               </div>
               {repo && profiles && onSetProfile && (

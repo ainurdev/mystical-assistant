@@ -6,16 +6,18 @@
  *  - CHATS: chats in this sidebar whose title matches (or branch, or project). Picking opens it.
  *  - IN TRANSCRIPTS: what was said, from TRANSCRIPT_MIN letters on and once typing rests
  *    (GET /local/chats-search). Asked lazily, a few rows at a time, so a needle that matches
- *    hundreds of chats never waits on all of them; MORE asks for a longer page.
+ *    hundreds of chats never waits on all of them; MORE asks for a longer page. Picking one
+ *    goes to the message it was found in and lights the words (App openHit); a chat listed
+ *    under CHATS for its title still gets its row here, since that one only opens it.
  *
  *  The input keeps the keyboard (SessionsPanel): ↑/↓ move, Enter picks, Tab completes the box
  *  to the highlighted row's name, Esc shuts this and a second Esc clears the box. Rows pick on
  *  mousedown so the input never loses focus first. */
 import { useEffect, useMemo, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { main } from "../../lib/queries";
 import { ago } from "../../lib/surfaces";
-import { rank, TRANSCRIPT_DEBOUNCE_MS, TRANSCRIPT_MIN } from "../../lib/sidesearch";
+import { hitTarget, rank, TRANSCRIPT_DEBOUNCE_MS, TRANSCRIPT_MIN } from "../../lib/sidesearch";
 import { Spinner } from "../ui";
 import type { SessionBrief } from "../../api";
 import type { ProjectGroup } from "./ProjectsPanel";
@@ -23,7 +25,7 @@ import type { ProjectGroup } from "./ProjectsPanel";
 export type Suggestion =
   | { k: "project"; id: string; label: string; sub: string; g: ProjectGroup }
   | { k: "chat"; id: string; label: string; sub: string; s: SessionBrief }
-  | { k: "said"; id: string; label: string; sub: string; at: number; s: SessionBrief };
+  | { k: "said"; id: string; label: string; sub: string; at: number; s: SessionBrief; hit: ReturnType<typeof hitTarget> };
 
 const FIRST_PAGE = 8;
 const MORE_PAGE = 40;
@@ -34,13 +36,16 @@ export function useSuggestions(raw: string, open: boolean, groups: ProjectGroup[
   const q = raw.trim().toLowerCase();
   const [asked, setAsked] = useState("");
   const [limit, setLimit] = useState(FIRST_PAGE);
-  const want = open && q.length >= TRANSCRIPT_MIN ? q : "";
+  // Shut, the box keeps what it asked: opened again on the same needle, the rows are there at once.
+  const want = q.length >= TRANSCRIPT_MIN ? q : "";
   useEffect(() => {
     setLimit(FIRST_PAGE);
     const t = window.setTimeout(() => setAsked(want), want ? TRANSCRIPT_DEBOUNCE_MS : 0);
     return () => clearTimeout(t);
   }, [want]);
-  const said = useQuery({ ...main.chatsSearch({ q: asked, limit }), enabled: !!asked, staleTime: 15_000, placeholderData: keepPreviousData });
+  const said = useQuery({ ...main.chatsSearch({ q: asked, limit }), enabled: open && !!asked, staleTime: 15_000,
+    // A longer page keeps the shorter one up; another needle's rows never stand in for this one's.
+    placeholderData: (prev, was) => ((was?.queryKey[1] as { q?: string } | undefined)?.q === asked ? prev : undefined) });
 
   const local = useMemo(() => {
     if (!q) return [] as Suggestion[];
@@ -54,15 +59,14 @@ export function useSuggestions(raw: string, open: boolean, groups: ProjectGroup[
   const current = !!want && asked === want;
   const hits = current ? said.data?.hits ?? [] : [];
   const items = useMemo(() => {
-    const shown = new Set(local.filter((x) => x.k === "chat").map((x) => x.id.slice(2)));
     const byId = new Map(sessions.map((s) => [s.id, s]));
-    const more = hits.filter((h) => !shown.has(h.session_id)).map((h): Suggestion => ({
-      k: "said", id: `t:${h.session_id}`, label: h.snippet, sub: `${h.title} · ${nameOf(h.project)}`, at: h.at,
+    const more = hits.map((h): Suggestion => ({
+      k: "said", id: `t:${h.session_id}`, label: h.snippet, sub: `${h.title} · ${nameOf(h.project)}`, at: h.at, hit: hitTarget(h, asked),
       // A chat the sidebar doesn't list (another workspace, archived): its id is enough to open it.
       s: byId.get(h.session_id) ?? ({ id: h.session_id, title: h.title, project: h.project, updated: h.at } as SessionBrief),
     }));
     return [...local, ...more];
-  }, [local, hits, sessions, nameOf]);
+  }, [local, hits, sessions, nameOf, asked]);
 
   return {
     q, items,

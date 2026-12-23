@@ -21,13 +21,14 @@
 //
 // One part per area (the main column, Settings, the rail's code tabs, the rest of the rail):
 // the batches after the router (tickets 12-15) each add to their own part.
+import type { RecCards } from "./recs.ts";
 import { QueryClient, hashKey, queryOptions, type FetchQueryOptions } from "@tanstack/react-query";
 import type {
   AccountsInfo, AcpAgentsInfo, AcpLogin, AgentActivity, AgentsInfo, AiFeature, CommitInfo, CompareFile, CouncilSettings,
   DashState, EnrichedSession, EnvSetting, FileContent, FlowSettings, GitBadge, GitCommit, GitLedger, GitStatus,
   GraphInstall, GraphState, GrepHit, HostStats, Integration, Lesson, McpInfo, MoveFile, MoveJob, MovePlan, MoveRead, MessagePin,
   NextBoard, Notice, NoticePrefs, Place, PluginsInfo, PrStatus, ProjectSettings, ProjectsListing, QueueSnapshot,
-  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCard, ButlerBoard, ButlerPin, RetroView, StartupState, TelegramHold,
+  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCards, ButlerBoard, ButlerPin, RetroView, StartupState, TelegramHold,
   StorageScan, TermList, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
 } from "../api.ts";
 import type { InspectParams, Inspection, Receipt, TaskCheckouts } from "./gitinspect.ts";
@@ -39,6 +40,7 @@ import type { HandoffPreview, SkillShareRow } from "./multistore.ts";
 import type { ProfilesInfo } from "./profiles.ts";
 import type { NodeProjects, NodesInfo } from "./nodes.ts";
 import type { TabStrip } from "./maintabs.ts";
+import type { SaidHit } from "./sidesearch.ts";
 import type { ProviderUsageInfo } from "./providerusage.ts";
 import type { GitLevelState } from "./gitlevel.ts";
 import type { CriticProblem, DesignBoard, DesignComment } from "./designframe.ts";
@@ -121,7 +123,7 @@ export const main = {
   // Listed at 2.5 s so readWith's half-interval skip never eats WORK's 1.5 s refine poll; readers set their own rate.
   worklist: read<unknown, { session: string; project: string }>("/local/worklist", { ms: 2500 }),
   // A chat's Spin-off cards: polled only while a row is on its way (a clone, a chain's wait); a tap re-reads it.
-  spinoffs: read<{ cards: SpinCard[]; here: string }, { session: string }>("/local/spinoffs", { ms: 5000 }),
+  spinoffs: read<SpinCards, { session: string }>("/local/spinoffs", { ms: 5000 }),
   // A Butler's board (ButlerBoard): about every 4 s while its chat is shown. No SSE carries its
   // pubsub topic (butler:<id>) to the page, so it polls; a move on the board re-reads it.
   butler: read<ButlerBoard, { session: string }>("/local/butler", { ms: 4000 }),
@@ -130,6 +132,8 @@ export const main = {
     { session: string; summary: 1 }>("/local/butler", { ms: 4000 }),
   // The pinned Butlers' cards in the sessions list: polled, as the board is.
   butlers: read<{ butlers: ButlerPin[] }>("/local/butlers", { ms: 5000 }),
+  // What a Butler recommended (RecsCard), by the turn that offered it.
+  recs: read<RecCards, { session: string }>("/local/butler/recs", { ms: 5000 }),
   // A Butler's open Retrospective (RetroCard): polled while it is shown, so the dashboard and the
   // Mini App edit one draft and "building" turns "ready" when the Butler composes it.
   retro: read<RetroView, { session: string }>("/local/butler/retro", { ms: 3000 }),
@@ -168,7 +172,7 @@ export const main = {
   messagePins: read<MessagePin[], { session: string }>("/local/message-pins"),
   chatSearch: read<{ hits: { turn: string; kind: string; seq: number | null; snippet: string; at?: number }[] }, { session: string; q: string }>("/local/chat-search"),
   // The sidebar search's IN TRANSCRIPTS (lib/sidesearch): one row per chat, its newest hit.
-  chatsSearch: read<{ hits: { session_id: string; title: string; project: string; at: number; snippet: string }[] }, { q: string; limit?: number }>("/local/chats-search"),
+  chatsSearch: read<{ hits: SaidHit[] }, { q: string; limit?: number }>("/local/chats-search"),
   // The session popover's GIT row (bridge/gitlevel.py): the level in force and each scope's pick.
   gitLevel: read<GitLevelState, { session?: string; project?: string }>("/local/git-level"),
   chatReport: read<{ text: string }, { session: string; path: string }>("/local/chat-report"),
@@ -251,7 +255,8 @@ export const code = {
   inspect: read<Inspection, InspectParams>("/local/git/inspect"),
   inspectCommit: read<{ files: import("../api.ts").CompareFile[] }, InspectParams & { sha: string }>("/local/git/inspect"),
   // Older nodes and combined merge diffs return a patch instead of two file versions.
-  inspectDiff: read<{ before: string; after: string } | { diff: string },
+  // A moved file's `before` is its text at old_path, and `path` is where it is now.
+  inspectDiff: read<{ before: string; after: string; path?: string; old_path?: string } | { diff: string },
     InspectParams & { path: string; sha?: string; pane: 1 }>("/local/git/inspect"),
   receipt: read<{ receipt: Receipt | null }, InspectParams & { receipt: 1 }>("/local/git/inspect"),
   git: read<GitStatus, Tree>("/local/git", { ms: 10000 }),
@@ -277,7 +282,8 @@ export const code = {
   treeLevel: read<{ dirs: string[]; leaves: string[]; ignored?: string[]; root?: string } | { files: string[]; ignored?: string[]; root?: string; dirs?: undefined; leaves?: undefined },
     Tree & { dir: string }>("/local/files/tree"),
   file: read<FileContent, Tree & { path: string }>("/local/files/read"),
-  head: read<{ ok: boolean; exists?: boolean; content?: string; error?: string }, Tree & { path: string }>("/local/files/head"),
+  // `content` is a moved file's text at old_path; new_path is where a deleted one went.
+  head: read<{ ok: boolean; exists?: boolean; content?: string; binary?: boolean; old_path?: string; new_path?: string; error?: string }, Tree & { path: string }>("/local/files/head"),
   grep: read<{ hits: GrepHit[] }, Tree & { q: string; mode?: "word" | "def"; hidden?: "1" | "0"; ignored?: "1" | "0"; deps?: "1" | "0" }>("/local/files/grep"),
   // Every terminal (TERMINALS, the tabs that show one) or a project's (the file window's drawer).
   // Polled while shown, so one that ended (exit, Ctrl+D, ×) leaves the list and its tabs.
@@ -387,9 +393,9 @@ export const CHANGES: Record<string, string[]> = {
   "/local/project-mark/pick": [main.projects.route],
   "/local/roots/remove": [main.projects.route],
   "/local/worklist/*": [main.worklist.route],
-  "/local/spinoffs/*": [main.spinoffs.route, main.worklist.route],
+  "/local/spinoffs/*": [main.spinoffs.route, main.worklist.route, main.butler.route],
   "/local/message-pins": [main.messagePins.route],
-  "/local/butler/*": [main.butler.route, main.sessions.route, main.butlers.route, main.retro.route],
+  "/local/butler/*": [main.butler.route, main.sessions.route, main.butlers.route, main.retro.route, main.recs.route],
   "/local/graph/*": [code.graphState.route, settings.graphInstall.route],
   "/local/git/*": GIT,
   "/local/git/checkout": FILES,

@@ -95,7 +95,7 @@ export function MediaThumb(
   const seenRef = useOnSeen(onSeen);
   const isNew = fresh ? "" : undefined;
   if (isFileUrl(src)) return <FileThumb name={attachName(src)} className={className} style={style} />;
-  if (!isVideo(src)) return <img ref={seenRef} src={src} loading={eager ? undefined : "lazy"} alt={alt ?? ""} className={className} style={style} onError={onError} data-new={isNew}
+  if (!isVideo(src)) return <img ref={seenRef} src={src} referrerPolicy="no-referrer" loading={eager ? undefined : "lazy"} alt={alt ?? ""} className={className} style={style} onError={onError} data-new={isNew}
     onLoad={(e) => noteImage(src, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)} />;
   // #t=0.1 makes the browser paint a real first frame instead of a black box;
   // a data: URL can't carry a fragment, so it goes without.
@@ -146,13 +146,15 @@ const uploadPath = (s: Shown): string | null =>
  *  `all` makes it a gallery: ‹ › and ←/→ step through it, the rest of the set
  *  stays visible as a strip along the bottom, and a title under the open one
  *  names it. Paging to a shot sees it, the same as tapping it open. */
-export function ImageLightbox({ src, all, onClose, action }: {
+export function ImageLightbox({ src, all, at, onClose, action }: {
   src: string; all?: Shown[]; onClose: () => void;
+  /** Which of `all` opens. Needed when a picture can be in it twice: `src` finds the first. */
+  at?: number;
   /** A button for the open picture, or null for none: a question card's PICK. */
   action?: (i: number) => { label: string; onClick: () => void } | null;
 }) {
   const list: Shown[] = all?.length ? all : [{ src }];
-  const [i, setI] = useState(() => Math.max(0, list.findIndex((m) => m.src === src)));
+  const [i, setI] = useState(() => (at !== undefined && list[at] ? at : Math.max(0, list.findIndex((m) => m.src === src))));
   const cur = list[i] ?? { src };
   const many = list.length > 1;
   const go = (d: number) => setI((n) => (n + d + list.length) % list.length);
@@ -280,7 +282,7 @@ function Filmstrip(
           const unseen = k !== at && !!s.path && shotUnseen(s.path, s.at);
           return (
             <button
-              key={s.src}
+              key={`${k}:${s.src}`}
               type="button"
               title={s.name}
               aria-label={`Image ${k + 1} of ${list.length}${s.name ? `: ${s.name}` : ""}${unseen ? ", not seen yet" : ""}`}
@@ -589,6 +591,7 @@ function StillLightbox({ src, name, title, strip, onClose }: { src: string; name
   const spread = useRef(0);   // the previous two-finger distance, 0 = not pinching
   const down = useRef({ x: 0, y: 0 });
   const dragged = useRef(false);
+  const armed = useRef(false);   // a backdrop tap, waiting for its click
 
   // Every change goes through here, so no gesture can leave the image outside
   // its own overflow — a clamp needs the laid-out sizes, which only the DOM has.
@@ -627,8 +630,10 @@ function StillLightbox({ src, name, title, strip, onClose }: { src: string; name
   }, []);
 
   const onDown = (e: React.PointerEvent) => {
+    armed.current = false;
     if (e.button !== 0) return;   // a right-click is for the menu: never a tap, a pan or a close
-    (e.target as Element).setPointerCapture?.(e.pointerId);
+    // Not on a control: captured, the ✕'s click would go to the box instead.
+    if (!(e.target as Element).closest?.("button")) (e.target as Element).setPointerCapture?.(e.pointerId);
     ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (ptrs.current.size === 1) { down.current = { x: e.clientX, y: e.clientY }; dragged.current = false; }
     spread.current = 0;
@@ -667,7 +672,10 @@ function StillLightbox({ src, name, title, strip, onClose }: { src: string; name
     // The image never dismisses: a tap or click on it toggles fit ↔ 2.5x at
     // that point, the same as the old double-tap. Only the backdrop, the ✕ and
     // Esc close.
-    if (!img.current?.contains(e.target as Node)) { onClose(); return; }
+    // They close on the click that ends the tap, not here: on a touch screen, gone by then,
+    // the click went to whatever was under the finger (the gear under the ✕, or SEND).
+    if ((e.target as Element).closest?.("button")) return;
+    if (!img.current?.contains(e.target as Node)) { armed.current = true; return; }
     const p = rel(e);
     move((cur) => (cur.s > 1 ? FIT : zoomAt(FIT, p.x, p.y, 2.5)));
   };
@@ -678,6 +686,7 @@ function StillLightbox({ src, name, title, strip, onClose }: { src: string; name
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
+      onClick={() => { if (armed.current) { armed.current = false; onClose(); } }}
       onPointerCancel={(e) => { ptrs.current.delete(e.pointerId); spread.current = 0; }}
       role="dialog"
       aria-modal="true"
@@ -691,6 +700,8 @@ function StillLightbox({ src, name, title, strip, onClose }: { src: string; name
           key={src}
           ref={img}
           src={src}
+          // A remote picture's host needn't learn the page, here as where it was drawn small.
+          referrerPolicy="no-referrer"
           alt=""
           draggable={false}
           onLoad={(e) => setNat(e.currentTarget.naturalWidth)}
@@ -703,6 +714,7 @@ function StillLightbox({ src, name, title, strip, onClose }: { src: string; name
         <img
           key={`out:${leaving.src}`}
           src={leaving.src}
+          referrerPolicy="no-referrer"
           alt=""
           aria-hidden
           onAnimationEnd={() => setLeaving(null)}

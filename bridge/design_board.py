@@ -49,6 +49,18 @@ class Refused(ValueError):
     """A sentence for whoever asked: what to change."""
 
 
+def root_for(s: dict) -> "str | None":
+    """The project a chat's boards are kept in. A task's worktree goes once its work is merged; the
+    boards are in the main checkout, so its chat still finds them by its project."""
+    root = chat_images.root_of(s.get("cwd"))
+    rel = str(s.get("project") or "").lstrip("/")
+    if root or not rel or rel.startswith(("~", "@")):
+        return root
+    from bridge import browser
+    d = os.path.realpath(os.path.join(config.BASE_PATH, rel))
+    return chat_images.root_of(d) if d != os.path.realpath(config.BASE_PATH) and browser.within_base(d) else None
+
+
 def _slug(text: str, fallback: str = "design") -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(text or "").lower()).strip("-")[:50] or fallback
 

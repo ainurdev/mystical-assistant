@@ -20,6 +20,7 @@
 .dg-main { position: relative; flex: 1; display: flex; min-height: 0; min-width: 0; }
 .dg-stage { flex: 1; position: relative; min-width: 0; display: flex; flex-direction: column; align-items: center; background: color-mix(in srgb, var(--txl) 12%, var(--canvas)); overflow: hidden; }
 .dg-sheet { position: relative; flex: 1; width: 100%; max-width: 100%; min-height: 0; background: #fff; }
+.dg-sheet[hidden] { display: none; }
 .dg-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #fff; }
 .dg-before { pointer-events: none; }
 .dg-split { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--acc); pointer-events: none; }
@@ -533,10 +534,30 @@ li[data-unwritten] > .dc-page { color: var(--txd); }
 .so-ct { overflow: hidden; text-overflow: ellipsis; }
 .so-err { margin: 8px 0 0 var(--rail, 0); color: var(--err); font-size: var(--t115); }
 .so :is(.so-tick, .so-t1, .so-pk, .so-opt, .so-btn, .so-chip, .so-link):focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+/* A Butler's recommended tasks (components/RecsCard) in the Spin-off card's frame, and the why and from
+   lines both cards' rows carry. */
+.rc-why { margin: 3px 0 0; color: var(--tx); font-size: var(--t12); line-height: 1.5; overflow-wrap: anywhere; }
+.rc-why[data-missing] { color: var(--txl); font-style: italic; }
+.rc-from { min-width: 0; }
+.rc-from .so-link, .rc-from .so-ct { min-width: 0; white-space: nowrap; }
+.rc-n { flex: none; }
+.so .rc-t { display: flex; align-items: flex-start; gap: 6px; white-space: normal; overflow-wrap: anywhere; }
+.rc-t svg { flex: none; margin-top: 3px; color: var(--txl); }
+.rc-b { padding-left: 20px; }
+.rc-ctl { align-self: center; }
+.so-card > .so-item:last-child { border-bottom: 0; }
+.rc-over { min-height: 44px; align-items: center; }
+.rc-ok { color: var(--ok); }
+.so .rc-err { white-space: normal; }
+.rc-q { margin: 0 0 9px; padding-left: 10px; border-left: 2px solid var(--info); color: var(--tx); overflow-wrap: anywhere; }
+.rc-src { margin: 0 0 9px; }
+.rc-k { margin-bottom: 3px; color: var(--txl); font-size: var(--t11); font-weight: 700; }
 /* A narrow column: the pickers go under the title, lined up with it. */
 @container (max-width: 560px) {
   .so-row { flex-wrap: wrap; row-gap: 8px; }
   .so-ctl { flex-basis: 100%; padding-left: 29px; }
+  .rc-ctl { padding-left: 20px; }
+  .rc-over .so-tx { flex-basis: 0; }
   .so-pop { right: auto; left: 0; }
 }
 .pl-line { margin: 4px 0; padding: 6px 10px 7px; margin-left: var(--rail, 0); border-left: 2px solid var(--acc); background: color-mix(in srgb, var(--acc) 6%, transparent); border-radius: 0 6px 6px 0; font-size: var(--t105, 12px); color: var(--txm); }

@@ -4,6 +4,7 @@ export interface ButlerUpdates {
   before?: number;
 }
 
+import type { Origin, RecCards } from "./lib/recs.ts";
 import type { DataEv } from "./lib/dataview";
 import { viaNode, type FoundNode, type NodeRemote, type NodesInfo } from "./lib/nodes.ts";
 import { routeFor } from "./lib/machine.ts";
@@ -379,6 +380,8 @@ export type RunEvent =
   | { type: "switch"; from: string; to: string; turns?: number; whole?: boolean }
   | { type: "delegation"; session_id: string; name: string; brief?: string; agent?: string; profile?: string | null; write?: boolean }
   | { type: "merge"; name: string; state: string; session_id?: string }
+  // What a Butler did to one of its agents, and what it said (bridge/butler_activity.py, BotNote).
+  | import("./lib/butleract").BotAct
   // The chat's plan changed (bridge/chatplan.py, lib/planline).
   | import("./lib/planline").PlanEv
   // What the bridge's own tools record (bridge/gateway_tools.py, bridge/rules.py).
@@ -397,6 +400,8 @@ export type RunEvent =
   | { type: "offer"; kind: string; title: string; detail: string; rounds: number; prompt: string }
   // spin_off: the card of found work under the answer (SpinOffCard); its rows are read live (main.spinoffs).
   | { type: "spinoffs"; card: string }
+  // butler_recommend: a Butler's recommended tasks (RecsCard), read live (main.recs).
+  | { type: "recommendations"; card: string }
   // run_checks. A count the runner's output didn't show is null. `new`: failures not on
   // the project's known list; `known`: the ones that are. `log` is relative to the project.
   | { type: "checks"; command: string; ok: boolean; code: number; ms: number; passed: number | null;
@@ -429,7 +434,9 @@ export type RunEvent =
   // the one no reset fixes; `buy` is whether the login can buy credits.
   | { type: "ratelimit"; status: "rejected"; error_code: string | null; resets_at: number | null; buy: boolean | null }
   // Claude Code declined to carry on the turn a bridge restart cut (recovery.CONTINUED).
-  | { type: "resume"; declined: true };
+  | { type: "resume"; declined: true }
+  // Never sent: where a Butler's quiet marker was (lib/butler hideQuiet). Draws nothing.
+  | { type: "quiet" };
 
 /** A run event with the clock the store kept for it. `at` is epoch seconds and
  *  is absent on a live event, which has not been stored yet — a surface that
@@ -615,6 +622,11 @@ export interface GitFile {
   // that hasn't restarted yet — CHANGES then treats everything as unstaged.
   x?: string;
   y?: string;
+  /** Where a moved file was; `path` is where it is now, and add/del are the edits since
+   *  (lib/gitmoves). Absent: not moved, or an older bridge. */
+  old_path?: string;
+  /** On a deleted file only: the untracked file in this same list it became. */
+  new_path?: string;
 }
 export interface GitStatus {
   is_repo: boolean;
@@ -1052,6 +1064,7 @@ export interface CompareFile {
   mark: string; // A | M | D | R …
   add: number;
   del: number;
+  old_path?: string; // R: where it was, as GitFile's
 }
 export interface CompareInfo {
   ok: boolean;
@@ -2011,7 +2024,7 @@ export interface UpdateInfo {
   dirty: number;
   commits: { sha: string; subject: string }[];
   outgoing?: { sha: string; subject: string }[]; // unpushed, newest first; absent on an older bridge
-  files: { path: string; status: string; add: number; del: number }[];
+  files: GitFile[];   // the first 50
   // What the commits upstream bring, once bridge/whatsnew.py has written it: null
   // while it is being written (or nothing waits); absent on a bridge older than this.
   coming?: Notice | null;
@@ -2195,7 +2208,13 @@ export interface SpinRow {
   repeat: { project: string; task: string; session: string; title: string; at: number | null } | null;
   /** A started row's session as it stands (bridge/spinoff_follow.py facts); absent from an older bridge. */
   live?: SpinLive;
+  /** Why it matters and where it came from (bridge/provenance.py); absent from an older bridge. */
+  why?: string; origin?: Origin;
+  /** A Butler's own project's row, started: the number of the task it became on its board. */
+  butler_task?: number;
 }
+/** `own`: in a Butler's chat its own project's rel, whose rows start as its tasks; "" anywhere else. */
+export interface SpinCards { cards: SpinCard[]; here: string; own?: string }
 /** How a spin-off's session stands: `asks` what its open Ask asks, `line` its last message's last line. */
 export interface SpinLive {
   state: "working" | "needs" | "parked" | "done" | "failed"; branch: string; base: string; ahead: number | null;
@@ -2232,6 +2251,10 @@ export interface ButlerCard {
   questions?: Question[]; input?: Record<string, unknown>; at?: number; job_id: string;
 }
 export interface ButlerPr { number: number; url: string; state: string; draft: boolean; checks: { passed: number; failed: number; pending: number } }
+/** A board a task published with show_design (bridge/butler_designs.py), in the chat that holds it.
+ *  `away`: the machine it is on, when not this one; `node` and `there` (its chat's id on it) when it can be
+ *  opened from here. `live`: every page is an address. */
+export interface ButlerDesign { board: string; session: string; title: string; pages: number; at: number; away?: string; node?: string; there?: string; live?: boolean }
 export interface ButlerTask {
   id: string; seq: number; title: string; brief: string; project: string; project_name: string;
   node: string; node_name: string; flow: string; after: string | null; state: ButlerState; live: ButlerLive;
@@ -2239,6 +2262,8 @@ export interface ButlerTask {
   created: number; started: number | null; updated: number;
   plan: ButlerPlan | null; cards: ButlerCard[];
   branch: string; base: string; ahead: number | null; own_checkout: boolean | null; pr: ButlerPr | null; line: string;
+  /** Newest first. Absent: it has none, or the bridge is from before them. */
+  designs?: ButlerDesign[];
 }
 /** A Butler's Retrospective (bridge/retro.py): a catch-up you answer one item at a time. */
 export type RetroSection = "back" | "wait" | "dec" | "q" | "miss" | "done";
@@ -2846,6 +2871,11 @@ export const api = {
     req<ButlerUpdates>(`/local/butler/updates?${new URLSearchParams({ session, mode, query, before: String(before) })}`),
   butlerRead: (session_id: string, ids: number[]) =>
     req<{ ok: boolean }>("/local/butler/read", { method: "POST", body: { session_id, ids } }),
+  /** Start recommended tasks: each becomes one task on the Butler's board, once however often it is sent. */
+  recsStart: (session_id: string, ids: string[]) =>
+    req<RecCards>("/local/butler/recs/start", { method: "POST", body: { session_id, ids } }),
+  recsDismiss: (session_id: string, id: string, on: boolean) =>
+    req<RecCards>("/local/butler/recs/dismiss", { method: "POST", body: { session_id, id, on } }),
   butlerClear: (session_id: string) =>
     req<ButlerBoard>("/local/butler/clear", { method: "POST", body: { session_id } }),
   /** A Retrospective (bridge/retro.py): start one (or get the open one), save an item as you go, send or drop it. */
@@ -2861,9 +2891,9 @@ export const api = {
     req<{ ok: boolean }>("/local/butler/retro/dismiss", { method: "POST", body: { session_id } }),
   /** START or PARK the rows you ticked on a Spin-off card, each with the project and flow you left it on. */
   spinoffFollow: (session_id: string, card: string, on: boolean) =>
-    req<{ cards: SpinCard[]; here: string }>("/local/spinoffs/follow", { method: "POST", body: { session_id, card, on } }),
+    req<SpinCards>("/local/spinoffs/follow", { method: "POST", body: { session_id, card, on } }),
   spinoffTap: (session_id: string, card: string, how: "start" | "park", rows: { n: number; project?: string; flow?: string }[]) =>
-    req<{ cards: SpinCard[]; here: string }>(`/local/spinoffs/${how}`, { method: "POST", body: { session_id, card, rows } }),
+    req<SpinCards>(`/local/spinoffs/${how}`, { method: "POST", body: { session_id, card, rows } }),
   /** RUN AGAIN on a failed job's bar (bridge rivendell.rerun). A bridge from
    *  before the route 404s, which the bar reads as "restart the bridge". */
   rivendellAgain: (session_id: string) =>

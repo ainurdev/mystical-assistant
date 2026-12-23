@@ -98,6 +98,12 @@ export function primeChatImage(scope: ChatImageScope, address: string, file: Blo
   if (key) store(key, { look: { status: "found", url: URL.createObjectURL(file) }, at: 0, blob: true });
 }
 
+/** What an address loads if it's already known to paint, without asking for it. */
+export function knownChatImage(scope: ChatImageScope, address: string): string | null {
+  const key = keyOf(scope, address);
+  return (key && kept.get(key)?.look.url) || null;
+}
+
 /** How an address looks right now. A null address, or a local one in a chat with no
  *  session or project yet, is missing. `delay` waits for typing to settle before the
  *  network is touched; an address already known answers at once regardless. */

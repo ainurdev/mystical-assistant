@@ -13,7 +13,7 @@
  * in the query's meta, and two observers of one key would share it. Every
  * 1.5 s while a turn runs, every 6 s otherwise, nothing while the page is
  * hidden. A question or permission waiting is answered from here too. */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { anchorAt, forget, recall, remember, type Anchor } from "../../lib/scrollmem";
 import { api, req, type SessionBrief, type Transcript as Read } from "../../api";
 import { useSessionQueue } from "../design/useSessionQueue";
@@ -22,6 +22,7 @@ import { urlOf } from "../../lib/queries";
 import type { HudSettings } from "../../lib/theme";
 import { ChatImagesScope } from "../../lib/chatimages";
 import { cachedChat, keepChat, type Older } from "../../lib/chatcache";
+import { hideQuiet } from "../../lib/butler";
 import { Transcript } from "../Transcript";
 import { ChatChromeContext } from "../../lib/chatchrome";
 import { ProjectTile } from "../ui/ProjectTile";
@@ -52,7 +53,8 @@ export function ChatPane({ id, fresh, project, hud, brief, composer }: {
 }) {
   // Started from what this window last had of the chat (lib/chatcache): the Main area's
   // transcript hands it over when you focus another pane, so this pane is never blank.
-  const [turns, setTurns] = useState<Turn[]>(() => cachedChat(id)?.turns ?? []);
+  const [rawTurns, setTurns] = useState<Turn[]>(() => cachedChat(id)?.turns ?? []);
+  const turns = useMemo(() => hideQuiet(rawTurns), [rawTurns]);
   const [err, setErr] = useState("");
   // The first read came back: an empty transcript from here on is an empty chat, not one still loading.
   const [read, setRead] = useState(() => !!cachedChat(id));
@@ -96,8 +98,8 @@ export function ChatPane({ id, fresh, project, hud, brief, composer }: {
 
   // Handed back to the Main area when you focus this pane (lib/chatcache).
   useEffect(() => {
-    if (read) keepChat(id, { turns, cursor: cursor.current, older: older.current });
-  }, [id, turns, read]);
+    if (read) keepChat(id, { turns: rawTurns, cursor: cursor.current, older: older.current });
+  }, [id, rawTurns, read]);
 
   // Where you were reading, kept in the same place the main chat keeps it (lib/scrollmem): a
   // pane is remounted every time its tab of the split is shown again, and the chat swaps

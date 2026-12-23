@@ -61,7 +61,7 @@ export function MediaThumb(
   // `video` overrides the sniff: an object URL (blob:…) has lost both the
   // extension and the mime type, so only the caller still knows.
   if (!video && isFileUrl(src)) return <FileThumb name={attachName(src)} className={className} style={style} />;
-  if (!(video ?? isVideo(src))) return <img src={src} alt={alt ?? ""} className={className} style={style} onError={onError} />;
+  if (!(video ?? isVideo(src))) return <img src={src} alt={alt ?? ""} referrerPolicy="no-referrer" className={className} style={style} onError={onError} />;
   // #t=0.1 makes the browser paint a real first frame instead of a black box;
   // a data: URL can't carry a fragment, so it goes without.
   const poster = src.startsWith("data:") ? src : `${src}#t=0.1`;
@@ -103,11 +103,13 @@ function swallowGhostClick(ms = 450) {
  *  `all` makes it a gallery: ‹ › and ←/→ step through it, and the rest of the
  *  set stays visible as a strip along the bottom. */
 export function ImageLightbox(
-  { src, alt, video, all, clip, onClose }:
-  { src: string; alt?: string; video?: boolean; all?: Shown[]; clip?: Clip; onClose: () => void },
+  { src, alt, video, all, at, clip, onClose }:
+  { src: string; alt?: string; video?: boolean; all?: Shown[]; clip?: Clip; onClose: () => void;
+    /** Which of `all` opens. Needed when a picture can be in it twice: `src` finds the first. */
+    at?: number },
 ) {
   const list = all?.length ? all : [{ src, video }];
-  const [i, setI] = useState(() => Math.max(0, list.findIndex((m) => m.src === src)));
+  const [i, setI] = useState(() => (at !== undefined && list[at] ? at : Math.max(0, list.findIndex((m) => m.src === src))));
   const cur = list[i] ?? { src, video };
   const many = list.length > 1;
   const go = (d: number) => setI((n) => (n + d + list.length) % list.length);
@@ -128,15 +130,15 @@ export function ImageLightbox(
   // Room under the picture for what's fixed over the bottom: caption, filmstrip, or both.
   const roomy = many || !!caption;
 
-  // key={cur.src}: each image opens at fit, rather than inheriting the pan and
+  // The key: each image opens at fit, rather than inheriting the pan and
   // zoom of the one before it.
   return (
     <>
       {/* Only the video carries the sheet — stepping the gallery to a still
           must not leave a clip's chapters sitting under a screenshot. */}
       {(cur.video ?? isVideo(cur.src))
-        ? <VideoLightbox key={cur.src} src={cur.src} alt={alt} strip={roomy} tall={many && !!caption} clip={clip} onClose={close} />
-        : <StillLightbox key={cur.src} src={cur.src} alt={alt} strip={roomy} tall={many && !!caption} onClose={close} />}
+        ? <VideoLightbox key={`${i}:${cur.src}`} src={cur.src} alt={alt} strip={roomy} tall={many && !!caption} clip={clip} onClose={close} />
+        : <StillLightbox key={`${i}:${cur.src}`} src={cur.src} alt={alt} strip={roomy} tall={many && !!caption} onClose={close} />}
       {caption && createPortal(
         <div className="lb-cap" data-strip={many ? "" : undefined}>{caption}</div>,
         document.body,
@@ -168,7 +170,7 @@ function Filmstrip(
       <div className="fixed inset-x-0 bottom-0 z-[60] flex touch-pan-x gap-2 overflow-x-auto bg-black/90 px-3 py-2">
         {list.map((m, k) => (
           <button
-            key={m.src}
+            key={`${k}:${m.src}`}
             type="button"
             aria-label={`Image ${k + 1} of ${list.length}`}
             aria-current={k === at ? "true" : undefined}
@@ -541,6 +543,8 @@ function StillLightbox({ src, alt, strip, tall, onClose }: { src: string; alt?: 
         ref={img}
         src={src}
         alt={alt ?? ""}
+        // A remote picture's host needn't learn the page, here as where it was drawn small.
+        referrerPolicy="no-referrer"
         draggable={false}
         style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.s})`, willChange: "transform" }}
         className="max-h-full max-w-full select-none rounded-lg object-contain"

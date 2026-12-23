@@ -1,4 +1,4 @@
-import { isRemoteProject, routeFor, setChatRoute, chatMachine } from "./machine.ts";
+import { boardMachine, isRemoteProject, routeFor, setBoardRoute, setChatRoute, chatMachine } from "./machine.ts";
 
 const ok = (c: unknown, m: string) => { if (!c) throw new Error(m); console.log(`ok - ${m}`); };
 const same = (a: unknown, b: unknown, m: string) => ok(JSON.stringify(a) === JSON.stringify(b), `${m} (${JSON.stringify(a)})`);
@@ -42,5 +42,25 @@ same(routeFor("/local/chat/open-file", { session_id: "here1", address: "a" }).pa
 ok(chatMachine("here1") === "lab" && chatMachine("other") === null && chatMachine(null) === null, "whose files a chat's are");
 same(routeFor("/local/sessions/here1").path, "/local/sessions/here1", "the transcript stays here");
 same(routeFor("/local/chat/docs?session=other").path, "/local/chat/docs?session=other", "another chat stays here");
+// Everything the design view says about a board goes where the board is, its comments included.
+for (const p of ["design", "design-comments", "design-version", "design-critique", "design-reference", "design-references", "design-delete"])
+  same(routeFor(`/local/chat/${p}`, { session_id: "here1", board: "home" }),
+    { path: `/local/nodes/lab/api/chat/${p}`, body: { session_id: "there1", board: "home" } }, `${p} goes to the board's machine, by the chat's id there`);
+for (const p of ["design-live", "design-browser"])
+  same(routeFor(`/local/chat/${p}`, { session_id: "here1", board: "home" }).path, `/local/chat/${p}`, `${p} answers with a loopback address or this machine's browser: never relayed`);
 setChatRoute("here1", null);
+// A design whose chat no list here has: its own board only, and nothing else of that chat.
+setBoardRoute("old1", "home", "lab", "old1");
+same(routeFor("/local/chat/design-comments", { session_id: "old1", board: "home", put: {} }).path, "/local/nodes/lab/api/chat/design-comments", "an unlisted chat's design is still on its machine");
+same(routeFor("/local/chat/design", { session_id: "old1", board: "other" }).path, "/local/chat/design", "another board isn't");
+same(routeFor("/local/chat/docs?session=old1").path, "/local/chat/docs?session=old1", "nor the chat's docs");
+ok(boardMachine("old1", "home") === "lab" && boardMachine("old1", "other") === null && boardMachine(null, "home") === null, "which machine a design is on");
+setChatRoute("old1", null);
+same(routeFor("/local/chat/design", { session_id: "old1", board: "home" }).path, "/local/chat/design", "listed as this machine's: the list wins");
+setChatRoute("old2", "attic", "there2");
+setBoardRoute("old2", "home", "lab", "old2");
+same(routeFor("/local/chat/design", { session_id: "old2", board: "home" }),
+  { path: "/local/nodes/attic/api/chat/design", body: { session_id: "there2", board: "home" } }, "or as another's");
+setBoardRoute("old3", "home");
+ok(boardMachine("old3", "home") === null, "a design here has no route");
 same(routeFor("/local/chat/docs?session=here1").path, "/local/chat/docs?session=here1", "back here: unrouted");

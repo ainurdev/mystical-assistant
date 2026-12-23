@@ -1,9 +1,12 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Paperclip, ArrowUp, X, Sparkles, ChevronDown, Square, Minimize2 } from "lucide-react";
 import { readAsDataUrl, useChat } from "../lib/chat";
 import { primeChatImage } from "../lib/chatimg";
-import { insertAt } from "../lib/embeds";
+import { flushSync } from "react-dom";
+import { attachable, leftBehind } from "../lib/pasted";
+import { insertAt, parseEmbeds } from "../lib/embeds";
+import { pageable } from "../lib/draftpics";
 import { loginSlot, loginWindows, useAccounts } from "../lib/accounts";
 import { api, type EffortLevel, type HandoffPreview, type ModelId, type OutputStyle, type Profile, type SlashCommand, type SwitchScope } from "../lib/api";
 import { isExact, rankCommands, slashQuery } from "../lib/slash";
@@ -16,8 +19,8 @@ import { SwitchSheet } from "./SwitchSheet";
 import { Banner, Button } from "./ui";
 import { Textarea } from "./ui/textarea";
 import { UsageStrip } from "./UsageStrip";
-import { ImageLightbox, MediaThumb, isFileUrl } from "./ImageLightbox";
-import { ComposerImages } from "./ComposerImages";
+import { ImageLightbox, MediaThumb, isFileUrl, type Shown } from "./ImageLightbox";
+import { ComposerImages, draftPics } from "./ComposerImages";
 import { agentModeRow } from "../lib/models";
 import {
   DropdownMenu,
@@ -165,6 +168,12 @@ export function Composer() {
     setDraft,
     draftAttachments,
     addAttachments,
+    openChat,
+    stillOpen,
+    readDraft,
+    boxRef: taRef,
+    imgErr,
+    setImgErr,
     removeAttachment,
     send,
     compact,
@@ -223,9 +232,12 @@ export function Composer() {
   const leftOf = (agent?: string, account?: string) =>
     leftHint(loginWindows(logins?.find((a) => a.slot === loginSlot(agent, account))));
   const fileRef = useRef<HTMLInputElement>(null);
-  const taRef = useRef<HTMLTextAreaElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
-  const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
+  // The draft's pictures in the viewer, as they were when one was tapped: an upload that
+  // lands while it's open doesn't swap the picture you're looking at.
+  const [zoom, setZoom] = useState<{ all: Shown[]; at: number } | null>(null);
+  const zoomBack = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => setZoom(null), [sessionId]);
   const qc = useQueryClient();
   const { data: queues } = useQuery({
     queryKey: ["queues"],
@@ -368,13 +380,23 @@ export function Composer() {
   // not polled, so a change there is simply right the next time. Anything that goes
   // wrong asking, a 404 from an older bridge above all, means attachments.
   const imgScope = { session: sessionId, project };
-  const draftNow = useRef(draft);
-  draftNow.current = draft;
-  const sessionNow = useRef(sessionId);
-  sessionNow.current = sessionId;
   const [uploading, setUploading] = useState(0);
-  const [imgErr, setImgErr] = useState<string | null>(null);
-  useEffect(() => setImgErr(null), [sessionId]);
+  /** `at` counts the attachments first, then the images in the text. */
+  function openPic(at: number, inText = experimental ? draftPics(parseEmbeds(draft), imgScope).map((p) => p.src) : []) {
+    const p = pageable<Shown>([
+      ...draftAttachments.map((a) => (a.dataUrl && !isFileUrl(a.dataUrl) ? { src: a.dataUrl } : null)),
+      ...inText.map((src) => ({ src })),
+    ], at);
+    if (!p) return;
+    // The viewer's keys are the window's: left in the box, ← would move the caret too and Enter send.
+    zoomBack.current = document.activeElement as HTMLElement | null;
+    zoomBack.current?.blur();
+    setZoom(p);
+  }
+  function closePic() {
+    setZoom(null);
+    zoomBack.current?.focus({ preventScroll: true });
+  }
   const inlineMode = () =>
     qc.fetchQuery({ queryKey: ["chat-images"], queryFn: () => api.chatImagesMode(), staleTime: 5000, retry: false })
       .then((r) => r.mode === "inline", () => false);
@@ -383,23 +405,20 @@ export function Composer() {
    *  (the file picker took focus) still counts. */
   function insertImage(md: string) {
     const el = taRef.current;
-    const text = draftNow.current;
+    const text = readDraft();
     const r = insertAt(text, el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length, md);
-    draftNow.current = r.text;
-    setDraft(r.text);
-    setCaret(r.caret);
-    if (el) requestAnimationFrame(() => el.setSelectionRange(r.caret, r.caret));
+    // Committed now: new text sends a textarea's caret to its end, so the caret is put
+    // back in the same breath. A frame later could come before a slow commit, and lose to
+    // it, or after you'd moved on, and pull you back.
+    flushSync(() => { setDraft(r.text); setCaret(r.caret); });
+    el?.setSelectionRange(r.caret, r.caret);
   }
-  async function uploadImage(file: File) {
-    const from = sessionId;
+  async function uploadImage(file: File, into: ReturnType<typeof openChat>, left: string) {
     setUploading((n) => n + 1);
     try {
       const got = await api.chatImageUpload(imgScope, await readAsDataUrl(file));
       // The address means nothing in another chat's project.
-      if (sessionNow.current !== from) {
-        setImgErr("You changed chats before that image finished, so it isn't in this message.");
-        return;
-      }
+      if (!stillOpen(into)) { setImgErr(left); return; }
       primeChatImage(imgScope, got.path, file);
       insertImage(got.markdown);
     } catch (e) {
@@ -408,20 +427,23 @@ export function Composer() {
       setUploading((n) => n - 1);
     }
   }
-  /** A paste with text in it pastes the text natively as well: nothing here stops it.
-   *  In attachment mode a paste stays what it has always been here, which is text only. */
-  async function takeFiles(files: File[], picked: boolean) {
+  /** Picked or pasted. A paste with text in it pastes the text natively as well: nothing
+   *  here stops it. The chat is noted first: by the time a file is read you may be in another. */
+  async function takeFiles(files: File[], pasted: boolean) {
     if (!files.length) return;
+    const into = openChat();
     if (!(await inlineMode())) {
-      if (picked) await addAttachments(files);
+      const take = attachable(files, pasted);
+      if (take.length && !(await addAttachments(take, into))) setImgErr(leftBehind(take));
       return;
     }
     setImgErr(null);
     const isImage = (f: File) => f.type.startsWith("image/");
     const rest = files.filter((f) => !isImage(f));
-    if (rest.length) void addAttachments(rest);
+    const left = leftBehind(files);
+    if (rest.length) void addAttachments(rest, into).then((ok) => { if (!ok) setImgErr(left); });
     // One at a time, so several land in the order you picked them.
-    for (const f of files.filter(isImage)) await uploadImage(f);
+    for (const f of files.filter(isImage)) await uploadImage(f, into, left);
   }
 
   // --- / commands ----------------------------------------------------------
@@ -527,28 +549,23 @@ export function Composer() {
 
       {zoom && (
         <ImageLightbox
-          src={zoom.src}
-          alt={zoom.alt}
-          all={draftAttachments.flatMap((a) => (a.dataUrl ? [{ src: a.dataUrl }] : []))}
-          onClose={() => setZoom(null)}
+          src={zoom.all[zoom.at].src}
+          video={zoom.all[zoom.at].video}
+          all={zoom.all}
+          at={zoom.at}
+          onClose={closePic}
         />
       )}
       {draftAttachments.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-2">
-          {draftAttachments.map((a) => (
-            <div key={a.id} className="relative">
-              <button
-                type="button"
-                onClick={() => a.dataUrl && !isFileUrl(a.dataUrl) && setZoom({ src: a.dataUrl, alt: a.name })}
-                aria-label={`Open ${a.name}`}
-                className="block"
-              >
-                <MediaThumb
-                  src={a.dataUrl as string}
-                  alt={a.name}
-                  className="h-12 w-12 rounded-lg object-cover"
-                />
-              </button>
+          {draftAttachments.map((a, i) => {
+            const thumb = <MediaThumb src={a.dataUrl as string} alt={a.name} className="h-12 w-12 rounded-lg object-cover" />;
+            return (
+            // Down doesn't take the focus, so the caret and the keyboard stay as they were.
+            <div key={a.id} className="relative" onMouseDown={(e) => e.preventDefault()}>
+              {!a.dataUrl || isFileUrl(a.dataUrl) ? thumb : (
+                <button type="button" onClick={() => openPic(i)} aria-label={`Open ${a.name}`} className="block">{thumb}</button>
+              )}
               <button
                 onClick={() => removeAttachment(a.id)}
                 className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-white"
@@ -557,7 +574,8 @@ export function Composer() {
                 <X size={12} aria-hidden />
               </button>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -605,13 +623,14 @@ export function Composer() {
       {uploading > 0 && (
         <div role="status" className="mb-1.5 px-1 text-[10px] tracking-wide text-[var(--muted-2)]">SAVING IMAGE…</div>
       )}
-      {experimental && <ComposerImages draft={draft} setDraft={setDraft} scope={imgScope} />}
+      {experimental && <ComposerImages draft={draft} setDraft={setDraft} scope={imgScope}
+        onView={(srcs, i) => openPic(draftAttachments.length + i, srcs)} />}
       <Textarea
         ref={taRef}
         value={draft}
         onChange={(e) => { setDraft(e.target.value); setCaret(e.target.selectionStart); setImgErr(null); }}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-        onPaste={(e) => { void takeFiles(Array.from(e.clipboardData.files), false); }}
+        onPaste={(e) => { void takeFiles(Array.from(e.clipboardData.files), true); }}
         onKeyDown={(e) => {
           if (e.key === "Escape" && atOpen) { e.preventDefault(); setAtDismissed(true); return; }
           if (e.key === "Escape" && slashOpen) { e.preventDefault(); setSlashDismissed(true); return; }
@@ -647,7 +666,7 @@ export function Composer() {
           className="hidden"
           onChange={(e) => {
             // Copied first: clearing the input empties its FileList.
-            void takeFiles(Array.from(e.target.files ?? []), true);
+            void takeFiles(Array.from(e.target.files ?? []), false);
             e.target.value = "";
           }}
         />

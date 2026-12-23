@@ -266,7 +266,7 @@ export function CouncilPanel({ sid, project, branch, busy, initial = null, onOpe
     list = (
       <>
         <div className="cn-lbl">IT WILL REVIEW
-          {m && <span className="r">{plural(m.commits.length, "commit")} · {plural(m.files, "file")} · <span className="add">+{m.add}</span> <span className="del">−{m.del}</span></span>}
+          {m && <span className="r" title="Git's count of tracked paths: new files aren't in it">{plural(m.commits.length, "commit")} · {plural(m.files, "tracked path")} · <span className="add">+{m.add}</span> <span className="del">−{m.del}</span></span>}
         </div>
         {!!m?.commits.length && (
           <div className="cn-rows">

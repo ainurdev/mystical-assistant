@@ -1,12 +1,14 @@
 /** The read-only side of the Git rail. Nothing here changes the chat's cwd,
  *  active branch, or default target for Git actions. */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, GitBranch, GitCommitHorizontal, Link2, Link2Off, RefreshCw, Users } from "lucide-react";
-import type { CompareFile, GitFile, LedgerCommit } from "../../api";
-import { inspectionParams, parts, sharedBy, type Inspection, type InspectParams, type InspectTarget, type Part } from "../../lib/gitinspect";
+import type { LedgerCommit } from "../../api";
+import { compareRows, statusRows } from "../../lib/changedfiles";
+import { inspectionParams, parts, plural, sharedBy, type Inspection, type InspectParams, type InspectTarget, type Part } from "../../lib/gitinspect";
 import { code, main } from "../../lib/queries";
 import { openItemTab } from "../../lib/itemtabs";
+import { ChangedFiles, MovedCount, ViewToggle } from "./ChangedFiles";
 import { TabKick } from "./TabKick";
 import "./gitinspector.css";
 
@@ -56,27 +58,18 @@ function Picker({ data, target, butler, onInspect }: {
   </>;
 }
 
-function Files({ files, open, sha }: { files: (GitFile | CompareFile)[]; open: FilePick; sha?: string }) {
-  return <>{files.map((f) => {
-    const path = "path" in f ? f.path : f.name;
-    return <button type="button" className="gi-row gi-file" key={path} onClick={() => open(path, sha)}>
-      <em>{"status" in f ? f.status : f.mark}</em><span title={path}>{path}</span>
-      <b>+{f.add}</b><i>−{f.del}</i><ChevronRight size={12} />
-    </button>;
-  })}</>;
-}
-
 function Commit({ params, c, open }: { params: InspectParams; c: LedgerCommit; open: FilePick }) {
   const [expanded, setExpanded] = useState(false);
   const q = useQuery({ ...code.inspectCommit({ ...params, sha: c.sha }), enabled: expanded });
+  const rows = useMemo(() => compareRows(q.data?.files ?? []), [q.data]);
   return <>
     <button type="button" className="gi-row" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       <GitCommitHorizontal size={15} /><span>{c.subject}<small>{c.sha} · {new Date(c.ts * 1000).toLocaleString()}</small></span>
       {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
     </button>
     {expanded && <div className="gi-commit">
-      {q.isPending ? <p>Reading commit…</p> : q.isError ? <p>{q.error.message}</p> : q.data.files.length
-        ? <Files files={q.data.files} open={open} sha={c.sha} /> : <p>No file changes.</p>}
+      {q.isPending ? <p>Reading commit…</p> : q.isError ? <p>{q.error.message}</p> : rows.length
+        ? <ChangedFiles rows={rows} list={c.sha} onOpen={(path) => open(path, c.sha)} /> : <p>No file changes.</p>}
     </div>}
   </>;
 }
@@ -88,9 +81,11 @@ function Changes({ data: g, params, part, open }: {
     {rows.map((c) => <Commit key={c.sha} c={c} params={params} open={open} />)}
     {!!count && count > rows.length && <p>Showing the latest {rows.length} of {count} commits.</p>}
   </>;
+  const rows = useMemo(() => (g.ref !== undefined ? compareRows(g.comparison) : statusRows(g.files)), [g]);
+  const list = `inspect|${g.node ?? ""}|${g.ref ?? g.tree}`;
   if (g.ref !== undefined) return <>
     <p>{g.base ? `No worktree. Changes since this branch split from ${g.base}.` : "No comparison base. Showing recent history."}</p>
-    {g.base && <><h4 className="caps">Files · {g.comparison.length}</h4><Files files={g.comparison} open={open} /></>}
+    {g.base && <><h4 className="caps">Files · {rows.length}<MovedCount rows={rows} /></h4><ChangedFiles rows={rows} list={list} onOpen={open} /></>}
     <h4 className="caps">Commits {g.count != null && `· ${g.count}`}</h4>
     {commits(g.recent, g.count)}
   </>;
@@ -99,8 +94,8 @@ function Changes({ data: g, params, part, open }: {
     {g.behind > 0 && items[0].part !== "recent" && <p>{g.behind} behind {g.upstream}</p>}
     {g.upstream && <p>Upstream · {g.upstream} · Last known state</p>}
     {items.map((i) => <details key={i.part} open={i.part === part || !items.some((x) => x.part === part)}>
-      <summary><ChevronRight size={13} />{i.label}</summary>
-      {i.part === "files" ? <Files files={g.files} open={open} />
+      <summary><ChevronRight size={13} />{i.part === "files" ? <span>{plural(rows.length, "file")} uncommitted<MovedCount rows={rows} /></span> : i.label}</summary>
+      {i.part === "files" ? <ChangedFiles rows={rows} list={list} onOpen={open} />
         : i.part === "recent" ? <><h4 className="caps">Recent commits</h4>
           {g.recent.length ? commits(g.recent, null) : <p>No commits yet.</p>}</>
         : i.part === "local" ? commits(g.commits, g.local)
@@ -124,11 +119,12 @@ export function GitInspector({ target, butler, onInspect, onReattach }: {
   };
   const label = target.seq ? `Inspecting #${target.seq}` : target.ref ? "Inspecting branch" : "Inspecting worktree";
   return <div className="panel gp gi">
-    <TabKick name="GIT" chip={<span className="gi-read">Read-only</span>} tools={
+    <TabKick name="GIT" chip={<span className="gi-read">Read-only</span>} tools={<>
+      <ViewToggle />
       <button type="button" className="gp-ib" title="Refresh Git view" aria-label="Refresh Git view" disabled={q.isFetching} onClick={() => void q.refetch()}>
         <RefreshCw size={13} />
       </button>
-    } />
+    </>} />
     <div className="gi-scope">
       <div><Link2Off size={14} /><strong>{label}</strong>
         <button type="button" title="Follow the session checkout again" onClick={onReattach}><Link2 size={13} />Reattach</button>

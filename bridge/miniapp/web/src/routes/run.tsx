@@ -1,5 +1,4 @@
-import { quietFollow } from "../lib/butler";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoute } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown } from "lucide-react";
@@ -11,6 +10,8 @@ import { useLoadingPhase } from "../lib/loadingPhase";
 import { anchorAt, recall, remember, type Anchor } from "../lib/scrollmem";
 import { RunStream, ToolImage, TURN_TAIL } from "../components/RunStream";
 import { SpinOffBar } from "../components/SpinOffBar";
+import { RecsCard } from "../components/RecsCard";
+import { recCardsOf } from "../lib/recs";
 import { SelectionPop } from "../components/SelectionPop";
 import { DesignPane } from "../components/DesignPane";
 import { createPortal } from "react-dom";
@@ -18,7 +19,7 @@ import { Composer } from "../components/Composer";
 import { Banner, Skeleton } from "../components/ui";
 import { AgentsPill } from "../components/AgentsPill";
 import { SuggestNewSessionCard } from "../components/SuggestNewSessionCard";
-import { ImageLightbox, MediaThumb, isVideo, type Shown } from "../components/ImageLightbox";
+import { ImageLightbox, MediaThumb, isFileUrl, isVideo, type Shown } from "../components/ImageLightbox";
 import { PromptText } from "../components/ChatImage";
 import { ContextChip, GoalNote, GoalPill, PolicyChip } from "../components/GoalPill";
 import { RunMonitor } from "../components/RunMonitor";
@@ -135,7 +136,7 @@ function RunPage({ barKey }: { barKey: string }) {
   // Reassigned every render: the scroll listener mounts once, but has to save
   // against the session and the rows that are on screen *now*.
   const keepPlace = useRef<() => void>(() => {});
-  const [zoom, setZoom] = useState<{ src: string; alt: string; video?: boolean; all: Shown[] } | null>(null);
+  const [zoom, setZoom] = useState<{ src: string; alt: string; video?: boolean; all: Shown[]; at?: number } | null>(null);
   // Rehydrated attachments arrive as upload-dir paths that only ToolImage ever
   // resolves to bytes; it reports them back here so the lightbox can page
   // through a turn's whole set, not just the one you tapped.
@@ -144,7 +145,7 @@ function RunPage({ barKey }: { barKey: string }) {
    *  loading or pruned. */
   const shown = (atts: Attachment[]): Shown[] =>
     atts.flatMap((a) =>
-      a.dataUrl ? [{ src: a.dataUrl }]
+      a.dataUrl ? (isFileUrl(a.dataUrl) ? [] : [{ src: a.dataUrl }])
       : a.path && blobs[a.path] ? [{ src: blobs[a.path], video: isVideo(a.path) }]
       : []);
   // The scroller is <main> from the root layout — captured once mounted so the
@@ -211,7 +212,7 @@ function RunPage({ barKey }: { barKey: string }) {
   // Turns before the cut hide behind the LOAD OLDER control (they'd render as
   // bare bubbles with missing bodies otherwise).
   const cutIdx = renderFrom ? turns.findIndex((t) => t.id === renderFrom) : 0;
-  const visibleTurns = useMemo(() => (cutIdx > 0 ? turns.slice(cutIdx) : turns).filter(t => !quietFollow(t)), [turns, cutIdx]);
+  const visibleTurns = useMemo(() => (cutIdx > 0 ? turns.slice(cutIdx) : turns).filter((t) => !t.quiet), [turns, cutIdx]);
 
   // Measured heights survive unmount so a revisited turn is estimated exactly
   // right — same "wrong only once" property the cards' content-visibility has.
@@ -364,7 +365,7 @@ function RunPage({ barKey }: { barKey: string }) {
     // attribute here and the bubbles, the agent block and the reply's own
     // tables all answer to it (index.css, THE SESSION'S IDIOM).
     <div ref={contentRef} data-style="stamp" data-bg={chatBg} className="space-y-3 pb-[calc(var(--composer-h,13rem)+0.75rem)]">
-      {zoom && <ImageLightbox src={zoom.src} alt={zoom.alt} video={zoom.video} all={zoom.all} onClose={() => setZoom(null)} />}
+      {zoom && <ImageLightbox src={zoom.src} alt={zoom.alt} video={zoom.video} all={zoom.all} at={zoom.at} onClose={() => setZoom(null)} />}
 
       {/* What this session is for, and what a usage limit does to it. */}
       <div className="flex items-center gap-1.5">
@@ -464,21 +465,22 @@ function RunPage({ barKey }: { barKey: string }) {
               <div className="max-w-[85%] space-y-1">
                 {turn.attachments.length > 0 && (
                   <div className="flex flex-wrap justify-end gap-1.5">
-                    {turn.attachments.filter((a) => a.dataUrl).map((a) => (
-                      <button
-                        key={a.id}
-                        type="button"
-                        onClick={() => setZoom({ src: a.dataUrl as string, alt: a.name, all: shown(turn.attachments) })}
-                        aria-label={`Open ${a.name}`}
-                        className="block"
-                      >
-                        <MediaThumb
-                          src={a.dataUrl as string}
-                          alt={a.name}
-                          className="h-16 w-16 rounded-lg object-cover"
-                        />
-                      </button>
-                    ))}
+                    {turn.attachments.filter((a) => a.dataUrl).map((a) => {
+                      const thumb = <MediaThumb src={a.dataUrl as string} alt={a.name} className="h-16 w-16 rounded-lg object-cover" />;
+                      return isFileUrl(a.dataUrl as string) ? <Fragment key={a.id}>{thumb}</Fragment> : (
+                        <button
+                          key={a.id}
+                          type="button"
+                          // By place: the same picture can be attached twice.
+                          onClick={() => setZoom({ src: a.dataUrl as string, alt: a.name, all: shown(turn.attachments),
+                            at: shown(turn.attachments.slice(0, turn.attachments.indexOf(a))).length })}
+                          aria-label={`Open ${a.name}`}
+                          className="block"
+                        >
+                          {thumb}
+                        </button>
+                      );
+                    })}
                     {/* Rehydrated history: the bytes come back from the upload dir,
                         so a reopened session shows what you sent. One pruned past
                         UPLOAD_KEEP_DAYS falls back to the chip it used to be. */}
@@ -548,6 +550,9 @@ function RunPage({ barKey }: { barKey: string }) {
                   agent={experimental ? agentOfTurn(turn.runtime ?? undefined, isActive, sessionAgent) : undefined}
                   onOpenAgent={experimental ? openAgent : undefined}
                 />
+                {experimental && sessionId && turn.status !== "running"
+                  ? recCardsOf(turn.events).map((c) => <RecsCard key={`rc${c}`} session={sessionId} card={c} />)
+                  : null}
                 {experimental && sessionId && turn.status !== "running"
                   ? [...new Set(turn.events.flatMap((e) => (e.type === "spinoffs" ? [e.card] : [])))].map((c) => <SpinOffBar key={c} session={sessionId} card={c} />)
                   : null}

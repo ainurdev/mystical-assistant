@@ -1,0 +1,12 @@
+.mv { flex: none; display: flex; align-items: center; gap: 12px; padding: 5px 12px 5px 0;
+  border-bottom: 1px solid var(--border); color: var(--txm); font: 400 var(--t10, 11px)/1.6 var(--mono); }
+.mv dl { flex: 1; min-width: 0; margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); }
+.mv dl > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; border-left: 2px solid var(--mv); }
+.mv [data-t="del"] { --mv: var(--err); }
+.mv [data-t="add"] { --mv: var(--ok); }
+.mv dt { padding: 0 12px 0 10px; }
+.mv dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.mv dd b { color: var(--mv); font-weight: 600; }
+.mv-note { flex: none; }
+.mv-note button { appearance: none; height: 24px; padding: 0 10px; border: 1px solid var(--border-bright); border-radius: 4px;
+  background: none; color: var(--txh); font: inherit; cursor: pointer; }

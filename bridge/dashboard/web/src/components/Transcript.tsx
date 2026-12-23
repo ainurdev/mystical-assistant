@@ -1,4 +1,3 @@
-import { quietFollow } from "../lib/butler";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { LookoutScene } from "./hud/LookoutScene";
 import { turnEnding } from "../lib/ending";
@@ -33,7 +32,9 @@ import { limitNudge } from "../lib/limit";
 import { dropNoPath, parseFrame, promptLabel } from "../lib/multi";
 import { IncomingNote } from "./MultiRows";
 import { PicTurn } from "../lib/nav";
-import { inTerminal } from "../lib/shortcuts";
+import { paint, rangesIn, settle, targetOf } from "../lib/findmark";
+import { clearFind, getFind, onFind, useFind, type Find } from "../lib/reveal";
+import { inTerminal, typing } from "../lib/shortcuts";
 
 /** The virtualizer's window plus the last row: a running turn's WORK zone feeds the live row
  *  (LiveRow), which has to keep going while you read an older turn. Module scope: the
@@ -270,6 +271,7 @@ function TurnBlock({
     )) : undefined;
   }, [follow, turn.prompt]);
   const pin = <PinMessage turn={turn.id} seq={null} />;
+  const found = useFind(turn.id, "prompt")?.n ?? 0;
   // ⇄: the channel handing this turn another agent's words (lib/multi parseFrame).
   const frame = parseFrame(turn.prompt);
   const events = useMemo(() => {
@@ -300,10 +302,10 @@ function TurnBlock({
         style={sent ? { animation: "streamIn .34s cubic-bezier(.2,.8,.2,1) backwards" } : undefined}>
         {turn.prompt && turn.sent_by !== "mystical:butler-follow" && !nudge && !seam && !follow && (
           <div data-prompt-idx={promptIdx}>
-            {note ? <MysticalNote note={note} text={dropNoPath(turn.prompt)} at={turn.started} />
-              : job ? <JobPlate job={job} prompt={turn.prompt} at={turn.started} title={jobTitle} />
+            {note ? <MysticalNote note={note} text={dropNoPath(turn.prompt)} at={turn.started} found={found} />
+              : job ? <JobPlate job={job} prompt={turn.prompt} at={turn.started} title={jobTitle} found={found} />
               : frame && frame.kind !== "user" ? <IncomingNote frame={frame} at={turn.started} pin={pin} />
-              : <PromptBubble pin={pin} text={frame ? frame.body : dropNoPath(turn.prompt)} at={turn.started} runtime={turn.runtime} run={turn} prev={prev} commands={cmds} who={who} via={viaTag(turn.sent_by)} savers={savers} />}
+              : <PromptBubble pin={pin} text={frame ? frame.body : dropNoPath(turn.prompt)} at={turn.started} runtime={turn.runtime} run={turn} prev={prev} commands={cmds} who={who} via={viaTag(turn.sent_by)} savers={savers} found={found} />}
           </div>
         )}
         {turn.attachments && turn.attachments.length > 0 && (
@@ -382,6 +384,8 @@ export interface TranscriptNav {
    *  mounted). false = the turn isn't in the rendered list — unloaded behind
    *  the tail cut, or unknown. */
   jumpToTurn: (turnId: string, subAnchorId?: string) => boolean;
+  /** Bring a search hit's words into view (lib/findmark settle). false as jumpToTurn. */
+  find: (f: Find, hold: () => void, missing: () => void) => boolean;
   /** Row start offset in scroll coordinates; null when not in the list. */
   turnTop: (turnId: string) => number | null;
   /** Where the reader is right now, as something that survives a re-render of
@@ -483,7 +487,7 @@ export function Transcript({
   // Turns before the cut would render as prompt bubbles with missing bodies —
   // worse than absent — so they hide behind the "load older" control.
   const cut = renderFrom ? turns.findIndex((t) => t.id === renderFrom) : 0;
-  const visible = (cut > 0 ? turns.slice(cut) : turns).filter(t => !quietFollow(t));
+  const visible = (cut > 0 ? turns.slice(cut) : turns).filter((t) => !t.quiet);
 
   const rows = useMemo<Row[]>(() => {
     const r: Row[] = visible.map((turn) => ({ kind: "turn", turn }));
@@ -772,6 +776,20 @@ export function Transcript({
         requestAnimationFrame(() => requestAnimationFrame(aim));
         return true;
       },
+      find: (f, hold, missing) => {
+        const el = scrollRef?.current;
+        if (!el || rowIndex(f.turn) < 0) return false;
+        reaim.current();
+        // An earlier jump's scrollToIndex goes on aiming at its own row for as long as rows
+        // measure (virtual-core reconcileScroll); there is no public way to call it off.
+        (virtualizer as unknown as { scrollState: unknown }).scrollState = null;
+        reaim.current = settle({
+          scroller: el, find: f, missing,
+          rowTop: () => navRef.current?.turnTop(f.turn) ?? null,
+          hold: () => { jumpT.current = Date.now() + 200; hold(); },
+        });
+        return true;
+      },
       turnTop: (turnId) => {
         const el = scrollRef?.current;
         if (fullRef.current)
@@ -795,6 +813,36 @@ export function Transcript({
     };
     return () => { navRef.current = null; };
   }, [navRef, rows, virtualizer]);
+
+  // The found words stay lit while their find is up. Looked for again whenever something
+  // under the scroller changes: a range dies with the text node it was in (lib/findmark).
+  // A split's other panes run this too, so only the one that lit them puts them out.
+  useEffect(() => {
+    const el = scrollRef?.current;
+    if (!el) return;
+    let raf = 0, lit = false;
+    const look = () => {
+      raf = 0;
+      const f = getFind();
+      const target = f && f.session === sessionKey ? targetOf(f) : null;
+      const ranges = f && target ? rangesIn(target, f.q) : [];
+      if (ranges.length || lit) paint(ranges);
+      lit = ranges.length > 0;
+    };
+    const soon = () => { if (getFind() || lit) raf ||= requestAnimationFrame(look); };
+    const mo = new MutationObserver(soon);
+    mo.observe(el, { childList: true, characterData: true, subtree: true });
+    const off = onFind(soon);
+    const onEsc = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !typing(e.target)) clearFind(); };
+    window.addEventListener("keydown", onEsc);
+    soon();
+    return () => {
+      mo.disconnect(); off(); cancelAnimationFrame(raf);
+      window.removeEventListener("keydown", onEsc);
+      if (lit) paint([]);
+    };
+  }, [scrollRef, sessionKey]);
+  useEffect(() => () => reaim.current(), []);
 
   if (!turns.length) {
     return <RuneSpirit variant="block" />;

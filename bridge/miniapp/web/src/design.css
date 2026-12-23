@@ -418,8 +418,24 @@ li[data-unwritten] > .dc-page { color: var(--txd); }
 .so-bar-err { margin: 0; color: var(--err); font-size: var(--t115, 11.5px); }
 .so-bar-rows { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 0; padding: 8px 0 0; border-top: 1px solid var(--border); list-style: none; }
 .so-bar-rows li { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.so-bar-rows button { all: unset; display: inline-flex; align-items: center; gap: 4px; color: var(--acc); cursor: pointer; overflow-wrap: anywhere; }
+.so-bar-rows button:not(.dg-btn, .dg-send) { all: unset; display: inline-flex; align-items: center; gap: 4px; color: var(--acc); cursor: pointer; overflow-wrap: anywhere; }
 .so-bar-rows small { display: inline-flex; align-items: center; gap: 4px; color: var(--txl); }
+
+/* A Butler's recommended tasks (components/RecsCard) in the same bar, and the why line both share. */
+.rc-why { margin: 2px 0 0; color: var(--txm, var(--txh)); font-size: var(--t12, 12px); line-height: 1.45; overflow-wrap: anywhere; }
+.rc-why[data-missing] { color: var(--txl); font-style: italic; }
+.rc-rows { gap: 14px; }
+.so-bar-rows.rc-rows .rc-t { display: flex; align-items: flex-start; gap: 6px; color: var(--txh); font-weight: 600; overflow-wrap: anywhere; }
+.rc-rows .rc-t svg { flex: none; margin-top: 3px; }
+.so-bar-rows.rc-rows li[data-over] .rc-t { color: var(--txl); font-weight: 400; }
+.rc-rows .rc-from { font-size: 11.5px; }
+.rc-more { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; overflow-wrap: anywhere; }
+.rc-more p { margin: 0; }
+.rc-more a { color: var(--acc); }
+.rc-more blockquote { margin: 0; padding-left: 9px; border-left: 2px solid var(--info, var(--acc)); }
+.rc-act { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.rc-act .dg-send { display: inline-flex; align-items: center; gap: 5px; }
+.rc-act button { min-height: 36px; }
 
 /* The design browser on the phone (components/PolledStage.tsx): the streamed page as pictures. */
 .ps { position: absolute; inset: 0; display: flex; flex-direction: column; background: #fff; }

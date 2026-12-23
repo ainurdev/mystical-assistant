@@ -96,7 +96,7 @@ export function ReviewSection({ sid, busy, initial = null, onSend, onFull }: {
     return shell(<span className="rv-chip">not run</span>, (<>
       <div className="rv-tip">
         {reviewLine(c)}
-        {m && (m.commits.length > 0 || m.files > 0) ? <> Runs on <b>{plural(m.commits.length, "commit")} · {plural(m.files, "file")}</b>.</> : m === null ? <> {SAY.nothing}</> : null}
+        {m && (m.commits.length > 0 || m.files > 0) ? <> Runs on <b title="Git's count of tracked paths: new files aren't in it">{plural(m.commits.length, "commit")} · {plural(m.files, "tracked path")}</b>.</> : m === null ? <> {SAY.nothing}</> : null}
       </div>
       <div className="rv-f">
         <button type="button" className="gs-btn pri" disabled={dis || !!runHint} title={runHint || undefined} onClick={() => void act("run")}>

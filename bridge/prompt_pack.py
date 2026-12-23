@@ -69,8 +69,15 @@ SHOW = (
 
 SPIN_OFF = (
     "When your work turns up work this chat isn't doing, like issues for other projects or a list of separate items, offer "
-    "it with spin_off as your last step, one row per item or per cause: the user starts each in its own session. Lead your "
-    "reply with one line and don't list them again.")
+    "it with spin_off as your last step, one row per item or per cause, each with why it matters: the user starts each in "
+    "its own session. Lead your reply with one line and don't list them again.")
+
+# A Butler's version (bridge/butler_recs.py), for every provider: its own project's work goes on its own board.
+BUTLER_FOUND = (
+    "When you or a task turn up optional work the user didn't ask for, offer it as your last step and start nothing: "
+    "butler_recommend for this Butler's own project (the user's Start makes it a task on this board), spin_off only for "
+    "other projects. Give each one why it matters and where it came from. Lead your reply with one line and don't list "
+    "them again: the card is the list.")
 
 HELPERS = (
     "Mystical can start another agent for you, on any provider, with the delegate "
@@ -103,7 +110,8 @@ RIVENDELL = (
 
 def _fragments(session: dict, cwd: "str | None", tools: set, graph: str, rivendell: bool,
                extra: "tuple[str, ...]") -> list:
-    rows = [(ASK, "ask_user"), (RUN, "run_project"), (SHOW, "show_image"), (SPIN_OFF, "spin_off"), (TIDY, None), *((e, None) for e in extra),
+    rows = [(ASK, "ask_user"), (RUN, "run_project"), (SHOW, "show_image"), 
+            (BUTLER_FOUND, "butler_recommend") if "butler_recommend" in tools else (SPIN_OFF, "spin_off"), (TIDY, None), *((e, None) for e in extra),
             (RIVENDELL if rivendell else "", "list_rivendell_tasks"), (HELPERS, "delegate")]
     out = [text for text, need in rows if text and (need is None or need in tools)]
     if graph.strip():

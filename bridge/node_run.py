@@ -856,6 +856,8 @@ def _run(
         from bridge import butler
         if not butler.from_user(job.sent_by, prompt):
             body["auto"] = True
+        if job.sent_by == butler.FOLLOW_SENT_BY:
+            body["butler_follow"] = True    # its check-in there too: the node hides its quiet marker
         if image_paths:
             body["images"] = [_data_url(p) for p in image_paths if os.path.isfile(p)]
         body["prompt"] = carry_images(job, store.get_session(sid) or session, body["prompt"], rsid)

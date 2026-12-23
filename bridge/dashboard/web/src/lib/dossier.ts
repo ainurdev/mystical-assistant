@@ -38,6 +38,8 @@ export const TOP_TYPES: ReadonlySet<string> = new Set([
   "switch", "delegation", "merge",
   // The chat's plan changing: easy to miss beside the list, so it's a line of its own here.
   "plan",
+  // What a Butler did to one of its agents, and what it said (BotNote).
+  "butler_activity",
 ]);
 
 /** Cut segments into zones: every `isTop` segment is its own zone, and each

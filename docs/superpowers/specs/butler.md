@@ -25,6 +25,12 @@ A Butler:
   (origin `butler`): code work (a `flow`) gets its own branch and worktree, other work runs in the
   project's checkout, and work with `node` runs on a paired machine through `node_run`. At most
   `MAX_RUNNING` run at once. A task with `after` waits for that task to be done.
+- **recommends, never self-assigns** (`butler_recs.py`): optional work it found in its own project goes on
+  a card under its reply (`butler_recommend`) with why it matters and where it came from
+  (`provenance.py`: a task and a public finding of this board, checked). It isn't a task and takes no
+  slot until a person presses Start, which files one task through `butler.add`. Dismiss can be undone.
+  Work for another project is still a spin-off, and a `spin_off` row for its own project becomes a
+  recommendation.
 - **hears back** once per batch: a child's turn end or card queues one debounced follow-up turn in the
   Butler with each task's facts (`describe`). `told` keeps it from hearing the same news twice, across
   restarts too (`boot`).
@@ -52,9 +58,12 @@ staging”. Ambiguity leaves the actual card open. Permissions stay with the own
 
 ## Quiet follow-ups and Updates
 
-Routine automatic checks may end in `[butler:quiet]`. The web clients suppress
-that successful check-in only if no visible finding, card or user message would
-be lost. A child's ordinary completion can skip its duplicate ping while its
+Routine automatic checks may end in `[butler:quiet]`. The marker itself never
+shows: `bridge/butler_quiet.py` and `hideQuiet` in both clients' `lib/butler.ts`
+take it out of a check-in's own turns where it stands on the first or last line,
+and the journal keeps it. The web clients leave a successful check-in out whole
+only if no visible finding, card or user message would be lost; a kind of event
+they don't know counts as visible. A child's ordinary completion can skip its duplicate ping while its
 Butler follows it. Errors, cards and report events retain their notification path.
 
 Updates reads public text, results and presentation cards across all attempts,
@@ -68,6 +77,25 @@ New task reports presented with `show_report` keep a UTF-8 snapshot up to
 Clear hides terminal tasks and frees board capacity. Numbers stay stable,
 failed or missing prerequisites still block dependents, and requeuing keeps
 earlier attempts available in Updates and Retro.
+
+## What the Butler did, in its chat
+
+A `butler_activity` event marks each thing the Butler did to an agent, where it happened in the chat:
+started, queued, added to a brief, messaged, resumed (its session had ended), queued behind a turn and
+delivered later, answered, reopened, failed. `bridge/butler_activity.py` writes them from the code that
+did it, never from a tool call's name, so a refused message leaves none and a queued one says queued.
+The note holds the brief or message as it was written, redacted, without the boilerplate the bridge
+adds around it. `BotNote` (the same file in both apps) shows the first line and opens to all of it.
+
+Something that happens between turns goes on the Butler's last turn, so an idle Butler chat polls every
+6 seconds. Chats from before this get their notes when read (`past`), from the task rows and the
+children's own turns. Answers and queueing left no reliable record there, so those stay out.
+What is found is kept in memory, since it can't change once cards are recorded.
+
+A Butler made here and run on another machine gets its between-turn notes when its chat is read
+(`butler_activity.pull`): `GET butler?session=<id>&cards=<seq>` on that machine, which answers with that
+chat's notes only, and only to a device that may read the chat. A machine that is off or older than
+this leaves the chat as it was. Each note is stored once, by its id, in the turn it followed.
 
 ## States
 
@@ -118,6 +146,21 @@ A model can compact its context without moving its board or starting another age
 Each task's progress bar is its session's plan: `chat_plan`, or its built-in task list mirrored in
 (`chatplan.from_todos`). Children are told to keep one. A node child's plan is read through the node's
 `/local/worklist` API.
+
+## Designs
+
+A task that published a board with `show_design` has **Preview design** on its row, folded or not, in
+progress or finished (`bridge/butler_designs.py`). It comes from the `design` events its chat already
+journaled, so older tasks have it too: one query per board read. The newest opens in one click, the others
+from the count beside it. The dashboard opens it as a tab beside the Butler, and its comments go to the
+task; the phone opens the task's chat with the design over it. The `browser` tool's own view, `drive_page`
+and screenshots are no design.
+
+One on a paired machine opens in the dashboard too, whether the task runs there or the Butler lives there,
+through the node proxy the design view already uses for a chat on that machine (`lib/machine.ts`), so its
+pages, versions, references and comments are read and kept there. That needs `admin` on that machine, as
+the node port asks. It is only named ("Design on arda") on the phone, below admin, when its chat has left
+that machine, on a third machine, and when every page is an address: an address there opens only there.
 
 ## Another machine
 

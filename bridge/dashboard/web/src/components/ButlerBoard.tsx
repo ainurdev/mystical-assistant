@@ -2,15 +2,19 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronUp, Circle, CircleAlert, CircleCheck, CircleMinus, CirclePause,
-  CircleStop, CircleX, Clock, ConciergeBell, GitBranch, GitPullRequest, Hourglass, LoaderCircle, Minus, Monitor, RotateCcw, Send, TriangleAlert,
+  CircleStop, CircleX, Clock, ConciergeBell, GitBranch, GitPullRequest, Hourglass, LoaderCircle, Minus, Monitor, Palette, RotateCcw, Send, TriangleAlert,
 } from "lucide-react";
-import { api, type ButlerBoard as Board, type ButlerCard, type ButlerStepStatus, type ButlerTask } from "../api";
+import { api, type ButlerBoard as Board, type ButlerCard, type ButlerDesign, type ButlerStepStatus, type ButlerTask } from "../api";
 import { code, main } from "../lib/queries";
+import { PATHS_HINT } from "../lib/changedfiles";
 import { parts, plural, sharedBy, type Checkout, type InspectTarget, type Part, type TaskGit } from "../lib/gitinspect";
 import { openSession } from "../lib/devicerun";
 import {
-  barOf, checksWord, foldKey, GROUPS, grouped, lookOf, LOOK_WORD, needsCount, planWord, segments, troubleOf, type Group, type Look,
+  barOf, checksWord, designLabel, designsOf, foldKey, GROUPS, grouped, lookOf, LOOK_WORD, needsCount, planWord, segments, troubleOf, type Group, type Look,
 } from "../lib/butler";
+import { openBoard } from "./DesignPane";
+import { setBoardRoute } from "../lib/machine";
+import { Menu } from "./project/bits";
 import { ProjectTile } from "./ui/ProjectTile";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionCard } from "./QuestionCard";
@@ -287,8 +291,9 @@ function TaskRow({ t, session, open, onToggle, act, git, onInspect, device }: {
           {pw ? <span className="bb-pw">{pw}</span> : null}
           <ChevronDown size={13} aria-hidden className="bb-cv" />
         </button>
+        <DesignButton t={t} />
         {g && items ? <button type="button" className="bb-git" data-part={items[0].part}
-          title={`Inspect #${t.seq} · ${g.branch} · ${items.map((i) => i.label).join(" · ")}${g.shared ? " · Shared by " + sharedBy(g.shared) : ""}`}
+          title={`Inspect #${t.seq} · ${g.branch} · ${items.map((i) => i.label).join(" · ")}${g.shared ? " · Shared by " + sharedBy(g.shared) : ""}${g.dirty ? `\n${PATHS_HINT}` : ""}`}
           onClick={() => inspect(items[0].part)}>
           <GitBranch size={12} />{items[0].short}
           {items.length > 1 && <>
@@ -307,6 +312,37 @@ function TaskRow({ t, session, open, onToggle, act, git, onInspect, device }: {
         ? <CheckoutDetails session={session} t={t} g={g} inspect={inspect} device={g.node || device || t.node_name} />
         : git && "error" in git ? <div className="bb-dim">{git.error}</div> : null} />}
     </div>
+  );
+}
+
+/** `node`: it opens from that machine, through the proxy the design view uses for any chat there. */
+const openDesign = (d: ButlerDesign) => {
+  setBoardRoute(d.session, d.board, d.node, d.there);
+  openBoard(d.session, d.board, d.title);
+};
+
+/** The task's design, opened as its own chat's PREVIEW DESIGN opens it: a tab beside this Butler, whose
+ *  comments go to the task. The newest is one click; the others are under the count. */
+function DesignButton({ t }: { t: ButlerTask }) {
+  const [menu, setMenu] = useState<DOMRect | null>(null);
+  const { here, away } = designsOf(t);
+  if (!here.length) return away
+    ? <span className="bb-git bb-away" title={`This design is on ${away}: open it in Mystical there.`}><Palette size={12} aria-hidden /><span>Design on {away}</span></span> : null;
+  const [top] = here;
+  return (
+    <span className="bb-design">
+      <button type="button" className="bb-git" aria-label={`Preview design: ${top.title}, task #${t.seq}`} title={`Preview ${designLabel(top)}`}
+        onClick={() => openDesign(top)}>
+        <Palette size={12} aria-hidden /><span>Preview<i> design</i></span>
+      </button>
+      {here.length > 1 && <button type="button" className="bb-git" aria-haspopup="menu" aria-expanded={!!menu}
+        aria-label={`All ${here.length} designs of task #${t.seq}`} title={`All ${here.length} designs`}
+        onClick={(e) => setMenu(menu ? null : e.currentTarget.getBoundingClientRect())}>
+        {here.length}<ChevronDown size={11} aria-hidden />
+      </button>}
+      {menu && <Menu at={menu} onClose={() => setMenu(null)}
+        items={here.map((d) => ({ label: designLabel(d), run: () => openDesign(d) }))} />}
+    </span>
   );
 }
 

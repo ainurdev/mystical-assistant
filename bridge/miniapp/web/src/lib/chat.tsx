@@ -7,9 +7,11 @@ import {
   useState,
   type MutableRefObject,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "./api";
+import { hideQuiet } from "./butler";
 import type {
   AnswerSelection,
   SecretAnswer,
@@ -31,6 +33,7 @@ import { modelOptions, runPicks, snapModel } from "./models";
 import { spendingSlot } from "./accounts";
 import { useExperimental, withHelperFields } from "./multi";
 import { withName } from "../components/ImageLightbox";
+import { sameChat, type OpenChat } from "./pasted";
 
 export interface Attachment {
   id: string;
@@ -43,6 +46,7 @@ export interface Attachment {
 
 export interface Turn {
   sent_by?: string | null;
+  quiet?: boolean; // a Butler check-in with nothing for you (lib/butler hideQuiet)
   id: string; // == store turn id == job id
   prompt: string;
   attachments: Attachment[];
@@ -170,7 +174,10 @@ function mergeDelta(prev: Turn[], t: Transcript): Turn[] {
     const turn = map.get(ev.turn_id);
     if (!turn) continue;
     if (turn.events.some((e) => seqOf(e) === ev.seq)) continue;
-    map.set(ev.turn_id, { ...turn, events: [...turn.events, ev] });
+    // A Butler's card can reach a turn before the page that holds the rest of it does.
+    const last = turn.events[turn.events.length - 1];
+    const at = last && (seqOf(last) ?? -1) > ev.seq ? turn.events.findIndex((e) => (seqOf(e) ?? Infinity) > ev.seq) : turn.events.length;
+    map.set(ev.turn_id, { ...turn, events: [...turn.events.slice(0, at), ev, ...turn.events.slice(at)] });
     touched.add(ev.turn_id);
   }
 
@@ -207,7 +214,19 @@ export interface ChatContextValue {
   draft: string;
   setDraft: (v: string) => void;
   draftAttachments: Attachment[];
-  addAttachments: (files: FileList | File[] | null) => Promise<void>;
+  /** Only if `into` is still the open chat once they're read; false if not. */
+  addAttachments: (files: File[], into: OpenChat) => Promise<boolean>;
+  /** The chat open now, and whether one from before still is. Read live, so work that
+   *  outlasts the Composer (it unmounts on another page) asks about now, not then. */
+  openChat: () => OpenChat;
+  stillOpen: (chat: OpenChat) => boolean;
+  /** The draft as it is now, for the same reason. */
+  readDraft: () => string;
+  /** The message box, whichever Composer has it. */
+  boxRef: RefObject<HTMLTextAreaElement | null>;
+  /** Why an image didn't make it into the draft. */
+  imgErr: string | null;
+  setImgErr: (e: string | null) => void;
   removeAttachment: (id: string) => void;
   activeTurn: Turn | null;
   isRunning: boolean;
@@ -298,8 +317,13 @@ const ChatContext = createContext<ChatContextValue | null>(null);
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [rawTurns, setTurns] = useState<Turn[]>([]);
+  const turns = useMemo(() => hideQuiet(rawTurns), [rawTurns]);
   const [draft, setDraft] = useState("");
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const [imgErr, setImgErr] = useState<string | null>(null);
   const [draftAttachments, setDraftAttachments] = useState<Attachment[]>([]);
   const [sendError, setSendError] = useState<ApiError | null>(null);
   // A prompt the relevance guardrail held back — still client-side, nothing ran.
@@ -331,6 +355,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const seqRef = useRef(0);
   // Turns of the last few sessions, so switching back to one is a paint rather
   const sessionIdRef = useRef<string | null>(null); // current session, for stale-free reads
+  const visitRef = useRef(0);   // up each time a chat is left (lib/pasted OpenChat)
+  const openChat = (): OpenChat => ({ session: sessionIdRef.current, visit: visitRef.current });
   // Older turns exist beyond what's loaded (tail loading). `from` = first loaded
   // turn (the render cut), `seq` = oldest loaded event seq (next page's `before`).
   // A server without tail support never sends the fields, so this stays inert.
@@ -474,7 +500,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   function openSession(id: string) {
     seqRef.current = 0;
+    // From null it's a new chat getting its id, not a move.
+    if (sessionIdRef.current !== null && sessionIdRef.current !== id) visitRef.current++;
     sessionIdRef.current = id;
+    setImgErr(null);
     pinnedRef.current = null;   // an explicit pick outranks the deep link
     setTurns([]);
     putOlder({ has: false, seq: null, from: null, loading: false });
@@ -625,7 +654,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         putOlder({ has: !!t.has_older, seq: t.oldest_seq ?? null, from: t.tail_from ?? null, loading: false });
       return t;
     },
-    refetchInterval: isRunning || sessionWorking ? 1500 : false,
+    // A Butler's idle chat still gets cards: a task that waited starts, a queued message goes out.
+    refetchInterval: isRunning || sessionWorking ? 1500
+      : (briefsQ.data?.sessions ?? sessions).find((s) => s.id === sessionId)?.butler ? 6000 : false,
   });
   // The open session's picks: its brief, else — archived, or opened from History
   // in a repo whose list this phone hasn't polled — the row its transcript
@@ -668,16 +699,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const loadingSession =
     stateQuery.isLoading || (project !== null && resolving) || transcriptQ.isLoading;
 
-  async function addAttachments(files: FileList | File[] | null) {
-    if (!files) return;
+  async function addAttachments(files: File[], into: OpenChat) {
     const added: Attachment[] = [];
-    for (const file of Array.from(files)) {
+    for (const file of files) {
       // The name rides in the data URL, so a .csv reaches the upload dir as a
       // .csv instead of being guessed into a .png the model can't read.
       const dataUrl = withName(await readAsDataUrl(file), file.name);
       added.push({ id: `att-${fileIdRef.current++}-${file.name}`, name: file.name, dataUrl });
     }
+    if (!sameChat(into, openChat())) return false;
     setDraftAttachments((prev) => [...prev, ...added]);
+    return true;
   }
 
   function removeAttachment(id: string) {
@@ -855,6 +887,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // tunnel the POST is a visible round trip, and until it lands you'd be
     // staring at the session you just left. `resolving` is what the transcript
     // reads as "still coming" — same as the initial resolve.
+    visitRef.current++;
     sessionIdRef.current = null;
     setSessionId(null);
     setTurns([]);
@@ -873,6 +906,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   async function newChatIn(proj: string, opts?: { butler?: boolean }) {
     if (proj === project) return newChat(opts);
     setSendError(null);
+    visitRef.current++;
     sessionIdRef.current = null;
     setSessionId(null);
     setTurns([]);
@@ -915,6 +949,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setDraft,
     draftAttachments,
     addAttachments,
+    openChat,
+    stillOpen: (chat) => sameChat(chat, openChat()),
+    readDraft: () => draftRef.current,
+    boxRef,
+    imgErr,
+    setImgErr,
     removeAttachment,
     activeTurn,
     isRunning,

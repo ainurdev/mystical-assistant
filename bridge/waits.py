@@ -224,7 +224,8 @@ def target_ended(job) -> None:
                 from bridge import paths  # local import: paths imports waits
                 paths.after_wait(w, v["chat_id"])
             elif job.status == "done":
-                last = (job.result or (job.texts[-1] if job.texts else "")).strip().split("\n\n")[-1].strip()
+                from bridge import butler  # local import: butler reaches runner
+                last = butler.last_words(job).strip().split("\n\n")[-1].strip()
                 last = last if len(last) <= 400 else last[:399] + "…"
                 took = f" in {report._dur(job.elapsed)}" if job.elapsed else ""
                 _wake(w, v, DONE.format(title=v["title"], took=took, then=v["then"],

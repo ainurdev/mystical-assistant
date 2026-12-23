@@ -166,8 +166,8 @@ export function Terminal({
   contentRef: RefObject<HTMLDivElement | null>;
   atBottom: boolean;
   onJumpBottom: () => void;
-  /** Go to a turn, and with an event's seq to that event in it (ChatSearch). */
-  onJumpTo?: (turnId: string, seq?: number) => void;
+  /** Go to the words a search found: a turn, the event's seq in it (null: its prompt), and the words (ChatSearch). */
+  onJumpTo?: (turnId: string, seq: number | null, q: string) => void;
   composer: ReactNode;
   onOpenFromHistory: (s: EnrichedSession) => void;
   onStartNext: (item: NextItem) => void;

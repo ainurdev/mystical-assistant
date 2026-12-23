@@ -6,6 +6,7 @@ import { fileLabel, type InspectItem } from "../../lib/itemtabs";
 import { code } from "../../lib/queries";
 import { DiffText } from "./CommitTab";
 import { ReadOnlyDiff } from "./EditorTab";
+import { MovedPaths } from "./MovedPaths";
 
 export function InspectionPane({ file, visible }: { file: InspectItem; visible: boolean }) {
   const { session, task, tree, expected, ref, sha, path } = file;
@@ -15,7 +16,11 @@ export function InspectionPane({ file, visible }: { file: InspectItem; visible: 
   return <div className="gi-pane">
     {q.isPending ? <p>Reading diff…</p> : q.isError ? <p role="alert">{q.error.message}</p>
       : "diff" in q.data ? <div className="mscroll"><DiffText path={path} diff={q.data.diff} /></div>
-      : <ReadOnlyDiff path={path} before={q.data.before} after={q.data.after} />}
+      : <ReadOnlyDiff path={q.data.path ?? path} before={q.data.before} after={q.data.after}>
+        {q.data.old_path && <MovedPaths from={q.data.old_path} to={q.data.path ?? path}>
+          {q.data.before === q.data.after && "No edits"}
+        </MovedPaths>}
+      </ReadOnlyDiff>}
     <footer>
       <b>Read-only</b>
       <span title={source}>{source}</span>

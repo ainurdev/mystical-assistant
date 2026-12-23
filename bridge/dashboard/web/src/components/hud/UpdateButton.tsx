@@ -1,3 +1,4 @@
+import { changedCount, rowTitle, statusRows } from "../../lib/changedfiles";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDownToLine, ArrowUpFromLine, ChevronRight, FileDiff, GitBranch, Monitor, Server, Sparkles, TriangleAlert } from "lucide-react";
@@ -212,7 +213,10 @@ export function UpdateReader({ info, side, reload, onFeed, onBusy, onClose, onSh
   useEffect(() => () => onBusy(false), []);
   useReadComing(info, side === "pull");
   const incoming = info.behind ?? 0;
-  const dirty = info.dirty ?? 0, ahead = info.ahead ?? 0;
+  const changes = changedCount({ dirty: info.dirty ?? 0, files: info.files });
+  const dirty = changes.n, ahead = info.ahead ?? 0;
+  const rows = statusRows(info.files ?? []);
+  const hidden = (changes.noun === "file" ? rows.length : dirty) - 6;
   const coming = info.coming ?? null;
   const fixing = a.err !== "" && a.session !== "";   // handed to an AI session: follow it, don't offer the update again
   const bad = a.err !== "" && !fixing;
@@ -231,7 +235,7 @@ export function UpdateReader({ info, side, reload, onFeed, onBusy, onClose, onSh
         <div className="rl-body mscroll">
         <Flow nodes={[
           ...([] as FlowNode[]),
-          ...(commit ? [{ key: "files", icon: FileDiff, name: plural(dirty, "file"), tag: "COMMIT", tone: "var(--warn)", state: at(a.phase === "shipping" ? "now" : undefined) }] : []),
+          ...(commit ? [{ key: "files", icon: FileDiff, name: changes.text, tag: "COMMIT", tone: "var(--warn)", state: at(a.phase === "shipping" ? "now" : undefined) }] : []),
           { key: "push", icon: ArrowUpFromLine, name: commit ? "Push" : plural(ahead, "commit"), tag: "PUSH", tone: "var(--warn)", state: at(a.phase === "shipping" && !commit ? "now" : undefined) },
           { key: "up", icon: GitBranch, name: "Upstream", tag: info.branch.toUpperCase(), tone: "var(--txl)", state: "next" },
         ]} />
@@ -242,10 +246,10 @@ export function UpdateReader({ info, side, reload, onFeed, onBusy, onClose, onSh
             <span className="tm">⎇ {info.branch}</span>
           </div>
           <div className="gl-cm rl-cm warn">
-            {(info.files ?? []).slice(0, 6).map((f) => (
-              <div key={f.path} className="rl-file"><b>{f.status}</b><span>{f.path}</span><i className="ok">+{f.add}</i><i className="bad">−{f.del}</i></div>
+            {rows.slice(0, 6).map((f) => (
+              <div key={f.key} className="rl-file" title={rowTitle(f)}><b>{f.mark}</b><span>{f.path}</span><i className="ok">+{f.add}</i><i className="bad">−{f.del}</i></div>
             ))}
-            {(info.files?.length ?? 0) > 6 && <div className="more">+ {plural(info.files.length - 6, "more file")}</div>}
+            {hidden > 0 && <div className="more">+ {plural(hidden, `more ${changes.noun}`)}</div>}
             {(info.outgoing ?? []).slice(0, 4).map((c) => <div key={c.sha}><b>{c.sha}</b>{c.subject}</div>)}
             {ahead > (info.outgoing ?? []).slice(0, 4).length && <div className="more">+ {plural(ahead - (info.outgoing ?? []).slice(0, 4).length, "more commit")}</div>}
           </div>
@@ -295,7 +299,7 @@ export function UpdateReader({ info, side, reload, onFeed, onBusy, onClose, onSh
         </div>
         {commitsOpen && <div className="gl-cm rl-cm ok">{(info.commits ?? []).map((c) => <div key={c.sha}><b>{c.sha}</b>{c.subject}</div>)}</div>}
         {dirty > 0 && <div className="gl-turns rl-dirty"><TriangleAlert size={13} strokeWidth={1.8} />
-          <span>Your {plural(dirty, "uncommitted file")} block{dirty === 1 ? "s" : ""} the pull. Ship yours first, then update.</span></div>}
+          <span>Your uncommitted {changes.text} block{dirty === 1 ? "s" : ""} the pull. Ship yours first, then update.</span></div>}
         {fixing && fixBody}
         {bad && <div className="gl-err"><div className="h">UPDATE FAILED</div><pre>{a.err}</pre></div>}
       </div>
@@ -351,7 +355,8 @@ export function UpdateButton({ onFeed }: { onFeed: Feed }) {
   // predates; `dirty + undefined` is NaN, which is falsy and reads as IN SYNC —
   // the one wrong answer this button must never give. Default every field.
   const incoming = info.behind ?? 0;
-  const local = (info.dirty ?? 0) + (info.ahead ?? 0);
+  const edits = changedCount({ dirty: info.dirty ?? 0, files: info.files });
+  const local = edits.n + (info.ahead ?? 0);
   const tone = incoming ? "var(--ok)" : local ? "var(--warn)" : "var(--txf)";
   const label = phase === "checking" ? "CHECKING…"
     : incoming && local ? `SYNC ${incoming}↓ ${local}↑`
@@ -361,7 +366,7 @@ export function UpdateButton({ onFeed }: { onFeed: Feed }) {
   const title = incoming && local
     ? `${incoming} commit${incoming === 1 ? "" : "s"} upstream, ${local} of yours to ship`
     : incoming ? `${incoming} new commit${incoming === 1 ? "" : "s"} on ${info.branch}'s upstream`
-    : local ? `${info.dirty} uncommitted change${info.dirty === 1 ? "" : "s"}, ` +
+    : local ? `${edits.text} uncommitted, ` +
               `${info.ahead} unpushed commit${info.ahead === 1 ? "" : "s"}`
     : `${info.branch} is in sync with its upstream — click to check again`;
   const hp = (k: string) => ({ onMouseEnter: () => setHov(k), onMouseLeave: () => setHov("") });
@@ -436,15 +441,15 @@ export function UpdateButton({ onFeed }: { onFeed: Feed }) {
                 <div style={{ fontSize: "var(--t9)", letterSpacing: 1.5, color: "var(--warn)", marginBottom: 7 }}>YOURS ↑</div>
                 <div style={{ fontSize: "var(--t125)", color: "var(--txh)", lineHeight: 1.6 }}>
                   {info.dirty > 0
-                    ? `Commits ${info.dirty} change${info.dirty === 1 ? "" : "s"} with a message written from the diff, then pushes`
+                    ? `Commits ${edits.text} with a message written from the diff, then pushes`
                     : "Pushes"}
                   {info.ahead > 0 && ` ${info.ahead} unpushed commit${info.ahead === 1 ? "" : "s"}`}
                   {info.dirty > 0 && info.ahead === 0 && " it"}.
                 </div>
                 <div style={{ marginTop: 10, maxHeight: 150, overflowY: "auto", borderLeft: "2px solid color-mix(in srgb, var(--warn) 30%, transparent)", padding: "2px 0 2px 10px" }}>
-                  {(info.files ?? []).map((f) => (
-                    <div key={f.path} style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: "var(--t10)", color: "var(--txm)", padding: "2px 0", display: "flex", gap: 7, whiteSpace: "nowrap" }}>
-                      <span style={{ color: "var(--warn)", flex: "none" }}>{f.status}</span>
+                  {statusRows(info.files ?? []).map((f) => (
+                    <div key={f.key} title={rowTitle(f)} style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: "var(--t10)", color: "var(--txm)", padding: "2px 0", display: "flex", gap: 7, whiteSpace: "nowrap" }}>
+                      <span style={{ color: "var(--warn)", flex: "none" }}>{f.mark}</span>
                       <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{f.path}</span>
                       <span style={{ flex: 1 }} />
                       <span style={{ color: "var(--ok)", flex: "none" }}>+{f.add}</span>

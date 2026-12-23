@@ -38,11 +38,12 @@ stream would pay for word-level deltas). The step it is on fills the gaps.
 
 import os
 import shlex
+import sys
 import threading
 import time
 import uuid
 
-from bridge import chat_images, config, experimental, notices, profiles, runner, state, telegram
+from bridge import chat_images, config, experimental, notices, profiles, runner, state, store, telegram
 
 TICK = 1.0          # how often the draft is looked at
 REFRESH = 20.0      # a draft Telegram keeps 30 s is sent again within this
@@ -198,6 +199,20 @@ def _spun(job, chat_id: int, body: str, kb: "dict | None") -> "tuple[str, dict |
     return f"{body}\n\n⑂ {line}", ({"inline_keyboard": rows} if rows else None)
 
 
+def _recommended(job, chat_id: int, thread: "int | None") -> None:
+    """A Butler's reply that recommended tasks (bridge/butler_recs.py): each with why and where from, and
+    its own Start and Dismiss, as a message of its own so a tap can redraw it."""
+    if not experimental.enabled():
+        return
+    from bridge import butler_recs
+    with job._lock:   # noqa: SLF001 — the job's own event list
+        card = next((e.get("card") for e in reversed(job.events) if e.get("type") == "recommendations"), None)
+    if card:
+        text, keys = butler_recs.phone(store.get_session(job.store_session_id), card=card)
+        if text:
+            telegram.send(chat_id, text, keys, markdown=False, thread=thread)
+
+
 def _finish(job, chat_id: int, msg_id: "int | None", thread: "int | None") -> None:
     if state.shutting_down:
         return    # a restart killed it: boot recovery resumes it, and says so
@@ -225,5 +240,10 @@ def _finish(job, chat_id: int, msg_id: "int | None", thread: "int | None") -> No
     if emoji == "👌":
         body, kb = _spun(job, chat_id, body, kb)
     sent = telegram.send(chat_id, f"{body}\n\n— {elapsed}s", kb, rich=True, thread=thread)
+    if emoji == "👌":
+        try:
+            _recommended(job, chat_id, thread)
+        except Exception as e:  # noqa: BLE001 — the reply is out already
+            print(f"[tglive] recommendations: {e!r}", file=sys.stderr)
     if msg_id:
         telegram.react(chat_id, msg_id, emoji if sent else "😢")

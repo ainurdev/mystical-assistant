@@ -4,7 +4,7 @@
 // rank a name that starts with the needle over one that only contains it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatMatches, fit, projectHay, rank, stepPick } from "./sidesearch.ts";
+import { hitTarget, chatMatches, fit, projectHay, rank, stepPick } from "./sidesearch.ts";
 
 test("a name starting with the needle beats a word of it, which beats anywhere, which beats the path", () => {
   assert.equal(fit("finance", "/finance", "fin"), 0);
@@ -42,3 +42,9 @@ test("arrows wrap, and from none land on an end", () => {
   assert.equal(stepPick(0, 3, -1), 2);
   assert.equal(stepPick(0, 0, 1), -1);
 });
+
+// Picking a transcript hit: the message it was found in, or only the chat from an older bridge.
+const said = { session_id: "s", title: "t", project: "/p", at: 1, snippet: "x" };
+console.assert(JSON.stringify(hitTarget({ ...said, turn: "a", kind: "result", seq: 0 }, "x")) === '{"turn":"a","seq":0,"q":"x"}', "an event's seq, 0 too");
+console.assert(hitTarget({ ...said, turn: "a", kind: "prompt", seq: null }, "x")?.seq === null, "a prompt has none");
+console.assert(hitTarget(said, "x") === null, "a bridge that doesn't say");

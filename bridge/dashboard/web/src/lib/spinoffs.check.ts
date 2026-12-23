@@ -28,8 +28,10 @@ ok(gone(row(5, { state: "waiting" })) && gone(row(6, { state: "parked" })) && !g
 
 const place = (r: SpinRow) => r.project || (r.clone ? "clone" : "");
 const rows = [row(1), row(2, { project: "/riv" }), row(3, { project: "", clone: "https://github.com/me/web" }), row(4, { project: "" }), row(5, { repeat: REP })];
-eq(counts(rows, new Set([1, 2, 3, 4, 5]), place), { start: 3, park: 2 },
+eq(counts(rows, new Set([1, 2, 3, 4, 5]), place), { start: 3, park: 2, tasks: 0 },
   "START takes the clone, PARK can't, and neither takes a row with no project or a repeat");
+eq(counts(rows, new Set([1, 2, 3]), place, "/shop"), { start: 3, park: 1, tasks: 1 },
+  "a Butler's own project's row starts as its task and is never parked");
 eq(placeCount(rows, place), 3, "projects: /shop, /riv and the repo to clone");
 
 eq(shortKeys(["RIVENDELL-4Q2", "RIVENDELL-4Q5", "RIVENDELL-4Q9"]), ["RIVENDELL-4Q2", "4Q5", "4Q9"], "shared prefixes drop after the first key");

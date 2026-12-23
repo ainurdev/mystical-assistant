@@ -99,7 +99,7 @@ export function BranchesPanel({ project, view, err, onReload, autoClean, onAutoC
   const drop = (r: ShownRow, force: boolean) => r.worktree ? api.worktreeRemove(project!, r.worktree, r.name, true, true)
     : api.deleteBranch(project!, r.name, force);
   async function cleanup(r: ShownRow) {
-    const dirty = r.dirty ? ` Its ${plural(r.dirty, "uncommitted file")} go too.` : "";
+    const dirty = r.dirty ? ` Its ${plural(r.dirty, "uncommitted path")} go too.` : "";
     if (!(await askConfirm(`${r.worktree ? `Remove the ${r.label} worktree and delete` : "Delete"} ${r.name}? Its work is in ${short(r.into)}.${dirty}`,
       { ok: "Clean up", danger: !!r.dirty }))) return;
     // A squash merge leaves commits git can't find in the target, so -d would refuse: its PR merged at the tip says it's done.
@@ -108,20 +108,20 @@ export function BranchesPanel({ project, view, err, onReload, autoClean, onAutoC
   async function cleanAll(gone: ShownRow[], into: string) {
     const dirty = gone.reduce((n, r) => n + (r.dirty ?? 0), 0);
     if (!(await askConfirm(`Clean up ${plural(gone.length, "landed branch", "landed branches")}? Their work is in ${short(into)}.`
-      + (dirty ? ` ${plural(dirty, "uncommitted file")} go too.` : ""), { ok: "Clean up", danger: !!dirty }))) return;
+      + (dirty ? ` ${plural(dirty, "uncommitted path")} go too.` : ""), { ok: "Clean up", danger: !!dirty }))) return;
     let bad = 0;
     for (const r of gone) if (!(await drop(r, !r.merged).catch(() => ({ ok: false }))).ok) bad++;
     notify(bad ? "error" : "info", bad ? `${bad} of ${gone.length} landed branches wouldn't go.` : `Cleaned up ${plural(gone.length, "landed branch", "landed branches")}.`);
     onReload();
   }
   async function removeTree(r: ShownRow) {
-    if (!(await askConfirm(`Remove the worktree at ${r.worktree}?${r.dirty ? ` Its ${plural(r.dirty, "uncommitted file")} are deleted.` : ""} The branch stays.`,
+    if (!(await askConfirm(`Remove the worktree at ${r.worktree}?${r.dirty ? ` Its ${plural(r.dirty, "uncommitted path")} are deleted.` : ""} The branch stays.`,
       { ok: "Remove", danger: true }))) return;
     await run(r, api.worktreeRemove(project!, r.worktree!, r.name || undefined, false, true), `Removed the ${r.label} worktree.`, "Remove");
   }
   async function del(r: ShownRow) {
     const lost = r.ahead ? ` Its ${plural(r.ahead, "commit")} not in ${short(r.into) || base} go${r.upstream ? " here; origin keeps what was pushed" : " for good"}.` : "";
-    const tree = r.worktree ? ` Its worktree goes too${r.dirty ? `, with ${plural(r.dirty, "uncommitted file")}` : ""}.` : "";
+    const tree = r.worktree ? ` Its worktree goes too${r.dirty ? `, with ${plural(r.dirty, "uncommitted path")}` : ""}.` : "";
     if (!(await askConfirm(`Delete ${r.name}?${lost}${tree}`, { ok: "Delete", danger: true }))) return;
     await run(r, drop(r, true), `Deleted ${r.name}.`, "Delete");
   }
@@ -188,7 +188,7 @@ export function BranchesPanel({ project, view, err, onReload, autoClean, onAutoC
     ] });
     if (r.worktree && r.name && (r.upstream ? !!r.unpushed : !r.base))
       git.push({ icon: "↑", label: r.upstream ? "Push" : "Publish", hint: r.upstream ? `↑${r.unpushed}` : "ORIGIN", onClick: () => void push(r) });
-    if (r.worktree && r.dirty) git.push({ icon: "✦", label: "Commit changes", hint: `${r.dirty} FILES`, onClick: () => ask("commit", r) });
+    if (r.worktree && r.dirty) git.push({ icon: "✦", label: "Commit changes", hint: `${r.dirty} PATHS`, onClick: () => ask("commit", r) });
     if (r.worktree && r.name && r.behind && into && !r.landed) git.push({ icon: "✦", label: `Update from ${into}`, hint: `↓${r.behind}`, onClick: () => ask("update", r) });
     const url = r.pr?.state === "OPEN" ? r.pr.url : undefined;
     if (url) git.push({ icon: "↗", label: `PR #${r.pr!.number} on GitHub`, onClick: () => window.open(url, "_blank", "noopener") });
@@ -201,7 +201,7 @@ export function BranchesPanel({ project, view, err, onReload, autoClean, onAutoC
     if (r.name) tail.push({ icon: "⧉", label: "Copy name", onClick: () => void navigator.clipboard.writeText(r.name).then(() => notify("info", `Copied ${r.name}.`), () => notify("error", "Couldn't copy.")) });
     // nothing destructive while a session works or waits there, and never the repo folder itself
     if (!r.activity && !r.main && !r.landed && !r.remote) {
-      if (r.worktree) tail.push({ icon: "⊘", label: "Remove worktree", hint: r.dirty ? `${r.dirty} DIRTY` : undefined, danger: true, onClick: () => void removeTree(r) });
+      if (r.worktree) tail.push({ icon: "⊘", label: "Remove worktree", hint: r.dirty ? `${r.dirty} PATHS` : undefined, danger: true, onClick: () => void removeTree(r) });
       if (r.name && !r.base) tail.push({ icon: "✕", label: "Delete branch…", hint: r.merged ? undefined : "UNMERGED", danger: true, onClick: () => void del(r) });
     }
     if (tail.length) items.push({ divider: true }, ...tail);

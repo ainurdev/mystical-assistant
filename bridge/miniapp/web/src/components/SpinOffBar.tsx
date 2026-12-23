@@ -3,10 +3,13 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Clock, ListPlus, Play, Split } from "lucide-react";
 import { request } from "../lib/api";
 import { useChat } from "../lib/chat";
+import { fromChat, whyOf, type Origin } from "../lib/recs";
 
 type Row = {
   n: number; title: string; project: string; clone: string; state: string; session: string;
   repeat: { project: string; session: string; title: string } | null;
+  /** Why it matters and where it came from; absent from an older bridge. */
+  why?: string; origin?: Origin; butler_task?: number;
   /** A started row's session as it stands (bridge/spinoff_follow.py); absent from an older bridge. */
   live?: { state: "working" | "needs" | "parked" | "done" | "failed"; branch: string; base: string; line: string; asks: string;
     pr: { number: number; url: string; checks: { passed: number; failed: number; pending: number } } | null };
@@ -18,7 +21,8 @@ const liveText = (l: NonNullable<Row["live"]>) => [
   l.branch ? (l.branch === l.base ? `on ${l.base}!` : l.branch) : "",
   l.pr ? `PR #${l.pr.number}${l.pr.checks.failed ? " ✗" : l.pr.checks.pending ? " …" : l.pr.checks.passed ? " ✓" : ""}` : "",
 ].filter(Boolean).join(" · ");
-type Cards = { cards: { id: string; rows: Row[]; startable: number }[] };
+/** `own`: a Butler's own project, whose rows start as tasks on its board. */
+type Cards = { cards: { id: string; rows: Row[]; startable: number }[]; own?: string };
 
 const read = (session: string) =>
   queryOptions({ queryKey: ["/api/spinoffs", session], queryFn: () => request<Cards>(`/api/spinoffs?session=${encodeURIComponent(session)}`),
@@ -41,6 +45,7 @@ export function SpinOffBar({ session, card }: { session: string; card: string })
   const rows = shown?.rows ?? [];
   if (!rows.length) return null;
   const can = shown?.startable ?? 0;   // the bridge's one rule for what Start all starts (bridge/spinoffs.py _startable)
+  const own = q.data?.own ?? "";
   const went = rows.filter((r) => GONE.has(r.state)).length;
   const startAll = async () => {
     setBusy(true);
@@ -69,7 +74,7 @@ export function SpinOffBar({ session, card }: { session: string; card: string })
           {rows.map((r) => {
             const sid = r.session || r.repeat?.session || "";
             const where = r.project || r.repeat?.project || "";
-            const state = r.live ? liveText(r.live) : r.repeat ? "already in a session" : r.state === "open" ? (r.project ? "" : r.clone ? "no checkout: on the dashboard" : "no project: on the dashboard")
+            const state = r.live ? liveText(r.live) : r.repeat ? "already in a session" : r.butler_task ? `task #${r.butler_task} on this board` : r.state === "open" ? (r.project ? (r.project === own ? "starts as a Butler task" : "") : r.clone ? "no checkout: on the dashboard" : "no project: on the dashboard")
               : r.state === "waiting" ? "waits for the one before" : r.state === "parked" ? "parked" : r.state === "started" ? "" : r.state;
             return (
               <li key={r.n}>
@@ -80,6 +85,12 @@ export function SpinOffBar({ session, card }: { session: string; card: string })
                   {where ? name(where) : ""}{where && state ? " · " : ""}
                   {r.state === "waiting" ? <Clock size={11} aria-hidden /> : r.state === "parked" ? <ListPlus size={11} aria-hidden /> : null}{state}
                 </small>
+                {r.origin && !GONE.has(r.state) ? (
+                  <>
+                    <p className="rc-why" data-missing={whyOf(r.why).missing || undefined}>{whyOf(r.why).text}</p>
+                    <small>{r.origin.task ? `From #${r.origin.task.seq} ${r.origin.task.title}` : fromChat(r.origin, r.origin.chat === session)}</small>
+                  </>
+                ) : null}
                 {r.live && (r.live.state === "needs" ? r.live.asks : r.live.line) ? (
                   <small className="so-bar-line" data-state={r.live.state}>{r.live.state === "needs" ? r.live.asks : r.live.line}</small>
                 ) : null}

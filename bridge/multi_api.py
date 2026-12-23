@@ -100,7 +100,7 @@ def _post_browser(body: dict, chat: dict) -> "tuple[dict, int]":
 
 def _post_design(path: str, body: dict, s: dict, chat_id: int) -> "tuple[dict, int]":
     """The design view (bridge/design_board.py, design_audit.py)."""
-    root = chat_images.root_of(s.get("cwd"))
+    root = design_board.root_for(s)
     if not root:
         return {"error": "This chat has no project folder."}, 400
     try:
@@ -189,6 +189,12 @@ def get(path: str, qs: dict, chat_id: int) -> "tuple[dict, int] | None":
         from bridge import butler_updates
         return butler_updates.get(_owned(chat_id, _one(qs, "session")), _one(qs, "before"),
                                   _one(qs, "query"), _one(qs, "mode"))
+    if path == "butler/recs":
+        # What a Butler recommended in its own project (bridge/butler_recs.py), read on its own machine.
+        if not experimental.enabled():
+            return _OFF
+        from bridge import butler_recs
+        return butler_recs.get(_owned(chat_id, _one(qs, "session")))
     if path == "butler/retro":
         # A Butler's retrospective (bridge/retro.py): the open one, its items and counts.
         if not experimental.enabled():
@@ -223,7 +229,7 @@ def get(path: str, qs: dict, chat_id: int) -> "tuple[dict, int] | None":
             limit = max(1, min(40, int(_one(qs, "limit") or 12)))
         except ValueError:
             limit = 12
-        return {"hits": chat_search.search(chat_id, q[:200], limit=limit)}, 200
+        return {"hits": chat_search.search(chat_id, q[:200], limit=limit, steers=True)}, 200
     if path not in ("tree", "channel", "session/handoff", "project/helper",
                     "mcp-share", "skill-share", "agent-tools", "rules", "rules/log", "mystical-dir",
                     "mystical-dir/read", "chat-search", "chat-report", "hooks"):

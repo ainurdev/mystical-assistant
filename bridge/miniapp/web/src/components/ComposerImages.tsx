@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { Pencil, X } from "lucide-react";
 import type { ChatImageScope } from "../lib/api";
-import { useChatImage } from "../lib/chatimg";
+import { knownChatImage, useChatImage } from "../lib/chatimg";
 import { addressKind, normalizeAddress, parseEmbeds, removeEmbed, replaceEmbed, writableAddress, type Embed } from "../lib/embeds";
 
 /** Long enough that typing an address isn't a fetch per letter. */
@@ -13,16 +13,31 @@ const SETTLE_MS = 300;
  *  A row, not the image in place as on the dashboard: this composer is a plain textarea,
  *  which can't hold anything but characters. The markdown stays visible in it for the
  *  same reason. Hiding it means an overlay or a second copy of the text, and either one
- *  costs the native caret, selection and autocorrect on a phone keyboard. */
-export function ComposerImages({ draft, setDraft, scope }: {
+ *  costs the native caret, selection and autocorrect on a phone keyboard.
+ *
+ *  A tap on a thumbnail opens the viewer the transcript uses (the Composer owns it, since
+ *  the attachments page with these); its address and removing it are buttons beside it, a
+ *  thumb wide each, rather than on a 48px picture where a near miss would open it. */
+export function ComposerImages({ draft, setDraft, scope, onView }: {
   draft: string;
   setDraft: (v: string) => void;
   scope: ChatImageScope;
+  /** The images on show, in order, and which was tapped. */
+  onView: (srcs: string[], at: number) => void;
 }) {
   const embeds = useMemo(() => parseEmbeds(draft), [draft]);
   const [open, setOpen] = useState<Embed | null>(null);
   const scopeKey = `${scope.session ?? ""}:${scope.project ?? ""}`;
   useEffect(() => setOpen(null), [scopeKey]);
+  const view = (e: Embed) => {
+    const on = draftPics(embeds, scope);
+    onView(on.map((p) => p.src), on.findIndex((p) => p.embed === e));
+  };
+  const remove = (e: Embed) => {
+    const next = removeEmbed(draft, e);
+    if (next !== null) setDraft(next);
+    setOpen(null);
+  };
 
   // By source and how many of it came before, not by offset: typing ahead of a
   // thumbnail must not remount it and ask again.
@@ -33,7 +48,8 @@ export function ComposerImages({ draft, setDraft, scope }: {
         {embeds.map((e) => {
           const n = seen.get(e.raw) ?? 0;
           seen.set(e.raw, n + 1);
-          return <Thumb key={`${e.raw}#${n}`} embed={e} scope={scope} onOpen={() => setOpen(e)} />;
+          return <Thumb key={`${e.raw}#${n}`} embed={e} scope={scope}
+            onView={() => view(e)} onEdit={() => setOpen(e)} onRemove={() => remove(e)} />;
         })}
       </div>
       {open && (
@@ -46,36 +62,42 @@ export function ComposerImages({ draft, setDraft, scope }: {
             if (next !== null) setDraft(next);
             setOpen(null);
           }}
-          onRemove={() => {
-            const next = removeEmbed(draft, open);
-            if (next !== null) setDraft(next);
-            setOpen(null);
-          }}
+          onRemove={() => remove(open)}
         />
       )}
     </>
   );
 }
 
+/** The images drawn in the row, in order: the ones known to load. */
+export const draftPics = (embeds: Embed[], scope: ChatImageScope): { embed: Embed; src: string }[] =>
+  embeds.flatMap((embed) => {
+    const src = addressKind(embed.address) === "other" ? null : knownChatImage(scope, embed.address);
+    return src ? [{ embed, src }] : [];
+  });
+
 /** Nothing until it loads, and nothing if it doesn't: that markdown is just text. */
-function Thumb({ embed, scope, onOpen }: { embed: Embed; scope: ChatImageScope; onOpen: () => void }) {
+function Thumb({ embed, scope, onView, onEdit, onRemove }: {
+  embed: Embed; scope: ChatImageScope; onView: () => void; onEdit: () => void; onRemove: () => void;
+}) {
   const drawable = addressKind(embed.address) !== "other";
   const look = useChatImage(scope, drawable ? embed.address : null, SETTLE_MS);
   if (look.status !== "found") return null;
+  const name = embed.address.split("/").pop() || "image";
+  const act = "flex h-12 w-10 flex-none items-center justify-center border-l border-border text-muted-foreground active:opacity-70";
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label={`Edit image ${embed.alt || embed.address}`}
-      className="block flex-none active:opacity-70"
-    >
-      <img
-        src={look.url}
-        alt={embed.alt}
-        referrerPolicy="no-referrer"
-        className="h-12 w-12 rounded-lg border border-border object-cover"
-      />
-    </button>
+    // Down doesn't take the focus, so the caret and the keyboard stay as they were.
+    <div className="flex flex-none overflow-hidden rounded-lg border border-border" onMouseDown={(e) => e.preventDefault()}>
+      <button type="button" onClick={onView} aria-label={`Open image ${name}`} className="block flex-none active:opacity-70">
+        <img src={look.url} alt={embed.alt} referrerPolicy="no-referrer" className="h-12 w-12 object-cover" />
+      </button>
+      <button type="button" onClick={onEdit} aria-label={`Change the address of ${name}`} className={act}>
+        <Pencil size={14} aria-hidden />
+      </button>
+      <button type="button" onClick={onRemove} aria-label={`Remove ${name}`} className={act}>
+        <X size={16} aria-hidden />
+      </button>
+    </div>
   );
 }
 

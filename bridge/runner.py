@@ -260,6 +260,12 @@ _GRILL_NOTE = (
     "so yes takes it.")
 
 
+_SPIN_NOTE = (
+    "When your work turns up work this chat isn't doing, like issues for other projects or a list of separate items, offer "
+    "it with spin_off from the mystical MCP server as your last step: one row per item, or per cause when several share "
+    "one, each with why it matters. The user starts each in its own session from the card. Lead your reply with one line "
+    "and don't list them again.")
+
 _EXPERIMENTAL_NOTE = (
     "To run a project's tests, lint or typecheck, call run_checks from the mystical MCP server, not Bash: it gives the "
     "exit status and which failures are new. In a repo with several projects, pass `command`, like "
@@ -286,9 +292,7 @@ _EXPERIMENTAL_NOTE = (
     "they ask, filling it from whatever they name. Only they start a task: its Start in the Work panel opens the task's own session. "
     "For work in several steps, keep your plan with chat_plan: set it before you start and mark steps as you go. The user sees it "
     "beside the work list and may change it, which reaches you as a message.\n\n"
-    "When your work turns up work this chat isn't doing, like issues for other projects or a list of separate items, offer "
-    "it with spin_off from the mystical MCP server as your last step: one row per item, or per cause when several share "
-    "one. The user starts each in its own session from the card. Lead your reply with one line and don't list them again.\n\n"
+    f"{_SPIN_NOTE}\n\n"
     "If you think a feature is complex enough to warrant a review loop, ask the user with offer_review from the mystical MCP "
     "server as your last step: they get a Start review button after your final answer. If it isn't, or it's reasonably "
     "tested and just needs a check, go ahead normally.")
@@ -309,6 +313,9 @@ def _compose_system_prompt(graph: str = "", rivendell: str = "", paths_pack: str
     # With the switch on: where things go, and the tools for showing proof. One cache rewrite
     # when it's turned on, then as byte-stable as the rest.
     extra = _EXPERIMENTAL_NOTE if experimental.enabled() else ""
+    if butler:   # its own project's found work is a recommendation, never a spin-off (bridge/butler_recs.py)
+        from bridge import prompt_pack
+        extra = extra.replace(_SPIN_NOTE, prompt_pack.BUTLER_FOUND)
     parts = [p for p in (config.ASK_SYSTEM_PROMPT.strip(), _LOG_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE, _UX_NOTE, extra,
                          _HIDDEN_BROWSER_NOTE if config.AI_BROWSER_HEADLESS else "",
                          _CHROME_NOTE if chrome else "",
@@ -2316,8 +2323,7 @@ def _announce_end(job) -> None:
         notify_goal(chat, job.store_session_id, g)
     else:
         notify_turn_done(chat, job.store_session_id, job.status == "error",
-                         body=(job.error_msg or "") if job.status == "error" else
-                         (job.result or (job.texts[-1] if job.texts else "")))
+                         body=(job.error_msg or "") if job.status == "error" else butler.last_words(job))
     waits.target_ended(job)
 
 
@@ -4540,7 +4546,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         if not refusal:
             try:
                 from bridge import spinoffs   # what you spun off from here since: its agent leaves it alone
-                told = spinoffs.pop_line(session["id"])
+                from bridge import butler_recs   # and what you did with a Butler's recommendations
+                told = "\n\n".join(filter(None, (spinoffs.pop_line(session["id"]), butler_recs.pop_line(session))))
             except Exception as e:  # noqa: BLE001 — never holds a turn up
                 print(f"[runner] spin-offs line: {e!r}", file=sys.stderr)
                 told = ""

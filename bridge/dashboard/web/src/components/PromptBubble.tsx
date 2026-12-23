@@ -1,4 +1,4 @@
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, Bot, ChevronDown, ChevronRight, Clock, Cpu, Flag, Leaf, ListTodo, MessageSquare, Plug, RotateCw, Send, Split, Ticket, Webhook, Zap, type LucideIcon } from "lucide-react";
 import { Markdown } from "./Markdown";
 import { EFFORTS, PERMS } from "./Composer";
@@ -26,9 +26,10 @@ const KIND_ICON: Record<string, LucideIcon> = {
  *  Mystical, what kind of note it is and its first line; tapped open, the exact
  *  words that went to Claude and the sender's why (.mystical/design-drafts/
  *  session-chat-items, A · SIGIL; spine.css .pmy). */
-export function MysticalNote({ note, text, at }: { note: Note; text: string; at?: number }) {
+export function MysticalNote({ note, text, at, found = 0 }: { note: Note; text: string; at?: number; found?: number }) {
   const h12 = useClock12();
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (found) setOpen(true); }, [found]);   // a search hit is in the words folded here
   const Icon = KIND_ICON[note.kind] ?? Bot;
   // A spin-off's first line says where it came from, the way back as a link (bridge/spinoffs.py).
   const from = useContext(SpunFrom);
@@ -87,8 +88,10 @@ function parseNudge(text: string): { n?: string; max?: string; title?: string; o
  *  recorded effort and mode shows only its model — nothing is borrowed from the
  *  session's current picks. Then your words. Geometry and colour live in
  *  `.pbub` / `.pline` / `.pmeta` (index.css, DOSSIER tier 1; spine.css). */
-export function PromptBubble({ text, at, runtime, run, prev, steer, who, via, commands, savers, pin, children }: {
+export function PromptBubble({ text, at, runtime, run, prev, steer, who, via, commands, savers, pin, children, found = 0 }: {
   text: string;
+  /** Counts up when a search hit is in this prompt: a folded brief opens. */
+  found?: number;
   /** Where you sent it from when it wasn't the dashboard (lib/sender viaTag). */
   via?: string | null;
   /** The Savers trials this session drew the saver in (Transcript.savers). */
@@ -117,6 +120,7 @@ export function PromptBubble({ text, at, runtime, run, prev, steer, who, via, co
   const councilTag = !council ? "" : "advice" in council ? "Review · advice"
     : `Review ${council.round}/${council.max} · ${"fix" in council ? "fix" : `${council.score.toFixed(1)} of ${council.bar.toFixed(1)}`}`;
   const [brief, setBrief] = useState(false);
+  useEffect(() => { if (found) setBrief(true); }, [found]);
   const purple = nudge || council ? { color: "var(--acc)" } : undefined;
   const glyph = steer ? "↳" : nudge ? "◎" : council ? "⚖" : null;
   const cmd = steer || nudge || council || !commands ? null : leadCommand(text, undefined, commands);

@@ -797,6 +797,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(got[0], 200, got[1], cache="private, max-age=3600")
         if path == "/local/mcp-share/callback":
             return self._html_text(multi_api.oauth_callback(qs))
+        if path == "/local/butler" and "cards" in qs:
+            # What its Butler did between turns, for the machine that chat was made on. The board
+            # is any paired device's to read; these hold briefs, so only for one that may read the chat.
+            from bridge import butler, butler_activity
+            sid = (qs.get("session") or [""])[0]
+            s = store.get_session(sid)
+            if not s or s["chat_id"] != chat or not butler.is_butler(s) or not _via_owns(_via(self), sid):
+                return self._json({"error": "not found"}, 404)
+            return self._json(butler_activity.kept(s, _qs_int(qs, "cards") or 0))
         if (multi := multi_api.get(path[len("/local/"):], qs, chat)) is not None:
             return self._json(*multi)
         if path == "/local/state":
@@ -1083,6 +1092,9 @@ class Handler(BaseHTTPRequestHandler):
                 from bridge import node_client, node_mirror
                 if node_client.online(node_mirror.mirror_of(s)):
                     node_mirror.sync(s)
+            if not _via(self):
+                from bridge import butler_activity
+                butler_activity.pull(s, wait=0 if cursor else 1)     # one made here, run on another machine
             from bridge import node_content, node_mirror, savers
             page = transcript_for(s, cursor, tail=_qs_int(qs, "tail"), before=_qs_int(qs, "before"))
             if not _via(self):
@@ -3270,7 +3282,11 @@ class Handler(BaseHTTPRequestHandler):
         # After the gate and the empty check, so neither sees the prefix.
         if prompt and body.get("no_path") is True and not flow and not prompt.startswith("/"):
             prompt = flows.NO_PATH + prompt
+        # The hub's Butler checking in through its chat here (node_run._run). Only a paired
+        # machine may say so: it hides the prompt and the quiet marker.
+        follow = bool(via) and body.get("butler_follow") is True
         job = runner.start_streaming_job(chat, prompt, paths, project_path, job_id=job_id,
+                                         sent_by="mystical:butler-follow" if follow else None,
                                          model=model, effort=effort,
                                          permission_mode=permission_mode,
                                          session_id=session_id, profile_id=profile_id,

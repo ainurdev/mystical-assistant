@@ -1,0 +1,37 @@
+/* Changed files, on the GIT tab's rows (.gp-row in index.css). A name gives way only
+   when it alone is wider than the row; a folder takes what is left. */
+.gp-row { container-type: inline-size; }
+.gp-row > svg { flex: none; }
+.gp-row .gp-name, .cf-old { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }
+.gp-row .gp-dir { flex: 1 1 0; line-height: 1.5; }
+.gp-row .cf-old { flex-shrink: 3; color: var(--txd); }
+.cf-to { flex: none; color: var(--txl); font-size: var(--t10); }
+.cf-in { flex: none; }
+/* From → to: each side keeps its own end, and the pair keeps enough room to be read. */
+.cf-mv { flex: 1 1 0; min-width: 104px; display: flex; align-items: center; gap: 4px; overflow: hidden; }
+.gp-row .cf-mv .gp-dir { flex: 0 1 auto; }
+.gp-row .cf-new { color: var(--txd); }
+/* A narrow rail: the name first, then only where it is now. The arrow and the R say it moved. */
+@container (max-width: 330px) {
+  .cf-mv { min-width: 48px; }
+  .cf-mv > .gp-dir:not(:last-child) { display: none; }
+}
+
+.gp-row[aria-current="true"] { background: color-mix(in srgb, var(--acc) 9%, transparent); box-shadow: inset 2px 0 0 var(--acc); }
+.gp-row[aria-current="true"]:focus-visible { box-shadow: inset 0 0 0 1px var(--acc); }
+
+.gp-row.cf-folder { width: 100%; border: 0; background: none; text-align: left; appearance: none; }
+.gp-row.cf-folder:hover { background: color-mix(in srgb, var(--acc) 6%, transparent); }
+.gp-row.cf-folder .gp-dir { font-size: inherit; color: var(--txm); }
+.gp-row.cf-folder .gp-fig { display: flex; color: var(--txl); }
+.cf-folder > svg { color: var(--txl); }
+.cf-folder[aria-expanded="true"] > svg { transform: rotate(90deg); }
+
+/* The keyboard reaches what hover shows. */
+.gp-row:focus-visible .gp-racts, .gp-racts:focus-within { display: flex; }
+.gp-row:focus-visible:has(.gp-racts) .gp-fig, .gp-row:has(.gp-racts:focus-within) .gp-fig { display: none; }
+
+.cf-view { display: inline-flex; flex: none; }
+.cf-view .gp-ib[aria-pressed="true"] { color: var(--acc); background: color-mix(in srgb, var(--acc) 13%, transparent); }
+.cf-view .gp-ib:focus-visible { outline: 1.5px solid var(--acc); outline-offset: -1px; }
+.cf-n { margin-left: 6px; font-weight: 500; color: var(--info); }

@@ -37,6 +37,7 @@ import { families, sourceOf, spinCounts, type Source } from "../../lib/spinfamil
 import { tray } from "../../lib/spinsource";
 import { RivendellQueue } from "./RivendellQueue";
 import { NewSessionPop } from "./NewSessionPop";
+import { clearFind } from "../../lib/reveal";
 import { SearchSuggest, useSuggestions, type Suggestion } from "./SearchSuggest";
 import { chatMatches, projectHay, stepPick } from "../../lib/sidesearch";
 import { keyAttrs, SHORTCUTS } from "../../lib/shortcuts";
@@ -73,6 +74,8 @@ interface Props {
   activeProject: string | null;
   onToggleStar: (id: string) => void;
   onSelectSession: (s: SessionBrief) => void;
+  /** Open a chat at the words a search found in it. */
+  onSelectHit: (s: SessionBrief, hit: { turn: string; seq: number | null; q: string }) => void;
   onAnalyze: (rel: string) => void;
   /** What a project head's hover says first: its folder on disk, and the machine when it isn't this one. */
   pathOf?: (rel: string) => string | null;
@@ -896,9 +899,12 @@ export function SessionsPanel(props: Props) {
   const pickSug = (x: Suggestion) => {
     setSugOpen(false);
     setSugAt(-1);
-    if (x.k === "project") setSessionQ(x.g.name);
+    if (x.k === "project") typeQ(x.g.name);
+    else if (x.k === "said" && x.hit) props.onSelectHit(x.s, x.hit);
     else onSelectSession(x.s);
   };
+  // What the search lit in the chat is stale once the needle is another one.
+  const typeQ = (q: string) => { if (q.trim() !== sessionQ.trim()) clearFind(); setSessionQ(q); };
   // A turn the bridge holds is a touch happening now: its row goes over the ones
   // at rest, so a session at work never sits under one that finished, and it
   // rejoins them when the turn ends. Not native "working": it lasts
@@ -1442,14 +1448,18 @@ export function SessionsPanel(props: Props) {
             </svg>
             <input
               ref={searchRef}
-              value={sessionQ} onChange={(e) => { setSessionQ(e.target.value); setSugOpen(true); setSugAt(-1); }}
-              onFocus={() => setSugOpen(true)} onBlur={() => { setSugOpen(false); setSugAt(-1); }}
+              value={sessionQ} onChange={(e) => { typeQ(e.target.value); setSugOpen(true); setSugAt(-1); }}
+              // A pick shuts the rows and leaves the focus here, so a click has to bring them back too.
+              onFocus={() => setSugOpen(true)} onClick={() => setSugOpen(true)} onBlur={() => { setSugOpen(false); setSugAt(-1); }}
               onKeyDown={(e) => {
                 const shown = sugOpen && !!sessionQ.trim();
                 if (e.key === "Escape") {
                   // First Esc shuts the suggestions, the next clears the box.
                   if (shown && sug.items.length) { setSugOpen(false); setSugAt(-1); return; }
-                  setSessionQ(""); e.currentTarget.blur(); return;
+                  typeQ(""); e.currentTarget.blur(); return;
+                }
+                if (!sugOpen && sessionQ.trim() && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter")) {
+                  e.preventDefault(); setSugOpen(true); return;   // shut by a pick or Esc: the rows again, then the arrows walk them
                 }
                 if (!shown || !sug.items.length) return;
                 if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -1461,7 +1471,7 @@ export function SessionsPanel(props: Props) {
                 } else if (e.key === "Tab" && !e.shiftKey) {
                   // Complete to the highlighted row (the first, with none): a project's name, a chat's title.
                   const x = sug.items[Math.max(0, sugAt)];
-                  if (x && x.k !== "said") { e.preventDefault(); setSessionQ(x.label); setSugAt(-1); }
+                  if (x && x.k !== "said") { e.preventDefault(); typeQ(x.label); setSugAt(-1); }
                 }
               }}
               role="combobox" aria-expanded={sugOpen && !!sessionQ.trim()} aria-autocomplete="list"
@@ -1798,9 +1808,10 @@ export function SessionsPanel(props: Props) {
         )}
         {groups.length > 0 && sq && sorted.length === 0 && !hits?.size && (
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14, padding: "72px 16px" }}>
-            <div style={{ fontSize: "var(--t11)", color: "var(--txf)" }}>Nothing matches “{sessionQ.trim()}”</div>
+            {/* This list's own filter (chatMatches), and no more: the words may still be in a transcript, listed under the box. */}
+            <div style={{ fontSize: "var(--t11)", color: "var(--txf)", textAlign: "center", overflowWrap: "anywhere" }}>No chat title, branch or project matches “{sessionQ.trim()}”</div>
             <button
-              onClick={() => setSessionQ("")}
+              onClick={() => typeQ("")}
               style={{ border: 0, background: "transparent", padding: 0, cursor: "pointer", fontFamily: "inherit",
                        fontSize: "var(--t95)", letterSpacing: ".16em", textTransform: "uppercase", color: "var(--acc)" }}
             >Clear search</button>

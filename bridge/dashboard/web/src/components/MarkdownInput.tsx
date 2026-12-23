@@ -7,7 +7,7 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { insertNewlineContinueMarkup, markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { tags as t } from "@lezer/highlight";
-import { drawnAtCaret, dropSpot, fillSpot, holdSpot, imageEmbeds, openEmbed, setImageScope } from "../lib/cmembeds";
+import { drawnAtCaret, dropSpot, fillSpot, holdSpot, imageEmbeds, openEmbed, setImageScope, textPics, viewPic, type TextPic } from "../lib/cmembeds";
 import { minimalChange } from "../lib/embeds";
 import { registerEditor } from "../lib/editorctx";
 import { leadCommand } from "../lib/slash";
@@ -53,6 +53,8 @@ export type MarkdownInputHandle = {
   /** Its markdown goes where the place was held, as one undo step. */
   fillSpot(id: number, markdown: string): void;
   dropSpot(id: number): void;
+  /** The pictures drawn in the text, in order, for the viewer. */
+  pics(): TextPic[];
 };
 
 const mdHighlight = HighlightStyle.define([
@@ -98,13 +100,22 @@ const mdTheme = EditorView.theme({
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--acc)" },
   ".cm-content ::selection": { backgroundColor: "color-mix(in srgb, var(--acc) 22%, transparent)" },
   ".cm-placeholder": { color: "var(--txd)" },
-  // An image written in the text, drawn (lib/cmembeds). A button, so Tab and a screen
-  // reader can find it; inline, so it sits among the words it was put between.
-  ".cm-embed": { appearance: "none", display: "inline-block", verticalAlign: "bottom", maxWidth: "100%", margin: "1px 2px", padding: 0, border: "1px solid color-mix(in srgb, var(--acc) 22%, transparent)", background: "transparent", cursor: "pointer", lineHeight: 0 },
-  ".cm-embed:hover, .cm-embed:focus-visible": { borderColor: "var(--acc)", outline: "none" },
+  // An image written in the text, drawn (lib/cmembeds). Buttons, so Tab and a screen
+  // reader can find them; inline, so it sits among the words it was put between.
+  ".cm-embed": { position: "relative", display: "inline-block", verticalAlign: "bottom", maxWidth: "100%", margin: "1px 2px", border: "1px solid color-mix(in srgb, var(--acc) 22%, transparent)", lineHeight: 0 },
+  ".cm-embed:hover, .cm-embed:focus-within": { borderColor: "var(--acc)" },
+  ".cm-embed-open": { appearance: "none", display: "block", maxWidth: "100%", padding: 0, border: 0, background: "transparent", cursor: "zoom-in", lineHeight: 0 },
+  ".cm-embed-open:focus-visible": { outline: "2px solid var(--acc)", outlineOffset: "1px" },
+  // Always on show, as the attachment tray's × is: a finger has no hover to find them with.
+  ".cm-embed-acts": { position: "absolute", top: "3px", right: "3px", display: "flex", gap: "3px" },
+  ".cm-embed[data-small]": { display: "inline-flex", alignItems: "center", gap: "3px" },
+  ".cm-embed[data-small] .cm-embed-acts": { position: "static", padding: "2px" },
+  ".cm-embed-act": { appearance: "none", display: "grid", placeItems: "center", width: "22px", height: "22px", padding: 0, border: "1px solid color-mix(in srgb, var(--acc) 40%, transparent)", background: "var(--panel3)", color: "var(--txm)", cursor: "pointer" },
+  ".cm-embed-act:hover, .cm-embed-act:focus-visible": { color: "var(--txb)", borderColor: "var(--acc)", outline: "none" },
+  "@media (pointer: coarse)": { ".cm-embed-act": { width: "36px", height: "36px" } },
   ".cm-embed img": { display: "block", maxWidth: "100%", maxHeight: "160px", width: "auto", height: "auto" },
   // A pasted image still saving: drawn from your own copy, dimmed until it's saved.
-  ".cm-embed-pending": { cursor: "progress", borderStyle: "dashed", opacity: 0.6 },
+  ".cm-embed-pending": { borderStyle: "dashed", opacity: 0.6 },
 });
 
 // Shift+Enter is the newline (Enter sends, unless SEND KEY is CTRL+ENTER — then
@@ -211,6 +222,8 @@ type Props = {
   /** Whose images: what a local address in the text resolves against. */
   imageSession?: string | null;
   imageProject?: string | null;
+  /** A picture in the text was clicked: all of them, and which. */
+  onViewPic?: (pics: TextPic[], at: number) => void;
   /** What to offer completing a word (lib/completewords): the chat's words, newest first, and its files. */
   words?: string[];
   files?: string[];
@@ -328,7 +341,14 @@ export const MarkdownInput = forwardRef<MarkdownInputHandle, Props>(function Mar
           images.current.of([]),
           mdTheme,
           EditorView.updateListener.of((u) => {
-            for (const tr of u.transactions) for (const e of tr.effects) if (e.is(openEmbed)) setPop(e.value);
+            for (const tr of u.transactions) for (const e of tr.effects) {
+              if (e.is(openEmbed)) setPop(e.value);
+              else if (e.is(viewPic)) {
+                const pics = textPics(u.state);
+                const at = pics.findIndex((p) => p.key === e.value);
+                if (at >= 0) cb.current.onViewPic?.(pics, at);
+              }
+            }
             // TrackDel: the embed deleted out from under an open popover closes it.
             if (u.docChanged && popRef.current !== null) setPop(u.changes.mapPos(popRef.current, 1, MapMode.TrackDel));
             const head = u.state.selection.main.head;
@@ -414,6 +434,7 @@ export const MarkdownInput = forwardRef<MarkdownInputHandle, Props>(function Mar
     holdSpot: (preview) => (viewRef.current ? holdSpot(viewRef.current, preview) : null),
     fillSpot: (id, markdown) => { if (viewRef.current) fillSpot(viewRef.current, id, markdown); },
     dropSpot: (id) => { if (viewRef.current) dropSpot(viewRef.current, id); },
+    pics: () => (viewRef.current ? textPics(viewRef.current.state) : []),
     setSelectionRange: (from, to) => {
       const view = viewRef.current;
       if (!view) return;

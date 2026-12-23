@@ -33,9 +33,6 @@
 .gi .gi-row:hover, .gi summary:hover { background: color-mix(in srgb, var(--acc) 8%, transparent); color: var(--acc); }
 .gi-row em { font-style: normal; color: var(--txm); }
 .gi-commit { padding-left: 12px; }
-.gi-file { font: 400 var(--t11, 11px)/1.5 var(--mono); }
-.gi-file b, .gi-file i { font-weight: 500; font-style: normal; color: var(--ok); }
-.gi-file i { color: var(--err); }
 
 .gi-pane { display: flex; flex-direction: column; min-width: 0; }
 .gi-pane > p, .gi-pane > .mscroll { flex: 1; min-height: 0; overflow: auto; }

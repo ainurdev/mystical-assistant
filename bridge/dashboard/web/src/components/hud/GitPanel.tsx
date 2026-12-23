@@ -5,7 +5,7 @@ import {
   ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, ExternalLink, FileDiff, GitBranch, GitMerge,
   GitPullRequest, Laptop, LoaderCircle, Minus, Plus, RefreshCw, RotateCcw, Send, Sparkles, SquareArrowOutUpRight, SquarePen, TriangleAlert, Undo2, X,
 } from "lucide-react";
-import { api, type CompareFile, type GitFile, type GitStatus, type LedgerCommit } from "../../api";
+import { api, type GitStatus, type LedgerCommit } from "../../api";
 import { code, queryClient, reread } from "../../lib/queries";
 import { CommitGraph } from "../CommitGraph";
 import { ContextMenu, type CtxItem } from "./ContextMenu";
@@ -25,6 +25,9 @@ import { TaskLine } from "./TaskChip";
 import { TabKick } from "./TabKick";
 import { commentsMessage, failureMessage, stateLine } from "../../lib/prchip";
 import { diffColor } from "../../lib/resultfields";
+import { compareRows, deleteAsk, discardAsk, fileCount, opPaths, statusRows, treeItems, type ChangeRow, type Folder } from "../../lib/changedfiles";
+import { useFilesView, useShut } from "../../lib/filesview";
+import { ChangedFiles, FileRow, FolderRow, MovedCount, ViewToggle } from "./ChangedFiles";
 import { openItemTab } from "../../lib/itemtabs";
 import { itemDrag } from "../../lib/itemdrag";
 
@@ -35,7 +38,7 @@ import { itemDrag } from "../../lib/itemdrag";
    amber when it needs you (lib/gitcard.ts decides which). The commit message
    sits in the card beside Commit, drafted up front from the diff; Commit and
    Push stay two presses (the user's pick). Under the card, plain lists: CHANGES
-   (rows with hover actions and a menu), COMING IN, TO PUSH, the PULL REQUEST
+   (rows with hover actions and a menu; List or Tree, hud/ChangedFiles), COMING IN, TO PUSH, the PULL REQUEST
    with its checks, and what's in it; then a footer with the base (a menu: the
    branch this one is compared with, BRANCHES' Target) and the graph's link. A
    commit opens in place to its files; the newest unpushed one can be undone.
@@ -89,15 +92,12 @@ type Op = { kind: OpKind; n: number; phase: "busy" }
   | { kind: OpKind; n: number; phase: "failed"; output: string; project: string; branch?: string; push?: boolean };
 const FAILED: Record<OpKind, string> = { push: "Push refused", publish: "Publish refused", pull: "Pull failed", fetch: "Fetch failed", merge: "Merge failed" };
 
-// Colour only where it tells something: added green, deleted red, the rest grey.
-const ST_COLOR = (s: string) => (s === "A" || s === "?" ? "var(--ok)" : s === "D" ? "var(--err)" : "var(--txl)");
 const ROWS = 3;      // a list's commits before "N more"
 const IN_ROWS = 3;   // origin's incoming stays short: the buttons are the point
 // "Local", not "This Mac": the bridge runs on Linux and Windows too, and the card is read from a
 // phone. One word, as "This computer" wrapped to two lines at a big font and knocked the stops out of line.
 const STOPS = ["Local", "Committed", "Origin"];
 const STOP_IC: Record<Stop["icon"], typeof Check> = { laptop: Laptop, check: Check, up: ArrowUp, down: ArrowDown, cloud: Cloud, pr: GitPullRequest };
-const byPath = (a: GitFile, b: GitFile) => a.path.localeCompare(b.path);
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const MOD = /Mac|iP/.test(navigator.platform) ? "⌘" : "Ctrl+";
 // The file set each tree's message was last drafted for, and the draft itself,
@@ -181,7 +181,9 @@ function Roll({ slot, v }: { slot: string; v: string | null }) {
    files. The list scrolls with the panel's own scroller (no box of its own), so it measures
    where it starts in there (`margin`) and asks the virtualizer for that window, the way the
    sessions sidebar's lanes do. */
-type ChangeItem = { k: "group"; title: string; list: GitFile[]; sec: boolean } | { k: "row"; f: GitFile; sec: boolean };
+type ChangeItem = { k: "group"; key: string; title: string; list: ChangeRow[]; sec: boolean }
+  | { k: "folder"; key: string; folder: Folder; list: string }
+  | { k: "row"; key: string; r: ChangeRow; sec: boolean; depth?: number };
 function ChangeList({ items, render }: { items: ChangeItem[]; render: (it: ChangeItem) => ReactNode }) {
   const listRef = useRef<HTMLDivElement>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
@@ -199,8 +201,9 @@ function ChangeList({ items, render }: { items: ChangeItem[]; render: (it: Chang
   const v = useVirtualizer<HTMLElement, HTMLDivElement>({
     count: items.length,
     getScrollElement: () => scroller,
-    estimateSize: (i) => (items[i].k === "group" ? 28 : 24),
+    estimateSize: (i) => (items[i].k === "group" ? 24 : 28),
     overscan: 12,
+    getItemKey: (i) => items[i].key,   // a poll that adds a row above keeps focus on yours
     scrollMargin: margin,
   });
   return (
@@ -220,11 +223,15 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
   // A file is staged when the index half of porcelain's pair moved, and
   // unstaged when the working-tree half did. An old backend sends neither, so
   // everything reads as unstaged. A partially-staged file is in both lists,
-  // because it really is.
-  const staged = useMemo(
-    () => files.filter((f) => (f.x ?? ".") !== "." && f.x !== "?").sort(byPath), [files]);
-  const unstaged = useMemo(() => files.filter((f) => (f.y ?? "M") !== ".").sort(byPath), [files]);
-  const changed = useMemo(() => new Map(files.map((f) => [f.path, f.status])), [files]);
+  // because it really is. A moved file is one row (lib/changedfiles), and one in every count here.
+  const staged = useMemo(() => statusRows(files, "staged"), [files]);
+  const unstaged = useMemo(() => statusRows(files, "unstaged"), [files]);
+  const dirty = useMemo(() => fileCount(files), [files]);
+  const tree = useFilesView() === "tree";
+  const listOf = (sec: boolean) => `${project}|${branch ?? ""}|${sec ? "staged" : "unstaged"}`;
+  const shutStaged = useShut(listOf(true)), shutUnstaged = useShut(listOf(false));
+  const treeStaged = useMemo(() => (tree ? treeItems(staged, shutStaged) : null), [tree, staged, shutStaged]);
+  const treeUnstaged = useMemo(() => (tree ? treeItems(unstaged, shutUnstaged) : null), [tree, unstaged, shutUnstaged]);
   const key = draftKey(project, branch);
   const { msg, gen } = useDraft(key);
   const ai = useAiFeatures();   // GENERATE is hidden while commit messages are off
@@ -233,8 +240,8 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
   const [note, setNote] = useState("");
   const [op, setOp] = useState<Op | null>(null);
   // Right-clicked row (`staged` says which half, which decides Stage vs
-  // Unstage), or the fold head's ⋯ with no path: the "all" actions alone.
-  const [ctx, setCtx] = useState<{ x: number; y: number; path: string; staged: boolean } | null>(null);
+  // Unstage), or the fold head's ⋯ with no row: the "all" actions alone.
+  const [ctx, setCtx] = useState<{ x: number; y: number; row?: ChangeRow; staged: boolean } | null>(null);
   // Folds remember being closed — open is the default, so the flag is inverted.
   const [grOpen, setGrOpen] = useStickyFlag("git-graph-open");   // off by default: the tracker's list is the short answer
   const [branchOnly, setBranchOnly] = useStickyFlag("git-graph-branch-only");
@@ -270,13 +277,13 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
   const pr = useQuery({ ...code.pr({ project: project ?? "", branch: branchName }), enabled: !!project && !!branchName && !!git?.upstream }).data ?? null;
   // One commit opened in place: its files, and one file's diff under it.
   const [openSha, setOpenSha] = useState("");
-  const [shown, setShown] = useState<{ files: CompareFile[]; add: number; del: number } | null>(null);
+  const [shown, setShown] = useState<{ files: ChangeRow[]; add: number; del: number } | null>(null);
   const [fdiff, setFdiff] = useState<{ name: string; text: string | null } | null>(null);
   function openCommit(sha: string) {
     setFdiff(null); setShown(null);
     if (openSha === sha || !project) { setOpenSha(""); return; }
     setOpenSha(sha);
-    void queryClient.fetchQuery(code.show({ project, sha })).then((r) => setShown({ files: r.files ?? [], add: r.add ?? 0, del: r.del ?? 0 })).catch(() => setShown({ files: [], add: 0, del: 0 }));
+    void queryClient.fetchQuery(code.show({ project, sha })).then((r) => setShown({ files: compareRows(r.files ?? []), add: r.add ?? 0, del: r.del ?? 0 })).catch(() => setShown({ files: [], add: 0, del: 0 }));
   }
   function openCommitFile(sha: string, name: string) {
     if (fdiff?.name === name || !project) { setFdiff(null); return; }
@@ -393,12 +400,12 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
     finally { setBusy(false); onGitChanged(); }
   }
 
-  // Discarding an untracked file deletes it: there is no commit to restore from.
-  function discard(path: string, untracked: boolean) {
-    void askConfirm(untracked
-      ? `Delete ${path}? It was never committed, so there is nothing to restore.`
-      : `Discard your changes to ${path}? This can't be undone.`, { ok: untracked ? "Delete" : "Discard", danger: true })
-      .then((yes) => { if (yes) void gitOp("discard", [path]); });
+  // Discarding an untracked file deletes it: there is no commit to restore from. An unstaged
+  // move is undone whole, or the original stays deleted while its only copy goes.
+  function discard(r: ChangeRow) {
+    const { text, ok } = discardAsk(r);
+    void askConfirm(text, { ok, danger: true })
+      .then((yes) => { if (yes) void gitOp("discard", opPaths([r], "discard")); });
   }
 
   async function del(path: string) {
@@ -420,50 +427,51 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
      actions close every menu, and are the whole menu behind the fold's ⋯. */
   function ctxItems(t: NonNullable<typeof ctx>): CtxItem[] {
     const items: CtxItem[] = [];
-    if (t.path) {
-      const untracked = changed.get(t.path) === "?";
+    const r = t.row;
+    if (r) {
       items.push(
-        { icon: "▤", label: "Open File", onClick: () => onOpenFile(t.path, false) },
-        { icon: "◫", label: "Open Changes", hint: "diff", onClick: () => onOpenFile(t.path, true) },
+        { icon: "▤", label: "Open File", onClick: () => onOpenFile(r.path, false) },
+        { icon: "◫", label: "Open Changes", hint: "diff", onClick: () => onOpenFile(r.path, true) },
         { divider: true },
       );
       if (t.staged) {
-        items.push({ icon: "−", label: "Unstage Changes", onClick: () => void gitOp("unstage", [t.path]) });
+        items.push({ icon: "−", label: "Unstage Changes", onClick: () => void gitOp("unstage", opPaths([r], "unstage")) });
       } else {
-        items.push({ icon: "+", label: "Stage Changes", onClick: () => void gitOp("stage", [t.path]) });
+        items.push({ icon: "+", label: "Stage Changes", onClick: () => void gitOp("stage", opPaths([r], "stage")) });
         items.push({
-          icon: "↺", label: "Discard Changes", danger: true,
-          hint: untracked ? "never committed — this deletes it" : undefined,
-          onClick: () => discard(t.path, untracked),
+          icon: "↺", label: r.old ? "Undo Move" : "Discard Changes", danger: true,
+          hint: r.old ? "the original comes back, this copy goes" : r.mark === "?" ? "never committed — this deletes it" : undefined,
+          onClick: () => discard(r),
         });
       }
       items.push(
         { divider: true },
-        { icon: "⧉", label: "Copy Path", onClick: () => copyPath(t.path) },
+        { icon: "⧉", label: "Copy Path", onClick: () => copyPath(r.path) },
+        ...(r.old ? [{ icon: "⧉", label: "Copy Original Path", onClick: () => copyPath(r.old!) }] : []),
         {
           icon: "✕", label: "Delete File", danger: true,
-          onClick: () => void askConfirm(`Delete ${t.path} from disk?`, { ok: "Delete", danger: true })
-            .then((yes) => { if (yes) void del(t.path); }),
+          onClick: () => void askConfirm(deleteAsk(r.path, r.old), { ok: "Delete", danger: true })
+            .then((yes) => { if (yes) void del(r.path); }),
         },
       );
       if (staged.length || unstaged.length) items.push({ divider: true });
     }
     if (unstaged.length)
       items.push({ icon: "+", label: `Stage All Changes (${unstaged.length})`,
-        onClick: () => void gitOp("stage", unstaged.map((f) => f.path)) });
+        onClick: () => void gitOp("stage", opPaths(unstaged, "stage")) });
     if (staged.length)
       items.push({ icon: "−", label: `Unstage All (${staged.length})`,
-        onClick: () => void gitOp("unstage", staged.map((f) => f.path)) });
+        onClick: () => void gitOp("unstage", opPaths(staged, "unstage")) });
     if (unstaged.length)
       items.push({
         icon: "↺", label: `Discard All Changes (${unstaged.length})`, danger: true,
-        onClick: () => void askConfirm(`Discard every unstaged change in this working tree (${plural(unstaged.length, "file")})? This can't be undone.`, { ok: "Discard all", danger: true })
-          .then((yes) => { if (yes) void gitOp("discard", unstaged.map((f) => f.path)); }),
+        onClick: () => void askConfirm(`Discard every unstaged change in this working tree (${plural(unstaged.length, "file")})?${unstaged.some((r) => r.old) ? " Moved files go back to where they were." : ""} This can't be undone.`, { ok: "Discard all", danger: true })
+          .then((yes) => { if (yes) void gitOp("discard", opPaths(unstaged, "discard")); }),
       });
     return items;
   }
 
-  const noCommit = busy || !msg.trim() || !changed.size;
+  const noCommit = busy || !msg.trim() || !dirty;
   // Draft the message up front: once per set of changes, after they sit still
   // a few seconds, and only into an empty box (a cleared draft stays cleared).
   const sig = files.map((f) => `${f.path}:${f.add}:${f.del}`).join("|");
@@ -492,7 +500,7 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
     if (s.kind !== "diverged") return;
     if (clashFiles?.length) {
       if (onHandOff && project) onHandOff(project, branch, divergedDraft(branchName, s.upstream, s.ahead, s.behind,
-        { push: andPush, clash: clashFiles, dirty: changed.size }));
+        { push: andPush, clash: clashFiles, dirty }));
     } else void merge(andPush);
   }
   // Update: the base merged in here. A clash changes nothing and goes to a session, unsent.
@@ -580,7 +588,7 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
         {/* Nothing changed, so the hero's buttons are the retry; this hands the merge on. */}
         {op.kind === "merge" && onHandOff && s.kind === "diverged" && (
           <button className="gp-pb tint" title="Handle it in a new session on this branch, with the merge as an unsent draft"
-            onClick={() => { onHandOff(op.project, op.branch, divergedDraft(branchName, s.upstream, s.ahead, s.behind, { push: !!op.push, dirty: changed.size })); setOp(null); }}>
+            onClick={() => { onHandOff(op.project, op.branch, divergedDraft(branchName, s.upstream, s.ahead, s.behind, { push: !!op.push, dirty })); setOp(null); }}>
             <SquarePen size={13} strokeWidth={2} />Handle in a new session
           </button>
         )}
@@ -601,56 +609,43 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
     </button>
   ) : null;
 
-  const row = (f: GitFile, sec: boolean) => {
-    // The letter for the half the row is in — a file staged as added and then
-    // edited is A above and M below, and saying "M" in both would be a lie
-    // about what's about to be committed. Untracked reads U, as git's own
-    // short status does not, but every other tool does.
-    const st = (sec ? f.x : f.y) || f.status;
-    const cut = f.path.lastIndexOf("/");
-    const name = cut < 0 ? f.path : f.path.slice(cut + 1);
-    const open = (changed: boolean) => onOpenFile(f.path, changed);
-    return (
-      <div key={`${sec ? "s" : "u"}:${f.path}`} className="trow gp-row" role="button" tabIndex={0} title={f.path}
-        onClick={() => open(true)}
-        onKeyDown={(e) => { if (e.key === "Enter") open(true); }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          e.stopPropagation();   // the dashboard's own right-click menu listens on window
-          setCtx({ x: e.clientX, y: e.clientY, path: f.path, staged: sec });
-        }}>
-        <FileIcon name={name} size={14} />
-        <span className="gp-name">{name}</span>
-        {/* rtl keeps the nearest folder visible when the path is cut */}
-        <span className="gp-dir" dir="rtl">{cut < 0 ? "" : f.path.slice(0, cut)}</span>
-        <span className="gp-fig"><i>+{f.add}</i>{f.del > 0 && <i>−{f.del}</i>}</span>
-        <span className="gp-racts">
-          <button className="gp-ib" title="open changes" onClick={(e) => { e.stopPropagation(); open(true); }}><FileDiff size={12} /></button>
-          <button className="gp-ib" title={sec ? "unstage" : "stage"} disabled={busy}
-            onClick={(e) => { e.stopPropagation(); void gitOp(sec ? "unstage" : "stage", [f.path]); }}>
-            {sec ? <Minus size={12} /> : <Plus size={12} />}
-          </button>
-          {!sec && (
-            <button className="gp-ib" title="discard changes" disabled={busy}
-              onClick={(e) => { e.stopPropagation(); discard(f.path, st === "?"); }}><RotateCcw size={12} /></button>
-          )}
-        </span>
-        <span className="gp-st" style={{ color: ST_COLOR(st) }}>{st === "?" ? "U" : st}</span>
-      </div>
-    );
+  // The letter is the half's own: a file staged as added and then edited is A above and M
+  // below, and saying "M" in both would be a lie about what's about to be committed.
+  const row = (r: ChangeRow, sec: boolean, depth?: number) => (
+    <FileRow row={r} depth={depth} onOpen={() => onOpenFile(r.path, true)}
+      onMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();   // the dashboard's own right-click menu listens on window
+        setCtx({ x: e.clientX, y: e.clientY, row: r, staged: sec });
+      }}>
+      <button className="gp-ib" title="open changes" onClick={(e) => { e.stopPropagation(); onOpenFile(r.path, true); }}><FileDiff size={12} /></button>
+      <button className="gp-ib" title={sec ? "unstage" : "stage"} disabled={busy}
+        onClick={(e) => { e.stopPropagation(); void gitOp(sec ? "unstage" : "stage", opPaths([r], sec ? "unstage" : "stage")); }}>
+        {sec ? <Minus size={12} /> : <Plus size={12} />}
+      </button>
+      {!sec && (
+        <button className="gp-ib" title={r.old ? "undo the move" : "discard changes"} disabled={busy}
+          onClick={(e) => { e.stopPropagation(); discard(r); }}><RotateCcw size={12} /></button>
+      )}
+    </FileRow>
+  );
+  const lines = (list: ChangeRow[], sec: boolean): ChangeItem[] => {
+    const at = sec ? "s:" : "u:";
+    return (sec ? treeStaged : treeUnstaged)?.map((i) => (i.kind === "folder"
+      ? { k: "folder", key: at + i.key, folder: i, list: listOf(sec) } : { k: "row", key: at + i.key, r: i.row, sec, depth: i.depth }))
+      ?? list.map((r) => ({ k: "row", key: at + r.key, r, sec }));
   };
 
-  const group = (title: string, list: GitFile[], sec: boolean) => (
+  const group = (title: string, list: ChangeRow[], sec: boolean) => (
     <div className="gp-group">
       {title}<em>{list.length}</em>
       <button className="gp-ib" disabled={busy} title={sec ? "unstage all" : "stage all"}
-        onClick={() => void gitOp(sec ? "unstage" : "stage", list.map((f) => f.path))}>
+        onClick={() => void gitOp(sec ? "unstage" : "stage", opPaths(list, sec ? "unstage" : "stage"))}>
         {sec ? <Minus size={12} /> : <Plus size={12} />}
       </button>
     </div>
   );
 
-  const dirty = changed.size;
   const local = led?.local ?? [];
   const localN = up || local.length;
   const prInfo = pr?.pr?.state === "OPEN" ? pr.pr : null;
@@ -723,24 +718,8 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
       {openSha === c.sha && (
         <div className="gl-open">
           <div className="gl-meta">{c.sha}{shown ? ` · ${plural(shown.files.length, "file")} · +${shown.add} −${shown.del}` : " · reading…"}</div>
-          {shown?.files.map((f) => {
-            const cut = f.name.lastIndexOf("/");
-            return (
-              <Fragment key={f.name}>
-                <div className="trow gp-row" role="button" tabIndex={0} title={f.name} aria-expanded={fdiff?.name === f.name}
-                  onClick={() => openCommitFile(c.sha, f.name)} onKeyDown={(e) => { if (e.key === "Enter") openCommitFile(c.sha, f.name); }}>
-                  <FileIcon name={f.name} size={14} />
-                  <span className="gp-name">{cut < 0 ? f.name : f.name.slice(cut + 1)}</span>
-                  <span className="gp-dir" dir="rtl">{cut < 0 ? "" : f.name.slice(0, cut)}</span>
-                  <span className="gp-fig"><i>+{f.add}</i>{f.del > 0 && <i>−{f.del}</i>}</span>
-                  <span className="gp-st" style={{ color: ST_COLOR(f.mark) }}>{f.mark}</span>
-                </div>
-                {fdiff?.name === f.name && (
-                  <pre className="gg-diff">{fdiff.text === null ? "reading…" : fdiff.text.split("\n").map((l, i) => <div key={i} style={{ color: diffColor(l) }}>{l || " "}</div>)}</pre>
-                )}
-              </Fragment>
-            );
-          })}
+          {shown && <ChangedFiles rows={shown.files} list={c.sha} onOpen={(name) => openCommitFile(c.sha, name)} open={fdiff?.name ?? null}
+            under={<pre className="gg-diff">{!fdiff || fdiff.text === null ? "reading…" : fdiff.text.split("\n").map((l, i) => <div key={i} style={{ color: diffColor(l) }}>{l || " "}</div>)}</pre>} />}
           {undo && (
             <div className="gl-acts">
               <button type="button" className="gl-b ghost err" disabled={busy} title="Take this commit back; its changes stay, staged"
@@ -769,6 +748,7 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
           </button>
         )}
         tools={<>
+          {git?.is_repo && <ViewToggle />}
           {onInspect && !branchName && <button type="button" className="gp-ib" title="Inspect worktrees and branches" aria-label="Inspect worktrees and branches" onClick={onInspect}><GitBranch size={14} /></button>}
           {ready && right && <span className="gt-when" title={when || undefined}>{right}</span>}
           <button className={`gp-ib${fetching ? " spin" : ""}`} disabled={busy || fetching}
@@ -816,10 +796,10 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
                     placeholder="Commit message" aria-label="Commit message"
                     title={`${MOD}Enter commits on ${branchName || "this branch"}`}
                     onKeyDown={(e) => {
-                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && msg.trim() && changed.size && !busy) { e.preventDefault(); void commit(); }
+                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && msg.trim() && dirty && !busy) { e.preventDefault(); void commit(); }
                     }} />
                   {ai.commitmsg && (
-                    <button type="button" className="gs-draft" disabled={gen || busy || !changed.size} title="Write the message from the diff"
+                    <button type="button" className="gs-draft" disabled={gen || busy || !dirty} title="Write the message from the diff"
                       onClick={() => void generate()}>
                       <Sparkles size={10} strokeWidth={2.2} />{gen ? "writing…" : !!msg && AUTO.get(key) === msg ? "drafted" : "Write it"}
                     </button>
@@ -845,17 +825,18 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
 
             {/* plain lists under the card */}
             {dirty > 0 && (<>
-              {sec("Changes", dirty, <>
-                {unstaged.length > 0 && <button className="gp-ib" disabled={busy} title="stage all" onClick={() => void gitOp("stage", unstaged.map((f) => f.path))}><Plus size={13} /></button>}
-                <button className="gp-ib" title="more" onClick={(e) => setCtx({ x: e.clientX, y: e.clientY, path: "", staged: false })}><Ellipsis size={13} /></button>
+              {sec("Changes", <>{dirty}<MovedCount rows={[...staged, ...unstaged]} /></>, <>
+                {unstaged.length > 0 && <button className="gp-ib" disabled={busy} title="stage all" onClick={() => void gitOp("stage", opPaths(unstaged, "stage"))}><Plus size={13} /></button>}
+                <button className="gp-ib" title="more" onClick={(e) => setCtx({ x: e.clientX, y: e.clientY, staged: false })}><Ellipsis size={13} /></button>
               </>)}
               {/* Groups only once the index holds something; otherwise the rows sit flat. */}
               <ChangeList items={[
-                ...(staged.length > 0 ? [{ k: "group" as const, title: "STAGED", list: staged, sec: true }] : []),
-                ...staged.map((f) => ({ k: "row" as const, f, sec: true })),
-                ...(staged.length > 0 && unstaged.length > 0 ? [{ k: "group" as const, title: "UNSTAGED", list: unstaged, sec: false }] : []),
-                ...unstaged.map((f) => ({ k: "row" as const, f, sec: false })),
-              ]} render={(it) => (it.k === "group" ? group(it.title, it.list, it.sec) : row(it.f, it.sec))} />
+                ...(staged.length > 0 ? [{ k: "group" as const, key: "staged", title: "STAGED", list: staged, sec: true }] : []),
+                ...lines(staged, true),
+                ...(staged.length > 0 && unstaged.length > 0 ? [{ k: "group" as const, key: "unstaged", title: "UNSTAGED", list: unstaged, sec: false }] : []),
+                ...lines(unstaged, false),
+              ]} render={(it) => (it.k === "group" ? group(it.title, it.list, it.sec)
+                : it.k === "folder" ? <FolderRow folder={it.folder} list={it.list} /> : row(it.r, it.sec, it.depth))} />
             </>)}
 
             {/* what origin has that this branch doesn't; the card moves it unless a commit comes first */}
@@ -931,7 +912,7 @@ export function GitPanel({ onInspect, project, branch, git, autoFetch, onGitChan
       </div>
 
       {ctx && (
-        <ContextMenu ctx={{ x: ctx.x, y: ctx.y, type: ctx.path ? "file" : "folder", id: ctx.path, label: ctx.path || "all changes" }}
+        <ContextMenu ctx={{ x: ctx.x, y: ctx.y, type: ctx.row ? "file" : "folder", id: ctx.row?.path ?? "", label: ctx.row?.path ?? "all changes" }}
           items={ctxItems(ctx)} onClose={() => setCtx(null)} />
       )}
       {baseAt && led && (

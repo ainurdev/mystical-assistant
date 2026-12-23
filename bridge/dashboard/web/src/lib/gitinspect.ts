@@ -29,8 +29,8 @@ export const sharedBy = (seq: number[]) =>
 
 export function parts(g: Checkout) {
   const items: { part: Part; short: string; label: string }[] = [];
-  if (g.dirty) items.push({ part: "files", short: g.shared ? plural(g.dirty, "shared edit") : `${g.dirty} uncommitted`,
-    label: `${plural(g.dirty, "file")} uncommitted` });
+  if (g.dirty) items.push({ part: "files", short: plural(g.dirty, g.shared ? "shared path" : "changed path"),
+    label: `${plural(g.dirty, "changed path")} uncommitted` });   // git's count: see lib/changedfiles changedCount
   if (g.local) {
     const where = g.upstream ? "to push" : "local";
     items.push({ part: "local", short: `${g.local} ${where}`,

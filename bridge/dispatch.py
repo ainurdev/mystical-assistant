@@ -234,6 +234,26 @@ def _ask_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
     edit(chat_id, msg_id, html, kb, html=True)
 
 
+def _recs_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
+    """Start or Dismiss under a Butler's recommended tasks (bridge/butler_recs.py). Only an allowed user,
+    in the chat the Butler is in; the message is redrawn either way, so an old button says how it stands."""
+    from bridge import butler_recs, experimental
+    parts = data.split(":")
+    s = store.get_session(parts[2]) if len(parts) == 4 else None
+    if (not s or parts[1] not in ("s", "a", "d") or s["chat_id"] != chat_id
+            or (cb.get("from") or {}).get("id") not in config.ALLOWED_CHAT_IDS):
+        answer_cb(cb["id"])
+        return
+    if not experimental.enabled():
+        answer_cb(cb["id"], "Butlers are experimental. Turn them on in the dashboard's Settings.")
+        return
+    why = butler_recs.tapped(s, parts[1], parts[3])
+    answer_cb(cb["id"], why[:190] or ("Dismissed." if parts[1] == "d" else "On the Butler's board."))
+    text, keys = butler_recs.phone(s, rid=parts[3], note=why)
+    if text:
+        edit(chat_id, msg_id, text, keys)
+
+
 def _spinoff_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
     """▶ Start all under a reply that offered spin-offs (bridge/spinoffs.py): every open row with a
     project starts on its guessed flow, and the button gives way to ⑂ How they're doing: the phone's
@@ -880,6 +900,10 @@ def handle_callback(cb: dict):
 
     elif data.startswith("ta:"):
         threading.Thread(target=_ask_callback,
+                         args=(cb, chat_id, msg_id, data), daemon=True).start()
+
+    elif data.startswith("br:"):
+        threading.Thread(target=_recs_callback,
                          args=(cb, chat_id, msg_id, data), daemon=True).start()
 
     elif data.startswith(("so:", "sos:", "sor:")):

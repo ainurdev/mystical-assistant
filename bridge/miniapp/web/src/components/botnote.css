@@ -1,0 +1,45 @@
+/* What the Butler did to an agent (BotNote): a line saying what and to whom, and under it the words,
+   in a note tinted by the kind of thing it was. A dashed note hasn't reached the agent. Same file in both apps. */
+.bn { --t: var(--txm); container-type: inline-size; margin: 14px 0 14px var(--rail, 0); display: flex; flex-direction: column; gap: 7px; min-width: 0; font-family: var(--ui-font, inherit); color: var(--tx); }
+.bn[data-tone="start"] { --t: var(--info); }
+.bn[data-tone="wake"] { --t: var(--purple); }
+.bn[data-tone="answer"] { --t: var(--acc); }
+.bn[data-tone="wait"] { --t: var(--txd); }
+.bn[data-tone="bad"] { --t: var(--err); }
+.bn-head { display: flex; align-items: center; gap: 4px 8px; min-width: 0; font-size: var(--t13, 14px); line-height: 1.4; }
+.bn-icon { flex: none; color: var(--t); }
+.bn-verb { flex: none; font-weight: 700; color: var(--t); }
+.bn-task { appearance: none; display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 3px 0; border: 0; background: none; font: inherit; color: var(--txb); text-align: left; }
+.bn-n { flex: none; font-family: var(--mono); font-size: var(--t12, 13px); color: var(--txd); }
+.bn-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+button.bn-task { cursor: pointer; }
+button.bn-task .bn-name { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 32%, transparent); text-underline-offset: 4px; }
+button.bn-task:hover .bn-name { text-decoration-color: currentColor; }
+.bn-why { flex: none; margin-left: auto; padding-left: 8px; font-size: var(--t12, 13px); color: var(--txd); font-variant-numeric: tabular-nums; }
+.bn-err { margin: 0 0 0 23px; font-size: var(--t13, 14px); color: var(--err); overflow-wrap: anywhere; }
+.bn-note { position: relative; margin-left: 23px; border-radius: 4px 14px 14px 14px; background: color-mix(in srgb, var(--t) 12%, var(--panel2)); color: var(--txh); font-size: var(--t135, 15px); line-height: 1.5; }
+.bn[data-tone="wait"] .bn-note, .bn[data-tone="bad"] .bn-note { background: none; border: 1px dashed color-mix(in srgb, var(--t) 45%, transparent); }
+.bn-line { display: block; padding: 10px 46px 10px 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bn-said { padding: 10px 46px 13px 15px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; animation: bn-in 160ms ease-out; }
+.bn-qa { margin: 0; }
+.bn-qa + .bn-qa { margin-top: 12px; }
+.bn-qa > span { display: block; font-size: var(--t12, 13px); color: var(--txd); }
+/* Shut, the whole note is the button. Open, only its corner: the words can be selected. */
+.bn-tog { appearance: none; position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; padding: 0 15px; border: 0; border-radius: inherit; background: none; color: var(--txd); cursor: pointer; }
+.bn-tog:hover { background: color-mix(in srgb, var(--t) 8%, transparent); color: var(--txb); }
+.bn-tog svg { transition: transform 160ms ease-out; }
+.bn-note[data-open] .bn-tog { inset: 0 0 auto auto; width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 14px; }
+.bn-note[data-open] .bn-tog svg { transform: rotate(90deg); }
+.bn-less { appearance: none; display: block; margin: 10px 0 0 -8px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: var(--t13, 14px); font-weight: 650; color: var(--txb); cursor: pointer; }
+.bn-less:hover { background: color-mix(in srgb, var(--t) 12%, transparent); }
+.bn button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 4px; }
+.bn .bn-tog:focus-visible { outline-offset: -2px; border-radius: inherit; }
+@keyframes bn-in { from { opacity: 0; } }
+/* A phone, or a narrow split pane. */
+@container (max-width: 520px) {
+  .bn-head { flex-wrap: wrap; }
+  .bn-task { flex: 1 1 0; min-height: 32px; align-items: center; }
+  .bn-why { flex-basis: 100%; margin-left: 23px; padding: 0; margin-top: -4px; }
+  .bn-note, .bn-err { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .bn-said { animation: none; } .bn-tog svg { transition: none; } }

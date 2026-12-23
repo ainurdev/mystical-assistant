@@ -138,7 +138,7 @@ const ctx = (p: Partial<FactsCtx> = {}): FactsCtx => ({ git: git({}), lastCheck:
 const text = (k: Parameters<typeof kindFacts>[0], c: FactsCtx) => kindFacts(k, c).map((f) => (f.lead ?? "") + f.text).join(" · ");
 console.assert(text("ship", ctx({ git: git({ ahead: 3 }) })) === "3 to push · 0 to pull", "ship push/pull");
 const dirty = kindFacts("ship", ctx({ git: git({ dirty: 2, ahead: 1 }) }));
-console.assert(same(dirty[0], { text: "2 uncommitted", tone: "warn" }), "ship dirty first");
+console.assert(same(dirty[0], { text: "2 changed paths uncommitted", tone: "warn" }), "ship dirty first");
 console.assert(text("ship", ctx({ git: git({ upstream: "", unpublished: 4 }) })) === "4 unpublished", "no upstream");
 console.assert(text("ship", ctx()) === "in sync", "in sync");
 const bad: LastCheck = { ok: false, line: "1 failed", at: null };
@@ -153,7 +153,7 @@ console.assert(same(kindFacts("ask", ctx()), [{ text: "read-only, changes nothin
 console.assert(same(kindFacts("ask", ctx({ askPerm: "acceptEdits", mapBuiltAt: Date.now() / 1000 })).map((f) => f.text), ["map built just now"]), "ask: no read-only claim once its mode edits");
 console.assert(same(kindFacts("ask", ctx({ askPerm: "acceptEdits" })), []), "ask: editing mode, no map, no facts");
 console.assert(text("build", ctx()) === "working tree clean", "build: the steps lead (lib/flowsteps), the tree follows");
-console.assert(text("build", ctx({ git: git({ dirty: 2 }) })) === "2 uncommitted", "build: dirty tree");
+console.assert(text("build", ctx({ git: git({ dirty: 2 }) })) === "2 changed paths uncommitted", "build: dirty tree");
 console.assert(text("build", ctx({ git: null })) === "", "build: git unknown, no tree fact");
 console.assert(text("build", ctx({ git: git({ is_repo: false }) })) === "", "build: not a repo, no tree fact");
 const mapped = text("ask", ctx({ mapBuiltAt: Date.now() / 1000 - 7300 }));

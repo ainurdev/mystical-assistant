@@ -14,6 +14,15 @@
  *
  *  Pure, for the panel and its check. */
 
+/** A row of GET /local/chats-search. `turn`, `kind` and `seq` say which message it is
+ *  (seq null: the turn's prompt); a bridge from before them leaves all three out. */
+export type SaidHit = { session_id: string; title: string; project: string; at: number; snippet: string;
+  turn?: string; kind?: "prompt" | "text" | "result" | "steer"; seq?: number | null };
+
+/** What picking a hit asks the chat to show, or null when the bridge didn't say where it is. */
+export const hitTarget = (h: SaidHit, q: string): { turn: string; seq: number | null; q: string } | null =>
+  h.turn ? { turn: h.turn, seq: h.seq ?? null, q } : null;
+
 export const TRANSCRIPT_MIN = 3;
 export const TRANSCRIPT_DEBOUNCE_MS = 250;
 

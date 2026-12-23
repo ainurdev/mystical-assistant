@@ -1778,6 +1778,10 @@ a.bt-pr { color: var(--acc); text-decoration: none; }
 .bt-acts .dg-btn, .bt-acts .dg-send { min-height: 36px; padding: 4px 10px; }
 .dg-btn.bt-danger { color: var(--err); }
 .bt-danger:not(:disabled):hover { border-color: var(--err); }
+.bt-design { margin: 0; padding: 0 10px 10px 35px; }
+.bt-design > svg { display: inline; vertical-align: -2px; }
+.bt-design > .dg-btn:first-child { color: var(--acc); }
+.bt-design .bt-design-one { flex: 1 0 100%; justify-content: flex-start; text-align: left; overflow-wrap: anywhere; }
 .bt-tell { display: flex; flex-direction: column; gap: 6px; }
 .bt-tell textarea { width: 100%; padding: 8px; resize: vertical; font: inherit; font-size: 13px; color: var(--txb); border: 1px solid var(--border-bright, var(--border)); background: var(--panel3, transparent); }
 .bt-tell textarea:focus { outline: 1px solid var(--acc); outline-offset: 0; }

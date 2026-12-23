@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from "react-dom";
 import { AppWindow, ArrowLeft, ArrowRight, Columns2, Trash2, Maximize2, RotateCw, Eraser, MessageSquare, Monitor, MousePointer2, Pencil, Smartphone, SlidersHorizontal, SquareArrowOutUpRight, Tablet, X } from "lucide-react";
 import { openItemTab } from "../lib/itemtabs";
+import { openSession } from "../lib/devicerun";
 import {
   ASPECTS, SCRIPT, commentsMessage, critiqueMessage, frameDoc, remixMessage,
   type CriticProblem, type DesignBoard, type DesignComment,
 } from "../lib/designframe";
+import { machineName } from "../lib/agents";
+import { boardMachine } from "../lib/machine";
 import { designCall, uploadImage, useRefSession } from "../lib/readapi";
 import { useQuery } from "@tanstack/react-query";
 import { main, reread, type DesignCritique, type DesignRead } from "../lib/queries";
@@ -97,7 +100,11 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
   const [bst, setBst] = useState<BrowserState | null>(null);
   const [legacy, setLegacy] = useState(false);
   const [sure, setSure] = useState(false);
-  const useBrowser = !!live && !legacy && !!session;
+  // On another machine (lib/machine): its files come through the node proxy, but an address there is that
+  // machine's own (its localhost isn't ours), so it never opens in a browser here.
+  const node = boardMachine(session, boardId);
+  const far = node ? machineName(node) : "";
+  const useBrowser = !!live && !legacy && !!session && !far;
   const barFocused = useRef(false);
 
   const tell = useCallback((text: string) => {
@@ -140,10 +147,10 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
 
   const doc = useMemo(() => (html === null ? "" : frameDoc(html)), [html]);
   useEffect(() => {
-    if (!live || !local || !session || !legacy) { setSrc(""); if (live) setBar((b) => b || live); return; }
+    if (!live || !local || !session || !legacy || far) { setSrc(""); if (live) setBar((b) => b || live); return; }
     setBar(live);
     call<{ src: string }>("design-live", { page, script: SCRIPT }).then((r) => setSrc(r.src), (e) => setError(e instanceof Error ? e.message : "Couldn't open it."));
-  }, [live, page, local, session, call, legacy]);
+  }, [live, page, local, session, call, legacy, far]);
   const go = (typed: string) => {
     if (!typed.trim()) return;
     call<{ board: string; page: string }>("design-url", { url: typed, board: boardId, name: live && page ? page : undefined })
@@ -370,7 +377,13 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
           // The board beside the chat with nothing else on screen (App's design view): the side
           // panels step aside. This tab closes; that view's Tab button brings it back as one.
           <button type="button" className="dg-btn" title="Focus: the board beside the chat, the side panels out of the way"
-            aria-label="Focus" onClick={() => { window.dispatchEvent(new CustomEvent("mystical:design", { detail: { board: boardId } })); onClose(); }}>
+            aria-label="Focus" onClick={() => {
+              // That view is the open chat's, so a board opened from a Butler's row goes to its own
+              // chat first (its comments, and its way back to the Butler), once that one is on screen.
+              onClose();
+              if (session) openSession(session);
+              window.setTimeout(() => window.dispatchEvent(new CustomEvent("mystical:design", { detail: { board: boardId } })), 80);
+            }}>
             <Maximize2 size={14} aria-hidden /><span>Focus</span>
           </button>
         ) : null}
@@ -386,14 +399,14 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
             {(meta?.pages ?? []).map((p) => <option key={p.name} value={p.name}>{p.name}{p.direction ? ` · ${p.direction}` : ""}</option>)}
           </select>
         </label>
-        <form className="dg-url" onSubmit={(e) => { e.preventDefault(); go(bar); }}>
+        {far ? <span className="dg-live" title={`This design is on ${far}. Your comments go to its chat there.`}>On {far}</span> : <form className="dg-url" onSubmit={(e) => { e.preventDefault(); go(bar); }}>
           <input value={bar} placeholder="Open an address: localhost:5173" aria-label="Address" spellCheck={false} onChange={(e) => setBar(e.target.value)}
             onFocus={() => { barFocused.current = true; }} onBlur={() => { barFocused.current = false; }} />
           {useBrowser ? <button type="button" className="dg-btn" title="Back" aria-label="Back" onClick={() => liveRef.current?.back()}><ArrowLeft size={14} aria-hidden /></button> : null}
           {useBrowser ? <button type="button" className="dg-btn" title="Forward" aria-label="Forward" onClick={() => liveRef.current?.forward()}><ArrowRight size={14} aria-hidden /></button> : null}
           {live ? <button type="button" className="dg-btn" title="Reload" aria-label="Reload" onClick={() => (useBrowser ? liveRef.current?.reload() : setReload((n) => n + 1))}><RotateCw size={14} aria-hidden /></button> : null}
           {live ? <button type="button" className="dg-btn" title="Open in the Mystical browser: a real window, for a site whose sign-in or security won't load here" aria-label="Open in Mystical browser" onClick={inBrowser}><AppWindow size={14} aria-hidden /></button> : null}
-        </form>
+        </form>}
         {useBrowser && bst ? (
           <div className="dg-group" role="radiogroup" aria-label="Browser">
             {(["stream", "native"] as const).map((m) => (
@@ -447,12 +460,13 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
       </header>
       <div className="dg-main">
         <div className="dg-stage" ref={stage}>
-          {error ? <div className="dg-note">{error}{live ? <> {browserBtn}</> : null}</div> : null}
+          {error ? <div className="dg-note">{error}{live && !far ? <> {browserBtn}</> : null}</div> : null}
           {missing ? <div className="dg-note">This page's file is gone.</div> : null}
-          {live && !local && !useBrowser ? <div className="dg-note">A page at an address opens on the computer running Mystical, not here.</div> : null}
+          {live && far ? <div className="dg-note">This page is at an address on {far} ({live}), so it only opens there. Open this design in Mystical on {far}.</div> : null}
+          {live && !local && !useBrowser && !far ? <div className="dg-note">A page at an address opens on the computer running Mystical, not here.</div> : null}
           {silent ? <div className="dg-note">The page stopped answering, so the tools can't reach it. It may have navigated away (a sign-in often does): switch pages to reload it, or {browserBtn}</div> : null}
           {!meta && !error ? <div className="dg-note">Opening…</div> : null}
-          <div className="dg-sheet" style={w ? { width: w } : undefined}>
+          <div className="dg-sheet" hidden={!!live && !!far} style={w ? { width: w } : undefined}>
             {useBrowser && live ? (
               <BrowserStage ref={liveRef} session={session!} url={live} script={SCRIPT}
                 onMessage={(m) => fromPage.current(m as Record<string, unknown> & { el?: Picked })}
@@ -477,7 +491,7 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
             ) : null}
           </div>
         </div>
-        {side ? (
+        {side && !(live && far) ? (
           <aside className="dg-side">
             <div className="dg-tabs" role="tablist">
               {tabs.map((t) => <button key={t.id} type="button" role="tab" aria-selected={side === t.id} onClick={() => setSide(t.id)}>{t.label}</button>)}
@@ -595,7 +609,7 @@ export function DesignPane({ board: boardId, onClose, onSend, chrome, inTab }: {
               ) : null}
             </div>
           </aside>
-        ) : <button type="button" className="dg-show" onClick={() => setSide("comments")}>Comments{open.length ? ` ${open.length}` : ""}</button>}
+        ) : live && far ? null : <button type="button" className="dg-show" onClick={() => setSide("comments")}>Comments{open.length ? ` ${open.length}` : ""}</button>}
       </div>
       {editing ? createPortal(<Editor key={editing.comment.id} editing={editing} onDone={finishEdit} onDrop={editing.fresh ? undefined : () => void dropComment(editing.comment.id)} />, document.body) : null}
     </section>
@@ -626,7 +640,7 @@ function Editor({ editing, onDone, onDrop }: { editing: Editing; onDone: (text: 
 
 /** A board opens as a tab of the files pane beside the chat (App openItem docks it there). With
  *  no chat to tie it to, the design view takes it, as before. */
-const openBoard = (session: string | null | undefined, board: string, title?: string) => {
+export const openBoard = (session: string | null | undefined, board: string, title?: string) => {
   if (session) openItemTab({ kind: "design", session, board }, title);
   else window.dispatchEvent(new CustomEvent("mystical:design", { detail: { board } }));
 };

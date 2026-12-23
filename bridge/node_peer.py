@@ -57,9 +57,10 @@ _RUN = [
         "GET",
         r"projects|state|run/[0-9a-f]{8,64}|attachment|profiles|acp/agents|sysinfo",
     ),
-    ("GET", r"butler(/(retro|updates))?"),
+    ("GET", r"butler(/(retro|updates|recs))?"),
     ("POST", r"run|run/[0-9a-f]{8,64}/(respond|interrupt|steer)|sessions|session/settings|git-level|chat-images/upload"
-     r"|butler/(elevate|step-down|respond|tell|task|add|clear|pin|read|retro/(start|stop|item|submit|dismiss))"),
+     r"|butler/(elevate|step-down|respond|tell|task|add|clear|pin|read|recs/(start|dismiss)"
+     r"|retro/(start|stop|item|submit|dismiss))"),
 ]
 _WORK = [
     (

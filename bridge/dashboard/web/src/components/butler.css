@@ -241,6 +241,30 @@
   .bb-line .bb-git { margin-right: 5px; padding-inline: 4px; }
 }
 
+/* Its design (DesignButton), before Git: your action, so in the action colour. */
+.bb-design { display: inline-flex; flex: none; gap: 1px; margin-right: 6px; }
+.bb-design .bb-git { color: var(--acc); }
+.bb-design .bb-git:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.bb-design .bb-git + .bb-git { border-top-left-radius: 0; border-bottom-left-radius: 0; padding-inline: 5px; gap: 2px; }
+.bb-design:last-child { margin-right: 10px; }
+.bb-design i { font-style: normal; }
+.bb-line > .bb-away:not(:last-child) { margin-right: 6px; }
+@container (max-width: 720px) {
+  .bb-design i { display: none; }
+  .bb-line:has(.bb-design, .bb-away) .bb-chip { display: none; }
+}
+/* No room for a title beside both: the design and Git take a line of their own under it. */
+@container (max-width: 520px) {
+  .bb-line:has(.bb-design, .bb-away) { flex-wrap: wrap; padding-bottom: 6px; }
+  .bb-line:has(.bb-design, .bb-away) .bb-row { flex: 1 0 100%; }
+  .bb-line .bb-design, .bb-line > .bb-away:not(:last-child), .bb-line > .bb-away { margin: 0 6px 0 38px; }
+  .bb-line .bb-design .bb-git { margin: 0; padding-inline: 7px; }
+  .bb-design i { display: inline; }
+}
+@media (pointer: coarse) {
+  .bb-line:has(.bb-design) .bb-git { min-height: 36px; }
+}
+
 .bb-extra { display: none; }
 @container (min-width: 800px) {
   .bb-extra { display: inline; }

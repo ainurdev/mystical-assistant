@@ -20,6 +20,7 @@ import { diffRows } from "../../lib/commitdiff";
 import { FileIcon } from "../../lib/fileicon";
 import { ago } from "../../lib/surfaces";
 import { openItemTab } from "../../lib/itemtabs";
+import { MovedPaths } from "./MovedPaths";
 import { Skeleton } from "../ui";
 
 const FOLD_AT = 8;
@@ -32,11 +33,14 @@ const MARK: Record<string, { word: string; color: string }> = {
 const full = (ts?: number) => (ts ? new Date(ts * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
 const copy = (text: string) => { try { void navigator.clipboard?.writeText(text); } catch { /* no clipboard here */ } };
 
-function FileDiff({ project, branch, sha, path }: { project: string; branch?: string; sha: string; path: string }) {
+function FileDiff({ project, branch, sha, path, old }: { project: string; branch?: string; sha: string; path: string; old?: string }) {
   const q = useQuery({ ...code.show({ project, branch, sha, path }), staleTime: Infinity });
   if (q.isPending) return <div className="ct-diff"><Skeleton className="h-4 w-2/3" /></div>;
   if (q.isError) return <div className="ct-diff ct-note">Couldn't read this diff: {q.error.message}</div>;
-  return <DiffText path={path} diff={q.data?.diff ?? ""} />;
+  const diff = q.data?.diff ?? "";
+  if (!old) return <DiffText path={path} diff={diff} />;
+  const edited = diffRows(diff).length > 0;
+  return <><MovedPaths from={old} to={path}>{!edited && "No edits"}</MovedPaths>{edited && <DiffText path={path} diff={diff} />}</>;
 }
 
 export function DiffText({ path, diff }: { path: string; diff: string }) {
@@ -143,7 +147,7 @@ export function CommitTab({ project, branch, sha }: { project: string; branch?: 
                     onClick={() => openItemTab({ kind: "file", project, branch, path: f.name })}><FileText size={13} /></button>
                 ) : null}
               </div>
-              {on ? <FileDiff project={project} branch={branch} sha={c.sha ?? sha} path={f.name} /> : null}
+              {on ? <FileDiff project={project} branch={branch} sha={c.sha ?? sha} path={f.name} old={f.old_path} /> : null}
             </section>
           );
         })}

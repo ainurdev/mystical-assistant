@@ -61,10 +61,10 @@ import uuid
 from contextlib import closing
 
 from bridge import config, store
+from bridge.butler_quiet import FOLLOW_SENT_BY, QUIET, follow_ids, strip
 
 DENIED = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 SENT_BY = "mystical:butler"                 # a task's first prompt, and what the Butler tells a child
-FOLLOW_SENT_BY = "mystical:butler-follow"   # the turn the Butler gets when a child stops or asks
 DEBOUNCE_S = 20.0
 STALL_S = 20 * 60
 MAX_RUNNING = 6          # children of one Butler working at once; the rest wait their turn, queued
@@ -76,7 +76,6 @@ PLAN_TTL = 15.0          # a node child's plan, read through the node's API, is 
 STATES = ("waiting", "queued", "running", "done", "failed", "cancelled")
 OPEN = ("waiting", "queued", "running")
 FLOWS = ("fix", "build", "design")
-QUIET = "[butler:quiet]"
 
 NOTE = """\
 You are this project's Butler. The user talks to you, and you run the work in other sessions. \
@@ -101,6 +100,13 @@ sends the authorized request. Never reactivate cancelled work without a new expl
 session with only the brief you write, so put everything it needs in it: the goal, what you \
 know, the files, what done means, and whether to commit, push or open a PR. Pick a paired \
 machine (node) only when the user asks or the work needs that machine.
+- Optional work you or a task found in this project that the user didn't ask for: butler_recommend, \
+never butler_start, work_list or spin_off. It leaves a card under your reply and starts nothing: only \
+the user's Start makes it a task on this board. Say what it is, why it matters and where it came from: \
+cite the task (from_task) and its public finding (from_source and an exact quote from butler_changes or \
+butler_history). Recommend only what is worth their time, and never again what they dismissed. If they \
+tell you in words to do one, use butler_start with its recommendation id and their message as source.
+- Work found for another project: spin_off, with the same why and origin. Never for this project.
 - More context for work underway: butler_tell, never a new task. A task waiting on its question card gets your \
 tell as that question's answer, so put every answer it asked for in one tell.
 - How things stand: prefer butler_status which=attention or since. Group by user outcome. \
@@ -602,8 +608,9 @@ def _project(butler: dict, hint: str) -> "tuple[str, str]":
     return butler.get("project") or "/", root
 
 
-def add(butler: dict, rows: list, by: str = "butler") -> list:
-    """File new tasks and start what can start. Returns the tasks, as rows."""
+def add(butler: dict, rows: list, by: str = "butler", claim=None) -> list:
+    """File new tasks and start what can start. Returns the tasks, as rows. `claim(c, made)` runs in the
+    transaction that files them: what it raises files none (butler_recs: one task per recommendation)."""
     from bridge import node_helpers
     if not is_butler(butler):
         raise Refused("This chat isn't a Butler.")
@@ -661,10 +668,16 @@ def add(butler: dict, rows: list, by: str = "butler") -> list:
             c.execute("INSERT INTO butler_tasks(id,butler,seq,title,brief,project,node,flow,after,state,session,note,"
                       "told,created,started,updated) VALUES(:id,:butler,:seq,:title,:brief,:project,:node,:flow,:after,"
                       ":state,:session,:note,:told,:created,:started,:updated)", t)
+        if claim:
+            claim(c, made)
         c.commit()
     print(f"[butler] {butler['id'][:8]}: {len(made)} task(s) filed by {by}", file=sys.stderr)
     pump(butler["id"])
-    return [task(t["id"]) or t for t in made]
+    from bridge import butler_activity
+    made = [task(t["id"]) or t for t in made]
+    for t in made:
+        butler_activity.filed(butler["id"], t)
+    return made
 
 
 def update(butler: dict, which: str, state: str, note: str = "") -> dict:
@@ -694,6 +707,9 @@ def update(butler: dict, which: str, state: str, note: str = "") -> dict:
             except Exception:  # noqa: BLE001
                 pass
     pump(butler["id"])
+    if state == "queued":
+        from bridge import butler_activity
+        butler_activity.filed(butler["id"], task(t["id"]), retry=bool(t.get("session")))
     _publish(butler["id"])
     return task(t["id"]) or t
 
@@ -746,7 +762,7 @@ def pump(butler_id: str) -> int:
 
 def _start(b: dict, t: dict) -> None:
     """The session, checkout and first turn for one task. One that can't start fails, with why."""
-    from bridge import flowbranch, node_helpers, node_run, profiles, runner
+    from bridge import butler_activity, flowbranch, node_helpers, node_run, profiles, runner
     _set(t["id"], state="running", started=time.time(), note="starting…")
     sid = ""
     try:
@@ -783,9 +799,12 @@ def _start(b: dict, t: dict) -> None:
             from bridge import paths
             paths.set_branch(sid, branch)
         _set(t["id"], note="")
+        butler_activity.started(b["id"], t, sid)
     except Exception as e:  # noqa: BLE001 — said on the task and to the Butler, never raised
         print(f"[butler] task {t['id']} didn't start: {e!r}", file=sys.stderr)
         _set(t["id"], state="failed", note=f"Didn't start: {e}"[:600])
+        butler_activity.note(b["id"], "failed", {**t, "session": sid}, t.get("brief"), what="start",
+                             error=butler_activity._clean(e)[:300])  # noqa: SLF001
         queue_follow(b["id"], t["id"], "didn't start")
 
 
@@ -836,13 +855,14 @@ def sync_levels(butler_sid: str) -> int:
 
 def tell(butler: dict, which: str, text: str) -> str:
     """Pass the user's words (or the Butler's) to a task: into its running turn, else as its next turn."""
-    from bridge import queue_manager, runner
+    from bridge import butler_activity, queue_manager, runner
     t = find(butler["id"], which)
     text = str(text or "").strip()
     if not text:
         raise Refused("The message is empty.")
     if t["state"] in ("waiting", "queued"):
         _set(t["id"], brief=(t.get("brief") or "") + f"\n\nMore from the Butler: {text}"[:20000])
+        butler_activity.note(butler["id"], "added", t, text)
         return f"Task #{t['seq']} hasn't started: added to its brief."
     sid = t.get("session")
     s = store.get_session(sid or "")
@@ -862,14 +882,19 @@ def tell(butler: dict, which: str, text: str) -> str:
                     "notes": words if i == 0 else f"see the answer to “{first}”"} for i, q in enumerate(qs)]
         if job.respond(card["request_id"], behavior="allow", answers=answers):
             _set(t["id"], note=f"The Butler answered its question: {text}"[:600])
+            butler_activity.note(butler["id"], "answered", t, text, by="butler")
             _publish(butler["id"])
             return f"Task #{t['seq']} was waiting on its question: your words went to it as the answer."
+    live = runner.live_job(sid) is not None    # an answered turn's child takes it too: that wakes it
     if runner.steer(sid, words):
+        butler_activity.note(butler["id"], "sent" if live else "resumed", t, text,
+                             was=None if live else t["state"] if t["state"] in ("done", "failed") else "stopped")
         return f"Told task #{t['seq']} in its running turn."
-    queue_manager.enqueue(sid, text=words, prompt=words, images=[], model=None, effort=None, permission_mode=None,
-                          width=None, sel=[], surface="carry-on", chat_id=s["chat_id"],
-                          project=s.get("cwd") or s.get("project") or "", sent_by=SENT_BY,
-                          sent_why=f"the Butler “{butler.get('title') or 'Butler'}” passed this on")
+    qid = queue_manager.enqueue(sid, text=words, prompt=words, images=[], model=None, effort=None, permission_mode=None,
+                                width=None, sel=[], surface="carry-on", chat_id=s["chat_id"],
+                                project=s.get("cwd") or s.get("project") or "", sent_by=SENT_BY,
+                                sent_why=f"the Butler “{butler.get('title') or 'Butler'}” passed this on")
+    butler_activity.held(butler["id"], t, qid, text)
     if t["state"] in ("done", "failed"):
         _set(t["id"], state="running", told=None)
     return f"Queued for task #{t['seq']}: it runs now, or as soon as its turn ends."
@@ -900,6 +925,8 @@ def answer(butler: dict, which: str, answers: list, request_id: str = "", source
         raise Refused("That card was answered already.")
     said = "; ".join(", ".join(a.get("labels") or []) or (a.get("notes") or "") for a in answers if isinstance(a, dict))
     _set(t["id"], note=f"The Butler answered its question from {source}: {said}"[:600])
+    from bridge import butler_activity
+    butler_activity.note(butler["id"], "answered", t, by="butler", qa=butler_activity.answers(p, answers))
     _publish(butler["id"])
     return f"Answered task #{t['seq']}'s question: {said}."
 
@@ -982,6 +1009,8 @@ def forward(butler_sid: "str | None", answers: "list | None", asked: "list | Non
         return None
     said = "; ".join(", ".join(a.get("labels") or []) or (a.get("notes") or "") for a in reply)
     _set(t["id"], note=f"Your answer in the Butler's chat went to its question: {said}"[:600])
+    from bridge import butler_activity
+    butler_activity.note(butler_sid, "answered", t, by="you", qa=butler_activity.answers(card, reply))
     _publish(butler_sid)
     print(f"[butler] {butler_sid[:8]}: passed your answer to task #{t['seq']}'s question")
     return f"task #{t['seq']}"
@@ -1165,10 +1194,15 @@ def _board_row(t: dict, status: dict, left: list) -> dict:
 
 def view(butler: dict) -> dict:
     """The board: every task with its progress, its cards and where its work is."""
-    from bridge import butler_continuity, butler_updates, runner
+    from bridge import butler_continuity, butler_designs, butler_updates, runner
     status = runner.bridge_status(butler["chat_id"])
     left = [FINISHED_READS]
     rows = [_board_row(t, status, left) for t in tasks(butler["id"])]
+    # Outside the kept rows: a finished task's new design shows at the next read.
+    designs = butler_designs.of_board(butler["id"])
+    for r in rows:
+        if r["id"] in designs:
+            r["designs"] = designs[r["id"]]
     counts = {k: 0 for k in _COUNT_KEYS}
     for r in rows:
         counts[r["live"]] = counts.get(r["live"], 0) + 1
@@ -1286,6 +1320,8 @@ def turn_ended(job, resumed: bool) -> None:
             if is_butler_id(sid):
                 pump(sid)
             return
+        from bridge import butler_activity
+        butler_activity.unreached(job, t)
         if t["state"] == "running" and not getattr(job, "interrupted", False):
             if resumed:
                 from bridge import limits
@@ -1311,20 +1347,53 @@ def asked(sid: "str | None", kind: str, body: str) -> None:
         print(f"[butler] asked: {e!r}", file=sys.stderr)
 
 
+def _checks_in(job) -> bool:
+    """Is this turn the Butler's own check-in, or the resume of one a restart, a limit or an
+    error cut? A resumed or re-followed job doesn't carry the sender; its turn rows do."""
+    sender = getattr(job, "sent_by", None)
+    if sender == FOLLOW_SENT_BY:
+        return True
+    if sender not in (None, "", "mystical:resume") or not getattr(job, "id", None):
+        return False
+    return job.id in follow_ids(reversed(store.recent_turns(job.store_session_id or "", 20)))
+
+
+def last_words(job) -> str:
+    """What a finished turn said last, for a ping or whoever waited on it: a check-in's words
+    without its quiet marker, else what it showed."""
+    said = job.result or (getattr(job, "texts", None) or [""])[-1] or ""
+    if (said.strip() and QUIET not in said) or not _checks_in(job):
+        return said
+    for e in [{"text": said}, *reversed(job.events)]:
+        if words := strip(e.get("text") if e.get("type", "text") == "text" else "").strip():
+            return words
+    if any(e.get("type") == "recommendations" for e in job.events):
+        return "It recommends work for you to decide on."
+    return next((str(e.get("title") or e.get("caption")) for e in reversed(job.events)
+                 if e.get("title") or e.get("caption")), "")
+
+
 def quiet_end(job) -> bool:
     """Suppress a duplicate completion ping only while a Butler owns the follow-up.
 
     Cards, reports, errors, direct user messages and the journal always survive.
     """
     sender = getattr(job, "sent_by", None)
-    if sender not in (SENT_BY, FOLLOW_SENT_BY) or job.status != "done":
+    if job.status != "done":
+        return False
+    follow = _checks_in(job)
+    if not follow and sender != SENT_BY:
         return False
     if any(e.get("type") in ("steer", "question", "permission", "report", "data", "figure", "design", "diff", "error")
            for e in job.events):
         return False
-    if sender == FOLLOW_SENT_BY:
-        return (job.result or "").strip() == QUIET and all(
-            (e.get("text") or "").strip() in ("", QUIET) for e in job.events if e.get("type") == "text")
+    if follow:
+        if any(e.get("type") in ("offer", "spinoffs", "recommendations", "secret_request", "browser") for e in job.events):
+            return False        # a card with a button: nothing it needs from you goes unsaid
+        # The marker comes as the text, the result or both: Codex leaves the result empty
+        # when a tool ran after its last words.
+        said = [job.result or "", *(e.get("text") or "" for e in job.events if e.get("type") == "text")]
+        return any(QUIET in t for t in said) and not any(strip(t).strip() for t in said)
     from bridge import butler_updates
     if any(butler_updates.important(e) for e in job.events):
         return False
@@ -1350,6 +1419,8 @@ def follow_prompt(rows: list) -> str:
             "Interrupt for a material risk, consequential discovery, missing verification, a decision only the "
             "user can make, a forwarded answer, or delivery of their requested outcome. Combine related updates. "
             "Explain impact, the recommended next step and tradeoff. Never repeat the board. "
+            "Offer worthwhile optional follow-up work in this project with butler_recommend, citing the task and its "
+            "finding: never start it yourself. "
             f"For routine progress only, end with exactly {QUIET} and no other prose. "
             "Always answer a user message that arrived during this turn.")
 
@@ -1460,14 +1531,22 @@ def tool(s: dict, name: str, a: dict) -> str:
              "butler_reopen": butler_archive.reopen}
     if name in extra:
         return json.dumps(extra[name](s, a), ensure_ascii=False)
+    if name == "butler_recommend":
+        from bridge import butler_recs, runner
+        return butler_recs.tool(s, runner.live_job(s["id"]), a)
     if name == "butler_start":
-        made = add(s, a.get("tasks") or [], by="butler")
+        from bridge import butler_recs
+        made = add(s, a.get("tasks") or [], by="butler", claim=butler_recs.assigned(s, a.get("tasks")))
         return "Filed: " + "; ".join(f"#{t['seq']} {t['title']} ({t['state']})" for t in made) + \
             ". Each runs in its own session; you hear when one stops or asks."
     if name == "butler_tell":
         return tell(s, str(a.get("task") or ""), str(a.get("text") or ""))
     if name == "butler_status":
-        return status_text(s, str(a.get("which") or ""), a.get("since"))
+        text = status_text(s, str(a.get("which") or ""), a.get("since"))
+        if not a.get("which") and a.get("since") is None:
+            from bridge import butler_recs
+            text += butler_recs.status_line(s["id"])
+        return text
     if name == "butler_inspect":
         from bridge import butler_updates
         return json.dumps(butler_updates.inspect(s, a), ensure_ascii=False)
@@ -1545,7 +1624,8 @@ def _forward(s: dict, method: str, sub: str, body: "dict | None" = None, timeout
         return {"error": f"The Butler's machine doesn't answer: {e}", "offline": True}, 503
     if not isinstance(got, dict):
         return {"error": "The Butler's machine gave no board."}, 502
-    return got, 200
+    from bridge import butler_designs
+    return butler_designs.mark_away(got, node), 200
 
 
 def _node_name(node: str) -> str:
@@ -1603,7 +1683,7 @@ def get(s: "dict | None") -> "tuple[dict, int]":
 
 
 def post(path: str, body: dict, s: "dict | None") -> "tuple[dict, int]":
-    """POST butler/<what>: elevate, step-down, respond, tell, task, add, pin, dismiss, clear. A pin and
+    """POST butler/<what>: elevate, step-down, respond, tell, task, add, pin, dismiss, clear, recs/*. A pin and
     a dismissal are kept here even for a Butler on another machine (see NAME_MAX); the rest goes to
     that machine."""
     if not s:
@@ -1668,6 +1748,9 @@ def post(path: str, body: dict, s: "dict | None") -> "tuple[dict, int]":
         if what == "read" and is_butler(s):
             from bridge import butler_updates
             return butler_updates.read(s, body.get("ids")), 200
+        if what.startswith("recs/"):
+            from bridge import butler_recs
+            return butler_recs.post(what.split("/", 1)[1], body, s)
         if what.startswith("retro/"):
             from bridge import retro
             if not is_butler(s):

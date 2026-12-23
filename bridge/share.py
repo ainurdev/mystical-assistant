@@ -26,7 +26,7 @@ tunnel, or setting DASH_HOST — not something creating a share does for you.
 import html
 import time
 
-from bridge import store
+from bridge import butler_quiet, store
 
 _MAX_OUTPUT = 4000        # chars of tool output kept per block
 _MAX_EVENTS = 4000        # events rendered before the page truncates
@@ -98,7 +98,13 @@ def render(token: str) -> "str | None":
     t = store.transcript(share["session_id"])
     turns = t.get("turns") or []
     by_turn: dict = {}
+    quiet = butler_quiet.follow_ids(turns)
     for ev in (t.get("events") or [])[:_MAX_EVENTS]:
+        key = ev.get("type")
+        if key in ("text", "result") and ev.get("turn_id") in quiet and butler_quiet.QUIET in (ev.get(key) or ""):
+            ev = {**ev, key: butler_quiet.strip(ev[key])}
+            if not ev[key]:
+                continue
         by_turn.setdefault(ev.get("turn_id"), []).append(ev)
 
     title = session.get("title") or "Untitled session"

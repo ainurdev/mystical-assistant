@@ -4,6 +4,7 @@ export interface ButlerUpdates {
   before?: number;
 }
 
+import type { RecCards } from "./recs.ts";
 import type { DataEv } from "./dataview";
 import type { GitLevel, GitLevelState } from "./gitlevel";
 import type { ButlerBoard } from "./butler";
@@ -417,6 +418,7 @@ export type RunEvent =
   // a helper started (channel.start); a writer's copy merged, conflicted, went back
   // out or was thrown away (channel.merge & co).
   | { type: "switch"; from: string; to: string; turns: number; whole: boolean }
+  | import("./butleract").BotAct
   | { type: "delegation"; session_id: string; name: string; brief: string; agent: string;
       profile?: string | null; write?: boolean }
   | { type: "merge"; name: string; state: string; session_id?: string }
@@ -436,13 +438,17 @@ export type RunEvent =
   | { type: "offer"; kind: string; title: string; detail: string; rounds: number; prompt: string }
   // spin_off: work for other chats, a bar under the answer here (SpinOffBar), the full card on the dashboard.
   | { type: "spinoffs"; card: string }
+  // butler_recommend: a Butler's recommended tasks (RecsCard).
+  | { type: "recommendations"; card: string }
   | { type: "checks"; command: string; ok: boolean; code: number; ms: number;
       passed: number | null; failed: number | null; skipped: number | null;
       new: string[]; known: string[]; log: string; tail: string }
   | { type: "report"; path: string; title: string; summary?: string; bytes?: number }
   | { type: "secret_request"; request_id: string; name: string; why: string }
   | { type: "secret_answered"; request_id: string; given: boolean }
-  | { type: "rule"; rule: string; decision: string; tool?: string; why?: string };
+  | { type: "rule"; rule: string; decision: string; tool?: string; why?: string }
+  // Never sent: where a Butler's quiet marker was (lib/butler hideQuiet).
+  | { type: "quiet" };
 
 export type ModelId = string; // full model id from the Models API, or a short CLI alias
 export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
@@ -954,6 +960,12 @@ export const api = {
     request<ButlerUpdates>(`/api/butler/updates?${new URLSearchParams({ session, mode, query, before: String(before) })}`),
   butlerRead: (session_id: string, ids: number[]) =>
     request<{ ok: boolean }>("/api/butler/read", { method: "POST", body: { session_id, ids } }),
+  // A Butler's recommended tasks (bridge/butler_recs.py; components/RecsCard).
+  recs: (session: string) => request<RecCards>(`/api/butler/recs?session=${encodeURIComponent(session)}`),
+  recsStart: (session_id: string, ids: string[]) =>
+    request<RecCards>("/api/butler/recs/start", { method: "POST", body: { session_id, ids } }),
+  recsDismiss: (session_id: string, id: string, on: boolean) =>
+    request<RecCards>("/api/butler/recs/dismiss", { method: "POST", body: { session_id, id, on } }),
   butlerClear: (session_id: string) => request<ButlerBoard>("/api/butler/clear", { method: "POST", body: { session_id } }),
   // A Retrospective (bridge/retro.py; components/RetroSheet): one draft, shared with the dashboard.
   retro: (session: string) => request<RetroView>(`/api/butler/retro?session=${encodeURIComponent(session)}`),

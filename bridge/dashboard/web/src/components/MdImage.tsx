@@ -43,6 +43,7 @@ export function MdImage({ src, alt = "", title, "data-addr": raw }: Props) {
   const box = useRef<HTMLSpanElement>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [shown, setShown] = useState<Shown[] | null>(null);
+  const [at, setAt] = useState<number>();
 
   const address = raw ?? decodeSrc(typeof src === "string" ? src : "");
   const md = embedMarkdown(alt, address, title);
@@ -79,6 +80,9 @@ export function MdImage({ src, alt = "", title, "data-addr": raw }: Props) {
     const root = box.current?.closest(".dturn") ?? box.current?.closest(".md");
     const all = Array.from(root?.querySelectorAll<HTMLImageElement>("img[data-md-img]") ?? []);
     setShown(all.map((i) => ({ src: i.getAttribute("src") ?? "", name: i.dataset.name })));
+    // By place: the same picture can be written twice.
+    const me = all.findIndex((i) => box.current?.contains(i));
+    setAt(me < 0 ? undefined : me);
     setZoom(url);
   };
   return (
@@ -86,7 +90,7 @@ export function MdImage({ src, alt = "", title, "data-addr": raw }: Props) {
     // bubble here through React too.
     <span ref={box} className="md-img" data-md={md} onClick={(e) => e.stopPropagation()}>
       <ZoomButton onOpen={open}>{img}</ZoomButton>
-      {zoom && <ImageLightbox src={url} all={shown ?? [{ src: url }]} onClose={() => setZoom(null)} />}
+      {zoom && <ImageLightbox src={url} all={shown ?? [{ src: url }]} at={at} onClose={() => setZoom(null)} />}
     </span>
   );
 }

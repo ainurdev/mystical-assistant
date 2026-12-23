@@ -107,6 +107,7 @@ class PreviewQueue:
         # idle_job_fn(sid) -> job id | None: the session's turn that answered while
         # its child lives on (runner.answered_job), which takes the next prompt.
         self._idle_job_fn = idle_job_fn
+        self._entering: "str | None" = None    # the item enqueue() is adding: sent now, it never waited
         self._path = persist_path
         self._lock = threading.RLock()
         self._q: dict = {}                     # sid -> {"items": [...], "paused": bool, "rev": int}
@@ -174,6 +175,14 @@ class PreviewQueue:
         nxt.status = "running"
         nxt.job_id = job_id
         nxt.started = time.time()
+        self._went(nxt)
+
+    def _went(self, it: QueueItem) -> None:
+        """A Butler's message left the queue: its card in the Butler's chat says so
+        (bridge/butler_activity.py), and whether it had to wait here first."""
+        if it.sent_by == _FROM_BUTLER:
+            from bridge import butler_activity
+            butler_activity.went(it, it.id == self._entering)
 
     def _steer_item(self, sid: str, it: QueueItem) -> bool:
         """steer_fn for a queued item, naming its sender when you didn't type it."""
@@ -199,6 +208,7 @@ class PreviewQueue:
         except Exception:  # noqa: BLE001 — it stays queued, as for a busy session
             return
         nxt.status, nxt.job_id, nxt.started = "running", jid, time.time()
+        self._went(nxt)
 
     # --- public API --------------------------------------------------------
 
@@ -226,7 +236,9 @@ class PreviewQueue:
                     took = False
                 if took:
                     item.status, item.result, item.started = "done", "folded into the running turn", time.time()
+            self._entering = item.id
             self._advance(sid, b)
+            self._entering = None
             self._touch(sid, b)
             return item.id
 
@@ -376,6 +388,7 @@ class PreviewQueue:
                 return False, "batch"
             if self._steer_fn is not None and self._steer_item(sid, it):
                 b["items"].remove(it)
+                self._went(it)
                 self._touch(sid, b)
                 return True, "steered"
             if b["paused"]:
@@ -390,6 +403,7 @@ class PreviewQueue:
             job_id = self._run_fn(it)
             if job_id:
                 it.status, it.job_id, it.started = "running", job_id, time.time()
+                self._went(it)
             self._touch(sid, b)
             return (True, "started") if job_id else (False, "busy")
 
@@ -564,6 +578,7 @@ def _default_interrupt(job_id: str) -> None:
             pass
 
 
+_FROM_BUTLER = "mystical:butler"          # bridge/butler.SENT_BY: a message to one of its tasks
 _FOLLOW_LAST = "mystical:butler-follow"   # bridge/butler.FOLLOW_SENT_BY, spelled here: no import at load
 
 

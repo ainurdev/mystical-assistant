@@ -1,3 +1,4 @@
+import { changedCount } from "../../lib/changedfiles";
 import {
   Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type ReactNode,
@@ -1159,7 +1160,7 @@ function UpdatePanel({ onFeed }: { onFeed: Feed }) {
       </Row>
       {info && info.dirty > 0 && (
         <Row label="WORKING TREE">
-          <span style={{ fontSize: "var(--t105)", color: "var(--warn)" }}>{info.dirty} UNCOMMITTED</span>
+          <span style={{ fontSize: "var(--t105)", color: "var(--warn)" }}>{changedCount(info).text.toUpperCase()} UNCOMMITTED</span>
         </Row>
       )}
       <Row

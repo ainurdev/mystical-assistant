@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Search, Sparkle, X } from "lucide-react";
 import type { GitFile } from "../../api";
+import { statusRows, type ChangeRow } from "../../lib/changedfiles";
+import { ChangedFiles, MovedCount, ViewToggle } from "./ChangedFiles";
 import { FileIcon } from "../../lib/fileicon";
 import type { Symbol } from "../../lib/symbols";
 import type { Hit } from "../../lib/trace";
@@ -144,7 +146,9 @@ export function RefsView({ title, word, busy, groups, defs, here, onOpen, onAsk,
   );
 }
 
-export function ChangesView({ branch, files, loading, edited, open, onOpen, chunk, onPrev, onNext, onCommit, onReview }: {
+export function ChangesView({ list, branch, files, loading, edited, open, onOpen, chunk, onPrev, onNext, onCommit, onReview }: {
+  /** Names the tree these are in, for its shut folders (lib/filesview). */
+  list: string;
   branch: string; files: GitFile[]; loading: boolean;
   /** This session's writes, relative to the tree (lib/sessionedits) — ✦. */
   edited?: Set<string>;
@@ -153,37 +157,36 @@ export function ChangesView({ branch, files, loading, edited, open, onOpen, chun
   chunk: { i: number; n: number } | null; onPrev: () => void; onNext: () => void;
   onCommit?: () => void; onReview?: () => void;
 }) {
-  const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
-  const ST = (s: string) => (s === "A" || s === "?" ? "var(--ok)" : s === "D" ? "var(--err)" : "var(--warn)");
+  const rows = useMemo(() => statusRows(files), [files]);
+  const add = rows.reduce((n, r) => n + r.add, 0), del = rows.reduce((n, r) => n + r.del, 0);
+  const pick = useRef(onOpen);
+  pick.current = onOpen;
+  // Kept between renders: the editor draws this view again on every move of the cursor.
+  // A file edited or open at its old path is this row too, once it has moved.
+  const drawn = useMemo(() => {
+    const at = (r: ChangeRow, has: (p: string) => boolean) => has(r.path) || (!!r.old && has(r.old));
+    return <ChangedFiles rows={rows} list={list} onOpen={(p) => pick.current(p)} current={(r) => at(r, (p) => p === open)}
+      mark={(r) => (edited && at(r, (p) => edited.has(p))
+        ? <span title="edited this session" style={{ display: "flex", color: "var(--acc)", flex: "none" }}><Sparkle size={10} strokeWidth={2} /></span> : null)} />;
+  }, [rows, list, open, edited]);
   const btn: React.CSSProperties = { flex: 1, appearance: "none", cursor: "pointer", height: 28, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontFamily: "inherit", fontSize: "var(--t9)", letterSpacing: 1 };
   return (
     <>
       <Head label="Changes">
-        {files.length > 0 && <span style={{ fontFamily: MONO, fontSize: "var(--t9)", color: "var(--txl)", whiteSpace: "nowrap" }}>
-          {files.length} file{files.length === 1 ? "" : "s"} · <span style={{ color: "var(--ok)" }}>+{add}</span> <span style={{ color: "var(--err)" }}>−{del}</span></span>}
+        {rows.length > 0 && <span style={{ fontFamily: MONO, fontSize: "var(--t9)", color: "var(--txl)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+          {rows.length} file{rows.length === 1 ? "" : "s"} · <span style={{ color: "var(--ok)" }}>+{add}</span> <span style={{ color: "var(--err)" }}>−{del}</span></span>}
+        <ViewToggle />
       </Head>
       <div style={{ padding: "0 12px 8px", fontFamily: MONO, fontSize: "var(--t9)", color: "var(--txl)", display: "flex", alignItems: "center", gap: 6, flex: "none" }}>
         <span style={{ whiteSpace: "nowrap", flex: "none" }}>uncommitted on</span>
         <span style={{ color: "var(--purple)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>⎇ {branch || "—"}</span>
         <span style={{ flex: 1 }} />
+        <span style={{ whiteSpace: "nowrap", flex: "none" }}><MovedCount rows={rows} /></span>
         {edited && edited.size > 0 && <><Sparkle size={9} strokeWidth={2} style={{ color: "var(--acc)", flex: "none" }} /><span style={{ whiteSpace: "nowrap" }}>this session</span></>}
       </div>
-      <div className="mscroll" style={{ flex: "0 1 auto", minHeight: 0, overflowY: "auto", borderTop: line(8), paddingTop: 4 }}>
-        {!files.length && <div style={{ fontSize: "var(--t105)", color: "var(--txl)", padding: "8px 12px", fontFamily: MONO }}>{loading ? "…" : "Working tree clean."}</div>}
-        {files.map((f) => {
-          const on = f.path === open, name = f.path.split("/").pop() ?? f.path;
-          return (
-            <button key={f.path} className="trow" onClick={() => onOpen(f.path)} title={f.path}
-              style={{ width: "100%", appearance: "none", border: 0, borderLeft: `2px solid ${on ? "var(--acc)" : "transparent"}`, background: on ? tint(9) : undefined, cursor: "pointer", fontFamily: MONO, textAlign: "left", display: "flex", alignItems: "center", gap: 7, height: 26, padding: "0 10px" }}>
-              <FileIcon name={name} size={14} />
-              <span style={{ fontSize: "var(--t105)", color: on ? "var(--txb)" : "var(--txh)", whiteSpace: "nowrap" }}>{name}</span>
-              <span style={{ fontSize: "var(--t9)", color: "var(--txl)", flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", direction: "rtl", textAlign: "left" }}>{f.path.split("/").slice(0, -1).join("/")}</span>
-              {edited?.has(f.path) && <span title="edited this session" style={{ display: "flex", color: "var(--acc)", flex: "none" }}><Sparkle size={10} strokeWidth={2} /></span>}
-              <span style={{ fontSize: "var(--t9)", display: "flex", gap: 4, flex: "none" }}><span style={{ color: "var(--ok)" }}>+{f.add}</span>{f.del > 0 && <span style={{ color: "var(--err)" }}>−{f.del}</span>}</span>
-              <span style={{ fontSize: "var(--t95)", fontWeight: 700, width: 10, textAlign: "center", flex: "none", color: ST(f.status) }}>{f.status === "?" ? "U" : f.status}</span>
-            </button>
-          );
-        })}
+      <div className="mscroll cf-side" style={{ flex: "0 1 auto", minHeight: 0, overflowY: "auto", borderTop: line(8), paddingTop: 4 }}>
+        {!rows.length && <div style={{ fontSize: "var(--t105)", color: "var(--txl)", padding: "8px 12px", fontFamily: MONO }}>{loading ? "…" : "Working tree clean."}</div>}
+        {drawn}
       </div>
       {chunk && chunk.n > 0 && (
         <div style={{ flex: "none", margin: "10px 10px 0", padding: "5px 8px", border: line(14), fontFamily: MONO, fontSize: "var(--t95)", color: "var(--txm)", display: "flex", alignItems: "center", gap: 8 }}>

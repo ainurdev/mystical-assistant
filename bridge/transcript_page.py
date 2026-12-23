@@ -13,6 +13,8 @@ first_line() is the one line of an answer that outline shows, and so do the
 bell's done line and Rivendell's pings. Stdlib only."""
 import re
 
+from bridge import butler_quiet
+
 
 def tail_slice(data: dict, tail: int, before: int | None = None) -> dict:
     """Adds has_older / oldest_seq / tail_from; slices only `events`.
@@ -20,10 +22,18 @@ def tail_slice(data: dict, tail: int, before: int | None = None) -> dict:
     tail:   keep the last N turns that have events (a prompt-only turn costs
             nothing to ship, so it doesn't spend the budget).
     before: consider only events with seq < before — the "load older" page.
+
+    A Butler's card can join a turn long after it, with a seq from after the turns that
+    followed (bridge/butler_activity.py), so it goes with its turn, whatever its seq.
     """
     events = data.get("events") or []
-    considered = [e for e in events if before is None or e["seq"] < before]
     order = {t["id"]: i for i, t in enumerate(data.get("turns") or [])}
+    cards = [e for e in events if e.get("type") == "butler_activity"]
+    if cards:
+        events = [e for e in events if e.get("type") != "butler_activity"]
+        shown = min((order.get(e["turn_id"], -1) for e in events if before is not None and e["seq"] >= before),
+                    default=len(order))
+    considered = [e for e in events if before is None or e["seq"] < before]
     bearing: list = []                     # turn ids with events, transcript order
     seen: set = set()
     for e in considered:
@@ -35,11 +45,16 @@ def tail_slice(data: dict, tail: int, before: int | None = None) -> dict:
     keep = set(bearing[-tail:]) if tail > 0 else set()
     kept = [e for e in considered if e.get("turn_id") in keep]
     has_older = len(kept) < len(considered)
+    first = kept[0] if kept else None
+    if cards:
+        oldest = min((order.get(tid, -1) for tid in keep), default=-1) if has_older else -1
+        mine = [e for e in cards if oldest <= order.get(e["turn_id"], -1) < shown]
+        kept = sorted([*kept, *mine], key=lambda e: e["seq"])
     out = dict(data)
     out["events"] = kept
     out["has_older"] = has_older
-    out["oldest_seq"] = kept[0]["seq"] if kept else None
-    out["tail_from"] = kept[0]["turn_id"] if (kept and has_older) else None
+    out["oldest_seq"] = first["seq"] if first else None
+    out["tail_from"] = first["turn_id"] if (first and has_older) else None
     return out
 
 
@@ -91,6 +106,7 @@ def summarize(data: dict) -> dict:
     turns = [dict(t) for t in data.get("turns") or []]
     sums = {t["id"]: {"answer": "", "tools": 0, "marks": [], "ended": None} for t in turns}
     index: dict = {}                    # turn id -> events of it seen so far
+    quiet = butler_quiet.follow_ids({"sent_by": None, "prompt": "", **t} for t in turns)
     asks: dict = {}                     # request id -> its question mark
     prose: dict = {}                    # turn id -> first line of its last text
     for e in data.get("events") or []:
@@ -103,12 +119,13 @@ def summarize(data: dict) -> dict:
             continue                    # the question card draws it; RunStream drops the row
         i = index.get(tid, 0)
         index[tid] = i + 1
-        if e.get("at") is not None:
+        if e.get("at") is not None and kind != "butler_activity":    # one can join a turn that is over
             s["ended"] = e["at"]
         if kind == "tool":
             s["tools"] += 1
         elif kind in ("result", "text"):
-            line = first_line(str(e.get(kind) or ""))
+            said = str(e.get(kind) or "")
+            line = first_line(butler_quiet.strip(said) if tid in quiet else said)
             if line and kind == "result":
                 s["answer"] = line[:ANSWER_MAX]
             elif line:

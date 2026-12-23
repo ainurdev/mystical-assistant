@@ -351,6 +351,10 @@ button.zrow.ma-checks { appearance: none; width: 100%; border: 0; background: no
 /* a row a search or a failure sent you to */
 /* clear of the island and of the WORK header pinned under it */
 .ma-reveal { scroll-margin-top: 164px; animation: maReveal 1.6s ease-out 1; }
+/* the words a search found (lib/findmark): the one you were sent to, and its others in that message */
+::highlight(ma-find) { background-color: color-mix(in srgb, var(--acc) 30%, transparent); color: var(--txb); }
+::highlight(ma-find-at) { background-color: var(--acc); color: var(--acc-on, #06100e); text-decoration: underline 2px; }
+@media (forced-colors: active) { ::highlight(ma-find), ::highlight(ma-find-at) { background-color: Highlight; color: HighlightText; } }
 @keyframes maReveal { 0%, 35% { outline: 1px solid color-mix(in srgb, var(--acc) 70%, transparent); outline-offset: 2px; } 100% { outline: 1px solid transparent; outline-offset: 2px; } }
 @media (prefers-reduced-motion: reduce) { .ma-reveal { animation: none; } }
 

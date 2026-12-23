@@ -20,7 +20,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from bridge import (accounts, agent_caps, agents, browser, channel, config, devserver, experimental, gitlevel,
+from bridge import (accounts, agent_caps, agents, browser, butler_activity, channel, config, devserver, experimental, gitlevel,
                     git, github, goals, multi_api,
                     httpgz, integrations, models, native, outputstyles, profiles, project_config,
                     projectmarks, relevance, reports, runner, state, store, transcript_jsonl,
@@ -365,6 +365,9 @@ def transcript_for(session: dict, cursor: int = 0,
                 else {"turns": [], "events": [], "next_cursor": cursor})
         return page({"session": session, **data})
     data = store.transcript(session["id"], cursor)
+    if not cursor:      # a whole read: a poll carries only what is new, and that is recorded
+        data = butler_activity.past(session, data)
+    data = butler_activity.linked(session, data)
     # Fallback: a bridge row whose conversation actually lives in the native JSONL
     # (shares a claude_session_id but was never journaled) -> render from JSONL.
     if not data["turns"] and session.get("claude_session_id"):
@@ -846,6 +849,7 @@ class Handler(BaseHTTPRequestHandler):
             cursor = int(qs.get("cursor", ["0"])[0])
         except ValueError:
             cursor = 0
+        butler_activity.pull(s, wait=0 if cursor else 1)
         self._json(transcript_for(s, cursor,
                                   tail=_qs_int(qs, "tail"), before=_qs_int(qs, "before")))
 

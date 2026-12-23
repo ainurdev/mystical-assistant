@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { main } from "../lib/queries";
+import { clearFind } from "../lib/reveal";
 import type { Turn } from "../chat";
 import { hitWord, MIN_QUERY, orderHits, snippetParts, stepHit, type ChatHit } from "../lib/chatsearch";
 import { hhmm, useClock12 } from "../lib/surfaces";
@@ -17,8 +18,8 @@ const DEBOUNCE_MS = 220;
 export function ChatSearch({ sessionId, turns, onJump }: {
   sessionId: string;
   turns: Turn[];
-  /** Go to a turn and, with an event's seq, to that event inside it. */
-  onJump: (turnId: string, seq?: number) => void;
+  /** Go to the words `q` in a turn: in its prompt, or in the event with this seq. */
+  onJump: (turnId: string, seq: number | null, q: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -54,7 +55,7 @@ export function ChatSearch({ sessionId, turns, onJump }: {
     const h = hits[i];
     if (!h) return;
     setAt(i);
-    onJump(h.turn, h.seq ?? undefined);
+    onJump(h.turn, h.seq, needle);
   };
   const step = (d: 1 | -1) => go(stepHit(at, hits.length, d));
 
@@ -82,7 +83,7 @@ export function ChatSearch({ sessionId, turns, onJump }: {
             ref={input}
             className="ma-cs-in"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => { if (e.target.value.trim() !== needle) clearFind(); setQ(e.target.value); }}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); } }}
             placeholder="Search this chat"
             aria-label="Search this chat"

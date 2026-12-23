@@ -33,3 +33,32 @@ export function useRevealAsk(turn: string): Ask | null {
 
 /** The anchor a revealed row wears (lib/checkpoints ckId's key). */
 export const revealKey = (i: number, seq?: number) => (seq != null ? `s${seq}` : `ev${i}`);
+
+/** The words a search sent you to, up until something replaces them: another search hit,
+ *  any other jump, another chat, a changed query, Escape. Unlike an ask it stays, so a row
+ *  scrolled out of the virtualized list and back opens and lights again. `seq` null is the
+ *  turn's own prompt; `n` tells the same hit picked twice apart. */
+export type Find = { session: string; turn: string; seq: number | null; q: string; n: number };
+let find: Find | null = null;
+let finds = 0;
+
+export function setFind(f: Omit<Find, "n">): Find {
+  ask = null;
+  find = { ...f, n: ++finds };
+  subs.forEach((s) => s());
+  return find;
+}
+
+export function clearFind(): void {
+  if (!find) return;
+  find = null;
+  subs.forEach((f) => f());
+}
+
+export const getFind = (): Find | null => find;
+export const onFind = subscribe;
+
+/** The find that names this turn's prompt, or one of its events; null otherwise. */
+export function useFind(turn: string, what: "prompt" | "event"): Find | null {
+  return useSyncExternalStore(subscribe, () => (find?.turn === turn && (find.seq == null) === (what === "prompt") ? find : null));
+}

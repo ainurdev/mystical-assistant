@@ -1,3 +1,4 @@
+import { changedCount } from "../../lib/changedfiles";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { rail, reread } from "../../lib/queries";
@@ -307,7 +308,7 @@ export function ChangelogButton({ onFeed }: { onFeed: Feed }) {
   // GO LIVE / UPDATE / SHIP: pinned over the changes while there's something to do (or it's being read).
   const liveOn = !!live?.repo && (live.parts.length > 0 || !!live.queued || !!live.error);
   const incoming = upd?.repo ? upd.behind ?? 0 : 0;
-  const local = upd?.repo ? (upd.dirty ?? 0) + (upd.ahead ?? 0) : 0;
+  const local = upd?.repo ? (upd.dirty ? changedCount(upd).n : 0) + (upd.ahead ?? 0) : 0;
   const pinned = SYS.filter((k) => (k === "live" ? !!live?.repo : !!upd?.repo)
     && (pick === k || (k === "live" ? liveOn : k === "update" ? incoming > 0 : local > 0)));
   // Opened plainly, it reads the most urgent job; a change only once you pick one (or find).
@@ -418,7 +419,7 @@ export function ChangelogButton({ onFeed }: { onFeed: Feed }) {
     update: { icon: ArrowDownToLine, tone: "var(--ok)", name: "Update",
               text: upd?.coming?.title ?? `${incoming} new commit${incoming === 1 ? "" : "s"} upstream`, tm: `↓${incoming}` },
     ship: { icon: ArrowUpFromLine, tone: "var(--warn)", name: "Ship yours",
-            text: [upd?.dirty ? `${upd.dirty} file${upd.dirty === 1 ? "" : "s"}` : "", upd?.ahead ? `${upd.ahead} commit${upd.ahead === 1 ? "" : "s"} unpushed` : ""].filter(Boolean).join(", "),
+            text: [upd?.dirty ? changedCount(upd).text : "", upd?.ahead ? `${upd.ahead} commit${upd.ahead === 1 ? "" : "s"} unpushed` : ""].filter(Boolean).join(", "),
             tm: `↑${local}` },
   };
   const sysItem = (k: Sys) => {

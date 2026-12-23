@@ -38,6 +38,8 @@ import { Card } from "./ui";
 import { foldChips, runsOf, headSafeCut, insideRun, byFile, type EditEv } from "../lib/toolfold";
 import { segmentsOf, stepsTitle, type Seg, type StepCat } from "../lib/segments";
 import { parseFrame } from "../lib/frame";
+import { BotNote } from "./BotNote";
+import { useOpenChat } from "./ButlerBoard";
 import { DelegationRow, IncomingNote, MergeLine, SwitchDivider } from "./MultiRows";
 import { PlanLine } from "./PlanLine";
 import { useFoldsOpen } from "../lib/folds";
@@ -682,11 +684,11 @@ function ToolImages({ paths, clip }: { paths: string[]; clip?: Clip }) {
 }
 
 /** Multi-agent rows: each its own line in the flow, never inside a work fold. */
-const MULTI_ROW = new Set(["switch", "delegation", "merge", "plan"]);
+const MULTI_ROW = new Set(["switch", "delegation", "merge", "plan", "butler_activity"]);
 
 /** The Mystical tools' rows: drawn only with the switch on, and each its own line in the
  *  flow. `secret_answered` is bookkeeping for its card, so it cuts nothing. */
-const EVIDENCE_ROW = new Set(["figure", "data", "design", "browser", "offer", "spinoffs", "checks", "report", "secret_request", "rule"]);
+const EVIDENCE_ROW = new Set(["figure", "data", "design", "browser", "offer", "spinoffs", "recommendations", "checks", "report", "secret_request", "rule"]);
 const NEW_ROW = new Set([...EVIDENCE_ROW, "secret_answered"]);
 
 /** Tool kinds that draw a block of their own, so they never fold into a
@@ -1107,6 +1109,7 @@ export const RunStream = memo(function RunStream({
   agent?: string;
 }) {
   const multiOn = useExperimental();
+  const openChat = useOpenChat();
   // An ask is drawn by its question card and by nothing else. A live run also
   // emits it as a tool: the bridge answers the control request with a `deny`
   // carrying the user's choice (runner.py _format_answers), so the row lands as
@@ -1422,6 +1425,8 @@ export const RunStream = memo(function RunStream({
           <DelegationRow key={i} name={event.name} brief={event.brief} agent={event.agent} profile={event.profile}
             write={event.write} onOpen={onOpenAgent && event.session_id ? () => onOpenAgent(event.session_id) : undefined} />
         );
+      case "butler_activity":
+        return <BotNote key={i} ev={event} at={(event as { at?: number }).at} onOpen={openChat} />;
       case "plan":
         return <PlanLine key={i} ev={event} />;
       case "merge":
@@ -1463,8 +1468,12 @@ export const RunStream = memo(function RunStream({
         const f = figureAt.get(i);
         return f && lastResult < 0 ? <Figures key={i} items={[f]} /> : null;
       }
+      case "quiet":        // a check-in with no answer: what it offered goes where that would be
+        return lastResult < 0 && i === events.map((e) => e.type).lastIndexOf("quiet") && ended && onAnswer && offerOf(events)
+          ? <OfferCard key={i} offer={offerOf(events)!} onStart={onAnswer} /> : null;
       case "offer":
       case "spinoffs":
+      case "recommendations":
         return null;       // drawn after the answer, once the turn is over
       case "data":
         return multiOn && lastResult < 0 ? <DataView key={i} ev={event} /> : null;

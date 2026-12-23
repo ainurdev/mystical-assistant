@@ -45,6 +45,10 @@ export interface TaskPR {
   checks?: { passed: number; failed: number; pending: number };
 }
 
+/** A board a task published with show_design (bridge/butler_designs.py), in the chat that holds it.
+ *  `away`: it is on that machine, so it can't open here; with `node`, the dashboard can open it. */
+export interface ButlerDesign { board: string; session: string; title: string; pages: number; at: number; away?: string; node?: string }
+
 export interface ButlerTask {
   id: string;
   seq: number;
@@ -73,6 +77,8 @@ export interface ButlerTask {
   pr: TaskPR | null;
   line: string;
   own_checkout: boolean | null;
+  /** Newest first. Absent: it has none, or the bridge is from before them. */
+  designs?: ButlerDesign[];
 }
 
 export interface ButlerBoard {
@@ -189,14 +195,82 @@ export function whereText(t: Pick<ButlerTask, "project_name" | "node_name">): st
   return [t.project_name, t.node_name ? `@${t.node_name}` : ""].filter(Boolean).join(" ");
 }
 
-/** Hide only an automatic, successful check-in with no user interjection or other public output. */
-export function quietFollow(turn: {
-  sent_by?: string | null; status: string; events: { type: string; result?: string; text?: string }[];
-}): boolean {
-  const marker = "[butler:quiet]";
-  return turn.sent_by === "mystical:butler-follow" && turn.status === "done"
-    && turn.events.some((e) => e.type === "result" && e.result?.trim() === marker)
-    && turn.events.every((e) => e.type === "text" ? !e.text?.trim() || e.text.trim() === marker
-      : e.type === "result" ? e.result?.trim() === marker
-      : !["steer", "question", "permission", "report", "figure", "design", "data", "diff", "error"].includes(e.type));
+/** The Butler's quiet marker (bridge/butler_quiet.py): how a check-in ends when it has nothing for
+ *  you. A word between the model and the bridge, so it never draws. */
+const MARKER = "[butler:quiet]";
+const HEAD = /^\s*\[butler:quiet\][ \t]*(?:\r?\n|$)/, TAIL = /(?:^|\n)[ \t]*\[butler:quiet\]\s*$/;
+
+/** A check-in's words without a marker standing on the first or last line. Quoted or mid-sentence
+ *  it is ordinary text. */
+export function withoutMarker(text: string): string {
+  if (!text.includes(MARKER)) return text;
+  const out = text.replace(TAIL, "").replace(HEAD, "");
+  return out === text ? text : out.trim();
 }
+
+type QuietEvent = { type: string; result?: string; text?: string; is_error?: boolean };
+type QuietTurn = { sent_by?: string | null; prompt?: string; status: string; events: QuietEvent[]; quiet?: boolean };
+
+/** What a check-in did rather than said. Anything not here is for you and keeps its turn on screen,
+ *  a kind of card this list has never heard of included. */
+const MACHINERY = new Set(["tool", "tool_done", "thinking", "log", "background", "background_done", "background_set",
+  "permission_resolved", "question_answered", "secret_answered", "retry", "ratelimit", "resume", "rule", "computer_state",
+  "browser_mode", "quiet"]);
+const wordsOf = (e: QuietEvent) => (e.type === "text" ? e.text : e.type === "result" ? e.result : undefined) ?? "";
+
+/** Hide only an automatic, successful check-in with no user interjection or other public output. The
+ *  marker comes as the text, the result or both (Codex leaves the result empty after a late tool). */
+export function quietFollow(turn: QuietTurn): boolean {
+  return turn.sent_by === "mystical:butler-follow" && turn.status === "done"
+    && turn.events.some((e) => wordsOf(e).includes(MARKER))
+    && turn.events.every((e) => e.type === "text" || e.type === "result" ? !e.is_error && !withoutMarker(wordsOf(e)).trim()
+      : MACHINERY.has(e.type));
+}
+
+/** A check-in's turn as it draws: each marker's event becomes a `quiet` one, which draws nothing and
+ *  keeps its place and seq (steers are anchored by index, pins by seq). `quiet` on the turn: nothing
+ *  else in it is for you. */
+function hushed<T extends QuietTurn>(turn: T): T {
+  if (!turn.events.some((e) => wordsOf(e).includes(MARKER))) return turn;
+  let cut = false;
+  const events = turn.events.map((e) => {
+    const said = wordsOf(e), rest = withoutMarker(said);
+    if (rest === said || e.is_error) return e;
+    cut = true;
+    if (rest) return { ...e, [e.type]: rest };
+    const { text: _t, result: _r, ...kept } = e;
+    return { ...kept, type: "quiet" };
+  });
+  if (!cut) return turn;
+  // An empty result beside a marker would draw an empty Answer.
+  return { ...turn, quiet: quietFollow(turn),
+    events: events.map((e) => (e.type === "result" && !e.is_error && !e.result?.trim() ? { ...e, type: "quiet" } : e)) };
+}
+
+const hushedTurns = new WeakMap<object, QuietTurn>();
+
+/** The chat's turns with the quiet marker out of its check-ins, and out of the turns that carried one
+ *  on after a restart, a limit or an error (sent as a resume). What you read is this; the store and
+ *  the caches keep the model's own words. Untouched turns keep their identity, and so does the array. */
+export function hideQuiet<T extends QuietTurn>(turns: T[]): T[] {
+  let on = false, changed = false;
+  const out = turns.map((t) => {
+    on = t.sent_by === "mystical:butler-follow"
+      || (on && (!t.sent_by || t.sent_by === "mystical:resume") && !!t.prompt?.startsWith("⏮"));
+    if (!on) return t;
+    let h = hushedTurns.get(t) as T | undefined;
+    if (!h) hushedTurns.set(t, h = hushed(t));
+    if (h !== t) changed = true;
+    return h;
+  });
+  return changed ? out : turns;
+}
+
+/** A task's designs that open here, newest first, and the machine that has them when none does. */
+export function designsOf(t: Pick<ButlerTask, "designs">): { here: ButlerDesign[]; away: string } {
+  const all = t.designs ?? [];
+  const here = all.filter((d) => !d.away);
+  return { here, away: here.length ? "" : all[0]?.away ?? "" };
+}
+/** A design in the row's menu: its title, and its pages when there are several. */
+export const designLabel = (d: ButlerDesign): string => (d.pages > 1 ? `${d.title} · ${d.pages} pages` : d.title);

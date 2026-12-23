@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types --no-warnings src/lib/butler.check.ts
-import { groupOf, groupTasks, prText, progressText, segments, stripText, whereText, canTell, isOpen, type ButlerTask } from "./butler.ts";
+import { designLabel, designsOf, groupOf, groupTasks, prText, progressText, segments, stripText, whereText, canTell, isOpen, type ButlerDesign, type ButlerTask } from "./butler.ts";
 
 const ok = (cond: boolean, what: string) => {
   if (!cond) throw new Error(`FAIL: ${what}`);
@@ -75,10 +75,54 @@ ok(whereText(task({})) === "demo", "this machine isn't");
 ok(isOpen(task({ state: "waiting" })) && !isOpen(task({ state: "done" })), "open states");
 ok(canTell(task({})) && !canTell(task({ state: "queued", session: null })), "tell a running task with a session");
 
-import { quietFollow } from "./butler.ts";
+const eq = (got: unknown, want: unknown, what: string) =>
+  ok(JSON.stringify(got) === JSON.stringify(want), `${what} — got ${JSON.stringify(got)}`);
+import { hideQuiet, quietFollow, withoutMarker } from "./butler.ts";
 const quiet = { status: "done", sent_by: "mystical:butler-follow", events: [{ type: "result", result: "[butler:quiet]" }] };
 ok(quietFollow(quiet), "a routine check-in is quiet");
 ok(!quietFollow({ ...quiet, sent_by: "miniapp" }), "a user's turn is always visible");
 for (const type of ["steer", "report", "figure", "data", "design", "question", "permission", "error", "text"]) {
   ok(!quietFollow({ ...quiet, events: [{ type, text: "A finding" }, ...quiet.events] }), type + " survives a quiet ending");
 }
+for (const type of ["offer", "spinoffs", "recommendations", "secret_request", "delegation", "butler_activity"])
+  ok(!quietFollow({ ...quiet, events: [{ type }, ...quiet.events] }), `a ${type} card keeps its turn, known here or not`);
+
+// --- the marker inside a check-in that said something --------------------------------
+const M = "[butler:quiet]", follow = "mystical:butler-follow";
+type E = { type: string; text?: string; result?: string; seq?: number; is_error?: boolean };
+const chat = (events: E[], over = {}): { id: string; prompt: string; sent_by: string; status: string; events: E[]; quiet?: boolean }[] => [{ id: "t", prompt: "[mystical] A task of yours moved", sent_by: follow, status: "done", events, ...over }];
+const kinds = (events: E[], over = {}) => hideQuiet(chat(events, over))[0].events.map((e) => e.type + (e.text ?? e.result ?? "")).join("|");
+const note = { type: "text", text: "I'll verify the cleanup report.", seq: 1 }, call = { type: "tool", seq: 2 };
+eq(kinds([note, call, { type: "text", text: M, seq: 3 }, { type: "result", result: M, seq: 4 }]),
+  "textI'll verify the cleanup report.|tool|quiet|quiet", "Claude and Codex: the marker as text and result, the progress line stays");
+eq(kinds([note, { type: "result", result: M }]), "textI'll verify the cleanup report.|quiet", "as the result alone");
+eq(kinds([note, { type: "text", text: M }, call, { type: "result", result: "" }]),
+  "textI'll verify the cleanup report.|quiet|tool|quiet", "as text with an empty result: no empty Answer");
+eq(kinds([{ type: "result", result: `Rollback plan saved.\n\n${M}` }]), "resultRollback plan saved.", "on the last line of a real answer: the answer stays");
+eq(kinds([{ type: "result", result: "The real answer" }, { type: "result", result: M }]), "resultThe real answer|quiet", "a later quiet result leaves the earlier answer the last one");
+eq(kinds([note, { type: "text", text: M }], { status: "running" }), "textI'll verify the cleanup report.|quiet", "live, before the turn ends");
+eq(hideQuiet(chat([note, { type: "result", result: M, seq: 9 }]))[0].events[1].seq, 9, "its seq stays, for pins and paging");
+ok(!hideQuiet(chat([note, { type: "result", result: M }]))[0].quiet, "a turn with progress stays on screen");
+ok(!!hideQuiet(chat([call, { type: "text", text: M }, { type: "result", result: M }]))[0].quiet, "one with only the marker doesn't");
+ok(!!hideQuiet(chat([{ type: "text", text: M }, call, { type: "result", result: "" }]))[0].quiet, "nor one whose result came empty");
+for (const said of [`It ends in ${M} when routine.`, `> ${M}`, `\`${M}\``, `\`\`\`\n${M}\n\`\`\``])
+  eq(withoutMarker(said), said, `quoted or mid-sentence it is text: ${JSON.stringify(said)}`);
+const steer = [{ type: "steer", text: M }, { type: "result", result: M }];
+eq(kinds(steer), `steer${M}|quiet`, "your own words are never touched");
+const other = chat([{ type: "result", result: M }], { sent_by: "dashboard" });
+ok(hideQuiet(other) === other, "nor an ordinary chat, down to the array");
+const cut = [...chat([call], { status: "error" }), ...chat([{ type: "result", result: M }], { id: "u", prompt: "⏮ Claude Code carried on", sent_by: null })];
+eq(hideQuiet(cut)[1].events[0].type, "quiet", "a check-in a restart cut and carried on is still one");
+eq(hideQuiet([...cut.slice(0, 1), ...chat([{ type: "result", result: M }], { prompt: "hello", sent_by: null })])[1].events[0].type, "result", "your next prompt isn't");
+const raw = chat([note, { type: "result", result: M }]);
+ok(hideQuiet(raw)[0] === hideQuiet(raw)[0], "a poll with nothing new redraws nothing");
+eq((raw[0].events[1] as E).result, M, "what the store sent is left as it was");
+
+// --- its designs (bridge/butler_designs.py) -------------------------------------------
+const design = (board: string, x: Partial<ButlerDesign> = {}): ButlerDesign => ({ board, session: "s1", title: board, pages: 1, at: 1, ...x });
+eq(designsOf({}), { here: [], away: "" }, "no design, or an older bridge: no button");
+eq(designsOf({ designs: [design("b"), design("a")] }).here.map((d) => d.board), ["b", "a"], "newest first, as sent");
+eq(designsOf({ designs: [design("b", { away: "arda" })] }), { here: [], away: "arda" }, "on another machine: named, not offered");
+eq(designsOf({ designs: [design("b", { away: "arda", node: "n1" })] }).here, [], "even one the dashboard can open: the phone has no way there");
+eq(designsOf({ designs: [design("b", { away: "arda" }), design("a")] }).here.map((d) => d.board), ["a"], "one that opens here wins");
+eq([designLabel(design("Home")), designLabel(design("Home", { pages: 3 }))], ["Home", "Home · 3 pages"], "pages are said when there are several");

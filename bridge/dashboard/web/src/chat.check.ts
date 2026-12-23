@@ -91,3 +91,16 @@ console.log("all mergeDelta identity checks passed");
   if (derivePending([{ type: "secret_request", request_id: "gw-1", name: "K", why: "w" }, { type: "secret_answered", request_id: "gw-1", given: false }]).length) throw new Error("answered, it isn't");
   console.log("ok - a secret is pending until answered");
 }
+
+// A Butler's card joins a turn late: after the turns that followed it, and maybe before the page
+// that holds the rest of its own turn is loaded. It sits last in its turn, once.
+{
+  const turn = (id: string, seq: number) => ({ id, seq, prompt: id, status: "done", attachments: [] });
+  const ev = (seq: number, turn_id: string, type = "text") => ({ seq, turn_id, type });
+  const page = (events: unknown[]) => ({ turns: [turn("a", 0), turn("b", 1)], events, next_cursor: 9 }) as never;
+  let ts = mergeDelta([], page([ev(2, "b")]));
+  ts = mergeDelta(ts, page([ev(3, "a", "butler_activity")]));
+  ts = mergeDelta(ts, page([ev(0, "a"), ev(1, "a"), ev(3, "a", "butler_activity")]));
+  const seqs = ts.map((t) => t.events.map((e) => (e as { seq?: number }).seq));
+  if (JSON.stringify(seqs) !== "[[0,1,3],[2]]") throw new Error(`late card: ${JSON.stringify(seqs)}`);
+}

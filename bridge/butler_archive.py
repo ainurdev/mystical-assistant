@@ -8,7 +8,7 @@ Restoring a row is deliberately separate from sending an instruction to an agent
 import time
 from contextlib import closing
 
-from bridge import butler, butler_continuity, butler_journal, butler_memory, butler_updates, store, team
+from bridge import butler, butler_activity, butler_continuity, butler_journal, butler_memory, butler_updates, store, team
 
 WORKING_SET = 60
 RECENT = 20
@@ -62,6 +62,8 @@ def reopen(b, a):
             make_room(c, bid, 1)
             c.execute("UPDATE butler_tasks SET cleared=0,updated=? WHERE id=?", (time.time(), row["id"]))
         c.commit()
+    if row["cleared"]:
+        butler_activity.note(bid, "reopened", dict(row))
     butler._publish(bid)
     return {"task": row["seq"], "session": row["session"], "state": row["state"], "started_work": False}
 

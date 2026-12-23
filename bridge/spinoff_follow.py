@@ -40,7 +40,7 @@ import sys
 import threading
 import time
 
-from bridge import store
+from bridge import butler_quiet, store
 
 DEBOUNCE_S = 45.0
 PR_TTL = 90.0
@@ -159,12 +159,15 @@ def facts(sid: str, wait: bool = True, live: "dict | None" = None) -> "dict | No
     if not s:
         return None
     last = store.last_turn(sid) or {}
+    said = last.get("result") or ""
+    if last.get("sent_by") == butler_quiet.FOLLOW_SENT_BY:    # one that became a Butler
+        said = butler_quiet.strip(said)
     state = _state(sid, s.get("chat_id"), last, live)
     cwd = s.get("work_cwd") or s.get("cwd") or ""
     out = {"session": sid, "title": s.get("title") or "", "project": s.get("project") or "", "state": state,
            "turn": last.get("status") or "", "cwd": cwd, "branch": "", "base": "", "ahead": None,
            "own_checkout": None, "pr": None, "asks": _asks.get(sid, "") if state == "needs" else "",
-           "last": _tail(last.get("result") or "", TAIL), "line": "", "outcome": (last.get("outcome") or {}).get("label", "")
+           "last": _tail(said, TAIL), "line": "", "outcome": (last.get("outcome") or {}).get("label", "")
            if isinstance(last.get("outcome"), dict) else ""}
     lines = [x for x in out["last"].splitlines() if x.strip()]
     out["line"] = _tail(lines[-1].strip(), LINE) if lines else ""

@@ -47,6 +47,8 @@ export interface Turn {
   // Its outline from a tailed load (StoreTurn.sum), kept across the polls that
   // don't carry one: the TURNS tab reads it until the turn's events are here.
   sum?: TurnSum;
+  // A Butler check-in with nothing for you (lib/butler hideQuiet): the transcript leaves it out.
+  quiet?: boolean;
 }
 
 /** A store turn's total token spend, or null when nothing was ever reported.
@@ -77,6 +79,13 @@ export function derivePending(events: TimedEvent[]): PendingRequest[] {
 
 function seqOf(e: RunEvent): number | undefined {
   return (e as { seq?: number }).seq;
+}
+
+/** A Butler's card can reach a turn before the page that holds the rest of it does. */
+function joined(held: RunEvent[], add: RunEvent[]): RunEvent[] {
+  const all = [...held, ...add];
+  if (!held.length || (seqOf(held[held.length - 1]) ?? -1) < (seqOf(add[0]) ?? Infinity)) return all;
+  return all.sort((a, b) => (seqOf(a) ?? Infinity) - (seqOf(b) ?? Infinity) || 0);
 }
 
 /** Upsert turns by id, append events by session seq (dedup). Mirrors the phone.
@@ -149,7 +158,7 @@ export function mergeDelta(prev: Turn[], t: Transcript): Turn[] {
   }
   for (const [id, add] of fresh) {
     const turn = map.get(id)!;
-    map.set(id, { ...turn, events: [...turn.events, ...add] });
+    map.set(id, { ...turn, events: joined(turn.events, add) });
     touched.add(id);
   }
   for (const id of touched) {

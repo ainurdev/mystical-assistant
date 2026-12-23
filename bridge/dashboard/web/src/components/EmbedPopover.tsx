@@ -5,8 +5,8 @@ import { addressChange, cleanAddress, imageSrc, type ImageScope } from "../lib/e
 import { embedAtPos, embedEdit, widgetAt } from "../lib/cmembeds";
 import { knownImage, probeImage } from "../lib/imageprobe";
 
-/* The address behind an image in the composer, opened by clicking it (or Alt+Enter
-   beside it). A popover on the image, not a modal: the message stays in view and a click
+/* The address behind an image in the composer, opened by the pencil on it (or
+   Alt+Enter beside it). A popover on the image, not a modal: the message stays in view and a click
    anywhere else just closes it. The document changes when an address is confirmed (Enter
    or leaving the box), never per keystroke, so one change is one undo step. Esc leaves
    everything as it was.

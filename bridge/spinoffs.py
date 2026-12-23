@@ -28,6 +28,11 @@ A started row is followed (bridge/spinoff_follow.py): its session carries this c
 gets one short turn to check it and tell you, unless the card's `follow` is off. Each spin-off runs on
 a branch in its own worktree (worklist._launch), never in a checkout another session shares.
 
+Each row says why it matters and where it came from (`why`, `origin`: bridge/provenance.py); a row from
+before that says so. A Butler offers only other projects' work here: a row for its own project becomes a
+recommendation on its board (bridge/butler_recs.py), when it is offered (offer) or, on an old card or one
+you place there yourself, when you tap it (tap). It keeps that recommendation as `rec`, never a Task.
+
 Kept in the bridge's state folder, one file per chat that offered cards (spinoffs/<session>.json): a chat
 with no project has cards too. A row keeps only which Task it became; that Task's own list says what
 became of it (view). A clone runs in a thread of this process, so one a restart cut off reads as failed
@@ -44,7 +49,7 @@ import threading
 import time
 import uuid
 
-from bridge import config, store, worklist
+from bridge import config, provenance, store, worklist
 
 FLOWS = ("fix", "build", "design")
 MAX_ROWS, MAX_SOURCES = 50, 20
@@ -193,8 +198,8 @@ def _rows(raw) -> list:
         if after and not 0 < after < n:
             raise Refused(f"Item {n}'s after must name an earlier item, 1 to {n - 1}.")
         raw_src = r.get("sources") if isinstance(r.get("sources"), list) else []
-        sources = [x for x in (worklist._source(x) for x in raw_src[:MAX_SOURCES]) if x]   # noqa: SLF001
-        out.append({"n": n, "title": title, "brief": str(r.get("brief") or "").strip()[:worklist.MAX_DETAIL],
+        sources = provenance.links(raw_src[:MAX_SOURCES])
+        out.append({"n": n, "title": title, "why": provenance.tidy(r.get("why")), "brief": str(r.get("brief") or "").strip()[:worklist.MAX_DETAIL],
                     "flow": r.get("flow") if r.get("flow") in FLOWS else "build", "sources": sources, "after": after,
                     "hint": " ".join(str(r.get("project") or "").split())[:300]})
     return out
@@ -208,10 +213,21 @@ def offer(s: dict, job, a: dict) -> dict:
         made = _rows(a.get("items"))
     except Refused as e:
         return _said(str(e), error=True)
+    from bridge import butler
     roots, remotes = _roots(), {}
     for row in made:
         row["project"], row["clone"] = _place(row["hint"], roots, remotes)
         row["repeat"] = _repeat(row["sources"], roots)
+    also = ""
+    try:
+        for row, raw in zip(made, a["items"]):
+            row["origin"] = provenance.make(s, job.id, raw if isinstance(raw, dict) else {})
+        if butler.is_butler(s):
+            also, made = _to_butler(s, job, made, a["items"], roots)
+    except butler.Refused as e:
+        return _said(str(e), error=True)
+    if not made and not any(c.get("job") == job.id for c in _load(s["id"])["cards"]):
+        return _said(also)
 
     def put(data: dict) -> "tuple[str, bool]":
         card = next((c for c in data["cards"] if c.get("job") == job.id), None)
@@ -223,6 +239,8 @@ def offer(s: dict, job, a: dict) -> dict:
         data["cards"].append({"id": cid, "job": job.id, "at": time.time(), "rows": made})
         return cid, True
     cid, new = _mutate(s["id"], put)
+    if not made:
+        return _said(also)
     if new:
         job.add({"type": "spinoffs", "card": cid})
     notes = [f"Item {r['n']} is already on the work list of {r['repeat']['project']}, as {r['repeat']['id']}: the card links there."
@@ -231,9 +249,30 @@ def offer(s: dict, job, a: dict) -> dict:
     lost = [str(r["n"]) for r in made if not (r["project"] or r["clone"] or r["repeat"])]
     if lost:
         notes.append(f"No project here matches item{'s' if len(lost) > 1 else ''} {', '.join(lost)}: the user picks one.")
-    return _said(f"The card is under your reply: {len(made)} item{'s' if len(made) > 1 else ''}. " + " ".join(notes)
+    bare = [str(r["n"]) for r in made if not r["why"] and not r["repeat"]]
+    if bare:
+        notes.append(f"The card says no reason was given for item{'s' if len(bare) > 1 else ''} {', '.join(bare)}: call spin_off "
+                     "again with the whole list and a why for each.")
+    return _said((also + " For the other projects: " if also else "") + f"The card is under your reply: {len(made)} item{'s' if len(made) > 1 else ''}. " + " ".join(notes)
                  + (" " if notes else "") + "Lead your reply with one line and don't list the items again: the card is the "
                  "list. Only the user starts them, each in its own session.")
+
+
+def _to_butler(s: dict, job, made: list, items: list, roots: list) -> "tuple[str, list]":
+    """A Butler's call: its own project's rows become recommendations. (what to tell it, the rows left)."""
+    from bridge import butler_recs
+    mine, rest = butler_recs.split(s, made, roots)
+    also = ""
+    if mine:
+        at = {r["n"]: i for i, r in enumerate(mine, 1)}
+        raws = [items[r["n"] - 1] if isinstance(items[r["n"] - 1], dict) else {} for r in mine]
+        also = ("This Butler's own project gets recommendations, not spin-offs. " + butler_recs.said(*butler_recs.propose(
+            s, job, [{**raw, "title": r["title"], "flow": r["flow"], "after": at.get(r["after"])} for r, raw in zip(mine, raws)],
+            strict=False)))
+    to = {r["n"]: i for i, r in enumerate(rest, 1)}
+    for r in rest:
+        r["n"], r["after"] = to[r["n"]], to.get(r["after"], 0)
+    return also, rest
 
 
 # ------- your taps -------------------------------------------------------------------
@@ -271,6 +310,29 @@ def _task(ref: "dict | None", lists: dict) -> "dict | None":
     return lists[ref["root"]].get(ref["id"])
 
 
+def _own(s: dict) -> str:
+    """A Butler's own project's root, "" for any other chat: its rows there become its tasks."""
+    from bridge import butler, butler_recs
+    return butler_recs.own(s) if butler.is_butler(s) else ""
+
+
+def _butler_task(row: "dict | None") -> "dict | None":
+    """The Butler's task a row became, or None."""
+    from bridge import butler
+    if not row or not row.get("rec"):
+        return None
+    with_task = store.butler_rec_task(row["rec"])
+    return butler.task(with_task) if with_task else None
+
+
+def _first_done(card: dict, row: dict, lists: dict) -> bool:
+    """Whether what `row` comes after is done. A Butler's task and another project's session can't wait
+    for each other, so across the two a row goes only once the earlier one is finished."""
+    before = _row(card, row.get("after")) or {}
+    ref = next((t for t in (_task(before.get("task"), lists), _task(before.get("repeat"), lists)) if t), None)
+    return ((_butler_task(before) or ref or {}).get("state")) == "done"
+
+
 def _blocker(card: dict, row: dict, lists: "dict | None" = None) -> "dict | None":
     """{root, id} of the Task the row waits on: the earlier row's own, or the one its repeat links to,
     while it is on its list."""
@@ -290,7 +352,8 @@ def _file(s: dict, card: dict, row: dict, rel: str, root: str, flow: str, start:
     it went: started, waiting, parked or failed (filed, but its session didn't open)."""
     sources = row.get("sources") or []
     if not row.get("task"):
-        item = worklist.file(root, {"title": row["title"], "detail": row.get("brief") or "", "source": sources[0] if sources else None},
+        why = provenance.words(row["why"], row.get("origin"), sources, s["id"]) if row.get("why") else ""
+        item = worklist.file(root, {"title": row["title"], "detail": "\n\n".join(filter(None, (row.get("brief"), why))), "source": sources[0] if sources else None},
                              s["id"], {"session": s["id"], "keys": _keys(row), "card": card["id"]}, sources, _blocker(card, row))
         row["task"] = {"root": root, "id": item["id"], "project": rel}
     row.update(flow=flow, note="", start=start)
@@ -322,13 +385,14 @@ def tap(s: dict, cid: str, picks: list, start: bool) -> int:
 
     def go(data: dict) -> list:
         card, roots, plan, clones, lists = _card(data, cid), _roots(), [], set(), {}
+        own, tasks = _own(s), []      # a Butler's own project: its rows go on its board
         for p in sorted((p for p in picks if isinstance(p, dict)), key=lambda p: _n(p.get("n"))):
             row = _row(card, p.get("n"))
             if not row:
                 raise Refused(f"The card has no item {p.get('n')}.")
             if row.get("task") and not _task(row["task"], lists):
                 row.pop("task")       # removed from its list by hand or by a replace: open again
-            if (row.get("task") and _row_view(row, lists)["state"] != "failed") or _cloning(row):
+            if row.get("rec") or (row.get("task") and _row_view(row, lists)["state"] != "failed") or _cloning(row):
                 raise Refused(f"Item {row['n']} has gone to its project already.")
             flow = p.get("flow") or row["flow"]
             if flow not in FLOWS:
@@ -341,9 +405,21 @@ def tap(s: dict, cid: str, picks: list, start: bool) -> int:
                 continue
             if row.get("after") in clones or _cloning(_row(card, row.get("after")) or {}):
                 raise Refused(f"Item {row['n']} comes after item {row['after']}, which is cloned first: start it once item {row['after']} has started.")
-            if row.get("after") and row["after"] not in {r["n"] for r, *_ in plan} and not _blocker(card, row):
-                raise Refused(f"Item {row['n']} comes after item {row['after']}: tick item {row['after']} too.")
             rel = str(p.get("project") or row.get("project") or ("clone" if row.get("clone") else ""))
+            before = _row(card, row.get("after")) or {}
+            if own and own == next((r for k, r in roots if k == rel), None):
+                if not start:
+                    raise Refused(f"Item {row['n']} is this Butler's own project: start it as a Butler task, it isn't parked.")
+                rec = before.get("rec")
+                if before and not rec and before["n"] not in {r["n"] for r, *_ in tasks} and not _first_done(card, row, lists):
+                    raise Refused(f"Item {row['n']} comes after item {row['after']}: start it once item {row['after']} is done.")
+                tasks.append((row, flow, rec))
+                continue
+            if before.get("rec") or before.get("n") in {r["n"] for r, *_ in tasks}:
+                if not _first_done(card, row, lists):
+                    raise Refused(f"Item {row['n']} comes after item {row['after']}, a Butler task: start it once that is done.")
+            elif row.get("after") and row["after"] not in {r["n"] for r, *_ in plan} and not _blocker(card, row):
+                raise Refused(f"Item {row['n']} comes after item {row['after']}: tick item {row['after']} too.")
             if rel == "clone" and row.get("clone"):
                 if not start:
                     raise Refused(f"Item {row['n']} has no checkout here: Clone & start it, or pick a project.")
@@ -354,11 +430,22 @@ def tap(s: dict, cid: str, picks: list, start: bool) -> int:
             if not root:
                 raise Refused(f"Pick a project for item {row['n']}.")
             plan.append((row, rel, root, flow))
+        if tasks:
+            from bridge import butler, butler_recs
+            try:
+                recs = butler_recs.from_card(s, card["id"], tasks)
+            except butler.Refused as e:
+                raise Refused(str(e)) from None
+            for row, flow, _ in tasks:
+                row.update(rec=recs[row["n"]], flow=flow, note="", start=True)
+                row.pop("state", None)
+                went.append(row["n"])
         for row, rel, root, flow in plan:
             if rel == "clone":
                 row.update(state="cloning", boot=_BOOT, flow=flow, note="")
                 continue
-            if row.get("after") and not row.get("task") and not _blocker(card, row):
+            if (row.get("after") and not row.get("task") and not _blocker(card, row)
+                    and not (_row(card, row["after"]) or {}).get("rec")):
                 row["note"] = f"Didn't go: item {row['after']}, which it comes after, didn't."
                 continue
             try:
@@ -408,6 +495,7 @@ def _startable(card: dict) -> list:
     for r in card["rows"]:
         v = _row_view(r, lists)
         if (r.get("project") and v["state"] == "open" and not v["repeat"]
+                and not (_row(card, r.get("after")) or {}).get("rec")
                 and (not r.get("after") or r["after"] in went or _blocker(card, r, lists))):
             went.append(r["n"])
     return went
@@ -498,6 +586,7 @@ def _row_view(row: dict, lists: dict) -> dict:
     """A row as the card draws it: what it became read off its Task's list now. One you started whose
     Task is back to todo, neither armed nor in a session, failed to start: its Task's note says why."""
     out = {k: row.get(k) for k in ("n", "title", "brief", "flow", "sources", "after", "project", "clone")}
+    out["why"] = row.get("why") or ""
     out.update(state="open", session="", note=row.get("note") or "", repeat=None)
     rep = _task(row.get("repeat"), lists)
     if rep:
@@ -505,7 +594,11 @@ def _row_view(row: dict, lists: dict) -> dict:
         out["repeat"] = {"project": row["repeat"]["project"], "task": rep["id"], "session": rep.get("session_id") or "",
                          "title": (sess or {}).get("title") or rep["title"], "at": rep.get("created")}
     item = _task(row.get("task"), lists)
-    if row.get("state") == "cloning" and not _cloning(row):
+    mine = _butler_task(row)
+    if mine:      # started as a task of the Butler that offered it
+        out.update(state="started", session=mine.get("session") or "", project=mine.get("project") or out["project"],
+                   butler_task=mine["seq"])
+    elif row.get("state") == "cloning" and not _cloning(row):
         out.update(state="failed", note="The clone stopped when the bridge restarted: try again.")
     elif row.get("state") in ("cloning", "failed"):
         out["state"] = row["state"]
@@ -546,10 +639,13 @@ def view(sid: str) -> dict:
     the chat's own project (`here`)."""
     lists: dict = {}
     me = store.get_session(sid) or {}
-    return {"cards": [{"id": c["id"], "rows": _live([_row_view(r, lists) for r in c["rows"]], me.get("chat_id")),
+    cards = _load(sid)["cards"]
+    own = _own(me) if cards else ""
+    return {"cards": [{"id": c["id"], "rows": _live([{**_row_view(r, lists), "origin": provenance.view(r.get("origin"), sid, c.get("at"))}
+                                                     for r in c["rows"]], me.get("chat_id")),
                        "startable": len(_startable(c)), "follow": c.get("follow", True) is not False}
-                      for c in _load(sid)["cards"]],
-            "here": me.get("project") or ""}
+                      for c in cards],
+            "here": me.get("project") or "", "own": next((k for k, r in _roots() if r == own), "") if own else ""}
 
 
 def follow(s: dict, cid: str, on: bool) -> None:

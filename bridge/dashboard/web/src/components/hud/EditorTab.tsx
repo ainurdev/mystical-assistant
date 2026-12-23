@@ -30,6 +30,8 @@ import { ignoredMatcher } from "../../lib/gitignored";
 import { symbolsIn, type Symbol } from "../../lib/symbols";
 import { byFile, defSpan, importSource, NAV0, navBack, navFwd, navPush, rankDefs, signature, type Hit, type Loc, type Nav } from "../../lib/trace";
 import { codeLines, modClick, overviewRuler, peekDom, peekField, peekOpen, setPeek as peekAt, stickyScroll, symbolHover, type HoverInfo } from "./editorext";
+import { MovedPaths } from "./MovedPaths";
+import { statusRows } from "../../lib/changedfiles";
 import { ChangesView, kindOf, OutlineView, RefsView } from "./EditorSide";
 import { clampFont, loadPrefs, savePrefs, type EditorPrefs } from "../../lib/editorprefs";
 import { askConfirm } from "../ui/Ask";
@@ -391,8 +393,9 @@ function useEditorCursor() {
 }
 
 /** The same changes view for a pair of snapshots. It has no project, editor
- *  registry entry, write commands or fallback to the current session's files. */
-export function ReadOnlyDiff({ path, before, after }: { path: string; before: string; after: string }) {
+ *  registry entry, write commands or fallback to the current session's files.
+ *  `children` sits between the path and the text. */
+export function ReadOnlyDiff({ path, before, after, children }: { path: string; before: string; after: string; children?: ReactNode }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const { curStore, publish } = useEditorCursor();
@@ -432,6 +435,7 @@ export function ReadOnlyDiff({ path, before, after }: { path: string; before: st
     <Crumbs store={curStore} path={path}
       onLine={(n) => gotoLine(view.current!, n)}
       diff={{ mode, set: setMode, step: (dir) => stepChangeIn(view.current!, dir) }} />
+    {children}
     <div className="mscroll" style={{ flex: 1, minHeight: 0, overflow: "hidden" }} ref={host} />
   </>;
 }
@@ -496,8 +500,8 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
   const [refs, setRefs] = useState<{ title: "References" | "Definitions"; word: string; busy: boolean; hits: Hit[]; defs: Set<string>; here: string } | null>(null);
   const [mapOpen, setMapOpen] = useState(initialMode === "map");
   // CHANGES: the branch's uncommitted files, each one's text at HEAD (null:
-  // couldn't read it) and how its diff shows.
-  const [heads, setHeads] = useState<Record<string, string | null>>({});
+  // couldn't read it), from where it was if it moved, and how its diff shows.
+  const [heads, setHeads] = useState<Record<string, { text: string | null; old?: string; gone?: string }>>({});
   const [diffs, setDiffs] = useState<Record<string, "inline" | "gutter">>(
     initialMode === "changes" && initialFile ? { [initialFile]: "inline" } : {});
   const firstChunk = useRef(initialMode === "changes" ? initialFile ?? "" : "");   // land on its first change once the diff is on
@@ -979,21 +983,28 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
   const loadGit = () => void reread(code.git(treeArgs).queryKey);
   useEffect(() => { setHeads({}); }, [project, branch]);
   const changed = useMemo(() => new Set(gitFiles.map((f) => f.path)), [gitFiles]);
+  const changedN = useMemo(() => statusRows(gitFiles).length, [gitFiles]);
   // A changed file shows its changes in the gutter; CHANGES opens them inline.
   useEffect(() => {
     if (open && changed.has(open)) setDiffs((d) => (d[open] ? d : { ...d, [open]: "gutter" }));
   }, [open, changed]);
   const diffMode = open ? diffs[open] : undefined;
-  const head = open ? heads[open] : undefined;
+  const origin = open ? heads[open] : undefined;
+  const head = origin?.text;
   const diffOn = !!diffMode && head != null;
+  // The list says it moved (or no longer did) after its original was read: read it again.
+  // Once per change of the list's mind, so two reads that disagree can't loop.
+  const row = gitFiles.find((f) => f.path === open);
+  const listed = g?.is_repo ? `${row?.old_path ?? ""}\n${row?.new_path ?? ""}` : "";
   useEffect(() => {
-    if (!open || !diffMode || head !== undefined) return;
+    if (!open || !diffMode) return;
+    if (origin && (!g?.is_repo || listed === `${origin.old ?? ""}\n${origin.gone ?? ""}`)) return;
     let live = true;
     void queryClient.fetchQuery({ ...code.head({ ...treeArgs, path: open }), staleTime: 0 })
-      .then((r) => { if (live) setHeads((h) => ({ ...h, [open]: r.ok ? r.content ?? "" : null })); })
-      .catch(() => { if (live) setHeads((h) => ({ ...h, [open]: null })); });
+      .then((r) => { if (live) setHeads((h) => ({ ...h, [open]: { text: r.ok && !r.binary ? r.content ?? "" : null, old: r.old_path, gone: r.new_path } })); })
+      .catch(() => { if (live) setHeads((h) => ({ ...h, [open]: { text: null } })); });
     return () => { live = false; };
-  }, [open, diffMode, head, project, branch]);
+  }, [open, diffMode, !origin, listed, project, branch]);
   useEffect(() => {
     const v = viewRef.current;
     if (!v || !open) return;
@@ -1015,7 +1026,13 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
     setDiffs((d) => ({ ...d, [path]: "inline" }));
     jump({ path, line: 1 });
   }
-  const review = () => ask(`Review the uncommitted changes on ${branch || "this branch"}: ${gitFiles.map((f) => `\`${f.path}\``).join(", ")}. Lead with anything that's wrong.`);
+  // In a file's own tab this opens the other file's tab, which shows its changes in the gutter.
+  function openMoved(path: string) {
+    if (!single) firstChunk.current = path;
+    setDiffs((d) => ({ ...d, [path]: "inline" }));
+    openFile(path);
+  }
+  const review = () => ask(`Review the uncommitted changes on ${branch || "this branch"}: ${statusRows(gitFiles).map((r) => (r.old ? `\`${r.path}\` (moved from \`${r.old}\`)` : `\`${r.path}\``)).join(", ")}. Lead with anything that's wrong.`);
   const toGit = onOpenGit && (() => {
     if (dirty || tabs.some(isDirty)) { flash("save first — closing the window drops unsaved edits"); return; }
     onOpenGit();
@@ -1460,7 +1477,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
             { k: "explorer", I: Files, t: "Explorer · Ctrl-Shift-E" },
             { k: "search", I: Search, t: "Search in files · Ctrl-Shift-F" },
             { k: "outline", I: ListTree, t: "Outline — this file's definitions" },
-            { k: "changes", I: GitCompare, t: "Changes · Ctrl-Shift-G", n: gitFiles.length },
+            { k: "changes", I: GitCompare, t: "Changes · Ctrl-Shift-G", n: changedN },
           ] as { k: SideView; I: typeof Files; t: string; n?: number }[]).map(({ k, I, t, n }) => {
             const on = sideOpen && view === k;
             return (
@@ -1537,7 +1554,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
           ) : view === "outline" ? (
             <OutlineSide store={curStore} file={open} onJump={(n) => { if (open) jump({ path: open, line: n }); }} />
           ) : view === "changes" ? (
-            <ChangesSide store={curStore} branch={branch} files={gitFiles} loading={gitBusy} edited={edited} open={open}
+            <ChangesSide store={curStore} list={`changes|${project}|${branch ?? ""}`} branch={branch} files={gitFiles} loading={gitBusy} edited={edited} open={open}
               onOpen={openChanged} onPrev={() => stepChange(-1)} onNext={() => stepChange(1)}
               onCommit={toGit || undefined} onReview={onAsk ? review : undefined} />
           ) : view === "refs" && refs ? (
@@ -1658,6 +1675,12 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
               onLine={(n) => { if (viewRef.current) gotoLine(viewRef.current, n); }}
               diff={diffOn && diffMode ? { mode: diffMode, set: (m) => setDiffs((d) => ({ ...d, [open]: m })), step: stepChange } : undefined} />
           )}
+          {open && diffMode && origin?.old && <MovedPaths from={origin.old} to={open}>
+            {row && !row.add && !row.del && !dirty && head != null && "No edits"}
+          </MovedPaths>}
+          {open && origin?.gone && meta && !meta.ok && <MovedPaths from={open} to={origin.gone}>
+            <button type="button" onClick={() => openMoved(origin.gone!)}>Open</button>
+          </MovedPaths>}
           <div style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden" }}>
             {editable ? (
               <>
@@ -1680,7 +1703,7 @@ export function EditorTab({ project, branch, initialFile, initialLine, initialMo
               <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: 24, textAlign: "center", fontFamily: "'JetBrains Mono',monospace", fontSize: "var(--t115)", color: "var(--txd)" }}>
                 {!open ? "Select a file to edit."
                   : !meta ? "Loading…"
-                  : !meta.ok ? (meta.error || "Can't open this file.")
+                  : !meta.ok ? (origin?.gone ? "This file moved." : meta.error || "Can't open this file.")
                   : meta.binary ? "Binary file — not editable here."
                   : meta.too_large ? `Too large to open here — ${Math.round((meta.size ?? 0) / 1024 / 1024 * 10) / 10} MB.`
                   : ""}

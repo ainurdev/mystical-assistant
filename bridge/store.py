@@ -193,6 +193,31 @@ CREATE TABLE IF NOT EXISTS butler_attempts (
   session TEXT PRIMARY KEY, task TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_butler_attempts_task ON butler_attempts(task);
+-- Optional work a Butler proposed in its own project (bridge/butler_recs.py). Not a task: it takes no
+-- place on the board until a person starts it, and `task` then names the one task it became.
+CREATE TABLE IF NOT EXISTS butler_recs (
+  id      TEXT PRIMARY KEY,
+  butler  TEXT NOT NULL,
+  turn    TEXT NOT NULL,
+  n       INTEGER NOT NULL,
+  key     TEXT NOT NULL,
+  title   TEXT NOT NULL,
+  brief   TEXT NOT NULL DEFAULT '',
+  why     TEXT NOT NULL DEFAULT '',
+  project TEXT,
+  node    TEXT,
+  flow    TEXT,
+  after   TEXT,
+  origin  TEXT,
+  sources TEXT,
+  state   TEXT NOT NULL,
+  task    TEXT,
+  told    INTEGER NOT NULL DEFAULT 1,
+  created REAL NOT NULL,
+  updated REAL NOT NULL,
+  UNIQUE(butler, key)
+);
+CREATE INDEX IF NOT EXISTS ix_butler_recs ON butler_recs(butler, n);
 CREATE TABLE IF NOT EXISTS butler_memory (
   id TEXT PRIMARY KEY, butler TEXT NOT NULL, task TEXT, topic TEXT NOT NULL,
   kind TEXT NOT NULL, source TEXT NOT NULL, quote TEXT NOT NULL, at REAL NOT NULL,
@@ -1452,9 +1477,9 @@ def turn_prompt(turn_id: str) -> "str | None":
 
 
 def recent_turns(session_id: str, limit: int) -> list[dict]:
-    """The session's newest turns, newest first: id and prompt."""
+    """The session's newest turns, newest first: id, prompt and who sent it."""
     with closing(_connect()) as c:
-        return [dict(r) for r in c.execute("SELECT id, prompt FROM turns WHERE session_id=? "
+        return [dict(r) for r in c.execute("SELECT id, prompt, sent_by FROM turns WHERE session_id=? "
                                            "ORDER BY seq DESC LIMIT ?", (session_id, limit))]
 
 
@@ -1528,25 +1553,57 @@ def start_turn(session_id: str, turn_id: str, prompt: str,
         c.execute("COMMIT")
 
 
-def append_event(session_id: str, turn_id: str, ev: dict) -> int:
+def append_event(session_id: str, turn_id: str, ev: dict, ts: "float | None" = None) -> int:
     """Append one compact event; returns its session-level seq (atomic).
 
     An event that carries pictures (a figure, a tool's screenshots) also gets each
     one's [w, h] as `sizes`, read off the files now while they're surely there, so a
-    page holds the picture's box before it loads (bridge/imagesize)."""
+    page holds the picture's box before it loads (bridge/imagesize).
+
+    `ts`: when it happened, for one that comes in late. A Butler's card is stored once: from
+    another machine it can come both with its turn and on its own (bridge/butler_activity.py)."""
     if isinstance(ev.get("images"), list) and ev["images"] and "sizes" not in ev:
         sizes = imagesize.sizes_of(ev["images"])
         if sizes:
             ev["sizes"] = sizes        # in place: a caller that streams the event live sends them too
     with closing(_connect()) as c:
         c.execute("BEGIN IMMEDIATE")
+        if ev.get("type") == "butler_activity" and (had := _activity_seq(c, session_id, ev.get("id"))) is not None:
+            c.execute("COMMIT")
+            return had
         seq = c.execute("SELECT COALESCE(MAX(seq),-1)+1 AS n FROM events WHERE session_id=?",
                         (session_id,)).fetchone()["n"]
         c.execute("INSERT INTO events(session_id,turn_id,seq,type,payload,ts) "
                   "VALUES(?,?,?,?,?,?)",
-                  (session_id, turn_id, seq, ev.get("type", ""), json.dumps(ev), time.time()))
+                  (session_id, turn_id, seq, ev.get("type", ""), json.dumps(ev), ts or time.time()))
         c.execute("COMMIT")
     return seq
+
+
+def _activity_seq(c, session_id: str, card: "str | None") -> "int | None":
+    """Where a chat has a Butler's card, by the card's own id."""
+    return next((r["seq"] for r in c.execute(
+        "SELECT seq,payload FROM events WHERE session_id=? AND type='butler_activity' AND payload LIKE ?",
+        (session_id, f"%{card}%")) if parse_json(r["payload"]).get("id") == card), None) if card else None
+
+
+def activity(session_id: str, cursor: int, limit: int) -> list:
+    """A Butler chat's own cards from `cursor` on, each with its seq, turn and time."""
+    with closing(_connect()) as c:
+        return [{**parse_json(r["payload"]), "seq": r["seq"], "turn": r["turn_id"], "at": r["ts"]} for r in c.execute(
+            "SELECT seq,turn_id,payload,ts FROM events WHERE session_id=? AND type='butler_activity' AND seq>=? "
+            "ORDER BY seq LIMIT ?", (session_id, cursor, limit))]
+
+
+def place_activity(session_id: str, ev: dict) -> "str | None":
+    """The turn here that a Butler's card from another machine belongs to: the last one begun
+    before it. None when the chat has that card already (node_mirror)."""
+    with closing(_connect()) as c:
+        if _activity_seq(c, session_id, ev.get("id")) is not None:
+            return None
+        row = c.execute("SELECT id FROM turns WHERE session_id=? ORDER BY started<=? DESC, seq DESC LIMIT 1",
+                        (session_id, ev.get("at") or time.time())).fetchone()
+    return row["id"] if row else None
 
 
 def set_turn_tokens(turn_id: str, tokens: "dict | None") -> None:
@@ -2160,6 +2217,13 @@ def transcript(session_id: str, cursor: int = 0) -> dict:
 # ---------------------------------------------------------------------------
 # Multi-agent chats (bridge/channel.py, bridge/handoff.py)
 # ---------------------------------------------------------------------------
+
+def butler_rec_task(rid: str) -> "str | None":
+    """The task a Butler's recommendation became (bridge/butler_recs.py), or None."""
+    with closing(_connect()) as c:
+        r = c.execute("SELECT task FROM butler_recs WHERE id=?", (rid,)).fetchone()
+    return r["task"] if r else None
+
 
 def parse_json(raw: "str | None") -> dict:
     """A JSON object column; {} for anything else."""
