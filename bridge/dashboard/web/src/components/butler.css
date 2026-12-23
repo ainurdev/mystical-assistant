@@ -26,6 +26,8 @@
 .bb .bb-fold:hover { color: var(--txh); background: color-mix(in srgb, var(--txh) 5%, transparent); }
 
 .bb-body { border-top: 1px solid var(--border); max-height: min(42vh, 500px); overflow-y: auto; overscroll-behavior: contain; padding-bottom: 4px; }
+/* A card waits on you: the board may take most of the column (the transcript keeps its 78px, above). */
+.bb-body[data-needs] { max-height: 68vh; }
 .bb-empty { margin: 0; padding: 12px 14px; color: var(--txl); font-size: var(--t12); line-height: 1.55; }
 .bb-err { margin: 6px 14px; color: var(--err); font-size: var(--t115, 12px); }
 
@@ -122,6 +124,10 @@
   text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--acc) 45%, transparent); cursor: pointer; }
 .bb-cw { flex: none; color: var(--ask, var(--warn)); }
 .bb-card .chatcard { margin: 0; }
+/* Once you picked, Send stays in sight while a long question scrolls under it. (Greyed out it is
+   see-through, and would sit on the options.) */
+.bb-card .qcard-live > button:last-child:not(:disabled) { position: sticky; bottom: 6px; z-index: 1; }
+.bb-sent { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ok); font-size: var(--t12); }
 
 .bb :is(.bb-row, .bb-act, .bb-link, .bb-fold, .bb-badge, .bb-gt, .bb-pr):focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 .bb-spin { animation: bb-turn 1s linear infinite; }

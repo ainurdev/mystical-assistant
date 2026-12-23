@@ -262,6 +262,37 @@ def test_becoming_a_butler_gives_it_a_turn_of_its_own_to_start_the_work(b, world
     assert len([x for x in b.sent if x["sid"] == plain["id"]]) == 1
 
 
+def test_a_board_of_finished_tasks_reads_git_for_a_few_of_them_at_a_time(b, monkeypatch):
+    """Each board read ran git for every finished task: 54 of them made a read take 4.4 s, polled
+    every 4 s, so a card came late and an answered one stayed up (Ranker, 2026-12-23)."""
+    from bridge import spinoff_follow
+    monkeypatch.setattr(butler, "MAX_RUNNING", 20)
+    made = butler.add(b.s, [{"title": f"t{i}", "brief": "y" * 900} for i in range(9)])
+    for t in made[1:]:
+        butler._set(t["id"], state="done")
+    read = []
+    monkeypatch.setattr(spinoff_follow, "facts", lambda sid, **kw: read.append(sid) or {"branch": "b-" + sid[:4]})
+    live = butler.task(made[0]["id"])["session"]
+
+    def board():
+        read.clear()
+        return {r["id"]: r for r in butler.view(b.s)["tasks"]}
+    rows = board()
+    assert live in read and len(read) == 1 + butler.FINISHED_READS
+    assert len(rows) == 9 and max(len(r["brief"]) for r in rows.values()) <= butler.BOARD_BRIEF
+    for _ in range(3):
+        rows = board()
+    assert read == [live] and all(r["branch"] for r in rows.values())      # all filled in, then kept
+    # A finished task whose session runs again and asks shows its card at once.
+    t = butler.task(made[4]["id"])
+    job = FakeJob(t["session"], [{"request_id": "q9", "kind": "question", "questions": [{"question": "Which?", "header": "W"}]}])
+    monkeypatch.setattr(runner, "live_job", lambda sid: job if sid == t["session"] else None)
+    assert [c["request_id"] for c in board()[t["id"]]["cards"]] == ["q9"]
+    # One that moves is read again, not served from before.
+    butler._set(made[5]["id"], note="reopened")
+    assert board()[made[5]["id"]]["note"] == "reopened"
+
+
 # --- hearing back ---------------------------------------------------------------------
 
 def test_children_that_stop_close_together_make_one_follow_turn_once(b, monkeypatch):
