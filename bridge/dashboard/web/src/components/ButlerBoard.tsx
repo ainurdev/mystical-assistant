@@ -130,6 +130,34 @@ function BoardView({ onInspect, ref_, session, board, offline, error, folded, on
       act={act} onInspect={onInspect} device={git.data?.node}
       git={t.session && (offline || git.isError) ? { error: offline ? "Offline" : git.error?.message || "Git unavailable" } : git.data?.tasks[t.id]} />
   );
+  const groups = (ids: Group[]) => GROUPS.filter((x) => ids.includes(x.id)).map(({ id, word }) => {
+    const list = g[id];
+    if (!list.length) return null;
+    const fin = id === "finished";
+    return (
+      <section key={id} className="bb-g" data-g={id} aria-label={word}>
+        <div className="bb-gh">
+          {fin ? (
+            <button type="button" className="bb-gt" aria-expanded={showDone} onClick={() => setShowDone((x) => !x)}>
+              {showDone ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+              <span className="caps">{word}</span><span className="bb-gn">{list.length}</span>
+            </button>
+          ) : <span className="bb-gt"><span className="caps">{word}</span><span className="bb-gn">{list.length}</span></span>}
+          {id === "waiting" && board.max_running ? <span className="bb-gx">{board.max_running} run at once</span> : null}
+          {fin && (
+            <button type="button" className="bb-act bb-clear" onClick={() => void act(() => api.butlerClear(session))}
+              title="Take the finished tasks off the board">Clear</button>
+          )}
+        </div>
+        {fin && !showDone ? null : list.map((t) => id === "needs" ? (
+          <div key={t.id} className="bb-need">
+            {row(t)}
+            {t.cards.map((c) => <TaskCard key={c.request_id} t={t} c={c} session={session} onDone={onAnswered} />)}
+          </div>
+        ) : row(t))}
+      </section>
+    );
+  });
   return (
     <div ref={ref_} className="bb" role="region" aria-label={`Butler: ${board.butler!.title}`} data-folded={folded || undefined}>
       <div className="bb-h">
@@ -176,7 +204,11 @@ function BoardView({ onInspect, ref_, session, board, offline, error, folded, on
       ) : !folded && mode === "start" ? (
         <div className="rt"><StartPanel busy={starting} err={err} off={board.retro_off} onStart={(sc) => void startRetro(sc)} onCancel={() => setMode("board")} /></div>
       ) : !folded && (
-        <div className="bb-body">
+        <div className="bb-body" data-needs={g.needs.length ? "" : undefined}>
+          {/* What waits on you comes first: under the health line and the finding, a long question
+              lost its options and its Send below the body's edge (2026-12-23). */}
+          {err || error ? <p className="bb-err" role="alert">{err || error}</p> : null}
+          {groups(["needs"])}
           {board?.health && (board.health.archived > 0 || board.tasks.length > 0) && (
             <details className="bu-health">
               <summary>{board.tasks.length} / {board.health.capacity} on board · {board.health.archived} archived</summary>
@@ -196,38 +228,10 @@ function BoardView({ onInspect, ref_, session, board, offline, error, folded, on
               ◷ {board.retro.due.length} you set aside {board.retro.due.length === 1 ? "is" : "are"} due: {board.retro.due.length === 1 ? `“${board.retro.due[0].title}”` : ""} it comes back in your next retro.
             </p>
           ) : null}
-          {err || error ? <p className="bb-err" role="alert">{err || error}</p> : null}
           {board.tasks.length === 0 && !board.health?.archived && (
             <p className="bb-empty">{board.note || "Tell the Butler a bug, a feature or a chore: each one runs as a task in a session of its own, listed here."}</p>
           )}
-          {GROUPS.map(({ id, word }) => {
-            const list = g[id];
-            if (!list.length) return null;
-            const fin = id === "finished";
-            return (
-              <section key={id} className="bb-g" data-g={id} aria-label={word}>
-                <div className="bb-gh">
-                  {fin ? (
-                    <button type="button" className="bb-gt" aria-expanded={showDone} onClick={() => setShowDone((x) => !x)}>
-                      {showDone ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
-                      <span className="caps">{word}</span><span className="bb-gn">{list.length}</span>
-                    </button>
-                  ) : <span className="bb-gt"><span className="caps">{word}</span><span className="bb-gn">{list.length}</span></span>}
-                  {id === "waiting" && board.max_running ? <span className="bb-gx">{board.max_running} run at once</span> : null}
-                  {fin && (
-                    <button type="button" className="bb-act bb-clear" onClick={() => void act(() => api.butlerClear(session))}
-                      title="Take the finished tasks off the board">Clear</button>
-                  )}
-                </div>
-                {fin && !showDone ? null : list.map((t) => id === "needs" ? (
-                  <div key={t.id} className="bb-need">
-                    {row(t)}
-                    {t.cards.map((c) => <TaskCard key={c.request_id} t={t} c={c} session={session} onDone={onAnswered} />)}
-                  </div>
-                ) : row(t))}
-              </section>
-            );
-          })}
+          {groups(["progress", "waiting", "finished"])}
         </div>
       )}
     </div>
@@ -434,10 +438,12 @@ function Details({ t, session, act, git }: {
  *  to the session's own job through the Butler's route, the same answer its chat's card would send. */
 function TaskCard({ t, c, session, onDone }: { t: ButlerTask; c: ButlerCard; session: string; onDone: () => void }) {
   const [err, setErr] = useState("");
+  const [sent, setSent] = useState(false);
   const send = async (opts: Parameters<typeof api.butlerRespond>[3]) => {
     setErr("");
     try {
       await api.butlerRespond(session, t.id, c.request_id, opts);
+      setSent(true);
       onDone();
       return true;
     } catch (e) {
@@ -459,7 +465,9 @@ function TaskCard({ t, c, session, onDone }: { t: ButlerTask; c: ButlerCard; ses
         ) : <span className="bb-t">{t.session_title || t.title}</span>}
         <span className="bb-cw">{c.kind === "question" ? "asks" : `wants ${c.tool_name || "a tool"}`}</span>
       </div>
-      {c.kind === "question" && c.questions?.length ? (
+      {/* Gone at once: until the next board read an answered card looked like it still waited. */}
+      {sent ? <p className="bb-sent" role="status"><Check size={13} aria-hidden />Answer sent to its session.</p>
+      : c.kind === "question" && c.questions?.length ? (
         <QuestionCard questions={c.questions} requestId={c.request_id} onSubmit={(answers) => send({ behavior: "allow", answers })} />
       ) : (
         <PermissionCard toolName={c.tool_name || "a tool"} summary={c.summary} detail={detail}

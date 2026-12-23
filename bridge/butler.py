@@ -69,6 +69,9 @@ DEBOUNCE_S = 20.0
 STALL_S = 20 * 60
 MAX_RUNNING = 6          # children of one Butler working at once; the rest wait their turn, queued
 MAX_TASKS = 200
+FINISHED_READS = 3       # finished tasks whose git and plan one board read may look up (_board_row)
+FINISHED_TTL = 600.0     # how long a finished task's row is kept: its PR may still merge
+BOARD_BRIEF = 400        # of a task's brief, what the board gets: its row's tooltip
 PLAN_TTL = 15.0          # a node child's plan, read through the node's API, is kept this long
 STATES = ("waiting", "queued", "running", "done", "failed", "cancelled")
 OPEN = ("waiting", "queued", "running")
@@ -406,6 +409,7 @@ _pending: dict = {}      # butler id -> {task id: why}
 _timers: dict = {}
 _asks: dict = {}         # child session id -> what it asks, for the follow-up prompt
 _plans: dict = {}        # (node, remote sid) -> (at, plan)
+_finished: dict = {}     # task id -> (state, updated, at, its board row)
 
 
 class Refused(Exception):
@@ -1091,7 +1095,7 @@ def _live(t: dict, s: "dict | None", status: dict, job) -> "tuple[str, str]":
     return "stopped", "its turn ended"
 
 
-def view_task(t: dict, status: "dict | None" = None, git: bool = True) -> dict:
+def view_task(t: dict, status: "dict | None" = None, git: bool = True, plan: bool = True) -> dict:
     """One task for the board."""
     from bridge import node_trust, runner
     s = store.get_session(t["session"]) if t.get("session") else None
@@ -1116,7 +1120,7 @@ def view_task(t: dict, status: "dict | None" = None, git: bool = True) -> dict:
     else:
         out["live"] = t["state"]
         out["label"] = t.get("note") or t["state"]
-    out["plan"] = _steps(_plan(t, s)) if s else None
+    out["plan"] = _steps(_plan(t, s)) if s and plan else None
     out["cards"] = _cards(t, job) if job is not None else []
     out.update(branch="", base="", ahead=None, pr=None, line="", own_checkout=None)
     if s and git:
@@ -1133,11 +1137,38 @@ def view_task(t: dict, status: "dict | None" = None, git: bool = True) -> dict:
 _COUNT_KEYS = ("waiting", "queued", "starting", "working", "needs", "parked", "stopped", "stalled", "done", "failed", "cancelled")
 
 
+def _board_row(t: dict, status: dict, left: list) -> dict:
+    """One task for the board, which every open page reads every 4 s. A finished task's row is kept.
+
+    Reading a row runs git about four times. With 54 finished tasks a board took 4.4 s, so it came
+    late and an answered card stayed up until the next one (Ranker, 2026-12-23). `left` is how many
+    finished rows this read may still look up, [n]; past it a row goes out as last read, or without
+    its branch and plan until one of the next reads fills them in. A finished task whose session
+    runs again is read in full: it may have a card."""
+    if t["state"] in OPEN or _job_of(t) is not None:
+        _finished.pop(t["id"], None)
+        row = view_task(t, status)
+    else:
+        hit = _finished.get(t["id"])
+        if hit and hit[:2] != (t["state"], t["updated"]):
+            hit = None
+        if hit and time.time() - hit[2] < FINISHED_TTL:
+            row = hit[3]
+        elif left[0] > 0:
+            left[0] -= 1
+            row = view_task(t, status)
+            _finished[t["id"]] = (t["state"], t["updated"], time.time(), row)
+        else:
+            row = hit[3] if hit else view_task(t, status, git=False, plan=False)
+    return {**row, "brief": (row.get("brief") or "")[:BOARD_BRIEF]}
+
+
 def view(butler: dict) -> dict:
     """The board: every task with its progress, its cards and where its work is."""
     from bridge import butler_continuity, butler_updates, runner
     status = runner.bridge_status(butler["chat_id"])
-    rows = [view_task(t, status) for t in tasks(butler["id"])]
+    left = [FINISHED_READS]
+    rows = [_board_row(t, status, left) for t in tasks(butler["id"])]
     counts = {k: 0 for k in _COUNT_KEYS}
     for r in rows:
         counts[r["live"]] = counts.get(r["live"], 0) + 1
