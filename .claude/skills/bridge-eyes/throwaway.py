@@ -273,9 +273,9 @@ def _loopback_only() -> None:
     taken and nothing else is, and no mDNS goes out on the LAN."""
     from bridge import node_discovery, node_trust
 
-    node_trust.source_allowed = lambda addr, reach=None: str(addr).removeprefix(
-        "::ffff:"
-    ) in ("127.0.0.1", "::1")
+    node_trust.classify = lambda addr: (
+        "lan" if str(addr).removeprefix("::ffff:") in ("127.0.0.1", "::1") else "public"
+    )
 
     class _Quiet:
         def start(self):
@@ -303,11 +303,8 @@ def _seed_node(root: str, node_port: int) -> dict:
 
     _loopback_only()
     node_trust.set_name("homelab")
-    node_trust.set_access(
-        {"reach": "lan", "who": "mine", "level": "admin", "managed": True,
-         "port": node_port}
-    )
-    code = node_trust.open_pairing("mine")["code"]
+    node_trust.set_access({"port": node_port})
+    code = node_trust.open_pairing("lan", manage=True)["code"]
     # title, project, origin, days old; None = a chat never titled
     seed = [
         ("Nightly backup check", "/homelab-only", "automation", 0),

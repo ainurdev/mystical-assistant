@@ -52,6 +52,9 @@ ${c_c}✦ mystical${c_d}//${c_0}${c_c}assistant${c_0} ${c_d}— control the brid
   ${c_b}📜${c_0} mystical ${c_c}logs${c_0}      follow the log (Ctrl-C to stop following)
   ${c_b}⚡${c_0} mystical ${c_c}run${c_0}       run in the foreground (live logs, Ctrl-C to quit)
   ${c_b}🔗${c_0} mystical ${c_c}design-link${c_0} <rel> <id>  link a repo to a Claude Design project
+  ${c_b}🖧${c_0}  mystical ${c_c}pair${c_0}      a code to pair another device, with its own network and access (${c_c}setup${c_0} names this machine)
+  ${c_b}🔐${c_0} mystical ${c_c}access${c_0} [set <device> --network lan|tailscale|both|cloudflare|off | off | reset]  who is paired, and what each may do
+  ${c_b}☁${c_0}  mystical ${c_c}cloudflare${c_0} [on --quick | on --hostname <name> … | off]  let paired devices in through Cloudflare Tunnel
   ${c_b}📦${c_0} mystical ${c_c}export${c_0}    pack repos, MCPs, settings and history into one file for a new machine
   ${c_b}📥${c_0} mystical ${c_c}import${c_0} <file> [--dry-run]  replay that file on the new machine
   ${c_b}✉${c_0}  mystical ${c_c}prompt${c_0} --cwd <dir> [--title T] [--client NAME] [--ref R] [--model M] [--effort E] [--wait [SECONDS]] [--json] <prompt | - | @file>
@@ -452,7 +455,7 @@ from bridge import project_config
 project_config.set_design_project(sys.argv[1], sys.argv[2])
 ' "$2" "$3"
     ;;
-  setup|pair|access)
+  setup|pair|access|cloudflare)
     # This machine as a node (bridge/node_setup.py). .env only for BRIDGE_DB: the
     # answers live in nodes.json beside the DB, where the running bridge reads them.
     set -a; . "$ENV_FILE"; set +a

@@ -33,9 +33,10 @@ from bridge import node_trust
 TIMEOUT = 15
 _online: "dict[str, tuple[float, bool]]" = {}
 _online_lock = threading.Lock()
-# Nodes that answered "this device isn't paired" (removed there): what Settings ▸ Nodes
+# Nodes that answered but don't let this device in, as (why, what they said): "unpaired"
+# (removed there) or "network" (not over the one this machine uses). What Settings ▸ Nodes
 # and a turn's error say instead of "not answering". Cleared by any other answer.
-_refused: "dict[str, str]" = {}
+_refused: "dict[str, tuple[str, str]]" = {}
 
 
 class NodeError(Exception):
@@ -47,19 +48,47 @@ class NodeError(Exception):
         self.status = status
 
 
+def _dial(
+    host: str, port: int, timeout: float, transport: "str | None", route: "str | None" = None
+) -> socket.socket:
+    """A TLS socket to a node, over the one network this pairing uses: a direct address
+    is connected to, a Cloudflare one goes through its tunnel (`route`: the secret part
+    of its address, without which it fails), and neither stands in for the other. The
+    TLS is the node's own either way. Raises OSError."""
+    if transport == "cloudflare":
+        from bridge import node_cloudflare_client
+
+        raw = node_cloudflare_client.dial(host, route or "", timeout)
+    else:
+        raw = socket.create_connection((host, port), timeout=timeout)
+    try:
+        return node_trust.client_context().wrap_socket(raw, server_hostname=host)
+    except (OSError, ValueError) as e:
+        raw.close()
+        raise OSError(str(e)) from e
+
+
 def _connect(
-    host: str, port: int, timeout: float
+    host: str,
+    port: int,
+    timeout: float,
+    transport: "str | None" = None,
+    route: "str | None" = None,
 ) -> "tuple[http.client.HTTPSConnection, str]":
     conn = http.client.HTTPSConnection(
         host, int(port), timeout=timeout, context=node_trust.client_context()
     )
+    conn.auto_open = 0  # closed is closed: never a plain connection to that name
     try:
-        conn.connect()
-    except (OSError, http.client.HTTPException) as e:
-        conn.close()
-        raise NodeError(f"can't reach {host}:{port}: {e}") from e
+        conn.sock = _dial(host, int(port), timeout, transport, route)
+    except OSError as e:
+        raise NodeError(f"can't reach {_where(host, port, transport)}: {e}") from e
     der = conn.sock.getpeercert(binary_form=True) or b""
     return conn, node_trust.fingerprint_der(der)
+
+
+def _where(host: str, port: int, transport: "str | None") -> str:
+    return f"{host} (Cloudflare)" if transport == "cloudflare" else f"{host}:{port}"
 
 
 def _host(r: dict) -> str:
@@ -103,13 +132,14 @@ def hello(host: str, port: int, timeout: float = 3) -> dict:
     return out
 
 
-def pair(host: str, port: int, code: str, transport: str) -> dict:
-    """Pair with the node at host:port using the code it shows. Returns the
+def pair(host: str, port: int, code: str, transport: str, route: "str | None" = None) -> dict:
+    """Pair with the node at host:port using the code it shows (`route`: its
+    Cloudflare address's secret part). Returns the
     stored remote (no secret). Raises NodeError or PermissionError."""
-    if transport not in ("lan", "tailscale"):
-        raise ValueError("transport must be lan or tailscale")
+    if transport not in node_trust.ROUTES:
+        raise ValueError("transport must be lan, tailscale or cloudflare")
     n_client = secrets.token_hex(16)
-    conn, fp = _connect(host, port, TIMEOUT)
+    conn, fp = _connect(host, port, TIMEOUT, transport, route)
     body = json.dumps({"nonce": n_client}).encode()
     status, data, _ = _exchange(
         conn,
@@ -131,7 +161,7 @@ def pair(host: str, port: int, code: str, transport: str) -> dict:
             "else is answering at this address)"
         )
     mine = node_trust.read()
-    conn2, fp2 = _connect(host, port, TIMEOUT)
+    conn2, fp2 = _connect(host, port, TIMEOUT, transport, route)
     if fp2 != fp:
         conn2.close()
         raise PermissionError("the node's certificate changed during pairing")
@@ -159,9 +189,12 @@ def pair(host: str, port: int, code: str, transport: str) -> dict:
             "host": host,
             "port": int(port),
             "transport": transport,
+            "cf_route": route if transport == "cloudflare" else None,
             "fingerprint": fp,
             "secret": done["secret"],
             "level": done.get("level") or "run",
+            # Absent from an older Mystical, whose one setting holds for every device.
+            **({"network": done["network"]} if done.get("network") else {}),
         }
     )
 
@@ -183,22 +216,28 @@ def call(
     body: "bytes | dict | None" = None,
     timeout: float = TIMEOUT,
     query: str = "",
+    at: "dict | None" = None,
 ) -> "tuple[int, bytes, str]":
     """One signed request to a paired node. `path` is the node's own path
-    (/node/...). Returns (status, body, content type)."""
+    (/node/...). Returns (status, body, content type). It goes to the node's saved
+    address and nowhere else; `at` ({host, port, ...}) tries another one, with the same
+    pinned certificate, and leaves what's known about the node alone."""
     r = node_trust.remote(node)
     if not r:
         raise NodeError("no such node", 404)
+    r.update(at or {})
     raw = json.dumps(body).encode() if isinstance(body, dict) else (body or b"")
     full = path + (("?" + query) if query else "")
     try:
-        conn, fp = _connect(_host(r), int(r["port"]), timeout)
+        conn, fp = _connect(_host(r), int(r["port"]), timeout, r.get("transport"), r.get("cf_route"))
     except NodeError:
-        _mark(node, False)
+        if not at:
+            _mark(node, False)
         raise
     if not hmac.compare_digest(fp, str(r.get("fingerprint") or "")):
         conn.close()
-        _mark(node, False)
+        if not at:
+            _mark(node, False)
         raise NodeError(
             "this node's certificate isn't the one it paired with: refusing to talk "
             "to it. If it was reinstalled, remove it and pair again.",
@@ -211,13 +250,19 @@ def call(
     if raw:
         headers["Content-Type"] = "application/json"
     status, data, ctype = _exchange(conn, method, full, raw, headers)
+    if not at:
+        _heard(node, status, data)
+    return status, data, ctype
+
+
+def _heard(node: str, status: int, data: bytes) -> None:
     _mark(node, status != 401)
+    why = _why(data) if status == 401 else ""
     with _online_lock:
-        if status == 401 and _why(data) == "unpaired":
-            _refused[node] = _err(data)
+        if why in ("unpaired", "network"):
+            _refused[node] = (why, _err(data))
         else:
             _refused.pop(node, None)
-    return status, data, ctype
 
 
 def _why(data: bytes) -> str:
@@ -232,10 +277,16 @@ def forget(node: str) -> None:
     with _online_lock:
         _online.pop(node, None)
         _refused.pop(node, None)
+    r = node_trust.remote(node) or {}
+    if r.get("cf_route"):
+        from bridge import node_cloudflare_client
+
+        node_cloudflare_client.forget(_host(r), r["cf_route"])
 
 
-def refused(node: str) -> "str | None":
-    """The node's answer when it no longer knows this device (it removed it), else None."""
+def refused(node: str) -> "tuple[str, str] | None":
+    """(why, its words) when the node answers but doesn't let this device in: it removed
+    it ("unpaired"), or not over this network ("network"). Else None."""
     with _online_lock:
         return _refused.get(node)
 
@@ -247,8 +298,9 @@ def call_json(
     body: "dict | None" = None,
     timeout: float = TIMEOUT,
     query: str = "",
+    at: "dict | None" = None,
 ) -> dict:
-    status, data, _ = call(node, method, path, body, timeout, query)
+    status, data, _ = call(node, method, path, body, timeout, query, at)
     try:
         out = json.loads(data) if data else {}
     except ValueError:
@@ -260,6 +312,8 @@ def call_json(
                 "that machine doesn't accept this device any more (it was removed "
                 "there): pair with it again in Settings ▸ Nodes, or pick another machine"
             )
+        elif status == 401 and isinstance(out, dict) and out.get("why") == "network":
+            msg += ": change it there, or how this machine connects in Settings ▸ Nodes"
         raise NodeError(msg or f"HTTP {status}", status)
     return out if isinstance(out, dict) else {"value": out}
 
@@ -287,7 +341,6 @@ def open_stream(node: str, path: str, query: str = "", timeout: float = TIMEOUT)
     Raises NodeError: unreachable, a certificate that isn't the paired one (495), or
     the node's refusal (its HTTP status)."""
     import base64
-    import ssl
 
     from bridge import wsutil
 
@@ -297,16 +350,10 @@ def open_stream(node: str, path: str, query: str = "", timeout: float = TIMEOUT)
     host, port = _host(r), int(r["port"])
     full = path + (("?" + query) if query else "")
     try:
-        raw = socket.create_connection((host, port), timeout=timeout)
+        sock = _dial(host, port, timeout, r.get("transport"), r.get("cf_route"))
     except OSError as e:
         _mark(node, False)
-        raise NodeError(f"can't reach {host}:{port}: {e}") from e
-    try:
-        sock = node_trust.client_context().wrap_socket(raw, server_hostname=host)
-    except (OSError, ssl.SSLError) as e:
-        raw.close()
-        _mark(node, False)
-        raise NodeError(f"can't reach {host}:{port}: {e}") from e
+        raise NodeError(f"can't reach {_where(host, port, r.get('transport'))}: {e}") from e
     try:
         fp = node_trust.fingerprint_der(sock.getpeercert(binary_form=True) or b"")
         if not hmac.compare_digest(fp, str(r.get("fingerprint") or "")):
@@ -331,7 +378,7 @@ def open_stream(node: str, path: str, query: str = "", timeout: float = TIMEOUT)
                 if not chunk:
                     break
                 body += chunk
-            _mark(node, status != 401)
+            _heard(node, status, body)
             raise NodeError(_err(body) or f"HTTP {status}", status)
         if head.get("sec-websocket-accept") != wsutil.accept_key(key):
             raise NodeError("the node's answer to the upgrade doesn't check")
@@ -374,13 +421,16 @@ def _mark(node: str, ok: bool) -> None:
 
 
 def online(node: str, max_age: float = 20) -> bool:
-    """Whether the node answered lately; asks it (2 s) when we don't know."""
+    """Whether the node answered lately; asks it when we don't know (2 s, and 6 through
+    Cloudflare, which takes two more round trips)."""
     with _online_lock:
         seen = _online.get(node)
     if seen and time.time() - seen[0] < max_age:
         return seen[1]
+    at = node_trust.remote(node) or {}
     try:
-        info = call_json(node, "GET", "/node/info", timeout=2)
+        far = at.get("transport") == "cloudflare"
+        info = call_json(node, "GET", "/node/info", timeout=6 if far else 2)
     except (NodeError, OSError, socket.timeout):
         # Remembered as down: call() marks any answer but a 401 as up (a refused
         # source's 403, a 5xx), which would read "online" on the next look.
@@ -388,8 +438,26 @@ def online(node: str, max_age: float = 20) -> bool:
         return False
     # The level that node gives us now: it's changed there (Settings ▸ Nodes on the
     # node), never here, and the MACHINE menu offers only the nodes that say admin.
-    lvl = info.get("level")
-    r = node_trust.remote(node)
-    if lvl in node_trust.LEVELS and r and r.get("level") != lvl:
-        node_trust.update_remote(node, level=lvl)
+    # Its network for this device and its addresses come along, for a move between them
+    # (node_api's remote_connection); an older node sends neither.
+    learn(node, info)
+    if at.get("before"):
+        node_trust.remote_answered(node, at)
     return True
+
+
+def learn(node: str, info: dict) -> None:
+    r = node_trust.remote(node)
+    new = {}
+    if info.get("level") in node_trust.LEVELS:
+        new["level"] = info["level"]
+    if info.get("network") in node_trust.NETWORKS:
+        new["network"] = info["network"]
+    if isinstance(info.get("addresses"), dict):
+        new["addresses"] = {
+            k: v
+            for k, v in info["addresses"].items()
+            if isinstance(v, str) and k in ("lan", "tailscale") and node_trust.classify(v) == k
+        }
+    if r and any(r.get(k) != v for k, v in new.items()):
+        node_trust.update_remote(node, **new)

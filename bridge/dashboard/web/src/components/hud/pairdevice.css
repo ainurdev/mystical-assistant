@@ -1,0 +1,43 @@
+/* PAIR A NEW DEVICE (PairDevice.tsx). One height for every step, so Back and Next stay put. */
+.agm-scrim.pairdev-scrim { inset: auto; left: var(--pair-x, 0); top: var(--pair-y, 0); width: var(--pair-w, 100vw); height: var(--pair-h, 100vh); }
+.pairdev { display: flex; flex-direction: column; box-sizing: border-box; width: min(520px, calc(var(--pair-w, 100vw) * .94)); height: min(560px, calc(var(--pair-h, 100vh) * .9)); padding: 18px;
+  border: 1px solid color-mix(in srgb, var(--acc) 40%, transparent); border-radius: var(--d-rad, 0);
+  background: var(--panel2); box-shadow: 0 0 60px var(--shadow-modal); font-family: var(--ui-font); color: var(--tx); }
+.pairdev h2 { margin: 0; font-size: var(--t13); font-weight: 600; color: var(--txh); }
+.pairdev-steps { display: flex; gap: 6px; margin: 11px 0 16px; padding: 0; list-style: none; }
+.pairdev-steps li { flex: 1; padding-top: 6px; border-top: 2px solid var(--border-bright); font-size: var(--t95); color: var(--txd); }
+.pairdev-steps li[data-on] { border-color: var(--acc); color: var(--txb); }
+.pairdev-body { flex: 1; min-height: 0; overflow: auto; font-size: var(--t12); line-height: 1.55; }
+.pairdev-body:focus { outline: none; }
+.pairdev fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.pairdev legend, .pairdev-q { margin: 0 0 9px; padding: 0; font-size: var(--t12); font-weight: 600; color: var(--txh); }
+.pairdev-opt { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 7px; padding: 9px 11px; cursor: pointer;
+  border: 1px solid var(--border-bright); border-radius: var(--d-rad, 0); }
+.pairdev-opt:hover { border-color: color-mix(in srgb, var(--acc) 50%, transparent); }
+.pairdev-opt:has(input:checked) { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 8%, transparent); }
+.pairdev-opt:has(input:focus-visible) { outline: 2px solid color-mix(in srgb, var(--acc) 60%, transparent); outline-offset: 2px; }
+.pairdev-opt:has(input:disabled) { cursor: default; opacity: .6; border-color: var(--border); }
+.pairdev-opt input { flex: none; margin: 3px 0 0; accent-color: var(--acc); }
+.pairdev-opt input:focus { outline: none; }
+.pairdev-opt b { display: block; font-weight: 600; color: var(--txb); }
+.pairdev-opt span span, .pairdev-note { color: var(--txd); font-size: var(--t11); }
+.pairdev-note { margin: 10px 0 0; line-height: 1.6; }
+.pairdev-manage { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-bright); }
+.pairdev-facts { display: grid; grid-template-columns: minmax(96px, max-content) 1fr; gap: 9px 14px; margin: 0; }
+.pairdev-facts dt { color: var(--txd); }
+.pairdev-facts dd { margin: 0; color: var(--txb); }
+.pairdev-code { margin: 0; padding: 13px 8px; text-align: center; white-space: nowrap; user-select: all;
+  font: 600 clamp(15px, 4.6vw, 22px)/1.2 var(--mono); letter-spacing: 1px; color: var(--txb);
+  background: var(--panel3); border: 1px solid var(--border-bright); border-radius: var(--d-rad, 0); }
+.pairdev ol.pairdev-do { margin: 13px 0 0; padding-left: 20px; list-style: decimal; }
+.pairdev-do li { margin: 4px 0; }
+.pairdev-end { display: grid; place-content: center; justify-items: center; gap: 6px; height: 100%; text-align: center; }
+.pairdev-end p { margin: 0; max-width: 38ch; }
+.pairdev-err { margin: 10px 0 0; color: var(--warn); font-size: var(--t11); line-height: 1.6; }
+.pairdev-acts { display: flex; flex-wrap: wrap; gap: 9px; padding-top: 14px; }
+.pairdev-acts > :first-child { margin-right: auto; }
+.pairdev-err + .pairdev-code { margin-top: 10px; }
+/* CopyOnce.tsx: here and under PAIRED DEVICES. */
+.copyonce { margin: 10px 0; padding: 10px 11px; border: 1px solid var(--border-bright); border-radius: var(--d-rad, 0); background: var(--panel3); }
+.copyonce code { display: block; user-select: all; overflow-wrap: anywhere; font: 500 var(--t11)/1.5 var(--mono); color: var(--txb); }
+.copyonce div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 9px; font-size: var(--t11); color: var(--txd); }

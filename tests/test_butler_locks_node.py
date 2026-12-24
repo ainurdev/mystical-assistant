@@ -24,7 +24,8 @@ _NODE = textwrap.dedent("""
     import json, subprocess, sys, threading, uuid
     from bridge import butler_locks, butler_locks_node, check_waits, channel, experimental, gateway, gateway_tools, node_peer, node_trust, runner, store
     from bridge.dashboard import server
-    node_trust.source_allowed = lambda addr, reach=None: True   # the test is on loopback
+    node_trust.classify = lambda addr: "lan"   # the test is on loopback
+    node_trust._address_toward = lambda target: None
     store.init()
     experimental._path = lambda: sys.argv[1]
     experimental._cache = None
@@ -40,9 +41,8 @@ _NODE = textwrap.dedent("""
         return j
     runner.start_streaming_job = start
     server.start()
-    node_trust.set_access({"reach": "lan", "level": "run"})
     node_trust.set_name("homelab")
-    code = node_trust.open_pairing()["code"]
+    code = node_trust.open_pairing("lan")["code"]
     srv = node_peer._Server(("::", 0), node_trust.server_context())
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     out = threading.Lock()

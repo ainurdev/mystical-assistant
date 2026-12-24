@@ -41,12 +41,9 @@ def hub(monkeypatch, tmp_path):
     monkeypatch.setattr(node_trust, "_pending", {})
     monkeypatch.setattr(node_trust, "_seen_nonces", {})
     monkeypatch.setattr(node_client, "_online", {})
+    monkeypatch.setattr(node_trust, "_address_toward", lambda target: None)
     monkeypatch.setattr(config, "UPLOAD_DIR", str(tmp_path / "uploads"))
     return d
-
-
-def _open(**acc):
-    node_trust.set_access({"reach": "lan", **acc})
 
 
 # ── trust ────────────────────────────────────────────────────────────────────
@@ -54,62 +51,60 @@ def _open(**acc):
 
 def test_a_new_machine_is_closed_answers_are_cleaned_and_reset_keeps_telegram():
     a = node_trust.access()
-    assert a["reach"] == "off" and a["who"] == "mine" and a["level"] == "run"
-    assert a["managed"] is False and a["telegram"] is None
+    assert a == {"who": "mine", "telegram": None, "port": node_trust.DEFAULT_PORT}
     assert node_trust.node_id() == node_trust.node_id()
-    assert not node_trust.source_allowed("192.168.1.5")
-    got = node_trust.set_access(
-        {"reach": "everywhere", "level": "root", "port": 80, "who": "invited"}
-    )
-    assert (
-        got["reach"] == "off"
-        and got["level"] == "run"
-        and got["port"] == node_trust.DEFAULT_PORT
-    )
-    assert got["who"] == "invited"
+    assert not node_trust.port_open()
+    got = node_trust.set_access({"port": 80, "who": "invited", "telegram": 0})
+    assert got == {"who": "invited", "telegram": False, "port": node_trust.DEFAULT_PORT}
+    assert node_trust.set_access({"who": "anyone"})["who"] == "mine"
     # Reset closes and forgets the pairings but keeps the Telegram answer.
-    _open(telegram=False)
     _pair_locally()
+    assert node_trust.port_open()
     node_trust.reset_access()
-    a = node_trust.access()
-    assert a["reach"] == "off" and node_trust.peers() == [] and a["telegram"] is False
+    assert node_trust.access()["telegram"] is False
+    assert node_trust.peers() == [] and not node_trust.port_open()
 
 
 def test_where_a_request_may_come_from():
-    # One row per address kind and reach (source_allowed's branches).
-    for addr, reach, ok in [
+    # One row per address kind and network.
+    for addr, network, ok in [
         ("192.168.1.5", "lan", True),
         ("fe80::1", "lan", True),
         ("100.101.102.103", "lan", False),
         ("100.101.102.103", "tailscale", True),
         ("192.168.1.5", "tailscale", False),
+        ("192.168.1.5", "both", True),
+        ("100.101.102.103", "both", True),
         ("8.8.8.8", "both", False),
         ("127.0.0.1", "both", False),
         ("::ffff:192.168.1.5", "lan", True),
         ("fd7a:115c:a1e0::5", "tailscale", True),
         ("192.168.1.5", "off", False),
+        ("192.168.1.5", "cloudflare", False),
+        ("192.168.1.5", "someday", False),
+        ("192.168.1.5", None, False),
     ]:
-        assert node_trust.source_allowed(addr, reach) is ok, (addr, reach)
+        got = node_trust.network_allows(network, node_trust.classify(addr))
+        assert got is ok, (addr, network)
 
 
-def _pair_locally(code_override=None, device_id="dev1"):
+def _pair_locally(device_id="dev1", route="lan", network="lan", name="Laptop", **grant):
     """The protocol's two steps against this machine's own state, without TLS."""
-    got = node_trust.open_pairing()
+    got = node_trust.open_pairing(network, **grant)
     fp = node_trust.own_fingerprint()
     n = uuid.uuid4().hex
-    hi = node_trust.pair_hello(n)
+    hi = node_trust.pair_hello(n, route)
     assert hi["proof"] == node_trust.proof(got["code"], "node", fp, n, hi["nonce"])
-    code = code_override or got["code"]
     return node_trust.pair_finish(
         n,
-        node_trust.proof(code, "device", fp, n, hi["nonce"]),
-        {"id": device_id, "name": "Laptop"},
+        node_trust.proof(got["code"], "device", fp, n, hi["nonce"]),
+        {"id": device_id, "name": name},
+        route,
     )
 
 
 def test_pairing_hands_a_secret_and_a_signed_request_works_once_and_only_as_signed():
-    _open(level="work")
-    out = _pair_locally()
+    out = _pair_locally(level="work")
     assert out["level"] == "work" and len(out["secret"]) == 64
     assert node_trust.peer("dev1")["level"] == "work"
     assert node_trust.pairing_state() is None, "a code pairs once"
@@ -135,51 +130,54 @@ def test_pairing_hands_a_secret_and_a_signed_request_works_once_and_only_as_sign
 
 
 def test_hellos_are_bounded_and_five_wrong_codes_close_the_window():
-    _open()
-    node_trust.open_pairing()
+    node_trust.open_pairing("lan")
     for _ in range(node_trust.PENDING_MAX * 3):
-        node_trust.pair_hello(uuid.uuid4().hex)
+        node_trust.pair_hello(uuid.uuid4().hex, "lan")
     assert len(node_trust._pending) <= node_trust.PENDING_MAX
     fp = node_trust.own_fingerprint()
     for _ in range(node_trust.PAIR_MAX_FAILS):
         n = uuid.uuid4().hex
-        hi = node_trust.pair_hello(n)
+        hi = node_trust.pair_hello(n, "lan")
         with pytest.raises(PermissionError):
             node_trust.pair_finish(
                 n,
                 node_trust.proof("AAAA-AAAA-AAAA-AAAA", "device", fp, n, hi["nonce"]),
                 {"id": "x", "name": "x"},
+                "lan",
             )
     assert node_trust.pairing_state() is None
     with pytest.raises(PermissionError):
-        node_trust.pair_hello(uuid.uuid4().hex)
+        node_trust.pair_hello(uuid.uuid4().hex, "lan")
 
 
 def _guest_finish(device_id):
     fp = node_trust.own_fingerprint()
     n = uuid.uuid4().hex
-    hi = node_trust.pair_hello(n)
+    hi = node_trust.pair_hello(n, "lan")
     code = node_trust.read()["pairing"]["code"]
     return node_trust.pair_finish(
         n,
         node_trust.proof(code, "device", fp, n, hi["nonce"]),
         {"id": device_id, "name": "Friend"},
+        "lan",
     )
 
 
 def test_a_guest_needs_invited_runs_chats_only_and_cant_take_over_your_device():
-    _open(level="admin")
     with pytest.raises(PermissionError):
-        node_trust.open_pairing("guest")
-    _open(who="invited", level="work")
-    _pair_locally(device_id="mylaptop")
-    node_trust.open_pairing("guest")
+        node_trust.open_pairing("lan", kind="guest")
+    node_trust.set_access({"who": "invited"})
+    _pair_locally(device_id="mylaptop", level="work")
+    for more in ({"level": "work"}, {"manage": True}):
+        with pytest.raises(ValueError):
+            node_trust.open_pairing("lan", kind="guest", **more)
+    node_trust.open_pairing("lan", kind="guest")
     with pytest.raises(PermissionError):
         _guest_finish("mylaptop")
     assert node_trust.peer("mylaptop")["level"] == "work"
     assert _guest_finish("friend")["level"] == "run"
     with pytest.raises(ValueError):
-        node_trust.set_peer_level("friend", "work")
+        node_trust.set_peer_access("friend", level="work")
 
 
 # ── the node port's levels ───────────────────────────────────────────────────
@@ -233,10 +231,9 @@ def test_a_path_with_odd_segments_or_one_urlparse_would_cut_is_refused_at_every_
 _NODE = textwrap.dedent("""
     import json, sys, time
     from bridge import node_trust, node_peer
-    node_trust.source_allowed = lambda addr, reach=None: True   # the test is on loopback
-    node_trust.set_access({"reach": "lan", "level": "work"})
+    node_trust.classify = lambda addr: "lan"   # the test is on loopback
     node_trust.set_name("homelab")
-    got = node_trust.open_pairing()
+    got = node_trust.open_pairing("lan", "work")
     srv = node_peer._Server(("::", 0), node_trust.server_context())
     import threading
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -367,70 +364,72 @@ def test_status_then_setup_defaults_then_a_headless_home_server():
     node_setup.cmd_status(out=out.append)
     assert node_trust.access()["telegram"] is None
     assert any(line.split() == ["Telegram", "on"] for line in out)
-    # The defaults are the safest.
-    rc = node_setup.cmd_setup(inp=_answers("", "", "", "y"), out=out.append)
+    # The defaults are the safest: nothing opens.
+    rc = node_setup.cmd_setup(inp=_answers("", "", "", "y", ""), out=out.append)
     assert rc == 0
-    a = node_trust.access()
-    assert a["reach"] == "off" and a["telegram"] is False
+    assert node_trust.access()["telegram"] is False and not node_trust.port_open()
     out.clear()
     node_setup.cmd_status(out=out.append)
     assert any("off on this machine" in line for line in out)
     out.clear()
-    # name, reach=lan, who=mine, level=work, managed=y, telegram=n, save=y, pair now=y
+    # name, who=mine, telegram=n, save=y, pair now=y, network=tailscale, level=work, manage=y
     rc = node_setup.cmd_setup(
-        inp=_answers("homelab", "2", "", "2", "y", "n", "", "y"), out=out.append
+        inp=_answers("homelab", "", "n", "", "y", "2", "2", "y"), out=out.append
     )
-    assert rc == 0
-    a = node_trust.access()
-    assert (a["reach"], a["who"], a["level"], a["managed"], a["telegram"]) == (
-        "lan",
-        "mine",
-        "work",
-        True,
-        False,
-    )
-    assert node_trust.node_name() == "homelab"
-    assert node_trust.pairing_state() is not None
+    assert rc == 0 and node_trust.node_name() == "homelab"
+    inv = node_trust.pairing_state()
+    assert (inv["network"], inv["level"], inv["kind"]) == ("tailscale", "admin", "mine")
     assert any("Pairing code" in line for line in out)
+    assert any("manages this Mystical" in line for line in out)
 
 
 # ── an access change from afar ───────────────────────────────────────────────
 
 
-def test_an_access_change_through_the_node_port_is_undone_unless_confirmed(monkeypatch):
-    _open()
-    out, code = node_api.post(
-        {"action": "access", "access": {"reach": "tailscale"}}, CHAT, via="dev1"
-    )
-    assert code == 200 and node_trust.access()["reach"] == "tailscale"
-    assert node_trust.pending_revert()["previous"]["reach"] == "lan"
+def test_a_device_changing_its_own_network_is_undone_unless_confirmed():
+    _pair_locally(manage=True)
+    _pair_locally("dev2", manage=True)
+
+    def put(network, via, dev="dev1"):
+        return node_api.post(
+            {"action": "peer_access", "id": dev, "network": network}, CHAT, via=via
+        )[1]
+
+    def on(dev="dev1"):
+        return node_trust.peer(dev)["network"]
+
+    later = time.time() + 61
+    assert put("tailscale", "dev1") == 200 and on() == "tailscale"
     assert node_trust.revert_due(now=time.time() + 5) is None
-    assert node_trust.revert_due(now=time.time() + 61)["reach"] == "lan"
-    assert node_trust.access()["reach"] == "lan"
-    node_api.post({"action": "access", "access": {"reach": "both"}}, CHAT, via="dev1")
+    # A second change inside the minute goes back to the first one's start.
+    assert put("both", "dev1") == 200
+    assert node_trust.revert_due(now=later) and on() == "lan"
+    assert on("dev2") == "lan"
+    assert put("both", "dev1") == 200
+    assert node_api.post({"action": "confirm"}, CHAT, via="dev2")[1] == 409, "not its change"
     assert node_api.post({"action": "confirm"}, CHAT, via="dev1")[1] == 200
-    assert node_trust.revert_due(now=time.time() + 61) is None
-    assert node_trust.access()["reach"] == "both"
-    # A change made here drops a pending revert.
-    node_api.post(
-        {"action": "access", "access": {"reach": "tailscale"}}, CHAT, via="dev1"
-    )
-    assert node_trust.pending_revert()
-    node_api.post({"action": "access", "access": {"reach": "lan"}}, CHAT, via=None)
-    assert node_trust.pending_revert() is None
-    assert node_trust.revert_due(now=time.time() + 61) is None
-    assert node_trust.access()["reach"] == "lan"
+    assert node_trust.revert_due(now=later) is None and on() == "both"
+    # A change made here, or by another device, stands: there is nothing to undo.
+    for via in (None, "dev2"):
+        assert put("tailscale", "dev1") == 200 and node_trust.pending_revert()
+        assert put("lan", via) == 200 and node_trust.pending_revert() is None
+        assert put("both", None) == 200
+    assert put("tailscale", "dev2") == 200 and node_trust.pending_revert() is None
+    # The port everyone comes in on, too.
+    node_api.post({"action": "access", "access": {"port": 9000}}, CHAT, via="dev1")
+    assert node_trust.access()["port"] == 9000
+    assert node_trust.revert_due(now=later)
+    assert node_trust.access()["port"] == node_trust.DEFAULT_PORT
 
 
 def test_what_the_node_port_may_and_may_not_do_to_this_machine():
     # Only an admin device reaches /local/nodes through the node port (node_peer.allowed).
-    _open()
-    node_trust.open_pairing()
+    node_trust.open_pairing("lan")
     assert "code" in node_api.overview(None)["self"]["pairing"]
     assert "code" in node_api.overview("dev1")["self"]["pairing"]
     assert not node_peer.allowed("work", "GET", "nodes")
     # A device can't lock itself out from itself.
-    _pair_locally()
+    _pair_locally(manage=True)
     assert (
         node_api.post({"action": "peer_remove", "id": "dev1"}, CHAT, via="dev1")[1]
         == 400
@@ -441,6 +440,10 @@ def test_what_the_node_port_may_and_may_not_do_to_this_machine():
         )[1]
         == 400
     )
+    for less in ({"network": "off"}, {"level": "work", "manage": False}, {"manage": False}):
+        body = {"action": "peer_access", "id": "dev1", **less}
+        assert node_api.post(body, CHAT, via="dev1")[1] == 400, less
+    assert node_api.post({"action": "peers_off"}, CHAT, via="dev1")[1] == 400
     # A refused request says why.
     now = str(int(time.time()))
     assert (
@@ -714,36 +717,19 @@ def _homelab(**extra):
     )
 
 
-def test_the_admin_device_pairing_again_stays_admin():
-    _open(managed=True, level="run")
-    assert _pair_locally(device_id="first")["level"] == "admin"
-    # Reinstalled, or its node entry removed: the same device pairs again.
-    assert _pair_locally(device_id="first")["level"] == "admin"
-    assert _pair_locally(device_id="second")["level"] == "run"
-
-
 def test_a_guest_code_cant_take_over_one_of_your_devices():
-    _open(who="invited", level="work")
-    _pair_locally(device_id="mylaptop")
-    node_trust.open_pairing("guest")
-    fp = node_trust.own_fingerprint()
-    n = uuid.uuid4().hex
-    hi = node_trust.pair_hello(n)
-    code = node_trust.read()["pairing"]["code"]
+    node_trust.set_access({"who": "invited"})
+    _pair_locally(device_id="mylaptop", level="work")
+    node_trust.open_pairing("lan", kind="guest")
     with pytest.raises(PermissionError):
-        node_trust.pair_finish(
-            n,
-            node_trust.proof(code, "device", fp, n, hi["nonce"]),
-            {"id": "mylaptop", "name": "not really"},
-        )
+        _guest_finish("mylaptop")
     assert node_trust.peer("mylaptop")["level"] == "work"
 
 
 def test_a_flood_of_hellos_is_bounded():
-    _open()
-    node_trust.open_pairing()
+    node_trust.open_pairing("lan")
     for _ in range(node_trust.PENDING_MAX * 3):
-        node_trust.pair_hello(uuid.uuid4().hex)
+        node_trust.pair_hello(uuid.uuid4().hex, "lan")
     assert len(node_trust._pending) <= node_trust.PENDING_MAX
 
 
@@ -1312,7 +1298,6 @@ def test_a_node_that_removed_this_device_says_so_here(monkeypatch):
 
 
 def test_removing_a_device_stops_its_turns_here(monkeypatch):
-    _open()
     _pair_locally()
     theirs = store.create_session(CHAT, "/org/repo", origin="node:dev1")
     mine = store.create_session(CHAT, "/org/repo", origin="dashboard")
@@ -1334,6 +1319,14 @@ def test_removing_a_device_stops_its_turns_here(monkeypatch):
 
     jobs = {"a": J(theirs["id"]), "b": J(mine["id"])}
     monkeypatch.setattr(runner, "_jobs", jobs)
+    # Its network off, its level down: nothing running is stopped.
+    for change in ({"network": "off"}, {"network": "lan", "level": "work"}, {"level": "run"}):
+        assert node_api.post({"action": "peer_access", "id": "dev1", **change}, CHAT, via=None)[1] == 200
+    assert node_api.post({"action": "peers_off"}, CHAT, via=None)[1] == 200 and stopped == []
+    # Removed: the turns of the chats it made, not one in the owner's own chat, whoever sent that.
+    node_trust.set_peer_access("dev1", "lan", "admin")
+    from bridge.dashboard import server
+    assert server._via_owns("dev1", mine["id"]), "it could carry that chat on"
     out, code = node_api.post({"action": "peer_remove", "id": "dev1"}, CHAT, via=None)
     assert code == 200 and stopped == [theirs["id"]]
 
@@ -1342,7 +1335,6 @@ def test_a_reset_in_a_terminal_stops_the_forgotten_devices_turns(monkeypatch):
     # `mystical access reset` runs in another process: it forgets the pairings in
     # nodes.json, and the running bridge's supervisor stops what those devices had
     # going here, as REMOVE does. Once each: a REMOVE here already stopped its own.
-    _open()
     _pair_locally()
     theirs = store.create_session(CHAT, "/org/repo", origin="node:dev1")
     mine = store.create_session(CHAT, "/org/repo", origin="dashboard")
@@ -1409,9 +1401,12 @@ def test_a_picture_from_the_node_is_drawn_from_there_only_as_a_picture(monkeypat
 def test_a_nodes_new_address_keeps_its_pairing(monkeypatch):
     _homelab()
     node_client._mark("homelab", False)
-    monkeypatch.setattr(
-        node_client, "online", lambda node: node_client._online.get(node) is not None
-    )
+
+    def asleep(*a, **k):
+        raise node_client.NodeError("unreachable")
+
+    monkeypatch.setattr(node_client, "call_json", asleep)
+    was = node_trust.remote("homelab")
     out, code = node_api.post(
         {
             "action": "remote_update",
@@ -1427,6 +1422,7 @@ def test_a_nodes_new_address_keeps_its_pairing(monkeypatch):
     assert out["remotes"][0]["online"] is False, (
         "the last answer, from the old address, is forgotten"
     )
+    assert r["before"]["host"] == was["host"], "it never answered at the new one"
     assert r["fingerprint"] == "f" * 64, "still pinned to the same certificate"
     assert (
         node_api.post(
@@ -1606,8 +1602,8 @@ def test_the_terminal_commands_use_the_db_the_bridge_uses(monkeypatch, tmp_path)
     )
     monkeypatch.setattr(config, "BRIDGE_DB", str(tmp_path / "env" / "bridge.db"))
     envsettings.apply()  # what the running bridge did at its start
-    _open()
-    node_trust.open_pairing()
+    node_trust.open_pairing("lan")
+    assert node_trust.port_open()
     assert (moved / "nodes.json").exists()
     monkeypatch.setattr(
         config, "BRIDGE_DB", str(tmp_path / "env" / "bridge.db")
@@ -1615,7 +1611,7 @@ def test_the_terminal_commands_use_the_db_the_bridge_uses(monkeypatch, tmp_path)
 
     assert node_setup.main(["access", "reset"]) == 0
     monkeypatch.setattr(config, "BRIDGE_DB", str(moved / "bridge.db"))
-    assert node_trust.access()["reach"] == "off" and node_trust.pairing_state() is None
+    assert not node_trust.port_open() and node_trust.pairing_state() is None
     assert not (tmp_path / "env" / "nodes.json").exists()
 
 

@@ -1,11 +1,20 @@
 """The server a node opens for the devices paired with it.
 
 TLS on node_trust's own certificate, on the port the setup chose (8792), and
-only while the access answer is something other than "off". It binds every
-interface, because a laptop's LAN address and a Tailscale address both come and
-go, and filters each connection by where it comes from (node_trust.source_allowed):
-"lan" takes private and link-local addresses and nothing from the tailnet's
-100.64/10, "tailscale" the reverse, and a public address never gets a byte back.
+only while a paired device or an open invitation has a network to come in over.
+It binds every interface, because a laptop's LAN address and a Tailscale address
+both come and go.
+
+The route a connection came over is the listener's and the socket's to say
+(_Server.route_of), never a header's: a private or link-local source address is
+"lan", the tailnet's ranges "tailscale", and a public or loopback one is no route
+and never gets a byte back. It is checked three times. Before the TLS handshake,
+against every network anyone here has (node_trust.route_open). At pairing, against
+the invitation's network. On every signed request, against that device's own
+network, so what another device may use never helps this one; and a terminal's
+stream is checked again each time access changes (recheck).
+"cloudflare" never comes in here: bridge/node_cloudflare.py runs this same handler
+on the inside of its own streams, and is what says so.
 shortcut: binding to the matching interfaces instead would also keep the port
 closed to a scan; it needs a re-bind on every address change. The source check,
 TLS and the signature are what hold the line meanwhile.
@@ -130,7 +139,8 @@ class _Handler(BaseHTTPRequestHandler):
         return self.rfile.read(n) if n else b""
 
     def _gate(self) -> bool:
-        if not node_trust.source_allowed(self.client_address[0]):
+        self.route = self.server.route_of(self.client_address[0])
+        if not node_trust.route_open(self.route):
             self.close_connection = True
             self._json({"error": "not from here"}, 403)
             return False
@@ -151,7 +161,8 @@ class _Handler(BaseHTTPRequestHandler):
         # device, freshly signed, gets the big allowance (images in a prompt). The
         # unauthenticated routes take a nonce and a proof; anything else gets a
         # small cap, so nobody on the network can make this hold 64 MB per thread.
-        signed = bool(node_trust.peer(self.headers.get("X-Node-Id") or "")) and (
+        named = node_trust.peer(self.headers.get("X-Node-Id") or "") or {}
+        signed = node_trust.network_allows(named.get("network"), self.route) and (
             node_trust.fresh(self.headers.get("X-Node-Ts") or "")
         )
         body = self._body(MAX_BODY if signed else SMALL_BODY)
@@ -160,19 +171,21 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json({"error": "body too large"}, 413)
         try:
             if bare == "/node/hello" and method == "GET":
-                return self._json(_hello())
+                return self._json(_hello(self.route))
             if bare == "/node/pair/hello" and method == "POST":
                 data = json.loads(body or b"{}")
-                return self._json(node_trust.pair_hello(str(data.get("nonce") or "")))
+                return self._json(node_trust.pair_hello(str(data.get("nonce") or ""), self.route))
             if bare == "/node/pair/finish" and method == "POST":
                 data = json.loads(body or b"{}")
                 out = node_trust.pair_finish(
                     str(data.get("nonce") or ""),
                     str(data.get("proof") or ""),
                     data.get("device") or {},
+                    self.route,
                 )
                 print(
-                    f"[nodes] paired with {(data.get('device') or {}).get('name')!r} at {out['level']}"
+                    f"[nodes] paired with {(data.get('device') or {}).get('name')!r} "
+                    f"at {out['level']} over {out['network']}"
                 )
                 return self._json(out)
         except PermissionError as e:
@@ -185,13 +198,31 @@ class _Handler(BaseHTTPRequestHandler):
         peer = node_trust.verify(self.headers, method, path, body)
         if not peer:
             return self._json(_refusal(self.headers), 401)
-        node_trust.touch_peer(peer["id"])
+        if not node_trust.network_allows(peer["network"], self.route):
+            # 401, as for a device that was removed: older ones read it as "not let in".
+            return self._json(
+                {
+                    "error": "that machine lets this device in only over "
+                    f"{node_trust.network_words(peer['network'])}",
+                    "why": "network",
+                    "network": peer["network"],
+                },
+                401,
+            )
+        node_trust.touch_peer(peer["id"], self.route)
         if bare == "/node/info" and method == "GET":
             return self._json(
                 {
                     "id": node_trust.node_id(),
                     "name": node_trust.node_name(),
                     "level": peer["level"],
+                    "network": peer["network"],
+                    "addresses": {
+                        k: v
+                        for k, v in node_trust.own_addresses().items()
+                        if peer.get("kind") != "guest"
+                        or node_trust.network_allows(peer["network"], k)
+                    },
                 }
             )
         if bare.startswith("/node/term/") and method == "GET":
@@ -236,10 +267,18 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Sec-WebSocket-Accept", wsutil.accept_key(key))
         self.end_headers()
         replay = "replay=1" in query.lstrip("?").split("&")
-        term_stream.serve(
-            tid, self.rfile, self.connection, replay=replay, via=peer["id"],
-            idle=term_stream.IDLE_S,
-        )
+        stream = _Stream(peer, self.route, tid, self.connection)
+        with _streams_lock:
+            _streams.add(stream)
+        try:
+            if stream.let_in():  # changed since the signature was checked
+                term_stream.serve(
+                    tid, self.rfile, self.connection, replay=replay, via=peer["id"],
+                    idle=term_stream.IDLE_S,
+                )
+        finally:
+            with _streams_lock:
+                _streams.discard(stream)
 
     def _forward(self, method: str, local_path: str, body: bytes, peer: dict):
         conn = http.client.HTTPConnection("127.0.0.1", config.DASH_PORT, timeout=120)
@@ -267,6 +306,60 @@ class _Handler(BaseHTTPRequestHandler):
             conn.close()
 
 
+class _Stream:
+    """A terminal's open socket, and what let it in: the device, this pairing of it
+    (paired again is a new secret), the route and the terminal."""
+
+    def __init__(self, peer: dict, route: str, tid: str, conn):
+        self.dev, self.paired = peer["id"], peer.get("paired")
+        self.route, self.tid, self.conn = route, tid, conn
+
+    def let_in(self) -> bool:
+        p = node_trust.peer(self.dev)
+        return (
+            bool(p)
+            and p.get("paired") == self.paired
+            and node_trust.network_allows(p["network"], self.route)
+            and node_trust.level_allows(p["level"], "work")
+        )
+
+    def allowed(self) -> bool:
+        """Whether it may stay open. term_stream.serve checks the terminal itself at the
+        start; a device that stops managing this machine loses its owner's."""
+        from bridge import terminals
+
+        t = terminals.get(self.tid)
+        return self.let_in() and (t is None or terminals.may(t, self.dev))
+
+    def cut(self) -> None:
+        import socket as _s
+
+        try:
+            # The plain socket's shutdown: SSLSocket's own drops its TLS state first, and
+            # output being written at that moment would go out in the clear.
+            _s.socket.shutdown(self.conn, _s.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+_streams: "set[_Stream]" = set()
+_streams_lock = threading.Lock()
+
+
+def recheck() -> int:
+    """Close the streams whose device may no longer have them: removed, its network or
+    level changed. Called when access changes here (node_api) and by the supervisor,
+    which sees a change made in a terminal within two seconds. Returns how many."""
+    with _streams_lock:
+        now = list(_streams)
+    gone = [s for s in now if not s.allowed()]
+    for s in gone:
+        s.cut()
+    if gone:
+        print(f"[nodes] closed {len(gone)} terminal stream(s): that device's access changed")
+    return len(gone)
+
+
 def _refusal(headers) -> dict:
     """Why a signed request was refused, so the device can say so: removed here
     (Settings ▸ Nodes ▸ PAIRED DEVICES, `mystical access reset`) reads differently
@@ -286,9 +379,9 @@ def _refusal(headers) -> dict:
     return {"error": "the request's signature doesn't check", "why": "signature"}
 
 
-def _hello() -> dict:
+def _hello(route: str) -> dict:
     out = {"mystical": 1, "pairing": False}
-    if node_trust.pairing_state():
+    if node_trust.pairing_state(route):
         st = node_trust.read()
         out.update(pairing=True, id=st["id"], name=st["name"])
     return out
@@ -343,6 +436,11 @@ class _Server(ThreadingHTTPServer):
         self.server_name = "mystical-node"
         self.server_port = self.server_address[1]
 
+    def route_of(self, source: str) -> "str | None":
+        """The route a connection from `source` came over, or None for none."""
+        kind = node_trust.classify(source)
+        return kind if kind in ("lan", "tailscale") else None
+
     def get_request(self):
         sock, addr = self.socket.accept()
         sock.settimeout(30)
@@ -351,8 +449,8 @@ class _Server(ThreadingHTTPServer):
         ), addr
 
     def finish_request(self, request, client_address):
-        if not node_trust.source_allowed(client_address[0]):
-            # Not even a TLS handshake for a source outside the answer.
+        if not node_trust.route_open(self.route_of(client_address[0])):
+            # Not even a TLS handshake for a source nobody here comes in from.
             return
         try:
             request.do_handshake()
@@ -365,8 +463,8 @@ class _Server(ThreadingHTTPServer):
 
 
 class Supervisor:
-    """Keeps the server matching the access answer: opens it, moves it to a
-    new port, closes it on "off"; runs the mDNS announcer alongside. A loop,
+    """Keeps the server matching the devices' networks: opens it while one of them, or
+    an invitation, has a direct one, moves it to a new port, closes it otherwise; runs the mDNS announcer alongside. A loop,
     because the questionnaire (`mystical setup`) writes nodes.json from another
     process while this bridge runs."""
 
@@ -417,28 +515,25 @@ class Supervisor:
         threading.Thread(
             target=srv.serve_forever, daemon=True, name="node-peer-srv"
         ).start()
-        print(f"[nodes] node port {port} open ({node_trust.access()['reach']})")
+        print(f"[nodes] node port {port} open (TLS)")
 
     def tick(self):
         from bridge import node_api
 
         node_api.revert_if_due()
+        recheck()
         peers = {p["id"] for p in node_trust.peers()}
         if self._peers is not None:
             for gone in self._peers - peers:
                 node_api.stop_device_turns(gone)
         self._peers = peers
-        acc = node_trust.access()
-        want = acc["reach"] != "off"
-        if not want:
+        port = node_trust.access()["port"]
+        if not node_trust.port_open():
             self._close()
-        elif self._srv is None or self._port != acc["port"]:
+        elif self._srv is None or self._port != port:
             self._close()
-            self._open(acc["port"])
-        lan_pairing = (
-            acc["reach"] in ("lan", "both") and node_trust.pairing_state() is not None
-        )
-        if lan_pairing:
+            self._open(port)
+        if node_trust.pairing_state("lan"):
             if self._ann is None:
                 from bridge import node_discovery
 

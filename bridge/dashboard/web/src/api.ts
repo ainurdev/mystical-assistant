@@ -2398,7 +2398,7 @@ export const api = {
     }),
   // Settings ▸ Nodes (bridge/node_api.py): one action, the page's state back.
   nodesAction: (body: Record<string, unknown>) =>
-    req<NodesInfo & { found?: FoundNode[]; paired?: NodeRemote; ok?: boolean; node?: string }>("/local/nodes", { method: "POST", body }),
+    req<NodesInfo & { found?: FoundNode[]; paired?: NodeRemote; ok?: boolean; node?: string; note?: string }>("/local/nodes", { method: "POST", body }),
   // Where this chat's next turn runs: "" = here.
   setSessionNode: (session_id: string, node: string, node_project?: string) =>
     req<{ ok: boolean; node: string }>("/local/nodes", { method: "POST", body: { action: "session_node", session_id, node, ...(node_project ? { node_project } : {}) } }),

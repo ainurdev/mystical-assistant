@@ -447,11 +447,11 @@ def test_closing_the_tab_detaches_and_the_stream_says_gone_when_not_yours(tmp_pa
 _NODE = textwrap.dedent("""
     import json, os, sys, time, threading
     from bridge import node_trust, node_peer, terminals
-    node_trust.source_allowed = lambda addr, reach=None: True   # the test is on loopback
+    node_trust.classify = lambda addr: "lan"   # the test is on loopback
+    node_trust._address_toward = lambda target: None
     terminals.session_env = lambda: {}
-    node_trust.set_access({"reach": "lan", "level": sys.argv[1]})
     node_trust.set_name("homelab")
-    got = node_trust.open_pairing()
+    got = node_trust.open_pairing("lan", sys.argv[1])
     srv = node_peer._Server(("::", 0), node_trust.server_context())
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print(json.dumps({"port": srv.server_address[1], "code": got["code"],

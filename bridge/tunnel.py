@@ -137,11 +137,19 @@ def _write_config(port: int) -> str:
     """Write the tunnel client's ingress config pointing PREVIEW_HOSTNAME at `port`."""
     cfg = config.TUNNEL_CONFIG_FILE
     os.makedirs(os.path.dirname(cfg), exist_ok=True)
+    try:
+        # Nodes through this same tunnel, when that is how they are set up: one rule for
+        # one path, first, and "" otherwise.
+        from bridge import node_cloudflare
+        nodes = node_cloudflare.shared_rules()
+    except Exception as e:  # noqa: BLE001 — never what stops the panel
+        print(f"[nodes] cloudflare: {e!r}")
+        nodes = ""
     with open(cfg, "w") as f:
         f.write(
             f"tunnel: {config.TUNNEL_ID}\n"
             f"credentials-file: {config.TUNNEL_CREDENTIALS_FILE}\n"
-            "ingress:\n"
+            f"ingress:\n{nodes}"
             f"  - hostname: {config.PREVIEW_HOSTNAME}\n"
             f"    service: http://localhost:{port}\n"
             "  - service: http_status:404\n")

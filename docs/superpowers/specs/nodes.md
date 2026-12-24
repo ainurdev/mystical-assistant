@@ -23,19 +23,40 @@ Example setup this was built for:
 | Switching machine | Between turns, from the model menu's DEVICE row. Not mid-turn (dropped). |
 | History on a switch | What the target machine hasn't seen goes in front of the prompt as text (`node_run.catch_up`, built from `handoff._turn_block`). It goes both ways: back to this machine too (`node_run.local_prefix`). |
 | Whose login | The node's. Credentials never cross the network. On a friend's machine, a guest runs on the friend's account. |
-| Security setup | A questionnaire (`mystical setup`, or Settings ▸ Nodes) where every default is the safest answer. A machine nobody set up opens no port. |
+| Security setup | Per device, when you pair it (Settings ▸ Nodes ▸ PAIR A NEW DEVICE, or `mystical pair`): its network, what it may do, and whether it manages this Mystical. The defaults are the safest answers. A machine with no paired device and no open code opens no port. |
 
 ## Security
 
-- **Reach**: `off` (default) / `lan` / `tailscale` / `both`. The node port (8792)
-  binds every interface and filters each connection by source address *before*
-  the TLS handshake. `lan` means private and link-local addresses, never the
-  tailnet's 100.64/10. `tailscale` means the tailnet's ranges only. Public
-  addresses and loopback are always refused.
+- **Network, per device**: every paired device has its own: `off` / `lan` /
+  `tailscale` / `both` / `cloudflare`. The node stores it and enforces it; changing one
+  device never touches another. The node port (8792) binds every interface and refuses a
+  connection by source address *before* the TLS handshake unless some device or an open
+  code uses that route. Pairing, each signed request and each open stream are then
+  checked against that device's own network. `lan` means private and link-local
+  addresses, never the tailnet's 100.64/10. `tailscale` means the tailnet's ranges only.
+  Public addresses and loopback are always refused. The route comes from the listener
+  and the socket, never from a header or from what the device says.
+- **No fallback**: a device keeps one address and one route per node and never tries
+  another by itself. The node's 401 says `network` when the route isn't that device's.
+- **Cloudflare**: a policy of its own, never part of `both`, and pickable only while
+  Cloudflare Tunnel is on here (off by default) and has a hostname. Its traffic comes in on
+  a loopback listener of its own that takes only a device's or an invitation's private
+  address, and carries the node's own TLS end to end. Switching a device to it makes that
+  address, shown once. See `node-cloudflare-transport.md`.
+- **What a source address says**: which network it belongs to, not the path. A device that
+  comes through a Tailscale subnet router which puts its own address on the traffic looks
+  local, and so needs `lan`. A carrier's or VPN's 100.64/10 address reads as Tailscale.
+- **Open streams**: a device's streams are checked again whenever access changes and on
+  the supervisor's tick, and closed once its network, level or pairing no longer
+  allows them (`node_peer.recheck`). A shell keeps running when its stream closes.
+- **Turning off or removing**: turning a device off, or lowering it, closes the door and
+  stops no turn. Removing it also stops the running turns in chats it created here. A turn
+  it sent in one of the owner's own chats goes on, and so do its shells.
 - **TLS**: a self-signed EC certificate made with `openssl` on first use. The
   device pins its SHA-256 at pairing and refuses any other before sending a byte.
-- **Pairing**: a 16-character code (80 bits), valid 10 minutes, used once. Five
-  wrong proofs close the window. The code authenticates the certificate the device
+- **Pairing**: a 16-character code (80 bits), valid 10 minutes, used once, one at a
+  time. The invitation carries the network, level and kind the device will get, and works
+  only over that network. Five wrong proofs close it. The code authenticates the certificate the device
   actually reached (HMAC over the fingerprint and both nonces), so a device
   pretending to be the node on the same Wi-Fi fails. Protocol: `bridge/node_trust.py`.
 - **Requests**: each one is signed with HMAC(secret, method, path, timestamp,
@@ -55,14 +76,17 @@ Example setup this was built for:
 - **Body before auth**: only a request naming a paired device with a fresh
   timestamp may send a large body; anything else is capped at 16 KB before the
   signature is checked.
-- **Who**: `mine` (default) or `invited`. A guest is paired from a separate
-  "guest" pairing window and stays at `run`, whatever else is answered.
-- **Managed**: for a headless machine. The first of your devices to pair gets
-  `admin`.
-- **No lock-out**: an access change that arrives through the node port is undone
-  after 60 s unless that device confirms it. `mystical access reset` on the
-  machine itself closes everything and forgets every pairing; the running bridge
-  then stops the turns those devices had running there (`node_peer.Supervisor`).
+- **Kind**: `mine` or `guest`, from the invitation. A guest stays at `run`.
+- **Manages this Mystical**: `admin`, given only by an explicit yes (`manage: true`), in
+  the dialog, `mystical pair --manage` or the device's row. Being the first device no
+  longer gives it. Continuing the owner's own chats needs `mine` and `admin`
+  (`node_trust.continues_own_chats`), whatever the network or the device's name.
+- **No lock-out**: a network change that arrives through the node port is undone after
+  60 s unless that device confirms it. A device can't turn itself off, lower itself or
+  remove its own pairing that way. `mystical access off` on the machine turns every
+  device off and keeps the pairings. `mystical access reset` forgets every pairing; the
+  running bridge then stops the turns those devices had running there
+  (`node_peer.Supervisor`).
 - **Telegram on a node**: the questionnaire asks, and the default is no, because
   the Mini App's public tunnel would undo a local-network-only answer. Never asked
   (`None`) keeps an existing install's bot. A session that a hub started on a
@@ -84,6 +108,38 @@ Example setup this was built for:
   reads "removed this device" rather than "not answering" (the node's 401 says why:
   `unpaired`, `clock` or `signature`), and a turn sent there says to pair again.
 
+## Changing a pairing's network
+
+Both sides change, without pairing again:
+
+- The node's answer decides (`peers[].network`, `level`, `kind` in its `nodes.json`).
+  The device stores only the one endpoint it dials (`transport`, `host`, `port`, and for
+  Cloudflare `cf_route`) and what the node last told it.
+- NODES ▸ CONNECTION on the device tries the new address first. When the node still
+  refuses that route and the device is `admin` there, it asks over the old route, switches,
+  confirms over the new one, and goes back if that fails. Below `admin` nothing changes and
+  it says to change the device's network on the node first. A Cloudflare address is saved
+  only once the paired machine answered at it.
+- An address that doesn't answer never replaces one that does, and another machine's
+  certificate is always refused. While the node answers at neither (asleep, or it moved),
+  a local or Tailscale address can still be set: `remotes[].before` keeps the last endpoint
+  that worked until the new one answers, the row says it never answered, and GO BACK TO IT
+  (`remote_connection` with `back: true`) restores it. Nothing falls back by itself.
+
+## From one reach to a network per device
+
+`nodes.json` used to hold one `access.reach` for the machine. On first read each paired
+device gets exactly that value (never Cloudflare); identities, secrets, pins, addresses,
+levels, kinds and keys this version doesn't know stay. Reading it again changes nothing.
+Codes open at the update are dropped. A network or level this version doesn't know is
+kept and lets nothing in.
+
+Going back to the older code works: each save also writes the old keys, with
+`access.reach` set to the devices' common direct network, or `off` when they differ. What
+the older code then sets applies to every device on the next update (`policy` holds the
+value last written, to tell the two apart). An older dashboard that sends the old keys gets
+a 409 and changes nothing.
+
 ## Platforms
 
 - **macOS**: `/usr/bin/openssl` is LibreSSL; when `req -newkey ec` fails, the key is
@@ -102,20 +158,21 @@ Example setup this was built for:
 - **A laptop as a home server**: closing the lid sleeps it unless told not to
   (`HandleLidSwitch=ignore` in logind.conf, or the OS's power settings). A turn here
   waits out a sleep of up to 5 minutes; a longer one ends it here as an error. A new
-  local address after waking: NODES ▸ ADDRESS on the device (the pinned certificate
+  local address after waking: NODES ▸ CONNECTION on the device (the pinned certificate
   still has to match, so a new address can't swap the machine).
 
 ## Pieces
 
 | Module | Role |
 | --- | --- |
-| `bridge/node_trust.py` | identity, access answers, certificate, pairing, peers/remotes, signing, source check, prefs, revert |
+| `bridge/node_trust.py` | identity, access answers, certificate, pairing, peers/remotes, signing, networks and routes, migration, prefs, revert |
 | `bridge/node_peer.py` | the node port: TLS server, supervisor that follows `nodes.json`, forward to the local dashboard by level |
 | `bridge/node_client.py` | the hub side: pairing, pinned and signed calls |
-| `bridge/node_discovery.py` | mDNS on the LAN (announced only while pairing is open), Tailscale peer probe |
+| `bridge/node_discovery.py` | mDNS on the LAN (announced only while a code for the local network is open), Tailscale peer probe |
 | `bridge/node_api.py` | `/local/nodes*` routes, remote session creation, proxy |
 | `bridge/node_run.py` | a turn on a node: `RemoteJob`, mirroring events and cards, catch-up text |
-| `bridge/node_setup.py` | `mystical setup`, `mystical pair [--guest]`, `mystical access [reset]` |
+| `bridge/node_setup.py` | `mystical setup`, `mystical pair [--network] [--level] [--manage] [--guest]`, `mystical access [set <device> … \| off \| reset]`, `mystical cloudflare [on … \| off]` |
+| `bridge/node_cloudflare*.py` | the way in through Cloudflare Tunnel, and the device's side of it |
 | `bridge/node_mirror.py` | another machine's chats listed here (mirrors) |
 | `bridge/node_content.py` | pictures in a chat on another machine, drawn from there |
 | `web/src/lib/nodes.ts` | settings switcher routing, project merge, default device |
@@ -123,6 +180,8 @@ Example setup this was built for:
 | `web/src/lib/nodescope.ts` | the sidebar's machine (All, this one, a node) and what it lists on each |
 | `web/src/components/hud/NodeScopeRow.tsx` | the machine row above the sidebar's cap |
 | `web/src/components/hud/NodesPanel.tsx` | Settings ▸ Nodes |
+| `web/src/components/hud/PairDevice.tsx` | the PAIR A NEW DEVICE dialog |
+| `web/src/components/hud/CopyOnce.tsx` | a Cloudflare address, shown once |
 
 The dashboard pieces:
 

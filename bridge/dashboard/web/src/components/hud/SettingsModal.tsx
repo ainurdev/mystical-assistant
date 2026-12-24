@@ -273,7 +273,10 @@ const AT_SECS = new Set(["MCP SERVERS", "ADD A SERVER", "SKILLS"]);
 // the bridge, so search fetches that registry the first time you type and folds
 // it in row by row, which also means nobody has to keep a copy of them here.
 const INDEX: { tab: Tab; sec: string; terms: string }[] = [
-  { tab: "nodes", sec: "THIS MACHINE", terms: "node nodes pair pairing code tailscale tailnet local network lan wifi device machine home server headless access reach guest friend telegram managed" },
+  { tab: "nodes", sec: "THIS MACHINE", terms: "node nodes pair pairing code tailscale tailnet local network lan wifi device machine home server headless access permission manage admin guest friend invite" },
+  { tab: "nodes", sec: "PAIRED DEVICES", terms: "paired device phone laptop network local tailscale cloudflare both permission access manage remove turn off revoke" },
+  { tab: "nodes", sec: "CLOUDFLARE TUNNEL", terms: "cloudflare tunnel cloudflared quick public address hostname anywhere internet remote node device" },
+  { tab: "nodes", sec: "NODES", terms: "node connection address change network local tailscale move machine" },
   { tab: "nodes", sec: "FIND NODES", terms: "discover find scan pair node address mdns tailscale" },
   { tab: "appearance", sec: "THEME", terms: "colour color palette scheme aurora claude flint phosphor dark light day bright" },
   { tab: "appearance", sec: "CRT EFFECTS", terms: "scanlines scan sweep text glow bloom raster" },
@@ -305,6 +308,7 @@ const INDEX: { tab: Tab; sec: string; terms: string }[] = [
   { tab: "integrations", sec: "ADD AN INSTANCE", terms: "rivendell add new instance connection production local staging api url token" },
   { tab: "integrations", sec: "CLAUDE DESIGN", terms: "claude design system link pull sync skill tokens components" },
   { tab: "integrations", sec: "AVAILABLE", terms: "install integration plugin add rivendell claude design" },
+  { tab: "system", sec: "BOT ON THIS MACHINE", terms: "telegram bot mini app on off node this machine tunnel" },
   { tab: "system", sec: "STORAGE", terms: "storage disk space cache caches clear delete clean up free files mystical screenshots pictures uploads drafts scratch" },
   { tab: "system", sec: "IMAGES", terms: "send images image picture screenshot paste attachment attach in the chat inline mystical" },
   { tab: "system", sec: "EXPERIMENTAL", terms: "experimental multi agent chats helpers subagents switch provider kimi delegate limits hops channel" },
@@ -1529,6 +1533,38 @@ function MacPanel() {
         </div>
       </Section>
     </>
+  );
+}
+
+/** SYSTEM ▸ Telegram: whether this machine runs the bot and the Mini App at all (nodes.json's
+ *  answer, `mystical setup` asks it too). It used to sit in NODES. */
+function TelegramHereSection() {
+  const nodes = useQuery(main.nodes()).data;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!nodes) return null;
+  const on = nodes.self.access.telegram !== false;
+  async function flip() {
+    if (busy) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      queryClient.setQueryData(main.nodes().queryKey, await api.nodesAction({ action: "access", access: { telegram: !on } }));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Section title="BOT ON THIS MACHINE" icon={Send}>
+      <div style={CARD}>
+        <Row first label="TELEGRAM ON THIS MACHINE" desc="Its own bot and Mini App. Off on a machine another one drives: that one pings you, and the Mini App would open a public tunnel here. Takes effect at the next start.">
+          <Switch on={on} onClick={() => void flip()} label="Telegram on this machine" />
+        </Row>
+      </div>
+      {err && <div style={{ ...NOTE, color: "var(--warn)" }} role="alert">{err}</div>}
+    </Section>
   );
 }
 
@@ -4797,6 +4833,7 @@ const SYS_ENV: Record<SysTab, string[]> = {
 function sysTabOf(sec: string | null | undefined): SysTab {
   if (!sec) return "overview";
   if (sec === "STORAGE") return "storage";
+  if (sec === "BOT ON THIS MACHINE") return "telegram";
   if (sec === "HTTP INSPECTOR") return "advanced";
   return (Object.keys(SYS_ENV) as SysTab[]).find((t) => SYS_ENV[t].includes(sec)) ?? "overview";
 }
@@ -5626,7 +5663,7 @@ export function SettingsModal(props: SettingsModalProps) {
                   </Section>
                 )}
 
-                {sysTab === "telegram" && <TelegramHoldSection />}
+                {sysTab === "telegram" && <><TelegramHereSection /><TelegramHoldSection /></>}
 
                 {/* Everything config.py reads from the environment, split by the tab it belongs to. */}
                 {SYS_ENV[sysTab].length > 0 && <EnvPanel key={sysTab} only={SYS_ENV[sysTab]} />}

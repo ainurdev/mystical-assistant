@@ -2,7 +2,7 @@
 the Tailscale peers on a tailnet.
 
 Local network. A node announces itself only while its pairing window is open
-(node_trust.pairing_state) and only when its access answer includes the local
+(node_trust.pairing_state) and only when that invitation is for the local
 network. Outside that window it answers no mDNS query: a node you already paired
 with is found by the address you saved, and a machine on the café's Wi-Fi
 doesn't learn there is a Mystical here. The service is `_mystical-node._tcp`;
@@ -151,10 +151,7 @@ class Announcer:
         self._thread: "threading.Thread | None" = None
 
     def _should(self) -> bool:
-        acc = node_trust.access()
-        return (
-            acc["reach"] in ("lan", "both") and node_trust.pairing_state() is not None
-        )
+        return node_trust.pairing_state("lan") is not None
 
     def start(self) -> bool:
         if self._thread and self._thread.is_alive():

@@ -214,8 +214,9 @@ def _shutdown():
     # RESTART overlay stops getting answers from this dying process.
     # Unconditional, like start(): PLUGINS-tab instances run without RIVENDELL_ENABLE.
     rivendell.stop()
-    from bridge import node_peer
+    from bridge import node_cloudflare, node_peer
     node_peer.stop()
+    node_cloudflare.stop()
     if config.MINIAPP_ENABLE:
         from bridge.miniapp import server as miniapp
         miniapp.stop()
@@ -293,8 +294,9 @@ def main():
         _setup_dashboard()
         _setup_miniapp()
         _setup_landing()
-        from bridge import node_peer
+        from bridge import node_cloudflare, node_peer
         node_peer.start()              # the node port, when `mystical setup` opened one (bridge/node_peer.py)
+        node_cloudflare.start()        # and the way in through Cloudflare, off unless someone turned it on
         from bridge import node_mirror
         node_mirror.watch()            # turns paired nodes start in our chats, followed here (node_run.adopt)
         reports.phase("servers listening")   # the last, the first session list, sends start-up: bridge
