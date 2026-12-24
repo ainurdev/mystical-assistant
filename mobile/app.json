@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "Mystical",
+    "slug": "mystical",
+    "version": "0.1.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "platforms": ["android", "ios"],
+    "ios": {
+      "bundleIdentifier": "com.ainurdev.mystical",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.ainurdev.mystical",
+      "allowBackup": false,
+      "adaptiveIcon": {
+        "backgroundColor": "#060a0a",
+        "foregroundImage": "./assets/adaptive-foreground.png",
+        "monochromeImage": "./assets/adaptive-monochrome.png"
+      },
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.VIBRATE"
+      ]
+    },
+    "plugins": ["expo-status-bar"]
+  }
+}

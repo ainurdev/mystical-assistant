@@ -1,0 +1,10 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["index.ts", "src", "modules", "../shared"],
+  "exclude": ["node_modules", "android", "ios", "**/*.check.ts"]
+}
