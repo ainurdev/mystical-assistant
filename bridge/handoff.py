@@ -32,7 +32,7 @@ import os
 import re
 import sys
 
-from bridge import agent_caps, profiles, store
+from bridge import agent_caps, profiles, sender, store
 
 CHARS_PER_TOKEN = 4
 RECENT_TURNS = 5
@@ -61,7 +61,7 @@ def _turn_block(s: dict, t: dict, *, tools: bool) -> str:
     who = label(_agent_of_runtime(t.get("runtime")))
     out = []
     if t.get("prompt"):
-        out.append(f"### {'Automatic' if FRAMED.match(t['prompt']) else 'User'}\n{t['prompt'].strip()}")
+        out.append(f"### {'Automatic' if FRAMED.match(t['prompt']) and not sender.person(t.get('sent_by')) else 'User'}\n{t['prompt'].strip()}")
     words, closing = [], ""
     for e in store.events_of_turn(s["id"], t["id"]):
         k = e.get("type")
@@ -71,7 +71,8 @@ def _turn_block(s: dict, t: dict, *, tools: bool) -> str:
             from bridge import data_views
             closing = data_views.strip_refs(e["result"]).strip()
         elif k == "steer" and e.get("text"):
-            words.append(f"(the user added: {e['text'].strip()})")
+            yours = sender.who(e.get("sent_by"), e["text"]) == sender.OWNER
+            words.append(f"({'the user added' if yours else 'an automatic message'}: {e['text'].strip()})")
         elif k == "tool":
             line = f"- ran {e.get('name') or 'tool'}"
             if e.get("summary"):

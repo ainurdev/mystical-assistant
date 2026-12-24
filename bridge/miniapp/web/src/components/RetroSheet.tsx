@@ -8,6 +8,8 @@ import {
 } from "../lib/retro";
 import { Markdown } from "./Markdown";
 import { DataView } from "./DataView";
+import { CommandView, UnclearNote } from "./CommandView";
+import { commandOf } from "../lib/shellview";
 import "./retro.css";
 
 /* A Butler's Retrospective on the phone (bridge/retro.py): the dashboard's card (dashboard
@@ -258,10 +260,11 @@ function Focus({ it, reply, onPick, onNone, onType, onImage, onUnImage, onReopen
           <div className="rt-eb">
             {it.embed.md ? <Markdown>{it.embed.md}</Markdown> : null}
             {(it.embed.views ?? []).map((ev, i) => <DataView key={i} ev={ev} />)}
-            {it.embed.card?.kind === "permission" ? (
+            {it.embed.card?.kind === "permission" && it.embed.card.cmd ? <CommandView cmd={commandOf(it.embed.card)!} /> : it.embed.card?.kind === "permission" ? (
               <>
                 <p className="rt-cmd-h">{it.embed.card.tool_name}{it.embed.card.summary ? ` · ${it.embed.card.summary}` : ""}</p>
                 {it.embed.card.input ? <pre className="rt-cmd">{typeof it.embed.card.input.command === "string" ? `$ ${it.embed.card.input.command}` : JSON.stringify(it.embed.card.input, null, 2).slice(0, 2000)}</pre> : null}
+                {it.embed.card.unclear ? <UnclearNote /> : null}
               </>
             ) : (it.embed.card?.questions ?? []).map((qq, i) => <p key={i} className="rt-q"><b>{qq.question}</b></p>)}
           </div>

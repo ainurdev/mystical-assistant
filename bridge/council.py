@@ -807,7 +807,7 @@ def _enqueue(sid: str, text: str) -> str:
     return queue_manager.enqueue(
         sid, text=text, prompt=text, images=[], model=None, effort=None,
         permission_mode=None, width=None, sel=[], surface="council",
-        chat_id=sess.get("chat_id"), project=sess.get("project") or "")
+        chat_id=sess.get("chat_id"), project=sess.get("project") or "", sent_by="mystical:council")
 
 
 def _fix(sid: str, c: dict, text: str = "", sent: "list | None" = None) -> None:

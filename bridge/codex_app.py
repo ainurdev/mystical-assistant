@@ -46,7 +46,7 @@ import tempfile
 import threading
 import time
 
-from bridge import acp, providers
+from bridge import acp, askcmd, providers
 from bridge.acp import DEFER, AcpClosed, AcpError, Conn, _mask, _secrets
 
 TESTED_FLOOR = (0, 177)
@@ -61,6 +61,11 @@ _version: dict = {}               # exe path -> (version tuple or None, read at)
 
 # ------- install -------------------------------------------------------------
 
+def parse_version(out: "str | None") -> "tuple | None":
+    m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", out or "")
+    return tuple(int(x) for x in m.groups(default="0")) if m else None
+
+
 def version_of(exe: "str | None") -> "tuple | None":
     """`codex --version` as a tuple, cached for a minute. None when it can't say."""
     if not exe:
@@ -70,9 +75,7 @@ def version_of(exe: "str | None") -> "tuple | None":
         return hit[0]
     v = None
     try:
-        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10).stdout
-        m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", out or "")
-        v = tuple(int(x) for x in m.groups(default="0")) if m else None
+        v = parse_version(subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10).stdout)
     except (OSError, subprocess.SubprocessError):
         v = None
     _version[exe] = (v, time.monotonic())
@@ -80,7 +83,10 @@ def version_of(exe: "str | None") -> "tuple | None":
 
 
 def version_problem(exe: "str | None") -> "str | None":
-    v = version_of(exe)
+    return too_old(version_of(exe))
+
+
+def too_old(v: "tuple | None") -> "str | None":
     if v is not None and v[:2] < TESTED_FLOOR:
         return (f"Codex {'.'.join(map(str, v))} is older than this bridge supports "
                 f"({'.'.join(map(str, TESTED_FLOOR))}+). Update it: npm i -g @openai/codex")
@@ -375,10 +381,12 @@ class Turn:
             name, summary, inp = _card_of(method, p, self.tools)
             card = _mask({"request_id": f"cx-{rid}", "kind": "permission", "tool_name": name,
                           "summary": summary, "input": inp}, self.hide)
+            command = _command(method, p, card, self.hide)
+            card.update(command)
             self.job.add_pending({**card, "codex_rpc_id": rid, "codex_method": method, "codex_params": p,
                                   "at": time.time()})
             self.job.add({"type": "permission", "request_id": card["request_id"], "tool_name": name,
-                          "summary": card["summary"], "scopes": ["turn"]})
+                          "summary": card["summary"], "scopes": ["turn"], **command})
         self.job.awaiting("permission")
         return DEFER
 
@@ -447,6 +455,22 @@ def _card_of(method, p, tools) -> tuple:
     want = p.get("permissions") or {}
     what = " and ".join(k for k in ("network", "fileSystem") if want.get(k)) or "more access"
     return "Permissions", f"{what}: {p.get('reason') or ''}"[:200], {"permissions": want, "reason": p.get("reason")}
+
+
+def _command(method, p, card, hide) -> dict:
+    """What a card about a command says of it (bridge/askcmd.py), from the masked `card`.
+    Codex may ask about a command it doesn't restate (a host it wants to reach): then the
+    card has the reason alone, and says the command is missing."""
+    if method != "item/commandExecution/requestApproval":
+        return {}
+    text, inp, net = str(p.get("command") or ""), card["input"], p.get("networkApprovalContext")
+    ask = ""
+    if p.get("kind") == "writeStdin":
+        ask = "Send input to this running command?"
+    elif isinstance(net, dict) and net.get("host"):
+        ask = _mask(f"Let this command reach {net['host']}?", hide)
+    return askcmd.fields(inp["command"], card["summary"], complete=bool(text), cwd=inp.get("cwd"),
+                         reason=inp.get("reason"), ask=ask, masked=inp["command"] != text)
 
 
 def _mcp_tool_call(p) -> bool:

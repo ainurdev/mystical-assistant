@@ -197,7 +197,7 @@ def _nudge(sid: str, goal: dict, chat_id, effort=None, runtime=None) -> None:
         effort=effort, permission_mode=None,
         width=None, sel=[], surface="goal",
         chat_id=chat_id if chat_id is not None else sess.get("chat_id"),
-        project=sess.get("project") or "")
+        project=sess.get("project") or "", sent_by="mystical:goal")
 
 
 def kick(session_id: str) -> bool:
@@ -232,8 +232,8 @@ def continue_after_turn(job, effort=None) -> bool:
         from bridge import experimental
         if (job.runtime or "").startswith("acp:") and not experimental.enabled():
             return False              # no goals MCP on an agent: it could never mark the goal done
-        from bridge import waits
-        if waits.waiting(sid):        # it waits on another session; its wake-up is the next turn
+        from bridge import check_waits, waits
+        if waits.waiting(sid) or check_waits.pending(sid):   # its wake-up is the next turn
             return False
         goal = get(sid)
         if not should_continue(goal):

@@ -19,6 +19,7 @@ def _clean_feed(monkeypatch):
     monkeypatch.setattr(notices, "_last_seen", float("-inf"))
     monkeypatch.setattr(config, "NOTIFY_ENABLE", True)
     yield
+    store.set_setting("notify_prefs", None)   # the next module on this worker starts from the defaults
 
 
 # --- the feed ---------------------------------------------------------------
@@ -150,6 +151,22 @@ def test_needs_from_status_offers_and_login(monkeypatch):
         raise RuntimeError("worker gone")
     monkeypatch.setattr(rivendell, "queue", boom)                      # a dead worker costs only its rows
     assert {n["subject"] for n in notices.needs(status)} == {"s1", "s2", "s3"}
+
+
+def test_the_newest_card_still_waiting_speaks_for_its_session(monkeypatch):
+    from bridge import runner
+    job = runner.Job("j-two", 555)
+    monkeypatch.setitem(runner._jobs, "j-two", job)
+    for rid in ("r1", "r2"):
+        job.add_pending({"request_id": rid, "kind": "permission", "tool_name": "Bash", "summary": rid, "input": {}})
+        notices.emit("approve", "s-two", title="t", body=f"card {rid}", meta={"job_id": "j-two", "request_id": rid})
+    status = {"s-two": {"state": "awaiting", "kind": "permission"}}
+    row = lambda: [(n["body"], n["meta"]["request_id"]) for n in notices.needs(status) if n["subject"] == "s-two"]  # noqa: E731
+    assert row() == [("card r2", "r2")]
+    job.pending = [p for p in job.pending if p["request_id"] != "r2"]
+    assert row() == [("card r1", "r1")]        # r2 was answered first: r1 is what waits
+    job.pending = []
+    assert row() == [("card r2", "r2")]        # nothing to go by: the newest, as before
 
 
 # --- emitters: sessions, limits, logins, MOVE -----------------------------------

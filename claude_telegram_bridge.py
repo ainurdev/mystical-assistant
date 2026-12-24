@@ -231,6 +231,8 @@ def _shutdown():
     # commit messages) aren't there. systemd SIGKILLs those once we exit, and an
     # in-place re-exec leaves them running.
     runner.stop_children()
+    from bridge import gateway_tools
+    gateway_tools.stop_checks()      # run_checks' processes: each leads a group of its own
     native_activity.stop()
     devserver.stop_all()      # every registered dev server, not just the primary
     landing.stop()

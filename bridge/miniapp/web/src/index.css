@@ -1732,6 +1732,26 @@ button.at-row:active { background: var(--ac-06); }
 .bt-clear { margin-left: auto; letter-spacing: .04em; text-transform: none; }
 .bt-list { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 0; padding: 0; list-style: none; }
 
+/* What the Butler limits: a line per name, who uses it and who waits under it. */
+.bt-locks { margin-top: 10px; padding: 0 10px; border: 1px solid var(--border); font-size: 12px; color: var(--txm); }
+.bt-locks details + details { border-top: 1px solid var(--border); }
+.bt-locks summary { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; min-height: 44px; list-style: none; font-variant-numeric: tabular-nums; }
+.bt-locks summary::-webkit-details-marker { display: none; }
+.bt-locks summary svg { flex: none; color: var(--txl); }
+.bt-locks summary b { font: 600 12px/1.3 var(--mono, monospace); color: var(--txb); overflow-wrap: anywhere; }
+.bt-lk-cv { margin-left: auto; transition: transform .16s ease; }
+.bt-locks details[open] .bt-lk-cv { transform: rotate(180deg); }
+.bt-lk-q { color: var(--info, var(--acc)); }
+.bt-lk-warn, .bt-locks li[data-warn] :is(.bt-lk-w, small) { color: var(--warn); }
+.bt-locks ul { display: grid; gap: 8px; padding-bottom: 10px; }
+.bt-locks li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.bt-lk-w { flex: none; width: 58px; color: var(--txl); }
+.bt-lk-t { min-width: 0; overflow-wrap: anywhere; color: var(--txh); }
+.bt-lk-t button { text-align: left; color: var(--acc); }
+.bt-lk-t button svg { display: inline; }
+.bt-lk-t small { display: block; font-size: 11px; color: var(--txd); }
+.bt-locks p { padding-bottom: 10px; }
+
 .bt-task { border: 1px solid var(--border); background: var(--ac-03); }
 .bt-task[data-live="needs"] { border-color: color-mix(in srgb, var(--ask, var(--warn)) 45%, var(--border)); box-shadow: inset 3px 0 0 var(--ask, var(--warn)); }
 .bt-task[data-live="stalled"] { box-shadow: inset 3px 0 0 var(--warn); }
@@ -1745,6 +1765,7 @@ button.at-row:active { background: var(--ac-06); }
 .bt-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 11.5px; color: var(--txd); }
 .bt-label { min-width: 0; overflow-wrap: anywhere; }
 .bt-task[data-live="needs"] .bt-label { color: var(--ask, var(--warn)); }
+.bt-task[data-unsure] .bt-label, .bt-fold .bt-unsure { color: var(--warn); }
 .bt-chip { display: inline-flex; flex: none; align-items: center; gap: 4px; max-width: 100%; padding: 1px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--txm); border: 1px solid var(--border); background: var(--panel3, transparent); }
 .bt-chip[data-bad] { color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, transparent); }
 a.bt-pr { color: var(--acc); text-decoration: none; }
@@ -1773,6 +1794,7 @@ a.bt-pr { color: var(--acc); text-decoration: none; }
 .bt-step > svg { flex: none; margin-top: 2px; }
 .bt-step > span { min-width: 0; overflow-wrap: anywhere; }
 .bt-line { margin: 0; font-size: 11.5px; color: var(--txd); overflow-wrap: anywhere; }
+.bt-line code { color: var(--txh); font-family: var(--mono, monospace); }
 .bt-git { display: flex; flex-wrap: wrap; gap: 6px; }
 .bt-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .bt-acts .dg-btn, .bt-acts .dg-send { min-height: 36px; padding: 4px 10px; }
@@ -1786,6 +1808,15 @@ a.bt-pr { color: var(--acc); text-decoration: none; }
 .bt-tell textarea { width: 100%; padding: 8px; resize: vertical; font: inherit; font-size: 13px; color: var(--txb); border: 1px solid var(--border-bright, var(--border)); background: var(--panel3, transparent); }
 .bt-tell textarea:focus { outline: 1px solid var(--acc); outline-offset: 0; }
 .bt-tell .bt-acts { justify-content: flex-end; }
+/* It changed files another task changed too (OverlapNote). Only the sign wears the warning colour: amber is for what waits on you. */
+.bt-ovl { flex: none; }
+.bt-ovl svg, .bt-ovn svg:first-child { flex: none; color: var(--warn); }
+.bt-ovn { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--line, var(--txl))); border-radius: 8px; font-size: 11.5px; color: var(--txm); }
+.bt-ovn[data-quiet] { padding: 0; border: 0; }
+.bt-ovn p { margin: 0; line-height: 1.45; }
+.bt-ovn ul { list-style: none; margin: 6px 0 4px; padding: 0; font-family: var(--mono, monospace); overflow-wrap: anywhere; }
+.bt-ovn .dg-btn { max-width: 100%; min-height: 44px; text-align: left; }
+.bt-ovn .dg-btn span { min-width: 0; overflow-wrap: anywhere; }
 
 .bt-card { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 10px 11px; }
 .bt-card .chatcard { margin: 0; }

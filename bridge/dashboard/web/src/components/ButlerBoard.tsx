@@ -1,25 +1,29 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronUp, Circle, CircleAlert, CircleCheck, CircleMinus, CirclePause,
-  CircleStop, CircleX, Clock, ConciergeBell, GitBranch, GitPullRequest, Hourglass, LoaderCircle, Minus, Monitor, Palette, RotateCcw, Send, TriangleAlert,
+  CircleStop, CircleX, Clock, ConciergeBell, Gauge, GitBranch, GitPullRequest, Hourglass, LoaderCircle, Minus, Monitor, Palette, RotateCcw, Send, TriangleAlert,
 } from "lucide-react";
-import { api, type ButlerBoard as Board, type ButlerCard, type ButlerDesign, type ButlerStepStatus, type ButlerTask } from "../api";
+import { api, type ButlerBoard as Board, type ButlerCard, type ButlerDesign, type ButlerLocks, type ButlerSlot, type ButlerStepStatus, type ButlerTask } from "../api";
 import { code, main } from "../lib/queries";
 import { PATHS_HINT } from "../lib/changedfiles";
 import { parts, plural, sharedBy, type Checkout, type InspectTarget, type Part, type TaskGit } from "../lib/gitinspect";
 import { openSession } from "../lib/devicerun";
+import { fileWord, filesWord, OVERLAP_HINT, overlapsOf, partOf, uncheckedOf, withWhom, type MyOverlap, type OverlapSide } from "../lib/overlap";
 import {
-  barOf, checksWord, designLabel, designsOf, foldKey, GROUPS, grouped, lookOf, LOOK_WORD, needsCount, planWord, segments, troubleOf, type Group, type Look,
+  checksWait, barOf, checksWord, designLabel, designsOf, foldKey, GROUPS, grouped, lockLine, lookOf, LOOK_WORD, needsCount, planWord, segments, slotLine, troubleOf, unconfirmed, unenforcedLine, unsureWord, type Group, type Look,
 } from "../lib/butler";
 import { openBoard } from "./DesignPane";
 import { setBoardRoute } from "../lib/machine";
 import { Menu } from "./project/bits";
 import { ProjectTile } from "./ui/ProjectTile";
 import { PermissionCard } from "./PermissionCard";
+import { commandOf, isUnclear } from "../lib/shellview";
 import { QuestionCard } from "./QuestionCard";
 import { RetroCard, StartPanel } from "./RetroCard";
 import { ButlerUpdates } from "./ButlerUpdates";
+import { ButlerFollowups } from "./ButlerFollowups";
+import { openPassage } from "../lib/reveal";
 import "./butler.css";
 
 /** A Butler chat's board (bridge/butler.py): every task it started, grouped by what is yours to do
@@ -95,16 +99,31 @@ function BoardView({ onInspect, ref_, session, board, offline, error, folded, on
   const [err, setErr] = useState("");
   // The Retrospective (RetroCard) takes the body's place while it is open; "start" asks how far back first.
   const retro = board.retro?.id ? board.retro : null;
-  const [mode, setMode] = useState<"board" | "retro" | "start" | "updates">(retro ? "retro" : "board");
+  const [mode, setMode] = useState<"board" | "retro" | "start" | "updates" | "followups">(retro ? "retro" : "board");
   const visible = (showDone ? board.tasks : [...g.needs, ...g.progress, ...g.waiting])
     .filter((t) => t.session).map((t) => t.seq).join(",");
   const git = useQuery({ ...code.taskGit({ session, visible: showDone ? undefined : visible }),
     enabled: !offline && !folded && mode === "board" && !!visible });
+  // Tasks that changed the same files come with the same read, so a board that can't be read warns of nothing.
+  const overlap = offline || git.isError ? undefined : git.data?.overlap;
+  const [jump, setJump] = useState("");
+  const reveal = (t: OverlapSide) => {
+    if (g.finished.some((x) => x.id === t.id)) setShowDone(true);
+    setOpen(t.id);
+    setJump(t.id);
+  };
+  useEffect(() => {
+    if (!jump) return;
+    const row = ref_.current?.querySelector<HTMLElement>(`[data-task="${CSS.escape(jump)}"] .bb-row`);
+    row?.closest(".bb-task")?.scrollIntoView({ block: "nearest" });
+    row?.focus({ preventScroll: true });
+    setJump("");
+  }, [jump, ref_]);
   const [highlights, setHighlights] = useState(false);
   const [starting, setStarting] = useState(false);
   const seenRetro = useRef(retro?.id ?? "");
   useEffect(() => {
-    if (retro?.id && retro.id !== seenRetro.current) { seenRetro.current = retro.id; if (mode !== "updates") setMode("retro"); }
+    if (retro?.id && retro.id !== seenRetro.current) { seenRetro.current = retro.id; if (mode !== "updates" && mode !== "followups") setMode("retro"); }
     if (!retro && mode === "retro") setMode("board");
   }, [retro, mode]);
   const startRetro = async (scope: "since-last" | "24h" | "open") => {
@@ -131,7 +150,8 @@ function BoardView({ onInspect, ref_, session, board, offline, error, folded, on
   ].filter(Boolean).join(" · ");
   const row = (t: ButlerTask) => (
     <TaskRow key={t.id} t={t} session={session} open={open === t.id} onToggle={() => setOpen((o) => (o === t.id ? null : t.id))}
-      act={act} onInspect={onInspect} device={git.data?.node}
+      act={act} onInspect={onInspect} device={git.data?.node} overlaps={overlapsOf(overlap, t.id)} unsure={uncheckedOf(overlap, t.id)}
+      onReveal={reveal} sharedOf={(id) => { const c = git.data?.tasks[id]; return c && !("error" in c) ? c.shared : undefined; }}
       git={t.session && (offline || git.isError) ? { error: offline ? "Offline" : git.error?.message || "Git unavailable" } : git.data?.tasks[t.id]} />
   );
   const groups = (ids: Group[]) => GROUPS.filter((x) => ids.includes(x.id)).map(({ id, word }) => {
@@ -145,6 +165,7 @@ function BoardView({ onInspect, ref_, session, board, offline, error, folded, on
             <button type="button" className="bb-gt" aria-expanded={showDone} onClick={() => setShowDone((x) => !x)}>
               {showDone ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
               <span className="caps">{word}</span><span className="bb-gn">{list.length}</span>
+              {list.some(unconfirmed) ? <span className="bb-unsure">{unsureWord(list)}</span> : null}
             </button>
           ) : <span className="bb-gt"><span className="caps">{word}</span><span className="bb-gn">{list.length}</span></span>}
           {id === "waiting" && board.max_running ? <span className="bb-gx">{board.max_running} run at once</span> : null}
@@ -177,6 +198,11 @@ function BoardView({ onInspect, ref_, session, board, offline, error, folded, on
         <span className="bb-sp" />
         <button type="button" className="bb-act bb-checkouts" title="Inspect worktrees and branches" aria-label="Checkouts"
           onClick={() => onInspect({ session, picker: true })}><GitBranch size={13} /><span>Checkouts</span></button>
+        {board.followups && <button type="button" className="bb-act bb-retro" aria-pressed={mode === "followups"}
+          data-on={mode === "followups" || undefined} title="What you still owe, and what agents owe you"
+          onClick={() => { onFold(false); setMode(mode === "followups" && !folded ? "board" : "followups"); }}>
+          Follow-ups{board.followups.yours > 0 && <b>{board.followups.yours}</b>}
+        </button>}
         {board.updates && <button type="button" className="bb-act bb-retro" aria-pressed={mode === "updates"}
           data-on={mode === "updates" || undefined} title="Task messages and reports · tasks with unread updates"
           onClick={() => { onFold(false); setHighlights(false); setMode(mode === "updates" && !folded ? "board" : "updates"); }}>
@@ -201,8 +227,11 @@ function BoardView({ onInspect, ref_, session, board, offline, error, folded, on
         </button>
       </div>
       {!folded && mode === "updates" ? (
-        <div className="bb-body"><ButlerUpdates key={session} session={session} highlights={highlights} onOpen={openSession}
+        <div className="bb-body"><ButlerUpdates key={session} session={session} highlights={highlights} canSave={!!board.followups} onOpen={openSession}
           onRead={onAnswered} onBack={() => setMode("board")} /></div>
+      ) : !folded && mode === "followups" ? (
+        <div className="bb-body"><ButlerFollowups key={session} session={session} onBack={() => setMode("board")} onChanged={onAnswered}
+          onOpen={(sid, turn, seq) => (turn ? openPassage(sid, turn, seq ?? null) : openSession(sid))} /></div>
       ) : !folded && mode === "retro" && retro ? (
         <RetroCard session={session} onBoard={() => setMode("board")} />
       ) : !folded && mode === "start" ? (
@@ -213,6 +242,9 @@ function BoardView({ onInspect, ref_, session, board, offline, error, folded, on
               lost its options and its Send below the body's edge (2026-12-23). */}
           {err || error ? <p className="bb-err" role="alert">{err || error}</p> : null}
           {groups(["needs"])}
+          {!!board.followups?.yours && <button type="button" className="bu-highlight" onClick={() => setMode("followups")}>
+            <b>{board.followups.yours === 1 ? "1 follow-up is yours" : `${board.followups.yours} follow-ups are yours`} ›</b>{board.followups.first}
+          </button>}
           {board?.health && (board.health.archived > 0 || board.tasks.length > 0) && (
             <details className="bu-health">
               <summary>{board.tasks.length} / {board.health.capacity} on board · {board.health.archived} archived</summary>
@@ -235,10 +267,46 @@ function BoardView({ onInspect, ref_, session, board, offline, error, folded, on
           {board.tasks.length === 0 && !board.health?.archived && (
             <p className="bb-empty">{board.note || "Tell the Butler a bug, a feature or a chore: each one runs as a task in a session of its own, listed here."}</p>
           )}
+          {board.locks ? <Limits at={board.locks} tasks={board.tasks} /> : null}
           {groups(["progress", "waiting", "finished"])}
         </div>
       )}
     </div>
+  );
+}
+
+/** What the Butler limits (bridge/butler_locks.py): a line per name, its users and its queue a click away.
+ *  Only with a limit set, and it comes with the board: nothing is read for it. */
+function Limits({ at, tasks }: { at: ButlerLocks; tasks: ButlerTask[] }) {
+  const now = Date.now() / 1000;
+  const row = (s: ButlerSlot) => {
+    const l = slotLine(s, now), chat = tasks.find((t) => t.id === s.task)?.session;
+    return (
+      <li key={`${l.word}${s.id}`} data-warn={l.warn || undefined}>
+        <span className="bb-lk-w">{l.word}</span>
+        {chat ? <button type="button" className="bb-link" onClick={() => openSession(chat)} title="Open its chat">{l.who}</button> : <span className="bb-lk-t">{l.who}</span>}
+        <span className="bb-lk-m" title={s.why}>{l.more}</span>
+      </li>
+    );
+  };
+  return (
+    <section className="bb-locks" aria-label="Limits">
+      {at.locks.map((lk) => {
+        const l = lockLine(lk), rows = [...lk.held, ...lk.lost, ...lk.waiting];
+        return (
+          <details key={lk.name} data-full={lk.used >= lk.limit || undefined}>
+            <summary title={lk.note || `At most ${lk.limit} at once`}>
+              <Gauge size={13} aria-hidden /><b>{lk.name}</b><span>{l.use}</span>
+              {l.line ? <span className="bb-lk-q">{l.line}</span> : null}
+              {l.warn ? <span className="bb-unsure">{l.warn}</span> : null}
+              <ChevronDown size={13} aria-hidden className="bb-cv" />
+            </summary>
+            {rows.length ? <ul>{rows.map(row)}</ul> : <p>Free. Nobody uses it or waits.</p>}
+          </details>
+        );
+      })}
+      {at.unenforced.map((u) => <p key={u.node} className="bb-unsure">{unenforcedLine(u)}</p>)}
+    </section>
   );
 }
 
@@ -265,12 +333,14 @@ const STEP_WORD: Record<ButlerStepStatus, string> = { in_progress: "in progress"
 
 /** A task as one line (glyph, #n title, project and machine, its label), its bar under it, and on a
  *  click its steps, where its work is and what you can do with it. */
-function TaskRow({ t, session, open, onToggle, act, git, onInspect, device }: {
+function TaskRow({ t, session, open, onToggle, act, git, onInspect, device, overlaps, unsure, onReveal, sharedOf }: {
+  overlaps: MyOverlap[]; unsure: string; onReveal: (t: OverlapSide) => void; sharedOf: (task: string) => number[] | undefined;
   git?: TaskGit; onInspect: Inspect; device?: string;
   t: ButlerTask; session: string; open: boolean; onToggle: () => void;
   act: (run: () => Promise<unknown>) => Promise<boolean>;
 }) {
   const look = lookOf(t);
+  const wait = checksWait(t);
   const bar = barOf(t);
   const pw = planWord(t.plan);
   const g = git && !("error" in git) ? git : undefined;
@@ -278,19 +348,24 @@ function TaskRow({ t, session, open, onToggle, act, git, onInspect, device }: {
   const inspect = (part: Part) => g && onInspect({ session, task: t.id, tree: g.tree, expected: g.branch,
     title: t.title, seq: t.seq, shared: g.shared, part });
   return (
-    <div className="bb-task" data-look={look} data-open={open || undefined}>
+    <div className="bb-task" data-task={t.id} data-look={look} data-unsure={unconfirmed(t) || undefined} data-open={open || undefined}>
       <div className="bb-line">
         <button type="button" className="bb-row" aria-expanded={open} onClick={onToggle}
           title={t.brief ? t.brief.slice(0, 400) : t.title}>
-          <span className="bb-glyph" title={LOOK_WORD[look]} role="img" aria-label={LOOK_WORD[look]}>{GLYPH[look]}</span>
+          <span className="bb-glyph" title={wait ? t.label : LOOK_WORD[look]} role="img" aria-label={wait ? t.label : LOOK_WORD[look]}>{GLYPH[look]}</span>
           <span className="bb-seq">#{t.seq}</span>
           <span className="bb-t">{t.title}</span>
           <span className="bb-chip" title={t.project}><ProjectTile project={t.project} /><span>{t.project_name}</span></span>
           {t.node_name ? <span className="bb-chip bb-node" title={`Runs on ${t.node_name}`}><Monitor size={11} aria-hidden /><span>{t.node_name}</span></span> : null}
-          <span className="bb-lbl" title={t.label}>{t.label}</span>
+          <span className="bb-lbl" title={wait ? `${t.label}: ${wait.commands.join(", ")}` : t.label}>{t.label}</span>
           {pw ? <span className="bb-pw">{pw}</span> : null}
           <ChevronDown size={13} aria-hidden className="bb-cv" />
         </button>
+        {overlaps.length > 0 && <button type="button" className="bb-git bb-ovl" aria-expanded={open} onClick={onToggle}
+          aria-label={`Task #${t.seq} may overlap ${overlaps.map((o) => `#${o.other.seq}`).join(", ")}`}
+          title={overlaps.map((o) => `May overlap #${o.other.seq} ${o.other.title}: ${filesWord(o.pair.count)}`).join("\n")}>
+          <TriangleAlert size={12} aria-hidden /><span>May overlap</span>{withWhom(overlaps)}
+        </button>}
         <DesignButton t={t} />
         {g && items ? <button type="button" className="bb-git" data-part={items[0].part}
           title={`Inspect #${t.seq} · ${g.branch} · ${items.map((i) => i.label).join(" · ")}${g.shared ? " · Shared by " + sharedBy(g.shared) : ""}${g.dirty ? `\n${PATHS_HINT}` : ""}`}
@@ -308,9 +383,45 @@ function TaskRow({ t, session, open, onToggle, act, git, onInspect, device }: {
           {segments(t.plan).map((s, i) => <i key={i} data-s={s.status} title={`${s.title}: ${STEP_WORD[s.status]}`} />)}
         </div>
       ) : bar === "busy" ? <div className="bb-bar bb-busybar" aria-hidden><i /></div> : null}
+      {open && (overlaps.length > 0 || unsure) && <OverlapNote mine={overlaps} unsure={unsure} onReveal={onReveal}
+        onInspect={(s, part) => onInspect({ session, task: s.id, tree: s.tree, expected: s.branch, title: s.title, seq: s.seq,
+          shared: sharedOf(s.id), part })} />}
       {open && <Details t={t} session={session} act={act} git={g
         ? <CheckoutDetails session={session} t={t} g={g} inspect={inspect} device={g.node || device || t.node_name} />
         : git && "error" in git ? <div className="bb-dim">{git.error}</div> : null} />}
+    </div>
+  );
+}
+
+/** The files this task and another both changed, with the way to both: the other's row, and each one's
+ *  checkout in the read-only inspector. Only what the bridge is sure of is said without a caveat. */
+function OverlapNote({ mine, unsure, onReveal, onInspect }: {
+  mine: MyOverlap[]; unsure: string; onReveal: (t: OverlapSide) => void; onInspect: (t: OverlapSide, part: Part) => void;
+}) {
+  const [all, setAll] = useState("");
+  return (
+    <div className="bb-ovn" data-quiet={mine.length ? undefined : ""} role="note" aria-label="Possible file overlap">
+      {mine.map(({ other, pair }) => {
+        const files = all === other.id ? pair.files : pair.files.slice(0, 4);
+        return (
+          <section key={other.id}>
+            <div className="bb-ovh"><TriangleAlert size={13} aria-hidden /><span>May overlap</span>
+              <button type="button" className="bb-link" onClick={() => onReveal(other)} title={`Go to task #${other.seq}`}>#{other.seq} {other.title}</button>
+              <span className="bb-dim">{filesWord(pair.count)}</span></div>
+            <ul>{files.map((f) => <li key={f.path + fileWord(f)}>{fileWord(f)}</li>)}</ul>
+            {files.length < pair.count && (files.length < pair.files.length
+              ? <button type="button" className="bb-link" onClick={() => setAll(other.id)}>{pair.count - files.length} more</button>
+              : <span className="bb-dim">and {pair.count - files.length} more</span>)}
+            {pair.notes.map((n) => <p key={n} className="bb-dim">{n}</p>)}
+            <div className="bb-acts">{pair.tasks.map((s) => (
+              <button key={s.id} type="button" className="bb-act" onClick={() => onInspect(s, partOf(pair, s.id))}
+                title={`${s.branch} · ${s.tree}`}><GitBranch size={12} aria-hidden />Inspect #{s.seq}</button>
+            ))}</div>
+          </section>
+        );
+      })}
+      {mine.length > 0 && <p className="bb-dim">{OVERLAP_HINT}</p>}
+      {unsure && <p className="bb-dim">Overlap not fully checked. {unsure}</p>}
     </div>
   );
 }
@@ -390,8 +501,13 @@ function Details({ t, session, act, git }: {
     if (await run("tell", () => api.butlerTell(session, t.id, text))) { setTelling(null); setSaid("Sent to its session."); }
   };
   const checks = t.pr ? checksWord(t.pr.checks) : "";
+  const wait = checksWait(t);
   return (
     <div className="bb-det">
+      {wait ? (
+        <p className="bb-wait">Waiting for {wait.commands.map((c, i) => <Fragment key={i}>{i ? ", " : ""}<code>{c}</code></Fragment>)}. Then: {wait.then}</p>
+      ) : null}
+      {unconfirmed(t) ? <p className="bb-wait bb-unsure">{t.label}</p> : null}
       {t.plan && t.plan.steps.length ? (
         <ol className="bb-steps" aria-label="Its steps">
           {t.plan.steps.map((s) => (
@@ -506,7 +622,8 @@ function TaskCard({ t, c, session, onDone }: { t: ButlerTask; c: ButlerCard; ses
       : c.kind === "question" && c.questions?.length ? (
         <QuestionCard questions={c.questions} requestId={c.request_id} onSubmit={(answers) => send({ behavior: "allow", answers })} />
       ) : (
-        <PermissionCard toolName={c.tool_name || "a tool"} summary={c.summary} detail={detail}
+        <PermissionCard toolName={c.tool_name || "a tool"} summary={c.summary} detail={detail} target={c.target} command={commandOf(c)} unclear={isUnclear(c)}
+          of={{ session: t.session, job: c.job_id, request: c.request_id }} board={c}
           onAllow={() => send({ behavior: "allow" })} onDeny={() => send({ behavior: "deny" })} />
       )}
       {err ? <p className="bb-err" role="alert">{err}</p> : null}

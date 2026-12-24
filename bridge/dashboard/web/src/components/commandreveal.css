@@ -1,0 +1,15 @@
+/* The command under a small row's Allow (CommandReveal.tsx). */
+.cvr { min-width: 0; cursor: default; }
+.cvr-btn { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; margin-top: 4px; padding: 0 6px 0 0; border: 0; border-radius: var(--f-rad-s, 0); background: transparent; color: var(--acc); font: 600 var(--t115)/1.2 var(--ui-font); cursor: pointer; }
+.cvr-btn:hover { color: var(--txh); }
+.cvr-btn:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.cvr-btn svg { flex: none; transition: transform .12s; }
+.cvr-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+.cvr > .cv { margin-top: 5px; }
+.cvr .cv-frame:not([data-bare]) .cv-h { flex-wrap: wrap; }
+/* the bell's icon and time columns go to the command while it is open */
+.ntf-mid > .cvr > .cv:has(.cv-frame) { margin-inline: -34px; }
+/* a ticket's row: under its question and buttons, which stay where they are */
+.tk-ask > .cvr { flex: 0 0 100%; }
+.tk-ask:has(> .cvr) { flex-wrap: wrap; row-gap: 0; }
+@media (prefers-reduced-motion: reduce) { .cvr-btn svg { transition: none; } }

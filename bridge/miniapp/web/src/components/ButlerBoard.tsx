@@ -1,20 +1,23 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CircleMinus,
-  CirclePause, CircleStop, CircleX, Clock, ConciergeBell, GitBranch, GitPullRequest, LoaderCircle, Minus, Palette, RotateCcw, TriangleAlert, X,
+  CirclePause, CircleStop, CircleX, Clock, ConciergeBell, Gauge, GitBranch, GitPullRequest, LoaderCircle, Minus, Palette, RotateCcw, TriangleAlert, X,
 } from "lucide-react";
 import { api, ApiError, type AnswerSelection, type SessionBrief } from "../lib/api";
 import {
-  GROUP_LABEL, canTell, designLabel, designsOf, groupTasks, isOpen, prText, progressText, segments, stripBits, stripParts, whereText,
-  type ButlerDesign, type ButlerTask, type PlanStep, type StepStatus, type TaskCard, type TaskLive,
+  checksWait, GROUP_LABEL, canTell, designLabel, designsOf, groupTasks, isOpen, lockLine, prText, progressText, segments, slotLine, stripBits, stripParts, unconfirmed, unenforcedLine, unsureWord, whereText,
+  type ButlerDesign, type ButlerLocks, type ButlerSlot, type ButlerTask, type PlanStep, type StepStatus, type TaskCard, type TaskLive,
 } from "../lib/butler";
 import { useChat } from "../lib/chat";
+import { fileWord, filesWord, OVERLAP_HINT, overlapsOf, uncheckedOf, withWhom, type MyOverlap, type OverlapSide } from "../lib/overlap";
 import { PermissionCard } from "./PermissionCard";
+import { commandOf, isUnclear } from "../lib/shellview";
 import { QuestionCard } from "./QuestionCard";
 import { RetroSheet } from "./RetroSheet";
 import { ButlerUpdates } from "./ButlerUpdates";
+import { ButlerFollowups } from "./ButlerFollowups";
 
 /* THE BUTLER on the phone (bridge/butler.py). A Butler chat runs its work as tasks, each in a
    child session of its own; this is the one place to see all of them: a strip under the header
@@ -117,6 +120,7 @@ export function ButlerStrip({ session }: { session: string }) {
             <span key={b.k}>{i ? " · " : ""}{b.k === "needs" ? <b>{b.text}</b> : b.text}</span>
           )) : line}
         </span>
+        {!!board?.followups?.yours && <span className="bt-cap" title="Follow-ups that are yours">{board.followups.yours} owed</span>}
         {!!board?.updates?.unread && <span className="bt-cap">{board.updates.unread} new</span>}
         {board?.retro?.id ? <span className="bt-cap" title="Your retro">↺ {board.retro.state === "building" ? "Reviewing…" : `${board.retro.handled ?? 0}/${board.retro.total ?? 0}`}</span> : null}
         {trouble === "offline" ? <span className="bt-off">offline</span> : null}
@@ -132,21 +136,39 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
   const q = useBoard(session);
   const qc = useQueryClient();
   const open = useOpenChat();
+  const { openAtTurn } = useChat();
   const [showDone, setShowDone] = useState(false);
   const [err, setErr] = useState("");
   const trouble = troubleOf(q.error);
   const board = q.data;
   const groups = groupTasks(board?.tasks ?? []);
+  // It reads Git, so slower than the board and only while the sheet is up.
+  const oq = useQuery({ queryKey: ["butler-overlap", session], queryFn: () => api.butlerOverlap(session),
+    refetchInterval: 15_000, retry: false, enabled: !!board?.butler && !trouble });
+  const overlap = trouble || oq.isError ? undefined : oq.data;
+  const [jump, setJump] = useState("");
+  const reveal = (t: OverlapSide) => {
+    if (groups.some((g) => g.key === "finished" && g.tasks.some((x) => x.id === t.id))) setShowDone(true);
+    setJump(t.id);
+  };
   // The Retrospective (RetroSheet) takes the body's place; it opens on its own when one is open.
   const [retro, setRetro] = useState<boolean>(() => !!q.data?.retro?.id);
   const [highlights, setHighlights] = useState(false);
   const [updates, setUpdates] = useState(false);
+  const [follow, setFollow] = useState(false);
   const seenRetro = useRef(q.data?.retro?.id ?? "");
   useEffect(() => {
     const id = board?.retro?.id ?? "";
     if (id && id !== seenRetro.current) { seenRetro.current = id; setRetro(true); }
   }, [board?.retro?.id]);
   const go = (sid: string, project?: string | null) => { open(sid, project); onClose(); };
+  // A passage's chat, then its turn once that chat is the one open (lib/chat jumpToTurn pages it in).
+  const goTo = (sid: string, turn?: string) => {
+    const project = sid === session ? null : board?.tasks.find((t) => t.session === sid)?.project;
+    if (turn) openAtTurn(sid, turn, project);
+    else open(sid, project);
+    onClose();
+  };
   const clear = async () => {
     setErr("");
     try { qc.setQueryData(boardKey(session), await api.butlerClear(session)); }
@@ -162,12 +184,16 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
           <span className="bt-sheet-t">{board?.butler?.title ?? ""}</span>
           {trouble === "offline" ? <span className="bt-off">offline</span> : null}
           {board?.max_running ? <span className="bt-cap bt-dim" title="Tasks that run at once">{stripParts(board.tasks).working}/{board.max_running}</span> : null}
+          {board?.followups && <button type="button" className="dg-btn bt-retro" data-on={follow || undefined}
+            aria-pressed={follow} onClick={() => { setRetro(false); setUpdates(false); setFollow(!follow); }}>
+            Follow-ups{board.followups.yours > 0 && <b>{board.followups.yours}</b>}
+          </button>}
           {board?.updates && <button type="button" className="dg-btn bt-retro" data-on={updates || undefined}
-            aria-pressed={updates} onClick={() => { setRetro(false); setHighlights(false); setUpdates(!updates); }}>
+            aria-pressed={updates} onClick={() => { setRetro(false); setFollow(false); setHighlights(false); setUpdates(!updates); }}>
             Updates{board.updates.unread > 0 && <b>{board.updates.unread}</b>}
           </button>}
           {board?.butler ? (
-            <button type="button" className="dg-btn bt-retro" data-on={(!updates && retro) || undefined} onClick={() => { setUpdates(false); setRetro(updates || !retro); }}
+            <button type="button" className="dg-btn bt-retro" data-on={(!updates && !follow && retro) || undefined} onClick={() => { setUpdates(false); setFollow(false); setRetro(updates || follow || !retro); }}
               aria-label={board.retro?.id ? `Retro: ${board.retro.handled ?? 0} of ${board.retro.total ?? 0} handled` : "Start a retro"}>
               <RotateCcw size={12} aria-hidden />Retro{board.retro?.state === "building" ? "…" : board.retro?.id ? <b>{board.retro.handled ?? 0}/{board.retro.total ?? 0}</b> : null}
             </button>
@@ -175,7 +201,9 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
           <button type="button" className="bt-x" onClick={onClose} aria-label="Close"><X size={16} aria-hidden /></button>
         </div>
         <div className="bt-body">
-          {updates ? <ButlerUpdates key={session} session={session} highlights={highlights} onOpen={go} onBack={() => setUpdates(false)}
+          {follow ? <ButlerFollowups key={session} session={session} onBack={() => setFollow(false)} onOpen={goTo}
+            onChanged={() => void qc.invalidateQueries({ queryKey: boardKey(session) })} />
+            : updates ? <ButlerUpdates key={session} session={session} highlights={highlights} canSave={!!board?.followups} onOpen={go} onBack={() => setUpdates(false)}
             onRead={() => void qc.invalidateQueries({ queryKey: boardKey(session) })} />
             : retro ? <RetroSheet session={session} off={board?.retro?.id ? undefined : board?.retro_off} onBoard={() => setRetro(false)} onOpenChat={(sid) => go(sid)} /> : <>
           {board?.health && (board.health.archived > 0 || board.tasks.length > 0) && (
@@ -188,6 +216,9 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
               <p>Older completed tasks move to the archive. Reports stay in Updates. Ask Butler to find or reopen a task.</p>
             </details>
           )}
+          {!!board?.followups?.yours && <button type="button" className="bu-highlight" onClick={() => setFollow(true)}>
+            <b>{board.followups.yours === 1 ? "1 follow-up is yours" : `${board.followups.yours} follow-ups are yours`} ›</b>{board.followups.first}
+          </button>}
           {board?.updates?.highlight && <button type="button" className="bu-highlight"
             onClick={() => { setHighlights(true); setUpdates(true); }}>
             <b>Unread finding ›</b>{board.updates.highlight}
@@ -200,6 +231,7 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
           {board && !board.tasks.length && !board.health?.archived ? (
             <p className="bt-empty">No tasks yet. Tell the Butler what needs doing; it starts each piece of work in a chat of its own, and they show here.</p>
           ) : null}
+          {board?.locks ? <Limits at={board.locks} tasks={board.tasks} onOpen={go} /> : null}
           {groups.map((g) => {
             const finished = g.key === "finished";
             return (
@@ -209,13 +241,16 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
                     <button type="button" className="bt-fold" aria-expanded={showDone} onClick={() => setShowDone((v) => !v)}>
                       {showDone ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
                       {GROUP_LABEL[g.key]} <span>{g.tasks.length}</span>
+                      {g.tasks.some(unconfirmed) ? <span className="bt-unsure">{unsureWord(g.tasks)}</span> : null}
                     </button>
                   ) : <span>{GROUP_LABEL[g.key]} <span>{g.tasks.length}</span></span>}
                   {finished ? <button type="button" className="dg-btn bt-clear" onClick={() => void clear()}>Clear</button> : null}
                 </div>
                 {!finished || showDone ? (
                   <ul className="bt-list">
-                    {g.tasks.map((t) => <TaskRow key={t.id} butler={session} t={t} onOpen={go} />)}
+                    {g.tasks.map((t) => <TaskRow key={t.id} butler={session} t={t} onOpen={go}
+                      overlaps={overlapsOf(overlap, t.id)} unsure={uncheckedOf(overlap, t.id)} onReveal={reveal}
+                      jump={jump === t.id} onJumped={() => setJump("")} />)}
                   </ul>
                 ) : null}
               </section>
@@ -225,6 +260,44 @@ function ButlerSheet({ session, onClose }: { session: string; onClose: () => voi
         </div>
       </div>
     </div>
+  );
+}
+
+/** What the Butler limits (bridge/butler_locks.py): a line per name, its users and its queue a tap away.
+ *  It comes with the board, and only with a limit set. */
+function Limits({ at, tasks, onOpen }: { at: ButlerLocks; tasks: ButlerTask[]; onOpen: (sid: string, project?: string | null) => void }) {
+  const now = Date.now() / 1000;
+  const row = (s: ButlerSlot) => {
+    const l = slotLine(s, now), t = tasks.find((x) => x.id === s.task);
+    return (
+      <li key={`${l.word}${s.id}`} data-warn={l.warn || undefined}>
+        <span className="bt-lk-w">{l.word}</span>
+        <span className="bt-lk-t">
+          {t?.session ? <button type="button" onClick={() => onOpen(t.session as string, t.project)}>{l.who} <ArrowUpRight size={12} aria-hidden /></button> : l.who}
+          <small>{l.more}</small>
+        </span>
+      </li>
+    );
+  };
+  return (
+    <section className="bt-locks" aria-label="Limits">
+      {at.locks.map((lk) => {
+        const l = lockLine(lk), rows = [...lk.held, ...lk.lost, ...lk.waiting];
+        return (
+          <details key={lk.name}>
+            <summary>
+              <Gauge size={13} aria-hidden /><b>{lk.name}</b><span>{l.use}</span>
+              {l.line ? <span className="bt-lk-q">{l.line}</span> : null}
+              {l.warn ? <span className="bt-lk-warn">{l.warn}</span> : null}
+              <ChevronDown size={13} aria-hidden className="bt-lk-cv" />
+            </summary>
+            {lk.note ? <p>{lk.note}</p> : null}
+            {rows.length ? <ul>{rows.map(row)}</ul> : <p>Free. Nobody uses it or waits.</p>}
+          </details>
+        );
+      })}
+      {at.unenforced.map((u) => <p key={u.node} className="bt-lk-warn">{unenforcedLine(u)}</p>)}
+    </section>
   );
 }
 
@@ -270,15 +343,27 @@ function Steps({ steps }: { steps: PlanStep[] }) {
   );
 }
 
-function TaskRow({ butler, t, onOpen }: { butler: string; t: ButlerTask; onOpen: (sid: string, project?: string | null) => void }) {
+function TaskRow({ butler, t, onOpen, overlaps, unsure, onReveal, jump, onJumped }: {
+  butler: string; t: ButlerTask; onOpen: (sid: string, project?: string | null) => void;
+  overlaps: MyOverlap[]; unsure: string; onReveal: (t: OverlapSide) => void; jump: boolean; onJumped: () => void;
+}) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!jump) return;
+    setOpen(true);
+    row.current?.scrollIntoView({ block: "start" });
+    row.current?.querySelector<HTMLElement>(".bt-head")?.focus();
+    onJumped();
+  }, [jump, onJumped]);
   const [telling, setTelling] = useState(false);
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const where = whereText(t);
   const pr = prText(t);
+  const wait = checksWait(t);
   const move = async (state: "done" | "cancelled") => {
     setBusy(true);
     setErr("");
@@ -287,13 +372,14 @@ function TaskRow({ butler, t, onOpen }: { butler: string; t: ButlerTask; onOpen:
     finally { setBusy(false); setSure(false); }
   };
   return (
-    <li className="bt-task" data-live={t.live}>
+    <li ref={row} className="bt-task" data-live={t.live} data-unsure={unconfirmed(t) || undefined}>
       <button type="button" className="bt-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <Glyph live={t.live} />
         <span className="bt-main">
           <span className="bt-title"><b>#{t.seq}</b> {t.title}</span>
           <span className="bt-meta">
             {where ? <span className="bt-chip">{where}</span> : null}
+            {overlaps.length ? <span className="bt-chip bt-ovl"><TriangleAlert size={11} aria-hidden />May overlap {withWhom(overlaps)}</span> : null}
             {t.label ? <span className="bt-label">{t.label}</span> : null}
           </span>
           <Bar t={t} />
@@ -308,6 +394,10 @@ function TaskRow({ butler, t, onOpen }: { butler: string; t: ButlerTask; onOpen:
 
       {open ? (
         <div className="bt-more">
+          {wait ? (
+            <p className="bt-line">Waiting for {wait.commands.map((c, i) => <Fragment key={i}>{i ? ", " : ""}<code>{c}</code></Fragment>)}. Then: {wait.then}</p>
+          ) : null}
+          {overlaps.length || unsure ? <OverlapNote mine={overlaps} unsure={unsure} onReveal={onReveal} /> : null}
           {t.plan?.steps.length ? <Steps steps={t.plan.steps} /> : <p className="bt-dim bt-small">{t.session ? "No plan yet." : "Not started yet."}</p>}
           {t.line ? <p className="bt-line">{t.line}</p> : null}
           {pr || t.branch ? (
@@ -343,6 +433,27 @@ function TaskRow({ butler, t, onOpen }: { butler: string; t: ButlerTask; onOpen:
         </div>
       ) : null}
     </li>
+  );
+}
+
+/** The files this task and another both changed, with a link to the other's row. The inspector is the
+ *  dashboard's; here each task's chat is one tap further, on its row. */
+function OverlapNote({ mine, unsure, onReveal }: { mine: MyOverlap[]; unsure: string; onReveal: (t: OverlapSide) => void }) {
+  return (
+    <div className="bt-ovn" data-quiet={mine.length ? undefined : ""} role="note" aria-label="Possible file overlap">
+      {mine.map(({ other, pair }) => (
+        <section key={other.id}>
+          <button type="button" className="dg-btn" onClick={() => onReveal(other)}>
+            <TriangleAlert size={13} aria-hidden /><span>May overlap #{other.seq} {other.title}</span><ChevronRight size={12} aria-hidden />
+          </button>
+          <ul>{pair.files.slice(0, 5).map((f) => <li key={f.path + fileWord(f)}>{fileWord(f)}</li>)}</ul>
+          {pair.count > 5 ? <p>and {pair.count - 5} more of {filesWord(pair.count)}</p> : null}
+          {pair.notes.map((n) => <p key={n}>{n}</p>)}
+        </section>
+      ))}
+      {mine.length ? <p>{OVERLAP_HINT}</p> : null}
+      {unsure ? <p>Overlap not fully checked. {unsure}</p> : null}
+    </div>
   );
 }
 
@@ -433,7 +544,8 @@ function BoardCard({ butler, t, c, onOpen }: {
         <QuestionCard questions={c.questions} requestId={c.request_id} active
           onSubmit={(answers) => answer(qc, butler, t, c, { answers })} />
       ) : (
-        <PermissionCard toolName={c.tool_name} summary={c.summary} detail={c.kind === "permission" && !c.summary ? detail : undefined} active
+        <PermissionCard toolName={c.tool_name} summary={c.summary} detail={c.kind === "permission" && !c.summary ? detail : undefined} target={c.target} active
+          command={commandOf(c)} unclear={isUnclear(c)} of={{ session: t.session, job: c.job_id ?? "", request: c.request_id }} board={c}
           onAllow={() => answer(qc, butler, t, c, { behavior: "allow" })}
           onDeny={() => answer(qc, butler, t, c, { behavior: "deny" })} />
       )}

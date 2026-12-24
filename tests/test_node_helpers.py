@@ -6,6 +6,7 @@ import os
 import subprocess
 import threading
 import time
+from urllib.parse import parse_qs
 
 import pytest
 
@@ -31,7 +32,14 @@ def paired(monkeypatch, tmp_path):
     monkeypatch.setattr(node_client, "online", lambda n, max_age=20: True)
     monkeypatch.setattr(runner, "notify_awaiting", lambda *a, **k: None)
     monkeypatch.setattr(runner, "_jobs", {})
+    # Every folder exists there: what one that doesn't comes to is test_node_helper_folder.py's.
+    monkeypatch.setattr(node_client, "api", lambda node, method, path, body=None, timeout=0, query="": _projects(query))
     return remotes
+
+
+def _projects(query):
+    rel = parse_qs(query)["dir"][0]
+    return {"base": "/srv/base", "rel": "/" if ".." in rel else "/" + rel.strip("/"), "projects": []}
 
 
 def _chat(tmp_path, **fields):
@@ -99,7 +107,7 @@ def test_every_call_asks_and_the_furthest_an_allow_reaches_is_this_machine_in_th
     text, _ = _spawn(s, _CardJob(s["id"]), behavior="deny", message="not on my server")
     assert text == "The user said not now to homelab. Carry on here. They added: not on my server"
 
-    # In this chat, for homelab: no card for homelab here after, still one for another machine,
+    # In this chat, for this folder on homelab: no card for it here after, still one for another machine,
     # and still one for homelab in another chat of the same project.
     _spawn(s, _CardJob(s["id"]), answers=scope("chat"))
     later = _CardJob(s["id"])
@@ -129,7 +137,8 @@ def test_who_may_and_where(tmp_path, paired):
     # A project only that machine has runs there in its own path; one named by the agent wins.
     remote = store.create_session(CHAT, f"@{LAB['id']}/srv/shop", cwd=str(tmp_path))
     assert node_helpers.project_there(remote, LAB["id"]) == "/srv/shop"
-    assert node_helpers.project_there(s, LAB["id"], "code/shop") == "/code/shop"
+    p, _ = node_helpers.plan(s, {"node": "homelab", "project": "code/shop", "tasks": [{"brief": "x"}]})
+    assert (p["project"], p["path"]) == ("/code/shop", "/srv/base/code/shop")
 
     paired.clear()
     assert "No other machine is paired" in node_helpers.refusal(s)
@@ -141,6 +150,8 @@ def test_a_helper_there_is_a_member_whose_turns_run_there_in_its_own_worktree(tm
 
     def api(node, method, path, body=None, timeout=0, query=""):
         calls.append((method, path, body, query))
+        if path == "/local/projects":
+            return _projects(query)
         if path == "/local/git/worktree":
             return {"ok": True, "path": "/srv/base/.worktrees/shop-helper", "rel": "/.worktrees/shop-helper"}
         if path == "/local/sync/status":
@@ -154,7 +165,8 @@ def test_a_helper_there_is_a_member_whose_turns_run_there_in_its_own_worktree(tm
     p, _ = node_helpers.plan(s, {"node": "homelab", "tasks": [{"brief": "fix the build", "name": "fixer", "write": True},
                                                                {"brief": "read the logs"}]})
     lines = node_helpers.start(s, p)
-    assert lines[0].startswith("fixer started on homelab, in its own copy of the code there (helper/fixer-")
+    assert lines[0].startswith("fixer started on homelab, in /srv/base/.worktrees/shop-helper, its own worktree of "
+                               "/srv/base/shop (branch helper/fixer-")
     assert "read only" in lines[1]
     kids = store.members_of(s["id"])
     assert len(kids) == 2
@@ -164,6 +176,7 @@ def test_a_helper_there_is_a_member_whose_turns_run_there_in_its_own_worktree(tm
     assert m["id"] == LAB["id"] and m["project"][LAB["id"]] == "/shop"
     assert m["cwd"] == {LAB["id"]: "/srv/base/.worktrees/shop-helper"}
     assert node_run.remote_of(store.get_session(kids[1]["id"])) == (LAB["id"], "/shop")
+    assert node_run.meta(store.get_session(kids[1]["id"]))["cwd"] == {LAB["id"]: "/srv/base/shop"}
     prompt, kw = started[0]
     assert "You run on homelab" in prompt and "can't reach the other agents" in prompt and "fix the build" in prompt
     assert kw["origin"] == "helper" and kw["permission_mode"] != "plan"
@@ -173,7 +186,7 @@ def test_a_helper_there_is_a_member_whose_turns_run_there_in_its_own_worktree(tm
 def test_the_node_session_is_made_in_the_helpers_folder_there(tmp_path, monkeypatch):
     got = {}
     monkeypatch.setattr(node_client, "api", lambda node, method, path, body=None, **k:
-                        got.update(body=body) or {"session": {"id": "r1"}})
+                        got.update(body=body) or {"session": {"id": "r1", "cwd": body["cwd"]}})
     s = _chat(tmp_path)
     m = node_run.set_node(s, LAB["id"], "/shop")
     m["cwd"] = {LAB["id"]: "/srv/base/.worktrees/x"}

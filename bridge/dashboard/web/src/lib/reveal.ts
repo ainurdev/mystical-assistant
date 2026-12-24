@@ -62,3 +62,8 @@ export const onFind = subscribe;
 export function useFind(turn: string, what: "prompt" | "event"): Find | null {
   return useSyncExternalStore(subscribe, () => (find?.turn === turn && (find.seq == null) === (what === "prompt") ? find : null));
 }
+
+/** A message in any chat, opened at its place. App takes it: the chat may not be on screen yet. */
+export function openPassage(session: string, turn: string, seq: number | null): void {
+  window.dispatchEvent(new CustomEvent("hud:open-passage", { detail: { session, turn, seq } }));
+}

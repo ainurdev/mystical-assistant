@@ -552,12 +552,31 @@ li[data-unwritten] > .dc-page { color: var(--txd); }
 .rc-q { margin: 0 0 9px; padding-left: 10px; border-left: 2px solid var(--info); color: var(--tx); overflow-wrap: anywhere; }
 .rc-src { margin: 0 0 9px; }
 .rc-k { margin-bottom: 3px; color: var(--txl); font-size: var(--t11); font-weight: 700; }
+/* Your note on one (components/RecNote): your colour, apart from the Butler's own words. Lined up with the title. */
+.rn { scroll-margin: 164px 0 14px; margin: -2px 14px 11px 34px; padding: 7px 11px 8px; border-left: 2px solid var(--acc); border-radius: 0 9px 9px 0; background: color-mix(in srgb, var(--acc) 7%, transparent); font-size: var(--t12); }
+.rn[data-warn] { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.rn-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; color: var(--txm); }
+.rn-h b { color: var(--acc); }
+.rn[data-warn] .rn-h b { color: var(--warn); }
+.rn p { margin: 3px 0 0; color: var(--tx); font-size: var(--t125); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.so .rn-b { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; min-height: 24px; margin-left: auto; color: var(--acc); font-size: var(--t12); font-weight: 600; cursor: pointer; }
+.so .rn-b:hover { text-decoration: underline; text-underline-offset: 3px; }
+.so .rn-add { margin: -5px 14px 8px 34px; }
+.rn textarea { box-sizing: border-box; display: block; width: 100%; min-height: 72px; max-height: 320px; margin: 6px 0; padding: 7px 10px; field-sizing: content; resize: vertical; border: 1px solid var(--border-bright); border-radius: 8px; background: var(--panel3); color: var(--txb); font: inherit; font-size: var(--t125); line-height: 1.5; }
+.rn textarea::placeholder { color: var(--txl); opacity: 1; }
+.so .rn-b:focus-visible, .rn textarea:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.rn textarea[aria-invalid] { border-color: var(--err); }
+.rn-f { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; color: var(--txm); }
+.rn-f > span { flex: 1 1 110px; }
+.rn-clash { margin-bottom: 8px; color: var(--warn); }
+.rn-line { margin: -6px 14px 10px 43px; color: var(--txl); font-size: var(--t12); }
 /* A narrow column: the pickers go under the title, lined up with it. */
 @container (max-width: 560px) {
   .so-row { flex-wrap: wrap; row-gap: 8px; }
   .so-ctl { flex-basis: 100%; padding-left: 29px; }
   .rc-ctl { padding-left: 20px; }
   .rc-over .so-tx { flex-basis: 0; }
+  .rn { margin-left: 14px; }
   .so-pop { right: auto; left: 0; }
 }
 .pl-line { margin: 4px 0; padding: 6px 10px 7px; margin-left: var(--rail, 0); border-left: 2px solid var(--acc); background: color-mix(in srgb, var(--acc) 6%, transparent); border-radius: 0 6px 6px 0; font-size: var(--t105, 12px); color: var(--txm); }

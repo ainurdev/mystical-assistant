@@ -10,6 +10,8 @@ prompt didn't start, it isn't waiting itself), the waiter is queued a prompt
 saying how that turn went and what it said it would do. That prompt goes on the
 waiter's own queue, so PAUSE holds it the way it holds a goal nudge.
 
+Cancelling the Butler task that waits ends its wait (bridge/wakes.py).
+
 Any turn that starts on the waiter ends its wait (runner.start_streaming_job): a
 prompt of yours means you took over, and Claude can call the tool again. A target
 you STOPPED keeps its waiters waiting, because its work didn't finish, so
@@ -89,11 +91,14 @@ def waiting(sid: "str | None") -> bool:
     return bool(sid) and get(sid) is not None
 
 
-def drop(sid: str) -> bool:
+def drop(sid: str, before: "float | None" = None) -> bool:
+    """End its wait, one from up to `before` only when given."""
     with _lock:
         _load_locked()
-        if _waits.pop(sid, None) is None:
+        w = _waits.get(sid)
+        if w is None or (before is not None and w["since"] > before):
             return False
+        _waits.pop(sid)
         _save_locked()
         return True
 
@@ -166,6 +171,10 @@ def add(chat_id: int, waiter: str, words: str, then: str) -> str:
         _waits[waiter] = {"on": t["id"], "title": title, "then": then,
                           "since": time.time(), "chat_id": chat_id}
         _save_locked()
+    from bridge import wakes
+    if wakes.stopping(waiter):      # after it is on the list: a cancel that comes now finds it there
+        drop(waiter)
+        return wakes.CANCELLED
     return (f"Waiting on {title} ({busy[t['id']].get('label') or busy[t['id']].get('state')}). "
             "End your turn now with one line saying what you are waiting for. The bridge "
             "wakes you when it finishes and tells you how it went. If the user sends you a "
@@ -183,12 +192,14 @@ def add_step(chat_id: int, waiter: str, on: str, title: str, then: str) -> None:
 
 
 def _wake(waiter: str, w: dict, text: str, body: str) -> None:
-    from bridge import queue_manager, runner  # local import: runner<->waits cycle
+    from bridge import queue_manager, runner, wakes  # local import: runner<->waits cycle
     sess = store.get_session(waiter) or {}
-    queue_manager.enqueue(waiter, text=text, prompt=text, images=[], model=None, effort=None,
-                          permission_mode=None, width=None, sel=[], surface="wait",
-                          chat_id=w["chat_id"], project=sess.get("project") or "",
-                          sent_by="mystical:wait", sent_why=body)
+    item = queue_manager.enqueue(waiter, text=text, prompt=text, images=[], model=None, effort=None,
+                                 permission_mode=None, width=None, sel=[], surface="wait",
+                                 chat_id=w["chat_id"], project=sess.get("project") or "",
+                                 sent_by="mystical:wait", sent_why=body)
+    if wakes.undo(waiter, w["since"], item):
+        return
     runner.notify_woken(w["chat_id"], waiter, body)
 
 
@@ -208,9 +219,9 @@ def target_ended(job) -> None:
     it's busy again (its queue started the next prompt) or is waiting itself (a
     chain)."""
     try:
-        from bridge import report, state  # local import: report pulls the store in
+        from bridge import check_waits, report, state  # local import: report pulls the store in
         sid = job.store_session_id
-        if not sid or state.is_running(sid) or waiting(sid):
+        if not sid or state.is_running(sid) or waiting(sid) or check_waits.pending(sid):
             return
         with _lock:
             _load_locked()
@@ -221,8 +232,11 @@ def target_ended(job) -> None:
                 _save_locked()
         for w, v in woke.items():
             if v.get("step"):
-                from bridge import paths  # local import: paths imports waits
-                paths.after_wait(w, v["chat_id"])
+                from bridge import paths, wakes  # local import: paths imports waits
+                if not wakes.cut_since(w, v["since"]):
+                    paths.after_wait(w, v["chat_id"])
+                    if wakes.cut_since(w, v["since"]):
+                        wakes.clear(w)
             elif job.status == "done":
                 from bridge import butler  # local import: butler reaches runner
                 last = butler.last_words(job).strip().split("\n\n")[-1].strip()

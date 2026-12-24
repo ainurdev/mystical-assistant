@@ -122,7 +122,7 @@ import { distinctDirs, fileRefCandidates, resolveFileRef } from "./lib/filepath"
 import { Composer } from "./components/Composer";
 import { AskDock, type AskMode } from "./components/AskDock";
 import { docked } from "./lib/askdock";
-import { clearFind, setFind, type Find } from "./lib/reveal";
+import { clearFind, requestReveal, setFind, type Find } from "./lib/reveal";
 import { JobBar } from "./components/JobBar";
 import { DeviceRunPlate } from "./components/DeviceRunPlate";
 import { SuggestNewSessionCard } from "./components/SuggestNewSessionCard";
@@ -211,6 +211,7 @@ import { WaitPill } from "./components/WaitPill";
 import { ComputerPill } from "./components/ComputerPill";
 import { useSessionQueue } from "./components/design/useSessionQueue";
 import { flowQueued } from "./lib/route";
+import { eject } from "./lib/eject";
 import { flowChip, flowGlobals, flowView, runningFlow } from "./lib/flowview";
 import { useFlowSettings } from "./lib/flowsettings";
 import { useFlow } from "./lib/useFlow";
@@ -1580,8 +1581,9 @@ export function App() {
         onSteer={(t, i) => void c.queue.steer(t, i).then((ok) => { if (!ok) say(t, i); })}
         onStop={() => { if (c.activeId) void api.interrupt(c.activeId).then(c.kick, () => {}); }}
         onCompact={(instr) => say(instr ? `/compact ${instr}` : "/compact", [])}
-        queued={c.queue.queued.map((q) => ({ id: q.id, text: q.text }))}
+        queued={c.queue.queued}
         paused={c.queue.paused} onTogglePause={c.queue.togglePause} onCancelQueued={(id) => c.queue.remove(id)}
+        queueEdit={c.queue.editing} queueReady={c.queue.ready}
         // No PROFILE chip in a pane (profiles left out): switching provider is a dialog of the main chat's.
         onProfile={() => {}}
         project={b?.project} onAccounts={loadAccounts} helper={!!b?.parent_session}
@@ -2059,7 +2061,9 @@ export function App() {
     if (h.session !== sessionId) { hitAsk.current = null; return; }
     if (staleTurns.current || loadingSession) return;
     hitAsk.current = null;
-    void jumpTo(h.turn, undefined, setFind(h));
+    // A linked passage names its place; only a search has words to light.
+    if (h.q) void jumpTo(h.turn, undefined, setFind(h));
+    else void jumpTo(h.turn, requestReveal(h.turn, h.seq));
   }, [hitTick, sessionId, turns, loadingSession, jumpTo]);
 
   // ⌥↑ / ⌥↓: the previous / next of your turns, the SESSION tab open or not. A
@@ -2696,9 +2700,19 @@ export function App() {
       toChat();
       window.setTimeout(() => openAgent(agent, session, label), same ? 0 : 80);
     };
+    const openAt = (e: Event) => {
+      const at = (e as CustomEvent<{ session: string; turn: string; seq: number | null }>).detail;
+      closeSettings(at.session);
+      openSession(at.session);
+      toChat();
+      hitAsk.current = { ...at, q: "" };      // after openSession, which drops an older ask
+      setHitTick((n) => n + 1);
+    };
+    window.addEventListener("hud:open-passage", openAt);
     window.addEventListener("hud:open-session", open);
     window.addEventListener(OPEN_SUBAGENT, openSub);
     return () => {
+      window.removeEventListener("hud:open-passage", openAt);
       window.removeEventListener("hud:open-session", open);
       window.removeEventListener(OPEN_SUBAGENT, openSub);
     };
@@ -3105,13 +3119,19 @@ export function App() {
   // immediately instead of waiting behind the current turn. Same project and
   // worktree; the view stays put and the new session shows up in the list.
   async function ejectQueued(itemId: string) {
-    if (!sessionProject) return;
+    if (!sessionProject || !sessionId) return;
     try {
-      const { session } = await api.createSession(sessionProject, selected?.cwd ?? undefined);
-      setSessions((prev) => [session, ...prev]);
-      await queue.move(itemId, session.id);
+      const said = await eject({
+        rows: async (sid) => (await api.queue(sid)).items,
+        create: async () => (await api.createSession(sessionProject, selected?.cwd ?? undefined)).session,
+        move: queue.move, archiveUnused: api.archiveUnused,
+      }, sessionId, itemId);
+      if (said) notify("error", said);
     } catch (e) {
       notify("error", (e as Error).message);
+    } finally {
+      // Not loadSessions: it joins a read already on its way, which may still list a session just put away.
+      void queryClient.invalidateQueries({ queryKey: main.sessions().queryKey });
     }
   }
 
@@ -3937,7 +3957,7 @@ export function App() {
       ask: waitsOnYou, hint: waitsOnYou ? "one waits on you" : undefined,
       render: () => (
         <SessionPanel key={sessionId ?? ""} sessionId={sessionId} turns={turns} scrollRef={scrollRef} nav={transcriptNav} following={atBottom}
-          max={selected?.ctx_window ?? 1_000_000}
+          max={selected?.ctx_window ?? 1_000_000} butler={selected?.butler ? selected.id : selected?.butler_of?.butler} butlerTask={selected?.butler_of?.seq}
           onJump={(id, key) => { toChat(); void jumpTo(id, key); }} onLatest={() => { toChat(); jumpToBottom(); }}
           onCopy={(text) => {
             try { void navigator.clipboard?.writeText(text); notify("info", "Prompt copied."); }
@@ -5067,7 +5087,7 @@ export function App() {
                       }
                       disabled={!sessionId || (pendingCount > 0 && !askMode?.send)} running={running}
                       dock={dock ? (
-                        <AskDock d={dock} draft={draft} setDraft={setDraft} files={tray} onRespond={respond} onAnswer={answerAsk}
+                        <AskDock d={dock} session={sessionId} draft={draft} setDraft={setDraft} files={tray} onRespond={respond} onAnswer={answerAsk}
                           onSteer={(t, f) => void queue.steer(t, f).then((ok) => { if (!ok) void send(t, f); })}
                           bind={setAskMode} stashed={!!sessionId && sessionId in stashedDrafts.current} />
                       ) : undefined}
@@ -5102,9 +5122,9 @@ export function App() {
                       onCompact={(instr) => void send(instr ? `/compact ${instr}` : "/compact", [])}
                       autocompact={selected?.autocompact}
                       onAutocompact={!sessionId ? undefined : (v) => void api.setAutocompact(sessionId, v).then(() => void loadSessions(), (e) => notify("error", `Auto-compact not saved: ${(e as Error).message}`))}
-                      queued={queue.queued.map((q) => ({ id: q.id, text: q.text }))}
+                      queued={queue.queued}
                       paused={queue.paused} onTogglePause={queue.togglePause}
-                      onCancelQueued={(id) => queue.remove(id)}
+                      onCancelQueued={(id) => queue.remove(id)} queueEdit={queue.editing} queueReady={queue.ready}
                       onEjectQueued={(id) => void ejectQueued(id)}
                       onSteerQueued={!steerable ? undefined : (id) => void queue.steerQueued(id).catch((e) => notify("error", (e as Error).message))}
                       project={sessionProject}

@@ -94,9 +94,17 @@ export function popFor(n: Notice, o: { openSession: string | null; visible: bool
 }
 
 /** A NEEDS toast's ask is still on the needs list: its subject, and its card when
- *  the list names one (a session that asks again is a new ask). */
+ *  the list names one (a session that asks again is a new ask, also when its next job
+ *  reuses the request id). */
 export function stillWaits(n: Notice, live: Need[]): boolean {
-  return live.some((x) => x.subject === n.subject && (!x.meta.request_id || x.meta.request_id === n.meta.request_id));
+  return live.some((x) => x.subject === n.subject && (!x.meta.request_id
+    || (x.meta.request_id === n.meta.request_id && (!x.meta.job_id || x.meta.job_id === n.meta.job_id))));
+}
+
+/** The toasts once a card is answered in this page (api.respond): that card's own goes. By job
+ *  and request, since two jobs can hold the same request id. */
+export function unanswered<T extends { n: Notice }>(toasts: T[], done: { job: string; request: string }): T[] {
+  return toasts.filter((t) => !(t.n.meta.job_id === done.job && t.n.meta.request_id === done.request));
 }
 
 /** The toasts once the needs list moves: a NEEDS toast goes when its ask, once

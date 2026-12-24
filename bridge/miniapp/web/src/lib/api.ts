@@ -1,9 +1,10 @@
 export interface ButlerUpdates {
-  items: { id: number; session: string; turn: string; task: number; at: number; title: string; kind: string;
+  items: { id: number; seq: number; session: string; turn: string; task: number; at: number; title: string; kind: string;
     heading: string; body: string; path?: string | null; read: boolean }[];
   before?: number;
 }
 
+import type { RowOp } from "./queuerow";
 import type { RecCards } from "./recs.ts";
 import type { DataEv } from "./dataview";
 import type { GitLevel, GitLevelState } from "./gitlevel";
@@ -410,7 +411,7 @@ export type RunEvent =
   // agent's own limit on the wait, in seconds (cap, no id).
   | { type: "background_set"; id?: string; notify?: boolean; cap?: number }
   // `scopes`: how far an Allow may reach past this one call (bridge/gateway.py SCOPES).
-  | { type: "permission"; request_id: string; tool_name: string; summary: string; detail?: string; scopes?: AllowScope[] }
+  | { type: "permission"; request_id: string; tool_name: string; summary: string; detail?: string; target?: SpawnTargetInfo; cmd?: import("./shellview").CommandMeta; unclear?: boolean; scopes?: AllowScope[] }
   | { type: "question"; request_id: string; questions: Question[] }
   | { type: "permission_resolved"; request_id: string; behavior: "allow" | "deny" }
   | { type: "question_answered"; request_id: string; answers: AnswerSelection[] }
@@ -468,6 +469,8 @@ export interface PendingRequest {
   questions?: Question[];
   /** A card a Mystical tool put up rather than Claude Code (bridge/gateway.py). */
   gateway?: boolean;
+  /** What the command it asks about does, when it's explained (bridge/cmdexplain.py). */
+  explain?: import("./cmdexplain").Explain;
 }
 
 export interface RunStatus {
@@ -490,6 +493,10 @@ export interface SecretAnswer {
  *  back as an answer headed `scope`. */
 export type AllowScope = "turn" | "chat";
 export const SCOPE_WORD: Record<AllowScope, string> = { turn: "Always allow in this turn", chat: "Always allow in this chat" };
+/** Where a spawn_on_node call would start its helpers (bridge/node_helpers.py target). */
+export interface SpawnTargetInfo { machine: string; path: string; how: "explicit" | "mapped" | "same"; label: string; why: string; use: string; tasks: string }
+/** What a wider Allow says on a card: with a target it reaches that one folder, not the machine. */
+export const scopeWord = (sc: AllowScope, target?: SpawnTargetInfo) => target && sc === "chat" ? "Always allow this folder in this chat" : SCOPE_WORD[sc];
 export const scopeAnswer = (scope: AllowScope): AnswerSelection[] => [{ header: "scope", labels: [scope] }];
 
 export interface RespondBody {
@@ -527,7 +534,8 @@ export interface AwaitingSession {
 // transcript). Nothing is blocked — but the next move is yours.
 // "parked" = killed by a usage limit or API error; the bridge resumes it by itself.
 // "waiting" = ended on WaitForSession; it wakes when the session it waits on
-// finishes (bridge/waits.py) — its label names that session.
+// finishes (bridge/waits.py) — its label names that session — or, with kind "checks",
+// until its own run_checks end (bridge/check_waits.py).
 // "background" = the turn answered, but background tasks still run in its
 // process: at rest, not working. "credits" = the last turn stopped on
 // credits_required, which no reset fixes (bridge/limits.py): yours to unblock.
@@ -541,7 +549,7 @@ export const needsYou = (s: SessionState | string | undefined) =>
 // be any state; native (VS Code/terminal) sessions are working/live/idle.
 export interface SessionStatus {
   state: SessionState;
-  kind: "question" | "permission" | null;
+  kind: "question" | "permission" | "checks" | null;
   source: "bridge" | "native";
   label: string | null;
 }
@@ -683,6 +691,11 @@ export interface QueueItem {
   elapsed: number | null;
   created: number;
   started: number | null;
+  // What lib/queuerow reads: a Butler's automatic row, its one line, and what a row takes now.
+  automatic?: boolean;
+  label?: string | null;
+  can?: RowOp[];
+  files?: number;
 }
 // One `/name` the next prompt could start with — a skill, a custom command, a
 // plugin's (`plugin:name`) or one bundled in the CLI. Offered by lib/slash.ts.
@@ -775,10 +788,13 @@ export interface AccountInfo {
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** The refusal's own body, for a caller that reads why (lib/queueedit). */
+  readonly data?: unknown;
+  constructor(status: number, message: string, data?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.data = data;
   }
   get unauthorized(): boolean {
     return this.status === 401 || this.status === 403;
@@ -821,8 +837,9 @@ export async function request<T>(
 
   if (!res.ok) {
     let message = res.statusText || `HTTP ${res.status}`;
+    let data: unknown;
     try {
-      const data: unknown = await res.json();
+      data = await res.json();
       if (data && typeof data === "object" && "error" in data) {
         const err = (data as { error: unknown }).error;
         if (typeof err === "string") message = err;
@@ -830,7 +847,7 @@ export async function request<T>(
     } catch {
       // ignore non-JSON error bodies
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, data);
   }
 
   // Some endpoints could theoretically return empty bodies; all of ours
@@ -958,6 +975,14 @@ export const api = {
     request<{ ok: boolean; said?: string }>("/api/butler/tell", { method: "POST", body: { session_id, task, text } }),
   butlerUpdates: (session: string, mode: string, query: string, before: number) =>
     request<ButlerUpdates>(`/api/butler/updates?${new URLSearchParams({ session, mode, query, before: String(before) })}`),
+  followups: (session: string, skip: number) =>
+    request<import("./followups").FollowUps>(`/api/butler/followups?${new URLSearchParams({ session, skip: String(skip) })}`),
+  followup: (session_id: string, what: "defer" | "resolve" | "reopen", id: string, more: { until?: number | null; result?: string }) =>
+    request<{ ok: boolean }>(`/api/butler/followup/${what}`, { method: "POST", body: { session_id, id, ...more } }),
+  followupSave: (session_id: string, save: import("./followups").FollowSave) =>
+    request<{ ok: boolean; id: string; added: boolean }>("/api/butler/followup/save", { method: "POST", body: { session_id, ...save } }),
+  // Tasks that changed the same files (bridge/butler_overlap.py). 404 from an older bridge: no warning.
+  butlerOverlap: (session: string) => request<import("./overlap").Overlaps>(`/api/butler/overlap?session=${encodeURIComponent(session)}`),
   butlerRead: (session_id: string, ids: number[]) =>
     request<{ ok: boolean }>("/api/butler/read", { method: "POST", body: { session_id, ids } }),
   // A Butler's recommended tasks (bridge/butler_recs.py; components/RecsCard).
@@ -966,6 +991,8 @@ export const api = {
     request<RecCards>("/api/butler/recs/start", { method: "POST", body: { session_id, ids } }),
   recsDismiss: (session_id: string, id: string, on: boolean) =>
     request<RecCards>("/api/butler/recs/dismiss", { method: "POST", body: { session_id, id, on } }),
+  recsNote: (session_id: string, id: string, text: string, rev: number) =>
+    request<RecCards>("/api/butler/recs/note", { method: "POST", body: { session_id, id, text, rev } }),
   butlerClear: (session_id: string) => request<ButlerBoard>("/api/butler/clear", { method: "POST", body: { session_id } }),
   // A Retrospective (bridge/retro.py; components/RetroSheet): one draft, shared with the dashboard.
   retro: (session: string) => request<RetroView>(`/api/butler/retro?session=${encodeURIComponent(session)}`),
@@ -1049,13 +1076,15 @@ export const api = {
   getCommands: () => request<{ commands: SlashCommand[] }>("/api/commands"),
 
   queueOp: (body: {
-    op: "enqueue" | "remove" | "bump" | "cancel" | "retry" | "pause" | "resume" | "clear_done";
+    op: "enqueue" | "rewrite" | "remove" | "bump" | "cancel" | "retry" | "pause" | "resume" | "clear_done" | "clear_updates";
     session_id: string;
     prompt?: string;
     images?: string[];      // data URLs, saved server-side like a normal run's
     item_id?: string;
+    text?: string;          // rewrite: the new words, and the ones they were made from
+    was?: string;
     effort?: string; // no model or mode: a queued prompt runs on the session's
-  }) => request<QueueSnapshot>("/api/queue", { method: "POST", body }),
+  }) => request<QueueSnapshot & { saved?: string }>("/api/queue", { method: "POST", body }),
 
   getNextUp: () => request<NextUpBoard>("/api/nextup"),
   refreshNextUp: () =>

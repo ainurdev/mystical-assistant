@@ -31,8 +31,14 @@ export interface TaskCard {
   kind: "question" | "permission";
   tool_name: string;
   summary?: string;
+  target?: import("./api").SpawnTargetInfo;
   questions?: import("./api").Question[];
   input?: Record<string, unknown>;
+  /** A command's card: its text whole and what's known of it (lib/shellview commandOf). */
+  detail?: string;
+  cmd?: import("./shellview").CommandMeta;
+  explain?: import("./cmdexplain").Explain;
+  unclear?: boolean;
   at?: number;
   job_id?: string;
 }
@@ -77,13 +83,37 @@ export interface ButlerTask {
   pr: TaskPR | null;
   line: string;
   own_checkout: boolean | null;
+  /** Only while it waits for its own checks (`live` waiting; bridge/check_waits.py). */
+  wait?: { kind: "checks"; checks: { id: string; command: string; since?: number; held_up?: "waiting" | "unreachable" }[]; then: string; since: number | null };
+  /** Only on a cancelled task that ran on another machine: whether that one confirmed that its checks
+   *  can't wake the task. `label` says it in words when it hasn't. */
+  cancel?: { state: "confirmed" | "asking" | "unreachable" | "refused" | "older"; line: string };
   /** Newest first. Absent: it has none, or the bridge is from before them. */
   designs?: ButlerDesign[];
 }
 
+/** One use of a limited name, or a place in its line (bridge/butler_locks.py board()). No `seq`: the Butler's own. */
+export interface ButlerSlot {
+  id: number; session: string; task?: string | null; seq: number | null; title: string; kind: "manual" | "check"; label: string; node_name: string;
+  /** offered: its turn came, its agent hasn't taken it yet. */
+  state?: "held" | "offered" | "waiting"; since?: number; granted?: number | null;
+  /** Its machine isn't answering: whether it still runs isn't known. */
+  unconfirmed?: boolean;
+  /** Its place in line; null while `asleep`, when it let its turn pass and is skipped until it asks again. */
+  position?: number | null; asleep?: boolean;
+  /** Only in `lost`: when its slot was given up, and why. */
+  at?: number; why?: string;
+}
+export interface ButlerLock { name: string; limit: number; note: string; used: number; over: number; held: ButlerSlot[]; waiting: ButlerSlot[]; lost: ButlerSlot[] }
+/** The limits in force. Absent with none set, and from a bridge older than this. */
+export interface ButlerLocks { locks: ButlerLock[]; unenforced: { node: string; name: string; why: string; tasks: number[] }[] }
+
 export interface ButlerBoard {
+  locks?: ButlerLocks;
   health?: { turns: number; capacity: number; archived: number; context: number | null; compactions: number };
   updates?: { unread: number; highlight?: string };
+  /** What is still owed (bridge/butler_followups.py). Absent from an older bridge. */
+  followups?: import("./followups").FollowCounts;
   butler: { id: string; title: string; since?: number | null; by?: string | null; busy: boolean } | null;
   tasks: ButlerTask[];
   counts?: Record<string, number>;
@@ -171,6 +201,57 @@ export function progressText(plan: TaskPlan | null | undefined): string {
   if (!s.length) return "";
   return `${s.filter((x) => x === "done" || x === "skip").length}/${s.length}`;
 }
+
+/** What a task that ended its turn only for its own checks waits for: "Waiting for `npm test`. Then:
+ *  report." Null for any other wait, and from a bridge older than this. */
+export function checksWait(t: Pick<ButlerTask, "live" | "wait">): { commands: string[]; then: string } | null {
+  if (t.live !== "waiting" || t.wait?.kind !== "checks") return null;
+  return { commands: t.wait.checks.map((c) => c.command), then: t.wait.then };
+}
+
+/** A cancelled task whose other machine hasn't confirmed: a check there may still wake it. */
+export const unconfirmed = (t: Pick<ButlerTask, "state" | "cancel">): boolean =>
+  t.state === "cancelled" && !!t.cancel && t.cancel.state !== "confirmed";
+/** What the folded Finished group says of them: "· cancel unconfirmed", "· 2 cancels unconfirmed". */
+export const unsureWord = (tasks: readonly ButlerTask[]): string => {
+  const n = tasks.filter(unconfirmed).length;
+  return n ? `· ${n > 1 ? `${n} cancels` : "cancel"} unconfirmed` : "";
+};
+
+/** A limit's one line on the board: how full it is, who waits, and what isn't certain about it. */
+export function lockLine(l: ButlerLock): { use: string; line: string; warn: string } {
+  const unsure = l.held.filter((s) => s.unconfirmed).length;
+  return {
+    use: `${l.used} of ${l.limit} in use`,
+    line: l.waiting.length ? `${l.waiting.length} waiting` : "",
+    warn: [l.over ? `${l.over} over the limit` : "", unsure ? `${unsure} unconfirmed` : "", l.lost.length ? `${l.lost.length} lost` : ""]
+      .filter(Boolean).join(" · "),
+  };
+}
+
+const ago = (since: number | null | undefined, now: number): string => {
+  if (!since) return "";
+  const m = Math.floor(Math.max(0, now - since) / 60);
+  return m < 1 ? "under a minute" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+};
+
+/** One user of a limited name, or one that waits: how it stands, whose it is, and the rest in small. `now` in seconds. */
+export function slotLine(s: ButlerSlot, now: number): { word: string; who: string; more: string; warn: boolean } {
+  const lost = s.at !== undefined;
+  const word = lost ? "Lost" : s.state === "waiting" ? (s.asleep ? "Paused" : `${s.position ?? "?"} in line`)
+    : s.state === "offered" ? "Offered" : "In use";
+  const how = lost ? "its slot was given up, it may still run" : s.unconfirmed ? "that machine isn't answering, it may still run"
+    : s.asleep ? "let its turn pass, skipped until it asks again" : "";
+  return {
+    word, who: s.seq ? `#${s.seq} ${s.title}` : s.title || "The Butler", warn: lost || !!s.unconfirmed,
+    more: [s.label, s.node_name ? `on ${s.node_name}` : "", ago(lost ? s.at : s.state === "waiting" ? s.since : s.granted, now) + (lost ? " ago" : ""), how]
+      .filter(Boolean).join(" · "),
+  };
+}
+
+/** Where the limits don't hold now: "Not enforced on homelab for #3: …". */
+export const unenforcedLine = (u: ButlerLocks["unenforced"][number]): string =>
+  `Not enforced on ${u.name} for ${u.tasks.map((n) => `#${n}`).join(", ")}: ${u.why}`;
 
 /** The task's PR, or its branch, in a few words: "PR #12 ✓", "PR #12 · 2 failing", "feat/x +3". */
 export function prText(t: Pick<ButlerTask, "pr" | "branch" | "base" | "ahead">): string {

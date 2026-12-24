@@ -6,7 +6,9 @@ import { main } from "../lib/queries";
 import { openSession } from "../lib/devicerun";
 import { ago } from "../lib/surfaces";
 import { findingWord, fromChat, openRecs, opening, startedWord, whyOf, type Origin, type Rec, type RecCards } from "../lib/recs";
+import { saveNotes } from "../lib/recnotes";
 import { Markdown } from "./Markdown";
+import { RecNote } from "./RecNote";
 
 /** Why a row is worth your time, or that nobody said. The Spin-off card's rows say it the same way. */
 export function Why({ why }: { why: string | undefined }) {
@@ -37,7 +39,8 @@ export function From({ o, here }: { o: Origin; here: string }) {
 /** A Butler's recommended tasks (butler_recommend, bridge/butler_recs.py): optional work in its own
  *  project, under the reply that found it, in the Spin-off card's frame. Nothing runs until you press
  *  Start as Butler task, which makes it one task on this board; the row then links to it. Each row says
- *  why and where from without a click; the title opens the evidence and the brief its task gets. */
+ *  why and where from without a click; the title opens the evidence and the brief its task gets. Each can
+ *  carry your note (RecNote): one still being typed is saved before its row starts or is dismissed. */
 export function RecsCard({ session, card }: { session: string; card: string }) {
   const read = main.recs({ session });
   const q = useQuery({ ...read, refetchInterval: (qq) =>
@@ -49,20 +52,24 @@ export function RecsCard({ session, card }: { session: string; card: string }) {
   const rows = q.data?.cards.find((c) => c.id === card)?.rows ?? [];
   if (!rows.length) return q.error ? <p className="so-err" role="alert">The recommendations didn't load: {q.error.message}</p> : null;
   const left = openRecs(rows);
-  const act = async (run: () => Promise<RecCards>) => {
+  const act = async (run: (() => Promise<RecCards>) | null, noted: Rec[]) => {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
-      qc.setQueryData(read.queryKey, await run());
+      // A note that can't be saved stops here, so nothing starts without it.
+      const put = async (got: RecCards) => { await qc.cancelQueries({ queryKey: read.queryKey }); qc.setQueryData(read.queryKey, got); return got; };
+      await saveNotes(session, noted, async (id, text, rev) => put(await api.recsNote(session, id, text, rev)));
+      if (run) await put(await run());
     } catch (e) {
       setError((e as Error).message);
-      void q.refetch();
+      void qc.invalidateQueries({ queryKey: read.queryKey });     // refetch() alone may answer from a read just made
     } finally {
       setBusy(false);
     }
   };
-  const start = (ids: string[]) => void act(() => api.recsStart(session, ids));
+  const start = (picks: Rec[]) => void act(() => api.recsStart(session, picks.map((r) => r.id)), picks);
+  const note = (r: Rec) => <RecNote session={session} r={r} busy={busy} save={() => act(null, [r])} />;
   return (
     <div className="so">
       <div className="so-card" role="group" aria-label="Recommended tasks">
@@ -90,15 +97,16 @@ export function RecsCard({ session, card }: { session: string; card: string }) {
                 </div>
               </div>
               <div className="so-ctl rc-ctl">
-                <button type="button" className="so-btn" disabled={busy} aria-label={`Dismiss ${r.title}`} onClick={() => void act(() => api.recsDismiss(session, r.id, true))}>
+                <button type="button" className="so-btn" disabled={busy} aria-label={`Dismiss ${r.title}`} onClick={() => void act(() => api.recsDismiss(session, r.id, true), [r])}>
                   <X size={14} aria-hidden />Dismiss
                 </button>
                 <button type="button" className="so-btn" data-pri="" disabled={busy || !q.data?.can_start} aria-label={`Start as Butler task: ${r.title}`}
-                  title={q.data?.can_start ? "One task on this Butler's board" : "This chat isn't a Butler any more"} onClick={() => start([r.id])}>
+                  title={q.data?.can_start ? "One task on this Butler's board" : "This chat isn't a Butler any more"} onClick={() => start([r])}>
                   <Play size={12} aria-hidden />Start as Butler task
                 </button>
               </div>
             </div>
+            {note(r)}
             {open === r.id ? <Details r={r} /> : null}
           </div>
         ) : (
@@ -116,11 +124,12 @@ export function RecsCard({ session, card }: { session: string; card: string }) {
                 </div>
               </div>
               {r.state === "dismissed" ? (
-                <button type="button" className="so-btn" disabled={busy} aria-label={`Put back ${r.title}`} onClick={() => void act(() => api.recsDismiss(session, r.id, false))}>
+                <button type="button" className="so-btn" disabled={busy} aria-label={`Put back ${r.title}`} onClick={() => void act(() => api.recsDismiss(session, r.id, false), [])}>
                   <Undo2 size={13} aria-hidden />Put back
                 </button>
               ) : null}
             </div>
+            {note(r)}
           </div>
         ))}
         {error || left.length > 1 ? (
@@ -128,7 +137,7 @@ export function RecsCard({ session, card }: { session: string; card: string }) {
             {error ? <span className="so-warn rc-err" role="alert">{error}</span> : null}
             <span className="so-sp" />
             {left.length > 1 ? (
-              <button type="button" className="so-btn" disabled={busy || !q.data?.can_start} onClick={() => start(left.map((r) => r.id))}>
+              <button type="button" className="so-btn" disabled={busy || !q.data?.can_start} onClick={() => start(left)}>
                 <Play size={12} aria-hidden />Start all {left.length} as Butler tasks
               </button>
             ) : null}

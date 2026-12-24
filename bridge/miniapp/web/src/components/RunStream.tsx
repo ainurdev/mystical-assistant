@@ -58,6 +58,7 @@ import { ChecksRow, ReportCard, RuleLine, SecretCard } from "./EvidenceRows";
 import { Figures, LookedAt, type FigureItem } from "./Figure";
 import { TurnReceipt, UnresolvedFailures } from "./TurnReceipt";
 import { PermissionCard } from "./PermissionCard";
+import { commandOf, isUnclear } from "../lib/shellview";
 import { QuestionCard } from "./QuestionCard";
 import { askBack } from "../lib/askback";
 import { hhmm } from "../lib/utils";
@@ -1068,6 +1069,8 @@ export const RunStream = memo(function RunStream({
   onRespond,
   onAnswer,
   onWrite,
+  session,
+  job,
   tokens = null,
   ended = false,
   boot = null,
@@ -1089,6 +1092,9 @@ export const RunStream = memo(function RunStream({
    *  turn gets one — an old question is history, not something to answer. */
   onAnswer?: (text: string) => void;
   onWrite?: (question: string) => void;
+  /** Whose turn this is, for a waiting card's command (CommandView `of`). */
+  session?: string | null;
+  job?: string;
   ended?: boolean;
   /** Is this the turn streaming into the chat right now? Only it may run a
    *  clock — on an older turn the figure would start when you scrolled to it. */
@@ -1518,6 +1524,9 @@ export const RunStream = memo(function RunStream({
             toolName={event.tool_name}
             summary={event.summary}
             detail={event.detail}
+            target={event.target}
+            command={commandOf(event)} unclear={isUnclear(event)}
+            of={{ session: session ?? null, job: job ?? "", request: event.request_id }}
             active={!!onRespond && pendingIds.has(event.request_id)}
             resolved={permResolved.get(event.request_id)}
             // The run this belonged to is gone (restart, Stop, crash), so

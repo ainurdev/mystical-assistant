@@ -1892,12 +1892,17 @@ def _numstat_z(out: str) -> list[tuple[str, int, int]]:
 
 def _name_status(cwd: str, *cmd: str) -> tuple[dict, dict]:
     """({path: letter}, {new path: old path}) for a `git diff`/`git show` invocation."""
-    marks: dict[str, str] = {}
-    olds: dict[str, str] = {}
     # Flags go right after the subcommand, so a caller's `--end-of-options`
     # (before a range) can't turn them into revisions.
     rc, out, _ = _run(cwd, cmd[0], "--name-status", "-z", *_RENAMES, *cmd[1:], errors="replace")
-    toks = _ztokens(out) if rc == 0 else []
+    return _parse_names(out if rc == 0 else "")
+
+
+def _parse_names(out: str) -> tuple[dict, dict]:
+    """_name_status' answer, from `--name-status -z` output."""
+    marks: dict[str, str] = {}
+    olds: dict[str, str] = {}
+    toks = _ztokens(out)
     i = 0
     while i < len(toks):
         st = toks[i]

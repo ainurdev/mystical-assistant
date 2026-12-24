@@ -163,7 +163,7 @@ def test_steer_writes_user_message_to_the_live_turn():
         assert sent == {"type": "user",
                         "message": {"role": "user", "content": "actually, use tabs"}}
         assert job.events[-1] == {"type": "steer", "text": "actually, use tabs",
-                                  "images": []}
+                                  "images": [], "said_at": job.events[-1]["said_at"]}
 
         # A screenshot steers too: the live child is pointed at the file, and the
         # transcript keeps the path so the thumbnail survives a reload.
@@ -171,7 +171,7 @@ def test_steer_writes_user_message_to_the_live_turn():
         content = json.loads(job.proc.stdin.lines[-1])["message"]["content"]
         assert "/up/j/shot1.png" in content and content.endswith("like this")
         assert job.events[-1] == {"type": "steer", "text": "like this",
-                                  "images": ["/up/j/shot1.png"]}
+                                  "images": ["/up/j/shot1.png"], "said_at": job.events[-1]["said_at"]}
 
         assert runner.steer("other-session", "hi") is False   # no such job
         job.status = "done"
@@ -223,7 +223,7 @@ def test_dashboard_steer_sends_a_queued_prompt_or_a_screenshot():
            "42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
     calls, live = [], [True]          # live[0]: is a turn still running?
     real = runner.steer
-    runner.steer = lambda sid, text, paths=None: (calls.append((sid, text, paths)),
+    runner.steer = lambda sid, text, paths=None, sent_by=None, **k: (calls.append((sid, text, paths)),
                                                   live[0])[1]
     try:
         h._queue("steer", 555, {"session_id": "s1", "text": "this bit", "images": [png]})

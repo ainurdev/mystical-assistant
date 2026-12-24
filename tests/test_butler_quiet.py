@@ -125,4 +125,4 @@ def test_only_a_paired_machine_may_call_a_turn_a_check_in(gone, monkeypatch):  #
     body = {"prompt": "moved", "session_id": gone.s["id"], "auto": True, "butler_follow": True}
     assert _dash("_run", CHAT, body, via="gondor") == 200
     assert _dash("_run", CHAT, body) == 200
-    assert sent == [FOLLOW, None]
+    assert sent == [FOLLOW, "dashboard"]

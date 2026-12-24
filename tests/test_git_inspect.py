@@ -156,7 +156,7 @@ def test_remote_session_forwards_on_its_own_machine_only(world, monkeypatch):
     monkeypatch.setattr(node_client, "api", api)
     assert request(w.s, "tasks")[1]["tasks"][tid(world)]["node"] == "Arda"
     assert request(w.s, task=tid(world), path="f.txt")[1]["tree"] == "/other-machine"
-    assert calls == [("arda", "GET", "/local/git/inspect", {"session": ["there"], "summary": ["1"]}),
+    assert calls == [("arda", "GET", "/local/git/inspect", {"session": ["there"], "summary": ["1"], "changes": ["1"]}),
                      ("arda", "GET", "/local/git/inspect", {"session": ["there"], "path": ["f.txt"]})]
     assert git_inspect.get(w.s, "/local/git/inspect", {"task": tid(world)}, "another-node")[1] == 409
     assert len(calls) == 2

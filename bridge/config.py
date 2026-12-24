@@ -277,6 +277,10 @@ DREAM_ENABLE = os.environ.get("DREAM_ENABLE", "0").lower() \
 # fall-through is automatic — nobody clicks it — so it defaults OFF.
 DESIGN_CRITIC_ENABLE = os.environ.get("DESIGN_CRITIC_ENABLE", "1").lower() not in ("0", "false", "off", "no")
 EXPLAIN_ENABLE = os.environ.get("EXPLAIN_ENABLE", "1").lower() not in ("0", "false", "off", "no")
+# A model call for each command a permission card asks about, made on its own as the card
+# appears (bridge/cmdexplain.py) — nobody clicks it — so it defaults OFF.
+EXPLAIN_COMMANDS_ENABLE = os.environ.get("EXPLAIN_COMMANDS_ENABLE", "0").lower() \
+    not in ("0", "false", "off", "no", "")
 REFINE_ENABLE = os.environ.get("REFINE_ENABLE", "1").lower() not in ("0", "false", "off", "no")
 TRANSLATE_ENABLE = os.environ.get("TRANSLATE_ENABLE", "1").lower() not in ("0", "false", "off", "no")
 PREVIEW_DETECT_AI = os.environ.get("PREVIEW_DETECT_AI", "0").lower() \

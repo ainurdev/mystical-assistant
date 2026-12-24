@@ -127,7 +127,12 @@ def due_later(butler_id: str, now: "float | None" = None) -> list:
         rows = c.execute("SELECT i.* FROM retro_items i JOIN retros r ON r.id=i.retro WHERE r.butler=? AND "
                          "i.state='later' AND i.later_until IS NOT NULL AND i.later_until != 'next'",
                          (butler_id,)).fetchall()
-    return [x for x in (_item_row(r) for r in rows) if _due(x, now)]
+        due = [x for x in (_item_row(r) for r in rows) if _due(x, now)]
+        if due:
+            from bridge import butler_followups
+            gone = {m for f in butler_followups.items(c, butler_id) if f["acted"] and f["state"] != "open" for m in f["members"]}
+            due = [x for x in due if "retro:" + x["id"] not in gone]
+    return due
 
 
 def summary(butler_id: str) -> "dict | None":
@@ -192,7 +197,7 @@ def _card_item(t: dict, c: dict) -> dict:
     ref = {"task": t["id"], "seq": seq, "session": t.get("session"), "request_id": c.get("request_id"),
            "job": c.get("job_id")}
     embed = {"from": f"#{seq} · {'question' if c.get('kind') == 'question' else 'permission'} card",
-             "card": {k: c.get(k) for k in ("kind", "tool_name", "summary", "questions", "input") if c.get(k) is not None}}
+             "card": {k: c.get(k) for k in ("kind", "tool_name", "summary", "questions", "input", "detail", "cmd", "unclear") if c.get(k) is not None}}
     if c.get("kind") == "question":
         qs = [q for q in (c.get("questions") or []) if isinstance(q, dict)]
         q = qs[0] if qs else {}
@@ -223,16 +228,22 @@ def _cards(b: dict) -> list:
 
 def _prior(c, bid: str, now: float) -> tuple:
     """Honor snoozes and drafts, recheck skipped questions, never import old automatic recaps."""
+    from bridge import butler_followups
     back, pending, blocked = [], [], []
+    owed = butler_followups.items(c, bid)
+    settled = {m for f in owed if f["acted"] and f["state"] != "open" for m in f["members"]}
     rows = c.execute("SELECT i.*, r.state AS parent_state FROM retro_items i JOIN retros r ON r.id=i.retro "
                      "WHERE r.butler=? AND r.state IN ('submitted','dismissed') AND i.state!='carried' "
                      "ORDER BY r.seq DESC, i.ord", (bid,))
     for row in rows:
         i = _item_row(row)
         state = i["state"]
+        if "retro:" + i["id"] in settled:
+            continue        # you resolved it or put it off on the board; told below
         if state == "later" and _due(i, now) and not i["ref"].get("request_id"):
             if i["section"] == "dec":
                 i["ref"]["decision"] = True
+            i["ref"].setdefault("root", i["id"])      # one follow-up, however often it is carried
             back.append(dict(i, section="back"))
         elif state == "open" and not i["ref"].get("request_id"):
             if i["reply"] or i["images"] or i["section"] == "back":
@@ -242,6 +253,11 @@ def _prior(c, bid: str, now: float) -> tuple:
         elif state == "later" or (i["parent_state"] == "submitted" and state in ("done", "answered")):
             if i["kind"] != "ack" or i["reply"]:
                 blocked.append(dict(i, context=f"{state} {i.get('decision') or _answer_of(i)}"))
+    # A review must not ask again for what was settled or put off outside a Retro. An open one it may.
+    for f in [f for f in owed if f["state"] != "open"][:MAX_ITEMS]:
+        if (f["acted"] or f["kind"] in ("handoff", "saved")):
+            blocked.append({"section": "q", "title": f["title"], "ref": {}, "fact": None, "updated": f["at"],
+                            "context": f"{f['state']} {f['result'] or ''}".strip()})
     return back, pending, blocked
 
 

@@ -528,7 +528,7 @@ def test_a_helper_runs_reports_and_wakes_its_chat(tmp_path, monkeypatch, on):
     assert channel.needs_card(chat) is False
     woke = []
     monkeypatch.setattr(
-        channel, "_reach", lambda c, t, text: woke.append((t["id"], text)) or True
+        channel, "_reach", lambda c, t, text, sent_by: woke.append((t["id"], text)) or True
     )
     plan, why = channel.plan_tasks(
         chat, [{"brief": "review the diff", "name": "reviewer"}]
@@ -560,7 +560,7 @@ def test_a_helper_runs_reports_and_wakes_its_chat(tmp_path, monkeypatch, on):
 
 def test_channel_brakes(tmp_path, monkeypatch, on):
     chat = _session(tmp_path, agent=None)
-    monkeypatch.setattr(channel, "_reach", lambda c, t, text: True)
+    monkeypatch.setattr(channel, "_reach", lambda c, t, text, sent_by: True)
     a = store.create_member(
         chat,
         name="a",
@@ -589,10 +589,10 @@ def test_channel_brakes(tmp_path, monkeypatch, on):
 
 def test_a_restart_keeps_undelivered_messages_and_quiet_pings(tmp_path, monkeypatch, on):
     chat = _session(tmp_path, agent=None)
-    monkeypatch.setattr(channel, "_reach", lambda c, t, text: False)
+    monkeypatch.setattr(channel, "_reach", lambda c, t, text, sent_by: False)
     channel.post(chat, channel.USER, "main", "human", "later")
     assert store.waiting_channel_chats() == [chat["id"]]
-    monkeypatch.setattr(channel, "_reach", lambda c, t, text: True)
+    monkeypatch.setattr(channel, "_reach", lambda c, t, text, sent_by: True)
     channel.resume_pending()
     assert not store.channel_messages(chat["id"], states=("queued",))
     # Quiet pings: a helper's always, a chat's only while a helper runs.
@@ -1178,7 +1178,7 @@ def test_bot_commands(tmp_path, monkeypatch, on):
     )
     assert "rev" in dispatch.handle_agents_command(CHAT, "/agents")
     assert "No agent" in dispatch.handle_agents_command(CHAT, "/tell nobody hi")
-    monkeypatch.setattr(channel, "_reach", lambda c, t, text: True)
+    monkeypatch.setattr(channel, "_reach", lambda c, t, text, sent_by: True)
     assert "Sent to rev" in dispatch.handle_agents_command(CHAT, "/tell rev hi there")
     assert "hold" in dispatch.handle_agents_command(CHAT, "/agents hold")
     assert channel.config_for(store.get_session(s["id"]))["held"] is True

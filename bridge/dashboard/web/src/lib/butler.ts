@@ -4,8 +4,8 @@
 // running -> done | failed | cancelled), and `live`, what its session does now. The board groups
 // by what is yours to do first: a card waits on you, then the work moving, then the work that
 // hasn't started, then what is over. `live: "waiting"` means two things: a task that starts after
-// another (state waiting) and a running one waiting on CI, a PR or a timer; `state` tells them apart.
-import type { ButlerDesign, ButlerLive, ButlerPlan, ButlerStepStatus, ButlerTask } from "../api.ts";
+// another (state waiting) and a running one waiting on its checks, CI, a PR or a timer; `state` tells them apart.
+import type { ButlerDesign, ButlerLive, ButlerLock, ButlerLocks, ButlerPlan, ButlerSlot, ButlerStepStatus, ButlerTask } from "../api.ts";
 
 export type Group = "needs" | "progress" | "waiting" | "finished";
 export const GROUPS: { id: Group; word: string }[] = [
@@ -42,6 +42,57 @@ export const needsCount = (tasks: readonly ButlerTask[]): number => tasks.reduce
 /** A running task waiting on something outside it (CI, a PR, a timer, another session), not on a task
  *  of the board's: it is under way, so it sits in In progress. */
 export const waitsOutside = (t: ButlerTask): boolean => t.state === "running" && t.live === "waiting";
+
+/** What a task that ended its turn only for its own checks waits for: "Waiting for `npm test`. Then:
+ *  report." Null for any other wait, and from a bridge older than this. */
+export function checksWait(t: Pick<ButlerTask, "live" | "wait">): { commands: string[]; then: string } | null {
+  if (t.live !== "waiting" || t.wait?.kind !== "checks") return null;
+  return { commands: t.wait.checks.map((c) => c.command), then: t.wait.then };
+}
+
+/** A cancelled task whose other machine hasn't confirmed: a check there may still wake it. */
+export const unconfirmed = (t: Pick<ButlerTask, "state" | "cancel">): boolean =>
+  t.state === "cancelled" && !!t.cancel && t.cancel.state !== "confirmed";
+/** What the folded Finished group says of them: "· cancel unconfirmed", "· 2 cancels unconfirmed". */
+export const unsureWord = (tasks: readonly ButlerTask[]): string => {
+  const n = tasks.filter(unconfirmed).length;
+  return n ? `· ${n > 1 ? `${n} cancels` : "cancel"} unconfirmed` : "";
+};
+
+/** A limit's one line on the board: how full it is, who waits, and what isn't certain about it. */
+export function lockLine(l: ButlerLock): { use: string; line: string; warn: string } {
+  const unsure = l.held.filter((s) => s.unconfirmed).length;
+  return {
+    use: `${l.used} of ${l.limit} in use`,
+    line: l.waiting.length ? `${l.waiting.length} waiting` : "",
+    warn: [l.over ? `${l.over} over the limit` : "", unsure ? `${unsure} unconfirmed` : "", l.lost.length ? `${l.lost.length} lost` : ""]
+      .filter(Boolean).join(" · "),
+  };
+}
+
+const ago = (since: number | null | undefined, now: number): string => {
+  if (!since) return "";
+  const m = Math.floor(Math.max(0, now - since) / 60);
+  return m < 1 ? "under a minute" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+};
+
+/** One user of a limited name, or one that waits: how it stands, whose it is, and the rest in small. `now` in seconds. */
+export function slotLine(s: ButlerSlot, now: number): { word: string; who: string; more: string; warn: boolean } {
+  const lost = s.at !== undefined;
+  const word = lost ? "Lost" : s.state === "waiting" ? (s.asleep ? "Paused" : `${s.position ?? "?"} in line`)
+    : s.state === "offered" ? "Offered" : "In use";
+  const how = lost ? "its slot was given up, it may still run" : s.unconfirmed ? "that machine isn't answering, it may still run"
+    : s.asleep ? "let its turn pass, skipped until it asks again" : "";
+  return {
+    word, who: s.seq ? `#${s.seq} ${s.title}` : s.title || "The Butler", warn: lost || !!s.unconfirmed,
+    more: [s.label, s.node_name ? `on ${s.node_name}` : "", ago(lost ? s.at : s.state === "waiting" ? s.since : s.granted, now) + (lost ? " ago" : ""), how]
+      .filter(Boolean).join(" · "),
+  };
+}
+
+/** Where the limits don't hold now: "Not enforced on homelab for #3: …". */
+export const unenforcedLine = (u: ButlerLocks["unenforced"][number]): string =>
+  `Not enforced on ${u.name} for ${u.tasks.map((n) => `#${n}`).join(", ")}: ${u.why}`;
 
 /** One word for the glyph and colour a task's row wears. */
 export type Look = "needs" | "working" | "waiting" | "queued" | "parked" | "stalled" | "stopped" | "done" | "failed" | "cancelled";

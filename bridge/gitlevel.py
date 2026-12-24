@@ -334,7 +334,7 @@ def _hook(session: str, project: str) -> int:
     if kind != "deny" and os.environ.get("MYSTICAL_GIT_ASK") == "card":
         if kind == "allow":
             return 0          # an agent that reads only a deny: nothing to say
-        kind, why = _card(cmd, why)
+        kind, why = _card(cmd, why, str((payload or {}).get("cwd") or ""))
         if kind == "allow":
             return 0
     if kind == "deny":
@@ -348,7 +348,7 @@ def _hook(session: str, project: str) -> int:
 CARD_WAIT = 3500   # under the hook's own timeout (codex_hooks.GIT_CHECK_TIMEOUT)
 
 
-def _card(cmd: str, why: str) -> "tuple[str, str]":
+def _card(cmd: str, why: str, cwd: str = "") -> "tuple[str, str]":
     """ASK for an agent whose hooks can't answer "ask" (Codex refuses that decision and
     runs the command as if no hook spoke): the bridge shows an Allow/Deny card and this
     hook waits for it (gateway.hook's git_ask), as a blocking gateway tool does. No
@@ -361,7 +361,7 @@ def _card(cmd: str, why: str) -> "tuple[str, str]":
     import urllib.error
     import urllib.request
     req = urllib.request.Request(url, method="POST", data=json.dumps(
-        {"event": "PreToolUse", "git_ask": {"command": cmd[:2000], "reason": why}}).encode(),
+        {"event": "PreToolUse", "git_ask": {"command": cmd, "reason": why, "cwd": cwd}}).encode(),
         headers={"Content-Type": "application/json", "X-Gateway-Token": tok})
     try:
         with urllib.request.urlopen(req, timeout=CARD_WAIT) as r:

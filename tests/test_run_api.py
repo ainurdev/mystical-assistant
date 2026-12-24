@@ -74,9 +74,9 @@ def world(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(runner, "_latest_jobs", lambda: dict(jobs))
     monkeypatch.setattr(limits, "parked", lambda: dict(parked))
-    monkeypatch.setattr(limits, "cancel", lambda sid: parked.pop(sid, None) is not None)
+    monkeypatch.setattr(limits, "cancel", lambda sid, before=None: parked.pop(sid, None) is not None)
     monkeypatch.setattr(waits, "waiting", lambda sid: False)
-    monkeypatch.setattr(waits, "drop", lambda sid: False)
+    monkeypatch.setattr(waits, "drop", lambda sid, before=None: False)
     w = {
         "atlas": str(base / "atlas"),
         "shop": str(base / "shop"),

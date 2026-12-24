@@ -13,12 +13,14 @@ from tests.test_spinoffs import CHAT, runs, world  # noqa: F401 — fixtures
 @pytest.fixture(autouse=True)
 def _no_tasks_left():
     """The test DB is shared per worker: a task left running here would be started for real by a later
-    test's boot recovery (butler.boot)."""
+    test's boot recovery (butler.boot). A turn dated ahead (a fast clock, a queued one) would be the newest
+    prompt and negative time worked in a later test's totals."""
     yield
     from contextlib import closing
     store.init()
     with closing(store._connect()) as c:
         c.execute("DELETE FROM butler_tasks")
+        c.execute("DELETE FROM turns WHERE started>?", (time.time(),))
 
 
 @pytest.fixture
@@ -220,10 +222,10 @@ def test_the_butler_answers_a_question_never_a_permission_tells_and_cancels(b, m
     assert "The Butler answered" in butler.task(t["id"])["note"]
     # Telling a task steers its running turn, or queues its next.
     steered = []
-    monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None: steered.append(text) or True)
+    monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None, sent_by=None, **k: steered.append(text) or True)
     assert "running turn" in butler.tell(b.s, "1", "use the staging DB")
     assert "use the staging DB" in steered[0]
-    monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None: False)
+    monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None, sent_by=None, **k: False)
     assert "Queued" in butler.tell(b.s, "1", "and the EU region")
     assert b.sent[-1]["sid"] == t["session"] and b.sent[-1]["sent_by"] == butler.SENT_BY
     # Cancel stops its running turn.
@@ -241,7 +243,7 @@ def test_telling_a_task_that_waits_on_its_question_answers_that_question(b, monk
                                  {"request_id": "p1", "kind": "permission", "tool_name": "Bash"}])
     monkeypatch.setattr(runner, "live_job", lambda sid: job)
     steered = []
-    monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None: steered.append(text) or True)
+    monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None, sent_by=None, **k: steered.append(text) or True)
     out = butler.tell(b.s, "1", "Try every target; check builds from staging.")
     assert "question" in out and not steered
     ((rid, behavior, answers, _msg),) = job.answered
@@ -305,6 +307,7 @@ def test_children_that_stop_close_together_make_one_follow_turn_once(b, monkeypa
     assert turn["sid"] == b.s["id"] and turn["sent_by"] == butler.FOLLOW_SENT_BY
     assert "2 tasks of yours moved" in turn["prompt"] and "#1 “A” [stopped]" in turn["prompt"]
     assert "Done: PR #4." in turn["prompt"]
+    assert turn["label"] == "#1 “A” stopped, #2 “C” stopped" and turn["text"] == turn["prompt"]   # what its queue row says
     butler.queue_follow(b.s["id"], a["id"], "again")    # nothing new: told once
     b.fire()
     assert len(b.sent) == 1
@@ -338,7 +341,7 @@ def test_a_message_of_yours_goes_ahead_of_the_butlers_own_follow_turns():
     assert started[-1] == "mine"
     # And folds into a running Butler turn; its own turns never steer.
     steered = []
-    q = queue_manager.PreviewQueue(lambda it: None, steer_fn=lambda sid, t, i: steered.append(t) or True,
+    q = queue_manager.PreviewQueue(lambda it: None, steer_fn=lambda sid, t, i, **k: steered.append(t) or True,
                                    prefer_steer_fn=lambda sid: True)
     kw = dict(images=[], model=None, effort=None, permission_mode=None, width=0, sel=[], surface="x", chat_id=1, project="/")
     q.enqueue("s", text="look at the logs too", prompt="look at the logs too", **kw)
@@ -404,7 +407,7 @@ def test_wait_for_takes_a_ci_run(world, monkeypatch):
     from bridge import timed_waits
     monkeypatch.setattr(timed_waits, "_path", lambda: os.path.join(world.base, "waits.json"))
     monkeypatch.setattr(timed_waits, "_ensure_thread", lambda: None)
-    timed_waits._waits.clear()
+    monkeypatch.setattr(timed_waits, "_waits", {})      # not left behind: a later test's restart would watch it for good
     s = store.create_session(CHAT, "/shop", cwd=world.shop)
     said = timed_waits.add(s, {"kind": "run", "run": "https://github.com/acme/shop/actions/runs/123/job/9", "then": "report"})
     assert "CI run 123" in said
@@ -530,6 +533,37 @@ def arda(b, monkeypatch, tmp_path):
     node_mirror.sync_list(CHAT, "arda", local=(set(), {}, {}))
     assert butler.is_butler(store.get_session(node.sid)), "the mirror is a Butler here"
     return node
+
+
+def test_an_older_nodes_board_gives_its_cards_commands_here(arda):
+    """The board and the Retrospective, as code before `cmd` sends them: raw input, cut at 4,000."""
+    long = "echo 'a  b'\n" * 60 + "git push"
+    def card(**k):
+        return {"request_id": "acp-1", "kind": "permission", "tool_name": "Run it", "summary": "clipped", "job_id": "j", **k}
+    arda.board["tasks"][0]["cards"] = [
+        card(input={"cmd": long}), card(input={"cmd": ["rm", "a b"]}), card(input={"cmd": "x" * 4000}),
+        card(input={}), card(input={"filePath": "a.py"}), card(request_id="toolu_1", tool_name="Edit", input={})]
+    arda.board["tasks"][0]["label"] = "wants to run clipped"
+    v, code = multi_api.get("butler", {"session": [arda.sid]}, CHAT)
+    assert v["tasks"][0]["label"] == "wants to run clipped"
+    whole, argv, cut, none, file, edit = v["tasks"][0]["cards"]
+    assert code == 200 and whole["detail"] == long and whole["cmd"]["complete"]
+    assert argv["detail"] == "rm 'a b'" and argv["cmd"]["argv"]
+    assert cut["cmd"]["complete"] is False
+    assert none["unclear"] is True and "cmd" not in none
+    assert file["unclear"] is False and "cmd" not in file
+    assert "unclear" not in edit and "cmd" not in edit
+    from bridge import askcmd
+    # A card that may not be a command isn't said to run, here or in an older board's label.
+    old = {"tasks": [{"label": "wants to run clipped", "cards": [card(input={})]}]}
+    assert askcmd.board(old)["tasks"][0]["label"] == "wants your OK for clipped"
+    job = type("J", (), {"pending": [card(input={})]})()
+    assert butler._live({"session": "s"}, {"id": "s"}, {}, job) == ("needs", "wants your OK for clipped")
+    job.pending = [card(input={"cmd": "ls"})]
+    assert butler._live({"session": "s"}, {"id": "s"}, {}, job) == ("needs", "wants to run clipped")
+    item = {"ref": {"request_id": "acp-1"}, "embed": {"card": {"kind": "permission", "tool_name": "Run it", "summary": "c",
+                                                              "input": {"cmd": long}}}}
+    assert askcmd.board({"items": [item, {"embed": None}]})["items"][0]["embed"]["card"]["detail"] == long
 
 
 def _pins():

@@ -13,14 +13,21 @@ What a chat can't answer whole still goes to the panel: a card with several
 questions, or one that takes several picks, pings with the first question and
 OPEN SESSION. Rivendell runs keep their own ping (rivendell.ping_question).
 
+A command that is being explained (bridge/cmdexplain.py) says so under it, and the same
+message takes the explanation when it comes: an edit, so no second ping. An edit carries
+buttons, and an answer may land while it is on its way, so explained() looks again
+after it and puts back whatever the answer left.
+
 Memory only, as Rivendell's asks are: a restart ends the held turn anyway, and
 a tap on its ping then says it was already answered.
 """
 
+import html as htmllib
+import re
 import threading
 import uuid
 
-from bridge import config, store, telegram, tgtopics
+from bridge import askcmd, cmdexplain, config, store, telegram, tgtopics
 
 # shortcut: an unanswered ask, and every ping's message, stay until a restart (a few a day); prune if that grows.
 _asks: "dict[str, dict]" = {}          # token -> {chat, sid, job, rid, kind, options, header, html}
@@ -60,23 +67,89 @@ def message(title: str, entry: dict, token: str, panel: "dict | None") -> "tuple
                  for i, o in enumerate(options) if k <= i < k + 2] for k in range(0, len(options), 2)]
     else:
         tool, inp = entry.get("tool_name") or "", entry.get("input") or {}
-        cmd = inp.get("command") if tool == "Bash" and isinstance(inp.get("command"), str) else None
+        rec = askcmd.record(entry)
+        cmd = rec["text"] if rec and rec["complete"] else None
         # What Allow approves, whole: the summary is cut (120 chars of a command, 40 of an MCP field).
-        what = cmd if cmd is not None else _mcp_detail(inp) if tool.startswith("mcp__") else ""
-        whole = len(what) <= SHOWN
-        lines = [f"🔐 <b>{_esc(title)}</b> wants to use {_esc(tool or 'a tool')}",
+        # spawn_on_node: the machine and the full folder (node_helpers.card_text).
+        what = cmd if cmd is not None else _mcp_detail(inp) if tool.startswith("mcp__") else \
+            str(entry.get("detail") or "") if entry.get("target") else ""
+        # A command the agent only summed up can't be shown whole anywhere, so not allowed from here either.
+        # Nor one that may be a command, with nothing to say so (askcmd `unclear`).
+        unclear = askcmd.about(entry).get("unclear")
+        whole = len(what) <= SHOWN and not (rec and cmd is None) and not unclear
+        about = [f"<i>{label} {_esc(rec[k] if len(rec[k]) <= 300 else rec[k][:300] + '…')}</i>"
+                 for k, label in (("cwd", "In"), ("reason", "Why:")) if rec and rec.get(k) and rec[k] != entry.get("summary")]
+        ask = f"asks: {_esc(entry.get('summary') or '')}?" if entry.get("target") else f"wants to use {_esc(tool or 'a tool')}"
+        lines = [f"🔐 <b>{_esc(title)}</b> {ask}",
                  *([f"<pre>{_esc(what[:SHOWN])}</pre>"] if what else
                    [f"<code>{_esc(entry['summary'][:300])}</code>"] if entry.get("summary") else []),
                  *([] if whole else [f"<i>…and {len(what) - SHOWN} more characters. Open the session "
-                                     "to see it all before you allow it.</i>"]),
+                                     "to see it all before you allow it.</i>"] if what else
+                   ["<i>This came without its full details, so there may be more to it. Open the session "
+                    "to check it before you allow it.</i>"] if unclear else
+                   ["<i>The agent sent only this summary, not the full command. Open the session to decide.</i>"]),
+                 *about,
                  "", "<i>Or reply to this message to say no, and what to do instead.</i>"]
-        options = ["Allow", "Deny"]
+        options = ["Allow", "Deny"] if whole else ["Deny"]     # tap() takes only these
         rows = [[*([{"text": "✓ Allow", "callback_data": f"ta:{token}:y", "style": "success"}] if whole else []),
                  {"text": "✕ Deny", "callback_data": f"ta:{token}:n", "style": "danger"}]]
-        if cmd and len(cmd) <= 256:      # Telegram's cap; half a command is worse than none
+        if cmd and len(cmd) <= 256 and not rec.get("masked"):      # Telegram's cap; half a command is worse than none
             rows.append([{"text": "⎘ Copy command", "copy_text": {"text": cmd}}])
     rows += (panel or {}).get("inline_keyboard", [])
     return "\n".join(lines), ({"inline_keyboard": rows} if rows else None), options, simple
+
+
+def with_note(html: str, view: "dict | None") -> str:
+    """The ping's text with what its command does under it, as far as that is known. Cut to
+    what the message still holds: the command and its buttons come first."""
+    if not view or view.get("state") == "off":
+        return html
+    said = {"loading": "Explaining this command…",
+            "ready": view.get("text") or "",
+            }.get(view["state"], view.get("note") or "No explanation this time.")
+    by = f"Written by {view.get('by') or 'a model'} from the command's text. It can be wrong." if view["state"] == "ready" else ""
+    if by and view.get("note"):
+        by += f" {view['note']}"
+    room = config.TG_MAX - len(htmllib.unescape(re.sub(r"<[^>]+>", "", html))) - len(by) - 40
+    if len(said) > room:
+        if room < 80:
+            return html
+        said = said[:room - 1].rstrip() + "…"
+    return (f"{html}\n\n<b>What it does</b>\n{_esc(said)}" + (f"\n<i>{_esc(by)}</i>" if by else ""))
+
+
+def _view(sid, job_id, entry: "dict | None") -> "dict | None":
+    rec = askcmd.record(entry) if entry else None
+    return rec and cmdexplain.view(sid, job_id, entry["request_id"], rec["digest"])
+
+
+def _waiting(a: dict) -> "dict | None":
+    from bridge import runner   # local import: runner imports this module's callers
+    job = runner.get_job(a["job"])
+    return _entry(job, a["rid"]) if job else None
+
+
+def explained(token: str, msg: int, kb: "dict | None", panel: "dict | None") -> None:
+    """The explanation of a ping's command is in, or won't come: the ping rewritten, with its
+    buttons only while the ask still waits."""
+    with _lock:
+        a = _asks.get(token)
+    if a is None:           # answered from here: that edit says it all
+        return
+    waits = _waiting(a)
+    text = with_note(a["html"], _view(a["sid"], a["job"], waits))
+    a["html"] = text        # what the answer is written under
+    telegram.edit(a["chat"], msg, text, kb if waits else panel, html=True)
+    with _lock:
+        here_still = token in _asks
+    if not here_still:      # tapped while that edit was on its way: it may have landed last
+        if a.get("said"):
+            html, grey = answered(a, a["said"])
+            telegram.edit(a["chat"], msg, html, grey, html=True)
+        else:
+            telegram.edit_markup(a["chat"], msg, panel)
+    elif waits and _waiting(a) is None:      # answered on another surface meanwhile
+        telegram.edit_markup(a["chat"], msg, panel)
 
 
 def _mcp_detail(inp) -> str:
@@ -99,10 +172,14 @@ def ping(chat_id: "int | None", session_id: "str | None", job_id: "str | None",
         return False
     sess = store.get_session(session_id) or {}
     token = uuid.uuid4().hex[:10]
-    html, kb, options, simple = message(sess.get("title") or "Your session", entry, token,
-                                        telegram.panel_kb(chat_id, session_id, sess.get("project"), "Open session ↗"))
+    panel = telegram.panel_kb(chat_id, session_id, sess.get("project"), "Open session ↗")
+    html, kb, options, simple = message(sess.get("title") or "Your session", entry, token, panel)
+    view = _view(session_id, job_id, entry)
+    loading = bool(view and view["state"] == "loading")
+    if not loading:
+        html = with_note(html, view)
     q = (entry.get("questions") or [{}])[0]
-    sent = telegram.send(chat_id, html, kb, html=True, thread=tgtopics.thread_for(chat_id, session_id))
+    sent = telegram.send(chat_id, with_note(html, view) if loading else html, kb, html=True, thread=tgtopics.thread_for(chat_id, session_id))
     if not sent:
         return False
     if simple:
@@ -112,6 +189,9 @@ def ping(chat_id: "int | None", session_id: "str | None", job_id: "str | None",
                             "header": q.get("header") or q.get("question") or ""}
             if isinstance(sent, dict) and sent.get("message_id"):
                 _msgs[(chat_id, sent["message_id"])] = token
+    if loading and simple and isinstance(sent, dict) and sent.get("message_id"):
+        cmdexplain.when_done(session_id, job_id, request_id,
+                             lambda: explained(token, sent["message_id"], kb, panel))
     return True
 
 
@@ -137,19 +217,24 @@ def _answer(token: str, *, pick: "int | None" = None, words: str = "") -> "tuple
         ok = job.respond(a["rid"], behavior="allow" if allow else "deny",
                          message=words or None)
         said = "Allowed" if allow else (f"Denied: {words}" if words else "Denied")
+    a["said"] = said if ok else ""      # for explained(), when its edit crosses this answer
     if ok and words:
         from bridge import butler
         butler.user_spoke(a["sid"], words)
     return (said if ok else None), a
 
 
-def tap(chat_id: int, token: str, choice: str) -> "tuple[str | None, dict | None]":
+def tap(chat_id: int, token: str, choice: str) -> "tuple[str | bool | None, dict | None]":
     """A button on a ping (bridge/dispatch.py): `choice` is an option's index,
-    y (allow) or n (deny). Only in the chat it was sent to."""
+    y (allow) or n (deny). Only in the chat it was sent to. False for an answer an
+    approval didn't offer (Allow on a command it couldn't show whole): the ask still
+    waits, so its Deny still works."""
     with _lock:
         a = _asks.get(token)
     if a is None or a["chat"] != chat_id:
         return None, a
+    if a["kind"] != "question" and {"y": "Allow", "n": "Deny"}.get(choice) not in a["options"]:
+        return False, a
     pick = 0 if choice == "y" else 1 if choice == "n" else int(choice) if choice.isdecimal() else None
     return _answer(token, pick=pick)
 

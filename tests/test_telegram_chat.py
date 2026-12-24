@@ -104,6 +104,15 @@ def test_an_approval_is_allow_in_green_deny_in_red_and_a_command_to_copy():
     assert [b["text"] for b in kb["inline_keyboard"][0]] == ["✕ Deny"]
     assert "…and 15 more characters. Open the session" in html
 
+    # Another agent's card: allowed from here only on the whole command, never on its summary.
+    from bridge import askcmd
+    other = {"request_id": "r4", "kind": "permission", "tool_name": "Run it", "summary": "make"}
+    html, kb, _, _ = tgask.message("Fix login", {**other, **askcmd.fields("make\nmake push", "make", cwd="/w", reason="a <push>")}, "tok", None)
+    assert "<pre>make\nmake push</pre>" in html and "In /w" in html and "Why: a &lt;push&gt;" in html
+    assert kb["inline_keyboard"][0][0]["text"] == "✓ Allow"
+    html, kb, _, _ = tgask.message("Fix login", {**other, **askcmd.fields("", "make", complete=False)}, "tok", None)
+    assert "only this summary" in html and [b["text"] for b in kb["inline_keyboard"][0]] == ["✕ Deny"]
+
 
 @pytest.fixture
 def asks(tg, monkeypatch):
@@ -142,6 +151,30 @@ def test_a_tap_answers_the_turn_once_and_the_ping_records_it(asks, tg):
     assert said == "Denied: use make clean"
     assert asks["j2"].answers == [("r2", {"behavior": "deny", "message": "use make clean"})]
     assert tgask.reply(CHAT, mid, "again")[0] is False
+
+    # An approval takes only what it offered, and a refused tap leaves its Deny working.
+    from bridge import askcmd
+    partial = {"request_id": "r5", "kind": "permission", "tool_name": "Bash", "summary": "make", **askcmd.fields("", "make", complete=False)}
+    long = {**BASH, "request_id": "r5", "input": {"command": "x" * (tgask.SHOWN + 1)}}
+    for n, card in enumerate((partial, long)):
+        for choice in ("y", "0", "7", "zz"):
+            job = asks[f"p{n}{choice}"] = AskJob(card)
+            assert tgask.ping(CHAT, sid, f"p{n}{choice}", "r5")
+            token = tgask._msgs[max(tgask._msgs)]
+            said, ask = tgask.tap(CHAT, token, choice)
+            assert said is False and ask and job.answers == [] and job.pending, choice
+            if choice == "y":                                                   # words still deny it
+                assert tgask.reply(CHAT, max(tgask._msgs)[1], "split it up")[0] == "Denied: split it up"
+                assert job.answers == [("r5", {"behavior": "deny", "message": "split it up"})]
+            else:
+                assert tgask.tap(CHAT, token, "n")[0] == "Denied"
+                assert job.answers == [("r5", {"behavior": "deny", "message": None})]
+    for choice, behavior in (("y", "allow"), ("n", "deny")):                    # shown whole: both, as ever
+        job = asks["w" + choice] = AskJob(BASH)
+        assert tgask.ping(CHAT, sid, "w" + choice, "r2")
+        assert tgask.tap(CHAT, tgask._msgs[max(tgask._msgs)], "0")[0] is False
+        assert tgask.tap(CHAT, tgask._msgs[max(tgask._msgs)], choice)[0]
+        assert job.answers == [("r2", {"behavior": behavior, "message": None})]
 
     # An ask that moved on pings the old way.
     asks["j3"] = AskJob()                                                       # nothing pending
@@ -379,6 +412,11 @@ def test_a_tap_answers_and_a_stale_one_loses_its_buttons(chat, monkeypatch):
     assert chat["acks"][-1] == "Already answered." and chat["marks"] == [(7, None)]
     dispatch._ask_callback(_cb("ta:ok:y", who=424242), CHAT, 7, "ta:ok:y")      # not someone allowed here
     assert chat["acks"][-1] == "" and len(chat["edits"]) == 1
+
+    # An answer the card didn't offer: said so, and its buttons stay for the Deny.
+    monkeypatch.setattr(tgask, "tap", lambda *a: (False, {"html": "🔐 ask"}))
+    dispatch._ask_callback(_cb("ta:ok:y"), CHAT, 7, "ta:ok:y")
+    assert "Open the session" in chat["acks"][-1] and len(chat["edits"]) == 1 and chat["marks"] == [(7, None)]
 
     # Stop reaches the draft it was pressed under.
     dispatch.on_stop({"chat": {"id": CHAT}, "draft_id": 42})

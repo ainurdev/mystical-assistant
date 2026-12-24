@@ -12,6 +12,7 @@ import { LiveHostCtx, LiveRow, type LiveHost } from "./LiveRow";
 import { selectionMd } from "../lib/selmd";
 import { usePic } from "../lib/nav";
 import { PermissionCard } from "./PermissionCard";
+import { commandOf, isUnclear } from "../lib/shellview";
 import { QuestionCard } from "./QuestionCard";
 import { AskMarker, AskRecord } from "./AskDock";
 import { fmtTokens } from "../lib/week";
@@ -3143,7 +3144,7 @@ export const RunStream = memo(function RunStream({
         if (!live) return (
           <Fragment key={i}>
             <div className="dask ml-[var(--rail)]" data-k="permission">
-              <AskRecord kind="permission" tool={event.tool_name} summary={event.summary} detail={event.detail}
+              <AskRecord kind="permission" request={event.request_id} tool={event.tool_name} summary={event.summary} detail={event.detail} cmd={event.cmd} unclear={isUnclear(event)}
                 // The run this belonged to is gone (restart, Stop, crash): nothing listens any more.
                 resolved={permResolved.get(event.request_id)} stale={ended && !permResolved.has(event.request_id)}
                 at={answeredAt.get(event.request_id) ?? event.at} />
@@ -3157,6 +3158,9 @@ export const RunStream = memo(function RunStream({
               toolName={event.tool_name}
               summary={event.summary}
               detail={event.detail}
+              target={event.target}
+              command={commandOf(event)} unclear={isUnclear(event)}
+              of={{ session: sessionId ?? null, job: turnId ?? "", request: event.request_id }}
               onAllow={() => onRespond?.(event.request_id, { behavior: "allow" })}
               scopes={event.scopes}
               onAllowScope={(sc) => onRespond?.(event.request_id, { behavior: "allow", answers: scopeAnswer(sc) })}

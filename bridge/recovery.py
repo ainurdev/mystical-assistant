@@ -40,6 +40,8 @@ def recover(*, run=None, notify=None) -> int:
 
     from bridge import retro
     retro.recover()
+    from bridge import check_waits
+    check_waits.settle()                             # a cancelled task's wakes leave the queue and the lists first
     orphaned = store.claim_orphaned_turns()          # also flips them to 'error'
     # A turn another machine ran for a chat here kept running there through this
     # restart: follow it again (bridge/node_run.py reattach). Nothing runs here, so
@@ -52,7 +54,9 @@ def recover(*, run=None, notify=None) -> int:
                     queue_manager.adopt(t["session_id"], t["turn_id"], t["turn_id"])
             except Exception as e:  # noqa: BLE001
                 print(f"[recovery] reattach failed for {t['session_id']}: {e!r}", file=sys.stderr)
+    from bridge import butler_locks
     if not config.AUTO_RESUME:
+        butler_locks.boot()
         return 0
 
     resumed_sessions: set[str] = set()
@@ -61,6 +65,8 @@ def recover(*, run=None, notify=None) -> int:
         sid = t["session_id"]
         if sid in resumed_sessions:
             continue                                  # one in-flight turn per session
+        if check_waits.cut_turn(t):
+            continue                                  # its task was cancelled: stopped, not cut off
         if (t["runtime"] or "").startswith("node:"):
             # A turn another machine ran for this chat (bridge/node_run.py): followed
             # again above when it can be. Resuming it would send that node CONTINUED
@@ -114,11 +120,13 @@ def recover(*, run=None, notify=None) -> int:
                        "🔄 A restart interrupted this session — resuming where it left off.", silent=True)
         except Exception:  # noqa: BLE001
             pass
+    butler_locks.boot()   # after the resumes: a turn carried on here keeps its slots, the rest go back
     try:
         from bridge import channel                    # lazy: channel reaches the runner
         channel.resume_pending()                      # channel messages a restart left undelivered
         from bridge import experimental, rules, timed_waits
         if experimental.enabled():
+            check_waits.resume()                      # checks the restart cut: their chats hear there's no verdict
             timed_waits.resume()                      # and wait_for's watchers
             from bridge import butler
             # Butlers: start what was waiting to start, and hear about what moved while down. After

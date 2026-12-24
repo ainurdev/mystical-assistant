@@ -946,10 +946,10 @@ def after_wait(session_id: str, chat_id) -> None:
 
 def _go(session_id: str, chat_id=None, effort=None, style=None) -> bool:
     """Start the recorded next step, once: SKILL PATHS and AUTO NEXT STEPS on, AUTO not
-    held, no wait on another session (its wake-up is the next turn). A step that can't
+    held, no wait on another session or on its checks (its wake-up is the next turn). A step that can't
     start stays pending for the next release or resume. True = started."""
-    from bridge import waits
-    if not on() or waits.waiting(session_id):
+    from bridge import check_waits, waits
+    if not on() or waits.waiting(session_id) or check_waits.pending(session_id):
         return False
     peek = get(session_id) or {}
     arg = ""

@@ -189,12 +189,32 @@ def get(path: str, qs: dict, chat_id: int) -> "tuple[dict, int] | None":
         from bridge import butler_updates
         return butler_updates.get(_owned(chat_id, _one(qs, "session")), _one(qs, "before"),
                                   _one(qs, "query"), _one(qs, "mode"))
+    if path == "butler/followups":
+        # What is still owed on the board (bridge/butler_followups.py).
+        if not experimental.enabled():
+            return _OFF
+        from bridge import butler_followups
+        return butler_followups.get(_owned(chat_id, _one(qs, "session")), _one(qs, "skip"))
+    if path == "butler/overlap":
+        # Tasks that changed the same files (bridge/butler_overlap.py), for the phone: the dashboard
+        # gets it with its Git read, and answers a paired device's request itself (dashboard/server.py).
+        if not experimental.enabled():
+            return _OFF
+        from bridge import butler_overlap
+        s = _owned(chat_id, _one(qs, "session"))
+        return butler_overlap.get(s) if s else ({"error": "No such chat."}, 404)
     if path == "butler/recs":
         # What a Butler recommended in its own project (bridge/butler_recs.py), read on its own machine.
         if not experimental.enabled():
             return _OFF
         from bridge import butler_recs
         return butler_recs.get(_owned(chat_id, _one(qs, "session")))
+    if path == "butler/locks":
+        # A Butler's named locks: limits, who holds, who waits, what happened (bridge/butler_locks.py).
+        if not experimental.enabled():
+            return _OFF
+        from bridge import butler
+        return butler.locks(_owned(chat_id, _one(qs, "session")))
     if path == "butler/retro":
         # A Butler's retrospective (bridge/retro.py): the open one, its items and counts.
         if not experimental.enabled():

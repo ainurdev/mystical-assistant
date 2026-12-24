@@ -191,13 +191,13 @@ def test_a_slow_check_reports_back_as_a_message(tmp_path, monkeypatch):
     job = FakeJob(s["id"])
     monkeypatch.setattr(runner, "live_job", lambda sid: job)
     got = []
-    monkeypatch.setattr(channel, "_reach", lambda c, t, text: got.append(text) or True)
+    monkeypatch.setattr(channel, "_reach", lambda c, t, text, sent_by: got.append((text, sent_by)) or True)
     out = text(gt.call(s, job, "run_checks", {"command": "sleep 0.6; echo 3 passed"}))
     assert "still running" in out
     end = time.time() + 5
     while time.time() < end and not got:
         time.sleep(0.05)
-    assert got and "3 passed" in got[0] and got[0].startswith("⧖")
+    assert got and "3 passed" in got[0][0] and got[0][0].startswith("⧖") and got[0][1] == "mystical:checks-passed"
 
 
 def test_a_worktree_session_gets_a_log_it_can_open(tmp_path, monkeypatch):

@@ -1,0 +1,19 @@
+/* The words in CommandView's explain slot (CommandExplain.tsx); the slot's box is
+   commandview.css's. Both apps load this same file (lib/shellview.check.ts). */
+.cvx { display: flex; flex-direction: column; height: 100%; }
+.cvx p { flex: none; margin: 0; }
+.cvx-box { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
+.cvx button.cvx-more { flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 24px; margin: 3px 0 0; padding: 0 10px; border: 0; border-radius: var(--cv-rad, 0);
+  background: color-mix(in oklab, var(--txl) 14%, transparent); color: var(--txm); font: 600 var(--t115, 11.5px)/1.2 var(--ui-font, inherit); cursor: pointer; }
+.cvx button.cvx-more:hover { color: var(--txh); }
+.cvx :is(.cvx-more, .cvx-box):focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+@media (pointer: coarse) { .cvx button.cvx-more { min-height: 32px; } }
+.cvx-h { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; font-size: var(--t115, 11.5px); line-height: 1.6; color: var(--txd); }
+.cvx-h b { font-weight: 650; color: var(--txm); }
+.cvx-t { white-space: pre-line; overflow-wrap: anywhere; color: var(--txb); }
+.cvx-by { font-size: var(--t115, 11.5px); line-height: 1.45; color: var(--txd); }
+.cvx-t + .cvx-by { margin-top: 3px; }
+.cvx-wait { display: flex; align-items: center; gap: 8px; color: var(--txm); }
+.cvx-wait i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--acc); animation: cvx-wait 1.4s ease-in-out infinite; }
+@keyframes cvx-wait { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .cvx-wait i { animation: none; } }

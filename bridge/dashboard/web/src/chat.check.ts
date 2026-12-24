@@ -92,6 +92,16 @@ console.log("all mergeDelta identity checks passed");
   console.log("ok - a secret is pending until answered");
 }
 
+// A permission keeps its command and what's known of it: a ticket's row has Allow (TicketMap).
+{
+  const cmd = { complete: true, digest: "d" };
+  const [a, b] = derivePending([
+    { type: "permission", request_id: "r1", tool_name: "Bash", summary: "cut", detail: "cut and its tail", cmd },
+    { type: "permission", request_id: "acp-2", tool_name: "npm test && …", summary: "npm test && …", unclear: true }]);
+  if (a.detail !== "cut and its tail" || a.cmd !== cmd || b.unclear !== true || b.cmd) throw new Error("the pending card has its command");
+  console.log("ok - a pending permission keeps its command");
+}
+
 // A Butler's card joins a turn late: after the turns that followed it, and maybe before the page
 // that holds the rest of its own turn is loaded. It sits last in its turn, once.
 {

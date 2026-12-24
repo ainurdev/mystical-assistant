@@ -292,7 +292,8 @@ def _fire(source: str) -> None:
         _timers.pop(source, None)
     try:
         src = store.get_session(source)
-        if not src or src.get("archived") or not kids:
+        from bridge import wakes
+        if not src or src.get("archived") or not kids or wakes.still(source):   # a cancelled task follows nothing
             return
         rows, marks = [], {}
         for child in sorted(kids):
@@ -314,6 +315,8 @@ def _fire(source: str) -> None:
                               project=src.get("cwd") or src.get("project") or "", sent_by=SENT_BY,
                               sent_why=f"the spin-off{'s' if len(rows) > 1 else ''} {names} stopped, and this chat follows them")
         _told.update(marks)
+        if wakes.still(source):
+            wakes.clear(source)
     except Exception as e:  # noqa: BLE001 — a timer thread: said, never raised
         print(f"[spinoff_follow] fire {source[:8]}: {e!r}", file=sys.stderr)
 

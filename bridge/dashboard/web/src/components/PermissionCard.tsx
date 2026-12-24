@@ -1,8 +1,13 @@
 import { useState } from "react";
 import { Wrench } from "lucide-react";
 import { Button, Card, Spinner } from "./ui";
+import { CommandView, UnclearNote } from "./CommandView";
+import { explainOf } from "./CommandExplain";
+import type { Command, CommandOf } from "../lib/shellview";
+import type { Explain } from "../lib/cmdexplain";
 import { Keys, useAskKeys } from "./ui/Keys";
-import { SCOPE_WORD, type AllowScope } from "../api";
+import { SpawnTarget } from "./SpawnTarget";
+import { scopeWord, type AllowScope, type SpawnTargetInfo } from "../api";
 
 // Mirrors bridge/miniapp/web/src/components/PermissionCard.tsx (shared design).
 // Most live permissions dock on the prompt box instead (AskDock's PermissionDock):
@@ -11,6 +16,11 @@ export function PermissionCard({
   toolName,
   summary,
   detail,
+  target,
+  command,
+  unclear,
+  of,
+  board,
   scopes,
   onAllow,
   onAllowScope,
@@ -20,6 +30,16 @@ export function PermissionCard({
   summary?: string;
   /** The full tool input (MCP calls) — what an Allow actually posts. */
   detail?: string;
+  /** spawn_on_node: the machine and folder it would use, in place of the text in `detail`. */
+  target?: SpawnTargetInfo;
+  /** The command it asks about, whole (lib/shellview commandOf); null for anything else. */
+  command?: Command | null;
+  /** It may be a command, and nothing on it says so (lib/shellview isUnclear). */
+  unclear?: boolean;
+  /** Which waiting card this is, for what looks its command up. */
+  of?: CommandOf;
+  /** A Butler's board brings the command's explanation with it (CommandExplain). */
+  board?: { explain?: Explain };
   /** Resolve when the answer has reached the bridge; `false` means it didn't. */
   onAllow: () => void | Promise<boolean | void>;
   /** How far an Allow may reach past this call, and the click for each. */
@@ -51,17 +71,20 @@ export function PermissionCard({
           aria-hidden
         />
         <span>
-          Allow <span className="font-semibold">{toolName}</span>?
+          {command ? command.ask ?? "Run this command?" : target ? `${summary}?` : <>Allow <span className="font-semibold">{toolName}</span>?</>}
         </span>
       </div>
-      {summary && !detail && (
+      {target && <SpawnTarget t={target} />}
+      {command && <CommandView cmd={command} of={of} explain={explainOf(command, of, board)} />}
+      {!target && !command && summary && !detail && (
         <div className="break-all font-mono text-xs text-[var(--tg-hint)]">{summary}</div>
       )}
-      {detail && (
+      {!target && !command && detail && (
         <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words border border-[var(--tg-button)]/20 p-2 font-mono text-[11px] leading-relaxed text-[var(--tg-hint)]">
           {detail}
         </pre>
       )}
+      {unclear && <UnclearNote />}
       <div className="flex flex-wrap gap-2">
         <span ref={mark} data-ask-keys hidden />
         <Button className="flex-1" disabled={!!sending} onClick={() => void answer("allow", onAllow)}>
@@ -69,7 +92,7 @@ export function PermissionCard({
         </Button>
         {onAllowScope && (scopes ?? []).map((sc) => (
           <Button key={sc} variant="secondary" className="flex-1" disabled={!!sending} onClick={() => void answer(sc, () => onAllowScope(sc))}>
-            {sending === sc ? <Spinner className="h-3 w-3 border" /> : SCOPE_WORD[sc]}
+            {sending === sc ? <Spinner className="h-3 w-3 border" /> : scopeWord(sc, target)}
           </Button>
         ))}
         <Button variant="secondary" className="flex-1" disabled={!!sending} onClick={() => void answer("deny", onDeny)}>

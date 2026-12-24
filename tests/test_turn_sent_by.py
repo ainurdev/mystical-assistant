@@ -21,7 +21,7 @@ def test_a_queued_bridge_prompt_lands_on_its_turn_as_mystical_and_a_copy_keeps_i
         jobs.append(queue_manager._default_run_fn(item))
         return jobs[-1]
 
-    q = queue_manager.PreviewQueue(run_fn=run, interrupt_fn=lambda j: None, steer_fn=lambda *a: True)
+    q = queue_manager.PreviewQueue(run_fn=run, interrupt_fn=lambda j: None, steer_fn=lambda *a, **k: True)
     q.enqueue(s["id"], text="carry on", prompt="carry on", images=[], model=None, effort=None,
               permission_mode=None, width=None, sel=[], surface="carry-on", chat_id=CHAT,
               project=config.BASE_PATH, sent_by="mystical:mcp", sent_why="you turned playwright on")

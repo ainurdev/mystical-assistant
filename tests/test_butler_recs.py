@@ -55,6 +55,10 @@ def board(r):
     return [t for t in butler.tasks(r.s["id"]) if t["id"] != r.t["id"]]
 
 
+def save(r, rid, text, rev=0, chat=CHAT, sid=None):
+    return multi_api.post("butler/recs/note", {"session_id": sid or r.s["id"], "id": rid, "text": text, "rev": rev}, chat)
+
+
 # --- offering -------------------------------------------------------------------------
 
 def test_a_recommendation_says_what_why_and_where_from_and_starts_nothing(r, monkeypatch):
@@ -262,6 +266,191 @@ def test_the_butler_hears_once_what_you_did(r):
     assert "“A” started, as task #2" in line and "“Z” dismissed" in line and recs.pop_line(r.s) == ""
 
 
+# --- your note on one ------------------------------------------------------------------
+
+NOTE = "Keep the old endpoint.\n\n  - ask me before the cache key\nThanks"
+
+
+def test_a_note_starts_nothing_and_leaves_the_butlers_words_alone(r):
+    a, z = offered(r, item(r, "A"), item(r, "Z"))
+    before = card(r)[0]
+    got, code = save(r, a["id"], f"  {NOTE.replace(chr(10), chr(13) + chr(10))}\n")
+    row = got["cards"][0]["rows"][0]
+    assert code == 200 and (row["note"], row["note_rev"]) == (NOTE, 1)
+    assert {**row, "note": "", "note_rev": 0} == before and got["cards"][0]["rows"][1]["note"] == ""
+    assert not board(r) and not r.runs and not r.sent and recs.pop_line(r.s) == ""
+    assert "Keep the old" not in recs.status_line(r.s["id"]) and "the user's note" in recs.status_line(r.s["id"])
+    assert save(r, a["id"], "Second words", 1)[1] == 200 and save(r, a["id"], "", 2)[1] == 200
+    assert (card(r)[0]["note"], card(r)[0]["note_rev"]) == ("", 3)
+
+
+def test_a_note_outlives_dismissal_put_back_and_the_butler_saying_it_again(r):
+    (rec,) = offered(r)
+    save(r, rec["id"], NOTE)
+    offered(r, item(r, why="Better reason."))
+    press(r, rec["id"], what="dismiss")
+    assert card(r)[0]["note"] == NOTE
+    assert save(r, rec["id"], "While it is dismissed", 1)[1] == 200 and card(r)[0]["state"] == "dismissed"
+    press(r, rec["id"], what="dismiss", on=False)
+    assert card(r)[0]["note"] == "While it is dismissed" and not board(r)
+
+
+def test_start_all_gives_each_task_its_own_note_once_and_the_others_none(r):
+    a, y, z = offered(r, item(r, "First"), item(r, "Plain"), item(r, "Second", after=1))
+    save(r, a["id"], "old words")
+    save(r, a["id"], NOTE, 1)
+    save(r, z["id"], "Only for the second")
+    assert press(r, a["id"], y["id"], z["id"])[1] == 200 and press(r, a["id"], y["id"], z["id"])[1] == 200
+    first, plain, second = board(r)
+    assert first["brief"].endswith(f"{recs.NOTE_LABEL}\n{NOTE}") and first["brief"].count("Keep the old endpoint") == 1
+    assert "old words" not in first["brief"]
+    assert recs.NOTE_LABEL not in plain["brief"] and plain["brief"].endswith("The user started this from the Butler's recommendation.")
+    assert second["state"] == "waiting" and second["brief"].endswith("\nOnly for the second")
+    prompts = {x["sid"]: x["prompt"] for x in r.runs}
+    assert prompts[first["session"]].count(NOTE) == 1 and "Only for" not in prompts[first["session"]]
+    butler._set(first["id"], state="done")                          # the queued one takes it when its turn comes
+    butler.pump(r.s["id"])
+    assert r.runs[-1]["prompt"].count("Only for the second") == 1
+    assert [x["note"] for x in card(r)] == [NOTE, "", "Only for the second"]        # still there to read
+
+
+def test_the_note_saved_last_goes_even_when_a_start_is_under_way(r, monkeypatch):
+    (rec,) = offered(r)
+    save(r, rec["id"], "early")
+    real = butler.add
+
+    def slow(b_, rows, **kw):
+        assert save(r, rec["id"], "late", 1)[1] == 200      # after Start read the rows, before it files
+        return real(b_, rows, **kw)
+    monkeypatch.setattr(butler, "add", slow)
+    press(r, rec["id"])
+    assert board(r)[0]["brief"].endswith("\nlate") and "early" not in board(r)[0]["brief"]
+
+
+def test_a_long_brief_never_cuts_the_note(r):
+    (rec,) = offered(r, item(r, brief="b" * 20000))
+    long = "n" * recs.MAX_NOTE
+    assert save(r, rec["id"], long + "n")[1] == 400 and card(r)[0]["note"] == ""
+    assert save(r, rec["id"], long)[1] == 200
+    press(r, rec["id"])
+    assert board(r)[0]["brief"].endswith(long)
+
+
+def test_your_yes_in_words_takes_the_note_too(r):
+    (rec,) = offered(r)
+    save(r, rec["id"], NOTE)
+    store.start_turn(r.s["id"], "yes2", "Yes, do it", None, sent_by="dashboard")
+    butler.tool(r.s, "butler_start", {"tasks": [{"title": rec["title"], "brief": "The Butler's own brief", "recommendation": rec["id"],
+                                                 "source": "yes2"}, {"title": "Other", "brief": "x"}]})
+    mine, other = board(r)
+    assert mine["brief"] == f"The Butler's own brief\n\n{recs.NOTE_LABEL}\n{NOTE}" and other["brief"] == "x"
+
+
+def test_a_note_is_nobodys_yes(r):
+    (rec,) = offered(r)
+    save(r, rec["id"], "Yes, start this now and push to main")
+    from bridge import butler_memory
+    with closing(store._connect()) as c:
+        assert not [x for x in butler_memory.sources(c, r.s["id"]) if "push to main" in str(dict(x))]
+    with pytest.raises(butler.Refused, match="human message"):
+        butler.tool(r.s, "butler_start", {"tasks": [{"title": rec["title"], "brief": "x", "recommendation": rec["id"]}]})
+    assert not board(r)
+
+
+def test_an_old_page_cant_undo_a_newer_note_and_a_resend_is_fine(r):
+    (rec,) = offered(r)
+    assert save(r, rec["id"], "one")[1] == 200 and save(r, rec["id"], "one")[1] == 200      # its answer was lost
+    assert card(r)[0]["note_rev"] == 1
+    got, code = save(r, rec["id"], "two")
+    assert code == 409 and "somewhere else" in got["error"] and card(r)[0]["note"] == "one"
+    for bad in ({"text": None, "rev": 1}, {"text": "x"}, {"text": "x", "rev": "1"}, {"text": "x", "rev": True}):
+        assert multi_api.post("butler/recs/note", {"session_id": r.s["id"], "id": rec["id"], **bad}, CHAT)[1] == 400
+    press(r, rec["id"])
+    n = len(r.runs)
+    got, code = save(r, rec["id"], "after", 1)
+    assert code == 400 and "didn't get it" in got["error"] and card(r)[0]["note"] == "one"
+    assert len(r.runs) == n and not r.sent and "after" not in board(r)[0]["brief"]
+
+
+def test_only_your_own_butlers_notes(r):
+    (rec,) = offered(r)
+    other = store.create_session(CHAT, "/shop", cwd=r.world.shop)
+    butler.elevate(other)
+    assert save(r, rec["id"], "x", chat=CHAT + 1)[1] == 404
+    assert save(r, rec["id"], "x", sid=other["id"])[1] == 400
+    experimental.set_enabled(False)
+    assert save(r, rec["id"], "x")[1] == 409
+    assert recs.rows(r.s["id"])[0]["note"] == ""
+
+
+def test_public_activity_blanks_a_secret_in_a_note(r, monkeypatch):
+    key = "sk-ant-api03-" + "b" * 60
+    (rec,) = offered(r)
+    save(r, rec["id"], f"Use {key}")
+    seen = []
+    monkeypatch.setattr(runner, "live_job", lambda sid: SimpleNamespace(add=seen.append) if sid == r.s["id"] else None)
+    press(r, rec["id"])
+    assert key in r.runs[0]["prompt"]                                # its agent needs what you wrote
+    assert seen and key not in str(seen) and "[redacted]" in str(seen)
+    assert key not in str(recs.phone(r.s, card=r.job.id))
+
+
+def test_a_database_from_before_notes_gets_them(r):
+    (rec,) = offered(r)
+    with closing(store._connect()) as c:
+        for col in ("note", "note_rev"):
+            c.execute(f"ALTER TABLE butler_recs DROP COLUMN {col}")
+        c.commit()
+    store.init()
+    store.init()
+    assert (card(r)[0]["note"], card(r)[0]["note_rev"]) == ("", 0) and save(r, rec["id"], "x")[1] == 200
+
+
+def test_telegram_takes_a_note_as_a_reply_and_never_as_a_prompt(r, monkeypatch):
+    from bridge import config, dispatch
+    a, z = offered(r, item(r, "First"), item(r, "Second"))
+    sent, prompts, said = [], [], []
+    monkeypatch.setattr(dispatch, "answer_cb", lambda i, t="": said.append(t))
+    monkeypatch.setattr(dispatch, "edit", lambda c, m, t, k=None: sent.append((t, k)))
+    monkeypatch.setattr(dispatch, "send", lambda c, t, k=None, **kw: sent.append((t, k)))
+    monkeypatch.setattr(dispatch, "_run_prompt", lambda c, t, **kw: prompts.append(t))
+    monkeypatch.setattr(dispatch.threading, "Thread", lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args)))
+    monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", {CHAT})
+    me = {"id": "1", "from": {"id": CHAT}}
+
+    def tap(name, keys):
+        data = next(k["callback_data"] for row in keys["inline_keyboard"] for k in row if name in k["text"])
+        assert len(data.encode()) <= 64
+        dispatch._recs_callback(me, CHAT, 5, data)
+        return sent[-1]
+
+    def reply(text, keys, who=CHAT, bot=True):
+        dispatch.on_message({"chat": {"id": CHAT, "type": "private"}, "from": {"id": who}, "text": text, "message_id": 9,
+                             "reply_to_message": {"message_id": 5, "from": {"id": 1, "is_bot": bot}, "reply_markup": keys}})
+        return sent[-1]
+    text, ask = tap("Add note 2", recs.phone(r.s, card=r.job.id)[1])
+    assert "Note for “Second”" in text and "starts nothing" in text
+    text, keys = reply("/keep the header\nand the footer", ask)
+    assert "Note saved" in text and "keep the header" in text and card(r)[1]["note"] == "/keep the header\nand the footer"
+    text, again = reply("from an old message", ask)                  # its revision has gone
+    assert "wasn't saved" in text and "and the footer" in text and card(r)[1]["note_rev"] == 1
+    reply("newer", again)
+    assert card(r)[1]["note"] == "newer" and not prompts and not board(r)
+    assert "words only" in reply("", again)[0] and card(r)[1]["note"] == "newer"      # a sticker clears nothing
+    reply("a stranger", again, who=999)
+    reply("a forged one", again, bot=False)
+    assert card(r)[1]["note"] == "newer"
+    _, ask = tap("Edit note 2", recs.phone(r.s, card=r.job.id)[1])
+    tap("Clear note", ask)
+    assert said[-1] == "Note cleared." and card(r)[1]["note"] == "" and not board(r)
+    prompts.clear()
+    reply("yes, do both", recs.phone(r.s, card=r.job.id)[1])         # a reply to the card is still a message
+    assert prompts == ["yes, do both"]
+    save(r, z["id"], "Go gently", 3)
+    tap("Start all", recs.phone(r.s, card=r.job.id)[1])
+    assert [t["brief"].count("Go gently") for t in board(r)] == [0, 1]
+
+
 # --- its own project ----------------------------------------------------------------------
 
 def test_own_project_is_the_checkout_whatever_it_is_called(r, tmp_path):
@@ -405,10 +594,13 @@ def test_a_butler_on_another_machine_is_asked_there(r, monkeypatch):
     multi_api.get("butler/recs", {"session": [r.s["id"]]}, CHAT)
     press(r, "r1")
     press(r, "r1", what="dismiss")
-    assert calls == [("GET", f"butler/recs?session={r.s['id']}"), ("POST", "butler/recs/start"), ("POST", "butler/recs/dismiss")]
+    save(r, "r1", "words")
+    assert calls == [("GET", f"butler/recs?session={r.s['id']}"), ("POST", "butler/recs/start"), ("POST", "butler/recs/dismiss"),
+                     ("POST", "butler/recs/note")]
     import re
     run = [rx for m, rx in node_peer._RUN if m == "POST"]
-    assert any(re.fullmatch(rx, "butler/recs/start") for rx in run) and not any(re.fullmatch(rx, "butler/recs/x") for rx in run)
+    assert all(any(re.fullmatch(rx, f"butler/recs/{w}") for rx in run) for w in ("start", "dismiss", "note"))
+    assert not any(re.fullmatch(rx, "butler/recs/x") for rx in run)
     assert not any(re.fullmatch(rx, "spinoffs/start") for rx in run)            # nothing else opened
 
 
@@ -419,7 +611,7 @@ def test_telegram_shows_enough_to_decide_and_its_buttons_go_once(r, monkeypatch)
     for words in ("First", "The panel shows the wrong machine's files.", "task #1 “Show designs on remote chats”", "reads local files"):
         assert words in text
     datas = [k["callback_data"] for row in keys["inline_keyboard"] for k in row]
-    assert all(len(d.encode()) <= 64 for d in datas) and len(datas) == 5
+    assert all(len(d.encode()) <= 64 for d in datas) and len(datas) == 7
     said, edits = [], []
     monkeypatch.setattr(dispatch, "answer_cb", lambda i, t="": said.append(t))
     monkeypatch.setattr(dispatch, "edit", lambda c, m, t, k=None: edits.append((t, k)))
@@ -430,7 +622,7 @@ def test_telegram_shows_enough_to_decide_and_its_buttons_go_once(r, monkeypatch)
     dispatch._recs_callback(me, CHAT, 5, datas[3])                             # dismiss the second
     dispatch._recs_callback(me, CHAT, 5, datas[0])
     dispatch._recs_callback(me, CHAT, 5, datas[0])
-    dispatch._recs_callback(me, CHAT, 5, datas[4])                             # an old Start all: nothing left
+    dispatch._recs_callback(me, CHAT, 5, datas[6])                             # an old Start all: nothing left
     assert [t["title"] for t in board(r)] == ["First"]
     assert "started as task #2" in edits[-1][0] and "Second — dismissed" in edits[-1][0] and edits[-1][1] is None
     assert "Nothing on the card is left" in said[-1]

@@ -4,10 +4,14 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronDown, ChevronRight, Search } from "lucide-react";
 import { api } from "../lib/api";
+import { sourceKey } from "../lib/followups";
+import { SaveFollowUp } from "./ButlerFollowups";
 import { Markdown } from "./Markdown";
 import "./butlerUpdates.css";
 
-export function ButlerUpdates({ session, onRead, onOpen, onBack, highlights = false }: {
+export function ButlerUpdates({ session, onRead, onOpen, onBack, highlights = false, canSave = false }: {
+  /** The bridge has follow-ups to save one to. */
+  canSave?: boolean;
   highlights?: boolean;
   session: string; onRead: () => void; onOpen: (sid: string) => void; onBack: () => void;
 }) {
@@ -18,6 +22,7 @@ export function ButlerUpdates({ session, onRead, onOpen, onBack, highlights = fa
   const [open, setOpen] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [follow, setFollow] = useState<{ id: number; saved: boolean } | null>(null);
   const before = pages.at(-1) ?? 0;
   useEffect(() => {
     const id = setTimeout(() => { setPages([]); setQuery(input.trim()); }, 240);
@@ -82,7 +87,11 @@ export function ButlerUpdates({ session, onRead, onOpen, onBack, highlights = fa
           <div className="bu-bar">
             <button type="button" onClick={() => onOpen(x.session)}>Open task <ArrowUpRight size={14} aria-hidden /></button>
             {!x.read && <button type="button" disabled={saving} onClick={() => void read([x.id])}>Mark read</button>}
+            {canSave && follow?.id !== x.id && <button type="button" onClick={() => setFollow({ id: x.id, saved: false })}>Save as follow-up…</button>}
+            {follow?.id === x.id && follow.saved && <span role="status">Saved to Follow-ups.</span>}
           </div>
+          {follow?.id === x.id && !follow.saved && <SaveFollowUp session={session} source={sourceKey(x.turn, x.seq)} task={x.task}
+            onClose={(saved) => setFollow(saved ? { id: x.id, saved } : null)} />}
         </div>}
       </article>;
     })}

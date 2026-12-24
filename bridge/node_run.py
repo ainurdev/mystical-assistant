@@ -68,7 +68,7 @@ import threading
 import time
 import uuid
 
-from bridge import config, node_client, node_content, node_trust, state, store
+from bridge import askcmd, cmdexplain, config, node_client, node_content, node_trust, sender, state, store
 
 NODE_GRACE = 300
 END_WAIT_S = 30  # a new prompt waits this long for the node to end a background wait
@@ -138,7 +138,12 @@ def set_node(session: dict, node: str, project: "str | None" = None) -> dict:
     if not node and is_remote_project(session.get("project") or ""):
         raise ValueError("this project is only on another machine")
     if node and project:
-        m["project"][node] = project if project.startswith("/") else "/" + project
+        project = project if project.startswith("/") else "/" + project
+        if m["project"].get(node, project) != project and (m.get("mirror") or {}).get("node") != node:
+            # Another folder there: the session it had sits in the old one, and would run there.
+            m["remote"].pop(node, None)
+            (m.get("cwd") or {}).pop(node, None)
+        m["project"][node] = project
     if node and not m["project"].get(node):
         if is_remote_project(session.get("project") or ""):
             pn, rel = split_remote_project(session["project"])
@@ -401,6 +406,9 @@ def _job_class():
             self.remote_job: "str | None" = None
             self.remote_sid: "str | None" = None
             self.resolved: "set[str]" = set()
+            # (text, sent_by, said_at) of steers sent there and not back yet: this machine knows
+            # both best, and a node from before steers carried them echoes neither (_mirror).
+            self.said: "list[tuple]" = []
             self.stop_asked = False
             self.stop_sent = (
                 False  # the node took the interrupt (else _follow retries it)
@@ -479,14 +487,9 @@ def _job_class():
             message: "str | None" = None,
             answers: "list | None" = None,
             images: "list | None" = None,
+            sent_by: "str | None" = None,
         ) -> bool:
             if not self.remote_job:
-                return False
-            with self._lock:
-                entry = next(
-                    (p for p in self.pending if p.get("request_id") == request_id), None
-                )
-            if entry is None and not request_id.startswith("bg:"):
                 return False
             body = {"request_id": request_id, "behavior": behavior}
             if message:
@@ -495,12 +498,21 @@ def _job_class():
                 body["answers"] = answers
             if images:
                 body["images"] = [_data_url(p) for p in images if os.path.isfile(p)]
+            if sent_by:
+                body.update(sent_by=sent_by, auto=True)
             card = not request_id.startswith("bg:")
-            if card:
-                # Before the call, not after: _follow can read the node's copy of
-                # this answer while the call is still returning, and would store it
-                # beside ours below.
-                self.resolved.add(request_id)
+            with self._lock:
+                entry = next(
+                    (p for p in self.pending if p.get("request_id") == request_id), None
+                )
+                # Already on its way: the card stays pending until the node took the
+                # answer, and a second press would send another. Marked before the
+                # call, not after: _follow can read the node's copy of this answer
+                # while the call is still returning, and would store it beside ours below.
+                if card and (entry is None or request_id in self.resolved):
+                    return False
+                if card:
+                    self.resolved.add(request_id)
             try:
                 node_client.api(
                     self.node, "POST", f"/local/run/{self.remote_job}/respond", body
@@ -523,6 +535,7 @@ def _job_class():
                         "request_id": request_id,
                         "answers": answers or [],
                         **shots,
+                        **({"sent_by": sent_by} if sent_by else {}),
                     }
                 )
             else:
@@ -536,7 +549,8 @@ def _job_class():
                 )
             return True
 
-        def steer(self, text: str, images: "list | None" = None, sent_by: "str | None" = None) -> bool:
+        def steer(self, text: str, images: "list | None" = None, sent_by: "str | None" = None,
+                  said_at: "float | str | None" = sender.NOW) -> bool:
             """runner.steer for a turn on a node: the message goes to the node's
             job, which folds it into its child's turn. Only while the turn runs
             there: a turn done here but waiting or lingering there would take it
@@ -545,10 +559,15 @@ def _job_class():
             it is stored once."""
             if not self.remote_job or self.status != "running" or self.stop_asked:
                 return False
-            body = {"text": text}
+            said_at = sender.stamp(said_at)
+            body = {"text": text, **sender.ago(said_at)}
             from bridge import butler
             if not butler.from_user(sent_by, text):
                 body["auto"] = True      # as in _run: it brings back no dismissed Butler there
+            if sent_by:
+                body["sent_by"] = sent_by
+            ours = (text.strip(), sent_by, said_at)
+            self.said.append(ours)     # first: _follow can read the echo before this returns
             if images:
                 body["images"] = [_data_url(p) for p in images if os.path.isfile(p)]
             try:
@@ -558,6 +577,8 @@ def _job_class():
                 )
             except node_client.NodeError as e:
                 print(f"[node_run] steer: {e}", file=sys.stderr)
+                if ours in self.said:
+                    self.said.remove(ours)
                 return False
             return True
 
@@ -677,6 +698,7 @@ def start(
     sent_by: "str | None",
     sent_why: "str | None",
     skip_pack: bool = False,
+    said_at: "float | str | None" = sender.NOW,
 ):
     """Start a turn on the session's node. The caller holds the run slot; this
     owns it from here and releases it when the turn ends."""
@@ -686,6 +708,7 @@ def start(
     job = cls(job_id or uuid.uuid4().hex, chat_id, session["id"], node=node)
     job.model = model
     job.sent_by = sent_by
+    job.said_at = said_at = sender.stamp(said_at)
     job.runtime = f"node:{node}"
     if not node_trust.remote(node):
         job.refusal = "This chat runs on a machine that isn't paired any more. Pick another in the model menu."
@@ -707,7 +730,11 @@ def start(
         permission_mode=permission_mode,
         sent_by=sent_by,
         sent_why=sent_why,
+        said_at=said_at,
     )
+    from bridge import butler
+
+    butler.turn_began(session["id"], prompt, sent_by)
     try:
         from bridge import titler
 
@@ -733,8 +760,9 @@ def start(
     return job
 
 
-def _mirror(job, ev: dict) -> "dict | None":
-    """A node's event as this machine stores it, or None to drop it."""
+def _mirror(job, ev: dict, their_now: "float | None" = None) -> "dict | None":
+    """A node's event as this machine stores it, or None to drop it. `their_now`: the node's clock
+    as it answered."""
     if not isinstance(ev, dict) or not ev.get("type"):
         return None
     if (
@@ -742,8 +770,16 @@ def _mirror(job, ev: dict) -> "dict | None":
         and ev.get("request_id") in job.resolved
     ):
         return None
-    ev = dict(ev)
+    ev = cmdexplain.strip(dict(ev))      # explained here, by this machine's switch and logins
     ev.pop("seq", None)
+    if ev["type"] == "steer":
+        ours = next((s for s in job.said if s[0] == str(ev.get("text") or "").strip()), None)
+        if ours:
+            job.said.remove(ours)
+            ev.update(sent_by=ours[1] or ev.get("sent_by"), said_at=ours[2])
+        else:
+            ev["said_at"] = sender.here(ev.get("said_at"), their_now)     # typed there: its clock
+        ev = {k: v for k, v in ev.items() if v is not None or k not in ("sent_by", "said_at")}
     if isinstance(ev.get("images"), list):
         # The node's paths, marked with the node: drawn from there when shown, never
         # copied here (bridge/node_content.py).
@@ -770,7 +806,8 @@ def _post_run(job, body: dict) -> dict:
     while True:
         try:
             return node_client.api(
-                job.node, "POST", "/local/run", {**body, "force": True}, timeout=60
+                job.node, "POST", "/local/run",
+                {**body, "force": True, **sender.ago(getattr(job, "said_at", None))}, timeout=60
             )
         except node_client.NodeError as e:
             if e.status != 409 or time.time() >= until or job.stop_asked:
@@ -838,6 +875,8 @@ def _run(
             store.get_session(sid) or session, job.node, job.id, has_session=had
         )
         body = {"prompt": history + prompt, "session_id": rsid, "project": project}
+        if there := (m.get("cwd") or {}).get(job.node):
+            body["cwd"] = there      # a helper's folder: the node refuses the turn when it is gone
         if model:
             body["model"] = model
         if effort:
@@ -856,8 +895,14 @@ def _run(
         from bridge import butler
         if not butler.from_user(job.sent_by, prompt):
             body["auto"] = True
+        if job.sent_by:
+            body["sent_by"] = job.sent_by
         if job.sent_by == butler.FOLLOW_SENT_BY:
             body["butler_follow"] = True    # its check-in there too: the node hides its quiet marker
+        from bridge import butler_locks
+        if (task := butler_locks.owner(store.get_session(sid))) is not None:
+            body["butler_locks"] = True     # a Butler's task: its agent there gets use_lock, answered here
+            body["butler_tests"] = butler_locks.limited(task["butler"])     # what its run_checks does while we're away
         if image_paths:
             body["images"] = [_data_url(p) for p in image_paths if os.path.isfile(p)]
         body["prompt"] = carry_images(job, store.get_session(sid) or session, body["prompt"], rsid)
@@ -918,6 +963,8 @@ def _join(job, rsid: str, text: str, images: list, auto: bool = False) -> "dict 
     machine never shows; the next message here got "already running a turn in this chat",
     and the Butler stayed blocked on a question nobody could see."""
     name = (node_trust.remote(job.node) or {}).get("name") or job.node[:8]
+    said_at = getattr(job, "said_at", None)
+    named = {**({"auto": True} if auto else {}), **({"sent_by": job.sent_by} if job.sent_by else {})}
     try:
         got = node_client.api(job.node, "GET", "/local/running", timeout=15)
         jid = next((j.get("job_id") for j in (got or {}).get("jobs") or []
@@ -933,15 +980,17 @@ def _join(job, rsid: str, text: str, images: list, auto: bool = False) -> "dict 
                         "labels": [], "notes": text}]
             node_client.api(job.node, "POST", f"/local/run/{jid}/respond",
                             {"request_id": q.get("request_id"), "behavior": "allow", "answers": answers,
-                             **({"images": images} if images else {}), **({"auto": True} if auto else {})}, timeout=30)
+                             **({"images": images} if images else {}), **named}, timeout=30)
             how = "answered the question it was waiting on with your message"
         else:
+            job.said.append((text.strip(), job.sent_by, said_at))
             node_client.api(job.node, "POST", f"/local/run/{jid}/steer",
-                            {"text": text, **({"images": images} if images else {}), **({"auto": True} if auto else {})},
+                            {"text": text, **({"images": images} if images else {}), **named, **sender.ago(said_at)},
                             timeout=60)
             how = "passed your message into it"
     except node_client.NodeError as e:
         print(f"[node_run] join {rsid[:8]} on {job.node[:8]}: {e}", file=sys.stderr)
+        job.said.clear()        # it wasn't taken: no echo comes back for it
         return None
     job.add({"type": "log", "src": "node", "label": name,
              "text": f"{name} was already in a turn of its own in this chat: {how}. Its turn follows here."})
@@ -1064,7 +1113,7 @@ def adopt(sid: str, node: str, rsid: str, rjob: str) -> bool:
             return False
         _followed[rjob] = time.time()
     try:
-        prompt, sent_by, sent_why, model = _their_turn(node, rsid, rjob)
+        prompt, sent_by, sent_why, model, said_at = _their_turn(node, rsid, rjob)
         have = store.turn_session(rjob)
         if have and have != sid:
             raise RuntimeError("that turn id belongs to another chat here")
@@ -1074,7 +1123,7 @@ def adopt(sid: str, node: str, rsid: str, rjob: str) -> bool:
             store.set_turn_running(rjob)
         else:
             store.start_turn(sid, rjob, prompt, [], model=model, runtime=f"node:{node}",
-                             sent_by=sent_by, sent_why=sent_why)
+                             sent_by=sent_by, sent_why=sent_why, said_at=said_at)
         job = _job_class()(rjob, s["chat_id"], sid, node=node)
         job.runtime = f"node:{node}"
         job.model = model
@@ -1083,6 +1132,11 @@ def adopt(sid: str, node: str, rsid: str, rjob: str) -> bool:
         job.adopted = True
         runner._register(job)
         node_mirror.link(sid, rjob)
+        from bridge import butler
+        from bridge import check_waits
+        butler.turn_began(sid, prompt, sent_by)
+        if check_waits.stops(sid, node, prompt, sent_by):
+            job.interrupt()
     except Exception as e:  # noqa: BLE001
         print(f"[node_run] adopt {rjob[:8]} in {sid[:8]}: {e!r}", file=sys.stderr)
         state.release_run(sid)
@@ -1093,18 +1147,47 @@ def adopt(sid: str, node: str, rsid: str, rjob: str) -> bool:
     return True
 
 
+def take_checks_turn(sid: str, node: str) -> bool:
+    """The turn a verdict started there (bridge/check_waits.py), when it was over before this
+    machine looked: adopt() only follows a turn that still runs, and its Butler here waits for
+    what it said. Copied once, by the node's turn id. False when there's none to copy."""
+    s = store.get_session(sid)
+    rsid = meta(s)["remote"].get(node) if s else None
+    if not rsid:
+        return False
+    d = node_client.api(node, "GET", f"/local/sessions/{rsid}", query="tail=1", timeout=10) or {}
+    t = next(iter(reversed(d.get("turns") or [])), None)
+    if (not t or t.get("status") == "running" or not str(t.get("sent_by") or "").startswith("mystical:checks-")
+            or store.turn_session(t["id"])):
+        return False
+    store.start_turn(sid, t["id"], t.get("prompt") or "", [], model=t.get("model"), runtime=f"node:{node}",
+                     sent_by=t["sent_by"], sent_why=t.get("sent_why"), said_at=sender.here(t.get("said_at"), d.get("now")))
+    for ev in d.get("events") or []:
+        if ev.get("turn_id") == t["id"]:
+            clean = {k: v for k, v in ev.items() if k not in ("seq", "turn_id", "at", "said_at")}
+            if at := sender.here(ev.get("said_at"), d.get("now")):
+                clean["said_at"] = at           # that machine's clock, as _mirror reads it
+            store.append_event(sid, t["id"], clean)
+    store.finish_turn(t["id"], t.get("status") or "done", t.get("cost"), t.get("elapsed"))
+    return True
+
+
 def _their_turn(node: str, rsid: str, rjob: str) -> tuple:
-    """(prompt, sent_by, sent_why, model) of a turn the node runs, as its chat there says."""
+    """(prompt, sent_by, sent_why, model, said_at) of a turn the node runs, as its chat there says."""
     name = (node_trust.remote(node) or {}).get("name") or node[:8]
     try:
         d = node_client.api(node, "GET", f"/local/sessions/{rsid}", query="tail=3", timeout=15)
         t = next((t for t in (d or {}).get("turns") or [] if t.get("id") == rjob), None)
         if t:
-            return (t.get("prompt") or f"(a turn {name} started)", t.get("sent_by") or f"node:{name}",
-                    t.get("sent_why") or f"started on {name}", t.get("model"))
+            by = t.get("sent_by")
+            if sender.person(by) and (node_trust.peer(node) or {}).get("kind") != "mine":
+                by = None       # a person, but on somebody else's machine: not you
+            return (t.get("prompt") or f"(a turn {name} started)", by or f"node:{name}",
+                    t.get("sent_why") or f"started on {name}", t.get("model"),
+                    sender.here(t.get("said_at"), d.get("now")))
     except node_client.NodeError:
         pass
-    return f"(a turn {name} started)", f"node:{name}", f"started on {name}", None
+    return f"(a turn {name} started)", f"node:{name}", f"started on {name}", None, None
 
 
 def _resume(job, cursor: int) -> None:
@@ -1132,10 +1215,21 @@ def _new_remote_session(job, sid: str, project: str) -> str:
         body["cwd"] = cwd
     if (store.get_session(sid) or {}).get("butler"):
         body["butler"] = True   # a Butler chat (bridge/butler.py): its session there is the one that runs
-    r = node_client.api(job.node, "POST", "/local/sessions", body)
-    rsid = ((r.get("session") or {}).get("id")) or None
+    name = (node_trust.remote(job.node) or {}).get("name") or job.node[:8]
+    try:
+        r = node_client.api(job.node, "POST", "/local/sessions", body)
+    except node_client.NodeError as e:
+        if e.status != 404:
+            raise
+        raise node_client.NodeError(f"{name} has no folder for it: {body.get('cwd') or project} isn't there, or Mystical "
+                                    "may not use it there", 404) from e
+    s = r.get("session") or {}
+    rsid = s.get("id") or None
     if not rsid:
         raise node_client.NodeError("the node didn't make a session for this chat")
+    if body.get("cwd") and s.get("cwd") != body["cwd"]:
+        # An older node takes a folder it can't use as "none given" and picks one itself.
+        raise node_client.NodeError(f"{name} opened {s.get('cwd') or 'another folder'} instead of {body['cwd']}, so nothing ran")
     remember_remote(sid, job.node, rsid)
     job.remote_sid = rsid
     return rsid
@@ -1143,8 +1237,11 @@ def _new_remote_session(job, sid: str, project: str) -> str:
 
 def _follow(job, cursor: int = 0) -> None:
     _note_followed(job.remote_job)   # adopt() never follows it a second time
+    from bridge import butler_locks_node
+    butler_locks_node.follow(job)
     down_since = None
     seen_pending: "set[str]" = set()
+    told: "set[str]" = set()         # cards whose event came by here, so with its command
     blank = 0
     while True:
         try:
@@ -1166,9 +1263,11 @@ def _follow(job, cursor: int = 0) -> None:
                 # than after NODE_GRACE. The node's turn may still finish there; the
                 # next turn there resumes its session.
                 job.status = "done"
+                job.lost = True      # its work there may go on (butler_locks.turn_over says so)
                 return
             down_since = down_since or time.time()
             if time.time() - down_since > NODE_GRACE:
+                job.lost = True
                 if job.waiting or job.lingering:
                     return  # it had answered: done, whatever its wait came to there
                 raise node_client.NodeError(f"no answer for {NODE_GRACE // 60} minutes")
@@ -1177,10 +1276,18 @@ def _follow(job, cursor: int = 0) -> None:
         if job.stop_asked and not job.stop_sent:
             job.send_stop()  # the first try didn't reach it
         events = snap.get("events") or []
+        fresh = []
         for ev in events:
-            out = _mirror(job, ev)
+            out = _mirror(job, askcmd.backfill(ev, snap.get("pending") or []) if isinstance(ev, dict) else ev, snap.get("now"))
             if out is None:
                 continue
+            if out.get("type") == "permission":
+                told.add(out.get("request_id"))
+                # Claimed as its event comes by, so a card met again after a restart isn't paid for twice.
+                card = next((p for p in snap.get("pending") or [] if isinstance(p, dict)
+                             and p.get("request_id") == out.get("request_id")), None)
+                if card and card.get("request_id") not in job.resolved:
+                    fresh.append(cmdexplain.claim(job, cmdexplain.strip(askcmd.told(card))))
             if out.get("type") == "text" and out.get("text"):
                 job.texts.append(out["text"])
             job.add(out)
@@ -1188,16 +1295,21 @@ def _follow(job, cursor: int = 0) -> None:
         if cursor != was:
             _keep(job, cursor)
         pend = [
-            p
+            cmdexplain.mark(job, cmdexplain.strip(askcmd.told(p)))
             for p in (snap.get("pending") or [])
             if isinstance(p, dict) and p.get("request_id") not in job.resolved
         ]
         with job._lock:
             job.pending = pend
+        for p in fresh:
+            cmdexplain.start(job, p)
         for p in pend:
             rid = p.get("request_id")
             if rid and rid not in seen_pending:
                 seen_pending.add(rid)
+                if p.get("kind") == "permission" and rid not in told:
+                    # Its event was stored before this follow (a restart, a copied chat).
+                    store.amend_card(job.store_session_id, job.id, rid, lambda ev, p=p: askcmd.backfill(ev, [p]))
                 _awaiting(job, p)
         if job.boot != snap.get("boot"):
             job.boot = snap.get("boot")

@@ -34,7 +34,7 @@ import threading
 import time
 import uuid
 
-from bridge import (agent_caps, channel, config, experimental, gateway_tools, goals, mcp_client, mcp_share,
+from bridge import (acp, agent_caps, askcmd, channel, config, experimental, gateway_tools, goals, mcp_client, mcp_share,
                     profiles, providers, store, tool_policy, worklist)
 
 _tokens: dict = {}        # token -> {session_id}
@@ -106,7 +106,9 @@ def _git_ask(s: dict, ask: dict) -> dict:
     have its turn end under the card, so it is refused instead."""
     from bridge import runner
     job = runner.live_job(s["id"])
-    cmd = str(ask.get("command") or "")[:2000]
+    hide = getattr(getattr(job, "turn", None), "hide", ())   # the turn's protected values, as its own cards mask them
+    said = str(ask.get("command") or "")
+    cmd = acp._mask(said, hide)   # noqa: SLF001
     if job is None or not agent_caps.caps(_agent_of(s))["block"]:
         return {"block": f"Mystical refused this: {ask.get('reason') or 'it needs your OK'} No turn here "
                          "can show the card, so leave the change in the working tree and say it's ready."}
@@ -114,7 +116,9 @@ def _git_ask(s: dict, ask: dict) -> dict:
     def on_answer(allow: bool, scope: str, note: str) -> str:
         return "allow" if allow else ("The user declined this. Don't retry it or route around it; leave the "
                                       "change in the working tree." + (f" They added: {note}" if note else ""))
-    card = {"tool_name": "Bash", "summary": cmd[:200], "detail": str(ask.get("reason") or "")}
+    card = {"tool_name": "Bash", "summary": cmd[:200],
+            **askcmd.fields(cmd, cmd[:200], complete=bool(cmd), masked=cmd != said,
+                            cwd=acp._mask(str(ask.get("cwd") or ""), hide), reason=str(ask.get("reason") or ""))}   # noqa: SLF001
     got = _show_card(job, s, {"kind": "permission", **card, "input": {"command": cmd}},
                      {"type": "permission", **card}, on_answer, str(ask.get("reason") or cmd)[:300], tappable=True)
     text = ((got.get("content") or [{}])[0].get("text") or "")
@@ -161,15 +165,19 @@ DELEGATE = _t(
     ["tasks"])
 SPAWN_NODE = _t(
     "spawn_on_node",
-    "Start helpers on another of the user's machines (a paired node), with that machine's logins, in its copy of "
-    "the project. Use it for work that has to happen there (a device plugged into it, its toolchain), or to spread "
+    "Start helpers on another of the user's machines (a paired node), with that machine's logins, in one folder "
+    "there. When the work is in another project than this chat's own, set `project`: Mystical doesn't read paths out of "
+    "a brief. Use it for work that has to happen there (a device plugged into it, its toolchain), or to spread "
     "work out when this machine is short of RAM or CPU: list_agents shows each machine's load. They run as "
     "delegate's helpers do and show under this chat; each one's final reply comes back to you as a message, so end "
     "your turn afterwards. A writer gets its own copy of the code there; review_helper_changes and "
-    "merge_helper_changes bring its changes here. The user approves every call with a card.",
+    "merge_helper_changes bring its changes here, when it is this chat's project. The user approves every call with a "
+    "card that shows the machine and the full folder.",
     {"node": {"type": "string", "description": "The machine's name, as list_agents shows it."},
-     "project": {"type": "string", "description": "The project's path on that machine, if it isn't the same "
-                 "path as here. Leave out normally."},
+     "project": {"type": "string", "description": "The folder on that machine that all of this call's tasks work in: its "
+                 "full path there, or its path under that machine's projects folder. It must exist there; it doesn't have "
+                 "to exist here or match this chat's folder. Set it whenever the work isn't in this chat's own project. "
+                 "Left out, this chat's own project is used. For two folders, make two calls."},
      "tasks": {"type": "array", "description": "One entry per helper.", "items": {
          "type": "object", "required": ["brief"], "properties": {
              "brief": {"type": "string", "description": "Everything it needs: the goal, the files, what to "
@@ -313,7 +321,8 @@ BUTLER_START = _t("butler_start", "Start work, one task per separate piece: each
                       "node": {"type": "string", "description": "A paired machine's name, to run it there. Leave out for this machine."},
                       "flow": BUTLER_START_FLOW,
                       "recommendation": {"type": "string", "description": "Only when the user told you in words to do an open "
-                                         "recommendation: its id. It becomes this task, so its card can't start it twice."},
+                                         "recommendation: its id. It becomes this task, so its card can't start it twice. "
+                                         "A note the user left on it is added to your brief by itself."},
                       "source": {"type": "string", "description": "With recommendation: the `source` of the human message from "
                                  "butler_recall that says so."},
                       "after": {"type": "string", "description": "A task that must be done first: the number of an earlier task in this call "
@@ -339,10 +348,13 @@ BUTLER_INSPECT = _t("butler_inspect", "Read a task's brief, later instructions, 
 BUTLER_RECALL = _t("butler_recall", "Search this board's human messages, Retro answers, decisions and outstanding commitments. "
                   "Check later changes and scope before reusing a decision. A stored preference never grants permission.",
                   {"query": {"type": "string", "description": "Literal words, or omit for recent entries."}, "task": _TASK})
+_OWED = {"consequence": {"type": "string", "description": "What waiting costs, in one line."},
+         "follow_up": {"type": "string", "description": "The follow_up id from butler_briefing or butler_recall this repeats: the same step, not a similar one."}}
 BUTLER_REMEMBER = _t("butler_remember", "Record an explicit decision or follow-up by exact user quote from butler_recall. "
-                    "An assignment is not a user commitment. Keep task-specific choices local. Use replaces to close or revise a record.",
+                    "An assignment is not a user commitment. Keep task-specific choices local. Use replaces to close or revise a record, a handoff or a saved follow-up.",
                     {"source": {"type": "string"}, "quote": {"type": "string"}, "topic": {"type": "string"},
                      "task": _TASK, "replaces": {"type": "string"},
+                     **_OWED,
                      "kind": {"type": "string", "enum": ["decision", "commitment", "acknowledged", "completed",
                                                           "declined", "deferred", "superseded"]}},
                     ["topic", "kind", "source", "quote"])
@@ -372,15 +384,44 @@ BUTLER_REOPEN = _t("butler_reopen", "Restore an archived task by #number without
 BUTLER_BRIEFING = _t("butler_briefing", "Short orientation after compaction. Read current choices, commitments, agent "
                      "findings, unfinished work and report references. Check sources before acting.",
                      {"task": _TASK, "page": {"type": "integer", "description": "Use next_page for older entries."}})
-BUTLER_CHECKPOINT = _t("butler_checkpoint", "Pin a finding or agent promise by exact quote from butler_history or "
+BUTLER_CHECKPOINT = _t("butler_checkpoint", "Pin a finding, an agent promise, or a handoff (a step finished work leaves to the user) by exact quote from butler_history or "
                        "butler_changes. Use later evidence and replaces to resolve. For user decisions use butler_remember.",
-                       {"source": {"type": "string"}, "quote": {"type": "string"}, "replaces": {"type": "string"},
-                        "kind": {"type": "string", "enum": ["finding", "promise", "resolved"]}}, ["source", "kind", "quote"])
+                       {"source": {"type": "string"}, "quote": {"type": "string"}, "replaces": {"type": "string"}, **_OWED,
+                        "topic": {"type": "string", "description": "For handoff, the step the user takes."},
+                        "kind": {"type": "string", "enum": ["finding", "promise", "handoff", "resolved"]}}, ["source", "kind", "quote"])
 BUTLER_HEALTH = _t("butler_health", "Board capacity, observed compactions, last briefing, open promises, retries and "
                    "possible duplicate work. Verify before acting.")
+BUTLER_LOCKS = _t("butler_locks", "Limit how many of your tasks do one kind of thing at the same time, by name: `tests` at 2, "
+                  "`api:example.com` at 3. Nothing is limited until you set it. Use it when the user asks, or yourself when "
+                  "tasks would overload this machine or a service. A limit holds for all your tasks, now and later, on every "
+                  "machine, and can change any time: lowering it lets those busy finish, raising or removing it lets the "
+                  "next ones in. Agents ask for a slot themselves, so a name is an agreement, not a block on the network "
+                  "or a rate limit. `list` shows who uses and who waits, and where it can't be enforced.",
+                  {"action": {"type": "string", "enum": ["list", "set", "unlimited", "remove"], "description": "set creates or "
+                              "resizes. unlimited lifts the limit and keeps the name. remove forgets it."},
+                   "name": {"type": "string", "description": "What is limited, short and exact: tests, build, api:example.com."},
+                   "limit": {"type": "integer", "minimum": 1, "description": "set: how many at the same time."},
+                   "note": {"type": "string", "description": "What counts as this operation, for the agents: \"any call to "
+                            "example.com's API\"."}}, ["action"])
+# A Butler's tasks only (butler_locks.may_use). Loaded up front: a limit can come mid-task, and an agent told
+# to acquire first must not have to search for the tool.
+USE_LOCK = _t("use_lock", "Your Butler can limit how many agents do one thing at the same time (`tests`, `api:example.com`). Before "
+              "an operation a lock names: acquire, and run it only once the answer says you hold it. Then release at "
+              "once, also when it failed. If it's full you keep your place in line: end your turn and you're woken when "
+              "it's your turn, never loop. A slot is yours for this turn only and goes back when the turn ends, so "
+              "keep the operation inside it. Calling twice is safe. Work no lock names needs none.",
+              {"action": {"type": "string", "enum": ["list", "acquire", "release", "cancel"], "description": "list: the limits "
+                          "now, and what you hold. cancel: leave the line."},
+               "name": {"type": "string", "description": "The lock, as list shows it."},
+               "what": {"type": "string", "description": "acquire: what you'll run, in a few words. The user sees it."},
+               "key": {"type": "string", "description": "Only to run several of these side by side yourself: a name for each, "
+                       "one slot each. Release with the same key."},
+               "wait_seconds": {"type": "number", "description": "acquire: how long this call may wait, 0 to 40. Default 40."}},
+              ["action"])
+USE_LOCK["_meta"] = {"anthropic/alwaysLoad": True}
 BUTLER_TOOLS = [BUTLER_CHANGES, BUTLER_HISTORY, BUTLER_SEARCH, BUTLER_REOPEN, BUTLER_BRIEFING, BUTLER_CHECKPOINT,
                 BUTLER_HEALTH, BUTLER_START, BUTLER_RECOMMEND, BUTLER_TELL, BUTLER_STATUS, BUTLER_INSPECT, BUTLER_RECALL, BUTLER_REMEMBER,
-                BUTLER_TASK, BUTLER_ANSWER, BUTLER_RETRO_RESULT]
+                BUTLER_TASK, BUTLER_ANSWER, BUTLER_LOCKS, BUTLER_RETRO_RESULT]
 FIND = _t("find_tools", "Find more tools: Mystical's rarer ones (reports, chat search, waiting, pinging the user, "
           "secrets) and MCP servers shared with you. Empty query lists servers.",
           {"query": {"type": "string"}, "server": {"type": "string"}})
@@ -430,6 +471,9 @@ def tools_for(s: dict) -> list:
             out += BUTLER_TOOLS          # bridge/butler.py: a chat that manages the others
         elif caps["system_prompt"] and butler.refusal(s) is None:
             out += [BECOME_BUTLER]
+    from bridge import butler_locks
+    if butler_locks.may_use(s):            # a Butler's task, or a helper of one
+        out += [USE_LOCK]
     if caps["bg_tasks"]:                   # Claude: the only runtime with background tasks to wait on
         out += [BG_WAIT]
     if not caps["native_ask"]:             # an agent: what Claude has natively
@@ -525,7 +569,8 @@ def _scope(answers: "list | None") -> str:
 
 
 def answer_card(job, entry: dict, answers: "list | None", behavior: str = "allow",
-                message: "str | None" = None, images: "list | None" = None) -> None:
+                message: "str | None" = None, images: "list | None" = None,
+                sent_by: "str | None" = None) -> None:
     """A click on a gateway card (Job.respond, AcpJob.respond). `images`: files pasted
     with a question's answer or a Deny's note, named to the agent the way Claude's are."""
     from bridge import runner
@@ -535,7 +580,8 @@ def answer_card(job, entry: dict, answers: "list | None", behavior: str = "allow
     scope = _scope(answers) if perm and allow else ""
     shots = {"images": list(images)} if images and (not perm or not allow) else {}
     if entry.get("kind") == "question":
-        job.add({"type": "question_answered", "request_id": rid, "answers": answers or [], **shots})
+        job.add({"type": "question_answered", "request_id": rid, "answers": answers or [], **shots,
+                 **({"sent_by": sent_by} if sent_by else {})})
         runner._forward_to_task(getattr(job, "store_session_id", None), answers, entry.get("questions"))
     elif perm:
         job.add({"type": "permission_resolved", "request_id": rid, "behavior": "allow" if allow else "deny",
@@ -685,6 +731,12 @@ def _call(s: dict, name: str, a: dict) -> dict:
             return _text(chatplan.tool(s, a, job))
         except chatplan.Refused as e:
             return _text(str(e), error=True)
+    if name == "use_lock":
+        from bridge import butler_locks, butler_locks_node
+        try:
+            return _text(butler_locks_node.tool(s, a) if butler_locks_node.hub_of(s["id"]) else butler_locks.tool(s, a))
+        except (butler_locks.Refused, butler_locks.Unreachable) as e:
+            return _text(str(e), error=True)
     if name == "become_butler" or name.startswith("butler_"):
         from bridge import butler
         try:
@@ -745,18 +797,18 @@ def _delegate(s: dict, job, a: dict) -> dict:
     return _text(_started(s, plan))
 
 
-NODE_SCOPES = ("chat",)   # this call, or this machine in this chat: never a project or everywhere
+NODE_SCOPES = ("chat",)   # this call, or this folder on this machine in this chat: never a project or everywhere
 
 
 def _spawn_on_node(s: dict, job, a: dict) -> dict:
     """Helpers on another machine (bridge/node_helpers.py). Always a card, unless the user
-    allowed this machine in this chat: the chat's helper setting and their last message
+    allowed this folder on this machine in this chat: the chat's helper setting and their last message
     don't count here, and no wider allow exists."""
     from bridge import node_helpers
     plan, why = node_helpers.plan(s, a)
     if why:
         return _text(why, error=True)
-    if node_helpers.approved(s, plan["node"]):
+    if node_helpers.approved(s, plan):
         return _text(_started_there(s, plan))
     if job is None:
         return _text("No turn is running to ask from.", error=True)
@@ -764,19 +816,26 @@ def _spawn_on_node(s: dict, job, a: dict) -> dict:
     def on_answer(allow: bool, scope: str, note: str) -> str:
         if not allow:
             return f"The user said not now to {plan['name']}. Carry on here." + (f" They added: {note}" if note else "")
-        if scope == "chat":
-            node_helpers.approve(s, plan["node"])
         fresh, again = node_helpers.plan(store.get_session(s["id"]), a)
-        return again or _started_there(s, fresh)
+        again = again or node_helpers.drifted(plan, fresh)
+        if again:
+            return again
+        if scope == "chat":
+            node_helpers.approve(s, plan)
+        return _started_there(s, plan)
     summary, detail = node_helpers.card_text(plan)
-    card = {"tool_name": "spawn_on_node", "summary": summary, "detail": detail, "scopes": list(NODE_SCOPES)}
-    return _show_card(job, s, {"kind": "permission", **card}, {"type": "permission", **card},
-                      on_answer, summary, tappable=True)
+    card = {"tool_name": "spawn_on_node", "summary": summary, "detail": detail,
+            "target": node_helpers.target(plan), "scopes": list(NODE_SCOPES)}
+    # `input` is what a Butler's catch-up copies of a card (bridge/retro.py).
+    return _show_card(job, s, {"kind": "permission", **card, "input": {"machine": plan["name"], "folder": plan["path"]}},
+                      {"type": "permission", **card}, on_answer, f"{summary}, in {plan['path']}", tappable=True)
 
 
 def _started_there(s: dict, plan: dict) -> str:
     from bridge import node_helpers
     lines = node_helpers.start(store.get_session(s["id"]), plan)
+    if not any(" started on " in ln for ln in lines):
+        return "\n".join(lines)      # nothing is coming to wake it
     return "\n".join(lines) + "\nEnd your turn: each result arrives as a message and wakes you."
 
 

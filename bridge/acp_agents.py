@@ -244,7 +244,8 @@ def remove_account(acct_id: str) -> None:
 
 # --- environment --------------------------------------------------------------
 
-def env_for(p: dict, acct_id) -> dict:
+def env_for(p: dict, acct_id, make_home=True) -> dict:
+    """make_home=False: an account's folder is named, not made (cmdexplain writes nothing here)."""
     env = {k: v for k, v in os.environ.items()
            if k in _ALLOW or k.startswith(_ALLOW_PREFIX)}
     exe = _resolve(p["cmd"][0])
@@ -258,7 +259,7 @@ def env_for(p: dict, acct_id) -> dict:
         # A key account gets its own home too: `authenticate` writes the key
         # login (and Gemini its settings) there, never over ~/.codex or ~/.gemini.
         if p["home_env"] and a["kind"] in ("key", "home"):
-            env[p["home_env"]] = _ensure_home(a["id"])
+            env[p["home_env"]] = _ensure_home(a["id"]) if make_home else home_dir(a["id"])
     return env
 
 
@@ -282,8 +283,9 @@ def is_claude_model(value) -> bool:
     return any(t in _CLAUDE_TOKENS for t in toks)
 
 
-def run_problem(p: "dict | None", acct_id, chat_id, model) -> "str | None":
-    """Why this agent turn may not start, or None."""
+def run_problem(p: "dict | None", acct_id, chat_id, model, launch=True) -> "str | None":
+    """Why this agent turn may not start, or None. Codex's version is asked of the CLI itself;
+    launch=False starts nothing, and leaves that check to the caller (cmdexplain, in its sandbox)."""
     if p is None:
         return "That agent is no longer offered."
     if chat_id != config.DASH_CHAT_ID:
@@ -296,7 +298,7 @@ def run_problem(p: "dict | None", acct_id, chat_id, model) -> "str | None":
         return f"{p['label']} needs an API key account. {login_hint(p, acct_id)}"
     if not _resolve(p["cmd"][0]):
         return f"{p['label']} isn't installed here. Install: {p['install']}"
-    if p["id"] == "codex":      # the installed CLI runs, unpinned: it must speak what we read
+    if p["id"] == "codex" and launch:      # the installed CLI runs, unpinned: it must speak what we read
         from bridge import codex_app
         return codex_app.version_problem(_resolve(p["cmd"][0]))
     return None

@@ -13,7 +13,7 @@ import tempfile
 import time
 from contextlib import closing
 
-from bridge import butler, council, native, profiles, runner, store, team
+from bridge import butler, butler_memory, council, native, profiles, runner, sender as senders, store, team
 
 # One argument on Linux must fit in 128 KiB, including the rubric. Measure JSON in bytes.
 WINDOW = 80_000
@@ -128,6 +128,12 @@ def _event(ev):
     return kind, _json({k: ev[k] for k in ("request_id", *fields[kind]) if k in ev})
 
 
+def _role(sent_by, text, checks):
+    """Whose words these are to the reviewer. What can't be told apart is context: evidence of
+    what happened, never of what the human wants. Comments sent from the browser are the human's."""
+    return "human" if sent_by == "browser" or senders.who(sent_by, text, checks) == senders.OWNER else "context"
+
+
 def _history(b, since, until):
     """One indexed scan per linked session. A turn can straddle the scope boundary."""
     rows = []
@@ -145,18 +151,19 @@ def _history(b, since, until):
                 rows.append((task["updated"], ref, "status", task["note"]))
             if not sid:
                 continue
+            checks = senders.checks_of(c, sid)
             turns = {t["id"]: t for t in c.execute(
-                "SELECT id, prompt, started, sent_by FROM turns WHERE session_id=? AND started<=? ORDER BY seq",
+                "SELECT id, prompt, started, sent_by, said_at FROM turns WHERE session_id=? AND started<=? ORDER BY seq",
                 (sid, until))}
             for tid, t in turns.items():
                 sender = t["sent_by"] or ""
                 if t["started"] < since or sender in ("mystical:retro", butler.FOLLOW_SENT_BY):
                     continue
-                role = "context" if sender.startswith("mystical:") else "human"
+                role = _role(sender, t["prompt"], checks)
                 if t["prompt"].startswith("↺ Retro #"):
                     role = "submission"  # the bridge's envelope lists skipped items too
                 text = t["prompt"].removesuffix(butler.CHILD_NOTE) if sender == butler.SENT_BY else t["prompt"]
-                rows.append((t["started"], dict(ref, turn=tid, turn_session=sid), role, text))
+                rows.append((t["said_at"] or t["started"], dict(ref, turn=tid, turn_session=sid), role, text))
             last_text, questions = {}, {}
             for e in c.execute(
                     "SELECT turn_id, payload, ts FROM events WHERE session_id=? AND ts BETWEEN ? AND ? "
@@ -180,7 +187,11 @@ def _history(b, since, until):
                         questions[key] = len(rows)
                     elif role == "question_answered":
                         questions.pop(key, None)
-                rows.append((e["ts"], dict(ref, turn=tid, turn_session=sid), role, text))
+                if role == "human":
+                    role, text = _role(ev.get("sent_by"), text, checks), senders.words(text)
+                elif role == "question_answered" and ev.get("sent_by"):
+                    role = "context"        # an automatic message closed the card: not your choice
+                rows.append((ev.get("said_at") or e["ts"], dict(ref, turn=tid, turn_session=sid), role, text))
             if questions:
                 # A closed job can leave a real decision behind. A live one already has
                 # its own card. Never copy a request id into the generated item's ref.
@@ -334,11 +345,11 @@ def review(b, r, pending, blocked, cancel, progress, limit):
     # A promise can outlive a submitted review. Keep it until a later result closes
     # it, even when it predates the selected window. Do not revive retired records.
     with closing(store._connect()) as c:
-        memory = list(c.execute(
-            "SELECT m.*,t.session_id AS original FROM butler_memory m JOIN turns t ON t.id="
-            "substr(m.source,1,instr(m.source||':',':')-1) WHERE m.butler=? AND m.at<=? "
-            "AND NOT EXISTS (SELECT 1 FROM butler_memory n WHERE n.butler=m.butler "
-            "AND n.replaces_id=m.id AND n.at<=?)", (b["id"], r["created"], r["created"])))
+        memory = [m for m in butler_memory.ledger(c, b["id"]) if m["at"] <= r["created"]]
+        retired = {m["replaces_id"] for m in memory}
+        chats = {m["source"]: c.execute("SELECT session_id FROM turns WHERE id=?", (m["source"].split(":")[0],)).fetchone()
+                 for m in memory}
+    memory = [dict(m, original=chats[m["source"]][0]) for m in memory if m["id"] not in retired and chats[m["source"]]]
     evidence = []
     for m in memory:
         source = m["source"].split(":")[0]

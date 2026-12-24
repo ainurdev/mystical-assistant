@@ -1079,13 +1079,17 @@ class Handler(BaseHTTPRequestHandler):
                 run_job_id=run_job_id, sent_by="miniapp")
             from bridge import butler
             butler.user_spoke(sid, prompt)
-        elif op in ("pause", "resume", "clear_done"):
+        elif op in ("pause", "resume", "clear_done", "clear_updates"):
             getattr(queue_manager, op)(sid)
+        elif op == "rewrite":
+            return self._json(*queue_manager.edit_request(sid, body))
         elif op in ("remove", "bump", "cancel", "retry"):
             item_id = (body.get("item_id") or "").strip()
             if not item_id:
                 return self._json({"error": "item required"}, 400)
-            getattr(queue_manager, op)(sid, item_id)
+            if getattr(queue_manager, op)(sid, item_id) == "automatic":
+                return self._json({"error": "That's a Butler update: Mystical queued it for the Butler, and it "
+                                            "goes there by itself.", "why": "automatic"}, 409)
         else:
             return self._json({"error": "unknown queue op"}, 404)
         self._json(queue_manager.snapshot(sid))

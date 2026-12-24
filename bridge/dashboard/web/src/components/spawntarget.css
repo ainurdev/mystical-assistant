@@ -1,0 +1,9 @@
+/* Where helpers would start on another machine (SpawnTarget): read before the buttons, never cut. In a short window the tasks scroll first. */
+.spt { flex: 0 1 auto; min-height: 84px; overflow: auto; margin: 9px 0 0; padding: 10px 13px 11px; border-radius: 6px; border: 1px solid color-mix(in oklab, var(--ask, var(--tg-button)) 45%, var(--border)); background: color-mix(in oklab, var(--ask, var(--tg-button)) 6%, transparent); }
+.spt-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.spt-m { display: inline-flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 750; color: var(--txh, var(--tg-text)); overflow-wrap: anywhere; }
+.spt-how { margin-left: auto; font-size: 12px; font-weight: 650; color: var(--txm, var(--tg-hint)); }
+.spt-path { margin: 6px 0 7px; font: 500 14px/1.5 var(--mono); color: var(--txh, var(--tg-text)); overflow-wrap: anywhere; user-select: text; font-variant-ligatures: none; }
+.spt-path b { font-weight: 800; }
+.spt-why { margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--txm, var(--tg-hint)); overflow-wrap: anywhere; }
+.spt-tasks { flex: 0 1000 auto; min-height: 20px; margin: 9px 0 0; max-height: 150px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; color: var(--txm, var(--tg-hint)); }

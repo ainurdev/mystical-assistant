@@ -295,6 +295,15 @@ function RunPage({ barKey }: { barKey: string }) {
     };
   }, [virtualizer, toBottom]);
 
+  // A card waiting on you is followed by its measured height, not by its event: the event
+  // comes while its row is still an estimate, which left Allow and Deny behind the composer.
+  // Only while parked, as above, and never mid-restore.
+  const waiting = activeTurn?.pending.length ?? 0;
+  const listHeight = virtualizer.getTotalSize();
+  useEffect(() => {
+    if (waiting && stick.current && !restoreTo.current) toBottom();
+  }, [waiting, listHeight, toBottom]);
+
   keepPlace.current = () => {
     // Mid-restore the scrolling is ours, not yours — recording it would
     // overwrite the place we're on the way back to.
@@ -527,6 +536,8 @@ function RunPage({ barKey }: { barKey: string }) {
                 )}
                 <RunStream
                   events={turn.events}
+                  session={sessionId}
+                  job={turn.id}
                   live={isActive}
                   turnStarted={turn.started}
                   tokens={turn.tokens ?? null}

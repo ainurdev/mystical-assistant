@@ -225,6 +225,9 @@ def _ask_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
         answer_cb(cb["id"])
         return
     said, ask = tgask.tap(chat_id, parts[1], parts[2])
+    if said is False:   # not one of this card's answers: it still waits, so its buttons stay
+        answer_cb(cb["id"], "Open the session to allow this one.")
+        return
     if said is None:
         answer_cb(cb["id"], "Already answered.")
         edit_markup(chat_id, msg_id, None)
@@ -235,23 +238,66 @@ def _ask_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
 
 
 def _recs_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
-    """Start or Dismiss under a Butler's recommended tasks (bridge/butler_recs.py). Only an allowed user,
-    in the chat the Butler is in; the message is redrawn either way, so an old button says how it stands."""
+    """Start, Dismiss or a note under a Butler's recommended tasks (bridge/butler_recs.py). Only an allowed
+    user, in the chat the Butler is in; the message is redrawn either way, so an old button says how it stands."""
     from bridge import butler_recs, experimental
     parts = data.split(":")
-    s = store.get_session(parts[2]) if len(parts) == 4 else None
-    if (not s or parts[1] not in ("s", "a", "d") or s["chat_id"] != chat_id
+    s = store.get_session(parts[2]) if len(parts) in (4, 5) else None
+    if (not s or parts[1] not in ("s", "a", "d", "n", "b", "c") or s["chat_id"] != chat_id
             or (cb.get("from") or {}).get("id") not in config.ALLOWED_CHAT_IDS):
         answer_cb(cb["id"])
         return
     if not experimental.enabled():
         answer_cb(cb["id"], "Butlers are experimental. Turn them on in the dashboard's Settings.")
         return
+    if parts[1] == "n":      # asked in a message of its own: your reply to it is the note
+        text, keys = butler_recs.ask_note(s, parts[3])
+        answer_cb(cb["id"], "" if text else "It can't take a note any more.")
+        at = cb.get("message") or {}
+        if text:
+            send(chat_id, text, keys, markdown=False, thread=at.get("message_thread_id") if at.get("is_topic_message") else None)
+        return
+    if parts[1] in ("b", "c"):
+        clear = parts[1] == "c" and len(parts) == 5 and parts[4].isdecimal()
+        why = butler_recs.wrote(s, parts[3], "", int(parts[4])) if clear else ""
+        answer_cb(cb["id"], why[:190] or ("Note cleared." if clear else ""))
+        text, keys = butler_recs.phone(s, rid=parts[3], said=why)
+        if text:
+            edit(chat_id, msg_id, text, keys)
+        return
     why = butler_recs.tapped(s, parts[1], parts[3])
     answer_cb(cb["id"], why[:190] or ("Dismissed." if parts[1] == "d" else "On the Butler's board."))
-    text, keys = butler_recs.phone(s, rid=parts[3], note=why)
+    text, keys = butler_recs.phone(s, rid=parts[3], said=why)
     if text:
         edit(chat_id, msg_id, text, keys)
+
+
+def _recs_note(chat_id: int, sender: "int | None", replied: dict, text: str, thread: "int | None") -> bool:
+    """A reply to butler_recs.ask_note's message: the note, never a prompt. False when it isn't one."""
+    from bridge import butler_recs
+    ref = butler_recs.note_ref(replied) if (replied.get("from") or {}).get("is_bot") and not replied.get("via_bot") else None
+    if not ref or sender not in config.ALLOWED_CHAT_IDS:
+        return False
+    if not text:      # a photo or a sticker: its caption isn't a prompt here either, and "" would clear the note
+        send(chat_id, "A note is words only. Reply to that message again with text.", thread=thread)
+        return True
+    # Off the poll thread: the Butler may live on another machine.
+    threading.Thread(target=_recs_note_save, args=(chat_id, ref, text, thread), daemon=True).start()
+    return True
+
+
+def _recs_note_save(chat_id: int, ref: tuple, text: str, thread: "int | None") -> None:
+    from bridge import butler_recs, experimental
+    s = store.get_session(ref[0])
+    if not s or s["chat_id"] != chat_id or not experimental.enabled():
+        send(chat_id, "The note wasn't saved: that Butler isn't available here.", thread=thread)
+        return
+    why = butler_recs.wrote(s, ref[1], text, ref[2])
+    # Not kept: their words stay in the chat, and the note as it is now is there to reply to again.
+    body, keys = (butler_recs.ask_note(s, ref[1], said=f"⚠️ Your reply wasn't saved. {why}") if why
+                  else butler_recs.phone(s, rid=ref[1], said="✓ Note saved. Nothing has started."))
+    send(chat_id, body or (f"⚠️ The note wasn't saved. {why}" if why else "✓ Note saved. Nothing has started."), keys,
+         markdown=False, thread=thread)
 
 
 def _spinoff_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
@@ -320,6 +366,9 @@ def on_message(msg: dict):
             name = "" if made_topic.get("is_name_implicit") else made_topic.get("name") or ""   # "" = the titler's
             made = tgtopics.adopt(chat_id, thread, name, state.project_key(chat_id))
             send(chat_id, f"New session in {made['project']}. Write here to talk to it.", thread=thread)
+        return
+    # A reply to "Note for …" is that recommendation's note (bridge/butler_recs.py), whatever it starts with.
+    if _recs_note(chat_id, (msg.get("from") or {}).get("id"), msg.get("reply_to_message") or {}, text, thread):
         return
     if sent:
         # A file is never a command: its caption is the prompt, or it waits.
@@ -521,6 +570,14 @@ def handle_butler_command(chat_id: int, text: str) -> "tuple[str, str | None]":
             what = (((c.get("questions") or [{}])[0] or {}).get("question") if c.get("kind") == "question"
                     else f"permission: {c.get('summary') or c.get('tool_name')}")
             lines.append(f"    ❓ {what} — in “{r['session_title'] or r['title']}”")
+    from bridge import butler_overlap
+    # Two tasks at least, or there is nothing to compare. A machine from before this answers 404: nothing to say.
+    got, code = butler_overlap.get(b) if len(v["tasks"]) > 1 else ({}, 200)
+    for p in got.get("pairs") or [] if code == 200 else []:
+        x, y = p["tasks"]
+        more = f" +{p['count'] - 3}" if p["count"] > 3 else ""
+        lines.append(f"⚠ #{x['seq']} and #{y['seq']} may overlap: "
+                     + ", ".join(butler_overlap.file_words(f) for f in p["files"][:3]) + more)
     return "\n".join(lines), b["id"]
 
 

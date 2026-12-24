@@ -9,7 +9,7 @@ import heapq
 import json
 from contextlib import closing
 
-from bridge import butler, butler_memory, butler_updates, store, team
+from bridge import butler, butler_memory, butler_updates, sender, store, team
 
 _PUBLIC = "('text','result','report','figure','data','design','diff')"
 _CHANGES = "('text','result','report','figure','data','design','diff','steer','error')"
@@ -44,6 +44,9 @@ def _event(row, limit=600, offset=0):
     body = team.redact(body)[0]
     item = {"source": f"{row['turn_id']}:{row['seq']}", "kind": row["type"], "at": row["ts"],
             "body": body[offset:offset + limit]}
+    if row["type"] == "steer":
+        by = ev.get("sent_by")
+        item["sender"] = by or (None if sender.who(by, ev.get("text")) == sender.OWNER else "automatic or unverified")
     if ev.get("path") and row["type"] == "report":
         item["path"] = short(ev["path"])
     if title:

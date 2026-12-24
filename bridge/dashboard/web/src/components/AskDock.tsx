@@ -3,13 +3,17 @@ import {
   ArrowDown, Ban, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleQuestionMark, ListChecks, Maximize2, MessageCircleQuestion,
   KeyRound, Minimize2, MonitorCog, Plug, SquareTerminal, X,
 } from "lucide-react";
-import { api, SCOPE_WORD, scopeAnswer, type AllowScope, type AnswerSelection, type CardAnswer, type Question } from "../api";
+import { api, scopeAnswer, scopeWord, type AllowScope, type AnswerSelection, type CardAnswer, type Question } from "../api";
 import { descBlocks, descInline, splitAsk, waited, type Docked } from "../lib/askdock";
+import { commandOf, type CommandMeta } from "../lib/shellview";
 import { frameOf, optionKey, parsePreview, previewTexts, sharedShot, staged } from "../lib/qpreview";
 import { clearDraft, readDraft, saveDraft } from "../lib/questionDraft";
 import { hhmm as clock, useClock12 } from "../lib/surfaces";
 import { mcpParts } from "../lib/tools";
 import { SecretForm } from "./EvidenceRows";
+import { SpawnTarget } from "./SpawnTarget";
+import { CommandView, UnclearNote } from "./CommandView";
+import { explainOf } from "./CommandExplain";
 import { ImageLightbox } from "./ImageLightbox";
 import { Markdown } from "./Markdown";
 import { REC, TaskQuestion, TextPreview, isTask, taskLabel, taskVerb } from "./QuestionCard";
@@ -123,8 +127,9 @@ function Rail({ text }: { text: string }) {
   );
 }
 
-export function AskDock({ d, draft, setDraft, files, onRespond, onAnswer, onSteer, bind, stashed }: {
+export function AskDock({ d, session, draft, setDraft, files, onRespond, onAnswer, onSteer, bind, stashed }: {
   d: Docked;
+  session: string | null;
   draft: string;
   setDraft: (text: string) => void;
   /** The box's tray (data URLs): it goes with a question's answer or a Deny, as the text does. */
@@ -158,7 +163,7 @@ export function AskDock({ d, draft, setDraft, files, onRespond, onAnswer, onStee
         : d.kind === "question"
         ? <QuestionDock key={key} d={d} draft={draft} setDraft={setDraft} files={files} onRespond={onRespond} bind={bind} />
         : d.kind === "permission"
-          ? <PermissionDock key={key} d={d} draft={draft} setDraft={setDraft} files={files} onRespond={onRespond} onSteer={onSteer} bind={bind} />
+          ? <PermissionDock key={key} d={d} session={session} draft={draft} setDraft={setDraft} files={files} onRespond={onRespond} onSteer={onSteer} bind={bind} />
           : d.kind === "secret"
             ? <SecretDock key={key} d={d} onRespond={onRespond} bind={bind} />
             : <ProseDock key={key} d={d} onAnswer={onAnswer} bind={bind} />}
@@ -545,8 +550,9 @@ function KvValue({ v }: { v: string }) {
   return <>{v}</>;
 }
 
-function PermissionDock({ d, draft, setDraft, files, onRespond, onSteer, bind }: {
+function PermissionDock({ d, session, draft, setDraft, files, onRespond, onSteer, bind }: {
   d: Extract<Docked, { kind: "permission" }>;
+  session: string | null;
   draft: string;
   setDraft: (text: string) => void;
   files: string[];
@@ -558,7 +564,7 @@ function PermissionDock({ d, draft, setDraft, files, onRespond, onSteer, bind }:
   const [failed, setFailed] = useState(false);
   const mcp = d.tool.startsWith("mcp__") ? mcpParts(d.tool) : null;
   const plan = d.tool === "ExitPlanMode";
-  const bash = d.tool === "Bash";
+  const cmd = d.command;
   // Mystical's own card for a delegate or spawn_on_node call (bridge/gateway.py): what it would start.
   const away = d.tool === "spawn_on_node";
   const helpers = d.tool === "delegate" || away;
@@ -597,7 +603,8 @@ function PermissionDock({ d, draft, setDraft, files, onRespond, onSteer, bind }:
     return true;
   });
 
-  const topic = bash ? "Bash" : plan ? "ready to build" : helpers ? (away ? "helpers on another machine" : "helpers") : mcp ? `${mcp.server} · ${mcp.tool}` : d.tool;
+  const of = { session, job: d.turnId, request: d.requestId };
+  const topic = plan ? "ready to build" : helpers ? (away ? "helpers on another machine" : "helpers") : mcp ? `${mcp.server} · ${mcp.tool}` : d.tool;
   return (
     <>
       <Head icon={plan ? <ListChecks size={13} strokeWidth={2.2} /> : mcp ? <Plug size={13} strokeWidth={2.2} /> : <SquareTerminal size={13} strokeWidth={2.2} />}
@@ -605,10 +612,11 @@ function PermissionDock({ d, draft, setDraft, files, onRespond, onSteer, bind }:
         {d.of > 1 && <span className="ad-more">+{d.of - 1} more after this</span>}
       </Head>
       <div className="ad-b">
-        {bash ? (
+        {cmd ? (
           <>
-            <p className="ad-ask">Run this command?</p>
-            <pre className="ad-cmd"><span className="ad-pr" aria-hidden>$ </span>{d.detail ?? d.summary}</pre>
+            <p className="ad-ask">{cmd.ask ?? "Run this command?"}</p>
+            {d.target && <SpawnTarget t={d.target} />}
+            <CommandView cmd={cmd} of={of} explain={explainOf(cmd, of)} />
           </>
         ) : plan ? (
           <>
@@ -625,12 +633,13 @@ function PermissionDock({ d, draft, setDraft, files, onRespond, onSteer, bind }:
         ) : helpers ? (
           <>
             <p className="ad-ask">{d.summary}?</p>
-            {d.detail && <pre className="ad-cmd">{d.detail}</pre>}
+            {d.target ? <SpawnTarget t={d.target} /> : d.detail && <pre className="ad-cmd">{d.detail}</pre>}
           </>
         ) : (
           <>
             <p className="ad-ask">Allow <b>{d.tool}</b>?</p>
             {d.summary && <pre className="ad-cmd">{d.detail ?? d.summary}</pre>}
+            {d.unclear && <UnclearNote />}
           </>
         )}
         <div className="ad-acts">
@@ -643,9 +652,9 @@ function PermissionDock({ d, draft, setDraft, files, onRespond, onSteer, bind }:
           {(d.scopes ?? []).map((sc) => (
             <button key={sc} type="button" className="ad-btn" disabled={!!sending} onClick={() => void answer("allow", "", sc)}
               title={sc === "turn" ? "Allow this and every later one until this turn ends"
-                : away ? "Allow this machine and stop asking in this chat; other chats and machines still ask" : "Allow this and stop asking in this chat"}>
+                : away ? "Allow this folder on this machine and stop asking in this chat; other folders, machines and chats still ask" : "Allow this and stop asking in this chat"}>
               {sending === sc ? <Spinner className="h-3 w-3 border" /> : <Check size={13} strokeWidth={2.6} aria-hidden />}
-              {SCOPE_WORD[sc]}
+              {scopeWord(sc, d.target)}
             </button>
           ))}
           <button type="button" className="ad-btn" disabled={!!sending} onClick={() => void answer("deny", draft.trim())}>
@@ -869,7 +878,7 @@ function RecordQuestion({ q, given, task }: { q: Question; given?: AnswerSelecti
  *  pictures included; a permission keeps its one line and ▸. */
 export function AskRecord(p:
   | { kind: "question"; pin?: ReactNode; questions: Question[]; answered?: AnswerSelection[]; stale?: boolean; at?: number }
-  | { kind: "permission"; tool: string; summary: string; detail?: string; resolved?: "allow" | "deny"; stale?: boolean; at?: number }) {
+  | { kind: "permission"; request?: string; tool: string; summary: string; detail?: string; cmd?: CommandMeta; unclear?: boolean; resolved?: "allow" | "deny"; stale?: boolean; at?: number }) {
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState<number | null>(null);
   const h12 = useClock12();
@@ -926,6 +935,7 @@ export function AskRecord(p:
   const plan = p.tool === "ExitPlanMode";
   const word = state === "ok" ? (plan ? "Approved" : "Allowed") : state === "no" ? (plan ? "Kept planning" : "Denied") : state === "gone" ? "Never answered" : "Permission";
   const mcp = p.tool.startsWith("mcp__") ? mcpParts(p.tool) : null;
+  const cmd = commandOf({ tool_name: p.tool, request_id: p.request, summary: p.summary, detail: p.detail, cmd: p.cmd });
   return (
     <div className="ask-rec" data-state={state} data-open={open ? "" : undefined}>
       <div className="ask-rec-row">
@@ -939,7 +949,8 @@ export function AskRecord(p:
       {open && (
         <div className="ask-rec-body">
           {plan ? <div className="ad-plan"><Markdown>{p.detail ?? p.summary}</Markdown></div>
-            : <pre className="ad-cmd">{p.detail ?? p.summary}</pre>}
+            : cmd ? <CommandView cmd={cmd} />
+            : <><pre className="ad-cmd">{p.detail ?? p.summary}</pre>{p.unclear && <UnclearNote />}</>}
         </div>
       )}
     </div>

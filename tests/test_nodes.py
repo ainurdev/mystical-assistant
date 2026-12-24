@@ -650,11 +650,15 @@ def test_a_tool_less_turn_never_goes_to_a_node(monkeypatch):
 
 @pytest.fixture
 def fake_dash():
-    """A stand-in dashboard on loopback that says what it was asked."""
+    """A stand-in dashboard on loopback that says what it was asked, or what
+    `seen.reply(method, path, body)` gives: (status, JSON)."""
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    seen = []
+    class Seen(list):
+        reply = None
+
+    seen = Seen()
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -672,8 +676,11 @@ def fake_dash():
                     "body": body.decode(),
                 }
             )
-            out = json.dumps({"ok": True, "path": self.path}).encode()
-            self.send_response(200)
+            status, said = 200, {"ok": True, "path": self.path}
+            if seen.reply:
+                status, said = seen.reply(self.command, self.path, json.loads(body or b"null"))
+            out = json.dumps(said).encode()
+            self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(out)))
             self.end_headers()
@@ -849,14 +856,14 @@ def test_the_level_a_node_gives_us_follows_it_and_a_refusal_stays_offline(monkey
     assert node_client.online("homelab") is False  # not the cached "answered"
 
 
-def _following(monkeypatch, api):
+def _following(monkeypatch, api, node="homelab"):
     monkeypatch.setattr(node_client, "api", api)
     monkeypatch.setattr(node_run, "POLL_FAST", 0.01)
     monkeypatch.setattr(node_run, "POLL_SLOW", 0.01)
     monkeypatch.setattr(runner, "_announce_end", lambda job: None)
     monkeypatch.setattr(runner, "notify_awaiting", lambda *a, **k: None)
-    s = store.create_session(CHAT, "@homelab/org/repo", origin="dashboard")
-    node_run.set_node(s, "homelab")
+    s = store.create_session(CHAT, f"@{node}/org/repo", origin="dashboard")
+    node_run.set_node(s, node)
     return store.get_session(s["id"])
 
 
@@ -1115,6 +1122,7 @@ def test_a_steer_here_goes_to_the_nodes_turn_and_is_stored_once(monkeypatch):
 
     def api(node, method, path, body=None, timeout=15, query=""):
         if path == "/local/run/remotejob1/steer":
+            assert body.pop("said_ago") >= 0       # when it was said (tests/test_said_order.py)
             steered.append(body)
             return {"ok": True}
         snap = fake.api(node, method, path, body, timeout, query)
@@ -1138,12 +1146,12 @@ def test_a_steer_here_goes_to_the_nodes_turn_and_is_stored_once(monkeypatch):
     deadline = time.time() + 5
     while not job.pending and time.time() < deadline:
         time.sleep(0.01)
-    assert runner.steer(s["id"], "go left instead") is True
-    assert steered == [{"text": "go left instead"}]
+    assert runner.steer(s["id"], "go left instead", sent_by="dashboard") is True
+    assert steered == [{"text": "go left instead", "sent_by": "dashboard"}]
     # One the queue sends in for the bridge says nobody typed it (butler.user_spoke).
     from bridge import queue_manager
     assert queue_manager._default_steer(s["id"], "MCP loaded", [], sent_by="mystical:mcp") is True
-    assert steered[1:] == [{"text": "MCP loaded", "auto": True}]
+    assert steered[1:] == [{"text": "MCP loaded", "sent_by": "mystical:mcp", "auto": True}]
     deadline = time.time() + 5
     while not any(e.get("type") == "steer" for e in job.events) and time.time() < deadline:
         time.sleep(0.01)
@@ -1165,7 +1173,7 @@ def test_the_nodes_steer_route_steers_only_its_own_running_job(monkeypatch):
     job.status = "running"
     calls = []
     monkeypatch.setattr(runner, "get_job", lambda jid: job if jid == job.id else None)
-    monkeypatch.setattr(runner, "steer", lambda sid, text, paths=None: (calls.append((sid, text)), True)[1])
+    monkeypatch.setattr(runner, "steer", lambda sid, text, paths=None, sent_by=None, **k: (calls.append((sid, text)), True)[1])
     h = dash.Handler.__new__(dash.Handler)
     box = {}
     h._json = lambda obj, code=200: box.update(obj=obj, code=code)
@@ -1730,6 +1738,197 @@ def test_a_turn_on_a_node_keeps_where_its_follow_is_and_forgets_it_at_its_end(mo
     node["done"] = True
     assert job.exited.wait(5) and job.status == "done"
     assert _wait(lambda: _follow_of(job.id) is None), "forgotten at the turn's end"
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_a_card_on_a_node_shows_its_whole_command_here(monkeypatch, old):
+    """Live and in the history, from a node on this code or on code from before `cmd`."""
+    from bridge import askcmd
+
+    _homelab()
+    text = "cat <<'EOF' > a\n  it's  kept\nEOF\n" + "echo step\n" * 3000 + "git push origin HEAD"
+    base = {"request_id": "r1", "tool_name": "Bash", "summary": text[:120]}
+    entry = {**base, "kind": "permission", "input": {"command": text}}
+    ev = {**base, "type": "permission", "detail": text[:16000]}
+    if not old:
+        entry.update(askcmd.fields(text, text[:120]))
+        ev.update(askcmd.fields(text, text[:120]))
+    node = {"done": False}
+
+    def api(n, method, path, body=None, timeout=15, query=""):
+        if path == "/local/sessions":
+            return {"session": {"id": "remote-sid"}}
+        if path == "/local/run":
+            return {"job_id": "rj", "session_id": "remote-sid"}
+        cursor = int(query.split("=")[1])
+        out = {"events": [ev][cursor:], "next_cursor": 1}
+        return ({**out, "status": "done", "pending": [], "result": "ok"} if node["done"]
+                else {**out, "status": "running", "pending": [entry]})
+
+    s = _following(monkeypatch, api)
+    job = runner.start_streaming_job(CHAT, "go", [], session_id=s["id"], origin="dashboard")
+    assert _wait(lambda: askcmd.find(s["id"], job.id, "r1"))
+    assert askcmd.find(s["id"], job.id, "r1")["text"] == text
+    node["done"] = True
+    assert job.exited.wait(5)
+    runner._drain_journal()
+    kept = next(e for e in store.events_of_turn(s["id"], job.id) if e["type"] == "permission")
+    assert askcmd.record({**kept, "kind": "permission"})["text"] == text
+
+
+@pytest.mark.parametrize("rid, command", [("cx-0", ""), ("gw-0", "g" * 2000)])
+def test_an_older_nodes_partial_command_gets_no_allow_on_telegram(monkeypatch, rid, command):
+    """The whole way: its card, as code before `cmd` made it, mirrored here and pinged."""
+    from bridge import telegram, tgask
+
+    _homelab()
+    entry = {"request_id": rid, "kind": "permission", "tool_name": "Bash", "summary": (command or "wants the network")[:200],
+             "input": {"command": command}, "codex_params": {"command": "KEY=raw-value"}}
+    sent = []
+    monkeypatch.setattr(config, "TOKEN", "t")
+    monkeypatch.setattr(telegram, "send", lambda chat, text, kb=None, **k: sent.append((text, kb)) or {"message_id": 1})
+    node = {"done": False}
+
+    def api(n, method, path, body=None, timeout=15, query=""):
+        if path == "/local/sessions":
+            return {"session": {"id": "remote-sid"}}
+        if path == "/local/run":
+            return {"job_id": "rj", "session_id": "remote-sid"}
+        out = {"events": [], "next_cursor": 0}
+        return ({**out, "status": "done", "pending": [], "result": "ok"} if node["done"]
+                else {**out, "status": "running", "pending": [entry]})
+
+    s = _following(monkeypatch, api)
+    # The rest of notify_awaiting is whether you're at a desk; this is the ping it then sends.
+    monkeypatch.setattr(runner, "notify_awaiting", lambda chat, sid, kind, body, *, job_id, request_id:
+                        tgask.ping(chat, sid, job_id, request_id))
+    job = runner.start_streaming_job(CHAT, "go", [], session_id=s["id"], origin="dashboard")
+    assert _wait(lambda: sent)
+    html, kb = sent[0]
+    labels = [b["text"] for row in kb["inline_keyboard"] for b in row]
+    assert "✕ Deny" in labels and not any("Allow" in t or "Copy" in t for t in labels)
+    assert "only this summary" in html and "raw-value" not in html + str(job.snapshot(0))
+    node["done"] = True
+    assert job.exited.wait(5)
+
+
+_LONG = "set -e\n" + "echo 'a  b'\n" * 60 + "git push --force origin HEAD"
+_OLD_ACP = {   # what 3551ee2c put on an ACP card: its title, 200 characters, the raw input
+    "cmd": ("Run the release", _LONG[:200], {"cmd": _LONG}, _LONG),
+    "argv": ("Remove", "rm a b $x", {"cmd": ["rm", "a b", "$x"]}, "rm 'a b' '$x'"),
+    "none": ("npm test && …", "npm test && …", {}, None),
+    "file": ("Edit a.py", "a.py", {"path": "a.py", "new_string": "x"}, None)}
+
+
+@pytest.mark.parametrize("stored", [False, True])
+@pytest.mark.parametrize("case", list(_OLD_ACP))
+def test_an_older_nodes_acp_card_gives_what_its_input_holds(monkeypatch, case, stored):
+    """Its command from the raw input, whole; a file edit stays one; with neither, no claim.
+    The same when its event was stored here before this follow (`stored`)."""
+    from bridge import askcmd, telegram, tgask
+
+    title, summary, inp, text = _OLD_ACP[case]
+    base = {"request_id": "acp-1", "tool_name": title, "summary": summary}
+    ev = {**base, "type": "permission"}
+    entry = {**base, "kind": "permission", "input": inp, "acp_rpc_id": 1,
+             "options": [{"name": "Always UNMASKED-VALUE"}]}
+    sent, asks, node = [], [], {"done": False}
+
+    def api(n, method, path, body=None, timeout=15, query=""):
+        cursor = int(query.split("=")[1])
+        asks.append(cursor)
+        out = {"events": [ev][cursor:], "next_cursor": 1}
+        return ({**out, "status": "done", "pending": [], "result": "ok"} if node["done"]
+                else {**out, "status": "running", "pending": [entry]})
+
+    tid = f"t-acp-{case}-{stored}"
+    s, t = _cut_turn(monkeypatch, api, tid, int(stored), [ev] if stored else [])
+    monkeypatch.setattr(config, "TOKEN", "t")
+    monkeypatch.setattr(telegram, "send", lambda chat, text, kb=None, **k: sent.append((text, kb)) or {"message_id": 1})
+    monkeypatch.setattr(runner, "notify_awaiting", lambda chat, sid, kind, body, *, job_id, request_id:
+                        tgask.ping(chat, sid, job_id, request_id))
+    assert node_run.reattach(t)
+    job = runner._jobs[tid]
+    assert _wait(lambda: sent)
+    got = askcmd.find(s["id"], tid, "acp-1")
+    html, kb = sent[0]
+    labels = [b["text"] for row in kb["inline_keyboard"] for b in row]
+    assert "✕ Deny" in labels
+    assert ("✓ Allow" in labels) is (case != "none")
+    if text:
+        assert got["text"] == text and got["complete"] and bool(got.get("argv")) is (case == "argv")
+    else:
+        assert got is None, "a title is never a command"
+        assert ("without its full details" in html) is (case == "none")
+    snap = job.snapshot(0)
+    assert "UNMASKED-VALUE" not in json.dumps(snap) + html
+    node["done"] = True
+    assert job.exited.wait(5)
+    runner._drain_journal()
+    kept = [e for e in store.events_of_turn(s["id"], tid) if e["type"] == "permission"]
+    assert len(kept) == 1 and asks[0] == int(stored), "completed in place, never told twice"
+    for card in (snap["pending"][0], kept[0]):
+        assert (card.get("cmd") or {}).get("complete") is (True if text else None)
+        assert card.get("detail", card["summary"]) == (text or summary)
+        assert card.get("unclear") is {"none": True, "file": False}.get(case)
+
+
+@pytest.mark.parametrize("behavior", ["allow", "deny"])
+def test_an_older_kimi_cards_answer_reaches_its_node_once(monkeypatch, node_proc, behavior):
+    """Over the real node port (another process, TLS, signed) to its dashboard: the answer
+    goes out for exactly the card pressed, and a press repeated while it is on its way, or
+    after, sends nothing more. The stand-in dashboard runs nothing."""
+    import threading
+
+    node_client.pair("127.0.0.1", node_proc["port"], node_proc["code"], "lan")
+    node, rj, seen = node_proc["id"], "ab" * 8, node_proc["seen"]
+    title, summary, inp, text = _OLD_ACP["cmd"]
+    card = lambda rid: {"request_id": rid, "tool_name": title, "summary": summary}  # noqa: E731
+    events = [{**card("acp-1"), "type": "permission"}, {**card("acp-2"), "type": "permission"}]
+    waiting = {r: {**card(r), "kind": "permission", "input": inp} for r in ("acp-1", "acp-2")}
+    box = {"done": False}
+
+    def reply(method, path, body):
+        if path.endswith("/respond"):
+            time.sleep(0.4)          # the second press lands while this one is on its way
+            if waiting.pop(body["request_id"], None) is None:
+                return 409, {"error": "no such pending request"}
+            events.append({"type": "permission_resolved", "request_id": body["request_id"], "behavior": body["behavior"]})
+            return 200, {"status": "running"}
+        cursor = int(path.split("cursor=")[1])
+        return 200, {"status": "done" if box["done"] else "running", "events": events[cursor:], "next_cursor": len(events),
+                     "pending": list(waiting.values()), "result": "ok"}
+
+    seen.reply = reply
+    tid = f"t-kimi-{behavior}"
+    s = _following(monkeypatch, node_client.api, node)
+    store.start_turn(s["id"], tid, "go", [], runtime=f"node:{node}")
+    node_run.remember_remote(s["id"], node, "remote-sid")
+    store.set_turn_follow(tid, {"node": node, "job": rj, "cursor": 0})
+    assert node_run.reattach(next(t for t in store.claim_orphaned_turns() if t["turn_id"] == tid))
+    job = runner._jobs[tid]
+    try:
+        assert _wait(lambda: len(job.pending) == 2)
+        from bridge import askcmd
+        assert askcmd.find(s["id"], tid, "acp-1")["text"] == text
+        got = []
+        presses = [threading.Thread(target=lambda: got.append(job.respond("acp-1", behavior=behavior))) for _ in range(2)]
+        for p in presses:
+            p.start()
+        for p in presses:
+            p.join(10)
+        assert sorted(got) == [False, True]
+        assert not job.respond("acp-1", behavior="allow"), "answered: nothing left to answer"
+        sent = [(r["path"], json.loads(r["body"])) for r in seen if r["method"] == "POST" and r["path"].endswith("/respond")]
+        assert sent == [(f"/local/run/{rj}/respond", {"request_id": "acp-1", "behavior": behavior})]
+        assert [p["request_id"] for p in job.pending] == ["acp-2"], "the other card still waits"
+        assert askcmd.find(s["id"], tid, "acp-1") is None and askcmd.find(s["id"], tid, "acp-2")
+    finally:
+        box["done"] = True
+        assert job.exited.wait(10)
+    runner._drain_journal()
+    kept = [e for e in store.events_of_turn(s["id"], tid) if e["type"] == "permission_resolved"]
+    assert [(e["request_id"], e["behavior"]) for e in kept] == [("acp-1", behavior)], "stored once, not again from its echo"
 
 
 def test_this_machine_going_down_leaves_a_node_turn_running_here(monkeypatch):

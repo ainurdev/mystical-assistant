@@ -4,12 +4,15 @@ import { WorkPanel } from "../components/WorkPanel";
 import { DocsPanel } from "../components/DocsPanel";
 import { DesignBoards } from "../components/DesignPane";
 import { useExperimental } from "../lib/multi";
-import { useState } from "react";
+import { Fragment, useId, useState, useSyncExternalStore } from "react";
 import { createRoute, useNavigate } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, RefreshCw, X } from "lucide-react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bot, Check, ChevronRight, Pencil, RefreshCw, X } from "lucide-react";
 import { rootRoute } from "./root";
 import { api, type Issue, type NextUpItem, type QueueSnapshot } from "../lib/api";
+import { inRunOrder, may, noticeLine, noticeText, type QueueRow } from "../lib/queuerow";
+import { allEdits, beginEdit, dirty, onEdits, type EditApi } from "../lib/queueedit";
+import { QueueEditor } from "../components/QueueEditor";
 import { useChat } from "../lib/chat";
 import { Skeleton } from "../components/ui";
 
@@ -89,7 +92,7 @@ function WorkPage() {
         ))}
       </div>
 
-      {tab === "queue" && <QueueTab queues={queues.data?.queues ?? []} loading={queues.isLoading} />}
+      {tab === "queue" && <QueueTab queues={queues.data?.queues ?? []} loading={queues.isLoading} ready={queues.isSuccess} />}
       {tab === "next" && <NextUpTab />}
       {tab === "issues" && <IssuesTab />}
       {tab === "views" && <SavedViews />}
@@ -103,7 +106,7 @@ function WorkPage() {
 
 /* ---------------------------------- QUEUE --------------------------------- */
 
-function QueueTab({ queues, loading }: { queues: QueueSnapshot[]; loading: boolean }) {
+function QueueTab({ queues, loading, ready }: { queues: QueueSnapshot[]; loading: boolean; ready: boolean }) {
   const qc = useQueryClient();
   const { sessionId, sessions, effort } = useChat();
   const [text, setText] = useState("");
@@ -128,8 +131,31 @@ function QueueTab({ queues, loading }: { queues: QueueSnapshot[]; loading: boole
     void refresh();
   }
 
+  // A reply carries its queue as it is now: shown at once, before a poll already on its way.
+  async function show(snap: Partial<QueueSnapshot> | undefined) {
+    await qc.cancelQueries({ queryKey: ["queues"] });
+    if (snap?.items) qc.setQueryData<{ queues: QueueSnapshot[] }>(["queues"], (d) =>
+      d && { queues: d.queues.map((q) => (q.session_id === snap.session_id ? { ...q, ...snap } : q)) });
+    void refresh();
+  }
+  const editApi: EditApi = {
+    edit: (session_id, item_id, words, was) => api.queueOp({ op: "rewrite", session_id, item_id, text: words, was })
+      .then(async (s) => { await show(s); return s; }, async (e: unknown) => { await show((e as { data?: Partial<QueueSnapshot> }).data); throw e; }),
+    rows: async (session_id) => (await api.getQueues()).queues.find((q) => q.session_id === session_id)?.items ?? [],
+  };
+  const edits = useSyncExternalStore(onEdits, allEdits);
+  const editIn = (sid: string) => edits.find(([s]) => s === sid)?.[1];
+  // One whose prompt has left the queue still holds your words: it goes on top. This browser may hold
+  // words from another login's chat, so only once the bridge has shown its chat to be yours. Asked by
+  // chat, since the chat list leaves out archived and old ones.
+  const left = ready ? edits.filter(([sid, e]) => !queues.some((q) => q.session_id === sid && q.items.some((it) => it.id === e.item))) : [];
+  const asked = left.map(([sid]) => sid).filter((sid) => !queues.some((q) => q.session_id === sid));
+  const mine = useQueries({ queries: asked.map((sid) => ({ queryKey: ["queue-edit-chat", sid], queryFn: async () => (await api.getSession(sid, 0, { tail: 1 })).session })) });
+  const chatOf = (sid: string) => queues.find((q) => q.session_id === sid) ?? mine[asked.indexOf(sid)]?.data ?? undefined;
+  const loose = left.filter(([sid]) => chatOf(sid));
+
   async function op(
-    o: "remove" | "bump" | "resume" | "clear_done",
+    o: "remove" | "bump" | "resume" | "clear_updates",
     session_id: string,
     item_id?: string,
   ) {
@@ -143,8 +169,11 @@ function QueueTab({ queues, loading }: { queues: QueueSnapshot[]; loading: boole
 
   // Flat list across chats — the queue is per session, but you think about it as
   // one pile of prompts waiting their turn.
-  const rows = queues.flatMap((q) => q.items.map((it) => ({ q, it })));
+  const rows = queues.flatMap((q) => inRunOrder(q.items).map((it) => ({ q, it })));
   const pending = rows.filter((r) => r.it.status === "queued");
+  // A Butler update has no ✕: a chat's completed ones are cleared together, under that chat's
+  // rows. Never a failed one, a prompt of yours, or another chat's.
+  const completed = (q: QueueSnapshot) => q.items.filter((it) => it.automatic && it.status === "done").length;
 
   return (
     <div className="space-y-2">
@@ -176,30 +205,46 @@ function QueueTab({ queues, loading }: { queues: QueueSnapshot[]; loading: boole
       <div className="px-0.5 text-[10px] tracking-wide text-[var(--muted-2)]">
         QUEUED PROMPTS SEND WHEN THEIR CHAT FREES UP
       </div>
+      {loose.map(([sid, e]) => (
+        <QueueEditor key={e.item} session={sid} edit={e} ready={ready} api={editApi}
+          chat={chatOf(sid)?.title || "CHAT"} />
+      ))}
 
       {loading ? (
         <Skeleton className="h-16 w-full" />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 ? loose.length > 0 ? null : (
         <div className="pt-8 text-center text-sm text-[var(--tg-hint)]">
           Nothing queued. Type above while a run is going.
         </div>
       ) : (
-        rows.map(({ q, it }) => {
+        rows.map(({ q, it }, i) => {
+          const n = rows[i + 1]?.q === q ? 0 : completed(q);     // under the chat's last row
           const done = it.status === "done" || it.status === "failed";
+          const edit = editIn(q.session_id);
           return (
+            <Fragment key={it.id}>
+            {edit?.item === it.id ? (
+              <QueueEditor session={q.session_id} edit={edit} row={it.status === "queued" ? it : undefined} ready={ready} api={editApi}
+                chat={q.title || q.project || "CHAT"} />
+            ) : (
             <div
-              key={it.id}
-              className={`flex items-center gap-2.5 border px-3 py-2.5 ${
+              className={`flex ${it.automatic ? "items-start" : "items-center"} gap-2.5 border px-3 py-2.5 ${
                 done ? "border-border/50 bg-[var(--card)] opacity-60" : "border-border bg-[var(--tg-secondary-bg)]"
               }`}
             >
-              <span className="flex h-4 w-4 shrink-0 items-center justify-center border border-border-bright">
-                {done && <Check size={10} className="text-[var(--brand-soft)]" aria-hidden />}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className={`block text-[13px] leading-snug ${done ? "line-through text-[var(--tg-hint)]" : ""}`}>
-                  {it.text}
+              {it.automatic ? (
+                <Bot size={16} className="mt-px shrink-0 text-[var(--blue)]" aria-hidden />
+              ) : (
+                <span className="flex h-4 w-4 shrink-0 items-center justify-center border border-border-bright">
+                  {done && <Check size={10} className="text-[var(--brand-soft)]" aria-hidden />}
                 </span>
+              )}
+              <span className="min-w-0 flex-1">
+                {it.automatic ? <Notice q={it} /> : (
+                  <span className={`block text-[13px] leading-snug ${done ? "line-through text-[var(--tg-hint)]" : ""}`}>
+                    {it.text}
+                  </span>
+                )}
                 <span className="mt-0.5 block truncate text-[9.5px] tracking-wider text-[var(--brand-soft)]">
                   {(q.title || q.project || "CHAT").toUpperCase()}
                   {it.status === "running" && <span className="text-amber-400"> · RUNNING</span>}
@@ -215,12 +260,18 @@ function QueueTab({ queues, loading }: { queues: QueueSnapshot[]; loading: boole
                   )}
                 </span>
               </span>
-              {it.status === "queued" && (
+              {it.status === "queued" && may(it, "rewrite") && (
+                <button onClick={() => beginEdit(q.session_id, it)} disabled={!!edit && (!!edit.busy || dirty(edit))} data-queue-edit={it.id}
+                  aria-label="Edit prompt" className="-my-2.5 -mr-1.5 flex h-11 w-11 shrink-0 items-center justify-center text-[var(--brand-soft)] active:opacity-70 disabled:opacity-40">
+                  <Pencil size={15} aria-hidden />
+                </button>
+              )}
+              {it.status === "queued" && may(it, "bump") && (
                 <button onClick={() => void op("bump", q.session_id, it.id)} className={btnGhost}>
                   SEND NOW
                 </button>
               )}
-              {it.status !== "running" && (
+              {it.status !== "running" && may(it, "remove") && (
                 <button
                   onClick={() => void op("remove", q.session_id, it.id)}
                   aria-label="Remove"
@@ -230,6 +281,14 @@ function QueueTab({ queues, loading }: { queues: QueueSnapshot[]; loading: boole
                 </button>
               )}
             </div>
+            )}
+            {n > 0 && (
+              <button onClick={() => void op("clear_updates", q.session_id)} className={`${btnGhost} min-h-11 w-full`}
+                aria-label={`Clear ${n} completed Butler ${n === 1 ? "update" : "updates"} from ${q.title || q.project || "this chat"}`}>
+                CLEAR {n} COMPLETED BUTLER {n === 1 ? "UPDATE" : "UPDATES"}
+              </button>
+            )}
+            </Fragment>
           );
         })
       )}
@@ -245,6 +304,29 @@ function QueueTab({ queues, loading }: { queues: QueueSnapshot[]; loading: boole
         </button>
       )}
     </div>
+  );
+}
+
+/** A Butler update in the list: its one line, which opens to all of it. Nothing here changes it. */
+function Notice({ q }: { q: QueueRow }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={open ? id : undefined}
+        className="-my-2.5 flex min-h-11 w-full items-center gap-2 py-2.5 text-left active:opacity-70">
+        <span className="min-w-0 flex-1">
+          <span className="block text-[11px] font-medium text-[var(--blue)]">Butler update</span>
+          <span className={`block text-[13px] leading-snug text-[var(--tg-hint)] ${open ? "" : "line-clamp-2"}`}>{noticeLine(q)}</span>
+        </span>
+        <ChevronRight size={14} className={`shrink-0 text-[var(--tg-hint)] ${open ? "rotate-90" : ""}`} aria-hidden />
+      </button>
+      {open && (
+        <span id={id} className="mb-1.5 mt-3 block max-h-[45vh] overflow-y-auto overscroll-contain whitespace-pre-wrap text-[12px] leading-relaxed text-foreground [overflow-wrap:anywhere]">
+          {noticeText(q)}
+        </span>
+      )}
+    </>
   );
 }
 

@@ -7,6 +7,8 @@ import { derivePending } from "../../chat";
 import { dagLayout, graphWidth, kindOf, waveLabel, type Kind } from "../../lib/ticketdag";
 import { changeFlows, useFlowSettings } from "../../lib/flowsettings";
 import { askConfirm } from "../ui/Ask";
+import { CommandReveal } from "../CommandReveal";
+import { cardKey, usePresses } from "../../lib/press";
 import { Switch } from "../ui/Switch";
 
 /** A ticket set lives in the flow chat that made it, the super session: a strip docked
@@ -459,7 +461,13 @@ function AskRow({ n, title, sid, st, onOpen }: { n: string; title: string; sid: 
   const { turn, q } = useTail(sid);
   const one = q?.kind === "question" && q.questions?.length === 1 && !q.questions[0].multiSelect ? q.questions[0] : null;
   const ask = q?.kind === "question" ? q.questions?.[0]?.question : q?.kind === "permission" ? `${q.tool_name}: ${q.summary ?? ""}` : st?.label;
-  const answer = (body: Parameters<typeof api.respond>[1]) => { if (turn) void api.respond(turn.id, body); };
+  const of = turn && q ? { session: sid, job: turn.id, request: q.request_id } : null;
+  const presses = usePresses();
+  const off = !!of && presses.has(of);
+  const answer = (body: Parameters<typeof api.respond>[1]) => {
+    if (!of || !presses.press(of)) return;
+    api.respond(of.job, body).catch(() => presses.failed(of));
+  };
   return (
     <div className="tk-ask">
       <span className="no">#{n}</span>
@@ -469,14 +477,15 @@ function AskRow({ n, title, sid, st, onOpen }: { n: string; title: string; sid: 
       </span>
       <span className="acts">
         {one && turn && one.options.map((o) => (
-          <button key={o.label} className="tm-btn sm" title={o.description} onClick={() => answer({ request_id: q!.request_id, answers: [{ header: one.header, labels: [o.label] }] })}>{o.label}</button>
+          <button key={o.label} className="tm-btn sm" disabled={off} title={o.description} onClick={() => answer({ request_id: q!.request_id, answers: [{ header: one.header, labels: [o.label] }] })}>{o.label}</button>
         ))}
         {q?.kind === "permission" && turn && <>
-          <button className="tm-btn acc sm" onClick={() => answer({ request_id: q.request_id, behavior: "allow" })}>Allow</button>
-          <button className="tm-btn sm" onClick={() => answer({ request_id: q.request_id, behavior: "deny" })}>Deny</button>
+          <button className="tm-btn acc sm" disabled={off} onClick={() => answer({ request_id: q.request_id, behavior: "allow" })}>Allow</button>
+          <button className="tm-btn sm" disabled={off} onClick={() => answer({ request_id: q.request_id, behavior: "deny" })}>Deny</button>
         </>}
         <button className={`tm-btn sm${one || q?.kind === "permission" ? " ghost" : " warn"}`} onClick={onOpen}>{one || q?.kind === "permission" ? "Open" : "Answer"}</button>
       </span>
+      {q?.kind === "permission" && of && <CommandReveal key={cardKey(of)} card={q} of={of} />}
     </div>
   );
 }

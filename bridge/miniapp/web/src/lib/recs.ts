@@ -13,6 +13,8 @@ export interface Rec {
   id: string; title: string; brief: string; why: string; flow: "" | "fix" | "build" | "design"; project: string;
   node_name: string; after: string; state: "open" | "started" | "dismissed";
   sources: { kind: string; ref: string; url: string }[]; origin: Origin;
+  /** Yours, for the agent that gets the task, and how often it was saved (lib/recnotes). */
+  note: string; note_rev: number;
   /** The one task it became, once a person started it. `session` is "" until that task's session opens. */
   task: { seq: number; title: string; state: string; session: string; note: string } | null;
 }

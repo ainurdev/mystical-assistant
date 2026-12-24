@@ -84,7 +84,10 @@ def _chat() -> int:
 _WATCH_S = 90
 
 # Why STEER on a queued prompt didn't send it (PreviewQueue.steer), said plainly.
+_AUTOMATIC = ("That's a Butler update: Mystical queued it for the Butler, so it can't be changed, moved or "
+              "cancelled. It goes to the Butler by itself.")
 _STEER_REFUSED = {
+    "automatic": _AUTOMATIC,
     "gone": "That prompt isn't waiting in the queue any more: it already ran or was removed.",
     "batch": "That prompt is a step of a Rivendell batch: it runs in its turn, not into another.",
     "paused": "The queue is paused, so nothing was sent: resume it and the prompt runs next.",
@@ -117,6 +120,19 @@ def _via(handler) -> "str | None":
     sets the header; only it can, the dashboard listens on loopback behind its token)."""
     h = getattr(handler, "headers", None)
     return (h.get("X-Mystical-Via-Node") or None) if h is not None else None
+
+
+def _said_by(handler, body: dict, text: str = "") -> "str | None":
+    """Who wrote what this request brings (bridge/sender.py): you, at this dashboard, or whoever the
+    paired machine it came through names."""
+    from bridge import sender
+    return sender.relayed(body, text) if _via(handler) else "dashboard"
+
+
+def _said_at(handler, body: dict) -> dict:
+    """When it was said, for a message another machine took in; nothing for one typed here: now."""
+    from bridge import sender
+    return {"said_at": sender.from_ago(body)} if _via(handler) else {}
 
 
 def _owner_admin(via: "str | None") -> bool:
@@ -806,7 +822,30 @@ class Handler(BaseHTTPRequestHandler):
             if not s or s["chat_id"] != chat or not butler.is_butler(s) or not _via_owns(_via(self), sid):
                 return self._json({"error": "not found"}, 404)
             return self._json(butler_activity.kept(s, _qs_int(qs, "cards") or 0))
+        if path == "/local/locks/calls":
+            # What this device's Butler tasks here ask of its locks (bridge/butler_locks_node.py).
+            if not (via := _via(self)):
+                return self._json({"error": "not found"}, 404)
+            from bridge import butler_locks_node, experimental
+            if not experimental.enabled():
+                return self._json({"error": "EXPERIMENTAL is off"}, 409)
+            v = _qs_int(qs, "v")
+            return self._json(butler_locks_node.calls(via, qs.get("boot", [""])[0], _qs_int(qs, "after") or 0,
+                                                      -1 if v is None else v, _qs_int(qs, "wait") or 0,
+                                                      *(qs.get(k, [""])[0].split(",") for k in ("capped", "free"))))
+        if path == "/local/butler/followups" and not _via_owns(_via(self), (qs.get("session") or [""])[0]):
+            return self._json({"error": "not found"}, 404)      # it quotes the chat
+        if path == "/local/butler/overlap" and _via(self):
+            # File paths of its tasks' checkouts: only for a device that may read the chat, as git/tasks.
+            from bridge import butler_overlap
+            sid = (qs.get("session") or [""])[0]
+            s = store.get_session(sid)
+            if not s or s["chat_id"] != chat or not _via_owns(_via(self), sid):
+                return self._json({"error": "No such chat."}, 404)
+            return self._json(*butler_overlap.get(s, _via(self)))
         if (multi := multi_api.get(path[len("/local/"):], qs, chat)) is not None:
+            if path == "/local/butler" and not _via_owns(_via(self), (qs.get("session") or [""])[0]):
+                multi[0].pop("followups", None)
             return self._json(*multi)
         if path == "/local/state":
             pd = state.project_dir(chat)
@@ -1103,7 +1142,8 @@ class Handler(BaseHTTPRequestHandler):
                 # the node port: one hop.
                 page = node_content.mark_transcript(page, node_mirror.mirror_of(s))
             # savers: the trials this session drew the saver in (its prompts' tag)
-            return self._json({**page, "savers": savers.arms_for(sid)})
+            # now: this clock, for a machine that copies the times (sender.here)
+            return self._json({**page, "savers": savers.arms_for(sid), "now": time.time()})
         if path.startswith("/local/sync/"):
             # The work in a project here, for a paired device that syncs it to itself
             # (bridge/node_sync.py). Reads only; a chat's own checkout only when that
@@ -1678,6 +1718,13 @@ class Handler(BaseHTTPRequestHandler):
             # Through the node port (node_run.carry_images, a node's composer): into a chat
             # that device may run, never this machine's owner's own.
             return self._json({"error": "upload into a session this device runs"}, 403)
+        if path == "/local/locks/answer":
+            if not (via := _via(self)):
+                return self._json({"error": "not found"}, 404)
+            from bridge import butler_locks_node
+            return self._json(butler_locks_node.answer(via, body))
+        if path.startswith("/local/butler/followup/") and not _via_owns(_via(self), str(body.get("session_id") or "")):
+            return self._json({"error": "not found"}, 404)
         if (multi := multi_api.post(path[len("/local/"):], body, chat)) is not None:
             return self._json(*multi)
         if path == "/local/notices":
@@ -1778,6 +1825,9 @@ class Handler(BaseHTTPRequestHandler):
             # .worktrees) while still grouping under its logical project.
             wt = (body.get("cwd") or "").strip()
             wt_abs = os.path.realpath(wt) if wt else None
+            if via and wt and not _abs_within(wt):
+                # A paired machine named the folder (a helper's): never another one instead.
+                return self._json({"error": f"no such folder there: {wt}"}, 404)
             # Or a branch names it (a failed push hands its branch to a new
             # session); _worktree_cwd falls back to the project checkout.
             branch = (body.get("branch") or "").strip()
@@ -1813,6 +1863,16 @@ class Handler(BaseHTTPRequestHandler):
             if not s or s["chat_id"] != chat:
                 return self._json({"error": "not found"}, 404)
             store.archive(sid)
+            return self._json({"ok": True})
+        if path.startswith("/local/sessions/") and path.endswith("/archive-unused"):
+            # A path of its own, not a flag on archive: a bridge from before it answers 404 and
+            # hides nothing, where it would have ignored the flag and hidden a working chat.
+            sid = path[len("/local/sessions/"):-len("/archive-unused")]
+            s = store.get_session(sid)
+            if not s or s["chat_id"] != chat:
+                return self._json({"error": "not found"}, 404)
+            if not queue_manager.archive_unused(sid):
+                return self._json({"error": "That session is in use, so it stays.", "why": "used"}, 409)
             return self._json({"ok": True})
         # "No" to a closing question: nothing to run, just stop the row asking.
         if path.startswith("/local/sessions/") and path.endswith("/dismiss-ask"):
@@ -2295,6 +2355,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": f"{branch or 'that branch'} isn't checked out here"}, 409)
             taskcheck.record(top, branch, "skip")
             return self._json({"task": rivendell.task_state(cwd)})
+        if path == "/local/checks/cancel":
+            # The task this chat ran was cancelled on the machine that keeps it (bridge/check_waits.py
+            # _ask): its checks, and whatever else it waits for here (bridge/wakes.py). The same say as a Stop: only over a chat that device may run turns in.
+            from bridge import check_waits
+            sid = str(body.get("session") or "")
+            s = store.get_session(sid)
+            if not s or s["chat_id"] != chat or not _via_owns(_via(self), sid):
+                return self._json({"error": "not a chat this device may stop"}, 403)
+            ago, turn = body.get("ago"), body.get("turn")
+            if isinstance(ago, bool) or not isinstance(ago, (int, float)) or not 0 <= ago < float("inf"):
+                return self._json({"error": "ago is seconds since the cancel"}, 400)
+            checks = check_waits.cancel_from(sid, ago, turn if isinstance(turn, str) and turn else None)
+            return self._json({"ok": True, "checks": checks, "waits": (check_waits.cut(sid) or {}).get("waits") or []})
         if path.startswith("/local/sessions/") and path.endswith("/wait"):
             from bridge import waits
             sid = path[len("/local/sessions/"):-len("/wait")]
@@ -3076,7 +3149,8 @@ class Handler(BaseHTTPRequestHandler):
         # checkout's if you must build inside the worktree.
         if (err := git.copy_env(abs_p, wt)):
             output = f"{output}\n{err}".strip()
-        return self._json({"ok": True, "path": wt, "rel": rel, "branch": branch,
+        # Real, as a session's cwd is kept: a paired machine compares the two (node_run._new_remote_session).
+        return self._json({"ok": True, "path": os.path.realpath(wt), "rel": rel, "branch": branch,
                            "output": output})
 
     def _commit_message(self, chat, body):
@@ -3153,7 +3227,7 @@ class Handler(BaseHTTPRequestHandler):
         job_id = None
         if prompt:
             job = runner.start_streaming_job(chat, prompt, [], dest,
-                                             session_id=s["id"], origin="dashboard")
+                                             session_id=s["id"], origin="dashboard", sent_by="dashboard")
             job_id = job.id if job else None
         return self._json({"project": {"rel": rel, "name": got["name"]},
                            "session": _session_brief(store.get_session(s["id"])),
@@ -3193,7 +3267,7 @@ class Handler(BaseHTTPRequestHandler):
         job_id = None
         if s and (prompt := (body.get("prompt") or "").strip()):
             job = runner.start_streaming_job(chat, prompt, [], None,
-                                             session_id=s["id"], origin="dashboard")
+                                             session_id=s["id"], origin="dashboard", sent_by="dashboard")
             job_id = job.id if job else None
         return self._json({"project": {"rel": key, "name": (got.get("project") or {}).get("name") or ""},
                            "session": _session_brief(store.get_session(s["id"])) if s else None,
@@ -3205,6 +3279,10 @@ class Handler(BaseHTTPRequestHandler):
             # (POST /local/sessions first), never a fresh one with this machine's
             # origin, nor one of this machine's own chats.
             return self._json({"error": "run in a session this device made here"}, 403)
+        if via and (there := str(body.get("cwd") or "")) and not _abs_within(there):
+            # A helper whose folder here is gone (its worktree removed): a turn would fall back
+            # to the project's own checkout (runner._finalize_run_context).
+            return self._json({"error": f"its folder {there} is gone there"}, 410)
         if via and (rsid := (body.get("session_id") or "").strip()) \
                 and (pid := (body.get("profile_id") or "").strip()):
             # The hub's pick of this machine's profiles for its chat (node_run.
@@ -3226,6 +3304,12 @@ class Handler(BaseHTTPRequestHandler):
                     butler.sync_levels(rsid)                  # and a Butler's tasks with it
             except ValueError:
                 pass
+        if via and (rsid := (body.get("session_id") or "").strip()):
+            # A task of the hub's Butler: its locks are asked of the hub. Only for a chat that device made here.
+            from bridge import butler_locks_node
+            mine = (store.get_session(rsid) or {}).get("origin") == f"node:{via}"
+            butler_locks_node.mark(rsid, via, mine and body.get("butler_locks") is True,
+                                   body.get("butler_tests") is not False)
         prompt = (body.get("prompt") or "").strip()
         images = body.get("images") or []
         if not prompt and not images:
@@ -3286,7 +3370,7 @@ class Handler(BaseHTTPRequestHandler):
         # machine may say so: it hides the prompt and the quiet marker.
         follow = bool(via) and body.get("butler_follow") is True
         job = runner.start_streaming_job(chat, prompt, paths, project_path, job_id=job_id,
-                                         sent_by="mystical:butler-follow" if follow else None,
+                                         sent_by="mystical:butler-follow" if follow else _said_by(self, body, prompt), **_said_at(self, body),
                                          model=model, effort=effort,
                                          permission_mode=permission_mode,
                                          session_id=session_id, profile_id=profile_id,
@@ -3438,8 +3522,10 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             runner._cleanup_uploads(shot_id)
             return self._json({"error": str(e)}, 413)
+        from bridge import sender
+        by = _said_by(self, body)       # an automatic message can answer a card from another machine (node_run._join)
         if not job.respond(rid, behavior=behavior, answers=body.get("answers"), message=note or None,
-                           images=paths or None):
+                           images=paths or None, **({"sent_by": by} if by and not sender.person(by) else {})):
             runner._cleanup_uploads(shot_id)
             return self._json({"error": "no such pending request"}, 409)
         from bridge import butler
@@ -3476,7 +3562,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": str(e)}, 413)
         # runner.steer finds the session's live job: only while this one runs, so
         # it lands in the turn the hub is following.
-        if job.status != "running" or not runner.steer(job.store_session_id, text, paths):
+        if job.status != "running" or not runner.steer(job.store_session_id, text, paths,
+                                                           sent_by=_said_by(self, body, text), **_said_at(self, body)):
             runner._cleanup_uploads(shot_id)
             return self._json({"error": "nothing running"}, 409)
         from bridge import butler
@@ -3540,7 +3627,8 @@ class Handler(BaseHTTPRequestHandler):
                 effort=effort, permission_mode=permission_mode, width=width, sel=sel,
                 surface=(body.get("surface") or "dashboard"), chat_id=chat,
                 project=_abs_project(body.get("project")), run_job_id=run_job_id,
-                agent=agent or None, flow=flow, flow_by=body.get("by") if flow else None, style=style, bold=bold)
+                agent=agent or None, flow=flow, flow_by=body.get("by") if flow else None, style=style, bold=bold,
+                sent_by=_said_by(self, body, prompt))
             from bridge import butler
             butler.user_spoke(sid, prompt, _via(self))
             return self._json({"item_id": item_id, **queue_manager.snapshot(sid)})
@@ -3569,37 +3657,41 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 runner._cleanup_uploads(shot_id)
                 return self._json({"error": str(e)}, 413)
-            if not runner.steer(sid, text, paths):
+            if not runner.steer(sid, text, paths, sent_by=_said_by(self, body, text), **_said_at(self, body)):
                 runner._cleanup_uploads(shot_id)
                 return self._json({"error": "nothing running"}, 409)
             from bridge import butler
             butler.user_spoke(sid, text, _via(self))
             return self._json(queue_manager.snapshot(sid))
         item_id = (body.get("item_id") or "").strip()
+        why = None      # an op on one row says why it did nothing (QueueItem.refusal)
         if op == "remove":
-            queue_manager.remove(sid, item_id)
-        elif op == "edit":
-            text = (body.get("text") or "").strip()
-            queue_manager.edit(sid, item_id, text, (body.get("prompt") or text).strip())
+            why = queue_manager.remove(sid, item_id)
+        elif op == "rewrite":
+            return self._json(*queue_manager.edit_request(sid, body))
         elif op == "reorder":
-            queue_manager.reorder(sid, (body.get("from") or "").strip(),
-                                  (body.get("to") or "").strip())
+            why = queue_manager.reorder(sid, (body.get("from") or "").strip(),
+                                        (body.get("to") or "").strip())
         elif op == "bump":
-            queue_manager.bump(sid, item_id)
+            why = queue_manager.bump(sid, item_id)
         elif op == "move":
-            queue_manager.move(sid, item_id, (body.get("to") or "").strip())
+            why = queue_manager.move(sid, item_id, (body.get("to") or "").strip())
         elif op == "pause":
             queue_manager.pause(sid)
         elif op == "resume":
             queue_manager.resume(sid)
         elif op == "cancel":
-            queue_manager.cancel(sid, item_id)
+            why = queue_manager.cancel(sid, item_id)
         elif op == "retry":
-            queue_manager.retry(sid, item_id)
+            why = queue_manager.retry(sid, item_id)
         elif op == "clear-done":
             queue_manager.clear_done(sid)
         else:
             return self._json({"error": "unknown queue op"}, 404)
+        # A Butler update refuses every one of them. Your own prompt that already ran just left the
+        # list, which the snapshot shows; but a session made for it would be left empty, unsaid.
+        if why == "automatic" or why and op == "move":
+            return self._json({"error": _STEER_REFUSED[why], "why": why}, 409)
         return self._json(queue_manager.snapshot(sid))
 
     def _server(self, chat, body):

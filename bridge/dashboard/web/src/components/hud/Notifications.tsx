@@ -10,9 +10,12 @@ import { openSettings } from "../../lib/opensettings";
 import { RivendellIcon } from "../../lib/rivendellicon";
 import {
   ago, badge, cardFor, chipCount, freshSince, groupBySubject, isQuiet, liveToasts, matches, needMatches, popFor, safeUrl, sectionOf,
-  stillWaits, type Filter, type Row,
+  stillWaits, unanswered, type Filter, type Row,
 } from "../../lib/notices";
 import { ProjectTile } from "../ui/ProjectTile";
+import { CommandReveal } from "../CommandReveal";
+import { cardKey, usePresses } from "../../lib/press";
+import type { CommandOf } from "../../lib/shellview";
 import { useIntegrations } from "../../lib/integrations";
 import { useStyle } from "../../lib/stylerun";
 import { keyAttrs, SHORTCUTS } from "../../lib/shortcuts";
@@ -188,25 +191,25 @@ const answerRivendell = (meta: Record<string, unknown>, accept: boolean) => {
 
 /** The card's own buttons (Allow / Deny, or a one-question ask's options),
  *  read from the run the moment the row shows — the same answers a Mac banner
- *  sends, and only for the card the row is about (cardFor). */
+ *  sends, and only for the card the row is about (cardFor). Kept with whose it is: a
+ *  row that moves on to another card shows nothing of the last one, not even for a frame. */
 function useCard(jobId: string, requestId: string) {
-  const [card, setCard] = useState<PendingCard | undefined>();
+  const [got, setGot] = useState<{ job: string; request: string; card?: PendingCard }>();
   useEffect(() => {
-    setCard(undefined);
     if (!jobId) return;
     let live = true;
-    api.job(jobId).then((s) => { if (live) setCard(cardFor(s.pending, requestId)); }).catch(() => { /* Open still works */ });
+    api.job(jobId).then((s) => { if (live) setGot({ job: jobId, request: requestId, card: cardFor(s.pending, requestId) }); }).catch(() => { /* Open still works */ });
     return () => { live = false; };
   }, [jobId, requestId]);
-  return card;
+  return got?.job === jobId && got.request === requestId ? got.card : undefined;
 }
 
-function NeedActions({ n, done }: { n: Need; done: () => void }) {
-  const jobId = str(n.meta.job_id);
-  const card = useCard(n.kind === "approve" || n.kind === "question" ? jobId : "", str(n.meta.request_id));
+function NeedActions({ n, card, of, done }: { n: Need; card: PendingCard | undefined; of: CommandOf; done: () => void }) {
+  const presses = usePresses();
   const answer = (action: string) => {
     const b = bannerAnswer(card, action);
-    if (b) void api.respond(jobId, b).then(done, (e: Error) => notify("error", e.message));
+    if (!b || !presses.press(of)) return;
+    void api.respond(of.job, b).then(done, (e: Error) => { presses.failed(of); notify("error", e.message); });
   };
   // The LIMIT card's two answers, as Telegram's: another login, or the reset.
   const limit = (slot?: number) => void api.noticeLimit(n.session_id ?? n.subject, slot)
@@ -225,7 +228,7 @@ function NeedActions({ n, done }: { n: Need; done: () => void }) {
   return (
     <div className="ntf-acts" onClick={(e) => e.stopPropagation()}>
       {buttons.map((b, i) => (
-        <button key={b.action} className={`ntf-btn${i === 0 ? " ask" : b.action === "deny" ? " no" : ""}`} onClick={() => answer(b.action)}>{b.title}</button>
+        <button key={b.action} disabled={presses.has(of)} className={`ntf-btn${i === 0 ? " ask" : b.action === "deny" ? " no" : ""}`} onClick={() => answer(b.action)}>{b.title}</button>
       ))}
       {n.kind === "login" && <button className="ntf-btn ask" onClick={() => {
         // An agent account's notice (runner._agent_auth_stop) names it; a Claude one its slot.
@@ -285,7 +288,10 @@ export function NoticeRow({ n, now, compact, onOpen }: { n: Row; now: number; co
   );
 }
 
-function NeedRow({ n, now, done, onOpen }: { n: Need; now: number; done: () => void; onOpen: () => void }) {
+function NeedRow({ n, now, done, onOpen, onReading }: { n: Need; now: number; done: () => void; onOpen: () => void; onReading?: (on: boolean) => void }) {
+  const job = str(n.meta.job_id), request = str(n.meta.request_id);
+  const card = useCard(n.kind === "approve" || n.kind === "question" ? job : "", request);
+  const of: CommandOf = { session: n.session_id, job, request };
   const meta = n.kind === "rv_offer"
     ? ["rivendell", str(n.meta.instance) || str(n.meta.instance_id), "offered by a teammate"]
     : n.session_id ? [projName(str(n.meta.project)), env.branchOf(n.session_id) ? `⎇ ${env.branchOf(n.session_id)}` : ""].filter(Boolean) : [];
@@ -295,8 +301,9 @@ function NeedRow({ n, now, done, onOpen }: { n: Need; now: number; done: () => v
       <div className="ntf-mid">
         <div className="ntf-ttl"><span className="ntf-verb ntf-v-ask">{n.verb}</span><span className="ntf-s">{n.title || "session"}</span></div>
         {n.body && <div className={`ntf-body${n.kind === "approve" ? " mono" : ""}`}>{n.body}</div>}
+        {card?.kind === "permission" && <CommandReveal key={cardKey(of)} card={card} of={of} onOpen={onReading} />}
         {meta.length > 0 && <div className="ntf-meta">{meta.join(" · ")}</div>}
-        <NeedActions n={n} done={done} />
+        <NeedActions n={n} card={card} of={of} done={done} />
       </div>
       <span className="ntf-when">{n.at ? ago(n.at, now) : ""}</span>
     </div>
@@ -340,7 +347,7 @@ function useStylingProgress(): number | null {
 const CURSOR_KEY = "hud-notice-cursor";
 const NEWS_MS = 8000;
 const NEEDS_MS = 30000;
-interface Toast { n: Notice; until: number; left: number; paused: boolean; seen: boolean }   // seen: its ask has been on the needs list
+interface Toast { n: Notice; until: number; left: number; paused: boolean; reading?: boolean; seen: boolean }   // reading: its command is open; seen: its ask has been on the needs list
 
 const ICON = (
   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -453,7 +460,7 @@ export function NotificationCenter() {
     const id = window.setInterval(() => {
       const t = Date.now();
       setNow(t / 1000);
-      setToasts((p) => p.filter((x) => x.paused || x.until > t).map((x) => (x.paused ? x : { ...x, left: x.until - t })));
+      setToasts((p) => p.filter((x) => x.paused || x.reading || x.until > t).map((x) => (x.paused || x.reading ? x : { ...x, left: x.until - t })));
     }, 250);
     return () => window.clearInterval(id);
   }, [toasts.length]);
@@ -461,7 +468,7 @@ export function NotificationCenter() {
   // (api.respond), at once; anywhere else, when the needs list stops listing it.
   useEffect(() => setToasts((p) => liveToasts(p, liveNeeds)), [liveNeeds]);
   useEffect(() => {
-    const on = (e: Event) => setToasts((p) => p.filter((t) => t.n.meta.request_id !== (e as CustomEvent<string>).detail));
+    const on = (e: Event) => setToasts((p) => unanswered(p, (e as CustomEvent<{ job: string; request: string }>).detail));
     window.addEventListener("hud:answered", on);
     return () => window.removeEventListener("hud:answered", on);
   }, []);
@@ -491,7 +498,8 @@ export function NotificationCenter() {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
-      if (wrapRef.current && !wrapRef.current.contains(t) && !popRef.current?.contains(t)) close();
+      // A command read on the whole screen (CommandView) is still the bell's.
+      if (wrapRef.current && !wrapRef.current.contains(t) && !popRef.current?.contains(t) && !(t as Element).closest?.(".cv-scrim")) close();
     };
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
@@ -607,13 +615,16 @@ export function NotificationCenter() {
             const row: Row = { ...t.n, earlier: 0 };
             const need: Need = { subject: t.n.subject, kind: t.n.kind, verb: t.n.verb, title: t.n.title, body: t.n.body, at: t.n.at, session_id: str(t.n.meta.session_id) || (t.n.source === "session" ? t.n.subject : null), meta: t.n.meta };
             const drop = () => setToasts((p) => p.filter((x) => x.n.id !== t.n.id));
-            const hold = (paused: boolean) => setToasts((p) => p.map((x) => (x.n.id !== t.n.id ? x : paused
-              ? { ...x, paused: true } : { ...x, paused: false, until: Date.now() + x.left })));
+            const hold = (by: { paused: boolean } | { reading: boolean }) => setToasts((p) => p.map((x) => {
+              if (x.n.id !== t.n.id) return x;
+              const y = { ...x, ...by };
+              return y.paused || y.reading ? y : { ...y, until: Date.now() + x.left };
+            }));
             return (
               <div key={t.n.id} className={`ntf-toast${t.n.tier === "needs" ? " needs" : ""}`}
-                onMouseEnter={() => hold(true)} onMouseLeave={() => hold(false)}>
+                onMouseEnter={() => hold({ paused: true })} onMouseLeave={() => hold({ paused: false })}>
                 {t.n.tier === "needs"
-                  ? <NeedRow n={need} now={now} done={drop} onOpen={() => { drop(); openNeed(need); }} />
+                  ? <NeedRow n={need} now={now} done={drop} onOpen={() => { drop(); openNeed(need); }} onReading={(reading) => hold({ reading })} />
                   : <NoticeRow n={row} now={now} compact={false} onOpen={() => { drop(); read(t.n.id); openRow(t.n); }} />}
                 <button className="ntf-x" title="dismiss" onClick={drop}>×</button>
                 <span className={`ntf-bar ntf-v-${toneOf(t.n.kind)}`} style={{ width: `${Math.max(0, Math.min(100, (t.left / total) * 100))}%` }} />

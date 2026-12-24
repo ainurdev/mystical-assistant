@@ -39,7 +39,7 @@ import time
 from collections import deque
 from itertools import count
 
-from bridge import acp_agents, config, experimental
+from bridge import acp_agents, askcmd, config, experimental
 
 DEFER = object()    # on_request's "answered later" (a permission card)
 _UNSET = object()   # a request slot the agent never answered
@@ -99,7 +99,7 @@ class Conn:
     so the sweep can't reach a recycled one. That also keeps the agent
     "running" while npx's node child holds the stream after npx itself left."""
 
-    def __init__(self, argv, *, env, cwd, on_notify, on_request):
+    def __init__(self, argv, *, env, cwd, on_notify, on_request, pass_fds=()):
         self.on_notify, self.on_request = on_notify, on_request
         self.stderr_tail = deque(maxlen=40)
         self._hide = _secrets(env)
@@ -108,7 +108,7 @@ class Conn:
         self._pending, self._ids, self._closed = {}, count(1), False
         self.proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                     start_new_session=True)
+                                     start_new_session=True, pass_fds=pass_fds)
         self._err = threading.Thread(target=self._drain, daemon=True)
         self._err.start()
         threading.Thread(target=self._read, daemon=True).start()
@@ -315,6 +315,7 @@ class Turn:
         self.paused = self.want_cancel = self.closing = False
         self.tool_after_text = False     # a tool ran after the last words: they aren't the answer
         self.held_rows = {}              # toolCallId -> name, until its input is known
+        self.inputs = {}                 # toolCallId -> its rawInput, for a card that doesn't restate it
         # Guards the buffers, card creation and the done/interrupted flips: the
         # reader, the turn's end and Stop all touch them.
         self._lock = threading.RLock()
@@ -347,6 +348,11 @@ class Turn:
 
     def _update(self, kind, u):
         job = self.job
+        if kind in ("tool_call", "tool_call_update") and (tid := u.get("toolCallId")):
+            if kind == "tool_call":
+                self.inputs.pop(tid, None)      # a new call: an id used again isn't the old one's
+            if isinstance(u.get("rawInput"), dict) and u["rawInput"]:
+                self.inputs[tid] = u["rawInput"]
         if kind in ("agent_message_chunk", "agent_thought_chunk"):
             c = u.get("content") or {}
             if c.get("type") != "text":
@@ -398,10 +404,9 @@ class Turn:
 
     def _tool_row(self, tid, name, u):
         ev = {"type": "tool", "name": name, "id": tid, "summary": _summary(u)}
-        raw = u.get("rawInput") if isinstance(u.get("rawInput"), dict) else {}
-        cmd = raw.get("command") or raw.get("cmd")
+        cmd, _ = _command_text(u)
         if cmd:
-            ev["detail"] = " ".join(map(str, cmd)) if isinstance(cmd, list) else str(cmd)
+            ev["detail"] = cmd
         return ev
 
     def flush_held_rows(self):
@@ -412,6 +417,7 @@ class Turn:
 
     def _done(self, tid, u):
         _, t0, kind = self.tools.pop(tid, (None, 0.0, None))
+        self.inputs.pop(tid, None)
         ev = {"type": "tool_done", "id": tid}
         ms = int((time.time() - t0) * 1000) if t0 else 0
         if ms > 0:
@@ -471,13 +477,22 @@ class Turn:
             self.flush()
             self.flush_held_rows()
             tc = params.get("toolCall") or {}
-            name = tc.get("title") or self.tools.get(tc.get("toolCallId"), ("tool",))[0]
+            # Only the call it names: with no id, what's known is some other call's.
+            tid = tc.get("toolCallId")
+            title, _, kind = (self.tools.get(tid) if tid else None) or ("tool", 0.0, None)
+            name = tc.get("title") or title
+            # The request restates only what changed: Kimi Code's input came in an update before it.
+            if not tc.get("rawInput"):
+                tc = {**tc, "rawInput": (self.inputs.get(tid) if tid else None) or {}}
             card = _mask({"request_id": f"acp-{rid}", "kind": "permission", "tool_name": name,
-                          "summary": _summary(tc), "input": tc.get("rawInput") or {}}, self.hide)
+                          "summary": _summary(tc), "input": tc["rawInput"]}, self.hide)
+            kind = tc.get("kind") or kind
+            command = _command(tc, kind, card["summary"], self.hide) or {"unclear": askcmd.unclear(tc["rawInput"], kind)}
+            card.update(command)
             self.job.add_pending({**card, "acp_rpc_id": rid,
                                   "options": params.get("options") or [], "at": time.time()})
             self.job.add({"type": "permission", "request_id": card["request_id"],
-                          "tool_name": card["tool_name"], "summary": card["summary"]})
+                          "tool_name": card["tool_name"], "summary": card["summary"], **command})
         self.job.awaiting("permission")
         return DEFER
 
@@ -509,11 +524,26 @@ class Turn:
         return False
 
 
-def _summary(u) -> str:
+def _command_text(u) -> tuple:
+    """(the command in a tool call's raw input, whether it came as argv); ("", False) without one."""
     raw = u.get("rawInput") if isinstance(u.get("rawInput"), dict) else {}
-    s = raw.get("command") or raw.get("cmd")
-    if isinstance(s, list):
-        s = " ".join(map(str, s))
+    return askcmd.text_of(raw.get("command") or raw.get("cmd"))
+
+
+def _command(tc, kind, summary, hide) -> dict:
+    """What a card about a command says of it (bridge/askcmd.py). A shell call whose input
+    the agent never stated has only its title, and says so."""
+    text, argv = askcmd.of_input(tc.get("rawInput"))
+    if not text:
+        return askcmd.fields("", summary, complete=False) if kind == "execute" else {}
+    raw, shown = tc["rawInput"], _mask(text, hide)
+    say = lambda *ks: next((_mask(raw[k], hide) for k in ks if isinstance(raw.get(k), str)), "")  # noqa: E731
+    return askcmd.fields(shown, summary, argv=argv, masked=shown != text,
+                         cwd=say("cwd", "workdir"), reason=say("reason", "justification"))
+
+
+def _summary(u) -> str:
+    s, _ = _command_text(u)
     if not s:
         s = ", ".join(str(loc["path"]) for loc in (u.get("locations") or [])[:3]
                       if isinstance(loc, dict) and loc.get("path"))

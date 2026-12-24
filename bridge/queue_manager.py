@@ -21,6 +21,23 @@ offered the moment the turn answers (runner._offer_queue -> kick_session) and on
 every enqueue; it stays "running" on that job until the child exits. Before
 this, a prompt queued there waited on the Helpers with nothing to wake it
 ("redesign android to match ios", 2026-12-18).
+
+An automatic item is one the bridge queued for a Butler about its own tasks. You see
+it wait like any other, but its row is read-only: steering it, running it elsewhere
+or removing it would lose the Butler news it has no other way to get (2026-12-24).
+Only the recorded sender says so (`sent_by`, _FOLLOW_LAST): a prompt you typed that
+starts with "[mystical]" is yours. refusal() is the one rule. The mutations ask it
+under the lock and public() turns it into `can`, so a row offers what the server takes.
+What acts on the whole queue (pause, resume, clear_done, clear_updates) or the running turn (Stop,
+runner's interrupt) is not a row's, and stays yours.
+
+Editing takes your own words only. A goal's nudge, a wait's wake or a Butler's message to its task is
+Mystical's to write, and a prompt whose sent text can't be rebuilt from its words (_recompose) would
+say one thing in the row and send another. An edit changes the words and nothing else: place, pictures,
+flow and settings are the item's. It names the words it was made from (`was`), so it never lands on
+words another window put there, and it is on disk before it is called saved. The op is "rewrite",
+in `can` and on both servers: "edit" was one that took any text for any row, ignored `was` and
+answered 200 to a prompt that had run. A bridge that only has that one must say no, not yes.
 """
 
 import json
@@ -30,11 +47,39 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 
+from bridge import sender
+
 _TERMINAL = ("done", "failed")
+ROW_OPS = ("steer", "move", "remove", "rewrite", "bump", "reorder", "cancel", "retry")
 
 
 def _newid() -> str:
     return "q" + uuid.uuid4().hex[:10]
+
+
+# Who types a prompt, and the surfaces only Mystical queues on (bridge/wakes.py has them too): an item
+# saved before senders were named says so by its surface alone.
+_PEOPLE = (None, "", *sender.PEOPLE)
+_GENERATED = ("channel", "council", "goal", "retro", "wait", "background")
+
+
+def _recompose(it: "QueueItem", text: str) -> "str | None":
+    """The full prompt with `text` in the place of the item's own words, whatever was composed
+    around them kept. None when those words aren't there once, on lines of their own."""
+    if it.prompt == it.text:
+        return text
+    head, found, tail = it.prompt.partition(it.text)
+    if not it.text or not found or it.text in tail or (head and head[-1] != "\n") or (tail and tail[0] != "\n"):
+        return None
+    return head + text + tail
+
+
+def _sentence(why: "str | None") -> "str | None":
+    return why[:1].upper() + why[1:] if why else None
+
+
+def _refused(it: "QueueItem | None", op: str) -> "str | None":
+    return it.refusal(op) if it else "gone"
 
 
 @dataclass
@@ -71,12 +116,33 @@ class QueueItem:
     sent_by: "str | None" = None    # who sent it when you didn't type it (store.start_turn)
     sent_why: "str | None" = None
     style: "str | None" = None      # a lit flow's Output style, else the session's when it runs
-    # A Rivendell queue-mode batch's turns: what the row says, where it links,
+    # A Rivendell queue-mode batch's turns (`label` also an automatic item's): what the row says, where it links,
     # and the "<instance id>:<request id>" its worker finds them by (also after
     # a restart — these persist with the item).
     label: "str | None" = None
     link: "str | None" = None
     ref: "str | None" = None
+
+    @property
+    def automatic(self) -> bool:
+        return self.sent_by == _FOLLOW_LAST
+
+    def refusal(self, op: str) -> "str | None":
+        """Why a person can't do `op` (ROW_OPS) to this item now, or None when they can:
+        "automatic" (whatever its state), "batch" (a batch's turn belongs to its session's
+        branch and history, and its row shows a name, not the prompt), "system" (words Mystical
+        wrote), "composed" (_recompose), or "gone" (it isn't in the state the op needs any more)."""
+        if self.automatic:
+            return "automatic"
+        if self.ref and op in ("steer", "move", "rewrite"):
+            return "batch"
+        if op == "rewrite" and (self.sent_by not in _PEOPLE or self.surface in _GENERATED):
+            return "system"
+        if op == "rewrite" and _recompose(self, self.text) is None:
+            return "composed"
+        fits = {"remove": self.status != "running", "cancel": self.status == "running",
+                "retry": self.status in _TERMINAL}.get(op, self.status == "queued")
+        return None if fits else "gone"
 
     def public(self) -> dict:
         """The shape the frontend renders — omits the run payload (prompt/images/
@@ -88,7 +154,10 @@ class QueueItem:
             "permission_mode": self.permission_mode, "job_id": self.job_id,
             "result": self.result, "error": self.error, "cost": self.cost,
             "elapsed": self.elapsed, "created": self.created, "started": self.started,
-            "label": self.label, "link": self.link, "ref": self.ref,
+            "label": self.label or (_sentence(self.sent_why) if self.automatic else None),
+            "link": self.link, "ref": self.ref,
+            "files": len(self.images or []),
+            "automatic": self.automatic, "can": [op for op in ROW_OPS if not self.refusal(op)],
         }
 
 
@@ -101,7 +170,7 @@ class PreviewQueue:
         # run_fn(item) -> job_id | None  (None means the session was busy).
         self._run_fn = run_fn
         self._interrupt_fn = interrupt_fn      # interrupt_fn(job_id) -> None
-        self._steer_fn = steer_fn              # steer_fn(sid, text, images[, sent_by]) -> took it
+        self._steer_fn = steer_fn              # steer_fn(sid, text, images, said_at=[, sent_by=]) -> took it
         self._prefer_steer_fn = prefer_steer_fn  # prefer_steer_fn(sid) -> steer your message in, don't queue it
         self._publish_fn = publish_fn          # publish_fn(sid, snapshot) -> None
         # idle_job_fn(sid) -> job id | None: the session's turn that answered while
@@ -130,14 +199,17 @@ class PreviewQueue:
             "items": [it.public() for it in b["items"]],
         }
 
-    def _touch(self, sid: str, b: dict) -> None:
-        """Bump the revision, persist, and publish the new snapshot."""
+    def _touch(self, sid: str, b: dict, must_save: bool = False) -> None:
+        """Bump the revision, persist, and publish the new snapshot. `must_save`: a failed
+        write raises, with nothing published."""
         b["rev"] += 1
         if self._path:
             try:
                 self._save()
             except OSError:
-                pass
+                if must_save:
+                    b["rev"] -= 1
+                    raise
         snap = self._snap(sid, b)
         if self._publish_fn:
             self._publish_fn(sid, snap)
@@ -185,8 +257,9 @@ class PreviewQueue:
             butler_activity.went(it, it.id == self._entering)
 
     def _steer_item(self, sid: str, it: QueueItem) -> bool:
-        """steer_fn for a queued item, naming its sender when you didn't type it."""
-        who = {"sent_by": it.sent_by} if it.sent_by else {}
+        """steer_fn for a queued item, with its sender's name when it has one and when it was
+        queued: sent in now, it is no newer than that (bridge/sender.py)."""
+        who = {"said_at": it.created or None, **({"sent_by": it.sent_by} if it.sent_by else {})}
         return self._steer_fn(sid, it.prompt, it.images, **who)
 
     def _follow_up(self, sid: str, nxt: QueueItem, running: list) -> None:
@@ -211,6 +284,7 @@ class PreviewQueue:
         self._went(nxt)
 
     # --- public API --------------------------------------------------------
+    # The ops on one item answer None, or why they did nothing (QueueItem.refusal).
 
     def enqueue(self, sid: str, *, text, prompt, images, model, effort,
                 permission_mode, width, sel, surface, chat_id, project,
@@ -226,7 +300,7 @@ class PreviewQueue:
                 agent=agent, label=label, link=link, ref=ref, created=time.time(),
                 flow=flow, flow_by=flow_by, sent_by=sent_by, sent_why=sent_why, style=style, bold=bold)
             b["items"].append(item)
-            if not sent_by and self._steer_fn is not None and self._prefer_steer_fn is not None \
+            if sent_by in (None, "", "dashboard") and self._steer_fn is not None and self._prefer_steer_fn is not None \
                     and not b["paused"] and self._prefer_steer_fn(sid):
                 # A Butler is always reachable: your message folds into its running turn
                 # rather than waiting for it to end. Nothing took it: it stays queued.
@@ -312,57 +386,81 @@ class PreviewQueue:
             self._advance(sid, b)
             self._touch(sid, b)
 
-    def bump(self, sid: str, item_id: str) -> None:
+    def bump(self, sid: str, item_id: str) -> "str | None":
         """Move a queued item so it runs next (just before the first queued one)."""
         with self._lock:
             b = self._bucket(sid)
             items = b["items"]
             i = next((k for k, x in enumerate(items) if x.id == item_id), -1)
-            if i < 0 or items[i].status != "queued":
-                return
+            if why := _refused(items[i] if i >= 0 else None, "bump"):
+                return why
             m = items.pop(i)
             fq = next((k for k, x in enumerate(items) if x.status == "queued"),
                       len(items))
             items.insert(fq, m)
             self._touch(sid, b)
 
-    def reorder(self, sid: str, from_id: str, to_id: str) -> None:
+    def reorder(self, sid: str, from_id: str, to_id: str) -> "str | None":
         """Drop one queued item just before another queued item."""
         with self._lock:
             b = self._bucket(sid)
             items = b["items"]
             fi = next((k for k, x in enumerate(items) if x.id == from_id), -1)
-            if fi < 0 or items[fi].status != "queued":
-                return
+            if why := _refused(items[fi] if fi >= 0 else None, "reorder"):
+                return why
             target = next((x for x in items if x.id == to_id), None)
             if target is None or target.status != "queued":
-                return
+                return "gone"
             m = items.pop(fi)
             ti = next((k for k, x in enumerate(items) if x.id == to_id), len(items))
             items.insert(ti, m)
             self._touch(sid, b)
 
-    def remove(self, sid: str, item_id: str) -> None:
+    def remove(self, sid: str, item_id: str) -> "str | None":
         with self._lock:
             b = self._bucket(sid)
             it = next((x for x in b["items"] if x.id == item_id), None)
-            if it is None or it.status == "running":
-                return
+            if why := _refused(it, "remove"):
+                return why
             b["items"].remove(it)
             self._touch(sid, b)
 
-    def move(self, sid: str, item_id: str, dst: str) -> None:
+    def withdraw(self, sid: str, dead) -> list:
+        """Drop the queued items `dead(item, turn)` picks (`turn`: the one that ran it, also before a
+        restart), and answer the jobs of the picked ones that run, unless something else runs in the
+        same job. For a cancelled task's verdicts (bridge/check_waits.py). Under the lock, so an item is
+        either still here or its job is registered."""
+        with self._lock:
+            b = self._q.get(sid)
+            if not b:
+                return []
+            was = {item: turn for turn, item in self._cut.items()}
+            hit = [it for it in b["items"] if it.status in ("queued", "running") and dead(it, it.job_id or was.get(it.id))]
+            waiting = {it.id for it in hit if it.status == "queued"}
+            if waiting:
+                b["items"] = [it for it in b["items"] if it.id not in waiting]
+                self._touch(sid, b)
+            mine = {it.id for it in hit}
+            shared = {it.job_id for it in b["items"] if it.status == "running" and it.id not in mine}
+            return list({it.job_id for it in hit if it.status == "running" and it.job_id not in shared})
+
+    def items_of(self, sid: str, turn: str) -> list:
+        """The items that ran as this turn, also before a restart (bridge/wakes.py)."""
+        with self._lock:
+            b = self._q.get(sid)
+            return [it for it in b["items"] if it.job_id == turn or self._cut.get(turn) == it.id] if b else []
+
+    def move(self, sid: str, item_id: str, dst: str) -> "str | None":
         """Eject a queued item into another session's queue, where it runs instead.
         The destination queue advances immediately (a fresh session is idle), so a
         prompt stuck behind a long turn here starts right away over there."""
         with self._lock:
             if not dst or dst == sid:
-                return
+                return "gone"
             b = self._bucket(sid)
             it = next((x for x in b["items"] if x.id == item_id), None)
-            # A batch's turn belongs to its session's branch and history.
-            if it is None or it.status != "queued" or it.ref:
-                return
+            if why := _refused(it, "move"):
+                return why
             b["items"].remove(it)
             d = self._bucket(dst)
             it.session_id = dst
@@ -376,16 +474,14 @@ class PreviewQueue:
         live) turn instead of after it (runner.steer), or -- nothing running at
         all -- as the next turn, started at once. (True, "steered" | "started"),
         or (False, why) and it keeps its place: "gone" (not a queued prompt of
-        this session), "batch" (a batch's step), "paused" (the queue is held),
+        this session), "automatic", "batch" (a batch's step), "paused" (the queue is held),
         "busy" (a turn runs that can't take a message, e.g. it is ending).
         Under the lock, so the queue can't also start it on its own."""
         with self._lock:
             b = self._bucket(sid)
             it = next((x for x in b["items"] if x.id == item_id), None)
-            if it is None or it.status != "queued":
-                return False, "gone"
-            if it.ref:              # a batch's turn is its own step, as in move
-                return False, "batch"
+            if why := _refused(it, "steer"):
+                return False, why
             if self._steer_fn is not None and self._steer_item(sid, it):
                 b["items"].remove(it)
                 self._went(it)
@@ -407,25 +503,45 @@ class PreviewQueue:
             self._touch(sid, b)
             return (True, "started") if job_id else (False, "busy")
 
-    def edit(self, sid: str, item_id: str, text: str, prompt: str) -> None:
+    def edit(self, sid: str, item_id: str, text: str, was: "str | None" = None) -> "str | None":
+        """New words for a prompt of yours that still waits here. Everything else about it stays.
+        `was` is what the editor started from: not the item's words any more and nothing is
+        written ("changed"). The words it already has are a success with nothing to do, so
+        a save whose reply was lost can be sent again."""
         with self._lock:
             b = self._bucket(sid)
             it = next((x for x in b["items"] if x.id == item_id), None)
-            if it is None or it.status != "queued":
-                return
-            it.text = text
-            it.prompt = prompt
-            self._touch(sid, b)
+            if why := _refused(it, "rewrite"):
+                return why
+            if text == it.text:
+                return None
+            if was is not None and was != it.text:
+                return "changed"
+            if it.flow and text.startswith("/"):
+                return "flow"       # paths.flow_refusal, which let it in with this flow
+            old = it.text, it.prompt, it.created, it.sent_by, it.sent_why
+            it.text, it.prompt = text, _recompose(it, text)
+            it.created = time.time()     # new words are said now, not when the old ones were
+            if not it.sent_by:           # an item from before senders: whoever wrote it, these words are yours
+                it.sent_by, it.sent_why = "dashboard", None
+            try:
+                self._touch(sid, b, must_save=True)
+            except OSError:
+                it.text, it.prompt, it.created, it.sent_by, it.sent_why = old
+                return "unsaved"
+            # A restart cut the turn that sent the old words: boot recovery may carry that turn
+            # on, but it isn't this item's any more, whose new words still have to go (adopt).
+            self._cut = {t: i for t, i in self._cut.items() if i != item_id}
 
-    def cancel(self, sid: str, item_id: str) -> None:
+    def cancel(self, sid: str, item_id: str) -> "str | None":
         """Stop the running item: mark it failed and interrupt its job. The real
         completion (notify_job_done) arrives later and just advances the queue."""
         jid = None
         with self._lock:
             b = self._bucket(sid)
             it = next((x for x in b["items"] if x.id == item_id), None)
-            if it is None or it.status != "running":
-                return
+            if why := _refused(it, "cancel"):
+                return why
             jid = it.job_id
             it.status = "failed"
             it.error = "cancelled by user"
@@ -433,12 +549,12 @@ class PreviewQueue:
         if jid and self._interrupt_fn:
             self._interrupt_fn(jid)
 
-    def retry(self, sid: str, item_id: str) -> None:
+    def retry(self, sid: str, item_id: str) -> "str | None":
         with self._lock:
             b = self._bucket(sid)
             it = next((x for x in b["items"] if x.id == item_id), None)
-            if it is None or it.status not in _TERMINAL:
-                return
+            if why := _refused(it, "retry"):
+                return why
             it.status = "queued"
             it.job_id = None
             it.result = None
@@ -456,6 +572,25 @@ class PreviewQueue:
             b = self._bucket(sid)
             b["items"] = [x for x in b["items"] if x.status not in _TERMINAL]
             self._touch(sid, b)
+
+    def clear_updates(self, sid: str) -> None:
+        """Drop the automatic items that finished well, and nothing else: your own rows, and
+        any that failed, stay as they are."""
+        with self._lock:
+            b = self._bucket(sid)
+            kept = [x for x in b["items"] if not (x.automatic and x.status == "done")]
+            if len(kept) != len(b["items"]):
+                b["items"] = kept
+                self._touch(sid, b)
+
+    def archive_unused(self, sid: str) -> bool:
+        """Archive a session nothing was ever put in: no queue row in any state, no run, no turn.
+        Under the lock, so a prompt can't be moved in between the look and the archiving."""
+        from bridge import runner, store
+        with self._lock:
+            if (self._q.get(sid) or {}).get("items") or runner.live_job(sid) is not None:
+                return False
+            return store.archive_unused(sid)
 
     # --- reads -------------------------------------------------------------
 
@@ -531,6 +666,8 @@ class PreviewQueue:
                     it.status = "queued"
                     it.job_id = None
                     it.started = None
+                if not it.sent_by:
+                    it.sent_by = _sender_of(it)
                 items.append(it)
             self._q[sid] = {
                 # A Rivendell batch's turns are driven by _reattach, which
@@ -541,6 +678,16 @@ class PreviewQueue:
                           or any(it.ref and it.status == "queued" for it in items),
                 "rev": int(bd.get("rev", 0)), "items": items,
             }
+
+
+def _sender_of(it: QueueItem) -> "str | None":
+    """The sender of an item saved before deliveries named one: only the bridge itself
+    queued on these surfaces."""
+    from bridge import sender
+    if it.surface == "channel":
+        return ("you" if it.prompt.startswith(sender.FROM_USER)
+                else sender.CHECKS_BY if it.prompt.startswith(sender.CHECKS) else sender.AGENT_BY)
+    return {"goal": "mystical:goal", "council": "mystical:council"}.get(it.surface)
 
 
 # --------------------------------------------------------------------------
@@ -564,7 +711,7 @@ def _default_run_fn(item: QueueItem):
         effort=item.effort, permission_mode=item.permission_mode,
         session_id=item.session_id, origin="preview-queue",
         account_slot=slot, runtime=runtime, flow=item.flow, flow_by=item.flow_by, bold=item.bold,
-        sent_by=item.sent_by, sent_why=item.sent_why, style=item.style)
+        sent_by=item.sent_by, sent_why=item.sent_why, style=item.style, said_at=item.created or None)
     return job.id if job else None
 
 
@@ -588,9 +735,10 @@ def _default_prefer_steer(sid: str) -> bool:
     return butler.is_butler_id(sid) and runner.live_job(sid) is not None
 
 
-def _default_steer(sid: str, text: str, images: list, sent_by: "str | None" = None) -> bool:
+def _default_steer(sid: str, text: str, images: list, sent_by: "str | None" = None,
+                   said_at: "float | str | None" = sender.NOW) -> bool:
     from bridge import runner
-    return runner.steer(sid, text, list(images or []), sent_by=sent_by)
+    return runner.steer(sid, text, list(images or []), sent_by=sent_by, said_at=said_at)
 
 
 def _default_idle_job(sid: str):
@@ -672,8 +820,34 @@ def steer(sid, item_id):
     return get().steer(sid, item_id)
 
 
-def edit(sid, item_id, text, prompt):
-    return get().edit(sid, item_id, text, prompt)
+def edit(sid, item_id, text, was=None):
+    return get().edit(sid, item_id, text, was)
+
+
+# Why an edit wasn't saved, said plainly.
+_EDIT_REFUSED = {
+    "automatic": "That's a Butler update: Mystical queued it for the Butler, so it can't be changed.",
+    "gone": "That prompt isn't waiting any more: it already started or was removed. Your changes weren't saved.",
+    "batch": "That prompt is a step of a Rivendell batch, so its words can't be changed here.",
+    "system": "Mystical wrote that prompt, so its words can't be changed.",
+    "composed": "That prompt was sent with more than its words, so it can't be changed here. Remove it and send it again.",
+    "changed": "That prompt was changed somewhere else since you opened it. Your changes weren't saved.",
+    "flow": "That prompt starts a flow, so it can't start with /.",
+    "unsaved": "Mystical couldn't write the queue to disk, so your changes weren't saved.",
+}
+
+
+def edit_request(sid: str, body: dict) -> "tuple[dict, int]":
+    """An edit from either app -> (reply, status). `was` is required: a client that doesn't say
+    which words it read can't replace any. `prompt` is never taken: the sent text is built here."""
+    text, was = body.get("text"), body.get("was")
+    text = text.strip() if isinstance(text, str) else ""
+    if not text:
+        return {"error": "empty prompt"}, 400
+    why = edit(sid, str(body.get("item_id") or "").strip(), text, was if isinstance(was, str) else "")
+    if why:
+        return {"error": _EDIT_REFUSED[why], "why": why, **snapshot(sid)}, 500 if why == "unsaved" else 409
+    return {"saved": str(body.get("item_id") or "").strip(), **snapshot(sid)}, 200
 
 
 def cancel(sid, item_id):
@@ -686,3 +860,11 @@ def retry(sid, item_id):
 
 def clear_done(sid):
     return get().clear_done(sid)
+
+
+def clear_updates(sid):
+    return get().clear_updates(sid)
+
+
+def archive_unused(sid):
+    return get().archive_unused(sid)

@@ -3,7 +3,7 @@
  *  words, so an old pin doesn't have to mount its turn until you jump to it. */
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpLeft, ChevronRight, Pin, PinOff } from "lucide-react";
+import { ArrowUpLeft, ChevronRight, ListTodo, Pin, PinOff } from "lucide-react";
 import { api, type MessagePin } from "../api";
 import { main } from "../lib/queries";
 import { stripViews } from "../lib/dataview";
@@ -11,6 +11,8 @@ import { dropNoPath, parseFrame, promptLabel } from "../lib/multi";
 import { requestReveal } from "../lib/reveal";
 import { hhmm, useClock12 } from "../lib/surfaces";
 import { Attachments } from "./Attachments";
+import { sourceKey } from "../lib/followups";
+import { SaveFollowUp } from "./ButlerFollowups";
 import { Markdown } from "./Markdown";
 import { notify } from "./hud/Notifications";
 import "./MessagePins.css";
@@ -63,7 +65,8 @@ export function PinMessage({ turn, seq, copies }: {
 
 type Jump = (turn: string, key?: string) => void;
 
-function PinnedRow({ session, pin, onJump }: { session: string; pin: MessagePin; onJump: Jump }) {
+function PinnedRow({ session, pin, onJump, butler, task }: { session: string; pin: MessagePin; onJump: Jump; butler?: string; task?: number }) {
+  const [follow, setFollow] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const h12 = useClock12();
   const { kind, turn, seq, at, attachments } = pin;
@@ -88,12 +91,16 @@ function PinnedRow({ session, pin, onJump }: { session: string; pin: MessagePin;
               : date.toLocaleDateString(undefined, { month: "short", day: "numeric" })}
           </time>}
         </button>
+        {butler && <button className="msg-pin" type="button" aria-label="Save as follow-up" title="Save as a follow-up on the Butler’s board"
+          aria-expanded={follow} onClick={() => setFollow(!follow)}><ListTodo size={15} aria-hidden /></button>}
         <button className="msg-pin" type="button" aria-label="Show in chat" title="Show in chat"
           onClick={() => onJump(turn, requestReveal(turn, seq))}>
           <ArrowUpLeft size={16} aria-hidden />
         </button>
         <PinButton session={session} turn={turn} seq={seq} pinned inPanel />
       </div>
+      {butler && follow && <SaveFollowUp session={butler} source={sourceKey(turn, seq)} task={task}
+        onClose={(saved) => { setFollow(false); if (saved) notify("info", "Saved to the Butler’s Follow-ups"); }} />}
       {expanded ? (
         <div className="msg-pin-body">
           {text && <Markdown breaks={mine}>{text}</Markdown>}
@@ -109,7 +116,8 @@ function PinnedRow({ session, pin, onJump }: { session: string; pin: MessagePin;
   );
 }
 
-export function PinnedMessages({ session, pins, onJump, open, onToggle }: {
+export function PinnedMessages({ session, pins, onJump, open, onToggle, butler, task }: {
+  butler?: string; task?: number;
   session: string; pins: MessagePin[]; onJump: Jump; open: boolean; onToggle: () => void;
 }) {
   return (
@@ -120,7 +128,7 @@ export function PinnedMessages({ session, pins, onJump, open, onToggle }: {
         <span className="sq-chev" aria-hidden><ChevronRight size={12} strokeWidth={2.6} /></span>
       </button>
       {open && pins.map((pin) =>
-        <PinnedRow key={key(pin.turn, pin.seq)} session={session} pin={pin} onJump={onJump} />)}
+        <PinnedRow key={key(pin.turn, pin.seq)} session={session} pin={pin} onJump={onJump} butler={butler} task={task} />)}
     </section>
   );
 }

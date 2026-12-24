@@ -1,9 +1,10 @@
 export interface ButlerUpdates {
-  items: { id: number; session: string; turn: string; task: number; at: number; title: string; kind: string;
+  items: { id: number; seq: number; session: string; turn: string; task: number; at: number; title: string; kind: string;
     heading: string; body: string; path?: string | null; read: boolean }[];
   before?: number;
 }
 
+import type { RowOp } from "./lib/queuerow";
 import type { Origin, RecCards } from "./lib/recs.ts";
 import type { DataEv } from "./lib/dataview";
 import { viaNode, type FoundNode, type NodeRemote, type NodesInfo } from "./lib/nodes.ts";
@@ -295,13 +296,22 @@ export type CardAnswer = AnswerSelection | { value: string };
 /** An Allow that stands for the rest of the turn, or for the chat from now on. */
 export type AllowScope = "turn" | "chat";
 export const SCOPE_WORD: Record<AllowScope, string> = { turn: "Always allow in this turn", chat: "Always allow in this chat" };
+/** Where a spawn_on_node call would start its helpers (bridge/node_helpers.py target). */
+export interface SpawnTargetInfo { machine: string; path: string; how: "explicit" | "mapped" | "same"; label: string; why: string; use: string; tasks: string }
+/** What a wider Allow says on a card: with a target it reaches that one folder, not the machine. */
+export const scopeWord = (sc: AllowScope, target?: SpawnTargetInfo) => target && sc === "chat" ? "Always allow this folder in this chat" : SCOPE_WORD[sc];
 export const scopeAnswer = (scope: AllowScope): CardAnswer[] => [{ header: "scope", labels: [scope] }];
 /** One card a running job is blocked on (runner.py Job.pending). */
 export interface PendingCard {
   request_id: string;
   kind: "permission" | "question" | "secret";
   tool_name?: string;
-  summary?: string;       // permission: what the tool would do
+  summary?: string;       // permission: what the tool would do, cut short
+  detail?: string;        // ... and all of it, with `cmd` when it's a command (lib/shellview)
+  cmd?: import("./lib/shellview").CommandMeta;
+  explain?: import("./lib/cmdexplain").Explain;   // what that command does, when it's explained
+  unclear?: boolean;
+  input?: Record<string, unknown>;
   questions?: Question[]; // question: the ask itself
 }
 export interface JobSnapshot {
@@ -421,7 +431,7 @@ export type RunEvent =
   // longer than the summary, an ExitPlanMode's plan.
   // `scopes`: how far an Allow may reach past this one call (bridge/gateway.py SCOPES;
   // the helpers card). The pick goes back as an answer headed `scope`.
-  | { type: "permission"; request_id: string; tool_name: string; summary: string; detail?: string; scopes?: AllowScope[] }
+  | { type: "permission"; request_id: string; tool_name: string; summary: string; detail?: string; target?: SpawnTargetInfo; cmd?: import("./lib/shellview").CommandMeta; unclear?: boolean; scopes?: AllowScope[] }
   | { type: "question"; request_id: string; questions: Question[] }
   | { type: "computer_state"; state: "driving" | "stopped"; apps?: string[]; by?: string; actions?: number }
   // `images`: what went with the answer from the box's tray, as upload-dir paths.
@@ -1003,9 +1013,16 @@ export interface QueueItem {
   started: number | null;
   // A Rivendell queue-mode batch's turn: what the row says, where it links,
   // and the "<instance>:<request>" its worker tracks it by. Null otherwise.
+  // An automatic row's label is its one line.
   label: string | null;
   link: string | null;
   ref: string | null;
+  // The bridge queued it for a Butler: shown, counted, and nobody's to change. `can` is what
+  // the server takes for this row now. Read both through lib/queuerow's may(); a bridge from
+  // before them sends neither.
+  automatic?: boolean;
+  can?: RowOp[];
+  files?: number;   // pictures and files that go with it; an edit leaves them
 }
 // The whole per-session queue. `seq` is a revision counter (SSE dedup); the
 // server publishes a fresh snapshot on every change.
@@ -1016,7 +1033,7 @@ export interface QueueSnapshot {
   items: QueueItem[];
 }
 export type QueueOp =
-  | "remove" | "edit" | "reorder" | "bump" | "move"
+  | "remove" | "rewrite" | "reorder" | "bump" | "move"
   | "pause" | "resume" | "cancel" | "retry" | "clear-done"
   | "steer";   // folds text into the running turn; with item_id, a queued prompt (it leaves the queue)
 
@@ -1152,7 +1169,8 @@ export interface AwaitingSession {
 // usage limit or API error and waiting to auto-resume; asking = the last turn
 // finished by asking you something (the transcript's ASK card) — your move, but
 // nothing is blocked; waiting = the last turn ended on WaitForSession and it
-// wakes when the session `on` finishes (bridge/waits.py); background = the turn
+// wakes when the session `on` finishes (bridge/waits.py), or with kind "checks" when its
+// own run_checks end (bridge/check_waits.py); background = the turn
 // answered and Claude Code says idle, but background tasks still run in its
 // process; credits = the last turn stopped on credits_required, which no reset
 // fixes (bridge/limits.py block_credits); else idle.
@@ -1169,8 +1187,8 @@ export interface BgTask {
 // be any state; native (VS Code/terminal) sessions are working/idle only.
 export interface SessionStatus {
   state: SessionState;
-  // question/permission on `awaiting`; limit/server on `parked`.
-  kind: "question" | "permission" | "limit" | "server" | null;
+  // question/permission on `awaiting`; limit/server on `parked`; checks on `waiting`.
+  kind: "question" | "permission" | "limit" | "server" | "checks" | null;
   source: "bridge" | "native";
   label: string | null;
   // `waiting` only: the session it waits on, what it will do then, since when (epoch s).
@@ -2247,10 +2265,13 @@ export interface ButlerPin {
 
 /** A card a task's session is blocked on: the same entry its job's `pending` holds. */
 export interface ButlerCard {
-  request_id: string; kind: "question" | "permission"; tool_name?: string; summary?: string;
+  request_id: string; kind: "question" | "permission"; tool_name?: string; summary?: string; target?: SpawnTargetInfo;
   questions?: Question[]; input?: Record<string, unknown>; at?: number; job_id: string;
+  /** A command's card: its text whole and what's known of it (lib/shellview commandOf). */ detail?: string; cmd?: import("./lib/shellview").CommandMeta; explain?: import("./lib/cmdexplain").Explain; unclear?: boolean;
 }
 export interface ButlerPr { number: number; url: string; state: string; draft: boolean; checks: { passed: number; failed: number; pending: number } }
+/** The checks a task said it only waits for (bridge/check_waits.py). `since`: epoch s. */
+export interface ButlerWait { kind: "checks"; checks: { id: string; command: string; since?: number; held_up?: "waiting" | "unreachable" }[]; then: string; since: number | null }
 /** A board a task published with show_design (bridge/butler_designs.py), in the chat that holds it.
  *  `away`: the machine it is on, when not this one; `node` and `there` (its chat's id on it) when it can be
  *  opened from here. `live`: every page is an address. */
@@ -2262,6 +2283,11 @@ export interface ButlerTask {
   created: number; started: number | null; updated: number;
   plan: ButlerPlan | null; cards: ButlerCard[];
   branch: string; base: string; ahead: number | null; own_checkout: boolean | null; pr: ButlerPr | null; line: string;
+  /** Only while it waits for its own checks (`live` waiting). */
+  wait?: ButlerWait;
+  /** Only on a cancelled task that ran on another machine: whether that one confirmed that its checks
+   *  can't wake the task. `label` says it in words when it hasn't. */
+  cancel?: { state: "confirmed" | "asking" | "unreachable" | "refused" | "older"; line: string };
   /** Newest first. Absent: it has none, or the bridge is from before them. */
   designs?: ButlerDesign[];
 }
@@ -2273,7 +2299,7 @@ export interface RetroPreset { label: string; description: string; recommended: 
 /** A source copied into the item: a turn's answer (`md` and its `views`) or a child's card. */
 export interface RetroEmbed {
   from: string; md?: string; views?: DataEv[]; session?: string; turn?: string;
-  card?: { kind?: string; tool_name?: string; summary?: string; questions?: Question[]; input?: Record<string, unknown> };
+  card?: { kind?: string; tool_name?: string; summary?: string; questions?: Question[]; input?: Record<string, unknown>; detail?: string; cmd?: import("./lib/shellview").CommandMeta; unclear?: boolean };
 }
 export interface RetroItem {
   id: string; retro: string; ord: number; section: RetroSection; kind: RetroKind; title: string; body: string; why: string;
@@ -2294,9 +2320,28 @@ export interface RetroSummary {
 }
 export type RetroEdit = { item: string; state?: RetroItemState; picks?: number[]; none?: boolean; reply?: string;
   decision?: string; later_until?: number | "next"; add_image?: string; remove_image?: number };
+/** One use of a limited name, or a place in its line (bridge/butler_locks.py board()). No `seq`: the Butler's own. */
+export interface ButlerSlot {
+  id: number; session: string; task?: string | null; seq: number | null; title: string; kind: "manual" | "check"; label: string; node_name: string;
+  /** offered: its turn came, its agent hasn't taken it yet. */
+  state?: "held" | "offered" | "waiting"; since?: number; granted?: number | null;
+  /** Its machine isn't answering: whether it still runs isn't known. */
+  unconfirmed?: boolean;
+  /** Its place in line; null while `asleep`, when it let its turn pass and is skipped until it asks again. */
+  position?: number | null; asleep?: boolean;
+  /** Only in `lost`: when its slot was given up, and why. */
+  at?: number; why?: string;
+}
+export interface ButlerLock { name: string; limit: number; note: string; used: number; over: number; held: ButlerSlot[]; waiting: ButlerSlot[]; lost: ButlerSlot[] }
+/** The limits in force. Absent with none set, and from a bridge older than this. */
+export interface ButlerLocks { locks: ButlerLock[]; unenforced: { node: string; name: string; why: string; tasks: number[] }[] }
+
 export interface ButlerBoard {
+  locks?: ButlerLocks;
   health?: { turns: number; capacity: number; archived: number; context: number | null; compactions: number };
   updates?: { unread: number; highlight?: string };
+  /** What is still owed (bridge/butler_followups.py). Absent from an older bridge, and for a device that may not read the chat. */
+  followups?: import("./lib/followups").FollowCounts;
   butler: { id: string; title: string; since: number | null; by: string | null; busy: boolean; pinned?: boolean; name?: string; logo?: string } | null;
   retro?: RetroSummary | null;
   /** Set when the Butler's machine runs a Mystical without the Retrospective: why Start is shut. */
@@ -2394,6 +2439,13 @@ export const api = {
     }),
   archiveSession: (id: string) =>
     req<{ ok: boolean }>(`/local/sessions/${encodeURIComponent(id)}/archive`, {
+      method: "POST",
+      body: {},
+    }),
+  // Only a session nothing was ever put in: refused (409) for any other. For one made a moment ago
+  // whose prompt never came (lib/eject).
+  archiveUnused: (id: string) =>
+    req<{ ok: boolean }>(`/local/sessions/${encodeURIComponent(id)}/archive-unused`, {
       method: "POST",
       body: {},
     }),
@@ -2601,7 +2653,7 @@ export const api = {
     jobId: string,
     body: { request_id: string; behavior?: "allow" | "deny"; answers?: CardAnswer[]; message?: string; images?: string[] },
   ) => req<{ noted?: boolean }>(`/local/run/${encodeURIComponent(jobId)}/respond`, { method: "POST", body }).then((r) => {
-    window.dispatchEvent(new CustomEvent("hud:answered", { detail: body.request_id }));
+    window.dispatchEvent(new CustomEvent("hud:answered", { detail: { job: jobId, request: body.request_id } }));
     return r;
   }),
   // A report a show_report card points at.
@@ -2869,6 +2921,12 @@ export const api = {
     req<{ ok: boolean }>("/local/butler/dismiss", { method: "POST", body: { session_id, on } }),
   butlerUpdates: (session: string, mode: string, query: string, before: number) =>
     req<ButlerUpdates>(`/local/butler/updates?${new URLSearchParams({ session, mode, query, before: String(before) })}`),
+  followups: (session: string, skip: number) =>
+    req<import("./lib/followups").FollowUps>(`/local/butler/followups?${new URLSearchParams({ session, skip: String(skip) })}`),
+  followup: (session_id: string, what: "defer" | "resolve" | "reopen", id: string, more: { until?: number | null; result?: string }) =>
+    req<{ ok: boolean }>(`/local/butler/followup/${what}`, { method: "POST", body: { session_id, id, ...more } }),
+  followupSave: (session_id: string, save: import("./lib/followups").FollowSave) =>
+    req<{ ok: boolean; id: string; added: boolean }>("/local/butler/followup/save", { method: "POST", body: { session_id, ...save } }),
   butlerRead: (session_id: string, ids: number[]) =>
     req<{ ok: boolean }>("/local/butler/read", { method: "POST", body: { session_id, ids } }),
   /** Start recommended tasks: each becomes one task on the Butler's board, once however often it is sent. */
@@ -2876,6 +2934,9 @@ export const api = {
     req<RecCards>("/local/butler/recs/start", { method: "POST", body: { session_id, ids } }),
   recsDismiss: (session_id: string, id: string, on: boolean) =>
     req<RecCards>("/local/butler/recs/dismiss", { method: "POST", body: { session_id, id, on } }),
+  /** Your note on one, "" to clear it. `rev` is the note_rev it was typed over: 409 when that has moved on. */
+  recsNote: (session_id: string, id: string, text: string, rev: number) =>
+    req<RecCards>("/local/butler/recs/note", { method: "POST", body: { session_id, id, text, rev } }),
   butlerClear: (session_id: string) =>
     req<ButlerBoard>("/local/butler/clear", { method: "POST", body: { session_id } }),
   /** A Retrospective (bridge/retro.py): start one (or get the open one), save an item as you go, send or drop it. */
@@ -3019,7 +3080,7 @@ export const api = {
   }) => req<QueueSnapshot & { item_id: string }>(
     "/local/queue/enqueue", { method: "POST", body }),
   queueOp: (op: QueueOp, body: Record<string, unknown>) =>
-    req<QueueSnapshot>(`/local/queue/${op}`, { method: "POST", body }),
+    req<QueueSnapshot & { saved?: string }>(`/local/queue/${op}`, { method: "POST", body }),
   // A waiting session (bridge/waits.py): wake it now, or drop the wait.
   waitAction: (sessionId: string, action: "resume" | "cancel") =>
     req<{ ok: boolean }>(`/local/sessions/${encodeURIComponent(sessionId)}/wait`, { method: "POST", body: { action } }),

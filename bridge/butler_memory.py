@@ -4,13 +4,21 @@ The journal is the source of truth. Recall also searches unindexed human message
 so it works on an existing board. Recorded facts keep the owner's exact words and
 their scope. An explicit replacement retires an older fact without rewriting history.
 No remembered decision grants permission or directly answers a live card.
+
+Whose words a message holds is bridge/sender.py's to say. An automatic one is never a source,
+and a fact recorded from one stops counting. One that can't be told apart isn't a source
+either, but it still stops an older answer from being used: it may be a correction.
+
+Which came last goes by when each was said (sender.py's said_at), not by when its turn ran. A
+message without that time shows its start, says `order_unknown`, and settles nothing against
+another message of yours.
 """
 import json
 import re
 import uuid
 from contextlib import closing
 
-from bridge import butler, store, team
+from bridge import butler, sender, store, team
 
 KINDS = ("decision", "commitment", "acknowledged", "completed", "declined", "deferred", "superseded")
 
@@ -26,8 +34,10 @@ def clean(text):
     return " ".join(str(text or "").split())
 
 
-def sources(c, bid, query="", key="", task=None):
-    """Newest first. Never attribute a Butler's instructions or another agent's reply to the owner."""
+def sources(c, bid, query="", key="", task=None, unsure=False):
+    """Newest first. Never attribute a Butler's instructions or another agent's reply to the owner.
+    `unsure` adds the messages nobody can place, marked so: only for noticing that something newer
+    was said, never as evidence."""
     args = [bid, bid, bid]
     where = ""
     if task:
@@ -36,40 +46,82 @@ def sources(c, bid, query="", key="", task=None):
     if key:
         where += " AND turn=?"
         args.append(key.split(":")[0])
-    # A steer can arrive after a different chat started. Sort all messages by
-    # their own timestamp before testing whether an answer has been superseded.
+    # A steer can arrive after a different chat started, and a queued prompt can start after
+    # a later steer. Sort all messages by when they were said before testing whether an answer has been superseded.
     rows = c.execute(LINKS + """, chats AS (
         SELECT id,seq,session FROM links UNION ALL SELECT NULL,NULL,?
     ), messages AS (
-        SELECT t.id turn,t.session_id session,l.id task,l.seq,t.started at,t.prompt body,
+        SELECT t.id turn,t.session_id session,l.id task,l.seq,COALESCE(t.said_at,t.started) at,t.said_at,t.prompt body,
                NULL event,t.sent_by sender,'prompt' kind
         FROM chats l JOIN turns t ON t.session_id=l.session
         UNION ALL
-        SELECT e.turn_id,e.session_id,l.id,l.seq,e.ts,e.payload,e.seq,NULL,e.type
+        SELECT e.turn_id,e.session_id,l.id,l.seq,COALESCE(json_extract(e.payload,'$.said_at'),e.ts),
+               CASE e.type WHEN 'steer' THEN json_extract(e.payload,'$.said_at') ELSE e.ts END,
+               e.payload,e.seq,NULL,e.type
         FROM chats l JOIN events e ON e.session_id=l.session
         WHERE e.type='steer' OR (e.type='question_answered' AND l.id IS NULL)
     ) SELECT * FROM messages WHERE 1""" + where + " ORDER BY at DESC", args)
+    checks: dict = {}
     for r in rows:
         source = r["turn"] if r["event"] is None else f"{r['turn']}:{r['event']}"
         if key and key != source:
             continue
-        if r["kind"] == "prompt":
-            if (r["sender"] or "") not in ("", "dashboard", "miniapp", "telegram", "native"):
-                continue
-            words = clean(r["body"])
-        elif r["kind"] == "steer":
-            words = clean(json.loads(r["body"]).get("text"))
-        else:
-            # A child card may have been answered by the Butler. Only a card
-            # from the Butler's own chat is evidence of a direct user choice.
-            answers = json.loads(r["body"]).get("answers") or []
-            words = " / ".join(clean(x) for a in answers if isinstance(a, dict)
-                               for x in [*(a.get("labels") or []), a.get("notes")] if x)
-        if not words or words.startswith(("[from the Butler", "[mystical]", "↺ Retro #")):
+        by, said = _said(r)
+        if r["session"] not in checks:
+            checks[r["session"]] = sender.checks_of(c, r["session"])
+        whose = sender.who(by, said, checks[r["session"]])
+        if whose == sender.MACHINE or (whose == sender.UNSURE and not unsure):
+            continue
+        words = clean(sender.words(said))
+        if not words:
             continue
         if query in words.casefold():
             yield {"turn": r["turn"], "session": r["session"], "task": r["task"], "seq": r["seq"],
-                   "source": source, "text": team.redact(words)[0], "at": r["at"]}
+                   "source": source, "text": team.redact(words)[0], "at": r["at"],
+                   **({} if r["said_at"] else {"order_unknown": True}),
+                   **({"unsure": True} if whose == sender.UNSURE else {})}
+
+
+def _said(r):
+    """(sender, text) of a prompt, a steer or an answered card."""
+    if r["kind"] == "prompt":
+        return r["sender"], r["body"] or ""
+    ev = json.loads(r["body"])
+    if r["kind"] == "steer":
+        return ev.get("sent_by"), ev.get("text") or ""
+    # A child card may have been answered by the Butler. Only a card
+    # from the Butler's own chat is evidence of a direct user choice.
+    return ev.get("sent_by"), " / ".join(clean(x) for a in ev.get("answers") or [] if isinstance(a, dict)
+                                         for x in [*(a.get("labels") or []), a.get("notes")] if x)
+
+
+def ledger(c, bid):
+    """Every recorded fact that still counts, newest first, retired ones too. The one place that decides it:
+    recall, the follow-ups and the Retro read this, never the table, so a dropped fact retires nothing anywhere.
+
+    Facts were recorded from check reports while those passed for the owner's words, so each source is
+    read again. One whose message is gone stays. `at` is when it was said, and `order_unknown` says
+    nobody recorded that: `at` is then only the latest it can have been.
+    One indexed lookup per fact and no history: a board poll comes through here (butler_followups.summary)."""
+    rows = []
+    for m in c.execute("SELECT * FROM butler_memory WHERE butler=?", (bid,)).fetchall():
+        m = dict(m)
+        turn, _, seq = str(m["source"] or "").partition(":")
+        if seq.isdigit():
+            r = c.execute("SELECT type kind,payload body,json_extract(payload,'$.said_at') said_at FROM events "
+                          "WHERE turn_id=? AND seq=?", (turn, int(seq))).fetchone()
+        else:
+            r = c.execute("SELECT 'prompt' kind,prompt body,sent_by sender,said_at FROM turns WHERE id=?", (turn,)).fetchone()
+        if r:
+            # Without the chat's `checks`: they only tell MACHINE from UNSURE, and neither is the owner.
+            if sender.who(*_said(r)) != sender.OWNER:
+                continue
+            if r["said_at"]:
+                m["at"] = r["said_at"]
+            elif r["kind"] in ("prompt", "steer"):
+                m["order_unknown"] = True
+        rows.append(m)
+    return sorted(rows, key=lambda m: m["at"], reverse=True)
 
 
 def evidence(b, source):
@@ -88,7 +140,7 @@ def evidence(b, source):
 
 
 def records(c, bid):
-    rows = [dict(r) for r in c.execute("SELECT * FROM butler_memory WHERE butler=? ORDER BY at DESC", (bid,))]
+    rows = ledger(c, bid)
     retired = {r["replaces_id"] for r in rows}
     for r in rows:
         if r["id"] not in retired:
@@ -116,6 +168,7 @@ def records(c, bid):
 
 def recall(b, a):
     from itertools import islice
+    from bridge import butler_followups
     bid, q = b["id"], clean(a.get("query")).casefold()
     task = butler.find(bid, a["task"], history=True)["id"] if a.get("task") else None
     with closing(store._connect()) as c:
@@ -127,14 +180,27 @@ def recall(b, a):
         record["scope"] = scopes.get(record["task"], "project" if not record["task"] else "former task")
         if record["kind"] == "commitment":
             record["owner"] = "user"
+    with closing(store._connect()) as c:
+        owed = butler_followups.items(c, bid)
+    for record in facts:
+        # The owner may have settled it on the board, in no message at all.
+        f = next((i for i in owed if record["id"] in i["members"]), None)
+        if f:
+            record["follow_up"] = {k: f[k] for k in ("id", "state", "result", "until") if f[k]}
+    follow_ups = [{"id": f["id"], "owes": f["owes"], "topic": f["title"], "state": f["state"], "result": f["result"],
+                   "until": f["until"], "task": f["task"], "scope": scopes.get(f["task"], "project")}
+                  for f in owed if (not task or f["task"] in (task, None))
+                  and q in (f["title"] + " " + (f["result"] or "")).casefold()][:10]
     for reply in replies:
         at = reply["text"].casefold().find(q)
         start = max(0, at - 180)
         reply["text"] = reply["text"][start:start + 800]
-    return {"records": sorted(facts, key=lambda x: x["at"], reverse=True)[:20], "human_messages": replies}
+    return {"records": sorted(facts, key=lambda x: x["at"], reverse=True)[:20], "follow_ups": follow_ups,
+            "human_messages": replies}
 
 
 def remember(b, a):
+    from bridge import butler_followups
     source = evidence(b, a.get("source"))
     quote, topic, kind = clean(a.get("quote")), clean(a.get("topic"))[:160], a.get("kind")
     if not topic or kind not in KINDS or not quote or len(quote) > 800 or quote not in source["text"]:
@@ -147,15 +213,25 @@ def remember(b, a):
         c.execute("BEGIN IMMEDIATE")
         if old:
             prev = next((r for r in records(c, b["id"]) if r["id"] == old), None)
+            if source.get("order_unknown"):
+                raise butler.Refused("Nobody recorded when this message was said, so it can't be shown to be the later "
+                                     "one. Ask the user to confirm, then use that reply.")
+            if not prev:
+                # A handoff or a saved follow-up is in no ledger. The owner's words close it all the same.
+                f = next((i for i in butler_followups.items(c, b["id"]) if i["id"] == old and i["owes"] == "you"
+                          and i["kind"] in ("handoff", "saved") and i["state"] != "resolved"), None)
+                # Later than your last press on it too: what you said before you saved or reopened it isn't its result.
+                prev = f and {"task": f["task"], "at": max(f["at"], f["asks"][-1]["at"]), "kind": "commitment"}
             if not prev or prev["task"] != task or prev["at"] >= source["at"]:
                 raise butler.Refused("Replace an active record in the same scope with a later human message.")
-            if prev["kind"] == "commitment" and kind == "acknowledged":
-                raise butler.Refused("An acknowledgement leaves the commitment open.")
+            if prev["kind"] in ("commitment", "deferred") and kind == "acknowledged":
+                raise butler.Refused("An acknowledgement leaves it open.")
         ident = uuid.uuid4().hex[:16]
         c.execute("INSERT OR IGNORE INTO butler_memory VALUES(?,?,?,?,?,?,?,?,?)",
                   (ident, b["id"], task, topic, kind, source["source"], quote, source["at"], old))
         row = c.execute("SELECT * FROM butler_memory WHERE butler=? AND source=? AND topic=? AND kind=?",
                         (b["id"], source["source"], topic, kind)).fetchone()
+        butler_followups.annotate(c, b["id"], row, a)
         c.commit()
     return dict(row)
 
@@ -185,10 +261,19 @@ def validate_answer(b, task, card, answers, source):
     if not row["task"] and not re.match(prefix, words, re.I):
         raise butler.Refused("Leave the card open unless the human explicitly names this task.")
     with closing(store._connect()) as c:
-        for newer in sources(c, b["id"]):
-            if newer["at"] <= row["at"]:
+        for newer in sources(c, b["id"], unsure=True):
+            if newer["source"] == row["source"]:
+                continue
+            older = newer["at"] < row["at"]
+            if older and not row.get("order_unknown"):
                 break
             if newer["task"] == task["id"] or (not newer["task"] and newer["session"] == row["session"]):
+                if older:       # its start is only the latest it can have been said
+                    raise butler.Refused("Nobody recorded when this reply was said, and the user wrote another message "
+                                         f"here too ({newer['source']}). Ask the user to confirm this choice.")
+                if newer.get("unsure"):
+                    raise butler.Refused(f"A newer message ({newer['source']}) starts like an automatic one, but it can't "
+                                         "be proven the user didn't write it. Ask the user to confirm this choice.")
                 raise butler.Refused("A newer message may have changed this choice. Check it first.")
     words = re.sub(prefix, "", words, count=1, flags=re.I)
     qs = card.get("questions") or []

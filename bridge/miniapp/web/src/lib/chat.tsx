@@ -300,6 +300,8 @@ export interface ChatContextValue {
   transcriptNav: MutableRefObject<{ jumpToTurn: (turnId: string) => boolean } | null>;
   /** Jump to a turn, auto-loading older pages until it exists. */
   jumpToTurn: (turnId: string) => Promise<void>;
+  /** Open a chat, whatever its project, at one of its turns. */
+  openAtTurn: (id: string, turnId: string, project?: string | null) => void;
   /** `butler`: the new chat is a Butler (bridge/butler.py), made so as it is minted. */
   newChat: (opts?: { butler?: boolean }) => Promise<void>;
   /** A new chat in another repo: minted there, then opened with the repo made
@@ -699,6 +701,29 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const loadingSession =
     stateQuery.isLoading || (project !== null && resolving) || transcriptQ.isLoading;
 
+  // The turn to show once the chat it is in is the one open and read. Another chat meanwhile drops it.
+  const turnAsk = useRef<{ session: string; turn: string } | null>(null);
+  const [turnTick, setTurnTick] = useState(0);
+  function openAtTurn(id: string, turnId: string, proj?: string | null) {
+    if (id !== sessionId) {
+      if (proj && proj !== project) void openSessionInProject(proj, id);
+      else openSession(id);
+    }
+    turnAsk.current = { session: id, turn: turnId };
+    setTurnTick((n) => n + 1);
+  }
+  useEffect(() => {
+    const ask = turnAsk.current;
+    if (!ask) return;
+    if (ask.session !== sessionId) {
+      if (sessionIdRef.current !== ask.session) turnAsk.current = null;
+      return;
+    }
+    if (loadingSession) return;
+    turnAsk.current = null;
+    void jumpToTurn(ask.turn);
+  }, [turnTick, sessionId, loadingSession]);
+
   async function addAttachments(files: File[], into: OpenChat) {
     const added: Attachment[] = [];
     for (const file of files) {
@@ -944,6 +969,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     renderFrom: older.from,
     transcriptNav,
     jumpToTurn,
+    openAtTurn,
     project,
     draft,
     setDraft,

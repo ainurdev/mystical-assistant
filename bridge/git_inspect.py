@@ -58,7 +58,8 @@ def _state(cwd, detail=False):
         raw = git._porcelain(cwd)
         if raw is None:
             return _MISSING
-        branch, upstream, ahead, behind, entries = git._parse(raw)
+        parsed = git._parse(raw)
+        branch, upstream, ahead, behind, entries = parsed
         st = dict(branch=branch, upstream=upstream, ahead=ahead, behind=behind, dirty=len(entries))
     branch = st["branch"]
     base = _target(cwd, branch)
@@ -75,6 +76,8 @@ def _state(cwd, detail=False):
             summary["local"] = git._unpublished(cwd) or 0
             if detail and summary["local"]:
                 book["local"] = git.outgoing(cwd, 50)
+    if not detail:
+        summary["_parsed"] = parsed      # for the overlap check; every caller takes it off again
     if detail:
         summary.update(files=st["files"], commits=book["local"], published=book["shipped"],
                        recent=git._commits(cwd, "HEAD", 20) if not book["local"] and not book["shipped"] else [])
@@ -118,14 +121,20 @@ def _board(s, q, via):
     if visible:
         groups = {k: v for k, v in groups.items() if any(str(c["seq"]) in visible for c in v)}
 
+    seen = {}      # what this read already knows, for butler_overlap
+
     def read(key):
         if isinstance(key, tuple):
-            return _forward(key, _INSPECT, {"summary": "1"}, via)[0]
+            seen[key] = got = _forward(key, _INSPECT, {"summary": "1", "changes": "1"}, via)[0]
+            return {k: v for k, v in got.items() if k != "changes"}
         if key is None:
             return _MISSING
         if not key:
             return {}
-        return _state(key)
+        state = _state(key)
+        if "_parsed" in state:
+            seen[key] = state.pop("_parsed")
+        return state
 
     # Remote children may point at the same tree via different sessions.
     by_tree = defaultdict(list)
@@ -147,7 +156,8 @@ def _board(s, q, via):
     if visible:
         out = {c["task"]: out[c["task"]] for children in groups.values() for c in children
                if str(c["seq"]) in visible and c["task"] in out}
-    return {"tasks": out}, 200
+    from bridge import butler_overlap
+    return {"tasks": out, "overlap": butler_overlap.safe(s, via=via, seen=seen)}, 200
 
 
 def _receipt(sid, cwd):
@@ -235,7 +245,12 @@ def _inspect(s, q):
             return {}, 200
         return (_MISSING if home is None else {"error": "This project has no Git repository."}), 409
     if q.get("summary"):
-        return _state(home), 200
+        state = _state(home)
+        parsed = state.pop("_parsed", None)
+        if q.get("changes") and parsed:
+            from bridge import butler_overlap
+            state["changes"] = butler_overlap.public(s, home)
+        return state, 200
     if q.get("receipt"):
         return {"receipt": _receipt(s["id"], home)}, 200
     tree, ref = q.get("tree"), q.get("ref")

@@ -1,0 +1,83 @@
+/* The command on a permission card (CommandView.tsx). Theme tokens only, with the Mini
+   App's names as fallbacks: both apps load this same file (lib/shellview.check.ts). */
+.cv { --cv-line: var(--rc-line2, var(--border-bright)); --cv-rad: max(3px, var(--rc-rs, var(--f-rad-s, 0px))); --cv-lh: 1.6;
+  display: flex; flex-direction: column; min-height: 0; margin-top: 9px; text-align: left; }
+.cv-frame { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border: 1px solid var(--cv-line); border-radius: var(--cv-rad); background: var(--panel3, var(--panel)); }
+.cv-h { flex: none; display: flex; align-items: center; gap: 4px 8px; min-height: 34px; padding: 3px 4px 3px 11px; font: 500 var(--t115, 11.5px)/1.3 var(--ui-font, inherit); color: var(--txm); border-bottom: 1px solid var(--rc-line, var(--border)); }
+.cv-cwd { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-family: var(--mono); }
+.cv-cwd svg { flex: none; }
+/* a long path loses its start: the folder it ends in is the one that matters */
+.cv-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
+.cv-size { flex: none; color: var(--txd); font-variant-numeric: tabular-nums; }
+.cv-sp { flex: 1; }
+.cv button.cv-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 28px; height: 28px; padding: 0 7px; border: 0; border-radius: var(--cv-rad); background: transparent; color: var(--txm); font: inherit; cursor: pointer; }
+.cv-seg { flex: none; display: inline-flex; border: 1px solid var(--cv-line); border-radius: var(--cv-rad); overflow: hidden; }
+.cv .cv-seg button { height: 24px; padding: 0 8px; border: 0; background: transparent; color: var(--txd); font: inherit; cursor: pointer; }
+.cv .cv-seg button[aria-pressed="true"] { background: color-mix(in oklab, var(--txl) 22%, transparent); color: var(--txh); }
+.cv :is(.cv-btn, .cv-seg button, .cv-jump):hover { color: var(--txh); }
+.cv :is(.cv-btn, .cv-seg button, .cv-jump, .cv-box):focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+
+/* .cv-box is the only part that gives way when the card is short of room */
+.cv-box { position: relative; flex: 0 1 auto; max-height: 232px; overflow: auto; scrollbar-width: thin; padding: 9px 12px 9px 0; }
+.cv-box:has(.cv-row:nth-child(3)) { min-height: 62px; }
+/* one short line: nothing to say about it, so Copy sits beside it */
+.cv-frame[data-bare] { flex-direction: row-reverse; align-items: flex-start; }
+.cv-frame[data-bare] .cv-h { border: 0; padding-left: 0; }
+.cv-frame[data-bare] .cv-box { flex: 1; min-width: 0; }
+.cv-code { font: 500 var(--t13, 12.5px)/var(--cv-lh) var(--mono); color: var(--txb); tab-size: 4;
+  /* a command is read literally: no code-font ligature may eat the space in " --fill" */
+  font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }
+.cv-row { display: grid; grid-template-columns: calc(var(--cv-n, 1ch) + 24px) minmax(0, 1fr); min-height: calc(1em * var(--cv-lh)); }
+.cv-n { padding-right: 12px; text-align: right; font-style: normal; color: var(--txl); user-select: none; }
+.cv-n::before { content: attr(data-n); }
+/* what wraps hangs under its line, and a broken line's rest sits one step in */
+.cv-t { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cv-row[data-more] .cv-t { padding-left: calc(var(--cv-in, 0ch) + 2ch); }
+.cv-code[data-original] { width: max-content; min-width: 100%; }
+.cv-code[data-original] .cv-row { grid-template-columns: calc(var(--cv-n, 1ch) + 24px) max-content; }
+.cv-code[data-original] .cv-t { white-space: pre; }
+.cv button.cv-jump { flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 30px; padding: 0 10px; border: 0; border-top: 1px solid var(--rc-line, var(--border));
+  background: color-mix(in oklab, var(--txl) 9%, transparent); color: var(--txm); font: 600 var(--t115, 11.5px)/1.2 var(--ui-font, inherit); cursor: pointer; }
+
+.cv-why { flex: none; margin: 0 0 8px; max-height: 4.4em; overflow: auto; white-space: pre-line; overflow-wrap: anywhere; font-size: var(--t125, 12.5px); line-height: 1.45; color: var(--txm); }
+.cv-note { flex: none; display: flex; align-items: flex-start; gap: 6px; margin: 7px 0 0; font-size: var(--t115, 11.5px); line-height: 1.4; color: var(--txd); }
+.cv-note svg { flex: none; margin-top: 1px; }
+.cv-note[data-warn] { color: var(--warn); }
+.cv-unclear { margin-top: 0; }
+/* the explanation: a label and five lines (nine on a phone), whatever is in it, so the buttons under it never move */
+.cv-explain { flex: none; height: calc(6 * 1.5em + 16px); margin-top: 8px; padding: 8px 11px; overflow: hidden; box-sizing: border-box; border-left: 2px solid var(--cv-line); font-size: var(--t125, 12.5px); line-height: 1.5; color: var(--txb); }
+
+/* read back in the transcript: the record is the frame */
+.ask-rec-body > .cv { margin: 0; }
+.ask-rec-body > .cv > .cv-frame { border: 0; background: none; }
+.ask-rec-body > .cv > :is(.cv-why, .cv-note) { margin: 0; padding: 8px 12px; }
+
+.cv .tok-command { color: var(--txh); font-weight: 700; }
+.cv .tok-flag { color: var(--info, var(--acc)); }
+/* moves to the next line whole: "--" over "max-warnings" would read as two words */
+.cv-t .tok-flag { display: inline-block; max-width: 100%; vertical-align: top; }
+.cv .tok-keyword { color: var(--purple); }
+.cv .tok-string { color: var(--ok); }
+.cv .tok-operator { color: var(--acc); font-weight: 700; }
+.cv .tok-variableName, .cv .tok-propertyName, .cv .tok-number { color: var(--warn); }
+.cv .tok-comment { color: var(--txd); font-style: italic; }
+.cv-unseen { padding: 0 3px; border-radius: 3px; background: color-mix(in oklab, var(--err) 22%, transparent); color: var(--err); font-size: .85em; user-select: none; }
+
+.cv-scrim { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 55%); }
+.cv-full { width: min(1100px, 100%); height: min(86vh, 900px); margin: 0; background: var(--panel3, var(--panel)); background-color: color-mix(in srgb, var(--panel3, var(--panel)), var(--canvas, #000) 40%); border: 1px solid var(--cv-line); border-radius: var(--cv-rad); overflow: hidden; }
+.cv-full .cv-h { min-height: 44px; padding-left: 14px; }
+.cv-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t13, 13px); font-weight: 650; color: var(--txh); }
+.cv-full .cv-box { flex: 1; max-height: none; }
+.cv-full .cv-note { margin: 0; padding: 9px 14px; border-top: 1px solid var(--rc-line, var(--border)); }
+
+@media (max-width: 640px) {
+  .cv-explain { height: calc(10 * 1.5em + 16px); }   /* the same words take more lines */
+  .cv-scrim { padding: 0; }
+  .cv-full { width: 100%; height: 100dvh; border: 0; border-radius: 0; padding: env(safe-area-inset-top, 0) 0 env(safe-area-inset-bottom, 0); }
+  .cv-full .cv-title { display: none; }
+}
+@media (pointer: coarse) {
+  .cv button.cv-btn { min-width: 38px; height: 38px; }
+  .cv .cv-seg button { height: 34px; }
+  .cv button.cv-jump { min-height: 40px; }
+}

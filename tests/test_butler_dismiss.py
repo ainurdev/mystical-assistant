@@ -37,7 +37,7 @@ def gone(b, monkeypatch):  # noqa: F811
     b.taken = True          # whether a run, or a running turn, takes the message
     monkeypatch.setattr(runner, "start_streaming_job", lambda *a, session_id=None, **k: SimpleNamespace(
         id="j1", store_session_id=session_id) if b.taken else None)
-    monkeypatch.setattr(runner, "steer", lambda sid, text, paths=None: b.taken)
+    monkeypatch.setattr(runner, "steer", lambda sid, text, paths=None, sent_by=None, **k: b.taken)
     other = store.create_session(CHAT, "/shop", cwd=b.world.shop)
     butler.elevate(other)
     b.other = other["id"]

@@ -185,7 +185,7 @@ def test_move_queued_item_starts_in_destination():
 
 def test_steer_sends_a_queued_item_into_the_running_turn():
     sent = []
-    q, fake = _q(steer_fn=lambda sid, text, images: (sent.append((sid, text, images)), True)[1])
+    q, fake = _q(steer_fn=lambda sid, text, images, **k: (sent.append((sid, text, images)), True)[1])
     a = _enq(q, text="a")              # running
     c = _enq(q, text="c", ref="w:r1")
     assert q.steer("s1", a) == (False, "gone")   # not the running one, an unknown one, or a batch's step
@@ -200,7 +200,7 @@ def test_steer_sends_a_queued_item_into_the_running_turn():
 
 
 def test_steer_keeps_the_item_when_the_turn_ended_first():
-    q, _ = _q(steer_fn=lambda sid, text, images: False)
+    q, _ = _q(steer_fn=lambda sid, text, images, **k: False)
     _enq(q, text="a")
     b = _enq(q, text="b")
     assert q.steer("s1", b) == (False, "busy")
@@ -214,8 +214,8 @@ def test_remove_and_edit_touch_only_queued_items():
     a = _enq(q, text="a")      # running
     b = _enq(q, text="b")
     c = _enq(q, text="c")
-    q.edit("s1", b, "b2", "b2 prompt")
-    q.edit("s1", a, "a2", "a2 prompt")   # ignored (running)
+    q.edit("s1", b, "b2")
+    q.edit("s1", a, "a2")   # ignored (running)
     assert [it["text"] for it in _items(q)] == ["a", "b2", "c"]
     q.remove("s1", c)
     q.remove("s1", a)                    # ignored (running)
@@ -404,7 +404,7 @@ if __name__ == "__main__":
 
 def test_a_steered_item_names_its_sender_only_when_nobody_typed_it():
     seen = []
-    q, _ = _q(steer_fn=lambda sid, text, images, **who: (seen.append((text, who)), True)[1])
+    q, _ = _q(steer_fn=lambda sid, text, images, said_at, **who: (seen.append((text, who)), True)[1])
     _enq(q, text="a")                   # job1, working
     for text, by in (("typed", None), ("wake", "mystical:wait")):
         assert q.steer("s1", _enq(q, text=text, sent_by=by))[0]
@@ -414,7 +414,7 @@ def test_a_steered_item_names_its_sender_only_when_nobody_typed_it():
 def test_a_prompt_queued_behind_an_answered_turn_goes_into_its_live_child():
     sent = []
     live = {"job": None}
-    q, fake = _q(steer_fn=lambda sid, text, images: (sent.append(text), True)[1],
+    q, fake = _q(steer_fn=lambda sid, text, images, **k: (sent.append(text), True)[1],
                  idle_job_fn=lambda sid: live["job"])
     _enq(q, text="a")                   # job1, still working
     _enq(q, text="b")
@@ -436,7 +436,7 @@ def test_a_prompt_queued_behind_an_answered_turn_goes_into_its_live_child():
 
 def test_enqueue_onto_an_answered_turn_sends_it_at_once():
     sent = []
-    q, fake = _q(steer_fn=lambda sid, text, images: (sent.append(text), True)[1],
+    q, fake = _q(steer_fn=lambda sid, text, images, **k: (sent.append(text), True)[1],
                  idle_job_fn=lambda sid: "job1")
     _enq(q, text="a")
     _enq(q, text="b")
@@ -446,7 +446,7 @@ def test_enqueue_onto_an_answered_turn_sends_it_at_once():
 def test_an_answered_turn_of_another_run_takes_nothing_while_an_item_runs_elsewhere():
     # The answered child is not the one the running item waits on: hold.
     sent = []
-    q, _ = _q(steer_fn=lambda sid, text, images: (sent.append(text), True)[1],
+    q, _ = _q(steer_fn=lambda sid, text, images, **k: (sent.append(text), True)[1],
               idle_job_fn=lambda sid: "jobX")
     _enq(q, text="a")
     _enq(q, text="b")
@@ -454,7 +454,7 @@ def test_an_answered_turn_of_another_run_takes_nothing_while_an_item_runs_elsewh
 
 
 def test_steer_on_a_queued_item_with_nothing_running_starts_it_now():
-    q, fake = _q(steer_fn=lambda sid, text, images: False)
+    q, fake = _q(steer_fn=lambda sid, text, images, **k: False)
     q.pause("s1")
     a = _enq(q, text="a")
     b = _enq(q, text="b")

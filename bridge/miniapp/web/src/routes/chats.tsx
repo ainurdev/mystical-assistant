@@ -57,7 +57,7 @@ const SV: Record<SessionState, { lane: Lane; c: string; fill: boolean; t: string
   asking: { lane: "ask", c: "var(--warn)", fill: true, t: "asking you a question" },
   live: { lane: "idle", c: "var(--info)", fill: false, t: "live in another window" },
   parked: { lane: "parked", c: "var(--info)", fill: true, t: "parked — resumes on its own" },
-  waiting: { lane: "wait", c: "var(--purple)", fill: true, t: "waiting on another session" },
+  waiting: { lane: "wait", c: "var(--purple)", fill: true, t: "waiting on another session or its checks" },
   // MONITORING: answered, its background tasks still live — busy, its own lane (dashboard lib/lanes).
   background: { lane: "watch", c: "var(--info)", fill: true, t: "monitoring — background tasks still running" },
   credits: { lane: "ask", c: "var(--warn)", fill: true, t: "needs extra-usage credits" },

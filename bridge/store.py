@@ -16,7 +16,7 @@ import time
 import uuid
 from contextlib import closing
 
-from bridge import config, imagesize, outcomes
+from bridge import config, imagesize, outcomes, sender
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS turns (
   permission_mode TEXT,
   sent_by     TEXT,
   sent_why    TEXT,
-  follow      TEXT
+  follow      TEXT,
+  said_at     REAL
 );
 CREATE INDEX IF NOT EXISTS ix_turns_session ON turns(session_id, seq);
 CREATE INDEX IF NOT EXISTS ix_turns_status ON turns(status);
@@ -193,8 +194,48 @@ CREATE TABLE IF NOT EXISTS butler_attempts (
   session TEXT PRIMARY KEY, task TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_butler_attempts_task ON butler_attempts(task);
+-- A Butler's named locks (bridge/butler_locks.py): the limits, one row per slot in use or place in
+-- line (its id is the order), and what happened. No row in butler_locks, or cap NULL: no limit.
+CREATE TABLE IF NOT EXISTS butler_locks (
+  butler TEXT NOT NULL, name TEXT NOT NULL, cap INTEGER, note TEXT NOT NULL DEFAULT '', by TEXT,
+  created REAL NOT NULL, updated REAL NOT NULL, PRIMARY KEY(butler, name)
+);
+CREATE TABLE IF NOT EXISTS butler_lock_slots (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  butler    TEXT NOT NULL,              -- '@<node>': a check here for a Butler on that machine
+  name      TEXT NOT NULL,
+  session   TEXT NOT NULL,
+  task      TEXT,
+  kind      TEXT NOT NULL,              -- manual (a turn's) | check (a process's)
+  key       TEXT NOT NULL DEFAULT '',
+  label     TEXT NOT NULL DEFAULT '',
+  node      TEXT,
+  turn      TEXT,
+  boot      TEXT NOT NULL,
+  pid       INTEGER,
+  pid_start TEXT,
+  state     TEXT NOT NULL,              -- waiting | offered | held
+  asleep    INTEGER NOT NULL DEFAULT 0,
+  since     REAL NOT NULL,
+  granted   REAL,
+  deadline  REAL,
+  UNIQUE(session, name, kind, key)
+);
+CREATE INDEX IF NOT EXISTS ix_butler_lock_slots ON butler_lock_slots(butler, name, id);
+CREATE TABLE IF NOT EXISTS butler_lock_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, butler TEXT NOT NULL, name TEXT NOT NULL, event TEXT NOT NULL,
+  detail TEXT NOT NULL, at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_butler_lock_events ON butler_lock_events(butler, id);
+-- On a paired machine: which device's Butler a session here works for (bridge/butler_locks_node.py), and
+-- whether that Butler limits `tests`, as last heard.
+CREATE TABLE IF NOT EXISTS butler_lock_hubs (
+  session TEXT PRIMARY KEY, hub TEXT NOT NULL, capped INTEGER NOT NULL DEFAULT 1
+);
+
 -- Optional work a Butler proposed in its own project (bridge/butler_recs.py). Not a task: it takes no
--- place on the board until a person starts it, and `task` then names the one task it became.
+-- place on the board until a person starts it, and `task` then names the one task it became. `note` is
+-- the user's own words for that task, and `note_rev` counts its saves, so an old page can't undo a newer one.
 CREATE TABLE IF NOT EXISTS butler_recs (
   id      TEXT PRIMARY KEY,
   butler  TEXT NOT NULL,
@@ -213,6 +254,8 @@ CREATE TABLE IF NOT EXISTS butler_recs (
   state   TEXT NOT NULL,
   task    TEXT,
   told    INTEGER NOT NULL DEFAULT 1,
+  note    TEXT NOT NULL DEFAULT '',
+  note_rev INTEGER NOT NULL DEFAULT 0,
   created REAL NOT NULL,
   updated REAL NOT NULL,
   UNIQUE(butler, key)
@@ -241,6 +284,25 @@ CREATE TABLE IF NOT EXISTS butler_notes (
   UNIQUE(butler,source,kind,quote), UNIQUE(replaces_id)
 );
 CREATE INDEX IF NOT EXISTS ix_butler_notes ON butler_notes(butler,at);
+-- What is owed on a board (bridge/butler_followups.py). `kind` is '' for a row that only holds what was
+-- pressed on, or said about, a record another table keeps (its id is that record's).
+CREATE TABLE IF NOT EXISTS butler_followups (
+  butler TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', task TEXT,
+  title TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '', owes TEXT NOT NULL DEFAULT 'you',
+  state TEXT, until REAL, result TEXT, acted REAL, created REAL NOT NULL,
+  PRIMARY KEY(butler, id)
+);
+-- `record`: the butler_memory or butler_notes row that repeats this follow-up; else a passage of its own.
+CREATE TABLE IF NOT EXISTS butler_followup_sources (
+  id INTEGER PRIMARY KEY, butler TEXT NOT NULL, followup TEXT NOT NULL, source TEXT NOT NULL, task TEXT,
+  quote TEXT NOT NULL, at REAL NOT NULL, by TEXT NOT NULL, record TEXT,
+  UNIQUE(butler, followup, source, quote)
+);
+CREATE TABLE IF NOT EXISTS butler_followup_log (
+  id INTEGER PRIMARY KEY, butler TEXT NOT NULL, followup TEXT NOT NULL, at REAL NOT NULL, act TEXT NOT NULL,
+  text TEXT, until REAL
+);
+CREATE INDEX IF NOT EXISTS ix_butler_followup_log ON butler_followup_log(butler, followup, at);
 CREATE TABLE IF NOT EXISTS butler_context (
   butler TEXT PRIMARY KEY, briefed INTEGER, at REAL, compactions INTEGER NOT NULL DEFAULT 0,
   last_compaction REAL, pending INTEGER NOT NULL DEFAULT 0
@@ -463,6 +525,10 @@ def init() -> None:
         # again after a restart here. NULL = not one, or it ended.
         if "follow" not in cols:
             c.execute("ALTER TABLE turns ADD COLUMN follow TEXT")
+        # When the bridge took the prompt in, which a queue can put well before `started`
+        # (bridge/sender.py). NULL = a turn from before this, or nobody said: never guessed.
+        if "said_at" not in cols:
+            c.execute("ALTER TABLE turns ADD COLUMN said_at REAL")
         # (Old DBs may carry a dead last_auto_resume column from the retired
         # auto-resume cooldown — harmless, never read.)
         # Multi-agent chats (bridge/channel.py): a helper's link to its chat and
@@ -472,6 +538,11 @@ def init() -> None:
             if col not in cols:
                 c.execute(f"ALTER TABLE sessions ADD COLUMN {col} TEXT")
         c.execute("CREATE INDEX IF NOT EXISTS ix_sessions_parent ON sessions(parent_session)")
+        # Your note on a Butler's recommendation (bridge/butler_recs.py): the table is a day older.
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(butler_recs)").fetchall()}
+        for col, kind in (("note", "TEXT NOT NULL DEFAULT ''"), ("note_rev", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in cols:
+                c.execute(f"ALTER TABLE butler_recs ADD COLUMN {col} {kind}")
         # Turns left 'running' at startup are orphaned (the bridge restarted). They
         # are claimed — flipped to 'error' AND returned for auto-resume — by
         # claim_orphaned_turns(), which the startup recovery step calls.
@@ -1085,10 +1156,11 @@ def upsert_mirror(chat_id: int, sid: str, project: str, title: "str | None",
         return "changed"
 
 
-def mirror_turns(session_id: str, runtime: str, turns: list[dict]) -> list[str]:
+def mirror_turns(session_id: str, runtime: str, turns: list[dict], their_now: "float | None" = None) -> list[str]:
     """Add or update a mirrored chat's turns (bridge/node_mirror.py), as the machine
     that ran them reported them; returns the ids that are new here. `runtime` marks
-    them as run there, so node_run.catch_up doesn't tell that machine its own turns."""
+    them as run there, so node_run.catch_up doesn't tell that machine its own turns.
+    `their_now`: that machine's clock as it reported them, to place said_at on this one's."""
     new = []
     with closing(_connect()) as c:
         c.execute("BEGIN IMMEDIATE")
@@ -1096,9 +1168,11 @@ def mirror_turns(session_id: str, runtime: str, turns: list[dict]) -> list[str]:
             tok = t.get("tokens") or {}
             have = c.execute("SELECT 1 FROM turns WHERE id=?", (t["id"],)).fetchone()
             if have:
-                c.execute("UPDATE turns SET status=?, cost=?, elapsed=? WHERE id=? "
-                          "AND session_id=?",
+                # The sender too: rows copied before it came along read as yours.
+                c.execute("UPDATE turns SET status=?, cost=?, elapsed=?, sent_by=COALESCE(sent_by,?), "
+                          "sent_why=COALESCE(sent_why,?), said_at=COALESCE(said_at,?) WHERE id=? AND session_id=?",
                           (t.get("status") or "done", t.get("cost"), t.get("elapsed"),
+                           t.get("sent_by"), t.get("sent_why"), sender.here(t.get("said_at"), their_now),
                            t["id"], session_id))
                 continue
             seq = c.execute("SELECT COALESCE(MAX(seq),-1)+1 AS n FROM turns WHERE "
@@ -1106,14 +1180,15 @@ def mirror_turns(session_id: str, runtime: str, turns: list[dict]) -> list[str]:
             c.execute(
                 "INSERT INTO turns(id,session_id,seq,prompt,attachments,status,cost,"
                 "elapsed,started,model,runtime,tok_in,tok_out,tok_cache_w,tok_cache_r,"
-                "effort,permission_mode) VALUES(?,?,?,?,'[]',?,?,?,?,?,?,?,?,?,?,?,?)",
+                "effort,permission_mode,sent_by,sent_why,said_at) VALUES(?,?,?,?,'[]',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (t["id"], session_id, seq, t.get("prompt") or "",
                  t.get("status") or "done", t.get("cost"), t.get("elapsed"),
                  t.get("started") or time.time(), t.get("model"), runtime,
                  tok.get("in", t.get("tok_in")), tok.get("out", t.get("tok_out")),
                  tok.get("cache_w", t.get("tok_cache_w")),
                  tok.get("cache_r", t.get("tok_cache_r")),
-                 t.get("effort"), t.get("permission_mode")))
+                 t.get("effort"), t.get("permission_mode"), t.get("sent_by"), t.get("sent_why"),
+                 sender.here(t.get("said_at"), their_now)))
             new.append(t["id"])
         c.execute("COMMIT")
     return new
@@ -1456,6 +1531,17 @@ def archive(session_id: str, archived: bool = True) -> None:
             (1 if archived else 0, time.time(), 1 if archived else 0, session_id, session_id))
 
 
+def archive_unused(session_id: str) -> bool:
+    """archive(), only for a session with no turn and no helper; says whether it did. One
+    statement, so a turn that starts meanwhile is seen or comes after."""
+    with closing(_connect()) as c:
+        return c.execute(
+            "UPDATE sessions SET archived=1, updated=?, lifecycle=COALESCE(lifecycle,'done') WHERE id=? "
+            "AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id=sessions.id) "
+            "AND NOT EXISTS (SELECT 1 FROM sessions h WHERE h.parent_session=sessions.id)",
+            (time.time(), session_id)).rowcount > 0
+
+
 def latest_turn_id(session_id: str) -> "str | None":
     with closing(_connect()) as c:
         row = c.execute("SELECT id FROM turns WHERE session_id=? "
@@ -1530,19 +1616,21 @@ def start_turn(session_id: str, turn_id: str, prompt: str,
                attachments: list[str] | None, model: str | None = None,
                runtime: str | None = None, sha: str | None = None,
                effort: str | None = None, permission_mode: str | None = None,
-               sent_by: str | None = None, sent_why: str | None = None) -> None:
+               sent_by: str | None = None, sent_why: str | None = None,
+               said_at: "float | str | None" = sender.NOW) -> None:
     now = time.time()
+    said_at = sender.stamp(said_at)
     with closing(_connect()) as c:
         c.execute("BEGIN IMMEDIATE")
         seq = c.execute("SELECT COALESCE(MAX(seq),-1)+1 AS n FROM turns WHERE session_id=?",
                         (session_id,)).fetchone()["n"]
         c.execute(
             "INSERT INTO turns(id,session_id,seq,prompt,attachments,status,cost,"
-            "elapsed,started,model,runtime,sha,effort,permission_mode,sent_by,sent_why) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "elapsed,started,model,runtime,sha,effort,permission_mode,sent_by,sent_why,said_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (turn_id, session_id, seq, prompt, json.dumps(attachments or []),
              "running", None, None, now, model, runtime, sha or None, effort,
-             permission_mode, sent_by, sent_why))
+             permission_mode, sent_by, sent_why, said_at))
         c.execute("UPDATE sessions SET updated=? WHERE id=?", (now, session_id))
         cur = c.execute("SELECT title FROM sessions WHERE id=?", (session_id,)).fetchone()
         if cur is not None and not cur["title"]:
@@ -1578,6 +1666,19 @@ def append_event(session_id: str, turn_id: str, ev: dict, ts: "float | None" = N
                   (session_id, turn_id, seq, ev.get("type", ""), json.dumps(ev), ts or time.time()))
         c.execute("COMMIT")
     return seq
+
+
+def amend_card(session_id: str, turn_id: str, request_id: str, change) -> None:
+    """A stored permission event, with what was learned of it since: `change` gives the new
+    one. In place, never a second event: a follow counts a turn's events to know where it is."""
+    with closing(_connect()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        for r in c.execute("SELECT seq,payload FROM events WHERE session_id=? AND turn_id=? AND type='permission'",
+                           (session_id, turn_id)).fetchall():
+            ev = parse_json(r["payload"])
+            if ev.get("request_id") == request_id and (new := change(ev)) != ev:
+                c.execute("UPDATE events SET payload=? WHERE session_id=? AND seq=?", (json.dumps(new), session_id, r["seq"]))
+        c.execute("COMMIT")
 
 
 def _activity_seq(c, session_id: str, card: "str | None") -> "int | None":
@@ -1714,12 +1815,12 @@ def duplicate(session_id: str) -> dict | None:
             idmap[t["id"]] = uuid.uuid4().hex
             c.execute(
                 "INSERT INTO turns(id,session_id,seq,prompt,attachments,status,cost,"
-                "elapsed,started,model,runtime,sha,effort,permission_mode,sent_by,sent_why) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "elapsed,started,model,runtime,sha,effort,permission_mode,sent_by,sent_why,said_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (idmap[t["id"]], copy["id"], t["seq"], t["prompt"], t["attachments"],
                  t["status"], t["cost"], t["elapsed"], t["started"], t["model"],
                  t["runtime"], t["sha"], t["effort"], t["permission_mode"],
-                 t["sent_by"], t["sent_why"]))
+                 t["sent_by"], t["sent_why"], t["said_at"]))
         for e in c.execute("SELECT * FROM events WHERE session_id=? ORDER BY seq",
                            (session_id,)).fetchall():
             c.execute("INSERT INTO events(session_id,turn_id,seq,type,payload,ts) "
@@ -1743,11 +1844,11 @@ def copy_turns(src_id: str, dst_id: str, rewrite: "tuple[str, str] | None" = Non
         idmap = {t["id"]: uuid.uuid4().hex for t in turns}
         c.executemany(
             "INSERT INTO turns(id,session_id,seq,prompt,attachments,status,cost,elapsed,started,"
-            "model,runtime,sha,effort,permission_mode,sent_by,sent_why) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "model,runtime,sha,effort,permission_mode,sent_by,sent_why,said_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [(idmap[t["id"]], dst_id, t["seq"], t["prompt"], t["attachments"], t["status"], t["cost"],
               t["elapsed"], t["started"], t["model"], t["runtime"], t["sha"], t["effort"],
-              t["permission_mode"], t["sent_by"], t["sent_why"]) for t in turns])
+              t["permission_mode"], t["sent_by"], t["sent_why"], t["said_at"]) for t in turns])
         old, new = rewrite or ("", "")
         c.executemany(
             "INSERT INTO events(session_id,turn_id,seq,type,payload,ts) VALUES(?,?,?,?,?,?)",
@@ -2103,7 +2204,7 @@ def claim_orphaned_turns() -> list[dict]:
     with closing(_connect()) as c:
         c.execute("BEGIN IMMEDIATE")
         rows = c.execute(
-            "SELECT t.id AS turn_id, t.session_id, t.prompt, t.model, t.runtime, t.follow, "
+            "SELECT t.id AS turn_id, t.session_id, t.prompt, t.model, t.runtime, t.follow, t.sent_by, t.started, "
             "s.chat_id, s.cwd, s.project, s.claude_session_id, s.agent_session_id "
             "FROM turns t JOIN sessions s ON s.id=t.session_id "
             "WHERE t.status='running' AND COALESCE(s.origin, '') NOT LIKE 'device-run:%' "
@@ -2376,7 +2477,7 @@ def turns_of(session_id: str) -> list:
     """A session's turns, oldest first, with what a history needs."""
     with closing(_connect()) as c:
         return [dict(r) for r in c.execute(
-            "SELECT id, seq, prompt, status, started, runtime, model, permission_mode FROM turns "
+            "SELECT id, seq, prompt, status, started, runtime, model, permission_mode, sent_by FROM turns "
             "WHERE session_id=? ORDER BY started, seq", (session_id,)).fetchall()]
 
 

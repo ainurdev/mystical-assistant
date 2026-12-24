@@ -10,11 +10,10 @@ import time
 import uuid
 from contextlib import closing
 
-from bridge import butler, butler_journal, butler_memory, butler_updates, store
+from bridge import butler, butler_followups, butler_journal, butler_memory, butler_updates, store
 from bridge.butler_journal import short
 
 REFRESH_TURNS = 20  # fallback for providers that don't signal compaction
-_OPEN = ("commitment", "deferred")
 _NOTES = """SELECT n.* FROM butler_notes n WHERE n.butler=? AND n.kind!='resolved'
             AND NOT EXISTS (SELECT 1 FROM butler_notes r WHERE r.replaces_id=n.id) ORDER BY n.at DESC"""
 
@@ -22,10 +21,12 @@ _NOTES = """SELECT n.* FROM butler_notes n WHERE n.butler=? AND n.kind!='resolve
 def checkpoint(b, a):
     """Pin an exact agent passage. A later source in the same scope may retire it."""
     bid, kind = b["id"], a.get("kind")
+    if kind == "handoff":
+        return butler_followups.handoff(b, a)
     quote = butler_memory.clean(a.get("quote"))
     old = a.get("replaces") or None
     if kind not in ("finding", "promise", "resolved") or (kind == "resolved" and not old):
-        raise butler.Refused("Record a finding or promise, or resolve a previous checkpoint by ID.")
+        raise butler.Refused("Record a finding, promise or handoff, or resolve a previous checkpoint by ID.")
     with closing(store._connect()) as c:
         c.execute("BEGIN IMMEDIATE")
         row = butler_journal.source(c, bid, a.get("source"))
@@ -46,15 +47,24 @@ def checkpoint(b, a):
         ident = uuid.uuid4().hex[:16]
         c.execute("INSERT INTO butler_notes(id,task,at,replaces_id,butler,source,kind,quote) VALUES(?,?,?,?,?,?,?,?)",
                   (ident, row["task"], row["ts"], old, *params))
+        made = c.execute("SELECT * FROM butler_notes WHERE id=?", (ident,)).fetchone()
+        butler_followups.annotate(c, bid, made, a)
         c.commit()
-        return dict(c.execute("SELECT * FROM butler_notes WHERE id=?", (ident,)).fetchone())
+        return dict(made)
 
 
 def protected(c, bid):
     """Even a completed task can own a promise or an unanswered Retro follow-up."""
-    pending = {r["task"] for r in butler_memory.records(c, bid) if r["kind"] in _OPEN}
-    pending.update(r["task"] for r in c.execute(_NOTES, (bid,)) if r["kind"] == "promise")
-    return pending
+    return {i["task"] for i in butler_followups.items(c, bid) if i["state"] != "resolved"}
+
+
+def _owed(c, bid, task=None):
+    """(the owner's, the agents') open follow-ups, each under the id `replaces` takes."""
+    rows = [{"id": i["record"], "source": i["asks"][-1]["source"] if i["asks"] else None, "kind": i["kind"],
+             "task": i["task"], "topic": i["title"], "quote": i["asks"][-1]["quote"] if i["asks"] else i["title"],
+             "at": i["at"], "follow_up": i["id"], "later": i["until"] or True if i["state"] == "later" else None, "owes": i["owes"]}
+            for i in butler_followups.items(c, bid) if i["state"] != "resolved" and (not task or i["task"] in (None, task))]
+    return [r for r in rows if r["owes"] == "you"], [r for r in rows if r["owes"] == "agent"]
 
 
 def _record(r, numbers):
@@ -62,6 +72,7 @@ def _record(r, numbers):
              "task": numbers.get(r["task"]), "quote": short(r["quote"], 180)}
     if "topic" in r:
         entry["topic"] = short(r["topic"], 72)
+    entry.update({k: r[k] for k in ("follow_up", "later") if r.get(k)})
     return entry
 
 
@@ -78,6 +89,7 @@ def briefing(b, a, *, current_turn=None):
         facts = sorted((r for r in butler_memory.records(c, bid) if not task or r["task"] in (None, task)),
                        key=lambda r: r["at"], reverse=True)
         notes = [dict(r) for r in c.execute(_NOTES, (bid,)) if not task or r["task"] in (None, task)]
+        yours, theirs = _owed(c, bid, task)
         relevant = [t for t in tasks if not task or t["id"] == task]
         work = [t for t in relevant if t["state"] in butler.OPEN]
         failed = [t for t in relevant if t["state"] == "failed" and (task or not t["cleared"])]
@@ -97,16 +109,17 @@ def briefing(b, a, *, current_turn=None):
             if msg["source"] in recorded or msg["turn"] == current_turn:
                 continue
             out["recent_owner_messages"].append({"task": msg["seq"], "source": msg["source"],
-                                                  "excerpt": short(msg["text"], 220)})
+                                                  "excerpt": short(msg["text"], 220),
+                                                  **({"order_unknown": True} if msg.get("order_unknown") else {})})
             if len(out["recent_owner_messages"]) == 3:
                 break
         for key, rows, limit in (("work", work, 8), ("failed", failed, 3), ("outcomes", outcomes, 3)):
             out[key] = [{"task": r["seq"], "title": short(r["title"], 88), "state": r["state"],
                          "after": numbers.get(r["after"]), "note": short(r["note"], 100)} for r in window(key, rows, limit)]
         for key, rows, limit in (
-            ("owner_followups", [r for r in facts if r["kind"] in _OPEN], 4),
+            ("owner_followups", yours, 4),
             ("owner_choices", [r for r in facts if r["kind"] in ("decision", "declined", "answer")], 5),
-            ("agent_promises", [r for r in notes if r["kind"] == "promise"], 3),
+            ("agent_promises", theirs, 3),
             ("findings", [r for r in notes if r["kind"] == "finding"], 3),
         ):
             out[key] = [_record(r, numbers) for r in window(key, rows, limit)]
@@ -120,6 +133,9 @@ def briefing(b, a, *, current_turn=None):
             args.append(task)
         out["recent_reports"] = [{"task": r["number"], "source": f"{r['turn_id']}:{r['seq']}", "kind": r["type"]}
                                  for r in c.execute(sql + " ORDER BY e.rowid DESC LIMIT 4", args)]
+    from bridge import butler_overlap
+    if not task and page == 0 and (overlaps := butler_overlap.brief(b)):
+        out["may_overlap"] = overlaps      # tasks that changed the same files: butler_status has the whole of it
     return out
 
 
@@ -165,6 +181,7 @@ def health(b, _a):
                                          (butler.FOLLOW_SENT_BY, bid)).fetchone()
         facts = list(butler_memory.records(c, bid))
         notes = list(c.execute(_NOTES, (bid,)))
+        yours, theirs = _owed(c, bid)
         retries = c.execute("SELECT t.seq,count(*) n FROM butler_tasks t JOIN butler_attempts a ON a.task=t.id "
                             "WHERE t.butler=? GROUP BY t.id HAVING count(*)>=2 ORDER BY n DESC LIMIT 10", (bid,)).fetchall()
         tasks = c.execute("SELECT state,cleared,title,seq FROM butler_tasks WHERE butler=?", (bid,)).fetchall()
@@ -179,8 +196,8 @@ def health(b, _a):
             "last_briefing": ctx["at"] if ctx else None,
             "turns_since_briefing": (last or 0) - ctx["briefed"] if ctx and ctx["briefed"] is not None else None,
             "latest_record": max((r["at"] for r in facts + notes), default=None),
-            "owner_followups": sum(r["kind"] in _OPEN for r in facts),
-            "agent_promises": sum(r["kind"] == "promise" for r in notes),
+            "owner_followups": len(yours),
+            "agent_promises": len(theirs),
             "visible": len(active), "capacity": butler.MAX_TASKS, "archived": len(tasks) - len(active),
             "failed": [r["seq"] for r in active if r["state"] == "failed"],
             "repeated_retries": [dict(r) for r in retries],

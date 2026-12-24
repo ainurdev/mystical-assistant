@@ -10,6 +10,8 @@ import {
 } from "../lib/retro";
 import { Markdown } from "./Markdown";
 import { DataView } from "./DataView";
+import { CommandView, UnclearNote } from "./CommandView";
+import { commandOf } from "../lib/shellview";
 import "./retro.css";
 
 /** A Butler's Retrospective (bridge/retro.py), one item at a time: a strip of the sections (one tinted
@@ -382,10 +384,11 @@ function Embed({ e }: { e: NonNullable<RetroItem["embed"]> }) {
       <div className="rt-eb">
         {e.md ? <Markdown>{e.md}</Markdown> : null}
         {(e.views ?? []).map((ev, i) => <DataView key={i} ev={ev} />)}
-        {card?.kind === "permission" ? (
+        {card?.kind === "permission" && card.cmd ? <CommandView cmd={commandOf(card)!} /> : card?.kind === "permission" ? (
           <>
             <p className="rt-cmd-h">{card.tool_name}{card.summary ? ` · ${card.summary}` : ""}</p>
             {card.input ? <pre className="rt-cmd">{cmdOf(card.input)}</pre> : null}
+            {card.unclear ? <UnclearNote /> : null}
           </>
         ) : card?.questions?.length ? (
           card.questions.map((qq, i) => (

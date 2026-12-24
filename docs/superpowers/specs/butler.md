@@ -31,6 +31,12 @@ A Butler:
   slot until a person presses Start, which files one task through `butler.add`. Dismiss can be undone.
   Work for another project is still a spin-off, and a `spin_off` row for its own project becomes a
   recommendation.
+  Each can carry **your note** for the agent that gets it: `butler/recs/note {id, text, rev}` saves it and
+  starts nothing, and it joins the brief, labelled as yours, in the transaction that files the task. So
+  Start, Start all, Telegram and a yes in words all take the latest one, once. A save over an older `rev`
+  is refused (409) and the card asks which to keep; after the start it is there to read only. What you are
+  typing is a draft in `lib/recnotes.ts`, which the card saves before any Start. In Telegram, ✎ Add note
+  sends a message you reply to. The Butler is told a note exists, not what it says.
 - **hears back** once per batch: a child's turn end or card queues one debounced follow-up turn in the
   Butler with each task's facts (`describe`). `told` keeps it from hearing the same news twice, across
   restarts too (`boot`).
@@ -77,6 +83,27 @@ New task reports presented with `show_report` keep a UTF-8 snapshot up to
 Clear hides terminal tasks and frees board capacity. Numbers stay stable,
 failed or missing prerequisites still block dependents, and requeuing keeps
 earlier attempts available in Updates and Retro.
+
+## Follow-ups
+
+What is still owed, by the owner or by an agent, in its own list on the board (`bridge/butler_followups.py`,
+whose docstring has the reasoning). It is read from records that already exist: owner commitments, deferred
+choices, agent promises and items set aside in Retro. Two kinds are new: a handoff the Butler records in a
+checkpoint, and a message the owner saves from Updates or a pin. Nothing else becomes a follow-up, and
+messages are never scanned for them.
+
+- Asks are joined only by explicit identity (`replaces`, a Retro root, the same source and quote, or
+  `follow_up`), never by title. Every source stays listed.
+- Reading or acknowledging closes nothing. The owner defers, resolves with a result or reopens. A later ask
+  reopens a resolved one, and a deferral comes back when its time passes.
+- Your words count here exactly when recall counts them: both read `butler_memory.ledger`, and so does the
+  Retro's reviewer. A check report an older board took for yours owes nothing, settles nothing, and gives
+  back what it replaced. One you save yourself stays.
+- Order goes by when something was said. A message nobody timed settles only what it names: it reopens
+  nothing and never beats what you pressed.
+- Live questions and permission cards stay where they are.
+- `GET butler/followups` and `POST butler/followup/{save,defer,resolve,reopen}` run on the Butler's own
+  machine. A paired device that may not read the chat gets neither the list nor its counts.
 
 ## What the Butler did, in its chat
 
@@ -162,6 +189,26 @@ pages, versions, references and comments are read and kept there. That needs `ad
 the node port asks. It is only named ("Design on arda") on the phone, below admin, when its chat has left
 that machine, on a third machine, and when every page is an address: an address there opens only there.
 
+## Tasks that may overlap
+
+Two running tasks, or one and a finished one, that changed the same files of one repository get **May
+overlap #n** on their rows (`bridge/butler_overlap.py`). Opened, a row lists the files, links to the other
+row and opens either checkout in the read-only Git inspector. It is a potential conflict: nothing is
+merged, locked or written, and no task is held back.
+
+- A linked worktree only its task was in counts whole, from its fork to the files on disk. In any other
+  checkout only files the task's own successful edits name count, and the rest is said to be uncredited.
+- A move counts under both its paths. Work the base branch already holds, and the same change made on
+  both sides, don't count. A branch built on the other's is compared from where they part.
+- Same repository: one main checkout on one machine, or one origin. Never a matching path or folder name.
+- A paired machine sends its own list with the summary the board asks it for. When it doesn't answer its
+  last list is used and dated; an older Mystical, or a checkout that is gone, is said to be unchecked.
+- Read with the board's Git badges (15 s, board open), for running tasks and the 8 newest finished ones.
+
+The Butler gets the same in `butler_status`, in a follow-up about one of the tasks and, short, in its
+briefing (`may_overlap`), and is told to have the combined result checked. The phone lists it on its board
+(`GET butler/overlap`), Telegram in `/butler`. Neither has the inspector.
+
 ## Another machine
 
 All of a Butler's state lives on the machine its session runs on. A Butler seen from another machine
@@ -170,6 +217,11 @@ machine (`butler._forward`, allowed for `run` level and up in `node_peer`). So t
 and boot again and lose nothing: the board is read fresh from the Butler's machine, and the Butler's
 machine recovers its own follow-ups on boot. A Butler made from another machine sends `butler: true`
 with the session `node_run` creates there.
+
+## Named locks
+
+`butler_locks` limits how many of a Butler's tasks do one kind of thing at once. The contract, its limits and
+how `run_checks` and the board plug in: [butler-locks.md](butler-locks.md).
 
 ## Surfaces
 

@@ -38,9 +38,11 @@ from bridge import config
 #           the CLI's own system prompt and tool schemas before it reads a word
 #           of ours. Re-measure by summing `usage` across the assistant messages
 #           of the one-shot transcripts in ~/.claude/projects (they are tagged
-#           native.INTERNAL_ONESHOT_TAG). nextup is the one estimate: its scout
+#           native.INTERNAL_ONESHOT_TAG). Two are estimates. nextup: its scout
 #           has never fallen through to Claude here, so it is read off preview,
 #           the other tool-using run, scaled down for haiku and a shorter leash.
+#           explaincmd: no real run yet; it loads no tools and its own short
+#           system prompt, so it is put far below the other one-shots.
 # about  -- the paragraph under the switch: what it does, and what appears in the
 #           dashboard once it is on (each feature's UI is hidden while it is off)
 # parent -- optional: the key of the feature this is a sub-switch of. It is shown, and
@@ -92,6 +94,20 @@ FEATURES = (
      "about": "Select words in an agent's message and press Explain. It answers in a "
               "popover from that message alone, and adds nothing to the chat. Nothing "
               "runs until you press it. Part of the experimental chats."},
+    {"key": "explaincmd", "env": "EXPLAIN_COMMANDS_ENABLE", "label": "EXPLAIN COMMANDS",
+     "hint": "on a permission card, says in plain words what the command would do",
+     "cost": "1 sonnet call per card, up to 3 with fallbacks",
+     "tokens": "~5k tokens a call",
+     "about": "When an agent asks to run a command, a short explanation lands under it. The card "
+              "never waits for it: you can allow or deny while it loads. Claude Sonnet is asked "
+              "first. If no login has room for it, or its call fails or gives nothing usable, a "
+              "lightweight Codex model is asked, then Kimi: one call each at most, no retries, and "
+              "the card names who wrote it. It is sent the command's text and folder only, and "
+              "has no tools. Passwords and keys are taken out first, and a command where that "
+              "can't be done for certain isn't sent; one that looks like an ordinary word can "
+              "still get through. It can be wrong. It needs Linux with bubblewrap, so a model's CLI "
+              "can't change your logins; without it the card says so and nothing is sent. Off, "
+              "nothing is sent. Separate from EXPLAIN THIS."},
     {"key": "refine", "env": "REFINE_ENABLE", "label": "REFINE A TASK",
      "hint": "talks a work list task through with you, and suggests a rewrite",
      "cost": "1 sonnet call per message you send",
@@ -368,6 +384,9 @@ def set_enabled(key: str, on: "bool | None") -> None:
                 json.dump(cur, f)
         except OSError:
             pass  # in-memory setting still holds for this process
+    if key == "explaincmd":
+        from bridge import cmdexplain      # local import: it reads this module
+        cmdexplain.switched()
 
 
 def state() -> list[dict]:

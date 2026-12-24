@@ -30,9 +30,9 @@ import threading
 import time
 import uuid
 
-from bridge import (accounts, acp, acp_agents, agents, aifeatures, chat_images, config, devserver,
+from bridge import (accounts, acp, acp_agents, agents, aifeatures, askcmd, chat_images, check_waits, cmdexplain, config, devserver,
                     experimental, git, inspector, integrations, ladder, limits, machine,
-                    native_activity, notices, outputstyles, paths, profiles, pubsub, relevance, reports, savers, state,
+                    native_activity, notices, outputstyles, paths, profiles, pubsub, relevance, reports, savers, sender, state,
                     store, team, tgask, tgtopics, transcript_jsonl, transcript_page, ux_mcp, waits)
 from bridge.browser import rel, within_base
 from bridge.telegram import panel_kb, send
@@ -1141,8 +1141,34 @@ def _continue_after_turn(job, effort=None) -> bool:
     from bridge import council, goals, tickets, worklist  # local import: runner<->* cycle
     tickets.after_turn(job)
     worklist.after_turn(job)
+    from bridge import wakes
+    if wakes.over(job):
+        return False        # its Butler's task was cancelled: nothing of its own carries it on
     return (council.after_turn(job) or paths.continue_after_turn(job, effort)
             or goals.continue_after_turn(job, effort))
+
+
+def _after_turn(job, cwd: "str | None", effort: "str | None" = None, restart_killed: bool = False) -> bool:
+    """A finished turn: does anything carry its session on by itself? Nothing does in a Butler's cancelled
+    task (bridge/wakes.py), also when the cancel comes while this decides."""
+    from bridge import carry_on, wakes  # local import: runner<->* cycle
+    gone = wakes.over(job)
+    # job.model, not the one it started on: a live switch (Job.set_run_settings) moves it,
+    # and the resume and a limit park must run what the turn ended on.
+    resumed = not restart_killed and not gone and _maybe_auto_resume(job, cwd, job.model, effort)
+    if not resumed and not restart_killed:
+        # An active goal queues its own next turn. After auto-resume, so a
+        # limit-parked turn is picked up by the ladder rather than raced by
+        # a nudge that would run against the same exhausted account. The
+        # nudge reads the session's model and mode when it starts.
+        resumed = _continue_after_turn(job, effort) or resumed
+    # Last, and at every turn end: a carry-on for an MCP the turn switched
+    # on, unless something above already starts the next turn.
+    resumed = carry_on.after_turn(job, resumed or restart_killed or gone) or resumed
+    if resumed and wakes.over(job):
+        wakes.clear(job.store_session_id)
+        return False
+    return resumed
 
 
 class Job:
@@ -1221,6 +1247,9 @@ class Job:
         # A run whose prompt carries untrusted text (start_streaming_job's skip_pack):
         # no tools, no MCP servers, and never resumed (_maybe_auto_resume).
         self.skip_pack = False
+        # The session's origin (start_streaming_job): `node:…` is a turn another machine
+        # sent here, whose cards that machine explains (bridge/cmdexplain.py).
+        self.origin: str | None = None
         # Untrusted text with tools (start_streaming_job's locked): sandboxed, no
         # network, no MCP, a scrubbed env, and never resumed either.
         self.locked = False
@@ -1289,6 +1318,8 @@ class Job:
         self._stdin_lock = threading.Lock()
 
     def add(self, ev: dict):
+        if ev.get("type") == "permission":
+            ev = cmdexplain.mark(self, ev)
         with self._lock:
             self.events.append(ev)
             self.last_at = time.time()
@@ -1296,8 +1327,12 @@ class Job:
             _journal_q.put((self.store_session_id, self.id, ev))
 
     def add_pending(self, entry: dict):
+        """A card now waits on you. Its command is explained beside it, never before it
+        (bridge/cmdexplain.py): claim marks the card, start works in its own thread."""
+        entry = cmdexplain.claim(self, entry)
         with self._lock:
             self.pending.append(entry)
+        cmdexplain.start(self, entry)
 
     def talking(self):
         """The child's first line: nothing is loading any more. A start past
@@ -1380,8 +1415,10 @@ class Job:
 
     def respond(self, request_id: str, *, behavior: str = "allow",
                 message: str | None = None, answers: list | None = None,
-                images: list | None = None) -> bool:
+                images: list | None = None, sent_by: str | None = None) -> bool:
         """Answer a pending can_use_tool request. Returns False if unknown.
+
+        `sent_by`: who answered a question, when it wasn't you (bridge/sender.py).
 
         `images`: files pasted with a question's answer or a Deny's note (upload-dir
         paths), named to the model with it and kept on the answer's event.
@@ -1401,7 +1438,7 @@ class Job:
 
         if entry.get("gateway"):
             from bridge import gateway          # a Mystical tool's card: nothing of Claude's waits on it
-            gateway.answer_card(self, entry, answers, behavior, message, images)
+            gateway.answer_card(self, entry, answers, behavior, message, images, sent_by)
             return True
         shots = {"images": list(images)} if images else {}
         if entry["kind"] == "question":
@@ -1409,7 +1446,7 @@ class Job:
                     "message": _answer_with(_format_answers(entry.get("questions", []), answers or []),
                                             images, self.cwd)}
             self.add({"type": "question_answered", "request_id": request_id,
-                      "answers": answers or [], **shots})
+                      "answers": answers or [], **shots, **({"sent_by": sent_by} if sent_by else {})})
             _record_task_answer(self.work_cwd or self.cwd, entry.get("questions", []), answers or [])
             _forward_to_task(self.store_session_id, answers, entry.get("questions"))
         elif behavior == "allow":
@@ -1510,9 +1547,10 @@ class Job:
         with self._lock:
             out = {
                 "status": self.status,
+                "now": time.time(),      # this clock, for a machine that follows it (sender.here)
                 "events": self.events[cursor:],
                 "next_cursor": len(self.events),
-                "pending": list(self.pending),
+                "pending": [cmdexplain.seen(self, askcmd.public(p)) for p in self.pending],
                 "boot": self.boot,
                 # Done answering, its child kept for a background command that can
                 # wake it: a hub following this turn from another machine keeps
@@ -1645,13 +1683,13 @@ class AcpJob(Job):
     # ACP's permission answer is allow/deny only: a deny's note can't ride it.
     takes_notes = False
 
-    def respond(self, request_id, *, behavior="allow", message=None, answers=None, images=None):
+    def respond(self, request_id, *, behavior="allow", message=None, answers=None, images=None, sent_by=None):
         card = next((p for p in list(self.pending) if p.get("request_id") == request_id), None)
         if card is not None and card.get("gateway"):
             from bridge import gateway
             # Answered before the card goes: the paused turn watches for it to go,
             # and must find the answer waiting.
-            gateway.answer_card(self, card, answers, behavior, message, images)
+            gateway.answer_card(self, card, answers, behavior, message, images, sent_by)
             with self._lock:
                 self.pending = [p for p in self.pending if p.get("request_id") != request_id]
             return True
@@ -1742,7 +1780,7 @@ def _with_images(prompt: str, image_paths: list[str] | None) -> str:
 
 
 def steer(session_id: str, text: str, image_paths: list[str] | None = None,
-          sent_by: "str | None" = None) -> bool:
+          sent_by: "str | None" = None, said_at: "float | str | None" = sender.NOW) -> bool:
     """Fold a message into a session's IN-FLIGHT turn instead of queueing a new
     one. A stream-json user message written to the live child mid-turn is picked
     up at the next tool-loop boundary (the CLI's queued_command fold-in), so the
@@ -1757,14 +1795,17 @@ def steer(session_id: str, text: str, image_paths: list[str] | None = None,
     so a steer sent at the very end simply runs as a follow-up turn on the same
     process. Same job either way — nothing to clean up.
 
-    A turn on another node (node_run's RemoteJob) forwards it there, saying so when
-    `sent_by` (store.start_turn) or the text shows that nobody typed it.
+    `sent_by` (store.start_turn) goes on the steer's event, so history can tell your
+    words from an automatic message (bridge/sender.py). A turn on another node (node_run's
+    RemoteJob) forwards it there with the message. `said_at`: when it was taken in, for one
+    that waited in the queue; None when nobody knows.
 
     An agent turn (AcpJob) can't take one: ACP has no mid-turn message, so the
     client queues instead. With the EXPERIMENTAL switch on it can come close
     (acp.soft_steer): the running tool finishes, the turn is cancelled, and the same
     session is prompted with this.
     """
+    said_at = sender.stamp(said_at)
     with _jobs_lock:
         # A turn waiting on background commands keeps its stdin open (see
         # _run_streaming): the message starts a follow-up turn in that process
@@ -1774,13 +1815,14 @@ def steer(session_id: str, text: str, image_paths: list[str] | None = None,
     from bridge import node_run  # local import: node_run reaches this module
     if node_run._JOB_CLS is not None and isinstance(job, node_run._JOB_CLS):
         # A turn on a paired node: the node's job takes it.
-        return job.steer(text, list(image_paths or []), sent_by=sent_by)
+        return job.steer(text, list(image_paths or []), sent_by=sent_by, said_at=said_at)
+    named = {**({"sent_by": sent_by} if sent_by else {}), **({"said_at": said_at} if said_at else {})}
     if isinstance(job, AcpJob) and (experimental.enabled() or job.caps.get("steer") == "native"):
         # A native steer (Codex's turn/steer) needs no switch; ACP's soft one does.
         if not job.driver.steer(job, chat_images.note(text, job.cwd) + _with_images(text, image_paths),
                                 list(image_paths or [])):
             return False
-        job.add({"type": "steer", "text": text, "images": list(image_paths or [])})
+        job.add({"type": "steer", "text": text, "images": list(image_paths or []), **named})
         return True
     if job is None or job.proc is None or isinstance(job, AcpJob):
         return False
@@ -1788,9 +1830,15 @@ def steer(session_id: str, text: str, image_paths: list[str] | None = None,
                                                          "content": chat_images.note(text, job.cwd)
                                                          + _with_images(text, image_paths)}}):
         return False
+    from bridge import butler, check_waits, wakes
+    if not wakes.automatic(sent_by, text):
+        check_waits.carried_on(session_id, job.id)      # a stopped turn somebody writes into is a later attempt
     if job.status != "running":
         job.followup = True       # an answered turn: this starts its follow-up
-    job.add({"type": "steer", "text": text, "images": list(image_paths or [])})
+        butler.turn_began(session_id, text, sent_by)
+    elif butler.from_user(sent_by, text):
+        check_waits.drop(session_id)      # you wrote into it: whatever it says it waits for, it says again
+    job.add({"type": "steer", "text": text, "images": list(image_paths or []), **named})
     return True
 
 
@@ -1816,6 +1864,14 @@ def answered_job(session_id: str) -> "str | None":
         j = next((j for j in _jobs.values() if j.store_session_id == session_id
                   and _kept(j) and not j.followup), None)
     return j.id if j else None
+
+
+def stays_up(session_id: str) -> "Job | None":
+    """The session's answered turn whose process, here or on its machine, is still up for something in the
+    background and would start a turn of its own when that ends. A cancelled task's is stopped (bridge/butler.py)."""
+    with _jobs_lock:
+        return next((j for j in _jobs.values() if j.store_session_id == session_id and j.status != "running"
+                     and not j.exited.is_set() and (_kept(j) or j.bg_waiting() or getattr(j, "lingering", False))), None)
 
 
 def _offer_queue(job: "Job") -> None:
@@ -2080,6 +2136,9 @@ def _build_status(bridge_running: list, awaiting: list, jobs: list,
         status.setdefault(sid, {"state": "waiting", "kind": None, "source": "bridge",
                                 "label": f"waiting on {w['title']}", "on": w["on"],
                                 "then": w["then"], "since": w["since"]})
+    # One that said only its checks are left (bridge/check_waits.py): their verdict wakes it.
+    for sid, w in check_waits.active().items():
+        status.setdefault(sid, {"state": "waiting", "source": "bridge", "label": check_waits.label(w), **w})
     # A chat whose own turn ended while its helpers (bridge/channel.py) still run isn't
     # done either: their reports wake it. Idle here, it read as finished on every surface
     # while it was only waiting (2026-11-21). No `on`: that is WaitForSession's, and a
@@ -2314,6 +2373,11 @@ def _announce_end(job) -> None:
         return
     if w := waits.get(job.store_session_id or ""):
         notify_waiting(chat, job.store_session_id, w["title"])
+    elif job.status != "error" and check_waits.pending(job.store_session_id) and not (
+            butler.task_of(job.store_session_id) and butler.has_news(job)):
+        # A Butler's task that only waits: its board says so. One with news pings as any end does.
+        if not butler.task_of(job.store_session_id):
+            notify_waiting(chat, job.store_session_id, "its checks")
     elif getattr(job, "resume_state", None) == "declined":
         # Nothing ran, so not DONE: the cut work is still waiting on you.
         notify_turn_done(chat, job.store_session_id, True,
@@ -2612,7 +2676,7 @@ def _auth_stop(chat_id: int | None, sid: str | None, slot: int | None,
     slot = int(slot or accounts.DEFAULT_SLOT)
     if sid and chat_id:
         _auth_dead[slot] = {"sid": sid, "chat_id": chat_id, "cwd": cwd,
-                            "model": model, "effort": effort, "slot": slot}
+                            "model": model, "effort": effort, "slot": slot, "since": time.time()}
     text = (f"🔐 Claude's login has expired — {_session_label(sid)} is stopped. "
             "Sign in again and it picks up where it left off.")
     if reply and chat_id:
@@ -2645,7 +2709,7 @@ def _agent_auth_stop(job: "AcpJob", cwd, model, effort) -> None:
     p = acp_agents.preset(agent) or {"label": agent}
     if job.store_session_id and job.chat_id is not None:
         _agent_auth_dead[(agent, acct)] = {"sid": job.store_session_id, "chat_id": job.chat_id,
-                                           "cwd": cwd, "model": model, "effort": effort}
+                                           "cwd": cwd, "model": model, "effort": effort, "since": time.time()}
     body = (f"{p['label']}'s login is gone. Sign in again (Settings ▸ AI Management ▸ "
             f"{p['label']}, LOG IN) and it picks up where it left off.")
     _notify(job.chat_id, f"🔐 {_session_label(job.store_session_id)} is stopped: {body}",
@@ -2657,8 +2721,9 @@ def _agent_auth_stop(job: "AcpJob", cwd, model, effort) -> None:
 def resume_after_agent_login(agent: str, acct: str) -> bool:
     """An agent account signed in (bridge/acp_setup.py): resume the turn its
     missing login stopped. Returns whether a resume actually started."""
+    from bridge import wakes
     e = _agent_auth_dead.pop((agent, acct or ""), None)
-    if not e or not config.AUTO_RESUME:
+    if not e or not config.AUTO_RESUME or wakes.cut_since(e["sid"], e.get("since")):
         return False
     sess = store.get_session(e["sid"])
     if not sess:
@@ -2672,6 +2737,8 @@ def resume_after_agent_login(agent: str, acct: str) -> bool:
         return False
     if job is None:
         return False                              # slot taken — the user moved on
+    if wakes.undo(e["sid"], e.get("since"), job=job):
+        return False                              # its task was cancelled while this started it
     _notify(e["chat_id"], f"🔄 Signed in — resuming {_session_label(e['sid'])}.",
             kind="resumed", sid=e["sid"], body="Signed in again. Resuming.")
     return True
@@ -2680,8 +2747,9 @@ def resume_after_agent_login(agent: str, acct: str) -> bool:
 def resume_after_login(slot: "int | None") -> bool:
     """A sign-in landed (bridge/accounts.py calls this): resume the turn that
     slot's dead login killed. Returns whether a resume actually started."""
+    from bridge import wakes
     e = _auth_dead.pop(int(slot or accounts.DEFAULT_SLOT), None)
-    if not e or not config.AUTO_RESUME:
+    if not e or not config.AUTO_RESUME or wakes.cut_since(e["sid"], e.get("since")):
         return False
     sess = store.get_session(e["sid"])
     if not sess or not sess.get("claude_session_id"):
@@ -2697,6 +2765,8 @@ def resume_after_login(slot: "int | None") -> bool:
         return False
     if job is None:
         return False                              # slot taken — the user moved on
+    if wakes.undo(e["sid"], e.get("since"), job=job):
+        return False                              # its task was cancelled while this started it
     _notify(e["chat_id"], f"🔄 Signed in — resuming {_session_label(e['sid'])}.",
             kind="resumed", sid=e["sid"], body="Signed in again. Resuming.")
     return True
@@ -2878,10 +2948,13 @@ def _handle_control_request(job: Job, obj: dict):
             return    # a Rivendell run's own ping carries the options as buttons
     else:
         summary = _summarize_tool(tool, req.get("input", {}))
+        # A command is allowed on all of it: the tail past the summary's 120 chars is
+        # often the `&& git push` the card exists for.
+        command = askcmd.of_claude(tool, req)
         # Why the CLI asked, in its own fields: a switch to Bypass approves
         # only what Bypass itself wouldn't ask about (_bypass_still_asks).
         job.add_pending({"request_id": rid, "kind": "permission", "tool_name": tool,
-                         "summary": summary, "input": req.get("input", {}),
+                         "summary": summary, "input": req.get("input", {}), **command,
                          **{k: req.get(k) for k in _ASK_WHY}})
         ev = {"type": "permission", "request_id": rid, "tool_name": tool, "summary": summary}
         inp = req.get("input") or {}
@@ -2892,9 +2965,9 @@ def _handle_control_request(job: Job, obj: dict):
         elif tool == "ExitPlanMode" and inp.get("plan"):
             # The plan is what's being approved; the card renders it as markdown.
             ev["detail"] = str(inp["plan"])[:8000]
+        elif command:
+            ev.update(command)
         elif (full := transcript_jsonl.tool_detail(tool, inp)):
-            # A command is allowed on all of it: the tail past 120 chars is
-            # often the `&& git push` the card exists for.
             ev["detail"] = full
         job.add(ev)
     ask = (((req.get("input") or {}).get("questions") or [{}])[0].get("question") or ""
@@ -3158,7 +3231,8 @@ def _bg_expired_prompt(job: Job, tasks: list) -> None:
     still get to kill the child."""
     asked = [t for t in tasks if t.get("notify")]
     sid = job.store_session_id
-    if not asked or not sid:
+    from bridge import wakes
+    if not asked or not sid or wakes.over(job):
         return
     mins = max(1, round(_bg_cap(job) / 60))
     lines = "\n".join(f"- {t.get('text') or 'background command'}: `{(t.get('command') or '')[:400]}`"
@@ -3173,11 +3247,13 @@ def _bg_expired_prompt(job: Job, tasks: list) -> None:
             job.exited.wait(30)
             from bridge import queue_manager   # local import: runner<->queue cycle
             sess = store.get_session(sid) or {}
-            queue_manager.enqueue(sid, text=text, prompt=text, images=[], model=None, effort=None,
-                                  permission_mode=None, width=None, sel=[], surface="background",
-                                  chat_id=job.chat_id, project=sess.get("project") or "",
-                                  sent_by="mystical:wait",
-                                  sent_why=f"its background wait ran out after {mins} min")
+            item = queue_manager.enqueue(sid, text=text, prompt=text, images=[], model=None, effort=None,
+                                         permission_mode=None, width=None, sel=[], surface="background",
+                                         chat_id=job.chat_id, project=sess.get("project") or "",
+                                         sent_by="mystical:wait",
+                                         sent_why=f"its background wait ran out after {mins} min")
+            if wakes.over(job):
+                wakes.undo(sid, 0, item)
         except Exception as e:  # noqa: BLE001 - a wake-up is never worth a crash
             print(f"[runner] background wake-up dropped: {e}", file=sys.stderr)
 
@@ -4253,20 +4329,7 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
         job.exited.set()
         if experimental.enabled() and not restart_killed:
             threading.Thread(target=_multi_agent_turn_end, args=(job,), daemon=True).start()
-        # job.model, not `model`: a live switch (Job.set_run_settings) moves it,
-        # and the resume and a limit park must run what the turn ended on, not
-        # what it started on.
-        resumed = not restart_killed and _maybe_auto_resume(job, cwd, job.model, effort)
-        if not resumed and not restart_killed:
-            # An active goal queues its own next turn. After auto-resume, so a
-            # limit-parked turn is picked up by the ladder rather than raced by
-            # a nudge that would run against the same exhausted account. The
-            # nudge reads the session's model and mode when it starts.
-            resumed = _continue_after_turn(job, effort) or resumed
-        # Last, and at every turn end: a carry-on for an MCP the turn switched
-        # on, unless something above already starts the next turn.
-        from bridge import carry_on  # local import: runner<->* cycle
-        resumed = carry_on.after_turn(job, resumed or restart_killed) or resumed
+        resumed = _after_turn(job, cwd, effort, restart_killed)
         if not restart_killed:
             from bridge import spinoff_follow  # local import: runner<->* cycle
             spinoff_follow.turn_ended(job, resumed)   # a spin-off that stopped: its source chat hears
@@ -4390,7 +4453,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                         native_resume: bool = False,
                         flow: str | None = None, flow_by: str | None = None, bold: bool = False,
                         sent_by: str | None = None, sent_why: str | None = None,
-                        style: str | None = None) -> Job | None:
+                        style: str | None = None,
+                        said_at: "float | str | None" = sender.NOW) -> Job | None:
     """Acquire the busy lock and start a streaming run. Returns None if busy.
 
     Resolves (or creates) the store session and runs it in the session's own cwd
@@ -4418,6 +4482,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
     sent_by / sent_why go on the turn row (store.start_turn): who sent a prompt you
     didn't type ('telegram', 'miniapp', 'mystical:<kind>') and the sender's why.
 
+    said_at: when the prompt was taken in, for one that waited in a queue (bridge/sender.py).
+
     native_resume is boot recovery's run of a turn a restart cut: `prompt` is only
     the turn row's marker (recovery.CONTINUED), nothing is sent, and Claude Code
     carries the cut turn on by itself or declines (Job.resume_state).
@@ -4442,6 +4508,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         # _shutdown stops the children it can see: a claude spawned now would
         # miss that, and outlive an in-place re-exec beside its resumed session.
         return None
+    said_at = sender.stamp(said_at)
     project_dir = project or state.project_dir(chat_id)
     session = _resolve_session(chat_id, project_dir, session_id=session_id,
                                permission_mode=permission_mode, origin=origin,
@@ -4466,7 +4533,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                 chat_id, session, prompt, image_paths, job_id=job_id,
                 model=model or shown["model"], effort=effort or shown["effort"],
                 permission_mode=permission_mode or shown["permission_mode"],
-                sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack or locked)
+                sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack or locked, said_at=said_at)
         session, cwd, perm = _finalize_run_context(
             session, project_dir, permission_mode="dontAsk" if locked else permission_mode, origin=origin)
         gone = cwd is None
@@ -4505,6 +4572,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
             refusal = LOCKED_ON_AGENT
         job = (AcpJob if is_acp else Job)(job_id or uuid.uuid4().hex, chat_id, session["id"])
         job.model = model
+        job.origin = session.get("origin")
         job.refusal = refusal
         if is_acp:
             job.acp_account = eff["account"]   # and never a minted claude id
@@ -4558,10 +4626,12 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                          [os.path.basename(p) for p in image_paths], model=model,
                          runtime=runtime, sha=git.head_sha(cwd),
                          effort=effort or "auto", permission_mode=perm,
-                         sent_by=sent_by, sent_why=sent_why)
+                         sent_by=sent_by, sent_why=sent_why, said_at=said_at)
         from bridge import titler  # local import: runner<->* cycle
         titler.kick(chat_id, session, job.id)
         waits.drop(session["id"])   # a new turn here ends its wait; Claude can wait again
+        from bridge import butler
+        butler.turn_began(session["id"], prompt, sent_by)    # the same for its checks; a Butler may need to hear
         if experimental.enabled():
             from bridge import timed_waits      # same rule for wait_for
             timed_waits.drop(session["id"])

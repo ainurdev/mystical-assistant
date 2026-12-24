@@ -22,13 +22,15 @@ import mimetypes
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import uuid
 
-from bridge import chat_images, config, devserver, handoff, profiles, store
+from bridge import chat_images, config, devserver, handoff, profiles, sender, store
 
 _MCP_S = 45
 _CHECK_MAX_S = 1800
@@ -137,9 +139,11 @@ COMPARE = _t("compare_images", "Show a before and an after side by side, with on
              {"before": _IMG, "after": _IMG, "caption": _S}, ["before", "after", "caption"])
 CHECKS = _t("run_checks", "Run this project's tests or checks and record the result in the chat, compared with "
             "the failures already known, so \"7 failed, the same as before\" is on record. It runs in the "
-            "background and the result arrives as a message unless it finishes within seconds. Set `command` "
+            "background and the result arrives as a message unless it finishes within seconds. When only that "
+            "result is left, call wait_for with kind checks and the id you get, then end your turn. Set `command` "
             "once for a project and it's remembered. It runs in the chat's folder (its worktree): for a subfolder "
-            "use `cd sub && …`, and join several checks with `&&`.",
+            "use `cd sub && …`, and join several checks with `&&`. Under a Butler that limits `tests` it waits for its "
+            "turn by itself, so take no lock for it.",
             {"command": {"type": "string", "description": "Leave out to use the project's own or a detected one."},
              "baseline": {"type": "boolean", "description": "True: record these failures as the known ones. Only "
                           "on a clean base branch, or when the user says so."}})
@@ -167,9 +171,12 @@ MESSAGE_CHAT = _t("message_chat", "Send a message into another chat of yours tha
                   "as its next turn, marked as from this chat. For a chat that stopped while it still owed work.",
                   {"id": _S, "text": _S}, ["id", "text"])
 WAIT = _t("wait_for", "Stop waiting by hand: end your turn after this, and you're woken when it's true. Waits on "
-          "a time, a pull request's checks, a GitHub Actions run (a CI run, a deploy workflow) finishing, or a local "
-          "port answering. A prompt from the user cancels it.",
-          {"kind": {"type": "string", "enum": ["time", "pr", "run", "port"]},
+          "a time, a pull request's checks, a GitHub Actions run (a CI run, a deploy workflow) finishing, a local "
+          "port answering, or run_checks you started here. A prompt from the user cancels it.",
+          {"kind": {"type": "string", "enum": ["time", "pr", "run", "port", "checks"]},
+           "checks": {"type": "array", "items": {"type": "string"}, "description": "checks: the ids run_checks gave "
+                      "you, all you need. Only when nothing else is left to do or say until they finish. "
+                      "One that passes doesn't end the wait for the others."},
            "seconds": {"type": "integer", "description": "time: how long from now."},
            "pr": {"type": "string", "description": "pr: its number or URL."},
            "run": {"type": "string", "description": "run: the GitHub Actions run's id or URL (gh run list shows them)."},
@@ -612,6 +619,10 @@ def _read_checks(root: str) -> dict:
         return {}
 
 
+_checks_file = threading.Lock()      # checks.json is read, changed and written: two checks that end together both keep their say
+_LOGS_KEEP = 20
+
+
 def _write_checks(root: str, d: dict) -> None:
     devserver.mystical_dir(root)
     tmp = _checks_path(root) + ".tmp"
@@ -654,32 +665,117 @@ def parse_output(out: str) -> dict:
     return {**nums, "failures": names}
 
 
-def _run_checks_now(s: dict, job, cmd: str, root: str, baseline: bool, cwd: str) -> dict:
-    t0 = time.time()
+_procs: "set[subprocess.Popen]" = set()      # the checks that run now, each the leader of its own process group
+_procs_lock = threading.Lock()
+
+
+def _signal_group(p, sig) -> bool:
+    """Signal a check's whole group (0: only ask). False when nothing is left of it."""
     try:
-        p = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=_CHECK_MAX_S,
-                           errors="replace", env={**os.environ, "CI": "1"})
-        out, code = (p.stdout or "") + (p.stderr or ""), p.returncode
-    except subprocess.TimeoutExpired as e:
-        out, code = str(e.stdout or "")[-_LOG_TAIL:] + "\n(timed out)", 124
-    got = parse_output(out)
-    data = _read_checks(root)
-    known = set(data.get("known") or [])
-    fresh = [f for f in got["failures"] if f not in known]
-    if baseline:
-        data["known"] = got["failures"]
-        known, fresh = set(got["failures"]), []
-    data["command"] = cmd
-    _write_checks(root, data)
+        os.killpg(p.pid, sig)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _group_over(p, until: float) -> bool:
+    """Wait until nothing of a check's group is left, or `until` (monotonic)."""
+    pause = 0.05
+    while True:
+        p.poll()                        # reaps the shell: a zombie still counts as its group
+        if not _signal_group(p, 0):
+            return True
+        if time.monotonic() >= until:
+            return False
+        time.sleep(pause)
+        pause = min(pause * 1.5, 1.0)
+
+
+def _end_group(p) -> None:
+    for sig, wait in ((signal.SIGTERM, 3), (signal.SIGKILL, 5)):
+        if not _signal_group(p, sig) or _group_over(p, time.monotonic() + wait):
+            return
+
+
+def stop_checks() -> None:
+    """The bridge goes down (after state.shutting_down is up): its checks go with it, as they always did. A
+    group of its own is out of reach of what stops the bridge's, and of an in-place re-exec."""
+    with _procs_lock:
+        procs = list(_procs)
+    ends = [threading.Thread(target=_end_group, args=(p,), daemon=True) for p in procs]
+    for t in ends:
+        t.start()
+    for t in ends:
+        t.join(9)
+
+
+def _said(raw) -> str:
+    return raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw or ""
+
+
+def _keep_log(cwd: str, cid: str, out: str) -> str:
+    """A check's own log: two that run side by side never write into, or point at, each other's."""
     try:
         # Where the command ran, so a worktree keeps its own log; absolute, so any folder can open it.
-        log = os.path.join(devserver.mystical_dir(cwd), "checks-last.log")
+        d = os.path.join(devserver.mystical_dir(cwd), "checks")
+        os.makedirs(d, exist_ok=True)
+        log = os.path.join(d, f"{cid}.log")
         with open(log, "w", encoding="utf-8") as f:
             f.write(out)
     except OSError:
-        log = ""
+        return ""
+    try:
+        old = sorted((e for e in os.scandir(d) if e.name.endswith(".log")), key=lambda e: e.stat().st_mtime)
+        for e in old[:-_LOGS_KEEP]:
+            os.unlink(e.path)
+    except OSError:
+        pass            # another check that ended now cleared it first
+    return log
+
+
+def _run_checks_now(s: dict, job, cmd: str, root: str, baseline: bool, cwd: str, cid: str = "", launch=None) -> dict:
+    """Run it and read what came out. `launch(start)` calls start() when the process may exist, or raises."""
+    t0 = time.time()
+
+    def start():
+        p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             errors="replace", env={**os.environ, "CI": "1"}, start_new_session=True)
+        with _procs_lock:
+            _procs.add(p)
+        return p
+    p = launch(start) if launch else start()
+    try:
+        try:
+            out, err = p.communicate(timeout=_CHECK_MAX_S)
+            out, code = out + err, p.returncode
+        except subprocess.TimeoutExpired:
+            _end_group(p)
+            try:
+                out, _ = p.communicate(timeout=5)
+            except subprocess.TimeoutExpired as e:      # something that left the group still holds the pipe
+                out = _said(e.stdout)
+            out, code = out[-_LOG_TAIL:] + "\n(timed out)", 124
+    except BaseException:
+        _end_group(p)                   # nobody reads it any more: it must not run on without its slot
+        raise
+    finally:
+        with _procs_lock:
+            _procs.discard(p)
+    got = parse_output(out)
+    with _checks_file:
+        data = _read_checks(root)
+        known = set(data.get("known") or [])
+        fresh = [f for f in got["failures"] if f not in known]
+        if baseline:
+            data["known"] = got["failures"]
+            known, fresh = set(got["failures"]), []
+        data["command"] = cmd
+        _write_checks(root, data)
+    log = _keep_log(cwd, cid or "chk-" + uuid.uuid4().hex[:8], out)
     ok = code == 0 or (bool(got["failures"]) and not fresh)
-    return {"type": "checks", "command": cmd, "ok": ok, "code": code, "ms": int((time.time() - t0) * 1000),
+    return {"type": "checks", "id": cid, "command": cmd, "ok": ok, "code": code, "ms": int((time.time() - t0) * 1000),
             "passed": got["passed"], "failed": got["failed"], "skipped": got["skipped"], "new": fresh[:40],
             "known": sorted(known & set(got["failures"]))[:40], "log": log,
             "tail": out[-1500:]}
@@ -697,8 +793,37 @@ def _describe_checks(ev: dict) -> str:
     return f"`{ev['command']}`: {say}\nFull output: {ev['log']}\n\n{ev['tail'] if not ev['ok'] else ''}".strip()
 
 
+class _GoingDown(Exception):
+    pass
+
+
+_RUNNER = re.compile(r"(?<![\w/.=-])(pytest|vitest|jest|playwright|tsc|eslint|ruff|mypy|pyflakes|go test|go vet|cargo test|swift test|"
+                     r"npm|pnpm|yarn|make|gradle|mvn|dotnet test)(?![\w/.=-])")
+
+
+def _checks_label(cmd: str) -> str:
+    """What a check is, for the Butler's lists and events: the runners it names, never the command, which can
+    hold a token or a path."""
+    return ", ".join(list(dict.fromkeys(_RUNNER.findall(cmd)))[:3]) or "checks"
+
+
+_QUEUED = {"": "hasn't started yet",
+           "waiting": "is waiting for a free `tests` slot: its Butler limits how many checks run at once. Nothing runs yet, "
+                      "and it starts by itself when its turn comes",
+           "unreachable": "can't start yet: its Butler's machine, which keeps the `tests` limit, doesn't answer. It is asked "
+                          "again for two minutes"}
+_QUEUED_S = 3.0          # a check in line is said so after this, not after the whole call
+
+
 def _run_checks(s: dict, job, a: dict) -> dict:
-    from bridge import agent_caps, channel, runner
+    """One check, on a thread of its own, for as long as it takes: this call answers when it is over, or after a
+    while with its id. Order, for a Butler's task (bridge/butler_locks.py), here or on a paired machine:
+      on record (check_waits.start) -> a place in the Butler's `tests` line -> its slot -> began() and the
+      process, as one step no cancel can split -> the verdict, once -> the slot, only when nothing of the
+      process group is left.
+    Without a Butler, or with no limit, the line is empty and nothing waits. Only what runs through this tool is
+    limited: a test command in an agent's own shell isn't seen here."""
+    from bridge import agent_caps, butler_locks, channel, check_waits, runner, state
     cwd, root = _cwd(s), chat_images.root_of(_cwd(s))
     if not root:
         return _text("This chat has no project folder.", error=True)
@@ -708,28 +833,101 @@ def _run_checks(s: dict, job, a: dict) -> dict:
         return _text("I can't tell how to test this project. Call again with `command`.", error=True)
     agent = profiles.effective(s)["agent"]
     result: dict = {}
+    broke: list = []
+    cid = check_waits.start(s, cmd, getattr(job, "id", None))
+    line: list = []                     # why it is held up, newest last
+    moved, over = threading.Event(), threading.Event()      # it got in line, or it is over / it is over
+    t_end = time.monotonic() + (_MCP_S if agent_caps.caps(agent)["block"] else 40)
+
+    def in_line(why: str) -> None:
+        line.append(why)
+        check_waits.queued(cid, why)
+        moved.set()
+
+    def broken(e: Exception) -> None:
+        print(f"[checks] {cid}: {e!r}", file=sys.stderr)
+        broke.append(str(e) or type(e).__name__)
+
+    def run(slot) -> None:
+        def launch(start):
+            def go():
+                if line and state.shutting_down:
+                    raise _GoingDown            # a slot came free because the bridge goes down
+                if not check_waits.began(cid):
+                    raise butler_locks.Cancelled("cancelled before it started")
+                return start()
+            got.append(slot.launch(go))
+            return got[0]
+        got: list = []
+        since = time.monotonic()
+        try:
+            ev = _run_checks_now(s, job, cmd, root, a.get("baseline") is True, cwd, cid, launch)
+            if ev["code"] and runner._stopping(ev["code"]):  # noqa: SLF001
+                raise _GoingDown                # the bridge's own stop took it down
+            result.update(ev)
+            live = runner.live_job(s["id"])
+            if live is not None:
+                live.add(ev)
+            else:
+                channel._journal(s, ev)
+        except _GoingDown:
+            broke.append("")                    # no verdict, and boot says so
+        except butler_locks.Cancelled:
+            raise
+        except Exception as e:  # noqa: BLE001 — said to the chat, or it would wait for nothing
+            broken(e)
+        over.set()
+        moved.set()
+        # Its verdict is out. What it left running still uses memory, so the slot stays with it. Under a limit it
+        # may hold others up for as long as a check may run, then it is ended. With none it runs on, as ever.
+        if got and slot.enforced and not _group_over(got[0], since + _CHECK_MAX_S) and slot.limited():
+            _end_group(got[0])
+            _group_over(got[0], float("inf"))
 
     def work():
-        ev = _run_checks_now(s, job, cmd, root, a.get("baseline") is True, cwd)
-        result.update(ev)
-        live = runner.live_job(s["id"])
-        if live is not None:
-            live.add(ev)
-        else:
-            channel._journal(s, ev)
-    t = threading.Thread(target=work, daemon=True)
-    t.start()
-    t.join(_MCP_S if agent_caps.caps(agent)["block"] else 40)
-    if not t.is_alive():
-        return _text(_describe_checks(result))
+        try:
+            if not check_waits.wanted(cid):
+                raise butler_locks.Cancelled("cancelled before it started")
+            with butler_locks.check_slot(s["id"], cid, label=_checks_label(cmd), on_state=in_line,
+                                         alive=lambda: check_waits.wanted(cid)) as slot:
+                run(slot)
+        except butler_locks.Cancelled:
+            check_waits.unstarted(cid)          # its task was cancelled or closed: nothing ran, nobody is woken
+            broke.append("")
+            line.append("cancelled")
+        except Exception as e:  # noqa: BLE001 — its Butler's machine unreachable, or no slot row
+            broken(e)
+        finally:
+            over.set()
+            moved.set()
+    threading.Thread(target=work, daemon=True, name=f"checks-{cid}").start()
+    moved.wait(max(0.0, t_end - time.monotonic()))
+    if not over.is_set() and line:
+        over.wait(min(_QUEUED_S, max(0.0, t_end - time.monotonic())))
+    if not over.is_set() and not check_waits.wanted(cid):
+        over.wait(max(0.0, t_end - time.monotonic()))       # it runs: the rest of the call is its
+    if over.is_set():
+        check_waits.answered(cid, "lost" if not result else "passed" if result["ok"] else "failed")
+        if result:
+            return _text(_describe_checks(result))
+        return _text(f"`{cmd}` gave no verdict. " + ("It was cancelled before it started: nothing ran."
+                     if "cancelled" in line else " ".join(broke)).strip(), error=True)
+    check_waits.defer(cid)
 
     def report():
-        t.join()
-        chat = store.get_session(s["id"])
-        if chat and result:
-            channel._reach(chat, chat, f"⧖ Your checks finished. {_describe_checks(result)}")
+        over.wait()
+        if result:
+            check_waits.finish(cid, "passed" if result["ok"] else "failed", sender.CHECKS + _describe_checks(result))
+        elif any(broke):
+            check_waits.finish(cid, "lost", f"⧖ Your checks gave no verdict: `{cmd}` couldn't be run or read "
+                                            f"({broke[0]}). It didn't pass or fail.")
     threading.Thread(target=report, daemon=True).start()
-    return _text(f"`{cmd}` is still running. Carry on, or end your turn: the result arrives as a message.")
+    how = _QUEUED.get(line[-1] if line else "") if check_waits.wanted(cid) else None
+    return _text((f"`{cmd}` {how}. Its id is {cid}." if how else f"`{cmd}` is still running as {cid}.")
+                 + " The result arrives as a message either way, so carry on if "
+                 "there is more to do. If only this result is left, call wait_for (call_tool, server mystical) with "
+                 f"{json.dumps({'kind': 'checks', 'checks': [cid], 'then': 'what you will do with it'})} and end your turn. "
+                 "Anything you found, a risk or a question, say first.")
 
 
 # ------- drive_page ------------------------------------------------------------------
@@ -863,8 +1061,16 @@ def _asked(s: dict, t: dict) -> str:
 # ------- waiting -------------------------------------------------------------------------
 
 def _wait_for(s: dict, job, a: dict) -> dict:
-    from bridge import timed_waits
-    return _text(timed_waits.add(s, a))
+    from bridge import check_waits, timed_waits
+    if a.get("kind") == "checks":
+        said = check_waits.add(s, a)
+        if check_waits.pending(s["id"]):
+            timed_waits.drop(s["id"])       # one wait at a time: the last one asked for
+        return _text(said)
+    said = timed_waits.add(s, a)
+    if timed_waits.pending(s["id"]):
+        check_waits.drop(s["id"])
+    return _text(said)
 
 
 def _wait_session(s: dict, job, a: dict) -> dict:

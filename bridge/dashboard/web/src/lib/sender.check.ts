@@ -24,6 +24,13 @@ eq(mysticalNote({ prompt: "hi", sent_by: "telegram" }), null, "Telegram is you")
 eq(mysticalNote({ prompt: "No path for this message.\n\n[mystical] Your turn ended while a background command…", sent_by: "mystical:nudge" })?.line,
   "Your turn ended while a background command…", "the bridge's no-path order is not the line");
 
+eq(mysticalNote({ prompt: "⧖ Your checks finished. `npm test`: 3 passed.", sent_by: "mystical:checks" })?.label, "Checks finished", "a finished check");
+for (const by of ["mystical:goal", "mystical:council", "mystical:agent"])
+  eq(mysticalNote({ prompt: "[goal 2/5] Ship it", sent_by: by }), null, `${by} keeps its own stamp`);
+eq(mysticalNote({ prompt: "⧖ Your checks finished. Why did this fail?", sent_by: "dashboard" }), null, "a report you pasted is yours");
+eq(mysticalNote({ prompt: MCP, sent_by: "mystical:auto" })?.kind, "mcp", "an older machine's automatic prompt is read by its words");
+eq(mysticalNote({ prompt: "↺ Retro #2", sent_by: "mystical:auto" }), null, "and one with a look of its own keeps it");
+
 // --- sniffed (old turns) ---------------------------------------------------------
 eq(mysticalNote({ prompt: MCP })?.kind, "mcp", "an old MCP-loaded note");
 eq(mysticalNote({ prompt: "[mystical] Your turn ended without StepDone. Anything…" })?.kind, "nudge", "an old ticket nudge");
@@ -58,3 +65,5 @@ eq(mysticalNote({ prompt: "/api returns 500 on save\n\nx", sent_by: "mystical:wo
   "/api returns 500 on save", "a title that starts with a slash keeps it when no flow's command is in front (FLOWS off)");
 eq(mysticalNote({ prompt: "/mattpocock-skills:implement Work in /x on branch b, and commit there.", sent_by: "mystical:step" })?.line,
   "/mattpocock-skills:implement Work in /x on branch b, and commit there.", "a next step keeps its words: they are the step");
+
+eq(mysticalNote({ prompt: "⧖ Your checks finished. `npm test`: 2 failed.", sent_by: "mystical:checks-failed" })?.label, "Checks failed", "a verdict says how it went");

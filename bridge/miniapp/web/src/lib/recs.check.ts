@@ -6,7 +6,7 @@ import { findingWord, fromChat, openRecs, opening, recCardsOf, startedWord, whyO
 const origin = (o: Partial<Origin> = {}): Origin => ({ known: true, chat: "c", chat_title: "Butler", at: 1, task: null, finding: null, ...o });
 const task = (state: string, session = ""): NonNullable<Rec["task"]> => ({ seq: 9, title: "T", state, session, note: "" });
 const rec = (o: Partial<Rec> = {}): Rec => ({ id: "r1", title: "T", brief: "", why: "", flow: "", project: "/shop", node_name: "",
-  after: "", state: "open", sources: [], origin: origin(), task: null, ...o });
+  after: "", note: "", note_rev: 0, state: "open", sources: [], origin: origin(), task: null, ...o });
 
 assert.deepEqual(recCardsOf([{ type: "recommendations", card: "a" }, { type: "spinoffs", card: "c1" }, { type: "recommendations", card: "a" }]), ["a"],
   "a turn's recommendation cards, once each, and never its spin-offs");

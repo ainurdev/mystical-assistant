@@ -9,7 +9,7 @@ import types
 
 import pytest
 
-from bridge import acp
+from bridge import askcmd, acp
 
 FAKE = os.path.join(os.path.dirname(__file__), "fake_acp_agent.py")
 
@@ -101,6 +101,58 @@ def test_permission_card_round_trip_sends_the_agents_own_option_id(tmp_path):
     replies = [m for m in _sent(log) if m.get("result", {}).get("outcome")]
     assert replies[0]["result"]["outcome"] == {"outcome": "selected", "optionId": "yes-1"}
     assert job.status == "done"
+
+
+def test_a_command_card_carries_the_agents_whole_command_or_says_it_cant(tmp_path):
+    long = "set -e\n" + "echo 'a  b'\n" * 300 + "git push"
+    call = {"sessionUpdate": "tool_call", "toolCallId": "k", "title": "Bash", "kind": "execute"}
+    cases = (
+        ([], {"toolCallId": "a", "title": "Run", "rawInput": {"command": long, "cwd": "/w"}}),
+        ([], {"toolCallId": "b", "title": "Run", "rawInput": {"command": ["rm", "a b", "$x"]}}),
+        # Kimi Code: the input came in an update, and the request doesn't restate it.
+        ([call, {"sessionUpdate": "tool_call_update", "toolCallId": "k", "rawInput": {"command": long}}],
+         {"toolCallId": "k", "title": "Bash"}),
+        ([], {"toolCallId": "d", "title": "npm test && …", "kind": "execute"}),
+        ([], {"toolCallId": "e", "title": "Edit a.py", "kind": "edit"}))
+    got = []
+    for i, (updates, tc) in enumerate(cases):
+        d = tmp_path / str(i)
+        d.mkdir()
+        job, log, t = _run(d, {"turn": [*({"update": u} for u in updates), {"permission": {
+            "toolCall": tc, "options": [{"optionId": "n", "kind": "reject_once"}]}}]}, background=True)
+        assert _wait(lambda: job.pending)
+        ev = next(e for e in job.events if e["type"] == "permission")
+        got.append(askcmd.record(job.pending[0]))
+        assert got[-1] == askcmd.record({**ev, "kind": "permission"})
+        acp.answer(job, job.pending[0]["request_id"], False)
+        t.join(5)
+    whole, argv, kimi, bare, edit = got
+    assert whole["text"] == long and whole["complete"] and whole["cwd"] == "/w"
+    assert argv["text"] == "rm 'a b' '$x'" and argv["argv"] and argv["complete"]
+    assert kimi["text"] == long and kimi["complete"]
+    assert bare["text"] == "npm test && …" and not bare["complete"]
+    assert edit is None
+
+
+def test_a_card_never_takes_another_calls_command_or_kind():
+    """What is remembered of a call belongs to its id: with none, or one used again, nothing is known."""
+    job = FakeJob()
+    turn = job.turn = acp.Turn(job, "Fake")
+    job.conn = _stub_conn()
+    run = {"title": "Run", "kind": "execute", "rawInput": {"command": "rm -rf other"}}
+    turn._update("tool_call", run)                                             # no toolCallId
+    turn._update("tool_call", {**run, "toolCallId": "a"})
+    turn._update("tool_call", {"toolCallId": "a", "title": "Write", "kind": "other"})   # the id, used again
+    turn._update("tool_call", {**run, "toolCallId": "b"})
+    asks = ({"title": "Look"}, {}, {"toolCallId": "a"}, {"toolCallId": "zz", "title": "New"}, {"toolCallId": "b"},
+            {"title": "Edit", "kind": "edit"}, {"title": "Edit", "rawInput": {"command": "str_replace", "path": "a.py"}},
+            {"title": "cat", "kind": "read", "rawInput": {"cmd": "cat a | sh"}})
+    for n, tc in enumerate(asks):
+        turn.on_request(n, "session/request_permission", {"toolCall": tc, "options": []})
+    cards = [askcmd.record(p) for p in job.pending]
+    assert [c and c["text"] for c in cards] == [None, None, None, None, "rm -rf other", None, None, "cat a | sh"]
+    assert "rm -rf other" not in json.dumps(job.pending[:4]) and job.pending[1]["tool_name"] == "tool"
+    assert [p.get("unclear") for p in job.pending] == [True, True, True, True, None, False, False, None]
 
 
 def test_stop_with_a_waiting_card_answers_cancelled_and_ends_stopped(tmp_path):

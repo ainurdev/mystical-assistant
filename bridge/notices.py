@@ -412,6 +412,11 @@ def _need(kind: str, subject: str, session_id: "str | None", title: str, body: s
             "body": body, "at": at, "session_id": session_id, "meta": meta}
 
 
+def _card_waits(runner, meta: dict) -> bool:
+    job = runner.get_job(meta.get("job_id") or "")
+    return any(p.get("request_id") == meta.get("request_id") for p in list(getattr(job, "pending", None) or []))
+
+
 def needs(status: dict) -> list:
     """Everything waiting on you right now, newest first: sessions blocked on a
     card or a question (the status map), teammates' Rivendell jobs still held for
@@ -423,9 +428,10 @@ def needs(status: dict) -> list:
         rows = store.list_notices(time.time() - KEEP_S, LIMIT)
     except Exception:  # noqa: BLE001
         rows = []
+    from bridge import runner                     # local import: runner imports this
     newest, of_kind = {}, {}
     for r in rows:
-        of_kind.setdefault((r["subject"], r["kind"]), r)
+        of_kind.setdefault((r["subject"], r["kind"]), []).append(r)
         # A dead login also ends its turn ("failed") and a limit card parks it;
         # neither answers the ask, so neither can stand in for the newest word.
         if r["kind"] not in ("failed", "parked"):
@@ -435,7 +441,10 @@ def needs(status: dict) -> list:
         if st.get("state") != "awaiting":
             continue
         kind = _STATUS_KIND.get(st.get("kind"), "question")
-        r = of_kind.get((sid, kind))
+        mine = of_kind.get((sid, kind)) or [None]
+        # A session can wait on two cards at once: the newest one still waiting speaks for
+        # it, not one answered since, which its buttons couldn't answer.
+        r = next((x for x in mine if x and _card_waits(runner, x["meta"])), mine[0])
         sess = store.get_session(sid) or {}
         out.append(_need(kind, sid, sid, sess.get("title") or "",
                          (r or {}).get("body") or st.get("label") or "",
@@ -443,7 +452,6 @@ def needs(status: dict) -> list:
     # Both answer themselves off live state too: a sign-in clears every session
     # its dead login stopped (runner._auth_dead is per slot), and a limit card
     # is only a question while its session is still parked.
-    from bridge import runner                     # local import: runner imports this
     dead = set(runner._auth_dead)
     for sid, r in newest.items():
         if (status or {}).get(sid, {}).get("state") in ("awaiting", "working"):

@@ -34,6 +34,9 @@ import { promptSteps, runs, STEP_DOES } from "../lib/flowsteps";
 import { flowRuns, saveRun } from "../lib/flowruns";
 import { askConfirm } from "./ui/Ask";
 import { deckView, enterTarget, type EnterMode } from "../lib/boxdeck";
+import type { QueueRow } from "../lib/queuerow";
+import { QueueActs, QueueEditor, QueueWords, useQueueEdit } from "./QueueRow";
+import type { EditApi } from "../lib/queueedit";
 import { useChatChrome } from "../lib/chatchrome";
 import { MarkdownInput, type MarkdownInputHandle } from "./MarkdownInput";
 import { HelpersRow } from "./HelpersRow";
@@ -740,7 +743,7 @@ export function FlowsSettings({ models }: { models: DropOption<string>[] }) {
 export function Composer({
   disabled, running, model, models, usage, accounts, meter, agentPick, profile, profiles, onProfile, defaultProfile, onDefaultProfile, overrides, effort, style = "", onStyle, perm, onPerm, ponytail, onPonytail, showPonytail, injectedText, injectNonce, sessionId,
   draft, onDraft, images, onImages, contextTokens, contextWindow, onModel, onEffort, onSend, onSteer, onStop, onCompact, autocompact, onAutocompact,
-  queued, onCancelQueued, onEjectQueued, onSteerQueued, project, onOpenMap, paused, onTogglePause, pills, fileSink, placeholder,
+  queued, onCancelQueued, onEjectQueued, onSteerQueued, queueEdit, queueReady = false, project, onOpenMap, paused, onTogglePause, pills, fileSink, placeholder,
   dock, ask, bg = 0, onAccounts, routing, routeCtx, helper, onRouteFresh, flowQueued, smartZone, flowChip, runningFlow = null, designPack, onFlow, multi, git, lastCheck, words,
   node = "", nodes, onNode, secondary = false, provider,
 }: {
@@ -826,9 +829,11 @@ export function Composer({
   /** The session's auto-compact point ("auto" | token count | null = claude's default), and its setter. */
   autocompact?: string | null;
   onAutocompact?: (v: string | null) => void;
-  queued?: { id: string; text: string }[];
+  queued?: QueueRow[]; // in the order they run (lib/queuerow inRunOrder)
   onCancelQueued?: (id: string) => void;
   onEjectQueued?: (id: string) => void; // pull it out and run it in a fresh session
+  queueEdit?: EditApi;     // your own queued prompts can be edited in their row (lib/queueedit)
+  queueReady?: boolean;    // the queue has been read: a prompt not in it isn't waiting
   onSteerQueued?: (id: string) => void; // fold it into the turn running now (offered only while one is)
   // Paused = the turn in flight finishes, but nothing starts on its own after it:
   // no queued prompt, no goal nudge. Your own SEND still runs (and unpauses).
@@ -1966,17 +1971,22 @@ export function Composer({
       )}
     </div>
   );
+  const editing = useQueueEdit(sessionId, queued, queueReady);
+  // The editor opens in the deck, where a row keeps its place whichever list you found it in.
+  const onEditQueued = queueEdit && sessionId ? (q: QueueRow) => { if (editing.begin(q)) setOpenDrop(""); } : undefined;
+  const queueActs = (q: QueueRow) => <QueueActs q={q} onEdit={onEditQueued} held={editing.held} onSteer={running ? onSteerQueued : undefined} onEject={onEjectQueued} onCancel={onCancelQueued} />;
   const queuedList = openDrop === "queued" && nq > 0 && (
-    <div style={{ position: "absolute", bottom: "calc(100% + 6px)", left: 12, zIndex: 30, minWidth: 260, maxWidth: 440, border: "1px solid color-mix(in srgb, var(--purple) 34%, transparent)", background: "color-mix(in srgb, var(--panel2) 98%, transparent)", boxShadow: "0 -8px 26px var(--shadow-pop)", animation: "mpop .12s ease" }}>
+    <div style={{ position: "absolute", bottom: "calc(100% + 6px)", left: 12, zIndex: 30, minWidth: 260, maxWidth: "min(440px, calc(100% - 24px))", maxHeight: "min(60vh, 520px)", overflowY: "auto", border: "1px solid color-mix(in srgb, var(--purple) 34%, transparent)", background: "color-mix(in srgb, var(--panel2) 98%, transparent)", boxShadow: "0 -8px 26px var(--shadow-pop)", animation: "mpop .12s ease" }}>
       {queued!.map((q) => (
-        <div key={q.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", borderBottom: "1px solid color-mix(in srgb, var(--acc) 8%, transparent)", fontSize: "var(--t105)", color: "var(--txh)" }}>
-          <span title={q.text} style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{q.text}</span>
-          {running && onSteerQueued && <button onClick={() => onSteerQueued(q.id)} title="Steer — fold this into the turn that's running now" style={{ appearance: "none", cursor: "pointer", border: 0, background: "transparent", color: "var(--purple)", lineHeight: 1, padding: 0, flex: "none", display: "flex" }}><SteerIcon size={11} /></button>}
-          {onEjectQueued && <button onClick={() => onEjectQueued(q.id)} title="Run in a new session" style={{ appearance: "none", cursor: "pointer", border: 0, background: "transparent", color: "var(--purple)", fontSize: "var(--t11)", lineHeight: 1, padding: 0, flex: "none" }}>↗</button>}
-          {onCancelQueued && <button onClick={() => onCancelQueued(q.id)} title="Remove from queue" style={{ appearance: "none", cursor: "pointer", border: 0, background: "transparent", color: "var(--purple)", fontSize: "var(--t11)", lineHeight: 1, padding: 0, flex: "none" }}>✕</button>}
+        <div key={q.id} data-auto={q.automatic ? "" : undefined} style={{ display: "flex", alignItems: "center", columnGap: 8, padding: q.automatic ? "2px 10px" : "6px 10px", borderBottom: "1px solid color-mix(in srgb, var(--acc) 8%, transparent)", fontSize: "var(--t105)", color: "var(--txh)" }}>
+          <QueueWords q={q} />
+          {editing.edit?.item === q.id ? <span className="qr-now">Editing</span> : queueActs(q)}
         </div>
       ))}
     </div>
+  );
+  const queueEditor = editing.edit && queueEdit && sessionId && (
+    <QueueEditor key={editing.edit.item} session={sessionId} edit={editing.edit} row={editing.row} ready={queueReady} api={queueEdit} />
   );
   // B · DECK (.mystical/design-drafts/prompt-box-v2): mid-turn the box says what the turn is
   // doing now, with its clock and Pause/Stop (now the chat's live row, LiveRow), so the keys keep one job:
@@ -2005,8 +2015,14 @@ export function Composer({
       )}
     </>
   );
-  const deck = shelled && nq > 0 && (() => {
-    const { shown, more } = deckView(queued!, 3);
+  const deck = shelled && (nq > 0 || queueEditor) && (() => {
+    const { shown, more: past } = deckView(queued ?? [], 3);
+    const strips: { q: QueueRow | null; i: number }[] = shown.map((q, i) => ({ q, i }));
+    // The row being edited is always out: past the three too, and after its prompt has gone.
+    const at = queueEditor ? (queued ?? []).findIndex((q) => q.id === editing.edit!.item) : 0;
+    if (at < 0) strips.unshift({ q: null, i: -1 });
+    else if (at >= shown.length) strips.push({ q: queued![at], i: at });
+    const more = at >= shown.length && queueEditor ? past - 1 : past;
     return (
       <div className="pb-deck">
         {more > 0 && (
@@ -2014,16 +2030,18 @@ export function Composer({
             aria-expanded={openDrop === "queued"} onClick={() => setOpenDrop((d) => (d === "queued" ? "" : "queued"))}>
             + {more} more {paused ? "held" : "queued"} <i aria-hidden>▾</i></button>
         )}
-        {shown.map((q, i) => ({ q, i })).reverse().map(({ q, i }) => (
-          <div key={q.id} className="pb-dk" data-next={i === 0 ? "" : undefined} style={{ "--d": i } as CSSProperties}>
+        {strips.reverse().map(({ q, i }) => !q || (queueEditor && q.id === editing.edit!.item) ? (
+          <div key={editing.edit!.item} className="pb-dk" data-edit="" data-next={i === 0 ? "" : undefined}>
+            {i === 0 && <span className="pb-dk-lab caps">{paused ? "Held" : "Next"}</span>}
+            {i >= 0 && <span className="pb-dk-n">{i + 1}</span>}
+            {queueEditor}
+          </div>
+        ) : (
+          <div key={q.id} className="pb-dk" data-auto={q.automatic ? "" : undefined} data-next={i === 0 ? "" : undefined} style={{ "--d": i } as CSSProperties}>
             {i === 0 && <span className="pb-dk-lab caps">{paused ? "Held" : "Next"}</span>}
             <span className="pb-dk-n">{i + 1}</span>
-            <span className="pb-dk-tx" title={q.text}>{q.text}</span>
-            <span className="pb-dk-ac">
-              {running && onSteerQueued && <button onClick={() => onSteerQueued(q.id)} aria-label="Steer" title="Steer — fold this into the turn that's running now"><SteerIcon size={12} /></button>}
-              {onEjectQueued && <button onClick={() => onEjectQueued(q.id)} aria-label="Run in a new session" title="Run in a new session">↗</button>}
-              {onCancelQueued && <button onClick={() => onCancelQueued(q.id)} aria-label="Remove from queue" title="Remove from queue">✕</button>}
-            </span>
+            <QueueWords q={q} />
+            {queueActs(q)}
           </div>
         ))}
       </div>
@@ -2517,26 +2535,16 @@ export function Composer({
         </div>
       )}
       {/* queued prompts — waiting to run after the current turn */}
-      {queued && queued.length > 0 && (
+      {(nq > 0 || queueEditor) && (
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginBottom: 9 }}>
-          <span style={{ fontSize: "var(--t10)", letterSpacing: 1, color: "var(--purple)", flex: "none" }}>QUEUED · {queued.length}</span>
-          {queued.map((q) => (
-            <span key={q.id} title={q.text}
-              style={{ display: "inline-flex", alignItems: "center", gap: 6, maxWidth: 240, border: "1px solid color-mix(in srgb, var(--purple) 30%, transparent)", background: "color-mix(in srgb, var(--purple) 8%, transparent)", color: "var(--purple-h)", fontSize: "var(--t10)", letterSpacing: 0.5, padding: "2px 6px" }}>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{q.text}</span>
-              {running && onSteerQueued && (
-                <button onClick={() => onSteerQueued(q.id)} title="Steer — fold this into the turn that's running now"
-                  style={{ appearance: "none", cursor: "pointer", border: 0, background: "transparent", color: "var(--purple)", lineHeight: 1, padding: 0, flex: "none", display: "flex" }}><SteerIcon size={11} /></button>
-              )}
-              {onEjectQueued && (
-                <button onClick={() => onEjectQueued(q.id)} title="Run in a new session"
-                  style={{ appearance: "none", cursor: "pointer", border: 0, background: "transparent", color: "var(--purple)", fontSize: "var(--t11)", lineHeight: 1, padding: 0, flex: "none" }}>↗</button>
-              )}
-              {onCancelQueued && (
-                <button onClick={() => onCancelQueued(q.id)} title="Remove from queue"
-                  style={{ appearance: "none", cursor: "pointer", border: 0, background: "transparent", color: "var(--purple)", fontSize: "var(--t11)", lineHeight: 1, padding: 0, flex: "none" }}>✕</button>
-              )}
-            </span>
+          {nq > 0 && <span style={{ fontSize: "var(--t10)", letterSpacing: 1, color: "var(--purple)", flex: "none" }}>QUEUED · {nq}</span>}
+          {queueEditor && !editing.row && <div className="qe-box">{queueEditor}</div>}
+          {queued?.map((q) => queueEditor && q.id === editing.edit!.item ? <div key={q.id} className="qe-box">{queueEditor}</div> : (
+            <div key={q.id} data-auto={q.automatic ? "" : undefined}
+              style={{ display: "inline-flex", alignItems: "center", columnGap: 6, maxWidth: q.automatic ? "min(100%, 420px)" : 240, border: `1px solid color-mix(in srgb, var(${q.automatic ? "--info" : "--purple"}) 30%, transparent)`, background: q.automatic ? "transparent" : "color-mix(in srgb, var(--purple) 8%, transparent)", color: "var(--purple-h)", fontSize: "var(--t10)", letterSpacing: 0.5, padding: q.automatic ? "0 6px" : "2px 6px" }}>
+              <QueueWords q={q} />
+              {queueActs(q)}
+            </div>
           ))}
         </div>
       )}

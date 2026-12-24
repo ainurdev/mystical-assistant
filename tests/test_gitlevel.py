@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from bridge import gitlevel, pushgate, runner
+from bridge import askcmd, gitlevel, pushgate, runner
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "bridge", "gitlevel.py")
@@ -171,6 +171,9 @@ def test_ask_on_an_agent_that_cant_ask_waits_on_a_card():
         assert r.returncode == 0 and not r.stdout, r.stderr
         tok, body = seen[0]
         assert tok == "tok" and body["git_ask"]["command"] == "git commit -m x" and "ASK" in body["git_ask"]["reason"]
+        long = "git commit -m '" + "x\n" * 3000 + "' && git push"
+        assert _card_hook("c1", long, url).returncode == 0
+        assert seen.pop()[1]["git_ask"]["command"] == long, "the hook sends all of it"
         answer.clear()
         answer.update({"block": "The user declined this."})
         r = _card_hook("c1", "git commit -m x", url)
@@ -200,6 +203,11 @@ def test_the_gateway_turns_a_git_ask_into_a_permission_card(monkeypatch):
     picked = (True, "", "")
     assert gateway._git_ask({"id": "s"}, ask) == {"allow": True}
     assert shown[0]["kind"] == "permission" and shown[0]["summary"] == "git commit -m x"
+    long = "git commit -F - <<'EOF'\n" + "a line\n" * 900 + "EOF\ngit push origin HEAD"
+    gateway._git_ask({"id": "s"}, {**ask, "command": long, "cwd": "/w"})
+    rec = askcmd.record(shown.pop())
+    assert rec["text"] == long and rec["complete"], "the push at the end is on the card"
+    assert rec["reason"] == ask["reason"] and rec["cwd"] == "/w"
     picked = (False, "", "not yet")
     got = gateway._git_ask({"id": "s"}, ask)
     assert "declined" in got["block"] and "not yet" in got["block"]

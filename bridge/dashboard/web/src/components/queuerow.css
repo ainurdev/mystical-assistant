@@ -1,0 +1,62 @@
+/* A queued row's words and buttons (QueueRow.tsx). An automatic row's frame has data-auto. */
+.qr-tx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qr-acts { flex: none; display: flex; gap: 10px; color: var(--purple); font-size: var(--t11); }
+.qr-acts > button { appearance: none; cursor: pointer; border: 0; background: none; color: inherit; line-height: 1; padding: 0; display: flex; }
+.qr-acts > button:hover { color: var(--txh); }
+
+/* quieter than your own prompts: the info colour marks what the system sent */
+.qr-auto { appearance: none; cursor: pointer; flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; min-height: 26px;
+  padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; color: var(--txd); }
+.qr-auto > svg { flex: none; color: var(--info); }
+.qr-lab { flex: none; font-weight: 600; color: var(--txm); }
+.qr-auto > .qr-chev { color: var(--txl); transition: transform .12s; }
+.qr-auto:hover > :is(.qr-chev, .qr-tx) { color: var(--txh); }
+.qr-auto[aria-expanded="true"] > .qr-chev { transform: rotate(90deg); }
+.qr-auto:focus-visible, .qr-full:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+[data-auto]:has(> .qr-full) { flex-wrap: wrap; row-gap: 0; }
+.qr-full { flex: 1 0 100%; min-width: 0; max-height: min(38vh, 300px); overflow: auto; overscroll-behavior: contain; padding: 2px 0 9px;
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t105); line-height: 1.5; letter-spacing: normal; color: var(--txm); }
+@media (prefers-reduced-motion: reduce) { .qr-auto > .qr-chev { transition: none; } }
+
+.qr-acts > button:disabled { opacity: .4; cursor: not-allowed; }
+.qr-acts > button:focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; opacity: 1; }
+.qr-now { flex: none; font-size: var(--t10); color: var(--acc); }
+
+/* A queued prompt being edited, in its row's place (QueueEditor). acc: it's yours. */
+.pb-dk[data-edit] { flex-wrap: wrap; height: auto; margin-inline: 0; padding: 8px 12px 10px; row-gap: 0; background: var(--panel); color: var(--txh);
+  border-color: color-mix(in srgb, var(--acc) 45%, transparent); }
+.pb-dk[data-edit] > :is(.pb-dk-lab, .pb-dk-n) { line-height: 20px; }
+.qe-box { flex: 1 0 100%; min-width: 0; padding: 8px 10px 10px; border: 1px solid color-mix(in srgb, var(--acc) 45%, transparent); border-radius: var(--f-rad-s, 0); background: var(--panel); }
+.pb-dk[data-edit] > .qe { display: contents; }
+.qe-top { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 10px; line-height: 20px; font-size: var(--t105); }
+.qe-lab { font-weight: 600; color: var(--acc); }
+.qe-files { color: var(--txd); }
+.qe > textarea { flex: 1 0 100%; display: block; width: 100%; box-sizing: border-box; min-height: 56px; max-height: min(38vh, 320px); margin-top: 6px; padding: 8px 10px; resize: none;
+  overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-bright); border-radius: var(--f-rad-s, 0); background: var(--panel3); color: var(--txb);
+  font: inherit; font-size: var(--t13); line-height: 1.5; letter-spacing: normal; }
+.qe > textarea:focus { outline: 2px solid var(--acc); outline-offset: -1px; }
+.qe > textarea:read-only { color: var(--txm); }
+.qe-note { flex: 1 0 100%; margin: 8px 0 0; font-size: var(--t11); line-height: 1.45; letter-spacing: normal; color: var(--warn); }
+.qe-theirs { flex: 1 0 100%; box-sizing: border-box; min-width: 0; max-height: 120px; overflow: auto; margin-top: 4px; padding: 6px 10px; border-left: 2px solid var(--warn);
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t11); line-height: 1.5; letter-spacing: normal; color: var(--txm); }
+.qe-foot { flex: 1 0 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.qe-hint { flex: 1 1 180px; min-width: 0; font-size: var(--t105); letter-spacing: normal; color: var(--txd); }
+.qe-btn { appearance: none; cursor: pointer; flex: none; min-height: 28px; padding: 0 12px; border: 1px solid var(--border-bright); border-radius: var(--f-rad-s, 0);
+  background: none; color: var(--txh); font: inherit; font-size: var(--t11); font-weight: 600; letter-spacing: normal; }
+.qe-btn:hover { background: color-mix(in oklab, var(--txb) 7%, transparent); }
+.qe-pri, .qe-pri:hover { border-color: transparent; background: var(--acc); color: var(--acc-on); }
+.qe-btn:is(:disabled, [aria-disabled="true"]) { opacity: .5; cursor: not-allowed; }
+.qe-btn:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+@media (pointer: coarse) {
+  .pb-dk:not([data-auto], [data-edit], .pb-dk-more) { height: 44px; }
+  .qr-acts { gap: 0; margin-right: -10px; }
+  .qr-acts > button { min-width: 40px; min-height: 44px; align-items: center; justify-content: center; }
+  div:has(> .qr-acts):not(.pb-dk) { max-width: 100% !important; }     /* a chip keeps room for its words */
+  .qe-btn { min-height: 44px; }
+  .qe > textarea { font-size: 16px; }          /* under 16 a phone zooms the page to the field */
+}
+/* on a phone the words get the row's first line and the buttons one of their own */
+@media (pointer: coarse) and (max-width: 640px) {
+  .pb-dk:not([data-auto], [data-edit], .pb-dk-more) { flex-wrap: wrap; height: auto; margin-inline: 0; padding-top: 8px; row-gap: 0; }
+  .pb-dk > .qr-acts { flex: 1 0 100%; justify-content: flex-end; }
+}

@@ -277,8 +277,11 @@ function Metro({ stops, onJump }: { stops: Stop[]; onJump: (turnId: string) => v
  *  the flow that started them; then your turns, their extras on hover. Numbers come from
  *  bridge/meter.py (the CLI's transcript), the flows from GET /local/flow. */
 export function SessionPanel({
-  sessionId, turns, scrollRef, nav, following, max, onJump, onLatest, onCopy, onReuse, onCompact,
+  sessionId, turns, scrollRef, nav, following, max, onJump, onLatest, onCopy, onReuse, onCompact, butler, butlerTask,
 }: {
+  /** The Butler this chat is, or works for: a pin can become a follow-up on its board. */
+  butler?: string;
+  butlerTask?: number;
   sessionId: string | null;
   turns: Turn[];
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -809,7 +812,7 @@ export function SessionPanel({
       {bar}
       <div className="mscroll">
         {find === null && sessionId && !!pins?.length && (
-          <PinnedMessages key={sessionId} session={sessionId} pins={pins} onJump={onJump}
+          <PinnedMessages key={sessionId} session={sessionId} pins={pins} onJump={onJump} butler={butler} task={butlerTask}
             open={open.pins} onToggle={() => flip("pins")} />
         )}
         {find === null && nowCard}

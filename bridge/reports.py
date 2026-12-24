@@ -83,6 +83,7 @@ UNTIMED = (
     "POST /local/skills/check", "POST /local/rivendell/test", "POST /local/rivendell/implement",
     "POST /local/acp/test", "POST /local/acp/login",                          # the network
     "GET /local/graph/explain", "POST /local/git/commit-message",             # a model call
+    "GET /local/locks/calls",                                                 # a paired hub's long poll
     "POST /local/wait",                                                       # waits by design
     "GET /local/runs/",                                                       # the run API's long poll
     "POST /local/computer/app",                     # Mystical.app's long poll for orders (computer.PULL_WAIT)

@@ -58,7 +58,7 @@ import json
 import threading
 import time
 
-from bridge import node_client, node_content, node_trust, pubsub, store
+from bridge import node_client, node_content, node_trust, pubsub, sender, store
 
 LIST_EVERY = 45.0  # seconds between asking a node for its list
 SYNC_EVERY = 2.0  # a chat's history is asked for at most this often
@@ -195,6 +195,14 @@ def live_states() -> dict:
     return out
 
 
+def last_state(sid: str, node: str) -> "tuple[dict, float]":
+    """What `node` last said of this chat's session there, and how many seconds ago it last
+    answered. For a reader that can't wait on it, and must know a machine that went quiet."""
+    with _lock:
+        when, st = _status.get(node, (0.0, {}))
+        return dict(st.get(sid) or {}), time.time() - when
+
+
 def _ask_status(node: str) -> None:
     try:
         got = node_client.api(node, "GET", "/local/running", timeout=10)
@@ -206,7 +214,7 @@ def _ask_status(node: str) -> None:
             row = store.get_session(sid)
             here = sid if row and mirror_of(row) == node else _ours_there(node, sid)
             if here:
-                keep[here] = {k: v.get(k) for k in ("state", "kind", "label", "then") if v.get(k) is not None}
+                keep[here] = {k: v.get(k) for k in ("state", "kind", "label", "then", "checks", "since") if v.get(k) is not None}
                 keep[here]["source"] = "bridge"   # a bridge holds it: the node's
                 if here != sid and v.get("state") == "awaiting":
                     # A turn the node started in a chat of ours (a Butler's follow-up there):
@@ -440,7 +448,7 @@ def _sync(session: dict, node: str) -> int:
     # events the same way when a turn there adopts it (store.import_transcript).
     nxt = int(d.get("next_cursor") or 0)
     turns = [t for t in d.get("turns") or [] if t.get("id") and t["id"] not in linked]
-    store.mirror_turns(sid, f"node:{node}", turns)
+    store.mirror_turns(sid, f"node:{node}", turns, d.get("now"))
     n = 0
     for ev in d.get("events") or []:
         tid = ev.get("turn_id")
@@ -453,7 +461,13 @@ def _sync(session: dict, node: str) -> int:
         if not tid:
             continue
         clean = {k: v for k, v in ev.items() if k not in ("seq", "turn_id", "at")}
-        seq = store.append_event(sid, tid, clean)
+        # Your steer or answer keeps the time it was said: stamped with the copy's, an old one
+        # would outrank a later correction (butler_memory). Never later than now.
+        said = ev.get("at") if ev.get("type") in ("steer", "question_answered") else None
+        if ev.get("type") == "steer":
+            clean["said_at"] = sender.here(clean.pop("said_at", None), d.get("now"))
+        said = min(said, time.time()) if isinstance(said, (int, float)) and said > 0 else None
+        seq = store.append_event(sid, tid, clean, ts=said)
         # Kept as the node's paths (a read marks them: node_content); an open page
         # gets them marked, to draw them from there.
         pubsub.publish(f"session:{sid}", {**node_content.mark_event(clean, node), "seq": seq})

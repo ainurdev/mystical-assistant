@@ -334,20 +334,29 @@ def credits_blocked() -> dict:
         return {sid: dict(c) for sid, c in _credits.items()}
 
 
-def cancel(session_id: str) -> bool:
+def parked_entry(session_id: str) -> "dict | None":
+    with _lock:
+        e = _pending.get(session_id)
+        return dict(e) if e else None
+
+
+def cancel(session_id: str, before: "float | None" = None) -> bool:
     """Unpark a session because something else took the work (a fallback-ladder
-    rung). Returns whether it was parked. Taking a rung counts as the episode
+    rung), or its Butler task was cancelled (bridge/wakes.py: only what was parked up to
+    `before`). Returns whether it was parked. Taking a rung counts as the episode
     ending, so the try-count is cleared too."""
-    had = _unpark(session_id)
+    had = _unpark(session_id, before)
     if had:
         _last_tries.pop(session_id, None)
     return had
 
 
-def _unpark(session_id: str) -> bool:
+def _unpark(session_id: str, before: "float | None" = None) -> bool:
     with _lock:
-        had = _pending.pop(session_id, None) is not None
+        e = _pending.get(session_id)
+        had = e is not None and (before is None or (e.get("since") or 0) <= before)
         if had:
+            _pending.pop(session_id)
             _save_locked()
             if _pending:
                 _arm_locked(min(e.get("at", time.time())
@@ -386,9 +395,9 @@ def _fire(run=None, notify=None) -> None:
     if notify is None:
         from bridge import telegram
         notify = telegram.send
-    from bridge import profiles, store   # lazy, like runner above
+    from bridge import profiles, store, wakes   # lazy, like runner above
     for sid, e in entries.items():
-        if not config.is_owner(e.get("chat_id")):
+        if not config.is_owner(e.get("chat_id")) or wakes.cut_since(sid, e.get("since")):
             continue
         _last_tries[sid] = e.get("tries", 1)
         server = e.get("kind") == "server"
@@ -405,6 +414,8 @@ def _fire(run=None, notify=None) -> None:
         if job is None:
             note_ok(sid)     # session already running — the user moved on
             continue
+        if wakes.undo(sid, e.get("since"), job=job):
+            continue         # its task was cancelled while this started it
         if not server and e.get("tries", 1) <= 1:
             # Server-error retries announced their wait at defer time, and
             # re-probes resume silently; the normal turn-done ping lands when
@@ -429,12 +440,13 @@ def boot() -> None:
         return
     if not isinstance(data, dict) or not data:
         return
+    from bridge import wakes
     now = time.time()
     reset = _reset_epoch(now)
     limit_at = (reset + RESET_BUFFER) if reset else (now + 60.0)
     with _lock:
         for sid, e in data.items():
-            if not isinstance(e, dict):
+            if not isinstance(e, dict) or wakes.cut_since(sid, e.get("since")):
                 continue
             at = e.get("at") if e.get("kind") == "server" else None
             e["at"] = max(now + 5.0, at) if at else limit_at

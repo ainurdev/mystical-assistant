@@ -1,6 +1,6 @@
 // Run: node bridge/dashboard/web/src/lib/notices.check.ts
 import type { Need, Notice, NoticePrefs } from "../api.ts";
-import { ago, askChange, badge, cardFor, changeMarkdown, changesOf, chipCount, dayOf, findChanges, freshSince, groupBySubject, iconFor, isQuiet, leadOf, liveToasts, matches, mediaUrl, needMatches, popFor, safeUrl, sameArea, sectionOf, shortWhen, stamp, stillWaits, whenOf } from "./notices.ts";
+import { ago, askChange, badge, cardFor, changeMarkdown, changesOf, chipCount, dayOf, findChanges, freshSince, groupBySubject, iconFor, isQuiet, leadOf, liveToasts, matches, mediaUrl, needMatches, popFor, safeUrl, sameArea, sectionOf, unanswered, shortWhen, stamp, stillWaits, whenOf } from "./notices.ts";
 
 const ok = (cond: boolean, what: string) => {
   if (!cond) throw new Error(`FAIL: ${what}`);
@@ -85,6 +85,13 @@ ok(liveToasts(listed, []).length === 0, "answered: off the needs list, so its to
 ok(liveToasts([{ n: q1, seen: false }], []).length === 1, "not listed yet (the needs poll lags the feed): it keeps its clock");
 ok(liveToasts(listed, [need("s", { request_id: "r2" })]).length === 0, "the session asking again is a new ask: the old toast goes");
 ok(liveToasts([{ n: n(8, "rv:p:1", { tier: "needs", kind: "rv_offer" }), seen: true }], [offer]).length === 1, "a need naming no card matches on its subject");
+// Two jobs' agents both number their first card cx-1.
+const cx = (id: number, subject: string, job: string) => ({ n: n(id, subject, { tier: "needs", kind: "approve", meta: { job_id: job, request_id: "cx-1" } }), seen: true });
+const twins = [cx(11, "s1", "jA"), cx(12, "s2", "jB")];
+ok(unanswered(twins, { job: "jA", request: "cx-1" }).map((t) => t.n.id).join() === "12", "an answer takes its own card's toast, not another job's with the same id");
+ok(unanswered(twins, { job: "jA", request: "cx-2" }).length === 2, "nor the same job's other card");
+ok(liveToasts([cx(13, "s1", "jA")], [need("s1", { job_id: "jB", request_id: "cx-1" })]).length === 0, "the session's next job reusing the id is a new ask: the old toast goes");
+ok(liveToasts([cx(14, "s1", "jA")], [need("s1", { job_id: "jA", request_id: "cx-1" })]).length === 1, "its own job still listed: it stays");
 const news = [{ n: n(7, "s"), seen: false }];
 ok(liveToasts(news, []) === news, "news is no ask: nothing moves, the same list back");
 ok(stillWaits(q1, [need("s", { request_id: "r1" })]) && !stillWaits(q1, [need("t")]), "an ask waits while its subject is listed");

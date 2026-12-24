@@ -63,9 +63,31 @@
 .bb-task[data-look="needs"] .bb-lbl { color: var(--ask, var(--warn)); }
 .bb-task[data-look="stalled"] .bb-lbl { color: var(--warn); }
 .bb-task[data-look="failed"] .bb-lbl { color: var(--err); }
+.bb-task[data-unsure] .bb-lbl, .bb .bb-unsure { color: var(--warn); }
+.bb-unsure { font-size: var(--t115, 12px); font-weight: 600; letter-spacing: 0; }
 .bb-pw { flex: none; color: var(--txm); font-family: var(--mono); font-size: var(--t105, 11px); font-variant-numeric: tabular-nums; }
 .bb-cv { flex: none; color: var(--txd); transition: transform .16s ease; }
 .bb-task[data-open] .bb-cv { transform: rotate(180deg); }
+
+/* What the Butler limits: a line per name, who uses it and who waits under it. */
+.bb-locks { padding: 2px 14px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); color: var(--txm); font-size: var(--t115, 12px); }
+.bb-locks summary { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-height: 30px; cursor: pointer; list-style: none; font-variant-numeric: tabular-nums; }
+.bb-locks summary::-webkit-details-marker { display: none; }
+.bb-locks summary:hover b { color: var(--txb); }
+.bb-locks summary:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.bb-locks summary svg:first-child { flex: none; color: var(--txl); }
+.bb-locks summary b { color: var(--txh); font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; }
+.bb-locks summary .bb-cv { margin-left: auto; }
+.bb-locks details[open] .bb-cv { transform: rotate(180deg); }
+.bb-lk-q { color: var(--info, var(--acc)); }
+.bb-locks ul { margin: 0; padding: 0 0 8px 23px; list-style: none; display: grid; gap: 4px; }
+.bb-locks li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; }
+.bb-lk-w { flex: none; min-width: 9ch; color: var(--txl); }
+.bb-lk-t { color: var(--txh); }
+.bb-lk-m { min-width: 0; color: var(--txl); overflow-wrap: anywhere; }
+.bb-locks li[data-warn] :is(.bb-lk-w, .bb-lk-m) { color: var(--warn); }
+.bb-locks p { margin: 0; padding-bottom: 8px; line-height: 1.45; }
+.bb-locks details p { padding-left: 23px; color: var(--txl); }
 
 /* A plan: one segment per step, the step in progress breathing. No plan while working: a thin bar sweeping. */
 .bb-bar { display: flex; gap: 3px; height: 4px; margin: 0 14px 6px 38px; }
@@ -95,6 +117,8 @@
 .bb-facts2 > * { display: inline-flex; align-items: center; gap: 5px; }
 .bb-mono { font-family: var(--mono); color: var(--purple-d, var(--txm)); }
 .bb-mono svg { color: var(--purple-g, currentColor); }
+.bb-wait { margin: 0; color: var(--txm); overflow-wrap: anywhere; }
+.bb-wait code { color: var(--txh); font-family: var(--mono); font-size: var(--t115, 12px); }
 .bb-dim { color: var(--txl); font-family: var(--ui-font, inherit); }
 .bb-warn { color: var(--err); font-family: var(--ui-font, inherit); }
 .bb .bb-pr { color: var(--txm); text-decoration: none; }
@@ -264,6 +288,21 @@
 @media (pointer: coarse) {
   .bb-line:has(.bb-design) .bb-git { min-height: 36px; }
 }
+
+/* It changed files another task changed too (OverlapNote). A warning, not a card: amber stays for what waits on you,
+   so only the sign wears the warning colour. */
+.bb-line > .bb-ovl { margin-right: 6px; }
+.bb-line > .bb-ovl:last-child { margin-right: 10px; }
+.bb-ovl svg, .bb-ovh svg { flex: none; color: var(--warn); }
+.bb-ovn { display: flex; flex-direction: column; gap: 10px; margin: 2px 14px 8px 38px; padding: 8px 10px; font-size: var(--t12);
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--border)); border-radius: 7px; color: var(--txm); }
+.bb-ovn[data-quiet] { padding: 0; border: 0; }
+.bb-ovn section { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; }
+.bb-ovh { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; max-width: 100%; min-width: 0; color: var(--txh); font-weight: 600; }
+.bb-ovh .bb-dim { font-weight: 400; }
+.bb-ovn ul { list-style: none; margin: 0; padding: 0; font-family: var(--mono); font-size: var(--t115, 12px); overflow-wrap: anywhere; }
+.bb-ovn p { margin: 0; line-height: 1.45; }
+@container (max-width: 560px) { .bb-ovl span { display: none; } }
 
 .bb-extra { display: none; }
 @container (min-width: 800px) {

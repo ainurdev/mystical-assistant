@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api, queueStream,
   type QueueSnapshot,
 } from "../../api";
+import { inRunOrder } from "../../lib/queuerow";
+import type { EditApi } from "../../lib/queueedit";
+import { shown, takes } from "../../lib/queuesnap";
 
 const EMPTY: QueueSnapshot = { session_id: "", seq: 0, paused: false, items: [] };
 
@@ -27,19 +30,22 @@ export interface EnqueueInput {
  * The server returns the fresh snapshot from every op and pushes changes over SSE,
  * so we just adopt whatever the server reports (newest revision wins). */
 export function useSessionQueue(sessionId: string | null) {
-  const [snap, setSnap] = useState<QueueSnapshot>(EMPTY);
-  const seqRef = useRef(0);
+  const [last, setLast] = useState<QueueSnapshot>(EMPTY);
+  const snap = shown(last, sessionId, EMPTY);   // the draw that switches chats still holds the other's
+  const lastRef = useRef<QueueSnapshot>(EMPTY);
+  const openRef = useRef(sessionId);
+  openRef.current = sessionId;
 
+  // A reply is judged by the chat open when it lands, not when it was asked for (lib/queuesnap).
   const apply = useCallback((s: QueueSnapshot) => {
-    if (s.session_id && sessionId && s.session_id !== sessionId) return;
-    if (s.seq < seqRef.current) return;   // a stale POST reply can't clobber newer SSE
-    seqRef.current = s.seq;
-    setSnap(s);
-  }, [sessionId]);
+    if (!takes(lastRef.current, s, openRef.current)) return;
+    lastRef.current = s;
+    setLast(s);
+  }, []);
 
   useEffect(() => {
-    seqRef.current = 0;
-    setSnap(EMPTY);
+    lastRef.current = EMPTY;
+    setLast(EMPTY);
     if (!sessionId) return;
     let live = true;
     api.queue(sessionId).then((s) => { if (live) apply(s); }).catch(() => {});
@@ -61,15 +67,28 @@ export function useSessionQueue(sessionId: string | null) {
       .then((s) => { apply(s); return true; }, () => false);
   }, [sessionId, apply]);
 
+  // The row editor's side of the queue (lib/queueedit). It names its session, since a save can
+  // answer after you switched chats, and it rejects: the words you typed are its to keep.
+  const editing = useMemo((): EditApi => ({
+    edit: (session, id, text, was) => api.queueOp("rewrite", { session_id: session, item_id: id, text, was }).then((s) => { apply(s); return s; }, (e: unknown) => {
+      const now = (e as { data?: Partial<QueueSnapshot> }).data;
+      if (now?.items && now.session_id && now.seq !== undefined) apply(now as QueueSnapshot);   // a refusal says what the queue is now
+      throw e;
+    }),
+    rows: (session) => api.queue(session).then((s) => { apply(s); return s.items; }),
+  }), [apply]);
+
   const sid = sessionId ?? "";
   return {
+    /** The queue has been read for this session: what isn't in it isn't there. */
+    ready: snap !== EMPTY,
+    editing,
     items: snap.items,
     paused: snap.paused,
     running: snap.items.find((x) => x.status === "running") ?? null,
-    queued: snap.items.filter((x) => x.status === "queued"),
+    queued: inRunOrder(snap.items.filter((x) => x.status === "queued")),
     enqueue,
     remove: (id: string) => run(api.queueOp("remove", { session_id: sid, item_id: id })),
-    edit: (id: string, text: string) => run(api.queueOp("edit", { session_id: sid, item_id: id, text })),
     reorder: (from: string, to: string) => run(api.queueOp("reorder", { session_id: sid, from, to })),
     bump: (id: string) => run(api.queueOp("bump", { session_id: sid, item_id: id })),
     /** Hand a queued prompt to another session, where it runs instead. Returns the

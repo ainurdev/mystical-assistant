@@ -18,6 +18,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 from urllib.error import URLError
 
 import pytest
@@ -89,6 +90,8 @@ os.environ["MCP_SERVERS"] = ""
 # reach the suite, which switches it per test (aifeatures.enabled).
 os.environ["TICKET_RUNS"] = "0"
 os.environ["TICKET_APPROVE"] = "0"
+# A model call per permission card (bridge/cmdexplain.py): its own tests switch it on.
+os.environ["EXPLAIN_COMMANDS_ENABLE"] = "0"
 # Hard-pin a canonical project root before config freezes it, so within_base()
 # is deterministic suite-wide (config.BASE_PATH is read once, at first import).
 # Tests that assert on containment should build fixtures under config.BASE_PATH.
@@ -205,6 +208,24 @@ def _no_bot_api(*a, **k):
 
 
 telegram.urlopen = _no_bot_api
+
+def _ends_a_turn(t) -> bool:
+    return (t.name.startswith(("node-run-", "node-follow-", "node-adopt-"))
+            or t.name.endswith(("(on_turn_end)", "(turn_ended)", "(_announce_end)")))
+
+
+@pytest.fixture(autouse=True)
+def _turn_ends_stay_in_their_test(monkeypatch):
+    """A turn sets `exited`, which tests wait for, and then tells its Butler, its channel and you
+    from threads of their own. Waited for here, before the test's stubs are undone: one that
+    outlived its test ran the real ping, and on a worker's last test it did so against a database
+    the session had already deleted (2026-12-24)."""
+    before = set(threading.enumerate())
+    yield
+    deadline = time.monotonic() + 2       # a follow a test means to leave running is left
+    while time.monotonic() < deadline and any(_ends_a_turn(t) for t in set(threading.enumerate()) - before):
+        time.sleep(0.005)
+
 
 # A profiles.json one test leaves behind would bind every later test's new
 # sessions to its first profile (profiles.default_profile), so each test gets

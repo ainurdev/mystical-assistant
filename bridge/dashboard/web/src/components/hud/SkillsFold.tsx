@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Code2, FlaskConical, Gauge, GitCommitVertical, GraduationCap, ListTodo, MessagesSquare,
   Palette, PenLine, Play, Puzzle, Route, Scale, Scissors, ShieldQuestion, SkipForward, Sparkles,
-  ShieldCheck, Ticket, Wand2, Waypoints, Workflow, type LucideIcon,
+  ShieldCheck, SquareTerminal, Ticket, Wand2, Waypoints, Workflow, type LucideIcon,
 } from "lucide-react";
 import {
   api, type AiFeature, type CatalogSkill, type InstalledSkill, type SkillCategory, type SkillScope,
@@ -47,6 +47,7 @@ const EXTRA_ICONS: Record<string, LucideIcon> = {
   mergereview: Scale,
   smartzone: Gauge,
   grillcards: MessagesSquare,
+  explaincmd: SquareTerminal,
 };
 
 const CAT_ICON: Record<SkillCategory, LucideIcon> = {

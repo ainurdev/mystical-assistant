@@ -3,7 +3,8 @@
 bridge/waits.py waits on another session, because the bridge hears a turn end. These are
 things it has to go and look at, so one thread looks every POLL_S while any are waiting.
 The wake-up goes on the session's queue, as a wait's does, so PAUSE holds it. A prompt from
-you ends the wait (runner.start_streaming_job drops it), the same rule as waits.py.
+you ends the wait (runner.start_streaming_job drops it), the same rule as waits.py. So does
+cancelling the Butler task that waits (bridge/wakes.py).
 
 Persisted next to the DB, so a restart keeps them. Capped at MAX_S: past that the agent is
 told nothing happened rather than waiting forever. Best-effort: nothing here may raise
@@ -93,15 +94,35 @@ def add(s: dict, a: dict) -> str:
         _load()
         _waits[s["id"]] = w
         _save()
+    from bridge import wakes
+    if wakes.stopping(s["id"]):     # after it is on the list: a cancel that comes now finds it there
+        drop(s["id"])
+        return wakes.CANCELLED
     _ensure_thread()
     return f"Waiting for {what}. End your turn now with one line. If the user sends a prompt first, the wait ends."
 
 
-def drop(sid: str) -> None:
+def drop(sid: str, before: "float | None" = None) -> "dict | None":
+    """End its wait, one from up to `before` only when given. What it waited for."""
     with _lock:
         _load()
-        if _waits.pop(sid, None) is not None:
-            _save()
+        w = _waits.get(sid)
+        if w is None or (before is not None and w["since"] > before):
+            return None
+        _waits.pop(sid)
+        _save()
+        return w
+
+
+def _take(sid: str, w: dict) -> bool:
+    """Take this very wait off the list to wake its chat. False: it was dropped, or replaced by another, while
+    it was looked at (gh takes seconds)."""
+    with _lock:
+        if _waits.get(sid) is not w:
+            return False
+        _waits.pop(sid)
+        _save()
+        return True
 
 
 def pending(sid: str) -> "dict | None":
@@ -161,15 +182,16 @@ def _done(w: dict) -> "str | None":
 
 
 def _wake(sid: str, w: dict, said: str) -> None:
-    from bridge import queue_manager
+    from bridge import queue_manager, wakes
     sess = store.get_session(sid)
     if not sess or sess.get("archived"):
         return
     text = f"⧖ {said}\n\nYou were waiting to: {w['then']}. Carry on."
-    queue_manager.enqueue(sid, text=text, prompt=text, images=[], model=None, effort=None, permission_mode=None,
-                          width=None, sel=[], surface="wait", chat_id=w["chat_id"],
-                          project=sess.get("cwd") or sess.get("project") or "",
-                          sent_by="mystical:wait", sent_why=f"Claude asked to wait, then: {w['then']}")
+    item = queue_manager.enqueue(sid, text=text, prompt=text, images=[], model=None, effort=None, permission_mode=None,
+                                 width=None, sel=[], surface="wait", chat_id=w["chat_id"],
+                                 project=sess.get("cwd") or sess.get("project") or "",
+                                 sent_by="mystical:wait", sent_why=f"Claude asked to wait, then: {w['then']}")
+    wakes.undo(sid, w["since"], item)
 
 
 def _tick() -> None:
@@ -182,8 +204,7 @@ def _tick() -> None:
         except Exception as e:  # noqa: BLE001
             print(f"[timed_waits] {e!r}", file=sys.stderr)
             continue
-        if said:
-            drop(sid)
+        if said and _take(sid, w):
             try:
                 _wake(sid, w, said)
             except Exception as e:  # noqa: BLE001

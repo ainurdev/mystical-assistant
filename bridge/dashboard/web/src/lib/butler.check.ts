@@ -1,7 +1,7 @@
 // Run: node bridge/dashboard/web/src/lib/butler.check.ts
 // The Butler board's arithmetic: which group a task sits in, what its glyph and bar say, how a failed read reads.
-import type { ButlerDesign, ButlerPlan, ButlerTask } from "../api.ts";
-import { barOf, checksWord, designLabel, designsOf, grouped, groupOf, lookOf, needsCount, pct, planWord, segments, troubleOf, waitsOutside } from "./butler.ts";
+import type { ButlerDesign, ButlerLock, ButlerPlan, ButlerSlot, ButlerTask } from "../api.ts";
+import { barOf, checksWait, checksWord, designLabel, designsOf, grouped, groupOf, lockLine, lookOf, needsCount, pct, planWord, segments, slotLine, unconfirmed, unenforcedLine, unsureWord, troubleOf, waitsOutside } from "./butler.ts";
 
 const ok = (cond: boolean, what: string) => {
   if (!cond) throw new Error(`FAIL: ${what}`);
@@ -122,3 +122,30 @@ eq(designsOf({ designs: [design("b", { away: "arda", node: "n1" })] }).away, "ar
 eq(designsOf({ designs: [design("b", { away: "arda" }), design("a")] }).here.map((d) => d.board), ["a"], "one that opens here wins");
 eq([designLabel(design("Home")), designLabel(design("Home", { pages: 3 }))], ["Home", "Home · 3 pages"], "pages are said when there are several");
 eq(designLabel(design("Home", { pages: 3, away: "arda" })), "Home · 3 pages · on arda", "and its machine, when not this one");
+
+// --- waiting for its own checks -----------------------------------------------------
+const waits = task(1, { live: "waiting", label: "Waiting for checks", wait: { kind: "checks", checks: [{ id: "chk-1", command: "npm test" }, { id: "chk-2", command: "pytest" }], then: "report", since: 1 } });
+eq(checksWait(waits), { commands: ["npm test", "pytest"], then: "report" }, "the checks it waits for, and what comes next");
+ok(groupOf(waits) === "progress" && lookOf(waits) === "waiting", "it is under way, with the wait glyph");
+eq(checksWait(task(2, { live: "waiting", label: "waiting on CI run 9" })), null, "a CI wait, or an older bridge, isn't one");
+eq(checksWait({ ...waits, live: "working" }), null, "a task at work waits for nothing");
+
+// --- a cancel another machine hasn't confirmed ---
+const gone = task(9, { state: "cancelled", live: "cancelled", cancel: { state: "unreachable", line: "x" } });
+ok(unconfirmed(gone) && !unconfirmed({ ...gone, cancel: { state: "confirmed", line: "" } }), "unconfirmed until that machine says yes");
+ok(unsureWord([gone]) === "· cancel unconfirmed" && unsureWord([gone, gone]) === "· 2 cancels unconfirmed" && unsureWord([]) === "", "the folded group says it");
+ok(!unconfirmed(task(9, { state: "cancelled", live: "cancelled" })), "a task that ran only here, or an older bridge, claims nothing");
+
+// --- limits (bridge/butler_locks.py) ---
+const slot = (seq: number | null, over: Partial<ButlerSlot> = {}): ButlerSlot => ({
+  id: seq ?? 0, session: "s", seq, title: seq ? `task ${seq}` : "", kind: "check", label: "pytest", node_name: "", state: "held", since: 0, granted: 1000, ...over });
+const lock = (over: Partial<ButlerLock> = {}): ButlerLock => ({ name: "tests", limit: 2, note: "", used: 2, over: 0, held: [slot(1), slot(2)], waiting: [], lost: [], ...over });
+eq(lockLine(lock()), { use: "2 of 2 in use", line: "", warn: "" }, "a full limit, nobody waiting");
+eq(lockLine(lock({ limit: 1, over: 1, held: [slot(1), slot(2, { unconfirmed: true })], waiting: [slot(3)], lost: [slot(4)] })),
+  { use: "2 of 1 in use", line: "1 waiting", warn: "1 over the limit · 1 unconfirmed · 1 lost" }, "what isn't certain is on the line itself");
+eq(slotLine(slot(1), 1000 + 61), { word: "In use", who: "#1 task 1", warn: false, more: "pytest · 1 min" }, "a holder");
+eq(slotLine(slot(3, { state: "waiting", position: 1, since: 1000, node_name: "arda" }), 1010).word, "1 in line", "its place");
+eq(slotLine(slot(3, { state: "waiting", position: null, asleep: true }), 1010).word, "Paused", "one that let its turn pass has no place");
+eq(slotLine(slot(null), 1000).who, "The Butler", "the Butler's own check");
+ok(slotLine(slot(4, { at: 900, why: "x" }), 1000).more.includes("may still run"), "a lost one never reads as over");
+eq(unenforcedLine({ node: "n", name: "arda", why: "old", tasks: [3, 4] }), "Not enforced on arda for #3, #4: old", "and where it doesn't hold");

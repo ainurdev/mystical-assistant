@@ -96,3 +96,11 @@ console.log("askdock ok");
   console.assert(css.includes('.askdock[data-kind="permission"] .ad-b { min-height: 0; }'), "a permission's body shrinks: Allow stays in view");
   console.assert(!/^\.ad-kv \{[^}]*overflow: hidden/m.test(css), "a shrunk call table scrolls, it never cuts arguments");
 }
+
+// spawn_on_node: the machine and folder it would use reach the dock as sent (SpawnTarget draws them whole).
+{
+  const target = { machine: "gondor", path: "/home/me/projects/app", how: "explicit" as const, label: "l", why: "w", use: "u", tasks: "t" };
+  const s = docked([turn("running", [{ type: "permission", request_id: "s1", tool_name: "spawn_on_node", summary: "Start 1 helper on gondor", target }],
+    [{ request_id: "s1", kind: "permission", tool_name: "spawn_on_node" }])], true);
+  console.assert(s?.kind === "permission" && s.target?.path === target.path && s.target.machine === "gondor", "the target is docked");
+}

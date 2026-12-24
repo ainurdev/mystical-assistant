@@ -9,7 +9,7 @@ thoughts, prompts, or permission payloads are exposed here.
 import json
 from contextlib import closing
 
-from bridge import butler, store, team
+from bridge import butler, sender, store, team
 from bridge.butler_memory import LINKS
 
 PAGE = 24
@@ -167,13 +167,21 @@ def inspect(b, a):
     instructions = []
     if sid:
         with closing(store._connect()) as c:
-            for rec in c.execute("SELECT prompt AS text,started AS at FROM turns WHERE session_id=? "
-                                  "UNION ALL SELECT json_extract(payload,'$.text'),ts FROM events WHERE session_id=? "
-                                  "AND type='steer' ORDER BY at DESC LIMIT 8", (sid, sid)):
+            checks = sender.checks_of(c, sid)
+            for rec in c.execute("SELECT prompt AS text,COALESCE(said_at,started) AS at,sent_by FROM turns WHERE session_id=? "
+                                  "UNION ALL SELECT json_extract(payload,'$.text'),COALESCE(json_extract(payload,'$.said_at'),ts),json_extract(payload,'$.sent_by') "
+                                  "FROM events WHERE session_id=? AND type='steer' ORDER BY at DESC", (sid, sid)):
+                if len(instructions) == 8:
+                    break
+                # A check report is a result, not an instruction: butler_changes and the chat keep it.
+                # So is a check that gave none, or was cut off: only its sender says so.
+                if (rec["sent_by"] or "").startswith(sender.CHECKS_BY) or (rec["text"] or "").startswith(sender.CHECKS) \
+                        and sender.who(rec["sent_by"], rec["text"], checks) == sender.MACHINE:
+                    continue
                 instructions.append(team.redact(rec["text"] or "")[0][:1200])
     return {"task": t["seq"], "goal": t["title"], "brief": team.redact(t["brief"])[0],
             "instructions_latest_first": instructions, "session": sid, "state": r["live"],
             "turn": last["id"] if last else None, "status": last["status"] if last else None,
             "result": team.redact((last or {}).get("result") or "")[0][:16000],
-            "cards": [{k: v for k, v in card.items() if k != "input"} for card in r["cards"]],
+            "cards": [{k: v for k, v in card.items() if k not in ("input", "detail", "cmd", "explain")} for card in r["cards"]],
             "branch": r["branch"], "pr": r["pr"], "updates": updates, "before": output.get("before")}

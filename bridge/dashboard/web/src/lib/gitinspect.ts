@@ -7,7 +7,8 @@ export type Checkout = {
   dirty: number; local: number; shipped: number; behind: number; shared?: number[]; node?: string;
 };
 export type TaskGit = Checkout | { error: string };
-export type TaskCheckouts = { tasks: Record<string, TaskGit>; node?: string };
+/** `overlap` is absent from an older bridge. */
+export type TaskCheckouts = { tasks: Record<string, TaskGit>; node?: string; overlap?: import("./overlap.ts").Overlaps };
 export type Receipt = { kind: "push" | "commit"; count: number; ts: number; sha?: string };
 export type InspectParams = { session: string; task?: string; tree?: string; ref?: string; expected?: string };
 export type InspectTarget = InspectParams & {

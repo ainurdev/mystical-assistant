@@ -485,7 +485,7 @@ def listed(client: "str | None" = None, limit: int = 50) -> list:
 def cancel(rid: str) -> "dict | None":
     """Stop a run. A queued one never starts; a live one has its turn interrupted
     and reads cancelled once the child is gone. Refused (409) when already over."""
-    from bridge import limits, runner, waits
+    from bridge import check_waits, limits, runner, waits
 
     with _lock:
         r = _load_locked().get(rid)
@@ -503,6 +503,7 @@ def cancel(rid: str) -> "dict | None":
     # A park or a wait would bring the session back by itself: both go first.
     limits.cancel(sid)
     waits.drop(sid)
+    check_waits.cancel(sid)
     job = runner.live_job(sid)
     if job is not None:
         job.interrupt()  # a child not up yet ignores this; the watcher asks again
@@ -642,7 +643,7 @@ def _pump() -> None:
 def _live(sid: str) -> "tuple[str, str] | None":
     """What a run's session is doing: (status, detail), or None when it is idle
     with nothing bringing it back."""
-    from bridge import limits, runner, waits
+    from bridge import check_waits, limits, runner, waits
 
     if state.is_running(sid):
         job = runner.live_job(sid)
@@ -669,6 +670,8 @@ def _live(sid: str) -> "tuple[str, str] | None":
         return "running", "retrying after an API error"
     if waits.waiting(sid):
         return "running", "waiting on another session"
+    if check_waits.pending(sid):
+        return "running", "waiting for its checks"
     return None
 
 

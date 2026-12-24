@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 
-from bridge import codex_app, codex_hooks, providers
+from bridge import askcmd, codex_app, codex_hooks, providers
 
 FAKE = os.path.join(os.path.dirname(__file__), "fake_codex_app_server.py")
 
@@ -207,6 +207,84 @@ def test_card_round_trips_and_decisions_by_kind(tmp_path):
         codex_app.answer(job, job.pending[0]["request_id"], allow, scope=scope)
         t.join(10)
         assert _answers(log) == [want], kind
+
+
+def test_a_command_card_carries_codexs_whole_command_and_never_its_raw_params(tmp_path, monkeypatch):
+    key = "sk-test-0123456789abcdef"
+    monkeypatch.setenv("OPENAI_API_KEY", key)
+    cmd = "cat <<'EOF' > notes.txt\n" + "  it's \"quoted\"\n" * 400 + "EOF\n&& git push origin HEAD\n"
+    cases = ({"command": cmd}, {"command": f"curl -H 'k: {key}' x.test"},
+             {"command": None, "reason": "wants api.test", "networkApprovalContext": {"host": "api.test", "protocol": "https"}})
+    got = []
+    for i, params in enumerate(cases):
+        d = tmp_path / str(i)
+        d.mkdir()
+        job, log, t = _run(d, {"turn": [{"approve": "command", "params": params}]}, background=True)
+        assert _wait(lambda: job.pending)
+        ev = next(e for e in job.events if e["type"] == "permission")
+        rec = askcmd.record(job.pending[0])
+        assert rec == askcmd.record({**ev, "kind": "permission"}), "the event and the waiting card agree"
+        assert key not in json.dumps([ev, askcmd.public(job.pending[0])])
+        assert job.pending[0]["codex_params"]["itemId"] and "codex_params" not in askcmd.public(job.pending[0])
+        got.append(rec)
+        codex_app.answer(job, job.pending[0]["request_id"], False)
+        t.join(10)
+    whole, masked, bare = got
+    assert whole["text"] == cmd and whole["complete"] and (whole["cwd"], whole["reason"]) == ("/w", "needs ok")
+    assert masked["masked"] and masked["text"] == "curl -H 'k: ***' x.test"
+    assert not bare["complete"] and bare["text"] == "wants api.test" and bare["ask"] == "Let this command reach api.test?"
+
+
+def test_a_click_reaches_codex_once_over_http_and_leaves_the_other_cards(tmp_path, monkeypatch):
+    """The dashboard's own route, on the job a Codex turn really has: an AcpJob, whose
+    runtime is what picks this driver (without one it falls to OpenCode's)."""
+    import http.client
+    from http.server import ThreadingHTTPServer
+    from bridge import config, runner, state
+    from bridge.dashboard import server as dash
+    monkeypatch.setattr(runner, "notify_awaiting", lambda *a, **k: None)
+    monkeypatch.setattr(state, "shutting_down", False)
+    job = runner.AcpJob("cx-http", config.DASH_CHAT_ID)
+    job.runtime, job.store_session_id = "acp:codex", "s-cx-http"
+    assert job.driver is codex_app
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), dash.Handler)
+    host = f"127.0.0.1:{srv.server_address[1]}"
+    monkeypatch.setattr(config, "DASH_PORT", srv.server_address[1])
+    monkeypatch.setattr(dash, "_HOSTS", {host})
+    monkeypatch.setattr(dash, "_ORIGINS", {f"http://{host}"})
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def http_(method, path, body=None):
+        c = http.client.HTTPConnection(host, timeout=10)
+        c.request(method, path, json.dumps(body) if body else None,
+                  {"Origin": f"http://{host}", "X-Dash-Token": config.DASH_TOKEN, "Content-Type": "application/json"})
+        r = c.getresponse()
+        return r.status, r.read().decode()
+
+    runner._register(job)
+    try:
+        _, log, t = _run(tmp_path, {"turn": [{"approve": "command", "params": {"command": "echo one", "marker": "RAW-PARAM"}},
+                                             {"approve": "command", "params": {"command": "echo two"}}]},
+                         job=job, background=True)
+        assert _wait(lambda: job.pending)
+        first = job.pending[0]["request_id"]
+        job.turn.on_request(900, "item/commandExecution/requestApproval", {"itemId": "z", "command": "echo other"})
+        status, seen = http_("GET", "/local/run/cx-http?cursor=0")
+        assert status == 200 and "echo one" in seen and "echo other" in seen
+        status, said = http_("POST", "/local/run/cx-http/respond", {"request_id": first, "behavior": "deny"})
+        assert status == 200, said
+        assert not any(k in seen + said for k in ("RAW-PARAM", "codex_params", "codex_rpc_id"))
+        assert _wait(lambda: len(job.pending) == 2), "Codex went on to its next ask"
+        assert _answers(log) == [{"decision": "decline"}]
+        assert http_("POST", "/local/run/cx-http/respond", {"request_id": first, "behavior": "allow"})[0] == 409
+        assert _answers(log) == [{"decision": "decline"}], "a second click says nothing"
+        assert "cx-900" in [p["request_id"] for p in job.pending]
+        codex_app.cancel(job, 5)
+        t.join(10)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        runner._jobs.pop("cx-http", None)
 
 
 def test_mcp_tool_approval_own_server_runs_another_asks(tmp_path):

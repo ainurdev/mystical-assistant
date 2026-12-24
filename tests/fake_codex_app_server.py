@@ -8,7 +8,7 @@ Env FAKE_CODEX scripts it (JSON):
   turn          steps for turn/start: {delta}, {reason}, {cmd, out, exit}, {file, diff},
                 {approve: "command"|"file"|"permissions"} (waits for the reply, logs it),
                 {sleep}, {wait_interrupt}, {wait_steer}, {usage}, {limits}, {plan}, {fail},
-                {ask_input}, {compacted}, {exit}
+                {ask_input}, {compacted}, {reroute}, {mcp_starts}, {exit}
 Messages received go to env FAKE_CODEX_LOG as JSON lines, the environ to LOG + ".env".
 The argv goes to LOG + ".argv".
 """
@@ -30,6 +30,10 @@ if LOG:
         json.dump(dict(os.environ), f)
     with open(LOG + ".argv", "w") as f:
         json.dump(sys.argv, f)
+    if os.environ.get("CODEX_HOME"):
+        with open(LOG + ".home", "w") as f:
+            json.dump({"ls": sorted(os.listdir(os.environ["CODEX_HOME"])), "cwd": os.listdir("."),
+                       "auth": os.path.realpath(os.path.join(os.environ["CODEX_HOME"], "auth.json"))}, f)
 
 
 def send(**msg):
@@ -98,7 +102,8 @@ def run_turn(tid):
             method = {"command": "item/commandExecution/requestApproval", "file": "item/fileChange/requestApproval",
                       "permissions": "item/permissions/requestApproval"}[st["approve"]]
             params = {"threadId": tid, "turnId": TURN, "itemId": f"a{i}", "command": "git push",
-                      "cwd": "/w", "reason": "needs ok", "permissions": {"network": {"enabled": True}, "fileSystem": None}}
+                      "cwd": "/w", "reason": "needs ok", "permissions": {"network": {"enabled": True}, "fileSystem": None},
+                      **(st.get("params") or {})}
             got = ask(method, params)
             with open(LOG + ".answers", "a") as f:
                 f.write(json.dumps(got) + "\n")
@@ -121,6 +126,8 @@ def run_turn(tid):
             got = ask("thread/something/new", {})
             with open(LOG + ".answers", "a") as f:
                 f.write(json.dumps(got) + "\n")
+        elif "mcp_starts" in st:
+            note("mcpServer/startupStatus/updated", {"name": st["mcp_starts"], "status": "starting", "error": None})
         elif "sleep" in st:
             time.sleep(st["sleep"])
         elif "wait_interrupt" in st:
@@ -148,6 +155,8 @@ def run_turn(tid):
         elif "fail" in st:
             status, error = "failed", {"message": st["fail"]}
             break
+        elif "reroute" in st:
+            note("model/rerouted", {"threadId": tid, "turnId": TURN, "toModel": st["reroute"]})
         elif "exit" in st:
             os._exit(st["exit"])
     if flags["interrupt"]:
@@ -158,7 +167,7 @@ def run_turn(tid):
 def handle(msg):
     method, mid, p = msg.get("method"), msg.get("id"), msg.get("params") or {}
     if method == "initialize":
-        return {"userAgent": "fake/0.177.4", "codexHome": "/x"}
+        return {"userAgent": "fake/0.177.4", "codexHome": S.get("home") or os.environ.get("CODEX_HOME") or "/x"}
     if method == "account/read":
         return {"account": {"type": "chatgpt"} if flags["signed_in"] else None, "requiresOpenaiAuth": True,
                 "userId": None}
@@ -188,7 +197,11 @@ def handle(msg):
     if method == "model/list":
         return {"data": MODELS, "nextCursor": None}
     if method == "thread/start":
-        return {"thread": {"id": THREAD}, "model": p.get("model") or "gpt-6.2-sol"}
+        # As the real one: the instruction files it read. "sources": null leaves the field out.
+        own = os.path.join(os.environ.get("CODEX_HOME") or "/x", "AGENTS.md")
+        said = S.get("sources", [own] if os.path.exists(own) else [])
+        return {"thread": {"id": THREAD}, "model": p.get("model") or "gpt-6.2-sol",
+                **({} if said is None else {"instructionSources": said})}
     if method == "thread/resume":
         if S.get("resume_error") and not (S.get("unarchive_ok") and flags["unarchived"]):
             raise RuntimeError(S["resume_error"])

@@ -2,6 +2,7 @@
 // (lib/retro.check.ts) and here. The types mirror bridge/retro.py's view.
 import type { DataEv } from "./dataview";
 import type { Question } from "./api";
+import type { CommandMeta } from "./shellview";
 
 export type RetroSection = "back" | "wait" | "dec" | "q" | "miss" | "done";
 export type RetroKind = "choice" | "multi" | "text" | "permission" | "ack" | "action";
@@ -9,7 +10,7 @@ export type RetroItemState = "open" | "answered" | "done" | "later";
 export interface RetroPreset { label: string; description: string; recommended: boolean }
 export interface RetroEmbed {
   from: string; md?: string; views?: DataEv[]; session?: string; turn?: string;
-  card?: { kind?: string; tool_name?: string; summary?: string; questions?: Question[]; input?: Record<string, unknown> };
+  card?: { kind?: string; tool_name?: string; summary?: string; questions?: Question[]; input?: Record<string, unknown>; detail?: string; cmd?: CommandMeta; unclear?: boolean };
 }
 export interface RetroItem {
   id: string; retro: string; ord: number; section: RetroSection; kind: RetroKind; title: string; body: string; why: string;

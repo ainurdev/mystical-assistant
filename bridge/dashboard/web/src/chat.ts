@@ -5,6 +5,10 @@ export interface PendingRequest {
   kind: "permission" | "question" | "secret";
   tool_name: string;
   summary?: string;
+  /** A permission's command, as its event has it (lib/shellview commandOf, isUnclear). */
+  detail?: string;
+  cmd?: import("./lib/shellview").CommandMeta;
+  unclear?: boolean;
   questions?: Question[];
 }
 
@@ -68,7 +72,8 @@ export function derivePending(events: TimedEvent[]): PendingRequest[] {
   const out: PendingRequest[] = [];
   for (const e of events) {
     if (e.type === "permission" && !resolved.has(e.request_id))
-      out.push({ request_id: e.request_id, kind: "permission", tool_name: e.tool_name, summary: e.summary });
+      out.push({ request_id: e.request_id, kind: "permission", tool_name: e.tool_name, summary: e.summary,
+                 detail: e.detail, cmd: e.cmd, unclear: e.unclear });
     else if (e.type === "question" && !resolved.has(e.request_id))
       out.push({ request_id: e.request_id, kind: "question", tool_name: "AskUserQuestion", questions: e.questions });
     else if (e.type === "secret_request" && !resolved.has(e.request_id))

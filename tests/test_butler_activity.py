@@ -42,7 +42,7 @@ def queue(b, monkeypatch, tmp_path):  # noqa: F811
     q = queue_manager.PreviewQueue(run, steer_fn=lambda *a, **k: False)
     monkeypatch.setattr(queue_manager, "enqueue", q.enqueue)
     monkeypatch.setattr(runner, "get_job", lambda jid: SimpleNamespace(refusal=free.refusal))
-    monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None: False)
+    monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None, sent_by=None, **k: False)
     free.q = q
     return free
 
@@ -98,7 +98,7 @@ def test_a_retry_says_so(b, cards):  # noqa: F811
 
 def test_words_into_a_running_turn_are_sent_and_into_a_finished_one_resume_it(b, cards, monkeypatch):  # noqa: F811
     (t,) = butler.add(b.s, [{"title": "One", "brief": "x"}])
-    monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None: True)
+    monkeypatch.setattr(runner, "steer", lambda sid, text, imgs=None, sent_by=None, **k: True)
     live = [FakeJob(t["session"])]
     monkeypatch.setattr(runner, "live_job", lambda sid: live[0] if live and sid == t["session"] else None)
     butler.tell(b.s, "1", "Use semicolons.\nNot commas.")
@@ -129,18 +129,18 @@ def test_a_message_that_waits_is_held_then_delivered_once(b, cards, queue):  # n
     assert [c["action"] for c in cards()[1:]] == ["held", "delivered"] and cards()[-1]["said"] == "Later, please."
 
 
-def test_a_removed_message_is_never_delivered_and_an_edited_one_shows_what_went(b, cards, queue):  # noqa: F811
+def test_a_removed_message_is_never_delivered_and_the_others_words_cant_be_edited(b, cards, queue):  # noqa: F811
     (t,) = butler.add(b.s, [{"title": "One", "brief": "x"}])
     queue.yes = False
     butler.tell(b.s, "1", "First.")
     butler.tell(b.s, "1", "Second.")
     first, second = queue.q.snapshot(t["session"])["items"]
     queue.q.remove(t["session"], first["id"])
-    queue.q.edit(t["session"], second["id"], "Second, better.", "Second, better.")
+    assert queue.q.edit(t["session"], second["id"], "Second, better.") == "system"
     queue.yes = True
     queue.q.kick_session(t["session"])
     assert [(c["action"], c["said"]) for c in cards()[1:]] == [
-        ("held", "First."), ("held", "Second."), ("delivered", "Second, better.")]
+        ("held", "First."), ("held", "Second."), ("delivered", "Second.")]
 
 
 def test_a_refused_message_says_failed(b, cards, queue):  # noqa: F811
