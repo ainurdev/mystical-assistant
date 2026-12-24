@@ -1,0 +1,43 @@
+{
+  "about": "Invented inputs and what bridge/node_trust.py makes of them. The HMAC key is the text itself in UTF-8, not decoded hex; the code's is without its dashes, in capitals. The body is signed as the exact bytes sent.",
+  "pairing": {
+    "code": "ABCD-EFGH-JKLM-NPQR",
+    "fingerprint": "abababababababababababababababababababababababababababababababab",
+    "nonce_client": "11111111111111111111111111111111",
+    "nonce_node": "22222222222222222222222222222222",
+    "proof_node": "5dd9404bfbf62910396d63aba3469a9d5af878a53cfe008d9d06236fb64a3e85",
+    "proof_device": "db1b9f1a73faf8db73ced07e176bec372a490cb506aabe9971c3b5a30b40a33a"
+  },
+  "signatures": [
+    {
+      "secret": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+      "method": "GET",
+      "path": "/node/info",
+      "ts": "1798189200",
+      "nonce": "333333333333333333333333",
+      "body": "",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "7032bcde21658684c15a8d130007788e36a5311bf2dde31832b8752843203252"
+    },
+    {
+      "secret": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+      "method": "GET",
+      "path": "/node/api/sessions?project=%2Fshop",
+      "ts": "1798189200",
+      "nonce": "333333333333333333333333",
+      "body": "",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "811530ce83fa716fe8c6873ad5e17c4022c347dd2ba0856e4b01d18d3dd003c8"
+    },
+    {
+      "secret": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+      "method": "POST",
+      "path": "/node/api/run",
+      "ts": "1798189200",
+      "nonce": "333333333333333333333333",
+      "body": "{\"session_id\":\"cccccccccccccccccccccccccccccccc\",\"project\":\"/shop\",\"prompt\":\"Größe prüfen ✓\"}",
+      "body_sha256": "73a370746bb43fa21a1ab7c716daa1e8db5e5b27ae1bbf004a8339b994d551f5",
+      "signature": "e89bc3bce5b7f00389fb386764dc03ef19f70847fbdd91716e8c131792b5f4c5"
+    }
+  ]
+}

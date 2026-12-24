@@ -1,0 +1,169 @@
+/**
+ * What a desktop really sends and takes on the routes a phone uses first.
+ *
+ * Read from the source at 75978168 (bridge/dashboard/server.py, runner.py, store.py) and
+ * from the pairing work at 89bc66d1, which adds only `network` and `addresses` to
+ * /node/info. Fields the first milestone doesn't use are left out, not renamed: every
+ * object here can carry more than its type says. Nothing proposed is in this file; that
+ * is proposed.ts.
+ */
+
+export type Level = "run" | "work" | "admin";
+/** What a desktop lets this device in over. "both" is lan and tailscale, never Cloudflare. */
+export type Network = "off" | "lan" | "tailscale" | "both" | "cloudflare";
+
+/** GET /node/info. `network` and `addresses` are absent from an older desktop. */
+export interface NodeInfo {
+  id: string;
+  name: string;
+  level: Level;
+  network?: Network;
+  addresses?: { lan?: string; tailscale?: string };
+}
+
+/** GET projects. A project's key is its path from the projects folder: "/shop". */
+export interface Projects {
+  projects: string[];
+  names: Record<string, string>;
+  hidden: string[];
+  remotes: Record<string, string>;
+}
+
+/** A row of GET sessions, and the answer to POST sessions. */
+export interface Chat {
+  id: string;
+  title: string | null;
+  project: string;
+  /** Who made it: "dashboard", "vscode", "node:<device id>", … */
+  origin?: string | null;
+  /** Another machine's chat, only copied here. This desktop won't let a device drive it. */
+  mirror?: { node: string; origin?: string | null; project?: string };
+  /** The machine its turns run on, when that isn't this desktop. */
+  node?: string;
+  created?: number;
+  updated: number;
+  asked?: number | null;
+  archived: number;
+  branch?: string;
+  missing?: boolean;
+  model?: string | null;
+  permission_mode?: string | null;
+  effort?: string | null;
+  agent?: string;
+}
+
+/** GET sessions. `stale`: the saved list of the last run, while the real one is built. Ask again. */
+export interface Chats { sessions: Chat[]; stale?: boolean }
+
+export interface Turn {
+  id: string;
+  seq: number;
+  prompt: string;
+  status: "running" | "done" | "error";
+  started: number;
+  elapsed: number | null;
+  cost: number | null;
+  sent_by?: string | null;
+  /** The outline, on a read with `tail` only. */
+  sum?: { answer: string; tools: number; ended: number | null; marks: unknown[] };
+}
+
+export interface QuestionOption { label: string; description?: string; preview?: string }
+export interface Question { question: string; header: string; options: QuestionOption[]; multiSelect?: boolean }
+export interface QuestionAnswer { header: string; labels: string[]; notes?: string }
+export type AllowScope = "turn" | "chat";
+export interface CommandMeta { complete: boolean; digest: string; cwd?: string; reason?: string; ask?: string; masked?: boolean; argv?: boolean }
+
+/** One entry of a job's `pending`: the only place a card to answer comes from. */
+export interface Card {
+  request_id: string;
+  /** "permission", "question", "secret", or a word a newer desktop made up. */
+  kind: string;
+  tool_name?: string;
+  summary?: string;
+  detail?: string;
+  /** Meaning of `complete: false`: the text shown isn't the whole command. Say so before an Allow. */
+  cmd?: CommandMeta;
+  unclear?: boolean;
+  input?: Record<string, unknown>;
+  scopes?: AllowScope[];
+  questions?: Question[];
+  at?: number;
+}
+
+/**
+ * The events the first milestone draws. There are 39 types; the rest arrive as
+ * UnknownEvent and deserve a plain line, since dropping them hides work.
+ */
+export type KnownEvent =
+  | { type: "text"; text: string }
+  | { type: "thinking"; ms?: number; text?: string }
+  | { type: "tool"; name: string; summary: string; id?: string; detail?: string; agent?: { type?: string; title?: string } }
+  | { type: "tool_done"; id?: string; ms?: number; output?: string; is_error?: boolean; patch?: string[]; stat?: string; images?: string[] }
+  | { type: "result"; result: string; cost: number; elapsed: number; is_error?: boolean }
+  | { type: "error"; message: string }
+  | { type: "stopped" }
+  | { type: "steer"; text: string; images?: string[]; sent_by?: string }
+  | { type: "log"; src: string; label?: string; text: string; error?: boolean }
+  | { type: "permission"; request_id: string; tool_name: string; summary: string; detail?: string; cmd?: CommandMeta; unclear?: boolean; scopes?: AllowScope[] }
+  | { type: "permission_resolved"; request_id: string; behavior: "allow" | "deny"; scope?: AllowScope }
+  | { type: "question"; request_id: string; questions: Question[] }
+  | { type: "question_answered"; request_id: string; answers: QuestionAnswer[]; sent_by?: string }
+  | { type: "background"; id: string; state: "running"; kind: "command" | "monitor"; text: string; command: string }
+  | { type: "background_done"; id: string; state: string; text: string }
+  | { type: "retry"; attempt: number; max: number; delay_ms: number; error: string };
+export interface UnknownEvent { type: string; [field: string]: unknown }
+export type RunEvent = KnownEvent | UnknownEvent;
+/** An event as the chat keeps it. `seq` counts the whole chat; a job's cursor counts another list. */
+export type StoredEvent = RunEvent & { seq: number; turn_id: string; at: number };
+
+const KNOWN = new Set(["text", "thinking", "tool", "tool_done", "result", "error", "stopped", "steer", "log", "permission",
+  "permission_resolved", "question", "question_answered", "background", "background_done", "retry"]);
+export const isKnown = (e: RunEvent): e is KnownEvent => KNOWN.has(e.type);
+
+/** GET sessions/<id>. All turn rows every time; events from the cursor on, or the last turns with `tail`. */
+export interface ChatPage {
+  session: Chat;
+  turns: Turn[];
+  events: StoredEvent[];
+  next_cursor: number;
+  now: number;
+  boot?: string | null;
+  has_older?: boolean;
+  /** The `before` of the page of older turns. */
+  oldest_seq?: number | null;
+  tail_from?: string | null;
+}
+
+/** GET run/<job>, and the answer to respond, interrupt and steer. */
+export interface Run {
+  /** "done" can go back to "running": a background command can wake the agent. Only `exited` ends it. */
+  status: "running" | "done" | "error";
+  now: number;
+  events: RunEvent[];
+  next_cursor: number;
+  pending: Card[];
+  boot: string | null;
+  waiting: boolean;
+  exited: boolean;
+  /** Only while not running. */
+  result?: string | null;
+  cost?: number | null;
+  elapsed?: number | null;
+}
+export interface Answered extends Run { noted: boolean }
+
+/** GET running (needs admin): what each busy chat is doing. */
+export interface Running {
+  jobs: { session_id: string; job_id: string; project: string | null; title: string | null; started: number;
+    activity: { state: string; kind?: string; label: string; tools: number } }[];
+  awaiting: { session_id: string; kind: "question" | "permission" }[];
+  status: Record<string, { state: string; kind: string | null; source: string; label: string }>;
+}
+
+/** POST run. `held`: 200 with nothing started, because the prompt may belong in another chat. */
+export type RunAnswer = { job_id: string; session_id: string } | { suggest_new: true; reason: string; suggested_title: string };
+
+/** Why a signed request got 401. Only "unpaired" says the desktop removed this phone. */
+export type RefusalWhy = "unpaired" | "network" | "clock" | "signature";
+export interface ErrorBody { error?: string; why?: string; network?: Network }

@@ -1,0 +1,18 @@
+{
+  "source": { "base": "75978168", "nodes": "89bc66d1", "file": "bridge/node_peer.py ALLOW" },
+  "routes": [
+    { "method": "GET", "path": "projects", "level": "run" },
+    { "method": "GET", "path": "run/{id}", "level": "run" },
+    { "method": "POST", "path": "run", "level": "run" },
+    { "method": "POST", "path": "run/{id}/respond", "level": "run" },
+    { "method": "POST", "path": "run/{id}/interrupt", "level": "run" },
+    { "method": "POST", "path": "run/{id}/steer", "level": "run" },
+    { "method": "POST", "path": "sessions", "level": "run" },
+    { "method": "GET", "path": "sessions", "level": "work" },
+    { "method": "GET", "path": "sessions/{id}", "level": "work" },
+    { "method": "GET", "path": "running", "level": "admin" }
+  ],
+  "proposed": [
+    { "method": "GET", "path": "run-key/{key}", "level": "run", "feature": "run_key" }
+  ]
+}
