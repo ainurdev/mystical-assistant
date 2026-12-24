@@ -1,0 +1,257 @@
+package expo.modules.nodelink.core
+
+import java.net.InetSocketAddress
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/** Run by checks/run.sh, which starts the desktops of checks/desktop.py and says where they are. */
+class NodeLinkCheck {
+  private val where = System.getenv("NODE_LINK_CHECK")?.let(::JSONObject)
+  private val code get() = where!!.getString("code")
+
+  private class MemoryVault : Vault {
+    var text: String? = null
+    var broken = false
+    override fun load() = text
+    override fun save(text: String) {
+      if (broken) throw NodeLinkError(NodeLinkError.STORAGE, "full")
+      this.text = text
+    }
+    override fun erase() { text = null }
+  }
+
+  private val vault = MemoryVault()
+  /** Made-up addresses, each a desktop on loopback. An address not in here is silent. */
+  private val at = HashMap<String, Int>()
+  private val dialed = ArrayList<String>()
+  private var skewMs = 0L
+  private val link by lazy {
+    NodeLink(vault, "Test phone", { to, ms ->
+      synchronized(dialed) { dialed += to.host }
+      TcpLink.open(InetSocketAddress("127.0.0.1", at[to.host] ?: 1), ms)
+    }, Limits(read = 2_000), { System.currentTimeMillis() + skewMs })
+  }
+
+  private fun port(name: String) = where!!.getJSONObject("desktops").getJSONObject(name).getInt("port")
+  private fun ask(path: String) = JSONObject(URL("http://127.0.0.1:${where!!.getInt("control")}$path").readText())
+  private fun seen(name: String) = ask("/seen?of=$name").getJSONArray("seen").toList()
+
+  private fun paired(name: String = "good"): String {
+    assumeTrue("run checks/run.sh", where != null)
+    at["192.168.1.20"] = port(name)
+    return link.pair(LAN, "192.168.1.20", null, code)["id"] as String
+  }
+
+  private fun code(work: () -> Any?): String {
+    try { work() } catch (e: NodeLinkError) { return e.code }
+    fail("it went through")
+    throw AssertionError()
+  }
+
+  private fun get(id: String, path: String) = link.request(id, "GET", "/node/api/$path", null)
+  private fun host() = (link.list().single()["endpoint"] as Map<*, *>)["host"]
+  private fun json(r: Reply) = JSONObject(String(r.body))
+
+  @Test fun pairsAndAsks() {
+    val id = paired()
+    val node = link.list().single()
+    assertEquals(id, node["id"])
+    assertEquals("nothing else reaches JavaScript", setOf("id", "name", "endpoint"), node.keys)
+    val body = JSONObject().put("prompt", "é ✓ \n").toString()
+    val r = link.request(id, "POST", "/node/api/run?a=1&b=%20", body)
+    assertEquals(200, r.status)
+    assertEquals(Protocol.sha256(body.toByteArray()), json(r).getString("sha"))
+    assertTrue(get(id, "big").body.size > 3_000_000)
+    val large = link.request(id, "POST", "/node/api/run", "\"${"y".repeat(2_000_000)}\"")
+    assertEquals(2_000_002, json(large).getInt("size"))
+    assertEquals("a redirect is an answer, never followed", 302, get(id, "moved").status)
+    assertEquals(200, link.request(id, "GET", "/node/info", null).status)
+    // Another start of the app reads the same pairing.
+    assertEquals(link.list(), NodeLink(vault, "x").list())
+  }
+
+  @Test fun keepsOneConnectionAndEndsIt() {
+    val id = paired()
+    val first = json(get(id, "a")).getLong("connection")
+    assertEquals(first, json(get(id, "b")).getLong("connection"))
+    link.disconnect(id)
+    assertNotEquals(first, json(get(id, "c")).getLong("connection"))
+    val pool = Executors.newSingleThreadExecutor()
+    val slow = pool.submit<String> { code { get(id, "slow") } }
+    Thread.sleep(500)
+    link.disconnect()
+    assertEquals(NodeLinkError.NO_REPLY, slow.get(2, TimeUnit.SECONDS))
+    pool.shutdown()
+  }
+
+  @Test fun aWrongCodeOrCertificatePairsNothing() {
+    assumeTrue(where != null)
+    at["192.168.1.20"] = port("other")
+    assertEquals(NodeLinkError.WRONG_CODE, code { link.pair(LAN, "192.168.1.20", null, "AAAA-AAAA-AAAA-AAAA") })
+    assertEquals("nothing after a wrong proof", listOf("POST /node/pair/hello"), seen("other").distinct())
+    at["192.168.1.21"] = port("swapped")
+    assertEquals(NodeLinkError.WRONG_MACHINE, code { link.pair(LAN, "192.168.1.21", null, code) })
+    at["192.168.1.22"] = port("lost")
+    assertEquals(NodeLinkError.UNKNOWN, code { link.pair(LAN, "192.168.1.22", null, code) })
+    assertEquals("never sent twice", 1, seen("lost").count { it == "POST /node/pair/finish" })
+    assertTrue(link.list().isEmpty())
+  }
+
+  @Test fun anotherMachineGetsNoRequest() {
+    val id = paired()
+    get(id, "a")
+    at["192.168.1.20"] = port("impostor")
+    link.disconnect(id)
+    assertEquals(NodeLinkError.WRONG_MACHINE, code { get(id, "private") })
+    assertTrue(seen("impostor").isEmpty())
+  }
+
+  @Test fun anAddressIsSavedOnlyWhenThisDesktopAnswersThere() {
+    val id = paired()
+    at["192.168.1.66"] = port("impostor")
+    at["100.64.0.9"] = port("good")
+    assertEquals(NodeLinkError.WRONG_MACHINE, code { link.move(id, LAN, "192.168.1.66", null) })
+    assertEquals(NodeLinkError.NOT_SENT, code { link.move(id, LAN, "192.168.1.99", null) })
+    assertEquals(NodeLinkError.ADDRESS, code { link.move(id, LAN, "100.64.0.9", null) })
+    assertEquals("192.168.1.20", host())
+    get(id, "a")
+    link.move(id, TAILSCALE, "100.64.0.9", null)
+    assertEquals("100.64.0.9", host())
+    dialed.clear()
+    get(id, "a")
+    at.remove("100.64.0.9")
+    link.disconnect()
+    assertEquals(NodeLinkError.NOT_SENT, code { get(id, "a") })
+    assertEquals("only the saved address, also when it is silent", setOf("100.64.0.9"), dialed.toSet())
+  }
+
+  @Test fun aLostAnswerIsNotSentAgain() {
+    val id = paired()
+    get(id, "a") // so that the next ones find a kept connection
+    val before = seen("good").size
+    assertEquals(NodeLinkError.NO_REPLY, code { link.request(id, "POST", "/node/api/drop-once?p=${before}", "{}") })
+    assertEquals(1, seen("good").count { it == "POST /node/api/drop-once?p=$before" })
+    get(id, "a")
+    assertEquals("nor is a read", NodeLinkError.NO_REPLY, code { get(id, "drop-once?g=$before") })
+    assertEquals(1, seen("good").count { it == "GET /node/api/drop-once?g=$before" })
+    assertEquals(NodeLinkError.NO_REPLY, code { get(id, "cut") })
+    assertEquals(NodeLinkError.NO_REPLY, code { get(id, "endless") })
+    val start = System.nanoTime()
+    assertEquals(NodeLinkError.NO_REPLY, code { get(id, "slow") })
+    assertTrue((System.nanoTime() - start) / 1_000_000 < 4000)
+  }
+
+  @Test fun removedThereKeepsItHereUntilForgotten() {
+    val id = paired("other")
+    ask("/unpair?of=other")
+    val r = get(id, "a")
+    assertEquals(401, r.status)
+    assertEquals("unpaired", json(r).getString("why"))
+    assertEquals(NodeLinkError.CLOSED, code { link.move(id, LAN, "192.168.1.20", null) })
+    assertEquals(1, link.list().size)
+    link.forget(id)
+    assertFalse(vault.text!!.contains(id))
+    assertEquals(NodeLinkError.NOT_PAIRED, code { get(id, "a") })
+    link.forgetAll()
+    assertNull(vault.text)
+  }
+
+  @Test fun storageThatFailsIsAnErrorAndLosesNothing() {
+    val id = paired()
+    val kept = vault.text
+    vault.broken = true
+    at["100.64.0.9"] = port("good")
+    assertEquals(NodeLinkError.STORAGE, code { link.move(id, TAILSCALE, "100.64.0.9", null) })
+    assertEquals("192.168.1.20", host())
+    // The desktop paired it, and this phone couldn't keep it: only the desktop's list can tell.
+    assertEquals(NodeLinkError.UNKNOWN, code { link.pair(LAN, "192.168.1.20", null, code) })
+    vault.broken = false
+    vault.text = "garbage"
+    assertEquals(NodeLinkError.STORAGE, code { NodeLink(vault, "x").list() })
+    assertEquals("garbage", vault.text)
+    vault.text = kept
+  }
+
+  @Test fun addressesAndPaths() {
+    fun ok(network: String, a: String) = try { Endpoint.parse(network, a, null); true } catch (e: NodeLinkError) { false }
+    for (a in listOf("192.168.1.2", "10.0.2.2", "172.31.0.1", "169.254.1.1", "fe80::1", "[fd00::1]", "::ffff:192.168.1.2")) assertTrue(a, ok(LAN, a))
+    for (a in listOf("100.64.0.1", "100.127.255.254", "fd7a:115c:a1e0::5")) { assertTrue(a, ok(TAILSCALE, a)); assertFalse(a, ok(LAN, a)) }
+    for (a in listOf("127.0.0.1", "::1", "8.8.8.8", "100.128.0.1", "172.32.0.1", "desktop.local", "cafe", "192.168.1", "192.168.1.300", "010.0.0.1", "0.0.0.0", "", "192.168.1.2:80", "2001:db8::1")) {
+      assertFalse(a, ok(LAN, a) || ok(TAILSCALE, a))
+    }
+    for (p in listOf("/node/info", "/node/api/files/read?path=a%2Fb&x=../y")) Protocol.checkRequest("GET", p)
+    for (p in listOf("/node/pair/hello", "/node/term/ab", "/node/api/", "/node/api/a//b", "/node/api/../info", "/node/api/a%2fb", "/node/api/a b", "/node/api/a\r\nX: y", "/node/api/a?q=\n", "/local/state", "/node/api/é")) {
+      assertEquals(p, NodeLinkError.NOT_SENT, code { Protocol.checkRequest("GET", p) })
+    }
+    assertEquals(NodeLinkError.NOT_SENT, code { Protocol.checkRequest("DELETE", "/node/info") })
+  }
+
+  /** What the desktop's code makes of invented inputs: contract/vectors.json. */
+  @Test fun theContractsVectors() {
+    val v = where?.optJSONObject("vectors")
+    assumeTrue("no contract/vectors.json", v != null)
+    val p = v!!.getJSONObject("pairing")
+    for (role in listOf("node", "device")) {
+      val ours = Protocol.proof(Protocol.normalizeCode(p.getString("code")), role, p.getString("fingerprint"), p.getString("nonce_client"), p.getString("nonce_node"))
+      assertEquals(p.getString("proof_$role"), ours)
+    }
+    val all = v.getJSONArray("signatures")
+    assertTrue(all.length() > 0)
+    for (i in 0 until all.length()) all.getJSONObject(i).run {
+      Protocol.checkRequest(getString("method"), getString("path"))
+      val body = getString("body").toByteArray()
+      assertEquals(getString("body_sha256"), Protocol.sha256(body))
+      assertEquals(getString("signature"), Protocol.signature(getString("secret"), getString("method"), getString("path"), getString("ts"), getString("nonce"), body))
+    }
+  }
+
+  /** The desktop's own node port (run.sh --source): the same client, the code it has to agree with. */
+  @Test fun theRealNodePort() {
+    val real = where?.optJSONObject("real")
+    assumeTrue("no --source", real != null)
+    at["192.168.1.30"] = real!!.getInt("port")
+    at["100.64.0.30"] = real.getInt("tailscale")
+    fun run(python: String) = ask("/do?code=" + URLEncoder.encode(python, "UTF-8")).get("got")
+
+    val invite = ask("/invite?network=lan")
+    // Nobody comes in over Tailscale yet, so it hangs up before TLS.
+    assertEquals(NodeLinkError.NOT_SENT, code { link.pair(TAILSCALE, "100.64.0.30", null, invite.getString("code")) })
+    val id = link.pair(LAN, "192.168.1.30", null, invite.getString("code").lowercase())["id"] as String
+    assertEquals(real.getString("id"), id)
+    val me = JSONObject(vault.text!!).getString("deviceId")
+    val r = json(link.request(id, "POST", "/node/api/run?x=1", """{"a":"✓"}"""))
+    assertEquals("/local/run?x=1", r.getString("path"))
+    assertEquals(me, r.getString("via"))
+    assertEquals(9 + 2, r.getInt("size"))
+    assertEquals(NodeLinkError.CLOSED, code { link.pair(LAN, "192.168.1.30", null, invite.getString("code")) })
+
+    // Not let in on the other network until the desktop says so, and then only there. An open
+    // code for a network opens that door, so the desktop answers and says why.
+    ask("/invite?network=tailscale")
+    assertEquals(NodeLinkError.CLOSED, code { link.move(id, TAILSCALE, "100.64.0.30", null) })
+    run("node_trust.set_peer_access('$me', 'tailscale')")
+    ask("/invite?network=lan")
+    assertEquals("network", json(get(id, "state")).getString("why"))
+    link.move(id, TAILSCALE, "100.64.0.30", null)
+    assertEquals(200, get(id, "state").status)
+
+    skewMs = 600_000
+    assertEquals("clock", json(get(id, "state")).getString("why"))
+    skewMs = 0
+    run("node_trust.remove_peer('$me')")
+    link.disconnect()
+    assertTrue(code { if (json(get(id, "state")).getString("why") == "unpaired") fail(NodeLinkError.CLOSED, "") }
+      in listOf(NodeLinkError.CLOSED, NodeLinkError.NOT_SENT))
+  }
+}
