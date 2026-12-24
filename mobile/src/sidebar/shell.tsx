@@ -169,11 +169,11 @@ function Shell({ nav, theme, prefs, onPrefs, slots, details = DETAIL_TABS, data:
   });
 
   const machineOf = shown?.k === "machine" ? data.machines.find((m) => m.id === shown.id) : undefined;
-  const sheetView = ((): { title: string; body: ReactNode; foot?: ReactNode; tall?: boolean; own?: boolean } | null => {
+  const sheetView = ((): { title: string; body: ReactNode; foot?: ReactNode; alert?: string; tall?: boolean; own?: boolean } | null => {
     switch (shown?.k) {
       case "workspaces": return { title: "Workspaces", body: <WorkspacePicker data={data} prefs={prefs} onPrefs={onPrefs} onDone={nav.closeSheets} /> };
       case "options": return { title: "List options", body: <ListOptions prefs={prefs} onPrefs={onPrefs} /> };
-      case "new": return { title: "New chat", tall: true, body: <NewChatBody data={data} chat={fresh} />, foot: <NewChatFoot chat={fresh} options={slots.runOptions?.(fresh.machine, fresh.project)} /> };
+      case "new": return { title: "New chat", tall: true, alert: fresh.error, body: <NewChatBody data={data} chat={fresh} />, foot: <NewChatFoot chat={fresh} options={slots.runOptions?.(fresh.machine, fresh.project)} /> };
       case "settings": return { title: "This phone", tall: true, own: true, body: slots.settings() };
       case "pairing": return { title: "Pair a desktop", tall: true, own: true, body: slots.pairing() };
       case "notifications": return { title: "Notifications", tall: true, own: true, body: slots.notifications?.() };
@@ -209,7 +209,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, details = DETAIL_TABS, data:
           </Layer>
         )}
         {sheetView && (
-          <SheetFrame open={!!sheet} title={sheetView.title} titleRef={titles.sheet} back={state.sheets.length > 1} tall={sheetView.tall} scroll={!sheetView.own} foot={sheetView.foot}
+          <SheetFrame open={!!sheet} title={sheetView.title} titleRef={titles.sheet} back={state.sheets.length > 1} tall={sheetView.tall} scroll={!sheetView.own} foot={sheetView.foot} alert={sheetView.alert}
             onBack={nav.back} onClose={nav.closeSheets} onShown={() => focusOn(titles.sheet)} onGone={() => { dropSheet(); giveBack("sheet"); }}>
             {sheetView.body}
           </SheetFrame>

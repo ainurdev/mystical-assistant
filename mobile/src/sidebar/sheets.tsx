@@ -1,23 +1,25 @@
 /* The sheet that rises over any screen, and the two that are only the sidebar's own: which
    workspace, and how the list reads. */
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Animated, Easing, KeyboardAvoidingView, Pressable, ScrollView, View, type HostInstance } from "react-native";
+import { Animated, Easing, KeyboardAvoidingView, Pressable, ScrollView, View, type HostInstance, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLook } from "./look";
 import { countsIn, scopeOf, workspacesOf } from "./model";
 import { Icon, IconButton, MachineDot, Tap, Txt, WorkspaceAvatar } from "./parts";
 import type { SidebarData, SidebarPrefs } from "./types";
 
-/** A sheet over whatever is open. `foot` stays above the keyboard; it needs `scroll`. */
-export function SheetFrame({ open, title, titleRef, back, tall, scroll = true, foot, onBack, onClose, onShown, onGone, children }: {
+/** A sheet over whatever is open. `foot` stays above the keyboard, with `alert` over it; both need
+ *  `scroll`. Where text is large or the screen short they scroll with the rest instead, and are
+ *  brought into view when the keyboard opens for the foot's field or an alert comes. */
+export function SheetFrame({ open, title, titleRef, back, tall, scroll = true, foot, alert, onBack, onClose, onShown, onGone, children }: {
   open: boolean; title: string; titleRef: RefObject<HostInstance | null>;
   /** Another sheet is under this one: Back goes to it. */
   back: boolean; tall?: boolean;
   /** False for a body that scrolls by itself. */
-  scroll?: boolean; foot?: ReactNode;
+  scroll?: boolean; foot?: ReactNode; alert?: string;
   onBack: () => void; onClose: () => void; onShown: () => void; onGone: () => void; children: ReactNode;
 }) {
-  const { c, theme, still, height } = useLook();
+  const { c, theme, still, height, scale } = useLook();
   const inset = useSafeAreaInsets();
   const [up] = useState(() => new Animated.Value(0));
   const done = useRef({ onShown, onGone });
@@ -28,15 +30,28 @@ export function SheetFrame({ open, title, titleRef, back, tall, scroll = true, f
     return () => a.stop();
   }, [open, still, up]);
   const round = theme.radius.m ? 18 : 0;
-  // A phone on its side has no room for both with the keyboard up: the foot then scrolls along.
-  const loose = height < 480;
+  // The picks, an alert, the foot and a keyboard fit together only from here on. The window's
+  // height doesn't change with the keyboard, so typing never moves the field to the other place.
+  const loose = !!foot && height / scale < 600;
+  const scroller = useRef<ScrollViewInstance>(null), at = useRef({ alert: 0, foot: 0 }), typing = useRef(false), told = useRef("");
+  const reveal = (what: "alert" | "foot") => scroller.current?.scrollTo({ y: at.current[what], animated: false });
+  useEffect(() => { if (!alert) told.current = ""; }, [alert]);
+  const said = !!alert && (
+    <View onLayout={(e) => {
+      at.current.alert = e.nativeEvent.layout.y;
+      // Once for each alert, from here: only now is its place known. Later moves leave the scroll be.
+      if (loose && told.current !== alert) { told.current = alert; reveal("alert"); }
+    }}>
+      <Txt size={13.5} color={c.err} accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{ paddingHorizontal: 6, paddingVertical: 8 }}>{alert}</Txt>
+    </View>
+  );
   return (
     <View accessibilityViewIsModal onAccessibilityEscape={onBack} style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, pointerEvents: open ? "auto" : "none" }}>
       <Animated.View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: c.scrim, opacity: up }}>
         {/* Close is in the sheet's head for a screen reader. */}
         <Pressable accessible={false} importantForAccessibility="no" style={{ flex: 1 }} onPress={onClose} />
       </Animated.View>
-      <KeyboardAvoidingView behavior="padding" pointerEvents="box-none" style={{ flex: 1, justifyContent: "flex-end", paddingTop: inset.top + 28 }}>
+      <KeyboardAvoidingView behavior="padding" pointerEvents="box-none" style={{ flex: 1, justifyContent: "flex-end", paddingTop: inset.top + (height < 480 ? 8 : 28) }}>
         <Animated.View style={{
           flexShrink: 1, flexGrow: tall ? 1 : 0, width: "100%", maxWidth: 640, alignSelf: "center", overflow: "hidden",
           borderTopLeftRadius: round, borderTopRightRadius: round, borderTopWidth: 1, borderColor: c.line2, backgroundColor: c.panel2,
@@ -49,10 +64,16 @@ export function SheetFrame({ open, title, titleRef, back, tall, scroll = true, f
             <IconButton icon="x" label="Close" onPress={onClose} />
           </View>
           {scroll ? (
-            <ScrollView style={{ flexShrink: 1, flexGrow: tall ? 1 : 0 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-              contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: foot && !loose ? 16 : inset.bottom + 20 }}>{children}{loose && foot}</ScrollView>
+            <ScrollView ref={scroller} style={{ flexShrink: foot ? 1000 : 1, flexGrow: tall ? 1 : 0 }} onLayout={() => { if (loose && typing.current) reveal("foot"); }}
+              keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+              contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: foot && !loose ? 16 : inset.bottom + 20 }}>
+              {children}
+              {loose && <View style={{ height: 18 }} />}
+              {loose && said}
+              {loose && <View onLayout={(e) => { at.current.foot = e.nativeEvent.layout.y; }} onFocus={() => { typing.current = true; reveal("foot"); }} onBlur={() => { typing.current = false; }}>{foot}</View>}
+            </ScrollView>
           ) : <View style={{ flexShrink: 1, flexGrow: tall ? 1 : 0 }}>{children}</View>}
-          {foot && !loose && <View style={{ paddingHorizontal: 10, paddingBottom: inset.bottom + 10 }}>{foot}</View>}
+          {foot && !loose && <View style={{ flexShrink: 1, paddingHorizontal: 10, paddingBottom: inset.bottom + 10 }}>{said}{foot}</View>}
         </Animated.View>
       </KeyboardAvoidingView>
     </View>

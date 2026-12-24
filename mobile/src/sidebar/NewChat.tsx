@@ -44,7 +44,8 @@ function settle(p: Picked, data: SidebarData, scope: Scope): Picked {
   return machine === p.machine && project === p.project ? p : { ...p, machine, project };
 }
 
-/** `seed` is where the sheet was opened from. A new seed is a new pick; the words stay. */
+/** `seed` is where the sheet was opened from. A new seed is a new pick; the words stay, and so
+ *  does a failed start's line, which may have come while the sheet was closed. */
 export function useNewChat({ data, prefs, seed, onStart, onStarted }: {
   data: SidebarData; prefs: SidebarPrefs; seed: { machine?: string; project?: string } | null;
   onStart: (r: StartRequest) => Promise<ChatRef>;
@@ -58,7 +59,7 @@ export function useNewChat({ data, prefs, seed, onStart, onStarted }: {
   // Worked out afresh each time, a desktop dropping out or a chat finishing would move the work
   // to another computer or repo between reading the button and pressing it.
   let next = picked;
-  if (seed && seed !== from) { setFrom(seed); setError(""); next = { machine: seed.machine, project: seed.project }; }
+  if (seed && seed !== from) { setFrom(seed); next = { machine: seed.machine, project: seed.project }; }
   if (seed) next = settle(next, data, scope);
   if (next !== picked) setPicked(next);
   const machine = data.machines.find((m) => m.id === picked.machine) ?? null;
@@ -149,17 +150,20 @@ export function NewChatBody({ data, chat }: { data: SidebarData; chat: NewChat }
 
 /** The message and Start, under the picks and above the keyboard. */
 export function NewChatFoot({ chat, options }: { chat: NewChat; options?: ReactNode }) {
-  const { c, theme, face } = useLook();
+  const { c, theme, face, scale, width } = useLook();
   const [on, setOn] = useState(false);
-  const { machine, project, busy, error } = chat;
+  const { machine, project, busy } = chat;
+  // A field grows with what is typed but not everywhere with its hint, so the hint gets its lines.
+  const linesOf = (s: string) => Math.ceil((s.length * 9 * scale) / (Math.min(width, 640) - 50));
+  const full = project ? `What should it do in ${project.name}?` : "", hint = full && linesOf(full) <= 2 ? full : "What should it do?";
+  const least = Math.max(50, 18 + linesOf(hint) * 22 * scale);
   return (
-    <View>
-      {!!error && <Txt size={13.5} color={c.err} accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{ paddingHorizontal: 6, paddingVertical: 8 }}>{error}</Txt>}
-      <View style={{ borderWidth: 1, borderColor: on ? c.acc : c.line2, borderRadius: theme.radius.l, backgroundColor: c.panel }}>
+    <View style={{ flexShrink: 1 }}>
+      <View style={{ flexShrink: 1, borderWidth: 1, borderColor: on ? c.acc : c.line2, borderRadius: theme.radius.l, backgroundColor: c.panel }}>
         <TextInput multiline value={chat.text} onChangeText={chat.setText} onFocus={() => setOn(true)} onBlur={() => setOn(false)} editable={!busy}
-          placeholder={project ? `What should it do in ${project.name}?` : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel="Message"
+          placeholder={hint} placeholderTextColor={c.txd} accessibilityLabel="Message"
           selectionColor={c.acc} cursorColor={c.acc} keyboardAppearance={theme.light ? "light" : "dark"} textAlignVertical="top"
-          style={[{ minHeight: 50, maxHeight: 128, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb }, face("400"), Platform.OS === "web" && ({ outlineStyle: "none" } as object)]} />
+          style={[{ flexShrink: 1, minHeight: least, maxHeight: Math.max(128, least + 44 * scale), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb }, face("400"), Platform.OS === "web" && ({ outlineStyle: "none" } as object)]} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 6, padding: 4 }}>
           <View style={{ flexGrow: 1, flexShrink: 1 }}>{options}</View>
           <Button primary label={busy ? "Starting…" : machine ? `Start on ${machine.name}` : "Start"} disabled={!chat.ready} onPress={chat.start} />
