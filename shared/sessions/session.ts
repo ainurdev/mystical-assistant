@@ -1,0 +1,650 @@
+/**
+ * One open chat on one desktop: what it shows, and what a tap on it does.
+ *
+ * It holds the rules of the plan's "Suspension, retries and approvals", so no screen has to:
+ *  - Every return is a fresh start. Going away drops the turn's cursor and every card; coming
+ *    back asks who we are there, reads the chat on from its stored place, and the turn from
+ *    its beginning.
+ *  - A card exists only while a read lists it. Right before an answer leaves, the turn is
+ *    read once more, and a card that isn't there word for word is not answered.
+ *  - A write leaves once, for one tap. When its answer is lost this file only reads, says
+ *    what it found or that it isn't known, and waits for a new tap.
+ *  - A prompt is marked "may not have been sent" in storage before it leaves, so an app
+ *    killed at that moment comes back with the warning and not with a fresh-looking draft.
+ *
+ * `gen` numbers the current picture. Whatever comes back for an older one is thrown away.
+ * A desktop's refusal always wins over the rights worked out here.
+ */
+import {
+  checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, removedThere, resume, retryable, sameCard,
+  type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer,
+  type Run, type RunEvent, type StoredEvent, type Turn,
+} from "../node/index.ts";
+import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
+import type { Draft, Shelf } from "./shelf.ts";
+import { sayProblem } from "./words.ts";
+
+export interface Clock { now(): number; sleep(ms: number): Promise<void> }
+
+/** The connection as this chat sees it. "away": the app is in the background. */
+export type LinkState = "opening" | "online" | "retrying" | "offline" | "away";
+/**
+ * drive: send, answer and stop. read: a desktop chat this phone may only read. mirror: a copy
+ * of another machine's chat, which this desktop lets no device drive. none: this phone may not
+ * see it at all.
+ */
+export type Access = "unknown" | "drive" | "read" | "mirror" | "none";
+
+export interface CardView {
+  /** New whenever the card is shown anew: a button must start over with it. */
+  key: string;
+  ref: CardRef;
+  state: "open" | "sending" | "checking";
+  /** Why it is here again after an answer. */
+  note?: string;
+}
+export interface TurnView {
+  id: string | null;
+  /** unclear: the desktop's own reads disagree, as right after its restart. */
+  state: "none" | "live" | "ended" | "unclear";
+  /** The agent has answered, and only background work keeps the turn open. */
+  lingering: boolean;
+  /** Asked to stop, and not seen stopped yet. */
+  stopping: boolean;
+  /** "starting Claude", before the first event. */
+  boot: string | null;
+  /** Epoch seconds. */
+  started: number | null;
+}
+export interface Notice { tone: "plain" | "warn" | "bad"; text: string }
+export interface Snapshot {
+  nodeId: string;
+  chatId: string;
+  link: LinkState;
+  /** Why it isn't online, or what stands in the way. */
+  problem: Problem | null;
+  desktop: Desktop | null;
+  chat: Chat | null;
+  title: string;
+  project: string | null;
+  access: Access;
+  /** Made on this phone: its desktop won't ping for it, nor carry it on after a restart. */
+  madeHere: boolean;
+  /** last_turn: this phone's access doesn't include the chat's history, only its own newest turn. */
+  history: "full" | "last_turn";
+  rows: Row[];
+  older: "none" | "more" | "loading";
+  turn: TurnView;
+  cards: CardView[];
+  draft: Draft;
+  busy: null | "send" | "add" | "stop" | "answer";
+  /** The desktop thinks the prompt belongs in another chat. Nothing was started. */
+  held: { reason: string; suggestedTitle: string } | null;
+  notice: Notice | null;
+}
+
+export interface ChatSession {
+  readonly nodeId: string;
+  readonly chatId: string;
+  getSnapshot(): Snapshot;
+  subscribe(changed: () => void): () => void;
+  /** Read it, or read it again: on opening, on "Try again". */
+  open(): Promise<void>;
+  /** The app left the screen. Drops cards and cursor, keeps the draft. Sends nothing. */
+  suspend(): Promise<void>;
+  /** Stop for good. A write under way isn't taken back. */
+  close(): Promise<void>;
+  loadOlder(): Promise<void>;
+  setDraft(text: string): void;
+  /** Start a turn with the draft. `force` after "held", when the person said it belongs here. */
+  send(o?: { force?: boolean }): Promise<boolean>;
+  /** Add the draft to the running turn. */
+  add(): Promise<boolean>;
+  stop(): Promise<void>;
+  /** One tap on the card shown under `key`. */
+  answerPermission(key: string, choice: "allow" | "deny", scope?: AllowScope): Promise<void>;
+  answerQuestion(key: string, answers: QuestionAnswer[]): Promise<void>;
+  dismissHeld(): void;
+  dismissNotice(): void;
+}
+
+export interface SessionDeps {
+  client: DesktopClient;
+  deviceId: string;
+  chatId: string;
+  shelf: Shelf;
+  clock: Clock;
+  newKey(): string;
+  /** What a read or a write said about the connection, for the list of machines. */
+  onLink?(state: LinkState, problem: Problem | null): void;
+  /** Milliseconds between reads of a live turn on a desktop without waiting reads. */
+  everyMs?: number;
+}
+
+const FIRST_TURNS = 12, OLDER_TURNS = 20;
+/** Two quiet tries and no more: over Cloudflare a fourth refusal locks the address. */
+const RETRIES_MS = [1500, 5000];
+const UNCLEAR_MS = [700, 1500, 3000, 6000];
+const WATCH_MS = 15_000, WATCH_LIVE_MS = 3000;
+const IDLE: TurnView = { id: null, state: "none", lingering: false, stopping: false, boot: null, started: null };
+
+export function createSession(o: SessionDeps): ChatSession {
+  const { client, chatId, deviceId, shelf, clock } = o;
+  const listeners = new Set<() => void>();
+  let gen = 0, closed = false;
+  let halt: () => void = () => {};
+
+  let link: LinkState = "opening", problem: Problem | null = null, desktop: Desktop | null = null;
+  let chat: Chat | null = null, access: Access = "unknown";
+  let turns: Turn[] = [], stored: StoredEvent[] = [], cursor: number | undefined, oldest: number | null = null;
+  let older: Snapshot["older"] = "none";
+  /** The followed turn's own list, and how far it was read. */
+  let live: { id: string; events: RunEvent[]; next: number } | null = null;
+  /** At "run": the lists of our earlier turns, which the desktop won't give a second time. */
+  const past = new Map<string, readonly RunEvent[]>();
+  let turn: TurnView = IDLE, cards: CardView[] = [], shown = 0;
+  let busy: Snapshot["busy"] = null, held: Snapshot["held"] = null, notice: Notice | null = null;
+  let draft: Draft = shelf.draft(chatId) ?? { text: "", key: o.newKey() };
+  let rows: Row[] = [];
+  const folded = new Map<string, { of: string; rows: Row[] }>();
+  let snap: Snapshot | null = null;
+
+  const changed = () => { snap = null; for (const l of [...listeners]) l(); };
+  const say = (tone: Notice["tone"], text: string) => { notice = { tone, text }; };
+  const setLink = (s: LinkState, p: Problem | null = null) => { link = s; problem = p; o.onLink?.(s, p); };
+  const readsChats = () => !!desktop?.rights.readChats;
+  const knownTurns = () => [...new Set([...turns.map((t) => t.id), ...(live ? [live.id] : []), ...(shelf.own(chatId)?.turn ? [shelf.own(chatId)!.turn!] : [])])];
+
+  // ── What is drawn ──────────────────────────────────────────────────────────
+
+  function draw(): void {
+    const by = new Map<string, StoredEvent[]>();
+    for (const e of stored) { const l = by.get(e.turn_id); if (l) l.push(e); else by.set(e.turn_id, [e]); }
+    const first = older === "none" ? 0 : turns.find((t) => by.has(t.id))?.seq ?? 0;
+    const next: Row[] = [];
+    for (const t of turns) {
+      if (t.seq < first) continue;
+      const own = by.get(t.id) ?? [], now = live?.id === t.id ? live.events : past.get(t.id) ?? [];
+      const going = t.id === turn.id ? turn.state === "live" || turn.state === "unclear" : false;
+      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${going}/${t.prompt.length}`;
+      let have = folded.get(t.id);
+      if (have?.of !== of) folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], foldTurn(t, joinLive(own, now), { live: going })) });
+      next.push(...have.rows);
+    }
+    rows = next;
+  }
+
+  function wipe(): void {
+    chat = null; turns = []; stored = []; cursor = undefined; oldest = null; older = "none"; live = null; turn = IDLE; cards = [];
+    folded.clear();
+    past.clear();
+    rows = [];
+  }
+
+  function setCards(jobId: string, run: Pick<Run, "pending">): void {
+    cards = run.pending.map((card) => {
+      const ref: CardRef = { chatId, jobId, card };
+      const had = cards.find((c) => sameCard(c.ref, ref));
+      return had ? { ...had, ref } : { key: `${jobId}/${card.request_id}/${++shown}`, ref, state: "open" };
+    });
+  }
+
+  // ── Reading ────────────────────────────────────────────────────────────────
+
+  function drop(): number {
+    halt();
+    halt = () => {};
+    cards = [];
+    return ++gen;
+  }
+
+  /** Stop following, ask who we are, read the chat, then the turn. `quiet`: we believe we are online. */
+  async function load(quiet = false, tries = 0): Promise<void> {
+    if (closed) return;
+    const g = drop();
+    if (!quiet && link !== "retrying") setLink(desktop ? "retrying" : "opening");
+    changed();
+    const who = await client.connect();
+    if (g !== gen) return;
+    if (!who.ok) return lost(who.problem, g, tries);
+    desktop = who.value;
+    if (desktop.appTooOld) {
+      setLink("offline", { kind: "invalid", message: `${desktop.info.name} is newer than this app. Update the app.` });
+      return changed();
+    }
+    const got = readsChats() ? await readChat(g) : await readOwn(g);
+    if (g !== gen) return;
+    if (got) return lost(got, g, tries);
+    setLink("online");
+    draw();
+    changed();
+    if (draft.unsure && !busy) await settleDraft();
+  }
+
+  async function lost(p: Problem, g: number, tries: number): Promise<void> {
+    if (removedThere(p) || p.kind === "not_found" || p.kind === "access") cards = [];
+    if (p.kind === "not_found") { access = "none"; shelf.dropOwn(chatId); wipe(); }
+    if (p.kind === "access" && access !== "drive") { access = "none"; wipe(); }
+    const wait = retryable(p) ? RETRIES_MS[tries] : undefined;
+    setLink(wait === undefined ? "offline" : "retrying", p);
+    changed();
+    if (wait === undefined) return;
+    await clock.sleep(wait);
+    if (g === gen) await load(false, tries + 1);
+  }
+
+  /** The chat with its history. Returns a problem, or null when it was read. */
+  async function readChat(g: number): Promise<Problem | null> {
+    const rights = desktop!.rights;
+    const guess = chat ? readOnly(chat, deviceId, rights) !== null : !rights.driveDesktopChats && !shelf.own(chatId);
+    const at = cursor === undefined ? { tail: FIRST_TURNS } : { cursor };
+    let got = await resume(client, chatId, { ...at, readOnly: guess });
+    if (g !== gen) return null;
+    if (!got.ok) return got.problem;
+    if (got.value.page.session.id !== chatId) return { kind: "desktop", message: "the desktop answered with another chat" };
+    const why = readOnly(got.value.page.session, deviceId, rights);
+    if (guess && !why) { // ours after all
+      got = await resume(client, chatId, { ...at, readOnly: false });
+      if (g !== gen) return null;
+      if (!got.ok) return got.problem;
+    }
+    const { page, run } = got.value, newest = got.value.turn;
+    access = why === null ? "drive" : why === "level" ? "read" : "mirror";
+    take(page);
+    // A turn of a chat we only read is a 404 to us, which says nothing about it.
+    const state = why ? (newest?.status === "running" ? "live" : "ended") : got.value.state;
+    turn = newest ? { ...IDLE, id: newest.id, state, started: newest.started, stopping: turn.id === newest.id && state === "live" && turn.stopping } : IDLE;
+    if (why) { live = null; void watch(g); return null; }
+    if (state === "unclear") { void askAgain(g); return null; }
+    if (state === "live" && run && newest) { adopt(newest.id, run, true); track(newest.id); } else void watch(g);
+    return null;
+  }
+
+  /** At "run" the desktop refuses the chat itself. Only a chat we made, and only its newest turn. */
+  async function readOwn(g: number): Promise<Problem | null> {
+    const own = shelf.own(chatId);
+    if (stored.length || !own) wipe(); // read with wider access than we have now
+    if (!own) { access = "none"; return null; }
+    access = "drive";
+    chat ??= { id: chatId, title: own.title, project: own.project, origin: `node:${deviceId}`, updated: own.updated, archived: 0 };
+    if (!own.turn) { turn = IDLE; return null; }
+    if (!turns.some((t) => t.id === own.turn)) turns = [...turns, { id: own.turn, seq: (turns.at(-1)?.seq ?? 0) + 1, prompt: own.prompt, status: "running", started: own.updated, elapsed: null, cost: null }];
+    const run = await client.run(own.turn, 0);
+    if (g !== gen) return null;
+    turn = { ...IDLE, id: own.turn, state: "ended", started: own.updated };
+    if (!run.ok) {
+      if (run.problem.kind !== "not_found") return run.problem;
+      say("plain", `${name()} no longer has this chat's last turn. How it ended isn't known, and this phone's access doesn't include the chat's history.`);
+      return null;
+    }
+    turn.state = run.value.exited ? "ended" : "live";
+    adopt(own.turn, run.value, true);
+    if (turn.state === "live") track(own.turn);
+    return null;
+  }
+
+  function take(page: ChatPage): void {
+    chat = page.session;
+    turns = page.turns;
+    if (cursor === undefined) { older = page.has_older ? "more" : "none"; oldest = page.oldest_seq ?? null; }
+    stored = mergeEvents(stored, page);
+    cursor = page.next_cursor;
+    const newest = turns.at(-1);
+    if (madeHere(page.session, deviceId)) {
+      shelf.putOwn({ id: chatId, project: page.session.project, title: page.session.title, turn: newest?.id ?? null, prompt: (newest?.prompt ?? "").slice(0, 4000), updated: page.session.updated });
+    } else shelf.dropOwn(chatId);
+  }
+
+  function adopt(jobId: string, run: Run, fresh: boolean): void {
+    if (fresh || live?.id !== jobId) live = { id: jobId, events: run.events, next: run.next_cursor };
+    else if (run.events.length) live = { id: jobId, events: [...live.events, ...run.events], next: run.next_cursor };
+    if (run.exited) cards = [];
+    else setCards(jobId, run);
+    turn = { ...turn, id: jobId, state: run.exited ? "ended" : "live", lingering: !run.exited && run.status !== "running", boot: run.boot, stopping: !run.exited && turn.stopping };
+  }
+
+  function track(jobId: string): void {
+    const g = gen;
+    halt = follow(client, jobId, {
+      everyMs: o.everyMs ?? 1000, sleep: clock.sleep,
+      onRun(run, fresh) {
+        if (g !== gen) return;
+        const was = [live?.next, turn.state, turn.lingering, turn.boot, cards.map((c) => c.key).join()].join("|");
+        adopt(jobId, run, fresh);
+        if (was === [live?.next, turn.state, turn.lingering, turn.boot, cards.map((c) => c.key).join()].join("|")) return;
+        draw();
+        changed();
+      },
+      onEnd(end) {
+        if (g !== gen) return;
+        if (!end.ended) return void load(end.problem.kind === "not_found");
+        // Its rows in the chat now say how it ended. At "run" there are none to read.
+        if (readsChats()) void load(true);
+      },
+    });
+  }
+
+  /** The two reads disagreed. An empty list right after a restart isn't proof that nothing waits. */
+  async function askAgain(g: number): Promise<void> {
+    for (const ms of UNCLEAR_MS) {
+      await clock.sleep(ms);
+      if (g !== gen) return;
+      const got = await resume(client, chatId, { cursor });
+      if (g !== gen) return;
+      if (!got.ok) return lost(got.problem, g, 0);
+      if (got.value.state !== "unclear") return load(true);
+      take(got.value.page);
+      draw();
+      changed();
+    }
+    say("warn", `${name()} doesn't say what became of the last turn. It may have restarted.`);
+    changed();
+    void watch(g);
+  }
+
+  /** Between turns, and in a chat we only read: see what others do there. */
+  async function watch(g: number): Promise<void> {
+    while (g === gen) {
+      await clock.sleep(access !== "drive" && turn.state === "live" ? WATCH_LIVE_MS : WATCH_MS);
+      if (g !== gen || cursor === undefined) return;
+      const got = await client.chat(chatId, { cursor });
+      if (g !== gen) return;
+      if (!got.ok) return retryable(got.problem) ? load() : lost(got.problem, g, 0);
+      const newest = got.value.turns.at(-1);
+      if (access === "drive" && newest && (newest.id !== turn.id || (newest.status === "running") !== (turn.state !== "ended"))) return load(true);
+      const before = `${cursor}/${turns.length}/${turn.state}/${chat?.title}`;
+      take(got.value);
+      if (access !== "drive") turn = newest ? { ...IDLE, id: newest.id, state: newest.status === "running" ? "live" : "ended", started: newest.started } : IDLE;
+      if (before === `${cursor}/${turns.length}/${turn.state}/${chat?.title}`) continue;
+      draw();
+      changed();
+    }
+  }
+
+  // ── Writing ────────────────────────────────────────────────────────────────
+
+  const name = () => desktop?.info.name ?? "The desktop";
+  /** Whether a tap may send something now. Says why not. */
+  function ready(): boolean {
+    if (busy || closed) return false;
+    if (link !== "online") say("warn", `Not connected to ${desktop?.info.name ?? "the desktop"}. Nothing was sent.`);
+    else if (access !== "drive") say("warn", "This phone may only read this chat.");
+    else return true;
+    changed();
+    return false;
+  }
+  const putDraft = (d: Draft) => { draft = d; shelf.putDraft(chatId, d); };
+  const emptyDraft = () => { putDraft({ text: "", key: o.newKey() }); held = null; };
+  /** True once the draft, marked as possibly sent, is stored. Without that nothing may leave. */
+  async function mark(unsure: Draft["unsure"]): Promise<boolean> {
+    const before = draft;
+    putDraft({ ...draft, unsure });
+    try {
+      await shelf.flush();
+      return true;
+    } catch {
+      putDraft(before);
+      say("bad", "This phone couldn't save the message, so nothing was sent.");
+      return false;
+    }
+  }
+  /** Nothing left after all. A doubt from an earlier try stays. */
+  const unmark = (was: Draft["unsure"]) => putDraft({ text: draft.text, key: draft.key, ...(was ? { unsure: was } : {}) });
+
+  /** A turn of ours began: draw it at once, remember it, follow it. */
+  function began(jobId: string, prompt: string): void {
+    const now = clock.now() / 1000;
+    const own = shelf.own(chatId);
+    if (own) shelf.putOwn({ ...own, title: own.title ?? prompt.slice(0, 60), turn: jobId, prompt: prompt.slice(0, 4000), updated: now });
+    if (!turns.some((t) => t.id === jobId)) turns = [...turns, { id: jobId, seq: (turns.at(-1)?.seq ?? 0) + 1, prompt, status: "running", started: now, elapsed: null, cost: null }];
+    turn = { ...IDLE, id: jobId, state: "live", started: now };
+    if (live && live.id !== jobId && !readsChats()) past.set(live.id, live.events);
+    live = { id: jobId, events: [], next: 0 };
+    emptyDraft();
+    drop();
+    draw();
+    if (link === "online") track(jobId);
+  }
+
+  /** What became of a prompt that may have been sent. Reads only. True: it is there. */
+  async function lookForDraft(): Promise<"there" | "not_seen" | "unknown"> {
+    const u = draft.unsure;
+    if (!u) return "not_seen";
+    const text = draft.text;
+    if (u.steer) {
+      const run = await client.run(u.steer.turn, 0);
+      if (!run.ok) return "unknown";
+      if (added(run.value.events, text) <= u.steer.had) return "not_seen";
+      emptyDraft();
+      return "there";
+    }
+    const fate = await checkSend(client, { chatId, prompt: text, key: draft.key, keyed: u.keyed }, u.known);
+    if (fate.state === "unknown") return "unknown";
+    if (fate.state === "not_seen") return "not_seen";
+    began(fate.jobId, text);
+    return "there";
+  }
+  const added = (events: readonly RunEvent[], text: string) => events.filter((e) => e.type === "steer" && String((e as { text?: unknown }).text).trim() === text.trim()).length;
+
+  async function settleDraft(): Promise<void> {
+    busy = "send";
+    changed();
+    const fate = await lookForDraft();
+    busy = null;
+    if (fate === "there") say("plain", "Your last message had arrived.");
+    changed();
+  }
+
+  function setDraft(text: string): void {
+    if (busy === "send" || busy === "add" || text === draft.text) return;
+    putDraft({ text, key: o.newKey() }); // other words are another prompt
+    held = null;
+    changed();
+  }
+
+  /** A write is done with. Take in what it says about the connection, and read again. */
+  function after(p: Problem | null): void {
+    busy = null;
+    changed();
+    if (closed || link === "away") return;
+    void load(!p || !["unreachable", "uncertain", "refused", "wrong_machine", "address", "not_paired"].includes(p.kind));
+  }
+
+  async function send(how: { force?: boolean } = {}): Promise<boolean> {
+    const text = draft.text;
+    if (!text.trim() || !ready()) return false;
+    busy = "send"; notice = null; held = null;
+    changed();
+    if (draft.unsure) { // sent before, perhaps: look before a second one leaves
+      const fate = await lookForDraft();
+      if (fate === "there") { say("plain", "Your message had already arrived, so it wasn't sent again."); busy = null; changed(); return true; }
+      if (link !== "online" || closed) { busy = null; changed(); return false; }
+    }
+    const was = draft.unsure;
+    if (!(await mark({ at: clock.now(), known: was?.known ?? knownTurns() })) || link !== "online" || closed) {
+      unmark(was);
+      busy = null;
+      changed();
+      return false;
+    }
+    const got = await client.send({ chatId, project: chat?.project ?? "", prompt: text, key: draft.key, ...(how.force ? { force: true } : {}) });
+    if (got.ok && got.value.state === "started") {
+      busy = null;
+      if (got.value.chatId !== chatId) { emptyDraft(); say("warn", "The desktop started it in another chat."); after(null); return true; }
+      began(got.value.jobId, text);
+      changed();
+      return true;
+    }
+    if (got.ok) {
+      unmark(was);
+      if (got.value.state === "held") held = { reason: got.value.reason, suggestedTitle: got.value.suggestedTitle };
+      busy = null;
+      changed();
+      return false;
+    }
+    const p = got.problem;
+    if (p.kind !== "uncertain") {
+      unmark(was);
+      say("warn", p.kind === "conflict" ? `Not sent: ${name()} is still busy in this chat. Your text is kept.` : `Not sent. ${sayProblem(p, name())}`);
+      after(p);
+      return false;
+    }
+    putDraft({ ...draft, unsure: { ...draft.unsure!, keyed: p.keyed } });
+    if (link !== "online") { busy = null; changed(); return false; } // left meanwhile: the return looks for it
+    const fate = await lookForDraft();
+    if (fate === "there") { busy = null; changed(); return true; }
+    say("warn", fate === "unknown" ? "No answer came back, and it isn't known whether your message arrived." : `No answer came back, and ${name()} shows no such message yet.`);
+    after(p);
+    return false;
+  }
+
+  async function add(): Promise<boolean> {
+    const text = draft.text, jobId = turn.id;
+    if (!text.trim() || !ready()) return false;
+    if (turn.state !== "live" || turn.lingering || !jobId || !live) { say("warn", "That turn has ended. Send it as a new message."); changed(); return false; }
+    busy = "add"; notice = null;
+    changed();
+    if (draft.unsure && (await lookForDraft()) === "there") { say("plain", "Your message had already arrived, so it wasn't sent again."); busy = null; changed(); return true; }
+    const was = draft.unsure, had = added(live?.id === jobId ? live.events : [], text);
+    if (!(await mark({ at: clock.now(), known: knownTurns(), steer: { turn: jobId, had } })) || link !== "online" || closed) {
+      unmark(was);
+      busy = null;
+      changed();
+      return false;
+    }
+    const got = await client.steer(jobId, text);
+    if (got.ok) { emptyDraft(); again(jobId); return true; }
+    const p = got.problem;
+    if (p.kind === "uncertain") {
+      if (link === "online" && (await lookForDraft()) === "there") { again(jobId); return true; }
+      say("warn", "No answer came back, and it isn't known whether your message arrived.");
+    } else {
+      unmark(was);
+      say("warn", p.kind === "conflict" ? "That turn can't take a message now. Your text is kept: send it when the turn has ended." : `Not sent. ${sayProblem(p, name())}`);
+    }
+    after(p);
+    return false;
+  }
+
+  /** Follow the same turn anew, so no read from before the write can put anything back. */
+  function again(jobId: string): void {
+    busy = null;
+    if (link !== "online" || closed) return changed();
+    drop();
+    changed();
+    track(jobId);
+  }
+
+  async function stop(): Promise<void> {
+    const jobId = turn.id;
+    if (!ready()) return;
+    if (turn.state !== "live" || !jobId) return;
+    busy = "stop"; notice = null;
+    changed();
+    const got = await client.stop(jobId);
+    if (got.ok) { turn = { ...turn, stopping: true }; return again(jobId); }
+    const p = got.problem;
+    say("warn", p.kind === "uncertain" ? "No answer came back, and it isn't known whether the stop arrived. Look at the turn before you stop it again."
+      : p.kind === "conflict" ? "Nothing was running any more." : `Not stopped. ${sayProblem(p, name())}`);
+    after(p);
+  }
+
+  async function answer(key: string, act: (ref: CardRef) => ReturnType<DesktopClient["answerQuestion"]>): Promise<void> {
+    const view = cards.find((c) => c.key === key);
+    if (!view) { say("warn", "That card is no longer there. Nothing was sent."); return changed(); }
+    if (view.state !== "open" || !ready()) return;
+    const { ref } = view, g = gen;
+    const show = (state: CardView["state"]) => { cards = cards.map((c) => (c.key === key ? { ...c, state } : c)); changed(); };
+    busy = "answer"; notice = null;
+    show("sending");
+    // The last look: the same card, on the same turn, asking the same thing.
+    const look = await client.run(ref.jobId, live?.id === ref.jobId ? live.next : 0);
+    if (!look.ok) { say("warn", `Nothing was sent. ${sayProblem(look.problem, name())}`); return after(look.problem); }
+    // `gen` moved: the app was away or the picture was read anew, so this tap was for another one.
+    if (g !== gen || closed) { busy = null; say("warn", "The chat was read again before your answer left. Nothing was sent."); return changed(); }
+    if (!look.value.pending.some((card) => sameCard({ ...ref, card }, ref))) {
+      say("warn", "The card changed or went away before your answer. Nothing was sent.");
+      return after(null);
+    }
+    const got = await act(ref);
+    if (got.ok) return again(ref.jobId);
+    const p = got.problem;
+    if (p.kind !== "conflict" && p.kind !== "uncertain") {
+      say("warn", `Nothing was sent. ${sayProblem(p, name())}`);
+      return after(p);
+    }
+    if (g !== gen) { busy = null; return changed(); }
+    show("checking");
+    const fate = await became(ref);
+    if (g !== gen) { busy = null; return changed(); }
+    if (fate.state === "waiting") {
+      busy = null;
+      drop();
+      cards = [{ key: `${ref.jobId}/${ref.card.request_id}/${++shown}`, ref: fate.ref, state: "open",
+        note: "No answer came back, and the card still waits. Your choice may yet arrive. Choose again only if you still mean it." }];
+      changed();
+      return track(ref.jobId);
+    }
+    say(fate.state === "recorded" ? "plain" : "warn", fate.state === "recorded" ? `The chat has an answer on record: ${fate.text}.`
+      : fate.state === "changed" ? "Another card waits now. What became of your answer isn't known." : "The card is gone. What became of your answer isn't known.");
+    after(p.kind === "conflict" ? null : p);
+  }
+
+  async function became(ref: CardRef): Promise<{ state: "waiting"; ref: CardRef } | { state: "recorded"; text: string } | { state: "changed" | "unknown" }> {
+    const word = (e: RunEvent) => (e.type === "permission_resolved" ? ((e as { behavior?: unknown }).behavior === "deny" ? "denied" : "allowed") : "answered");
+    const fate = await checkCard(client, ref);
+    if (fate.state === "recorded") return { state: "recorded", text: word(fate.event) };
+    // At "run" the chat is refused, but the turn's own list has it.
+    if (fate.state === "unknown" && fate.problem?.kind === "access") {
+      const run = await client.run(ref.jobId, 0);
+      const e = run.ok && run.value.events.find((x) => (x.type === "permission_resolved" || x.type === "question_answered") && (x as { request_id?: unknown }).request_id === ref.card.request_id);
+      if (e) return { state: "recorded", text: word(e) };
+    }
+    return fate.state === "waiting" ? fate : { state: fate.state };
+  }
+
+  return {
+    nodeId: client.nodeId, chatId,
+    getSnapshot: () => (snap ??= {
+      nodeId: client.nodeId, chatId, link, problem, desktop, chat,
+      title: chat?.title ?? shelf.own(chatId)?.title ?? "New chat", project: chat?.project ?? null, access,
+      madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
+      rows, older, turn, cards, draft, busy, held, notice,
+    }),
+    subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },
+    open: () => load(),
+    async suspend() {
+      drop();
+      if (!closed) setLink("away");
+      changed();
+      await shelf.flush().catch(() => {});
+    },
+    async close() {
+      drop();
+      closed = true;
+      await shelf.flush().catch(() => {});
+    },
+    async loadOlder() {
+      if (older !== "more" || link !== "online" || oldest === null) return;
+      older = "loading";
+      changed();
+      const got = await client.chat(chatId, { tail: OLDER_TURNS, before: oldest });
+      if (older !== "loading") return; // wiped meanwhile
+      if (got.ok) {
+        stored = mergeEvents(stored, got.value);
+        oldest = got.value.oldest_seq ?? oldest;
+        older = got.value.has_older ? "more" : "none";
+        draw();
+      } else {
+        older = "more";
+        say("warn", `Earlier messages weren't read. ${sayProblem(got.problem, name())}`);
+      }
+      changed();
+    },
+    setDraft, send, add, stop,
+    answerPermission: (key, choice, scope) => answer(key, (ref) => client.answerPermission(ref, choice, scope ? { scope } : {})),
+    answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers)),
+    dismissHeld() { held = null; changed(); },
+    dismissNotice() { notice = null; changed(); },
+  };
+}

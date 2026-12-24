@@ -1,0 +1,190 @@
+/**
+ * A turn's events as the rows a phone shows: what was asked, the work as one row that opens,
+ * what the agent said, and short records. No React and no clock, so it runs in a check.
+ *
+ * A turn can come from two places: the chat's stored events, and the running turn's own list
+ * in the desktop's memory. After a desktop restart that list can start anew under the same
+ * turn id, so neither one alone is always whole; joinLive puts them together.
+ *
+ * Nothing is dropped in silence. An event this app doesn't know gets a plain line.
+ */
+import { isKnown, type KnownEvent, type QuestionAnswer, type RunEvent, type Turn } from "../node/index.ts";
+
+export interface Step {
+  key: string;
+  /** "Bash", "Read", … or "Thought", "Hook". */
+  name: string;
+  text: string;
+  /** The whole of `text`, when that was cut. */
+  detail?: string;
+  state: "running" | "done" | "failed" | "unknown";
+  ms?: number;
+  /** "120 lines", "exit 1": the tool's own short word. */
+  stat?: string;
+  output?: string;
+  patch?: string[];
+}
+export type NoteTone = "plain" | "ok" | "bad" | "ask";
+export type Row =
+  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean }
+  /** Added to a running turn. */
+  | { k: "added"; key: string; turn: string; text: string; auto: boolean }
+  | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
+  | { k: "text"; key: string; turn: string; text: string }
+  | { k: "note"; key: string; turn: string; tone: NoteTone; text: string };
+
+/** Text sent by Mystical itself or by a page, not by a person (bridge/sender.py). */
+const automatic = (by: string | null | undefined): boolean => !!by && /^(mystical:|browser$)/.test(by);
+
+/** Enough to tell two events apart, without the fields a stored copy gains or loses. */
+function sign(e: RunEvent): string {
+  const x = e as Record<string, unknown>;
+  return [e.type, x.id, x.request_id, String(x.text ?? x.summary ?? x.message ?? x.result ?? "").slice(0, 200)].join("\u0001");
+}
+
+/**
+ * The stored events of a turn and its live list as one. Usually one is the start of the
+ * other. When the live list began anew, it carries on somewhere inside or after the stored
+ * ones: the earliest place where everything they share agrees.
+ */
+export function joinLive(stored: readonly RunEvent[], live: readonly RunEvent[]): readonly RunEvent[] {
+  if (!stored.length) return live;
+  if (!live.length) return stored;
+  const a = stored.map(sign), b = live.map(sign);
+  for (let i = 0; i < a.length; i++) {
+    let n = 0;
+    while (i + n < a.length && n < b.length && a[i + n] === b[n]) n++;
+    if (i + n === a.length) return i === 0 ? live : [...stored.slice(0, i), ...live];
+    if (n === b.length) return stored;
+  }
+  return [...stored, ...live];
+}
+
+const answered = (answers: QuestionAnswer[] | undefined): string =>
+  (answers ?? []).map((a) => [a.labels.join(", "), a.notes?.trim()].filter(Boolean).join(": ")).filter(Boolean).join("; ");
+
+export interface FoldOptions {
+  /** The turn may still go on: its open steps are running and its open cards still wait. */
+  live: boolean;
+}
+
+export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by">, events: readonly RunEvent[], o: FoldOptions): Row[] {
+  const rows: Row[] = [];
+  if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.prompt, at: turn.started, auto: automatic(turn.sent_by) });
+  const open = new Map<string, Step>();   // steps still waiting for their end, by tool id
+  const asks = new Map<string, { row: Extract<Row, { k: "note" }>; what: string }>();
+  let said = "";
+  const work = (key: string): Extract<Row, { k: "work" }> => {
+    const last = rows.at(-1);
+    if (last?.k === "work") return last;
+    const row: Row = { k: "work", key, turn: turn.id, steps: [], running: false };
+    rows.push(row);
+    return row;
+  };
+  const note = (key: string, tone: NoteTone, text: string) => {
+    const row = { k: "note" as const, key, turn: turn.id, tone, text };
+    rows.push(row);
+    return row;
+  };
+
+  const one = (e: KnownEvent, key: string) => {
+    switch (e.type) {
+      case "text":
+        if (!e.text.trim()) return;
+        said = e.text.trim();
+        rows.push({ k: "text", key, turn: turn.id, text: e.text });
+        return;
+      case "result":
+        // The last thing said comes a second time as the result.
+        if (e.is_error) note(key, "bad", e.result.trim() || "The turn ended with an error.");
+        else if (e.result.trim() && e.result.trim() !== said) rows.push({ k: "text", key, turn: turn.id, text: e.result });
+        said = e.result.trim();
+        return;
+      case "thinking":
+        work(key).steps.push({ key, name: "Thought", text: e.text?.trim() ?? "", state: "done", ms: e.ms });
+        return;
+      case "tool": {
+        const step: Step = { key, name: e.name, text: e.agent?.title || e.summary, detail: e.detail, state: "running" };
+        work(key).steps.push(step);
+        open.set(e.id ?? key, step);
+        return;
+      }
+      case "tool_done": {
+        const id = e.id !== undefined && open.has(e.id) ? e.id : e.id === undefined ? [...open.keys()].at(-1) : undefined;
+        const step = id === undefined ? undefined : open.get(id);
+        if (!step || id === undefined) return;
+        open.delete(id);
+        step.state = e.is_error ? "failed" : "done";
+        step.ms = e.ms; step.stat = e.stat; step.output = e.output; step.patch = e.patch;
+        return;
+      }
+      case "log":
+        work(key).steps.push({ key, name: e.label || (e.src === "hook" ? "Hook" : "Output"), text: e.text, state: e.error ? "failed" : "done" });
+        return;
+      case "retry":
+        work(key).steps.push({ key, name: "Retry", text: `${e.error}, try ${e.attempt} of ${e.max}`, state: "done" });
+        return;
+      case "background":
+        work(key).steps.push({ key, name: e.kind === "monitor" ? "Watching" : "In the background", text: e.text || e.command, state: "done" });
+        return;
+      case "background_done":
+        work(key).steps.push({ key, name: "Background work ended", text: `${e.text} (${e.state})`, state: e.state === "failed" ? "failed" : "done" });
+        return;
+      case "steer":
+        rows.push({ k: "added", key, turn: turn.id, text: e.text, auto: automatic(e.sent_by) });
+        return;
+      case "error": note(key, "bad", e.message); return;
+      case "stopped": note(key, "plain", "The turn was stopped."); return;
+      case "permission": {
+        const what = e.summary || e.tool_name;
+        asks.set(e.request_id, { row: note(key, "ask", `Asked for approval: ${what}`), what });
+        return;
+      }
+      case "question": {
+        const what = e.questions.map((q) => q.question).join(" ");
+        asks.set(e.request_id, { row: note(key, "ask", `Asked: ${what}`), what });
+        return;
+      }
+      // Whose answer it was isn't on record, so no name and no "you".
+      case "permission_resolved": {
+        const ask = asks.get(e.request_id);
+        asks.delete(e.request_id);
+        const scope = e.scope === "chat" ? " in this chat" : e.scope === "turn" ? " for this turn" : "";
+        const text = `${e.behavior === "deny" ? "Denied" : "Allowed"}${scope}${ask ? `: ${ask.what}` : "."}`;
+        if (ask) { ask.row.tone = e.behavior === "deny" ? "plain" : "ok"; ask.row.text = text; } else note(key, "plain", text);
+        return;
+      }
+      case "question_answered": {
+        const ask = asks.get(e.request_id);
+        asks.delete(e.request_id);
+        const text = `Answered: ${answered(e.answers) || "no option picked"}`;
+        if (ask) { ask.row.tone = "ok"; ask.row.text = `${ask.what}\n${text}`; } else note(key, "plain", text);
+        return;
+      }
+    }
+  };
+
+  events.forEach((e, i) => {
+    const key = `${turn.id}:${i}`;
+    if (isKnown(e)) one(e, key);
+    else {
+      const last = rows.at(-1), text = `Not shown on the phone yet: ${e.type.replace(/_/g, " ")}`;
+      if (!(last?.k === "note" && last.text === text)) note(key, "plain", text);
+    }
+  });
+
+  for (const s of open.values()) if (!o.live) s.state = "unknown";
+  if (!o.live) for (const a of asks.values()) { a.row.tone = "plain"; a.row.text += "\nNo answer is recorded."; }
+  const last = rows.at(-1);
+  if (o.live && last?.k === "work") last.running = true;
+  return rows;
+}
+
+/** Keeps the old object for every row that reads the same, so only what changed is drawn again. */
+export function keepSame(before: readonly Row[], now: Row[]): Row[] {
+  const had = new Map(before.map((r) => [r.key, r]));
+  return now.map((r) => {
+    const old = had.get(r.key);
+    return old && JSON.stringify(old) === JSON.stringify(r) ? old : r;
+  });
+}
