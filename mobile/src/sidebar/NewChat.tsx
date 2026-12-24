@@ -1,0 +1,171 @@
+/* A new chat: which desktop runs it, in which of its projects, where it edits, and what to do.
+
+   The draft lives in `useNewChat`, above the sheet, so closing the sheet by accident keeps the
+   words. It is kept in memory only. A start that fails keeps them too, and nothing here tries
+   again by itself: whether the desktop got the message is the app's to know, so the line shown
+   is the one `onStart` threw. */
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { Platform, TextInput, View } from "react-native";
+import { useLook } from "./look";
+import { routeOf, scopeOf, workspacesOf } from "./model";
+import { Button, Icon, kindIcon, ProjectTile, Tap, Txt } from "./parts";
+import { Group, Label, PickRow } from "./sheets";
+import type { ChatRef, Machine, Project, Scope, SidebarData, SidebarPrefs, StartRequest } from "./types";
+
+export interface NewChat {
+  text: string; setText: (s: string) => void;
+  machine: Machine | null; project: Project | null; worktree: boolean;
+  pick: (part: { machine?: string; project?: string; worktree?: boolean }) => void;
+  projects: Project[];
+  busy: boolean; error: string; ready: boolean;
+  start: () => void;
+}
+
+const canStart = (m: Machine) => m.state === "online" && m.canStart !== false;
+
+interface Picked { machine?: string; project?: string; worktree?: boolean }
+
+/** A desktop's projects: the sidebar's workspace first, then by when you last used them. */
+function projectsOn(machine: string | undefined, data: SidebarData, scope: Scope): Project[] {
+  const last = new Map<string, number>();
+  for (const c of data.chats) if (c.machine === machine) last.set(c.project, Math.max(last.get(c.project) ?? 0, c.at));
+  const here = (p: Project) => Number(scope.machine === machine && p.workspace === scope.workspace);
+  return data.projects.filter((p) => p.machine === machine)
+    .sort((a, b) => here(b) - here(a) || (last.get(b.id) ?? 0) - (last.get(a.id) ?? 0) || a.name.localeCompare(b.name));
+}
+
+/** Fills in what isn't picked yet: the sidebar's desktop when it can start a chat, else the first
+ *  that can, and its first project. What is picked stays, also when it stops answering. */
+function settle(p: Picked, data: SidebarData, scope: Scope): Picked {
+  const has = (m: Machine) => data.projects.some((x) => x.machine === m.id);
+  const machine = p.machine ?? (data.machines.find((m) => m.id === scope.machine && canStart(m))
+    ?? data.machines.find((m) => canStart(m) && has(m)) ?? data.machines.find(canStart))?.id;
+  const project = p.project ?? projectsOn(machine, data, scope)[0]?.id;
+  return machine === p.machine && project === p.project ? p : { ...p, machine, project };
+}
+
+/** `seed` is where the sheet was opened from. A new seed is a new pick; the words stay. */
+export function useNewChat({ data, prefs, seed, onStart, onStarted }: {
+  data: SidebarData; prefs: SidebarPrefs; seed: { machine?: string; project?: string } | null;
+  onStart: (r: StartRequest) => Promise<ChatRef>;
+  onStarted: (chat: ChatRef, r: StartRequest) => void;
+}): NewChat {
+  const [text, setText] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [picked, setPicked] = useState<Picked>({});
+  const [from, setFrom] = useState(seed);
+  const scope = useMemo(() => scopeOf(data.machines, prefs), [data.machines, prefs]);
+  // The desktop and project are settled once, when the sheet opens (or when the lists arrive).
+  // Worked out afresh each time, a desktop dropping out or a chat finishing would move the work
+  // to another computer or repo between reading the button and pressing it.
+  let next = picked;
+  if (seed && seed !== from) { setFrom(seed); setError(""); next = { machine: seed.machine, project: seed.project }; }
+  if (seed) next = settle(next, data, scope);
+  if (next !== picked) setPicked(next);
+  const machine = data.machines.find((m) => m.id === picked.machine) ?? null;
+  const projects = useMemo(() => projectsOn(picked.machine, data, scope), [picked.machine, data, scope]);
+  const project = projects.find((p) => p.id === picked.project) ?? null;
+  const worktree = machine?.canWorktree !== false && picked.worktree !== false;
+  const ready = !!machine && canStart(machine) && !!project && !!text.trim() && !busy;
+
+  const sending = useRef(false);        // two taps in one frame both see busy as false
+  const start = () => {
+    if (!ready || !machine || !project || sending.current) return;
+    const r: StartRequest = { machine: machine.id, workspace: project.workspace, project: project.id, worktree, text: text.trim() };
+    sending.current = true;
+    setBusy(true); setError("");
+    onStart(r).then((chat) => {
+      setText((t) => (t.trim() === r.text ? "" : t));
+      onStarted(chat, r);
+    }, (e: unknown) => {
+      setError(e instanceof Error && e.message ? e.message : `${machine.name} didn't confirm it. Check there before you start it again.`);
+    }).finally(() => { sending.current = false; setBusy(false); });
+  };
+  return {
+    text, setText: (s) => { setText(s); setError(""); }, machine, project, worktree, projects, busy, error, ready, start,
+    pick: (part) => setPicked((p) => (part.machine && part.machine !== p.machine ? { machine: part.machine } : { ...p, ...part })),
+  };
+}
+
+const SHOWN = 8;
+
+export function NewChatBody({ data, chat }: { data: SidebarData; chat: NewChat }) {
+  const { c, theme, face } = useLook();
+  const [find, setFind] = useState("");
+  const { machine, project, projects } = chat, q = find.trim().toLowerCase();
+  const found = q ? projects.filter((p) => `${p.name}\n${p.id}`.toLowerCase().includes(q)) : projects;
+  const shown = found.slice(0, SHOWN);
+  if (project && !q && !shown.includes(project)) shown.unshift(project);
+  const spaces = machine ? workspacesOf(machine) : [];
+  return (
+    <View>
+      <Label>Run it on</Label>
+      <View accessibilityRole="radiogroup" accessibilityLabel="Desktop" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {data.machines.map((m) => {
+          const on = machine?.id === m.id, ok = canStart(m);
+          const why = m.state !== "online" ? "Can't reach" : ok ? routeOf(m) || "Connected" : "Not allowed for this phone";
+          return (
+            <Tap key={m.id} role="radio" state={{ checked: on }} disabled={!ok} label={`${m.name}, ${why}`} onPress={() => { chat.pick({ machine: m.id }); setFind(""); }}
+              style={{ flexGrow: 1, flexBasis: 104, minHeight: 54, paddingHorizontal: 8, paddingVertical: 7, alignItems: "center", justifyContent: "center", gap: 2, borderRadius: theme.radius.s, borderWidth: 1, borderColor: on ? c.accLine : c.line, backgroundColor: on ? c.accWash : c.panel3 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                <Icon name={m.state === "online" ? kindIcon(m) : "wifi-off"} size={14} color={ok ? c.info : c.txd} />
+                <Txt size={14} w="600" color={ok ? c.info : c.txd} lines={2} style={{ flexShrink: 1 }}>{m.name}</Txt>
+              </View>
+              <Txt size={12} color={c.txd} style={{ textAlign: "center" }}>{why}</Txt>
+            </Tap>
+          );
+        })}
+      </View>
+      {!machine ? <Txt color={c.txm} style={{ paddingTop: 16 }}>None of your desktops can start a chat now.</Txt> : (
+        <>
+          <Label>{`Project on ${machine.name}`}</Label>
+          {projects.length > SHOWN && (
+            <TextInput value={find} onChangeText={setFind} placeholder="Find a project" placeholderTextColor={c.txd} accessibilityLabel={`Find a project on ${machine.name}`} autoCapitalize="none" autoCorrect={false}
+              selectionColor={c.acc} cursorColor={c.acc} keyboardAppearance={theme.light ? "light" : "dark"}
+              style={[{ minHeight: 48, marginBottom: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.m, backgroundColor: c.panel3, color: c.txb, fontSize: 16 }, face("400")]} />
+          )}
+          {shown.length > 0 ? (
+            <Group radio label="Project">
+              {shown.map((p, i) => (
+                <PickRow key={p.id} first={!i} on={p === project} label={p.name} sub={spaces.length > 1 ? spaces.find((w) => w.id === p.workspace)?.name ?? p.workspace : undefined}
+                  trail={<ProjectTile project={p} size={22} />} onPress={() => chat.pick({ project: p.id })} />
+              ))}
+            </Group>
+          ) : <Txt size={13.5} color={c.txd}>{q ? `No project on ${machine.name} matches "${find.trim()}".` : `${machine.name} has no projects yet.`}</Txt>}
+          {found.length > SHOWN && <Txt size={13} color={c.txd} style={{ paddingTop: 8, paddingHorizontal: 2 }}>{`${found.length - SHOWN} more. Type a name to find one.`}</Txt>}
+          <Label>Where it edits</Label>
+          {machine.canWorktree === false ? (
+            <Txt size={13.5} color={c.txm} lead={1.45}>{`In the main checkout. This phone's access on ${machine.name} doesn't include making a worktree.`}</Txt>
+          ) : (
+            <Group radio label="Where it edits">
+              <PickRow first label="New worktree" sub="On its own branch" on={chat.worktree} onPress={() => chat.pick({ worktree: true })} />
+              <PickRow label="Main checkout" sub="Beside whatever else works there" on={!chat.worktree} onPress={() => chat.pick({ worktree: false })} />
+            </Group>
+          )}
+        </>
+      )}
+    </View>
+  );
+}
+
+/** The message and Start, under the picks and above the keyboard. */
+export function NewChatFoot({ chat, options }: { chat: NewChat; options?: ReactNode }) {
+  const { c, theme, face } = useLook();
+  const [on, setOn] = useState(false);
+  const { machine, project, busy, error } = chat;
+  return (
+    <View>
+      {!!error && <Txt size={13.5} color={c.err} accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{ paddingHorizontal: 6, paddingVertical: 8 }}>{error}</Txt>}
+      <View style={{ borderWidth: 1, borderColor: on ? c.acc : c.line2, borderRadius: theme.radius.l, backgroundColor: c.panel }}>
+        <TextInput multiline value={chat.text} onChangeText={chat.setText} onFocus={() => setOn(true)} onBlur={() => setOn(false)} editable={!busy}
+          placeholder={project ? `What should it do in ${project.name}?` : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel="Message"
+          selectionColor={c.acc} cursorColor={c.acc} keyboardAppearance={theme.light ? "light" : "dark"} textAlignVertical="top"
+          style={[{ minHeight: 50, maxHeight: 128, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb }, face("400"), Platform.OS === "web" && ({ outlineStyle: "none" } as object)]} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 6, padding: 4 }}>
+          <View style={{ flexGrow: 1, flexShrink: 1 }}>{options}</View>
+          <Button primary label={busy ? "Starting…" : machine ? `Start on ${machine.name}` : "Start"} disabled={!chat.ready} onPress={chat.start} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
