@@ -1499,16 +1499,139 @@ def test_wsl_and_macos_say_what_stops_the_node_port(monkeypatch):
         raise FileNotFoundError("wslinfo")
 
     assert "mirrored" in node_trust.platform_warning(read_file=wsl, run=no_wslinfo)
+
+
+_FW_ON = "Firewall is enabled. (State = 1)"
+_NO_LID = '"AppleClamshellCausesSleep" = No\n"SleepDisabled" = No\n'
+_LID = '    "AppleClamshellCausesSleep" = Yes\n    "SleepDisabled" = No\n'
+_PY_APP = (
+    "/opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework"
+    "/Versions/3.15/Resources/Python.app"
+)
+
+
+def _mac(state=_FW_ON, blockall="disabled", apps="", root=_NO_LID):
+    """A Mac's socketfilterfw and ioreg, as the warning asks them."""
+
+    def run(cmd, **kw):
+        if cmd[0] == "ioreg":
+            out = root
+        else:
+            out = {
+                "--getglobalstate": state,
+                "--getblockall": f"Firewall has block all state set to {blockall}.",
+                "--listapps": f"Total number of apps = 9 \n{apps}",
+            }[cmd[-1]]
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    return run
+
+
+def _listed(path, rule="Allow"):
+    return f"1 : {path} \n             ({rule} incoming connections)\n"
+
+
+def test_macos_names_the_python_app_that_listens_until_the_firewall_lets_it_in(
+    monkeypatch,
+):
     monkeypatch.setattr(sys, "platform", "darwin")
-    assert "socketfilterfw" in node_trust.platform_warning(
-        run=lambda *a, **k: R("Firewall is enabled. (State = 1)")
+    monkeypatch.setattr(
+        node_trust, "own_program", lambda: _PY_APP + "/Contents/MacOS/Python"
     )
-    assert (
-        node_trust.platform_warning(
-            run=lambda *a, **k: R("Firewall is disabled. (State = 0)")
+    said = node_trust.platform_warning(run=_mac())
+    # Homebrew's bin/python3.15 re-executes Python.app, which is what listens: a
+    # rule for the launcher (what sys.executable names) lets nothing in.
+    assert f"--add {_PY_APP} && sudo " in said and f"--unblockapp {_PY_APP} " in said
+    assert "bin/python" not in said and "\n" not in said
+    assert node_trust.platform_warning(run=_mac(apps=_listed(_PY_APP))) is None
+    other = _listed("/usr/bin/python3") + _listed("/Applications/Steam Helper.app")
+    assert "--add" in node_trust.platform_warning(run=_mac(apps=other))
+    blocked = node_trust.platform_warning(run=_mac(apps=_listed(_PY_APP, "Block")))
+    assert "--add" not in blocked and f"--unblockapp {_PY_APP} " in blocked
+    off = _mac(state="Firewall is disabled. (State = 0)")
+    assert node_trust.platform_warning(run=off) is None
+    for every in (_mac(blockall="enabled"), _mac(state="(State = 2)")):
+        assert "Block all incoming connections" in node_trust.platform_warning(
+            run=every
         )
-        is None
+    monkeypatch.setattr(
+        node_trust, "own_program", lambda: "/Users/a b/py.app/Contents/MacOS/py"
     )
+    assert "--add '/Users/a b/py.app' && " in node_trust.platform_warning(run=_mac())
+    assert node_trust.firewall_app("/usr/bin/python3") == "/usr/bin/python3"
+
+
+def test_a_macbook_whose_lid_would_sleep_it_says_how_to_keep_it_up(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(
+        node_trust, "own_program", lambda: _PY_APP + "/Contents/MacOS/Python"
+    )
+    off = "Firewall is disabled. (State = 0)"
+    lid = node_trust.platform_warning(run=_mac(state=off, root=_LID))
+    assert "sudo pmset -a disablesleep 1" in lid and "disablesleep 0" in lid
+    # Sleep turned off, an external display on power, or no lid at all.
+    for root in (_LID.replace('"SleepDisabled" = No', '"SleepDisabled" = Yes'), _NO_LID, ""):
+        assert node_trust.platform_warning(run=_mac(state=off, root=root)) is None
+    both = node_trust.platform_warning(run=_mac(root=_LID)).split("\n\n")
+    assert len(both) == 2 and "firewall" in both[0] and "lid" in both[1]
+
+
+def test_a_mac_node_on_power_holds_off_idle_sleep_while_its_port_is_open(
+    monkeypatch,
+):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    held, power = [], ["Now drawing from 'AC Power'"]
+
+    class P:
+        def __init__(self, cmd, **kw):
+            self.cmd, self.code = cmd, None
+            held.append(self)
+
+        def poll(self):
+            return self.code
+
+        def terminate(self):
+            self.code = -15
+
+        def wait(self, timeout=None):
+            return self.code
+
+        def kill(self):
+            self.code = -9
+
+    def run(cmd, **kw):
+        assert cmd == ["pmset", "-g", "ps"]
+        return subprocess.CompletedProcess(cmd, 0, power[0], "")
+
+    awake = node_peer.Awake(popen=P, run=run)
+    awake.EVERY = 0
+    awake.want(False)
+    assert held == []
+    awake.want(True)
+    assert held[0].cmd == ["caffeinate", "-i", "-w", str(os.getpid())]
+    awake.want(True)
+    assert len(held) == 1, "held once, not started again every tick"
+    held[0].code = 0
+    awake.want(True)
+    assert len(held) == 2, "started again when something ended it"
+    power[0] = "Now drawing from 'Battery Power'"
+    awake.want(True)
+    assert held[1].code == -15, "on battery it lets go"
+    power[0] = "Now drawing from 'AC Power'"
+    awake.want(True)
+    awake.want(False)
+    assert held[2].code == -15, "the port closed"
+    sup = node_peer.Supervisor()
+    sup._awake = awake
+    awake.want(True)
+    sup.stop()
+    assert held[3].code == -15, "a ⟳ re-executes under this pid: stop lets go first"
+    awake.want(True)
+    assert len(held) == 4, "and a tick still running after it starts nothing"
+    monkeypatch.setattr(sys, "platform", "linux")
+    linux = node_peer.Awake(popen=P, run=run)
+    linux.want(True)
+    assert len(held) == 4, "a Mac only"
 
 
 def test_the_certificate_is_made_in_two_steps_where_req_cant_make_an_ec_key():

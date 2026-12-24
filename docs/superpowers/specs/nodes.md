@@ -90,7 +90,12 @@ Example setup this was built for:
   made with `ecparam` first. The Tailscale app puts no CLI on PATH; discovery also
   looks inside `/Applications/Tailscale.app`. With macOS's firewall on, an unsigned
   Python's incoming connections wait on a dialog nobody answers on a headless Mac:
-  Settings ▸ Nodes and `mystical setup` say how to allow it (`platform_warning`).
+  Settings ▸ Nodes and `mystical setup` say how to allow it (`platform_warning`),
+  until `socketfilterfw --listapps` has it allowed. The rule names the program that
+  listens, which for a framework Python (Homebrew's, python.org's) is
+  `…/Resources/Python.app`, not the `bin/python3.x` in `sys.executable`. While the
+  port is open and the Mac is on power, the bridge holds `caffeinate -i` (no idle
+  sleep; the lid, the Apple menu and the power button still sleep it).
 - **WSL**: under the default NAT networking nothing outside reaches a port in WSL, and
   `netsh portproxy` would make every connection come from the Windows host's private
   address (taken for the local network, so the source check means nothing). A node in
@@ -100,7 +105,9 @@ Example setup this was built for:
   Settings ▸ Nodes and `mystical setup` say so on WSL.
 - **No IPv6**: where binding `::` fails (IPv6 turned off), the port binds IPv4 only.
 - **A laptop as a home server**: closing the lid sleeps it unless told not to
-  (`HandleLidSwitch=ignore` in logind.conf, or the OS's power settings). A turn here
+  (`HandleLidSwitch=ignore` in logind.conf; on a MacBook, an external display on power
+  or `sudo pmset -a disablesleep 1`, which Settings ▸ Nodes names while the lid would
+  sleep it: no sleep assertion survives a lid close). A turn here
   waits out a sleep of up to 5 minutes; a longer one ends it here as an error. A new
   local address after waking: NODES ▸ ADDRESS on the device (the pinned certificate
   still has to match, so a new address can't swap the machine).

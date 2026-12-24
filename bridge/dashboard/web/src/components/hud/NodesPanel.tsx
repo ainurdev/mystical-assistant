@@ -147,7 +147,7 @@ function ThisMachine({ info, busy, act, remote }: {
           </div>
         )}
         {me.cert_error && <div style={err}>{me.cert_error}</div>}
-        {me.warning && <div style={err} role="note">{me.warning}</div>}
+        {me.warning && <div style={{ ...err, whiteSpace: "pre-line" }} role="note">{me.warning}</div>}
       </div>
     </Section>
   );
