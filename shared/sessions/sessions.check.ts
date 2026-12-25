@@ -368,8 +368,8 @@ test("a first prompt goes out only in the mode that was shown", async () => {
   for (const [mode, shownMode, goes] of cases) for (const [nodeId, project] of [[IDS.studio, "/shop"], [IDS.attic, "/backups"]] as const) {
     const k = setup({ paired: ["studio", "attic"] }), ask = k.world.link.request.bind(k.world.link);
     k.world.link.request = async (r) => {
-      const got = await ask(r), b = got.body as { session?: { permission_mode?: unknown }; sessions?: { permission_mode?: unknown }[] } | null;
-      for (const row of [b?.session, ...(b?.sessions ?? [])]) if (row) row.permission_mode = mode;
+      const got = await ask(r), b = got.body as { session?: { permission_mode?: unknown }; permission_mode?: unknown } | null;
+      for (const row of [b?.session, b]) if (row && "permission_mode" in row) row.permission_mode = mode;
       return got;
     };
     const going = k.sessions.start({ nodeId, project, text: "Look at it", shownMode });
@@ -429,19 +429,13 @@ test("a mode that a profile decides is known, and a prompt never leaves in anoth
   const k = setup({ paired: ["laptop"] }), asked: (string | null)[] = [];
   const going = k.sessions.start({ nodeId: IDS.laptop, project: "/shop", text: "Look at it", async confirm(s) {
     asked.push(see(s).mode.id);
-    k.world.desktop(IDS.laptop).newChatMode = "plan"; // another chat's business
     // Someone at the desktop moves the chat to Bypass while the question is on screen.
-    const ask = k.world.link.request.bind(k.world.link);
-    k.world.link.request = async (r) => {
-      const got = await ask(r), rows = (got.body as { sessions?: { id: string; permission_mode?: string }[] } | null)?.sessions;
-      for (const c of rows ?? []) if (c.id === s.chatId) c.permission_mode = "bypassPermissions";
-      return got;
-    };
+    await k.app.desktop(IDS.laptop).controls.choose(s.chatId, { permissionMode: "bypassPermissions", confirmed: true });
     return s.send({ shownMode: asked[0]! });
   } });
   await k.clock.pass(3000);
   const made = await going;
-  assert.deepEqual(asked, ["default"], "the chat's page names no mode; its list row does");
+  assert.deepEqual(asked, ["default"], "the chat's page names no mode; asked apart, the desktop does");
   assert.ok(made.ok && !made.sent);
   assert.equal(k.posts("/run"), 0);
   const s = await opened(k, made.chatId, IDS.laptop);
@@ -466,4 +460,63 @@ test("the list says what isn't known: a new word for a state, and a message in d
   const row = (id: string) => got.value.chats.find((c) => c.id === id)!;
   assert.deepEqual([row(IDS.longChat).lane, row(IDS.editorChat).lane, row(IDS.shortChat).unsure, row(IDS.editorChat).unsure], [undefined, "idle", true, undefined]);
   assert.equal(row(IDS.mirrorChat).copyOf, "9".repeat(32));
+});
+
+test("Ask first picked by hand over a Bypass profile holds for one prompt after another, and every send says so", async () => {
+  const k = setup({ paired: ["studio"] }), at = k.app.desktop(IDS.studio), s = await opened(k), id = IDS.shortChat;
+  const chats = await at.chats(), row = chats.ok ? chats.value.sessions.find((c) => c.id === id)! : assert.fail();
+  assert.ok((await at.controls.chooseProfile(row, { id: "p_free", mode: "bypassPermissions" }, { confirmed: true })).ok);
+  assert.ok((await at.controls.choose(id, { permissionMode: "default" })).ok);
+  const read = s.recheck();
+  assert.equal(see(s).mode.id, null, "not the one from before while it is read");
+  await k.clock.pass(500);
+  await read;
+  for (const text of ["First", "Second"]) {
+    assert.equal(see(s).mode.id, "default");
+    s.setDraft(text);
+    const sent = s.send({ shownMode: see(s).mode.id });
+    await k.clock.pass(6000);
+    assert.equal(await sent, true);
+  }
+  const runs = k.world.traffic.filter((r) => r.path.endsWith("/api/run")).map((r) => r.body as Record<string, unknown>);
+  assert.deepEqual(runs.map((b) => [b.prompt, b.pick_once, "profile_id" in b]), [["First", true, false], ["Second", true, false]]);
+});
+
+test("a refused send that moved the chat to a profile: the mode is unknown, then the real one, and old words don't count", async () => {
+  for (const [nodeId, project] of [[IDS.studio, "/shop"], [IDS.attic, "/backups"]] as const) {
+    const k = setup({ paired: ["studio", "attic"] }), at = k.app.desktop(nodeId);
+    const made = await at.createChat({ project });
+    assert.ok(made.ok);
+    await at.controls.choose(made.value.id, { permissionMode: "default" });
+    const go = k.sessions.start({ nodeId, project, text: "approve it", confirm: async (s) => { await at.controls.choose(s.chatId, { permissionMode: "default" }); await s.recheck(); return s.send({ shownMode: "default" }); } });
+    await k.clock.pass(4000);
+    const got = await go;
+    assert.ok(got.ok && got.sent);
+    const s = await opened(k, got.chatId, nodeId);
+    assert.equal(see(s).cards.length, 1);
+    s.setDraft("And then this");
+    // Busy: refused, and yet the chat is on the profile now.
+    const profile = nodeId === IDS.studio ? { id: "p_free", mode: "default" } : null;
+    if (profile) {
+      const refused = await at.send({ chatId: got.chatId, project, prompt: "x", key: "draft-other", profile });
+      assert.deepEqual([refused.ok, refused.refetchChat], [false, true]);
+    } else assert.ok((await at.controls.choose(got.chatId, { permissionMode: "bypassPermissions", confirmed: true })).ok);
+    const old = see(s).cards[0]!.key, read = s.recheck();
+    assert.deepEqual([see(s).cards, see(s).mode.id], [[], null], "no card and no mode from before");
+    await k.clock.pass(500);
+    await read;
+    await s.answerPermission(old, "allow");
+    assert.equal(k.posts("/respond"), 0, "a tap on the old card answers nothing");
+    assert.equal(see(s).mode.id, "bypassPermissions");
+    assert.equal(see(s).draft.text, "And then this");
+    const runs = k.posts("/api/run"), sent = s.send({ shownMode: "default" });
+    await k.clock.pass(500);
+    assert.deepEqual([await sent, k.posts("/api/run")], [false, runs]);
+    // The desktop can't be asked: not known, and nothing leaves by itself.
+    k.world.lose("request", (r) => r.path.endsWith("session/settings"));
+    const blind = s.send({ shownMode: "bypassPermissions" });
+    await k.clock.pass(200);
+    assert.deepEqual([await blind, k.posts("/api/run"), see(s).draft.text], [false, runs, "And then this"]);
+    assert.match(see(s).notice!.text, /permission mode couldn't be read/);
+  }
 });

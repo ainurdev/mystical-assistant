@@ -18,7 +18,7 @@
 import {
   checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, removedThere, resume, retryable, sameCard,
   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer,
-  type Result, type Run, type RunEvent, type StoredEvent, type Turn,
+  type Run, type RunEvent, type StoredEvent, type Turn,
 } from "../node/index.ts";
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
 import type { Draft, Shelf } from "./shelf.ts";
@@ -79,7 +79,7 @@ export interface Snapshot {
   cards: CardView[];
   draft: Draft;
   busy: null | "send" | "add" | "queue" | "stop" | "answer";
-  /** The chat's permission mode; null when the desktop didn't say. `now` false: as it was when last said, since this phone can't read it again. */
+  /** The chat's permission mode; null when the desktop didn't say. `now` false: as it was when last said, and not asked again yet. */
   mode: { id: string | null; now: boolean };
   /** Why a prompt can't go to the desktop's queue from here, or null. other_machine: the chat's turns run on a third machine. */
   noQueue: null | "level" | "other_machine" | "not_ready";
@@ -118,6 +118,12 @@ export interface ChatSession {
   /** Hand the draft to `put` once, for the desktop's queue. A draft in doubt is never queued. */
   queue(put: QueuePut): Promise<boolean>;
   stop(): Promise<void>;
+  /**
+   * Its mode, or its profile, was changed or may have been: call it after `controls.choose` and
+   * `chooseProfile`, whatever they answered, and after any send that says `refetchChat`. Forgets the
+   * mode and every card, and reads both anew. It sends nothing and puts nothing back.
+   */
+  recheck(): Promise<void>;
   /** One tap on the card shown under `key`. */
   answerPermission(key: string, choice: "allow" | "deny", scope?: AllowScope): Promise<void>;
   answerQuestion(key: string, answers: QuestionAnswer[]): Promise<void>;
@@ -159,6 +165,8 @@ export function createSession(o: SessionDeps): ChatSession {
   let live: { id: string; events: RunEvent[]; next: number } | null = null;
   /** At "run": the lists of our earlier turns, which the desktop won't give a second time. */
   const past = new Map<string, readonly RunEvent[]>();
+  /** The mode was asked for since this phone last read the chat, so it isn't only remembered. */
+  let modeRead = false;
   let turn: TurnView = IDLE, cards: CardView[] = [], shown = 0;
   let busy: Snapshot["busy"] = null, held: Snapshot["held"] = null, notice: Notice | null = null;
   let draft: Draft = shelf.draft(chatId) ?? { text: "", key: o.newKey() };
@@ -251,12 +259,20 @@ export function createSession(o: SessionDeps): ChatSession {
   }
 
   /** The chat with its history. Returns a problem, or null when it was read. */
-  /** The mode its next turn runs in. A chat's own page leaves that out where a profile or the
-   *  desktop's setting decides; the list row has it. At "run" there is no list: what was said last. */
-  async function modeNow(of: Pick<Chat, "project">): Promise<Result<string | null>> {
-    if (!readsChats()) return { ok: true, value: chat?.permission_mode ?? null };
-    const got = await client.chats(of.project);
-    return got.ok ? { ok: true, value: got.value.sessions.find((c) => c.id === chatId)?.permission_mode ?? null } : got;
+  /** The mode its next turn runs in, asked now; also at "run". A chat's own page leaves it out where a
+   *  profile or the desktop's setting decides. Null: the desktop has no way to say. */
+  async function modeNow(): Promise<{ ok: true; value: string | null } | { ok: false; problem: Problem }> {
+    const got = await client.controls.settings(chatId);
+    if (got.ok) return { ok: true, value: got.value.permissionMode };
+    const p = got.problem;
+    return p.kind === "unavailable" || p.kind === "queue" ? { ok: true, value: null } : { ok: false, problem: p };
+  }
+  /** Take in what was just asked. A failed look leaves the mode not known: never the one from before. */
+  function takeMode(got: Awaited<ReturnType<typeof modeNow>>): void {
+    modeRead = true;
+    if (chat) chat = { ...chat, permission_mode: got.ok ? got.value : null };
+    const own = shelf.own(chatId);
+    if (own) shelf.putOwn({ ...own, mode: chat?.permission_mode ?? null });
   }
 
   async function readChat(g: number): Promise<Problem | null> {
@@ -269,11 +285,16 @@ export function createSession(o: SessionDeps): ChatSession {
     if (got.value.page.session.id !== chatId) return { kind: "desktop", message: "the desktop answered with another chat" };
     const why = readOnly(got.value.page.session, deviceId, rights);
     let mode = got.value.page.session.permission_mode ?? null;
-    if (!mode) {
-      const row = await modeNow(got.value.page.session);
+    if (!mode && !why) {
+      const said = await modeNow();
       if (g !== gen) return null;
-      mode = row.ok ? row.value : null;
+      mode = said.ok ? said.value : null;
+    } else if (!mode) { // not ours to ask about: the desktop's list says it
+      const list = await client.chats(got.value.page.session.project);
+      if (g !== gen) return null;
+      mode = list.ok ? list.value.sessions.find((c) => c.id === chatId)?.permission_mode ?? null : null;
     }
+    modeRead = true;
     if (guess && !why) { // ours after all
       got = await resume(client, chatId, { ...at, readOnly: false });
       if (g !== gen) return null;
@@ -298,6 +319,9 @@ export function createSession(o: SessionDeps): ChatSession {
     if (!own) { access = "none"; return null; }
     access = "drive";
     chat ??= { id: chatId, title: own.title, project: own.project, origin: `node:${deviceId}`, updated: own.updated, archived: 0, permission_mode: own.mode ?? null };
+    const said = await modeNow();
+    if (g !== gen) return null;
+    takeMode(said);
     if (!own.turn) { turn = IDLE; return null; }
     if (!turns.some((t) => t.id === own.turn)) turns = [...turns, { id: own.turn, seq: (turns.at(-1)?.seq ?? 0) + 1, prompt: own.prompt, status: "running", started: own.updated, elapsed: null, cost: null }];
     const run = await client.run(own.turn, 0);
@@ -314,7 +338,7 @@ export function createSession(o: SessionDeps): ChatSession {
     return null;
   }
 
-  /** `mode`: from the list row. Without it a page that names none leaves the one we had. */
+  /** `mode`: as asked for apart. Without it a page that names none leaves the one we had. */
   function take(page: ChatPage, mode = page.session.permission_mode ?? chat?.permission_mode ?? null): void {
     chat = { ...page.session, permission_mode: mode };
     turns = page.turns;
@@ -493,11 +517,16 @@ export function createSession(o: SessionDeps): ChatSession {
       if (link !== "online" || closed) { busy = null; changed(); return false; }
     }
     if (how.shownMode !== undefined) {
-      const mode = await modeNow({ project: chat?.project ?? "" });
+      const mode = await modeNow();
       if (link !== "online" || closed) { busy = null; changed(); return false; }
-      if (!mode.ok) { say("warn", `Not sent. ${sayProblem(mode.problem, name())}`); after(mode.problem); return false; }
+      if (!mode.ok) {
+        takeMode(mode);
+        say("warn", `Not sent, because its permission mode couldn't be read. ${sayProblem(mode.problem, name())}`);
+        after(mode.problem);
+        return false;
+      }
       if (mode.value !== how.shownMode) {
-        if (chat) chat = { ...chat, permission_mode: mode.value };
+        takeMode(mode);
         busy = null;
         say("warn", `Not sent: the permission mode here is now ${sayMode(mode.value, name()).label}. Send it again if that is what you want.`);
         changed();
@@ -512,6 +541,7 @@ export function createSession(o: SessionDeps): ChatSession {
       return false;
     }
     const got = await client.send({ chatId, project: chat?.project ?? "", prompt: text, key: draft.key, ...(how.force ? { force: true } : {}) });
+    if (got.refetchChat && chat) chat = { ...chat, permission_mode: null }; // no mode shown before counts now
     if (got.ok && got.value.state === "started") {
       busy = null;
       if (got.value.chatId !== chatId) { emptyDraft(); say("warn", "The desktop started it in another chat."); after(null); return true; }
@@ -523,7 +553,7 @@ export function createSession(o: SessionDeps): ChatSession {
       unmark(was);
       if (got.value.state === "held") held = { reason: got.value.reason, suggestedTitle: got.value.suggestedTitle };
       busy = null;
-      changed();
+      if (got.refetchChat) void recheck(); else changed();
       return false;
     }
     const p = got.problem;
@@ -626,6 +656,12 @@ export function createSession(o: SessionDeps): ChatSession {
     after(p);
   }
 
+  async function recheck(): Promise<void> {
+    if (chat) chat = { ...chat, permission_mode: null };
+    if (busy || link === "away" || closed) return changed(); // that write reads again when it is done
+    await load(true);
+  }
+
   async function answer(key: string, act: (ref: CardRef) => ReturnType<DesktopClient["answerQuestion"]>): Promise<void> {
     const view = cards.find((c) => c.key === key);
     if (!view) { say("warn", "That card is no longer there. Nothing was sent."); return changed(); }
@@ -687,7 +723,7 @@ export function createSession(o: SessionDeps): ChatSession {
       title: chat?.title ?? shelf.own(chatId)?.title ?? "New chat", project: chat?.project ?? null, access,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
       rows, older, turn, cards, draft, busy, held, notice,
-      mode: { id: chat?.permission_mode ?? null, now: readsChats() || turn.state === "none" }, noQueue: noQueue(),
+      mode: { id: chat?.permission_mode ?? null, now: modeRead }, noQueue: noQueue(),
     }),
     subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },
     open: () => load(),
@@ -719,7 +755,7 @@ export function createSession(o: SessionDeps): ChatSession {
       }
       changed();
     },
-    setDraft, send, add, queue, stop,
+    setDraft, send, add, queue, stop, recheck,
     answerPermission: (key, choice, scope) => answer(key, (ref) => client.answerPermission(ref, choice, scope ? { scope } : {})),
     answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers)),
     dismissHeld() { held = null; changed(); },
