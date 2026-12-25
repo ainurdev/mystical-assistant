@@ -216,6 +216,88 @@ ask("opening on another below admin", "POST", "workspaces/prefs", {"last": "defa
 ask("the workspaces, two of them", "GET", "workspaces", None, "admin")
 ask("a route nobody has", "GET", "git/no-such-route")
 
+# ── where a prompt runs when its folder changes ─────────────────────────────
+from bridge import queue_manager, relevance  # noqa: E402
+
+ran = {}
+answered, log = log, []          # these are kept as folders, not as answers
+
+
+def tree(branch):
+    path = os.path.join(base, ".worktrees", "shop", branch)
+    git(shop, "worktree", "add", "-q", "-b", branch, path)
+    ask("", "POST", "sessions", {"project": "/shop", "cwd": path}, "run")
+    return path, log[-1]["body"]["session"]["id"]
+
+
+def gone(path):
+    git(shop, "worktree", "remove", "--force", path)
+
+
+def after(name, do, status=200):
+    ran_in.clear()
+    do()
+    assert not log or log[-1]["status"] == status, log[-1]
+    ran[name] = ["the main checkout" if p == shop else "its own folder" if p and p.startswith(os.path.join(base, ".worktrees")) else p for p in ran_in]
+
+
+def send(sid, cwd=None):
+    ask("", "POST", "run", {"session_id": sid, "project": "/shop", "prompt": "Tidy", **({"cwd": cwd} if cwd else {})}, "run")
+
+
+def q(op, sid, **more):
+    ask("", "POST", f"queue/{op}", {"session_id": sid, **more}, "admin")
+    return log[-1]["body"]
+
+
+at, sid = tree("a")
+ask("", "GET", f"sessions/{sid}?tail=1")
+assert log[-1]["status"] == 200 and log[-1]["body"]["session"]["cwd"] == at and not log[-1]["body"]["session"].get("node")
+ask("", "GET", f"sessions/{sid}?tail=1", None, "run")
+assert log[-1]["status"] == 403
+after("a prompt that names its folder", lambda: send(sid, at))
+gate = relevance.gate
+relevance.gate = lambda *a, **k: gone(at)      # the folder goes while the desktop's own check runs, after its 410
+after("a prompt that names its folder, removed during the relevance check", lambda: send(sid, at))
+relevance.gate = gate
+after("a prompt that names its folder, gone before", lambda: send(sid, at), 410)
+at, sid = tree("b")
+store.set_cwd(sid, shop)                       # as a move at the desktop does
+after("a prompt that names its old folder, the chat moved to the main one", lambda: send(sid, at))
+store.set_cwd(sid, at)
+git(at, "checkout", "-q", "-b", "other")
+after("a prompt that names its folder, on another branch now", lambda: send(sid, at))
+gone(at)
+os.makedirs(at)
+after("a prompt that names its folder, a plain folder now", lambda: send(sid, at))
+os.rmdir(at)
+after("queue/enqueue, the folder gone", lambda: q("enqueue", sid, text="Tidy", project="/shop"))
+queue_manager.cancel(sid, queue_manager.snapshot(sid)["items"][0]["id"])
+after("queue/retry, the folder gone", lambda: q("retry", sid, item_id=queue_manager.snapshot(sid)["items"][0]["id"]))
+at, sid = tree("c")
+q("pause", sid)
+item = q("enqueue", sid, text="Tidy", project="/shop")["item_id"]
+gone(at)
+after("queue/resume, queued while the folder was there", lambda: q("resume", sid))
+at, sid = tree("d")
+q("pause", sid)
+item = q("enqueue", sid, text="Tidy", project="/shop")["item_id"]
+gone(at)
+for other in [k for k in queue_manager.get()._q if k != sid]:
+    queue_manager.get()._q[other]["items"].clear()
+queue_manager.get()._save()
+queue_manager._instance = None                 # the bridge starts again and reads its file
+queue_manager.get()._q[sid]["paused"] = False
+after("a restart, queued while the folder was there", queue_manager.get().kick)
+_, free = tree("e")
+ask("", "POST", "sessions", {"project": "/shop"}, "run")
+main_chat = log[-1]["body"]["session"]["id"]
+q("pause", main_chat)
+item = q("enqueue", main_chat, text="Tidy", project="/shop")["item_id"]
+after("queue/move to a chat whose folder is gone", lambda: q("move", main_chat, item_id=item, to=sid) if queue_manager.get()._q[sid]["items"].clear() is None else None)
+after("queue/enqueue in the main checkout", lambda: (q("resume", main_chat), q("enqueue", main_chat, text="Tidy", project="/shop")))
+log = answered
+
 # ── fixed ids, times and folders ────────────────────────────────────────────
 ids: dict = {PHONE: PHONE}
 TIMES = {"at", "now", "created", "updated", "started", "asked", "fetched_at"}
@@ -241,11 +323,13 @@ file = os.path.join(here, "answers.json")
 if "--write" in sys.argv:
     with open(file, "w", encoding="utf-8") as f:
         f.write('{\n"about": "Written by contract/projects/real_answers.py from the bridge\'s own handlers. Do not edit.",\n"answers": [\n')
-        f.write(",\n".join(json.dumps(e, ensure_ascii=False) for e in got) + "\n]\n}\n")
+        f.write(",\n".join(json.dumps(e, ensure_ascii=False) for e in got) + '\n],\n"ran": ' + json.dumps(ran, indent=1) + "\n}\n")
     print(f"wrote {len(got)} answers from {root}")
 else:
     with open(file, encoding="utf-8") as f:
-        want = json.load(f)["answers"]
+        kept = json.load(f)
+    want = kept["answers"]
+    assert kept.get("ran") == ran, f"prompts run elsewhere than recorded: {ran}"
     off = [a["name"] for a, b in zip(want, json.loads(json.dumps(got))) if a != b]
     assert not off and len(want) == len(got), f"other answers than recorded: {off or 'their number'}"
     print(f"ok: {len(got)} answers are what {root} says")

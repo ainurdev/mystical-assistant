@@ -9,15 +9,15 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createMystical, type LinkRequest, type NodeLink } from "../../shared/node/index.ts";
-import { badBranch, branchFor, createProjectsClient, PINS_KEY, pinWorktrees, placeChat, PROJECT_ROUTES, projectRights, sayProjectProblem, workspaceOf,
-  type Checkout, type ProjectResult, type ProjectsClient, type WorkspacesWire } from "../../shared/projects/index.ts";
+import { badBranch, branchFor, createProjectsClient, PINS_KEY, pinWorktrees, placeChat, queueStartsIn, PROJECT_ROUTES, projectRights, sayProjectProblem, workspaceOf,
+  type Checkout, type PinStore, type ProjectResult, type ProjectsClient, type WorkspacesWire } from "../../shared/projects/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { createPlaces, placeStart } from "../../mobile/src/projects/places.ts";
 import { sidebarMachine, sidebarProjects } from "../../mobile/src/projects/lists.ts";
-import { createProjectsDemo } from "./mock.ts";
+import { createProjectsDemo, mockSafeRemove } from "./mock.ts";
 
 interface Said { name: string; level: string; method: "GET" | "POST"; path: string; sent?: unknown; status: number; body: Record<string, any> }
-const { answers } = JSON.parse(readFileSync(new URL("./answers.json", import.meta.url), "utf8")) as { answers: Said[] };
+const { answers, ran } = JSON.parse(readFileSync(new URL("./answers.json", import.meta.url), "utf8")) as { answers: Said[]; ran: Record<string, string[]> };
 const said = (name: string): Said => { const a = answers.find((x) => x.name === name); assert.ok(a, `no answer recorded for "${name}"`); return a; };
 
 const val = <T>(r: ProjectResult<T>): T => { assert.ok(r.ok, r.ok ? "" : `${r.problem.kind}: ${r.problem.message}`); return r.value; };
@@ -34,12 +34,12 @@ function played(...names: string[]): { d: ProjectsClient; done(): void } {
     try { assert.ok(i >= 0 && a, `unexpected ${r.method} ${r.path}`); assert.deepEqual(r.body, a.sent, a.name); } catch (e) { wrong.push(e); }
     return { status: a?.status ?? 500, body: a?.body ?? null };
   } };
-  return { d: createProjectsClient(link, "a".repeat(32), () => 0), done() { if (wrong.length) throw wrong[0]; assert.deepEqual(left.map((a) => a.name), [], "asked for all of it"); } };
+  return { d: createProjectsClient(link, "a".repeat(32), { random: () => 0 }), done() { if (wrong.length) throw wrong[0]; assert.deepEqual(left.map((a) => a.name), [], "asked for all of it"); } };
 }
 function demo(o: Parameters<typeof createProjectsDemo>[0] = {}) {
   const { world, projects } = createProjectsDemo({ clock: manualClock(), latencyMs: 0, ...o });
   const pins = pinWorktrees(world.link), app = createMystical({ link: pins.link, pairing: world.pairing });
-  const at = (id: string) => ({ d: createProjectsClient(pins.link, id), there: projects.get(id)!, desk: world.desktop(id) });
+  const at = (id: string) => ({ d: createProjectsClient(pins.link, id), s: createProjectsClient(pins.link, id, { safeRemove: mockSafeRemove(pins.link, id) }), there: projects.get(id)!, desk: world.desktop(id) });
   const posts = () => world.traffic.filter((r) => r.method === "POST").map((r) => r.path.replace("/node/api/", ""));
   return { world, app, pins, at, posts, studio: at(IDS.studio), laptop: at(IDS.laptop) };
 }
@@ -161,7 +161,7 @@ test("P06 a branch that is open never passes for a new worktree", async () => {
 });
 
 test("P07 only a worktree that is certainly clean can go, and the branch stays", async () => {
-  const { studio, posts } = demo(), { d, there } = studio;
+  const { studio, posts } = demo(), { d, s: safe, there } = studio;
   const why = async (c: Checkout) => { const r = await d.reviewRemoval(c); return r.ok ? "ok" : r.problem.kind === "kept" ? r.problem.why : r.problem.kind; };
   assert.equal(await why(await on(d, "main")), "main");
   assert.equal(await why(await on(d, "fix/rounding")), "changed");
@@ -174,31 +174,31 @@ test("P07 only a worktree that is certainly clean can go, and the branch stays",
   t.outside = false;
   const review = val(await d.reviewRemoval(c));
   assert.deepEqual(review.chats.map((x) => x.title), ["Split the basket rules"]);
-  assert.equal(kind(await d.removeWorktree(review, {} as typeof YES)), "invalid");
+  assert.equal(kind(await safe.removeWorktree(review, {} as typeof YES)), "invalid");
   assert.deepEqual(posts(), []);
-  assert.deepEqual(val(await d.removeWorktree(review, YES)), { kept: null });
+  assert.deepEqual(val(await safe.removeWorktree(review, YES)), { kept: null });
   assert.ok(val(await d.checkouts("/shop")).branches.includes("wt/checkout"));
   assert.equal(await why(c), "stale");
 });
 
 test("P08 what changed since the review stops the removal", async () => {
-  const { studio, posts } = demo(), { d, there, desk } = studio;
+  const { studio, posts } = demo(), { d, s: safe, there, desk } = studio;
   const c = await on(d, "wt/checkout"), t = there.tree("/shop", "wt/checkout"), review = val(await d.reviewRemoval(c));
   t.files.push("new.ts");
-  assert.equal(kind(await d.removeWorktree(review, YES)), "kept");
+  assert.equal(kind(await safe.removeWorktree(review, YES)), "kept");
   t.files.pop(); t.head = "3333333333";
-  assert.equal(kind(await d.removeWorktree(review, YES)), "stale");
+  assert.equal(kind(await safe.removeWorktree(review, YES)), "stale");
   t.head = c.head; t.branch = "other";
-  assert.equal(kind(await d.removeWorktree(review, YES)), "stale");
+  assert.equal(kind(await safe.removeWorktree(review, YES)), "stale");
   t.branch = "wt/checkout";
   assert.deepEqual(posts(), []);
   desk.sendThere(IDS.longChat, "long work");
-  assert.equal(kind(await d.removeWorktree(review, YES)), "declined", "a turn works there: the desktop's own guard");
+  assert.equal(kind(await safe.removeWorktree(review, YES)), "declined", "a turn works there: the desktop's own guard");
   assert.ok(there.tree("/shop", "wt/checkout"));
 });
 
 test("P09 a lost answer is said once and sent once", async () => {
-  const { studio, world, posts } = demo(), { d } = studio;
+  const { studio, world, posts } = demo(), { d, s: safe } = studio;
   for (const what of ["reply", "request"] as const) {
     world.lose(what);
     assert.equal(kind(await d.createWorktree({ project: "/shop", branch: `wt/${what}`, create: true, from: "main" })), "uncertain");
@@ -208,7 +208,7 @@ test("P09 a lost answer is said once and sent once", async () => {
   assert.deepEqual([now.includes("wt/reply"), now.includes("wt/request")], [true, false], "only a read tells the two apart");
   const review = val(await d.reviewRemoval(await on(d, "wt/checkout")));
   world.lose("reply");
-  assert.equal(kind(await d.removeWorktree(review, YES)), "uncertain");
+  assert.equal(kind(await safe.removeWorktree(review, YES)), "uncertain");
   world.lose("reply");
   assert.equal(kind(await d.createProject({ kind: "new", name: "Garden" })), "uncertain");
   studio.there.slowClone = true;
@@ -284,17 +284,228 @@ test("P14 pins are learned from lists, kept over a restart, and gone with the de
   const { world } = demo(), one = pinWorktrees(world.link, store), app = createMystical({ link: one.link, pairing: world.pairing });
   await app.desktop(IDS.studio).projects();
   await app.desktop(IDS.studio).chats();
-  assert.equal(await one.folderOf(IDS.studio, IDS.longChat), `${TREES}/wt-checkout`);
-  assert.equal(await one.folderOf(IDS.studio, IDS.shortChat), null, "the main checkout needs none");
-  assert.equal(await one.folderOf(IDS.laptop, IDS.longChat), null);
+  assert.equal((await one.known(IDS.studio, IDS.longChat))?.folder, `${TREES}/wt-checkout`);
+  assert.equal((await one.known(IDS.studio, IDS.shortChat))?.main, true);
+  assert.equal(await one.known(IDS.laptop, IDS.longChat), null);
   const two = pinWorktrees(world.link, store);
-  assert.equal(await two.folderOf(IDS.studio, IDS.longChat), `${TREES}/wt-checkout`);
+  assert.equal((await two.known(IDS.studio, IDS.longChat))?.folder, `${TREES}/wt-checkout`);
   await two.forget(IDS.studio);
   assert.equal(kept.get(PINS_KEY), "[]");
-  const seen: LinkRequest[] = [], plain = pinWorktrees({ async request(r) { seen.push(r); return { status: 200, body: {} }; } });
-  const body = { session_id: "x", prompt: "hi" };
-  await plain.link.request({ nodeId: "n", method: "POST", path: "/node/api/run", body });
-  assert.equal(seen[0]!.body, body, "an unknown chat's prompt goes as it is");
+});
+
+/** Studio with a chat in wt/checkout that this phone made, and ways to write to any chat there. */
+async function inTree(store?: PinStore, clock = manualClock()) {
+  const it = demo({ clock }), { world, studio } = it, pins = pinWorktrees(world.link, store), d = createProjectsClient(pins.link, IDS.studio);
+  const placed = await placeChat(d, "/shop", { k: "checkout", checkout: await on(d, "wt/checkout") });
+  assert.ok(placed.ok);
+  const left = () => it.posts().slice(1);          // all but making that chat
+  const with_ = (p = pins) => ({
+    send: (chatId = placed.chat.id, key = "draft-0001") => createMystical({ link: p.link, pairing: world.pairing }).desktop(IDS.studio).send({ chatId, project: "/shop", prompt: "Go on", key }),
+    post: (path: string, body: Record<string, unknown>) => p.link.request({ nodeId: IDS.studio, method: "POST", path: `/node/api/${path}`, body }),
+  });
+  return { world, pins, id: placed.chat.id, left, with_, ...with_(), there: studio.there, desk: studio.desk, d };
+}
+const why = (t: { ok: boolean; why?: string }) => (t.ok ? "ok" : t.why);
+const MAIN = "/home/you/work/shop";
+
+test("P22 the app never sends the forced removal, whoever asks", async () => {
+  const { studio, pins, posts } = demo(), { d } = studio;
+  const review = val(await d.reviewRemoval(await on(d, "wt/checkout"))), got = await d.removeWorktree(review, YES);
+  assert.equal(d.canRemove, false);
+  assert.ok(!got.ok && got.problem.kind === "kept" && got.problem.why === "forced");
+  assert.match(sayProjectProblem(got.problem, "Studio"), /only remove a worktree by force/);
+  const raw = await pins.link.request({ nodeId: IDS.studio, method: "POST", path: "/node/api/git/worktree/remove", body: { project: "/shop", path: review.checkout.path } });
+  assert.equal(raw.status, 409);
+  assert.deepEqual(posts(), []);
+  assert.ok(studio.there.tree("/shop", "wt/checkout"));
+});
+
+test("P23 a file saved at the last moment: lost by force, kept by a removal that looks for itself", async () => {
+  const save = (there: ReturnType<typeof demo>["studio"]["there"]) => { there.atRemoval = () => { there.tree("/shop", "wt/checkout").files.push("late.ts"); }; };
+  const a = demo(), c = await on(a.studio.d, "wt/checkout");
+  save(a.studio.there);
+  const forced = await a.world.link.request({ nodeId: IDS.studio, method: "POST", path: "/node/api/git/worktree/remove", body: { project: "/shop", path: c.path } });
+  assert.equal((forced.body as { ok: boolean }).ok, true, "gone with late.ts in it");
+  const b = demo(), { s: safe, there } = b.studio, review = val(await safe.reviewRemoval(await on(safe, "wt/checkout")));
+  save(there);
+  assert.equal(kind(await safe.removeWorktree(review, YES)), "declined");
+  assert.deepEqual(there.tree("/shop", "wt/checkout").files, ["late.ts"]);
+});
+
+test("P24 a worktree that is gone, replaced, on another branch or not the chat's any more gets no prompt", async () => {
+  const cases: [string, (x: Awaited<ReturnType<typeof inTree>>) => void][] = [
+    ["gone", (x) => x.there.removeThere("/shop", "wt/checkout")],
+    // The folder is there, and git doesn't know it as a worktree: the desktop's own 410 check would pass it.
+    ["gone", (x) => { x.there.removeThere("/shop", "wt/checkout"); x.desk.spec.projects.push("/.worktrees/shop/wt-checkout"); }],
+    ["branch", (x) => { x.there.tree("/shop", "wt/checkout").branch = "other"; }],
+    ["branch", (x) => { x.there.tree("/shop", "wt/checkout").branch = ""; }],
+    ["moved", (x) => x.there.moveChat(x.id, MAIN)],
+    ["outside", (x) => { x.there.tree("/shop", "wt/checkout").outside = true; }],
+  ];
+  for (const [want, change] of cases) {
+    const x = await inTree();
+    change(x);
+    assert.equal(why(await x.pins.mayRun(IDS.studio, x.id)), want);
+    const got = await x.send();
+    assert.ok(!got.ok && got.problem.kind === "invalid", `${want}: a refusal, so the words stay a draft`);
+    assert.deepEqual([x.left(), x.there.ranIn], [[], []], want);
+  }
+});
+
+test("P25 going on elsewhere takes a person who saw where, and is checked once more", async () => {
+  const x = await inTree(), t = x.there.tree("/shop", "wt/checkout");
+  t.branch = "other";
+  const held = await x.pins.mayRun(IDS.studio, x.id);
+  assert.ok(!held.ok && held.now);
+  assert.equal(kind(await x.send()), "invalid", "asking changes nothing");
+  t.branch = "third";
+  assert.equal(why(await x.pins.accept(IDS.studio, x.id, held.now)), "branch", "changed again since it was shown");
+  t.branch = "other";
+  assert.equal(why(await x.pins.accept(IDS.studio, x.id, held.now)), "ok");
+  assert.equal(kind(await x.send()), "ok");
+  assert.deepEqual(x.there.ranIn.map((r) => r.folder), [`${TREES}/wt-checkout`]);
+  const y = await inTree();
+  y.there.moveChat(y.id, MAIN);
+  const moved = await y.pins.mayRun(IDS.studio, y.id);
+  assert.ok(!moved.ok && moved.now?.folder === MAIN);
+  assert.equal(why(await y.pins.accept(IDS.studio, y.id, moved.now)), "ok");
+  assert.equal(kind(await y.send()), "ok");
+  // A main checkout chat somebody put in a worktree: the next list tells, and the next prompt waits for a person.
+  const z = await inTree(), app = createMystical({ link: z.pins.link, pairing: z.world.pairing }).desktop(IDS.studio);
+  await app.projects();
+  await app.chats();
+  assert.equal((await z.pins.known(IDS.studio, IDS.shortChat))?.main, true);
+  z.there.moveChat(IDS.shortChat, `${TREES}/wt-checkout`);
+  await app.chats();
+  assert.equal(why(await z.pins.mayRun(IDS.studio, IDS.shortChat)), "moved");
+});
+
+test("P26 a lost pin is looked up before the prompt leaves, or the prompt stays", async () => {
+  const broken: PinStore = { getItem: async () => { throw new Error("storage"); }, setItem: async () => { throw new Error("storage"); } };
+  const garbled: PinStore = { getItem: async () => "{not json", setItem: async () => {} };
+  for (const [what, store] of [["restart", undefined], ["storage error", broken], ["unreadable", garbled]] as const) {
+    const x = await inTree(store), fresh = pinWorktrees(x.world.link, store);
+    assert.equal(await fresh.known(IDS.studio, x.id), null, what);
+    assert.equal(kind(await x.with_(fresh).send()), "ok", what);
+    assert.deepEqual(x.there.ranIn.map((r) => r.folder), [`${TREES}/wt-checkout`], what);
+    assert.equal((await fresh.known(IDS.studio, x.id))?.branch, "wt/checkout");
+    const y = await inTree(store);
+    y.there.removeThere("/shop", "wt/checkout");
+    assert.equal(kind(await y.with_(pinWorktrees(y.world.link, store)).send()), "invalid", what);
+    assert.deepEqual([y.left(), y.there.ranIn], [[], []], what);
+  }
+  const x = await inTree();
+  await x.pins.forget(IDS.studio);
+  x.there.removeThere("/shop", "wt/checkout");
+  assert.equal(why(await x.pins.mayRun(IDS.studio, x.id)), "gone", "paired again: looked up anew");
+});
+
+test("P27 a phone at run can't look a folder up, so only a chat known to be in the main checkout goes on", async () => {
+  const x = await inTree();
+  x.desk.setLevel("run");
+  assert.equal(why(await x.pins.mayRun(IDS.studio, x.id)), "unverified");
+  assert.equal(kind(await x.send()), "invalid");
+  assert.deepEqual(x.left(), []);
+  const own = val(await createMystical({ link: x.pins.link, pairing: x.world.pairing }).desktop(IDS.studio).createChat({ project: "/shop" }) as ProjectResult<{ id: string }>);
+  assert.equal(kind(await x.send(own.id)), "ok");
+  await x.pins.forget(IDS.studio);
+  assert.equal(kind(await x.send(own.id, "draft-0002")), "invalid", "its pin lost, nobody can say");
+  assert.deepEqual(x.left(), ["sessions", "run"]);
+});
+
+test("P28 an answer lost while checking: not sent, asked once, and never uncertain", async () => {
+  for (const part of ["/sessions/", "git/worktrees"]) for (const how of ["reply", "request"] as const) {
+    const x = await inTree(), before = x.world.traffic.length;
+    x.world.lose(how, (r) => r.path.includes(part));
+    const got = await x.send();
+    assert.ok(!got.ok && got.problem.kind === "unreachable", `${part} ${how}: ${kind(got)}`);
+    assert.deepEqual(x.left(), []);
+    assert.ok(x.world.traffic.slice(before).filter((r) => r.path.includes(part)).length <= 1, "no second try");
+    assert.equal(kind(await x.send()), "ok", "and the person's own next try goes");
+  }
+});
+
+test("P29 the queue starts nothing for a worktree, a lost one, or a chat nobody can place", async () => {
+  const starts = (id: string): [string, Record<string, unknown>][] => [
+    ["enqueue", { session_id: id, project: "/shop", text: "Later" }], ["resume", { session_id: id }], ["retry", { session_id: id, item_id: "q1" }],
+    ["steer", { session_id: id, item_id: "q1" }], ["move", { session_id: IDS.shortChat, item_id: "q1", to: id }], ["something-new", { session_id: id }]];
+  for (const state of ["worktree", "gone", "unknown"]) {
+    const x = await inTree();
+    if (state === "gone") x.there.removeThere("/shop", "wt/checkout");
+    const id = state === "unknown" ? "nobody" : x.id;
+    for (const [op, body] of starts(id)) {
+      const got = await x.post(`queue/${op}`, body), said = got.body as { why: string; error: string };
+      assert.deepEqual([got.status, said.why], [409, { worktree: "folder_queue", gone: "folder_gone", unknown: "folder_unverified" }[state]], `${state} ${op}`);
+      assert.match(said.error, /Nothing was|nothing was/);
+    }
+    assert.deepEqual([x.left(), x.there.ranIn], [[], []], state);
+  }
+});
+
+test("P30 the main checkout's queue works, and what starts nothing always passes", async () => {
+  const x = await inTree(), queue = (op: string, body: Record<string, unknown>) => x.post(`queue/${op}`, body);
+  assert.equal((await queue("enqueue", { session_id: IDS.shortChat, project: "/shop", text: "Later" })).status, 200);
+  for (const [op, more] of [["resume", {}], ["retry", { item_id: "q1" }], ["steer", { item_id: "q1" }], ["move", { item_id: "q1", to: IDS.shortChat }]] as const) await queue(op, { session_id: op === "move" ? x.id : IDS.shortChat, ...more });
+  assert.deepEqual(x.left(), ["enqueue", "resume", "retry", "steer", "move"].map((o) => `queue/${o}`), "a move is judged by where it goes");
+  x.there.removeThere("/shop", "wt/checkout");
+  const quiet = ["remove", "rewrite", "bump", "reorder", "pause", "cancel", "clear-done"], before = x.left().length;
+  for (const op of quiet) { await queue(op, { session_id: x.id, item_id: "q1" }); assert.equal(queueStartsIn(op, { session_id: x.id }), null); }
+  await queue("steer", { session_id: x.id, text: "into the turn that runs" });
+  assert.equal(x.left().length, before + quiet.length + 1);
+  assert.equal((await x.pins.link.request({ nodeId: IDS.studio, method: "GET", path: `/node/api/queue?session=${x.id}` })).status, 200);
+  assert.deepEqual([queueStartsIn("move", { session_id: "a", to: "b" }), queueStartsIn("enqueue", { session_id: "a" }), queueStartsIn("steer", { session_id: "a", text: "x" })], ["b", "a", null]);
+  // Somebody there puts the main checkout's chat elsewhere: the queue is asked about each time.
+  x.there.moveChat(IDS.shortChat, `${TREES}/fix-rounding`);
+  assert.equal((await queue("enqueue", { session_id: IDS.shortChat, project: "/shop", text: "Later" })).status, 409);
+});
+
+test("P31 what already waits is not protected: Stop passes, and the next one starts by itself", async () => {
+  const clock = manualClock(), x = await inTree(undefined, clock), first = await x.send();
+  assert.ok(first.ok && first.value.state === "started");
+  x.desk.queueThere(x.id, "Queued earlier");
+  x.there.removeThere("/shop", "wt/checkout");
+  const app = createMystical({ link: x.pins.link, pairing: x.world.pairing }).desktop(IDS.studio);
+  assert.equal(kind(await app.stop(first.value.jobId) as ProjectResult<unknown>), "ok", "Stop is never held back");
+  clock.step(60_000);
+  await app.chats();
+  assert.deepEqual(x.there.ranIn.map((r) => r.folder), [`${TREES}/wt-checkout`, MAIN], "the desktop's own doing, in the main checkout");
+  assert.equal(x.left().filter((p) => p === "run" || p.startsWith("queue/")).length, 1, "and the phone sent nothing for it");
+});
+
+test("P32 the wrapped link keeps the rest of the link, and the rest of the prompt", async () => {
+  const seen: LinkRequest[] = [];
+  class Native {
+    #n = 7;
+    async request(r: LinkRequest) { seen.push(r); return { status: 200, body: r.path.includes("sessions/") ? { session: { id: "c", project: "/shop", cwd: `${TREES}/x` } } : r.path.endsWith("/projects") ? { base: "/home/you/work", projects: ["/shop"] }
+      : { worktrees: [{ path: `${TREES}/x`, branch: "x", head: "1", detached: false, is_main: false, rel: "/x" }] } }; }
+    async bytes() { return { status: 200, type: "image/png", base64: String(this.#n) }; }
+    later() { return this.#n; }
+  }
+  const raw = Object.freeze(new Native()), link = pinWorktrees(raw as unknown as NodeLink).link as unknown as Native;
+  assert.equal((await link.bytes()).base64, "7");
+  assert.equal(link.later(), 7);
+  assert.ok("bytes" in link);
+  assert.ok(!("bytes" in pinWorktrees({ request: (r) => raw.request(r) }).link), "and none where native has none");
+  const body = Object.freeze({ session_id: "c", project: "/shop", prompt: "hi", pick_once: true, key: "draft-0001", force: true, images: ["x"] });
+  await link.request({ nodeId: "n", method: "POST", path: "/node/api/run", body });
+  assert.deepEqual(seen.at(-1)!.body, { ...body, cwd: `${TREES}/x` });
+  assert.equal(seen.filter((r) => r.method === "POST").length, 1);
+});
+
+test("P33 why: where the real desktop ran them", () => {
+  const main = ["the main checkout"], own = ["its own folder"];
+  assert.deepEqual(ran, {
+    "a prompt that names its folder": own,
+    "a prompt that names its folder, removed during the relevance check": main,      // the gap that stays
+    "a prompt that names its folder, gone before": [],
+    "a prompt that names its old folder, the chat moved to the main one": main,
+    "a prompt that names its folder, on another branch now": own,
+    "a prompt that names its folder, a plain folder now": own,
+    "queue/enqueue, the folder gone": main, "queue/retry, the folder gone": main,
+    "queue/resume, queued while the folder was there": main,
+    "a restart, queued while the folder was there": main,
+    "queue/move to a chat whose folder is gone": main, "queue/enqueue in the main checkout": main,
+  });
 });
 
 test("P19 Start keeps to what was picked, and says so when two picks disagree", async () => {

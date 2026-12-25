@@ -1,12 +1,13 @@
 /* The Project tab beside a chat: which project this is, on which desktop, the exact folder this
    chat works in, and the project's worktrees.
 
-   A removal is forced at the desktop, so it goes through a review (shared/projects/client.ts):
-   what isn't certainly clean stays, and what would go is named in full before the yes. */
-import { useState } from "react";
+   A desktop can only remove a worktree by force so far, so nothing is removed from here: the
+   review still says what holds it, and then where to do it. The yes is for a client with a
+   SafeRemove (shared/projects/client.ts), which only the mock has. */
+import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { projectRights, sayProjectProblem, type Checkout, type ProjectProblem, type ProjectsClient, type RemovalReview } from "../../../shared/projects/index.ts";
+import { projectRights, sayProjectProblem, type Checkout, type ProjectProblem, type Pins, type ProjectsClient, type RemovalReview, type Target } from "../../../shared/projects/index.ts";
 import type { Level } from "../../../shared/node/index.ts";
 import { Button, Icon, Label, ProjectTile, Tap, Txt, useLook, type Machine, type Project } from "../sidebar";
 import { Confirm, Note, Path, Trouble, useAct, useRead } from "./parts";
@@ -19,6 +20,8 @@ export interface ProjectDetailProps {
   workspace?: string;
   /** The folder of the chat this opened from, as the desktop said it (`cwd`). Null: not known. */
   folder: string | null;
+  /** The chat and the app's pins, to say why its prompts are held back and to go on where it stands now. */
+  chat?: string; pins?: Pins;
   /** Opens New chat with this checkout picked (`places.pick`). */
   onNewChat: (checkout: Checkout) => void;
 }
@@ -27,7 +30,24 @@ export function ProjectDetail(p: ProjectDetailProps) {
   return <Detail key={`${p.machine.id}|${p.project.id}`} {...p} />;
 }
 
-function Detail({ client, level, machine, project, workspace, folder, onNewChat }: ProjectDetailProps) {
+/** Nothing while prompts may go. Else why not, and the way on when the chat only stands somewhere else. */
+function Held({ pins, machine, chat }: { pins: Pins; machine: string; chat: string }) {
+  const [at, setAt] = useState<Target | null>(null), { busy, run } = useAct();
+  useEffect(() => { let on = true; void pins.mayRun(machine, chat).then((t) => { if (on) setAt(t); }); return () => { on = false; }; }, [pins, machine, chat]);
+  if (!at || at.ok) return null;
+  const now = at.now;
+  return (
+    <View style={{ gap: 8, paddingTop: 8 }}>
+      <Note say tone="care">{at.message}</Note>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {now && <Button label={busy ? "Checking…" : `Go on there${now.branch ? `, on ${now.branch}` : ""}`} disabled={busy} onPress={() => run(() => pins.accept(machine, chat, now), setAt)} />}
+        <Button label="Look again" disabled={busy} onPress={() => run(() => pins.mayRun(machine, chat), setAt)} />
+      </View>
+    </View>
+  );
+}
+
+function Detail({ client, level, machine, project, workspace, folder, chat, pins, onNewChat }: ProjectDetailProps) {
   const { c, theme } = useLook(), inset = useSafeAreaInsets(), desktop = machine.name;
   const can = projectRights(level).worktrees && client.nodeId === machine.id;
   const about = useRead(project.id, () => client.projects()), trees = useRead(can ? project.id : null, () => client.checkouts(project.id));
@@ -69,6 +89,8 @@ function Detail({ client, level, machine, project, workspace, folder, onNewChat 
         </View>
       )}
 
+      {chat && pins && <Held key={chat} pins={pins} machine={machine.id} chat={chat} />}
+
       <Label>Worktrees</Label>
       {!can && <Note>{`This phone's access on ${desktop} is "${level}". Seeing and making worktrees needs "work". You can change that on ${desktop}.`}</Note>}
       {trees.problem && <Trouble problem={trees.problem} desktop={desktop} onRetry={() => void trees.reload()} />}
@@ -99,7 +121,14 @@ function Detail({ client, level, machine, project, workspace, folder, onNewChat 
                       </View>
                     )}
                     {said && <Note say tone={said.bad ? "bad" : "quiet"}>{said.text}</Note>}
-                    {review && (
+                    {review && !client.canRemove && (
+                      <View accessibilityLiveRegion="polite" style={{ gap: 6 }}>
+                        <Note tone="care">{`It can't be removed from this phone. ${desktop} only removes a worktree by force, and a file saved there at the last moment would be lost.`}</Note>
+                        <Note>{`It looked clean just now. Remove ${review.checkout.path} on ${desktop} itself.${review.chats.length ? ` ${review.chats.length === 1 ? "1 chat works" : `${review.chats.length} chats work`} there and would lose its folder.` : ""}`}</Note>
+                        <View style={{ alignItems: "flex-start" }}><Button label="Close" onPress={shut} /></View>
+                      </View>
+                    )}
+                    {review && client.canRemove && (
                       <Confirm title={`Remove ${nameOf(review.checkout)} from ${desktop}?`} yes="Remove worktree" no="Keep it" busy={busy} onNo={shut} onYes={() => remove(review)}>
                         <Note>{`This deletes the folder ${review.checkout.path}, with files git ignores there, such as .env. Nothing in it waits to be committed. The branch ${review.checkout.branch} stays.`}</Note>
                         {review.chats.length > 0 && <Note tone="care">{`${review.chats.length === 1 ? "1 chat works" : `${review.chats.length} chats work`} there and would lose its folder: ${review.chats.slice(0, 5).map((s) => s.title || "Untitled").join(", ")}${review.chats.length > 5 ? " and more" : ""}.`}</Note>}

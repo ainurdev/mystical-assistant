@@ -53,5 +53,41 @@
 {"name": "opening on another below admin", "level": "work", "method": "POST", "path": "/node/api/workspaces/prefs", "sent": {"last": "default"}, "status": 403, "body": {"error": "this device's access (work) doesn't include that"}},
 {"name": "the workspaces, two of them", "level": "admin", "method": "GET", "path": "/node/api/workspaces", "status": 200, "body": {"workspaces": [{"id": "default", "name": "Default", "image": null}, {"id": "w-sample01", "name": "Client work", "image": null}], "assign": {}, "folders": [], "snoozed": [], "declined": false, "last": "w-sample01", "display": "menu", "projects": {"/shop": "default", "/.mystical-chats/reading": "default", "/garden": "default", "/labs/drafts": "default"}}},
 {"name": "a route nobody has", "level": "work", "method": "GET", "path": "/node/api/git/no-such-route", "status": 404, "body": {"error": "not found"}}
-]
+],
+"ran": {
+ "a prompt that names its folder": [
+  "its own folder"
+ ],
+ "a prompt that names its folder, removed during the relevance check": [
+  "the main checkout"
+ ],
+ "a prompt that names its folder, gone before": [],
+ "a prompt that names its old folder, the chat moved to the main one": [
+  "the main checkout"
+ ],
+ "a prompt that names its folder, on another branch now": [
+  "its own folder"
+ ],
+ "a prompt that names its folder, a plain folder now": [
+  "its own folder"
+ ],
+ "queue/enqueue, the folder gone": [
+  "the main checkout"
+ ],
+ "queue/retry, the folder gone": [
+  "the main checkout"
+ ],
+ "queue/resume, queued while the folder was there": [
+  "the main checkout"
+ ],
+ "a restart, queued while the folder was there": [
+  "the main checkout"
+ ],
+ "queue/move to a chat whose folder is gone": [
+  "the main checkout"
+ ],
+ "queue/enqueue in the main checkout": [
+  "the main checkout"
+ ]
+}
 }

@@ -38,8 +38,6 @@ export interface BranchesWire { branches: string[]; current: string; default: st
 export interface StateWire { is_repo: boolean; branch: string; dirty: number; files: { path: string; status: string }[] }
 /** POST git/worktree. `ok` with the path of a checkout that was there before, when one has that branch: the main one too. */
 export interface WorktreeMadeWire { ok: boolean; output: string; path?: string; rel?: string; branch?: string }
-/** POST git/worktree/remove. Always forced there: uncommitted work goes without a word. */
-export interface WorktreeGoneWire { ok: boolean; output: string; kept?: string }
 /** A row of GET sessions and the answer of POST sessions, with where the chat works. */
 export type PlacedChat = Chat & { cwd?: string | null; work_cwd?: string | null };
 
@@ -58,6 +56,10 @@ export interface WorkspacesWire {
   projects?: Record<string, string>;
 }
 
+/** A project's own folder. The key of one outside the projects folder climbs out of it: "/../dotfiles". */
+export const pathOf = (base: string, key: string): string =>
+  key.split("/").reduce((at, s) => (s === ".." ? at.slice(0, at.lastIndexOf("/")) : s ? `${at}/${s}` : at), base);
+
 /** The routes in here and the lowest level each needs: node_peer.py ALLOW, checked by contract/projects. */
 export const PROJECT_ROUTES: readonly { method: "GET" | "POST"; path: string; level: Level }[] = [
   { method: "GET", path: "projects", level: "run" },
@@ -67,7 +69,6 @@ export const PROJECT_ROUTES: readonly { method: "GET" | "POST"; path: string; le
   { method: "GET", path: "git/branches", level: "work" },
   { method: "GET", path: "git", level: "work" },
   { method: "POST", path: "git/worktree", level: "work" },
-  { method: "POST", path: "git/worktree/remove", level: "work" },
   { method: "POST", path: "projects/create", level: "work" },
   { method: "GET", path: "workspaces", level: "admin" },
   { method: "POST", path: "workspaces", level: "admin" },

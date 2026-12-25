@@ -22,7 +22,7 @@ const client = createProjectsClient(pins.link, nodeId);     // one for each desk
 // unpaired: await pins.forget(nodeId); places.clear(nodeId);
 ```
 
-`pinWorktrees` is not optional. A prompt to a chat whose worktree was removed runs **in the main checkout** at 89bc66d1, unless the request names its folder. The wrapper learns the folder from every chat row that passes and adds `cwd` to `run`, so the desktop answers 410 instead.
+`pinWorktrees` is not optional: see "What the pins protect". `createProjectsClient` takes a third argument, `{ random, safeRemove }`. Leave `safeRemove` out in the app: no desktop has one yet.
 
 ### Slots of the sidebar
 
@@ -32,7 +32,7 @@ projects: sidebarProjects(list, workspaces)                    // workspaces nul
 
 detail: (tab, at) => tab === "project" && at.machine && at.project
   ? <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={name}
-      folder={row?.cwd ?? null}
+      folder={row?.cwd ?? null} chat={at.id} pins={pins}
       onNewChat={(c) => { places.pick(c); nav.openSheet({ k: "new", machine: at.machine.id, project: at.project.id }); }} /> : null
 runOptions: (m, p) => m && p ? <WorktreeChoice client={client} level={level} desktop={m.name} project={p} places={places} /> : null
 machine: (m) => <DesktopPanel client={client} level={level} desktop={m.name}
@@ -72,13 +72,80 @@ const got = await sessions.start({ nodeId: r.machine, project: r.project, text: 
 | The worktree was made, the chat wasn't | The worktree becomes the pick, so Start again makes no second one |
 | No answer about the worktree | Refused, with "Look at the list". The next Start skips a branch name that is there |
 
+## What the pins protect
+
+Two things are called run. The **level** `run` is the least a paired phone can have. The **endpoint** `POST /node/api/run` sends a prompt, at every level. `Pins.mayRun` is about the endpoint.
+
+What 89bc66d1 does, and `answers.json` under `ran` shows (P33):
+
+- A turn runs in the folder stored with its chat. When that is gone, in the project's own, without a word: `bridge/runner.py:4402-4431`, `_finalize_run_context`.
+- `run` answers 410 when the `cwd` it is sent isn't there: `bridge/dashboard/server.py:3276-3285`. It isn't compared with the chat's folder, and the turn doesn't use it.
+- A queued prompt names no folder. `bridge/queue_manager.py:702`, `_default_run_fn`, starts it by the first rule.
+
+So before a prompt to a worktree leaves, the link reads `sessions/<id>?tail=1` and `git/worktrees`, compares, and sends the folder along.
+
+| The chat's worktree | A prompt |
+|---|---|
+| Is as it was | Goes, with its folder |
+| Is gone, or a plain folder stands there now | Stays: `gone` |
+| Is on another branch, or on none | Stays: `branch`, with `now` |
+| Isn't the chat's any more, somebody moved the chat | Stays: `moved`, with `now` |
+| Is where no device may work | Stays: `outside` |
+| Can't be read, or the chat runs on a third machine | Stays: `unverified` |
+| The read got no answer | Stays: the link throws `not_sent`, which the client calls `unreachable` |
+
+A refusal is a 410 that never left the phone, so `session.send` keeps the draft. Nothing is repeated. `pins.accept(node, chat, now)` is a person's "go on there", and checks again. `ProjectDetail` offers it when it gets `chat` and `pins`.
+
+| The pin is lost | Then |
+|---|---|
+| Restart, with storage | It is still there |
+| Restart without it, a storage error, unreadable storage | Looked up at the next prompt. What the desktop says then is taken as right, so a move or a new branch **from before that** isn't noticed. A folder that is gone is |
+| Forgotten and paired again | The same |
+| The phone has level `run` | It may not read chats or worktrees. A chat known to be in the main checkout goes on. Any other stays `unverified`: raise its access, or start a new chat |
+
+**Not covered:**
+
+- **The gap that stays.** The desktop's 410 check comes before its relevance check (`relevance.gate`, up to 25 seconds, for a prompt of 280 characters or more in a chat with turns, where the owner switched it on). The folder is looked at again only after that. Removed in between, **the prompt runs in the main checkout**. Without that check the gap is the moment between the last read and the start. Moving the chat to the main checkout in that time isn't caught by the desktop at all. Only P5 closes this.
+- The same path made again on the same branch looks like the same worktree.
+- A chat known to be in the main checkout isn't read before each prompt. Moved to a worktree at the desktop, that shows with the next list.
+- Prompts sent at the desktop, by Telegram or by a Butler, and Butler routes that start turns. They don't pass here.
+
+### The queue
+
+`queueStartsIn(op, body)` names the chat whose folder a call can start a prompt in, or null. The link asks `mayQueue` for it, each time, and answers 409 with `why: "folder_…"` unless that chat works in the main checkout.
+
+| Call | In the main checkout | A worktree, a lost or unknown one |
+|---|---|---|
+| `enqueue`, `resume`, `retry`, `steer` with an item | goes | refused, unsent |
+| `move` | judged by the chat it goes **to** | refused, unsent |
+| A name nobody knows yet | goes | refused, unsent |
+| `remove`, `rewrite`, `bump`, `reorder`, `pause`, `cancel`, `clear-done`, `steer` with words only, reading | goes | goes |
+| `run/<id>/steer`, `/respond`, `/interrupt` | goes | goes: that turn keeps its folder |
+
+`mayQueue` covers the folder only. The mode a moved prompt runs in is the destination chat's, and is for the queue's screen to show.
+
+**What already waits isn't protected.** The desktop took it, and starts it itself: when a turn ends, after `cancel` or Stop, after a restart (`queue_manager.py:364`, `kick`), with no call from the phone. With the worktree gone it runs in the main checkout. The same holds for a prompt queued in the main checkout's chat that somebody moves later. Stop always works. Beside it, in a chat with waiting prompts, say: "The next waiting prompt starts by itself after this." To prevent that, pause the queue or remove the prompts first; both pass. A resume for a worktree chat is refused here, so it has to be done at the desktop, and the screen should say so before pausing.
+
+For #69: hide what `mayQueue` refuses, and offer to send when the turn has ended. `controls` gives `{ kind: "queue", why: "folder_queue", message }`. Turn that into a plain refusal that keeps the words, not into "unsure".
+
+### Order of putting it together
+
+1. #68 at `73070bfb`, then these three folders.
+2. Native's link, `bytes` and all, into `pinWorktrees`, before any client is made. Nothing keeps the bare link.
+3. `make` in `StartInput`, then `placeStart`.
+4. Map `why: "folder_…"` in #66's queue adapter.
+5. Only then the queue's screen of #69.
+
+`pick_once` and every other field of a prompt pass untouched. After a refusal here a send that named a profile still says `refetchChat`; the profile didn't change, and reading it again does no harm.
+
 ## What each level gets
 
 | | run | work | admin |
 |---|---|---|---|
 | See projects, look through folders | yes | yes | yes |
 | Chat in the main checkout | yes | yes | yes |
-| Worktrees: list, make, remove; a chat in one | no | yes | yes |
+| Worktrees: list, make; a chat in one | no | yes | yes |
+| Remove a worktree | no | no | no |
 | New project | no | yes | yes |
 | Workspaces: list, make, choose where the desktop opens | no | no | yes |
 
@@ -88,7 +155,7 @@ At `run` the desktop would take a chat with a known `cwd`, but it won't list the
 
 - A record of one desktop or project is refused by the client of another, unsent.
 - Each write leaves once for one tap. `uncertain` means it may have been done: read the list again. Nothing changes networks.
-- A worktree is removed only when it is on a branch, its state was read for certain, nothing in it is uncommitted, and nothing changed since the review. The branch always stays. Ignored files such as `.env` go with the folder; the screen says so.
+- **No worktree is removed from the phone.** The desktop always uses `--force`: `worktree_remove` has a switch for it (`bridge/git.py:1821`), and the route (`server.py:3030`) neither takes nor passes it, and a file saved after the last read would be lost (P23). The client refuses with `kept`, `forced`, and the link refuses the route for anyone. The review still works and says what holds a worktree.
 - The workspace the phone shows is `SidebarPrefs`. `openDesktopOn` and `createWorkspace` change the desktop, and ask first.
 
 ## What the desktop can't do yet
@@ -97,11 +164,11 @@ None of this is built, and no code here pretends it is.
 
 | | Missing | Until then |
 |---|---|---|
-| P1 | `git/worktree/remove` without force, with the head and state it was seen in | Two reads before a forced removal. A file saved in between is lost |
+| P1 | One removal that checks and removes in a single step: takes `path`, `branch` and `head` as reviewed, refuses when any differs, a file isn't committed or a turn works there, and runs `git worktree remove` **without** `--force` | Not offered. Pass it as `safeRemove` once it is real; the screens are ready |
 | P2 | The state of a checkout by its path, also on no branch | One on no branch can't be removed from the phone |
 | P3 | `git/worktree` that refuses a branch that is open, with a key for a repeated request | The list is read first, and an old path in the answer is refused |
 | P4 | Adding one workspace, and moving one project, without sending the whole set | Compared right before saving. Two changes in the same instant can still overwrite one another. Moving and renaming aren't offered |
-| P5 | A folder on `queue/enqueue`, and a desktop that never falls back to the main checkout | **A queued prompt isn't guarded by the pins.** Don't offer the queue for a chat whose folder is gone |
+| P5 | The folder and branch on `run` and on every queued prompt, checked where the turn starts (`_finalize_run_context`), and a refusal there in place of the main checkout | The pins, with the gap above. No queue for a worktree |
 | P6 | Workspaces to read below `admin` | Everything lists in Default |
 | P7 | A clone that reports back after two minutes | It ends as `uncertain`, and the project turns up in the list |
 | P8 | Removing or hiding a project | Not offered |
@@ -116,4 +183,4 @@ createMystical(world);
 projects.get(IDS.studio)!.tree("/shop", "wt/checkout").files.push("x.ts");   // somebody edits there
 ```
 
-It stands in front of each desktop's `handle`, so `world.lose`, `world.down` and `setLevel` work on these routes too. Studio and Laptop both have `/shop` with `wt/checkout`. `ranIn` lists the folder each turn ran in.
+It stands in front of each desktop's `handle`, so `world.lose`, `world.down` and `setLevel` work on these routes too. Studio and Laptop both have `/shop` with `wt/checkout`. `ranIn` lists the folder each turn ran in, `atRemoval` runs at the moment of a removal, `moveChat` puts a chat elsewhere. `mockSafeRemove(link, id)` is P1 as proposed, for the checks and a demo. It answers on no real desktop.

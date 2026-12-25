@@ -10,17 +10,16 @@
  *  - asked for a worktree on a branch that is open, it answers with that checkout, also when
  *    it is the main one. So the list is read first, and an answer that names an old path is
  *    "stale" and not a new worktree;
- *  - removing is always forced there. So `removeWorktree` takes only a review, reads the same
- *    things again right before it asks, and anything that isn't certainly clean stays;
+ *  - removing is always forced there (git.py worktree_remove), and no read from here can stand
+ *    in front of a file saved a moment later. So this app never sends that request: see SafeRemove;
  *  - the state of a branch with no worktree is the main checkout's, and a state git couldn't
  *    read looks clean. So a state counts only when it names the branch that was asked for.
  *
  * Every write leaves once, for one confirmed tap. "uncertain" means it may have been done:
- * read the list and let the person decide. The gap between the last read and the forced
- * removal can't be closed from here; contract/projects/README.md says what would close it.
+ * read the list and let the person decide.
  */
 import { problemOf, type ErrorBody, type Method, type NodeLink, type Problem, type RefusalWhy } from "../node/index.ts";
-import type { BranchesWire, CreatedWire, Notice, PlacedChat, ProjectsWire, StateWire, WorkspacesWire, WorktreeGoneWire, WorktreeMadeWire, WorktreesWire } from "./wire.ts";
+import { pathOf, type BranchesWire, type CreatedWire, type Notice, type PlacedChat, type ProjectsWire, type StateWire, type WorkspacesWire, type WorktreeMadeWire, type WorktreesWire } from "./wire.ts";
 
 // ── What a screen gets ───────────────────────────────────────────────────────
 
@@ -30,7 +29,8 @@ export type KeptWhy =
   | "detached"  // on no branch: its state can't be asked for, and its commits may be on no branch
   | "changed"   // files that aren't committed
   | "unknown"   // its state, or who works there, couldn't be read for certain
-  | "outside";  // that desktop lets no device work there
+  | "outside"   // that desktop lets no device work there
+  | "forced";   // that desktop can only remove by force
 export type ProjectProblem =
   | Problem
   /** That desktop doesn't have this. Trying again won't help. */
@@ -88,6 +88,14 @@ export interface Checkouts {
 }
 /** A worktree that could go when it was read, and the chats that work in it. */
 export interface RemovalReview { checkout: Checkout; chats: { id: string; title: string | null }[] }
+/**
+ * One removal that looks and removes in a single step at the desktop: refused there when the
+ * branch, the head or the files aren't as reviewed any more, and never forced. No desktop has
+ * one at 89bc66d1, so the app passes none and nothing can be removed from it.
+ * contract/projects/README.md, P1, says what it has to do. Checks pass the mock's.
+ */
+export type SafeRemove = (review: RemovalReview) => Promise<ProjectResult<{ kept: string | null }>>;
+export interface ProjectsOptions { random?(): number; safeRemove?: SafeRemove }
 
 export interface WorkspaceInfo { nodeId: string; id: string; name: string }
 export interface Workspaces {
@@ -122,7 +130,9 @@ export interface ProjectsClient {
   createWorktree(req: { project: string; branch: string } & ({ create: true; from: string } | { create: false })): Promise<ProjectResult<{ checkout: Checkout; said: string }>>;
   /** Needs work. Only reads. */
   reviewRemoval(checkout: Checkout): Promise<ProjectResult<RemovalReview>>;
-  /** Needs work, and a person who saw the path and the chats of this review. The branch stays. `kept`: where its scratch went. */
+  /** False on every desktop so far: `removeWorktree` then refuses, unsent. */
+  readonly canRemove: boolean;
+  /** Needs a SafeRemove, and a person who saw the path and the chats of this review. The branch stays. `kept`: where its scratch went. */
   removeWorktree(review: RemovalReview, sure: { confirmed: true }): Promise<ProjectResult<{ kept: string | null }>>;
   /** Needs work. `agreed`: the notices of an earlier answer, all of them shown. A clone can outlast the wait: then "uncertain". */
   createProject(req: NewProject, agreed?: readonly Notice[]): Promise<ProjectResult<Created>>;
@@ -189,7 +199,7 @@ function refusal(status: number, body: unknown, write: boolean): ProjectProblem 
   return { kind: write ? "uncertain" : "desktop", message };
 }
 
-export function createProjectsClient(link: NodeLink, nodeId: string, random: () => number = Math.random): ProjectsClient {
+export function createProjectsClient(link: NodeLink, nodeId: string, { random = Math.random, safeRemove }: ProjectsOptions = {}): ProjectsClient {
   async function ask<T>(method: Method, sub: string, query: Record<string, string>, check: (b: Record<string, unknown>) => boolean, body?: unknown): Promise<ProjectResult<T>> {
     const write = method === "POST";
     let path = `/node/api/${sub}`, got;
@@ -262,15 +272,14 @@ export function createProjectsClient(link: NodeLink, nodeId: string, random: () 
   }
 
   return {
-    nodeId, checkouts, reviewRemoval,
+    nodeId, checkouts, reviewRemoval, canRemove: !!safeRemove,
     async projects() {
       const got = await readProjects();
       if (!got.ok) return got;
       const p = got.value, talk = p.chats ? `${p.chats}/` : null;
       return { ok: true, value: { nodeId, base: p.base, projects: p.projects.map((key) => {
         const outside = key.startsWith("/.."), color = p.marks?.[key]?.color, remote = p.remotes?.[key];
-        // An outside folder's key climbs out of the projects folder: "/../dotfiles".
-        const path = key.split("/").reduce((at, s) => (s === ".." ? at.slice(0, at.lastIndexOf("/")) : s ? `${at}/${s}` : at), p.base);
+        const path = pathOf(p.base, key);
         return { nodeId, key, name: p.names?.[key] || lastOf(key), kind: outside ? "outside" as const : talk && key.startsWith(talk) ? "chat" as const : "repo" as const, path,
           ...(remote ? { remote } : {}), ...(color && /^#[0-9a-f]{6}$/i.test(color) ? { color } : {}), hidden: !!p.hidden?.includes(key) };
       }) } };
@@ -312,17 +321,14 @@ export function createProjectsClient(link: NodeLink, nodeId: string, random: () 
     },
     async removeWorktree(review, sure) {
       if (sure?.confirmed !== true) return bad("removing a worktree needs a person's yes");
+      if (!safeRemove) return kept("forced", "That desktop can only remove a worktree by force, and a file saved there at the last moment would be lost. Remove it on that desktop.");
       const now = await reviewRemoval(review.checkout);
       if (!now.ok) return now;
       const ids = (r: RemovalReview) => r.chats.map((c) => c.id).sort().join();
       if (now.value.checkout.head !== review.checkout.head || ids(now.value) !== ids(review)) {
         return no({ kind: "stale", message: "Something changed in that worktree since you looked. It stays. Look again first." });
       }
-      const { project, path } = now.value.checkout;
-      // `archive` moves its git-ignored scratch to the project first. `delete_branch` is never sent.
-      const got = await ask<WorktreeGoneWire>("POST", "git/worktree/remove", {}, (b) => typeof b.ok === "boolean", { project, path, archive: true });
-      if (!got.ok) return got;
-      return got.value.ok ? { ok: true, value: { kept: got.value.kept || null } } : no({ kind: "declined", message: gitSaid(got.value.output ?? "") });
+      return safeRemove(now.value);
     },
     async createProject(req, agreed) {
       const need = req.kind === "folder" ? req.path : req.kind === "clone" ? req.url : req.name;
