@@ -25,6 +25,10 @@ import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferen
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
+import { addComputers } from "../../../contract/computerStatus/mock.ts";
+import { addLoads, NO_PSUTIL, SAMPLE } from "../../../contract/desktopLoad/mock.ts";
+import { LOUD } from "../../../contract/devServers/mock.ts";
+import { addTerminals } from "../../../contract/terminals/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
@@ -47,6 +51,9 @@ const studioSpec = specs.find((d) => d.id === IDS.studio)!, careful = studioSpec
 studioSpec.profiles = [...studioSpec.profiles!, { ...careful, id: "p_second", name: "Careful, second login", account: "2" }];
 Object.assign(studioSpec.chats.find((c) => c.chat.id === IDS.shortChat)!.chat, { profile_id: "p_careful", permission_mode: null });
 studioSpec.chats.push(...namedChats(Date.now() / 1000));
+/** Its agent ran the project with a command that has a made-up password in it. */
+const loud = studioSpec.chats.find((c) => c.chat.id === NAMED.main)!, { turn_id, at } = loud.events[0]!;
+loud.events = [{ type: "tool", id: "loud", name: "mcp__verify__Run", summary: LOUD, turn_id, at, seq: 0 }, { type: "tool_done", id: "loud", stat: "3 lines", turn_id, at, seq: 1 }, ...loud.events.map((e) => ({ ...e, seq: e.seq + 2 }))];
 /** Two chats of teammates at Studio, and an ordinary one on Laptop with the id of one of them. */
 addReceived(studioSpec);
 const laptopSpec = specs.find((d) => d.id === IDS.laptop)!;
@@ -74,12 +81,22 @@ for (const [id, d] of world.desktops) git[id] ??= Object.fromEntries(d.spec.proj
 const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true })), named = new MockNamedFiles(world.desktop(IDS.studio));
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
+/** One is open at Studio already, in a window there. The first of each desktop has the same id. */
+const terms = addTerminals(world), shells = terms.terminals.get(IDS.studio)!;
+shells.openThere({ path: "/home/you/work/shop", project: "/shop", branch: "main" }).wire.attached = 1;
+const computer = addComputers(world).get(IDS.studio)!, load = addLoads(world).get(IDS.studio)!;
+/** What Studio says of its load, one after the other. */
+const LOADS = { "an ordinary load": SAMPLE, "a high load": { ...SAMPLE, cpu: 97, mem_pct: 91 }, "0 for its processor": { ...SAMPLE, cpu: 0 }, "no memory": { ...SAMPLE, mem_total: 0, mem_pct: 0 }, "that it can't measure": NO_PSUTIL, "something unreadable": { available: "?" } };
+let says: keyof typeof LOADS = "an ordinary load";
+/** Studio lets this phone in, and the part with its chats doesn't answer: as while it starts, or after it failed. */
+let down = false;
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
 let waitsIn: string | null = null;
 
 /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
 let slow = false;
 const link: NodeLink = { ...world.link, async request(r) {
+  if (down && r.nodeId === IDS.studio && r.path.startsWith("/node/api/")) return { status: 502, body: { error: "this node's dashboard isn't answering: made up" } };
   if (slow && r.method === "POST" && /session\/profile$|api\/profiles$/.test(r.path)) { slow = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
   return world.link.request(r);
 } };
@@ -117,6 +134,7 @@ function Tools() {
   const flip = <T,>(set: Set<T>, x: T) => act(() => { if (!set.delete(x)) set.add(x); });
   const studio = world.desktop(IDS.studio), attic = world.desktop(IDS.attic), level = studio.device?.level ?? null;
   const sends = world.traffic.filter((r) => r.method === "POST" && !onlyReads(r)).map((r) => `${world.desktop(r.nodeId).spec.name} ${r.path.replace("/node/api/", "").replace(/[0-9a-f]{32}/, "…")}`);
+  const count = (path: RegExp) => world.traffic.filter((r) => path.test(r.path.split("?")[0]!)).length;
   const lose = (label: string, path: RegExp | "pair") => (
     <PickRow label={label} on={armed.has(label)} kind="switch" onPress={act(() => {
       if (armed.delete(label)) return;
@@ -131,6 +149,8 @@ function Tools() {
       <Label>Sample desktops, development only</Label>
       <Group>
         <PickRow first kind="switch" label="Studio doesn't answer" on={world.down.has("lan")} onPress={flip(world.down, "lan")} />
+        <PickRow kind="switch" label="Studio answers, but its chats don't" on={down} onPress={act(() => { down = !down; })} />
+        <PickRow kind="switch" label="In 15 seconds, another machine answers for Studio, for 30 seconds" on={false} onPress={() => { setTimeout(() => world.impostors.add(IDS.studio), 15_000); setTimeout(() => world.impostors.delete(IDS.studio), 45_000); }} />
         <PickRow kind="switch" label="Laptop doesn't answer" on={world.down.has("tailscale")} onPress={flip(world.down, "tailscale")} />
         <PickRow kind="switch" label="Attic server doesn't answer" on={world.down.has("cloudflare")} onPress={flip(world.down, "cloudflare")} />
         <PickRow kind="switch" label="Another machine answers for Laptop" on={world.impostors.has(IDS.laptop)} onPress={flip(world.impostors, IDS.laptop)} />
@@ -172,8 +192,22 @@ function Tools() {
         <PickRow kind="switch" label="In 15 seconds, move 'Files it named, in a worktree' to fix/rounding" on={false} onPress={() => { setTimeout(() => projects.get(IDS.studio)!.moveChat(NAMED.tree, rounding), 15_000); }} />
         <PickRow kind="switch" label="The agent of 'Files it named' went on in wt/checkout" on={named.rows.has(NAMED.main)} onPress={act(() => { if (!named.rows.delete(NAMED.main)) named.rows.set(NAMED.main, { work_cwd: "/home/you/work/.worktrees/shop/wt-checkout" }); })} />
         <PickRow kind="switch" label="In 15 seconds, the turn of 'One file it named' failed after all" on={false} onPress={() => { setTimeout(() => Object.assign(oneNamed, { status: "error", outcome: { code: "restarted" } }), 15_000); }} />
+        {lose("Lose the reply to the next new terminal", /api\/terminals$/)}
+        {lose("Lose the reply to the next end of a terminal", /terminals\/[^/]+\/close$/)}
+        <PickRow kind="switch" label="The next keys drop the terminal's connection, after they arrived" on={false} onPress={() => terms.dropOnKeys("after")} />
+        <PickRow kind="switch" label="In 20 seconds, drop every terminal's connection to Studio" on={false} onPress={() => { setTimeout(() => shells.drop(), 20_000); }} />
+        <PickRow kind="switch" label="The next new terminal starts in another folder" on={shells.strays !== null} onPress={act(() => { shells.strays = shells.strays === null ? "/srv/bridge" : null; })} />
+        <PickRow kind="switch" label="In 20 seconds, move the basket rules to the main checkout" on={false} onPress={() => { setTimeout(() => projects.get(IDS.studio)!.moveChat(IDS.longChat, "/home/you/work/shop"), 20_000); }} />
+        <PickRow kind="switch" label="Mystical.app on Studio is quiet" on={!computer.appOnline} onPress={act(() => { computer.appOnline = !computer.appOnline; })} />
+        <PickRow kind="switch" label="The basket rules drive Studio" on={computer.holder?.chatId === IDS.longChat} onPress={act(() => { if (computer.holder) computer.turnEnds(); else { computer.allow(IDS.longChat, ["Pretend Sheets"]); computer.drive(IDS.longChat, "Split the basket rules"); } })} />
+        <PickRow kind="switch" label="Press Esc at Studio" on={false} onPress={act(() => computer.stopThere())} />
+        <PickRow kind="switch" label="Studio refuses to tell its load" on={load.status === 403} onPress={act(() => { load.status = load.status === 403 ? 200 : 403; })} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
+      </Group>
+      <Label>What Studio says of its load</Label>
+      <Group radio label="What Studio says of its load">
+        {(Object.keys(LOADS) as (keyof typeof LOADS)[]).map((k, i) => <PickRow key={k} first={!i} label={k} on={says === k} onPress={act(() => { says = k; load.body = LOADS[k]; })} />)}
       </Group>
       <Label>What Studio lets this phone do</Label>
       <Group radio label="What Studio lets this phone do">
@@ -181,6 +215,10 @@ function Tools() {
       </Group>
       <Label>Files that were read</Label>
       <Txt size={13} color={c.txm} testID="mock-reads">{`Contents of files asked for: ${world.traffic.filter((r) => r.path.startsWith("/node/api/files/read")).length}`}</Txt>
+      <Label>What this phone asked of loads, computer use and terminals</Label>
+      <Txt size={13} color={c.txm} testID="mock-looks">{`Loads ${count(/\/sysinfo$/)}, computer use ${count(/\/computer$/)}, terminals attached ${terms.opens.length}, dev servers ${count(/api\/(servers?|logs|preview)\b/)}`}</Txt>
+      <Label>Keys that reached Studio's terminals</Label>
+      <Txt size={13} color={c.txm} testID="mock-keys">{[...shells.all.values()].filter((t) => t.keys.length).map((t) => `#${t.wire.id.slice(0, 4)} ${JSON.stringify(t.keys)} at ${t.sizes.map((x) => `${x.cols}x${x.rows}`).join(" ")}`).join("\n") || "None"}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
     </>
@@ -188,4 +226,4 @@ function Tools() {
 }
 
 void profiles;
-export const mock: Parts = { node: { link, pairing: world.pairing }, storage, picker, tools: () => <Tools />, unreleased: { git: PROPOSED } };
+export const mock: Parts = { node: { link, pairing: world.pairing }, streams: terms.streams, storage, picker, tools: () => <Tools />, unreleased: { git: PROPOSED } };

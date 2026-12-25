@@ -1,11 +1,13 @@
 /** The app put together: the sidebar as home, over the data of the paired desktops, with the chat,
  *  pairing and settings in its slots. One connection, one set of chats and one pairing for all. */
-import { addNetworkStateListener } from "expo-network";
+import { addNetworkStateListener, useNetworkState } from "expo-network";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { createBackgroundClient, type BackgroundClient } from "../../../shared/backgroundControls/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
+import { createComputerLooks } from "../../../shared/computerStatus/index.ts";
+import { createDesktopLoads } from "../../../shared/desktopLoad/index.ts";
 import { endsAccess } from "../../../shared/deviceRuns/index.ts";
 import { createEdits, createFilesClient, type FilesClient, type FileTarget } from "../../../shared/files/index.ts";
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
@@ -14,6 +16,9 @@ import { controlRights, createMystical, withholdReceived, type Level } from "../
 import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
+import { createTerminalsClient, type TerminalsClient } from "../../../shared/terminals/index.ts";
+import build from "../../app.json";
+import { AppChecksPage, createAppChecks, phoneNet } from "../appChecks";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createReports, recordDetail, type RenderText } from "../chatReports";
@@ -24,6 +29,7 @@ import { quietLink, ruleless } from "../data/quiet";
 import { createFileReferences } from "../fileReferences";
 import { EventRowView, type EventRowViewProps } from "../eventRows";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
+import { Body } from "../pairing/bits";
 import type { Parts } from "../parts";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { MarkdownText } from "../projectDocs";
@@ -35,17 +41,19 @@ import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
 import { WithNamedFiles } from "./Named";
+import { ComputerTab, DevServerLine, DevServersTab, MachineLoad, TerminalsTab } from "./Panels";
 import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
 import { Settings } from "./Settings";
 import { shield } from "./shield";
+import { shutOut } from "./work";
 
 /** How often the lists are read while the app is in front. */
 const EVERY_MS = 10_000;
 const DOCS_TAB = "docs";
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => ["session", "files", "git", "project", DOCS_TAB].includes(t.key));
+const TABS = DETAIL_TABS.filter((t) => ["session", "files", "terminals", "git", "project", DOCS_TAB, "devServers", "computer"].includes(t.key));
 
 /** A report's text, by the docs' own reader. Nothing in it can be pressed. */
 const drawText: RenderText = (text) => <MarkdownText text={text} />;
@@ -61,10 +69,12 @@ function WithBackground({ client, desktop, chatId, children }: { client: Backgro
   return <BackgroundControls client={client} desktop={desktop} chatId={chatId} project={s?.project ?? null} may={s?.access === "drive"} news={s ? `${s.turn.id}/${s.turn.state}/${s.turn.lingering}` : ""}>{children}</BackgroundControls>;
 }
 
-export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
+export function createApp({ node, streams, storage, picker, tools, unreleased }: Parts) {
   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
   // could leave without its chat's folder being looked at.
-  const placed = withholdReceived(quietLink(node.link, !!unreleased)), pins = pinWorktrees(placed, storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
+  // `checks` listens right on the native link, so a request the app itself refuses isn't news of a desktop.
+  const checks = createAppChecks();
+  const placed = withholdReceived(quietLink(checks.watch(node.link), !!unreleased)), pins = pinWorktrees(placed, storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
   /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
   const whole = createMystical({ link: pins.link, pairing: node.pairing });
   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
@@ -116,6 +126,16 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
       if (now === "run" || (problem && endsAccess(problem) && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
     }
   });
+  /** Exactly one for each desktop, outside every screen: it remembers a terminal nobody heard back about. Its streams end with the tab. */
+  const terminals = new Map<string, TerminalsClient>();
+  const terminalsOn = (id: string): TerminalsClient => {
+    let t = terminals.get(id);
+    if (!t) terminals.set(id, t = createTerminalsClient(link, id, streams));
+    return t;
+  };
+  const computers = createComputerLooks(link), loads = createDesktopLoads(link);
+  // An answer to anything in the app can show that this phone isn't let in there now. The reading goes then, and one still on its way.
+  checks.subscribe(() => { const id = loads.get().nodeId; if (id !== null && shutOut(checks.get()[id]?.link?.value) && (loads.get().last || loads.get().asking)) loads.forget(id); });
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -125,11 +145,14 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   const fresh = (id: string | null) => {
     placed.forget(id);
+    checks.clear(id);
+    computers.forget(id);
+    loads.forget(id);
     copyMove.clear(id);
     reports.forget(id);
     refs.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -141,6 +164,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   /** On another network an old connection may hang for a minute. Every chat starts over, as after the background. */
   async function reconnect(): Promise<void> {
     await sessions.suspend();
+    checks.cut();
     await node.disconnect?.().catch(() => {});
     if (AppState.currentState !== "active") return;
     sessions.resume();
@@ -167,6 +191,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     // One of these pages at a time: iOS shows one modal.
     const [managing, setManaging] = useState<{ nodeId: string; chatId: string } | null>(null), [archived, setArchived] = useState(false), [copying, setCopying] = useState<{ nodeId: string; chatId: string } | null>(null);
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
+    const [checking, setChecking] = useState(false), net = phoneNet(useNetworkState());
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
     const extras = useMemo<ChatExtras>(() => {
@@ -185,6 +210,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
       const run = (state: string | null | undefined) => {
         clearInterval(timer);
         // The provider below has told the chats already: its listener is the older one.
+        if (state === "background") checks.cut();
         if (state === "background") void node.disconnect?.().catch(() => {});
         if (state !== "active") return;
         void desktops.refresh();
@@ -240,6 +266,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 // The chat may be open below, and it isn't read again by itself: Files and Git would go on in its old folder.
                 onChanged={() => { sessions.retry(copying.nodeId); steps.onChanged(); }}
                 onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />}
+              <AppChecksPage checks={checks} machines={data.machines} loading={data.loading} vault={vault} desktop={app.desktop} net={net} version={build.expo.version} open={checking}
+                onClose={() => setChecking(false)} onConnection={(id) => { setChecking(false); connection(id); }} />
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
@@ -270,10 +298,16 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 : tab === "git"
                 ? <GitTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).git} onChat={nav.back}
                     onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "git" }); nav.openDetail("files"); }} />
+                : tab === "terminals"
+                ? <TerminalsTab at={at} desktops={desktops} controls={controls} checks={checks} client={terminalsOn(at.ref.machine)} shield={shield} on={nav.state.detail === "terminals"} />
+                : tab === "devServers"
+                ? <DevServersTab at={at} desktops={desktops} controls={controls} checks={checks} reader={desktops.projects(at.ref.machine)} onOpenChat={nav.openChat} onTerminals={() => nav.openDetail("terminals")} />
+                : tab === "computer"
+                ? <ComputerTab at={at} desktops={desktops} controls={controls} checks={checks} looks={computers} />
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
-                : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} /></Group>}
+                : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} /><DevServerLine at={at} onPress={() => nav.openDetail("devServers")} /></Group>}
                     of={<SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
@@ -281,9 +315,10 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
               },
               machine: (m) => {
                 const link = <DesktopConnection pairing={pairing} nodeId={m.id} name={m.name} shield={shield} onPair={pair} loses={wordsLost(m.id)} />, level = desktops.level(m.id);
+                const load = <MachineLoad checks={checks} loads={loads} machine={m} />;
                 return m.state === "online" && level
-                  ? <DesktopPanel client={desktops.projects(m.id)} level={level} desktop={m.name} onChoose={(p) => newIn(m.id, p.key)} onChanged={() => void desktops.refresh()}><InScroller>{link}</InScroller></DesktopPanel>
-                  : link;
+                  ? <DesktopPanel client={desktops.projects(m.id)} level={level} desktop={m.name} onChoose={(p) => newIn(m.id, p.key)} onChanged={() => void desktops.refresh()}>{load}<InScroller>{link}</InScroller></DesktopPanel>
+                  : <Body><InScroller>{link}</InScroller>{load}</Body>;
               },
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
               settings: () => <Settings look={look} onLook={setLook} tools={tools?.()}
@@ -297,7 +332,11 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                     })}</Group>
                   </>
                 )}
-                desktops={<PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />} />,
+                desktops={<>
+                  <PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />
+                  <View style={{ height: 10 }} />
+                  <Group><LinkRow first label="Check the app" sub="Connections, versions, access and what to do" onPress={() => setChecking(true)} /></Group>
+                </>} />,
             }} />
         </ButlersProvider></SessionsProvider>
       </SafeAreaProvider>

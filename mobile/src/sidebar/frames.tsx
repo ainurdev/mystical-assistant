@@ -20,6 +20,8 @@ export const DETAIL_TABS: DetailTab[] = [
   { key: "docs", icon: "book-open", label: "Docs" },
   { key: "automations", icon: "timer", label: "Automations" },
   { key: "usage", icon: "gauge", label: "Usage" },
+  { key: "devServers", icon: "server", label: "Dev servers" },
+  { key: "computer", icon: "monitor", label: "Computer" },
 ];
 
 /** Desktop first, then project and branch. */

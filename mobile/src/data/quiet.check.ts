@@ -35,7 +35,7 @@ test("no write to a checkout leaves, but a worktree, a drafted message and askin
 test("the app gives nobody the bare connection", () => {
   const app = readFileSync(new URL("../shell/App.tsx", import.meta.url), "utf8");
   assert.equal(app.match(/node\.link/g)!.filter(Boolean).length, 2, "once in a comment, once inside quietLink");
-  assert.match(app, /placed = withholdReceived\(quietLink\(node\.link, !!unreleased\)\), pins = pinWorktrees\(placed, storage\)/);
+  assert.match(app, /placed = withholdReceived\(quietLink\(checks\.watch\(node\.link\), !!unreleased\)\), pins = pinWorktrees\(placed, storage\)/);
   assert.deepEqual(app.match(/\bplaced\b(?!\.rows|\.forget)/g)!.length, 2, "made, and given to the pins: nobody else reads through it");
   const src = new URL("../", import.meta.url);
   for (const f of readdirSync(src, { recursive: true, encoding: "utf8" })) if (/\.tsx?$/.test(f) && !/\.check\.ts$|quiet\.ts$/.test(f)) assert.doesNotMatch(readFileSync(new URL(f, src), "utf8"), /acp\/agents|api\/accounts|api\/state\b|["'`]accounts["'`/?]/, f);
