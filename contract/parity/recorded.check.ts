@@ -15,7 +15,7 @@ function recorded(files: Record<string, unknown>, oneRoute: Record<string, strin
       mkdirSync(join(root, "contract", name), { recursive: true });
       writeFileSync(join(root, "contract", name, "answers.json"), typeof x === "string" ? x : JSON.stringify(x));
     }
-    const py = "import json,sys;sys.path.insert(0,sys.argv[1]);import check;a,y,b,s=check.recorded(sys.argv[2],{'one_route':json.loads(sys.argv[3])});print(json.dumps({'asked':sorted(a),'yes':sorted(y),'bad':sorted(b),'seen':s}))";
+    const py = "import json,sys;sys.path.insert(0,sys.argv[1]);import check;a,y,b,s=check.recorded(sys.argv[2],{'one_route':json.loads(sys.argv[3])},{'figure'});print(json.dumps({'asked':sorted(a),'yes':sorted(y),'bad':sorted(b),'seen':s}))";
     return JSON.parse(execFileSync("python3", ["-B", "-c", py, HERE, root, JSON.stringify(oneRoute)], { encoding: "utf8" }));
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
@@ -48,5 +48,22 @@ test("what can't be read is said, and a good file beside it still counts", () =>
     assert.equal(got.bad.length, 1, JSON.stringify(x));
     assert.match(got.bad[0]!, /^contract\/bad\/answers\.json: /);
     assert.deepEqual(got.yes, ["GET queue"]);
+  }
+});
+
+test("an event that a chat kept was seen, with words for its path; anything else without a status is said", () => {
+  const event = { type: "figure", images: [], seq: 0, turn_id: "t1", at: 1 };
+  const words = { name: "read back", level: "admin", method: "GET", path: "a chat from its end", body: event };
+  assert.deepEqual(recorded({ d: [words, row("queue", 200)] }), { asked: ["GET queue"], yes: ["GET queue"], bad: [], seen: 1 });
+  assert.deepEqual(recorded({ d: [{ ...words, status: 200 }] }).asked, ["GET a chat from its end"]);
+  const { turn_id: _turn, ...loose } = event;
+  const broken = [
+    { ...words, method: "POST" }, { ...words, sent: {} }, { ...words, body: {} }, { ...words, body: "done" }, { ...words, body: loose }, { ...words, body: { ...event, type: "sparkle" } },
+    { ...words, body: { ...event, seq: true } }, { name: "notes", path: "notes about it", body: {} }, { ...words, status: null }, { ...words, path: "queue" }, { ...words, path: "/node/api/queue" },
+  ];
+  for (const x of broken) {
+    const got = recorded({ d: [x] });
+    assert.match(got.bad[0] ?? "", /entry 0 has no status/, JSON.stringify(x));
+    assert.equal(got.seen, 0);
   }
 });

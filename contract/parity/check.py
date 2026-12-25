@@ -181,13 +181,20 @@ def cards(root):
 
 # ---- the phone's side
 
-def recorded(root, book):
+def stored(e, events):
+    """Whether this is an event as a chat keeps it (StoredEvent in shared/node/wire.ts), of a kind the desktop sends."""
+    return (isinstance(e, dict) and isinstance(e.get("type"), str) and e["type"] in events and type(e.get("seq")) is int
+            and bool(e.get("turn_id")) and isinstance(e["turn_id"], str) and type(e.get("at")) in (int, float))
+
+
+def recorded(root, book, events):
     """What contract/ holds for the client, out of routes.json and every answers.json: what the
     desktop answered at all, and what it answered with a yes. A 404 may be a route made up
     to be one, and a 403 comes before the desktop has looked whether there is such a route.
     A file is {"answers": […]} or the list itself. One that asked a single route over and over may leave
     the path out of its rows: parity.json names that route under `one_route`. An entry with a name
-    and a body alone was seen on the desktop, not asked of it. Then: what can't be read, and how many were seen."""
+    and a body alone was seen on the desktop, not asked of it; so was one event that a chat
+    kept, when words such as "a chat from its end" stand for its path and it has no status. Then: what can't be read, and how many were seen."""
     out, yes, bad, one, seen = set(), set(), [], book.get("one_route", {}), 0
     for full in glob.glob(os.path.join(root, "contract", "**", "*.json"), recursive=True):
         base = os.path.basename(full)
@@ -213,8 +220,12 @@ def recorded(root, book):
             if not isinstance(r, dict) or not isinstance(r.get("path"), str):
                 bad.append(f"{rel}: entry {n} names no path. If all of the file asks one route, name it under `one_route` in parity.json")
                 continue
+            words = re.fullmatch(r"[^/?#\s]+( [^/?#\s]+)+", r["path"])
+            if key == "answers" and words and set(r) == {"name", "level", "method", "path", "body"} and r["method"] == "GET" and stored(r["body"], events):
+                seen += 1
+                continue
             if key == "answers" and not isinstance(r.get("status"), int) and r["path"]:
-                bad.append(f"{rel}: entry {n} has no status")
+                bad.append(f"{rel}: entry {n} has no status" + (", and what it holds is no event that a chat kept" if words else ""))
                 continue
             path = r["path"].split("/node/api/")[-1].split("?")[0]
             if not path:
@@ -324,7 +335,7 @@ def problems(root, book):
         bad += [f"{kind[:-1]} {x}: on the desktop, under no capability" for x in sorted(got - named)]
         bad += [f"{kind[:-1]} {x}: under {owner[kind, x]}, and not on the desktop" for x in sorted(named - got - later)]
 
-    held, yes, unread, seen = recorded(root, book)
+    held, yes, unread, seen = recorded(root, book, there["events"])
     bad += unread
     bad += [f"contract/ asks {a}, which the desktop doesn't have" for a in sorted(held) if not any(same(r, a) for r in there["routes"])]
     known = re.search(r"const KNOWN = new Set\(\[(.*?)\]\)", read(root, "shared/node/wire.ts"), re.S)
