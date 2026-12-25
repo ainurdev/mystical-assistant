@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["../../shared/chatManagement", "."],
+  "exclude": ["*.check.ts"]
+}
