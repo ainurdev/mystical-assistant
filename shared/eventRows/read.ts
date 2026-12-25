@@ -234,7 +234,7 @@ export function readEvents(turn: string, events: readonly RunEvent[], o: { live:
   let started = 0, tries: { row: EventRow; n: number; e: Fields } | null = null, driving: EventRow | null = null, before = "", odd: { row: EventRow; n: number } | null = null;
 
   const put = (i: number, d: Draft): EventRow => {
-    const row: EventRow = { key: `${turn}:${i}`, turn, ...d, ...(isSlot(d.kind) ? { event: d.kind === "background" ? bareCommand(events[i]!) : events[i]! } : {}) };
+    const row: EventRow = { key: `${turn}:${i}`, turn, ...d, ...(isSlot(d.kind) || d.kind === "report" || d.kind === "proposal" ? { event: d.kind === "background" ? bareCommand(events[i]!) : events[i]! } : {}) };
     if (row.parts && !row.parts.length) delete row.parts;
     out.set(i, { row });
     return row;

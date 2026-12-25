@@ -15,6 +15,7 @@ import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
+import { addReports } from "../../../contract/chatReports/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
@@ -54,6 +55,7 @@ const places = demoProjects();
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
 const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world);
 addDocs(world);
+addReports(world);
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
 let waitsIn: string | null = null;
 

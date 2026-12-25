@@ -12,6 +12,7 @@ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../s
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+import { createReports, recordDetail, type RenderText } from "../chatReports";
 import { ButlerPanel, BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
 import { createDesktops } from "../data/desktops";
 import { keepIn } from "../data/keep";
@@ -20,10 +21,11 @@ import { EventRowView, type EventRowViewProps } from "../eventRows";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import type { Parts } from "../parts";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
+import { MarkdownText } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
 import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
-import { ButlerLine, ButlerShell, DocsTab, FoundMessage, ProjectTab, WorktreeNote } from "./Chat";
+import { ButlerLine, ButlerShell, DocsTab, FoundMessage, ProjectTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -36,8 +38,11 @@ const DOCS_TAB = "docs";
 /** The right panel's tabs that are built. */
 const TABS = DETAIL_TABS.filter((t) => ["session", "project", DOCS_TAB].includes(t.key));
 
+/** A report's text, by the docs' own reader. Nothing in it can be pressed. */
+const drawText: RenderText = (text) => <MarkdownText text={text} />;
 /** Made once: a new one would draw every row again. The row is #89's own; the button goes under it. */
 const EVENTS: NonNullable<ChatExtras["events"]> = {
+  detail: recordDetail,
   slots: { background: ({ row, event, open, onOpen }) => <><EventRowView row={row} open={open} onOpen={onOpen} /><ManageHere row={row} event={event} /></> } satisfies EventRowViewProps["slots"],
 };
 
@@ -54,7 +59,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
   /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
   const whole = createMystical({ link: pins.link, pairing: node.pairing });
   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
-  const reviews = new Map<string, ProfilesClient>();
+  const reports = createReports({ link }), reviews = new Map<string, ProfilesClient>();
   const controls = createPhoneControls({ app: base, picker, holds, queueTarget: queueTargetFrom(pins), chatThere: (id, chat) => profilesOn(id).chat(chat) });
   /** Its writes go out under a hold (controls.holding), so it is the only one the pages get. */
   const profilesOn = (id: string): ProfilesClient => {
@@ -90,6 +95,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); } }
   });
   const fresh = (id: string | null) => {
+    reports.forget(id);
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
@@ -187,8 +193,10 @@ export function createApp({ node, storage, picker, tools }: Parts) {
               chat: (at) => (
                 <WithBackground key={`${at.ref.machine}/${at.ref.id}`} client={commandsOn(at.ref.machine)} desktop={nameAt(at.ref.machine)} chatId={at.ref.id}>
                   <ButlerLine controls={controls} at={at} onOpenBoard={() => nav.openDetail(BUTLER_TAB.key)} onOpenChat={nav.openChat} />
+                  <WithReports reports={reports} at={at} desktop={nameAt(at.ref.machine)} renderText={drawText}>
                   <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.chats }}
                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
+                  </WithReports>
                   <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
                 </WithBackground>
               ),

@@ -1,8 +1,9 @@
 /* What the app adds round an open chat: a message a search led to, where the chat works, and the
    Project tab. Each reads the open chat itself, so it can't speak for another one. */
-import { useEffect, useMemo, useState, type ComponentProps } from "react";
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { butlerOf, isButlerRow } from "../../../shared/butler/index.ts";
 import { ButlerStrip, useButlerTabs } from "../butler";
+import { ChatReports, gateOf, type RenderText, type Reports } from "../chatReports";
 import { MessageSheet, targetOf, useStore, type PhoneControls } from "../controls";
 import { ProjectDocs } from "../projectDocs";
 import { ProjectDetail } from "../projects";
@@ -36,6 +37,13 @@ export function FoundMessage({ controls, at, desktop }: { controls: PhoneControl
   const { target } = at.ref, [read, setRead] = useState<typeof target>(undefined);
   const message = useMemo(() => targetOf(at.ref), [at.ref]);
   return <MessageSheet controls={controls} message={target && target !== read ? message : null} words={target?.q ?? ""} desktop={desktop} onClose={() => setRead(target)} />;
+}
+
+/** Round a chat: its reports and plans open here, by what its desktop said last. A teammate's has none. */
+export function WithReports({ reports, at, desktop, renderText, children }: { reports: Reports; at: ChatContext; desktop: string; renderText: RenderText; children: ReactNode }) {
+  const open = useChatSession(at.ref.machine, at.ref.id), now = open.session ? open.now : null;
+  const gate = !now || now.received || now.access === "received" ? null : gateOf({ access: now.access, level: now.desktop?.rights.level, chat: now.chat as PlacedChat | null });
+  return <ChatReports reports={reports} nodeId={at.ref.machine} chatId={at.ref.id} desktop={desktop} gate={gate} renderText={renderText}>{children}</ChatReports>;
 }
 
 /** What the phone knows of the folder. For a chat it was never told of, such as one just made, the desktop is asked once. */

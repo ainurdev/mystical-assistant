@@ -24,6 +24,8 @@ export interface EventRowViewProps {
   onOpen: (key: string) => void;
   /** Make these once, outside render, or every row is drawn again with each event. */
   slots?: EventSlots;
+  /** What is behind an open row, by the part that reads it whole. Null leaves the row's own texts. Make it once, outside render. */
+  detail?: (row: EventRow) => ReactNode;
   /** A chat on the same desktop. Without it no button is shown. */
   onOpenChat?: (chatId: string) => void;
 }
@@ -104,8 +106,8 @@ function Quiet({ row }: { row: EventRow }) {
   );
 }
 
-function Card({ row, open, onOpen, onOpenChat }: Omit<EventRowViewProps, "slots">) {
-  const { c, theme } = useLook(), tone = useTone(row.outcome), note = noteOf(row), chat = onOpenChat && row.chat, more = opens({ ...row, chat: chat || undefined });
+function Card({ row, open, onOpen, onOpenChat, detail }: Omit<EventRowViewProps, "slots">) {
+  const { c, theme } = useLook(), tone = useTone(row.outcome), note = noteOf(row), chat = onOpenChat && row.chat, own = detail?.(row) ?? null, more = own !== null || opens({ ...row, chat: chat || undefined });
   const mark = row.kind === "checks" ? MARK[row.outcome] ?? "what" : undefined, icon = mark ? { g: mark } : ICON[row.kind], tint = row.outcome === "none" ? c.txm : tone;
   const head = (
     <>
@@ -126,9 +128,9 @@ function Card({ row, open, onOpen, onOpenChat }: Omit<EventRowViewProps, "slots"
       {row.progress && <Bar {...row.progress} />}
       {!open && !!row.tease && <Items items={[{ text: row.tease }]} open={false} />}
       {!!row.items?.length && <Items items={row.items} open={open} />}
-      {open && more && (row.parts?.length || chat) ? (
+      {open && more && (own !== null || row.parts?.length || chat) ? (
         <View style={{ gap: 12, paddingHorizontal: 12, paddingBottom: 12 }}>
-          {row.parts?.map((p, i) => <Long key={i} part={p} />)}
+          {own ?? row.parts?.map((p, i) => <Long key={i} part={p} />)}
           {chat && onOpenChat ? <Button label="Open its chat" onPress={() => onOpenChat(chat)} /> : null}
         </View>
       ) : null}
@@ -136,9 +138,9 @@ function Card({ row, open, onOpen, onOpenChat }: Omit<EventRowViewProps, "slots"
   );
 }
 
-export const EventRowView = memo(function EventRowView({ row, open, onOpen, slots, onOpenChat }: EventRowViewProps) {
+export const EventRowView = memo(function EventRowView({ row, open, onOpen, slots, onOpenChat, detail }: EventRowViewProps) {
   const own = isSlot(row.kind) && row.event ? slots?.[row.kind]?.({ row, event: row.event, open, onOpen }) : null;
   if (own !== null && own !== undefined && own !== false) return own;
-  return row.quiet ? <Quiet row={row} /> : <Card row={row} open={open} onOpen={onOpen} onOpenChat={onOpenChat} />;
+  return row.quiet ? <Quiet row={row} /> : <Card row={row} open={open} onOpen={onOpen} onOpenChat={onOpenChat} detail={detail} />;
 });
 
