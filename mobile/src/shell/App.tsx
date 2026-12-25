@@ -4,10 +4,12 @@ import { addNetworkStateListener } from "expo-network";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AppState, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { createButlers } from "../../../shared/butler/index.ts";
 import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+import { ButlerPanel, BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
 import { createDesktops } from "../data/desktops";
 import { keepIn } from "../data/keep";
 import { quietLink, ruleless } from "../data/quiet";
@@ -15,9 +17,9 @@ import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDeskto
 import type { Parts } from "../parts";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
-import { ChatBody, SessionDetail, SessionsProvider, type ChatExtras } from "../sessions";
-import { DETAIL_TABS, Group, HOME, Label, SidebarShell, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
-import { FoundMessage, ProjectTab, WorktreeNote } from "./Chat";
+import { ChatBody, Markdown, SessionDetail, SessionsProvider, type ChatExtras } from "../sessions";
+import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
+import { ButlerLine, ButlerShell, FoundMessage, ProjectTab, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -44,9 +46,15 @@ export function createApp({ node, storage, picker, tools }: Parts) {
     if (!c) reviews.set(id, c = controls.holding(createProfilesClient(pins.link, whole.desktop(id))));
     return c;
   };
-  const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
+  const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls, async butlers(id, workspaceOf) {
+    const got = await butlers.find(id);
+    // Silence keeps the last ones. Anything else, such as Experimental switched off, has none.
+    return got.state === "listed" ? sidebarPins(id, got.pins, workspaceOf) : got.state === "failed" && got.problem.kind === "unreachable" ? null : [];
+  } }), { sessions, places } = desktops;
+  // Over the same guarded link and clients as the chats: what holds a chat's prompts holds what its Butler starts.
+  const butlers = createButlers({ app, link, starting: controls.starting, madeHere: (nodeId, chatId) => desktops.own({ machine: nodeId, id: chatId }) });
   const fresh = (id: string | null) => {
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -128,8 +136,8 @@ export function createApp({ node, storage, picker, tools }: Parts) {
     const pair = () => nav.openSheet({ k: "pairing" }), connection = (id: string) => nav.openSheet({ k: "machine", id });
     return (
       <SafeAreaProvider>
-        <SessionsProvider sessions={sessions}>
-          <SidebarShell nav={nav} theme={theme} fonts={fonts} data={data} prefs={prefs} onPrefs={setPrefs} details={TABS}
+        <SessionsProvider sessions={sessions}><ButlersProvider butlers={butlers}>
+          <ButlerShell controls={controls} nav={nav} theme={theme} fonts={fonts} data={data} prefs={prefs} onPrefs={setPrefs} details={TABS}
             onSearch={found.onSearch} transcripts={found.transcripts} kept={start}
             placeOf={(m, p) => { const c = places.get(m, p); return c && { name: nameOf(c), main: c.main }; }}
             over={<>
@@ -142,12 +150,15 @@ export function createApp({ node, storage, picker, tools }: Parts) {
             slots={{
               chat: (at) => (
                 <>
+                  <ButlerLine controls={controls} at={at} onOpenBoard={() => nav.openDetail(BUTLER_TAB.key)} onOpenChat={nav.openChat} />
                   <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras}
                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
                   <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
                 </>
               ),
-              detail: (tab, at) => (tab === "project"
+              detail: (tab, at) => (tab === BUTLER_TAB.key
+                ? <ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
+                : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
                 : <SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />),
@@ -174,7 +185,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
                 )}
                 desktops={<PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />} />,
             }} />
-        </SessionsProvider>
+        </ButlersProvider></SessionsProvider>
       </SafeAreaProvider>
     );
   };

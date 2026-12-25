@@ -21,7 +21,7 @@ import { agentChange, goesTo, loginOf, NO_AGENT, OTHER_AGENT, whoRuns, type Who 
 import { pickSetting, type Identity, type Kept, type Picked, type PickInput } from "./options.ts";
 import { createQueue, type Queue, type QueueGuard } from "./queue.ts";
 import { createStore, type Store } from "./store.ts";
-import { elsewhere } from "./words.ts";
+import { elsewhere, noPaths } from "./words.ts";
 import { createTranscriptSearch, type TranscriptSearch } from "./search.ts";
 
 export interface PhoneControls {
@@ -60,6 +60,12 @@ export interface PhoneControls {
   holding(client: ProfilesClient): ProfilesClient;
   /** Why no prompt may leave for this chat now, or for a chat made there now when `chatId` is left out. */
   blocked(nodeId: string, chatId?: string): string | null;
+  /**
+   * For what makes a desktop begin work on a chat's behalf without a prompt of this phone's: a Butler's tasks and its Retro.
+   * They take over that chat's agent, login, mode and folder, so all that holds its prompts and its queue holds them,
+   * and a change of who runs it waits until this is over. `held`: `act` wasn't called.
+   */
+  starting<T>(nodeId: string, chatId: string, act: () => Promise<T>): Promise<{ held: string } | { did: T }>;
   /** This chat was made there by a request that began at `askedAt`, so a change that was over by then is in it already. */
   born(nodeId: string, chat: Chat, askedAt: number): void;
   /** Drops all that was kept of a desktop here: paired anew, or every pairing erased. Unpairs nothing. */
@@ -307,6 +313,16 @@ export function createPhoneControls(o: {
             for (const id of modes.opened(nodeId)) doubt(nodeId, id, null, null, "A profile was changed there, and this chat may be on it.");
           });
         } };
+    },
+    async starting(nodeId, chatId, act) {
+      const off = () => modes.blocked(nodeId, chatId) ?? (holds.blocked(nodeId, "")?.state === "wait" ? modes.blocked(nodeId, "") : null);
+      const held = off();
+      if (held) return { held };
+      let is: Awaited<ReturnType<QueueGuard>>;
+      try { is = await o.queueTarget(nodeId, rowAt(nodeId, chatId).get() ?? ({ id: chatId } as Chat)); } catch { is = { state: "unknown" }; }
+      if (is.state !== "exact") return { held: `${is.why ? noPaths(is.why) : is.state === "worktree" ? "This chat works in a worktree of its own." : "It isn't known which folder this chat works in."} What it starts could run in another folder.` };
+      const since = off(); // a change can have begun while that was read
+      return since ? { held: since } : { did: await carry1(nodeId, chatId, act) };
     },
     async others(nodeId, chat) {
       return (await list(nodeId, chat.project))?.filter((c) => c.id !== chat.id && c.project === chat.project && !c.archived && !elsewhere(c)) ?? null;

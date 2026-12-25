@@ -27,8 +27,10 @@ function AskButton({ label, disabled, onPress }: { label: string; disabled: bool
   );
 }
 
-function Shell({ kind, view, count, folded, typing = false, title, children, foot, onSeen }: {
+function Shell({ kind, view, count, folded, tall, typing = false, title, children, foot, onSeen }: {
   kind: string; view: CardView; count: number; folded: boolean; title: string; children: ReactNode; foot: ReactNode;
+  /** It has a screen to itself: no composer or transcript under it. */
+  tall?: boolean;
   /** The keyboard is up for a field of this card. */
   typing?: boolean;
   /** All of `children` was on the screen, in one look or by scrolling to its end. */
@@ -51,7 +53,7 @@ function Shell({ kind, view, count, folded, typing = false, title, children, foo
   useEffect(() => { if (shut) extent.current = { top: 0, box: 0, need: 0 }; }, [shut]); // unfolded, it starts at its top again
   const at = view.ref.card.at ? `, asked at ${clockOf(view.ref.card.at)}` : "";
   return (
-    <View accessibilityLabel="Needs you" style={{ flexShrink: 1, maxHeight: height * Math.min(0.72, 0.54 * Math.max(1, scale)), marginHorizontal: 10, borderWidth: 1, borderBottomWidth: 0, borderTopWidth: 3, borderColor: mix(c.ask, 0.55, c.line2), borderTopColor: c.ask,
+    <View accessibilityLabel="Needs you" style={{ flexShrink: 1, maxHeight: tall ? undefined : height * Math.min(0.72, 0.54 * Math.max(1, scale)), marginHorizontal: 10, borderWidth: 1, borderBottomWidth: tall ? 1 : 0, borderTopWidth: 3, borderColor: mix(c.ask, 0.55, c.line2), borderTopColor: c.ask,
       borderTopLeftRadius: theme.radius.l, borderTopRightRadius: theme.radius.l, backgroundColor: c.panel }}>
       <View accessibilityLiveRegion="assertive" style={{ flexDirection: "row", alignItems: "center", gap: 9, minHeight: TAP, paddingLeft: 14 }}>
         <LaneDot lane="ask" />
@@ -73,7 +75,12 @@ function Shell({ kind, view, count, folded, typing = false, title, children, foo
   );
 }
 
-interface CardProps { view: CardView; session: ChatSession; now: Snapshot; desktop: string; count: number; folded: boolean; words: Words }
+/** What a card needs of whoever holds it: a chat's session, or a Butler's desk for one of its tasks. */
+export interface CardHolder {
+  answerPermission(key: string, choice: "allow" | "deny", scope?: "turn" | "chat", words?: string): Promise<unknown>;
+  answerQuestion(key: string, answers: Parameters<ChatSession["answerQuestion"]>[1]): Promise<unknown>;
+}
+interface CardProps { view: CardView; session: CardHolder; now: { nodeId: string; link: string; busy: unknown }; desktop: string; count: number; folded: boolean; words: Words; tall?: boolean; /** Only Allow once: the wider ones belong where the turn is on screen. */ once?: boolean }
 
 /** Whether the keyboard is up for a field of this card. The composer's folds the card, its own must not. */
 function useTyping(folded: boolean): [boolean, () => void] {
@@ -106,7 +113,7 @@ function Helpers({ card, desktop }: { card: HelperCard; desktop: string }) {
   );
 }
 
-function Permission({ view, session, now, desktop, count, folded, words }: CardProps) {
+function Permission({ view, session, now, desktop, count, folded, words, tall, once }: CardProps) {
   const { c } = useLook(), [typing, type] = useTyping(folded), [seen, setSeen] = useState(false), onSeen = useCallback(() => setSeen(true), []);
   const armed = useArmed(), a = asking(view.ref.card, desktop), wait = busyWord(view, desktop);
   const dead = !armed || now.link !== "online" || !!now.busy;
@@ -114,9 +121,9 @@ function Permission({ view, session, now, desktop, count, folded, words }: CardP
   const d = useCardDetails(view.ref.card, desktop, a, words), helpers = helperCard(view.ref.card), never = !!helpers || !!d.refuse || !!d.guidance;
   // With large text, a notice and a queue, little of the card is in view: a yes waits until all of it was.
   const unseen = never || seen ? null : "Scroll through what is asked before you allow it.";
-  const scopes = never ? [] : view.ref.card.scopes ?? [], shut = dead || !!d.noAllow || !!unseen;
+  const scopes = never || once ? [] : view.ref.card.scopes ?? [], shut = dead || !!d.noAllow || !!unseen;
   return (
-    <Shell kind="Approval" view={view} count={count} folded={folded} typing={typing} title={helpers ? "Start helpers?" : d.title} onSeen={onSeen} foot={
+    <Shell kind="Approval" view={view} count={count} folded={folded} tall={tall} typing={typing} title={helpers ? "Start helpers?" : d.title} onSeen={onSeen} foot={
       wait ? <Button label={wait} disabled grow onPress={() => {}} /> : (
         <View style={{ gap: 8 }}>
           <DetailsFoot parts={helpers ? { ...d, noAllow: null } : { ...d, noAllow: d.noAllow ?? unseen }} disabled={!!now.busy} onTyping={type} />
@@ -140,7 +147,7 @@ function Permission({ view, session, now, desktop, count, folded, words }: CardP
 
 interface Pick { labels: string[]; notes: string }
 
-function Questions({ view, session, now, desktop, count, folded }: CardProps) {
+function Questions({ view, session, now, desktop, count, folded, tall }: CardProps) {
   const { c, theme, face } = useLook(), [typing, type] = useTyping(folded);
   const armed = useArmed(), wait = busyWord(view, desktop), questions = view.ref.card.questions ?? [];
   const [picks, setPicks] = useState<Pick[]>(() => questions.map(() => ({ labels: [], notes: "" })));
@@ -148,7 +155,7 @@ function Questions({ view, session, now, desktop, count, folded }: CardProps) {
   const full = questions.length > 0 && picks.every((p) => p.labels.length || p.notes.trim()) && !picks.some((p) => p.notes.trim() && refuseText(p.notes));
   const send = () => void session.answerQuestion(view.key, questions.map((q, i) => ({ header: q.header, labels: picks[i]?.labels ?? [], ...(picks[i]?.notes.trim() ? { notes: picks[i].notes.trim() } : {}) })));
   return (
-    <Shell kind="Question" view={view} count={count} folded={folded} typing={typing} title={questions[0]?.question ?? "Question"} foot={
+    <Shell kind="Question" view={view} count={count} folded={folded} tall={tall} typing={typing} title={questions[0]?.question ?? "Question"} foot={
       <View style={{ flexDirection: "row" }}>
         <AskButton label={wait ?? (full ? "Send answer" : questions.length > 1 ? "Answer each one first" : "Pick one to answer")} disabled={!!wait || !full || !armed || now.link !== "online" || !!now.busy} onPress={send} />
       </View>}>
@@ -185,11 +192,11 @@ function Questions({ view, session, now, desktop, count, folded }: CardProps) {
 }
 
 /** A key request, computer use, or a kind newer than this app. It says where it can be answered; computer use can be denied here too. */
-function Elsewhere({ view, session, now, desktop, count, folded }: CardProps) {
+function Elsewhere({ view, session, now, desktop, count, folded, tall }: CardProps) {
   const armed = useArmed(), wait = busyWord(view, desktop), about = guidanceOf(view.ref.card, desktop), no = denyComputer(view.ref.card);
   if (!about) return null;
   return (
-    <Shell kind="Needs you" view={view} count={count} folded={folded} title={about.title} foot={no && (
+    <Shell kind="Needs you" view={view} count={count} folded={folded} tall={tall} title={about.title} foot={no && (
       <Button label={wait ?? "Deny"} grow disabled={!!wait || !armed || now.link !== "online" || !!now.busy} onPress={() => void session.answerQuestion(view.key, no)} />
     )}>
       <Special about={about} />
@@ -197,11 +204,17 @@ function Elsewhere({ view, session, now, desktop, count, folded }: CardProps) {
   );
 }
 
-export function CardDock(p: Omit<CardProps, "view" | "count" | "words">) {
+function One({ view, ...p }: CardProps) {
+  const Kind = view.ref.card.kind === "permission" ? Permission : view.ref.card.kind === "question" && !guidanceOf(view.ref.card, p.desktop) ? Questions : Elsewhere;
+  return <Kind key={view.key} {...p} view={view} />;
+}
+/** The same card with its buttons and rules, for one that isn't in its chat. */
+export const LiveCard = (p: Omit<CardProps, "words">) => <One {...p} words={useWords(p.now.nodeId, p.view.ref)} />;
+
+export function CardDock(p: { session: ChatSession; now: Snapshot; desktop: string; folded: boolean }) {
+  // The words are kept here and not in the card: one that is shown anew after a lost answer finds them.
   const { cards } = p.now, view = cards[0], words = useWords(p.now.nodeId, view?.ref);
-  if (!view) return null;
-  const One = view.ref.card.kind === "permission" ? Permission : view.ref.card.kind === "question" && !guidanceOf(view.ref.card, p.desktop) ? Questions : Elsewhere;
-  return <One key={view.key} {...p} words={words} view={view} count={cards.length} />;
+  return view ? <One {...p} words={words} view={view} count={cards.length} /> : null;
 }
 
 export function Held({ session, now, desktop, onElsewhere, busy }: { session: ChatSession; now: Snapshot; desktop: string; onElsewhere: () => void; busy: boolean }) {

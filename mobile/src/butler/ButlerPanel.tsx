@@ -69,13 +69,12 @@ export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, markdown 
             <Button label="Try again" onPress={() => void desk.open()} />
           </View>
         )}
-        <ScrollView key={card?.key ?? (view.k === "task" ? view.id : view.k)} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 28 + (over ? 0 : bottom) }}>
-          {card ? <Card key={card.key} card={card} />
-            : gone ? <Trouble problem={gone} onRetry={() => void desk.open()} />
+        {card ? <View style={{ flex: 1, paddingBottom: over ? 0 : bottom }}><Card key={card.key} card={card} /></View> : <ScrollView key={view.k === "task" ? view.id : view.k} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 28 + (over ? 0 : bottom) }}>
+          {gone ? <Trouble problem={gone} onRetry={() => void desk.open()} />
               : !now.board ? <Wait />
                 : view.k === "task" ? <TaskView id={view.id} /> : view.k === "updates" ? <UpdatesView /> : view.k === "followups" ? <FollowUpsView /> : view.k === "recs" ? <RecsView />
                   : view.k === "retro" ? <RetroPart /> : view.k === "limits" ? <LimitsView /> : <Home go={setView} />}
-        </ScrollView>
+        </ScrollView>}
         <Notice />
       </View>
     </Panel.Provider>
@@ -104,7 +103,7 @@ function Home({ go }: { go: (v: View_) => void }) {
         <Txt size={18} w="700" color={c.txb}>{b.butler.name || b.butler.title}</Txt>
         <Txt size={13.5} color={c.txm}>{boardLine(b)}</Txt>
       </View>
-      {!now.access.act && <Hint icon="lock">{b.butler.former ? "Read only. This chat isn't a Butler any more. These are its old tasks." : now.access.why === "other_machine" ? "Read only. This Butler belongs to another machine." : `Read only. To act from this phone, raise its access on ${name}, under Settings, Nodes.`}</Hint>}
+      {!now.access.act && <Hint icon="lock">{b.butler.former ? "Read only. This chat isn't a Butler any more. These are its old tasks." : now.access.why === "received" ? "Read only. This is a teammate's chat." : now.access.why === "other_machine" ? "Read only. This Butler belongs to another machine." : `Read only. To act from this phone, raise its access on ${name}, under Settings, Nodes.`}</Hint>}
       <TaskList onTask={(id) => go({ k: "task", id })} />
       <Label>Also here</Label>
       <Group>{rows.map((x, i) => <Row key={x.k} first={!i} title={TITLES[x.k]} sub={x.sub} count={x.count} onPress={() => go({ k: x.k })} />)}</Group>

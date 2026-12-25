@@ -8,6 +8,8 @@
 
    Needs what ../sidebar needs and nothing more. `storage` is AsyncStorage or expo-sqlite/kv-store. */
 export { ChatBody, type ChatBodyProps, type ChatExtras, type OpenedChat } from "./ChatBody";
+export { LiveCard } from "./Cards";
+export { Markdown } from "./Markdown";
 export { SessionDetail } from "./SessionDetail";
 export { SessionsProvider, useChatSession, useSessions } from "./context";
 export { machineState, sidebarChat, startWith } from "./adapt";

@@ -1,14 +1,32 @@
 /* What the app adds round an open chat: a message a search led to, where the chat works, and the
    Project tab. Each reads the open chat itself, so it can't speak for another one. */
-import { useEffect, useMemo, useState } from "react";
-import { MessageSheet, targetOf, type PhoneControls } from "../controls";
+import { useEffect, useMemo, useState, type ComponentProps } from "react";
+import { butlerOf, isButlerRow } from "../../../shared/butler/index.ts";
+import { ButlerStrip, useButlerTabs } from "../butler";
+import { MessageSheet, targetOf, useStore, type PhoneControls } from "../controls";
 import { ProjectDetail } from "../projects";
 import { useChatSession } from "../sessions";
-import { Txt, useLook, type ChatContext } from "../sidebar";
+import { DETAIL_TABS, SidebarShell, Txt, useLook, type ChatContext, type SidebarShellProps } from "../sidebar";
+import { createStore } from "../controls/store.ts";
 import type { Snapshot } from "../../../shared/sessions/index.ts";
 import type { PlacedChat, Pin, Pins } from "../../../shared/projects/index.ts";
 import type { Checkout, ProjectsClient } from "../../../shared/projects/index.ts";
 import type { Level } from "../../../shared/node/index.ts";
+
+/** No chat is open. */
+const NO_ROW: ReturnType<PhoneControls["rowOf"]> = createStore(null);
+
+/** The shell, with the Butler tab where the open chat is one. Under <ButlersProvider>. */
+export function ButlerShell({ controls, details = DETAIL_TABS, ...p }: SidebarShellProps & { controls: PhoneControls }) {
+  const { chat } = p.nav.state, row = useStore(chat ? controls.rowOf(chat.machine, chat.id) : NO_ROW);
+  return <SidebarShell {...p} details={useButlerTabs(chat, details, row && isButlerRow(row))} />;
+}
+
+/** Above a Butler's chat: how its board stands. Above a task's: the way back to its Butler. */
+export function ButlerLine({ controls, at, ...p }: { controls: PhoneControls; at: ChatContext } & Pick<ComponentProps<typeof ButlerStrip>, "onOpenBoard" | "onOpenChat">) {
+  const row = useStore(controls.rowOf(at.ref.machine, at.ref.id));
+  return <ButlerStrip nodeId={at.ref.machine} chatId={at.ref.id} isButler={row && isButlerRow(row)} taskOf={row && butlerOf(row)} {...p} />;
+}
 
 /** Over its chat until it is closed. Another hit in the same chat opens it again. */
 export function FoundMessage({ controls, at, desktop }: { controls: PhoneControls; at: ChatContext; desktop: string }) {

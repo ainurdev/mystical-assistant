@@ -20,6 +20,7 @@
  *
  * `gen` numbers the current picture. Whatever comes back for an older one is thrown away.
  */
+import { explanationOf, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
 import { checkCard, sameCard, type Card, type CardRef, type Desktop, type DesktopClient, type QuestionAnswer, type Result } from "../node/index.ts";
 import { butlerAccess, NO_ACCESS, type ButlerAccess } from "./access.ts";
 import { finished, sourceKey } from "./board.ts";
@@ -115,7 +116,7 @@ export interface DeskDeps {
   deviceId: string;
   chatId: string;
   /** This phone remembers making this chat. At "run" only then is the desktop asked whether that is so; its answer decides, not this. */
-  madeHere?: boolean;
+  madeHere?: () => boolean;
   clock: Clock;
 }
 
@@ -128,14 +129,6 @@ const taskStamp = (t: Task, to: TaskAct) => [t.id, t.seq, t.title, t.session, t.
 const recStamp = (r: Rec) => [r.id, r.title, r.brief, r.why, r.flow, r.project, r.node_name, r.after, r.state, r.note, r.note_rev];
 const followStamp = (f: FollowUp) => [f.id, f.kind, f.owes, f.state, f.title, f.until, f.at, f.result, f.asks.length];
 const retroStamp = (i: RetroItem) => [i.id, i.retro, i.title, i.body, i.presets, i.state, i.picks, i.none, i.reply, i.updated];
-/** The most of a request a screen draws (shared/sessions asking()). */
-const MOST = 20_000;
-/** Whether a person can have read all of what an Allow would let happen. */
-export function showsWhole(c: Card): boolean {
-  if (c.cmd?.complete === false) return false;
-  const input = Object.keys(c.input ?? {}).length ? JSON.stringify(c.input, null, 2) : "";
-  return !!(input || c.detail || c.summary) && input.length + (c.detail ?? c.summary ?? "").length < MOST;
-}
 const recsIn = (r: Recs): Rec[] => r.cards.flatMap((c) => c.rows);
 /** Past every event: a turn's cards without its transcript. */
 const NO_EVENTS = 1_000_000_000;
@@ -214,7 +207,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
         if (row.id !== chatId) return { ok: false, problem: { kind: "not_found", message: "another chat came back" } };
         if (g === gen) { origin = row; elsewhere = !!row.node; now = { ...now, mode: row.permission_mode || null }; }
       }
-    } else if (!origin && madeHere) {
+    } else if (!origin && madeHere?.()) {
       const own = await butler.followups(chatId);
       if (!own.ok && own.problem.kind !== "not_found" && own.problem.kind !== "access") return own;
       if (own.ok && g === gen) { origin = { origin: `node:${deviceId}` }; elsewhere = false; }
@@ -256,7 +249,14 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
   /** Reads only, and leaves what is on screen alone until it knows better. */
   async function again(): Promise<void> {
     const g = gen;
-    if (await prove() && g === gen) await readBoard();
+    if (!(await prove()) || g !== gen) return;
+    await readBoard();
+    // A card is read once and then compared, so the words that explain its command would never come in.
+    const at = now.card;
+    if (g !== gen || at?.state !== "open" || now.busy || explanationOf(at.ref.card)?.state !== "loading") return;
+    const got = await whole(at.task.session, at.ref.jobId, at.ref.card);
+    if (g !== gen || now.card !== at || now.busy || !got.ok || got.under !== at.under || !sameCard({ ...at.ref, card: got.card }, at.ref) || !sameAsk(got.card, at.ref.card)) return;
+    set({ card: { ...at, ref: { ...at.ref, card: got.card } } });
   }
 
   async function load(p: PartName): Promise<void> {
@@ -368,21 +368,22 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     if (row.id !== session || turn?.id !== jobId || turn.status !== "running") return { ok: false, why: "over" };
     const run = await d.run(jobId, NO_EVENTS);
     if (!run.ok) return { ok: false, why: "closed", problem: run.problem };
-    const now_ = run.value.pending.filter((c) => c.request_id === like.request_id);
+    const now_ = run.value.pending.filter((c) => isCard(c) && c.request_id === like.request_id);
     const card = now_.length === 1 && same(shows(now_[0]!), shows(like)) ? now_[0]! : null;
     return card ? { ok: true, card, under: JSON.stringify([row.permission_mode ?? null, row.profile_id ?? null]) } : { ok: false, why: run.value.pending.length ? "changed" : "over" };
   }
 
   const show = (task: OpenCard["task"], ref: CardRef, under: string) => set({ card: { key: `card-${++shown}`, task, ref, under, state: "open" } });
 
-  async function answer(key: string, what: string, send: (ref: CardRef) => Promise<Result<unknown>>): Promise<boolean> {
+  async function answer<T>(key: string, what: string, send: (ref: CardRef) => Promise<Result<T>>, wrong: (c: Card) => string | null, more: (v: T) => string | null = () => null): Promise<boolean> {
     const at = now.card;
     if (!at || at.key !== key || at.state !== "open" || now.busy || !now.access.answer) return false;
-    const { ref, task } = at;
+    const { ref, task } = at, no = wrong(ref.card);
+    if (no) { say(`Nothing was sent. ${no}`, "warn"); return false; }
     const put = (state: OpenCard["state"]) => { if (now.card?.key === key) set({ card: { ...at, state } }); };
     let left = false;
     put("sending");
-    const ok = await act(`card:${task.id}`, {
+    const ok = await act<T>(`card:${task.id}`, {
       what: `your answer to #${task.seq} (${what})`,
       async still() {
         const got = await taskNow(task.id);
@@ -392,14 +393,14 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
         if (t.session !== task.session) return `#${task.seq} was started again since, in another chat. Nothing was sent. What it asks now is a new request.`;
         const at_ = await whole(task.session, ref.jobId, ref.card);
         if (!at_.ok) return at_.problem ? `Nothing was sent. ${sayTrouble(at_.problem, name())}` : at_.why === "over" ? `#${task.seq}'s request is no longer open, so nothing was sent.` : `#${task.seq} asks something else now, so nothing was sent.`;
-        if (!sameCard({ ...ref, card: at_.card }, ref)) return `#${task.seq}'s request changed, so nothing was sent. Read it again.`;
+        if (!sameCard({ ...ref, card: at_.card }, ref) || !sameAsk(at_.card, ref.card)) return `#${task.seq}'s request changed, so nothing was sent. Read it again.`;
         return at_.under === at.under ? null : `#${task.seq}'s chat was set to another permission mode or profile since you read this, so nothing was sent. Read it again.`;
       },
       send() { left = true; return send(ref); },
-      async done() {
+      async done(v) {
         set({ card: null });
         await readBoard();
-        return `${name()} took your answer to #${task.seq}: ${what}.`;
+        return [`${name()} took your answer to #${task.seq}: ${what}.`, more(v)].filter(Boolean).join(" ");
       },
       async after() {
         put("checking");
@@ -479,11 +480,12 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     },
     closeCard() { if (now.card?.state === "open") set({ card: null }); },
     async answerPermission(key, choice, more) {
-      // Never an Allow for a command that isn't shown whole.
-      if (choice !== "deny" && (choice !== "allow" || !now.card || !showsWhole(now.card.ref.card))) return false;
-      return answer(key, choice === "allow" ? "allow once" : "deny", (ref) => d.answerPermission(ref, choice, choice === "deny" && more?.trim() ? { say: more } : {}));
+      // The rules of the chat's own card (shared/cardDetails): what can't be allowed there can't be here.
+      const words = choice === "deny" ? more?.trim() ?? "" : "";
+      return answer(key, choice === "deny" ? "deny" : "allow once", (ref) => d.answerPermission(ref, choice === "deny" ? "deny" : "allow", words ? { say: words } : {}),
+        (c) => (choice !== "deny" ? refuseAllow(c, name()) : words ? refuseWords(c) ?? refuseText(words) : null), (v) => (words ? sayNoted(v.noted, name()) : null));
     },
-    answerQuestion: (key, answers) => answer(key, answers.map((a) => [...a.labels, a.notes ?? ""].filter(Boolean).join(", ")).join("; ").slice(0, 120), (ref) => d.answerQuestion(ref, answers)),
+    answerQuestion: (key, answers) => answer(key, answers.map((a) => [...a.labels, a.notes ?? ""].filter(Boolean).join(", ")).join("; ").slice(0, 120), (ref) => d.answerQuestion(ref, answers), (c) => refuseAnswer(c, answers, name())),
 
     async setTask(seen, to) {
       if (to === "queued" ? seen.state !== "failed" && seen.state !== "cancelled" : finished(seen)) return false;

@@ -12,6 +12,7 @@ import { LogBox } from "react-native";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
 import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
+import { withButlers } from "../../../contract/butler/index.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
@@ -24,7 +25,7 @@ import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
 LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
 
-const specs = withEvents(demoDesktops());
+const specs = withEvents(demoDesktops()), wake = withButlers(specs);
 /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
 const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
 twin.chat.id = IDS.shortChat;
@@ -48,7 +49,7 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
 // Each stands in front of the one before it, so projects come first.
 const places = demoProjects();
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
-const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world);
+const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio;
 
 /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
 let slow = false;
@@ -116,6 +117,9 @@ function Tools() {
         {lose("Lose the reply to the next answer", /\/respond$/)}
         {lose("Lose the reply to the next pairing", "pair")}
         {lose("Lose the reply to the next change of agent or profile", /session\/profile$|api\/profiles$/)}
+        {lose("Lose the reply to the next change on a Butler's board", /api\/butler\//)}
+        <PickRow kind="switch" label="Studio has its Experimental features on" on={studio.experimental} onPress={act(() => { studio.experimental = !studio.experimental; })} />
+        <PickRow kind="switch" label="In 15 seconds, answer the Butler's first request at Studio" on={false} onPress={() => { setTimeout(() => studio.answerThere(butler.task(1).session!, "deny"), 15_000); }} />
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />

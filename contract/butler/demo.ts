@@ -3,7 +3,7 @@
  * one on Laptop (this phone only reads there). Everything here is invented.
  */
 import type { FollowUp, Rec, RetroItem, Update } from "../../shared/butler/wire.ts";
-import { DEMO_PAIRING, demoDesktops, IDS, createMockWorld, realClock, type DemoName, type MockChat, type MockWorld, type MockWorldOptions } from "../mock/index.ts";
+import { DEMO_PAIRING, demoDesktops, IDS, createMockWorld, realClock, type DemoName, type DesktopSpec, type MockChat, type MockWorld, type MockWorldOptions } from "../mock/index.ts";
 import type { Feature } from "../../shared/node/proposed.ts";
 import { attachButlers, type ButlerSeed, type MockButler } from "./mock.ts";
 
@@ -79,27 +79,34 @@ export type ButlerDemoOptions = MockWorldOptions & {
   ownLaptopButler?: boolean;
 };
 
-/** createDemoWorld() of contract/mock with Butlers in it: the same options, the same desktops, codes and chats. */
-export function createButlerDemo(o: ButlerDemoOptions = {}): ButlerDemo {
+/** The two Butlers' chats for the demo desktops, before a world is made of them. What it returns brings the Butlers to life in that world. */
+export function withButlers(specs: DesktopSpec[], o: Pick<ButlerDemoOptions, "clock" | "deviceId" | "ownLaptopButler"> = {}): (world: MockWorld) => Omit<ButlerDemo, "world"> {
   const clock = o.clock ?? realClock, at = Math.floor(clock.now() / 1000), deviceId = o.deviceId ?? "f0".repeat(16);
-  const specs = demoDesktops(o.proposed);
   const a = specs.find((s) => s.id === IDS.studio)!, b = specs.find((s) => s.id === IDS.laptop)!;
   const S = studio(at), L = laptop(at);
   a.chats.push(chatRow(S.id, S.project, S.name, at), ...S.tasks.flatMap((t) => (t.session ? [chatRow(t.session, t.project, t.title, at)] : [])));
   b.chats.push(chatRow(L.id, L.project, L.name, at, o.ownLaptopButler ? `node:${deviceId}` : "dashboard"), ...L.tasks.map((t) => chatRow(t.session!, t.project, t.title, at)));
   b.experimental = true;
+  return (world) => {
+    const [one] = attachButlers(world, IDS.studio, [S], clock), [two] = attachButlers(world, IDS.laptop, [L], clock);
+    one!.start(1, "approve the tests and the page");
+    one!.start(2, "question about the empty basket");
+    one!.start(3, "long read of the notes");
+    two!.start(1, "approve the payment");
+    return { studio: one!, laptop: two! };
+  };
+}
+
+/** createDemoWorld() of contract/mock with Butlers in it: the same options, the same desktops, codes and chats. */
+export function createButlerDemo(o: ButlerDemoOptions = {}): ButlerDemo {
+  const specs = demoDesktops(o.proposed), live = withButlers(specs, o);
   const world = createMockWorld(specs, { latencyMs: 80, ...o });
   for (const n of Object.keys(DEMO_PAIRING) as DemoName[]) {
     const { grant, code } = DEMO_PAIRING[n];
     world.desktop(IDS[n]).openCode(grant, code, true);
     if ((o.paired ?? ["studio", "laptop"]).includes(n)) world.pairNow(IDS[n], grant);
   }
-  const [one] = attachButlers(world, IDS.studio, [S], clock), [two] = attachButlers(world, IDS.laptop, [L], clock);
-  one!.start(1, "approve the tests and the page");
-  one!.start(2, "question about the empty basket");
-  one!.start(3, "long read of the notes");
-  two!.start(1, "approve the payment");
-  return { world, studio: one!, laptop: two! };
+  return { world, ...live(world) };
 }
 /** For an app that only wants the world, where createDemoWorld() stood. */
 export const createButlerWorld = (o: ButlerDemoOptions = {}): MockWorld => createButlerDemo(o).world;

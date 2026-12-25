@@ -6,7 +6,7 @@
  * back by reading.
  */
 import type { Mystical, NodeLink } from "../node/index.ts";
-import { createButlerClient } from "./client.ts";
+import { createButlerClient, type ButlerClient, type ButlerResult } from "./client.ts";
 import { createButlerDesk, type ButlerDesk, type Clock } from "./desk.ts";
 import { findButlers, type Found } from "./pins.ts";
 
@@ -33,8 +33,30 @@ const wall: Clock = {
   sleep: (ms) => new Promise((done) => { (globalThis as unknown as { setTimeout(f: () => void, ms: number): unknown }).setTimeout(done, ms); }),
 };
 
+/**
+ * What makes new work begin over there goes through the app's own gate first: a Butler hands its agent, login, mode
+ * and folder on to the tasks it starts, so what holds its chat's prompts holds these. Answers and board edits don't.
+ */
+export type Starting = <T>(nodeId: string, chatId: string, act: () => Promise<T>) => Promise<{ held: string } | { did: T }>;
+export function gated(b: ButlerClient, starting: Starting): ButlerClient {
+  const go = async <T>(chatId: string, act: () => Promise<ButlerResult<T>>): Promise<ButlerResult<T>> => {
+    const got = await starting(b.nodeId, chatId, act);
+    return "did" in got ? got.did : { ok: false, problem: { kind: "invalid", message: got.held } };
+  };
+  return { ...b,
+    setTask: (id, task, to) => (to === "queued" ? go(id, () => b.setTask(id, task, to)) : b.setTask(id, task, to)),
+    startRecs: (id, recs) => go(id, () => b.startRecs(id, recs)),
+    startRetro: (id, scope) => go(id, () => b.startRetro(id, scope)),
+  };
+}
+
 /** `madeHere`: whether this phone remembers making that chat. Only then is a Butler looked for on a desktop where it may just "run". */
-export function createButlers({ app, link, madeHere, clock = wall }: { app: Mystical; link: NodeLink; madeHere?: (nodeId: string, chatId: string) => boolean; clock?: Clock }): Butlers {
+export function createButlers({ app, link, madeHere, starting, clock = wall }: {
+  app: Mystical; link: NodeLink; madeHere?: (nodeId: string, chatId: string) => boolean;
+  /** Left out, nothing holds a start back: for checks. */
+  starting?: Starting; clock?: Clock;
+}): Butlers {
+  const clientOf = (nodeId: string) => { const b = createButlerClient(link, nodeId); return starting ? gated(b, starting) : b; };
   const desks = new Map<string, { desk: ButlerDesk; users: number }>(), from = new Map<string, From>();
   const key = (n: string, c: string) => `${n}/${c}`;
   let away = false;
@@ -42,7 +64,7 @@ export function createButlers({ app, link, madeHere, clock = wall }: { app: Myst
     async desk(nodeId, chatId) {
       const { deviceId } = await app.device(), k = key(nodeId, chatId);
       let d = desks.get(k);
-      if (!d) desks.set(k, d = { users: 0, desk: createButlerDesk({ desktop: app.desktop(nodeId), butler: createButlerClient(link, nodeId), deviceId, chatId, madeHere: madeHere?.(nodeId, chatId), clock }) });
+      if (!d) desks.set(k, d = { users: 0, desk: createButlerDesk({ desktop: app.desktop(nodeId), butler: clientOf(nodeId), deviceId, chatId, madeHere: () => !!madeHere?.(nodeId, chatId), clock }) });
       if (d.users++ === 0 && !away) void d.desk.open();
       return d.desk;
     },

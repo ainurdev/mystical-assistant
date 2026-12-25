@@ -214,12 +214,15 @@ function listOf({ data, prefs, scope, find, transcripts }: ListInput): Item[] {
     return out;
   }
 
-  const pins = data.butlers.filter((b) => within(b, scope));
+  // A pinned Butler is one row, on top. Its own chat asking shows there, so nothing that waits is lost with the other row.
+  const pinned = new Map(data.butlers.map((b) => [chatKey(b), b])), own = new Map(data.chats.filter((c) => pinned.has(chatKey(c))).map((c) => [chatKey(c), c]));
+  const pins = data.butlers.filter((b, n) => within(b, scope) && pinned.get(chatKey(b)) === data.butlers[n])
+    .map((b): ButlerPin => (own.get(chatKey(b))?.lane === "ask" && b.state !== "ask" ? { ...b, state: "ask", line: "Waits for your answer", needs: Math.max(1, b.needs) } : b));
   if (pins.length) {
     out.push({ t: "butlers", key: "butlers" });
     for (const pin of pins) out.push({ t: "butler", key: `butler:${chatKey(pin)}`, pin, project: projectOf(pin), machine: machines.get(pin.machine) });
   }
-  const chats = data.chats.filter((c) => !c.plugin && within(c, scope)).sort(byRank);
+  const chats = data.chats.filter((c) => !c.plugin && !pinned.has(chatKey(c)) && within(c, scope)).sort(byRank);
 
   if (prefs.tab === "attention") {
     for (const { lane, label } of LANES) {

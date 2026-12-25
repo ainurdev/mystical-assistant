@@ -4,8 +4,8 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createMystical, type LinkRequest } from "../../shared/node/index.ts";
-import { createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, sayTrouble, showsWhole, type ButlerDesk, type Task } from "../../shared/butler/index.ts";
+import { createMystical, rights, type Card, type LinkRequest } from "../../shared/node/index.ts";
+import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, sayTrouble, type ButlerDesk, type Task } from "../../shared/butler/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { BUTLER_IDS, createButlerDemo, type ButlerDemoOptions } from "./index.ts";
 
@@ -14,7 +14,7 @@ async function setup(o: ButlerDemoOptions & { on?: "studio" | "laptop" | "attic"
   const clock = manualClock(), demo = createButlerDemo({ clock, latencyMs: 0, ...o }), on = o.on ?? "studio", nodeId = IDS[on];
   clock.step(5000);
   const app = createMystical(demo.world), desktop = app.desktop(nodeId), butler = createButlerClient(demo.world.link, nodeId);
-  const desk = createButlerDesk({ desktop, butler, deviceId: DEVICE, clock, chatId: o.chat ?? (on === "laptop" ? BUTLER_IDS.laptopButler : BUTLER_IDS.butler), madeHere: o.madeHere });
+  const desk = createButlerDesk({ desktop, butler, deviceId: DEVICE, clock, chatId: o.chat ?? (on === "laptop" ? BUTLER_IDS.laptopButler : BUTLER_IDS.butler), madeHere: () => !!o.madeHere });
   const posts = () => demo.world.traffic.filter((r) => r.method === "POST");
   return { ...demo, clock, desktop, butler, desk, posts, now: () => desk.getSnapshot(), task: (seq: number): Task => desk.getSnapshot().board!.tasks.find((t) => t.seq === seq)! };
 }
@@ -164,10 +164,37 @@ test("a row says how a task stands once", async () => {
   }
 });
 
-test("an Allow needs all of it on screen", () => {
-  const card = { request_id: "r", kind: "permission", input: { command: "ls" } };
-  assert.equal(showsWhole(card), true);
-  for (const bad of [{ ...card, cmd: { complete: false } }, { ...card, input: { command: "x".repeat(20_001) } }, { request_id: "r", kind: "permission" }]) assert.equal(showsWhole(bad as never), false);
+test("the board's card keeps the rules of the chat's own: what can't be allowed there leaves nothing here", async () => {
+  const open = async (over: Partial<Card>) => {
+    const s = await setup(), d = s.world.desktop(IDS.studio), plain = d.handle;
+    // The desktop itself says so, on the board and on the turn alike.
+    d.handle = (...a) => { const r = plain(...a), b = r.body as { pending?: Card[] }; return b?.pending?.length ? { ...r, body: { ...b, pending: b.pending.map((c) => ({ ...c, ...over })) } } : r; };
+    await s.desk.open();
+    const t = s.task(1), run = await s.desktop.run(t.cards[0]!.job_id, 1e9);
+    assert.ok(run.ok);
+    await s.desk.openCard(t, { ...t.cards[0]!, ...run.value.pending[0]! });
+    assert.ok(s.now().card);
+    return s;
+  };
+  for (const [over, why] of [
+    [{ cmd: { text: "npm te", digest: "d", complete: false } }, /Only part of this command/], [{ tool_name: "delegate", input: { tasks: [] } }, /starts helpers/],
+    [{ tool_name: "Bash", input: {}, summary: "", detail: "" }, /doesn't say/], [{ tool_name: "mcp__shop__authenticate" }, /Signing in/],
+  ] as [Partial<Card>, RegExp][]) {
+    const s = await open(over);
+    assert.equal(await s.desk.answerPermission(s.now().card!.key, "allow"), false);
+    assert.match(said(s.desk), why);
+    assert.equal(s.posts().length, 0);
+    assert.equal(await s.desk.answerPermission(s.now().card!.key, "deny"), true, "a Deny always goes");
+    assert.equal(s.posts().length, 1);
+  }
+  const s = await open({});
+  assert.equal(await s.desk.answerPermission(s.now().card!.key, "deny", `use sk-${"a1".repeat(12)}`), false);
+  assert.match(said(s.desk), /looks like a key/);
+  assert.equal(s.posts().length, 0);
+});
+
+test("a teammate's chat has no board here, whatever its row says", () => {
+  for (const level of ["admin", "work", "run"] as const) assert.equal(butlerAccess({ origin: "team:kim" }, DEVICE, rights({ level })).read, false);
 });
 
 test("what this phone may no longer see goes from memory, and nothing is shown before it is proven again", async () => {

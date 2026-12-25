@@ -25,7 +25,7 @@ export interface ButlerAccess {
   /** Open its tasks' chats. The same holds, for reading. */
   openTasks: boolean;
   /** Why it may not act, or null. */
-  why: null | "level" | "other_machine";
+  why: null | "received" | "level" | "other_machine";
 }
 export const NO_ACCESS: ButlerAccess = { read: false, private: false, act: false, answer: false, openTasks: false, why: "level" };
 
@@ -33,5 +33,6 @@ export const NO_ACCESS: ButlerAccess = { read: false, private: false, act: false
 export function butlerAccess(chat: Pick<Chat, "origin" | "mirror"> | null, deviceId: string, r: Rights): ButlerAccess {
   if (!chat) return { ...NO_ACCESS, openTasks: r.readChats };
   const own = madeHere(chat, deviceId), why = readOnly(chat, deviceId, r);
+  if (why === "received") return { ...NO_ACCESS, openTasks: r.readChats, why }; // a teammate's chat, whatever its row says of a Butler
   return { read: own || r.readChats, private: own || (r.driveDesktopChats && why === null), act: why === null, answer: why === null && r.driveDesktopChats, openTasks: r.readChats, why };
 }

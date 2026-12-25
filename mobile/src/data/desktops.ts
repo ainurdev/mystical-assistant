@@ -18,10 +18,10 @@ import { createProjectsClient, type PlacedChat, type ProjectsClient } from "../.
 import { createSessions, sayMode, type Clock, type KeyValue, type ModeWords, type Sessions } from "../../../shared/sessions/index.ts";
 import { sidebarMachine, sidebarProjects } from "../projects/lists.ts";
 import { createPlaces, nameOf, placeStart, type Places } from "../projects/places.ts";
-import type { ChatRef, Machine, SidebarData, StartRequest, Chat, Project } from "../sidebar/types";
+import type { ButlerPin, ChatRef, Machine, SidebarData, StartRequest, Chat, Project } from "../sidebar/types";
 import { aboutLink, chatsOf, troubleOf } from "./rows";
 
-interface Read { machine: Machine; projects: Project[]; chats: Chat[]; level?: Level }
+interface Read { machine: Machine; projects: Project[]; chats: Chat[]; butlers?: ButlerPin[]; /** The chats this phone made there. */ own?: ReadonlySet<string>; level?: Level }
 
 /** What a person is asked before a new chat's first message goes out. */
 export interface Question {
@@ -40,6 +40,8 @@ export interface Desktops {
   /** What that desktop last let this phone do. Null: not known yet. */
   level(machine: string): Level | null;
   data(): SidebarData;
+  /** Whether this phone remembers making that chat, in this pairing. */
+  own(at: ChatRef): boolean;
   subscribe(changed: () => void): () => void;
   /** Read every desktop again. Resolves when each has answered or failed. */
   refresh(): Promise<void>;
@@ -58,6 +60,8 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
   link: NodeLink;
   /** Why no chat may be started there now, and what to call when one was made. */
   guard?: { blocked(nodeId: string): string | null; born(nodeId: string, chat: PlacedChat, askedAt: number): void };
+  /** The Butlers pinned there, with each project's workspace. Null: they couldn't be read this once. */
+  butlers?(nodeId: string, workspaceOf: (project: string) => string): Promise<ButlerPin[] | null>;
   clock?: Clock; everyMs?: number;
 }): Desktops {
   const now = () => (o.clock?.now() ?? Date.now()) / 1000;
@@ -73,21 +77,21 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     const all = order.flatMap((id) => reads.get(id) ?? []);
     // Two of one name are told apart by a home address or an id, never by a Cloudflare one.
     const named = nodes.map((n) => ({ ...n, name: reads.get(n.id)?.machine.name ?? n.name }));
-    seen = { machines: all.map((r) => ({ ...r.machine, name: tellApart(named, r.machine.id) })), projects: all.flatMap((r) => r.projects), chats: all.flatMap((r) => r.chats), butlers: [], loading: !listed };
+    seen = { machines: all.map((r) => ({ ...r.machine, name: tellApart(named, r.machine.id) })), projects: all.flatMap((r) => r.projects), chats: all.flatMap((r) => r.chats), butlers: all.flatMap((r) => r.butlers ?? []), loading: !listed };
     listeners.forEach((f) => f());
   };
   publish();
   const set = (id: string, part: Partial<Omit<Read, "machine">> & { machine?: Partial<Machine> }) => {
     const r = reads.get(id);
     if (!r) return;
-    reads.set(id, { level: part.level ?? r.level, projects: part.projects ?? r.projects, chats: part.chats ?? r.chats, machine: { ...r.machine, ...part.machine } });
+    reads.set(id, { level: part.level ?? r.level, projects: part.projects ?? r.projects, chats: part.chats ?? r.chats, butlers: part.butlers ?? r.butlers, own: part.own ?? r.own, machine: { ...r.machine, ...part.machine } });
     publish();
   };
 
   /** Only its own word that this phone is off its list empties the lists. Drafts stay until you forget it. */
   function failed(id: string, p: Problem) {
     const { state, trouble } = troubleOf(p);
-    set(id, state === "removed" ? { projects: [], chats: [], machine: { state, trouble, lists: undefined, canStart: false } } : { machine: { state, trouble } });
+    set(id, state === "removed" ? { projects: [], chats: [], butlers: [], own: new Set(), machine: { state, trouble, lists: undefined, canStart: false } } : { machine: { state, trouble } });
   }
 
   const sessions = createSessions({
@@ -115,8 +119,11 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     const keepAll = !list.ok || (!!spaces && !spaced && before.projects.length > 0);
     const projects = keepAll ? before.projects : sidebarProjects(list.value, spaced);
     const gone = list.ok ? list.value.projects.map((x) => x.key).filter((key) => !projects.some((x) => x.id === key)) : [];
+    // Only full access lists them, so any other level has none, and at once.
+    const pins = level === "admin" && o.butlers ? await o.butlers(id, (key) => projects.find((x) => x.id === key)?.workspace ?? "default").catch(() => null) : [];
+    if (!here()) return;
     set(id, {
-      level, projects,
+      level, projects, ...(pins ? { butlers: pins } : {}), ...(chats.ok ? { own: new Set(chats.value.chats.filter((c) => c.madeHere).map((c) => c.id)) } : {}),
       // A read that failed at the desktop leaves the last list; one it refuses leaves nothing of it.
       chats: chats.ok ? chatsOf(chats.value.chats, projects, gone, order) : chats.problem.kind === "access" ? [] : before.chats,
       machine: {
@@ -158,6 +165,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     sessions, places, projects: projectsAt,
     level: (id) => reads.get(id)?.level ?? null,
     data: () => seen,
+    own: (at) => !!reads.get(at.machine)?.own?.has(at.id),
     subscribe(f) { listeners.add(f); return () => { listeners.delete(f); }; },
     refresh,
     retry(id) {
