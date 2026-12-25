@@ -15,24 +15,22 @@ python3 -B contract/profiles/real_answers.py <checkout of 89bc66d1>   # compares
 One client for each desktop, kept, not made in a render. It takes #68's desktop client, so controls and profiles share one door.
 
 ```tsx
-const profiles = createProfilesClient(link, app.desktop(nodeId));
+const profiles = controls.holding(createProfilesClient(link, app.desktop(nodeId)));
 const desktop = tellApart(pairedNodes, nodeId);     // "Studio", or "Studio (192.168.1.20)" where two are called that
 
 // Settings, and a desktop's own panel. Mount it once beside the slots, not inside a sheet.
-<ProfilesPage client={profiles} desktop={desktop} open={open} onClose={close}
-  onTouching={holds.start} onTouched={holds.end} />
+<ProfilesPage client={profiles} desktop={desktop} open={open} onClose={close} />
 
 // A chat's options, and #69's onReviewAgent: "Change agent or login".
-<AgentPage client={profiles} desktop={desktop} chatId={ref.id} open={open} onClose={close}
-  onMoving={holds.start} onMoved={(at) => { holds.end(at); if (at.outcome !== "unchanged") controls.moved(at); }}
+<AgentPage client={profiles} desktop={desktop} chatId={ref.id} open={open} onClose={close} start={chosen}
   onNewChat={startOne} onProfiles={openProfiles} />
 ```
 
 ```ts
-const holds = createHolds({ kept, keep });      // shared/profiles; one for the app, stored where the drafts are
+const holds = openHolds({ storage, machines }); // shared/profiles; one for the app, into createPhoneControls
 ```
 
-Whatever sends asks `holds.blocked(nodeId, chatId)` first: a message, one added to a turn, one put in the queue, "send it here", a retry. The best place is around `mystical.desktop(id)`, **under** #69's `createPhoneControls`, so nothing gets past it. Stopping a turn is never held.
+In the app `controls.holding(…)` is the only one that starts and ends a hold, round the client's `move` and `apply`, and `controls.app` the only one that asks `holds.blocked` before a message, one added to a turn, or anything that makes a queued prompt run. The pages' callbacks stay for an app that has no such wrapper; use one or the other. Stopping a turn is never held.
 
 | What happens | Callbacks | The hold |
 |---|---|---|
@@ -40,23 +38,16 @@ Whatever sends asks `holds.blocked(nodeId, chatId)` first: a message, one added 
 | The yes | `onMoving` or `onTouching`, before the write | `wait`: that chat, or every chat of that desktop |
 | The page is closed while the write is on its way | The same as below. Closing doesn't take the write back | Goes on |
 | Stale, or refused | `unchanged` | Ends |
-| Done, exactly as agreed to (`modeSeen`) | `changed` | Ends for a move. #69's `moved` still asks, which is fine |
+| Done, exactly as agreed to (`modeSeen`) | `changed` | Ends for a move once a new read finds the reviewed agent, login, profile and mode. Anything else is asked |
 | Done otherwise, or an edit or a removal | `changed` | `look`: read the chat, show agent, login and mode, and call `agreed(nodeId, chatId, readAt)` on a yes. `readAt` is when that read **began** |
 | No answer | `unsure` | `wait` for `MAY_ARRIVE_MS`, then `look`. A yes to an earlier read doesn't count |
 | The app is closed meanwhile | None any more | The next start takes it for `unsure` |
 
 What to forget at `changed` and `unsure`: the chat's row, page, mode, agent and login (`session.recheck()`, `controls.moved(at)`), for an edit or a removal of **every** chat of that desktop. Drafts and files stay. Don't open either page while a message of that chat is on its way (`busy`): that one left before the hold.
 
-### With #69 at b5cc4b1b
+### Together with the controls
 
-`onReviewAgent({ nodeId, chatId })` opens `AgentPage` for that chat, and `onMoved`'s argument goes into `controls.moved` as it is. Its own check passes over this client. By itself `moved` isn't enough, and these were run:
-
-- Nothing is held between the yes and `onMoved`. A prompt left in that time.
-- After `unsure`, a yes at once lets the chat go, while the move may still arrive.
-- `chatIds.forEach(moved)` for `onTouched` misses the chats a desktop doesn't list.
-- For Claude it leaves the login out (`account: ""`), so its question doesn't say that the login changed. Its profile list also takes another Claude login as a plain pick, without this page. To have each one reviewed, `agentChange` has to compare Claude's logins too, with "1" the same as "".
-
-`holds` closes the first three. The last is #69's.
+`onReviewAgent({ nodeId, chatId, to })` opens `AgentPage` for that chat, with `to` already chosen (`start`). Every change of agent or login is reviewed there and nowhere else, "None" from another Claude login included; the composer's profile list only sets profiles of the same login.
 
 - **The mode alone isn't enough.** "auto" is a mode of Claude and of Codex. A send that only compares the mode id passes when the chat has moved to another provider with the same id. Compare agent, login and profile as well, from `profiles.chat()`.
 - No hold reaches a prompt that waits **on the desktop**, or one sent from another device. Those run in what the chat has when they start.

@@ -103,7 +103,8 @@ export interface Review {
 export interface AgentMove {
   nodeId: string;
   chat: Chat;
-  to: AgentProfile;
+  /** Null: no profile, so Claude's default login. Only from another Claude login: it then keeps its model, mode and effort. */
+  to: AgentProfile | null;
   from: string; into: string;
   /** Set when the agent stays and only its login changes. For Claude `history` is then null: it keeps its session. */
   login: { from: string; into: string } | null;
@@ -145,8 +146,9 @@ export interface ProfilesClient {
   /** Exactly the review a person saw and said yes to. */
   apply(review: Review, sure: { confirmed: true }): Promise<Outcome<ProfileList>>;
   /** The profiles this chat would change agent or login with, a Claude login included. The others are the composer's (#69). */
-  targets(chatId: string): Promise<ProfileResult<{ chat: Chat; list: ProfileList; to: AgentProfile[] }>>;
-  reviewMove(chatId: string, profileId: string): Promise<ProfileResult<AgentMove>>;
+  targets(chatId: string): Promise<ProfileResult<{ chat: Chat; list: ProfileList; to: AgentProfile[]; none: boolean }>>;
+  /** Null: to no profile, where `targets` says `none`. */
+  reviewMove(chatId: string, profileId: string | null): Promise<ProfileResult<AgentMove>>;
   /** `scope`: how much of the chat the new agent is told, where it has a history. */
   move(review: AgentMove, scope: "whole" | "recent", sure: { confirmed: true }): Promise<Outcome<Chat>>;
 }
@@ -374,16 +376,18 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
     const chat = got.value, origin = chat.origin ?? "";
     if (chat.mirror || origin.startsWith("mirror:") || chat.node) return no({ kind: "unavailable", why: "desktop", message: "This chat runs on another machine. Its agent is changed there." });
     if ((chat as { parent_session?: string | null }).parent_session) return declined("A helper stays on the agent it was started on.");
-    return { ok: true, value: { chat, list: l.value, to: l.value.profiles.filter((p) => moves(chat, p)) } };
+    return { ok: true, value: { chat, list: l.value, to: l.value.profiles.filter((p) => moves(chat, p)),
+      none: (chat.agent ?? "claude") === "claude" && loginOf("claude", chat.account) !== loginOf("claude", "") } };
   }
 
-  async function reviewMove(chatId: string, profileId: string): Promise<ProfileResult<AgentMove>> {
+  async function reviewMove(chatId: string, profileId: string | null): Promise<ProfileResult<AgentMove>> {
     const got = await targets(chatId);
     if (!got.ok) return got;
-    const { chat, list: l, to: offered } = got.value, to = byId(l, profileId);
-    if (!to) return no({ kind: "not_found", message: "That profile isn't there any more." });
-    if (!offered.includes(to)) return no({ kind: "conflict", message: "This chat runs on that agent and login already." });
-    const same = to.agent === (chat.agent ?? "claude"), keeps = same && to.agent === "claude";
+    const { chat, list: l, to: offered, none } = got.value, to = byId(l, profileId);
+    if (profileId === null && (chat.agent ?? "claude") !== "claude") return bad("Without a profile Claude runs a chat. To move this one there, choose a profile of Claude.");
+    if (!to && profileId !== null) return no({ kind: "not_found", message: "That profile isn't there any more." });
+    if (to ? !offered.includes(to) : !none) return no({ kind: "conflict", message: "This chat runs on that agent and login already." });
+    const into = to?.agent ?? "claude", login = to?.account ?? "", same = into === (chat.agent ?? "claude"), keeps = same && into === "claude";
     // "bridge": such a chat once it was carried on. What came along of it then, no route tells.
     if (["vscode", "terminal", "bridge"].includes(chat.origin ?? "")) {
       // On another Claude login it keeps its history. But its first message here gives it a mode of the desktop's own, over the profile's.
@@ -396,7 +400,7 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
     if (live.value.jobs.some((j) => j.session_id === chatId)) return declined("A turn is running in this chat. Wait until it has ended, or stop it first.");
     let history: AgentMove["history"] = null;
     const ran = page.value.turns.length > 0 || !!chat.asked;
-    if (keeps) { /* the same session: nothing is handed over, and no switch or look is needed */ }
+    if (keeps || !to) { /* the same session: nothing is handed over, and no switch or look is needed */ }
     else if (page.value.turns.length) {
       const h = await ask<HandoffWire>("GET", `session/handoff?session=${chatId}&profile=${to.id}`, (b) => typeof b.turns === "number" && typeof b.tokens === "number" && typeof b.fits === "boolean");
       if (!h.ok) {
@@ -416,22 +420,22 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
     const own = chat.overrides ?? [];
     const now = modeView(chat.agent ?? "claude", chat.permission_mode, own.includes("permission_mode") || !!byId(l, chat.profile_id)?.mode || (!chat.profile_id && !!chat.permission_mode),
       said.ok ? said.value.modes.find((m) => m.id === chat.permission_mode)?.label : undefined);
-    const lost = chat.profile_id ? own.filter((k) => ["model", "permission_mode", "effort", "style", "disabled_tools"].includes(k))
+    const lost = !to ? [] : chat.profile_id ? own.filter((k) => ["model", "permission_mode", "effort", "style", "disabled_tools"].includes(k))
       : (["model", "permission_mode", "effort"] as const).filter((k) => chat[k]);
-    return { ok: true, value: { nodeId, chat, to, from: agentName(l, chat.agent ?? "claude"), into: agentName(l, to.agent), login: same ? { from: loginName(to.agent, chat.account ?? ""), into: loginName(to.agent, to.account) } : null, ran, mode: { now, then: await modes()(to) }, lost, waiting: waits, history } };
+    return { ok: true, value: { nodeId, chat, to, from: agentName(l, chat.agent ?? "claude"), into: agentName(l, into), login: same ? { from: loginName(into, chat.account ?? ""), into: loginName(into, login) } : null, ran, mode: { now, then: to ? await modes()(to) : now }, lost, waiting: waits, history } };
   }
 
   async function move(r: AgentMove, scope: "whole" | "recent", sure: { confirmed: true }): Promise<Outcome<Chat>> {
     if (r.nodeId !== nodeId) return { state: "refused", problem: elsewhere };
     if (sure?.confirmed !== true) return { state: "refused", problem: unsaid };
-    const again = await reviewMove(r.chat.id, r.to.id);
+    const again = await reviewMove(r.chat.id, r.to?.id ?? null);
     if (!again.ok) return again.problem.kind === "conflict" || again.problem.kind === "not_found" ? { state: "stale" } : { state: "refused", problem: again.problem };
     // The rest of the row (times, counts) moves by itself.
     const told = ({ chat, ...rest }: AgentMove) => print({ ...rest, chat: [chat.id, chat.project, chat.agent, chat.account, chat.profile_id, chat.permission_mode, chat.model, chat.effort, chat.overrides] });
     if (told(again.value) !== told(r)) return { state: "stale" };
 
     // With no history #68's own call does it. `scope` is what that one doesn't have.
-    const sent: ProfileResult<unknown> = r.history
+    const sent: ProfileResult<unknown> = r.history && r.to
       ? await ask("POST", "session/profile", (b) => b.ok === true && isObject(b.session), { session_id: r.chat.id, profile_id: r.to.id, scope })
       : await controls.chooseProfile(r.chat, r.to, { confirmed: true });
     if (!sent.ok && !maybe(sent.problem)) return { state: "refused", problem: sent.problem.kind === "conflict" ? { kind: "declined", message: sent.problem.message } : sent.problem };
@@ -439,7 +443,8 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
     if (!read.ok) return { state: "unsure", now: null, heard };
     const now = read.value;
     // The login too: the same agent under another one is somebody else's account.
-    if (now.profile_id === r.to.id && now.agent === r.to.agent && (now.account ?? "") === r.to.account && (now.model ?? "") === r.to.model && (now.permission_mode ?? null) === r.mode.then.id) return { state: "done", now, heard };
+    const to = { id: r.to?.id ?? null, agent: r.to?.agent ?? "claude", account: r.to?.account ?? "", model: r.to ? r.to.model : r.chat.model ?? "" };
+    if ((now.profile_id ?? null) === to.id && now.agent === to.agent && (now.account ?? "") === to.account && (now.model ?? "") === to.model && (now.permission_mode ?? null) === r.mode.then.id) return { state: "done", now, heard };
     return !heard && now.profile_id === r.chat.profile_id && now.agent === r.chat.agent ? { state: "unsure", now, heard } : { state: "other", now, heard };
   }
 

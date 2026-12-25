@@ -2,3 +2,4 @@
    everything, opened from settings and from a chat's options. Wiring: contract/profiles/README.md. */
 export { ProfilesPage, type ProfilesPageProps } from "./ProfilesPage";
 export { AgentPage, type AgentPageProps } from "./AgentPage";
+export { LinkRow } from "./parts";

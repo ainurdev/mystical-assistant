@@ -151,7 +151,7 @@ const LOST: Record<string, string> = { model: "model", permission_mode: "mode", 
 
 export function askMove(m: AgentMove, desktop: string): Asked {
   const { history: h, into, from, mode, login } = m, low = (s: string) => s.replace(/^(The|Login)/, (x) => x.toLowerCase());
-  const lines: Line[] = [plain(`Only this chat on ${desktop}: "${m.chat.title || "Untitled"}". From its next turn it runs on ${into}, with the profile "${m.to.name}".`)];
+  const lines: Line[] = [plain(`Only this chat on ${desktop}: "${m.chat.title || "Untitled"}". From its next turn it runs on ${into}, ${m.to ? `with the profile "${m.to.name}"` : "without a profile. It keeps the model, mode and effort it has now"}.`)];
   if (login) {
     lines.push(warn(`It stays on ${into}, but goes from ${low(login.from)} to ${low(login.into)}. That is another account: it uses that one's plan and limits, and what is sent is under that one's terms.`));
     lines.push(plain(`${desktop} tells this phone only which login it is, not whose. Look there, under Accounts, if you aren't sure.`));
@@ -167,7 +167,7 @@ export function askMove(m: AgentMove, desktop: string): Asked {
     lines.push(plain(`If ${desktop} fails to prepare the history, the next turn runs without it, and only its own log says so.`));
   }
   lines.push(modeLine(`Mode now: ${mode.now.label}. After it:`, mode.then, desktop));
-  if (looser(mode.now, mode.then)) lines.push(warn(`That asks less than now. The mode this chat has doesn't come along.`));
+  if (m.to && looser(mode.now, mode.then)) lines.push(warn(`That asks less than now. The mode this chat has doesn't come along.`));
   if (m.lost.length) lines.push(plain(`Set by hand in this chat, and dropped: ${names(m.lost.map((k) => LOST[k] ?? k), 5)}.`));
   const q = queueLine(m.waiting, mode.then, false);
   if (q) lines.push(q);

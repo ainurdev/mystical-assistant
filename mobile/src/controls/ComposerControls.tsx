@@ -76,6 +76,18 @@ export function ComposerControls({ controls, now, session, machineName, onShowMe
   const vague = !!chat && now.access === "drive" && now.link === "online" && (!now.mode.id || !now.mode.now), last = useRef(chat);
   useEffect(() => { last.current = chat; });
   useEffect(() => { if (vague) void controls.modes.read(nodeId, chatId, last.current); }, [controls, nodeId, chatId, vague, profile, turn, chat?.model, chat?.effort]);
+  // Something may have changed who runs it, or in what: what the chat itself remembers of that goes too.
+  const doubt = view.ask?.why, asking = view.ask?.state, held = !!doubt || view.moving, wasHeld = useRef(held);
+  useEffect(() => { if (wasHeld.current !== held) { wasHeld.current = held; void session.recheck(); } }, [held, session]);
+  // The question is read by itself once: now, or when nothing can arrive any more. Only a yes ends it.
+  const { until } = view, online = now.link === "online", unread = asking === "unread";
+  useEffect(() => {
+    if (!doubt || !online || view.moving || (!until && !unread)) return;
+    // When the wait is over this runs again without `until`, and then reads.
+    const t = setTimeout(() => { if (until) controls.modes.sync(nodeId, chatId); else void controls.modes.read(nodeId, chatId, last.current); }, until ? Math.max(0, until - Date.now()) + 50 : 0);
+    return () => clearTimeout(t);
+    // Not on `unread`: a read that failed isn't repeated by itself.
+  }, [controls, nodeId, chatId, doubt, until, online, view.moving]);
   const top = now.cards[0]?.ref.card, card = top && (top.kind === "question" || top.kind === "permission") ? { id: top.request_id, question: top.kind === "question" } : null;
   const waits = card?.id ?? null, meant = tray.answer;
   // The card the files were meant for is gone: they go with a message again.

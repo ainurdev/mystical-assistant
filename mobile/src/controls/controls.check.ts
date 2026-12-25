@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createDemoWorld, IDS, manualClock } from "../../../contract/mock/index.ts";
 import { createMystical, FILE_MAX_BYTES, type Chat } from "../../../shared/node/index.ts";
+import { MAY_ARRIVE_MS } from "../../../shared/profiles/index.ts";
 import { createSessions } from "../../../shared/sessions/index.ts";
 import { shownRun } from "./mode.ts";
 import { needsWord, riskOf, type Pick, type Risk } from "./options.ts";
@@ -21,7 +22,7 @@ const S = IDS.studio, C = IDS.shortChat;
 
 async function setup(o: Parameters<typeof createDemoWorld>[0] = {}, queueTarget: QueueGuard = () => ({ state: "exact" })) {
   const clock = manualClock(), world = createDemoWorld({ clock, latencyMs: 0, ...o });
-  const app = createMystical(world), controls = createPhoneControls({ app, queueTarget });
+  const app = createMystical(world), controls = createPhoneControls({ app, queueTarget, now: clock.now });
   const d = controls.app.desktop(S);
   await d.connect();
   const row = async (id: string): Promise<Chat> => { const got = await d.chats(); assert.ok(got.ok); return got.value.sessions.find((c) => c.id === id)!; };
@@ -341,7 +342,7 @@ test("mode: after a refused send that named a profile, nothing leaves until the 
 });
 
 test("mode: a profile change that is lost or came out otherwise is asked about; a failed read leaves it unknown", async () => {
-  const { controls, d, raw, world, desk, row, send } = await setup();
+  const { controls, d, raw, world, clock, desk, row, send } = await setup();
   const chat = await row(C), m = controls.modes.of(S, C), page = await d.chat(C, { tail: 1 }), got = await d.controls.profiles();
   assert.ok(page.ok && got.ok);
   const shown = { ...NONE, turn: page.value.turns.at(-1)!.id }, plain = got.value.profiles.find((p) => p.mode === "")!, careful = got.value.profiles.find((p) => p.mode === "default")!;
@@ -352,13 +353,16 @@ test("mode: a profile change that is lost or came out otherwise is asked about; 
   const lost = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: plain }, shown });
   raw.controls.chooseProfile = choose;
   assert.ok(lost.state === "unsure" && lost.ask);
-  assert.deepEqual([m.get().known?.mode, m.get().ask?.state], ["bypassPermissions", "read"]);
+  assert.deepEqual([m.get().known?.mode, m.get().ask?.state, m.get().until], ["bypassPermissions", "unread", clock.now() + MAY_ARRIVE_MS]);
+  assert.equal((await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: careful } })).state, "refused", "the lost one may still arrive");
+  clock.step(MAY_ARRIVE_MS);
+  controls.modes.sync(S, C);
   assert.ok(!(await send("Hello")).ok);
   const settings = d.controls.settings;
   d.controls.settings = async () => ({ ok: false, problem: { kind: "desktop", message: "no" } });
   await controls.modes.read(S, C);
   assert.deepEqual([m.get().known, m.get().ask?.state], [null, "unread"]);
-  assert.equal(shownRun({ chat, mode: { id: "default", now: true } }, m.get(), chat).mode, null, "not the old one");
+  assert.equal(shownRun({ chat, mode: { id: "default", now: true, failed: false, editor: false, who: null, key: null } }, m.get(), chat).mode, null, "not the old one");
   assert.ok(!(await send("Hello")).ok);
   d.controls.settings = settings;
   const safe = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: careful } });
@@ -369,7 +373,7 @@ test("mode: a profile change that is lost or came out otherwise is asked about; 
   raw.controls.chooseProfile = (...a) => { desk.spec.profiles = desk.spec.profiles!.map((p) => (p.id === careful.id ? { ...p, mode: "bypassPermissions" } : p)); return choose(...a); };
   await d.controls.choose(C, { permissionMode: "plan" });
   const loose = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: careful } });
-  assert.ok(loose.state !== "moved" && loose.ask && controls.modes.blocked(S, C));
+  assert.ok(loose.state !== "moved" && loose.state !== "review" && loose.ask && controls.modes.blocked(S, C));
 });
 
 test("queue: pausing leaves the turn running, and only a person's own ended rows go, one by one", async () => {

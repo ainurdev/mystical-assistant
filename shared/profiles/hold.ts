@@ -29,15 +29,27 @@ export interface Holds {
   forget(nodeId: string): void;
 }
 
+/** The one kept on the phone: `openHolds`. */
+export interface KeptGuard extends Holds {
+  /** What an earlier run of the app left was read. Until then everything is held. */
+  readonly ready: Promise<void>;
+  /** Resolves once the last start or end is stored. Rejects when it couldn't be: then nothing may be changed. */
+  saved(): Promise<void>;
+}
+
 /** `kept`: what `keep` was last given. The app may have been closed before an answer came, so a pending change is then an unsure one. */
 export function createHolds(o: { now?: () => number; kept?: KeptHolds; keep?: (holds: KeptHolds) => void } = {}): Holds {
   const now = o.now ?? Date.now, all = new Map<string, Hold>();
   for (const [key, h] of Object.entries(o.kept ?? {})) all.set(key, h.pending ? { pending: 0, since: now() + MAY_ARRIVE_MS, look: true, seen: [] } : { ...h });
+  // Stored as such, so that a second start doesn't begin the wait again.
+  if (Object.values(o.kept ?? {}).some((h) => h.pending)) o.keep?.(Object.fromEntries(all));
   const keyOf = (at: { nodeId: string; chatId?: string }) => (at.chatId === undefined ? at.nodeId : `${at.nodeId}/${at.chatId}`);
   const put = (key: string, h: Hold) => { if (h.pending || h.look) all.set(key, h); else all.delete(key); o.keep?.(Object.fromEntries(all)); };
   const get = (key: string): Hold => all.get(key) ?? { pending: 0, since: 0, look: false, seen: [] };
   const over = (nodeId: string, chatId: string): Hold[] => {
     const desk = all.get(nodeId), chat = all.get(`${nodeId}/${chatId}`);
+    // The phone's clock was put back: no wait is longer than this one.
+    for (const h of [desk, chat]) if (h && h.since > now() + MAY_ARRIVE_MS) h.since = now() + MAY_ARRIVE_MS;
     return [...(desk && (desk.pending || !desk.seen.includes(chatId)) ? [desk] : []), ...(chat ? [chat] : [])];
   };
   return {
@@ -64,5 +76,40 @@ export function createHolds(o: { now?: () => number; kept?: KeptHolds; keep?: (h
       return true;
     },
     forget(nodeId) { for (const key of [...all.keys()]) if (key === nodeId || key.startsWith(`${nodeId}/`)) all.delete(key); o.keep?.(Object.fromEntries(all)); },
+  };
+}
+
+export const HOLDS_KEY = "mystical.holds.1";
+const isHold = (x: unknown): x is Hold => {
+  const h = x as Partial<Hold> | null;
+  return typeof h === "object" && h !== null && typeof h.pending === "number" && typeof h.since === "number" && typeof h.look === "boolean" && Array.isArray(h.seen);
+};
+/**
+ * The holds, stored on this phone, so that closing the app in the middle of a change doesn't open
+ * its chats. When what was stored can't be read, every chat of every paired desktop is asked about.
+ */
+export function openHolds(o: { storage: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<unknown> }; machines(): Promise<readonly string[]>; now?: () => number }): KeptGuard {
+  const now = o.now ?? Date.now;
+  let is: Holds | null = null, writing: Promise<unknown> = Promise.resolve();
+  const keep = (h: KeptHolds) => { const text = JSON.stringify(h); writing = writing.catch(() => {}).then(() => o.storage.setItem(HOLDS_KEY, text)); writing.catch(() => {}); };
+  const ready = (async () => {
+    let kept: KeptHolds;
+    try {
+      const got: unknown = JSON.parse(await o.storage.getItem(HOLDS_KEY) ?? "{}");
+      if (typeof got !== "object" || got === null || !Object.values(got).every(isHold)) throw new Error("unreadable");
+      kept = got as KeptHolds;
+    } catch {
+      kept = Object.fromEntries((await o.machines()).map((id) => [id, { pending: 0, since: now(), look: true, seen: [] }]));
+    }
+    is = createHolds({ now, kept, keep });
+  })();
+  ready.catch(() => {}); // nothing is known then, and everything stays held
+  return {
+    ready, saved: async () => { await writing; },
+    start(at) { if (!is) throw new Error("too early"); is.start(at); },
+    end(at) { is?.end(at); },
+    blocked: (nodeId, chatId) => (is ? is.blocked(nodeId, chatId) : { state: "wait", until: null }),
+    agreed: (nodeId, chatId, readAt) => !!is?.agreed(nodeId, chatId, readAt),
+    forget(nodeId) { if (is) is.forget(nodeId); else void ready.then(() => is?.forget(nodeId)); },
   };
 }

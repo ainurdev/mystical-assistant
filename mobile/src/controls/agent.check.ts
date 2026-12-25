@@ -7,26 +7,30 @@ import { test } from "node:test";
 import { IDS, manualClock } from "../../../contract/mock/index.ts";
 import { createProfilesDemo } from "../../../contract/profiles/mock.ts";
 import { createMystical, type Chat, type Profile } from "../../../shared/node/index.ts";
-import { createProfilesClient } from "../../../shared/profiles/index.ts";
-import { agentChange, goesTo, sayLogin, whoRuns, type Logins } from "./agent.ts";
+import { createProfilesClient, MAY_ARRIVE_MS, openHolds } from "../../../shared/profiles/index.ts";
+import { agentChange, goesTo, sayLogin, whoRuns } from "./agent.ts";
 import { needsWord, riskOf } from "./options.ts";
 import { createPhoneControls } from "./phone.ts";
 
 const S = IDS.studio, C = IDS.shortChat;
-async function setup() {
-  const clock = manualClock(), { world, profiles } = createProfilesDemo({ clock, latencyMs: 0 }), app = createMystical(world);
-  const controls = createPhoneControls({ app, queueTarget: () => ({ state: "exact" }) }), d = controls.app.desktop(S), there = profiles.get(S)!, desk = world.desktop(S);
+/** AsyncStorage, over one or more starts of the app. */
+const memory = (had: Record<string, string> = {}) => ({ had, fails: false, async getItem(k: string) { return this.had[k] ?? null; }, async setItem(k: string, v: string) { if (this.fails) throw new Error("full"); this.had[k] = v; } });
+async function setup(storage = memory(), before?: { clock: ReturnType<typeof manualClock>; world: ReturnType<typeof createProfilesDemo>["world"]; profiles: ReturnType<typeof createProfilesDemo>["profiles"] }) {
+  const clock = before?.clock ?? manualClock(), { world, profiles } = before ?? createProfilesDemo({ clock, latencyMs: 0 }), app = createMystical(world);
+  const holds = openHolds({ storage, now: clock.now, machines: async () => [S] });
+  await holds.ready;
+  const controls = createPhoneControls({ app, queueTarget: () => ({ state: "exact" }), holds, now: clock.now, chatThere: (_n, id) => review.chat(id) }), d = controls.app.desktop(S), there = profiles.get(S)!, desk = world.desktop(S);
   await d.connect();
-  const review = createProfilesClient(world.link, app.desktop(S));
+  const review = createProfilesClient(world.link, app.desktop(S)), held = controls.holding(review);
   const posts = (path: string) => world.traffic.filter((r) => r.method === "POST" && r.path.includes(path)).length;
   const row = async (id: string): Promise<Chat> => { const got = await d.chats(); assert.ok(got.ok); return got.value.sessions.find((c) => c.id === id)!; };
   /** Somebody at the desktop put it there. */
   const put = (id: string, profile: string | null) => { Object.assign(desk["chats"].get(id)!.chat, { profile_id: profile, permission_mode: null }); };
-  const pick = async (id: string, to: string | null, login?: Logins) => {
+  const pick = async (id: string, to: string | null) => {
     const chat = await row(id), page = await d.chat(id, { tail: 1 }), profile: Profile | null = to ? there.get(to)! : null, p = { profile };
     assert.ok(page.ok);
     const shown = riskOf({ turn: { id: page.value.turns.at(-1)?.id ?? null, state: "ended" }, cards: [] } as never);
-    return controls.pick(S, chat, { desktop: "Studio", pick: p, was: { model: null, mode: null, effort: null, profile: chat.profile_id ?? null }, ...(needsWord(p) ? { shown } : {}), ...(login ? { login } : {}) });
+    return controls.pick(S, chat, { desktop: "Studio", pick: p, was: { model: null, mode: null, effort: null, profile: chat.profile_id ?? null }, ...(needsWord(p) ? { shown } : {}) });
   };
   const send = (id: string, key: string, more: object = {}) => d.send({ chatId: id, project: "/notes", prompt: "Hello", key, ...more });
   const move = async (id: string, to: string) => {
@@ -34,11 +38,11 @@ async function setup() {
     assert.ok(m.ok);
     const got = await review.move(m.value, "whole", { confirmed: true });
     assert.ok(got.state !== "refused" && got.state !== "stale");
-    controls.moved({ nodeId: S, chatId: id, chat: got.now, modeSeen: got.state === "done" });
+    controls.moved({ nodeId: S, chatId: id, chat: got.now });
     return got;
   };
   const settle = () => new Promise((ok) => setTimeout(ok, 20));
-  return { clock, world, app, controls, d, there, desk, review, posts, row, put, pick, send, move, settle };
+  return { clock, world, profiles, storage, holds, held, app, controls, d, there, desk, review, posts, row, put, pick, send, move, settle };
 }
 
 test("who runs a chat: only what the chat and its profile both say", () => {
@@ -152,7 +156,7 @@ test("an uncertain move: not agreed to while the agent can't be read, nor when i
   world.lose("reply", (r) => r.path.endsWith("session/profile"));
   const got = await review.move(plan.value, "whole", { confirmed: true }), { history } = d.controls;
   d.controls.history = async () => ({ ok: false, problem: { kind: "desktop", message: "no" } });
-  controls.moved({ nodeId: S, chatId: C, chat: null, modeSeen: false });
+  controls.moved({ nodeId: S, chatId: C, chat: null });
   await settle();
   assert.deepEqual([m.get().ask?.state, m.get().ask?.who, m.get().known?.mode], ["unread", null, "ask"], "the mode alone isn't enough");
   await controls.modes.accept(S, C, "ask", m.get().ask?.who);
@@ -169,40 +173,33 @@ test("an uncertain move: not agreed to while the agent can't be read, nor when i
   assert.deepEqual([posts("session/profile"), posts("run")], [1, 0], "and nothing was sent twice");
 });
 
-test("a chat the lists leave out: what the move read back is enough, without that it stays closed", async () => {
+test("a chat the lists leave out is asked about by itself", async () => {
   const { controls, d, move, settle } = await setup(), m = controls.modes.of(S, C), { history } = d.controls;
   d.controls.history = async (o) => { const got = await history(o); return got.ok ? { ok: true, value: got.value.filter((c) => c.id !== C) } : got; };
   await move(C, "p_codex");
   await settle();
   assert.deepEqual([m.get().ask?.state, m.get().ask?.who?.agent], ["read", "codex"]);
-  controls.moved({ nodeId: S, chatId: C });
-  await settle();
-  assert.equal(m.get().ask?.state, "unread");
 });
 
-test("another Claude login: nothing leaves until both were named, and only for exactly those two", async () => {
-  const { controls, d, desk, there, put, pick, posts, row, send } = await setup(), careful = there.get("p_careful")!;
+test("another Claude login, None included, is a review and never a pick; None leaves the mode as it was", async () => {
+  const { controls, d, desk, there, put, pick, posts, row, send, review, held, settle } = await setup(), careful = there.get("p_careful")!;
   desk.spec.profiles = [...there.profiles, { ...careful, id: "p_two", name: "Second", account: "2" }, { ...careful, id: "p_two_b", name: "Second, too", account: "2", mode: "acceptEdits" }, { ...careful, id: "p_one", name: "First by number", account: "1" }];
-  const up = { from: "1", to: "2" }, down = { from: "2", to: "1" };
-  assert.deepEqual(await pick(C, "p_two"), { state: "login", logins: up });
-  assert.equal((await pick(C, "p_two", down)).state, "moved");
-  assert.equal((await pick(C, "p_free", up)).state, "moved", "a yes to a change that this isn't");
+  assert.equal((await pick(C, "p_two")).state, "review");
   const chat = await row(C), way = await d.controls.chooseProfile(chat, there.get("p_two")!, { confirmed: true }), along = await send(C, "draft-0001", { profile: there.get("p_two")! });
-  assert.ok(!way.ok && !along.ok && /names both logins/.test(way.problem.message) && /names both logins/.test(along.problem.message));
+  assert.ok(!way.ok && !along.ok && /Change agent/.test(way.problem.message));
   assert.deepEqual([posts("session/profile"), posts("run")], [0, 0]);
-  const got = await pick(C, "p_two", up);
-  assert.ok(got.state === "set" && !got.ask && got.kept?.who?.account === "2");
-  assert.equal((await pick(C, "p_two_b")).state, "set", "the same login stays one tap");
-  for (const to of [null, "p_careful", "p_one"]) assert.deepEqual(await pick(C, to), { state: "login", logins: down });
-  assert.equal(posts("session/profile"), 2);
-  assert.equal((await pick(C, null, down)).state, "set");
-  assert.equal((await pick(C, "p_one")).state, "set", "the default login by its number");
-  // Somebody put it on the other login since the warning.
   put(C, "p_two");
-  assert.equal((await pick(C, "p_two_b", up)).state, "moved");
-  put(C, "p_careful");
-  there.edit("p_careful", { account: "2" }); // the profile itself went to the other login
-  assert.equal((await controls.pick(S, chat, { desktop: "Studio", pick: { profile: careful }, was: { model: null, mode: null, effort: null, profile: "p_careful" } })).state, "moved");
+  assert.equal((await pick(C, "p_two_b")).state, "set", "the same login stays one tap");
+  for (const to of [null, "p_careful", "p_one"]) assert.equal((await pick(C, to)).state, "review");
+  const none = await review.reviewMove(C, null);
+  assert.ok(none.ok && none.value.to === null && none.value.login && none.value.mode.then.id === "acceptEdits");
+  assert.equal((await held.move(none.value, "whole", { confirmed: true })).state, "done");
+  await settle();
+  assert.equal(controls.modes.blocked(S, C), null, "exactly what the review said, found so in a new read: not asked twice");
+  assert.deepEqual([(await row(C)).account, (await row(C)).profile_id ?? null, (await row(C)).permission_mode], ["", null, "acceptEdits"]);
+  assert.ok(!(await review.reviewMove(C, null)).ok, "it has none already");
+  put(C, "p_codex");
+  assert.ok(!(await review.reviewMove(C, null)).ok, "another agent's chat goes to a profile of Claude, not to none");
 });
 
 test("a yes to a mode isn't one for the same mode elsewhere", async () => {
@@ -229,8 +226,8 @@ test("a yes to a mode isn't one for the same mode elsewhere", async () => {
   assert.ok((await send(C, "draft-0001")).ok);
 });
 
-test("a move under way holds its chat with no page open: refused or stale lets go, anything else asks", async () => {
-  const { controls, desk, review, posts, row, send, settle, there } = await setup(), m = controls.modes.of(S, C), YES = { confirmed: true } as const;
+test("a move under way holds its chat with no page open: refused or stale lets go, as reviewed goes on, anything else asks", async () => {
+  const { controls, clock, desk, review, posts, row, send, settle, there, put } = await setup(), m = controls.modes.of(S, C), YES = { confirmed: true } as const;
   let go = () => {};
   const slow = controls.holding({ ...review, move: async (...a: Parameters<typeof review.move>) => { await new Promise<void>((ok) => { go = ok; }); return review.move(...a); } });
   desk.pauseQueue(C, true); desk.queueThere(C, "Waits");
@@ -239,6 +236,7 @@ test("a move under way holds its chat with no page open: refused or stale lets g
   assert.equal(controls.modes.blocked(S, C), null, "a review alone holds nothing, so leaving it needs no undoing");
   await controls.trays.add(S, C, [{ name: "a.png", mime: "image/png", size: 6, read: async () => "iVBORw0K" }]);
   const moving = slow.move(plan.value, "whole", YES);
+  await settle();
   assert.ok(m.get().moving);
   const off = await send(C, "draft-0001");
   assert.ok(!off.ok && /being changed right now/.test(off.problem.message));
@@ -246,48 +244,113 @@ test("a move under way holds its chat with no page open: refused or stale lets g
   const q = controls.queue(S, chat);
   await q.read();
   await q.resume();
+  const raw = await controls.app.desktop(S).controls.resumeQueue(chat);
+  assert.ok(!raw.ok, "nor past the queue's own look");
   assert.equal((await controls.pick(S, chat, { desktop: "Studio", pick: { profile: there.get("p_careful")! }, was: { model: null, mode: null, effort: null, profile: "p_careful" } })).state, "refused");
+  assert.equal((await slow.move(plan.value, "whole", YES)).state, "refused", "nor a second one");
   assert.deepEqual([posts("run"), posts("queue/"), posts("session/profile"), controls.trays.of(S, C).get().files.length], [0, 0, 0, 1]);
   assert.equal(controls.modes.blocked(S, IDS.longChat), null, "only this chat");
-  const free = controls.modes.hold(S, C);
-  free(); // somebody else's letting go doesn't open it
-  assert.ok(controls.modes.blocked(S, C));
   go();
   assert.equal((await moving).state, "done");
-  assert.deepEqual([m.get().moving, m.get().ask?.state], [false, "reading"], "from held to asked, with nothing between");
+  assert.ok(controls.modes.blocked(S, C), "from held to asked, with nothing between");
   await settle();
-  await controls.modes.accept(S, C, "ask", m.get().ask?.who);
-  assert.equal(controls.modes.blocked(S, C), null);
+  assert.equal(controls.modes.blocked(S, C), null, "and then found as reviewed");
   for (const state of ["refused", "stale"] as const) {
-    const got = controls.holding({ ...review, move: async () => ({ state, problem: { kind: "invalid", message: "" } }) as never }).move(plan.value, "whole", YES);
-    assert.ok(m.get().moving);
-    await got;
+    await controls.holding({ ...review, move: async () => ({ state, problem: { kind: "invalid", message: "" } }) as never }).move(plan.value, "whole", YES);
     assert.equal(controls.modes.blocked(S, C), null);
   }
+  // Said to be done, but the new read finds the same mode under another agent.
+  const late = controls.holding({ ...review, move: async () => { put(C, "p_careful"); there.edit("p_careful", { mode: "ask" }); return { state: "done", now: chat, heard: true } as never; } });
+  await late.move(plan.value, "whole", YES);
+  await settle();
+  assert.deepEqual([m.get().ask?.state, m.get().ask?.who?.agent], ["read", "claude"]);
+  await controls.modes.accept(S, C, "ask", m.get().ask?.who);
   for (const move of [async () => ({ state: "unsure", now: null, heard: false }) as never, async () => { throw new Error("gone"); }]) {
     await controls.holding({ ...review, move }).move(plan.value, "whole", YES).catch(() => {});
-    assert.deepEqual([m.get().moving, !!m.get().ask], [false, true]);
     await settle();
+    assert.deepEqual([m.get().moving, m.get().ask?.state, m.get().until], [false, "unread", clock.now() + MAY_ARRIVE_MS]);
     await controls.modes.accept(S, C, "ask", m.get().ask?.who);
+    clock.step(MAY_ARRIVE_MS);
+    assert.match(controls.modes.blocked(S, C)!, /another agent/, "time alone opens nothing");
+    controls.modes.sync(S, C);
+    await controls.modes.read(S, C);
+    await controls.modes.accept(S, C, "ask", m.get().ask?.who);
+    assert.equal(controls.modes.blocked(S, C), null);
   }
   assert.equal(posts("session/profile"), 1);
-  // Its own check of a profile takes a while too.
-  const named = send(C, "draft-0002", { profile: there.get("p_codex")! }), end = controls.modes.hold(S, C);
-  assert.ok(!(await named).ok);
-  end();
-  assert.equal(posts("run"), 0);
 });
 
-test("a profile edited or removed holds and asks in every chat on it; Stop goes meanwhile", async () => {
-  const { controls, d, desk, review, there, settle } = await setup(), m = controls.modes.of(S, C), held = controls.holding(review);
+test("a change waits for a message on its way, and never overtakes it", async () => {
+  const { controls, app, review, posts, send, settle } = await setup(), raw = app.desktop(S), { send: run } = raw;
+  const plan = await review.reviewMove(C, "p_codex");
+  assert.ok(plan.ok);
+  let go = () => {};
+  raw.send = async (i) => { await new Promise<void>((ok) => { go = ok; }); return run(i); };
+  const again = createPhoneControls({ app, queueTarget: () => ({ state: "exact" }) }), sent = again.app.desktop(S).send({ chatId: C, project: "/notes", prompt: "Hello", key: "draft-0009" });
+  await settle();
+  const got = await again.holding(review).move(plan.value, "whole", { confirmed: true });
+  assert.ok(got.state === "refused" && /on its way/.test(got.problem.message));
+  go();
+  await sent;
+  assert.equal(posts("session/profile"), 0);
+  assert.equal(controls.modes.blocked(S, C), null);
+  void send;
+});
+
+test("a profile edited holds and asks in every chat of that desktop, listed or not, and of no other; Stop goes meanwhile", async () => {
+  const { controls, d, desk, held, there, settle } = await setup(), m = controls.modes.of(S, C);
   desk.sendThere(C, "long");
   const was = (await held.list()), one = was.ok && was.value.profiles.find((p) => p.id === "p_careful")!;
   assert.ok(one);
   const plan = await held.review({ do: "edit", was: one, fields: { ...one, account: "2" } });
   assert.ok(plan.ok && plan.value.chats.some((c) => c.id === C));
-  const go = held.apply(plan.value, { confirmed: true }), live = await d.running();
-  assert.ok(m.get().moving && live.ok && (await d.stop(live.value.jobs.find((j) => j.session_id === C)!.job_id)).ok);
+  const go = held.apply(plan.value, { confirmed: true });
+  await Promise.resolve(); await Promise.resolve();
+  const live = await d.running();
+  assert.ok(controls.modes.blocked(S, "a-helper") && controls.blocked(S) && controls.modes.blocked(IDS.laptop, C) === null);
+  assert.ok(live.ok && (await d.stop(live.value.jobs.find((j) => j.session_id === C)!.job_id)).ok);
   assert.equal((await go).state, "done");
   await settle();
   assert.deepEqual([there.get("p_careful")!.account, m.get().moving, m.get().ask?.who?.account], ["2", false, "2"]);
+  assert.ok(controls.modes.blocked(S, "a-helper"), "one no list showed");
+  assert.equal(controls.blocked(S), null, "a chat made from now on has it from the start");
+  const made = await d.createChat({ project: "/notes" });
+  assert.ok(made.ok && controls.modes.blocked(S, made.value.id) === null);
+});
+
+test("closed in the middle of a write: the next start waits, then asks, and what can't be stored isn't tried", async () => {
+  const one = await setup(), YES = { confirmed: true } as const, plan = await one.review.reviewMove(C, "p_codex");
+  assert.ok(plan.ok);
+  void one.controls.holding({ ...one.review, move: () => new Promise<never>(() => {}) }).move(plan.value, "whole", YES);
+  await one.settle();
+  const two = await setup(memory({ ...one.storage.had }), one), m = two.controls.modes.of(S, C);
+  assert.deepEqual([m.get().until, m.get().ask?.state], [one.clock.now() + MAY_ARRIVE_MS, "unread"]);
+  assert.ok(!(await two.send(C, "draft-0001")).ok);
+  one.clock.step(100_000);
+  const three = await setup(memory({ ...two.storage.had }), one);
+  assert.equal(three.controls.modes.of(S, C).get().until, m.get().until, "another start doesn't begin the wait again");
+  one.clock.step(MAY_ARRIVE_MS);
+  const four = await setup(memory({ ...three.storage.had }), one), n = four.controls.modes.of(S, C);
+  assert.ok(!(await four.send(C, "draft-0001")).ok);
+  await four.controls.modes.read(S, C);
+  await four.controls.modes.accept(S, C, n.get().known!.mode!, n.get().ask?.who);
+  assert.ok((await four.send(C, "draft-0001")).ok);
+  // What was stored is unreadable: every chat there is asked about.
+  const five = await setup(memory({ "mystical.holds.1": "{" }), one);
+  assert.ok(five.controls.modes.blocked(S, C) && five.controls.modes.blocked(S, IDS.longChat));
+  // No room: nothing is written there, and nothing stays held.
+  const six = await setup(memory(), one), was = six.posts("session/profile"), again = await six.review.reviewMove(IDS.longChat, "p_codex");
+  six.storage.fails = true;
+  if (again.ok) assert.equal((await six.held.move(again.value, "whole", YES)).state, "refused");
+  assert.deepEqual([again.ok, six.posts("session/profile"), six.controls.modes.blocked(S, IDS.longChat)], [true, was, null]);
+  // Unpaired in the middle: its answer says nothing about the next pairing.
+  six.storage.fails = false;
+  let go = () => {};
+  const late = six.controls.holding({ ...six.review, move: () => new Promise((ok) => { go = () => ok({ state: "unsure", now: null, heard: false }); }) });
+  const end = late.move(again.ok ? again.value : (null as never), "whole", YES);
+  await six.settle();
+  await six.controls.app.forget(S);
+  go();
+  await end;
+  assert.equal(six.controls.modes.blocked(S, IDS.longChat), null);
 });

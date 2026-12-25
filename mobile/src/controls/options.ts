@@ -10,15 +10,14 @@
  * the new warning. Between that read and the switch a card can still arrive: the desktop has no
  * "only if nothing changed", so the warning says so.
  *
- * A profile that would change the agent, or a login that isn't Claude's, is no pick at all, and one
- * that changes Claude's login needs a yes that named both: agent.ts.
+ * A profile that would change the agent or the login is no pick at all, but a review: agent.ts.
  *
  * No answer is taken at its word. A refused change can have been saved in part, and a saved one
  * can be refused by the agent, so the chat's row is read again before anything is said of it.
  */
 import type { Chat, ControlProblem, DesktopClient, Pick1, Profile } from "../../../shared/node/index.ts";
 import { sayMode, type Snapshot } from "../../../shared/sessions/index.ts";
-import { agentChange, goesTo, NO_AGENT, sameRunner, whoRuns, type Logins, type Who } from "./agent.ts";
+import { agentChange, goesTo, NO_AGENT, sameRunner, whoRuns, type Who } from "./agent.ts";
 import { sayControl } from "./words.ts";
 
 /** Commands may run without asking in it, as far as this app can tell. */
@@ -58,8 +57,6 @@ export type Picked =
   | { state: "moved" }
   /** It would change the agent or its login: for the review, not for here. Nothing was sent. */
   | { state: "review" }
-  /** It would change Claude's login, and nobody was shown that yet. Nothing was sent. */
-  | { state: "login"; logins: Logins }
   /** No answer. */
   | { state: "unsure"; kept: Kept | null; ask: string | null };
 
@@ -79,15 +76,13 @@ export interface PickInput {
   read(): Promise<Kept | null>;
   /** Asks it who runs the chat. */
   identity(): Promise<Identity>;
-  /** The write itself. Never called for another agent, nor for another login that wasn't named first. */
+  /** The write itself. Never called for another agent or login. */
   bind: DesktopClient["controls"]["chooseProfile"];
   /** For a pick that `needsWord`: what its warning said. Without it such a pick is refused. */
   shown?: Risk;
-  /** The logins that were named on screen for this pick. Any other pair, or none, sends nothing. */
-  login?: Logins;
 }
 
-export async function pickSetting({ client, chat, desktop, pick, reads, was, read, identity, bind, shown, login }: PickInput): Promise<Picked> {
+export async function pickSetting({ client, chat, desktop, pick, reads, was, read, identity, bind, shown }: PickInput): Promise<Picked> {
   const { controls } = client, risky = needsWord(pick);
   const not = (why: string): Picked => ({ state: "refused", message: `Nothing was sent. ${why}`, kept: null, ask: null });
   // Only the warning's own button may confirm, whatever came in.
@@ -99,12 +94,8 @@ export async function pickSetting({ client, chat, desktop, pick, reads, was, rea
     // Someone can have changed it since the list was read.
     if (profile && (!now || now.mode !== profile.mode || now.agent !== profile.agent || now.account !== profile.account)) return { state: "moved" };
     const change = agentChange(there.who, now ?? null);
-    if (change === "other") return { state: "review" };
     if (change === "unknown") return not(NO_AGENT);
-    const logins = { from: there.who!.account, to: goesTo(now ?? null)!.account };
-    if (change === "login" && !login) return { state: "login", logins };
-    // What was agreed to was another change than the one it would be now.
-    if (login && (login.from !== logins.from || login.to !== logins.to)) return { state: "moved" };
+    if (change !== "same") return { state: "review" };
   }
   if (look === "moved") return { state: "moved" };
   if (look !== "same") return not(look.why(desktop));

@@ -8,9 +8,9 @@
  * one that hasn't. So such a pick never leaves from here, whatever the chat has behind it: it
  * belongs to a review (shared/profiles' AgentPage), which shows what goes where first.
  *
- * Another login of Claude is "login": the session goes on there, so that review doesn't know it
- * and the desktop takes it without a word. All the same the chat's next turns are read, and paid
- * for, by another account. So it needs a yes that named both logins. The desktop tells them apart
+ * Another login of Claude is "login": the session goes on there, and the desktop takes it without
+ * a word. All the same the chat's next turns are read, and paid for, by another account. So that
+ * goes to the same review, "None" from another login included, and is never sent from here. The desktop tells them apart
  * by slot only: "" and "1" are both its own ~/.claude (accounts.DEFAULT_SLOT), and that is also what
  * a chat without a profile runs on. Whose account sits in a slot no route here says.
  *
@@ -26,8 +26,6 @@ import type { Chat, Profile } from "../../../shared/node/index.ts";
 export interface Who { agent: string; /** For Claude the slot, "1" for the desktop's default. */ account: string; profile: string | null }
 /** "login": another login of Claude. */
 export type AgentChange = "same" | "login" | "other" | "unknown";
-/** What a warning about another login named. */
-export interface Logins { from: string; to: string }
 
 /** Null: not a login as that agent has them. */
 export function loginOf(agent: string | undefined, account: unknown): string | null {
@@ -58,4 +56,3 @@ export const sameRunner = (a: Who | null, b: Who | null): boolean => !!a && !!b 
 
 export const OTHER_AGENT = "That would move this chat to another agent or login. It goes through Change agent, which shows first what moves along.";
 export const NO_AGENT = "It isn't certain which agent and login run this chat now, so its profile can't be changed from here.";
-export const OTHER_LOGIN = "That would put this chat on another Claude login. Choose it under Profile, which names both logins first.";
