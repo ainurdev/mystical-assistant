@@ -6,6 +6,7 @@ import type { Row, Step } from "../../../shared/sessions/index.ts";
 import { isActivity } from "../../../shared/butlerActivity/index.ts";
 import { ActivityCard, type Activity } from "../butlerActivity";
 import type { EndingContext } from "../../../shared/turnOutcomes/index.ts";
+import { AskAside } from "../chatAside";
 import { NamedFiles } from "../fileReferences";
 import { EventRowView, type EventRowViewProps } from "../eventRows";
 import { Icon, Tap, Txt, useLook } from "../sidebar";
@@ -91,7 +92,7 @@ export const RowView = memo(function RowView({ row, open, onOpen, slots, onOpenC
   switch (row.k) {
     case "prompt": return <Said text={row.text} foot={`${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
     case "added": return <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
-    case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} answer={row.answer} /></View>;
+    case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} answer={row.answer} /><AskAside text={row.text} said={row.said} /></View>;
     case "end": return context ? <TurnEnd ending={row.ending} context={context} /> : null;
     case "event": return isActivity(row.row) ? <ActivityCard row={row.row} open={open} onOpen={onOpen} activity={activity} /> : <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} detail={detail} />;
     case "work": return <Work row={row} open={open} onOpen={onOpen} />;

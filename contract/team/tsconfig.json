@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "types": ["node"], "typeRoots": ["../../mobile/node_modules/@types"], "noUnusedParameters": true },
+  "include": ["../../shared/team", "."]
+}

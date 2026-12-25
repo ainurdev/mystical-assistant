@@ -7,6 +7,7 @@ import { Alert, Keyboard, Platform, ScrollView, TextInput, View, type HostInstan
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { receivedWords, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
 import { mix } from "../../../shared/themes";
+import { useSuggestBox, type SuggestBox } from "../composerSuggestions";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
 import { CardDock, Held } from "./Cards";
 import { useChatSession, useSessions } from "./context";
@@ -31,6 +32,10 @@ export interface ChatExtras {
   above?: (now: Snapshot) => ReactNode;
   /** That line has a usage limit in it, so the turn's own end gives no advice about it. */
   limitRow?: boolean;
+  /** Commands, paths and names for the word at the caret, over the field. It puts text in the draft and sends nothing. */
+  suggest?: (now: Snapshot, session: ChatSession, box: SuggestBox) => ReactNode;
+  /** A press on this chat's Stop. It calls `plain`, which stops the turn of `now` and no later one, or leads to where it is looked at first. */
+  stop?: (now: Snapshot, plain: () => Promise<void> | void) => Promise<void>;
   /** In the chat's place, when it is a teammate's device run. */
   hosted?: (now: Snapshot) => ReactNode;
 }
@@ -102,8 +107,8 @@ function draftNote(now: Snapshot, desktop: string): string {
 
 function Composer({ session, now, desktop, bottom, extras }: { session: ChatSession; now: Snapshot; desktop: string; bottom: number; extras?: ChatExtras }) {
   const { c, theme, face, scale } = useLook();
-  const [focus, setFocus] = useState(false);
-  const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text;
+  const [focus, setFocus] = useState(false), [asking, setAsking] = useState(false);
+  const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text, box = useSuggestBox(text);
   const online = now.link === "online", docked = now.cards.length > 0, note = docked && now.notice ? "" : draftNote(now, desktop); // over a card there is room for one of the two, and the notice says it first
   const ready = online && !!text.trim() && !now.busy && now.turn.state !== "unclear";
   const queue = extras?.queue, queueing = now.busy === "queue";
@@ -111,6 +116,12 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   const mode = sayMode(now.mode.id, desktop, now.mode);
   const unsure = mode.tone === "unknown" || mode.tone === "unread", first = online && !!now.chat && now.access === "drive" && now.mode.now && (now.turn.state === "none" || unsure);
   const shown = now.mode.key, go = () => void (adding ? session.add({ shown }) : session.send({ shown }));
+  const stop = () => {
+    const { id } = now.turn, plain = () => (session.getSnapshot().turn.id === id ? session.stop() : undefined);
+    if (!extras?.stop) return void plain();
+    setAsking(true);
+    void extras.stop(now, plain).finally(() => setAsking(false));
+  };
   // A mode nobody can name needs its own yes, and not only a line above the field.
   const send = () => (mode.tone !== "unknown" ? go() : Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}`, [{ text: "Don't send", style: "cancel" }, { text: "Send anyway", onPress: go }], { cancelable: true }));
   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
@@ -123,10 +134,11 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
         </Txt>
       )}
       {!!note && !docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{note}</Txt>}
+      {extras?.suggest?.(now, session, box)}
       <View style={{ flexShrink: 1, borderWidth: 1, borderColor: edge, borderTopColor: docked ? c.line : edge, borderRadius: theme.radius.l, ...(docked ? { borderTopLeftRadius: 0, borderTopRightRadius: 0 } : {}), backgroundColor: c.panel }}>
         {!!note && docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} style={{ paddingHorizontal: 14, paddingTop: 9 }}>{note}</Txt>}
-        <TextInput testID="composer" value={text} multiline editable={now.busy !== "send" && now.busy !== "add" && !queueing}
-          onChangeText={session.setDraft} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+        <TextInput ref={box.field} testID="composer" value={text} multiline editable={now.busy !== "send" && now.busy !== "add" && !queueing}
+          onChangeText={(t) => { box.typed(t); session.setDraft(t); }} onSelectionChange={box.moved} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
           placeholder={adding ? "Add to the work" : now.rows.length ? "Reply" : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel={`Message to ${desktop}`}
           style={[{ flexShrink: 1, minHeight: 46, maxHeight: 128 * Math.min(scale, 1.5), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb, textAlignVertical: "top" }, face("400")]} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 6, paddingHorizontal: 4, paddingBottom: 4 }}>
@@ -135,7 +147,7 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
             {extras?.options ? extras.options(now, session) : !!now.chat && <Txt mono size={12} color={c.txd} lines={1}>{how}</Txt>}
           </View>
           {live && (
-            <Tap label={now.turn.stopping ? "Asked to stop" : `Stop the work on ${desktop}`} disabled={!online || !!now.busy || now.turn.stopping} onPress={() => void session.stop()}
+            <Tap label={now.turn.stopping ? "Asked to stop" : `Stop the work on ${desktop}`} disabled={!online || !!now.busy || now.turn.stopping || asking} onPress={stop}
               style={{ flexDirection: "row", alignItems: "center", gap: 7, minHeight: TAP, paddingHorizontal: 13, borderWidth: 1, borderColor: mix(c.err, 0.45, c.line2), borderRadius: theme.radius.m, opacity: online ? 1 : 0.6 }}>
               <Glyph name="square" size={15} color={c.err} /><Txt size={14} w="600" color={c.err}>{now.turn.stopping ? "Stopping…" : "Stop"}</Txt>
             </Tap>

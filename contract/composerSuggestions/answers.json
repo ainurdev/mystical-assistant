@@ -1,0 +1,222 @@
+{
+ "answers": [
+  {
+   "name": "the worktrees",
+   "level": "work",
+   "path": "/node/api/git/worktrees?project=%2Fshop",
+   "status": 200,
+   "body": {
+    "worktrees": [
+     {
+      "path": "/home/you/work/shop",
+      "branch": "main",
+      "head": "c0ffee1234",
+      "detached": false,
+      "is_main": true,
+      "rel": "/shop"
+     },
+     {
+      "path": "/home/you/work/.worktrees/shop/wt-tidy",
+      "branch": "wt/tidy",
+      "head": "c0ffee1234",
+      "detached": false,
+      "is_main": false,
+      "rel": "/.worktrees/shop/wt-tidy"
+     }
+    ],
+    "merged": [
+     "wt/tidy"
+    ]
+   }
+  },
+  {
+   "name": "the top of the main checkout",
+   "level": "work",
+   "path": "/node/api/files/tree?project=%2Fshop&dir=%2F",
+   "status": 200,
+   "body": {
+    "dirs": [
+     ".claude",
+     "out",
+     "src",
+     "tests"
+    ],
+    "leaves": [
+     ".env",
+     ".gitignore"
+    ],
+    "dir": "",
+    "ignored": [
+     ".env",
+     "out/"
+    ],
+    "root": "/home/you/work/shop"
+   }
+  },
+  {
+   "name": "a folder of the main checkout",
+   "level": "work",
+   "path": "/node/api/files/tree?project=%2Fshop&dir=src",
+   "status": 200,
+   "body": {
+    "dirs": [
+     "rules"
+    ],
+    "leaves": [
+     "basket.ts"
+    ],
+    "dir": "src",
+    "ignored": [
+     ".env",
+     "out/"
+    ],
+    "root": "/home/you/work/shop"
+   }
+  },
+  {
+   "name": "a folder of the worktree",
+   "level": "work",
+   "path": "/node/api/files/tree?project=%2Fshop&branch=wt%2Ftidy&dir=src",
+   "status": 200,
+   "body": {
+    "dirs": [
+     "rules"
+    ],
+    "leaves": [
+     "basket.ts",
+     "tidy.ts"
+    ],
+    "dir": "src",
+    "ignored": [],
+    "root": "/home/you/work/.worktrees/shop/wt-tidy"
+   }
+  },
+  {
+   "name": "the main checkout's files",
+   "level": "work",
+   "path": "/node/api/files/tree?project=%2Fshop&ignored=0",
+   "status": 200,
+   "body": {
+    "files": [
+     ".claude/commands/ship.md",
+     ".gitignore",
+     "src/basket.ts",
+     "src/rules/round.ts",
+     "tests/basket.ts"
+    ],
+    "root": "/home/you/work/shop"
+   }
+  },
+  {
+   "name": "the worktree's files",
+   "level": "work",
+   "path": "/node/api/files/tree?project=%2Fshop&branch=wt%2Ftidy&ignored=0",
+   "status": 200,
+   "body": {
+    "files": [
+     ".claude/commands/ship.md",
+     ".gitignore",
+     "src/basket.ts",
+     "src/rules/round.ts",
+     "src/tidy.ts",
+     "tests/basket.ts"
+    ],
+    "root": "/home/you/work/.worktrees/shop/wt-tidy"
+   }
+  },
+  {
+   "name": "the main checkout's names",
+   "level": "work",
+   "path": "/node/api/complete/symbols?project=%2Fshop",
+   "status": 200,
+   "body": {
+    "symbols": [
+     {
+      "name": "addItem",
+      "file": "src/basket.ts"
+     },
+     {
+      "name": "BasketTotal",
+      "file": "src/basket.ts"
+     },
+     {
+      "name": "roundHalf",
+      "file": "src/rules/round.ts"
+     },
+     {
+      "name": "basketFixture",
+      "file": "tests/basket.ts"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a folder at run",
+   "level": "run",
+   "path": "/node/api/files/tree?project=%2Fshop&dir=src",
+   "status": 403,
+   "body": {
+    "error": "this device's access (run) doesn't include that"
+   }
+  },
+  {
+   "name": "the commands at work",
+   "level": "work",
+   "path": "/node/api/commands?project=%2Fshop",
+   "status": 403,
+   "body": {
+    "error": "this device's access (work) doesn't include that"
+   }
+  },
+  {
+   "name": "the commands",
+   "level": "admin",
+   "path": "/node/api/commands?project=%2Fshop",
+   "status": 200,
+   "body": {
+    "commands": [
+     {
+      "name": "ship",
+      "description": "Ship the shop",
+      "scope": "project"
+     },
+     {
+      "name": "tidy-up",
+      "description": "Tidy what I changed",
+      "scope": "user"
+     },
+     {
+      "name": "compact",
+      "description": "Compact the conversation to reclaim context — add instructions to steer what the summary keeps",
+      "scope": "builtin"
+     },
+     {
+      "name": "goal",
+      "description": "Keep this session working until <objective> is true; /goal alone clears it",
+      "scope": "builtin"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a folder of a branch with no worktree",
+   "level": "work",
+   "path": "/node/api/files/tree?project=%2Fshop&branch=wt%2Fgone&dir=src",
+   "status": 200,
+   "body": {
+    "dirs": [
+     "rules"
+    ],
+    "leaves": [
+     "basket.ts"
+    ],
+    "dir": "src",
+    "ignored": [
+     ".env",
+     "out/"
+    ],
+    "root": "/home/you/work/shop"
+   }
+  }
+ ]
+}

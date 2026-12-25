@@ -1,0 +1,109 @@
+/* Pins inside the chat: a button at a message that can be pinned, and the mark on the one you asked
+   to see. The transcript wraps its rows in RowPin; what a row is, and whether it may be pinned, is
+   worked out in shared/messagePins. */
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { AccessibilityInfo, AppState, View, type FlatListInstance, type HostInstance } from "react-native";
+import { closedFor, isRowOf, rowPin, type ChatRecord, type PinBoard, type PinBoards, type ShownRow } from "../../../shared/messagePins/index.ts";
+import { Tap, Txt, useLook } from "../sidebar";
+import { PinGlyph } from "./glyph";
+import { PinSteps, type PinAsk } from "./PinSteps";
+
+/** What an open chat hands over: ChatSession.record() with what its snapshot says. Null while it isn't open. */
+export type RecordOf = ChatRecord | null;
+
+/** One chat's board while something shows it. Several places share one. */
+export function useBoard(boards: PinBoards, nodeId: string, chatId: string, record: RecordOf): PinBoard | null {
+  const [board, setBoard] = useState<PinBoard | null>(null);
+  useEffect(() => {
+    const b = boards.hold(nodeId, chatId);
+    setBoard(b);
+    return () => { setBoard(null); boards.release(b); };
+  }, [boards, nodeId, chatId]);
+  const mine = board?.nodeId === nodeId && board.chatId === chatId ? board : null;
+  useEffect(() => { if (mine && record) mine.show(record); }, [mine, record]); // it takes none of another desktop's
+  // Read on opening, on coming back and on new access. Never on a timer.
+  const may = !!record?.online && !closedFor(record);
+  useEffect(() => { if (mine && may) void mine.read(); }, [mine, may]);
+  return mine;
+}
+const never = () => () => {};
+export const usePins = (board: PinBoard | null) => useSyncExternalStore(board?.subscribe ?? never, () => board?.get() ?? null);
+
+/** Leaving the app makes every review stale. Mount it once, next to the boards. */
+export function usePinsAway(boards: PinBoards): void {
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (s) => { if (s === "background") boards.suspend(); });
+    return () => sub.remove();
+  }, [boards]);
+}
+
+const Ctx = createContext<{ board: PinBoard; record: ChatRecord; ask: (a: PinAsk) => void } | null>(null);
+
+/** Round a chat's body. The rows inside find their pins through it. */
+export function ChatPins({ boards, nodeId, chatId, record, desktop, children }: { boards: PinBoards; nodeId: string; chatId: string; record: RecordOf; desktop: string; children: ReactNode }) {
+  const board = useBoard(boards, nodeId, chatId, record), [ask, setAsk] = useState<{ what: PinAsk; on: boolean; board: PinBoard } | null>(null);
+  const mine = board && record?.nodeId === board.nodeId && record.chatId === board.chatId && !closedFor(record) ? record : null;
+  const value = useMemo(() => (board && mine ? { board, record: mine, ask: (what: PinAsk) => setAsk({ what, on: true, board }) } : null), [board, mine]);
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      {value && ask?.board === value.board && <PinSteps open={ask.on} board={value.board} ask={ask.what} desktop={desktop} onClose={() => setAsk({ ...ask, on: false })} />}
+    </Ctx.Provider>
+  );
+}
+
+export function RowPin({ row, children }: { row: ShownRow; children: ReactNode }) {
+  const ctx = useContext(Ctx);
+  return ctx ? <Pinned {...ctx} row={row}>{children}</Pinned> : children;
+}
+
+function Pinned({ board, record, ask, row, children }: { board: PinBoard; record: ChatRecord; ask: (a: PinAsk) => void; row: ShownRow; children: ReactNode }) {
+  const { c, theme } = useLook(), now = usePins(board)!, box = useRef<HostInstance>(null);
+  const pin = useMemo(() => rowPin(record, row), [record, row]), aimed = now.aim && isRowOf(record, row, now.aim) ? now.aim.n : 0;
+  useEffect(() => { if (aimed && box.current) AccessibilityInfo.sendAccessibilityEvent(box.current, "focus"); }, [aimed]);
+  const seqs = pin?.ok ? [pin.ref.seq, ...pin.also] : [], turn = pin?.ok ? pin.ref.turn : "";
+  const known = now.state === "ready" || now.state === "old", on = known && now.pins.some((p) => p.turn === turn && seqs.includes(p.seq));
+  // One that can't be pinned yet, or isn't an answer, has no button. A repeated one says why; an editor's chat says it once, in the Session tab.
+  const why = pin && !pin.ok && pin.why === "twice" ? pin.why : null;
+  const label = on ? "Unpin this message" : why ? "Why this message can't be pinned here" : "Pin this message";
+  return (
+    <View style={aimed ? { borderLeftWidth: 3, borderLeftColor: c.acc, paddingLeft: 8, borderRadius: theme.radius.s } : undefined}>
+      {!!aimed && (
+        <View ref={box} accessible accessibilityLabel="The pinned message starts here" style={{ paddingTop: 12 }}><Txt size={13} w="600" color={c.txm}>Pinned message</Txt></View>
+      )}
+      {children}
+      {(pin?.ok ? known : why) && (
+        <Tap label={label} state={why ? undefined : { selected: on }} disabled={!record.online}
+          onPress={() => pin && ask(pin.ok ? { k: "row", row, ref: pin.ref, pinned: !on } : { k: "why", why: pin.why })}
+          style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 8, minWidth: 48, minHeight: 48, paddingHorizontal: 6, borderRadius: theme.radius.m, opacity: record.online ? 1 : 0.6 }}>
+          <PinGlyph on={on} color={on ? c.acc : c.txd} />
+          {on && <Txt size={13} color={c.txm}>{now.state === "old" ? "Pinned when last read" : "Pinned"}</Txt>}
+        </Tap>
+      )}
+    </View>
+  );
+}
+
+/** For the transcript's own list: brings the message a person asked for into view. It is looked for by its name each time. */
+export function useAim(list: RefObject<FlatListInstance | null>, data: readonly ShownRow[]) {
+  const ctx = useContext(Ctx), now = usePins(ctx?.board ?? null), aim = now?.aim ?? null, n = aim?.n ?? 0;
+  const at = () => (aim && ctx ? data.findIndex((r) => isRowOf(ctx.record, r, aim)) : -1);
+  const tries = useRef(0), latest = useRef(at), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => { latest.current = at; });
+  useEffect(() => {
+    tries.current = 0;
+    const index = latest.current();
+    if (index >= 0) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    return () => clearTimeout(timer.current);
+  }, [list, n]);
+  /** `onScrollToIndexFailed`: rows that were never drawn have no height yet. Go near, let them be drawn, and try again, five times at most. */
+  return (e: { index: number; averageItemLength: number }) => {
+    if (++tries.current > 5) return;
+    list.current?.scrollToOffset({ offset: e.averageItemLength * e.index, animated: false });
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      const index = latest.current();
+      if (index >= 0) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    }, 80);
+  };
+}

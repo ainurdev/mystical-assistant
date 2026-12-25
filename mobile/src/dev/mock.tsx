@@ -18,6 +18,8 @@ import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
+import { MockSuggestions } from "../../../contract/composerSuggestions/mock.ts";
+import { ASIDE, asideChats, MockAside } from "../../../contract/chatAside/mock.ts";
 import { demoCopyMove } from "../../../contract/chatCopyMove/mock.ts";
 import { demoChatManagement } from "../../../contract/chatManagement/mock.ts";
 import { addLimits, LIMIT_CHATS, limitChats, stopLimitChats } from "../../../contract/limitRecovery/mock.ts";
@@ -45,6 +47,9 @@ import { addSettings } from "../../../contract/settings/mock.ts";
 import { addUsage } from "../../../contract/usage/mock.ts";
 import { addRivendellJobs, demoRivendellJobs, JOBS } from "../../../contract/rivendellJobs/mock.ts";
 import { addTasks, TASK_BRANCH, TASK_CHATS, withTasks } from "../../../contract/rivendellTasks/mock.ts";
+import { addPins, withPins } from "../../../contract/messagePins/mock.ts";
+import { addShares } from "../../../contract/teamShares/mock.ts";
+import { addTeam, STUDIO } from "../../../contract/team/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
 import { picker } from "../data/picker";
@@ -53,7 +58,7 @@ import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
 LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
 
-const specs = withDocs(withEndings(withButlerActivity(withEvents(withTasks(demoDesktops()))))), wake = withButlers(specs);
+const specs = withPins(withDocs(withEndings(withButlerActivity(withEvents(withTasks(demoDesktops())))))), wake = withButlers(specs);
 /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
 const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
 twin.chat.id = IDS.shortChat;
@@ -71,6 +76,8 @@ loud.events = [{ type: "tool", id: "loud", name: "mcp__verify__Run", summary: LO
 addReceived(studioSpec);
 const laptopSpec = specs.find((d) => d.id === IDS.laptop)!;
 laptopSpec.chats.push({ ...twin, chat: { ...twin.chat, id: TEAM_CHAT, title: "Glaze for the kiln door" } });
+/** The same answers on two desktops, under one chat id: a passage must reach the one it was picked on. */
+for (const s of [studioSpec, laptopSpec]) s.chats.push(...asideChats(Date.now() / 1000));
 /** Studio: everything. Laptop: reads all, drives its own. Attic server: a guest there. Old tower isn't paired. */
 const world = createMockWorld(specs, { latencyMs: 80 });
 for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
@@ -101,7 +108,7 @@ const autos = addAutomations(world, Object.fromEntries(Object.entries(demoAutoma
 const studioAutos = autos.get(IDS.studio)!;
 addReleaseNotes(world);
 /** After the automations, whose quiet hours it goes on from. A Butler made by another part is one here too, and Git's own mock answers every read of a level by itself. */
-demoGitLevels(world, addSettings(world));
+const extras = addSettings(world), levels = demoGitLevels(world, extras).get(IDS.studio)!;
 /** Studio has flows, a review, a goal and work lists under way. */
 const flows = addFlows(world)(IDS.studio);
 /** Last: the automations' and the settings' mocks answer this route too. Its teammate's chat and hosted run are the ones Studio lists already. */
@@ -112,6 +119,17 @@ const lessons = addLessons(world).get(IDS.studio)!;
 const jobs = addRivendellJobs(world, demoRivendellJobs()).get(IDS.studio)!;
 /** What Studio's Rivendell answers about a project's tasks. */
 const tasks = addTasks(world).get(IDS.studio)!, shopBoard = tasks.boards["sample/shop"]!;
+addPins(world);
+/** After projects and files: folders, worktrees and the tree are theirs. */
+for (const d of world.desktops.values()) new MockSuggestions(d);
+/** After the settings, whose switches it goes by. */
+const aside = new MockAside(world.desktop(IDS.studio));
+new MockAside(world.desktop(IDS.laptop));
+const sharing = addShares(world).get(IDS.studio)!;
+/** Last: it keeps what the others say of a chat. */
+const team = addTeam(world, { [IDS.studio]: { ...STUDIO, chats: { ...STUDIO.chats, [IDS.longChat]: { ...STUDIO.chats![IDS.longChat], git: undefined } } } });
+/** Said by the Git levels' own mock, so a level set in the app is what the team's reviews read too. */
+levels.chats.set(IDS.longChat, "off");
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
 /** One is open at Studio already, in a window there. The first of each desktop has the same id. */
@@ -136,9 +154,15 @@ let slow = false;
 /** The next answer to a limit takes this long to be told: time to close the app while it is on its way. */
 let slowLimit = false;
 const isLimit = /api\/notices$|\/policy$/;
+/** The next look for a suggestion takes this long: time to type on, leave or change the chat. */
+let slowLook = false;
+/** The next explanation takes this long: time to press again, go back or leave the app. */
+let slowAside = false;
 const link: NodeLink = { ...world.link, async request(r) {
   if (down && r.nodeId === IDS.studio && r.path.startsWith("/node/api/")) return { status: 502, body: { error: "this node's dashboard isn't answering: made up" } };
   if (slow && r.method === "POST" && /session\/profile$|api\/profiles$/.test(r.path)) { slow = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
+  if (slowLook && /api\/(files\/tree|commands)/.test(r.path)) { slowLook = false; await new Promise((ok) => setTimeout(ok, 8_000)); }
+  if (slowAside && r.method === "POST" && /\/chat\/(?:explain|translate)$/.test(r.path)) { slowAside = false; await new Promise((ok) => setTimeout(ok, 15_000)); }
   const got = await world.link.request(r);
   if (slowLimit && r.method === "POST" && isLimit.test(r.path)) { slowLimit = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
   return got;
@@ -211,6 +235,11 @@ function Tools() {
         {lose("Lose the reply to the next change of a chat's name, place or archive", /sessions\/[^/]+\/(retitle|lifecycle|move|duplicate)$/)}
         {lose("Lose the reply to the next change on a Butler's board", /api\/butler\//)}
         <PickRow kind="switch" label="Studio has its Experimental features on" on={studio.experimental} onPress={act(() => { studio.experimental = !studio.experimental; })} />
+        <PickRow kind="switch" label="Laptop has its Experimental features on" on={world.desktop(IDS.laptop).experimental} onPress={act(() => { const d = world.desktop(IDS.laptop); d.experimental = !d.experimental; })} />
+        {(["explain", "translate"] as const).map((k) => <PickRow key={k} kind="switch" label={`Studio has ${k} on`} on={aside.on[k]} onPress={act(() => { aside.on[k] = !aside.on[k]; extras.get(IDS.studio)!.on.set(k, aside.on[k]); })} />)}
+        <PickRow kind="switch" label="The first passage answer's turn says done and failed" on={aside.turns.has(ASIDE.good)} onPress={act(() => { if (!aside.turns.delete(ASIDE.good)) aside.turns.set(ASIDE.good, { outcome: { code: "crashed" } }); })} />
+        <PickRow kind="switch" label="The next explanation takes 15 seconds" on={slowAside} onPress={act(() => { slowAside = !slowAside; })} />
+        {lose("Lose the reply to the next explanation", /\/chat\/(?:explain|translate)$/)}
         <PickRow kind="switch" label="In 15 seconds, answer the Butler's first request at Studio" on={false} onPress={() => { setTimeout(() => studio.answerThere(butler.task(1).session!, "deny"), 15_000); }} />
         {lose("Lose the reply to the next change of a desktop's setting", /api\/(notices|aifeatures|savers)$/)}
         {lose("Lose the reply to the next compact point", /\/autocompact$/)}
@@ -222,7 +251,9 @@ function Tools() {
         <PickRow kind="switch" label="Queue a prompt at Studio, behind the early apples" on={false} onPress={act(() => { studio.pauseQueue(LIMIT_CHATS.asks, true); studio.queueThere(LIMIT_CHATS.asks, "Then the pears"); })} />
         <PickRow kind="switch" label="In 15 seconds, remove the worktree of the early apples" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.branch !== "wt/checkout"); }, 15_000); }} />
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
+        {lose("Lose the reply to the next pin", /message-pins$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
+        <PickRow kind="switch" label="The next look for a suggestion takes 8 seconds" on={slowLook} onPress={act(() => { slowLook = !slowLook; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />
         <PickRow kind="switch" label="In 15 seconds, remove the basket rules' worktree" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.branch !== "wt/checkout"); }, 15_000); }} />
         <PickRow kind="switch" label="Move the basket rules to the main checkout" on={false} onPress={act(() => projects.get(IDS.studio)!.moveChat(IDS.longChat, "/home/you/work/shop"))} />
@@ -270,6 +301,13 @@ function Tools() {
         <PickRow kind="switch" label="In 15 seconds, the chat of the job 'Show the stock on the product page' is another job's" on={false} onPress={() => { setTimeout(() => jobs.refile(JOBS.sent, { request: "another" }), 15_000); }} />
         <PickRow kind="switch" label="A Rivendell project links the shop" on={tasks.boards["sample/shop"] === shopBoard} onPress={act(() => { tasks.boards["sample/shop"] = tasks.boards["sample/shop"] === shopBoard ? { projects: [], tasks: [] } : shopBoard; })} />
         <PickRow kind="switch" label="As the tasks are read next, the shop's link goes away" on={false} onPress={() => tasks.before("rivendell/tasks", () => { tasks.boards["sample/shop"] = { projects: [], tasks: [] }; })} />
+        {lose("Lose the reply to the next change among the agents", /api\/(channel\/|chat\/config)/)}
+        <PickRow kind="switch" label="In 15 seconds, the helper Tests ends" on={false} onPress={() => { setTimeout(() => { const t = team(IDS.studio); if (t.helper(IDS.longChat, "Tests").job) t.finish(IDS.longChat, "Tests"); }, 15_000); }} />
+        <PickRow kind="switch" label="In 15 seconds, Tables says one more thing" on={false} onPress={() => { setTimeout(() => team(IDS.studio).agentSays(IDS.shortChat, "Tables", "main", "One author has no year."), 15_000); }} />
+        <PickRow kind="switch" label="Studio can't ask Rivendell" on={sharing.cutOff} onPress={act(() => { sharing.cutOff = !sharing.cutOff; })} />
+        <PickRow kind="switch" label="Rivendell isn't set up on Studio" on={!sharing.installed} onPress={act(() => { sharing.installed = !sharing.installed; })} />
+        <PickRow kind="switch" label="In 15 seconds, replace the kiln share" on={false} onPress={() => { setTimeout(() => sharing.replaceKiln(), 15_000); }} />
+        <PickRow kind="switch" label="Let the kiln share run out" on={sharing.ranOut.has("s-kiln")} onPress={act(() => { sharing.ranOut.add("s-kiln"); })} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>

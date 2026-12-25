@@ -8,16 +8,19 @@ import { addLimits, LIMIT_CHATS, limitChats, stopLimitChats } from "../../../con
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, manualClock } from "../../../contract/mock/index.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
+import { addTeam, HELPERS, STUDIO } from "../../../contract/team/mock.ts";
 import type { Contact } from "../../../shared/deviceRuns/index.ts";
 import type { Ask } from "../../../shared/flows/index.ts";
 import { createMystical, withholdReceived } from "../../../shared/node/index.ts";
 import { MAY_ARRIVE_MS, openHolds, STARTS_KEY, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
+import { createTeamClient, heldOf, type Ask as TeamAsk, type TeamClient, type TeamResult } from "../../../shared/team/index.ts";
 import { createPhoneControls } from "../controls/phone.ts";
 import { queueTargetFrom } from "../controls/queue.ts";
 import { quietLink, ruleless } from "../data/quiet.ts";
 import { createLimits } from "../limitRecovery/limits.ts";
 import { createFlows } from "./flowHub.ts";
+import { anyHold, folderCheck, pressStop } from "./team.ts";
 
 const S = IDS.studio, L = IDS.laptop, NOTES = IDS.shortChat, LIMITED = LIMIT_CHATS.asks, YES = { confirmed: true, free: true, plain: true } as const;
 const START: Ask = { do: "flow", flow: "fix", prompt: "Sort them once more", bold: false, preset: false, replaces: null };
@@ -30,14 +33,21 @@ async function setup() {
   for (const n of ["studio", "laptop"] as const) { const { grant, code } = DEMO_PAIRING[n]; world.desktop(IDS[n]).openCode(grant, code, true); world.pairNow(IDS[n], grant); }
   world.desktop(L).setLevel("admin");
   addProjects(world, demoProjects()); addProfiles(world); addFlows(world, undefined, clock);
+  world.desktop(L).experimental = true;
+  const team = addTeam(world, { [S]: STUDIO, [L]: { on: true, chats: { [NOTES]: STUDIO.chats![NOTES]! } } }, clock);
   const stops = addLimits(world); stopLimitChats(stops, clock.now() / 1000);
   const kept = new Map<string, string>(), storage = { getItem: async (k: string) => kept.get(k) ?? null, setItem: async (k: string, v: string) => { kept.set(k, v); }, removeItem: async (k: string) => { kept.delete(k); } };
   const pins = pinWorktrees(withholdReceived(quietLink(world.link))), link = ruleless(pins.link), app = createMystical({ link, pairing: world.pairing });
   const machines = async () => [S, L], holds = openHolds({ storage, machines, now: clock.now }), starts = openHolds({ storage, machines, now: clock.now, key: STARTS_KEY });
-  const controls = createPhoneControls({ app, holds, starts, queueTarget: queueTargetFrom(pins), now: clock.now }), contacts = new Map<string, Contact>();
+  const controls = createPhoneControls({ app, holds, starts, queueTarget: queueTargetFrom(pins), stopRoute: (id, chatId) => teamOn(id).stopRoute({ chatId }), now: clock.now }), contacts = new Map<string, Contact>();
   for (const id of [S, L]) { const got = await controls.app.desktop(id).connect(); assert.ok(got.ok); contacts.set(id, { desktop: got.value, problem: null, readAt: 1 }); }
   const flows = createFlows({ link, over: (l, id) => createMystical({ link: l, pairing: world.pairing }).desktop(id), contact: (id) => contacts.get(id)!, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: () => 0 });
   const limits = createLimits({ link, locked: () => null, barred: () => null, folder: pins.mayRun, held: controls.unsettled, store: storage, now: clock.now });
+  const teams = new Map<string, TeamClient>(), teamOn = (id: string): TeamClient => {
+    let c = teams.get(id);
+    if (!c) teams.set(id, c = createTeamClient({ link: pins.link, desktop: controls.app.desktop(id), guard: anyHold(controls.blocked, (n) => controls.blocked(n)), folder: folderCheck(pins, id), carry: (ids, act) => controls.carrying(id, ids, act) }));
+    return c;
+  };
   await holds.ready; await starts.ready;
   /** A flow whose answer is lost on the way back. */
   const lose = async (chatId: string) => {
@@ -53,7 +63,7 @@ async function setup() {
   };
   /** Every request that sets a mode; a read of one goes by the same route. */
   const modes = () => world.traffic.filter((r) => /session\/settings$/.test(r.path) && "permission_mode" in (r.body as object)).length;
-  return { clock, world, controls, holds, starts, flows, limits, lose, mode, modes };
+  return { clock, world, controls, holds, starts, flows, limits, team, teamOn, lose, mode, modes };
 }
 
 test("a lost start keeps the mode it was reviewed with: only Plan can be picked, until a person has looked", async () => {
@@ -88,8 +98,57 @@ test("a lost start holds an answer to a usage limit that lets its chat go on, an
   assert.equal((await c.review(LIMITED, { do: "stay" })).ok, true);
 });
 
+const won = <T>(r: TeamResult<T>): T => { assert.ok(r.ok, r.ok ? "" : r.problem.message); return r.value; };
+const saidNo = (r: TeamResult<unknown>): string => (r.ok ? "ok" : r.problem.message);
+const TABLES: TeamAsk = { do: "message", to: { id: HELPERS.tables, name: "Tables" }, text: "Go on." };
+
+test("a lost start holds all that sets its agents to work, on that desktop only, and a Stop neither waits for it nor lets it go", async () => {
+  const k = await setup(), c = k.teamOn(S), at = { chatId: NOTES }, b = won(await c.open(at)).team, seen = b.state === "on" ? heldOf(b.messages) : [];
+  assert.equal(seen.length, 2);
+  const before = won(await c.prepare(at, TABLES));                      // reviewed before the start was lost
+  await k.lose(NOTES);
+  const team = () => k.world.traffic.filter((r) => r.method === "POST" && /channel|chat\/config/.test(r.path)).map((r) => `${r.nodeId === S ? "S" : "L"} ${r.path.split("/api/")[1]}`);
+  assert.match(saidNo(await c.commit(before, { confirmed: true, free: true })), /flow or review was started/);
+  for (const ask of [TABLES, { do: "release", seen }, { do: "limit", change: { key: "max_hops", from: 10, to: 20 } }] as TeamAsk[]) assert.match(saidNo(await c.prepare(at, ask)), /flow or review was started/, ask.do);
+  assert.deepEqual(team(), []);
+  const l = k.teamOn(L); won(await l.commit(won(await l.prepare(at, TABLES)), { confirmed: true, free: true }));
+  won(await c.commit(won(await c.prepare(at, { do: "stop-all" })), { confirmed: true, free: true }));
+  assert.deepEqual(team(), ["L channel/send", "S channel/stop"]);
+  assert.match(k.controls.blocked(S, NOTES) ?? "", /flow or review/, "the start may still arrive after the Stop");
+  k.clock.step(MAY_ARRIVE_MS + 1);
+  assert.match(saidNo(await c.prepare(at, TABLES)), /Look at this chat/);
+  assert.equal(k.controls.startSeen(S, NOTES), true);
+  won(await c.commit(won(await c.prepare(at, TABLES)), { confirmed: true, free: true }));
+  assert.equal(team().at(-1), "S channel/send");
+});
+
+test("a plain Stop under a lost start is that one turn's and is no look at the chat", async () => {
+  const k = await setup(), desk = k.world.desktop(S); await k.lose(NOTES);
+  const job = desk.turnsOf(NOTES).at(-1)!.id, led: unknown[] = [], stop = async () => { await k.controls.app.desktop(S).stop(job); };
+  await pressStop(k.teamOn(S), { chatId: NOTES, job, helper: null }, stop, (ask) => led.push(ask));
+  assert.deepEqual([led, k.world.traffic.filter((r) => /interrupt|cancel/.test(r.path)).map((r) => r.path.split("/api/")[1])], [[], [`run/${job}/interrupt`]]);
+  assert.ok(k.controls.blocked(S, NOTES));
+  // With a prompt in line the turn's end could start work, so it is looked at first, and that is held.
+  desk.sendThere(NOTES, "Work on."); desk.queueThere(NOTES, "And then this.");
+  const next = desk.turnsOf(NOTES).at(-1)!.id;
+  await pressStop(k.teamOn(S), { chatId: NOTES, job: next, helper: null }, stop, (ask) => led.push(ask));
+  assert.deepEqual(led, [{ do: "stop", who: { id: NOTES, name: "main" }, job: next }]);
+  assert.match(saidNo(await k.teamOn(S).prepare({ chatId: NOTES }, led[0] as TeamAsk)), /^Not stopped, because this can start work again\. .*flow or review/);
+});
+
+test("no flow starts in a chat while words to its agents are on their way", async () => {
+  const k = await setup(); let arrive = () => {};
+  const going = k.controls.carrying(S, [NOTES], () => new Promise<void>((ok) => { arrive = ok; }));
+  const no = await k.controls.begin(S, { chatId: NOTES, prompt: "x" } as Parameters<typeof k.controls.begin>[1]);
+  assert.equal(no.ok, false); assert.match(no.ok ? "" : no.problem.message, /on its way there/); assert.equal(k.controls.startOf(S, NOTES), null);
+  arrive(); await going;
+  assert.equal(k.world.traffic.some((r) => /api\/run$/.test(r.path)), false);
+});
+
 test("the app gives every part the same holds", () => {
   const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(app, /holds\.blocked/, "that one knows nothing of a lost start");
   assert.equal(app.match(/held: controls\.unsettled/g)!.length, 2, "background commands and usage limits");
+  assert.match(app, /teamHold = anyHold\(controls\.blocked, \(nodeId\) => controls\.blocked\(nodeId\)\)/); assert.match(app, /guard: teamHold, folder: folderCheck\(pins, id\), carry: \(chatIds, act\) => controls\.carrying\(id, chatIds, act\)/);
+  assert.match(app, /<QueueOf [^>]*?onClose=\{closeQueue\}\s+onReviewStop=/, "the queue opened from a usage limit has the same way to look first");
 });

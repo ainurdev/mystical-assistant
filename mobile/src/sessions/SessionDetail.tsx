@@ -41,7 +41,7 @@ export function SessionDetail({ nodeId, chatId, machineName, children }: { nodeI
         ))}
       </Group>
       <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10 }}>{now.received ? receivedWords(now.received, name) : `The agent works on ${name} with that computer's rights, not on this phone.`}</Txt>
-      {children && !now.received && ["drive", "read", "mirror"].includes(now.access) && <View style={{ gap: 8, paddingTop: 14, alignItems: "flex-start" }}>{children}</View>}
+      {children && !now.received && ["drive", "read", "mirror"].includes(now.access) && <View style={{ gap: 8, paddingTop: 14 }}>{children}</View>}
     </ScrollView>
   );
 }

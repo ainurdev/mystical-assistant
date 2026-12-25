@@ -19,19 +19,21 @@ const EVERY_MS = 10_000;
 /** Below this the bar has room for the mode only. */
 const NARROW = 190;
 
+/** Where the stop of a queue's turn is looked at first. */
+type ReviewStop = (now: Snapshot, job: string) => void;
 /** Beside the chat's Stop: it stops one turn, not what was queued. `waits` null: this phone can't see the queue now. */
 export function StopNote({ waits, onPause }: { waits: number | null; onPause?: () => void }) {
   const { c } = useLook();
   if (waits === 0) return null;
   return (
     <View testID="stop-note" style={{ paddingHorizontal: 8, paddingTop: 4 }}>
-      <Txt size={13} lead={1.35} color={c.warn}>{waits === null ? "After Stop, prompts queued earlier can still start." : "After Stop, the next waiting prompt can start by itself."}</Txt>
+      <Txt size={13} lead={1.35} color={c.warn}>{waits === null ? "After Stop, prompts queued earlier, or a helper's message, can still start work." : "After Stop, the next waiting prompt can start by itself."}</Txt>
       {onPause && <Tap label="Pause the queue first" onPress={onPause} style={{ minHeight: TAP, justifyContent: "center" }}><Txt size={13.5} w="600" color={c.acc}>Pause the queue first…</Txt></Tap>}
     </View>
   );
 }
 
-function QueueLine({ queue, now, desktop, mode, controls }: { queue: Queue; now: Snapshot; desktop: string; mode: string; controls: PhoneControls }) {
+function QueueLine({ queue, now, desktop, mode, controls, onReviewStop }: { queue: Queue; now: Snapshot; desktop: string; mode: string; controls: PhoneControls; onReviewStop?: ReviewStop }) {
   const { c, theme } = useLook();
   const q = useStore(queue), [open, setOpen] = useState<"" | "list" | "pause">("");
   const live = now.turn.state === "live", online = now.link === "online", doubt = !!now.draft.unsure?.queue;
@@ -56,13 +58,13 @@ function QueueLine({ queue, now, desktop, mode, controls }: { queue: Queue; now:
       )}
       {live && <StopNote waits={!q.list || q.problem ? null : q.list.paused ? 0 : waits} onPause={q.list && !q.list.paused && !q.problem ? () => setOpen("pause") : undefined} />}
       <QueueSheet queue={queue} desktop={desktop} open={!!open} first={open === "pause" ? "pause" : undefined} live={live && !now.turn.lingering} mode={mode}
-        others={async () => (now.chat ? controls.others(now.nodeId, now.chat) : null)} onClose={() => setOpen("")} />
+        others={async () => (now.chat ? controls.others(now.nodeId, now.chat) : null)} onReviewStop={onReviewStop && ((job) => onReviewStop(now, job))} onClose={() => setOpen("")} />
     </>
   );
 }
 
-export function ComposerControls({ controls, now, session, machineName, onShowMessage, onReviewAgent }: {
-  controls: PhoneControls; now: Snapshot; session: ChatSession; machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent;
+export function ComposerControls({ controls, now, session, machineName, onShowMessage, onReviewAgent, onReviewStop }: {
+  controls: PhoneControls; now: Snapshot; session: ChatSession; machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent; onReviewStop?: ReviewStop;
 }) {
   const { c, theme } = useLook();
   const { nodeId, chatId, chat } = now, desktop = now.desktop?.info.name ?? machineName ?? "The desktop";
@@ -101,7 +103,7 @@ export function ComposerControls({ controls, now, session, machineName, onShowMe
   const label = run.now || !run.mode ? mode.label : `Started in ${mode.label}`;
   return (
     <View testID="composer-controls" onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-      {queue && <QueueLine queue={queue} now={now} desktop={desktop} mode={label} controls={controls} />}
+      {queue && <QueueLine queue={queue} now={now} desktop={desktop} mode={label} controls={controls} onReviewStop={onReviewStop} />}
       {!queue && now.turn.state === "live" && <StopNote waits={null} />}
       <StagedFiles tray={tray} trays={trays} nodeId={nodeId} chatId={chatId} desktop={desktop} draft={now.draft.text} card={card} />
       {tray.busy === "sending" && <Txt size={13} color={c.txd} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 8, paddingTop: 4 }}>{`Sending ${plural(tray.files.length, "file")} to ${desktop}. Large ones take a while.`}</Txt>}
@@ -127,7 +129,7 @@ export function ComposerControls({ controls, now, session, machineName, onShowMe
 }
 
 /** ChatBody's `extras`. Keep the result: a new one each time draws the composer anew. */
-export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent } = {}): ChatExtras {
+export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent; onReviewStop?: ReviewStop } = {}): ChatExtras {
   return {
     options: (now, session) => <ComposerControls controls={controls} now={now} session={session} {...o} />,
     queue: controls.put,

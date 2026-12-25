@@ -99,9 +99,9 @@ export function ProjectTab({ at, client, level, pins, workspace, onNewChat }: { 
 }
 
 /** The Session tab, with what can be done to the chat above it. A teammate's chat, or one not known yet, has nothing to press. */
-export function SessionTab({ at, above, of }: { at: ChatContext; above: ReactNode; of: ReactNode }) {
-  const open = useChatSession(at.ref.machine, at.ref.id), ours = !!open.session && !open.now.received && ["drive", "read", "mirror"].includes(open.now.access);
-  return <View style={{ flex: 1 }}>{ours && <View style={{ paddingHorizontal: 14, paddingTop: 14 }}>{above}</View>}<View style={{ flex: 1 }}>{of}</View></View>;
+export function SessionTab({ at, above, of }: { at: ChatContext; above: (chat: Snapshot["chat"]) => ReactNode; of: ReactNode }) {
+  const open = useChatSession(at.ref.machine, at.ref.id), ours = !!open.session && !open.now.received && ["drive", "read", "mirror"].includes(open.now.access) && open.now.chat?.origin !== "helper";  // a helper's chat is in no list: main and its desktop look after it
+  return <View style={{ flex: 1 }}>{ours && <View style={{ paddingHorizontal: 14, paddingTop: 14 }}>{above(open.now.chat)}</View>}<View style={{ flex: 1 }}>{of}</View></View>;
 }
 
 /** The docs of the chat's project. `on` false takes the panel away at once, and with it the visit: it is never kept out of sight. */

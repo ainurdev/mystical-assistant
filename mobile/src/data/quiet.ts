@@ -14,7 +14,7 @@
  * shared/files, proposed.ts) only the sample desktops have, and only `unreleased` lets them through.
  *
  * And of Rivendell: no yes or no to a job, no start and no change of a task. At 89bc66d1 those routes hold no yes to what was
- * looked at here (contract/rivendellJobs/README.md).
+ * looked at here (contract/rivendellJobs/README.md). Nor is a session sent to a teammate, or one of theirs kept or removed (contract/teamShares/README.md).
  *
  * And of the bell: marking read can't be taken back there, so it leaves only with the numbers a person looked at. The
  * route's other form, `all`, would take notices nobody saw (shared/notices).
@@ -23,8 +23,8 @@
 import type { LinkRequest, NodeLink } from "../../../shared/node/index.ts";
 
 const NEVER = /^\/*node\/+api\/+(?:(?:acp\/+agents|accounts|state|rivendell\/+devices)(?![\w-])|rivendell\/*$)/i;
-/** What Rivendell's part is only looked at with. Its team's routes aren't here: they are the team's own to hold. */
-const LOOKED = /^\/*node\/+api\/+rivendell\/+(?:queue|implement|taskstate|work|again)(?![\w-])/i;
+/** What Rivendell's part is only looked at with, and what teammates sent (shares.ts): nothing here sends, takes in or opens a share. */
+const LOOKED = /^\/*node\/+api\/+rivendell\/+(?:queue|implement|taskstate|work|again|team)(?![\w-])/i;
 /** Under git, files and github, and of a Git level, what a POST may be: asking the remote after a person's yes, a drafted message, and a worktree (shared/projects). */
 const WRITES = /^\/*node\/+api\/+(?:git|git-level|files|github)(?![\w-])/i, MAY = /^\/node\/api\/git\/(?:fetch|commit-message|worktree(?:\/remove)?)$/, SAFE = /^\/node\/api\/(?:git\/checked|files\/save)$/;
 /** The path as a server may read it: escapes and dot parts undone. One that can't be read counts as refused. */

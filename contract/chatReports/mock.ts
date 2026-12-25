@@ -78,8 +78,9 @@ export class MockReports {
       if (sub === "chat-report" && !q("session")) return this.file(q("project"), q("path"));
       const row = desktop.handle(from, "GET", `/node/api/sessions/${q("session")}?tail=1`, undefined);
       if (row.status !== 200) return no(404, "not found");
-      const s = (row.body as { session: Record<string, unknown> }).session, chat = this.chats.get(q("session"))!.chat;
-      if (sub === "session/brief") return { status: 200, body: { session: { ...s, node: "", ...(chat.mirror ? { mirror: chat.mirror } : {}) } } };
+      const s = (row.body as { session: Record<string, unknown> }).session, chat = this.chats.get(q("session"))?.chat;
+      if (!chat && sub === "session/brief") return no(404, "not found");       // a helper's: the team mock has it
+      if (sub === "session/brief") return { status: 200, body: { session: { ...s, node: "", ...(chat?.mirror ? { mirror: chat.mirror } : {}) } } };
       return this.file(String(s.project), q("path"));
     };
   }

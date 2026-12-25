@@ -18,7 +18,7 @@ const MOST = 20;
 type Sure = { id: string; what: "remove" | "stop" | "again" | "pause" | "clear" } | { id: string; what: "move"; chats: Chat[] | null; why?: string; to?: Chat };
 interface Editing { item: QueueItem; text: string; changed: boolean }
 
-export function QueueSheet({ queue, desktop, open, first, live, mode, others, onClose }: {
+export function QueueSheet({ queue, desktop, open, first, live, mode, others, onReviewStop, onClose }: {
   queue: Queue; desktop: string; open: boolean;
   /** Opens on the question whether to pause. */
   first?: "pause";
@@ -27,7 +27,9 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
   /** What this chat runs in, in words. */
   mode: string;
   /** The chats a prompt can move to. */
-  others: () => Promise<Chat[] | null>; onClose: () => void;
+  others: () => Promise<Chat[] | null>;
+  /** Opens the review of stopping this turn, once this sheet is closed. */
+  onReviewStop?: (job: string) => void; onClose: () => void;
 }) {
   const { c, theme, face } = useLook();
   const now = useStore(queue), { list } = now;
@@ -86,7 +88,7 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
     } else if (s.what === "remove") body = ask(i.status === "done" || i.status === "failed" ? "Take it off the list? Its turn stays in the chat." : "Remove it from the queue? Its words are lost.", "Keep it", "Remove", stuck, () => void queue.remove(i));
     else if (s.what === "stop") body = (
       <>
-        {ask(`Stop this turn?${next ? ` The next waiting prompt can then start by itself, in ${mode}${now.held ? " and perhaps in another folder" : ""}.` : stale ? " Prompts queued earlier can still start." : ""}`, "Let it run", "Stop it", !!now.busy, () => void queue.stop(i))}
+        {ask(`Stop this turn?${next ? ` The next waiting prompt can then start by itself, in ${mode}${now.held ? " and perhaps in another folder" : ""}.` : stale ? " Prompts queued earlier can still start." : ""}`, "Let it run", "Stop it", !!now.busy, () => void queue.stop(i).then((job) => { if (job && onReviewStop) { close(); onReviewStop(job); } }))}
         {next && <View style={{ flexDirection: "row" }}><Button label="Pause the queue first…" disabled={stuck} onPress={askPause} /></View>}
       </>
     );

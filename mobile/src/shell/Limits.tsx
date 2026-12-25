@@ -3,7 +3,7 @@
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { rowOf } from "../../../shared/limitRecovery/index.ts";
 import { controlRights, type Chat } from "../../../shared/node/index.ts";
-import { sayMode } from "../../../shared/sessions/index.ts";
+import { sayMode, type Snapshot } from "../../../shared/sessions/index.ts";
 import { QueueSheet, type PhoneControls } from "../controls";
 import { elsewhere } from "../controls/words.ts";
 import type { Desktops } from "../data/desktops";
@@ -37,11 +37,11 @@ export function WithLimit({ limits, desktops, access, at, desktop, paging, seq, 
 }
 
 /** The chat's queue, as the composer shows it. Closes itself where this phone can't see that queue. */
-export function QueueOf({ controls, nodeId, chatId, desktop, onClose }: { controls: PhoneControls; nodeId: string; chatId: string; desktop: string; onClose: () => void }) {
+export function QueueOf({ controls, nodeId, chatId, desktop, onReviewStop, onClose }: { controls: PhoneControls; nodeId: string; chatId: string; desktop: string; /** Its Stop could set helpers going: that is looked at first, as from the composer. */ onReviewStop: (now: Snapshot, job: string) => void; onClose: () => void }) {
   const open = useChatSession(nodeId, chatId), now = open.session ? open.now : null, chat: Chat | null = now?.chat ?? null;
   const queue = chat && now?.desktop && controlRights(now.desktop.rights.level).queue && !now.noQueue && !elsewhere(chat) ? controls.queue(nodeId, chat) : null, none = !!now && now.link === "online" && !queue;
   useEffect(() => { if (none) onClose(); }, [none, onClose]);
   if (!now || !queue) return null;
   return <QueueSheet queue={queue} desktop={desktop} open live={now.turn.state === "live" && !now.turn.lingering} mode={sayMode(now.mode.id, desktop, now.mode).label}
-    others={async () => (chat ? controls.others(nodeId, chat) : null)} onClose={onClose} />;
+    others={async () => (chat ? controls.others(nodeId, chat) : null)} onReviewStop={(job) => onReviewStop(now, job)} onClose={onClose} />;
 }

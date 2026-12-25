@@ -21,6 +21,7 @@ import {
   type Run, type RunEvent, type StoredEvent, type Turn,
 } from "../node/index.ts";
 import { ACTIVITY, checkIns, hush, joinActivity } from "../butlerActivity/index.ts";
+import { saidIn } from "../chatAside/said.ts";
 import { sentRuns, withoutRunDetails, type TurnRead } from "../deviceRuns/index.ts";
 import { explainMark, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
 import { mayBeLimit, saidLimit } from "../limitRecovery/state.ts";
@@ -127,6 +128,10 @@ export interface QueueRequest { nodeId: string; chat: Chat; text: string }
 export type QueueOutcome = { state: "queued" } | { state: "refused"; message: string } | { state: "unsure"; message?: string };
 export type QueuePut = (req: QueueRequest) => Promise<QueueOutcome>;
 
+/** `rows` is the very array of the snapshot that shows them. */
+export interface Drawn { rows: readonly Row[]; turns: readonly Turn[]; stored: readonly StoredEvent[]; list(turn: string): readonly RunEvent[] }
+const NOTHING: Drawn = { rows: [], turns: [], stored: [], list: () => [] };
+
 export interface ChatSession {
   readonly nodeId: string;
   readonly chatId: string;
@@ -139,6 +144,13 @@ export interface ChatSession {
   /** Stop for good. A write under way isn't taken back. */
   close(): Promise<void>;
   loadOlder(): Promise<void>;
+  /**
+   * What `rows` were made of when they were last drawn, for what has to name a stored event (shared/messagePins).
+   * A row's key is "<turn>:<place in list(turn)>". `list` is a turn's events before any filter: they can hold an
+   * error's or a report's words, so nothing of them is drawn, logged or kept. `stored` are the events of the turns that
+   * were read, and not a late card's of one that wasn't. Empty for a teammate's chat.
+   */
+  record(): Drawn;
   setDraft(text: string): void;
   /**
    * Start a turn with the draft. `force` after "held", when the person said it belongs here.
@@ -228,12 +240,13 @@ export function createSession(o: SessionDeps): ChatSession {
 
   // ── What is drawn ──────────────────────────────────────────────────────────
 
+  let drawn: Drawn = NOTHING;
   function draw(): void {
     const by = new Map<string, StoredEvent[]>();
     for (const e of stored) { const l = by.get(e.turn_id); if (l) l.push(e); else by.set(e.turn_id, [e]); }
     const first = older === "none" ? 0 : turns.find((t) => by.get(t.id)?.some((e) => e.type !== ACTIVITY))?.seq ?? 0; // a late card can join a turn that isn't read yet
     const auto = checkIns(turns);
-    const out: Row[] = [], sent: TurnRead[] = [];
+    const out: Row[] = [], sent: TurnRead[] = [], lists = new Map<string, () => readonly RunEvent[]>();
     for (const [i, t] of turns.entries()) {
       if (t.seq < first) continue;
       const own = by.get(t.id) ?? [], now = live?.id === t.id ? live.events : past.get(t.id) ?? [];
@@ -248,12 +261,18 @@ export function createSession(o: SessionDeps): ChatSession {
         // Judged by the row and the events as they came. Only then are the errors' own words taken out.
         const ending = endingOf(t, clean, { state, row, next }), told = withoutFailures(t, clean);
         const { quiet, events } = auto.has(t.id) ? hush(shown, told) : { quiet: false, events: told };
-        folded.set(t.id, have = { of, rows: quiet ? [] : keepSame(have?.rows ?? [], foldTurn(shown, events, { live: going, ending })), run: sentRuns({ nodeId: client.nodeId, chatId }, [run]).marks.length ? run : null });
+        const made = quiet ? [] : foldTurn(shown, events, { live: going, ending });
+        // From the stored events as they came: the live list has no numbers, and its turn isn't on record as finished.
+        if (!going) for (const r of made) if (r.k === "text" && r.answer) { const said = saidIn(t, own, r.text); if (said) r.said = said; }
+        folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], made), run: sentRuns({ nodeId: client.nodeId, chatId }, [run]).marks.length ? run : null });
       }
       out.push(...have.rows);
       if (have.run) sent.push(have.run);
+      lists.set(t.id, () => joinActivity(own, now, joinLive));
     }
     rows = out; runs = sent;
+    const had = new Map<string, readonly RunEvent[]>();
+    drawn = { rows, turns, stored: first ? stored.filter((e) => lists.has(e.turn_id)) : stored, list(id) { let l = had.get(id); if (!l) had.set(id, l = lists.get(id)?.() ?? []); return l; } };
   }
 
   function limitNow(): Snapshot["limit"] {
@@ -266,7 +285,7 @@ export function createSession(o: SessionDeps): ChatSession {
     chat = null; turns = []; stored = []; cursor = undefined; oldest = null; older = "none"; live = null; turn = IDLE; cards = [];
     folded.clear();
     past.clear();
-    rows = []; runs = []; readAt = null;
+    rows = []; runs = []; readAt = null; drawn = { ...NOTHING, rows };
   }
 
   function setCards(jobId: string, run: Pick<Run, "pending">): void {
@@ -886,6 +905,7 @@ export function createSession(o: SessionDeps): ChatSession {
       closed = true;
       await shelf.flush().catch(() => {});
     },
+    record: () => drawn,
     async loadOlder() {
       if (sealed || older !== "more" || link !== "online" || oldest === null) return;
       older = "loading";
