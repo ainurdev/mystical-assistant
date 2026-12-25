@@ -5,6 +5,6 @@
     "noUncheckedIndexedAccess": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["index.ts", "src", "modules", "../shared"],
+  "include": ["index.ts", "src", "modules"],
   "exclude": ["node_modules", "android", "ios", "**/*.check.ts"]
 }

@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "main": "index.ts",
   "scripts": {
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' '../shared/themes/*.check.ts' '../contract/*.check.ts'",
     "check:production": "node scripts/check-production.mjs",
     "android:sdk": "scripts/android.sh sdk",
     "android:emulator": "scripts/android.sh emulator",
@@ -18,16 +18,23 @@
     "node": "^22.13.0 || ^24.3.0"
   },
   "dependencies": {
-    "@react-navigation/native": "7.5.5",
-    "@react-navigation/native-stack": "7.22.0",
+    "@expo-google-fonts/geist": "0.4.2",
+    "@expo-google-fonts/geist-mono": "0.4.3",
+    "@expo-google-fonts/jetbrains-mono": "0.4.1",
+    "@expo-google-fonts/nunito": "0.4.2",
+    "@expo-google-fonts/share-tech-mono": "0.4.1",
+    "@expo-google-fonts/source-code-pro": "0.4.2",
+    "@expo-google-fonts/source-sans-3": "0.4.2",
+    "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "58.1.5",
-    "expo-status-bar": "58.0.6",
+    "expo-font": "58.0.12",
     "react": "19.3.0",
     "react-native": "0.88.2",
     "react-native-safe-area-context": "5.11.1",
-    "react-native-screens": "4.31.0"
+    "react-native-svg": "15.16.0"
   },
   "devDependencies": {
+    "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "typescript": "6.0.3"
   }

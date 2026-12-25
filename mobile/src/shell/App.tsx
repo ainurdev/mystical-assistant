@@ -1,40 +1,69 @@
-/** The shell: safe areas, theme, and a native stack with a chat sliding over home. */
-import { DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
-import { createNativeStackNavigator, type NativeStackScreenProps } from "@react-navigation/native-stack";
-import { StatusBar } from "expo-status-bar";
-import { Fragment } from "react";
+/** The app put together: the sidebar as home, over the data of the paired desktops. */
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { AppState, ScrollView, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import type { AppModules, ChatRef } from "../modules";
-import { useTheme } from "../theme/theme";
+import { createDesktops } from "../data/desktops";
+import type { Parts } from "../parts";
+import { SidebarShell, toPrefs, Txt, useLook, useSidebarNav, type SidebarPrefs } from "../sidebar";
+import { ChatView } from "./ChatView";
+import { confirmStart } from "./confirm";
+import { useFonts } from "./fonts";
+import { toLook, worn, type LookPrefs } from "./look";
+import { Settings } from "./Settings";
 
-type Routes = { Home: undefined; Chat: ChatRef };
-const Stack = createNativeStackNavigator<Routes>();
+/** How often the lists are read while the app is in front. */
+const EVERY_MS = 10_000;
 
-export function createApp({ Home, Chat, Provider = Fragment }: AppModules) {
-  // Made once, outside render: a new component type on each render would remount the screen.
-  const HomeRoute = ({ navigation }: NativeStackScreenProps<Routes, "Home">) => (
-    // navigate, not push: a double tap must not open the chat twice.
-    <Home openChat={({ nodeId, chatId }) => navigation.navigate("Chat", { nodeId, chatId })} />
+function Pairing() {
+  const { c } = useLook();
+  return (
+    <ScrollView contentContainerStyle={{ padding: 18 }}>
+      <Txt color={c.txm} lead={1.45}>Pairing isn't in this build yet, so it can't connect to a desktop.</Txt>
+    </ScrollView>
   );
-  const ChatRoute = ({ navigation, route }: NativeStackScreenProps<Routes, "Chat">) => (
-    <Chat chat={route.params} back={() => { if (navigation.isFocused()) navigation.goBack(); }} />
-  );
+}
+
+export function createApp({ app, keep, tools }: Parts) {
+  const desktops = createDesktops(app, keep);
+
+  /** A stored setting: null until it is read, so a default never overwrites what was kept. */
+  function useKept<T>(key: string, read: (v: unknown) => T): [T | null, (next: T) => void] {
+    const [value, setValue] = useState<T | null>(null);
+    useEffect(() => { void keep.load(key).then((v) => setValue(read(v))); }, [key, read]);
+    return [value, useCallback((next: T) => { setValue(next); void keep.save(key, next); }, [key])];
+  }
 
   return function App() {
-    const t = useTheme();
-    const base = t.dark ? DarkTheme : DefaultTheme;
-    const colors = { ...base.colors, primary: t.acc, background: t.canvas, card: t.panel, text: t.txb, border: t.line };
+    const [prefs, setPrefs] = useKept<SidebarPrefs>("sidebar", toPrefs), [look, setLook] = useKept<LookPrefs>("look", toLook);
+    const light = useColorScheme() === "light", theme = worn(look ?? toLook(null), light);
+    const fonts = useFonts(theme), nav = useSidebarNav();
+    const data = useSyncExternalStore(desktops.subscribe, desktops.data);
+    const [pulled, setPulled] = useState(false);
+
+    useEffect(() => {
+      let timer: ReturnType<typeof setInterval> | undefined;
+      const run = (state: string | null | undefined) => {
+        clearInterval(timer);
+        if (state !== "active") return;
+        void desktops.refresh();
+        timer = setInterval(() => void desktops.refresh(), EVERY_MS);
+      };
+      run(AppState.currentState);
+      const sub = AppState.addEventListener("change", run);
+      return () => { clearInterval(timer); sub.remove(); };
+    }, []);
+
+    if (!prefs || !look) return <View style={{ flex: 1, backgroundColor: theme.c.canvas }} />;
     return (
       <SafeAreaProvider>
-        <StatusBar style={t.dark ? "light" : "dark"} />
-        <Provider>
-          <NavigationContainer theme={{ ...base, colors }}>
-            <Stack.Navigator screenOptions={{ headerShown: false, animation: "slide_from_right" }}>
-              <Stack.Screen name="Home" component={HomeRoute} />
-              <Stack.Screen name="Chat" component={ChatRoute} />
-            </Stack.Navigator>
-          </NavigationContainer>
-        </Provider>
+        <SidebarShell nav={nav} theme={theme} fonts={fonts} data={data} prefs={prefs} onPrefs={setPrefs}
+          onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
+          refreshing={pulled} onRefresh={() => { setPulled(true); void desktops.refresh().finally(() => setPulled(false)); }}
+          slots={{
+            chat: (at) => <ChatView at={at} desktops={desktops} />,
+            settings: () => <Settings look={look} onLook={setLook} tools={tools?.()} />,
+            pairing: () => <Pairing />,
+          }} />
       </SafeAreaProvider>
     );
   };

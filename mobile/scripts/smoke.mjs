@@ -1,6 +1,7 @@
-// Taps through the sample chats on the running emulator, finding things by testID or visible
-// text. Needs `android.sh install debug` with Metro serving the fixture. Screenshots go to
-// the folder given as the first argument, if any.
+// Drives the app on the running emulator over the sample desktops, finding things by what a
+// screen reader is told. Needs `android.sh install debug` with Metro serving the mock, freshly
+// started: it counts what has left the phone. Screenshots go to the folder given as the first
+// argument, if any.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,62 +13,71 @@ const shots = process.argv[2];
 if (shots) mkdirSync(shots, { recursive: true });
 let n = 0;
 const shot = (name) => shots && writeFileSync(join(shots, `${String(++n).padStart(2, "0")}-${name}.png`), adb("exec-out", "screencap", "-p"));
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** Every node on screen: its testID, text and middle point. */
+/** Everything a screen reader could reach. --compressed leaves out layers the app hides from it. */
 function screen() {
-  const xml = adb("exec-out", "uiautomator", "dump", "/dev/tty").toString();
+  const xml = adb("exec-out", "uiautomator", "dump", "--compressed", "/dev/tty").toString();
   return [...xml.matchAll(/<node ([^>]*)/g)].map(([, a]) => {
-    const get = (k) => a.match(new RegExp(`(?:^| )${k}="([^"]*)"`))?.[1] ?? "";
-    const [x1, y1, x2, y2] = get("bounds").match(/\d+/g)?.map(Number) ?? [0, 0, 0, 0];
-    return { id: get("resource-id"), text: get("text"), x: (x1 + x2) >> 1, y: (y1 + y2) >> 1 };
+    const get = (k) => (a.match(new RegExp(`(?:^| )${k}="([^"]*)"`))?.[1] ?? "").replaceAll("&#10;", "\n");
+    const [x1, y1, x2, y2] = get("bounds").match(/-?\d+/g)?.map(Number) ?? [0, 0, 0, 0];
+    return { id: get("resource-id"), says: get("content-desc") || get("text"), text: get("text"), x: (x1 + x2) >> 1, y: (y1 + y2) >> 1, taps: get("clickable") === "true" };
   });
 }
-function find(what, ok) {
+function see(what, taps = false) {
   for (const end = Date.now() + 20_000; Date.now() < end;) {
-    const hit = screen().find(ok);
+    const hit = screen().find((e) => (!taps || e.taps) && (what.test(e.says) || what.test(e.text)));
     if (hit) return hit;
   }
   throw new Error(`not on screen after 20 s: ${what}`);
 }
-const byId = (id) => find(id, (e) => e.id === id);
-const tap = ({ x, y }) => adb("shell", "input", "tap", `${x}`, `${y}`);
-const titled = (text) => find(`chat titled "${text}"`, (e) => e.id === "chat-title" && e.text === text);
+/** Taps it once it lies still: a sheet slides in. */
+function tap(what) {
+  let at = see(what, true);
+  for (let next; (next = see(what, true)).y !== at.y || next.x !== at.x;) at = next;
+  adb("shell", "input", "tap", `${at.x}`, `${at.y}`);
+}
+const back = () => adb("shell", "input", "keyevent", "BACK");
+const type = (text) => { adb("shell", "input", "text", text.replaceAll(" ", "%s")); pause(500); };
 const step = (name) => console.log(`ok ${name}`);
 
-byId("fixture-banner");
-byId("chat-list");
-shot("list");
-step("the list is up and says it is sample data");
+tap(/^All desktops$/);
+see(/^Studio$/); see(/^Laptop$/);
+shot("home");
+step("home lists the paired desktops");
 
-tap(byId("chat-n1-c1"));
-titled("Fix the flaky checkout test");
-shot("chat");
-step("a tap opens the chat");
+for (const [desktop, chat] of [["Studio", /^Split the basket rules, /], ["Laptop", /^Try the new checkout, /]]) {
+  tap(new RegExp(`^${desktop}$`));
+  see(/^(Show|Hide): /);
+  const fold = screen().find((e) => e.says.startsWith("Show: "));
+  if (fold) tap(/^Show: /);
+  tap(chat);
+  see(/^Back to the sidebar$/); see(/^Read only in this build/);
+  shot(`chat-${desktop.toLowerCase()}`);
+  if (desktop === "Studio") back(); else tap(/^Back to the sidebar$/);
+  see(/^New chat$/);
+}
+step("a chat opens on each of two desktops, and both ways back work");
 
-tap(byId("chat-back"));
-byId("chat-list");
-step("its Back button returns to the list");
+tap(/^New chat$/);
+tap(/^Studio, /);
+tap(/^Message$/);
+type("Say hello");
+tap(/^Start on Studio$/);
+see(/^Send this to Studio\?$/); see(/Permissions: Bypass\. .*without asking you/s);
+shot("before-sending");
+tap(/^don't send$/i);
+see(/^Not sent\./); see(/^Say hello$/);
+step("the first message waits for a yes to the desktop and its mode, and a no keeps the draft");
 
-tap(byId("chat-n2-c1"));
-titled("Speed up the image build");
-step("the same chat id on another desktop opens that desktop's chat");
-
-adb("shell", "input", "keyevent", "BACK");
-byId("chat-list");
-step("the system back returns to the list");
-
-adb("shell", "input", "swipe", "540", "1900", "540", "500", "600");
-let last = -1; // wait until the list has stopped: the row is at the same height twice
-const before = find("a scrolled list at rest", (e) => {
-  if (e.id !== "chat-n2-old-9") return false;
-  const still = e.y === last;
-  last = e.y;
-  return still;
-});
-shot("scrolled");
-tap(before);
-titled("Tidy the release notes (9)");
-adb("shell", "input", "keyevent", "BACK");
-const after = byId("chat-n2-old-9");
-if (Math.abs(after.y - before.y) > 2) throw new Error(`the list moved from ${before.y} to ${after.y} while a chat was open`);
-step("the list keeps its scroll place under an open chat");
+tap(/^Start on Studio$/);
+tap(/^send$/i);
+see(/^You said: Say hello$/);
+back();
+tap(/^Settings$/);
+let writes;
+for (let i = 0; i < 12 && !(writes = screen().find((e) => e.id === "mock-writes")); i++) adb("shell", "input", "swipe", "540", "2000", "540", "400", "200");
+if (writes?.text !== "Studio sessions\nStudio run") throw new Error(`expected one chat and one message, for Studio; got: ${writes?.text}`);
+shot("writes");
+back();
+step("one chat and one message left the phone, for the right desktop");

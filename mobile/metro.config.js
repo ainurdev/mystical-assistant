@@ -1,11 +1,10 @@
-// shared/ is TypeScript source outside this package, read as is (no build step, no registry).
-// Metro only sees folders it is told to watch, and refuses one that doesn't exist yet.
-const fs = require("node:fs");
+// shared/ and contract/ are TypeScript source outside this package, read as they are (no build
+// step, no registry). Metro only sees folders it is told to watch. contract/ is for development:
+// only src/dev/ imports it, and scripts/check-production.mjs fails when a release holds any of it.
 const path = require("node:path");
 const { getDefaultConfig } = require("expo/metro-config");
 
 const config = getDefaultConfig(__dirname);
-const shared = path.resolve(__dirname, "../shared");
-if (fs.existsSync(shared)) config.watchFolders = [...(config.watchFolders ?? []), shared];
+config.watchFolders = [...(config.watchFolders ?? []), path.resolve(__dirname, "../shared"), path.resolve(__dirname, "../contract")];
 
 module.exports = config;

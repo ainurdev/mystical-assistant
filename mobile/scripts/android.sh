@@ -106,7 +106,7 @@ EOF
   fi
   adb -s $serial shell am start -W -n $app/.MainActivity ;;
 
-metro)  # serves a debug build; EXPO_PUBLIC_MYSTICAL_FIXTURE=1 shows the sample chats
+metro)  # serves a debug build; EXPO_PUBLIC_MYSTICAL_MOCK=1 shows pretend desktops
   exec npx expo start --localhost --port $metro_port "${@:2}" ;;
 
 adb) shift; adb -s $serial "$@" ;;

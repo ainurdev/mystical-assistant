@@ -26,6 +26,6 @@
         "android.permission.VIBRATE"
       ]
     },
-    "plugins": ["expo-status-bar"]
+    "plugins": ["expo-font"]
   }
 }

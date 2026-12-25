@@ -1,27 +1,39 @@
-// Bundles the app the way a release does, for both systems, with the fixture flag set on
-// purpose, and fails if any sample data is in it: src/dev/ here, or the mock desktops in
-// contract/. The flag must not be enough on its own.
+// Bundles the app the way a release does, for both systems, with the mock flag set on purpose,
+// and fails if anything of src/dev/ or contract/ is in it: the flag must not be enough on its
+// own. It bundles a development build too and wants the same words found there, so a renamed
+// sample can't turn this into a check that always passes.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const out = mkdtempSync(join(tmpdir(), "mystical-bundle-"));
-try {
-  execFileSync("npx", ["expo", "export", "--platform", "all", "--no-bytecode", "--no-minify", "--clear", "--output-dir", out], {
-    stdio: ["ignore", "ignore", "inherit"],
-    env: { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1", EXPO_PUBLIC_MYSTICAL_FIXTURE: "1" },
-  });
-  const bundles = readdirSync(out, { recursive: true }).map(String).filter((f) => /\.(js|hbc)$/.test(f));
-  if (bundles.length !== 2) throw new Error(`expected an Android and an iOS bundle, got: ${bundles.join(", ") || "none"}`);
-  for (const f of bundles) {
-    const code = readFileSync(join(out, f), "utf8");
-    if (!code.includes("No desktop paired")) throw new Error(`${f}: the production home isn't in the bundle, so this check proves nothing`);
-    const leaked = ["sample-desk", "sample-laptop", "fixture-banner", "FixtureHome",
-      "createDemoWorld", "Attic server", "Old tower", "mock-route-token"].filter((w) => code.includes(w));
-    if (leaked.length) throw new Error(`${f} contains development data: ${leaked.join(", ")}`);
-    console.log(`ok ${f}: no development data`);
+const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply"];
+const REAL = "Pair a desktop to start";
+
+function bundles(platform, ...more) {
+  const out = mkdtempSync(join(tmpdir(), "mystical-bundle-"));
+  try {
+    execFileSync("npx", ["expo", "export", "--platform", platform, "--no-bytecode", "--no-minify", "--output-dir", out, ...more], {
+      stdio: ["ignore", "ignore", "inherit"],
+      env: { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1", EXPO_PUBLIC_MYSTICAL_MOCK: "1" },
+    });
+    return readdirSync(out, { recursive: true }).map(String).filter((f) => /\.(js|hbc)$/.test(f)).map((f) => [f, readFileSync(join(out, f), "utf8")]);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
   }
-} finally {
-  rmSync(out, { recursive: true, force: true });
 }
+const has = (code) => MOCK.filter((w) => code.includes(w));
+const wrong = [];
+
+const release = bundles("all", "--clear");
+if (release.length !== 2) wrong.push(`expected an Android and an iOS bundle, got ${release.length}`);
+for (const [file, code] of release) {
+  if (!code.includes(REAL)) wrong.push(`${file}: the real home isn't in it, so this proves nothing`);
+  if (has(code).length) wrong.push(`${file} holds development code: ${has(code).join(", ")}`);
+}
+const [[, dev]] = bundles("android", "--dev");
+const missing = MOCK.filter((w) => !dev.includes(w));
+if (missing.length) wrong.push(`not in the development build either, so update MOCK: ${missing.join(", ")}`);
+
+if (wrong.length) { console.error(wrong.join("\n")); process.exit(1); }
+console.log(`ok: ${MOCK.length} marks of the mock, all in a development build, none in the Android or iOS release`);
