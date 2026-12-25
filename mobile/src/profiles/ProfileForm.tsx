@@ -9,8 +9,10 @@ import { Field, LinkRow, Note } from "./parts";
 
 type Part = "account" | "mode" | "model" | "effort";
 
-export function ProfileForm({ client, desktop, list, was, busy, onReview }: {
+export function ProfileForm({ client, desktop, list, was, busy, onDirty, onReview }: {
   client: ProfilesClient; desktop: string; list: ProfileList; was: AgentProfile | null; busy: boolean; onReview: (c: Change) => void;
+  /** Whether leaving now would lose something. False once it is gone, whatever took it away. Keep the function. */
+  onDirty: (dirty: boolean) => void;
 }) {
   const [agent, setAgent] = useState(was?.agent ?? "claude"), [name, setName] = useState(was?.name ?? ""), [typed, setTyped] = useState(false);
   // A new one has no mode until somebody chose, "not set" included.
@@ -19,6 +21,8 @@ export function ProfileForm({ client, desktop, list, was, busy, onReview }: {
   const [open, setOpen] = useState<Part | null>(was ? null : "mode");
   const [got, setGot] = useState<{ agent: string; choices: Choices | null; why: string | null } | null>(null);
   const { account } = rest;
+  const dirty = agent !== (was?.agent ?? "claude") || name !== (was?.name ?? "") || mode !== (was ? was.mode : null) || account !== (was?.account ?? "") || rest.model !== (was?.model ?? "") || rest.effort !== (was?.effort ?? "");
+  useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
   useEffect(() => {
     let on = true;
     void client.choices(agent, account).then((r) => { if (on) setGot({ agent, choices: r.ok ? r.value : null, why: r.ok ? null : r.problem.kind === "unavailable" && r.problem.why === "app" ? `This app doesn't read what this agent can be set to, because ${desktop} tells that only together with parts of saved keys. ${was ? "Its mode, model and effort are changed there." : `Make its profile on ${desktop}.`}` : sayProfileProblem(r.problem, desktop) }); });

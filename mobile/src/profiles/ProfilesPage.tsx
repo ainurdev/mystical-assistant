@@ -1,7 +1,7 @@
 /* The agent profiles of one desktop: what there is, what new chats start on, and every change
    behind a page that says what it does. */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { Alert, View } from "react-native";
 import { agentName, askChange, describe, loginName, modeView, outcomeOf, removable, sayModeView, sayOutcome, sayProfileProblem, type AgentProfile, type Change, type ProfileList, type ProfileProblem, type ProfilesClient, type Review, type Told } from "../../../shared/profiles/index.ts";
 import { Button, Group, Label, PickRow } from "../sidebar";
 import { Ask, LinkRow, Note, Outcome, Page, useAct } from "./parts";
@@ -39,7 +39,11 @@ function Profiles({ client, desktop, open, onClose, onTouching, onTouched }: Pro
 
   const back = (): Step => (step.k === "ask" ? step.from : { k: "list" });
   const go = (s: Step) => { setTold(null); setStep(s); };
-  const close = () => { onClose(); go({ k: "list" }); };
+  // What was filled in lives only in the open form: never saved, so leaving it is asked about first.
+  const dirty = useRef(false), onDirty = useCallback((d: boolean) => { dirty.current = d; }, []);
+  const leave = (then: () => void) => (!dirty.current ? then() : Alert.alert("Drop what you changed?", `Nothing was sent to ${desktop}, and this phone doesn't keep it.`,
+    [{ text: "Keep editing", style: "cancel" }, { text: "Drop it", style: "destructive", onPress: then }], { cancelable: true }));
+  const close = () => leave(() => { onClose(); go({ k: "list" }); });
   const wrong = (p: ProfileProblem) => { setTold({ tone: "warn", title: "Nothing was changed", body: sayProfileProblem(p, desktop) }); };
   const review = (change: Change, from: Step = step) => run(() => client.review(change), (r) => {
     if (r.ok) return go({ k: "ask", review: r.value, from });
@@ -72,7 +76,7 @@ function Profiles({ client, desktop, open, onClose, onTouching, onTouched }: Pro
   const mode = (p: AgentProfile) => modeView(p.agent, p.mode, !!p.mode);
 
   return (
-    <Page open={open} title={title} on={`On ${desktop}`} step={step.k === "one" ? step.id : step.k === "project" ? step.key : step.k} onBack={step.k === "list" ? undefined : () => go(back())} onClose={close}>
+    <Page open={open} title={title} on={`On ${desktop}`} step={step.k === "one" ? step.id : step.k === "project" ? step.key : step.k} onBack={step.k === "list" ? undefined : step.k === "form" ? () => leave(() => go(back())) : () => go(back())} onClose={close}>
       {told && <Outcome told={told} />}
       {problem && <Outcome told={{ tone: "warn", title: list ? "This list may be old" : "Can't show the profiles", body: sayProfileProblem(problem, desktop) }}
         action={problem.kind !== "unavailable" && <Button label="Look again" onPress={() => void load()} />} />}
@@ -116,7 +120,7 @@ function Profiles({ client, desktop, open, onClose, onTouching, onTouched }: Pro
       {/* It stays, hidden, under its own review, so going back finds what was filled in. */}
       {list && may && (step.k === "form" || (step.k === "ask" && step.from.k === "form")) && (
         <View style={step.k === "form" ? undefined : { display: "none" }}>
-          <ProfileForm client={client} desktop={desktop} list={list} was={step.k === "form" ? step.was : (step.from as Extract<Step, { k: "form" }>).was} busy={busy} onReview={(c) => review(c)} />
+          <ProfileForm client={client} desktop={desktop} list={list} was={step.k === "form" ? step.was : (step.from as Extract<Step, { k: "form" }>).was} busy={busy} onDirty={onDirty} onReview={(c) => review(c)} />
         </View>
       )}
       {list && step.k === "project" && (

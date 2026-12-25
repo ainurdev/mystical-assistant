@@ -59,7 +59,7 @@ A lost reply is never sent again. The draft stays with the doubt on it until a r
 - Below full access workspaces can't be read, so all of a desktop's chats are under "Default".
 - Modes, models and efforts of other agents than Claude can't be chosen, and a profile without a mode can't be picked: the desktop doesn't say what stands in.
 - Lists are read again after a restart, not kept. Drafts are.
-- Changing the phone's text size keeps the open chat and its draft, not a half-filled profile form.
+- Changing the phone's text size keeps the open chat and its draft, not a half-filled profile form. Leaving that form asks first.
 - A search hit opens the message in a sheet, not its place in the chat.
 
 ## Sample data
