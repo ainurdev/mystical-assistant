@@ -1,8 +1,8 @@
 /**
  * Whether the cards of an open Butler chat may be shown now, and which of them lead to a chat.
  *
- * Two parts of the phone hear that access is gone, in either order: the open chat (#66), which keeps the
- * rows of a chat it could drive until it is read again, and the list of desktops (#62). The first word
+ * Two parts of the phone hear that access is gone, in either order: the open chat (#66), which drops its
+ * own rows once it knows, and the list of desktops (#62). The first word
  * of either is enough. From then on the cards are gone. They come back when nobody says so any more and
  * this chat was read to its end after that. An answer that comes in while the loss is known doesn't count,
  * and nor does the list alone.

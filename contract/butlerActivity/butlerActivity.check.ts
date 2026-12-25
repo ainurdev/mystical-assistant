@@ -207,10 +207,12 @@ test("the chat hears first: unpaired there, the cards go, and stay gone through 
   const k = await setup(), s = await k.open(B.butler), g = guardOf(s);
   g.tell(ONLINE);
   const after: boolean[] = [];
+  assert.deepEqual([g.get().hidden, cardsOf(rowsOf(s)).length], [false, 13]);
   k.studio.removeDevice();
   await k.pass(16_000);
-  assert.deepEqual([g.get().hidden, cardsOf(rowsOf(s)).length], [true, 13]);
-  const off = s.subscribe(() => after.push(g.get().hidden)); void s.open(); await k.pass(8000); off();
+  // Not only hidden: the chat itself lets go of all it had read.
+  assert.deepEqual([g.get().hidden, rowsOf(s).length], [true, 0]);
+  const off = s.subscribe(() => after.push(g.get().hidden && !rowsOf(s).length)); void s.open(); await k.pass(8000); off();
   assert.ok(after.length > 1 && after.every(Boolean));
   assert.equal(k.world.traffic.filter((r) => r.method === "POST" && !r.path.endsWith("session/settings")).length, 0);
 });
