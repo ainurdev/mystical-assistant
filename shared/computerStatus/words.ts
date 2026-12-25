@@ -69,6 +69,7 @@ export function sayProblem(p: ComputerProblem, desktop: string): string {
   switch (p.kind) {
     case "not_asked": return p.why === "level" ? sayAccess(desktop)
       : p.why === "elsewhere" ? "This chat runs on another machine, so it would drive that one. Pair this phone with that machine, or look there."
+        : p.why === "received" ? "This chat is a teammate's, and only its page can be read here. Nothing was asked."
         : p.why === "unknown" ? `It isn't known yet what ${desktop} lets this phone do.` : "This chat can't be asked about.";
     case "access": return sayAccess(desktop);
     case "missing": return `${desktop} doesn't have this chat, or its Mystical is too old for computer use.`;

@@ -44,6 +44,7 @@ The first two are read in `ComputerUse.swift`, `ComputerPill.tsx` and `computer.
 - **Level:** `work` or `admin`, for any chat there. At `run` the desktop refuses, also for a chat this phone made, so nothing is asked.
 - **Experimental** isn't involved: the recorded answers are with it off.
 - **A chat of another machine:** the desktop answers for itself, not for that machine, so nothing is asked.
+- **A teammate's chat, or their run hosted there,** is a closed page in #62, so nothing is asked. #62's `withholdReceived` covers `sessions/<id>` and not this route: `received` in the target is what keeps it.
 - **Older desktops:** the route came before pairing did, so a paired desktop has it. A 404 says "gone or too old".
 - The ask to allow apps is a question card and stays with #86. Nothing here answers one.
 
@@ -65,7 +66,7 @@ It asks once on opening, on a new turn or access and on coming back to the front
 
 ## Wiring it into the app
 
-`wiring.patch` is for #62 at ef42c6bf, not applied: `git apply contract/computerStatus/wiring.patch`. It type-checks there. It adds a Computer tab,
+`wiring.patch` is for #62 at cf376d05, not applied: `git apply contract/computerStatus/wiring.patch`. It type-checks there. It adds a Computer tab,
 one `createComputerLooks(link)` for the app, `looks.forget` where a desktop is forgotten, the mock with three switches, its marks in `check-production.mjs`, and the lines of VIS-11 and DESK-09 in #84's `parity.json`.
 
 ```tsx
@@ -75,6 +76,7 @@ const target: ComputerTarget = {
   level,                              // desktops.level(id). Null until the chat's page is read: where it runs isn't known before
   turn: runningTurnId ?? null,
   elsewhere: runsElsewhere(chat),
+  received: receivedChat(chat) !== null,      // #62's, in shared/node
 };
 ```
 
@@ -109,5 +111,5 @@ On the emulator, with the patch and the mock (Studio at Everything):
 6. With "driving" on screen, "Studio doesn't answer", then check again: it says the time and that it may still be driving. Back on, check again: driving.
 7. Home and back: one new answer. Send a prompt, and let it end: the status is asked anew each time.
 8. Lower Studio to Work: still shown. To Run: it says that Work access is needed. Remove the phone: nothing stays.
-9. The chat listed from another machine: nothing is asked, and it says why.
+9. The chat listed from another machine, and the sample chat of a teammate: nothing is asked, and it says why.
 10. Largest text and display size, 320 wide, light and dark, hardware keyboard, TalkBack: a way to stop reads as one thing, the answer is announced, the age isn't. Android back goes from the tab to the chat.

@@ -20,6 +20,8 @@ export interface ComputerTarget {
   turn: string | null;
   /** The chat runs on another machine. This desktop would answer for itself, not for that one. */
   elsewhere: boolean;
+  /** A teammate's chat, or their run hosted there (shared/node `receivedChat`): a closed page, so nothing is asked. */
+  received: boolean;
 }
 
 export type ComputerProblem =
@@ -27,7 +29,7 @@ export type ComputerProblem =
   /** The chat is gone, or the desktop too old: it answers both alike. */
   | { kind: "missing"; message: string }
   /** Stopped on this phone: nothing was asked. */
-  | { kind: "not_asked"; why: "level" | "unknown" | "elsewhere" | "invalid"; message: string };
+  | { kind: "not_asked"; why: "level" | "unknown" | "elsewhere" | "received" | "invalid"; message: string };
 
 /** `at`: when the answer came, in ms on this phone's clock. */
 export interface Sighting { seen: ComputerSeen; at: number }
@@ -50,10 +52,11 @@ const no = (why: Extract<ComputerProblem, { kind: "not_asked" }>["why"]): Comput
 /** Why nothing can be asked about this chat. Null: a look may go. */
 export function cantLook(t: ComputerTarget): ComputerProblem | null {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(t.chatId)) return no("invalid");
+  if (t.received) return no("received");
   if (t.elsewhere) return no("elsewhere");
   return t.level === null ? no("unknown") : t.level === "run" ? no("level") : null;
 }
-export const targetKey = (t: ComputerTarget): string => JSON.stringify([t.nodeId, t.chatId, t.level, t.turn, t.elsewhere]);
+export const targetKey = (t: ComputerTarget): string => JSON.stringify([t.nodeId, t.chatId, t.level, t.turn, t.elsewhere, t.received]);
 
 /** The desktop's own words are neither kept nor shown. */
 function refusal(status: number, body: unknown): ComputerProblem {

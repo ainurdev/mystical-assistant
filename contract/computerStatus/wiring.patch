@@ -21,31 +21,31 @@ index 6363478..95b605c 100644
    {"id": "DESK-11", "name": "mystical:// links", "phase": 2, "dashboard": "works", "miniapp": "na: a desktop system's own", "bot": "na: a desktop system's own", "phone": "missing: the app claims no link", "needs": "native", "source": ["macos/Sources/MysticalCore/DeepLink.swift", "windows/app/Core/DeepLink.cs"]},
    {"id": "DESK-12", "name": "The app's own settings", "phase": 2, "dashboard": "works: in the desktop windows", "miniapp": "na: a desktop system's own", "bot": "na: a desktop system's own", "phone": "reduced: theme and list options", "needs": "app", "proof": {"level": "check", "at": "mobile/src/sidebar/model.ts", "check": "mobile/src/sidebar/model.check.ts :: stored prefs of any shape read back whole"}, "source": ["bridge/dashboard/web/src/components/hud/SettingsModal.tsx", "macos/Sources/MysticalCore/MacPrefs.swift"]},
 diff --git a/mobile/scripts/check-production.mjs b/mobile/scripts/check-production.mjs
-index d28de37..4430c65 100644
+index e1295fc..ba0e28e 100644
 --- a/mobile/scripts/check-production.mjs
 +++ b/mobile/scripts/check-production.mjs
 @@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
  import { tmpdir } from "node:os";
  import { join } from "node:path";
  
--const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login"];
-+const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "MockComputer", "addComputers", "Pretend Sheets"];
+-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door"];
++const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "MockComputer", "addComputers", "Pretend Sheets"];
  const REAL = "Pair a desktop to start";
  
  function bundles(platform, ...more) {
 diff --git a/mobile/src/dev/mock.tsx b/mobile/src/dev/mock.tsx
-index 3cd214c..7804011 100644
+index 2b91e9e..1841bb2 100644
 --- a/mobile/src/dev/mock.tsx
 +++ b/mobile/src/dev/mock.tsx
-@@ -10,6 +10,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
- import { useState } from "react";
+@@ -11,6 +11,7 @@ import { useState } from "react";
  import { LogBox } from "react-native";
  import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
+ import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 +import { addComputers } from "../../../contract/computerStatus/mock.ts";
  import { addProfiles } from "../../../contract/profiles/mock.ts";
  import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
  import type { Level, NodeLink } from "../../../shared/node/index.ts";
-@@ -40,7 +41,7 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
+@@ -45,7 +46,7 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
  // Each stands in front of the one before it, so projects come first.
  const places = demoProjects();
  for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
@@ -54,7 +54,7 @@ index 3cd214c..7804011 100644
  
  /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
  let slow = false;
-@@ -119,6 +120,9 @@ function Tools() {
+@@ -124,6 +125,9 @@ function Tools() {
            <PickRow key={to} kind="switch" label={`In 30 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 30_000); }} />
          ))}
          <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
@@ -65,10 +65,10 @@ index 3cd214c..7804011 100644
          <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
        </Group>
 diff --git a/mobile/src/shell/App.tsx b/mobile/src/shell/App.tsx
-index 6d1d9f9..f8b15aa 100644
+index bbbe3ec..bc02f55 100644
 --- a/mobile/src/shell/App.tsx
 +++ b/mobile/src/shell/App.tsx
-@@ -8,6 +8,7 @@ import { controlRights, createMystical } from "../../../shared/node/index.ts";
+@@ -8,6 +8,7 @@ import { controlRights, createMystical, withholdReceived } from "../../../shared
  import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
  import { pinWorktrees } from "../../../shared/projects/index.ts";
  import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
@@ -113,19 +113,20 @@ index 6d1d9f9..f8b15aa 100644
                runOptions: (m, p) => {
                  const level = m && desktops.level(m.id);
 diff --git a/mobile/src/shell/Chat.tsx b/mobile/src/shell/Chat.tsx
-index bee8195..c46b1ad 100644
+index 8b767ee..287a753 100644
 --- a/mobile/src/shell/Chat.tsx
 +++ b/mobile/src/shell/Chat.tsx
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,9 @@
  /* What the app adds round an open chat: a message a search led to, where the chat works, and the
     Project tab. Each reads the open chat itself, so it can't speak for another one. */
  import { useEffect, useMemo, useState } from "react";
 +import { runsElsewhere, type ComputerLooks } from "../../../shared/computerStatus/index.ts";
++import { receivedChat } from "../../../shared/node/index.ts";
 +import { ComputerStatusPanel } from "../computerStatus";
  import { MessageSheet, targetOf, type PhoneControls } from "../controls";
  import { ProjectDetail } from "../projects";
  import { useChatSession } from "../sessions";
-@@ -42,6 +44,13 @@ export function WorktreeNote({ pins, now, desktop }: { pins: Pins; now: Snapshot
+@@ -42,6 +45,13 @@ export function WorktreeNote({ pins, now, desktop }: { pins: Pins; now: Snapshot
    );
  }
  
@@ -133,12 +134,12 @@ index bee8195..c46b1ad 100644
 +export function ComputerTab({ at, looks, level, desktop }: { at: ChatContext; looks: ComputerLooks; level: Level | null; desktop: string }) {
 +  const open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat : null, turn = open.session ? open.now.turn : null;
 +  return <ComputerStatusPanel looks={looks} desktop={desktop} chat={chat?.title ?? at.chat?.title ?? at.ref.title ?? "This chat"}
-+    target={{ nodeId: at.ref.machine, chatId: at.ref.id, level: chat || level === "run" ? level : null, turn: turn?.state === "live" ? turn.id : null, elsewhere: !!chat && runsElsewhere(chat) }} />;
++    target={{ nodeId: at.ref.machine, chatId: at.ref.id, level: chat || level === "run" ? level : null, turn: turn?.state === "live" ? turn.id : null, elsewhere: !!chat && runsElsewhere(chat), received: !!chat && receivedChat(chat) !== null }} />;
 +}
 +
  export function ProjectTab({ at, client, level, pins, workspace, onNewChat }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void }) {
    const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat as PlacedChat | null : null;
-   if (!at.machine || !at.project || !level) return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said which project this is.`}</Txt>;
+   if (open.session && open.now.received) return <Txt color={c.txm} style={{ padding: 16 }}>This chat is a teammate's. It belongs to none of your projects.</Txt>;
 diff --git a/mobile/src/sidebar/frames.tsx b/mobile/src/sidebar/frames.tsx
 index 0439413..b6d75d6 100644
 --- a/mobile/src/sidebar/frames.tsx

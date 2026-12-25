@@ -18,7 +18,7 @@ const file = <T,>(name: string): T => JSON.parse(readFileSync(new URL(name, impo
 const LOG = file<{ answers: Entry[] }>("./answers.json").answers;
 const said = (name: string): Body => { const e = LOG.find((x) => x.name === name); assert.ok(e, name); return e.body; };
 const seen = (name: string): ComputerSeen => { const s = readStatus(said(name)); assert.ok(s, name); return s; };
-const at = (more: Partial<ComputerTarget> = {}): ComputerTarget => ({ nodeId: IDS.studio, chatId: IDS.longChat, level: "admin", turn: null, elsewhere: false, ...more });
+const at = (more: Partial<ComputerTarget> = {}): ComputerTarget => ({ nodeId: IDS.studio, chatId: IDS.longChat, level: "admin", turn: null, elsewhere: false, received: false, ...more });
 /** A link whose answers come when the test says so. */
 function held() {
   const sent: LinkRequest[] = [], ends: ((r: LinkResponse) => void)[] = [];
@@ -78,7 +78,7 @@ test("odd answers and ones that contradict themselves show nothing", () => {
 test("one request at a time, a GET, and none without access", async () => {
   const { world, computers } = createComputerDemo(), looks = createComputerLooks(world.link, () => 7);
   await looks.look();
-  for (const off of [{ level: "run" as const }, { level: null }, { elsewhere: true }, { chatId: "../x" }]) {
+  for (const off of [{ level: "run" as const }, { level: null }, { elsewhere: true }, { received: true }, { chatId: "../x" }]) {
     looks.aim(at(off)); await looks.look();
     assert.deepEqual([looks.get().problem?.kind, looks.get().now], ["not_asked", null]);
     assert.ok(cantLook(at(off)));
