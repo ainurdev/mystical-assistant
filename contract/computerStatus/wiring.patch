@@ -1,0 +1,154 @@
+diff --git a/contract/parity/parity.json b/contract/parity/parity.json
+index 6363478..95b605c 100644
+--- a/contract/parity/parity.json
++++ b/contract/parity/parity.json
+@@ -168,7 +168,7 @@
+   {"id": "VIS-08", "name": "Pictures not looked at yet", "phase": 4, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/shots.py"], "test": "tests/test_shots.py", "routes": ["GET shots"]},
+   {"id": "VIS-09", "name": "Images in the text", "phase": 2, "dashboard": "works", "miniapp": "works", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/chat_images.py", "bridge/imagesize.py"], "test": "tests/test_chat_images.py", "routes": ["GET chat-images", "GET chat-images/file", "POST chat-images", "POST chat-images*", "POST chat-images/upload"]},
+   {"id": "VIS-10", "name": "What was learned about interfaces", "phase": "desktop", "dashboard": "na: an agent asks for it", "miniapp": "na: an agent asks for it", "bot": "na: an agent asks for it", "phone": "na: The desktop does it by itself; there is nothing to show", "source": ["bridge/ux_mcp.py"], "test": "tests/test_ux_mcp.py"},
+-  {"id": "VIS-11", "name": "See and drive the desktop", "phase": 4, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "missing: no view of it and no stop of its own; its state is a plain line", "needs": "app", "source": ["bridge/computer.py", "bridge/computer_mcp.py"], "test": "tests/test_computer.py", "routes": ["GET sessions/*/computer", "POST sessions/*/computer"], "events": ["computer_state"]},
++  {"id": "VIS-11", "name": "See and drive the desktop", "phase": 4, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "reduced: says whether a chat drives, how old that is and how to stop it there; no picture, and no stop, since the desktop's names a chat and not the drive", "needs": "desktop", "proof": {"level": "check", "at": "mobile/src/computerStatus/ComputerStatus.tsx", "check": "contract/computerStatus/computer.check.ts :: the reader keeps who drives, and no name"}, "source": ["bridge/computer.py", "bridge/computer_mcp.py"], "test": "tests/test_computer.py", "routes": ["GET sessions/*/computer", "POST sessions/*/computer"], "events": ["computer_state"]},
+   {"id": "TEAM-01", "name": "Rivendell jobs", "phase": 4, "dashboard": "works", "miniapp": "missing", "bot": "works", "phone": "missing: no screen", "needs": "app", "source": ["bridge/rivendell.py", "bridge/rivendell_instances.py"], "test": "tests/test_rivendell.py", "routes": ["GET rivendell", "GET rivendell/queue", "POST rivendell", "POST rivendell#add", "POST rivendell#remove", "POST rivendell#update", "POST rivendell/again", "POST rivendell/queue", "POST rivendell/queue#accept", "POST rivendell/queue#reject"]},
+   {"id": "TEAM-02", "name": "Labels and groups of jobs", "phase": 4, "dashboard": "works", "miniapp": "works", "bot": "missing", "phone": "missing: a job's chat looks like any other; the Plugins tab stays empty", "needs": "app", "source": ["bridge/rivendell_jobs.py"], "test": "tests/test_rivendell_jobs.py"},
+   {"id": "TEAM-03", "name": "Before and after pictures", "phase": 4, "dashboard": "na: the desktop does it by itself", "miniapp": "na: the desktop does it by itself", "bot": "na: the desktop does it by itself", "phone": "missing: no screen", "needs": "app", "source": ["bridge/rivendell_evidence.py"], "test": "tests/test_rivendell_evidence.py"},
+@@ -214,7 +214,7 @@
+   {"id": "DESK-06", "name": "Summon with a key", "phase": 5, "dashboard": "works", "miniapp": "na: a desktop system's own", "bot": "na: a desktop system's own", "phone": "missing: no quick control beyond the icon", "needs": "native", "source": ["macos/Sources/Mystical/SummonShortcut.swift"]},
+   {"id": "DESK-07", "name": "System notifications with buttons", "phase": 2, "dashboard": "works", "miniapp": "na: a desktop system's own", "bot": "na: a desktop system's own", "phone": "missing: the app sends none, and nothing arrives when it is closed", "needs": "native", "source": ["macos/Sources/Mystical/Notifier.swift", "windows/app/Notifier.cs"]},
+   {"id": "DESK-08", "name": "Design browser as a native view", "phase": 3, "dashboard": "works", "miniapp": "na: a desktop system's own", "bot": "na: a desktop system's own", "phone": "missing: no screen", "needs": "app", "source": ["macos/Sources/Mystical/BrowserViews.swift", "windows/app/BrowserViews.cs"], "test": "tests/test_design_browser.py"},
+-  {"id": "DESK-09", "name": "Let an agent drive the desktop", "phase": 4, "dashboard": "na: an agent asks for it", "miniapp": "na: an agent asks for it", "bot": "na: an agent asks for it", "phone": "missing: no view of it and no stop of its own", "needs": "app", "source": ["macos/Sources/Mystical/ComputerUse.swift"], "test": "tests/test_computer.py", "routes": ["POST computer/app", "POST computer/call"]},
++  {"id": "DESK-09", "name": "Let an agent drive the desktop", "phase": 4, "dashboard": "na: an agent asks for it", "miniapp": "na: an agent asks for it", "bot": "na: an agent asks for it", "phone": "reduced: as VIS-11", "needs": "desktop", "proof": {"level": "check", "at": "mobile/src/computerStatus/ComputerStatus.tsx", "check": "contract/computerStatus/computer.check.ts :: the steps say what each stop ends"}, "source": ["macos/Sources/Mystical/ComputerUse.swift"], "test": "tests/test_computer.py", "routes": ["POST computer/app", "POST computer/call"]},
+   {"id": "DESK-10", "name": "Capture for checking", "phase": 5, "dashboard": "na: done from a shell", "miniapp": "na: done from a shell", "bot": "na: done from a shell", "phone": "missing: no report a person could send", "needs": "app", "source": ["macos/probe.sh", "macos/capture.sh"]},
+   {"id": "DESK-11", "name": "mystical:// links", "phase": 2, "dashboard": "works", "miniapp": "na: a desktop system's own", "bot": "na: a desktop system's own", "phone": "missing: the app claims no link", "needs": "native", "source": ["macos/Sources/MysticalCore/DeepLink.swift", "windows/app/Core/DeepLink.cs"]},
+   {"id": "DESK-12", "name": "The app's own settings", "phase": 2, "dashboard": "works: in the desktop windows", "miniapp": "na: a desktop system's own", "bot": "na: a desktop system's own", "phone": "reduced: theme and list options", "needs": "app", "proof": {"level": "check", "at": "mobile/src/sidebar/model.ts", "check": "mobile/src/sidebar/model.check.ts :: stored prefs of any shape read back whole"}, "source": ["bridge/dashboard/web/src/components/hud/SettingsModal.tsx", "macos/Sources/MysticalCore/MacPrefs.swift"]},
+diff --git a/mobile/scripts/check-production.mjs b/mobile/scripts/check-production.mjs
+index e1295fc..ba0e28e 100644
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door"];
++const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "MockComputer", "addComputers", "Pretend Sheets"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {
+diff --git a/mobile/src/dev/mock.tsx b/mobile/src/dev/mock.tsx
+index 2b91e9e..1841bb2 100644
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -11,6 +11,7 @@ import { useState } from "react";
+ import { LogBox } from "react-native";
+ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
+ import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
++import { addComputers } from "../../../contract/computerStatus/mock.ts";
+ import { addProfiles } from "../../../contract/profiles/mock.ts";
+ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+ import type { Level, NodeLink } from "../../../shared/node/index.ts";
+@@ -45,7 +46,7 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
+ // Each stands in front of the one before it, so projects come first.
+ const places = demoProjects();
+ for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
+-const projects = addProjects(world, places), profiles = addProfiles(world);
++const projects = addProjects(world, places), profiles = addProfiles(world), computer = addComputers(world).get(IDS.studio)!;
+ 
+ /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+ let slow = false;
+@@ -124,6 +125,9 @@ function Tools() {
+           <PickRow key={to} kind="switch" label={`In 30 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 30_000); }} />
+         ))}
+         <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
++        <PickRow kind="switch" label="Mystical.app on Studio is quiet" on={!computer.appOnline} onPress={act(() => { computer.appOnline = !computer.appOnline; })} />
++        <PickRow kind="switch" label="The basket rules drive Studio" on={computer.holder?.chatId === IDS.longChat} onPress={act(() => { if (computer.holder) computer.turnEnds(); else { computer.allow(IDS.longChat, ["Pretend Sheets"]); computer.drive(IDS.longChat, "Split the basket rules"); } })} />
++        <PickRow kind="switch" label="Press Esc at Studio" on={false} onPress={act(() => computer.stopThere())} />
+         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
+         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
+       </Group>
+diff --git a/mobile/src/shell/App.tsx b/mobile/src/shell/App.tsx
+index bbbe3ec..bc02f55 100644
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -8,6 +8,7 @@ import { controlRights, createMystical, withholdReceived } from "../../../shared
+ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+ import { pinWorktrees } from "../../../shared/projects/index.ts";
+ import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
++import { createComputerLooks } from "../../../shared/computerStatus/index.ts";
+ import { createDesktops } from "../data/desktops";
+ import { keepIn } from "../data/keep";
+ import { quietLink, ruleless } from "../data/quiet";
+@@ -17,7 +18,7 @@ import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
+ import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
+ import { ChatBody, SessionDetail, SessionsProvider, type ChatExtras } from "../sessions";
+ import { DETAIL_TABS, Group, HOME, Label, SidebarShell, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
+-import { FoundMessage, ProjectTab, WorktreeNote } from "./Chat";
++import { ComputerTab, FoundMessage, ProjectTab, WorktreeNote } from "./Chat";
+ import { confirmStart } from "./confirm";
+ import { useFonts } from "./fonts";
+ import { toLook, worn, type LookPrefs } from "./look";
+@@ -27,7 +28,7 @@ import { shield } from "./shield";
+ /** How often the lists are read while the app is in front. */
+ const EVERY_MS = 10_000;
+ /** The right panel's tabs that are built. */
+-const TABS = DETAIL_TABS.filter((t) => t.key === "session" || t.key === "project");
++const TABS = DETAIL_TABS.filter((t) => t.key === "session" || t.key === "project" || t.key === "computer");
+ 
+ export function createApp({ node, storage, picker, tools }: Parts) {
+   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
+@@ -45,7 +46,9 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+     return c;
+   };
+   const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
++  const computers = createComputerLooks(link);
+   const fresh = (id: string | null) => {
++    computers.forget(id);
+     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); void pins.forget(x); }
+     void desktops.clear(id).then(desktops.refresh);
+   };
+@@ -150,6 +153,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+               detail: (tab, at) => (tab === "project"
+                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
+                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
++                : tab === "computer" ? <ComputerTab at={at} looks={computers} level={desktops.level(at.ref.machine)} desktop={nameAt(at.ref.machine)} />
+                 : <SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />),
+               runOptions: (m, p) => {
+                 const level = m && desktops.level(m.id);
+diff --git a/mobile/src/shell/Chat.tsx b/mobile/src/shell/Chat.tsx
+index 8b767ee..287a753 100644
+--- a/mobile/src/shell/Chat.tsx
++++ b/mobile/src/shell/Chat.tsx
+@@ -1,6 +1,9 @@
+ /* What the app adds round an open chat: a message a search led to, where the chat works, and the
+    Project tab. Each reads the open chat itself, so it can't speak for another one. */
+ import { useEffect, useMemo, useState } from "react";
++import { runsElsewhere, type ComputerLooks } from "../../../shared/computerStatus/index.ts";
++import { receivedChat } from "../../../shared/node/index.ts";
++import { ComputerStatusPanel } from "../computerStatus";
+ import { MessageSheet, targetOf, type PhoneControls } from "../controls";
+ import { ProjectDetail } from "../projects";
+ import { useChatSession } from "../sessions";
+@@ -42,6 +45,13 @@ export function WorktreeNote({ pins, now, desktop }: { pins: Pins; now: Snapshot
+   );
+ }
+ 
++/** Until the chat's own page is read, where it runs isn't known, and nothing is asked. */
++export function ComputerTab({ at, looks, level, desktop }: { at: ChatContext; looks: ComputerLooks; level: Level | null; desktop: string }) {
++  const open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat : null, turn = open.session ? open.now.turn : null;
++  return <ComputerStatusPanel looks={looks} desktop={desktop} chat={chat?.title ?? at.chat?.title ?? at.ref.title ?? "This chat"}
++    target={{ nodeId: at.ref.machine, chatId: at.ref.id, level: chat || level === "run" ? level : null, turn: turn?.state === "live" ? turn.id : null, elsewhere: !!chat && runsElsewhere(chat), received: !!chat && receivedChat(chat) !== null }} />;
++}
++
+ export function ProjectTab({ at, client, level, pins, workspace, onNewChat }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void }) {
+   const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat as PlacedChat | null : null;
+   if (open.session && open.now.received) return <Txt color={c.txm} style={{ padding: 16 }}>This chat is a teammate's. It belongs to none of your projects.</Txt>;
+diff --git a/mobile/src/sidebar/frames.tsx b/mobile/src/sidebar/frames.tsx
+index 0439413..b6d75d6 100644
+--- a/mobile/src/sidebar/frames.tsx
++++ b/mobile/src/sidebar/frames.tsx
+@@ -19,6 +19,7 @@ export const DETAIL_TABS: DetailTab[] = [
+   { key: "project", icon: "layout-grid", label: "Project" },
+   { key: "automations", icon: "timer", label: "Automations" },
+   { key: "usage", icon: "gauge", label: "Usage" },
++  { key: "computer", icon: "monitor", label: "Computer" },
+ ];
+ 
+ /** Desktop first, then project and branch. */
