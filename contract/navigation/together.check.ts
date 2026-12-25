@@ -2,6 +2,7 @@
    pages of usage limits, Git access, compacting, the app check, the gallery or Next steps are up.
    app.ts says what is real in here. */
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { linkWords as say, SETTLE_MS } from "../../shared/chatLinks/index.ts";
 import { addGallery } from "../gallery/mock.ts";
@@ -11,11 +12,12 @@ import { IDS } from "../mock/index.ts";
 import { createAppHarness, twinWorld } from "./app.ts";
 
 const S = IDS.studio, C = IDS.shortChat, TWIN = `mystical://session/${C}`, QUESTION = say.TITLE.chat, FAULT = "This page couldn't be shown", CHAT_FAULT = "This chat couldn't be shown";
+const PICTURE = { name: "pasted.png", mime: "image/png", read: () => samplePng(64, 40, 7) };
 const wait = (ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); });
 
 async function setup(t: TestContext) {
   const world = twinWorld(), gallery = addGallery(world).get(S)!, limits = addLimits(world).get(S)!;
-  const x = createAppHarness(world, { clipboard: { picture: async () => ({ name: "pasted.png", mime: "image/png", read: () => samplePng(64, 40, 7) }) } });
+  const clip = { reads: 0 }, x = createAppHarness(world, { box: true, clipboard: { picture: async () => { clip.reads++; return PICTURE; } } });
   t.after(() => x.end());
   const list = async () => { await x.until(() => x.has(/^Tidy the reading list/) && x.has(/^Try the new checkout/), "the lists"); };
   await x.draw(); await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await list();
@@ -27,7 +29,7 @@ async function setup(t: TestContext) {
     await x.tap(/^Dismiss this note/);
   };
   const calm = () => wait(1000 + SETTLE_MS);
-  return { ...x, gallery, limits, list, chat, out, calm, draft: () => x.field("composer")?.props["value"] };
+  return { ...x, clip, gallery, limits, list, chat, out, calm, draft: () => x.field("composer")?.props["value"] };
 }
 
 test("every newer page over the app keeps links and the palette out, fails alone, and closing it is the way out", async (t) => {
@@ -133,4 +135,53 @@ test("a suggestion's words in New chat outlive a link and a fault, and a second 
   await x.tap("Close"); await x.calm(); await x.hear(TWIN); assert.ok(x.sees(QUESTION), x.texts().slice(-30).join(" | ")); await x.tap("Don't open"); await x.calm();
   await step(); await x.until(() => x.sees(/^New chat still holds words you wrote/), "the refusal");
   assert.equal(x.writes().filter((r) => !/\/next$/.test(r.path)).length, 0);
+});
+
+/** One Paste in a message box, answered when the test says so. */
+function onePaste() {
+  let end: (e?: unknown) => void = () => {};
+  const p = { reads: 0, from: { picture: () => { p.reads++; return new Promise<typeof PICTURE>((ok, no) => { end = (e) => (e ? no(e) : ok(PICTURE)); }); } }, end: (e?: unknown) => end(e) };
+  return p;
+}
+
+test("a Paste in the message box: only there, for its own chat, through a link, a refusal and a fault, and never for a desktop that is gone", async (t) => {
+  const x = await setup(t);
+  await x.chat(); await x.type("composer", "my words");
+  const boxes = () => x.nodes().filter((n) => n.type === "PasteBox");
+  const paste = () => boxes().at(-1)!.props["onPicture"] as (from: object) => void;
+  const fields = (n: ReturnType<typeof boxes>[number]): unknown[] => [...(n.type === "TextInput" ? [n.props["testID"]] : []), ...n.kids.flatMap(fields)];
+  const tray = (id: string) => x.controls.trays.of(id, C).get().files.map((f) => f.name);
+  const only = (what: string) => assert.deepEqual(boxes().flatMap(fields), ["composer"], what);
+  only("the chat"); assert.equal(boxes()[0]!.props["on"], true);
+  await x.tap("Actions and models"); only("the palette"); await x.tap("Close");
+  const writes = x.writes().length;
+
+  // Something else was copied meanwhile: words say so, and nothing was taken.
+  const no = onePaste(); paste()(no.from); await x.settle(); no.end(Object.assign(new Error("/private/path"), { code: "changed" })); await x.settle();
+  assert.ok(x.sees(/^Something else was copied/)); assert.equal(x.sees(/private/), false);
+  assert.deepEqual([no.reads, tray(S), x.writes().length, x.draft()], [1, [], writes, "my words"]);
+
+  // The box can't be drawn while the next one is on its way. It is the chat's, so the chat fails, and the paste isn't lost or sent.
+  const one = onePaste(), kept = paste(); kept(one.from); await x.settle();
+  x.is.broken = (name) => name === "PasteBox"; await x.draw(); await x.type("composer", "my words.").catch(() => {});
+  await x.until(() => x.sees(CHAT_FAULT), "the chat's stand-in"); await x.out("the box that failed");
+  x.is.broken = null; await x.tap("Try again"); await x.until(() => boxes().length === 1, "the box again"); assert.match(String(x.draft()), /^my words/);
+  assert.equal(one.reads, 1, "not asked again");
+
+  // A link leads to the twin before the picture is here.
+  await x.calm(); await x.hear(TWIN); assert.ok(x.sees(QUESTION)); await x.tap(/^Laptop/); await x.tap("Open on Laptop", 2);
+  await x.until(() => x.field("composer") !== undefined && x.draft() !== "my words" && x.draft() !== "my words.", "the twin"); only("the twin");
+  one.end(); await x.until(() => tray(S).length === 1, "the picture in its own chat");
+  assert.deepEqual([tray(IDS.laptop), x.clip.reads], [[], 0], "the clipboard itself is never read for it");
+  assert.ok(x.writes().every((r) => r.nodeId === S && !/\/run$/.test(r.path)));
+
+  // Studio lets this phone in no more: a Paste kept from its chat isn't even read.
+  x.world.desktop(S).removeDevice(); await x.refresh();
+  const late = onePaste(), before = x.writes().length; kept(late.from); await x.settle();
+  assert.deepEqual([late.reads, x.writes().length], [0, before]);
+});
+
+test("nothing of a terminal or a protected line hears of a picture on the clipboard", () => {
+  const dir = new URL("../../mobile/src/terminals/", import.meta.url);
+  for (const f of readdirSync(dir)) if (/\.tsx?$/.test(f) && !f.endsWith(".check.ts")) assert.doesNotMatch(readFileSync(new URL(f, dir), "utf8"), /picture-paste|pictureClipboard|PictureClipboard|onPicture|PictureBox/, f);
 });

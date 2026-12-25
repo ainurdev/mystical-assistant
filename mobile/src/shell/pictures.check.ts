@@ -14,8 +14,10 @@ import { createMystical, withholdReceived } from "../../../shared/node/index.ts"
 import { createAppearanceBook } from "../../../shared/projectAppearance/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { createSessions, spansOf, type ChatSession } from "../../../shared/sessions/index.ts";
+import { createPictureClipboard } from "../../modules/picture-paste/src/adapter.ts";
 import { createPhoneControls } from "../controls/phone.ts";
 import { createDesktops } from "../data/desktops.ts";
+import { createOwnClipboard } from "../dev/ownClipboard.ts";
 import { quietLink, ruleless } from "../data/quiet.ts";
 import { picturesByRow } from "../sessions/pictureRows.ts";
 import { createPasteDesk, holdsSend, putAt } from "./paste.ts";
@@ -252,5 +254,92 @@ test("the app drops pictures and pastes with each pairing and each refusal, and 
   assert.match(app, /<WithPictures pictures=\{pictures\} at=\{at\} desktop=\{[^}]*\} lets=\{lets\(at\.ref\.machine\)\}>/);
   assert.match(app, /createPictures\(\{ link \}\), pasting = createPasteDesk\(\{ link,/);
   for (const f of ["../gallery/Pictures.tsx", "../gallery/Viewer.tsx", "./Pictures.tsx", "../sessions/rows.tsx", "../sessions/Markdown.tsx"]) assert.doesNotMatch(read(f), /source\.address|<Image[^>]*address/, f);
-  assert.doesNotMatch(read("../parts.ts").slice(read("../parts.ts").indexOf("export const production")), /clipboard/);
+  // Both ways to paste go through one function, and a release has the phone's own clipboard.
+  assert.equal(app.match(/pasting\.start\(/g)?.length, 1);
+  assert.match(app, /onPaste: \(now\) => paste\(now\)/);
+  assert.match(app, /onPicture=\{\(from\) => paste\(now, from\)\}/);
+  assert.match(read("../parts.ts"), /export const production: Parts = \{[^}]*clipboard: pictureClipboard/);
+});
+
+test("a Paste in the message box: that one picture is taken once, the clipboard isn't read, and both modes go the same way", async () => {
+  for (const mode of ["inline", "attachment"] as const) {
+    const k = setup(), s = await k.open();
+    k.studio.mode = mode;
+    s.setDraft("Look here");
+    let takes = 0;
+    const from = createPictureClipboard({ mark: () => 5, read: () => assert.fail("read"), async take(id) { takes++; assert.equal(id, 7); return PNG; } }).pasted(7);
+    // The same Paste told twice, as by a menu and a keyboard at once.
+    await Promise.all([k.desk.start(HERE, project(s), "Studio", from), k.desk.start(HERE, project(s), "Studio", from)]);
+    assert.deepEqual([takes, k.clip.reads, k.sent()], [1, 0, 0]);
+    if (mode === "inline") {
+      assert.notEqual(k.desk.land(s, { start: 0, end: 4 }), null);
+      assert.match(s.getSnapshot().draft.text, /^Look !\[image\]\([^)]+\) here$/);
+    }
+    assert.deepEqual([k.step(), k.trays.of(S, C).get().files.map((f) => f.name), k.ups().length], [null, mode === "inline" ? [] : ["pasted.png"], mode === "inline" ? 1 : 0]);
+    await s.close();
+  }
+});
+
+test("a clipboard that can't be used says why in the app's own words, asks no desktop and stages nothing", async () => {
+  const k = setup(), s = await k.open(), asked = k.world.traffic.length;
+  const say = async (e: unknown) => { await k.desk.start(HERE, project(s), "Studio", { picture: () => Promise.reject(e) }); return k.desk.of(S, C).get()!.say; };
+  assert.match(await say({ code: "too_big" }), /over 10 MB/);
+  assert.match(await say({ code: "kind" }), /Only PNG/);
+  assert.match(await say({ code: "denied" }), /didn't let/);
+  assert.match(await say({ code: "changed" }), /Paste it again/);
+  for (const e of [Object.assign(new Error("/data/user/0/secret.png"), { code: "ERR" }), null]) assert.equal(await say(e), "This phone couldn't read its clipboard.");
+  assert.deepEqual([k.world.traffic.length, k.trays.of(S, C).get().files.length, holdsSend(k.desk.of(S, C).get())], [asked, 0, false]);
+  await s.close();
+});
+
+test("the mock with its switch off never asks the phone's clipboard, and drops a real answer that lands after it", async () => {
+  const of = (name: string) => ({ name, mime: "image/png", read: () => PNG });
+  let asked = 0, free!: () => void;
+  const real = { async picture() { asked++; await new Promise<void>((r) => { free = r; }); return of("real"); } }, clip = createOwnClipboard({ picture: async () => of("invented") }, real);
+  assert.equal((await clip.picture())!.name, "invented");
+  assert.equal(await clip.only(real).picture(), null);
+  assert.equal(asked, 0);
+  for (const [n, read] of [clip.picture, clip.only(real).picture].entries()) {
+    for (const stays of [true, false]) {
+      clip.on.set(true);
+      const late = read();
+      clip.on.set(stays);
+      free();
+      assert.equal((await late)?.name, stays ? "real" : undefined);
+    }
+    assert.equal(asked, 2 * (n + 1));
+  }
+  assert.match(readFileSync(new URL("../dev/mock.tsx", import.meta.url), "utf8"), /return useStore\(own\.on\) && NativeBox \? <NativeBox [^\n]* : <View style=\{style\}>\{children\}<\/View>;/);
+});
+
+test("another picture copied while the clipboard is read is neither staged nor uploaded, and one more press takes it", async () => {
+  for (const mode of ["inline", "attachment"] as const) for (const way of ["sheet", "box"] as const) {
+    const k = setup(), s = await k.open();
+    k.studio.mode = mode;
+    s.setDraft("My words");
+    let mark = 5, copied = true;
+    const read = async () => { await null; if (copied) mark++; return PNG; }, clip = createPictureClipboard({ mark: () => mark, read, take: read });
+    const paste = () => k.desk.start(HERE, project(s), "Studio", way === "sheet" ? clip : clip.pasted(1, mark)), asked = k.world.traffic.length;
+    await paste();
+    assert.deepEqual([k.step(), k.desk.of(S, C).get()!.picture, k.world.traffic.length, k.trays.of(S, C).get().files.length, s.getSnapshot().draft.text], ["failed", null, asked, 0, "My words"], `${mode} ${way}`);
+    copied = false;
+    await paste();
+    assert.deepEqual([k.ups().length, k.trays.of(S, C).get().files.length, k.sent()], mode === "inline" ? [1, 0, 0] : [0, 1, 0]);
+    await s.close();
+  }
+});
+
+test("a phone that never says when something was copied pastes the picture of the press, in both modes", async () => {
+  for (const mode of ["inline", "attachment"] as const) {
+    const k = setup(), s = await k.open(), NEW = samplePng(9, 9);
+    k.studio.mode = mode;
+    let now = PNG, held = "";
+    const clip = createPictureClipboard({ mark: () => 0, hold: () => { held = now; return { id: 1, mark: 0 }; }, async take() { await null; return held; } });
+    const going = k.desk.start(HERE, project(s), "Studio", clip);
+    now = NEW;
+    await going;
+    const picture = mode === "inline" ? k.desk.of(S, C).get()!.picture!.read() : k.trays.of(S, C).get().files[0]!.base64;
+    assert.deepEqual([picture, k.ups().length], [PNG, mode === "inline" ? 1 : 0]);
+    await s.close();
+  }
 });

@@ -42,7 +42,7 @@ export function twinWorld(): MockWorld {
   return world;
 }
 
-export function createAppHarness(world: MockWorld, o: { dev?: boolean; file?: { name: string; mime: string; size: number }; clipboard?: PictureClipboard } = {}) {
+export function createAppHarness(world: MockWorld, o: { dev?: boolean; file?: { name: string; mime: string; size: number }; clipboard?: PictureClipboard; /** Also a pretend native box round the message's text field, drawn as `PasteBox`: its `onPicture` is a Paste there. */ box?: boolean } = {}) {
   const x = createFabric(o.dev ?? false), React = x.React as unknown as ReactLike, h = React.createElement;
   const is: { broken: Broken | null } = { broken: null }, ears: ((e: { url: string }) => void)[] = [], asked: Asked[] = [], said: string[] = [];
   const watch: { kind: string; f: (s: string) => void }[] = [], did = { initial: 0 };
@@ -98,7 +98,7 @@ export function createAppHarness(world: MockWorld, o: { dev?: boolean; file?: { 
   // The app's own controls, listened in on: a hold can begin by itself, and no button starts one while the picker is open.
   const own: { controls: PhoneControls | null } = { controls: null }, phone = x.use<{ createPhoneControls: (o: object) => PhoneControls }>("../../mobile/src/controls/phone.ts"), make = phone.createPhoneControls;
   phone.createPhoneControls = (o) => (own.controls = make(o));
-  const Root = x.use<{ createApp(p: object): unknown }>("../../mobile/src/shell/App.tsx").createApp({ node: { link: world.link, pairing: world.pairing }, streams: null, storage, picker, ...(o.clipboard ? { clipboard: o.clipboard } : {}) });
+  const Root = x.use<{ createApp(p: object): unknown }>("../../mobile/src/shell/App.tsx").createApp({ node: { link: world.link, pairing: world.pairing }, streams: null, storage, picker, ...(o.clipboard ? { clipboard: { ...o.clipboard, ...(o.box ? { Box: part("PasteBox") } : {}) } } : {}) });
 
   const can = (n: Node) => typeof n.props["onPress"] === "function" && !n.props["disabled"];
   /** The newest layer is drawn last, so the last one that fits is the one on top. */

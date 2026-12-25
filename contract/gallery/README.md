@@ -76,7 +76,7 @@ The button draws `thumb` only once the picture itself was read and found to be o
 
 ### A pasted picture, in both Send images modes
 
-`const pastes = createPastes({ link: pins.link })`, one for the app; `pastes.forget(id)` beside `pictures.forget(id)`. The clipboard itself is native work (#62): it has to give a `LocalPicture` with plain base64.
+`const pastes = createPastes({ link: pins.link })`, one for the app; `pastes.forget(id)` beside `pictures.forget(id)`. The clipboard itself is `mobile/modules/picture-paste`, which gives plain base64.
 
 ```ts
 async function onPaste(p: LocalPicture) {
