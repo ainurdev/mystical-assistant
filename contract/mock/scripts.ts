@@ -20,7 +20,7 @@ function command(n: number, text: string): Step {
     after: 700,
     ask: {
       request_id: `req-${n}`, kind: "permission", tool_name: "Bash", summary: text, input: { command: text },
-      cmd: { complete: true, digest: `mock-${n}-${text.length}`, cwd: "/work/shop" },
+      cmd: { complete: true, digest: `mock-${n}-${text.length}` },
     },
     allow: [
       { after: 200, emit: { type: "tool", id: `t${n}`, name: "Bash", summary: text } },

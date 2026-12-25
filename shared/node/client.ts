@@ -10,6 +10,8 @@
  * A 5xx to a write is uncertain too. The node port answers 502 when its own dashboard
  * went quiet after it had passed the request on (bridge/node_peer.py _forward).
  */
+import { refuseFiles, toDataUrl, type Attachment } from "./attach.ts";
+import { createControls, type ControlProblem, type SessionControls } from "./controls.ts";
 import { linkCode, type DialAddress, type NodeLink, type NodePairing, type PairedNode, type Method } from "./link.ts";
 import { MAX_WAIT_S, readProposed, type Feature, type ProposedInfo, type ProposedKeyLookup, type ProposedRunMark } from "./proposed.ts";
 import { rights, type Rights } from "./rights.ts";
@@ -42,9 +44,9 @@ export type Problem =
 export type Result<T> = { ok: true; value: T } | { ok: false; problem: Problem };
 
 /** The only answer on which the app may erase a desktop's cache and secret by itself. */
-export const removedThere = (p: Problem): boolean => p.kind === "refused" && p.why === "unpaired";
+export const removedThere = (p: ControlProblem): boolean => p.kind === "refused" && p.why === "unpaired";
 /** Whether "Try again" may simply repeat the call. */
-export const retryable = (p: Problem): boolean => p.kind === "unreachable" || p.kind === "desktop";
+export const retryable = (p: ControlProblem): boolean => p.kind === "unreachable" || p.kind === "desktop";
 
 export interface Desktop {
   info: NodeInfo;
@@ -69,6 +71,8 @@ export interface SendInput {
   prompt: string;
   /** Data URLs. */
   images?: string[];
+  /** Files as the picker gave them, sent after `images`. Together at most FILE_MAX_COUNT. */
+  files?: Attachment[];
   /** After "held": the person said it belongs here. */
   force?: boolean;
   /**
@@ -102,11 +106,13 @@ export interface DesktopClient {
   answerPermission(ref: CardRef, choice: "allow" | "deny", more?: { say?: string; scope?: AllowScope }): Promise<Result<Answered>>;
   /** One answer for each question, in order. */
   answerQuestion(ref: CardRef, answers: QuestionAnswer[]): Promise<Result<Answered>>;
-  steer(jobId: string, text: string): Promise<Result<Run>>;
+  steer(jobId: string, text: string, files?: Attachment[]): Promise<Result<Run>>;
   /** ok means "asked to stop". It has stopped when a read says `exited`. */
   stop(jobId: string): Promise<Result<Run>>;
   /** Proposed C4. "invalid" on a desktop without it. */
   findKey(key: string): Promise<Result<ProposedKeyLookup>>;
+  /** The queue, search, models and settings, files: controls.ts. */
+  readonly controls: SessionControls;
 }
 
 const bad = (message: string): { ok: false; problem: Problem } => ({ ok: false, problem: { kind: "invalid", message } });
@@ -140,11 +146,15 @@ function refusal(status: number, body: unknown, write: boolean): Problem {
   return { kind: write ? "uncertain" : "desktop", message };
 }
 
+/** A Result that also keeps a refusal as it came, for the routes that explain themselves. */
+type Answer<T> = { ok: true; value: T } | { ok: false; problem: Problem; status?: number; body?: unknown };
+const result = <T>(a: Answer<T>): Result<T> => (a.ok ? a : { ok: false, problem: a.problem });
+
 export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClient {
   let features: ReadonlySet<Feature> = new Set(); // what the last connect() said; a client never connected uses none
 
   /** `check`: the fields the caller will read. A 200 without them isn't an answer. */
-  async function call<T>(method: Method, path: string, check: (b: Record<string, unknown>) => boolean, body?: unknown): Promise<Result<T>> {
+  async function call<T>(method: Method, path: string, check: (b: Record<string, unknown>) => boolean, body?: unknown): Promise<Answer<T>> {
     const write = method === "POST";
     let got;
     try {
@@ -152,13 +162,26 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
     } catch (e) {
       return { ok: false, problem: problemOf(e, write) };
     }
-    if (got.status !== 200) return { ok: false, problem: refusal(got.status, got.body, write) };
+    if (got.status !== 200) return { ok: false, problem: refusal(got.status, got.body, write), status: got.status, body: got.body };
     if (!isObject(got.body) || !check(got.body)) {
       return { ok: false, problem: { kind: write ? "uncertain" : "desktop", message: "an answer this app can't read" } };
     }
     return { ok: true, value: got.body as T };
   }
-  const api = <T>(m: Method, sub: string, check: (b: Record<string, unknown>) => boolean, body?: unknown) => call<T>(m, `/node/api/${sub}`, check, body);
+  const api = async <T>(m: Method, sub: string, check: (b: Record<string, unknown>) => boolean, body?: unknown) => result(await call<T>(m, `/node/api/${sub}`, check, body));
+  const bytes = link.bytes?.bind(link);
+  const controls = createControls({
+    nodeId,
+    ask: (m, sub, check, body) => call(m, `/node/api/${sub}`, check, body),
+    ...(bytes ? { async bytes(sub, maxBytes) {
+      try {
+        const got = await bytes({ nodeId, path: `/node/api/${sub}`, maxBytes });
+        return got.status === 200 ? { ok: true, value: got } : { ok: false, problem: refusal(got.status, "body" in got ? got.body : null, false) };
+      } catch (e) {
+        return { ok: false, problem: problemOf(e, false) };
+      }
+    } } : {}),
+  });
   const isRun = (b: Record<string, unknown>) => typeof b.status === "string" && Array.isArray(b.pending) && Array.isArray(b.events) && typeof b.next_cursor === "number";
   const query = (q: Record<string, string | number | undefined>) => {
     const parts = Object.entries(q).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`);
@@ -167,10 +190,11 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
 
   return {
     nodeId,
+    controls,
     async connect() {
       const got = await call<NodeInfo & Partial<ProposedInfo>>("GET", "/node/info",
         (b) => typeof b.id === "string" && ["run", "work", "admin"].includes(b.level as string));
-      if (!got.ok) return got;
+      if (!got.ok) return result(got);
       const info = got.value;
       if (info.id !== nodeId) return { ok: false, problem: { kind: "wrong_machine", message: "another desktop answered" } };
       const p = readProposed(info);
@@ -191,15 +215,15 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
     },
     async send(input) {
       if (!isId(input.chatId)) return bad("not a chat id");
-      if (!input.prompt.trim() && !input.images?.length) return bad("empty prompt");
+      const images = [...(input.images ?? []), ...(input.files ?? []).map(toDataUrl)];
+      if (!input.prompt.trim() && !images.length) return bad("empty prompt");
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(input.key)) return bad("a draft needs a key of 8 to 64 letters, digits, - or _");
       const keyed = features.has("run_key");
-      const got = await api<RunAnswer>("POST", "run", (b) => b.suggest_new === true || (typeof b.job_id === "string" && typeof b.session_id === "string"), {
-        session_id: input.chatId, project: input.project, prompt: input.prompt,
-        ...(input.images?.length ? { images: input.images } : {}),
-        ...(input.force ? { force: true } : {}),
-        ...(keyed ? { key: input.key } : {}),
-      });
+      const body = { session_id: input.chatId, project: input.project, prompt: input.prompt, ...(input.force ? { force: true } : {}), ...(keyed ? { key: input.key } : {}) };
+      const why = refuseFiles(images, body);
+      if (why) return bad(why);
+      const got = await api<RunAnswer>("POST", "run", (b) => b.suggest_new === true || (typeof b.job_id === "string" && typeof b.session_id === "string"),
+        { ...body, ...(images.length ? { images } : {}) });
       if (!got.ok) return got.problem.kind === "uncertain" ? { ok: false, problem: { ...got.problem, keyed } } : got;
       const v = got.value;
       return { ok: true, value: "suggest_new" in v
@@ -229,10 +253,13 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       // The route ignores `behavior` for a question; "allow" is what the web apps send with one.
       return api("POST", `run/${jobId}/respond`, isRun, { request_id: card.request_id, behavior: "allow", answers });
     },
-    async steer(jobId, text) {
+    async steer(jobId, text, files = []) {
       if (!isId(jobId)) return bad("not a turn id");
       if (!text.trim()) return bad("empty prompt");
-      return api("POST", `run/${jobId}/steer`, isRun, { text });
+      const images = files.map(toDataUrl);
+      const why = refuseFiles(images, { text });
+      if (why) return bad(why);
+      return api("POST", `run/${jobId}/steer`, isRun, { text, ...(images.length ? { images } : {}) });
     },
     async stop(jobId) {
       if (!isId(jobId)) return bad("not a turn id");

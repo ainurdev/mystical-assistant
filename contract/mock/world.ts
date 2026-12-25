@@ -11,7 +11,7 @@
  */
 import type { DialAddress, LinkCode, LinkRequest, NodeLink, NodePairing, PairedNode, Transport } from "../../shared/node/link.ts";
 import { realClock, type Clock } from "./clock.ts";
-import { covers, MockDesktop, type DesktopSpec, type Grant } from "./desktop.ts";
+import { covers, MockDesktop, type DesktopSpec, type Grant, type Reply } from "./desktop.ts";
 
 export class MockLinkError extends Error {
   readonly code: LinkCode;
@@ -25,7 +25,11 @@ export type Loss =
   /** It never gets there, and the phone can't tell. */
   | "request";
 
-export interface MockWorldOptions { clock?: Clock; latencyMs?: number; deviceId?: string }
+export interface MockWorldOptions {
+  clock?: Clock; latencyMs?: number; deviceId?: string;
+  /** Leave `bytes` out of the link, as a native module that can't carry a picture yet. */
+  noBytes?: boolean;
+}
 
 export interface MockWorld {
   link: NodeLink;
@@ -90,6 +94,31 @@ export function createMockWorld(specs: DesktopSpec[], o: MockWorldOptions = {}):
   }
   const mine = (id: string): Saved => saved.get(id) ?? fail("not_paired", "this phone isn't paired with that machine");
 
+  /** One request over the saved endpoint, with whatever was asked to go wrong. */
+  async function carry(req: LinkRequest): Promise<Reply> {
+    const n = mine(req.nodeId);
+    if (o.latencyMs) await clock.sleep(o.latencyMs);
+    // Four refusals in a row, and native stops handing the token out until a person looks (node_cloudflare_client.py STALE).
+    if ((refusals.get(n.id) ?? 0) >= 4) return fail("address", "check this machine's address");
+    const d = reach(n.at);
+    if (world.impostors.has(n.id) || d.spec.id !== n.id) return fail("wrong_machine", "another certificate answered");
+    if (!d.opensFor(n.at.transport)) {
+      if (n.at.transport === "cloudflare") refusals.set(n.id, (refusals.get(n.id) ?? 0) + 1);
+      return fail("not_sent", "the desktop takes no connection there");
+    }
+    refusals.delete(n.id);
+    const sent = wire(req);
+    world.traffic.push(sent);
+    const i = losses.findIndex((l) => typeof l.match === "function" && l.match(sent));
+    const loss = i < 0 ? null : losses.splice(i, 1)[0]!.what;
+    if (loss === "request") return fail("no_reply", "the connection dropped");
+    // C6: hold the read, up to what was asked for. A desktop without it ignores `wait`.
+    const until = clock.now() + 1000 * Number(/[?&]wait=(\d+)/.exec(sent.path)?.[1] ?? 0);
+    while (clock.now() < until && !d.hasNews(sent.path)) await clock.sleep(250);
+    const got = wire(d.handle({ deviceId, route: n.at.transport }, sent.method, sent.path, sent.body));
+    return loss ? fail("no_reply", "the connection dropped") : got;
+  }
+
   const world: MockWorld = {
     desktops, down: new Set(), impostors: new Set(), traffic: [], dials: [],
     desktop(id) {
@@ -108,28 +137,14 @@ export function createMockWorld(specs: DesktopSpec[], o: MockWorldOptions = {}):
     },
     link: {
       async request(req) {
-        const n = mine(req.nodeId);
-        if (o.latencyMs) await clock.sleep(o.latencyMs);
-        // Four refusals in a row, and native stops handing the token out until a person looks (node_cloudflare_client.py STALE).
-        if ((refusals.get(n.id) ?? 0) >= 4) return fail("address", "check this machine's address");
-        const d = reach(n.at);
-        if (world.impostors.has(n.id) || d.spec.id !== n.id) return fail("wrong_machine", "another certificate answered");
-        if (!d.opensFor(n.at.transport)) {
-          if (n.at.transport === "cloudflare") refusals.set(n.id, (refusals.get(n.id) ?? 0) + 1);
-          return fail("not_sent", "the desktop takes no connection there");
-        }
-        refusals.delete(n.id);
-        const sent = wire(req);
-        world.traffic.push(sent);
-        const i = losses.findIndex((l) => typeof l.match === "function" && l.match(sent));
-        const loss = i < 0 ? null : losses.splice(i, 1)[0]!.what;
-        if (loss === "request") return fail("no_reply", "the connection dropped");
-        // C6: hold the read, up to what was asked for. A desktop without it ignores `wait`.
-        const until = clock.now() + 1000 * Number(/[?&]wait=(\d+)/.exec(sent.path)?.[1] ?? 0);
-        while (clock.now() < until && !d.hasNews(sent.path)) await clock.sleep(250);
-        const got = wire(d.handle({ deviceId, route: n.at.transport }, sent.method, sent.path, sent.body));
-        return loss ? fail("no_reply", "the connection dropped") : got;
+        const { status, body } = await carry(req);
+        return { status, body };
       },
+      ...(o.noBytes ? {} : { async bytes({ nodeId, path, maxBytes }) {
+        const got = await carry({ nodeId, method: "GET", path });
+        if (!got.bytes) return { status: got.status, body: got.body };
+        return got.bytes.base64.length * 0.75 > maxBytes ? { status: 413, body: null } : { status: 200, ...got.bytes };
+      } }),
     },
     pairing: {
       self: async () => ({ deviceId, name }),

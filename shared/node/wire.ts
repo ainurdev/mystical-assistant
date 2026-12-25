@@ -29,7 +29,11 @@ export interface Projects {
   remotes: Record<string, string>;
 }
 
-/** A row of GET sessions, and the answer to POST sessions. */
+/**
+ * A row of GET sessions, and the answer to POST sessions. The `session` of a ChatPage is
+ * the stored row instead: no `agent`, `asked`, `mirror`, `branch` or `missing`, and `node` null for
+ * this desktop. Keep the list's row next to the page.
+ */
 export interface Chat {
   id: string;
   title: string | null;
@@ -39,7 +43,7 @@ export interface Chat {
   /** Another machine's chat, only copied here. This desktop won't let a device drive it. */
   mirror?: { node: string; origin?: string | null; project?: string };
   /** The machine its turns run on, when that isn't this desktop. */
-  node?: string;
+  node?: string | null;
   created?: number;
   updated: number;
   asked?: number | null;
@@ -50,6 +54,11 @@ export interface Chat {
   permission_mode?: string | null;
   effort?: string | null;
   agent?: string;
+  /** The agent's login it runs on, "" for the default. */
+  account?: string;
+  profile_id?: string | null;
+  /** What was set by hand in this chat, over its profile. */
+  overrides?: string[];
 }
 
 /** GET sessions. `stale`: the saved list of the last run, while the real one is built. Ask again. */
@@ -64,6 +73,8 @@ export interface Turn {
   elapsed: number | null;
   cost: number | null;
   sent_by?: string | null;
+  /** Paths on the desktop of the files sent with the prompt. Kept there about a week. */
+  attachments?: string[];
   /** The outline, on a read with `tail` only. */
   sum?: { answer: string; tools: number; ended: number | null; marks: unknown[] };
 }

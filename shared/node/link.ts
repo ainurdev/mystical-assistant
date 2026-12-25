@@ -38,7 +38,18 @@ export interface LinkResponse {
 
 export interface NodeLink {
   request(req: LinkRequest): Promise<LinkResponse>;
+  /**
+   * Optional: a GET whose answer isn't JSON, a picture in a chat. The same endpoint, pin,
+   * signature and codes as `request`. Without it the app says files can't be shown yet.
+   */
+  bytes?(req: { nodeId: string; path: string; maxBytes: number }): Promise<LinkBytes>;
 }
+
+/**
+ * What `bytes` resolves to. Base64 with its content type for a 200, the parsed JSON for
+ * any other status. Longer than `maxBytes`: stop reading and resolve {status: 413, body: null}.
+ */
+export type LinkBytes = { status: 200; contentType: string; base64: string } | { status: number; body: unknown };
 
 /** The `code` on a rejected NodeLink or NodePairing promise (Expo's CodedError has the same field). */
 export type LinkCode =
