@@ -13,10 +13,11 @@
    Unpairing goes through `controls.app.forget`, which also drops staged files.
    `queueTarget` (QueueGuard in queue.ts) says whether a chat's queued prompt is sure to run in that
    chat's own folder. Unless it answers "exact", nothing that can make one run leaves the phone.
-   Needs shared/node as of 7c414c68.
+   Needs shared/node as of 73070bfb.
    `picker` is native's: FilePicker in tray.ts. Without one no attach button is drawn. */
 export { createPhoneControls, type PhoneControls } from "./phone.ts";
 export { chatExtras, ComposerControls } from "./ComposerControls";
+export type { ModeView, Modes } from "./mode.ts";
 export { targetOf, useTranscripts } from "./transcripts";
 export { FindInChat, MessageSheet, MessageView } from "./Find";
 export { QueueSheet } from "./QueueSheet";

@@ -40,17 +40,21 @@ export function riskOf(now: { turn: Snapshot["turn"]; cards: Snapshot["cards"] }
 export const sameRisk = (a: Risk, b: Risk): boolean => a.turn === b.turn && a.live === b.live && a.cards.join() === b.cards.join();
 
 export interface Kept { model: string | null; mode: string | null; effort: string | null; profile: string | null }
+/** `ask`: why the person has to look at the mode before anything more is sent, or null. */
 export type Picked =
   /** Saved for the chat. What a running turn made of it only its cards tell. */
-  | { state: "set"; kept: Kept }
+  | { state: "set"; kept: Kept | null; ask: string | null }
   /** The desktop has something else than was picked. */
-  | { state: "other"; kept: Kept }
+  | { state: "other"; kept: Kept; ask: string | null }
   /** `kept`: what a read said afterwards. Null: nothing was sent, or it couldn't be read. */
-  | { state: "refused"; message: string; kept: Kept | null }
+  | { state: "refused"; message: string; kept: Kept | null; ask: string | null }
   /** What the warning or the list said no longer holds. Nothing was sent. */
   | { state: "moved" }
   /** No answer. */
-  | { state: "unsure"; kept: Kept | null };
+  | { state: "unsure"; kept: Kept | null; ask: string | null };
+
+/** With these the desktop never got as far as the chat. */
+const UNTOUCHED: ReadonlySet<ControlProblem["kind"]> = new Set(["unreachable", "wrong_machine", "address", "not_paired", "refused", "access", "unavailable", "invalid"]);
 
 export interface PickInput {
   client: DesktopClient;
@@ -59,17 +63,17 @@ export interface PickInput {
   pick: Pick;
   /** Whether this phone may read the chat itself. */
   reads: boolean;
-  /** Reads the chat's list row again: a chat's own page leaves out a mode that its profile decides. */
-  row(): Promise<Chat | null>;
+  /** What was on screen. */
+  was: Kept;
+  /** Asks the desktop what the chat runs in now. */
+  read(): Promise<Kept | null>;
   /** For a pick that `needsWord`: what its warning said. Without it such a pick is refused. */
   shown?: Risk;
 }
 
-const keptOf = (c: Chat): Kept => ({ model: c.model ?? null, mode: c.permission_mode ?? null, effort: c.effort ?? null, profile: c.profile_id ?? null });
-
-export async function pickSetting({ client, chat, desktop, pick, reads, row, shown }: PickInput): Promise<Picked> {
+export async function pickSetting({ client, chat, desktop, pick, reads, was, read, shown }: PickInput): Promise<Picked> {
   const { controls } = client, risky = needsWord(pick);
-  const not = (why: string): Picked => ({ state: "refused", message: `Nothing was sent. ${why}`, kept: null });
+  const not = (why: string): Picked => ({ state: "refused", message: `Nothing was sent. ${why}`, kept: null, ask: null });
   // Only the warning's own button may confirm, whatever came in.
   if (risky && !shown) return not("This needs a second look first.");
   if ("profile" in pick && pick.profile) {
@@ -87,19 +91,24 @@ export async function pickSetting({ client, chat, desktop, pick, reads, row, sho
   if ("profile" in pick) {
     const got = await controls.chooseProfile(chat, pick.profile, word);
     if (!got.ok) return failed(got.problem);
-    const now = (await row()) ?? got.value;
-    return { state: (now.profile_id ?? null) === (pick.profile?.id ?? null) ? "set" : "other", kept: keptOf(now) };
+    const kept = await read(), seen = pick.profile?.mode;
+    if (!kept) return { state: "set", kept, ask: `The profile was changed, but ${desktop} didn't say which mode that leaves.` };
+    // What was agreed to is the mode on screen, or with none there, whatever it turned out to be.
+    const strange = got.unconfirmedMode || (seen ? kept.mode !== seen : !shown);
+    return { state: kept.profile === (pick.profile?.id ?? null) ? "set" : "other", kept, ask: strange ? "The profile didn't leave this chat in the mode you saw." : null };
   }
   const got = await controls.choose(chat.id, "permissionMode" in pick ? { permissionMode: pick.permissionMode, ...word } : pick);
   if (!got.ok) return failed(got.problem);
-  const v = got.value, now = await row();
-  const kept = now ? keptOf(now) : { model: v.model, mode: v.permissionMode, effort: v.effort, profile: chat.profile_id ?? null };
+  const v = got.value, kept = (await read()) ?? { model: v.model, mode: v.permissionMode, effort: v.effort, profile: was.profile };
   const has = "model" in pick ? kept.model === pick.model : "effort" in pick ? kept.effort === pick.effort : kept.mode === pick.permissionMode;
-  return { state: v.applied && has ? "set" : "other", kept };
+  return { state: v.applied && has ? "set" : "other", kept, ask: "permissionMode" in pick && !has ? "This chat isn't in the mode you picked." : null };
 
   async function failed(p: ControlProblem): Promise<Picked> {
-    const now = await row(), kept = now && keptOf(now);
-    return p.kind === "uncertain" ? { state: "unsure", kept } : { state: "refused", message: `The change was refused. ${sayControl(p, desktop)}`, kept };
+    const lost = p.kind === "uncertain", message = `The change was refused. ${sayControl(p, desktop)}`;
+    if (UNTOUCHED.has(p.kind)) return { state: "refused", message, kept: null, ask: null };
+    const kept = await read(), moved = !kept || kept.mode !== was.mode || kept.profile !== was.profile;
+    if (!lost) return { state: "refused", message, kept, ask: moved ? "The change was refused, and this chat isn't as you saw it." : null };
+    return { state: "unsure", kept, ask: "model" in pick || "effort" in pick ? null : "No answer came back on your change. It may have arrived, or may yet." };
   }
 }
 

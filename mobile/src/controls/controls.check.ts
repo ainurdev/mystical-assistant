@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { createDemoWorld, IDS, manualClock } from "../../../contract/mock/index.ts";
 import { createMystical, FILE_MAX_BYTES, type Chat } from "../../../shared/node/index.ts";
 import { createSessions } from "../../../shared/sessions/index.ts";
-import { needsWord, pickSetting, riskOf, type Pick, type Risk } from "./options.ts";
+import { shownRun } from "./mode.ts";
+import { needsWord, riskOf, type Pick, type Risk } from "./options.ts";
 import { createPhoneControls } from "./phone.ts";
 import { waitingIn, type QueueGuard, type QueueTarget } from "./queue.ts";
 import { marked, readMessage } from "./search.ts";
@@ -14,6 +15,8 @@ import { noPaths, sayControl, takes } from "./words.ts";
 import type { PickedFile } from "./tray.ts";
 
 const png = (name = "plan.png", more: Partial<PickedFile> = {}): PickedFile => ({ name, mime: "image/png", size: 6, read: async () => "iVBORw0K", ...more });
+const WAS = { model: null, mode: "auto", effort: null, profile: null };
+const NONE: Risk = { turn: null, live: false, cards: [], approvals: 0 };
 const S = IDS.studio, C = IDS.shortChat;
 
 async function setup(o: Parameters<typeof createDemoWorld>[0] = {}, queueTarget: QueueGuard = () => ({ state: "exact" })) {
@@ -26,6 +29,8 @@ async function setup(o: Parameters<typeof createDemoWorld>[0] = {}, queueTarget:
   const send = (prompt: string, key = "draft-0001") => d.send({ chatId: C, project: "/notes", prompt, key });
   return { clock, world, desk: world.desktop(S), controls, d, row, posts, send, tray: () => controls.trays.of(S, C).get() };
 }
+/** `settings` asks the same route without a pick. */
+const changes = (posts: (path?: string) => { body?: unknown }[]) => posts("session/settings").filter((r) => "pick" in (r.body as object)).length;
 const texts = (q: { get(): { list: Parameters<typeof waitingIn>[0] } }) => waitingIn(q.get().list).map((i) => i.text);
 
 test("queue: edit, order, remove and send now, with one write for each tap", async () => {
@@ -243,18 +248,18 @@ test("Bypass: only with its warning, and only while what the warning said still 
   const sent = await send("approve");
   assert.ok(sent.ok && sent.value.state === "started");
   const turn = sent.value.jobId;
-  const go = (shown?: Risk) => pickSetting({ client: d, chat, desktop: "Studio", reads: true, row: () => controls.read(S, chat), pick: { permissionMode: "bypassPermissions", confirmed: true }, ...(shown ? { shown } : {}) });
+  const go = (shown?: Risk) => controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { permissionMode: "bypassPermissions", confirmed: true }, ...(shown ? { shown } : {}) });
   assert.equal((await go()).state, "refused", "a caller can't confirm for the person");
   const early: Risk = { turn, live: true, cards: [], approvals: 0 };
   clock.step(5000);
   assert.equal((await go(early)).state, "moved", "a card came up under the warning");
-  assert.equal(posts("session/settings").length, 0);
+  assert.equal(changes(posts), 0);
   const run = await d.run(turn);
   assert.ok(run.ok && run.value.pending.length === 1);
   const shown = riskOf({ turn: { id: turn, state: "live" }, cards: run.value.pending.map((card) => ({ ref: { card } })) } as never);
   assert.equal(shown.approvals, 1);
   const got = await go(shown);
-  assert.ok(got.state === "set" && got.kept.mode === "bypassPermissions");
+  assert.ok(got.state === "set" && got.kept?.mode === "bypassPermissions" && !got.ask);
   const waits = async () => { const r = await d.run(turn); return r.ok && r.value.pending.length; };
   assert.equal(await waits(), 1, "the agent hasn't taken it yet, so nothing says it was allowed");
   clock.step(400);
@@ -267,12 +272,12 @@ test("settings and profiles: warned where the mode isn't known, and read back wh
   const page = await d.chat(C, { tail: 1 });
   assert.ok(page.ok);
   const shown = { ...none, turn: page.value.turns.at(-1)?.id ?? null };
-  const go = (pick: Pick, more: { shown?: Risk } = {}) => pickSetting({ client: d, chat, desktop: "Studio", reads: true, row: () => controls.read(S, chat), pick, ...more });
+  const go = (pick: Pick, more: { shown?: Risk; was?: typeof WAS | { model: null; mode: string; effort: null; profile: string } } = {}) => controls.pick(S, chat, { desktop: "Studio", was: WAS, pick, ...more });
   world.lose("reply");
   const lost = await go({ model: "claude-haiku-5-5" });
   assert.ok(lost.state === "unsure" && lost.kept?.model === "claude-haiku-5-5");
   assert.equal((await go({ effort: "huge" })).state, "other");
-  assert.equal(posts("session/settings").length, 2);
+  assert.equal(changes(posts), 2);
 
   const got = await d.controls.profiles();
   assert.ok(got.ok);
@@ -282,13 +287,108 @@ test("settings and profiles: warned where the mode isn't known, and read back wh
   assert.equal((await go({ profile: { ...by("bypassPermissions"), mode: "default" } })).state, "moved", "someone gave it another mode since");
   assert.equal(posts("session/profile").length, 0);
   const careful = await go({ profile: by("default") });
-  assert.ok(careful.state === "set" && careful.kept.mode === "default" && careful.kept.profile === by("default").id);
+  assert.ok(careful.state === "set" && careful.kept?.mode === "default" && careful.kept.profile === by("default").id);
   const open = await go({ profile: by("") }, { shown });
-  assert.ok(open.state === "set" && open.kept.mode === "auto", "the fallback, as the desktop's list says it");
-  const other = await go({ profile: by("ask") }, { shown });
-  assert.ok(other.state === "refused" && other.kept?.profile === by("").id, "refused, and what it has now");
+  assert.ok(open.state === "set" && open.kept?.mode === "auto" && !open.ask, "the fallback, as the desktop's list says it");
+  const other = await go({ profile: by("ask") }, { shown, was: { ...WAS, profile: by("").id } });
+  assert.ok(other.state === "refused" && !other.ask && other.kept?.profile === by("").id, "refused, and what it has now");
   await send("long");
   assert.equal((await go({ profile: by("bypassPermissions") }, { shown })).state, "moved", "a turn began under the warning");
+});
+
+test("mode: a mode picked by hand outlives ordinary messages, on a profile that asks nothing", async () => {
+  const { controls, d, clock, row, send, posts } = await setup();
+  const chat = await row(C), got = await d.controls.profiles();
+  assert.ok(got.ok);
+  assert.ok((await d.controls.chooseProfile(chat, got.value.profiles.find((p) => p.mode === "bypassPermissions")!, { confirmed: true })).ok);
+  assert.equal((await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { permissionMode: "default" } })).state, "set");
+  for (const key of ["draft-0001", "draft-0002"]) { assert.ok((await send("Hello", key)).ok); clock.step(60_000); }
+  assert.deepEqual(posts("run").map((r) => (r.body as { pick_once?: boolean }).pick_once), [true, true]);
+  const now = await d.controls.settings(C);
+  assert.equal(now.ok && now.value.permissionMode, "default");
+});
+
+test("mode: after a refused send that named a profile, nothing leaves until the mode was read and agreed to", async () => {
+  const { controls, d, desk, clock, posts } = await setup();
+  const made = await d.createChat({ project: "/notes" }), got = await d.controls.profiles();
+  assert.ok(made.ok && got.ok);
+  const chat = made.value, id = chat.id, m = controls.modes.of(S, id), free = got.value.profiles.find((p) => p.mode === "bypassPermissions")!;
+  const send = (prompt: string, key: string, more: object = {}) => d.send({ chatId: id, project: "/notes", prompt, key, ...more });
+  await send("long", "draft-0001");
+  assert.ok((await d.controls.choose(id, { permissionMode: "default" })).ok);
+  desk.setLevel("run"); // no list and no page there, only the settings
+  assert.ok(!(await send("Now", "draft-0002", { profile: free, permissionMode: "default" })).ok, "busy");
+  assert.deepEqual([m.get().known?.mode, m.get().ask?.state], ["bypassPermissions", "read"], "the profile stayed, the mode that was picked didn't");
+  desk.setLevel("admin");
+  await controls.trays.add(S, id, [png()]);
+  const before = posts("run").length, queued = posts("queue/").length;
+  clock.step(60_000);
+  assert.ok(!(await send("And this", "draft-0003")).ok);
+  assert.equal((await controls.put({ nodeId: S, chat, text: "Later" })).state, "refused");
+  assert.deepEqual([posts("run").length, posts("queue/").length, controls.trays.of(S, id).get().files.length], [before, queued, 1], "nothing left, and the file stays");
+  await controls.modes.accept(S, id, "default");
+  assert.ok(m.get().ask, "a yes to another mode than the one shown is none");
+  assert.ok((await d.controls.choose(id, { permissionMode: "acceptEdits" })).ok); // from somewhere else
+  await controls.modes.accept(S, id, "bypassPermissions");
+  assert.deepEqual([m.get().known?.mode, m.get().ask?.why], ["acceptEdits", "The mode changed again."]);
+  await controls.modes.accept(S, id, "acceptEdits");
+  assert.equal(controls.modes.blocked(S, id), null);
+  clock.step(600_000);
+  assert.ok((await send("And this", "draft-0003")).ok);
+});
+
+test("mode: a profile change that is lost or came out otherwise is asked about; a failed read leaves it unknown", async () => {
+  const { controls, d, world, desk, row, send } = await setup();
+  const chat = await row(C), m = controls.modes.of(S, C), page = await d.chat(C, { tail: 1 }), got = await d.controls.profiles();
+  assert.ok(page.ok && got.ok);
+  const shown = { ...NONE, turn: page.value.turns.at(-1)!.id }, plain = got.value.profiles.find((p) => p.mode === "")!, careful = got.value.profiles.find((p) => p.mode === "default")!;
+  desk.fallbackMode = "bypassPermissions";
+  // Its reads go through, its one write loses the answer.
+  const choose = d.controls.chooseProfile;
+  d.controls.chooseProfile = (...a) => { world.lose("reply"); return choose(...a); };
+  const lost = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: plain }, shown });
+  d.controls.chooseProfile = choose;
+  assert.ok(lost.state === "unsure" && lost.ask);
+  assert.deepEqual([m.get().known?.mode, m.get().ask?.state], ["bypassPermissions", "read"]);
+  assert.ok(!(await send("Hello")).ok);
+  const settings = d.controls.settings;
+  d.controls.settings = async () => ({ ok: false, problem: { kind: "desktop", message: "no" } });
+  await controls.modes.read(S, C);
+  assert.deepEqual([m.get().known, m.get().ask?.state], [null, "unread"]);
+  assert.equal(shownRun({ chat, mode: { id: "default", now: true } }, m.get(), chat).mode, null, "not the old one");
+  assert.ok(!(await send("Hello")).ok);
+  d.controls.settings = settings;
+  const safe = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: careful } });
+  assert.ok(safe.state === "set" && !safe.ask && !m.get().ask, "a pick that came out as shown settles it");
+  // Loosened between the last look and the change.
+  d.controls.chooseProfile = (...a) => { desk.spec.profiles = desk.spec.profiles!.map((p) => (p.id === careful.id ? { ...p, mode: "bypassPermissions" } : p)); return choose(...a); };
+  await d.controls.choose(C, { permissionMode: "plan" });
+  const loose = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: careful } });
+  assert.ok(loose.state !== "moved" && loose.ask && controls.modes.blocked(S, C));
+});
+
+test("queue: pausing leaves the turn running, and ended rows are cleared only where none are Mystical's", async () => {
+  const { controls, clock, desk, d, row, posts } = await setup();
+  const chat = await row(C), q = controls.queue(S, chat);
+  await controls.put({ nodeId: S, chat, text: "Over" });
+  clock.step(60_000);
+  await controls.put({ nodeId: S, chat, text: "long" });
+  await controls.put({ nodeId: S, chat, text: "Next" });
+  await q.pause();
+  assert.deepEqual([q.get().list!.paused, q.get().list!.items.map((i) => i.status)], [true, ["done", "running", "queued"]]);
+  await q.clearEnded();
+  assert.deepEqual(q.get().list!.items.map((i) => i.text), ["long", "Next"]);
+  await q.stop(q.get().list!.items[0]!);
+  clock.step(400);
+  desk.queue.add(C, "An update", [], true);
+  await q.clearEnded(); // the list on screen is older than that row
+  assert.match(q.get().note!.text, /one by one/);
+  assert.equal(posts("clear-done").length, 1);
+  await q.remove(q.get().list!.items.find((i) => i.text === "long")!);
+  assert.deepEqual(q.get().list!.items.map((i) => i.text), ["Next", "An update"]);
+  await q.clearEnded();
+  assert.equal(posts("clear-done").length, 1);
+  assert.ok((await d.connect()).ok);
 });
 
 test("search: every desktop in scope once, the ones left out named, and a hit leads to its message", async () => {

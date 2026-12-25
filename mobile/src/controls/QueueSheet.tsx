@@ -14,7 +14,7 @@ const EVERY_MS = 4000;
 const MOST = 20;
 
 /** A second question, about one row. `chats`: null while they are read. */
-type Sure = { id: string; what: "remove" | "stop" | "again" } | { id: string; what: "move"; chats: Chat[] | null; why?: string; to?: Chat };
+type Sure = { id: string; what: "remove" | "stop" | "again" | "pause" | "clear" } | { id: string; what: "move"; chats: Chat[] | null; why?: string; to?: Chat };
 interface Editing { item: QueueItem; text: string; changed: boolean }
 
 export function QueueSheet({ queue, desktop, open, live, mode, others, onClose }: {
@@ -53,16 +53,16 @@ export function QueueSheet({ queue, desktop, open, live, mode, others, onClose }
     const chats = await others();
     setSure((s) => (s?.id === id && s.what === "move" ? { ...s, chats: chats ?? [], why: chats ? undefined : `${desktop}'s chats couldn't be read.` } : s));
   };
+  const ask = (text: string, keep: string, go: string, off: boolean, act: () => void) => (
+    <>
+      <Txt size={14} lead={1.45} color={c.txm}>{text}</Txt>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <Button primary label={keep} onPress={() => setSure(null)} />
+        <Button label={go} disabled={off} onPress={() => { setSure(null); act(); }} />
+      </View>
+    </>
+  );
   const second = (i: QueueItem, s: Sure) => {
-    const ask = (text: string, keep: string, go: string, off: boolean, act: () => void) => (
-      <>
-        <Txt size={14} lead={1.45} color={c.txm}>{text}</Txt>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <Button primary label={keep} onPress={() => setSure(null)} />
-          <Button label={go} disabled={off} onPress={() => { setSure(null); act(); }} />
-        </View>
-      </>
-    );
     const next = waiting.length > 0 && !list?.paused;
     let body;
     if (s.what === "move") {
@@ -75,7 +75,7 @@ export function QueueSheet({ queue, desktop, open, live, mode, others, onClose }
           <View style={{ flexDirection: "row" }}><Button label="Keep it here" onPress={() => setSure(null)} /></View>
         </>
       );
-    } else if (s.what === "remove") body = ask("Remove it from the queue? Its words are lost.", "Keep it", "Remove", stuck, () => void queue.remove(i));
+    } else if (s.what === "remove") body = ask(i.status === "done" || i.status === "failed" ? "Take it off the list? Its turn stays in the chat." : "Remove it from the queue? Its words are lost.", "Keep it", "Remove", stuck, () => void queue.remove(i));
     else if (s.what === "stop") body = ask(next ? "Stop this turn? The next waiting prompt then starts by itself." : "Stop this turn?", "Let it run", "Stop it", next ? held : stuck, () => void queue.stop(i));
     else body = ask(`${i.files ? `${desktop} no longer has ${i.files === 1 ? "the file" : `the ${i.files} files`} that went with it, so it would run without. ` : ""}It runs once more in full, in this chat's mode: ${mode}.`, "Don't run it", i.files ? "Run it without files" : "Run it again", held, () => void queue.again(i, { withoutFiles: !!i.files }));
     return <View style={{ gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>{body}</View>;
@@ -148,7 +148,7 @@ export function QueueSheet({ queue, desktop, open, live, mode, others, onClose }
         {!!now.held && <Note tone="warn">{`${now.held} So nothing here can be made to run from this phone. You can still read, edit, order and remove what waits.`}</Note>}
         {list?.paused && (
           <Note tone="warn" action={<View style={{ flexDirection: "row" }}><Button label="Resume" disabled={held} onPress={() => void queue.resume()} /></View>}>
-            {waiting.length ? `Paused, so nothing starts by itself. After Resume the next waiting prompt starts at once when the chat is free, in this chat's mode: ${mode}.` : "Paused. What is queued now waits until it is resumed."}
+            {waiting.length ? `Paused, so nothing starts by itself, Mystical's own updates included. A running turn goes on. After Resume the next waiting prompt starts at once when the chat is free, in this chat's mode: ${mode}.` : "Paused. What is queued now waits until it is resumed, Mystical's own updates included. A running turn goes on."}
           </Note>
         )}
         {!list && !now.problem && <Txt color={c.txd} style={{ paddingVertical: 14 }}>Reading the queue…</Txt>}
@@ -157,7 +157,19 @@ export function QueueSheet({ queue, desktop, open, live, mode, others, onClose }
         {!!list && <Label>{waiting.length ? "Waiting, in this order" : "Waiting"}</Label>}
         {!!list && (waiting.length ? <View style={box}>{waiting.map((i, n) => row(i, n, !n))}</View>
           : <Txt size={14} color={c.txd} style={{ paddingHorizontal: 2 }}>Nothing waits. While a turn runs, Queue puts your message here.</Txt>)}
-        {over.length > 0 && <><Label>Ended</Label><View style={box}>{over.map((i, n) => row(i, n, !n))}</View></>}
+        {waiting.length > 0 && <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 8, paddingHorizontal: 2 }}>{`Each runs in the mode this chat has when it starts, not the one it was queued in. Now: ${mode}.`}</Txt>}
+        {!!list && !list.paused && (
+          <View style={{ gap: 8, paddingTop: 12 }}>
+            {sure?.what === "pause" ? ask("Pause the queue? The running turn goes on, and nothing that waits starts until someone resumes it. That also holds Mystical's own updates: a Butler here stops hearing of its tasks.", "Don't pause", "Pause it", stuck, () => void queue.pause())
+              : <View style={{ flexDirection: "row" }}><Button label="Pause the queue…" disabled={stuck} onPress={() => setSure({ id: "", what: "pause" })} /></View>}
+          </View>
+        )}
+        {over.length > 0 && <><Label>Ended</Label><View style={box}>{over.map((i, n) => row(i, n, !n))}</View>
+          <View style={{ gap: 8, paddingTop: 10 }}>
+            {now.mixed ? <Txt size={13} lead={1.45} color={c.txd} style={{ paddingHorizontal: 2 }}>Mystical's own updates are or were in this list and stay. Open one of yours to remove it.</Txt>
+              : sure?.what === "clear" ? ask("Take all ended prompts off this list, for everyone? They can't be run again from here then. Their turns stay in the chat.", "Keep them", "Clear them", stuck, () => void queue.clearEnded())
+                : <View style={{ flexDirection: "row" }}><Button label="Clear the ended ones…" disabled={stuck} onPress={() => setSure({ id: "", what: "clear" })} /></View>}
+          </View></>}
       </View>
     </Sheet>
   );

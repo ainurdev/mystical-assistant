@@ -25,6 +25,8 @@ export interface QueueView {
   /** Why the last read failed. `list` is then older than it looks. */
   problem: string | null;
   reading: boolean;
+  /** Mystical's own rows were in this list at some time, so nothing clears it as a whole. */
+  mixed: boolean;
   /** The row being changed. */
   busy: string | null;
   note: QueueNote | null;
@@ -50,6 +52,10 @@ export interface Queue extends Store<QueueView> {
   sendNow(item: QueueItem): Promise<void>;
   /** Lets a paused queue run on. */
   resume(): Promise<void>;
+  /** Holds what waits, Mystical's own rows too. The running turn goes on. */
+  pause(): Promise<void>;
+  /** Takes the ended rows off the list, unless Mystical's own are or were in it. */
+  clearEnded(): Promise<void>;
   /** The first of those that wait. */
   first(item: QueueItem): Promise<void>;
   /** Stops the turn it became. What waits goes on after it. */
@@ -67,18 +73,25 @@ export const waitingIn = (q: QueueSnapshot | null): QueueItem[] => q?.items.filt
 const has = (q: QueueSnapshot, id: string) => q.items.find((i) => i.id === id);
 
 export function createQueue(o: { controls: SessionControls; chat: QueueChat; desktop: () => string; row(chat: Chat): Promise<Chat | null>;
+  /** Why nothing may run in this chat, or in that one, whatever its folder. */
+  blocked(to?: Chat): string | null;
   /** The guard, for this chat or for the one a prompt goes to. */
   target(to?: Chat): QueueTarget | Promise<QueueTarget>;
 }): Queue {
   const { controls, chat } = o, name = o.desktop;
-  const store = createStore<QueueView>({ list: null, held: null, problem: null, reading: false, busy: null, note: null });
+  const store = createStore<QueueView>({ list: null, held: null, problem: null, reading: false, mixed: false, busy: null, note: null });
   /** Goes up with every write's start and end, and with every read. */
   let turn = 0;
-  const put = (part: Partial<QueueView>) => store.set({ ...store.get(), ...part });
+  const put = (part: Partial<QueueView>) => {
+    const now = { ...store.get(), ...part };
+    store.set({ ...now, mixed: now.mixed || !!now.list?.items.some((i) => i.automatic !== false) });
+  };
   const third = () => `This chat's work runs on another machine, so its queue can't be used from this phone.`;
 
   /** Null: sure. A guard that fails is no yes. */
-  async function unsureFolder(to?: Chat): Promise<string | null> {
+  async function whyHeld(to?: Chat): Promise<string | null> {
+    const off = o.blocked(to);
+    if (off) return to ? "It has to be clear first which mode that chat is in. Open it and look." : off;
     let is: QueueTarget;
     try { is = await o.target(to); } catch { is = { state: "unknown" }; }
     if (is.state === "exact") return null;
@@ -106,7 +119,7 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
     turn++;
     put({ busy: item?.id ?? "queue", note: null, reading: false });
     if (runs) {
-      const held = await unsureFolder(), there = runs.to && !held ? await unsureFolder(runs.to) : null;
+      const held = await whyHeld(), there = runs.to && !held ? await whyHeld(runs.to) : null;
       if (held || there) { put({ busy: null, held, note: { tone: "warn", text: `Nothing was sent. ${held ?? there}` } }); return "busy"; }
       put({ held: null });
     }
@@ -130,7 +143,7 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
     async read() {
       if (store.get().busy) return;
       if (elsewhere(chat)) return put({ list: null, problem: third() });
-      const held = await unsureFolder();
+      const held = await whyHeld();
       if (store.get().busy) return;
       put({ held });
       await fetch();
@@ -168,6 +181,17 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
       await write(null, () => controls.resumeQueue(chat), (v) => ({ list: v.queue, note: v.done ? null : { tone: "warn", text: "It's still paused." } }),
         (q) => (q.paused ? "It's still paused. That may yet change." : "It isn't paused now."), {});
     },
+    async pause() {
+      await write(null, () => controls.pauseQueue(chat), (v) => ({ list: v.queue, note: v.done ? null : { tone: "warn", text: "It isn't paused." } }),
+        (q) => (q.paused ? "It's paused now." : "It isn't paused. That may yet change."));
+    },
+    async clearEnded() {
+      const own = "Mystical's own updates are or were in this list, and they stay. Remove yours one by one.";
+      if (store.get().mixed) return put({ note: { tone: "warn", text: own } });
+      const p = await write(null, () => controls.clearFinished(chat), (v) => ({ list: v.queue, note: v.done ? null : { tone: "warn", text: "Some ended ones are still there." } }),
+        (q) => (q.items.some((i) => i.status === "done" || i.status === "failed") ? "The ended ones are still there. They may yet go." : "The ended ones are off the list."));
+      if (p !== null && p !== "busy" && p.kind === "queue" && p.why === "automatic") put({ note: { tone: "warn", text: own } });
+    },
     async first(item) {
       await write(item, () => controls.bumpQueued(chat, item), (v) => ({ list: v.queue, note: v.done ? null : { tone: "warn", text: "It isn't the first. It may have started." } }),
         () => "This is the order now. The move may yet arrive.");
@@ -196,9 +220,9 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
       if (store.get().busy) return { state: "refused", message: "Not queued. Another change to the queue is still under way." };
       turn++;
       put({ busy: "new", note: null, reading: false });
-      const held = await unsureFolder();
+      const held = await whyHeld();
       put({ held });
-      if (held) { put({ busy: null }); return { state: "refused", message: `Not queued. ${held} Your message stays here: send it when the turn has ended.` }; }
+      if (held) { put({ busy: null }); return { state: "refused", message: `Not queued. ${held} Your message stays here${o.blocked() ? "" : ": send it when the turn has ended"}.` }; }
       const end = (part: Partial<QueueView>, out: QueueOutcome): QueueOutcome => { put({ busy: null, ...part }); return out; };
       // Without the rows that were there before, a lost reply couldn't be looked up.
       const before = await controls.queue(chat);

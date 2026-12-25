@@ -170,7 +170,7 @@ const isRefused = (x: unknown): x is Refused => typeof x === "object" && x !== n
 const fateOf = (p: Problem): Fate => (p.kind === "uncertain" ? "unsure" : "kept");
 
 /** The same client, whose `send`, `steer` and answers take the chat's staged files along. */
-export function withFiles(client: DesktopClient, trays: Trays): DesktopClient & { turnOf(turnId: string, chatId: string): void } {
+export function withFiles(client: DesktopClient, trays: Trays): DesktopClient & { turnOf(turnId: string, chatId: string): void; chatOf(turnId: string): string | undefined } {
   const { nodeId } = client;
   /** Which chat a turn belongs to: `steer` names only the turn. */
   const chats = new Map<string, string>();
@@ -186,6 +186,7 @@ export function withFiles(client: DesktopClient, trays: Trays): DesktopClient & 
   return {
     ...client,
     turnOf(turnId, chatId) { chats.set(turnId, chatId); },
+    chatOf: (turnId) => chats.get(turnId),
     async chat(chatId, at) {
       const got = await client.chat(chatId, at);
       if (!got.ok) return got;
