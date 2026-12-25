@@ -38,6 +38,7 @@ export interface Received {
 }
 export type SentState = "queued" | "failed" | "waiting" | "delivered" | "opened" | "continued" | "dismissed";
 export interface Sent {
+  /** `title` is what it went under. It can be the first words of a job's prompt, so a screen takes the name from words.ts, nameSent. */
   id: string; kind: ShareKind; title: string; note: string; to: Person;
   sentAt: number | null; stateAt: number | null; state: SentState; removed: boolean; error: string | null; facts: Facts;
   /** How many of this chat went to this person, of the ones the desktop lists. */

@@ -5,8 +5,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, Modal, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  ago, apart, isBusy, KIND, peopleOf, sayComing, sayFacts, sayOnDesktop, sayOpen, sayRead, sayRelation, sayReview, saySent, saySentMore, sayTag, sentOf,
-  type OwnChat, type Person, type Received, type Room, type Sent, type TeamShares,
+  ago, apart, isBusy, KIND, n, nameSent, peopleOf, sayComing, sayFacts, sayOnDesktop, sayOpen, sayRead, sayRelation, sayReview, saySent, saySentMore, sayTag, sentOf,
+  type OwnChat, type Person, type Received, type Room, type Sent, type SentName, type TeamShares,
 } from "../../../shared/teamShares/index.ts";
 import { useHold } from "../chatLinks/holds";
 import { Button, Group, IconButton, Label, Txt, useLook } from "../sidebar";
@@ -36,6 +36,7 @@ function BeforeRead({ desktop }: { desktop: string }) {
 
 function List({ room, desktop, who, now, onRead, onOpen }: { room: Room; desktop: string; who: Who; now: number; onRead: () => void; onOpen: (v: View_) => void }) {
   const { c } = useLook(), list = room.list?.value ?? null, fresh = list?.inbox.filter((r) => !r.opened && !r.continued) ?? [], seen = list?.inbox.filter((r) => r.opened || r.continued) ?? [];
+  const names = nameSent(list?.sent ?? [], room.sources, desktop);
   const tones = { ok: c.ok, warn: c.warn, err: c.err, plain: c.txm };
   const got = (r: Received, i: number) => <Row key={r.id} first={!i} mark={sayTag(r)} tone={r.relation === "back" ? c.purple : c.acc} label={r.title} sub={`${KIND[r.kind]} from ${who(r.from)}, ${ago(r.sentAt, now)}`} onPress={() => onOpen({ k: "got", id: r.id })} />;
   return (
@@ -54,8 +55,8 @@ function List({ room, desktop, who, now, onRead, onOpen }: { room: Room; desktop
           {!!seen.length && <><Label>{`Opened on ${desktop}`}</Label><Group>{seen.map(got)}</Group></>}
           <Label>You sent</Label>
           {list.sent.length ? <Group>{list.sent.map((s, i) => {
-            const st = saySent(s, now);
-            return <Row key={s.id} first={!i} mark={st.text} tone={tones[st.tone]} label={s.title} sub={`${KIND[s.kind]} to ${who(s.to)}, ${s.state === "queued" ? "asked for" : s.state === "failed" ? "tried" : "sent"} ${ago(s.sentAt, now)}`} onPress={() => onOpen({ k: "sent", id: s.id })} />;
+            const st = saySent(s, now), name = names.get(s)!, turns = name.why === null ? null : s.facts.turns;
+            return <Row key={s.id} first={!i} mark={st.text} tone={tones[st.tone]} label={name.label} sub={`${KIND[s.kind]} to ${who(s.to)}, ${s.state === "queued" ? "asked for" : s.state === "failed" ? "tried" : "sent"} ${ago(s.sentAt, now)}${turns === null ? "" : `, ${n(turns, "turn")}`}`} onPress={() => onOpen({ k: "sent", id: s.id })} />;
           })}</Group> : <Note>{list.error ? "Not known now." : "Nothing in the desktop's list."}</Note>}
           {!!list.people.length && <><Label>Team</Label><Group>{list.people.map((p, i) => <Row key={p.id} first={!i} label={who(p)} sub={p.on ? "Mystical is on" : p.seenAt === null ? "No Mystical linked yet" : `Mystical was last on ${ago(p.seenAt, now)}`} />)}</Group></>}
           <Label>Sharing one of yours</Label>
@@ -86,12 +87,13 @@ function GotDetail({ r, desktop, who, now, onRead }: { r: Received; desktop: str
   );
 }
 
-function SentDetail({ s, desktop, who, now }: { s: Sent; desktop: string; who: Who; now: number }) {
+function SentDetail({ s, name, desktop, who, now }: { s: Sent; name: SentName; desktop: string; who: Who; now: number }) {
   const { c } = useLook(), st = saySent(s, now);
   return (
     <View style={{ gap: 12, paddingTop: 10 }}>
-      <Txt size={18} w="700" lead={1.3} color={c.txb}>{s.title}</Txt>
-      <Note>{`${KIND[s.kind]} to ${who(s.to)}, ${s.state === "queued" ? "asked for" : s.state === "failed" ? "tried" : "sent"} ${ago(s.sentAt, now)}.${s.state === "queued" || s.state === "failed" ? "" : ` ${sayFacts(s.kind, s.facts)}.`}`}</Note>
+      <Txt size={18} w="700" lead={1.3} color={c.txb}>{name.label}</Txt>
+      {name.why && <Note>{name.why}</Note>}
+      <Note>{`${KIND[s.kind]} to ${who(s.to)}, ${s.state === "queued" ? "asked for" : s.state === "failed" ? "tried" : "sent"} ${ago(s.sentAt, now)}.${s.state === "queued" || s.state === "failed" ? "" : ` ${sayFacts(s.kind, name.facts)}.`}`}</Note>
       <Txt w="600" lead={1.4} color={{ ok: c.ok, warn: c.warn, err: c.err, plain: c.txb }[st.tone]}>{st.text}</Txt>
       {!!s.note && <Theirs who="You wrote with it" text={s.note} />}
       {saySentMore(s, desktop).map((t) => <Note key={t}>{t}</Note>)}
@@ -148,7 +150,7 @@ export function TeamSharesPage({ shares, nodeId, desktop, open, review, onClose 
   if (!room) body = <Note>{`${desktop} isn't paired with this phone now, so nothing of it is shown.`}</Note>;
   else if (top.k === "list") body = <List room={room} desktop={desktop} who={who} now={now} onRead={() => void shares.read(nodeId)} onOpen={go} />;
   else if (top.k === "got") body = row ? <GotDetail r={row} desktop={desktop} who={who} now={now} onRead={() => { go({ k: "copy", id: row.id }); void shares.openCopy(nodeId, row.id); }} /> : gone;
-  else if (top.k === "sent") body = sent ? <SentDetail s={sent} desktop={desktop} who={who} now={now} /> : gone;
+  else if (top.k === "sent") body = room.list && sent ? <SentDetail s={sent} name={nameSent(room.list.value.sent, room.sources, desktop).get(sent)!} desktop={desktop} who={who} now={now} /> : gone;
   else if (top.k === "copy") body = gone;
   else body = room.review && review && room.review.chat.id === review.id ? <Review room={room} desktop={desktop} who={who} now={now} onRead={() => void shares.review(nodeId, review)} /> : (
     <View style={{ gap: 10, paddingTop: 10 }}>

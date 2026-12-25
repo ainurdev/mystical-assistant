@@ -1,5 +1,5 @@
 /** What the screens say. A review says what isn't known as plainly as what is. */
-import type { Room, Slot, Why } from "./book.ts";
+import type { Room, Slot, Source, Why } from "./book.ts";
 import { line, type Copy, type CopyTurn, type Coming, type Facts, type Overview, type Person, type Preview, type Received, type Sent, type SentState } from "./wire.ts";
 
 export const n = (count: number, one: string, many = `${one}s`): string => `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
@@ -71,6 +71,31 @@ export function saySentMore(s: Sent, desktop: string): string[] {
     ...(f.code ? ["The code went along, with changes that weren't committed."] : []),
     "Mystical has no way to take back what was sent.",
   ];
+}
+/** What a sent one is called here. `why`: what the name isn't, null for an ordinary chat or a file under its own name. `facts`: as they may be said. */
+export interface SentName { label: string; why: string | null; facts: Facts }
+/**
+ * Names for what was sent. The title it went under can be the first words of a job's prompt, and no row
+ * says whether it is a job's. So only a chat that is an ordinary one in that desktop's list, by its thread and never
+ * by a name, keeps that title. A picture goes under its chat's title, so it gets its file's name.
+ */
+export function nameSent(sent: readonly Sent[], sources: ReadonlyMap<string, Source>, desktop: string): ReadonlyMap<Sent, SentName> {
+  const names = new Map(sent.map((s): [Sent, SentName] => {
+    if (s.kind !== "session") {
+      const label = s.facts.name ?? (s.kind === "picture" ? "A picture" : "A file");
+      return [s, { label, facts: s.facts, why: label === s.title ? null : `This is ${s.facts.name ? "the file's name" : "all this app can say of it"}. The title it went under can be a chat's, and so the first words of a job's prompt, so it isn't shown here. ${desktop} has it.` }];
+    }
+    const from = s.facts.thread ? sources.get(s.facts.thread) : undefined;
+    if (from && from.job === null) return [s, { label: s.title, why: null, facts: s.facts }];
+    // A branch can be made from the title (team.continue_plan), so it isn't said either.
+    const facts = { ...s.facts, branch: null };
+    if (from?.job) return [s, { label: from.job, facts, why: `That is what this phone calls the job's chat now. The title it went under can be the first words of the job's prompt, so it isn't shown here. ${desktop} has it.` }];
+    return [s, { label: facts.project ? `A chat in ${facts.project}` : "A chat", facts,
+      why: `This app can't tell which chat of ${desktop} this is. The title it went under isn't shown, because it can be the first words of a job's prompt. ${desktop} has it.` }];
+  }));
+  // Those that would read alike get the end of the share's id.
+  const alike = (label: string) => [...names].flatMap(([s, x]) => (same(x.label) === same(label) ? [s.id] : []));
+  return new Map([...names].map(([s, x]) => { const all = x.why === null ? [] : alike(x.label); return [s, all.length > 1 ? { ...x, label: `${x.label} (${endOf(s.id, all)})` } : x]; }));
 }
 /** Its row has a name and no id. */
 export const sayComing = (c: Coming, who: (p: Person) => string): string => `${c.stage === "filing" ? "Being put in place" : "Coming in"}, ${c.pct}%, from ${who({ id: "", name: c.from })}`;

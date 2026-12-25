@@ -19,6 +19,7 @@
  * leaves the list, with its time. An answer that comes after any of that is thrown away.
  */
 import { linkCode, type Level, type NodeLink } from "../node/index.ts";
+import { sha256 } from "../projectAppearance/picture.ts";
 import { isChatId, isRow, isShareId, markOf, readBefore, readCopy, readOverview, readPreview, type Before, type Copy, type Overview, type Preview, type Received, type Sent } from "./wire.ts";
 
 /** What the shell knows of a desktop. Null in its place: it isn't paired. */
@@ -53,8 +54,14 @@ export type Slot<T> = null | { k: "reading"; n: number } | { k: "no"; why: Why; 
 
 /** A chat to look at. The `id` alone picks it. `job`: a Rivendell job's chat, and `title` is what this phone calls it, not the title that desktop would send. */
 export interface OwnChat { id: string; title: string; job?: boolean }
+/** A chat as this app's own list of a desktop has it. `plugin`: a job's, and `title` is then what the lists call it. */
+export interface ListedChat { machine: string; id: string; title: string; plugin?: string }
+/** The chat a share's thread is, in that very desktop's list. `job`: what the lists call it, or null for an ordinary chat. */
+export interface Source { job: string | null }
 export interface Room {
   gate: Gate;
+  /** By thread, of what was sent only. What isn't in here can't be told from a job's. */
+  sources: ReadonlyMap<string, Source>;
   /** The last list that came, and when. It stays while another is asked for, and when that fails. */
   list: { value: Overview; at: number } | null;
   /** How the last ask for the list stands. Null: it came, or nobody asked. */
@@ -66,8 +73,9 @@ export interface Room {
 export interface TeamShares {
   subscribe(f: () => void): () => void;
   room(nodeId: string): Room | null;
-  /** All paired desktops, each time the shell hears something. One that isn't among them, or removed this phone, is forgotten. */
-  sync(machines: readonly { id: string; state: string; via?: string }[], level: (id: string) => Level | "ended" | null): void;
+  /** All paired desktops, each time the shell hears something. One that isn't among them, or removed this phone, is forgotten.
+   *  `chats`: the chats the app lists already. Without them no sent chat's own title is shown. */
+  sync(machines: readonly { id: string; state: string; via?: string }[], level: (id: string) => Level | "ended" | null, chats?: readonly ListedChat[]): void;
   /** One desktop, for `sync`. The same again changes nothing. */
   allow(nodeId: string, gate: Gate | null): void;
   /** The roster, what came and what went: all of the desktop's shares, in one answer. */
@@ -86,6 +94,9 @@ export interface TeamShares {
 }
 
 const TAIL = 5;
+const NONE: ReadonlyMap<string, Source> = new Map();
+/** The thread of a chat that wasn't continued from a share, by the desktop's own rule (team._thread_hash). */
+export const threadOf = async (chatId: string): Promise<string> => (await sha256(Uint8Array.from(`team-thread:${chatId}`, (c) => c.charCodeAt(0)))).slice(0, 16);
 /** Why this phone can't ask, or null. */
 export function blocked(g: Gate): Why | null {
   if (g.ended) return "refused";
@@ -100,14 +111,34 @@ type Got = { ok: true; body: unknown } | { ok: false; why: Why; said?: string };
 
 export function createTeamShares({ link, now = Date.now }: { link: NodeLink; now?: () => number }): TeamShares {
   const rooms = new Map<string, Room>(), heard = new Set<() => void>();
+  /** What the app lists of each desktop, and the thread of each chat id. */
+  const listed = new Map<string, readonly ListedChat[]>(), threads = new Map<string, string>();
   let reads = 0;
   const tell = () => { for (const f of [...heard]) f(); };
   const put = (id: string, part: Partial<Room>) => {
     const r = rooms.get(id);
     if (!r) return;
-    rooms.set(id, { ...r, ...part });
+    rooms.set(id, { ...r, ...part, ...(part.list === null ? { sources: NONE } : {}) });
     tell();
   };
+  const sentFrom = (id: string) => new Set(rooms.get(id)?.list?.value.sent.flatMap((s) => s.facts.thread ?? []));
+  /** Whose what was sent is, by what is known this moment. */
+  function match(id: string): void {
+    const was = rooms.get(id)?.sources, want = sentFrom(id), is = new Map<string, Source>();
+    for (const c of listed.get(id) ?? []) {
+      const t = threads.get(c.id);
+      if (t && want.has(t) && !is.get(t)?.job) is.set(t, { job: c.plugin ? c.title || c.plugin : null });
+    }
+    if (was && (was.size !== is.size || [...is].some(([t, s]) => was.get(t)?.job !== s.job))) put(id, { sources: is });
+  }
+  /** The ids that are new are hashed only once something sent is there to name. shortcut: one after the other, a block of SHA-256 for each. */
+  async function place(id: string): Promise<void> {
+    match(id);
+    const fresh = sentFrom(id).size ? (listed.get(id) ?? []).filter((c) => !threads.has(c.id)) : [];
+    if (!fresh.length) return;
+    for (const c of fresh) threads.set(c.id, await threadOf(c.id));
+    match(id);                                                                    // by the list and the access of now, not of when it began
+  }
 
   async function ask(nodeId: string, sub: string): Promise<Got> {
     try {
@@ -159,21 +190,21 @@ export function createTeamShares({ link, now = Date.now }: { link: NodeLink; now
   }
 
   const self: TeamShares = {
-    sync(machines, level) {
+    sync(machines, level, chats = []) {
       const on = machines.filter((m) => m.state !== "removed");
       for (const id of [...rooms.keys()]) if (!on.some((m) => m.id === id)) self.allow(id, null);
-      for (const m of on) { const may = level(m.id), ended = may === "ended"; self.allow(m.id, { level: ended ? null : may, online: !ended && m.state === "online", route: m.via ?? rooms.get(m.id)?.gate.route ?? "", ...(ended ? { ended } : {}) }); }
+      for (const m of on) { const may = level(m.id), ended = may === "ended"; self.allow(m.id, { level: ended ? null : may, online: !ended && m.state === "online", route: m.via ?? rooms.get(m.id)?.gate.route ?? "", ...(ended ? { ended } : {}) }); listed.set(m.id, chats.filter((c) => c.machine === m.id)); void place(m.id); }
     },
     subscribe(f) { heard.add(f); return () => { heard.delete(f); }; },
     room: (id) => rooms.get(id) ?? null,
     allow(id, gate) {
       const r = rooms.get(id);
-      if (!gate) { if (rooms.delete(id)) tell(); return; }
+      if (!gate) { listed.delete(id); if (rooms.delete(id)) tell(); return; }
       const g = r?.gate;
       if (g && g.level === gate.level && g.online === gate.online && g.route === gate.route && !g.ended === !gate.ended) return;
       // A desktop that doesn't answer says nothing about its access: what it said last stands until it speaks.
       const level = gate.level ?? (gate.online || gate.ended ? null : g?.level ?? null), next = { ...gate, level };
-      if (!r || !g!.ended !== !gate.ended || (g!.level !== null && level !== g!.level) || gate.route !== g!.route) { rooms.set(id, { gate: next, list: null, asked: null, copy: null, review: null }); tell(); }
+      if (!r || !g!.ended !== !gate.ended || (g!.level !== null && level !== g!.level) || gate.route !== g!.route) { rooms.set(id, { gate: next, sources: NONE, list: null, asked: null, copy: null, review: null }); tell(); }
       else put(id, { gate: next });
     },
     read: (id) => into(id, "rivendell/team", (r) => r.asked, (_r, s) => ({ asked: s }), (r, got) => {
@@ -184,7 +215,7 @@ export function createTeamShares({ link, now = Date.now }: { link: NodeLink; now
       const was = r.copy && rowOf(r, r.copy.share), is = was && value.inbox.find((x) => x.id === was.id);
       // Replaced, taken away or run out: its text goes with it.
       return { list: { value, at: now() }, asked: null, ...(r.copy && (!is || is.chat !== was?.chat || is.sent !== was.sent || is.from.id !== was.from.id || is.about !== was.about) ? { copy: null } : {}) };
-    }),
+    }).then(() => place(id)),
     openCopy(id, share) {
       const row = rowOf(rooms.get(id), share);
       if (!row?.chat) return Promise.resolve();
