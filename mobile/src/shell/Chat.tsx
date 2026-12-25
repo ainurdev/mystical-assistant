@@ -5,7 +5,7 @@ import { View } from "react-native";
 import { butlerOf, isButlerRow } from "../../../shared/butler/index.ts";
 import { ButlerStrip, useButlerTabs } from "../butler";
 import { ChatReports, gateOf, type RenderText, type Reports } from "../chatReports";
-import { MessageSheet, targetOf, useStore, type PhoneControls, type QueueView } from "../controls";
+import { MessageSheet, targetOf, useStore, type PhoneControls, type QueueView, type ShowMessage } from "../controls";
 import type { Desktops } from "../data/desktops";
 import { HostedRun, SentRuns } from "../deviceRuns";
 import { ProjectDocs, type DrawView } from "../projectDocs";
@@ -39,10 +39,10 @@ export function ButlerLine({ controls, at, ...p }: { controls: PhoneControls; at
 }
 
 /** Over its chat until it is closed. Another hit in the same chat opens it again. */
-export function FoundMessage({ controls, at, desktop }: { controls: PhoneControls; at: ChatContext; desktop: string }) {
+export function FoundMessage({ controls, at, desktop, onShow }: { controls: PhoneControls; at: ChatContext; desktop: string; onShow: ShowMessage }) {
   const { target } = at.ref, [read, setRead] = useState<typeof target>(undefined);
   const message = useMemo(() => targetOf(at.ref), [at.ref]);
-  return <MessageSheet controls={controls} message={target && target !== read ? message : null} words={target?.q ?? ""} desktop={desktop} onClose={() => setRead(target)} />;
+  return <MessageSheet controls={controls} message={target && target !== read ? message : null} words={target?.q ?? ""} desktop={desktop} onClose={() => setRead(target)} onShow={(m, said) => { setRead(target); onShow(m, said); }} />;
 }
 
 /** Round a chat: its reports and plans open here, by what its desktop said last. A teammate's has none. */

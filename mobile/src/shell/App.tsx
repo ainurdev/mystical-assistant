@@ -18,7 +18,7 @@ import { createPictures } from "../../../shared/gallery/index.ts";
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { createChatAside } from "../chatAside";
-import { createPinBoards } from "../../../shared/messagePins/index.ts";
+import { createJumps, createPinBoards } from "../../../shared/messagePins/index.ts";
 import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
 import { createLessons } from "../../../shared/lessons/index.ts";
 import { createNoticesBook, type NoticeProblem } from "../../../shared/notices/index.ts";
@@ -39,7 +39,7 @@ import { ActionPalette } from "../actionPalette";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { createComposerSuggestions } from "../composerSuggestions";
 import { ChatLinkPage, linkHolds, useAppDrawn, useHold, useStarting } from "../chatLinks";
-import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts, type ShowMessage } from "../controls";
 import { createReports, recordDetail, type RenderText } from "../chatReports";
 import { createButlerSetups, NewButlerButton } from "../butlerSetup";
 import { BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
@@ -94,7 +94,7 @@ import { ComputerTab, DevServerLine, DevServersTab, MachineLoad, TerminalsTab } 
 import { UsageTab } from "./UsageTab";
 import { createUsageBook } from "../usage";
 import { accessAt, type AccessNow } from "./latest";
-import { DetailWithPins, Suggestions, WithAside, WithPins } from "./ChatTools";
+import { DetailWithPins, Suggestions, WithAside, WithFound, WithPins } from "./ChatTools";
 import { createTeamShares, ReviewShareRow, TeamSharesPage, TeamSharesRow, type OwnChat } from "../teamShares";
 import { anyHold, folderCheck, pressStop } from "./team";
 import { TeamTab } from "./TeamTab";
@@ -260,7 +260,9 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   /** Commands, paths and names for the message being typed. It keeps nothing, and asks only on a press. */
   const wording = createComposerSuggestions({ link });
   /** Pinned messages. Without their words, in memory, and only of chats that are open. */
-  const pinned = createPinBoards({ link, desktop: (id) => app.desktop(id) });
+  const pinned = createPinBoards({ link, desktop: (id) => app.desktop(id) }), jumps = createJumps();
+  /** From a found message to its place, in the chat that is open and no other. WithFound asks for everything else. */
+  const showFound: ShowMessage = (m, said) => { if (last.chat?.machine === m.nodeId && last.chat.id === m.chatId) jumps.ask(m, said); };
   /** One passage of an answer, explained or translated by its desktop. Nothing of it is kept past its page. */
   const aside = createChatAside({ link, blocksOf });
   /** What was read before a desktop took access away, lowered it or stopped being the paired one counts for nothing. */
@@ -434,7 +436,8 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
     // Also for a page that failed: its stand-in is no Modal and can't hold links back itself. Every page in `over` belongs in these two.
     // The palette asks the same at a press: nothing it opens may come up under one of them.
     const paged = archived || checking || stands(managing) || stands(copying) || stands(git) || stands(compacts) || [limit, queueOf].some((p) => isOpen(p) && stands(p));
-    useHold(paged || (!!notes.machine && notes.on) || panels.on || [agent, profiles, next, sharing].some((p) => p?.on && stands(p)));
+    const covered = paged || (!!notes.machine && notes.on) || panels.on || [agent, profiles, next, sharing].some((p) => p?.on && stands(p));
+    useHold(covered);
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
     /** Null too while another machine answers there, or this phone was turned away: `level` alone keeps the last word. */
     const levelNow = (id: string) => (lets(id) ? desktops.level(id) : null);
@@ -450,7 +453,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
       /** From the attach sheet, or with `from` out of the message box: one way in for both, with this chat fixed before anything is read. */
       const paste = ({ nodeId, chatId, project, access, desktop }: Snapshot, from?: PictureClipboard) => { if (project !== null && access === "drive" && lets(nodeId)) void pasting.start({ nodeId, chatId }, project, desktop?.info.name ?? "that desktop", from); };
       const Box = clipboard?.Box;
-      const own = chatExtras(controls, { handoff, onReviewStop: queued, onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }),
+      const own = chatExtras(controls, { handoff, onShowMessage: showFound, onReviewStop: queued, onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }),
         ...(pasting.can ? { onPaste: (now) => paste(now) } : {}) });
       return { ...own, review: queued, stop: async (now, plain) => { if (now.turn.id) await pressStop(teamOn(now.nodeId), { chatId: now.chatId, job: now.turn.id, helper: helper(now) }, plain, review(now)); }, ...(Box ? { box: (now, field, on) => <Box on={on} onPicture={(from) => paste(now, from)} style={{ flexShrink: 1, minHeight: 46 }}>{field}</Box> } : {}), events: EVENTS, local: pasting.local, waits: pasting.waits, field: (now, session, caret) => <MessagePictures desk={pasting} now={now} session={session} caret={caret} />, 
         above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
@@ -612,10 +615,12 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                   <WithLimit limits={limits} desktops={desktops} access={access} at={at} desktop={nameAt(at.ref.machine)} paging={limit?.nodeId === at.ref.machine && limit.chatId === at.ref.id} seq={limitSeq}
                     onOpen={() => openLimit(at.ref.machine, at.ref.id)} extras={extras}>{(extras) => (
                   <WithPins boards={pinned} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)}>
+                  <WithFound jumps={jumps} desktops={desktops} lists={placed.rows} at={at} desktop={nameAt(at.ref.machine)} front={!nav.state.detail && !nav.state.sheets.length && !linkUp && !covered}>
                   <WithAside aside={aside} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)}>
                   <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.chats }}
                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
                   </WithAside>
+                  </WithFound>
                   </WithPins>
                   )}</WithLimit>
                   </WithPictures>
@@ -624,7 +629,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                   </WithReports>
                   </WithViews>
                   </WithNamedFiles>
-                  <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
+                  <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} onShow={showFound} />
                 </WithBackground>
               ),
               detail: (tab, at) => (tab === BUTLER_TAB.key
