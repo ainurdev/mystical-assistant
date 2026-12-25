@@ -33,8 +33,10 @@ export function Glyph({ name, size = 20, color }: { name: GlyphName; size?: numb
 
 /** The sidebar's sheet in a window of its own, so a control deep in a screen can open one
  *  without the shell knowing it. Its body stays while it slides away. */
-export function Sheet({ open, title, tall, scroll, back, onBack, onClose, children }: {
+export function Sheet({ open, title, tall, scroll, top, back, onBack, onClose, children }: {
   open: boolean; title: string; tall?: boolean; scroll?: boolean;
+  /** What its first lines have to say, so they are seen wherever the body was scrolled. */
+  top?: string | null;
   /** There is a step before this one: Back goes to it. */
   back?: boolean; onBack?: () => void; onClose: () => void; children: ReactNode;
 }) {
@@ -44,7 +46,7 @@ export function Sheet({ open, title, tall, scroll, back, onBack, onClose, childr
   if (!there) return null;
   return (
     <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent supportedOrientations={["portrait", "landscape"]} onRequestClose={step}>
-      <SheetFrame open={open} title={title} titleRef={head} back={!!back} tall={tall} scroll={scroll} onBack={step} onClose={onClose} onShown={() => {}} onGone={() => setThere(false)}>
+      <SheetFrame open={open} title={title} titleRef={head} back={!!back} tall={tall} scroll={scroll} top={top} onBack={step} onClose={onClose} onShown={() => {}} onGone={() => setThere(false)}>
         {children}
       </SheetFrame>
     </Modal>

@@ -18,6 +18,6 @@ export function sayProblem(p: Problem, desktop: string): string {
         case "clock": return `The clocks of ${desktop} and this phone are more than two minutes apart. Set the right time, then try again.`;
         default: return `${desktop} didn't accept this phone's signature.`;
       }
-    default: return p.message.endsWith(".") ? p.message : `${p.message}.`;
+    default: return `${p.message.charAt(0).toUpperCase()}${p.message.slice(1)}${p.message.endsWith(".") ? "" : "."}`;
   }
 }

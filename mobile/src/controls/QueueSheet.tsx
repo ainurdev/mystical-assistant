@@ -153,7 +153,7 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
   const loose = edit && !waiting.some((i) => i.id === edit.item.id);
 
   return (
-    <Sheet open={open} title={`Queue on ${desktop}`} tall onClose={close}>
+    <Sheet open={open} title={`Queue on ${desktop}`} tall top={now.note?.tone === "warn" ? now.note.text : now.problem} onClose={close}>
       <View testID="queue">
         {now.problem ? <Note tone="warn" action={<View style={{ flexDirection: "row" }}><Button label={now.reading ? "Reading…" : "Read again"} disabled={now.reading} onPress={() => void queue.read()} /></View>}>
           {list ? `${now.problem} This is the queue as it was last read.` : now.problem}</Note> : null}

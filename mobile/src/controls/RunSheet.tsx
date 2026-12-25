@@ -157,7 +157,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
   const shut = !!ask && ask.state === "unread" && ask.who !== undefined && !view.until && !!now.desktop && !controlRights(now.desktop.rights.level).profile;
 
   return (
-    <Sheet open={open} title={TITLE[step]} tall={step === "find"} back={step !== "all"} onBack={() => { setSaid(null); setStep(step === "sure" && risk ? from(risk.pick) : "all"); }} onClose={close}>
+    <Sheet open={open} title={TITLE[step]} tall={step === "find"} top={said?.text} back={step !== "all"} onBack={() => { setSaid(null); setStep(step === "sure" && risk ? from(risk.pick) : "all"); }} onClose={close}>
       <View testID="run-options">
         {!!said && <Note tone={said.tone}>{said.text}</Note>}
         {step !== "find" && !!why && <Note>{why}</Note>}

@@ -11,12 +11,14 @@ import type { SidebarData, SidebarPrefs } from "./types";
 /** A sheet over whatever is open. `foot` stays above the keyboard, with `alert` over it; both need
  *  `scroll`. Where text is large or the screen short they scroll with the rest instead, and are
  *  brought into view when the keyboard opens for the foot's field or an alert comes. */
-export function SheetFrame({ open, title, titleRef, back, tall, scroll = true, foot, alert, onBack, onClose, onShown, onGone, children }: {
+export function SheetFrame({ open, title, titleRef, back, tall, scroll = true, foot, alert, top, onBack, onClose, onShown, onGone, children }: {
   open: boolean; title: string; titleRef: RefObject<HostInstance | null>;
   /** Another sheet is under this one: Back goes to it. */
   back: boolean; tall?: boolean;
   /** False for a body that scrolls by itself. */
   scroll?: boolean; foot?: ReactNode; alert?: string;
+  /** What the body's first lines have to say, if anything: when it changes they are brought into view. */
+  top?: string | null;
   onBack: () => void; onClose: () => void; onShown: () => void; onGone: () => void; children: ReactNode;
 }) {
   const { c, theme, still, height, scale } = useLook();
@@ -36,6 +38,9 @@ export function SheetFrame({ open, title, titleRef, back, tall, scroll = true, f
   const scroller = useRef<ScrollViewInstance>(null), at = useRef({ alert: 0, foot: 0 }), typing = useRef(false), told = useRef("");
   const reveal = (what: "alert" | "foot") => scroller.current?.scrollTo({ y: at.current[what], animated: false });
   useEffect(() => { if (!alert) told.current = ""; }, [alert]);
+  // A new title is another step, which starts at its top.
+  useEffect(() => { scroller.current?.scrollTo({ y: 0, animated: false }); }, [title]);
+  useEffect(() => { if (top) scroller.current?.scrollTo({ y: 0, animated: false }); }, [top]);
   const said = !!alert && (
     <View onLayout={(e) => {
       at.current.alert = e.nativeEvent.layout.y;
