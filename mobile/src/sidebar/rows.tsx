@@ -102,7 +102,7 @@ export const ButlerRow = memo(function ButlerRow({ item, machines, open, onOpen 
           <Txt w="700" color={c.txb} lines={2} style={{ flexShrink: 1 }}>{pin.name}</Txt>
           {machines && machine && <MachineName machine={machine} on={open} />}
         </View>
-        <Txt size={13} color={c.txm} lines={scale > 1.3 ? 3 : 1}>{pin.line}</Txt>
+        {!!pin.line && <Txt size={13} color={c.txm} lines={scale > 1.3 ? 3 : 1}>{pin.line}</Txt>}
         {asks && scale > 1.3 && <Txt size={13} w="700" color={c.ask}>{need}</Txt>}
       </View>
       {asks && scale <= 1.3 ? (
