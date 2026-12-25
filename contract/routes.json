@@ -11,9 +11,7 @@
     { "method": "GET", "path": "sessions", "level": "work" },
     { "method": "GET", "path": "sessions/{id}", "level": "work" },
     { "method": "GET", "path": "running", "level": "admin" },
-    { "method": "GET", "path": "state", "level": "run" },
     { "method": "GET", "path": "profiles", "level": "run" },
-    { "method": "GET", "path": "acp/agents", "level": "run" },
     { "method": "GET", "path": "attachment", "level": "run" },
     { "method": "POST", "path": "session/settings", "level": "run" },
     { "method": "GET", "path": "queue", "level": "admin" },
@@ -32,7 +30,8 @@
     { "method": "POST", "path": "session/profile", "level": "admin" },
     { "method": "GET", "path": "chats-search", "level": "admin" },
     { "method": "GET", "path": "chat-search", "level": "admin" },
-    { "method": "GET", "path": "history", "level": "admin" }
+    { "method": "GET", "path": "history", "level": "admin" },
+    { "method": "GET", "path": "flow", "level": "admin" }
   ],
   "proposed": [
     { "method": "GET", "path": "run-key/{key}", "level": "run", "feature": "run_key" }

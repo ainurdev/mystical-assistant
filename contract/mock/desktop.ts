@@ -20,6 +20,7 @@ import type { Chat, Level, Network, QuestionAnswer, RunEvent, StoredEvent, Turn 
 import type { Clock } from "./clock.ts";
 import { MockQueue } from "./queue.ts";
 import { stepsFor, type AskCard, type Step } from "./scripts.ts";
+import type { FlowStarts } from "./starts.ts";
 import { acrossChats, inChat } from "./search.ts";
 
 /** `bytes`: not JSON but a file, as the attachment route sends. */
@@ -63,10 +64,10 @@ export const covers = (network: Network, route: Transport): boolean =>
   network === route || (network === "both" && route !== "cloudflare");
 
 const ROUTES: [method: string, path: RegExp, level: Level][] = [
-  ["GET", /^(projects|run\/[0-9a-f]{8,64}|state|profiles|acp\/agents|attachment)$/, "run"],
+  ["GET", /^(projects|run\/[0-9a-f]{8,64}|profiles|attachment)$/, "run"],
   ["POST", /^(run|run\/[0-9a-f]{8,64}\/(respond|interrupt|steer)|sessions|session\/settings)$/, "run"],
   ["GET", /^sessions(\/[A-Za-z0-9_-]+)?$/, "work"],
-  ["GET", /^(running|queue|chats-search|chat-search|history)$/, "admin"],
+  ["GET", /^(running|queue|chats-search|chat-search|history|flow)$/, "admin"],
   ["POST", /^(queue\/[a-z-]+|session\/profile)$/, "admin"],
 ];
 /** The lowest level a modelled route needs, or null for one the mock doesn't have. */
@@ -75,13 +76,6 @@ export const levelFor = (method: string, sub: string): Level | null =>
 
 export const MODELS: Option[] = [{ id: "claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" }, { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" }];
 const ALIASES = ["opus", "sonnet", "haiku", "fable"];
-/** An agent that isn't Claude, with what it said it offers. */
-const AGENTS = {
-  presets: [{ id: "codex", label: "Codex", installed: true, default_mode: "auto",
-    modes: [{ value: "read-only", name: "Read only" }, { value: "ask", name: "Ask first" }, { value: "auto", name: "Auto" }, { value: "full-access", name: "Full access" }] }],
-  accounts: [],
-  options: { "codex|": { model: [{ value: "demo-large", name: "Demo Large" }, { value: "demo-small", name: "Demo Small" }], mode: [], effort: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] } },
-};
 const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", webm: "video/webm", mp4: "video/mp4", mov: "video/quicktime" };
 
 const no = (status: number, error: string, more: object = {}): Reply => ({ status, body: { error, ...more } });
@@ -106,6 +100,8 @@ export class MockDesktop {
   fallbackMode = "auto";
   /** The agent takes no switch to Bypass, as a managed machine's doesn't. The pick is saved all the same. */
   refusesBypass = false;
+  /** Its flows, as far as starting one goes. Null: not modelled, 501. contract/flows stands in front with all of them. */
+  flows: FlowStarts | null = null;
   readonly queue: MockQueue;
   private readonly files = new Map<string, { folder: string; base64: string }>();
   private readonly clock: Clock;
@@ -319,10 +315,12 @@ export class MockDesktop {
     const prompt = String(body.prompt ?? "").trim();
     if (!prompt && !(body.images as unknown[] | undefined)?.length) return no(400, "empty prompt");
     if (Array.isArray(body.images) && body.images.length > FILE_MAX_COUNT) return no(413, `too many images (max ${FILE_MAX_COUNT})`);
-    const wrong = this.badPick(c, body);
+    const starts = !!body.flow || body.bold === true, agent = this.brief(c.chat).agent ?? "claude";
+    if (starts && !this.flows) return no(501, "this mock desktop has no flows: set `flows`");
+    const wrong = this.badPick(c, body) ?? badStyle(body.style) ?? (starts ? this.flows!.refuse(body, prompt, agent) : null);
     if (wrong) return wrong;
     const key = this.has("run_key") && body.key ? String(body.key) : null;
-    const content = JSON.stringify([c.chat.id, prompt, body.images ?? []]);
+    const content = JSON.stringify([c.chat.id, prompt, body.images ?? [], ...(starts ? [body.flow, body.bold === true] : [])]);
     const had = key ? this.keys.get(key) : undefined;
     if (had) return had.content === content ? { status: 200, body: had.answer } : no(409, "that key was used for another prompt", { why: "key_reused" });
     // A desktop asks a model whether a long prompt fits a chat that has turns. Here the word "held" stands for "no".
@@ -333,6 +331,8 @@ export class MockDesktop {
     if (!Array.isArray(images)) return images;
     const jobId = this.start(c, prompt, images);
     if (!jobId) return no(409, "busy");
+    // The turn keeps the prompt with the flow's command in front. A busy chat started none.
+    if (starts) c.turns.at(-1)!.prompt = this.flows!.start(c.chat.id, body, prompt, this.time / 1000);
     // Also the picks it didn't send, as the real one: they are cleared.
     if (body.pick_once !== true) for (const k of ["model", "permission_mode", "effort"] as const) this.savePick(c, k, body[k]);
     const answer = { job_id: jobId, session_id: c.chat.id };
@@ -397,6 +397,10 @@ export class MockDesktop {
   private controls(method: string, sub: string, q: Map<string, string>, body: Record<string, unknown>): Reply | null {
     const ok = (b: unknown): Reply => ({ status: 200, body: b });
     const all = [...this.chats.values()];
+    if (sub === "flow") {
+      const sid = q.get("session") ?? "";
+      return !this.flows ? no(501, "this mock desktop has no flows: set `flows`") : this.chats.has(sid) ? ok(this.flows.answer(sid)) : no(404, "not found");
+    }
     if (sub === "queue") return ok(q.get("session") ? this.queue.snapshot(q.get("session")!) : { session_id: "", seq: 0, paused: false, items: [] });
     if (sub.startsWith("queue/")) {
       const op = sub.slice(6);
@@ -419,9 +423,7 @@ export class MockDesktop {
         turn_count: turns.length, last_activity: turns.at(-1)?.started ?? c.updated }));
       return ok({ sessions: rows.sort((a, b) => b.last_activity - a.last_activity) });
     }
-    if (sub === "state") return ok({ project: { rel: this.spec.projects[0] ?? "/", name: "work" }, permission_mode: this.fallbackMode, models: MODELS });
     if (sub === "profiles") return ok({ profiles: this.spec.profiles ?? [], default: null, project_defaults: this.spec.projectDefaults ?? {}, providers: [{ id: "claude", label: "Claude" }, { id: "codex", label: "Codex" }] });
-    if (sub === "acp/agents") return ok(AGENTS);
     if (sub === "attachment") {
       const f = this.files.get(q.get("path") ?? "");
       // Its folder names a turn, and so a chat. A steered file's names nothing, and no device gets it back.
@@ -586,6 +588,11 @@ export class MockDesktop {
   }
 }
 
+/** outputstyles.clean, for text. */
+function badStyle(v: unknown): Reply | null {
+  const s = String(v ?? "").trim();
+  return !s || /^[^\x00-\x1f\x7f]{1,64}$/u.test(s) ? null : no(400, `not a style name: '${s.slice(0, 80)}'`);
+}
 const mark = (j: Job): string => `${j.id.slice(-6)}.${j.list}`;
 function num(v: unknown): number | undefined {
   const n = Number(v);

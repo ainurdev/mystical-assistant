@@ -12,11 +12,17 @@
  * 200 isn't always yes. The desktop answers 200 with the queue as it is when a remove or a
  * reorder did nothing, so `done` is read off that queue. After an "uncertain" the thing to
  * do is `queue()`, or `checkQueued`; nothing here sends again by itself.
+ *
+ * Three routes are never asked, not even to leave the rest out: `acp/agents` answers with parts
+ * of saved API keys and with command lines, `state` with the command lines and last output of dev
+ * servers (and may make the desktop call Anthropic for its list of models), `accounts` with
+ * sign-in links. So `choices` asks nothing: Claude's lists are here, another agent's aren't known.
  */
 import { refuseFiles, toDataUrl, type Attachment } from "./attach.ts";
 import type { Problem } from "./client.ts";
+import { PAST_ALL, startsHelpers } from "./helpers.ts";
 import type { LinkBytes, Method } from "./link.ts";
-import type { Chat, ErrorBody } from "./wire.ts";
+import type { Chat, ChatPage, ErrorBody, Run } from "./wire.ts";
 
 // ── What crosses the wire ────────────────────────────────────────────────────
 
@@ -60,17 +66,10 @@ interface InChatWire { turn: string; kind: HitKind; seq: number | null; snippet:
 export type HitKind = "prompt" | "text" | "result" | "steer";
 
 export interface Option { id: string; label: string }
-interface StateWire { models: Option[]; permission_mode: string }
-/** `mode` "": the desktop's fallback mode, which is Choices.defaultMode. */
+/** `mode` "": the desktop's fallback mode, which no answer this app reads tells. */
 export interface Profile { id: string; name: string; agent: string; account: string; model: string; mode: string; effort: string }
 /** `default` is what a new chat gets in a project that `project_defaults` doesn't name. */
 export interface Profiles { profiles: Profile[]; default?: string | null; project_defaults: Record<string, string>; providers?: { id: string; label: string }[] }
-interface AgentOption { value: string; name: string }
-interface AgentsWire {
-  presets: { id: string; label: string; modes?: AgentOption[]; default_mode?: string | null }[];
-  /** By "<agent>|<account id>": what that agent last said it offers. */
-  options: Record<string, { model: AgentOption[]; mode: AgentOption[]; effort: AgentOption[]; efforts?: Record<string, string[]> }>;
-}
 interface SettingsWire { model: string | null; permission_mode: string | null; effort: string | null; overrides: string[] }
 
 // ── What a screen gets ───────────────────────────────────────────────────────
@@ -124,8 +123,9 @@ export interface Choices {
   modes: Option[];
   efforts: Option[];
   /**
-   * What a chat with no mode of its own, nor from its profile, runs in. Not what a new chat
-   * starts in: no route tells that beforehand, so read `permission_mode` of what createChat returned.
+   * What a chat with no mode of its own, nor from its profile, runs in. Null: not known, and now
+   * always, since only `state` tells it. Treat that as a mode that may ask nothing. Nor does any route
+   * tell what a new chat starts in: read `permission_mode` of what createChat returned.
    */
   defaultMode: string | null;
 }
@@ -148,8 +148,12 @@ export type Pick1 =
    * permission cards: once the agent has taken the switch, and except those Bypass itself would
    * ask about (an ask rule, a safety check, a plan). Questions stay. So read the turn again
    * before saying what happened to a card.
+   *
+   * That goes for a card that starts helpers too, on any machine. So for these modes the running
+   * turn is read first, and nothing is picked while such a card waits. `turn`: that turn's id, null
+   * when none runs. Without it the chat is read for it, which needs `work`: below that it is asked for.
    */
-  | { permissionMode: string; confirmed?: boolean };
+  | { permissionMode: string; confirmed?: boolean; turn?: string | null };
 
 export interface QueueDone { done: boolean; queue: QueueSnapshot }
 
@@ -202,7 +206,11 @@ export interface SessionControls {
   /** Across projects, archived ones too when asked. Needs admin; `chats` needs only work. */
   history(opts?: { archived?: boolean }): Promise<ControlResult<Chat[]>>;
 
-  /** What this chat can be set to. Pass the row of `chats` or `createChat`: the chat in a ChatPage has no `agent`. */
+  /**
+   * What this chat can be set to. It sends nothing, so an answer doesn't mean the desktop is there. For
+   * an agent other than Claude, on any account, it is "unavailable" with "app". Claude's models are the
+   * names every desktop takes; a chat can be on another one. Pass the row of `chats` or `createChat`: the chat in a ChatPage has no `agent`.
+   */
   choices(chat: Pick<Chat, "agent"> & { account?: string }): Promise<ControlResult<Choices>>;
   profiles(): Promise<ControlResult<Profiles>>;
   /**
@@ -227,7 +235,10 @@ export interface SessionControls {
   file(path: string): Promise<ControlResult<{ mime: string; base64: string }>>;
 }
 
-/** Claude Code's own, which no route lists. Other agents bring theirs. */
+/** The names every desktop takes for a Claude model, whatever its own list says: its MINIAPP_MODELS. */
+export const CLAUDE_MODELS: readonly Option[] = [
+  { id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }, { id: "haiku", label: "Haiku" }, { id: "fable", label: "Fable" }];
+/** Claude Code's own, which no route lists. */
 export const CLAUDE_MODES: readonly Option[] = [
   { id: "default", label: "Ask first" }, { id: "acceptEdits", label: "Accept edits" }, { id: "plan", label: "Plan" },
   { id: "auto", label: "Auto" }, { id: "dontAsk", label: "Don't ask" }, { id: "bypassPermissions", label: "Bypass" }];
@@ -288,6 +299,21 @@ export function createControls(wire: ControlWire): SessionControls {
       return no({ kind: "queue", why: b.why, message: b.error ?? b.why, queue: isQueue(b) ? asQueue(b as unknown as QueueSnapshot) : null });
     }
     return no(got.problem);
+  }
+  /** Why a mode that allows waiting cards can't be picked now: one of them starts helpers, or nobody can tell. */
+  async function helpersWait(chatId: string, turn: string | null | undefined): Promise<{ ok: false; problem: ControlProblem } | null> {
+    let id = turn;
+    if (id === undefined) {
+      const page = await ask<ChatPage>("GET", `sessions/${chatId}?cursor=${PAST_ALL}&tail=1`, (b) => Array.isArray(b.turns));
+      if (!page.ok) return page.problem.kind === "access" ? bad("this phone can't read which turn runs here, and a card that starts helpers may wait in it: say which turn") : page;
+      id = page.value.turns.at(-1)?.id ?? null; // also a finished one: what it left running can wake it, and ask
+    }
+    if (id === null) return null;
+    if (!isId(id)) return bad("not a turn id");
+    const run = await ask<Run>("GET", `run/${id}?cursor=${PAST_ALL}`, (b) => Array.isArray(b.pending), undefined, "");
+    // A 404 is a turn that is over there: no card of it waits.
+    if (!run.ok) return run.problem.kind === "not_found" ? null : run;
+    return run.value.pending.some(startsHelpers) ? bad("a card that starts helpers waits in this chat, and this mode could allow it: answer that first") : null;
   }
   /**
    * The queue's routes ask for admin and look no further: unlike POST run they'd take a prompt
@@ -410,16 +436,8 @@ export function createControls(wire: ControlWire): SessionControls {
     async choices(chat) {
       const agent = chat.agent;
       if (!agent) return bad("which agent this chat runs isn't known here");
-      if (agent === "claude") {
-        const got = await ask<StateWire>("GET", "state", (b) => Array.isArray(b.models));
-        return got.ok ? { ok: true, value: { agent, models: got.value.models, modes: [...CLAUDE_MODES], efforts: [...CLAUDE_EFFORTS], defaultMode: got.value.permission_mode ?? null } } : got;
-      }
-      const got = await ask<AgentsWire>("GET", "acp/agents", (b) => Array.isArray(b.presets) && typeof b.options === "object" && b.options !== null);
-      if (!got.ok) return got;
-      const has = got.value.presets.find((p) => p.id === agent);
-      const said = got.value.options[`${agent}|${chat.account ?? ""}`];
-      const list = (xs?: AgentOption[]) => (xs ?? []).map((x) => ({ id: x.value, label: x.name }));
-      return { ok: true, value: { agent, models: list(said?.model), modes: list(has?.modes ?? said?.mode), efforts: list(said?.effort), defaultMode: has?.default_mode ?? null } };
+      if (agent !== "claude") return no({ kind: "unavailable", why: "app", message: "this app doesn't read what another agent offers: the desktop tells it only together with parts of saved keys and command lines" });
+      return { ok: true, value: { agent, models: CLAUDE_MODELS.map((m) => ({ ...m })), modes: [...CLAUDE_MODES], efforts: [...CLAUDE_EFFORTS], defaultMode: null } };
     },
     profiles: () => ask("GET", "profiles", (b) => Array.isArray(b.profiles)),
     async chooseProfile(chat, profile, { confirmed } = {}) {
@@ -448,6 +466,10 @@ export function createControls(wire: ControlWire): SessionControls {
         : "effort" in pick ? ["effort", pick.effort ?? ""] as const : ["permission_mode", pick.permissionMode] as const;
       if (field !== "effort" && !value.trim()) return bad("nothing picked");
       if ("permissionMode" in pick && ASKS_NOTHING.has(pick.permissionMode) && pick.confirmed !== true) return bad("commands run without asking in this mode, and waiting cards may be allowed: confirm it first");
+      if ("permissionMode" in pick && ASKS_NOTHING.has(pick.permissionMode)) {
+        const stop = await helpersWait(chatId, pick.turn);
+        if (stop) return stop;
+      }
       const got = await ask<SettingsWire>("POST", "session/settings", isSettings,
         { session_id: chatId, [field]: value, pick: field }, "");
       if (!got.ok) return got;

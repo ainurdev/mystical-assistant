@@ -19,7 +19,7 @@ export function mergeEvents(have: StoredEvent[], page: Pick<ChatPage, "events">)
 
 /** The same question on the same turn. A request id alone comes back in later turns (Codex counts from "cx-1"). */
 export function sameCard(a: CardRef, b: CardRef): boolean {
-  const asks = (c: Card) => JSON.stringify([c.request_id, c.kind, c.tool_name, c.summary, c.detail, c.cmd?.digest, c.cmd?.complete, c.input, c.questions, c.scopes]);
+  const asks = (c: Card) => JSON.stringify([c.request_id, c.kind, c.tool_name, c.summary, c.detail, c.cmd?.digest, c.cmd?.complete, c.input, c.questions, c.scopes, c.target]);
   return a.chatId === b.chatId && a.jobId === b.jobId && asks(a.card) === asks(b.card);
 }
 
@@ -106,7 +106,7 @@ export type SendFate =
   | { state: "unknown"; problem: Problem };
 
 /** `knownTurns`: the ids of the chat's turns before the send. `keyed`: as the "uncertain" problem said; leave it out if the app died before it knew. */
-export async function checkSend(d: DesktopClient, sent: Pick<SendInput, "chatId" | "prompt" | "key"> & { keyed?: boolean }, knownTurns: readonly string[]): Promise<SendFate> {
+export async function checkSend(d: DesktopClient, sent: Pick<SendInput, "chatId" | "prompt" | "key" | "flow"> & { keyed?: boolean }, knownTurns: readonly string[]): Promise<SendFate> {
   if (sent.keyed) {
     const key = await d.findKey(sent.key);
     if (!key.ok) return { state: "unknown", problem: key.problem };
@@ -114,7 +114,10 @@ export async function checkSend(d: DesktopClient, sent: Pick<SendInput, "chatId"
   }
   const page = await d.chat(sent.chatId, { tail: 1 });
   if (!page.ok) return { state: "unknown", problem: page.problem };
-  const turn = page.value.turns.find((t) => !knownTurns.includes(t.id) && t.prompt.trim() === sent.prompt.trim());
+  // A flow's turn is kept with its step's command or the no-path line in front, and for some with words behind
+  // (paths.start_flow). As typed when flows went off mid-start: so this tells of the turn, and `GET flow` of the flow.
+  const words = sent.prompt.trim(), same = (t: string) => t.trim() === words || (!!sent.flow && !!words && /^(\/|No path for this message\.)/.test(t) && t.includes(words));
+  const turn = page.value.turns.find((t) => !knownTurns.includes(t.id) && same(t.prompt));
   return turn ? { state: "looks_started", jobId: turn.id } : { state: "not_seen", keyed: false };
 }
 

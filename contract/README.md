@@ -54,9 +54,11 @@ Every desktop call resolves to `{ok: true, value}` or `{ok: false, problem}`. Ru
 | Show a sent picture | `file(path)` | `run` in its own chats, and `NodeLink.bytes` |
 
 - **Draw by `controlRights(level)`**, and offer for a queue row only what its `can` lists. Pass the row as the person read it: words changed there since are refused with `changed`.
+- **A card that starts helpers has rules of its own.** `helperCard(card)` is null for every other card. See [below](#cards-that-start-helpers).
+- **`choices` asks the desktop nothing.** For Claude it gives the modes, efforts and model names every desktop takes (`opus`, `sonnet`, `haiku`, `fable`), also while the desktop is away; a chat can be on a model that isn't among them. For another agent, on any account, it is `unavailable` with `app`. The routes that tell more are never asked: `acp/agents` answers with the first three and last four characters of saved API keys and with command lines, `state` with dev servers' command lines and last output, and it may make the desktop call Anthropic. `accounts` has sign-in links. Don't ask them to drop a part afterwards; it needs a narrower route on the desktop.
 - **Read `done` and `applied`.** The desktop answers 200 when a remove or a reorder did nothing, and when it cleared an effort it doesn't know.
 - **`uncertain` from the queue:** `checkQueued`, with the ids that were there before. The desktop knows no key for a queued prompt, so a second call is a second prompt.
-- **A new chat's mode is the desktop's to decide.** On its project's profile, or the desktop's default one, it takes that profile's mode; a profile without one falls back to `Choices.defaultMode`. With no profile at all it takes the owner's "New session mode", which is `bypassPermissions` unless they changed it. No route tells which beforehand. Read `permission_mode` of what `createChat` returned, and show it before the first prompt. In a `ChatPage` it is null wherever a profile or the fallback decides.
+- **A new chat's mode is the desktop's to decide.** On its project's profile, or the desktop's default one, it takes that profile's mode; a profile without one falls back to the desktop's own setting, which this app can't read: `Choices.defaultMode` is always null. With no profile at all it takes the owner's "New session mode", which is `bypassPermissions` unless they changed it. No route tells which beforehand. Read `permission_mode` of what `createChat` returned, and show it before the first prompt. In a `ChatPage` it is null wherever a profile or the fallback decides.
 - **`confirmed: true`** is asked for a mode, or a profile whose mode, is in `ASKS_NOTHING`, for a profile that names no mode, and for taking a chat off its profile. In the last two the desktop's fallback may decide, and its owner can set that to Bypass. Never fill in a mode that wasn't said. `profileNeedsWord(profile or null)` gives the sentence to ask with.
 - **Bypass picked during a Claude turn** can also allow waiting permission cards: after the agent took the switch, and not the ones Bypass itself still asks about (an ask rule, a safety check, a plan). Questions stay open. Say "may be allowed", then read the turn again.
 - **A `send` with `profile` runs in the mode the person read.** The client sends that mode along, so a profile changed since can't loosen it. For one without a mode, give `permissionMode`, or `confirmed` for whatever it turns out to be.
@@ -72,6 +74,56 @@ Every desktop call resolves to `{ok: true, value}` or `{ok: false, problem}`. Ru
 - **Words outside ASCII are found in prompts, not in answers or steered messages.** Those are stored as escaped JSON, so a search for سبد finds the chat where it was asked and never where it was only answered. The same answer is found by an ASCII word in it, with its Persian in the snippet. A search with `"`, `\` or a curly quote misses answers too. Say "searched prompts" when such a search comes back empty.
 - **Files:** 8 of 10 MB each, 64 MB for the whole request, checked before anything leaves. The desktop keeps them about a week. A device can read back pictures and videos sent with a prompt, no other files, and nothing sent by `steer`.
 - **Pass the chat row** from `chats` or `createChat`. The one in a `ChatPage` has no `agent` or `mirror`.
+
+## Cards that start helpers
+
+[`shared/node/helpers.ts`](../shared/node/helpers.ts), tried in `helpers.check.ts`. In the mock, type `spawn` or `delegate`.
+
+| Card | What it names | From this phone |
+|---|---|---|
+| `spawn_on_node`: on another machine | Its name, the full folder, why that one, how it is used, the start of each task | Deny. Allow for this card alone, with `helpers` |
+| `delegate`: on the chat's own machine | The start of each task. No folder | Deny only |
+| Either with a part missing, broken or at odds with another | | Deny only, with `message` |
+
+1. Draw every field of `helperCard(card).start`, the folder whole and never cut. `why` names the chat's own folder when the agent picked another one.
+2. Say what `unsaid` lists. `machine_id`: the card has the machine's name and no id, and two paired machines can share a name. `full_tasks`: a task was cut after 140 characters, and no route has the rest. `preview` is never the task.
+3. On the tap: `answerPermission(ref, "allow", { helpers: { start, accepts: [...start.unsaid] } })`, with the `start` that was drawn. It reads the turn once, and sends only if exactly that card still waits.
+
+- **"Allow in this chat" isn't sent.** The desktop would then start any later helper in that folder without a card, writers too.
+- **Bypass is a second way to allow such a card**, on any machine: the desktop answers the waiting cards itself. So `choose` reads the running turn before a mode in `ASKS_NOTHING`, and picks nothing while one waits. Below `work` it can't find the turn: give `turn`, the running turn's id, or null when none runs. A card that comes up between that read and the switch isn't caught.
+- **What the desktop holds a yes to.** For `spawn_on_node` it plans again and compares the machine's id, the folder and the whole tasks. If one moved, it starts nothing. For `delegate` it plans again and compares nothing: profile, login, folder and copy can be others than when the card came up.
+- **A 200 isn't "started".** The same answer, and the same "allowed" in the chat, come when the folder had moved and nothing started. Only the agent is told. Say "your yes arrived", and look at the chat for the helpers.
+- **The answer can be slow**, for the desktop makes the writers' worktrees over there first. After an `uncertain`: `checkCard`, and never a second yes by itself.
+- **A chat the phone made can't start helpers on other machines.** The desktop refuses it before any card.
+
+## A prompt that starts a flow
+
+`send` with `flow`, typed in [`shared/node/flow.ts`](../shared/node/flow.ts). It reads the chat and `GET flow`, then sends one `POST run`. It needs `admin`, for that second read.
+
+```ts
+desktop.send({ chatId, project, prompt, key, confirmed,
+  flow: { id: "fix", by: "you", run: { model: "opus", mode: "bypassPermissions", effort: "max", trim: "", style: "" } } });
+```
+
+| Field | On the wire | Rule |
+|---|---|---|
+| `id` | `flow` | Up to 12 small letters and digits. Whether it is there and switched on, the desktop says |
+| `by` | `by` | `"you"` only. The desktop refuses a flow without it, and starts one for `"guess"` just the same, so a guess isn't sent |
+| `bold` | `bold: true` | With `design` only, and only where `GET flow` says `pack` |
+| `run.model`, `.mode`, `.effort`, `.trim`, `.style` | `model`, `permission_mode`, `effort`, `ponytail`, `style` | Empty or left out isn't sent and means the chat's own. Any other field is refused |
+| always | `pick_once: true` | The run holds for this prompt. Nothing of it is saved on the chat |
+
+- **The desktop adds no preset.** Without `run` the prompt runs as the chat does. For a flow's preset, read its `run` in `GET flows` and pass it on.
+- **`confirmed: true`** is asked for a `run.mode` in `ASKS_NOTHING`. An empty mode is the chat's own, as with any prompt. **Later steps of a flow run in the chat's own mode**, model and effort, also when the first was stricter.
+- **Not with `profile` or `permissionMode`.** The desktop puts the chat on the profile before it looks at the flow, so a refused flow would leave it there. Use `chooseProfile` first. `permissionMode` without a profile is still refused on an ordinary prompt.
+- **Git level and account can't be given.** The desktop would keep `git_level` on the chat for good, and `agent` moves the chat to another login. The flow follows what the chat has. Branches a flow makes there don't ask the Git level.
+- **Refused before the write**, as `conflict`, since the desktop would answer 200 and start no such flow: a chat whose turns run on another machine, a flow that is open in this chat already, and Bold without the design pack. An unknown effort or trim is `invalid`; the desktop would drop it without a word.
+- **The desktop's own no** comes back in its words as `invalid`: flows off, that flow off, no such flow, another agent than Claude. A busy chat is `conflict`, `held` works as ever. None of them starts anything.
+- **Another open flow is ended by a new one.** Say so before.
+- **`uncertain`: nothing goes out again by itself.** `checkSend` with the same input, `flow` included: a flow's turn is stored with its step's command in front of the words. `looks_started` tells of a turn, not of a flow. A flow needs words, files alone won't do, since such a turn can't be told from another. Then read `GET flow`.
+- **"started" says that the turn began.** If flows were switched off in the moment between the desktop's check and the start, it runs the words as typed, as an ordinary prompt, and answers the same. That one turn still runs in `run.mode`, Bypass included, or in the chat's own mode without one. Say so where the yes is asked, and read `GET flow` after a start. A skill's flow is never recorded there.
+- **A style isn't used** in a chat this phone made on the desktop, and none of `trim` where the ponytail plugin is off. The answer doesn't say so.
+- **In a chat an editor or a terminal began**, the first turn from here also stores a mode where the chat had none: the owner's "New session mode". Later steps run in that.
 
 ## For native: `NodeLink` and `NodePairing`
 
@@ -98,6 +150,8 @@ A prompt's first word picks what the agent does: `approve`, `question`, `long`, 
 
 Faults: `world.lose("reply")`, `lose("request")`, `lose("reply", "pair")`, `world.down.add("lan")`, `world.impostors.add(id)`. At a desktop: `restart`, `newList`, `setLevel`, `setNetwork`, `removeDevice`, `clockOff`, `answerThere`, `sendThere`, `pauseQueue`, `queueThere`, and the switches `experimental`, `newChatMode`, `fallbackMode`, `refusesBypass`, `deaf` (a turn that takes no steering), `queue.diskFull` and `lacks` (routes an older desktop hasn't got, such as `"queue"`). `createDemoWorld({noBytes: true})` is an app that can't fetch pictures. Studio has Experimental on and an archived chat; Laptop has it off, and starts new chats in `/shop` on a profile that asks first. `world.traffic` and `world.dials` show what left the phone. With `manualClock()` nothing takes real time. State lives in memory, so reloading the app starts over.
 
+`desktop.flows = new FlowStarts()` lets a mock desktop start flows: `on`, `off`, `packs` and `finish(chatId)` set the stage, `open` and `runs` show what came of it. Until then `GET flow` and a prompt with a flow answer 501, so that `contract/flows`, which has all of flows, can stand in front.
+
 ## Proposed, on no desktop yet
 
 `createDemoWorld({proposed: ["run_key", "run_wait", "gzip"]})` makes Studio pretend to have the plan's C1, C4, C6 and C8. Their names and shapes were chosen here, in [`proposed.ts`](../shared/node/proposed.ts), and need the desktop side to agree. The client uses one only when `connect()` found it listed. C2, the Chats grant, isn't modelled because it isn't approved.
@@ -105,7 +159,7 @@ Faults: `world.lose("reply")`, `lose("request")`, `lose("reply", "pair")`, `worl
 ## Checks
 
 ```sh
-node --test contract/contract.check.ts contract/controls.check.ts
+node --test contract/contract.check.ts contract/controls.check.ts contract/flow.check.ts contract/helpers.check.ts
 python3 -B contract/backend_check.py [another checkout]
 python3 -B contract/real_answers.py [another checkout] [--write]
 bridge/dashboard/web/node_modules/.bin/tsc -p contract/tsconfig.json
@@ -117,10 +171,11 @@ None of them runs in the pre-push hook or `npm run check` yet.
 
 ## Not covered
 
-- **Real answers** are recorded for the 137 requests in `answers.json`. `projects`, `/node/info` and pairing aren't among them, and no answer crossed a real socket or came from a real agent.
+- **Real answers** are recorded for the 159 requests in `answers.json`. `projects`, `/node/info` and pairing aren't among them, and no answer crossed a real socket or came from a real agent.
 - **TLS, pinning, signing, tunnels, suspension.** The mock has none of them. Compression (C8) is only a name in its list.
 - **Event folding** into rows and cards. `wire.ts` types 16 of the 39 events; the rest arrive as `UnknownEvent`.
 - **No call for** making or changing profiles, and moving a chat that ran to another agent. The desktop has routes for them, at `admin`; the last one only with Experimental on.
 - **A profile for a chat that runs on another machine** is `unavailable`: it needs that machine's profiles, and no call lists them.
 - **Routes:** workspaces, background-command buttons, secret cards, project files, Git and worktrees, terminals, Butler. The mock answers 501 to them.
+- **A flow in the mock** doesn't go on to its next step, and Build and Design never start on a branch of their own. The recorder starts flows with the bridge's own `paths.start_flow`, not through the runner, and no skill's flow.
 - **In the mock:** two cards at once, a turn carried on after a restart, a chat whose turns run on another machine, and waiting between tries over Cloudflare (it does stop after four refusals).

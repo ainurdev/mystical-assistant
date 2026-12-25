@@ -52,7 +52,7 @@ socket.socket.connect = socket.socket.connect_ex = _no_network
 socket.create_connection = socket.getaddrinfo = _no_network
 sys.path.insert(0, root)
 
-from bridge import acp_agents, config, experimental, models, node_peer, node_trust, profiles, queue_manager, relevance, runner, store  # noqa: E402
+from bridge import aifeatures, config, experimental, models, node_peer, node_trust, paths, profiles, queue_manager, relevance, runner, store  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 store.init()
@@ -83,9 +83,17 @@ class Child:
     kill = terminate
 
 
+asked = {}      # what the last run was started with
+
+
 def start(chat_id, prompt, image_paths, project=None, job_id=None, session_id=None, **k):
     if runner.live_job(session_id):
         return None
+    asked.clear()
+    asked.update({n: k.get(n) for n in ("model", "permission_mode", "effort", "ponytail", "style", "flow", "flow_by", "bold")})
+    if k.get("flow"):                       # as runner.start_streaming_job has it, for a Claude turn on this machine
+        prompt = paths.start_flow(session_id, k["flow"], k.get("flow_by") or "you", prompt, k.get("bold") or False)
+    asked["prompt"] = prompt
     job = runner.Job(job_id or os.urandom(16).hex(), chat_id, session_id)
     job.proc = Child()
     job.cwd = os.path.join(base, "shop")
@@ -217,11 +225,7 @@ ask("an operation nobody has", "POST", "queue/nope", {"session_id": cid})
 runner.get_job(job).proc = Child()
 
 # ── models and settings ─────────────────────────────────────────────────────
-ask("the models", "GET", "state", None, "run")
 ask("the profiles", "GET", "profiles", None, "run")
-pick = lambda cat, *names: {"category": cat, "type": "select", "options": [{"value": n.lower().replace(" ", "-"), "name": n} for n in names]}  # noqa: E731
-acp_agents.remember_options("codex", "", [pick("model", "Demo Large", "Demo Small"), pick("thought_level", "Low", "High")], None)
-ask("the other agents", "GET", "acp/agents", None, "run")
 ask("a model picked", "POST", "session/settings", {"session_id": cid, "model": "claude-haiku-5-5", "pick": "model"}, "run")
 ask("a mode picked", "POST", "session/settings", {"session_id": cid, "permission_mode": "plan", "pick": "permission_mode"}, "run")
 ask("an effort picked", "POST", "session/settings", {"session_id": cid, "effort": "high", "pick": "effort"}, "run")
@@ -407,6 +411,123 @@ ask("a prompt with a profile that changed since", "POST", "run", {**plain_, "pro
 settled("the settings after a profile that changed since")
 config.MINIAPP_PERMISSION_MODE = was
 
+# ── a prompt that starts a flow ──────────────────────────────────────────────
+flows = new(title="A flow")
+RUN = {"session_id": flows, "project": "/shop", "prompt": "Totals are off by a cent", "pick_once": True}
+flow_ = lambda name, level="admin", **k: ask(name, "POST", "run", {**RUN, **k}, level)  # noqa: E731
+FIX = {"flow": "fix", "by": "you"}
+flow_("a flow while flows are off", **FIX)
+aifeatures.set_enabled("router", True)
+ask("no flow yet", "GET", f"flow?session={flows}")
+ask("the flow below admin", "GET", f"flow?session={flows}", None, "work")
+flow_("a flow nobody has", flow="paint", by="you")
+flow_("a flow without who picked it", flow="fix")
+flow_("a flow with a command", **{**FIX, "prompt": "/compact"})
+flow_("Bold without Design", **FIX, bold=True)
+flow_("a flow with a model nobody has", **FIX, model="nope")
+flow_("a flow with a mode nobody has", **FIX, permission_mode="nope")
+flow_("a flow with a style that is no name", **FIX, style="x" * 65)
+flow_("a flow that is held", **{**FIX, "prompt": "held subject"})
+
+
+def began(name, **k):
+    """A flow's start, and what its turn was given."""
+    out = flow_(name, **k)
+    log[-1]["got"] = dict(asked)
+    return out["job_id"]
+
+
+ask("", "POST", "session/settings", {"session_id": flows, "permission_mode": "plan", "pick": "permission_mode"}, "run", keep=False)
+PRESET = {"model": "opus", "permission_mode": "bypassPermissions", "effort": "max", "ponytail": "lite", "style": "Concise"}
+turn = began("a flow with its preset", **FIX, **PRESET)
+settled_ = lambda name: ask(name, "POST", "session/settings", {"session_id": flows}, "run")  # noqa: E731
+settled_("the settings after a flow with its preset")
+ask("the flow that is open", "GET", f"flow?session={flows}")
+flow_("a flow in a busy chat", flow="ship", by="you")
+finish(turn, "Done.")
+finish(began("the same flow again", **FIX), "Done.")
+finish(began("a flow with knobs nobody has", flow="ship", by="you", effort="huge", ponytail="huge"), "Done.")
+finish(began("a flow the box guessed", flow="ask", by="guess"), "Done.")
+finish(began("Design, Bold, without the design pack", flow="design", by="you", bold=True), "Done.")
+ask("the turns that began flows", "GET", f"sessions/{flows}?tail=9", None, "work")
+aifeatures.set_enabled("router", None)
+moved = new(title="Runs elsewhere")
+for name, node in (("a chat whose turns run on another machine", "9" * 32), ("a chat that came back", "")):
+    store.set_node(moved, {"id": node, "project": {}, "remote": {"9" * 32: "8" * 32}, "profile": {}})   # as node_run.set_node leaves it
+    ask(name, "GET", f"sessions/{moved}?tail=1", None, "work")
+
+# ── cards that start helpers: bridge/gateway.py _delegate and _spawn_on_node ──
+import threading  # noqa: E402
+import time  # noqa: E402
+
+from bridge import channel, gateway, node_client, node_helpers  # noqa: E402
+
+# The owner's own chat: one a phone made can't send work on to other machines (node_helpers.refusal).
+far = store.create_session(CHAT, "/shop", origin="dashboard", cwd=os.path.join(base, "shop"), permission_mode="default")["id"]
+turn = ask("", "POST", "run", {"session_id": far, "project": "/shop", "prompt": "Check the rules", "pick_once": True}, keep=False)["job_id"]
+ONE, TWIN = "a7" * 16, "b8" * 16
+real_read, there = node_trust.read, {"/other": "/srv/work/other"}
+node_trust.read = lambda: {**real_read(), "remotes": [{"id": n, "name": "Attic", "level": "admin"} for n in (ONE, TWIN)]}
+node_client.online = lambda *a, **k: True
+experimental.enabled, was = lambda: True, experimental.enabled
+
+
+def attic(_node, method, path, body=None, query="", **k):
+    """The one thing the plan asks that machine: where the folder is."""
+    assert (method, path) == ("GET", "/local/projects"), path
+    from urllib.parse import unquote
+    path = there.get(unquote(query.split("dir=", 1)[1]))
+    return {"base": "/srv/work", "home": "/srv", "rel": path[len("/srv/work"):] if path else "/", "projects": ["/other"]}
+
+
+node_client.api = attic
+starts = []     # what would have started; no helper does
+channel.start = lambda chat, plan: starts.append(["here", len(plan)]) or ["x started on Claude, in this folder, read only."]
+node_helpers.start = lambda chat, plan: starts.append([plan["node"], plan["path"], len(plan["tasks"])]) or ["x started on Attic."]
+BRIEF = "Read every rule of the basket and list the ones that round. " * 4
+TASKS = [{"name": "Rules", "brief": BRIEF}, {"name": "Fix", "brief": "Correct the total.", "write": True}]
+
+
+def helpers(name, node=ONE, **k):
+    """One call of the tool, which waits for its card. Returns the card's id and what ends the wait."""
+    starts.clear()
+    s, j, out = store.get_session(far), runner.get_job(turn), []
+    call = (lambda: gateway._spawn_on_node(s, j, {"node": node, "project": "/other", "tasks": TASKS})) if node else (lambda: gateway._delegate(s, j, {"tasks": TASKS}))
+    t = threading.Thread(target=lambda: out.append(call()), daemon=True)
+    t.start()
+    while t.is_alive() and not (j.pending and any(e.get("request_id") == j.pending[0]["request_id"] for e in j.events)):
+        time.sleep(0.01)
+    if name:
+        ask(name, "GET", f"run/{turn}?cursor=99")
+
+    def answer(name_, **body):
+        ask(name_, "POST", f"run/{turn}/respond", {"request_id": j.pending[0]["request_id"], "cursor": 99, **body})
+        t.join(5)
+        log[-1]["got"] = {"starts": list(starts), "agent": out[0]["content"][0]["text"]}
+    return answer
+
+
+helpers("a card for helpers on another machine")("helpers on another machine denied", behavior="deny")
+helpers("the same card, for another machine of that name", TWIN)("helpers on another machine allowed", behavior="allow")
+answer_ = helpers(None)
+there["/other"] = "/srv/work/moved"
+answer_("allowed, but the folder moved", behavior="allow")
+there["/other"] = "/srv/work/other"
+helpers("a card for helpers here", None)("helpers here allowed", behavior="allow")
+helpers(None)("helpers on another machine allowed for the chat", behavior="allow", answers=[{"header": "scope", "labels": ["chat"]}])
+starts.clear()
+gateway._spawn_on_node(store.get_session(far), runner.get_job(turn), {"node": ONE, "project": "/other", "tasks": [{"brief": "Rewrite it all.", "write": True}]})
+log[-1]["got"]["a later call"] = {"card": bool(runner.get_job(turn).pending), "starts": list(starts)}
+starts.clear()
+store.set_session_field(far, "chat_config", "{}")
+helpers("such a card again")
+ask("Bypass picked while helpers wait", "POST", "session/settings", {"session_id": far, "permission_mode": "bypassPermissions", "pick": "permission_mode"})
+j_ = runner.get_job(turn)
+j_.control_answered(next(k for k, v in j_._controls.items() if v[1] == "bypassPermissions"), True)
+time.sleep(1.2)
+log[-1]["got"] = {"waits": bool(j_.pending), "starts": list(starts)}
+node_trust.read, experimental.enabled = real_read, was
+
 # ── fixed ids, times and folders ────────────────────────────────────────────
 ids: dict = {PHONE: PHONE}
 TIMES = {"at", "now", "created", "updated", "started", "asked", "last_activity", "said_at", "ended"}
@@ -423,6 +544,7 @@ def plain(x, key=""):
         x = x.replace(quote(base, safe=""), quote("/home/you/work", safe="")).replace(base, "/home/you/work").replace(tmp.name, "/home/you")
         x = re.sub(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", lambda m: ids.setdefault(m[0], f"{len(ids):032x}"), x)
         x = re.sub(r"\bp_[0-9a-f]{8}\b", lambda m: ids.setdefault(m[0], f"p_{len(ids):08x}"), x)
+        x = re.sub(r"\bgw-[0-9a-f]{12}\b", lambda m: ids.setdefault(m[0], f"gw-{len(ids):012x}"), x)
         return re.sub(r"\bq[0-9a-f]{10}\b", lambda m: ids.setdefault(m[0], f"q{len(ids):010x}"), x)
     return x
 

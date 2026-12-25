@@ -12,8 +12,11 @@
  */
 import { refuseFiles, toDataUrl, type Attachment } from "./attach.ts";
 import { createControls, profileNeedsWord, type ControlProblem, type Profile, type SessionControls } from "./controls.ts";
+import { flowFields, flowStopped, isOpenFlow, refuseFlow, type FlowStart, type OpenFlow } from "./flow.ts";
+import { PAST_ALL, refuseHelperAllow, startsHelpers, type HelperYes } from "./helpers.ts";
 import { linkCode, type DialAddress, type NodeLink, type NodePairing, type PairedNode, type Method } from "./link.ts";
 import { MAX_WAIT_S, readProposed, type Feature, type ProposedInfo, type ProposedKeyLookup, type ProposedRunMark } from "./proposed.ts";
+import { sameCard } from "./recover.ts";
 import { rights, type Rights } from "./rights.ts";
 import type { Answered, AllowScope, Card, Chat, ChatPage, Chats, ErrorBody, NodeInfo, Projects, QuestionAnswer, RefusalWhy, Run, RunAnswer, Running } from "./wire.ts";
 
@@ -34,7 +37,7 @@ export type Problem =
   | { kind: "access"; message: string }
   /** Gone, never there, or not ours to see: the desktop doesn't say which. */
   | { kind: "not_found"; message: string }
-  /** 409. Busy, not running, or no such card now. It says nothing about who or what came first. */
+  /** 409. Busy, not running, or no such card now. It says nothing about who or what came first. Also a flow that wouldn't start as asked: then nothing was sent. */
   | { kind: "conflict"; message: string }
   /** The request itself is wrong, too large, or was stopped here before it was sent. */
   | { kind: "invalid"; message: string }
@@ -85,7 +88,15 @@ export interface SendInput {
   profile?: Pick<Profile, "id" | "mode">;
   /** With `profile`: the mode picked for the chat, over the profile's own. Without one, use controls.choose. */
   permissionMode?: string;
-  /** The person said yes to commands running without a card, for the mode or the profile here. */
+  /**
+   * This prompt starts a flow. Needs admin: the desktop is read twice before the one write, and
+   * any problem of those reads comes back with nothing sent. Not with `profile` or `permissionMode`,
+   * which would stay on the chat when the flow is refused: use controls.chooseProfile before, and
+   * `flow.run` for this prompt's own mode. "started" says that the turn began. See flow.ts for what
+   * it can't say. After "uncertain" nothing goes out again: checkSend, and the desktop's `GET flow`.
+   */
+  flow?: FlowStart;
+  /** The person said yes to commands running without a card, for the mode, the profile or the flow's run here. */
   confirmed?: boolean;
   /** After "held": the person said it belongs here. */
   force?: boolean;
@@ -123,8 +134,13 @@ export interface DesktopClient {
   send(input: SendInput): Promise<SendResult>;
   /** `waitS` is used only when the desktop offers C6. */
   run(jobId: string, cursor?: number, opts?: { waitS?: number; list?: string }): Promise<Result<Run & ProposedRunMark>>;
-  /** One tap, one call. `say` goes with a deny, `scope` with an allow the card offers it for. */
-  answerPermission(ref: CardRef, choice: "allow" | "deny", more?: { say?: string; scope?: AllowScope; files?: Attachment[] }): Promise<Result<Answered>>;
+  /**
+   * One tap, one call. `say` goes with a deny, `scope` with an allow the card offers it for.
+   * An Allow on a card that starts helpers (helperCard) needs `helpers`, goes for that card alone,
+   * and reads the turn first: nothing leaves unless exactly that card still waits. An answer
+   * then says that the yes arrived, not that anything started: see contract/README.md.
+   */
+  answerPermission(ref: CardRef, choice: "allow" | "deny", more?: { say?: string; scope?: AllowScope; files?: Attachment[]; helpers?: HelperYes }): Promise<Result<Answered>>;
   /**
    * One answer for each question, in order. Files, here and with a deny: `noted` false means
    * nobody knows that the agent got them, so send them again with a message. Not with an
@@ -207,6 +223,9 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       }
     } } : {}),
   });
+  const readChat = (chatId: string, at: { cursor?: number; tail?: number; before?: number } = {}): Promise<Result<ChatPage>> =>
+    api("GET", `sessions/${chatId}${query({ cursor: at.cursor, tail: at.tail, before: at.before })}`,
+      (b) => isObject(b.session) && Array.isArray(b.turns) && Array.isArray(b.events) && typeof b.next_cursor === "number");
   const isRun = (b: Record<string, unknown>) => typeof b.status === "string" && Array.isArray(b.pending) && Array.isArray(b.events) && typeof b.next_cursor === "number";
   const query = (q: Record<string, string | number | undefined>) => {
     const parts = Object.entries(q).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`);
@@ -228,10 +247,8 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
     },
     projects: () => api("GET", "projects", (b) => Array.isArray(b.projects)),
     chats: (project) => api("GET", `sessions${query({ project })}`, (b) => Array.isArray(b.sessions)),
-    async chat(chatId, at = {}) {
-      if (!isId(chatId)) return bad("not a chat id");
-      return api("GET", `sessions/${chatId}${query({ cursor: at.cursor, tail: at.tail, before: at.before })}`,
-        (b) => isObject(b.session) && Array.isArray(b.turns) && Array.isArray(b.events) && typeof b.next_cursor === "number");
+    async chat(chatId, at) {
+      return isId(chatId) ? readChat(chatId, at) : bad("not a chat id");
     },
     running: () => api("GET", "running", (b) => Array.isArray(b.jobs) && isObject(b.status)),
     async createChat({ project, title }) {
@@ -244,17 +261,26 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       if (!input.prompt.trim() && !images.length) return bad("empty prompt");
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(input.key)) return bad("a draft needs a key of 8 to 64 letters, digits, - or _");
       const mode = input.permissionMode ?? (input.profile?.mode || undefined);
-      const off = input.profile ? (isId(input.profile.id) ? profileNeedsWord({ mode: mode ?? "" }, input.confirmed) : "not a profile")
+      const flow = input.flow;
+      const off = flow ? (input.profile || mode !== undefined ? "a flow goes without a profile or permissionMode: its own mode goes in flow.run" : refuseFlow(flow, input.prompt, input.confirmed))
+        : input.profile ? (isId(input.profile.id) ? profileNeedsWord({ mode: mode ?? "" }, input.confirmed) : "not a profile")
         : mode !== undefined ? "a mode goes along with a profile only: pick it with choose" : null;
       if (off) return bad(off);
       const keyed = features.has("run_key");
       const body = { session_id: input.chatId, project: input.project, prompt: input.prompt,
         // Without pick_once the desktop takes a prompt that names no model, mode or effort for a person who wants none:
         // it clears those set by hand, and the next prompt runs in the profile's mode (server.py _run, save_pick).
-        ...(input.profile ? { profile_id: input.profile.id, ...(mode ? { permission_mode: mode } : {}) } : { pick_once: true }),
+        ...(input.profile ? { profile_id: input.profile.id, ...(mode ? { permission_mode: mode } : {}) } : flow ? flowFields(flow) : { pick_once: true }),
         ...(input.force ? { force: true } : {}), ...(keyed ? { key: input.key } : {}) };
       const why = refuseFiles(images, body);
       if (why) return bad(why);
+      if (flow) {
+        const [page, open] = await Promise.all([readChat(input.chatId, { tail: 1 }), api<OpenFlow>("GET", `flow?session=${input.chatId}`, isOpenFlow)]);
+        if (!page.ok) return page;
+        if (!open.ok) return open;
+        const stop = flowStopped(flow, page.value.session.node, open.value);
+        if (stop) return { ok: false, problem: { kind: "conflict", message: stop } };
+      }
       const got = await api<RunAnswer>("POST", "run", (b) => b.suggest_new === true || (typeof b.job_id === "string" && typeof b.session_id === "string"),
         { ...body, ...(images.length ? { images } : {}) });
       // These never got as far as the profile: nothing was sent, or the desktop turned this phone away first.
@@ -271,12 +297,20 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       const wait = features.has("run_wait") && opts.waitS ? { wait: Math.min(opts.waitS, MAX_WAIT_S), list: opts.list } : {};
       return api("GET", `run/${jobId}${query({ cursor, ...wait })}`, isRun);
     },
-    async answerPermission({ jobId, card }, choice, more = {}) {
+    async answerPermission({ chatId, jobId, card }, choice, more = {}) {
       if (!isId(jobId)) return bad("not a turn id");
       // The desktop reads anything but "deny" as an allow, whatever the card. So the exact word, and only here.
       if (card.kind !== "permission") return bad("this card isn't one to allow or deny");
       if (choice !== "allow" && choice !== "deny") return bad("allow or deny");
       if (more.scope && (choice !== "allow" || !card.scopes?.includes(more.scope))) return bad("this card doesn't offer that");
+      if (choice === "allow" && (more.helpers || startsHelpers(card))) {
+        const stop = refuseHelperAllow(card, more.helpers, more.scope);
+        if (stop) return bad(stop);
+        const now = await api<Run>("GET", `run/${jobId}${query({ cursor: PAST_ALL })}`, isRun);
+        if (!now.ok) return now;
+        const same = now.value.pending.filter((c) => c.request_id === card.request_id);
+        if (now.value.exited || same.length !== 1 || !sameCard({ chatId, jobId, card: same[0]! }, { chatId, jobId, card })) return bad("this card changed or went away: look again");
+      }
       const images = (more.files ?? []).map(toDataUrl);
       const why = images.length && choice === "allow" ? "files go with a deny or a question's answer, not with an allow" : refuseFiles(images, { say: more.say });
       if (why) return bad(why);
