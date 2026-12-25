@@ -63,7 +63,7 @@ export const SCRIPTS: Record<string, { about: string; steps: () => Step[] }> = {
     steps: () => [command(1, "npm run publish-page", "Bash(npm run publish-page)"), ...finish("Finished what you allowed.")],
   },
   spawn: {
-    about: "A card to start helpers on another machine, in another project",
+    about: "A card to start helpers on another machine, in another project. The phone can only deny it",
     steps: () => [helpers({ machine: "Attic", folder: "/srv/work/other" }), ...finish("Done with the helpers.")],
   },
   delegate: {

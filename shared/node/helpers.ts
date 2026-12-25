@@ -1,18 +1,20 @@
 /**
- * A card that asks to start helpers: what it says, and whether this phone can allow it.
+ * A card that asks to start helpers: what it says, and why this phone can only deny it.
  *
  * Two of Mystical's own tools ask with one (bridge/gateway.py, 89bc66d1). `spawn_on_node` starts
  * helpers on another machine and sends `target`: that machine's name, the full folder and the
- * tasks. After the yes the desktop works it all out again and starts nothing when the machine, the
- * folder or a task's words moved. `delegate` starts them on the chat's own machine and sends only
- * lines of text: no folder, and after the yes nothing is compared with the card. So a phone can't
- * say where that work would happen, and has no Allow for it.
+ * tasks. `delegate` starts them on the chat's own machine and sends only lines of text.
  *
- * Neither card has all of what would start. Tasks are cut after 140 characters, and a machine goes
- * by its name, which two can share. `unsaid` lists that, and an Allow has to repeat it: no
- * button made for any other card can give one. A Deny needs none of this.
+ * Neither can be checked here. Two paired machines can have one name, and nothing on the card tells
+ * them apart: the id isn't there, and no route a phone may read ties a card to one. Nor does any
+ * give a whole task: each is cut after 140 characters, so one of just 140 looks like the start of a
+ * longer one. A delegate card doesn't even name its folder, and the desktop compares nothing with it
+ * after the yes. Telling the person what is missing doesn't tell them what they would allow. So no
+ * Allow for such a card leaves the phone, whoever asks for it. A Deny does.
+ *
+ * What would change that is a card with the machine's id and the tasks whole, held to on the yes.
  */
-import type { AllowScope, Card } from "./wire.ts";
+import type { Card } from "./wire.ts";
 
 /** `target` of a spawn_on_node card, as the desktop sends it. */
 export interface HelperTarget {
@@ -42,7 +44,7 @@ export interface HelperTask {
 }
 /** machine_id: two machines can have this name. full_tasks: a task may go on after its preview. */
 export type HelperGap = "machine_id" | "full_tasks";
-/** What an Allow would start, in full as far as the card goes. Draw every field. */
+/** What would start, as far as the card goes: to read before a Deny. Draw every field. */
 export interface HelperStart {
   requestId: string;
   machine: string;
@@ -55,18 +57,14 @@ export interface HelperStart {
   unsaid: readonly HelperGap[];
 }
 /**
- * local: `delegate`. The card doesn't name the folder, and the desktop compares nothing with it.
+ * unverified: the card is whole, but doesn't say which machine of that name, or not all of a task.
+ * local: `delegate`. It doesn't name the folder, and the desktop compares nothing with it.
  * missing: the machine or the folder isn't there. malformed: a field isn't what it should be.
  * disagrees: two parts of the card say different things. unknown: no card this app knows.
  */
-export type HelperBar = "local" | "missing" | "malformed" | "disagrees" | "unknown";
-export type HelperCard =
-  /** `offers`: what the desktop would also take. This app sends none of it. */
-  | { can: "allow_once"; start: HelperStart; offers: readonly AllowScope[] }
-  /** Only a Deny. `tasks` is empty when they can't be read either. */
-  | { can: "deny"; bar: HelperBar; message: string; tasks: readonly HelperTask[] };
-/** `start` as it was on the screen, and `unsaid` of it once more, as the person was told. */
-export interface HelperYes { start: HelperStart; accepts: readonly HelperGap[] }
+export type HelperBar = "unverified" | "local" | "missing" | "malformed" | "disagrees" | "unknown";
+/** `message`: why there is no Allow, and where to answer. `start`: only with "unverified". `tasks` is empty when they can't be read. */
+export interface HelperCard { can: "deny"; bar: HelperBar; message: string; tasks: readonly HelperTask[]; start: HelperStart | null }
 
 /** A cursor past any list of events: the read then brings only what waits now. */
 export const PAST_ALL = 1_000_000_000;
@@ -99,7 +97,7 @@ function tasksOf(text: string, writer: string): HelperTask[] | null {
 /** What a card that starts helpers says, or null for any other card. It asks and sends nothing. */
 export function helperCard(card: Card): HelperCard | null {
   if (!startsHelpers(card)) return null;
-  const deny = (bar: HelperBar, message: string, tasks: readonly HelperTask[] = []): HelperCard => ({ can: "deny", bar, message, tasks });
+  const deny = (bar: HelperBar, message: string, tasks: readonly HelperTask[] = []): HelperCard => ({ can: "deny", bar, message, tasks, start: null });
   const target = (card as { target?: unknown }).target, said = SUMMARY.exec(str(card.summary)), detail = str(card.detail);
   if (card.tool_name === HERE && target == null) {
     return deny("local", "this card doesn't say in which folder the helpers would work, and the desktop doesn't hold what it starts to the card: allow it there",
@@ -126,19 +124,7 @@ export function helperCard(card: Card): HelperCard | null {
     || ("machine" in input && input.machine !== machine) || ("folder" in input && input.folder !== folder)) {
     return deny("disagrees", "this card says two different things about what would start: answer it on the desktop", tasks);
   }
-  return { can: "allow_once", offers, start: { requestId: card.request_id, machine, folder, how, label, why, use, tasks,
-    unsaid: tasks.some((x) => x.cut) ? ["machine_id", "full_tasks"] : ["machine_id"] } };
-}
-
-/** Why this Allow can't go, or null. `card`: as the desktop lists it now. */
-export function refuseHelperAllow(card: Card, yes: HelperYes | undefined, scope: AllowScope | undefined): string | null {
-  const now = helperCard(card);
-  if (!now) return yes ? "this card doesn't start helpers" : null;
-  if (now.can === "deny") return now.message;
-  // It would hold for every later helper in that folder, whatever its task, on a machine told by its name alone.
-  if (scope) return "helpers on another machine are allowed one card at a time from here";
-  if (!yes) return "this starts helpers on another machine: show the machine, the folder and the tasks, and ask for that";
-  if (JSON.stringify(yes.start) !== JSON.stringify(now.start)) return "what would start isn't what was shown: look at the card again";
-  const { unsaid } = now.start;
-  return Array.isArray(yes.accepts) && yes.accepts.length === unsaid.length && unsaid.every((g) => yes.accepts.includes(g)) ? null : "say first what the card leaves out";
+  const cut = tasks.some((x) => x.cut);
+  return { can: "deny", bar: "unverified", tasks, start: { requestId: card.request_id, machine, folder, how, label, why, use, tasks, unsaid: cut ? ["machine_id", "full_tasks"] : ["machine_id"] },
+    message: `this card gives a machine's name and not which machine that is${cut ? ", and may not show all of a task" : ""}, so it can't be allowed from here. The desktop's card says no more: look in its Settings ▸ Nodes that only one machine is called that${cut ? ", ask the agent for the whole tasks" : ""}, and answer it there` };
 }

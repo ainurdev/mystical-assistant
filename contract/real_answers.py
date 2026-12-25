@@ -488,11 +488,11 @@ BRIEF = "Read every rule of the basket and list the ones that round. " * 4
 TASKS = [{"name": "Rules", "brief": BRIEF}, {"name": "Fix", "brief": "Correct the total.", "write": True}]
 
 
-def helpers(name, node=ONE, **k):
+def helpers(name, node=ONE, tasks=TASKS):
     """One call of the tool, which waits for its card. Returns the card's id and what ends the wait."""
     starts.clear()
     s, j, out = store.get_session(far), runner.get_job(turn), []
-    call = (lambda: gateway._spawn_on_node(s, j, {"node": node, "project": "/other", "tasks": TASKS})) if node else (lambda: gateway._delegate(s, j, {"tasks": TASKS}))
+    call = (lambda: gateway._spawn_on_node(s, j, {"node": node, "project": "/other", "tasks": tasks})) if node else (lambda: gateway._delegate(s, j, {"tasks": tasks}))
     t = threading.Thread(target=lambda: out.append(call()), daemon=True)
     t.start()
     while t.is_alive() and not (j.pending and any(e.get("request_id") == j.pending[0]["request_id"] for e in j.events)):
@@ -526,6 +526,8 @@ j_ = runner.get_job(turn)
 j_.control_answered(next(k for k, v in j_._controls.items() if v[1] == "bypassPermissions"), True)
 time.sleep(1.2)
 log[-1]["got"] = {"waits": bool(j_.pending), "starts": list(starts)}
+# 139 characters are all there, the new line as a space. 140 and 141 come out the same.
+helpers("tasks about as long as a card shows", tasks=[{"name": f"T{n}", "brief": "One.\n" + "a" * (n - 5)} for n in (139, 140, 141)])("those denied", behavior="deny")
 node_trust.read, experimental.enabled = real_read, was
 
 # ── fixed ids, times and folders ────────────────────────────────────────────
