@@ -105,9 +105,9 @@ A phone app can't promise that a password stays private. This is who gets what:
 | This app keeps it | until sent, or the page or this way of typing is left | until Enter, a key of the row, 40 letters, or as in Protected | until Send, or the field, page, app or connection is left |
 | Leaves | with Send or Enter | with each letter | with Send, to what was shown |
 
-- **The app** logs none of it, stores none of it, announces none of it, asks for no suggestions and no autofill, and never reads the clipboard. It can't wipe a text from memory: it only lets go of it.
+- **The app** logs none of it, stores none of it, announces none of it, asks for no suggestions and no autofill, and never reads or writes the clipboard: a paste is the phone's own, into the field like typing. It can't wipe a text from memory: it only lets go of it.
 - **The phone** may show the last letter for a moment, and read letters or dots out. That is the person's setting, and the app leaves it alone.
-- **The keyboard** gets every letter. It is told not to suggest or learn, and may not listen. A paste stays on the clipboard.
+- **The keyboard** gets every letter. It is told not to suggest or learn, and may not listen. What a person pasted stays on the clipboard as they copied it, until they copy something else or the phone drops it. The app says so under the field, and doesn't clear it.
 - **The program at the desktop** decides whether it shows what it gets. What it shows is kept there (256 KB) and is seen by every window of that terminal. At a shell's own prompt a password is shown, run, and may go into its history.
 
 So Keys says this before its first letter. Protected names the program, folder and desktop it goes to, says when that is a shell at its prompt, and reads it again after Send. If the program, the folder or the connection isn't as shown, or another window came, nothing leaves. What stays open: the program can change in the moment between that and the letters' arrival, and behind `ssh` or `tmux` only that name is seen.

@@ -2,7 +2,7 @@
    Terminals, dev servers, computer use, load and the app's own check over the app's one guarded link, put together as
    App.tsx does: what each may ask, and that what it held goes with this phone's way in, whoever heard of it. */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { addComputers } from "../../../contract/computerStatus/mock.ts";
 import { addLoads } from "../../../contract/desktopLoad/mock.ts";
@@ -166,4 +166,15 @@ test("the terminal's own window is made again under the cover before a protected
   assert.match(of("TerminalPage.tsx"), /<Modal visible hardwareAccelerated=\{cover === "yes"\}/);
   assert.match(of("Keys.tsx"), /if \(m === "protected"\) onProtected\(\); setMode\(m\)/);
   assert.match(of("Protected.tsx"), /editable=\{live && !!seen && !busy && cover !== "wait"\}/);
+});
+
+test("a terminal has no way to the clipboard, and what is typed as protected is let go of with every send, whatever became of it", () => {
+  for (const at of ["../terminals/", "../../../shared/terminals/"]) {
+    const dir = new URL(at, import.meta.url);
+    for (const f of readdirSync(dir)) {
+      const code = readFileSync(new URL(f, dir), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$|`[^`]*`/gm, "");
+      assert.doesNotMatch(code, /clipboard|AsyncStorage|setItem|console\.\w+\(/i, f);
+    }
+  }
+  assert.match(readFileSync(new URL("../terminals/Protected.tsx", import.meta.url), "utf8"), /a paste stays on the clipboard/);
 });
