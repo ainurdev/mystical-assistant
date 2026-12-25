@@ -15,6 +15,7 @@ import { addNextSteps } from "../nextSteps/mock.ts";
 import { addProfiles } from "../profiles/mock.ts";
 import { addProjects, demoProjects } from "../projects/mock.ts";
 import { createFabric, type Node } from "../screenRecovery/fabric.ts";
+import type { PhoneControls } from "../../mobile/src/controls/phone.ts";
 
 type Props = Record<string, unknown>;
 type Broken = (name: string, props: Props) => boolean;
@@ -93,6 +94,9 @@ export function createAppHarness(world: MockWorld, o: { dev?: boolean; file?: { 
   let stored: Promise<void> = Promise.resolve();
   const storage = { getItem: async (k: string) => { await stored; return kept.get(k) ?? null; }, setItem: async (k: string, v: string) => { kept.set(k, v); }, removeItem: async (k: string) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
   const picker = o.file ? { files: async () => [{ ...o.file!, read: async () => "aGk=" }] } : {};
+  // The app's own controls, listened in on: a hold can begin by itself, and no button starts one while the picker is open.
+  const own: { controls: PhoneControls | null } = { controls: null }, phone = x.use<{ createPhoneControls: (o: object) => PhoneControls }>("../../mobile/src/controls/phone.ts"), make = phone.createPhoneControls;
+  phone.createPhoneControls = (o) => (own.controls = make(o));
   const Root = x.use<{ createApp(p: object): unknown }>("../../mobile/src/shell/App.tsx").createApp({ node: { link: world.link, pairing: world.pairing }, storage, picker });
 
   const can = (n: Node) => typeof n.props["onPress"] === "function" && !n.props["disabled"];
@@ -105,7 +109,7 @@ export function createAppHarness(world: MockWorld, o: { dev?: boolean; file?: { 
   };
   const body = (r: { body?: unknown }) => (r.body ?? {}) as object;
   return {
-    ...x, is, ears, asked, said, did, kept, world, until,
+    ...x, is, controls: own.controls!, ears, asked, said, did, kept, world, until,
     draw: () => x.show(h(Root)),
     /** What this phone stored can't be read until the answer is called. */
     hold(): () => void { let go = () => {}; stored = new Promise((ok) => { go = ok; }); return go; },

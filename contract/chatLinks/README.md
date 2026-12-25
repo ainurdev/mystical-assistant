@@ -45,7 +45,7 @@ Read in React Native 0.88.2's source, not seen on a device:
 | The link's own page can't be drawn | | It is let go. The same line, and the app stays |
 | The app goes to the background | | Page and line go. Press the link again |
 
-**Something is open.** A sheet, a page, a chat's own sheet (options, queue, attach, a picture, a found message, a whole command) or a question holds links back. The link is refused, not kept: nothing closes, nothing is stacked, and no page comes later by itself. The line "A link came while something was open here, so it wasn't opened. Finish or close that, then press the link again." is read out at once and stands at the top, under a page of its own window until that closes. It is no `Modal`.
+**Something is open.** A sheet, a page, a chat's own sheet (options, queue, attach, a picture, a found message, a whole command) or a question holds links back. So does the stand-in of anything that couldn't be drawn, down to one entry of a chat or the card that waits: it has a Try again, and somebody is finding the way on. The link is refused, not kept: nothing closes, nothing is stacked, and no page comes later by itself. The line "A link came while something was open here, so it wasn't opened. Finish or close that, then press the link again." is read out at once and stands at the top, under a page of its own window until that closes. It is no `Modal`.
 
 This is so on both systems, because of iPhone: `RCTModalHostViewComponentView` marks a modal as shown before UIKit agrees. One that UIKit refuses, since another is up or still slides away, would be there and never seen. So links are also refused for 0.7 seconds after the last hold ends, and the link's page gives way if something opens by itself.
 

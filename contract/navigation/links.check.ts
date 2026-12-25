@@ -155,3 +155,35 @@ test("the link's own page fails, over and over: the app stays, the link goes, an
   assert.equal(x.sees(QUESTION), false, "left, it is gone");
   assert.equal(x.writes().length, 0);
 });
+
+for (const [part, title, breaks] of [
+  ["an entry", "This part couldn't be shown", (_: string, p: Record<string, unknown>) => p["children"] === "Sort the reading list by author"],
+  ["a card that waits", "A card that needs you couldn't be shown", (_: string, p: Record<string, unknown>) => p["accessibilityLabel"] === "Allow once"],
+] as const) test(`${part} that failed has its own Try again, so it keeps a link out, and none comes after it`, async (t) => {
+  const x = await setup(t), chat = async () => { await x.tap(/^Tidy the reading list/); await x.until(() => x.has(/Change how it runs/), "the chat"); };
+  const leave = async () => { await x.tap(/^Back to the sidebar/); await x.until(() => !x.field("composer"), "the sidebar"); };
+  await x.ready(); await chat();
+  await x.type("composer", "approve"); await x.tap(/^Send to/); await x.until(() => x.has("Allow once"), "the card");
+  await x.type("composer", "my words"); await leave();
+  const writes = x.writes().length;
+  x.is.broken = breaks; await chat(); await x.until(() => x.sees(title), "its stand-in"); await wait(SETTLE_MS + 50);
+  const out = async (what: string) => { await x.hear(TWIN); x.refused(say.REFUSED.held, what); assert.equal(x.sees(say.found("Studio")) || x.sees(say.found("Laptop")), false); await x.tap(/^Dismiss this note/); };
+  await out("failed");
+  await x.type("composer", "my words, and more");
+  await x.tap("Try again", 2); assert.ok(x.sees(`${title}, again`)); await out("failed again");
+  x.is.broken = null; await x.tap("Try again"); await x.until(() => !x.sees(`${title}, again`) && x.has("Allow once"), "drawn");
+  await wait(SETTLE_MS + 50); assert.equal(x.sees(QUESTION), false, "nothing comes later");
+  await x.hear(TWIN); assert.ok(x.sees(QUESTION), "a new press");
+  if (part !== "an entry") {
+    // It fails under a link's page that was there first: the page gives way and stays away.
+    x.is.broken = breaks; await x.draw(); await x.until(() => x.sees(`${title}, again`), "failed under the page");
+    x.refused(say.REFUSED.held, "it gives way"); await x.tap(/^Dismiss this note/);
+    x.is.broken = null; await x.tap("Try again"); await x.until(() => x.has("Allow once"), "drawn"); await calm();
+    assert.equal(x.sees(QUESTION), false, "and doesn't come back");
+  } else { await x.tap("Don't open"); await calm(); }
+  assert.equal(x.field("composer")!.props["value"], "my words, and more");
+  assert.ok(x.has("Allow once")); assert.equal(x.writes().length, writes, "nothing was sent or answered");
+  // One that stays broken holds only while its chat is on screen.
+  await leave(); x.is.broken = breaks; await chat(); await x.until(() => x.sees(title), "failed"); await leave(); await calm();
+  await x.hear(TWIN); assert.ok(x.sees(QUESTION), "a chat that was left keeps nothing out");
+});

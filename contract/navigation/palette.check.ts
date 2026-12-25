@@ -79,6 +79,12 @@ const CHANGES: [string, (x: X) => Promise<void>][] = [
   ["the model, in the list only", async (x) => { x.row().model = "opus"; await x.refresh(); }],
   ["the login", async (x) => { x.row().profile_id = "p_second"; await x.refresh(); }],
   ["the agent", async (x) => { x.row().profile_id = "p_codex"; await x.refresh(); }],
+  ["a hold began, for a change that may have arrived,", async (x) => { x.controls.moved({ nodeId: S, chatId: C }); assert.ok(x.controls.blocked(S, C)); }],
+  ["a hold began, while its agent is being changed,", async (x) => {
+    const never = x.controls.holding({ nodeId: S, move: () => new Promise(() => {}) } as never);
+    void never.move({ chat: { id: C }, to: null, mode: { then: { id: null } } } as never, "whole", {} as never);
+    await x.until(() => !!x.controls.blocked(S, C), "the hold");
+  }],
   ["the sheet, closed", async (x) => { await x.tap("Close"); }],
   ["the sheet, closed and open again", async (x) => { await x.tap("Close"); await x.model("hand"); }],
   ["the chat, another desktop's twin", async (x) => { await x.tap("Close"); await x.tap(/^Back to the sidebar/); await x.chat("Try the new checkout"); }],
