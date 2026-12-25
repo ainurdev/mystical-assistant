@@ -102,6 +102,18 @@ function Work({ row, open, onOpen, pictures = [] }: { pictures?: readonly Pictur
   );
 }
 
+/** In the open and never behind the Work row. The edge has the colour, as on a turn's end: the words are read in every theme. */
+function Warning({ title, text }: { title: string; text: string }) {
+  const { c, theme } = useLook();
+  return (
+    <View testID="turn-warning" accessible accessibilityLabel={`Warning. ${title}. ${text}`}
+      style={{ marginTop: 14, gap: 4, paddingLeft: 12, paddingRight: 10, paddingVertical: 9, borderWidth: 1, borderLeftWidth: 3, borderColor: c.line, borderLeftColor: c.warn, borderRadius: theme.radius.s, backgroundColor: c.panel2 }}>
+      <Txt selectable size={14} w="700" lead={1.35} color={c.txb}>{title}</Txt>
+      <Txt selectable size={13.5} lead={1.45} color={c.txm}>{text}</Txt>
+    </View>
+  );
+}
+
 interface RowProps extends Omit<EventRowViewProps, "row"> { row: Row; activity?: Activity; /** For an "end" row only. */ context?: EndingContext; /** What stands under it: pictureRows.ts. */ pictures?: readonly Picture[] }
 
 export const RowView = memo(function RowView(p: RowProps) {
@@ -119,6 +131,7 @@ function Body({ row, open, onOpen, slots, onOpenChat, detail, under, activity, c
     case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} answer={row.answer} /><AskAside text={row.text} said={row.said} /></View>;
     case "end": return context ? <TurnEnd ending={row.ending} context={context} /> : null;
     case "event": return isActivity(row.row) ? <ActivityCard row={row.row} open={open} onOpen={onOpen} activity={activity} /> : <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} detail={detail} under={under} />;
+    case "warning": return <Warning title={row.title} text={row.text} />;
     case "work": return <Work row={row} open={open} onOpen={onOpen} pictures={pictures} />;
     case "note": {
       const color = { plain: c.txm, ok: c.ok, bad: c.err, ask: c.ask }[row.tone];

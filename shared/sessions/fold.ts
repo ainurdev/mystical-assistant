@@ -15,6 +15,7 @@ import { answersIn } from "../fileReferences/answered.ts";
 import { isKnown, type KnownEvent, type QuestionAnswer, type RunEvent, type Turn } from "../node/index.ts";
 import { placeViews, stripViews } from "../views/index.ts";
 import { endedWell, type TurnEnding } from "../turnOutcomes/index.ts";
+import { HOOKS_TEXT, HOOKS_TITLE, isHooksWarning } from "./hooks.ts";
 
 export interface Step {
   key: string;
@@ -40,6 +41,8 @@ export type Row =
    *  `sound`: the turn's own row says that it ended well, and nothing against it. Neither is ever on a result's words. */
   | { k: "text"; key: string; turn: string; text: string; answer?: true; sound?: true; /** An answer beyond doubt, and where it is stored: shared/chatAside. The session adds it. */ said?: Said }
   | { k: "note"; key: string; turn: string; tone: NoteTone; text: string }
+  /** The desktop's own warning about this turn, in this app's words: hooks.ts. */
+  | { k: "warning"; key: string; turn: string; title: string; text: string }
   /** Plans, checks, reports and the rest: shared/eventRows. */
   | { k: "event"; key: string; turn: string; row: EventRow }
   /** Why it ended, where there is something to say: shared/turnOutcomes. Always the last row of its turn. */
@@ -142,6 +145,11 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
         return;
       }
       case "log":
+        if (isHooksWarning(e, turn.runtime)) {
+          // Once for a turn, also where a restart of the desktop put it in the list again.
+          if (!rows.some((r) => r.k === "warning")) rows.push({ k: "warning", key, turn: turn.id, title: HOOKS_TITLE, text: HOOKS_TEXT });
+          return;
+        }
         work(key).steps.push({ key, name: e.label || (e.src === "hook" ? "Hook" : "Output"), text: e.text, state: e.error ? "failed" : "done" });
         return;
       case "retry":
