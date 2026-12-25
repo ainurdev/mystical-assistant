@@ -13,9 +13,10 @@
 import { refuseFiles, toDataUrl, type Attachment } from "./attach.ts";
 import { createControls, profileNeedsWord, type ControlProblem, type Profile, type SessionControls } from "./controls.ts";
 import { flowFields, flowStopped, isOpenFlow, refuseFlow, type FlowStart, type OpenFlow } from "./flow.ts";
-import { helperCard } from "./helpers.ts";
+import { helperCard, PAST_ALL } from "./helpers.ts";
 import { linkCode, type DialAddress, type NodeLink, type NodePairing, type PairedNode, type Method } from "./link.ts";
 import { MAX_WAIT_S, readProposed, type Feature, type ProposedInfo, type ProposedKeyLookup, type ProposedRunMark } from "./proposed.ts";
+import { sameCard } from "./recover.ts";
 import { rights, type Rights } from "./rights.ts";
 import type { Answered, AllowScope, Card, Chat, ChatPage, Chats, ErrorBody, NodeInfo, Projects, QuestionAnswer, RefusalWhy, Run, RunAnswer, Running } from "./wire.ts";
 
@@ -135,7 +136,9 @@ export interface DesktopClient {
   run(jobId: string, cursor?: number, opts?: { waitS?: number; list?: string }): Promise<Result<Run & ProposedRunMark>>;
   /**
    * One tap, one call. `say` goes with a deny, `scope` with an allow the card offers it for.
-   * An Allow on a card that starts helpers never leaves: helperCard() says why.
+   * An Allow on a card that starts helpers never leaves: helperCard() says why. Before an Allow or an
+   * answer to one of Mystical's own cards ("gw-…") the turn is read, and nothing is sent unless the
+   * card is still there with the same words. So pass the card as `run` gave it.
    */
   answerPermission(ref: CardRef, choice: "allow" | "deny", more?: { say?: string; scope?: AllowScope; files?: Attachment[] }): Promise<Result<Answered>>;
   /**
@@ -208,6 +211,20 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
   }
   const api = async <T>(m: Method, sub: string, check: (b: Record<string, unknown>) => boolean, body?: unknown) => result(await call<T>(m, `/node/api/${sub}`, check, body));
   const bytes = link.bytes?.bind(link);
+  /**
+   * Why a yes or an answer to one of Mystical's own cards can't go, or null. The desktop goes by the id
+   * alone: it takes a question's answer as a yes to start helpers. So the live card decides, not what a
+   * screen made of it. An agent's own cards have other ids, and none of them starts these helpers.
+   */
+  async function notAsShown(jobId: string, card: Card): Promise<{ ok: false; problem: Problem } | null> {
+    if (!/gw-/.test(card.request_id)) return null;
+    const run = await api<Run>("GET", `run/${jobId}${query({ cursor: PAST_ALL })}`, isRun);
+    if (!run.ok) return run;
+    const now = run.value.pending.filter((c) => c.request_id === card.request_id), at = { chatId: "", jobId };
+    const helpers = now.map(helperCard).find((h) => h);
+    if (helpers) return bad(helpers.message);
+    return !run.value.exited && now.length === 1 && sameCard({ ...at, card: now[0]! }, { ...at, card }) ? null : bad("this card changed or went away: look again");
+  }
   const controls = createControls({
     nodeId,
     ask: (m, sub, check, body) => call(m, `/node/api/${sub}`, check, body),
@@ -305,6 +322,8 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       const images = (more.files ?? []).map(toDataUrl);
       const why = images.length && choice === "allow" ? "files go with a deny or a question's answer, not with an allow" : refuseFiles(images, { say: more.say });
       if (why) return bad(why);
+      const stop = choice === "allow" ? await notAsShown(jobId, card) : null;
+      if (stop) return stop;
       return api("POST", `run/${jobId}/respond`, isRun, {
         request_id: card.request_id, behavior: choice, ...(images.length ? { images } : {}),
         ...(choice === "deny" && more.say?.trim() ? { message: more.say.trim() } : {}),
@@ -317,6 +336,8 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       const images = files.map(toDataUrl);
       const why = refuseFiles(images, { answers });
       if (why) return bad(why);
+      const stop = await notAsShown(jobId, card);
+      if (stop) return stop;
       // The route ignores `behavior` for a question; "allow" is what the web apps send with one.
       return api("POST", `run/${jobId}/respond`, isRun, { request_id: card.request_id, behavior: "allow", answers, ...(images.length ? { images } : {}) });
     },

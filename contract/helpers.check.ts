@@ -170,6 +170,66 @@ test("a Deny whose reply is lost is looked up and never sent again, and a card t
   assert.equal(posts(), before + 1);
 });
 
+/** Cards that lost or changed fields on their way through a screen, with the live request's own id. */
+const mangled = (live: Card): [string, Card][] => {
+  const but = (more: object, ...gone: string[]): Card => Object.fromEntries(Object.entries({ ...structuredClone(live), ...more }).filter(([k]) => !gone.includes(k))) as unknown as Card;
+  return [
+    ["only its id and kind", { request_id: live.request_id, kind: "permission" }], ["no tool, target or title", but({}, "tool_name", "target", "summary")],
+    ["another tool", but({ tool_name: "Bash", summary: "npm test" }, "target")], ["a card from before", { ...cardOf("a turn with a permission card"), request_id: live.request_id }],
+    ["a space at its id", but({ request_id: ` ${live.request_id}`, tool_name: "Bash", summary: "npm test" }, "target")],
+  ];
+};
+const asQuestion = (live: Card, n = 1): Card => ({ request_id: live.request_id, kind: "question", questions: Array(n).fill({ question: "Which?", header: "Basket", options: [{ label: "Nothing" }] }) });
+
+test("a card that lost what it is on the way allows no helpers, by either way to answer", async () => {
+  const taken = said("helpers answered as if asked a question");
+  assert.equal((taken.got as { starts: unknown[] }).starts.length, 1, "the bridge takes a question's answer as a yes");
+  const through: string[] = [];
+  for (const name of [AWAY, HERE]) {
+    const live = cardOf(name);
+    for (const [what, card] of mangled(live)) {
+      const { d, posts } = desk(() => [live]);
+      await d.answerPermission(ref(card), "allow");
+      await d.answerPermission(ref({ ...card, scopes: ["turn", "chat"] }), "allow", { scope: "chat" });
+      if (posts().length) through.push(`${live.tool_name}, ${what}: ${posts().length}`);
+      const before = posts().length;
+      assert.equal(why(await d.answerPermission(ref(card), "deny")), "ok", "a Deny needs the id only");
+      assert.equal(posts().length, before + 1);
+    }
+    for (const n of [0, 1]) {
+      const { d, posts } = desk(() => [live]);
+      await d.answerQuestion(ref(asQuestion(live, n)), Array(n).fill({ header: "Basket", labels: ["Nothing"] }));
+      if (posts().length) through.push(`${live.tool_name}, as a question with ${n}`);
+    }
+  }
+  assert.deepEqual(through, []);
+});
+
+test("Mystical's other cards are answered after one look, only as they are now, and never twice", async () => {
+  const run: Card = { request_id: "gw-0000000000aa", kind: "permission", tool_name: "Bash", summary: "npm test", detail: "npm test", input: { command: "npm test" }, cmd: { complete: true, digest: "d" }, scopes: ["turn"] };
+  const asks = asQuestion({ ...run, request_id: "gw-0000000000bb" }), reply = [{ header: "Basket", labels: ["Nothing"] }];
+  const go = (d: DesktopClient, card: Card) => (card.kind === "question" ? d.answerQuestion(ref(card), reply) : d.answerPermission(ref(card), "allow", { scope: "turn" }));
+  for (const card of [run, asks]) {
+    const { d, asked } = desk(() => [structuredClone(card), cardOf(AWAY)]);
+    assert.equal(why(await go(d, card)), "ok");
+    assert.deepEqual(asked.map((r) => r.method), ["GET", "POST"]);
+    const now: [string, unknown[]][] = [["gone", []], ["twice", [card, card]], ["other words", [{ ...card, summary: "npm run publish-page", questions: [] }]], ["another kind", [{ ...card, kind: "secret" }]]];
+    for (const [what, waits] of now) {
+      const other = desk(() => waits);
+      assert.match(why(await go(other.d, card)), /^invalid/, what);
+      assert.equal(other.posts().length, 0, what);
+    }
+    const lost = desk(() => [card], "lost");
+    assert.match(why(await go(lost.d, card)), /^unreachable/, "the look failed: nothing was sent");
+    assert.equal(lost.posts().length, 0);
+  }
+  // An agent's own cards have no such id, and go as before: in one call.
+  const bash = cardOf("a turn with a permission card"), one = desk(() => [bash]), ask = desk(() => []), own = asQuestion({ ...bash, request_id: "req-3" });
+  assert.equal(why(await one.d.answerPermission(ref(bash), "allow")), "ok");
+  assert.equal(why(await ask.d.answerQuestion(ref(own), reply)), "ok");
+  assert.deepEqual([...one.asked, ...ask.asked].map((r) => r.method), ["POST", "POST"]);
+});
+
 type Clock = ReturnType<typeof manualClock>;
 /** A chat on the mock whose turn waits at a card. */
 async function asking(d: DesktopClient, clock: Clock, prompt: string): Promise<{ at: CardRef; id: string }> {
