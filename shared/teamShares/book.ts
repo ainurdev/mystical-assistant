@@ -51,7 +51,8 @@ export type Why =
 /** `n` is which read it waits for: only that one's answer may land there. */
 export type Slot<T> = null | { k: "reading"; n: number } | { k: "no"; why: Why; said?: string } | { k: "got"; value: T; at: number };
 
-export interface OwnChat { id: string; title: string }
+/** A chat to look at. The `id` alone picks it. `job`: a Rivendell job's chat, and `title` is what this phone calls it, not the title that desktop would send. */
+export interface OwnChat { id: string; title: string; job?: boolean }
 export interface Room {
   gate: Gate;
   /** The last list that came, and when. It stays while another is asked for, and when that fails. */

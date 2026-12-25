@@ -23,9 +23,13 @@ export function sayManageProblem(p: Exclude<ManageProblem, { kind: "blocked" }>,
 
 const day = (at: number): string => { const d = new Date(at * 1000); return `${d.getDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()]} ${d.getFullYear()}`; };
 
+/** Why a job's chat goes by another name here than on its desktop. */
+export const jobNamed = (c: Pick<ManagedChat, "name">, desktop: string): string =>
+  `This is the chat of a Rivendell job, and this phone calls it “${c.name}”. ${desktop} has its own name for it. That one can be the first words of the job's prompt, so it isn't shown here.`;
+
 /** The line under a chat's name in a list of one desktop. Two that read the same also get the end of their id. */
 export function chatLine(c: ManagedChat, all: readonly ManagedChat[]): string {
   const said = (x: ManagedChat) => [x.projectName, tagLabel(x.tag), day(x.updated)].join(" · ");
-  const twin = all.some((x) => x.chatId !== c.chatId && x.title === c.title && said(x) === said(c));
+  const twin = all.some((x) => x.chatId !== c.chatId && x.name === c.name && said(x) === said(c));
   return twin ? `${said(c)} · id …${c.chatId.slice(-6)}` : said(c);
 }

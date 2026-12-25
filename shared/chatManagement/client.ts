@@ -19,7 +19,8 @@
  * A write leaves once, for one confirmed review. When its answer is lost the chat is read, never
  * written again: `done` when it shows the change, else `unsure`, and a person decides.
  */
-import { problemOf, type Chat, type ChatPage, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type RefusalWhy, type Turn } from "../node/index.ts";
+import { problemOf, receivedChat, type Chat, type ChatPage, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type RefusalWhy, type Turn } from "../node/index.ts";
+import { jobChat } from "../rivendellJobs/index.ts";
 import type { Lifecycle, ManagedRow, StatusRow } from "./wire.ts";
 
 export type HideTag = Exclude<Lifecycle, "backlog">;
@@ -46,7 +47,12 @@ export type ManageResult<T> = { ok: true; value: T } | { ok: false; problem: Man
 /** One chat on one desktop, as last read. Its id means nothing without `nodeId`. */
 export interface ManagedChat {
   nodeId: string; chatId: string;
+  /** Its own name on that desktop. Only to compare with: a job's can be the first words of its prompt. A screen shows `name`. */
   title: string;
+  /** What this phone calls it, as its lists do. */
+  name: string;
+  /** A Rivendell job's chat: `name` is the job's then, whatever the chat is called there. */
+  job: boolean;
   /** The project's key there, and its name. */
   project: string; projectName: string;
   /** Out of the lists. `tag` says why: a Lifecycle, or a newer desktop's word. Null: that desktop didn't say. */
@@ -99,11 +105,22 @@ export interface ChatManager {
   close(): void;
 }
 export interface ManagerOptions {
+  /** The chat's row in that desktop's list, as last read. It alone says what a copy is a copy of. Asks nothing. */
+  row?(chatId: string): Chat | null;
   link: NodeLink;
   desktop: DesktopClient;
   /** This phone's id there. */
   deviceId(): Promise<string>;
   local(chatId: string): Promise<LocalChat> | LocalChat;
+}
+
+/** What to call a chat on a screen: a job's by the rule of the lists (jobChat), any other by its own title. `row`: as in ManagerOptions. */
+export function screenName(c: Chat, row: Chat | null = null): { name: string; job: boolean } {
+  const mirror = c.mirror ?? (row?.id === c.id ? row.mirror : undefined), whole = mirror ? { ...c, mirror } : c;
+  const job = receivedChat(whole) ? null : jobChat(whole);
+  if (job) return { name: job.title, job: true };
+  // A copy whose original isn't known may be a job's.
+  return { name: !mirror && (c.origin ?? "").startsWith("mirror:") ? "A chat of another machine" : c.title || "Untitled", job: false };
 }
 
 export const TITLE_MAX = 80;
@@ -177,7 +194,7 @@ function refusal(status: number, body: unknown, write: boolean): ManageProblem {
 /** Everything a review is made of. `mark`: what may not differ between the review and the yes. */
 interface Facts { review: ChatReview; mark: string; lastTurn: string }
 
-export function createChatManager({ link, desktop, deviceId, local }: ManagerOptions): ChatManager {
+export function createChatManager({ link, desktop, deviceId, local, row: listed = () => null }: ManagerOptions): ChatManager {
   const { nodeId } = desktop;
   const kept = new WeakMap<ChatReview, { era: number; mark: string; lastTurn: string }>();
   const sending = new Set<string>();
@@ -198,7 +215,7 @@ export function createChatManager({ link, desktop, deviceId, local }: ManagerOpt
   }
 
   const asChat = (c: ManagedRow, names: Record<string, string> = {}): ManagedChat => ({
-    nodeId, chatId: c.id, title: c.title || "Untitled", project: c.project, projectName: names[c.project] || lastOf(c.project),
+    nodeId, chatId: c.id, title: c.title || "Untitled", ...screenName(c, listed(c.id)), project: c.project, projectName: names[c.project] || lastOf(c.project),
     hidden: !!c.archived, tag: c.lifecycle || null, updated: c.updated,
     copy: !!c.mirror || (c.origin ?? "").startsWith("mirror:"),
   });
@@ -282,8 +299,8 @@ export function createChatManager({ link, desktop, deviceId, local }: ManagerOpt
       else if (looked.some((p) => { const r = p.ok ? (p.value.session as ManagedRow) : null; return r && (r.parent_session === id || spunFrom(r) === id); })) block("dependent", "A helper or another chat started from this one still works. This chat wouldn't hear when that is done.");
       // The desktop shows one state for a chat, and most of them hide its wait for another. Only a chat whose newest turn began in time can have one for this.
       const names = [
-        ...(rows ?? []).filter((r) => r.id !== id && status[r.id]).map((r) => ({ x: r.id, title: r.title || "Untitled", began: r.asked ?? 0 })),
-        ...(looked ?? []).flatMap((p, i) => (p.ok ? [{ x: others[i]!, title: p.value.session.title || "Untitled", began: p.value.turns.at(-1)?.started ?? 0 }] : [])),
+        ...(rows ?? []).filter((r) => r.id !== id && status[r.id]).map((r) => ({ x: r.id, title: screenName(r).name, began: r.asked ?? 0 })),
+        ...(looked ?? []).flatMap((p, i) => (p.ok ? [{ x: others[i]!, title: screenName(p.value.session, listed(others[i]!)).name, began: p.value.turns.at(-1)?.started ?? 0 }] : [])),
       ].filter((r) => mayWait(r.x) && r.began <= until!);
       const over = names.filter((r) => !MID_TURN.has(status[r.x]!.state)), midTurn = names.filter((r) => MID_TURN.has(status[r.x]!.state));
       const say = (l: typeof names) => `“${l[0]!.title}”${l.length > 1 ? ` and ${l.length - 1} more` : ""}`;

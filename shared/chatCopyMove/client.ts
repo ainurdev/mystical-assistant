@@ -36,6 +36,7 @@
  * again. What this holds in memory goes with `close`; nothing is stored or logged.
  */
 import { problemOf, type DesktopClient, type ErrorBody, type NodeLink, type RefusalWhy } from "../node/index.ts";
+import { screenName } from "../chatManagement/index.ts";
 import type { BlockWhy, ChatManager, LocalChat, ManagedRow, ManageProblem, ManageResult } from "../chatManagement/index.ts";
 import type { ProjectsClient } from "../projects/index.ts";
 
@@ -48,7 +49,8 @@ export type CopyMoveResult<T> = { ok: true; value: T } | { ok: false; problem: C
 
 /** Where a chat works, on the one desktop this is about. */
 export interface Place { project: string; projectName: string; /** "" when that desktop didn't say. */ folder: string }
-export interface PlacedOne extends Place { nodeId: string; chatId: string; title: string }
+/** `title` is only to compare with; a screen shows `name` (chatManagement ManagedChat). */
+export interface PlacedOne extends Place { nodeId: string; chatId: string; title: string; name: string; job: boolean }
 export interface Looked {
   desktop: string; chat: PlacedOne;
   /** This phone has the access for it. */
@@ -207,7 +209,7 @@ export function createChatMover({ link, desktop, projects, manager, deviceId, lo
   const kept = new WeakMap<CopyMoveReview, { era: number; mark: string }>(), sending = new Set<string>();
   let era = 0, closed = false;
   const ended = () => stale("This phone's pairing with that desktop ended. Nothing more was sent.");
-  const placed = (r: Row, names: Record<string, string> = {}): PlacedOne => ({ nodeId, chatId: r.id, title: r.title || "Untitled", project: r.project, projectName: names[r.project] || lastOf(r.project), folder: r.cwd || "" });
+  const placed = (r: Row, names: Record<string, string> = {}, listed: Row | null = null): PlacedOne => ({ nodeId, chatId: r.id, title: r.title || "Untitled", ...screenName(r, listed), project: r.project, projectName: names[r.project] || lastOf(r.project), folder: r.cwd || "" });
 
   /** The chat as that desktop has it now: its stored row, and its row in the list, which alone says whether its folder is gone. */
   async function see(chatId: string): Promise<ManageResult<Seen>> {
@@ -296,7 +298,7 @@ export function createChatMover({ link, desktop, projects, manager, deviceId, lo
     const holds = action.do === "move" ? await manager().review(chatId, { do: "hide", as: "done" }) : null;
     const [got, mine] = await Promise.all([see(chatId), (async () => local(chatId))().catch(() => null)]);
     if (!got.ok) return got as CopyMoveResult<Facts>;
-    const s = got.value, { name, row, listed, names } = s, chat = placed(row, names), notes: string[] = [];
+    const s = got.value, { name, row, listed, names } = s, chat = placed(row, names, listed), notes: string[] = [];
     if (s.level !== "admin") return no({ kind: "access", message: "copying and moving chats needs full access" });
     const never = action.do === "copy" ? await noCopy(s) : noMove(s);
     if (never) return held([never]);
@@ -314,7 +316,7 @@ export function createChatMover({ link, desktop, projects, manager, deviceId, lo
       else if (own.length) reasons.push(`A copy would lose ${own.join(", and ")}, and could then do what this chat may not. ${COPY_THERE}`);
       if (reasons.length) return held(reasons);
       title = copyTitle(row.title);
-      if (s.list.some((r) => r.title === title && r.project === row.project && r.id !== chatId)) notes.push(`There is a chat called “${title}” in this project already. If an earlier copy seemed to fail, look at that one first.`);
+      if (s.list.some((r) => r.title === title && r.project === row.project && r.id !== chatId)) notes.push(`There is a chat ${chat.job ? "of the name this copy would get" : `called “${title}”`} in this project already. If an earlier copy seemed to fail, look at that one first.`);
       notes.push(
         "The original stays as it is. Nothing is sent, and no turn starts.",
         "The copy gets every message, step and result stored in this chat, from its first one on, also what isn't shown here.",

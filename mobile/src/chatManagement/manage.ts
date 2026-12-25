@@ -3,12 +3,12 @@
 
    Make it once, next to `createDesktops`, from the same link and the same `sessions`:
 
-     const manage = createManagement({ app, link: pins.link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
+     const manage = createManagement({ app, link: pins.link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked, rowOf: (n, c) => controls.rowOf(n, c).get() });
 
    `clear` goes with every unpairing and every new pairing (App.tsx `fresh`), before anything new is
    read there: an answer to the old pairing then counts for nothing. */
 import { createChatManager, createStars, type ChatManager, type ChatStars, type LocalChat, type StarStore } from "../../../shared/chatManagement/index.ts";
-import type { Mystical, NodeLink } from "../../../shared/node/index.ts";
+import type { Chat as Chat_, Mystical, NodeLink } from "../../../shared/node/index.ts";
 import type { Sessions, Snapshot } from "../../../shared/sessions/index.ts";
 import type { Tray } from "../controls/tray.ts";
 import type { Chat } from "../sidebar/types";
@@ -30,7 +30,9 @@ export const localOf = (s: Pick<Snapshot, "busy" | "draft" | "cards">, t: Pick<T
   draft: !!s.draft.text || t.files.length > 0,
 });
 
-export function createManagement({ app, link, sessions, storage, files, blocked }: {
+export function createManagement({ app, link, sessions, storage, files, blocked, rowOf }: {
+  /** `controls.rowOf`, read now: the chat's row in that desktop's list. */
+  rowOf?(nodeId: string, chatId: string): Chat_ | null;
   /** `controls.blocked`: why a change of agent, login or mode holds this chat, or null (#74). */
   blocked(nodeId: string, chatId: string): string | null;
   /** The staged files of a chat (controls.trays). Only looked at: this never adds, clears or moves one. */
@@ -42,7 +44,7 @@ export function createManagement({ app, link, sessions, storage, files, blocked 
     at(nodeId) {
       let m = managers.get(nodeId);
       if (!m) managers.set(nodeId, m = createChatManager({
-        link, desktop: app.desktop(nodeId), deviceId: async () => (await app.device()).deviceId,
+        link, desktop: app.desktop(nodeId), row: (chatId) => rowOf?.(nodeId, chatId) ?? null, deviceId: async () => (await app.device()).deviceId,
         async local(chatId) {
           const s = await sessions.session(nodeId, chatId);
           try { return { ...localOf(s.getSnapshot(), files(nodeId, chatId)), held: blocked(nodeId, chatId) }; } finally { sessions.release(s); }

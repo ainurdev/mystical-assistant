@@ -93,6 +93,7 @@ import { WithNamedFiles } from "./Named";
 import { ComputerTab, DevServerLine, DevServersTab, MachineLoad, TerminalsTab } from "./Panels";
 import { UsageTab } from "./UsageTab";
 import { createUsageBook } from "../usage";
+import { shareOf } from "./chatLabel";
 import { accessAt, type AccessNow } from "./latest";
 import { DetailWithPins, Suggestions, WithAside, WithFound, WithPins } from "./ChatTools";
 import { createTeamShares, ReviewShareRow, TeamSharesPage, TeamSharesRow, type OwnChat } from "../teamShares";
@@ -317,7 +318,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
   /** A chat's name, archive and star. The files staged beside a draft are only looked at. */
-  const manage = createManagement({ app, link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
+  const manage = createManagement({ app, link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked, rowOf: (n, c) => controls.rowOf(n, c).get() });
   /** With the link that has a chat's switched-off tools in it: only whether there are any is kept, and a chat that has some isn't copied. */
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   /** Where a chat compacts by itself. A change of its agent or login from here that isn't settled holds it. */
@@ -520,7 +521,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
       onChanged: () => void desktops.refresh(),
       // Its draft and files stay, by the chat's id: leaving is all that is done here.
       onArchived: (c: ManagedChat) => { const at = nav.state.chat; if (at?.machine === c.nodeId && at.id === c.chatId) nav.leave(c.nodeId); },
-      onOpen: (c: ManagedChat) => { setArchived(false); setManaging(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); },
+      onOpen: (c: ManagedChat) => { setArchived(false); setManaging(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.name }); },
     };
     /** What boards need of the open chat's place, in the chat, its panel and a Butler's tasks. */
     const boardsAt = (at: ChatContext) => ({ book: boards, at, desktop: nameAt(at.ref.machine), lets: lets(at.ref.machine), onOpenChat: (id: string) => nav.openChat({ machine: at.ref.machine, id }), rowOf: controls.rowOf });
@@ -558,7 +559,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                 onBack={() => { setManaging(copying); setCopying(null); }} onClose={() => setCopying(null)}
                 // The chat may be open below, and it isn't read again by itself: Files and Git would go on in its old folder.
                 onChanged={() => { sessions.retry(copying.nodeId); steps.onChanged(); }}
-                onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />)} />}
+                onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.name }); }} />)} />}
               <ScreenRecovery kind="page" shape="cover" at={["checks"]} open={checking} look={lookOf({ theme })}
                 back={{ label: "Close", onPress: () => setChecking(false) }} draw={() => (<AppChecksPage checks={checks} machines={data.machines} loading={data.loading} vault={vault} desktop={app.desktop} net={net} version={build.expo.version} open={checking}
                 onClose={() => setChecking(false)} onConnection={(id) => { setChecking(false); connection(id); }} />)} />
@@ -689,7 +690,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                       <DevServerLine at={at} onPress={() => nav.openDetail("devServers")} />
                       {full(at.ref.machine) && <ToolsRow at={at} controls={controls} onOpen={panels.open} />}
                       {full(at.ref.machine) && <RoleRow at={at} controls={controls} onOpen={panels.open} />}</Group>
-                    <ReviewShareRow chat={chat} onPress={() => setSharing({ nodeId: at.ref.machine, review: { id: at.ref.id, title: chat?.title ?? at.chat?.title ?? "" }, on: true })} /></View>} />),
+                    <ReviewShareRow chat={chat} onPress={() => { if (chat) setSharing({ nodeId: at.ref.machine, review: shareOf(chat, controls.rowOf(at.ref.machine, at.ref.id).get(), at), on: true }); }} /></View>} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
                 if (!m || !p || !level) return null;

@@ -146,7 +146,7 @@ export interface ReviewPart { title: string; points: Point[] }
  * What sharing a chat would include. The desktop's counts, and next to them what it doesn't count:
  * without those a short list would read as a promise.
  */
-export function sayReview(p: Preview, had: Sent[], who: (p: Person) => string, desktop: string, now: number): ReviewPart[] {
+export function sayReview(p: Preview, had: Sent[], who: (p: Person) => string, desktop: string, now: number, /** The name this phone has for a job's chat. Its own title is then not shown. */ job: string | null = null): ReviewPart[] {
   const care = (text: string): Point => ({ text, care: true });
   return [
     { title: "Always goes along", points: [
@@ -154,6 +154,7 @@ export function sayReview(p: Preview, had: Sent[], who: (p: Person) => string, d
       care("Helpers' chats are counted in and go too. The desktop doesn't say how many of the turns are theirs."),
       ...(p.before ? [care(`The chat it was continued from goes too, in words: ${n(p.before.turns, "turn")} from ${who({ id: "", name: p.before.from })}.`)] : []),
       { text: `Its title, its project (${p.project}), ${p.branch ? `its branch (${p.branch})` : "its branch if it has one"} and the repository's name on GitHub.` },
+      ...(job === null ? [] : [care(`The title that goes is the one the chat has on ${desktop}, not “${job}”. It can be the first words of the job's prompt, so it isn't shown here. Read it on ${desktop} before you send.`)]),
       ...(p.running || p.unfinished ? [care(`${p.running ? "A turn is running" : `${n(p.unfinished, "turn")} hasn't ended`}. Sent now, it goes unfinished. Sent when it ends, everything added until then goes too.`)] : []),
     ] },
     { title: "Goes along unless it is switched off", points: [p.pictures
@@ -167,7 +168,7 @@ export function sayReview(p: Preview, had: Sent[], who: (p: Person) => string, d
     ] },
     { title: "What this doesn't tell you", points: [
       care(`${p.blanked ? `${n(p.blanked, "text")} that looked like a secret ${p.blanked === 1 ? "is" : "are"} blanked.` : "Nothing that looks like a secret was found."} Only known kinds are looked for. A password in a sentence, a customer's name or an address stays.`),
-      care("These are counts and a title. No word, picture or file was shown to you or looked at by a person, so they don't prove what is in it."),
+      care(`${job === null ? "These are counts and a title" : "These are counts, and the title isn't shown"}. No word, picture or file was shown to you or looked at by a person, so they don't prove what is in it.`),
       { text: `${desktop} was asked for this very chat by its id, not by its title. Another chat can have the same title, so check on ${desktop} which one is open before you send it.` },
       ...(p.before ? [{ text: "Texts that were blanked in the chat before it aren't in that number." }] : []),
       care("If it is too big, what the tools printed is left out, then their steps. The oldest turns of a very long chat and very big pictures stay out too. The count doesn't say when any of that happens."),
@@ -176,7 +177,7 @@ export function sayReview(p: Preview, had: Sent[], who: (p: Person) => string, d
     ] },
     { title: `Send it on ${desktop}`, points: [
       { text: "This app doesn't send it. The desktop can't hold on to exactly what you just read, so a yes here could cover something else by the time it goes. What was sent can't be taken back." },
-      { text: `1. On ${desktop}, open this chat and read it through, its helpers and pictures too.` },
+      { text: `1. On ${desktop}, open ${job === null ? "this chat" : `this chat, listed under Rivendell jobs (this phone calls it “${job}”; its name there may differ),`} and read it through, its helpers and pictures too.` },
       { text: "2. Open the Rivendell tab, then Team, and press the person. Check the whole name next to To: two people can have the same one." },
       { text: "3. Under Sends, switch pictures off if you don't need them, and leave the code off unless you mean it." },
       { text: "4. Write the note, then press Send." },

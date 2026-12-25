@@ -62,7 +62,7 @@ export function CopyMovePage({ open, copyMove, manage, nodeId, chatId, desktop, 
       <>
         <Label>This chat</Label>
         <Group>
-          <Fact first name="Name">{chat.title}</Fact>
+          <Fact first name="Name">{chat.name}</Fact>
           <Fact name="Project">{missing ? `${chat.projectName}, whose folder is gone` : chat.projectName}</Fact>
           <Fact name="Works in">{chat.folder || "That desktop didn't say"}</Fact>
         </Group>
@@ -122,8 +122,8 @@ function Look({ review: { desktop, chat, action, title, to, notes }, busy, onYes
       <Label>What changes</Label>
       <Group>
         <Fact first name="Desktop">{desktop}</Fact>
-        <Fact name="Chat">{`${chat.title}\nid …${chat.chatId.slice(-6)}`}</Fact>
-        {copy && <Fact name="The new chat's name">{title}</Fact>}
+        <Fact name="Chat">{`${chat.name}\nid …${chat.chatId.slice(-6)}`}</Fact>
+        {copy && <Fact name="The new chat's name">{chat.job ? `The name this chat has on ${desktop}, with “(copy)” after it. It can be the first words of the job's prompt, so it isn't shown here.` : title}</Fact>}
         <Fact name={copy ? "Original works in" : "From"}>{at(chat)}</Fact>
         <Fact name={copy ? "Copy works in" : "To"}>{at(to)}</Fact>
       </Group>
@@ -149,7 +149,7 @@ function Stopped({ problem, desktop, onAgain }: { problem: CopyMoveProblem; desk
 }
 
 function After({ review, outcome, onAgain, onOpen, onClose }: { review: CopyMoveReview; outcome: CopyMoveOutcome; onAgain: () => void; onOpen?: (c: PlacedOne) => void; onClose: () => void }) {
-  const { c } = useLook(), { desktop, title, to } = review, copy = review.action.do === "copy";
+  const { c } = useLook(), { desktop, title, to } = review, copy = review.action.do === "copy", named = review.chat.job ? "of the name the copy would get" : `called “${title}”`;
   const row = { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 6 } as const, col = { gap: 8, paddingTop: 14, alignItems: "flex-start" } as const;
   if (outcome.state === "unsure") {
     const { seen } = outcome;
@@ -157,7 +157,7 @@ function After({ review, outcome, onAgain, onOpen, onClose }: { review: CopyMove
       <View style={col}>
         <Note say tone="care">{`${desktop}'s answer was lost, so it isn't known whether this was done. It was not sent again.`}</Note>
         <Note>{copy
-          ? seen ? `There is a new chat called “${title}” now (id …${seen.chatId.slice(-6)}). It may be the copy, but this phone can't confirm that, so it doesn't open it for you. Find it in the list and compare it with this chat before you write in it. Your unsent words and files stay here.` : `No new chat called “${title}” was seen. It may still turn up, so look at the list before you copy again.`
+          ? seen ? `There is a new chat ${named} now (id …${seen.chatId.slice(-6)}). It may be the copy, but this phone can't confirm that, so it doesn't open it for you. Find it in the list and compare it with this chat before you write in it. Your unsent words and files stay here.` : `No new chat ${named} was seen. It may still turn up, so look at the list before you copy again.`
           : seen ? `When this phone looked just now, the chat was in ${seen.projectName}, ${seen.folder || "in a folder that desktop didn't name"}. The move may still arrive. This phone then holds your messages until you agree to the new folder in the chat's Project tab.` : "The chat couldn't be read either."}</Note>
         <View style={row}>
           <Button label="Look at this chat again" onPress={onAgain} />
@@ -170,7 +170,7 @@ function After({ review, outcome, onAgain, onOpen, onClose }: { review: CopyMove
   return (
     <View style={col}>
       <Txt size={17} w="700" lead={1.4} color={c.txb} accessibilityRole="alert" accessibilityLiveRegion="assertive">
-        {outcome.state === "copied" ? `Copied on ${desktop}. The new chat is called “${chat.title}”.` : `Moved on ${desktop}. The chat is in ${chat.projectName} now.`}
+        {outcome.state === "copied" ? `Copied on ${desktop}. ${chat.job ? `This phone calls the new chat “${chat.name}”.` : review.chat.job ? "" : `The new chat is called “${chat.name}”.`}` : `Moved on ${desktop}. The chat is in ${chat.projectName} now.`}
       </Txt>
       {outcome.state === "copied" && outcome.wrong && <Note say tone="care">{WRONG_COPY[outcome.wrong]}</Note>}
       {outcome.state === "moved" && <>

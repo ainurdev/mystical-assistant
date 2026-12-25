@@ -34,7 +34,7 @@ function Archived({ open, manage, desktops, at, onPick, onClose, onChanged, onAr
     return <ChatSteps key={chat} open={open} manage={manage} nodeId={at.id} chatId={chat} desktop={at.name} onChanged={(x) => { list.again(); onChanged(x); }} onArchived={onArchived} onOpen={onOpen}
       onBack={() => setChat(null)} onClose={onClose} />;
   }
-  const row = ({ item, index }: { item: ManagedChat; index: number }) => <Go first={!index} label={item.title} sub={chatLine(item, chats)} onPress={() => setChat(item.chatId)} />;
+  const row = ({ item, index }: { item: ManagedChat; index: number }) => <Go first={!index} label={item.name} sub={chatLine(item, chats)} onPress={() => setChat(item.chatId)} />;
   return (
     <Page open={open} title="Archived chats" on={at.name} scroll={false} onClose={onClose}>
       <FlatList data={chats} keyExtractor={(x) => x.chatId} renderItem={row} style={{ flex: 1 }} refreshing={list.loading && !!list.value} onRefresh={list.again}

@@ -100,15 +100,15 @@ function SentDetail({ s, desktop, who, now }: { s: Sent; desktop: string; who: W
 }
 
 function Review({ room, desktop, who, now, onRead }: { room: Room; desktop: string; who: Who; now: number; onRead: () => void }) {
-  const { c } = useLook(), rv = room.review, slot = rv?.slot ?? null, got = slot?.k === "got" ? slot : null;
+  const { c } = useLook(), rv = room.review, slot = rv?.slot ?? null, got = slot?.k === "got" ? slot : null, job = rv?.chat.job ? rv.chat.title : null;
   return (
     <View style={{ gap: 10, paddingTop: 10 }}>
       {got ? (
         <>
-          <Txt size={18} w="700" lead={1.3} color={c.txb}>{got.value.title}</Txt>
+          <Txt size={18} w="700" lead={1.3} color={c.txb}>{job ?? got.value.title}</Txt>
           <Note>{`As ${desktop} counted it at ${clockOf(got.at)}. Nothing was sent, and this app doesn't send it: the end of this page says how ${desktop} does.`}</Note>
           <Buttons><Button label="Count again" onPress={onRead} /></Buttons>
-          {sayReview(got.value, sentOf(room.list, got.value.thread), who, desktop, now).map((p) => (
+          {sayReview(got.value, sentOf(room.list, got.value.thread), who, desktop, now, job).map((p) => (
             <View key={p.title} style={{ gap: 8 }}>
               <Label>{p.title}</Label>
               {p.points.map((x) => (x.care ? <Care key={x.text}>{x.text}</Care> : <Note key={x.text}>{x.text}</Note>))}
@@ -154,6 +154,7 @@ export function TeamSharesPage({ shares, nodeId, desktop, open, review, onClose 
     <View style={{ gap: 10, paddingTop: 10 }}>
       <Txt size={18} w="700" lead={1.3} color={c.txb}>{review?.title || "This chat"}</Txt>
       <Note>{`${desktop} goes through the whole chat, its helpers and its pictures, and counts what sharing it would send. That can take it a moment. Only the counts, its title, its project and its branch come to this phone. Nothing goes to anyone, and Rivendell isn't asked.`}</Note>
+      {review?.job && <Note>{`That is what this phone calls the job's chat. The title that ${desktop} has for it, and would send, can be the first words of the job's prompt. It comes with the counts and isn't shown here.`}</Note>}
       {review && <Buttons><Button primary label="Count what would go" onPress={() => void shares.review(nodeId, review)} /></Buttons>}
     </View>
   );

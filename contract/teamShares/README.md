@@ -50,6 +50,7 @@ Each cell is in `answers.json` ("what it did: …", "what reading told the sende
 - **A teammate's words** are plain text under their name. No link, picture, Markdown or button comes from them. Hidden and direction-changing characters are taken out. Folders, download addresses and avatars are dropped when the answer is read. What tools printed and thoughts are counted, not shown.
 - **The sender isn't told** that a copy was read here: the desktop's OPENED mark is a write, so it isn't made. The share stays under "For you".
 - **Same names.** Two ids with one name get as much of the id's end as tells them apart, people and desktops alike. That doesn't prove who they are. Where the desktop gives a name and no id (what is coming in, a review's earlier chat), it says that which one isn't said.
+- **A job's own title isn't shown.** `team.pack_session` sends the title the chat has there, cut and with known secrets blanked, and every prompt in full. For a Rivendell job's chat that title can be the prompt's first words. The page then shows the name the lists use, and says that another title goes and where to read it.
 - **A review is a count.** It proves nothing about the contents, and it doesn't count: helpers' share of the turns, what is left out to fit, turns past 500, pictures over 5 MB, and texts blanked in the earlier chat.
 - **Nothing stored or logged.**
 
