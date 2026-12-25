@@ -2,25 +2,29 @@
 
    The checkout is found once and then held. When its folder is gone the screen says so, and when
    it is on another branch the screen offers that and waits for a press; it never moves to the main
-   checkout or to a like-named folder by itself. Every write goes through `client.review`, then a
-   person's yes, then `client.act`, which looks again before it sends. A lost answer shuts all
-   writes here until someone presses "Look what became of it".
+   checkout or to a like-named folder by itself.
+
+   A desktop as it is today can't hold a write to what was seen here, so on it this tab reads,
+   keeps what you write, and says what to finish there. The buttons that write come only with the
+   mark of a checked write (shared/git/proposed.ts), and no desktop gives one yet. With it, every
+   write goes through `client.review`, then a person's yes, then `client.act`. A lost answer shuts
+   all writes here until someone presses "Look what became of it", after a restart too.
 
    What the agent may do by itself is a setting of the desktop. It holds the agent, not these
    buttons, and a question the agent asks is answered in the chat, never here. */
 import { useCallback, useEffect, useState } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AGENT_LEVEL, canUseGit, clashDraft, plural, sayDone, sayGitProblem, sayOpen, sayReview, saySettled, standing, type Doing, type GitClient, type GitProblem, type GitResult, type Place, type Review } from "../../../shared/git/index.ts";
+import { AGENT_LEVEL, askAgentDraft, canUseGit, clashDraft, plural, sayDone, sayFinish, sayGitProblem, sayOpen, sayReview, saySettled, standing, type Doing, type Draft, type GitClient, type GitProblem, type GitResult, type Place, type Review } from "../../../shared/git/index.ts";
 import type { Level } from "../../../shared/node/index.ts";
-import { Button, Group, Icon, Label, Txt, useLook, type Machine, type Project } from "../sidebar";
+import { Button, Group, Icon, IconButton, Label, Txt, useLook, type Machine, type Project } from "../sidebar";
 import { Changes } from "./Changes";
 import { IssuesPage, PullRequests } from "./GitHub";
 import { BranchesPage, HistoryPage } from "./History";
 import { Acts, Confirm, Note, Path, Row, Trouble, useAct, useRead, when, type Tone } from "./parts";
 
 export interface GitDetailProps {
-  /** One for each desktop, kept as long as the app runs: it remembers a write whose answer was lost. */
+  /** One for each desktop, over the app's one `GitMemory`. */
   client: GitClient; level: Level; machine: Machine; project: Project;
   /** The chat this opened from. The desktop is asked where it works. */
   chatId?: string;
@@ -43,12 +47,19 @@ export function GitDetail(p: GitDetailProps) {
   return <Find key={[p.machine.id, p.project.id, p.chatId, p.folder, p.checkout?.path, p.checkout?.branch].join("|")} {...p} />;
 }
 
-function Scroll({ children, onRefresh, refreshing = false }: { children: React.ReactNode; onRefresh?: () => void; refreshing?: boolean }) {
+/** `foot`: what came of the last step. It stays in sight wherever the button was that was pressed. */
+function Scroll({ children, foot, onRefresh, refreshing = false }: { children: React.ReactNode; foot?: React.ReactNode; onRefresh?: () => void; refreshing?: boolean }) {
   const inset = useSafeAreaInsets(), { c } = useLook();
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets style={{ flex: 1 }}
-      refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.acc} colors={[c.acc]} /> : undefined}
-      contentContainerStyle={{ width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 16, paddingTop: 16, paddingBottom: inset.bottom + 24 }}>{children}</ScrollView>
+    <View style={{ flex: 1 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets style={{ flex: 1 }}
+        refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.acc} colors={[c.acc]} /> : undefined}
+        contentContainerStyle={{ width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 16, paddingTop: 16, paddingBottom: foot ? 24 : inset.bottom + 24 }}>{children}</ScrollView>
+      {foot && (
+        <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 0, maxHeight: "65%", borderTopWidth: 1, borderTopColor: c.line2, backgroundColor: c.panel }}
+          contentContainerStyle={{ width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 16, paddingTop: 8, paddingBottom: inset.bottom + 8 }}>{foot}</ScrollView>
+      )}
+    </View>
   );
 }
 
@@ -63,6 +74,7 @@ function Find(p: GitDetailProps) {
     return r.ok && r.value.branch !== checkout.branch ? { ok: false, problem: { kind: "stale", message: `This folder is on ${r.value.branch ?? "no branch"} now, not on ${checkout.branch ?? "no branch"}.`, now: r.value } } : r;
   });
   useEffect(() => { if (found.value) setHeld(found.value); }, [found.value]);
+  useEffect(() => { if (!canUseGit(level)) client.memory.dropAccess(machine.id); }, [client, level, machine.id]);
   if (!canUseGit(level)) return <Scroll><Locked desktop={desktop} level={level} /></Scroll>;
   if (!right) return <Scroll><Note say tone="bad">This panel belongs to another desktop.</Note></Scroll>;
   if (held) return <Panel {...p} key={`${held.path}|${held.branch}`} place={held} onPlace={setHeld} onFind={() => setHeld(null)} />;
@@ -98,8 +110,9 @@ function Panel({ client, level, machine, project, chatId, place, onPlace, onFind
   const { c, theme } = useLook(), desktop = machine.name, got = useRead(place.path, () => client.read(place)), s = got.value;
   const rule = useRead(level === "admin" ? "level" : null, () => client.agentLevel({ project: project.id, ...(chatId ? { chatId } : {}) }));
   const did = useRead(chatId ? "receipt" : null, () => client.receipt(chatId!));
-  const [message, setMessage] = useState(""), [asked, setAsked] = useState<Review | null>(null), [said, setSaid] = useState<{ tone: Tone; text: string; clash?: string[] } | null>(null), [page, setPage] = useState<{ k: "history"; sha: string | null } | { k: "branches" | "issues" } | null>(null);
+  const [, redraw] = useState(0), [asked, setAsked] = useState<Review | null>(null), [said, setSaid] = useState<{ tone: Tone; text: string; clash?: string[] } | null>(null), [page, setPage] = useState<{ k: "history"; sha: string | null } | { k: "branches" | "issues" } | null>(null);
   const { busy, run } = useAct(), open = client.open(place);
+  const words = client.memory.draft(place), onWords = (part: Partial<Draft>) => { client.memory.write(place, part); redraw((n) => n + 1); };
   const { reload } = got, again = useCallback(() => void reload(), [reload]);
 
   const fail = (p: GitProblem) => {
@@ -108,12 +121,17 @@ function Panel({ client, level, machine, project, chatId, place, onPlace, onFind
   };
   const act = (r: Review) => {
     setAsked(null);
-    run(() => client.act(r, { confirmed: true }), (done) => {
+    run(async () => {
+      const since = client.memory.epoch(place.nodeId), done = await client.act(r, { confirmed: true });
+      // Here and not below: it was paid for, so it's kept when the tab was left meanwhile.
+      if (done.ok && done.value.message && !client.memory.draft(place).message.trim()) client.memory.write(place, { message: done.value.message }, since);
+      if (done.ok && r.doing.do === "commit") client.memory.write(place, { message: "" }, since);
+      if (done.ok && r.doing.do === "pr") client.memory.write(place, { title: "", body: "" }, since);
+      return done;
+    }, (done) => {
       if (!done.ok) { if (done.problem.kind === "uncertain" && client.open(place)) setSaid(null); fail(done.problem); return; }
-      const { message: words, pr } = done.value;
-      if (r.doing.do === "commit") setMessage("");
-      if (words !== undefined) setMessage(words);
-      setSaid({ tone: "ok", text: words === "" ? "The model gave no message." : pr?.number ? `Pull request #${pr.number} is open.` : sayDone(r.doing) });
+      const { message, pr } = done.value;
+      setSaid({ tone: "ok", text: message === "" ? "The model gave no message." : pr?.number ? `Pull request #${pr.number} is open.` : sayDone(r.doing) });
       if (r.doing.do !== "draft") again();
     });
   };
@@ -129,16 +147,28 @@ function Panel({ client, level, machine, project, chatId, place, onPlace, onFind
   };
   const settle = () => run(() => client.settle(place), (r) => {
     if (!r.ok) return fail(r.problem);
-    if (r.value.outcome === "done" && r.value.review.doing.do === "commit") setMessage("");
+    if (r.value.outcome === "done" && r.value.write.do === "commit") onWords({ message: "" });
     setSaid({ tone: r.value.outcome === "done" ? "ok" : "care", text: saySettled(r.value, desktop) });
     again();
   });
   const fetch = () => { setSaid(null); run(() => client.fetch(place), (r) => { if (r.ok) { setSaid({ tone: "ok", text: "The remote answered." }); again(); } else fail(r.problem); }); };
 
-  const stop = busy || !!open, ledger = s?.ledger, unsent = s ? (s.upstream ? s.ahead : s.unpublished ?? 0) : 0, clash = said?.clash ?? (s?.incoming?.clash?.length ? s.incoming.clash : null);
+  const stop = busy || !!open, writes = !!s && s.mark !== null, left = s && !writes ? sayFinish(s, desktop) : null;
+  const ledger = s?.ledger, unsent = s ? (s.upstream ? s.ahead : s.unpublished ?? 0) : 0, clash = said?.clash ?? (s?.incoming?.clash?.length ? s.incoming.clash : null);
   const fromBase = said?.clash && !s?.incoming?.clash?.length;
+  const foot = open ? (
+    <>
+      <Note say tone="care">{sayOpen(open, desktop)}</Note>
+      <Acts><Button primary label={busy ? "Looking…" : "Look what became of it"} disabled={busy} onPress={settle} /></Acts>
+    </>
+  ) : busy ? <Note say>{`Asking ${desktop}…`}</Note> : said ? (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <View style={{ flex: 1 }}><Note say tone={said.tone}>{said.text}</Note></View>
+      <IconButton icon="x" label="Dismiss" onPress={() => setSaid(null)} />
+    </View>
+  ) : null;
   return (
-    <Scroll onRefresh={again} refreshing={got.loading && !!s}>
+    <Scroll foot={foot} onRefresh={again} refreshing={got.loading && !!s}>
       <View style={{ flexDirection: "row", gap: 12 }}>
         <Icon name={place.main ? "folder-tree" : "git-branch"} size={22} color={c.acc} />
         <View style={{ flex: 1, gap: 3 }}>
@@ -156,21 +186,18 @@ function Panel({ client, level, machine, project, chatId, place, onPlace, onFind
       {machine.state !== "online" && s && <Note tone="care">{`${desktop} isn't connected now. This may be out of date.`}</Note>}
       {agent && <View><Note tone={agent === "asks" ? "care" : "quiet"}>{agent === "asks" ? "The agent waits for an answer in the chat. A commit or push it asks about is allowed or denied there." : "The agent is at work in this chat, so files here can change while you look."}</Note>{onOpenChat && <Acts><Button label="Open the chat" onPress={onOpenChat} /></Acts>}</View>}
 
-      {open && (
-        <View style={{ gap: 4, padding: 12, marginVertical: 6, borderWidth: 1, borderColor: c.warn, borderRadius: theme.radius.m, backgroundColor: c.panel }}>
-          <Note say tone="care">{sayOpen(open, desktop)}</Note>
-          <Acts><Button primary label={busy ? "Looking…" : "Look what became of it"} disabled={busy} onPress={settle} /></Acts>
-        </View>
-      )}
-      {busy && !open && <Note say>{`Asking ${desktop}…`}</Note>}
-      {said && !(open && said.tone === "bad") && <Note say tone={said.tone}>{said.text}</Note>}
-
       {got.problem && <Lost problem={got.problem} desktop={desktop} onTake={onPlace} onAgain={got.problem.kind === "stale" ? onFind : again} onPick={onPickCheckout} />}
       {!s && got.loading && <Note>{`Asking ${desktop}…`}</Note>}
 
       {s && (
         <>
-          <Changes client={client} desktop={desktop} state={s} busy={stop} message={message} onMessage={setMessage} onAsk={ask} onOpenFile={onOpenFile} />
+          {left && (
+            <View accessibilityLabel={left.title} style={{ gap: 2, padding: 12, marginVertical: 6, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.m, backgroundColor: c.panel }}>
+              <Txt w="700" color={c.txb} accessibilityRole="header">{left.title}</Txt>
+              {left.lines.map((l) => <Note key={l}>{l}</Note>)}
+            </View>
+          )}
+          <Changes client={client} desktop={desktop} state={s} busy={stop} writes={writes} message={words.message} onMessage={(message) => onWords({ message })} onAsk={ask} onOpenFile={onOpenFile} onDraft={onDraft} />
 
           <Label>Commits</Label>
           <Group>
@@ -178,7 +205,7 @@ function Panel({ client, level, machine, project, chatId, place, onPlace, onFind
             <Row first={!ledger?.local.length} icon="history" title="History" sub={ledger && ledger.local.length > 10 ? `${ledger.local.length - 10} more not pushed` : ledger?.shipped_n ? `${plural(ledger.shipped_n, "commit")} of this branch pushed` : undefined} onPress={() => setPage({ k: "history", sha: null })} />
             <Row icon="git-branch" title="Branches" onPress={() => setPage({ k: "branches" })} />
           </Group>
-          {unsent > 0 && place.branch && <Acts><Button label="Take back the last commit…" disabled={stop} onPress={() => ask({ do: "undo" })} /></Acts>}
+          {writes && unsent > 0 && place.branch && <Acts><Button label="Take back the last commit…" disabled={stop} onPress={() => ask({ do: "undo" })} /></Acts>}
 
           <Label>Remote</Label>
           {!s.upstream && s.unpublished === null ? <Note>This repository has no remote called origin, so nothing can be sent from here.</Note> : (
@@ -188,10 +215,15 @@ function Panel({ client, level, machine, project, chatId, place, onPlace, onFind
               {s.behind > 0 && s.ahead > 0 && !s.incoming?.clash && <Note tone="care">Both sides moved, and the desktop couldn't test a merge. Merge there, or ask the agent.</Note>}
               <Acts>
                 <Button label="Ask the remote" disabled={stop} onPress={fetch} />
-                {place.branch && !s.behind && (!s.upstream || s.ahead > 0) && <Button primary={!s.files.length} label={s.upstream ? `Push ${plural(s.ahead, "commit")}…` : "Publish branch…"} disabled={stop} onPress={() => ask({ do: "push" })} />}
-                {place.branch && s.behind > 0 && !s.ahead && <Button label={`Pull ${plural(s.behind, "commit")}…`} disabled={stop} onPress={() => ask({ do: "pull" })} />}
-                {place.branch && s.behind > 0 && s.ahead > 0 && s.incoming?.clash?.length === 0 && <Button label={`Merge ${s.upstream}…`} disabled={stop} onPress={() => ask({ do: "merge" })} />}
-                {place.branch && !!ledger?.ref && ledger.behind > 0 && <Button label={`Bring in ${ledger.ref}…`} disabled={stop} onPress={() => ask({ do: "update" })} />}
+                {writes && place.branch && (
+                  <>
+                    {!s.behind && (!s.upstream || s.ahead > 0) && <Button primary={!s.files.length} label={s.upstream ? `Push ${plural(s.ahead, "commit")}…` : "Publish branch…"} disabled={stop} onPress={() => ask({ do: "push" })} />}
+                    {s.behind > 0 && !s.ahead && <Button label={`Pull ${plural(s.behind, "commit")}…`} disabled={stop} onPress={() => ask({ do: "pull" })} />}
+                    {s.behind > 0 && s.ahead > 0 && s.incoming?.clash?.length === 0 && <Button label={`Merge ${s.upstream}…`} disabled={stop} onPress={() => ask({ do: "merge" })} />}
+                    {!!ledger?.ref && ledger.behind > 0 && <Button label={`Bring in ${ledger.ref}…`} disabled={stop} onPress={() => ask({ do: "update" })} />}
+                  </>
+                )}
+                {!writes && onDraft && place.branch && !s.behind && unsent > 0 && <Button label="Ask the agent to push" onPress={() => onDraft(askAgentDraft(s, { do: "push" }))} />}
               </Acts>
             </>
           )}
@@ -202,13 +234,13 @@ function Panel({ client, level, machine, project, chatId, place, onPlace, onFind
             </View>
           )}
 
-          <PullRequests key={`${place.branch}|${s.place.head}|${s.ahead}`} client={client} desktop={desktop} state={s} busy={stop} onAsk={ask} onDraft={onDraft} />
+          <PullRequests key={`${place.branch}|${s.place.head}|${s.ahead}`} client={client} desktop={desktop} state={s} busy={stop} writes={writes} words={words} onWords={onWords} onAsk={ask} onDraft={onDraft} />
           <Group><Row first icon="list-filter" title="Issues" sub={`Opening this makes ${desktop} ask GitHub`} onPress={() => setPage({ k: "issues" })} /></Group>
 
           <Label>What the agent may do</Label>
           <Group>
             <Row first icon="lock" title={rule.value ? AGENT_LEVEL[rule.value.level].text : "Commits and pushes by the agent"} end={rule.value ? AGENT_LEVEL[rule.value.level].label : undefined}
-              sub={rule.value ? "Set on the desktop. It doesn't hold your own buttons here." : level !== "admin" ? 'Seeing this needs "admin" access.' : rule.problem ? sayGitProblem(rule.problem, desktop) : `Asking ${desktop}…`} />
+              sub={rule.value ? "Set on the desktop. It holds the agent only, never a person." : level !== "admin" ? 'Seeing this needs "admin" access.' : rule.problem ? sayGitProblem(rule.problem, desktop) : `Asking ${desktop}…`} />
             {did.value && <Row icon="check" title={did.value.kind === "commit" ? `Its last commit${did.value.sha ? `, ${did.value.sha}` : ""}` : `It pushed ${plural(did.value.count, "commit")}`} sub={when(did.value.ts * 1000)} />}
           </Group>
         </>

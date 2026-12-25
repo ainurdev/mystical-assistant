@@ -263,6 +263,17 @@ ask("an unknown op", "POST", "git/op", {**P, "op": "burn", "paths": ["notes.txt"
 ask("commit what is staged", "POST", "git/commit", {**P, "message": "fix: round once"})
 ask("commit files", "POST", "git/commit", {**P, "message": "fix: round once", "paths": ["src/round.ts"]})
 ask("commit without a message", "POST", "git/commit", {**P, "message": " "})
+# What the phone looked at, sent along: every name a guess, and none of them read.
+ask("a commit that says what it was reviewed on", "POST", "git/commit", {**P, "message": "fix: round once", "expect": {"branch": "other", "head": "0" * 40, "staged": []}, "head": "0" * 40, "sha": "0" * 40, "mark": "x"})
+assert log[-1]["ran"], "it ran all the same"
+ask("a push that says what it was reviewed on", "POST", "git/push", {**P, "head": "0" * 40, "sha": "0" * 40, "ref": "refs/heads/other", "expect": {"branch": "other"}})
+assert log[-1]["ran"][0]["git"] == ["push"], "and names no branch"
+from bridge import gitlevel  # noqa: E402
+gitlevel.put("machine", None, "off")
+ask("a commit while the agent's level is off", "POST", "git/commit", {**P, "message": "fix: round once"})
+ask("a push while the agent's level is off", "POST", "git/push", P)
+assert log[-1]["ran"] and log[-2]["ran"], "the level holds the agent, not this route"
+gitlevel.put("machine", None, None)
 script["commit"] = (124, "", "git timed out")
 ask("a commit that took too long", "POST", "git/commit", {**P, "message": "fix: round once"})
 script["commit"] = (1, "", "the hook said no\n")
@@ -307,6 +318,8 @@ assert log[-1]["ran"][0]["in"] == shop, "the desktop pushes from the main checko
 ask("a push by the folder's own key, the folder gone", "POST", "git/push", P)
 assert "ran" not in log[-1], "nothing ran"
 ask("the state by the folder's own key, the folder gone", "GET", "git" + Q)
+ask("the proposed checked write", "GET", "git/checked" + Q)
+ask("a proposed checked write", "POST", "git/checked", {**P, "do": "push"})
 ask("a route nobody has", "GET", "git/no-such-route")
 
 ids: dict = {PHONE: PHONE, "0" * 32: "0" * 32}

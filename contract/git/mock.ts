@@ -6,11 +6,13 @@
  * move around. `addGit(world)` stands in front of each desktop's `handle`, so who is let in, over
  * which network, and every fault of `world.lose` stay the mock desktop's own. It can go on top of
  * contract/projects/mock.ts: that one's list of worktrees then leads, and this one adds what is in
- * them. git.check.ts holds the statuses, words and fields to answers.json, which the bridge's own
+ * them. The ordinary write routes are here as the real ones are, with all they don't check, though
+ * the client never calls them: that is how a check can show what it is kept from. `checked` turns
+ * on the proposed one (shared/git/proposed.ts), which no desktop has. git.check.ts holds the statuses, words and fields to answers.json, which the bridge's own
  * handlers wrote, and the fallback to the main checkout is modelled because it is the danger.
  */
 import type { Level } from "../../shared/node/index.ts";
-import { GIT_ROUTES, type AgentLevel, type BranchWire, type CommitWire, type FileWire, type GraphWire, type IssuesWire, type PrWire, type ReceiptWire, type TreeWire } from "../../shared/git/index.ts";
+import { GIT_ROUTES, type AgentLevel, type BranchWire, type CommitWire, type FileWire, type GraphWire, type GitStore, type IssuesWire, type PrWire, type ProposedChecked, type ReceiptWire, type TreeWire } from "../../shared/git/index.ts";
 import type { MockDesktop, Reply } from "../mock/desktop.ts";
 import { createDemoWorld, IDS, type DemoName } from "../mock/fixtures.ts";
 import type { MockWorld, MockWorldOptions } from "../mock/world.ts";
@@ -18,6 +20,17 @@ import type { MockWorld, MockWorldOptions } from "../mock/world.ts";
 const BASE = "/home/you/work", T0 = Date.UTC(2026, 11, 25, 8) / 1000;
 const LEVELS: Level[] = ["run", "work", "admin"];
 type Body = Record<string, unknown>;
+/** What a client is handed to write at all. Only here: the app has none to hand in. */
+export const PROPOSED: ProposedChecked = { route: "git/checked" };
+/** The desktop's ordinary writes, which hold nothing to what was seen. */
+const LOOSE = ["git/op", "git/commit", "git/push", "git/pull", "git/merge-upstream", "git/update-base", "git/undo-commit", "github/pr"];
+const SUB: Record<string, string> = { stage: "git/op", unstage: "git/op", discard: "git/op", commit: "git/commit", push: "git/push", pull: "git/pull", merge: "git/merge-upstream", update: "git/update-base", undo: "git/undo-commit", pr: "github/pr" };
+/** The phone's storage, which outlives a client. */
+export function mockStore(): GitStore & { rows: Map<string, string>; broken: boolean } {
+  const rows = new Map<string, string>();
+  const it = { rows, broken: false, async getItem(k: string) { if (it.broken) throw new Error("storage"); return rows.get(k) ?? null; }, async setItem(k: string, v: string) { if (it.broken) throw new Error("storage"); rows.set(k, v); } };
+  return it;
+}
 
 export interface MockFile extends FileWire { diff: string }
 export interface MockCommit { sha: string; subject: string; body?: string; ts: number; files: { name: string; mark: string; add: number; del: number; diff: string }[] }
@@ -78,6 +91,10 @@ export class MockGit {
   level: AgentLevel = "ask";
   /** COMMIT MESSAGES in its AI settings. */
   drafts = true;
+  /** This desktop has the proposed checked write. No real one does. */
+  checked = false;
+  /** Checked writes done, by their id: the same id again gets the same answer. */
+  private readonly ids = new Map<string, Reply>();
   /** Chat id → the folder it works in. Without one the chat isn't known to git/inspect. */
   readonly works = new Map<string, string>();
   readonly receipts = new Map<string, ReceiptWire>();
@@ -96,14 +113,15 @@ export class MockGit {
     desktop.handle = (who, method, path, sent) => {
       from = who;
       const got = inner(who, method, path, sent), [bare = "", search = ""] = path.split("?", 2), sub = bare.replace("/node/api/", "");
-      const route = GIT_ROUTES.find((r) => r.method === method && r.path === sub);
+      const route = sub === PROPOSED.route ? (this.checked ? { level: "work" as Level } : null) : method === "POST" && LOOSE.includes(sub) ? { level: "work" as Level } : GIT_ROUTES.find((r) => r.method === method && r.path === sub);
+      if (route === null) return LEVELS.indexOf(desktop.device!.level) < 1 ? no(403, `this device's access (${desktop.device!.level}) doesn't include that`) : no(404, "not found");
       if (!route || (got.status !== 501 && got.status !== 200 && got.status !== 400)) return got;
       const level = desktop.device!.level;
       if (LEVELS.indexOf(level) < LEVELS.indexOf(route.level)) return no(403, `this device's access (${level}) doesn't include that`);
       if (desktop.lacks.has(sub) || desktop.lacks.has(sub.split("/")[0]!)) return no(404, "not found");
       const q = new Map(search.split("&").filter(Boolean).map((p) => [p.slice(0, p.indexOf("=")), decodeURIComponent(p.slice(p.indexOf("=") + 1))] as const));
       const body = (sent ?? {}) as Body;
-      return method === "GET" ? this.look(sub, q) : this.write(sub, body);
+      return sub === PROPOSED.route ? (method === "GET" ? this.markOf(q.get("project")) : this.writeChecked(body)) : method === "GET" ? this.look(sub, q) : this.write(sub, body);
     };
   }
 
@@ -225,6 +243,37 @@ export class MockGit {
     return stop ? failed(stop.words, sub === "github/pr" ? { url: "", number: null } : {}) : got;
   }
 
+  /** Everything a write can depend on, content too, as one short text. */
+  private mark(t: MockCheckout): string {
+    let h = 0x811c9dc5;
+    for (const c of JSON.stringify([t.path, t.branch, t.commits[0]!.sha, t.files, t.upstream, t.ahead, t.incoming, t.baseBehind, t.pr?.number])) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0;
+    return `m${h.toString(16).padStart(8, "0")}`;
+  }
+  private markOf(project: unknown): Reply {
+    const at = this.folder(project, "");
+    return at ? ok({ mark: this.mark(at.tree), branch: at.tree.branch, head: at.tree.commits[0]!.sha.slice(0, 10) }) : no(400, "invalid project");
+  }
+  /** Checks and does it in one step: nothing can come between, as in the proposal. */
+  private writeChecked(b: Body): Reply {
+    const had = this.ids.get(String(b.id));
+    if (had) return had;
+    this.races.splice(0).forEach((act) => act());
+    const at = this.folder(b.project, ""), sub = SUB[String(b.do)];
+    if (!at) return no(400, "invalid project");
+    if (!sub) return no(400, "unknown op");
+    const { repo, tree: t } = at;
+    if (t.path !== b.path || t.branch !== b.branch || !t.commits[0]!.sha.startsWith(String(b.head)) || this.mark(t) !== b.mark) return no(409, "changed");
+    const stop = this.refusals.shift(), pr = sub === "github/pr" ? { url: "", number: null } : {};
+    const body: Body = { ...b, op: b.do, ...(b.do === "commit" && b.what === "staged" ? { paths: undefined } : {}) };
+    const waiting = b.do === "pull" ? t.waiting.splice(0) : [];      // exactly the reviewed commits, no fetch first
+    const got = stop && !stop.act ? failed(stop.words, pr) : this.effect(sub, body, repo, t);
+    t.waiting.push(...waiting);
+    const reply: Reply = { ...(stop?.act ? failed(stop.words, pr) : got) };
+    reply.body = { ...(reply.body as Body), checked: true, id: b.id };
+    if (reply.status === 200) this.ids.set(String(b.id), reply);
+    return reply;
+  }
+
   private effect(sub: string, body: Body, repo: MockRepo, t: MockCheckout): Reply {
     const paths = (body.paths as string[] | undefined)?.slice(0, 500);
     this.ran.push({ what: sub === "git/op" ? String(body.op) : sub.replace(/^git(hub)?\//, ""), folder: t.path, ...(paths ? { paths } : {}) });
@@ -316,10 +365,11 @@ export function demoGit(): Record<string, Record<string, MockRepo>> {
 }
 
 /** `createDemoWorld` with git. The same world, so its faults and switches work as they did. */
-export function createGitDemo(o: MockWorldOptions & { paired?: DemoName[] } = {}): { world: MockWorld; git: ReadonlyMap<string, MockGit> } {
+export function createGitDemo(o: MockWorldOptions & { paired?: DemoName[]; /** Studio and Laptop have the proposed checked write. */ checked?: boolean } = {}): { world: MockWorld; git: ReadonlyMap<string, MockGit> } {
   const world = createDemoWorld(o), specs = demoGit();
   for (const [id, d] of world.desktops) specs[id] ??= Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)]));
   const git = addGit(world, specs), studio = git.get(IDS.studio)!;
+  for (const g of git.values()) g.checked = o.checked ?? false;
   studio.works.set(IDS.longChat, studio.at("/shop", "fix/rounding").path);
   studio.receipts.set(IDS.longChat, { kind: "commit", count: 1, sha: commitOf(1, "").sha.slice(0, 7), ts: T0 - 60 });
   return { world, git };

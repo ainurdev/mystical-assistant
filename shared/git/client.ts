@@ -5,23 +5,27 @@
  * project and a branch, falls back to the project's main checkout when that branch has no
  * worktree any more, and says ok (server.py _worktree_cwd). So nothing here names a branch to
  * mean a folder. A `Place` carries its folder's own key, and that key goes out as `project`: the
- * desktop then works in exactly that folder, or answers that it isn't there. That leaves the
- * folder being switched to another branch, so every write reads folder, branch and commit again
- * right before it goes. contract/git/README.md says how small the gap is that remains.
+ * desktop then works in exactly that folder, or answers that it isn't there.
+ *
+ * The folder is all a desktop at 89bc66d1 holds a write to. Not the branch, the commit, or what is
+ * staged by then: contract/git/effects.json has what comes of that. So the ordinary write routes
+ * aren't in here at all. Every write goes over the checked one of proposed.ts, which no desktop has
+ * yet, and without it `review` answers `unbound` and nothing leaves the phone.
  *
  * A write takes two calls. `review` checks it against the state the person has on screen and
- * sends no write; `act` takes that review once, looks again, and sends only if nothing it
- * depends on has changed. There is no way to send one without the other, and nothing is sent
- * twice. The desktop knows no request id, so after a lost answer the folder takes no further
- * write until `settle` has looked. "git timed out" is a lost answer too, whatever its status.
+ * sends no write; `act` takes that review once, looks again so that a change is told early, notes
+ * the write (memory.ts), and sends it with the mark of what was seen. The desktop decides. There
+ * is no way to send one without the other, and nothing is sent twice. After a lost answer the
+ * folder takes no further write until `settle` has looked, in the next run of the app too. "git
+ * timed out" is a lost answer as well, whatever its status.
  *
- * What the desktop would do by itself and nobody asked for, isn't offered: committing with
- * nothing staged (it would take everything there is by then), a cut-off list of paths, a merge
- * nobody could test, a second pull request.
+ * Left: reading, asking the remote what is new, and a drafted message.
  */
 import { problemOf, type ErrorBody, type Method, type NodeLink, type Problem, type RefusalWhy } from "../node/index.ts";
-import { isDiffOf } from "./diff.ts";
-import type { AgentLevelWire, BranchWire, CommitInfoWire, DoneWire, FileWire, GraphWire, IncomingWire, InspectWire, IssuesWire, LedgerWire, PrMadeWire, PrWire, ReceiptWire, StatusWire, TreeWire } from "./wire.ts";
+import { isDiffOf, partOf } from "./diff.ts";
+import { createGitMemory, type GitMemory, type OpenWrite } from "./memory.ts";
+import type { CheckedDone, CheckedMark, CheckedWrite, ProposedChecked } from "./proposed.ts";
+import type { AgentLevelWire, BranchWire, CommitInfoWire, DoneWire, FileWire, GraphWire, IncomingWire, InspectWire, IssuesWire, LedgerWire, PrWire, ReceiptWire, StatusWire, TreeWire } from "./wire.ts";
 
 // ── What a screen gets ───────────────────────────────────────────────────────
 
@@ -52,6 +56,8 @@ export type GitProblem =
   | { kind: "stale"; message: string; now?: Place }
   /** Not offered as things stand. Nothing was sent. */
   | { kind: "held"; message: string; files?: string[] }
+  /** That desktop can't hold this write to what was looked at. Nothing was sent, and nothing else will be tried. */
+  | { kind: "unbound"; message: string; doing: Doing["do"] }
   /** The desktop tried a merge without starting it. Nothing changed. */
   | { kind: "clash"; message: string; files: string[] }
   /** Git or GitHub said no, in its words. Part of it may have been done: read again. */
@@ -81,6 +87,8 @@ export const partly = (f: FileRow): boolean => f.staged && f.unstaged;
 
 export interface GitState {
   place: Place;
+  /** The desktop's own mark of all this, for a checked write. Null: that desktop has none. */
+  mark: string | null;
   files: FileRow[];
   upstream: string;
   ahead: number; behind: number;
@@ -121,7 +129,7 @@ export interface Review {
   readonly state: GitState;
   /** The paths that go out, where paths do. */
   readonly paths: string[];
-  /** discard: the patch that would be lost. */
+  /** discard: the patch that would be lost. draft: the text as it would go out now. */
   readonly diff?: string;
   /** undo: the commit that would be taken back. */
   readonly commit?: CommitInfoWire;
@@ -129,13 +137,16 @@ export interface Review {
 /** `said`: git's own words. `message`: the drafted one. `pr`: what GitHub made. */
 export interface Done { said: string; message?: string; pr?: { url: string; number: number | null } }
 /** After a lost answer. "not_seen" isn't "failed": it may still be running there. */
-export interface Settled { outcome: "done" | "not_seen" | "unknown"; review: Review; state: GitState }
+export interface Settled { outcome: "done" | "not_seen" | "unknown"; write: OpenWrite; state: GitState }
 
 export interface HistoryRow extends GraphWire { /** Reached from this checkout's newest commit. */ here: boolean }
 export interface PullRequest { pr: PrWire | null; /** When the desktop asked GitHub, epoch seconds. */ checked: number }
 
 export interface GitClient {
   readonly nodeId: string;
+  readonly memory: GitMemory;
+  /** Whether writes were handed in at all (proposed.ts). False in the app: no desktop has them. */
+  readonly writes: boolean;
   /** Every checkout of a project that this phone may work in. */
   places(project: string): Promise<GitResult<Place[]>>;
   /**
@@ -166,8 +177,8 @@ export interface GitClient {
   review(state: GitState, doing: Doing): Promise<GitResult<Review>>;
   /** Looks again, then sends it, once. "uncertain": call `settle` before anything else. */
   act(review: Review, sure: { confirmed: true }): Promise<GitResult<Done>>;
-  /** The write in this folder whose answer was lost, until `settle` has looked. Kept while the app runs. */
-  open(place: Place): Review | null;
+  /** The write in this folder whose answer was lost, until `settle` has looked. Over a restart too, once anything was read. */
+  open(place: Place): OpenWrite | null;
   /** Looks what became of it. Only reads. */
   settle(place: Place): Promise<GitResult<Settled>>;
 }
@@ -183,6 +194,10 @@ export function folderOf(chat: { cwd?: string | null; work_cwd?: string | null; 
 // ── The client ───────────────────────────────────────────────────────────────
 
 type Body = Record<string, unknown>;
+/** Git reads these as a pattern, and the desktop doesn't say otherwise: "[id].ts" is also "i.ts". */
+const isPattern = (path: string): boolean => /[*?[\\]/.test(path) || path.startsWith(":");
+/** What the desktop cuts a draft's text at, and how many files are looked at for it. */
+const DRAFT_CHARS = 8000, DRAFT_FILES = 40;
 const isObject = (x: unknown): x is Body => typeof x === "object" && x !== null && !Array.isArray(x);
 const yes = <T>(value: T): { ok: true; value: T } => ({ ok: true, value });
 const no = (problem: GitProblem): { ok: false; problem: GitProblem } => ({ ok: false, problem });
@@ -228,7 +243,7 @@ export const inNextCommit = (s: GitState): FileRow[] => { const some = s.files.f
 
 /** Everything a write depends on. Another value a moment later, and it isn't what the person agreed to. */
 function mark(s: GitState, d: Doing): string {
-  const { place: p } = s, base = [p.path, p.branch, p.head], remote = [s.upstream, s.ahead, s.behind, s.unpublished];
+  const { place: p } = s, base = [p.path, p.branch, p.head, d.do === "draft" ? "" : s.mark], remote = [s.upstream, s.ahead, s.behind, s.unpublished];
   const rows = (names: string[]) => names.map((n) => { const f = s.files.find((x) => x.path === n); return f ? rowMark(f) : n; });
   switch (d.do) {
     case "stage": case "unstage": return JSON.stringify([base, rows(d.files.map((f) => f.path))]);
@@ -269,6 +284,10 @@ function against(s: GitState, d: Doing): GitProblem | null {
       if (!d.message.trim()) return why("Write a commit message.");
       if (d.message.trim().length > MESSAGE_MAX) return why(`The desktop cuts a message at ${MESSAGE_MAX} characters. Make it shorter.`);
     }
+    if (isDraft) {
+      const odd = inNextCommit(s).filter((f) => isPattern(f.path) || (f.from && isPattern(f.from)));
+      if (odd.length) return why("Git takes these names for patterns, so other files could be sent along. Write the message yourself.", odd.map((f) => f.path));
+    }
     if (all) {
       const inner = s.files.filter((f) => f.nested);
       if (inner.length) return why("A folder here has a repository of its own. Stage the files you want instead.", inner.map((f) => f.path));
@@ -306,11 +325,14 @@ function against(s: GitState, d: Doing): GitProblem | null {
   }
 }
 
-export function createGitClient(link: NodeLink, nodeId: string): GitClient {
+/**
+ * `memory`: one for the app, shared by the clients of all desktops, over its storage.
+ * `proposed`: see proposed.ts. Leave it out in the app.
+ */
+export function createGitClient(link: NodeLink, nodeId: string, { memory = createGitMemory(), proposed }: { memory?: GitMemory; proposed?: ProposedChecked } = {}): GitClient {
   /** Reviews `act` may still take. */
   const fresh = new WeakSet<Review>();
-  /** By folder: a write that is on its way, and one whose answer was lost. */
-  const busy = new Set<string>(), open = new Map<string, Review>();
+  let sent = 0;
 
   async function ask<T>(method: Method, sub: string, query: Record<string, string>, check: (b: Body) => boolean, body?: unknown): Promise<GitResult<T>> {
     const write = method === "POST";
@@ -326,7 +348,12 @@ export function createGitClient(link: NodeLink, nodeId: string): GitClient {
     } catch (e) {
       return no(problemOf(e, write));
     }
-    if (got.status !== 200) return no(refusal(got.status, got.body, write));
+    if (got.status !== 200) {
+      const p = refusal(got.status, got.body, write);
+      // Seeing the agent's level is admin's, so a no there says nothing about the rest.
+      if ((p.kind === "access" && sub !== "git-level") || (p.kind === "refused" && p.why === "unpaired")) memory.dropAccess(nodeId);
+      return no(p);
+    }
     if (!isObject(got.body) || !check(got.body)) return no({ kind: write ? "uncertain" : "desktop", message: "an answer this app can't read" });
     return yes(got.body as T);
   }
@@ -354,6 +381,14 @@ export function createGitClient(link: NodeLink, nodeId: string): GitClient {
 
   async function read(p: Place): Promise<GitResult<GitState>> {
     const q = { project: p.key };
+    // Before all else: what is read after it is as new or newer, so a change in between makes the write fail, never pass.
+    let mark: string | null = null;
+    if (proposed) {
+      const got = await get<CheckedMark>(proposed.route, q, (b) => typeof b.mark === "string" && !!b.mark && typeof b.branch === "string" && typeof b.head === "string");
+      if (got.ok) mark = got.value.mark;
+      else if (got.problem.kind !== "unavailable" && got.problem.kind !== "stale") return got;      // gone: `again` says it better
+    }
+    await memory.ready();
     const [here, status, book] = await Promise.all([
       again(p),
       get<StatusWire>("git", q, (b) => typeof b.branch === "string" && Array.isArray(b.files) && typeof b.ahead === "number" && typeof b.behind === "number"),
@@ -372,7 +407,7 @@ export function createGitClient(link: NodeLink, nodeId: string): GitClient {
       if (got.ok) incoming = got.value;
       else if (got.problem.kind !== "unavailable") return got;
     }
-    return yes({ place: here.value, files: rowsOf(s.files), upstream: s.upstream, ahead: s.ahead, behind: s.behind, unpublished: s.unpublished ?? null,
+    return yes({ place: here.value, mark, files: rowsOf(s.files), upstream: s.upstream, ahead: s.ahead, behind: s.behind, unpublished: s.unpublished ?? null,
       fetchedAt: s.fetched_at ?? null, ledger: book.ok ? book.value : null, incoming, paths: [...new Set(s.files.flatMap((f) => (f.old_path ? [f.path, f.old_path] : [f.path])))] });
   }
 
@@ -395,6 +430,19 @@ export function createGitClient(link: NodeLink, nodeId: string): GitClient {
 
   /** What a review needs beyond the state, read for `review` and again for `act`. */
   async function closer(s: GitState, d: Doing): Promise<GitResult<{ diff?: string; commit?: CommitInfoWire }>> {
+    if (d.do === "draft") {
+      // The desktop puts these together the same way. A link would send the file behind it.
+      let text = "", looked = 0;
+      for (const f of inNextCommit(s)) {
+        if (text.length >= DRAFT_CHARS) break;
+        if (++looked > DRAFT_FILES) return held("Too many files to look through before they are sent. Stage fewer, or write the message yourself.");
+        const got = await diffAt(s.place, "git/diff", { path: f.path });
+        if (!got.ok) return got;
+        if (got.value && !isDiffOf(got.value, f.path)) return held("The desktop would send another file along with this one. It may be a link. Write the message yourself.", [f.path]);
+        text += got.value;
+      }
+      return text.trim() ? yes({ diff: text.slice(0, DRAFT_CHARS) }) : held("There is no text in these changes to describe.");
+    }
     if (d.do === "discard") {
       const got = await diffAt(s.place, "git/diff", { path: d.file.path });
       if (!got.ok) return got;
@@ -419,20 +467,32 @@ export function createGitClient(link: NodeLink, nodeId: string): GitClient {
     return yes({});
   }
 
-  function send(r: Review): Promise<GitResult<DoneWire & Partial<PrMadeWire> & { message?: string }>> {
-    const { doing: d, place: p } = r, project = p.key, done = (b: Body) => typeof b.ok === "boolean";
-    const post = (sub: string, body: Body = {}, check = done) => ask<DoneWire & Partial<PrMadeWire> & { message?: string }>("POST", sub, {}, check, { project, ...body });
-    switch (d.do) {
-      case "stage": case "unstage": case "discard": return post("git/op", { op: d.do, paths: r.paths });
-      case "commit": return post("git/commit", { message: d.message.trim(), ...(d.what === "all" ? { paths: r.paths } : {}) });
-      case "draft": return post("git/commit-message", { paths: r.paths }, (b) => typeof b.message === "string");
-      case "push": return post("git/push");
-      case "pull": return post("git/pull");
-      case "merge": return post("git/merge-upstream");
-      case "update": return post("git/update-base", { base: r.state.ledger!.base });
-      case "undo": return post("git/undo-commit");
-      case "pr": return post("github/pr", { head: p.branch, base: r.state.ledger!.base, title: d.title.trim(), body: d.body });
+  const failed = (output: string): GitProblem => (lost(output) ? { kind: "uncertain", message: output } : { kind: "declined", message: output });
+
+  /** A message to look at. Nothing is written there, so there is nothing to note or to settle. */
+  async function draft(r: Review): Promise<GitResult<Done>> {
+    const got = await ask<{ message: string }>("POST", "git/commit-message", {}, (b) => typeof b.message === "string", { project: r.place.key, paths: r.paths });
+    return got.ok ? yes({ said: "", message: got.value.message }) : got;
+  }
+  async function checked(r: Review, route: string): Promise<GitResult<Done>> {
+    const { doing: d, place: p, state: s } = r, id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${++sent}`;
+    if (d.do === "draft") return no({ kind: "invalid", message: "A draft isn't a write." });
+    const body: CheckedWrite = { id, mark: s.mark!, project: p.key, path: p.path, branch: p.branch ?? "", head: p.head, do: d.do,
+      ...(r.paths.length ? { paths: r.paths } : {}), ...(d.do === "commit" ? { what: d.what, message: d.message.trim() } : {}),
+      ...(d.do === "update" || d.do === "pr" ? { base: s.ledger!.base } : {}), ...(d.do === "pr" ? { title: d.title.trim(), body: d.body } : {}) };
+    const w: OpenWrite = { id, place: p, do: d.do, at: Date.now(), paths: d.do === "stage" || d.do === "unstage" || d.do === "discard" ? r.paths : [],
+      ...(d.do === "commit" ? { subject: subjectOf(d.message) } : {}), ...(d.do === "undo" ? { parent: r.commit!.parents[0]! } : {}) };
+    if (!(await memory.note(w))) return held(memory.taken(p) ? "Another step is still open in this checkout." : "This phone can't note down what it sends, so after a lost answer it couldn't tell. Nothing was sent.");
+    const got = await ask<CheckedDone>("POST", route, {}, (b) => b.checked === true && b.id === id && typeof b.ok === "boolean" && typeof b.output === "string", body);
+    if (!got.ok) {
+      if (got.problem.kind === "uncertain") memory.lose(w); else memory.strike(w);
+      return got.problem.kind === "conflict" ? stale("Something changed there since you looked, and the desktop did nothing. Look again first.") : got;
     }
+    const { ok, output, clash, url, number } = got.value;
+    if (!ok && lost(output)) { memory.lose(w); return no(failed(output)); }
+    memory.strike(w);
+    if (ok) return yes({ said: output, ...(d.do === "pr" ? { pr: { url: url ?? "", number: number ?? null } } : {}) });
+    return no(clash?.length ? { kind: "clash", message: "These files would clash. Nothing was changed.", files: clash } : failed(output));
   }
   const pathsOf = (s: GitState, d: Doing): string[] =>
     d.do === "stage" || d.do === "unstage" ? [...new Set(d.files.flatMap((f) => pathsFor(f, d.do)))]
@@ -441,7 +501,7 @@ export function createGitClient(link: NodeLink, nodeId: string): GitClient {
           : d.do === "draft" ? inNextCommit(s).map((f) => f.path) : [];
 
   return {
-    nodeId, places, read, pullRequest,
+    nodeId, places, read, pullRequest, memory, writes: !!proposed,
     async locate({ project, chatId, folder }) {
       const all = await places(project);
       if (!all.ok) return all;
@@ -463,7 +523,9 @@ export function createGitClient(link: NodeLink, nodeId: string): GitClient {
     },
     async diff(place, file) {
       const off = mine(place);
-      return off ? no(off) : diffAt(place, "git/diff", { path: file.path });
+      if (off) return no(off);
+      const got = await diffAt(place, "git/diff", { path: file.path });
+      return got.ok ? yes(partOf(got.value, file.path)) : got;
     },
     async history(place, limit = 60) {
       const off = mine(place);
@@ -493,14 +555,16 @@ export function createGitClient(link: NodeLink, nodeId: string): GitClient {
     async fetch(place) {
       const off = mine(place);
       if (off) return no(off);
-      const got = await ask<DoneWire>("POST", "git/fetch", {}, (b) => typeof b.ok === "boolean", { project: place.key });
-      if (!got.ok) return got;
-      const { ok, output } = got.value;
-      return ok ? yes({ said: output }) : no(lost(output) ? { kind: "uncertain", message: output } : { kind: "declined", message: output });
+      const got = await ask<DoneWire>("POST", "git/fetch", {}, (b) => typeof b.ok === "boolean" && typeof b.output === "string", { project: place.key });
+      return !got.ok ? got : got.value.ok ? yes({ said: got.value.output }) : no(failed(got.value.output));
     },
 
     async review(state, doing) {
-      const off = mine(state.place) ?? (open.has(state.place.path) ? { kind: "held" as const, message: "An earlier step here got no answer. Look what became of it first." } : against(state, doing));
+      const p = state.place, write = doing.do !== "draft";
+      const off = mine(p) ?? (write && state.mark === null ? { kind: "unbound" as const, doing: doing.do, message: "This desktop can't hold a change to what you looked at." } : null)
+        ?? (write && !(await memory.ready()) ? { kind: "held" as const, message: "This phone can't read its notes about earlier steps, so it sends none." } : null)
+        ?? (write && memory.taken(p) ? { kind: "held" as const, message: memory.open(p) ? "An earlier step here got no answer. Look what became of it first." : "Another step is still running in this checkout." } : null)
+        ?? against(state, doing);
       if (off) return no(off);
       const more = await closer(state, doing);
       if (!more.ok) return more;
@@ -512,63 +576,47 @@ export function createGitClient(link: NodeLink, nodeId: string): GitClient {
       const { place, doing, state } = review;
       if (sure?.confirmed !== true) return no({ kind: "invalid", message: "This needs a person's yes." });
       if (!fresh.delete(review)) return stale("That was sent or looked at before. Look again first.");
-      if (open.has(place.path)) return held("An earlier step here got no answer. Look what became of it first.");
-      if (busy.has(place.path)) return held("Another step is still running in this checkout.");
-      busy.add(place.path);
-      try {
-        const now = await read(place);
-        if (!now.ok) return now;
-        if (mark(now.value, doing) !== mark(state, doing)) return stale("Something changed there since you looked. Nothing was done. Look again first.");
-        if (doing.do === "discard") {      // its lines can change while their count doesn't
-          const more = await closer(now.value, doing);
-          if (!more.ok) return more;
-          if (more.value.diff !== review.diff) return stale("That file changed since you looked. Nothing was thrown away. Look again first.");
-        }
-        const got = await send(review);
-        if (!got.ok) {
-          if (got.problem.kind === "uncertain" && doing.do !== "draft") open.set(place.path, review);
-          return got;
-        }
-        const { ok, output = "", clash, message, url, number } = got.value;
-        if (doing.do === "draft") return yes({ said: "", message: message ?? "" });
-        if (ok) return yes({ said: output, ...(doing.do === "pr" ? { pr: { url: url ?? "", number: number ?? null } } : {}) });
-        if (clash?.length) return no({ kind: "clash", message: "These files would clash. Nothing was changed.", files: clash });
-        if (!lost(output)) return no({ kind: "declined", message: output });
-        open.set(place.path, review);
-        return no({ kind: "uncertain", message: output });
-      } finally {
-        busy.delete(place.path);
+      const now = await read(place);
+      if (!now.ok) return now;
+      if (mark(now.value, doing) !== mark(state, doing)) return stale("Something changed there since you looked. Nothing was done. Look again first.");
+      if (doing.do === "draft" || doing.do === "discard") {      // the lines can change while their count doesn't
+        const more = await closer(now.value, doing);
+        if (!more.ok) return more;
+        if (more.value.diff !== review.diff) return stale("Those files changed since you looked. Nothing was done. Look again first.");
       }
+      if (doing.do === "draft") return draft(review);
+      return proposed && state.mark !== null ? checked(review, proposed.route) : no({ kind: "unbound", doing: doing.do, message: "This desktop can't hold a change to what you looked at." });
     },
-    open: (place) => (place.nodeId === nodeId ? open.get(place.path) ?? null : null),
+    open: (place) => (place.nodeId === nodeId ? memory.open(place) : null),
     async settle(place) {
-      const review = place.nodeId === nodeId ? open.get(place.path) : undefined;
-      if (!review) return no({ kind: "invalid", message: "Nothing is open here." });
-      const now = await read(review.place);
+      await memory.ready();
+      const w = place.nodeId === nodeId ? memory.open(place) : null;
+      if (!w) return no({ kind: "invalid", message: "Nothing is open here." });
+      const now = await read(w.place);
       if (!now.ok) {
-        if (now.problem.kind === "stale") open.delete(place.path);     // another branch, or no folder: it can't be told any more
+        if (now.problem.kind === "stale") memory.strike(w);     // another branch, or no folder: it can't be told any more
         return now;
       }
-      const s = now.value, d = review.doing, was = review.place.head, moved = s.place.head !== was;
+      const s = now.value, was = w.place.head, moved = s.place.head !== was;
       let outcome: Settled["outcome"] = "not_seen";
-      if (d.do === "commit" && moved) {
+      if (w.do === "commit" && moved) {
         const c = await info(s.place, s.place.head);
         if (!c.ok) return c;
-        outcome = c.value.subject === subjectOf(d.message) && c.value.parents.some((p) => sameCommit(p, was)) ? "done" : "unknown";
-      } else if (d.do === "undo" && moved) outcome = review.commit!.parents.some((p) => sameCommit(p, s.place.head)) ? "done" : "unknown";
-      else if (d.do === "push") outcome = moved ? "unknown" : s.upstream && !s.ahead ? "done" : "not_seen";
-      else if (d.do === "pull" || d.do === "merge") outcome = moved ? (s.behind ? "unknown" : "done") : "not_seen";
-      else if (d.do === "update") outcome = moved ? (s.ledger && !s.ledger.behind ? "done" : "unknown") : "not_seen";
-      else if (d.do === "pr") {
+        outcome = c.value.subject === w.subject && c.value.parents.some((p) => sameCommit(p, was)) ? "done" : "unknown";
+      } else if (w.do === "undo" && moved) outcome = w.parent && sameCommit(w.parent, s.place.head) ? "done" : "unknown";
+      else if (w.do === "push") outcome = moved ? "unknown" : s.upstream && !s.ahead ? "done" : "not_seen";
+      else if (w.do === "pull" || w.do === "merge") outcome = moved ? (s.behind ? "unknown" : "done") : "not_seen";
+      else if (w.do === "update") outcome = moved ? (s.ledger && !s.ledger.behind ? "done" : "unknown") : "not_seen";
+      else if (w.do === "pr") {
         const got = await pullRequest(s.place);
         if (!got.ok) return got;
         if (got.value.pr?.state === "OPEN") outcome = "done";
-      } else if (d.do === "stage" || d.do === "unstage" || d.do === "discard") {
-        const names = new Set(review.paths);
-        if (!s.files.some((f) => names.has(f.path) && (d.do === "unstage" ? f.staged : f.unstaged))) outcome = "done";
+      } else if (w.do === "stage" || w.do === "unstage" || w.do === "discard") {
+        const names = new Set(w.paths);
+        if (!s.files.some((f) => names.has(f.path) && (w.do === "unstage" ? f.staged : f.unstaged))) outcome = "done";
       }
-      open.delete(place.path);
-      return yes({ outcome, review, state: s });
+      memory.strike(w);
+      return yes({ outcome, write: w, state: s });
     },
   };
 }

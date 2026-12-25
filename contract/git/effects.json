@@ -1,0 +1,234 @@
+{
+ "about": "Written by contract/git/real_effects.py from the real bridge/git.py of 89bc66d1.",
+ "cases": {
+  "commit staged, index emptied": {
+   "reviewed": [
+    "a.txt"
+   ],
+   "then": "everything was unstaged",
+   "did": {
+    "ok": true,
+    "committed": [
+     "a.txt",
+     "b.txt",
+     "secret.env"
+    ]
+   }
+  },
+  "commit staged, one more staged": {
+   "reviewed": [
+    "a.txt"
+   ],
+   "then": "b.txt was staged too",
+   "did": {
+    "ok": true,
+    "committed": [
+     "a.txt",
+     "b.txt"
+    ]
+   }
+  },
+  "commit staged, other branch": {
+   "reviewed": "work",
+   "then": "the folder was switched to main",
+   "did": {
+    "ok": true,
+    "main": "for work",
+    "work": "mine"
+   }
+  },
+  "commit files, edited after": {
+   "reviewed": {
+    "b.txt": "seen\n"
+   },
+   "then": "b.txt was edited",
+   "did": {
+    "ok": true,
+    "b.txt": "never seen\n"
+   }
+  },
+  "commit files, a name with brackets": {
+   "reviewed": [
+    "[id].txt"
+   ],
+   "then": "nothing",
+   "did": {
+    "ok": true,
+    "committed": [
+     "[id].txt",
+     "i.txt"
+    ]
+   }
+  },
+  "push, other branch": {
+   "reviewed": "work",
+   "then": "the folder was switched to main, which had a commit of its own",
+   "did": {
+    "ok": true,
+    "origin/main": "not for anyone",
+    "origin/work": "start"
+   }
+  },
+  "push, one more commit": {
+   "reviewed": "mine",
+   "then": "a commit was made",
+   "did": {
+    "ok": true,
+    "origin/work": "never seen"
+   }
+  },
+  "pull request, one more commit": {
+   "reviewed": "mine",
+   "then": "a commit was made",
+   "did": {
+    "ok": true,
+    "origin/work": "never seen",
+    "gh": [
+     "pr",
+     "create"
+    ]
+   }
+  },
+  "stage, edited after": {
+   "reviewed": {
+    "b.txt": "seen\n"
+   },
+   "then": "b.txt was edited",
+   "did": {
+    "ok": true,
+    "staged": "never seen\n"
+   }
+  },
+  "stage, partly staged after": {
+   "reviewed": "b.txt not staged",
+   "then": "part of b.txt was staged",
+   "did": {
+    "ok": true,
+    "staged": "the rest\n"
+   }
+  },
+  "stage, a name with brackets": {
+   "reviewed": [
+    "[id].txt"
+   ],
+   "then": "nothing",
+   "did": {
+    "ok": true,
+    "staged": [
+     "[id].txt",
+     "i.txt"
+    ]
+   }
+  },
+  "stage, a link": {
+   "reviewed": [
+    "link"
+   ],
+   "then": "nothing",
+   "did": {
+    "ok": true,
+    "staged": [
+     "b.txt"
+    ]
+   }
+  },
+  "stage, other branch": {
+   "reviewed": "work",
+   "then": "the folder was switched to main",
+   "did": {
+    "ok": true,
+    "on": "main",
+    "staged": [
+     "b.txt"
+    ]
+   }
+  },
+  "unstage, staged again after": {
+   "reviewed": "b.txt as it was",
+   "then": "another version was staged, and is nowhere else",
+   "did": {
+    "ok": true,
+    "staged": "one\n",
+    "folder": "one\n"
+   }
+  },
+  "discard, edited after": {
+   "reviewed": {
+    "b.txt": "seen\n"
+   },
+   "then": "b.txt was edited",
+   "did": {
+    "ok": true,
+    "folder": "one\n"
+   }
+  },
+  "discard, a name with brackets": {
+   "reviewed": [
+    "[id].txt"
+   ],
+   "then": "nothing",
+   "did": {
+    "ok": true,
+    "i.txt": "one\n"
+   }
+  },
+  "undo, one more commit": {
+   "reviewed": "mine",
+   "then": "a commit was made",
+   "did": {
+    "ok": true,
+    "newest": "mine"
+   }
+  },
+  "pull, other branch": {
+   "reviewed": "work",
+   "then": "the folder was switched to main",
+   "did": {
+    "ok": true,
+    "main": "theirs"
+   }
+  },
+  "merge, other branch": {
+   "reviewed": "work",
+   "then": "the folder was switched to side",
+   "did": {
+    "ok": true,
+    "side has theirs": true
+   }
+  },
+  "base merged in, other branch": {
+   "reviewed": "work",
+   "then": "the folder was switched to side",
+   "did": {
+    "ok": true,
+    "side has theirs": true,
+    "on": "side"
+   }
+  },
+  "fetch": {
+   "reviewed": "work",
+   "then": "nothing",
+   "did": {
+    "ok": true,
+    "folder, index and branches as before": true,
+    "behind": 1
+   }
+  },
+  "the diff of a name with brackets": {
+   "reviewed": [
+    "[id].txt"
+   ],
+   "then": "nothing",
+   "did": {
+    "files": 2
+   }
+  },
+  "the text for a drafted message": {
+   "reviewed": "b.txt, its staged part",
+   "then": "nothing",
+   "did": {
+    "holds the unstaged edit": true
+   }
+  }
+ }
+}

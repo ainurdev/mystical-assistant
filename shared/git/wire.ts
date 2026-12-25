@@ -35,7 +35,7 @@ export interface BranchWire {
   name: string; at: number; subject: string; sha: string; target: string; ahead: number; behind: number; merged: boolean;
   clash: string[] | null; upstream: string; unpushed: number | null; worktree: string | null; main: boolean; dirty: number | null;
 }
-/** What every Git write answers with a 200, done or not. */
+/** What a Git action answers with a 200, done or not. */
 export interface DoneWire { ok: boolean; output: string; clash?: string[] }
 /** GET git/inspect with `summary`: where a chat's shell really is. {} where there is no repository. */
 export interface InspectWire { tree?: string; branch?: string; main?: boolean }
@@ -53,7 +53,6 @@ export interface PrWire {
   review: { by: string; at: string; body: string; comments: { path: string; line: number | null; body: string }[] } | null;
   status: PrStatus;
 }
-export interface PrMadeWire extends DoneWire { url: string; number: number | null }
 export interface IssuesWire {
   has_remote: boolean; slug: string | null; gh_ok: boolean; error: string; open_count: number; closed_count: number;
   issues: { number: number; title: string; url: string; updated: string; body: string; labels: { name: string; color: string }[] }[];
@@ -62,10 +61,13 @@ export interface IssuesWire {
 export type AgentLevel = "off" | "ask" | "commit" | "push";
 export interface AgentLevelWire { level: AgentLevel; source: "chat" | "project" | "machine" | "default" }
 
-/** The routes this client uses and the level each needs. GET git-level isn't in the desktop's `work` list, so it is `admin`. */
+/**
+ * The routes this client uses and the level each needs. GET git-level isn't in the desktop's `work` list, so it is `admin`.
+ * The desktop's write routes are left out on purpose: see proposed.ts. No POST here changes a file, the index, a branch or a remote.
+ */
 export const GIT_ROUTES: { method: "GET" | "POST"; path: string; level: Level }[] = [
   ...["git", "git/worktrees", "git/ledger", "git/incoming", "git/diff", "git/log", "git/show", "git/branchstatus", "git/inspect", "github/pr/status", "github/issues"].map((path) => ({ method: "GET" as const, path, level: "work" as const })),
-  ...["git/op", "git/commit", "git/commit-message", "git/push", "git/fetch", "git/pull", "git/merge-upstream", "git/update-base", "git/undo-commit", "github/pr"].map((path) => ({ method: "POST" as const, path, level: "work" as const })),
+  ...["git/commit-message", "git/fetch"].map((path) => ({ method: "POST" as const, path, level: "work" as const })),
   { method: "GET", path: "git-level", level: "admin" },
 ];
 /** Whether a phone at this level can use Git there at all. For drawing: the desktop decides again on every request. */

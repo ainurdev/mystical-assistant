@@ -103,13 +103,13 @@ export function Diff({ text, empty }: { text: string; empty: string }) {
 }
 
 export function Field({ label, value, onChange, hint, many, disabled, max }: { label: string; value: string; onChange: (s: string) => void; hint?: string; many?: boolean; disabled?: boolean; max?: number }) {
-  const { c, theme, face } = useLook(), [on, setOn] = useState(false);
+  const { c, theme, face, scale } = useLook(), [on, setOn] = useState(false);
   return (
     <View style={{ gap: 6, paddingTop: 12 }}>
       <Txt size={13} w="600" color={c.txm}>{label}</Txt>
       <TextInput value={value} onChangeText={onChange} placeholder={hint} placeholderTextColor={c.txd} accessibilityLabel={label} editable={!disabled} multiline={many} maxLength={max}
         onFocus={() => setOn(true)} onBlur={() => setOn(false)} selectionColor={c.acc} cursorColor={c.acc} keyboardAppearance={theme.light ? "light" : "dark"}
-        style={[{ minHeight: many ? 84 : 48, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: on ? c.acc : c.line2, borderRadius: theme.radius.m, backgroundColor: c.panel3, color: c.txb, fontSize: 16, textAlignVertical: many ? "top" : "center" }, face("400")]} />
+        style={[{ minHeight: many ? Math.round(84 * scale) : 48, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: on ? c.acc : c.line2, borderRadius: theme.radius.m, backgroundColor: c.panel3, color: c.txb, fontSize: 16, textAlignVertical: many ? "top" : "center" }, face("400")]} />
     </View>
   );
 }

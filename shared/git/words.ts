@@ -1,5 +1,6 @@
 /** What a person reads: problems, what a step would do, what became of it, and drafts for the agent. */
 import { inNextCommit, partly, type Doing, type FileRow, type GitProblem, type GitState, type Place, type Review, type Settled } from "./client.ts";
+import type { OpenWrite } from "./memory.ts";
 import type { AgentLevel, PrWire } from "./wire.ts";
 
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
@@ -23,6 +24,7 @@ export function sayGitProblem(p: GitProblem, desktop: string): string {
     case "unavailable": return `${desktop} runs a Mystical that doesn't have this.`;
     case "off": return `This is switched off on ${desktop}.`;
     case "desktop": return `${desktop} couldn't read that just now.`;
+    case "unbound": return `${desktop} can't check that a change is still the one you looked at. Nothing was sent.`;
     case "declined": return `${desktop} said no: ${brief(p.message)}`;
     default: return sentence(p.message);
   }
@@ -72,7 +74,7 @@ export function sayReview(r: Review, desktop: string): Said {
       if (both.length) cares.push(`${both.join(", ")} ${both.length === 1 ? "is" : "are"} only partly staged. The unstaged edits are sent too, and the message can describe edits this commit leaves out.`);
       if (whole) cares.push(`${plural(whole, "new file")} ${whole === 1 ? "goes" : "go"} whole.`);
       return { title: "Let a model write the message?", yes: "Send and write", cares: [...cares, "Passwords and keys in the changes are not taken out."],
-        lines: [`${desktop} sends the changes in ${plural(files.length, "file")} to its Claude account, up to 8,000 characters. This uses that account.`, "The text goes in the message box. Nothing is committed."] };
+        lines: [`${desktop} sends the changes in ${plural(files.length, "file")} to its Claude account, up to 8,000 characters. This uses that account.`, "The files go as they are at that moment, with an edit someone makes right now.", "The text goes in the message box. Nothing is committed."] };
     }
     case "push": {
       const n = s.upstream ? s.ahead : s.unpublished ?? 0;
@@ -81,7 +83,7 @@ export function sayReview(r: Review, desktop: string): Said {
       return { title: s.upstream ? `Push ${plural(n, "commit")} to ${up}?` : `Publish ${p.branch} on origin?`, yes: s.upstream ? "Push" : "Publish",
         lines: [`From ${where}, with that desktop's login.`, s.upstream ? "Whoever can read the remote can read them." : `This makes a new branch there${n ? `, with ${plural(n, "new commit")}` : ""}.`, "It is never forced."], cares };
     }
-    case "pull": return { title: `Bring in ${plural(s.behind, "commit")} from ${up}?`, yes: "Pull", lines: [`Files change on ${where}.`, "The desktop asks the remote again first, so newer commits come along.", "It only moves forward. If it can't, nothing changes."], cares: [...local, ...busyFolder(s)] };
+    case "pull": return { title: `Bring in ${plural(s.behind, "commit")} from ${up}?`, yes: "Pull", lines: [`Files change on ${where}.`, "Exactly the commits listed here. Newer ones wait.", "It only moves forward. If it can't, nothing changes."], cares: [...local, ...busyFolder(s)] };
     case "merge": return { title: `Merge ${up} into ${p.branch}?`, yes: "Merge", lines: [`Files change on ${where}, and a merge commit is made.`, `${plural(s.behind, "commit")} from there, ${plural(s.ahead, "commit")} here. A test merge found no clash.`, "Nothing is pushed."], cares: [...local, ...busyFolder(s)] };
     case "update": return { title: `Bring ${s.ledger!.ref} into ${p.branch}?`, yes: "Merge it in", lines: [`Files change on ${where}, and a merge commit can be made.`, `${plural(s.ledger!.behind, "commit")} from ${s.ledger!.ref}. The desktop tests the merge first. If files clash, nothing changes.`, "Nothing is pushed."], cares: busyFolder(s) };
     case "undo": return { title: "Take back the last commit?", yes: "Take it back", lines: [`"${r.commit!.subject}", on ${where}.`, "Its changes stay, staged."], cares: [`As far as ${desktop} knows, it was never pushed.`] };
@@ -97,11 +99,28 @@ const busyFolder = (s: GitState): string[] => (s.files.length ? [`${plural(s.fil
 const DONE: Record<Doing["do"], string> = { stage: "Staged.", unstage: "Unstaged.", discard: "Thrown away.", commit: "Committed. Not pushed yet.", draft: "The message is in the box. Read it before you commit.", push: "Pushed.", pull: "Up to date with the remote.", merge: "Merged. Not pushed yet.", update: "Brought in. Not pushed yet.", undo: "Taken back. Its changes are staged.", pr: "The pull request is open." };
 export const sayDone = (d: Doing): string => DONE[d.do];
 const WHAT: Record<Doing["do"], string> = { stage: "Staging", unstage: "Unstaging", discard: "Throwing edits away", commit: "The commit", draft: "The message", push: "The push", pull: "The pull", merge: "The merge", update: "The merge", undo: "Taking the commit back", pr: "The pull request" };
-export const sayOpen = (r: Review, desktop: string): string => `${WHAT[r.doing.do]} got no answer from ${desktop}. It may have been done. Look before you do anything else here.`;
+export const sayOpen = (w: OpenWrite, desktop: string): string => `${WHAT[w.do]} got no answer from ${desktop}. It may have been done. Look before you do anything else here.`;
 export const saySettled = (s: Settled, desktop: string): string =>
-  s.outcome === "done" ? `It was done. ${DONE[s.review.doing.do]}`
+  s.outcome === "done" ? `It was done. ${DONE[s.write.do]}`
     : s.outcome === "not_seen" ? `${desktop} shows no sign of it so far. It may still be running there, so give it a moment and look again before you repeat it.`
       : "Something changed there, but it isn't certain that this was it. Look at the history before you go on.";
+
+/**
+ * Why this phone only looks, on a desktop that can't check a write against what was seen.
+ * With the way on: at the desktop, in exactly this folder.
+ */
+export function sayFinish(s: GitState, desktop: string): { title: string; lines: string[] } {
+  const p = s.place, staged = s.files.filter((f) => f.staged).length, todo: string[] = [];
+  if (s.files.some((f) => f.conflict)) todo.push("settle the conflicts");
+  else if (s.files.length) todo.push(p.branch ? (staged ? `commit the ${plural(staged, "staged file")}` : "stage what you want and commit it") : "switch to a branch before you commit");
+  if (p.branch && s.behind) todo.push(`bring in ${plural(s.behind, "commit")} from ${s.upstream}`);
+  else if (p.branch && (s.upstream ? s.ahead : s.unpublished)) todo.push("push");
+  return { title: `Finish on ${desktop}`, lines: [
+    `This phone doesn't stage, commit, push, merge or throw anything away on ${desktop}. That desktop can't check that the branch and the files are still the ones you saw here, and could take others.`,
+    ...(todo.length ? [`There, in the Git tab of ${p.path}: ${todo.join(", then ")}.`] : []),
+    "What you write here stays while the app is open.",
+  ] };
+}
 
 /** What the agent may do by itself. A person's own buttons are never held by it, here or on the desktop. */
 export const AGENT_LEVEL: Record<AgentLevel, { label: string; text: string }> = {
@@ -146,3 +165,12 @@ export function clashDraft(p: Place, from: string, files: string[]): string {
 
 export const fileSays = (f: FileRow): string => [f.conflict ? "conflict" : f.isNew ? (f.from ? "moved" : "new") : f.status === "D" ? "deleted" : f.from ? "moved" : f.status === "A" ? "new" : "changed",
   partly(f) ? "partly staged" : "", f.from ? `from ${f.from}` : ""].filter(Boolean).join(", ");
+
+/** A request for the chat's agent, with what it has to find there first. It asks for a commit or push as that desktop's level says. */
+export function askAgentDraft(s: GitState, d: { do: "commit"; message: string } | { do: "push" } | { do: "pr"; title: string; body: string }): string {
+  const p = s.place, staged = s.files.filter((f) => f.staged), files = staged.length ? staged : s.files;
+  const first = `Work only in ${p.path}. First check that it is on ${p.branch} at commit ${p.head}. If it isn't, change nothing and tell me.`;
+  if (d.do === "commit") return [first, "", staged.length ? "Then check that exactly these files are staged, and commit only what is staged:" : "Then check that exactly these files have changed, and commit them:", ...files.map((f) => `- ${f.path}${partly(f) ? " (only its staged part)" : ""}`), "", "Message:", d.message.trim(), "", "If the files differ, change nothing and tell me. Don't push."].join("\n");
+  if (d.do === "push") return [first, "", `Then push ${p.branch}, up to exactly that commit. Don't force, and don't push another branch.`].join("\n");
+  return [first, "", `Then push ${p.branch} up to exactly that commit and open a pull request into ${s.ledger?.base ?? "its base"}.`, "", `Title: ${d.title.trim()}`, ...(d.body.trim() ? ["", d.body.trim()] : [])].join("\n");
+}

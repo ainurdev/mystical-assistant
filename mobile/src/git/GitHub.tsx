@@ -2,7 +2,7 @@
    may send its own notices when it learns of red checks. So neither is read until someone presses. */
 import { useState } from "react";
 import { Linking, View } from "react-native";
-import { BODY_MAX, failureDraft, issueDraft, plural, reviewDraft, sayPr, TITLE_MAX, webUrl, type Doing, type GitClient, type GitProblem, type GitState, type Place, type PullRequest } from "../../../shared/git/index.ts";
+import { askAgentDraft, BODY_MAX, failureDraft, issueDraft, plural, reviewDraft, sayPr, TITLE_MAX, webUrl, type Doing, type Draft, type GitClient, type GitProblem, type GitState, type Place, type PullRequest } from "../../../shared/git/index.ts";
 import { Button, Group, Label, Txt, useLook } from "../sidebar";
 import { Acts, Field, Note, Page, Row, Trouble, useAct, useRead, useTone, when } from "./parts";
 
@@ -12,12 +12,12 @@ export function OpenWeb({ url, label = "Open on GitHub" }: { url: string; label?
 }
 
 /** Remount it (`key`) when the branch or its newest commit changes: what GitHub said was about the old one. */
-export function PullRequests({ client, desktop, state, busy, onAsk, onDraft }: { client: GitClient; desktop: string; state: GitState; busy: boolean; onAsk: (d: Doing) => void; onDraft?: (text: string) => void }) {
-  const [got, setGot] = useState<PullRequest | null>(null), [problem, setProblem] = useState<GitProblem | null>(null), [making, setMaking] = useState(false), [title, setTitle] = useState(""), [body, setBody] = useState("");
+export function PullRequests({ client, desktop, state, busy, writes, words, onWords, onAsk, onDraft }: { client: GitClient; desktop: string; state: GitState; busy: boolean; writes: boolean; words: Draft; onWords: (part: Partial<Draft>) => void; onAsk: (d: Doing) => void; onDraft?: (text: string) => void }) {
+  const [got, setGot] = useState<PullRequest | null>(null), [problem, setProblem] = useState<GitProblem | null>(null), [making, setMaking] = useState(false), { title, body } = words;
   const { busy: asking, run } = useAct(), { ledger, place } = state;
   if (!place.branch) return null;
   const check = () => run(() => client.pullRequest(place), (r) => { setGot(r.ok ? r.value : null); setProblem(r.ok ? null : r.problem); });
-  const canMake = got && got.pr?.state !== "OPEN" && !!ledger?.ref && ledger.ahead > 0;
+  const canMake = (writes || !!onDraft) && !state.behind && got && got.pr?.state !== "OPEN" && !!ledger?.ref && ledger.ahead > 0;
   return (
     <View>
       <Label>Pull request</Label>
@@ -28,16 +28,17 @@ export function PullRequests({ client, desktop, state, busy, onAsk, onDraft }: {
       {got && <Note>{`Asked at ${when(got.checked * 1000)}.`}</Note>}
       <Acts>
         <Button label={asking ? "Asking GitHub…" : got ? "Check again" : "Check GitHub"} disabled={asking || busy} onPress={check} />
-        {canMake && !making && <Button label="New pull request" disabled={busy} onPress={() => { setMaking(true); setTitle((t) => t || ledger.local[0]?.subject || ledger.shipped[0]?.subject || ""); }} />}
+        {canMake && !making && <Button label="New pull request" disabled={busy} onPress={() => { setMaking(true); if (!title) onWords({ title: ledger.local[0]?.subject ?? ledger.shipped[0]?.subject ?? "" }); }} />}
       </Acts>
       {canMake && making && (
         <View>
           <Note>{`From ${place.branch} into ${ledger.base}. The target is set on the desktop.`}</Note>
-          <Field label="Title" value={title} onChange={setTitle} disabled={busy} max={TITLE_MAX} />
-          <Field many label="Description" value={body} onChange={setBody} disabled={busy} max={BODY_MAX} />
+          <Field label="Title" value={title} onChange={(t) => onWords({ title: t })} disabled={busy} max={TITLE_MAX} />
+          <Field many label="Description" value={body} onChange={(t) => onWords({ body: t })} disabled={busy} max={BODY_MAX} />
           <Acts>
             <Button label="Cancel" disabled={busy} onPress={() => setMaking(false)} />
-            <Button primary label="Look it over…" disabled={busy || !title.trim()} onPress={() => onAsk({ do: "pr", title, body })} />
+            {!writes && onDraft && <Button primary label="Ask the agent to open it" disabled={!title.trim()} onPress={() => onDraft(askAgentDraft(state, { do: "pr", title, body }))} />}
+            {writes && <Button primary label="Look it over…" disabled={busy || !title.trim()} onPress={() => onAsk({ do: "pr", title, body })} />}
           </Acts>
         </View>
       )}

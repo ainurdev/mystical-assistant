@@ -26,13 +26,8 @@ function quoted(path: string): string {
   }).join("");
 }
 
-/**
- * Whether this patch is of exactly `path`. The desktop follows a symbolic link before it runs git:
- * asked about the link, it answers about the file behind it, and a discard would hit that file.
- * So a patch that names another file means "don't".
- */
-export function isDiffOf(diff: string, path: string): boolean {
-  const first = diff.slice(0, diff.indexOf("\n") < 0 ? undefined : diff.indexOf("\n"));
+const names = (part: string, path: string): boolean => {
+  const first = part.split("\n", 1)[0]!;
   if (!first.startsWith("diff --git ")) return false;
   try {
     // Which letter stands before the name, or none, is that machine's own git setting.
@@ -40,4 +35,16 @@ export function isDiffOf(diff: string, path: string): boolean {
   } catch {
     return false;
   }
-}
+};
+/** A line of a file has a mark before it, so only git's own header starts like this. */
+const parts = (diff: string): string[] => diff.split(/^(?=diff --git )/m).filter(Boolean);
+
+/**
+ * Whether this patch is of exactly `path`, and of nothing else. The desktop follows a symbolic
+ * link before it runs git: asked about the link, it answers about the file behind it. And git
+ * reads "[id].ts" as a pattern, so "i.ts" comes along. Either way the desktop would act on more or
+ * other files than were named.
+ */
+export const isDiffOf = (diff: string, path: string): boolean => { const all = parts(diff); return all.length === 1 && names(all[0]!, path); };
+/** The part that is about `path`, where a pattern brought others along. Else all of it. */
+export const partOf = (diff: string, path: string): string => parts(diff).find((p) => names(p, path)) ?? diff;
