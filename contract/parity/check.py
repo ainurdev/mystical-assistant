@@ -360,7 +360,9 @@ def main(argv):
             got = [(on(book, r, s) if s in book["systems"] else split(r[s])) for r in rows]
             print(f"  {s:9} " + ", ".join(f"{sum(g[0] == st for g in got)} {st}" for st in STATES)
                   + (f"; shown by: " + ", ".join(f"{sum(g[0] in STATES[:2] and g[2] == lv for g in got)} {lv}" for lv in LEVELS) if s in book["systems"] else ""))
-        print(f"  a plain line on the phone: {', '.join(sorted(there['events'] - typed)) or 'no event'}")
+        rows_of = os.path.join(root, "shared/eventRows/read.ts")
+        drawn = set(re.findall(r"\w+", read(root, "shared/eventRows/read.ts"))) if os.path.isfile(rows_of) else set()
+        print(f"  only its name on the phone: {', '.join(sorted(there['events'] - typed - drawn)) or 'no event'}")
         have = {r for r in there["routes"] if any(same(r, a) for a in yes)}
         if came := set(book.get("coming", {}).get("routes", [])) & there["routes"]:
             print(f"  here now, so take them out of `coming`: {', '.join(sorted(came))}")

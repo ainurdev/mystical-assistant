@@ -4,6 +4,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { FlatList, View, type FlatListInstance } from "react-native";
 import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
+import type { EventRowViewProps } from "../eventRows";
 import { Button, LaneDot, Tap, Txt, useLook } from "../sidebar";
 import { Glyph, TAP } from "./glyph";
 import { RowView } from "./rows";
@@ -20,7 +21,7 @@ export function liveLine(s: Snapshot, desktop: string): { text: string; lane: "w
   return { lane: "work", text: turn.boot ? `${turn.boot[0]?.toUpperCase()}${turn.boot.slice(1)}…` : "Working…" };
 }
 
-export function Transcript({ session, now, desktop }: { session: ChatSession; now: Snapshot; desktop: string }) {
+export function Transcript({ session, now, desktop, events }: { session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat"> }) {
   const { c, theme } = useLook();
   const list = useRef<FlatListInstance>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -34,7 +35,7 @@ export function Transcript({ session, now, desktop }: { session: ChatSession; no
   return (
     <View style={{ flex: 1 }}>
       <FlatList ref={list} testID="transcript" inverted data={data} extraData={open} keyExtractor={(r) => r.key}
-        renderItem={({ item }) => <RowView row={item} open={open.has(item.key)} onOpen={flip} />}
+        renderItem={({ item }) => <RowView row={item} open={open.has(item.key)} onOpen={flip} {...events} />}
         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={9} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
         onEndReachedThreshold={1.5} onEndReached={() => void session.loadOlder()}

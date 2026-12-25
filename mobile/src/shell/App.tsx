@@ -143,7 +143,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
               chat: (at) => (
                 <>
                   <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras}
-                    onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title })} />
+                    onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
                   <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
                 </>
               ),

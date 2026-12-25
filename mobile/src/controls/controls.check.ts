@@ -3,7 +3,8 @@
    shared/sessions and shared/themes beside it. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDemoWorld, IDS, manualClock } from "../../../contract/mock/index.ts";
+import { EVENT_CHATS, withEvents } from "../../../contract/eventRows/mock.ts";
+import { createDemoWorld, createMockWorld, DEMO_PAIRING, demoDesktops, IDS, manualClock } from "../../../contract/mock/index.ts";
 import { createMystical, FILE_MAX_BYTES, type Chat } from "../../../shared/node/index.ts";
 import { MAY_ARRIVE_MS } from "../../../shared/profiles/index.ts";
 import { createSessions } from "../../../shared/sessions/index.ts";
@@ -469,6 +470,25 @@ test("search: every desktop in scope once, the ones left out named, and a hit le
   assert.ok(found.ok && found.value.parts.at(-1)!.hit && /Moved group 40/.test(found.value.parts.at(-1)!.text));
   assert.ok(!(await readMessage(controls.app.desktop(IDS.laptop), ref)).ok, "never on another desktop");
   assert.deepEqual(marked("a Rule, rules", "rule").filter((p) => p.on).map((p) => p.text), ["Rule", "rule"]);
+});
+
+test("search and a found message: an old dev server's command is in neither, and another agent's words aren't yours", async () => {
+  const clock = manualClock(), world = createMockWorld(withEvents(demoDesktops()), { clock, latencyMs: 0 }), { grant, code } = DEMO_PAIRING.studio;
+  world.desktop(S).openCode(grant, code, true);
+  world.pairNow(S, grant);
+  const controls = createPhoneControls({ app: createMystical(world), queueTarget: () => ({ state: "exact" as const }), now: clock.now }), d = controls.app.desktop(S);
+  await d.connect();
+  for (const w of ["PRIVATE-RUN", "PRIVATE-BG", "SHOP_PASS"]) {
+    const all = await d.controls.searchChats(w), one = await d.controls.searchChat({ id: EVENT_CHATS.every, project: "/shop", title: "" }, w);
+    assert.deepEqual([all.ok && all.value.length, one.ok && one.value.length], [0, 0], w);
+  }
+  const page = await d.chat(EVENT_CHATS.every);
+  assert.ok(page.ok);
+  const last = page.value.events.at(-1)!, found = await readMessage(d, { nodeId: S, project: "/shop", chatId: EVENT_CHATS.every, turnId: last.turn_id, seq: last.seq });
+  assert.ok(!/PRIVATE|SHOP_PASS/.test(JSON.stringify(found)));
+  const from = page.value.events.find((e) => e.type === "steer")!, other = await readMessage(d, { nodeId: S, project: "/shop", chatId: EVENT_CHATS.every, turnId: from.turn_id, seq: from.seq });
+  assert.ok(other.ok);
+  assert.equal(other.value.parts.at(-1)!.who, "other");
 });
 
 test("words: no path of the desktop or the phone reaches the screen", () => {

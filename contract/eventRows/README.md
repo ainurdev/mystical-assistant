@@ -12,7 +12,7 @@ Read from the desktop at `89bc66d1`. No package is needed.
 
 ## Wiring
 
-`wiring.patch` is made against `bdde897b` and fits `0ecbbdda` too. It holds every edit outside these folders, and is not applied in this branch:
+**Done in the app**, by hand beside #86's. What follows is how, for a branch that has these folders and not the edits. `wiring.patch` was made against `bdde897b` and fits `0ecbbdda` too:
 
 ```sh
 git apply --check contract/eventRows/wiring.patch && git apply contract/eventRows/wiring.patch
@@ -103,13 +103,13 @@ Then it can be a dev server's, so the row says "the record doesn't say which too
 
 The price: a harmless call in one of these forms loses its words too, on the phone only. A call with a name keeps everything, also `call_tool` with a whole inner name, another server's `run_project`, and Bash.
 
-**What can't be told apart.** An ACP agent's event has a title, an id and the command, and neither its server, its real tool name nor its kind. So a dev server started under a title like "Start the app" reads the same as a shell command of that title, and both are shown. So is an approval with such a title when no guarded call is open. To close that the desktop has to record the tool's real name. Hiding every titled ACP call would hide all of such an agent's shell work, so that isn't done. The command as an agent writes it in an answer or gives to Bash is shown as well.
+**What can't be told apart.** An ACP agent's event has a title, an id and the command, and neither its server, its real tool name nor its kind. So a dev server started under a title like "Start the app" reads the same as a shell command of that title, and both are shown. So is an approval with such a title when no guarded call is open. To close that the desktop has to record the tool's real name. Hiding every titled ACP call would hide all of such an agent's shell work, so that isn't done. The command as an agent writes it in an answer or gives to Bash is shown as well. **This limit stands in the app**, and `contract/eventRows/privacy.check.ts` keeps it on record.
 
 ## Work in the background
 
 A row says "Background command 2" or "Background monitor 2", how it stands, how it ended, whether the agent hears of it, and how long the turn waits. It never has the command, the agent's name for it, or the words of its end, and there is nothing to open. The number is #94's own (`commandsOf`), so its page and this row agree.
 
-#94 needs none of those words from here: `refOf` takes `row.key`, `row.turn` and the event. Its `wiring.patch` (`b19b670b`) makes `background` a slot in `shared/eventRows/rows.ts` and hands the event over. **Apply this folder's patch first, then #94's.** Those two lines of `rows.ts` are its to change, so they aren't changed here. Without it the row carries no event at all. Its button is labelled with the agent's name for the command where that is plain words (`nameOf`); that is #94's choice and not in this row.
+#94 needs none of those words from here: `refOf` takes `row.key`, `row.turn` and the event. Its `wiring.patch` (`b19b670b`) makes `background` a slot in `shared/eventRows/rows.ts` and hands the event over. **Apply this folder's patch first, then #94's.** Those two lines of `rows.ts` are its to change, so they aren't changed here. Without it the row carries no event at all. Its button must not carry the agent's own name for the command either: that is a text of the agent's, and it can hold what the command holds. The number is the name.
 
 The Bash or Monitor step that started the command is a step like any other, and still shows it in the Work row.
 
@@ -178,7 +178,7 @@ Pins: the rows were checked in the fold at `bdde897b` (`shared/node` tree `6f6e5
 
 ## On an emulator, for #62
 
-None of this was run on a device. With the patch applied and the mock on, in Studio:
+With the mock on, in Studio:
 
 1. "Records of every kind": no line says "Not shown on the phone yet". Open a check, a plan and a report. Markup is words, and nothing is loaded.
 2. "Records, a long history": scroll far up, open a report, scroll away and back. It is still open. Then go to the newest message.

@@ -8,6 +8,7 @@
  *
  * Nothing is dropped in silence. An event this app doesn't know gets a plain line.
  */
+import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
 import { isKnown, type KnownEvent, type QuestionAnswer, type RunEvent, type Turn } from "../node/index.ts";
 
 export interface Step {
@@ -31,7 +32,9 @@ export type Row =
   | { k: "added"; key: string; turn: string; text: string; auto: boolean }
   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
   | { k: "text"; key: string; turn: string; text: string }
-  | { k: "note"; key: string; turn: string; tone: NoteTone; text: string };
+  | { k: "note"; key: string; turn: string; tone: NoteTone; text: string }
+  /** Plans, checks, reports and the rest: shared/eventRows. */
+  | { k: "event"; key: string; turn: string; row: EventRow };
 
 /** Text sent by Mystical itself or by a page, not by a person (bridge/sender.py). */
 const automatic = (by: string | null | undefined): boolean => !!by && /^(mystical:|browser$)/.test(by);
@@ -68,7 +71,8 @@ export interface FoldOptions {
   live: boolean;
 }
 
-export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by">, events: readonly RunEvent[], o: FoldOptions): Row[] {
+export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by">, given: readonly RunEvent[], o: FoldOptions): Row[] {
+  const events = withoutRunCommands(given);      // a Run's command can hold a password
   const rows: Row[] = [];
   if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.prompt, at: turn.started, auto: automatic(turn.sent_by) });
   const open = new Map<string, Step>();   // steps still waiting for their end, by tool id
@@ -115,7 +119,7 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
         if (!step || id === undefined) return;
         open.delete(id);
         step.state = e.is_error ? "failed" : "done";
-        step.ms = e.ms; step.stat = e.stat; step.output = e.output; step.patch = e.patch;
+        step.ms = e.ms; step.stat = e.stat; step.output = [e.output, stepExtra(e)].filter(Boolean).join("\n\n") || undefined; step.patch = e.patch;
         return;
       }
       case "log":
@@ -164,8 +168,10 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
     }
   };
 
+  const read = readEvents(turn.id, events, o);
   events.forEach((e, i) => {
-    const key = `${turn.id}:${i}`;
+    const key = `${turn.id}:${i}`, own = read.get(i);
+    if (own) { if ("row" in own) rows.push({ k: "event", key, turn: turn.id, row: own.row }); return; }
     if (isKnown(e)) one(e, key);
     else {
       const last = rows.at(-1), text = `Not shown on the phone yet: ${e.type.replace(/_/g, " ")}`;

@@ -277,7 +277,7 @@ test("rights: read only at work, another machine's copy, and a card this app doe
   await say(k, odd, "unknown");
   await odd.answerPermission(see(odd).cards[0]!.key, "allow");
   assert.equal(k.posts("/respond"), 0);
-  assert.ok(see(odd).rows.some((r) => r.k === "note" && /hologram/.test(r.text)));
+  assert.ok(see(odd).rows.some((r) => r.k === "event" && /hologram/.test(r.row.title)));
 });
 
 test("at run: only this pairing's own chats, their newest turn, and nothing after forgetting", async () => {
@@ -462,7 +462,7 @@ test("the queue gets a prompt once, never in doubt, and never for a third machin
 test("nothing here reaches the mock, React or a platform", () => {
   const dir = new URL("./", import.meta.url);
   for (const f of readdirSync(dir).filter((x) => x.endsWith(".ts") && !x.endsWith(".check.ts"))) {
-    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/cardDetails\/index\.ts$/, f);
+    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/(cardDetails|eventRows)\/index\.ts$/, f);
   }
 });
 

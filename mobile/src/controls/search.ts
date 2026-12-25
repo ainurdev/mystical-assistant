@@ -6,6 +6,7 @@
  * for all there is.
  */
 import { controlRights, messageKey, pageAt, receivedChat, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit } from "../../../shared/node/index.ts";
+import { frameOf } from "../../../shared/eventRows/index.ts";
 import type { Scope, SidebarData, TranscriptHit, TranscriptResult } from "../sidebar/types";
 import { createStore, type Store } from "./store.ts";
 
@@ -56,8 +57,8 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
 /** A message with what stands round it in its turn. */
 export interface Found {
   prompt: string;
-  /** What was said in that turn up to the message. `steps`: work between, counted. */
-  parts: { key: string; who: "you" | "agent"; text: string; hit: boolean; steps: number }[];
+  /** What was said in that turn up to the message. `steps`: work between, counted. `other`: added by another agent or by Mystical. */
+  parts: { key: string; who: "you" | "agent" | "other"; text: string; hit: boolean; steps: number }[];
   /** The prompt itself is the hit. */
   promptHit: boolean;
 }
@@ -81,7 +82,7 @@ export async function readMessage(client: DesktopClient, ref: MessageRef): Promi
     if (typeof text !== "string" || !text.trim()) { if (e.type === "tool") steps++; continue; }
     // The last thing said comes a second time as the result.
     if (hit && parts.at(-1)?.text.trim() === text.trim()) { parts.at(-1)!.hit = true; continue; }
-    parts.push({ key: messageKey({ ...ref, seq: e.seq }), who: e.type === "steer" ? "you" : "agent", text, hit, steps });
+    parts.push({ key: messageKey({ ...ref, seq: e.seq }), who: e.type !== "steer" ? "agent" : frameOf(text) ? "other" : "you", text, hit, steps });
     steps = 0;
   }
   return parts.some((p) => p.hit) ? { ok: true, value: { prompt: turn.prompt, promptHit: false, parts } } : gone;

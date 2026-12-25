@@ -2,7 +2,7 @@
    the shell's `slots.chat`. It pads itself for the keyboard and the bottom inset.
 
    Every rule about what may be sent, and when, is in shared/sessions; this file only shows it. */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, ScrollView, TextInput, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { receivedWords, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
@@ -11,10 +11,14 @@ import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
 import { CardDock, Held } from "./Cards";
 import { useChatSession, useSessions } from "./context";
 import { Glyph, TAP } from "./glyph";
+import type { EventRowViewProps } from "../eventRows";
 import { Transcript } from "./Transcript";
 
 /** What another part of the app adds to the composer. What isn't given isn't drawn. */
 export interface ChatExtras {
+  /** What other parts draw of the chat's events. Made once, outside render. A helper's chat opens through `onOpenChat`
+   *  of this view, unless this has one of its own. */
+  events?: Pick<EventRowViewProps, "slots" | "onOpenChat">;
   /** Model, permissions, attachments: at the left of the composer's bar, in place of the mode's
    *  name. After a change call `session.open()`, which reads the chat again.
    *  A change to Bypass while a turn runs also allows the cards that wait (`now.cards`): ask first. */
@@ -22,6 +26,7 @@ export interface ChatExtras {
   /** One write to the desktop's queue. The session guards it: see ChatSession.queue. */
   queue?: QueuePut;
 }
+/** `project` and `title` are empty where only the id is known: a helper's chat, opened from a record of it. */
 export interface OpenedChat { nodeId: string; chatId: string; project: string; title: string }
 export interface ChatBodyProps {
   nodeId: string;
@@ -143,6 +148,11 @@ export function ChatBody({ nodeId, chatId, machineName, onOpenChat, extras }: Ch
   const box = useRef<HostInstance>(null), keys = useKeyboardOver(box);
   const at = useChatSession(nodeId, chatId);
   const [moving, setMoving] = useState(false), [trouble, setTrouble] = useState("");
+  // One object for as long as the chat is open, or each event would draw every row again.
+  const go = useRef(onOpenChat);
+  useEffect(() => { go.current = onOpenChat; });
+  const given = extras?.events, goes = !!onOpenChat;
+  const events = useMemo(() => ({ ...(goes ? { onOpenChat: (id: string) => go.current?.({ nodeId, chatId: id, project: "", title: "" }) } : {}), ...given }), [nodeId, given, goes]);
   if (!at.session) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 28 }}>
@@ -181,7 +191,7 @@ export function ChatBody({ nodeId, chatId, machineName, onOpenChat, extras }: Ch
           <Button label="Try again" onPress={() => void session.open()} />
         </View>
       )}
-      <Transcript session={session} now={now} desktop={desktop} />
+      <Transcript session={session} now={now} desktop={desktop} events={events} />
       <Line now={now} session={session} desktop={desktop} />
       {now.access === "read" || now.access === "mirror" || now.access === "none" ? <ReadOnly now={now} desktop={desktop} bottom={bottom} /> : (
         <>

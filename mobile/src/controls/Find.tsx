@@ -49,7 +49,7 @@ export function MessageView({ controls, message, words, desktop, onShow }: {
       {parts.map((p) => (
         <View key={p.key}>
           {p.steps > 0 && <Txt size={13} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{`${plural(p.steps, "step")} of work`}</Txt>}
-          {block(p.key, p.who === "you" ? "You added" : "It said", p.text, p.hit)}
+          {block(p.key, { you: "You added", agent: "It said", other: "Added by another agent or by Mystical" }[p.who], p.text, p.hit)}
         </View>
       ))}
     </View>
