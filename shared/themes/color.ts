@@ -35,7 +35,7 @@ function fromOklab([L, a, b]: Triple): string {
 /** `color-mix(in oklab, over part, under)`: `part` (0-1) of `over`, the rest `under`. */
 export function mix(over: string, part: number, under: string): string {
   const x = toOklab(over), y = toOklab(under);
-  return fromOklab(x.map((v, i) => v * part + y[i] * (1 - part)) as Triple);
+  return fromOklab(x.map((v, i) => v * part + y[i]! * (1 - part)) as Triple);
 }
 
 /** `color-mix(in srgb, c part, transparent)`. */
@@ -44,6 +44,6 @@ export const fade = (c: string, part: number): string => c + two(part);
 /** WCAG contrast between two opaque colours, 1 to 21. */
 export function contrast(a: string, b: string): number {
   const y = (hex: string) => { const [r, g, bl] = channels(hex); return 0.2126 * r + 0.7152 * g + 0.0722 * bl; };
-  const [hi, lo] = [y(a), y(b)].sort((p, q) => q - p);
-  return (hi + 0.05) / (lo + 0.05);
+  const p = y(a), q = y(b);
+  return (Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05);
 }

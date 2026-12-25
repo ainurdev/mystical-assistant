@@ -165,7 +165,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, details = DETAIL_TABS, data:
   const fresh = useNewChat({
     data, prefs, onStart, seed: sheet?.k === "new" ? sheet : null,
     // Only from the sheet it was started in: you may have gone to read something else meanwhile.
-    onStarted: (ref, r) => { if (live.current.state.sheets.at(-1)?.k === "new") live.current.openChat({ ...ref, project: r.project, title: r.text.split("\n")[0].slice(0, 80) }); },
+    onStarted: (ref, r) => { if (live.current.state.sheets.at(-1)?.k === "new") live.current.openChat({ ...ref, project: r.project, title: r.text.split("\n")[0]!.slice(0, 80) }); },
   });
 
   const machineOf = shown?.k === "machine" ? data.machines.find((m) => m.id === shown.id) : undefined;
@@ -193,10 +193,10 @@ function Shell({ nav, theme, prefs, onPrefs, slots, details = DETAIL_TABS, data:
             transcripts={transcripts} onRefresh={onRefresh} refreshing={refreshing} has={has} titleRef={titles.home} />
         </View>
         {at && where && (
-          <Layer open={!!state.chat} hidden={!!state.detail || !!sheet} onBack={nav.back} onForward={slots.detail && details.length ? () => nav.openDetail(details[0].key) : undefined}
+          <Layer open={!!state.chat} hidden={!!state.detail || !!sheet} onBack={nav.back} onForward={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}
             onShown={() => { if (!sheet && !state.detail) focusOn(titles.chat); }} onGone={() => { dropChat(); giveBack("chat"); }}>
             <ChatFrame {...where} title={at.chat?.title ?? at.ref.title ?? "Chat"} titleRef={titles.chat} waiting={waiting}
-              onBack={nav.back} onDetails={slots.detail && details.length ? () => nav.openDetail(details[0].key) : undefined}>
+              onBack={nav.back} onDetails={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}>
               <View key={chatKey(at.ref)} style={{ flex: 1 }}>{slots.chat(at)}</View>
             </ChatFrame>
           </Layer>

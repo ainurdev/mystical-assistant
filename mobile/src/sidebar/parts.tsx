@@ -135,7 +135,7 @@ export function tintOf(p: Project, c: Paint): string {
   const base = p.id.split("/").filter(Boolean).pop() ?? p.id;
   let h = 0;
   for (let i = 0; i < base.length; i++) h = (h * 31 + base.charCodeAt(i)) >>> 0;
-  return all[h % all.length];
+  return all[h % all.length]!;
 }
 
 export function ProjectTile({ project, size = 18 }: { project: Project; size?: number }) {

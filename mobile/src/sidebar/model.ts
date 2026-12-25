@@ -78,7 +78,7 @@ export function scopeOf(machines: Machine[], prefs: SidebarPrefs): Scope {
   if (!m) return { machine: null, workspace: null };
   const all = workspacesOf(m), has = (id?: string) => all.some((w) => w.id === id);
   const picked = prefs.workspaces[m.id];
-  return { machine: m.id, workspace: has(picked) ? picked : has(m.workspace) ? m.workspace! : all[0]!.id };
+  return { machine: m.id, workspace: picked && has(picked) ? picked : has(m.workspace) ? m.workspace! : all[0]!.id };
 }
 
 const within = (x: { machine: string; workspace: string }, s: Scope): boolean =>
@@ -236,7 +236,7 @@ function listOf({ data, prefs, scope, find, transcripts }: ListInput): Item[] {
       for (const c of chats) if (g.has(c)) mine.set(c.project, [...(mine.get(c.project) ?? []), c]);
       const list = data.projects.filter(g.has);
       const listed = new Set(list.map((p) => p.id));
-      for (const [id, [c]] of mine) if (!listed.has(id)) list.push(projectOf(c));
+      for (const [id, [c]] of mine) if (c && !listed.has(id)) list.push(projectOf(c));
       const size = (p: Project) => mine.get(p.id)?.length ?? 0;
       const last = (p: Project) => Math.max(0, ...(mine.get(p.id) ?? []).map((c) => c.at));
       const name = (a: Project, b: Project) => a.name.localeCompare(b.name);
@@ -283,14 +283,14 @@ export function ageOf(at: number, now: number): string {
   const days = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime()
     - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
   if (days <= 1) return "Yesterday";
-  if (days < 7) return DAYS[d.getDay()];
+  if (days < 7) return DAYS[d.getDay()]!;
   return `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() === n.getFullYear() ? "" : ` ${d.getFullYear()}`}`;
 }
 
 /** "harbor-api" -> "HA", as the dashboard's tiles do (lib/surfaces projectInitials). */
 export function initials(name: string): string {
-  const w = name.split(/[\s/_.-]+/).filter(Boolean).map((x) => [...x]);
-  return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] ?? ["?"]).slice(0, 2).join("")).toUpperCase();
+  const [a = ["?"], b] = name.split(/[\s/_.-]+/).filter(Boolean).map((x) => [...x]);
+  return (b ? `${a[0]}${b[0]}` : a.slice(0, 2).join("")).toUpperCase();
 }
 
 const ROUTE = { lan: "Local network", tailscale: "Tailscale", cloudflare: "Cloudflare Tunnel" } as const;
