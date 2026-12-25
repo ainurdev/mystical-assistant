@@ -33,7 +33,8 @@ export function WorktreeNote({ pins, now, desktop }: { pins: Pins; now: Snapshot
   const { c } = useLook(), { nodeId, chatId } = now;
   const [pin, setPin] = useState<Pin | null>(null), shown = now.turn.state === "live" || !!now.draft.text.trim();
   useEffect(() => { let on = true; if (shown) void folderOf(pins, nodeId, chatId).then((p) => { if (on) setPin(p); }); return () => { on = false; }; }, [pins, nodeId, chatId, shown, now.turn.id]);
-  if (!shown || pin?.main !== false) return null;
+  // A card that waits needs the room more. The note is back once it is answered.
+  if (!shown || pin?.main !== false || now.cards.length) return null;
   return (
     <Txt testID="worktree-note" size={13} lead={1.35} color={c.txm} style={{ paddingHorizontal: 8, paddingTop: 4 }}>
       {`Keep the folder of ${pin.branch ?? "this worktree"} until the work is done, also over a usage limit. Without it ${desktop} goes on in the main checkout.`}

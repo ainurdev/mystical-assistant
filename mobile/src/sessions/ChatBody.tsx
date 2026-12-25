@@ -3,7 +3,7 @@
 
    Every rule about what may be sent, and when, is in shared/sessions; this file only shows it. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, Keyboard, Platform, TextInput, View, type HostInstance } from "react-native";
+import { Alert, Keyboard, Platform, ScrollView, TextInput, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
 import { mix } from "../../../shared/themes";
@@ -49,11 +49,14 @@ function useKeyboardOver(ref: { current: HostInstance | null }): number {
 }
 
 function Line({ now, session, desktop }: { now: Snapshot; session: ChatSession; desktop: string }) {
-  const { c } = useLook();
+  const { c, height } = useLook();
   if (!now.notice) return null;
   return (
     <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", paddingLeft: 14, borderTopWidth: 1, borderTopColor: c.line, backgroundColor: c.panel2 }}>
-      <Txt size={13.5} lead={1.4} color={{ plain: c.txm, warn: c.warn, bad: c.err }[now.notice.tone]} style={{ flex: 1, paddingVertical: 8 }}>{now.notice.text}</Txt>
+      {/* A long one scrolls, so at large text it can't push a waiting card's buttons away. */}
+      <ScrollView persistentScrollbar style={{ flex: 1, maxHeight: height * (now.cards.length ? 0.2 : 0.4) }}>
+        <Txt size={13.5} lead={1.4} color={{ plain: c.txm, warn: c.warn, bad: c.err }[now.notice.tone]} style={{ paddingVertical: 8 }}>{now.notice.text}</Txt>
+      </ScrollView>
       <IconButton icon="x" size={18} label={`Dismiss this note about ${desktop}`} onPress={session.dismissNotice} />
     </View>
   );
@@ -86,7 +89,7 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   const { c, theme, face, scale } = useLook();
   const [focus, setFocus] = useState(false);
   const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text;
-  const online = now.link === "online", docked = now.cards.length > 0, note = draftNote(now, desktop);
+  const online = now.link === "online", docked = now.cards.length > 0, note = docked && now.notice ? "" : draftNote(now, desktop); // over a card there is room for one of the two, and the notice says it first
   const ready = online && !!text.trim() && !now.busy && now.turn.state !== "unclear";
   const queue = extras?.queue, queueing = now.busy === "queue";
   const edge = docked ? mix(c.ask, 0.55, c.line2) : focus ? c.acc : c.line2;
