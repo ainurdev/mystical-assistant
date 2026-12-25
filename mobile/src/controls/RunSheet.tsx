@@ -2,6 +2,7 @@
    and one write, except one after which commands may run without asking: that one first says what it lets through. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
+import { agree, type ModelAsk } from "../../../shared/actionPalette/index.ts";
 import { controlRights, type Choices, type Option, type Profile, type Profiles } from "../../../shared/node/index.ts";
 import { sayMode, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
@@ -35,10 +36,12 @@ interface Lists { of: string; choices: Choices | null; profiles: Profiles | null
 
 const AGENT: Record<string, string> = { claude: "Claude", codex: "Codex", kimi: "Kimi" };
 
-export function RunSheet({ controls, queue, now, session, desktop, open, onClose, onShowMessage, onReviewAgent }: {
+export function RunSheet({ controls, queue, now, session, desktop, open, seek, onClose, onShowMessage, onReviewAgent }: {
   controls: PhoneControls; now: Snapshot; session: ChatSession; desktop: string;
   /** This chat's queue, where the phone may see it. */
   queue?: Queue | null; open: boolean; onClose: () => void;
+  /** A model that was looked for in the palette: opens at Model, with that row marked. It is picked here or not at all. */
+  seek?: ModelAsk | null;
   /** Takes you to a found message in the transcript. Without it the message is shown here. */
   onShowMessage?: Parameters<typeof FindInChat>[0]["onShow"];
   /** Opens the review of a move to another agent or login. Without it such a move can't be made here. */
@@ -51,6 +54,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
   const [picking, setPicking] = useState<object | null>(null), [round, setRound] = useState(0), [said, setSaid] = useState<{ tone: "plain" | "warn"; text: string } | null>(null);
   const [risk, setRisk] = useState<{ pick: Pick; is: Risk } | null>(null);
   const latest = useRef(now);
+  useEffect(() => { if (open && seek) setStep("model"); }, [open, seek]);
   useEffect(() => { latest.current = now; });
   const row = useStore(controls.rowOf(nodeId, chatId)), view = useStore(controls.modes.of(nodeId, chatId)), agent = row?.agent, account = row?.account;
   // What the desktop last said of this phone's access, from whichever read heard it first: the chat itself may hear it later.
@@ -204,7 +208,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
         )}
         {step === "mode" && choices && (choices.modes.length ? list("Permissions", choices.modes, is.mode, (id) => choose({ permissionMode: id }), (id) => modeWords(id).text) : none("modes"))}
         {step === "mode" && <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{queued}</Txt>}
-        {step === "model" && choices && (choices.models.length ? list("Model", choices.models, is.model, (model) => void pick({ model })) : none("models"))}
+        {step === "model" && choices && (choices.models.length ? list("Model", choices.models, is.model, (model) => void pick({ model }), (id) => (seek?.model === id && agree(seek, { agent: choices.agent, account }) && id !== is.model ? "You looked for this one. Tap it to use it here." : "")) : none("models"))}
         {step === "effort" && choices && (choices.efforts.length ? list("Effort", [{ id: "", label: "The agent's own" }, ...choices.efforts], is.effort ?? "", (id) => void pick({ effort: id || null })) : none("efforts"))}
         {(step === "model" || step === "effort") && <Txt size={13} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{step === "model" ? `A running turn changes over a moment later. ${askingModels(desktop)}` : "Used from your next message on."}</Txt>}
         {step === "profile" && (

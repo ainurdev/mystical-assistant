@@ -3,6 +3,7 @@
 import { useRef } from "react";
 import { AccessibilityInfo, Modal, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { doubtOf, factsOf, sayWhy, written, type Choice, type Found, type Mention, type Why } from "../../../shared/fileReferences/index.ts";
 import { Button, Icon, IconButton, Tap, Txt, useLook } from "../sidebar";
 
@@ -15,6 +16,7 @@ export interface NamePageProps {
 
 export function NamePage({ names, pick, look, leaving, desktop, project, onPick, onTake, onBrowse, onBack, onClose, onGone }: NamePageProps) {
   const { c, still } = useLook(), inset = useSafeAreaInsets(), head = useRef<HostInstance>(null);
+  useHold(true);
   return (
     <Modal visible={!leaving} animationType={still ? "none" : "slide"} statusBarTranslucent navigationBarTranslucent supportedOrientations={["portrait", "landscape"]} onRequestClose={onBack} onDismiss={onGone}
       onShow={() => { if (head.current) AccessibilityInfo.sendAccessibilityEvent(head.current, "focus"); }}>

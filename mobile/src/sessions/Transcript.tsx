@@ -10,8 +10,14 @@ import type { Activity } from "../butlerActivity";
 import type { EventRowViewProps } from "../eventRows";
 import { RowPin, useAim } from "../messagePins";
 import { Button, LaneDot, Tap, Txt, useLook } from "../sidebar";
+import type { Picture } from "../../../shared/gallery/index.ts";
 import { Glyph, TAP } from "./glyph";
-import { RowView } from "./rows";
+import { guarded } from "../screenRecovery";
+import { picturesByRow, type ByRow } from "./pictureRows";
+import { AllPictures, RowView as Row } from "./rows";
+
+/** An entry that can't be drawn doesn't take the chat with it. */
+const RowView = guarded("row", Row, (p) => [p.row.key]);
 
 /** What goes on right now, in a line. Null between turns. */
 export function liveLine(s: Snapshot, desktop: string): { text: string; lane: "work" | "ask" | "watch" | "lost" } | null {
@@ -25,25 +31,30 @@ export function liveLine(s: Snapshot, desktop: string): { text: string; lane: "w
   return { lane: "work", text: turn.boot ? `${turn.boot[0]?.toUpperCase()}${turn.boot.slice(1)}…` : "Working…" };
 }
 
-export function Transcript({ session, now, desktop, events, activity, limitRow = false }: { session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat" | "detail">; activity: Activity; limitRow?: boolean }) {
+export function Transcript({ session, now, desktop, events, activity, limitRow = false, local }: { /** Puts this phone's own copies in their places. */ local?: (all: readonly Picture[]) => readonly Picture[]; session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat" | "detail" | "under">; activity: Activity; limitRow?: boolean }) {
   const { c, theme } = useLook();
   const list = useRef<FlatListInstance>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [far, setFar] = useState(false);
   const data = useMemo(() => [...shownRows(now.rows, activity.gate)].reverse(), [now.rows, activity.gate]);
+  const pictures = useMemo(() => local?.(now.pictures) ?? now.pictures, [now.pictures, local]);
+  const [under, setUnder] = useState<{ rows: unknown; pictures: unknown; by: ByRow }>({ rows: null, pictures: null, by: new Map() });
+  let by = under.by;
+  if (under.rows !== now.rows || under.pictures !== pictures) setUnder({ rows: now.rows, pictures, by: by = picturesByRow(now.rows, pictures, by) });
   const { link, access, cards, chat } = now;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- of the chat and its cards only what the words depend on
   const context = useMemo(() => endingContext({ link, access, cards, chat }, desktop, limitRow), [link, access, cards.length > 0, chat?.origin, chat?.node, desktop, limitRow]);
-  const extra = useMemo(() => ({ open, context }), [open, context]);
+  const extra = useMemo(() => ({ open, context, by }), [open, context, by]);
   const flip = useCallback((key: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(key)) n.add(key); return n; }), []);
   const live = liveLine(now, desktop), missed = useAim(list, data);
   const top = now.older !== "none" ? null
     : now.history === "last_turn" ? `This phone's access on ${desktop} doesn't include the history of a chat. Only what it saw itself is here.`
       : now.madeHere ? `Started on this phone. ${desktop} doesn't notify you about it, and doesn't carry it on after a restart.` : null;
   return (
+    <AllPictures.Provider value={pictures}>
     <View style={{ flex: 1 }}>
       <FlatList ref={list} testID="transcript" inverted data={data} extraData={extra} keyExtractor={(r) => r.key}
-        renderItem={({ item }) => <RowPin row={item}><RowView row={item} open={open.has(foldKey(item, activity.gate))} onOpen={flip} {...events} activity={activity} context={item.k === "end" ? context : undefined} /></RowPin>} onScrollToIndexFailed={missed}
+        renderItem={({ item }) => <RowPin row={item}><RowView row={item} pictures={by.get(item.key)} open={open.has(foldKey(item, activity.gate))} onOpen={flip} {...events} activity={activity} context={item.k === "end" ? context : undefined} /></RowPin>} onScrollToIndexFailed={missed}
         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={9} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
         onEndReachedThreshold={1.5} onEndReached={() => void session.loadOlder()}
@@ -73,5 +84,6 @@ export function Transcript({ session, now, desktop, events, activity, limitRow =
         </Tap>
       )}
     </View>
+    </AllPictures.Provider>
   );
 }

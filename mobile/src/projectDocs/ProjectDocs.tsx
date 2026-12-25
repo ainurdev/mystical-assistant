@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, FlatList, Modal, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import {
   apartLine, askEffect, askTitle, desktopSteps, folderWrong, NOT_ASKED, oldLine, outdated, sayDocsProblem, search, sections, SHELVES, shelvesIn, trustLine, unwritten,
   type Ask, type Doc, type DocsBook, type DocsDesk, type DocsProblem, type DocsView, type Draft, type Shelf,
@@ -135,6 +136,8 @@ function Docs({ book, machine, chat, desk, draft, onDrafted, onFile, drawView }:
     </View>
   );
 
+  const over = v.agreed && !!(v.open || asking || v.review?.k === "ask");
+  useHold(over);
   return (
     <View style={{ flex: 1 }}>
       <FlatList style={{ flex: 1 }} data={rows} keyExtractor={(r, i) => (r.k === "doc" ? r.doc.key : r.k === "note" ? r.id : `${i} ${r.text}`)} keyboardShouldPersistTaps="handled"
@@ -143,7 +146,7 @@ function Docs({ book, machine, chat, desk, draft, onDrafted, onFile, drawView }:
         renderItem={({ item: r }) => (r.k === "doc" ? <DocRow doc={r.doc} notes={r.notes} onPress={() => void desk.openDoc(r.doc.key)} onWrite={draft && !busy ? () => void ask({ k: "write", ids: [r.doc.page!.id] }) : undefined} />
           : r.k === "label" ? <View style={{ paddingTop: 16, paddingBottom: 5 }}><Txt size={13.5} w="700" color={c.txm} accessibilityRole="header">{`${r.text} (${r.n})`}</Txt></View>
             : <View accessible style={{ gap: 6, paddingVertical: 10, paddingLeft: 12 }}>{!!r.quote && <Quote lines={3}>{r.quote}</Quote>}<Txt size={15} lead={1.4}>{r.text}</Txt></View>)} />
-      <Modal visible={v.agreed && !!(v.open || asking || v.review?.k === "ask")} animationType={still ? "none" : "slide"} statusBarTranslucent navigationBarTranslucent
+      <Modal visible={over} animationType={still ? "none" : "slide"} statusBarTranslucent navigationBarTranslucent
         onRequestClose={() => { if (v.open) back.current(); else if (v.review) { if (!busy) desk.closeReview(); } else setAsking(null); }}>
         {v.open && source ? <Reader desk={desk} v={v} open={v.open} drafts={drafts} onDrafts={setDrafts} onBack={onBack} onClose={desk.closeDoc} drawView={drawView} onFile={onFile} />
           : v.review?.k === "ask" ? <AskReviewed v={v} desk={desk} draft={draft} onDrafted={onDrafted} />

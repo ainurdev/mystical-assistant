@@ -1,0 +1,302 @@
+--- a/mobile/src/controls/ComposerControls.tsx
++++ b/mobile/src/controls/ComposerControls.tsx
+@@ -2,6 +2,7 @@
+    ChatBody's `extras`; everything it opens rises as a sheet of its own. */
+ import { useEffect, useRef, useState } from "react";
+ import { View } from "react-native";
++import type { ModelAsk, ModelHandoff } from "../../../shared/actionPalette/index.ts";
+ import { controlRights, type MessageRef } from "../../../shared/node/index.ts";
+ import { sayMode, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
+ import type { ChatExtras } from "../sessions";
+@@ -61,13 +62,19 @@
+   );
+ }
+ 
+-export function ComposerControls({ controls, now, session, machineName, onShowMessage, onReviewAgent }: {
++const NO_HANDOFF: Pick<ModelHandoff, "get" | "subscribe"> = { get: () => null, subscribe: () => () => {} };
++
++export function ComposerControls({ controls, now, session, machineName, onShowMessage, onReviewAgent, handoff }: {
+   controls: PhoneControls; now: Snapshot; session: ChatSession; machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent;
++  /** From the palette: opens the Model step of exactly this chat, and picks nothing. */
++  handoff?: ModelHandoff;
+ }) {
+   const { c, theme } = useLook();
+   const { nodeId, chatId, chat } = now, desktop = now.desktop?.info.name ?? machineName ?? "The desktop";
+   const tray = useStore(controls.trays.of(nodeId, chatId));
+   const [open, setOpen] = useState<"attach" | "run" | null>(null), [width, setWidth] = useState(0);
++  const [seek, setSeek] = useState<ModelAsk | null>(null), asked = useStore(handoff ?? NO_HANDOFF);
++  useEffect(() => { const a = asked && handoff?.take(nodeId, chatId); if (a) { setSeek(a); setOpen("run"); } }, [asked, handoff, nodeId, chatId]);
+   const turn = now.turn.id, row = useStore(controls.rowOf(nodeId, chatId)), view = useStore(controls.modes.of(nodeId, chatId));
+   // The chat's own page leaves out a mode that its profile or the desktop decides; its list row has it,
+   // and at `run` only the desktop's settings do.
+@@ -121,13 +128,13 @@
+         )}
+       </View>
+       <AttachSheet picker={picker} tray={tray} trays={trays} nodeId={nodeId} chatId={chatId} desktop={desktop} open={open === "attach"} onClose={() => setOpen(null)} />
+-      <RunSheet controls={controls} queue={queue} now={now} session={session} desktop={desktop} open={open === "run"} onClose={() => setOpen(null)} onShowMessage={onShowMessage} onReviewAgent={onReviewAgent} />
++      <RunSheet controls={controls} queue={queue} now={now} session={session} desktop={desktop} open={open === "run"} seek={seek} onClose={() => { setOpen(null); setSeek(null); }} onShowMessage={onShowMessage} onReviewAgent={onReviewAgent} />
+     </View>
+   );
+ }
+ 
+ /** ChatBody's `extras`. Keep the result: a new one each time draws the composer anew. */
+-export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent } = {}): ChatExtras {
++export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent; handoff?: ModelHandoff } = {}): ChatExtras {
+   return {
+     options: (now, session) => <ComposerControls controls={controls} now={now} session={session} {...o} />,
+     queue: controls.put,
+--- a/mobile/src/controls/RunSheet.tsx
++++ b/mobile/src/controls/RunSheet.tsx
+@@ -2,6 +2,7 @@
+    and one write, except one after which commands may run without asking: that one first says what it lets through. */
+ import { useEffect, useRef, useState } from "react";
+ import { View } from "react-native";
++import { agree, type ModelAsk } from "../../../shared/actionPalette/index.ts";
+ import { controlRights, type Choices, type Option, type Profile, type Profiles } from "../../../shared/node/index.ts";
+ import { sayMode, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
+ import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
+@@ -34,10 +35,12 @@
+ 
+ const AGENT: Record<string, string> = { claude: "Claude", codex: "Codex", kimi: "Kimi" };
+ 
+-export function RunSheet({ controls, queue, now, session, desktop, open, onClose, onShowMessage, onReviewAgent }: {
++export function RunSheet({ controls, queue, now, session, desktop, open, seek, onClose, onShowMessage, onReviewAgent }: {
+   controls: PhoneControls; now: Snapshot; session: ChatSession; desktop: string;
+   /** This chat's queue, where the phone may see it. */
+   queue?: Queue | null; open: boolean; onClose: () => void;
++  /** A model that was looked for in the palette: opens at Model, with that row marked. It is picked here or not at all. */
++  seek?: ModelAsk | null;
+   /** Takes you to a found message in the transcript. Without it the message is shown here. */
+   onShowMessage?: Parameters<typeof FindInChat>[0]["onShow"];
+   /** Opens the review of a move to another agent or login. Without it such a move can't be made here. */
+@@ -49,6 +52,7 @@
+   const [busy, setBusy] = useState(false), [said, setSaid] = useState<{ tone: "plain" | "warn"; text: string } | null>(null);
+   const [risk, setRisk] = useState<{ pick: Pick; is: Risk } | null>(null);
+   const latest = useRef(now);
++  useEffect(() => { if (open && seek) setStep("model"); }, [open, seek]);
+   useEffect(() => { latest.current = now; });
+   const row = useStore(controls.rowOf(nodeId, chatId)), view = useStore(controls.modes.of(nodeId, chatId)), agent = row?.agent, account = row?.account;
+   const of = `${nodeId}/${chatId}/${agent ?? ""}/${account ?? ""}`, ready = !!chat;
+@@ -189,7 +193,7 @@
+         )}
+         {step === "mode" && choices && (choices.modes.length ? list("Permissions", choices.modes, is.mode, (id) => choose({ permissionMode: id }), (id) => modeWords(id).text) : none("modes"))}
+         {step === "mode" && <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{queued}</Txt>}
+-        {step === "model" && choices && (choices.models.length ? list("Model", choices.models, is.model, (model) => void pick({ model })) : none("models"))}
++        {step === "model" && choices && (choices.models.length ? list("Model", choices.models, is.model, (model) => void pick({ model }), (id) => (seek?.model === id && agree(seek, { agent: choices.agent, account }) && id !== is.model ? "You looked for this one. Tap it to use it here." : "")) : none("models"))}
+         {step === "effort" && choices && (choices.efforts.length ? list("Effort", [{ id: "", label: "The agent's own" }, ...choices.efforts], is.effort ?? "", (id) => void pick({ effort: id || null })) : none("efforts"))}
+         {(step === "model" || step === "effort") && <Txt size={13} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{step === "model" ? `A running turn changes over a moment later. ${askingModels(desktop)}` : "Used from your next message on."}</Txt>}
+         {step === "profile" && (
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -4,9 +4,11 @@
+ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+ import { AppState, useColorScheme, View } from "react-native";
+ import { SafeAreaProvider } from "react-native-safe-area-context";
++import { createModelHandoff } from "../../../shared/actionPalette/index.ts";
+ import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
+ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+ import { pinWorktrees } from "../../../shared/projects/index.ts";
++import { ActionPalette } from "../actionPalette";
+ import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+ import { createDesktops } from "../data/desktops";
+ import { keepIn } from "../data/keep";
+@@ -47,11 +49,12 @@
+   const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
+   const fresh = (id: string | null) => {
+     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); void pins.forget(x); }
++    handoff.forget(id);
+     void desktops.clear(id).then(desktops.refresh);
+   };
+   // Android builds the screen anew when the text size changes, and this outlives it.
+   let last: NavState = HOME, picks = 0;
+-  const start: KeptStart = {};
++  const start: KeptStart = {}, handoff = createModelHandoff();
+   places.subscribe(() => { picks++; });
+   const pairing = createPairing({ app, forgetAll: node.forgetAll, onPaired: (n) => fresh(n.id), onMoved: desktops.retry, onForgotten: fresh });
+ 
+@@ -83,10 +86,10 @@
+     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
+     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
+     const extras = useMemo<ChatExtras>(() => {
+-      const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
++      const own = chatExtras(controls, { handoff, onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
+       return { ...own, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
+     }, []);
+-    const [pulled, setPulled] = useState(false);
++    const [pulled, setPulled] = useState(false), [cleared, setCleared] = useState(0);
+ 
+     useEffect(() => {
+       let timer: ReturnType<typeof setInterval> | undefined, net = "";
+@@ -130,7 +133,7 @@
+       <SafeAreaProvider>
+         <SessionsProvider sessions={sessions}>
+           <SidebarShell nav={nav} theme={theme} fonts={fonts} data={data} prefs={prefs} onPrefs={setPrefs} details={TABS}
+-            onSearch={found.onSearch} transcripts={found.transcripts} kept={start}
++            onSearch={found.onSearch} transcripts={found.transcripts} cleared={cleared} kept={start}
+             placeOf={(m, p) => { const c = places.get(m, p); return c && { name: nameOf(c), main: c.main }; }}
+             over={<>
+               {agent && paired(agent.nodeId) && <AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => setAgent({ ...agent, on: false })}
+@@ -161,6 +164,9 @@
+                   ? <DesktopPanel client={desktops.projects(m.id)} level={level} desktop={m.name} onChoose={(p) => newIn(m.id, p.key)} onChanged={() => void desktops.refresh()}><InScroller>{link}</InScroller></DesktopPanel>
+                   : link;
+               },
++              actions: () => <ActionPalette nav={nav} data={data} latest={desktops.data} controls={controls} handoff={handoff} tab={TABS[0]?.key ?? null}
++                onRecent={() => { setPrefs({ ...prefs, tab: "recent" }); setCleared((n) => n + 1); }}
++                covered={() => (!!agent?.on && paired(agent.nodeId)) || (!!profiles?.on && paired(profiles.nodeId))} />,
+               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
+               settings: () => <Settings look={look} onLook={setLook} tools={tools?.()}
+                 profiles={data.machines.some((m) => m.state === "online") && (
+--- a/mobile/src/sidebar/Sidebar.tsx
++++ b/mobile/src/sidebar/Sidebar.tsx
+@@ -34,7 +34,9 @@
+   onRefresh?: () => void;
+   refreshing?: boolean;
+   /** Which of the app's own sheets exist: a button without one isn't drawn. */
+-  has?: { notifications?: boolean; machine?: boolean };
++  has?: { notifications?: boolean; machine?: boolean; actions?: boolean };
++  /** Another number ends the search. */
++  cleared?: number;
+   titleRef?: RefObject<HostInstance | null>;
+ }
+ 
+@@ -49,7 +51,8 @@
+   const { data, prefs, onPrefs, onOpen, onSheet, onSearch, open } = p;
+   const { c, scale, height } = useLook();
+   const inset = useSafeAreaInsets(), now = useNow();
+-  const [find, setFind] = useState("");
++  const [find, setFind] = useState(""), [cleared, setCleared] = useState(p.cleared);
++  if (cleared !== p.cleared) { setCleared(p.cleared); setFind(""); }
+   const scope = useMemo(() => scopeOf(data.machines, prefs), [data.machines, prefs]);
+   const input = useMemo(() => ({ data, prefs, scope, find, transcripts: p.transcripts }), [data, prefs, scope, find, p.transcripts]);
+   const items = useMemo(() => buildList(input), [input]);
+@@ -111,7 +114,7 @@
+   const top = (
+     <View>
+       <MachineRow machines={data.machines} picked={scope.machine} onPick={(id) => set({ machine: id })} />
+-      <Cap data={data} scope={scope} onSheet={onSheet} bell={!!p.has?.notifications} titleRef={p.titleRef} />
++      <Cap data={data} scope={scope} onSheet={onSheet} bell={!!p.has?.notifications} actions={!!p.has?.actions} titleRef={p.titleRef} />
+       {machine && <ConnectionRow machine={machine} now={now} onPress={p.has?.machine ? () => onSheet({ k: "machine", id: machine.id }) : undefined} />}
+       <Tabs tab={prefs.tab} counts={countsIn(data, scope)} onPick={(tab) => { setFind(""); set({ tab }); }} />
+       <SearchRow find={find} onFind={setFind} onOptions={() => onSheet({ k: "options" })} onNew={() => onSheet({ k: "new" })} />
+@@ -177,14 +180,14 @@
+ 
+ const said = (n: Counts) => [n.ask && `${n.ask} waiting on you`, n.done && `${n.done} finished`, n.work && `${n.work} working`].filter(Boolean).join(", ");
+ 
+-function Cap({ data, scope, onSheet, bell, titleRef }: { data: SidebarData; scope: Scope; onSheet: (s: Sheet) => void; bell: boolean; titleRef?: RefObject<HostInstance | null> }) {
++function Cap({ data, scope, onSheet, bell, actions, titleRef }: { data: SidebarData; scope: Scope; onSheet: (s: Sheet) => void; bell: boolean; actions?: boolean; titleRef?: RefObject<HostInstance | null> }) {
+   const { c, theme, scale, width, wordmark } = useLook();
+   const machine = data.machines.find((m) => m.id === scope.machine), all = machine ? workspacesOf(machine) : [];
+   const here = all.find((w) => w.id === scope.workspace) ?? null;
+   // What waits in this desktop's other workspaces. On All nothing is out of sight.
+   const news = all.filter((w) => w.id !== here?.id).map((w) => countsIn(data, { machine: machine!.id, workspace: w.id }))
+     .reduce((a, b) => ({ ask: a.ask + b.ask, done: a.done + b.done, work: a.work + b.work }), { ask: 0, done: 0, work: 0 });
+-  const tight = width / scale < 360, name = here?.name ?? "All";
++  const tight = width / scale < (bell && actions ? 400 : 360), name = here?.name ?? "All";
+   return (
+     <View style={{ flexDirection: "row", alignItems: "center", gap: 9, minHeight: 54, paddingLeft: 16, paddingRight: 4 }}>
+       <Emblem />
+@@ -202,6 +205,7 @@
+         </Tap>
+       )}
+       <View style={{ flexDirection: "row" }}>
++        {actions && <IconButton icon="command" label="Actions and models" onPress={() => onSheet({ k: "actions" })} />}
+         {bell && <IconButton icon="bell" label="Notifications" onPress={() => onSheet({ k: "notifications" })} />}
+         <IconButton icon="settings" label="Settings" onPress={() => onSheet({ k: "settings" })} />
+       </View>
+--- a/mobile/src/sidebar/frames.tsx
++++ b/mobile/src/sidebar/frames.tsx
+@@ -60,11 +60,11 @@
+ }
+ 
+ /** A chat over the sidebar. `waiting`: chats elsewhere that need you, counted on the way back. */
+-export function ChatFrame({ waiting = 0, onBack, onDetails, ...rest }: FrameProps & { waiting?: number; onDetails?: () => void }) {
++export function ChatFrame({ waiting = 0, onBack, onDetails, onActions, ...rest }: FrameProps & { waiting?: number; onDetails?: () => void; onActions?: () => void }) {
+   return (
+     <Frame {...rest}
+       start={<IconButton icon="panel-left" label={`Back to the sidebar${waiting ? `, ${waiting} waiting on you` : ""}`} badge={waiting} onPress={onBack} />}
+-      end={onDetails && <IconButton icon="panel-right" label="About this chat" onPress={onDetails} />} />
++      end={<>{onActions && <IconButton icon="command" label="Actions and models" onPress={onActions} />}{onDetails && <IconButton icon="panel-right" label="About this chat" onPress={onDetails} />}</>} />
+   );
+ }
+ 
+--- a/mobile/src/sidebar/icons.ts
++++ b/mobile/src/sidebar/icons.ts
+@@ -11,6 +11,7 @@
+   "chevron-down": [["path",{"d":"m6 9 6 6 6-6"}]],
+   "chevron-left": [["path",{"d":"m15 18-6-6 6-6"}]],
+   "chevron-right": [["path",{"d":"m9 18 6-6-6-6"}]],
++  "command": [["path",{"d":"M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"}]],
+   "concierge-bell": [["path",{"d":"M3 20a1 1 0 0 1-1-1v-1a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1Z"}],["path",{"d":"M20 16a8 8 0 1 0-16 0"}],["path",{"d":"M12 4v4"}],["path",{"d":"M10 4h4"}]],
+   "folder-tree": [["path",{"d":"M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"}],["path",{"d":"M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"}],["path",{"d":"M3 5a2 2 0 0 0 2 2h3"}],["path",{"d":"M3 3v13a2 2 0 0 0 2 2h3"}]],
+   "gauge": [["path",{"d":"m12 14 4-4"}],["path",{"d":"M3.34 19a10 10 0 1 1 17.32 0"}]],
+--- a/mobile/src/sidebar/nav.ts
++++ b/mobile/src/sidebar/nav.ts
+@@ -4,7 +4,7 @@
+ import type { OpenChat } from "./types";
+ 
+ export type Sheet =
+-  | { k: "workspaces" } | { k: "options" } | { k: "settings" } | { k: "notifications" } | { k: "pairing" }
++  | { k: "workspaces" } | { k: "options" } | { k: "settings" } | { k: "notifications" } | { k: "pairing" } | { k: "actions" }
+   | { k: "machine"; id: string }
+   /** A new chat, in this project when you came from its row. */
+   | { k: "new"; machine?: string; project?: string };
+--- a/mobile/src/sidebar/shell.tsx
++++ b/mobile/src/sidebar/shell.tsx
+@@ -64,6 +64,8 @@
+   settings: () => ReactNode;
+   pairing: () => ReactNode;
+   notifications?: () => ReactNode;
++  /** The actions and models, found by their words. */
++  actions?: () => ReactNode;
+   /** A desktop's connection: its route, access and address. */
+   machine?: (m: Machine) => ReactNode;
+   /** How a new chat runs (model, permissions, attachments), beside its Start button. */
+@@ -92,6 +94,8 @@
+   onRetry?: (machine: string) => void;
+   onSearch?: (query: string, scope: Scope) => void;
+   transcripts?: TranscriptResult;
++  /** Another number ends the sidebar's search. */
++  cleared?: number;
+   onRefresh?: () => void;
+   refreshing?: boolean;
+ }
+@@ -110,7 +114,7 @@
+ type Depth = "chat" | "detail" | "sheet";
+ type Spot = RefObject<HostInstance | null>;
+ 
+-function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details = DETAIL_TABS, data: given, onStart, onRetry, onSearch, transcripts, onRefresh, refreshing }: SidebarShellProps) {
++function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details = DETAIL_TABS, data: given, onStart, onRetry, onSearch, transcripts, cleared, onRefresh, refreshing }: SidebarShellProps) {
+   const { c } = useLook();
+   const data = useMemo(() => tidy(given), [given]);
+   const { state } = nav, sheet = state.sheets.at(-1) ?? null;
+@@ -186,26 +190,27 @@
+       case "settings": return { title: "This phone", tall: true, own: true, body: slots.settings() };
+       case "pairing": return { title: "Pair a desktop", tall: true, own: true, body: slots.pairing() };
+       case "notifications": return { title: "Notifications", tall: true, own: true, body: slots.notifications?.() };
++      case "actions": return { title: "Actions", tall: true, own: true, body: slots.actions?.() };
+       case "machine": return { title: machineOf?.name ?? "Desktop", tall: true, own: true, body: machineOf ? slots.machine?.(machineOf) : null };
+       default: return null;
+     }
+   })();
+ 
+   const covered = !!state.chat || !!sheet;
+-  const has = { notifications: !!slots.notifications, machine: !!slots.machine };
++  const has = { notifications: !!slots.notifications, actions: !!slots.actions, machine: !!slots.machine };
+   return (
+     <PressedCtx.Provider value={pressed}>
+       <StatusBar barStyle={theme.light ? "dark-content" : "light-content"} />
+       <View style={{ flex: 1, overflow: "hidden", backgroundColor: c.canvas }}>
+         <View style={{ flex: 1 }} accessibilityElementsHidden={covered} importantForAccessibility={covered ? "no-hide-descendants" : "auto"}>
+           <Sidebar data={data} prefs={prefs} onPrefs={onPrefs} open={chat} onOpen={nav.openChat} onSheet={nav.openSheet} onSearch={onSearch}
+-            transcripts={transcripts} onRefresh={onRefresh} refreshing={refreshing} has={has} titleRef={titles.home} />
++            transcripts={transcripts} cleared={cleared} onRefresh={onRefresh} refreshing={refreshing} has={has} titleRef={titles.home} />
+         </View>
+         {at && where && (
+           <Layer open={!!state.chat} hidden={!!state.detail || !!sheet} onBack={nav.back} onForward={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}
+             onShown={() => { if (!sheet && !state.detail) focusOn(titles.chat); }} onGone={() => { dropChat(); giveBack("chat"); }}>
+             <ChatFrame {...where} title={at.chat?.title ?? at.ref.title ?? "Chat"} titleRef={titles.chat} waiting={waiting}
+-              onBack={nav.back} onDetails={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}>
++              onBack={nav.back} onActions={slots.actions && (() => nav.openSheet({ k: "actions" }))} onDetails={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}>
+               <View key={chatKey(at.ref)} style={{ flex: 1 }}>{slots.chat(at)}</View>
+             </ChatFrame>
+           </Layer>

@@ -1,0 +1,179 @@
+diff --git a/mobile/package.json b/mobile/package.json
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -4,7 +4,7 @@
+   "version": "0.1.0",
+   "main": "index.ts",
+   "scripts": {
+-    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/cardDetails/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
++    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/designSystems/tsconfig.json && tsc -p ../contract/cardDetails/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
+     "check:production": "node scripts/check-production.mjs",
+     "android:sdk": "scripts/android.sh sdk",
+     "android:emulator": "scripts/android.sh emulator",
+diff --git a/mobile/scripts/check-production.mjs b/mobile/scripts/check-production.mjs
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "addCardDetails", "SHOP_TEST_KEY", "look at basket rule"];
++const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockDesignSystems", "Market kit", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "addCardDetails", "SHOP_TEST_KEY", "look at basket rule"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {
+diff --git a/mobile/src/dev/mock.tsx b/mobile/src/dev/mock.tsx
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -13,6 +13,7 @@
+ import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
+ import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
+ import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
++import { addDesignSystems } from "../../../contract/designSystems/mock.ts";
+ import { addProfiles } from "../../../contract/profiles/mock.ts";
+ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+ import type { Level, NodeLink } from "../../../shared/node/index.ts";
+@@ -47,7 +48,7 @@
+ // Each stands in front of the one before it, so projects come first.
+ const places = demoProjects();
+ for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
+-const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world);
++const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), systems = addDesignSystems(world);
+ 
+ /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+ let slow = false;
+@@ -128,6 +129,9 @@
+         <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
+         <PickRow kind="switch" label="Explanations of commands never come" on={cards.stuck} onPress={act(() => { cards.stuck = !cards.stuck; })} />
+         <PickRow kind="switch" label="In 15 seconds, the waiting command is another one" on={false} onPress={() => { setTimeout(() => cards.replace(IDS.studio, CARDS.tidy.request_id, CARDS.plain), 15_000); }} />
++        {lose("Lose the reply to the next unlink", /design-system-unlink$/)}
++        <PickRow kind="switch" label="Studio has Experimental on" on={studio.experimental} onPress={act(() => { studio.experimental = !studio.experimental; })} />
++        <PickRow kind="switch" label="Link Market kit again at Studio" on={false} onPress={act(() => { const { links } = systems.get(IDS.studio)!.systems["/shop"]!, was = links.findIndex((l) => l.name === "Market kit"); if (was >= 0) links.splice(was, 1); links.push({ id: "00000000000000c1", name: "Market kit", source: "/home/you/work/market-kit", url: false, at: Date.now() / 1000 }); })} />
+         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
+         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
+       </Group>
+diff --git a/mobile/src/projects/ProjectDetail.tsx b/mobile/src/projects/ProjectDetail.tsx
+--- a/mobile/src/projects/ProjectDetail.tsx
++++ b/mobile/src/projects/ProjectDetail.tsx
+@@ -4,7 +4,7 @@
+    A desktop can only remove a worktree by force so far, so nothing is removed from here: the
+    review still says what holds it, and then where to do it. The yes is for a client with a
+    SafeRemove (shared/projects/client.ts), which only the mock has. */
+-import { useEffect, useState } from "react";
++import { useEffect, useState, type ReactNode } from "react";
+ import { ScrollView, View } from "react-native";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { projectRights, sayProjectProblem, type Checkout, type ProjectProblem, type Pins, type ProjectsClient, type RemovalReview, type Target } from "../../../shared/projects/index.ts";
+@@ -24,6 +24,8 @@
+   chat?: string; pins?: Pins;
+   /** Opens New chat with this checkout picked (`places.pick`). */
+   onNewChat: (checkout: Checkout) => void;
++  /** Its design system there: the way to it, or why there is none. */
++  design?: ReactNode;
+ }
+ 
+ export function ProjectDetail(p: ProjectDetailProps) {
+@@ -48,7 +50,7 @@
+   );
+ }
+ 
+-function Detail({ client, level, machine, project, workspace, folder, chat, pins, onNewChat }: ProjectDetailProps) {
++function Detail({ client, level, machine, project, workspace, folder, chat, pins, onNewChat, design }: ProjectDetailProps) {
+   const { c, theme } = useLook(), inset = useSafeAreaInsets(), desktop = machine.name;
+   const can = projectRights(level).worktrees && client.nodeId === machine.id;
+   const about = useRead(project.id, () => client.projects()), trees = useRead(can ? project.id : null, () => client.checkouts(project.id));
+@@ -92,6 +94,8 @@
+ 
+       {chat && pins && <Held key={chat} pins={pins} machine={machine.id} chat={chat} />}
+ 
++      {design}
++
+       <Label>Worktrees</Label>
+       {!can && <Note>{`This phone's access on ${desktop} is "${level}". Seeing and making worktrees needs "work". You can change that on ${desktop}.`}</Note>}
+       {trees.problem && <Trouble problem={trees.problem} desktop={desktop} onRetry={() => void trees.reload()} />}
+diff --git a/mobile/src/shell/App.tsx b/mobile/src/shell/App.tsx
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -5,12 +5,14 @@
+ import { AppState, useColorScheme, View } from "react-native";
+ import { SafeAreaProvider } from "react-native-safe-area-context";
+ import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
++import { createDesignSystemsClient, type DesignSystemsClient } from "../../../shared/designSystems/index.ts";
+ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+ import { pinWorktrees } from "../../../shared/projects/index.ts";
+ import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+ import { createDesktops } from "../data/desktops";
+ import { keepIn } from "../data/keep";
+ import { quietLink, ruleless } from "../data/quiet";
++import { DesignSystem } from "../designSystems";
+ import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
+ import type { Parts } from "../parts";
+ import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
+@@ -44,9 +46,16 @@
+     if (!c) reviews.set(id, c = controls.holding(createProfilesClient(pins.link, whole.desktop(id))));
+     return c;
+   };
++  /** One for each desktop, so its one write at a time holds over a screen that is built anew. */
++  const systems = new Map<string, DesignSystemsClient>();
++  const systemsOn = (id: string): DesignSystemsClient => {
++    let c = systems.get(id);
++    if (!c) systems.set(id, c = createDesignSystemsClient(link, id));
++    return c;
++  };
+   const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
+   const fresh = (id: string | null) => {
+-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); void pins.forget(x); }
++    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); systems.delete(x); void pins.forget(x); }
+     void desktops.clear(id).then(desktops.refresh);
+   };
+   // Android builds the screen anew when the text size changes, and this outlives it.
+@@ -149,7 +158,8 @@
+               ),
+               detail: (tab, at) => (tab === "project"
+                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
+-                    workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
++                    workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }}
++                    design={(m, p, level, folder) => <DesignSystem client={systemsOn(m.id)} machine={m} project={p} level={level} chat={at.ref.id} folder={folder} />} />
+                 : <SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />),
+               runOptions: (m, p) => {
+                 const level = m && desktops.level(m.id);
+diff --git a/mobile/src/shell/Chat.tsx b/mobile/src/shell/Chat.tsx
+--- a/mobile/src/shell/Chat.tsx
++++ b/mobile/src/shell/Chat.tsx
+@@ -1,10 +1,10 @@
+ /* What the app adds round an open chat: a message a search led to, where the chat works, and the
+    Project tab. Each reads the open chat itself, so it can't speak for another one. */
+-import { useEffect, useMemo, useState } from "react";
++import { useEffect, useMemo, useState, type ReactNode } from "react";
+ import { MessageSheet, targetOf, type PhoneControls } from "../controls";
+ import { ProjectDetail } from "../projects";
+ import { useChatSession } from "../sessions";
+-import { Txt, useLook, type ChatContext } from "../sidebar";
++import { Txt, useLook, type ChatContext, type Machine, type Project } from "../sidebar";
+ import type { Snapshot } from "../../../shared/sessions/index.ts";
+ import type { PlacedChat, Pin, Pins } from "../../../shared/projects/index.ts";
+ import type { Checkout, ProjectsClient } from "../../../shared/projects/index.ts";
+@@ -42,9 +42,9 @@
+   );
+ }
+ 
+-export function ProjectTab({ at, client, level, pins, workspace, onNewChat }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void }) {
++export function ProjectTab({ at, client, level, pins, workspace, onNewChat, design }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void; design: (machine: Machine, project: Project, level: Level, folder: string | null) => ReactNode }) {
+   const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat as PlacedChat | null : null;
+   if (open.session && open.now.received) return <Txt color={c.txm} style={{ padding: 16 }}>This chat is a teammate's. It belongs to none of your projects.</Txt>;
+   if (!at.machine || !at.project || !level) return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said which project this is.`}</Txt>;
+-  return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} />;
++  return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} design={design(at.machine, at.project, level, chat?.cwd ?? null)} />;
+ }
+diff --git a/contract/parity/parity.json b/contract/parity/parity.json
+--- a/contract/parity/parity.json
++++ b/contract/parity/parity.json
+@@ -164,7 +164,7 @@
+   {"id": "VIS-03", "name": "Shared browser", "phase": 3, "dashboard": "works", "miniapp": "works", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/design_browser.py", "bridge/cdp.py"], "test": "tests/test_design_browser.py", "routes": ["GET ws/browser", "POST chat/design-browser", "POST chat/design-browser#clear", "POST chat/design-browser#frame", "POST chat/design-browser#input", "POST chat/design-browser#mode", "POST chat/design-browser#state"], "events": ["browser_mode"]},
+   {"id": "VIS-04", "name": "Comments on a site in a browser window", "phase": 4, "dashboard": "works", "miniapp": "reduced: says that a window is open; nothing opens or drives it", "bot": "missing", "phone": "missing: no screen; the window opens on the desktop's own display", "needs": "app", "source": ["bridge/site_browser.py", "bridge/browser_ext/manifest.json"], "test": "tests/test_site_browser.py", "routes": ["POST chat/browser", "POST chat/browser#close", "POST chat/browser#front", "POST chat/browser#open", "POST chat/browser#state"], "events": ["browser"]},
+   {"id": "VIS-05", "name": "Page checks", "phase": "desktop", "dashboard": "works", "miniapp": "works", "bot": "missing", "phone": "missing: what they found isn't drawn", "needs": "app", "source": ["bridge/design_audit.py", "bridge/drive.mjs"], "test": "tests/test_design_board.py", "routes": ["POST chat/design-critique"]},
+-  {"id": "VIS-06", "name": "Design system", "phase": 4, "dashboard": "works", "miniapp": "reduced: no theme of a design system", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/design_system.py", "bridge/designsync.py"], "test": "tests/test_design_system.py", "routes": ["GET design/prompt", "POST chat/design-system", "POST chat/design-system-create", "POST chat/design-system-import", "POST chat/design-system-link", "POST chat/design-system-preview", "POST chat/design-system-unlink", "POST design-theme"]},
++  {"id": "VIS-06", "name": "Design system", "phase": 4, "dashboard": "works", "miniapp": "reduced: no theme of a design system", "bot": "missing", "phone": "reduced: shows what the desktop found and takes a folder's link off its list; web links, making, linking, importing, drafting and Claude Design are done on the desktop", "needs": "desktop", "proof": {"level": "check", "at": "mobile/src/designSystems/DesignSystem.tsx", "check": "contract/designSystems/systems.check.ts :: an unlink is reviewed, sent once with that link alone, and read back"}, "source": ["bridge/design_system.py", "bridge/designsync.py"], "test": "tests/test_design_system.py", "routes": ["GET design/prompt", "POST chat/design-system", "POST chat/design-system-create", "POST chat/design-system-import", "POST chat/design-system-link", "POST chat/design-system-preview", "POST chat/design-system-unlink", "POST design-theme"]},
+   {"id": "VIS-07", "name": "Screenshots and recordings", "phase": 2, "dashboard": "na: an agent asks for it", "miniapp": "na: an agent asks for it", "bot": "na: an agent asks for it", "phone": "missing: a plain line; the link can carry pictures and nothing draws them", "needs": "app", "source": ["bridge/screenshot.py", "bridge/record.py"], "test": "tests/test_screenshot.py", "events": ["figure"]},
+   {"id": "VIS-08", "name": "Pictures not looked at yet", "phase": 4, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/shots.py"], "test": "tests/test_shots.py", "routes": ["GET shots"]},
+   {"id": "VIS-09", "name": "Images in the text", "phase": 2, "dashboard": "works", "miniapp": "works", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/chat_images.py", "bridge/imagesize.py"], "test": "tests/test_chat_images.py", "routes": ["GET chat-images", "GET chat-images/file", "POST chat-images", "POST chat-images*", "POST chat-images/upload"]},

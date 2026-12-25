@@ -272,7 +272,7 @@ test("the mock answers as the real desktop does, and its chat holds each kind", 
 });
 
 test("nothing that ships reaches the mock, the network, storage, a log, a link or a web view", () => {
-  for (const [dir, allowed] of [["../../shared/chatReports/", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$/], ["../../mobile/src/chatReports/", /^\.\/\w+$|^\.\.\/sidebar$|^react(-native|-native-safe-area-context)?$|^\.\.\/\.\.\/\.\.\/shared\/chatReports\/index\.ts$/]] as const) {
+  for (const [dir, allowed] of [["../../shared/chatReports/", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$/], ["../../mobile/src/chatReports/", /^\.\/\w+$|^\.\.\/sidebar$|^\.\.\/chatLinks\/holds$|^react(-native|-native-safe-area-context)?$|^\.\.\/\.\.\/\.\.\/shared\/chatReports\/index\.ts$/]] as const) {
     const at = new URL(dir, import.meta.url), files = readdirSync(at);
     assert.ok(files.length >= 5);
     for (const f of files) {

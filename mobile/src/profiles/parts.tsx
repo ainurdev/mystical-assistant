@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Modal, ScrollView, TextInput, View, type HostInstance, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import type { Asked, Line, Told } from "../../../shared/profiles/index.ts";
 import { Button, Icon, IconButton, Tap, Txt, useLook } from "../sidebar";
 import { focusOn } from "../sidebar/parts";
@@ -25,6 +26,7 @@ export function Page({ open, title, on, step, onBack, onClose, children }: {
   const { c, still } = useLook(), inset = useSafeAreaInsets(), head = useRef<HostInstance>(null), was = useRef(step), body = useRef<ScrollViewInstance>(null);
   // Moved, not made again: a form under its own review keeps what was filled in.
   useEffect(() => { if (was.current !== step) { was.current = step; body.current?.scrollTo({ y: 0, animated: false }); focusOn(head); } }, [step]);
+  useHold(open);
   return (
     <Modal visible={open} animationType={still ? "none" : "slide"} onRequestClose={onBack ?? onClose} statusBarTranslucent navigationBarTranslucent supportedOrientations={["portrait", "landscape"]}>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>

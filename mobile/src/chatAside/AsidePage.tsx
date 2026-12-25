@@ -7,6 +7,7 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { AccessibilityInfo, Modal, ScrollView, Text, View, type HostInstance, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { costOf, countOf, doing, keptOf, LANGUAGES, lengthOf, move, sayWhy, spanning, unseenIn, wholeOf, wordsOf, type By, type Edge, type Part, type Proposal, type Range, type Ready } from "../../../shared/chatAside/index.ts";
+import { useHold } from "../chatLinks/holds";
 import { Button, Group, Icon, IconButton, Label, PickRow, Tap, Txt, useLook } from "../sidebar";
 import type { Pick, Step } from "./ChatAsideHost";
 
@@ -31,6 +32,7 @@ const titleOf = (step: Step, pick: Pick): string => {
 export function AsidePage(p: AsidePageProps) {
   const { step, pick, desktop, onBack, onClose } = p, { c, still } = useLook(), inset = useSafeAreaInsets();
   const head = useRef<HostInstance>(null), body = useRef<ScrollViewInstance>(null), title = titleOf(step, pick), canBack = step.k === "review" || (step.k === "pick" && pick.part !== null && step.ready.parts.length > 1);
+  useHold(true);
   const focus = () => { if (head.current) AccessibilityInfo.sendAccessibilityEvent(head.current, "focus"); };
   // Each step starts at its top, and a screen reader hears its name.
   useEffect(() => { body.current?.scrollTo({ y: 0, animated: false }); focus(); }, [title]);

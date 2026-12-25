@@ -4,6 +4,7 @@ import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } 
 import { AccessibilityInfo, KeyboardAvoidingView, Modal, ScrollView, TextInput, View, type HostInstance, type TextInputProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sayProblem, type FlowProblem, type FlowResult, type Desk } from "../../../shared/flows/index.ts";
+import { useHold } from "../chatLinks/holds";
 import { Button, Icon, IconButton, Tap, Txt, useLook, type Machine } from "../sidebar";
 
 export interface Reading<T> { value: T | null; problem: FlowProblem | null; loading: boolean; reload: () => void; put: (v: T) => void }
@@ -95,6 +96,7 @@ export function Danger({ label, onPress }: { label: string; onPress: () => void 
 /** A page over everything: what it is about and on which desktop, its body, and a foot above the keyboard. Android's Back is `onBack`. */
 export function Page({ step, title, where, first, onBack, foot, children }: { /** Another step starts at its top, with a screen reader on its title. */ step: string; title: string; where: string; first: boolean; onBack: () => void; foot?: ReactNode; children: ReactNode }) {
   const { c, still, height, scale } = useLook(), inset = useSafeAreaInsets(), head = useRef<HostInstance>(null);
+  useHold(true);
   useEffect(() => {
     const t = setTimeout(() => { if (head.current) AccessibilityInfo.sendAccessibilityEvent(head.current, "focus"); }, 350);
     return () => clearTimeout(t);

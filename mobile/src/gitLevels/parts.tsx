@@ -2,6 +2,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { AccessibilityInfo, Modal, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { IconButton, Txt, useLook } from "../sidebar";
 
 export function Note({ children, tone = "quiet", say }: { children: string; tone?: "quiet" | "bad"; say?: boolean }) {
@@ -32,6 +33,7 @@ export function Buttons({ children }: { children: ReactNode }) {
 
 /** A page over everything. `step`: another one starts at its top, with a screen reader on its title. Android's Back is `onBack`; without it Back waits. */
 export function Page({ step, title, where, first, onBack, children }: { step: string; title: string; where: string; first: boolean; onBack?: () => void; children: ReactNode }) {
+  useHold(true);
   const { c, still } = useLook(), inset = useSafeAreaInsets(), head = useRef<HostInstance>(null);
   useEffect(() => {
     const t = setTimeout(() => { if (head.current) AccessibilityInfo.sendAccessibilityEvent(head.current, "focus"); }, 350);

@@ -8,11 +8,11 @@ import { ChatReports, gateOf, type RenderText, type Reports } from "../chatRepor
 import { MessageSheet, targetOf, useStore, type PhoneControls, type QueueView } from "../controls";
 import type { Desktops } from "../data/desktops";
 import { HostedRun, SentRuns } from "../deviceRuns";
-import { ProjectDocs } from "../projectDocs";
+import { ProjectDocs, type DrawView } from "../projectDocs";
 import { ProjectDetail } from "../projects";
 import { draftInto } from "./docs";
 import { useChatSession } from "../sessions";
-import { DETAIL_TABS, SidebarShell, Txt, useLook, type ChatContext, type SidebarShellProps } from "../sidebar";
+import { DETAIL_TABS, SidebarShell, Txt, useLook, type ChatContext, type Machine, type Project, type SidebarShellProps } from "../sidebar";
 import { createStore } from "../controls/store.ts";
 import { hostedEntry, sentRuns, type Lists } from "../../../shared/deviceRuns/index.ts";
 import type { DocsBook } from "../../../shared/projectDocs/index.ts";
@@ -91,11 +91,12 @@ export function WorktreeNote({ pins, now, desktop }: { pins: Pins; now: Snapshot
   );
 }
 
-export function ProjectTab({ at, client, level, pins, workspace, onNewChat }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void }) {
+/** `level` null: not said, or this desktop refused the phone or another machine answered for it. Then nothing of the project is drawn. */
+export function ProjectTab({ at, client, level, pins, workspace, onNewChat, appearance, extra, design }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void; appearance: (machine: Machine, project: Project, level: Level) => ReactNode; extra?: ReactNode; design: (machine: Machine, project: Project, level: Level, folder: string | null) => ReactNode }) {
   const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat as PlacedChat | null : null;
   if (open.session && open.now.received) return <Txt color={c.txm} style={{ padding: 16 }}>{open.now.received === "unplaced" ? "This phone can't tell what this chat is, so it shows no project for it." : "This chat is a teammate's. It belongs to none of your projects."}</Txt>;
   if (!at.machine || !at.project || !level) return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said which project this is.`}</Txt>;
-  return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} />;
+  return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} appearance={appearance(at.machine, at.project, level)} extra={extra} design={design(at.machine, at.project, level, chat?.cwd ?? null)} />;
 }
 
 /** The Session tab, with what can be done to the chat above it. A teammate's chat, or one not known yet, has nothing to press. */
@@ -105,11 +106,11 @@ export function SessionTab({ at, above, of }: { at: ChatContext; above: (chat: S
 }
 
 /** The docs of the chat's project. `on` false takes the panel away at once, and with it the visit: it is never kept out of sight. */
-export function DocsTab({ on, at, book, trays, onDrafted }: { on: boolean; at: ChatContext; book: DocsBook; trays: PhoneControls["trays"]; onDrafted: () => void }) {
+export function DocsTab({ on, at, book, trays, onDrafted, drawView }: { drawView: DrawView; on: boolean; at: ChatContext; book: DocsBook; trays: PhoneControls["trays"]; onDrafted: () => void }) {
   const { c } = useLook(), { machine: nodeId, id } = at.ref, open = useChatSession(nodeId, id), { session } = open;
   const draft = useMemo(() => (session ? draftInto(session, () => trays.of(nodeId, id).get()) : undefined), [session, trays, nodeId, id]);
   if (!on) return null;
   if (!at.machine || !open.session || open.now.access === "unknown") return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said yet what this phone may read here.`}</Txt>;
   const { access, received, title } = open.now;
-  return <ProjectDocs book={book} machine={at.machine} chatId={id} chat={title} readable={!received && (access === "drive" || access === "read")} draft={access === "drive" ? draft : undefined} onDrafted={onDrafted} />;
+  return <ProjectDocs book={book} machine={at.machine} chatId={id} chat={title} readable={!received && (access === "drive" || access === "read")} draft={access === "drive" ? draft : undefined} onDrafted={onDrafted} drawView={drawView} />;
 }

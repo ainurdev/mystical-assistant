@@ -464,7 +464,7 @@ test("B16 it asks only what it needs, and no release file knows the mock", async
   const root = new URL("../../", import.meta.url);
   for (const dir of ["shared/backgroundControls/", "mobile/src/backgroundControls/"]) for (const f of readdirSync(new URL(dir, root))) {
     const text = readFileSync(new URL(dir + f, root), "utf8");
-    for (const [, from] of text.matchAll(/ from "([^"]+)"/g)) assert.match(from!, /^\.\/|^\.\.\/node\/index\.ts$|^\.\.\/sidebar$|^\.\.\/\.\.\/\.\.\/shared\/(node|backgroundControls)\/index\.ts$|^react(-native(-safe-area-context)?)?$/, `${f}: ${from}`);
+    for (const [, from] of text.matchAll(/ from "([^"]+)"/g)) assert.match(from!, /^\.\/|^\.\.\/node\/index\.ts$|^\.\.\/sidebar$|^\.\.\/chatLinks\/holds$|^\.\.\/\.\.\/\.\.\/shared\/(node|backgroundControls)\/index\.ts$|^react(-native(-safe-area-context)?)?$/, `${f}: ${from}`);
     assert.ok(!/console\.|Clipboard/.test(text), f);
   }
 });

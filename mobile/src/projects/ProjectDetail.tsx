@@ -4,7 +4,7 @@
    A desktop can only remove a worktree by force so far, so nothing is removed from here: the
    review still says what holds it, and then where to do it. The yes is for a client with a
    SafeRemove (shared/projects/client.ts), which only the mock has. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { projectRights, sayProjectProblem, type Checkout, type ProjectProblem, type Pins, type ProjectsClient, type RemovalReview, type Target } from "../../../shared/projects/index.ts";
@@ -24,6 +24,12 @@ export interface ProjectDetailProps {
   chat?: string; pins?: Pins;
   /** Opens New chat with this checkout picked (`places.pick`). */
   onNewChat: (checkout: Checkout) => void;
+  /** Its name, icon and colour: the way to change them, or why there is none. */
+  appearance?: ReactNode;
+  /** More about the project, above its worktrees. */
+  extra?: ReactNode;
+  /** Its design system there: the way to it, or why there is none. */
+  design?: ReactNode;
 }
 
 export function ProjectDetail(p: ProjectDetailProps) {
@@ -48,7 +54,7 @@ function Held({ pins, machine, chat }: { pins: Pins; machine: string; chat: stri
   );
 }
 
-function Detail({ client, level, machine, project, workspace, folder, chat, pins, onNewChat }: ProjectDetailProps) {
+function Detail({ client, level, machine, project, workspace, folder, chat, pins, onNewChat, appearance, extra, design }: ProjectDetailProps) {
   const { c, theme } = useLook(), inset = useSafeAreaInsets(), desktop = machine.name;
   const can = projectRights(level).worktrees && client.nodeId === machine.id;
   const about = useRead(project.id, () => client.projects()), trees = useRead(can ? project.id : null, () => client.checkouts(project.id));
@@ -81,6 +87,8 @@ function Detail({ client, level, machine, project, workspace, folder, chat, pins
       {about.problem && <Trouble problem={about.problem} desktop={desktop} onRetry={() => void about.reload()} />}
       {about.value && !info && <Note say tone="bad">{`This project isn't on ${desktop} any more.`}</Note>}
 
+      {about.value && info && appearance}
+
       <Label>This chat works in</Label>
       {folder === null ? <Note>{`${desktop} hasn't said which folder this chat works in.`}</Note> : (
         <View style={{ gap: 3 }}>
@@ -91,6 +99,10 @@ function Detail({ client, level, machine, project, workspace, folder, chat, pins
       )}
 
       {chat && pins && <Held key={chat} pins={pins} machine={machine.id} chat={chat} />}
+
+      {extra}
+
+      {design}
 
       <Label>Worktrees</Label>
       {!can && <Note>{`This phone's access on ${desktop} is "${level}". Seeing and making worktrees needs "work". You can change that on ${desktop}.`}</Note>}
