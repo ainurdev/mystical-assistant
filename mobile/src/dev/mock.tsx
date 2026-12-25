@@ -22,6 +22,8 @@ import { addDeviceRuns, RUNS } from "../../../contract/deviceRuns/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
 import { addBoards, TASK_DESIGNS, withBoards } from "../../../contract/designBoards/mock.ts";
 import { addDesignSystems } from "../../../contract/designSystems/mock.ts";
+import { addGallery } from "../../../contract/gallery/mock.ts";
+import { samplePng } from "../../../contract/gallery/samples.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { addNextSteps, rawStep } from "../../../contract/nextSteps/mock.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
@@ -70,6 +72,8 @@ places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checko
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
 const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world), looks = addAppearance(world), systems = addDesignSystems(world), boards = addBoards(world), next = addNextSteps(world).get(IDS.studio)!;
 butler.task(1).designs = TASK_DESIGNS;
+/** Studio's reading list gets a turn with one of everything the gallery knows. */
+const gallery = addGallery(world).get(IDS.studio)!;
 addDocs(world);
 addReports(world);
 demoChatManagement(world);
@@ -109,6 +113,10 @@ async function keepChats(on: boolean): Promise<void> {
   await AsyncStorage.setItem(KEEP, on ? "1" : "0");
   keeps = on;
 }
+
+/** Stands in for the phone's clipboard: a new invented picture at each press, or none. Nothing of this phone is read. */
+let pasted = 0, empty = false;
+const clipboard: NonNullable<Parts["clipboard"]> = { async picture() { if (empty) return null; const n = ++pasted, base64 = samplePng(640, 420, 20 + n); return { name: `pasted-${n}.png`, mime: "image/png", read: () => base64 }; } };
 
 /** Replies to lose, once each. */
 const armed = new Set<string>();
@@ -185,6 +193,10 @@ function Tools() {
         <PickRow kind="switch" label="In 15 seconds, the checkout's basket page is drawn anew" on={false} onPress={() => { setTimeout(() => boards.get(IDS.studio)!.nextBasket(), 15_000); }} />
         {lose("Lose the reply to the next unlink", /design-system-unlink$/)}
         <PickRow kind="switch" label="Link Market kit again at Studio" on={false} onPress={act(() => { const { links } = systems.get(IDS.studio)!.systems["/shop"]!, was = links.findIndex((l) => l.name === "Market kit"); if (was >= 0) links.splice(was, 1); links.push({ id: "00000000000000c1", name: "Market kit", source: "/home/you/work/market-kit", url: false, at: Date.now() / 1000 }); })} />
+        <PickRow kind="switch" label="Studio puts pasted pictures in the text" on={gallery.mode === "inline"} onPress={act(() => { gallery.mode = gallery.mode === "inline" ? "attachment" : "inline"; })} />
+        <PickRow kind="switch" label="The clipboard holds no picture" on={empty} onPress={act(() => { empty = !empty; })} />
+        {lose("Lose the reply to the next picture put in the text", /chat-images\/upload$/)}
+        <PickRow kind="switch" label="The reading list gets one more screenshot" on={false} onPress={act(() => { gallery.another(IDS.shortChat); })} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>
@@ -194,6 +206,7 @@ function Tools() {
       </Group>
       <Label>Files that were read</Label>
       <Txt size={13} color={c.txm} testID="mock-reads">{`Contents of files asked for: ${world.traffic.filter((r) => r.path.startsWith("/node/api/files/read")).length}`}</Txt>
+      <Txt size={13} color={c.txm} testID="mock-pictures">{`Pictures asked for: ${gallery.asked.length}`}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
     </>
@@ -201,4 +214,4 @@ function Tools() {
 }
 
 void profiles;
-export const mock: Parts = { node: { link, pairing: world.pairing }, storage, picker, tools: () => <Tools />, unreleased: { git: PROPOSED } };
+export const mock: Parts = { node: { link, pairing: world.pairing }, storage, picker, clipboard, tools: () => <Tools />, unreleased: { git: PROPOSED } };

@@ -32,9 +32,9 @@ export type Drawn =
 export type NoteKind = "scripts" | "cut" | "over" | "drawings" | "pictures" | "sheets" | "empty";
 export interface Drawing { kids: Drawn[]; background: string; notes: NoteKind[]; /** How much text there is, in characters. */ letters: number; /** What it took, in steps of the parser and looks at the rules. */ work: number }
 /** What a picture is, from its first bytes: shared/gallery's `headOf`. */
-export type PictureHead = (base64: string) => { mime: string; width: number; height: number } | null;
+export type PictureHead = (base64: string) => { mime: string; width: number; height: number; /** Of a GIF. One that moves isn't drawn: a phone unpacks every frame. */ frames?: number } | null;
 
-const MAX_DRAWN = 1500, MAX_LETTERS = 120_000, MAX_DEEP = 40, MAX_PICTURE = 3_000_000, MAX_PICTURES = 9_000_000, MAX_SIDE = 8192, MAX_PIXELS = 16_000_000, MAX_VARS = 1500;
+const MAX_DRAWN = 1500, MAX_LETTERS = 120_000, MAX_DEEP = 40, MAX_PICTURE = 3_000_000, MAX_PICTURES = 9_000_000, MAX_SIDE = 8192, MAX_PIXELS = 16_000_000, MAX_PIXELS_ALL = 24_000_000, MAX_VARS = 1500;
 const INLINE = new Set("a abbr b bdi bdo br cite code data del dfn em font i ins kbd label mark output q s samp small span strike strong sub summary sup time tt u var".split(" "));
 const BLOCKS = new Set("address article aside blockquote details div dl fieldset figure footer form h1 h2 h3 h4 h5 h6 header hr main menu nav ol p pre section table ul".split(" "));
 const SKIP = new Set("template datalist option optgroup source track param area map audio".split(" "));
@@ -48,7 +48,7 @@ export function draw(html: string, screen: Screen, o: { theme?: "light" | "dark"
   const page = parse(html);
   if (o.theme) page.root.attrs["data-theme"] = o.theme;
   const sheet = sheetOf(page.css, screen), notes = new Set<NoteKind>();
-  let made = 0, letters = 0, pictures = 0;
+  let made = 0, letters = 0, pictures = 0, pixels = 0;
   const base: Flow = { color: "rgba(0,0,0,1)", size: 16, weight: 400, italic: false, mono: false, under: false, struck: false, spacing: 0, lead: 1.35, align: "left", caps: "", pre: false, vars: Object.create(null) as Record<string, string>, many: 0 };
   const full = () => { if (made < MAX_DRAWN && letters < MAX_LETTERS) return false; notes.add("cut"); return true; };
   const look = (e: El, from: Flow) => lookOf(e, from, sheet, screen);
@@ -110,8 +110,8 @@ export function draw(html: string, screen: Screen, o: { theme?: "light" | "dark"
   function picture(e: El, l: Look): Drawn {
     const m = /^data:image\/(png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=\s]*)$/i.exec(e.attrs.src ?? ""), data = m?.[2]!.replace(/\s+/g, "") ?? "", alt = (e.attrs.alt ?? "").slice(0, 200);
     const h = data && data.length <= MAX_PICTURE && pictures + data.length <= MAX_PICTURES ? o.head?.(data) ?? null : null;
-    if (!h || !/^image\/(png|jpeg|gif|webp)$/.test(h.mime) || h.width > MAX_SIDE || h.height > MAX_SIDE || h.width * h.height > MAX_PIXELS) { notes.add("pictures"); return { k: "gap", el: e, style: sized(e, l), what: alt ? `Picture: ${alt}` : "Picture" }; }
-    pictures += data.length;
+    if (!h || !/^image\/(png|jpeg|gif|webp)$/.test(h.mime) || h.width > MAX_SIDE || h.height > MAX_SIDE || h.width * h.height > MAX_PIXELS || (h.frames ?? 1) > 1 || pixels + h.width * h.height > MAX_PIXELS_ALL) { notes.add("pictures"); return { k: "gap", el: e, style: sized(e, l), what: alt ? `Picture: ${alt}` : "Picture" }; }
+    pictures += data.length; pixels += h.width * h.height; // a few bytes can unpack to many: a page has one share for all of them
     return { k: "picture", el: e, style: sized(e, l), uri: `data:${h.mime};base64,${data}`, width: h.width, height: h.height, alt };
   }
   function field(e: El, l: Look): Drawn | null {

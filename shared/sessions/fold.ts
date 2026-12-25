@@ -30,7 +30,7 @@ export interface Step {
 }
 export type NoteTone = "plain" | "ok" | "bad" | "ask";
 export type Row =
-  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean }
+  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean; /** How many, where files are all it was. */ files?: number }
   /** Added to a running turn. */
   | { k: "added"; key: string; turn: string; text: string; auto: boolean }
   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
@@ -82,10 +82,11 @@ export interface FoldOptions {
 const BROKE = "An error came up here. Its details are on the desktop.";
 
 /** `turn`: its status and its reason as the desktop sent them last. Without them no row is an answer. */
-export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime"> & Partial<Pick<Turn, "status" | "outcome">>, given: readonly RunEvent[], o: FoldOptions): Row[] {
+export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime"> & Partial<Pick<Turn, "status" | "outcome" | "attachments">>, given: readonly RunEvent[], o: FoldOptions): Row[] {
   const events = withoutRunCommands(given, turn.runtime);      // a Run's command can hold a password
   const rows: Row[] = [];
   if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.prompt, at: turn.started, auto: automatic(turn.sent_by) });
+  else if (turn.attachments?.length) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: "", at: turn.started, auto: automatic(turn.sent_by), files: turn.attachments.length });
   const open = new Map<string, Step>();   // steps still waiting for their end, by tool id
   const asks = new Map<string, { row: Extract<Row, { k: "note" }>; what: string }>();
   let said = "";
@@ -201,7 +202,7 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
 }
 
 /** Keeps the old object for every row that reads the same, so only what changed is drawn again. */
-export function keepSame(before: readonly Row[], now: Row[]): Row[] {
+export function keepSame<T extends { key: string }>(before: readonly T[], now: readonly T[]): T[] {
   const had = new Map(before.map((r) => [r.key, r]));
   return now.map((r) => {
     const old = had.get(r.key);

@@ -5,6 +5,7 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { BoardsHost, DesignCard, ProjectBoards, type Boards } from "../designBoards";
 import { useChatSession } from "../sessions";
 import { Txt, useLook, type ChatContext, type DetailTab } from "../sidebar";
+import { headOf } from "../../../shared/gallery/index.ts";
 import type { RunEvent } from "../../../shared/node/index.ts";
 
 /** Not one of the desktop's own tabs: there the boards are in the chat. */
@@ -23,8 +24,9 @@ function useReadable({ at, lets }: BoardsAt): { title: string } | null {
   const { session, now } = { now: null, ...useChatSession(at.ref.machine, at.ref.id) };
   return lets && session && now && !now.received && (now.access === "drive" || now.access === "read") ? { title: now.title || at.ref.title || "this chat" } : null;
 }
+/** `head`: only for a picture whose bytes are in the page itself. draw.ts asks for no address and holds a page to one share of pixels. */
 function Host({ book, at, desktop, onOpenChat, readable, children }: BoardsAt & { readable: boolean; children: ReactNode }) {
-  return <BoardsHost book={book} machine={{ id: at.ref.machine, name: desktop, state: at.machine?.state }} readable={readable} onOpenChat={onOpenChat}>{children}</BoardsHost>;
+  return <BoardsHost book={book} machine={{ id: at.ref.machine, name: desktop, state: at.machine?.state }} readable={readable} head={headOf} onOpenChat={onOpenChat}>{children}</BoardsHost>;
 }
 
 /** Round a chat. */

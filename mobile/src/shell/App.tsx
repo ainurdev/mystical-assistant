@@ -9,6 +9,7 @@ import { createButlers } from "../../../shared/butler/index.ts";
 import { createDesignSystemsClient, type DesignSystemsClient } from "../../../shared/designSystems/index.ts";
 import { endsAccess } from "../../../shared/deviceRuns/index.ts";
 import { createEdits, createFilesClient, type FilesClient, type FileTarget } from "../../../shared/files/index.ts";
+import { createPictures } from "../../../shared/gallery/index.ts";
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
@@ -43,6 +44,8 @@ import { ButlerBoards, ChatDesign, DesignsTab, DESIGNS_TAB, WithBoards } from ".
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
 import { WithNamedFiles } from "./Named";
+import { createPasteDesk } from "./paste";
+import { MessagePictures, WithPictures } from "./Pictures";
 import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -70,7 +73,7 @@ function WithBackground({ client, desktop, chatId, children }: { client: Backgro
   return <BackgroundControls client={client} desktop={desktop} chatId={chatId} project={s?.project ?? null} may={s?.access === "drive"} news={s ? `${s.turn.id}/${s.turn.state}/${s.turn.lingering}` : ""}>{children}</BackgroundControls>;
 }
 
-export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
+export function createApp({ node, storage, picker, clipboard, tools, unreleased }: Parts) {
   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
   // could leave without its chat's folder being looked at.
   // The gate stands under all that waits before it sends, so its last look at a design's feedback is the last thing done here.
@@ -141,10 +144,12 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); boards.saw(id, now); }
       // Off its list, or lowered: words about its files go. Another machine at its address only hides them (work.ts).
       const { problem } = desktops.contact(id), out = !!problem && endsAccess(problem);
-      if (!out) shutOut.delete(id); else if (!shutOut.has(id)) { shutOut.add(id); marks.forget(id); boards.saw(id, null); }
+      if (!out) shutOut.delete(id); else if (!shutOut.has(id)) { shutOut.add(id); marks.forget(id); boards.saw(id, null); pictures.forget(id); pasting.forget(id); }
       if (now === "run" || (out && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
     }
   });
+  /** Pictures of the open chat, and the ones pasted here: in memory, and gone with the desktop, or as soon as it turns this phone away. */
+  const pictures = createPictures({ link }), pasting = createPasteDesk({ link, trays: controls.trays, clipboard });
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -155,6 +160,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const fresh = (id: string | null) => {
     placed.forget(id);
     boards.forget(id);
+    pictures.forget(id);
+    pasting.forget(id);
     copyMove.clear(id);
     reports.forget(id);
     refs.forget(id);
@@ -203,8 +210,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     const levelNow = (id: string) => (lets(id) ? desktops.level(id) : null);
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
     const extras = useMemo<ChatExtras>(() => {
-      const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
-      return { ...own, events: EVENTS, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
+      const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }),
+        ...(pasting.can ? { onPaste: ({ nodeId, chatId, project, access, desktop }) => { if (project !== null && access === "drive" && lets(nodeId)) void pasting.start({ nodeId, chatId }, project, desktop?.info.name ?? "that desktop"); } } : {}) });
+      return { ...own, events: EVENTS, local: pasting.local, waits: pasting.waits, field: (now, session, caret) => <MessagePictures desk={pasting} now={now} session={session} caret={caret} />, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
         hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
     }, []);
     /** One exact file that Git or an answer named, for the very chat it was named in. Closing it leads back to where it was named; any other way out forgets it. */
@@ -299,8 +307,10 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                     onTakenBack={() => setAsked((a) => (a?.from === "answer" && a.chat === `${at.ref.machine}/${at.ref.id}` ? null : a))}>
                   <WithReports reports={reports} at={at} desktop={nameAt(at.ref.machine)} renderText={drawText}>
                   <WithBoards {...boardsAt(at)}>
+                  <WithPictures pictures={pictures} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)}>
                   <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.chats }}
                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
+                  </WithPictures>
                   </WithBoards>
                   </WithReports>
                   </WithNamedFiles>

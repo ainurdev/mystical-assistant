@@ -1,13 +1,15 @@
 /* The transcript's rows. Each is drawn again only when its own row object changed (fold.ts keepSame). */
-import { memo, useState } from "react";
+import { createContext, memo, useContext, useState } from "react";
 import { View } from "react-native";
 import { fade, mix } from "../../../shared/themes";
+import type { Picture } from "../../../shared/gallery/index.ts";
 import type { Row, Step } from "../../../shared/sessions/index.ts";
 import { isActivity } from "../../../shared/butlerActivity/index.ts";
 import { ActivityCard, type Activity } from "../butlerActivity";
 import type { EndingContext } from "../../../shared/turnOutcomes/index.ts";
 import { NamedFiles } from "../fileReferences";
 import { EventRowView, type EventRowViewProps } from "../eventRows";
+import { PictureStrip } from "../gallery";
 import { Icon, Tap, Txt, useLook } from "../sidebar";
 import { TurnEnd } from "../turnOutcomes";
 import { Glyph, TAP } from "./glyph";
@@ -23,11 +25,18 @@ const MOST = 6000;
 /** The end of a long output: that is where a command says how it went. */
 const tail = (s: string): string => (s.length > MOST ? `The first ${s.length - MOST} characters aren't shown.\n…${s.slice(-MOST)}` : s);
 
+/** All of the chat's, which the gallery pages through. Not a prop: a new one would draw every row again. */
+export const AllPictures = createContext<readonly Picture[]>([]);
+function Here({ of }: { of: readonly Picture[] }) {
+  const all = useContext(AllPictures);
+  return <PictureStrip pictures={of} all={all} />;
+}
+
 function Said({ text, foot, wash }: { text: string; foot: string; wash: number }) {
   const { c, theme } = useLook();
   return (
     <View style={{ marginTop: 16, paddingHorizontal: 14, paddingVertical: 11, gap: 5, borderWidth: 1, borderColor: c.line, borderRadius: theme.radius.l, backgroundColor: mix(c.acc, wash, c.panel) }}>
-      <Txt selectable lead={1.45} color={c.txb}>{text}</Txt>
+      {!!text && <Txt selectable lead={1.45} color={c.txb}>{text}</Txt>}
       <Txt mono size={12} color={c.txd}>{foot}</Txt>
     </View>
   );
@@ -35,7 +44,7 @@ function Said({ text, foot, wash }: { text: string; foot: string; wash: number }
 
 const WORD: Record<Step["state"], string> = { running: "running", done: "", failed: "failed", unknown: "end not seen" };
 
-function StepRow({ step }: { step: Step }) {
+function StepRow({ step, pictures }: { step: Step; pictures: readonly Picture[] }) {
   const { c, theme } = useLook();
   const [open, setOpen] = useState(false);
   const more = [step.detail !== step.text && step.detail, step.patch?.join("\n"), step.output && tail(step.output)].filter(Boolean).join("\n\n");
@@ -62,16 +71,20 @@ function StepRow({ step }: { step: Step }) {
           </Txt>
         </View>
       )}
+      {pictures.length > 0 && <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}><Here of={pictures} /></View>}
     </View>
   );
 }
 
-function Work({ row, open, onOpen }: { row: Extract<Row, { k: "work" }>; open: boolean; onOpen: (key: string) => void }) {
+function Work({ row, open, onOpen, pictures = [] }: { pictures?: readonly Picture[]; row: Extract<Row, { k: "work" }>; open: boolean; onOpen: (key: string) => void }) {
   const { c, theme } = useLook();
   const n = row.steps.length, bad = row.steps.filter((s) => s.state === "failed").length, ms = row.steps.reduce((a, s) => a + (s.ms ?? 0), 0);
   const last = row.running ? row.steps.at(-1) : undefined;
   const sum = [`${n} ${n === 1 ? "step" : "steps"}`, spell(ms), bad && `${bad} failed`].filter(Boolean).join(", ");
+  // What the agent chose to show stands there without opening anything, and so does what has no step.
+  const steps = new Set(row.steps.map((s) => s.key)), shown = pictures.filter((p) => p.kind === "shown" || !steps.has(p.at));
   return (
+    <>
     <View style={{ marginTop: 12, borderWidth: 1, borderColor: c.line, borderRadius: theme.radius.m, backgroundColor: c.panel2, overflow: "hidden" }}>
       <Tap label={`Work, ${sum}`} state={{ expanded: open }} onPress={() => onOpen(row.key)} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: TAP, paddingHorizontal: 12, paddingVertical: 6 }}>
         <Glyph name="wrench" size={17} color={c.txm} />
@@ -81,20 +94,31 @@ function Work({ row, open, onOpen }: { row: Extract<Row, { k: "work" }>; open: b
         </View>
         <Icon name={open ? "chevron-down" : "chevron-right"} size={18} />
       </Tap>
-      {open && <View style={{ paddingBottom: 7 }}>{row.steps.map((s) => <StepRow key={s.key} step={s} />)}</View>}
+      {open && <View style={{ paddingBottom: 7 }}>{row.steps.map((s) => <StepRow key={s.key} step={s} pictures={pictures.filter((p) => p.at === s.key && p.kind !== "shown")} />)}</View>}
     </View>
+    {shown.length > 0 && <Here of={shown} />}
+    </>
   );
 }
 
-export const RowView = memo(function RowView({ row, open, onOpen, slots, onOpenChat, detail, activity, context }: { row: Row; activity?: Activity; /** For an "end" row only. */ context?: EndingContext } & Omit<EventRowViewProps, "row">) {
+interface RowProps extends Omit<EventRowViewProps, "row"> { row: Row; activity?: Activity; /** For an "end" row only. */ context?: EndingContext; /** What stands under it: pictureRows.ts. */ pictures?: readonly Picture[] }
+
+export const RowView = memo(function RowView(p: RowProps) {
+  const { row, pictures } = p, body = <Body {...p} />;
+  if (!pictures?.length || row.k === "work") return body;
+  // A figure's row has its caption as the title already.
+  return <>{body}<Here of={row.k === "event" && row.row.kind === "figure" ? pictures.map((x) => ({ ...x, caption: undefined })) : pictures} /></>;
+});
+
+function Body({ row, open, onOpen, slots, onOpenChat, detail, activity, context, pictures }: RowProps) {
   const { c } = useLook();
   switch (row.k) {
-    case "prompt": return <Said text={row.text} foot={`${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
+    case "prompt": return <Said text={row.text} foot={`${row.files ? `${row.files === 1 ? "1 file" : `${row.files} files`}, ` : ""}${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
     case "added": return <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
     case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} answer={row.answer} /></View>;
     case "end": return context ? <TurnEnd ending={row.ending} context={context} /> : null;
     case "event": return isActivity(row.row) ? <ActivityCard row={row.row} open={open} onOpen={onOpen} activity={activity} /> : <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} detail={detail} />;
-    case "work": return <Work row={row} open={open} onOpen={onOpen} />;
+    case "work": return <Work row={row} open={open} onOpen={onOpen} pictures={pictures} />;
     case "note": {
       const color = { plain: c.txm, ok: c.ok, bad: c.err, ask: c.ask }[row.tone];
       return (
@@ -105,4 +129,4 @@ export const RowView = memo(function RowView({ row, open, onOpen, slots, onOpenC
       );
     }
   }
-});
+}

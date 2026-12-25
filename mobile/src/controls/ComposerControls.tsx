@@ -61,8 +61,8 @@ function QueueLine({ queue, now, desktop, mode, controls }: { queue: Queue; now:
   );
 }
 
-export function ComposerControls({ controls, now, session, machineName, onShowMessage, onReviewAgent }: {
-  controls: PhoneControls; now: Snapshot; session: ChatSession; machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent;
+export function ComposerControls({ controls, now, session, machineName, onShowMessage, onReviewAgent, onPaste }: {
+  onPaste?: (now: Snapshot) => void; controls: PhoneControls; now: Snapshot; session: ChatSession; machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent;
 }) {
   const { c, theme } = useLook();
   const { nodeId, chatId, chat } = now, desktop = now.desktop?.info.name ?? machineName ?? "The desktop";
@@ -94,7 +94,7 @@ export function ComposerControls({ controls, now, session, machineName, onShowMe
   useEffect(() => { if (meant !== null && meant !== waits) controls.trays.answerWith(nodeId, chatId, null); }, [controls, nodeId, chatId, meant, waits]);
   useEffect(() => { controls.watching(nodeId, chatId, turn); }, [controls, nodeId, chatId, turn]);
 
-  const { picker, trays } = controls, canPick = !!(picker.photos ?? picker.files);
+  const { picker, trays } = controls, canPick = !!(picker.photos ?? picker.files ?? onPaste);
   const queue = chat && now.desktop && controlRights(now.desktop.rights.level).queue && !now.noQueue && !elsewhere(chat) ? controls.queue(nodeId, chat) : null;
   const run = shownRun(now, view, row), look = view.ask !== null || view.moving;
   const mode = sayMode(run.mode, desktop, { editor: now.mode.editor, agent: view.ask?.who?.agent || now.mode.who?.agent || row?.agent }), model = modelName(run.model), narrow = width > 0 && width < NARROW;
@@ -120,14 +120,14 @@ export function ComposerControls({ controls, now, session, machineName, onShowMe
           </Tap>
         )}
       </View>
-      <AttachSheet picker={picker} tray={tray} trays={trays} nodeId={nodeId} chatId={chatId} desktop={desktop} open={open === "attach"} onClose={() => setOpen(null)} />
+      <AttachSheet picker={picker} tray={tray} trays={trays} nodeId={nodeId} chatId={chatId} desktop={desktop} open={open === "attach"} onClose={() => setOpen(null)} onPaste={onPaste && (() => onPaste(now))} />
       <RunSheet controls={controls} queue={queue} now={now} session={session} desktop={desktop} open={open === "run"} onClose={() => setOpen(null)} onShowMessage={onShowMessage} onReviewAgent={onReviewAgent} />
     </View>
   );
 }
 
 /** ChatBody's `extras`. Keep the result: a new one each time draws the composer anew. */
-export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent } = {}): ChatExtras {
+export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent; /** Pastes the clipboard's picture into this chat. */ onPaste?: (now: Snapshot) => void } = {}): ChatExtras {
   return {
     options: (now, session) => <ComposerControls controls={controls} now={now} session={session} {...o} />,
     queue: controls.put,
