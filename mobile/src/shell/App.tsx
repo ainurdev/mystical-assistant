@@ -37,6 +37,7 @@ import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, ty
 import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
+import { AgentPanels, ToolsRow, useAgentPanels } from "./Agents";
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
 import { WithNamedFiles } from "./Named";
@@ -44,6 +45,7 @@ import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
 import { SettingsHub } from "../settings";
+import { createAgentTools } from "../tools";
 import { EffectsGroup, EffectsLayer, ThemeEffects } from "../themeEffects";
 import { shield } from "./shield";
 import { watchStanding } from "./standing";
@@ -127,7 +129,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const settings = createSettingsBook(link);
   /** The Git levels of chats and projects. It only reads. */
   const gitLevels = createGitLevels({ link, deviceId: async () => (await app.device()).deviceId });
-  watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); });
+  /** Servers, skills and rules. It keeps one time for each desktop on the phone: until when a change without an answer may still arrive. */
+  const agentTools = createAgentTools({ link, desktop: (id) => app.desktop(id), storage });
+  watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); agentTools.deny(id, problem); });
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -142,6 +146,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     refs.forget(id);
     if (id === null) settings.forgetAll(); else settings.forget(id);
     gitLevels.clear(id);
+    agentTools.clear(id);
     void manage.clear(id);
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
@@ -183,6 +188,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     const [git, setGit] = useState<{ nodeId: string; target: GitTarget } | null>(null), [gitThere, setGitThere] = useState<string | null>(null);
     // Unpaired, its page goes for good: paired again, nothing opens by itself.
     useEffect(() => { if (git && !data.machines.some((m) => m.id === git.nodeId)) setGit(null); }, [git, data.machines]);
+    const panels = useAgentPanels(data.machines);
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
@@ -249,7 +255,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
       setLook(l);
     };
     /** Codes, keys, access, reviews and rules are read without anything over them. */
-    const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on;
+    const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on || panels.on;
     return (
       <SafeAreaProvider>
         <SessionsProvider sessions={sessions}><ButlersProvider butlers={butlers}>
@@ -271,6 +277,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
               {git && paired(git.nodeId) && <GitLevelPage key={git.nodeId} levels={gitLevels} {...git} desktop={nameAt(git.nodeId)} onClose={() => setGit(null)}
                 onDesktopLevel={(id) => { setGit(null); setGitThere(id); nav.openSheet({ k: "settings" }); }} />}
               {notes.machine && <ReleaseNotesPage link={link} machine={notes.machine} level={desktops.level(notes.machine.id)} open={notes.on} onClose={notes.close} />}
+              <AgentPanels panels={panels} tools={agentTools} nameAt={nameAt} />
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
@@ -305,7 +312,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
                 : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} />
-                      <Go icon="git-branch" label="May agents commit and push?" sub="Git access of this chat, its project and this desktop" onPress={() => setGit({ nodeId: at.ref.machine, target: { scope: "chat", chatId: at.ref.id } })} /></Group>}
+                      <Go icon="git-branch" label="May agents commit and push?" sub="Git access of this chat, its project and this desktop" onPress={() => setGit({ nodeId: at.ref.machine, target: { scope: "chat", chatId: at.ref.id } })} />
+                      {desktops.level(at.ref.machine) === "admin" && <ToolsRow at={at} controls={controls} onOpen={panels.open} />}</Group>}
                     of={<SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
@@ -319,7 +327,10 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
               },
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
               settings: () => <SettingsHub look={look} onLook={wear} effects={<EffectsGroup family={family} effects={effects} onEffects={setEffects} />} machines={data.machines} book={settings} tools={tools?.()} start={gitThere} onStarted={() => setGitThere(null)}
-                links={{ connection, profiles: (id) => setProfiles({ nodeId: id, on: true }) }}
+                links={{ connection, profiles: (id) => setProfiles({ nodeId: id, on: true }), more: [
+                  { key: "tools", label: "Agent Tools", sub: "Servers, skills, rules", onOpen: (id) => panels.open({ k: "tools", nodeId: id }) },
+                  { key: "plugins", label: "Plugins", sub: "Only on the desktop", onOpen: (id) => panels.open({ k: "plugins", nodeId: id }) },
+                ] }}
                 desktops={<>
                   <PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />
                   {data.machines.some((m) => m.state === "online") && <><Label>Chats</Label><Group><Go first icon="history" label="Archived chats" onPress={() => setArchived(true)} /></Group>
