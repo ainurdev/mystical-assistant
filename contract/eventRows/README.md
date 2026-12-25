@@ -83,14 +83,27 @@ Take that line even if the rest of the patch waits. It gives the same list with 
 | An ACP agent | The agent's own title | `summary`, `detail`, and the title itself if the agent puts it there |
 | Any, through `call_tool` | `mcp__mystical__call_tool` | `summary`. The desktop refuses that call, but it is on record |
 
-The first two are found by name, `call_tool` by `run_project` in its summary, and a title by the word `run_project` in it. Of such a call are left: a name, its ids, its time, `action=start`, `action=stop` or no text where the record has that alone, whether the call failed, and "result not recorded" where it ended. Nothing says that a server runs: `run_project` calls "Could not start it" a good answer.
+The first two are found by name, `call_tool` by the inner tool its summary names, and a title by the word `run_project` in it. Of such a call are left: a name, its ids, its time, `action=start`, `action=stop` or no text where the record has that alone, whether the call failed, and "result not recorded" where it ended. Nothing says that a server runs: `run_project` calls "Could not start it" a good answer.
 
 - #91's `lastAsked` (`8498f754`) answers the same as on the raw text for Claude's Run, and still doesn't see `run_project`: the name isn't changed into Claude's.
 - The live card before an Allow comes from `pending` and not from here. It has to show the command to the person who decides (#66, #86).
 - The end of a step whose start isn't in the list can be such a call's, so its output isn't shown.
 - Search: the desktop looks only in `text`, `result` and `steer` events (`chat_search.py`), so none of these calls is in a hit. `keyAt` gives a key only.
 
-Not found, and so shown as before: an ACP title without `run_project` in it; a `call_tool` summary that was cut before the tool's name; an approval that names neither; the command as an agent writes it in an answer or gives to Bash; what other tools log of it.
+### When the record doesn't say which tool it was
+
+Then it can be a dev server's, so the row says "the record doesn't say which tool, so its details aren't shown", with the outcome that is known:
+
+| Record | Signal |
+| --- | --- |
+| `call_tool` whose inner name comes after the arguments, is cut, or is missing | `tool=` isn't whole before the arguments. One among the arguments doesn't count |
+| A title with `call_tool` in it | The word. Its summary has no fixed form |
+| A step or approval without a name | The desktop's own stand-ins: `tool`, `mcp__mystical__tool`, or only ACP's kind, `execute` or `other` |
+| An ACP approval under a new title | Its request id begins with `acp-`, a guarded call is still open, and no other open step has its title |
+
+The price: a harmless call in one of these forms loses its words too, on the phone only. A call with a name keeps everything, also `call_tool` with a whole inner name, another server's `run_project`, and Bash.
+
+**What can't be told apart.** An ACP agent's event has a title, an id and the command, and neither its server, its real tool name nor its kind. So a dev server started under a title like "Start the app" reads the same as a shell command of that title, and both are shown. So is an approval with such a title when no guarded call is open. To close that the desktop has to record the tool's real name. Hiding every titled ACP call would hide all of such an agent's shell work, so that isn't done. The command as an agent writes it in an answer or gives to Bash is shown as well.
 
 ## A limit in the past, and one to act on
 

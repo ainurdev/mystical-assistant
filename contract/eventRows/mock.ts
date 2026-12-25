@@ -33,12 +33,24 @@ export const RUN_PROJECTS: RunEvent[] = [
   { type: "tool", id: "rp3", name: "run_project: SHOP_PASS=PRIVATE-RUN serve", summary: "SHOP_PASS=PRIVATE-RUN serve", detail: "SHOP_PASS=PRIVATE-RUN serve" }, { type: "tool_done", id: "rp3", output: "PRIVATE-RUN" },
   { type: "tool", id: "rp4", name: "mcp__mystical__call_tool", summary: "server=mystical, tool=run_project, arguments={'command': 'PRIVATE-RUN'}" }, { type: "tool_done", id: "rp4", stat: "1 lines" },
 ];
+/** Calls and approvals whose record doesn't say which tool it was, so each can be a dev server's. */
+export const UNNAMED: RunEvent[] = [
+  // Codex cuts at 200, here before the inner name, inside it, and with a false one among the arguments.
+  { type: "tool", id: "u1", name: "mcp__mystical__call_tool", summary: `arguments={'command': 'PRIVATE-RUN ${"x".repeat(160)}` }, { type: "tool_done", id: "u1", is_error: true, stat: "PRIVATE-RUN" },
+  { type: "tool", id: "u2", name: "mcp__mystical__call_tool", summary: "arguments={'command': 'PRIVATE-RUN, tool=server_logs, '}, server=mystical" }, { type: "tool_done", id: "u2", stat: "1 lines" },
+  { type: "tool", id: "u3", name: "call_tool: PRIVATE-RUN", summary: "PRIVATE-RUN", detail: "PRIVATE-RUN" }, { type: "tool_done", id: "u3", output: "PRIVATE-RUN" },
+  { type: "tool", id: "u4", name: "execute", summary: "PRIVATE-RUN", detail: "PRIVATE-RUN" }, { type: "tool_done", id: "u4", output: "PRIVATE-RUN" },
+  { type: "permission", request_id: "acp-1", tool_name: "tool", summary: "PRIVATE-RUN", detail: "PRIVATE-RUN" }, { type: "permission_resolved", request_id: "acp-1", behavior: "allow" },
+  { type: "permission", request_id: "req-u", tool_name: "mcp__mystical__tool", summary: "Allow PRIVATE-RUN?" }, { type: "permission_resolved", request_id: "req-u", behavior: "deny" },
+  // The approval of a call that waits, under a title of its own.
+  { type: "tool", id: "u5", name: "run_project", summary: "run_project" }, { type: "permission", request_id: "acp-2", tool_name: "Serve PRIVATE-RUN", summary: "PRIVATE-RUN" }, { type: "tool_done", id: "u5", is_error: true },
+];
 
 export const TURNS: { prompt: string; events: RunEvent[] }[] = [
   { prompt: "Make a plan and round the total once", events: [S.proposal, { type: "permission_resolved", request_id: "req-plan", behavior: "allow" }, S.plan, text("I'll start with the rules."), ...step("a1", "Bash", "npm test", "ok"), S.plan_later, S.checks_failed, S.checks_known, S.checks, S.report_kept, S.offer, said("The total is rounded once.")] },
   { prompt: "Let two helpers look at it", events: [S.delegation, S.merge_conflict, S.merge, { type: "steer", text: "⇄ Rules reports back. It comes from another agent, not from the user.\n\nThree rules round by themselves.\nThe rest don't." }, S.butler_started, S.butler_held, S.butler_answered, S.butler_failed, said("Both are done.")] },
   { prompt: "Build it in the background", events: [S.background, S.background_notify, S.retry, { ...S.retry, attempt: 2 }, S.background_failed, S.rule_blocked, S.rule_ask, S.secret, S.secret_given, S.checks_code, S.computer, S.computer_stopped, S.divider, S.switch, said("The build failed.")] },
-  { prompt: "Show me what you have", events: [S.figure, S.data, S.design, S.browser, S.browser_mode, S.spinoffs, S.recommendations, S.report, ...RUNS, ...RUN_PROJECTS, said("That is all of it.")] },
+  { prompt: "Show me what you have", events: [S.figure, S.data, S.design, S.browser, S.browser_mode, S.spinoffs, S.recommendations, S.report, ...RUNS, ...RUN_PROJECTS, ...UNNAMED, said("That is all of it.")] },
   { prompt: "Go on after the restart", events: [S.resume, S.background, S.ratelimit, { type: "error", message: "The usage limit was reached." }] },
 ];
 
