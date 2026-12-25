@@ -102,8 +102,10 @@ The mock forgets on a reload, so each of these starts from a fresh one.
     Keyboard open on a card's text field and on the last Retro answer, TalkBack through step 2, and
     Back from a card, a task and the panel.
 
-Seen before that in a browser, with React Native Web and the mock: every screen above at 320 px
-with large text, in a dark and a light theme. That says nothing about the keyboard, Back, TalkBack,
+Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
+At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
+Retro and limits. At 390 px with normal text: a question, read only, a refusal, Experimental off, a
+card that went, access taken away and unpinning. That says nothing about the keyboard, Back, TalkBack,
 native text metrics or the app really going to the background.
 
 ## Who may do what
