@@ -1,31 +1,36 @@
 import Foundation
 
 enum Network: String, Codable, Sendable {
-  case lan, tailscale
+  case lan, tailscale, cloudflare
 
   var words: String {
     switch self {
     case .lan: return "the local network"
     case .tailscale: return "Tailscale"
+    case .cloudflare: return "Cloudflare Tunnel"
     }
   }
 }
 
 /// The one address a pairing uses. A direct one is an IP address and never a name, as on the
-/// desktop (node_trust.classify), so no DNS answer decides where a request goes.
+/// desktop (node_trust.classify), so no DNS answer decides where a request goes. A Cloudflare one
+/// is a public hostname and `route`, the private part of the address the desktop gave this phone.
+/// It is a secret like the pairing's own: never in a message, a log line or what JavaScript gets.
 struct Endpoint: Codable, Equatable, Sendable {
   static let defaultPort = 8792
 
   let network: Network
   let host: String
   let port: Int
+  var route: String?
 
   /// `network` is the one the person picked. An address on another network is a mistake, not a fallback.
-  static func parse(network: String, address: String, port: Int?) throws -> Endpoint {
+  static func parse(network: String, address: String, port: Int?, knownRoute: String? = nil) throws -> Endpoint {
     guard let picked = Network(rawValue: network) else {
       throw NodeLinkError(.address, "Pick a network for this desktop.")
     }
     var host = address.trimmingCharacters(in: .whitespacesAndNewlines)
+    if picked == .cloudflare { return try tunnel(host, knownRoute) }
     if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
     guard let ip = bytes(of: host) else {
       throw NodeLinkError(.address, "Type the desktop's IP address, like 192.168.1.20.")
@@ -41,6 +46,22 @@ struct Endpoint: Codable, Equatable, Sendable {
     let p = port ?? defaultPort
     guard (1...65535).contains(p) else { throw NodeLinkError(.address, "That port isn't valid.") }
     return Endpoint(network: picked, host: host, port: p)
+  }
+
+  /// The whole address, or a new hostname for the tunnel this phone already has the rest for.
+  private static func tunnel(_ address: String, _ knownRoute: String?) throws -> Endpoint {
+    var (host, route) = (address.lowercased(), knownRoute)
+    let parts = address.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+    if parts.count == 2, parts[0].lowercased().hasPrefix("https://"), parts[0].lowercased().hasSuffix("/node/cf") {
+      host = String(parts[0].lowercased().dropFirst("https://".count).dropLast("/node/cf".count))
+      route = String(parts[1])
+    }
+    if host.hasSuffix(".") { host.removeLast() }
+    let name = #"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$"#
+    guard host.range(of: name, options: .regularExpression) != nil, let route,
+      route.utf8.count == 43, route.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil
+    else { throw NodeLinkError(.address, "Copy the desktop's whole Cloudflare address, to its end.") }
+    return Endpoint(network: .cloudflare, host: host, port: 443, route: route)
   }
 
   /// 4 or 16 bytes of an address as written, or nil. Asks no DNS.

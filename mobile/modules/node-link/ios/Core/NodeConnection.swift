@@ -10,9 +10,12 @@ struct Reply: Sendable {
   let body: Data
 }
 
-/// Where a connection to an endpoint really goes: the address itself. The checks put loopback
-/// behind made-up addresses here.
-typealias Dialer = @Sendable (Endpoint) -> (host: String, port: Int)
+/// Where a connection to an endpoint really goes: the address itself, trusted as the system
+/// trusts it. The checks put loopback and a CA of their own behind made-up addresses here.
+struct Dialer: Sendable {
+  var at: @Sendable (Endpoint) -> (host: String, port: Int) = { ($0.host, $0.port) }
+  var tunnelRoots = NIOSSLTrustRoots.default
+}
 
 /// One connection to a desktop: TCP, the desktop's own TLS, and HTTP/1.1 requests one after another.
 ///
@@ -36,7 +39,7 @@ final class NodeConnection: Sendable {
     self.replies = replies
   }
 
-  /// Up to and with the pinned handshake. `opened` gets the channel early, so that it can be closed.
+  /// Up to and with the pinned handshake. Throws CloudflareTunnel.Failure when no tunnel opened. `opened` gets the channel early, so that it can be closed.
   static func open(
     to: Endpoint, pin: String?, dialer: Dialer, seconds: Double, opened: (Channel) async throws -> Void = { _ in }
   ) async throws -> NodeConnection {
@@ -44,23 +47,34 @@ final class NodeConnection: Sendable {
     let loop = MultiThreadedEventLoopGroup.singleton.next()
     let shaken = loop.makePromise(of: String.self)
     let ready = loop.makePromise(of: NIOLoopBound<ReplyHandler>.self)
+    // Cloudflare carries the desktop's TLS inside a websocket; the rest is the same for both.
+    let inside: @Sendable (ChannelPipeline.SynchronousOperations) throws -> Void = { pipeline in
+      ready.succeed(NIOLoopBound(try pinned(pipeline, pin: pin, shaken: shaken), eventLoop: loop))
+    }
     let bootstrap = ClientBootstrap(group: loop)
       .connectTimeout(.milliseconds(Int64(seconds * 1000)))
       .channelOption(ChannelOptions.tcpOption(.tcp_nodelay), value: 1)
       .channelInitializer { channel in
         channel.eventLoop.makeCompletedFuture {
           try channel.pipeline.syncOperations.addHandler(HangUpHandler())
-          let replies = try pinned(channel.pipeline.syncOperations, pin: pin, shaken: shaken)
-          ready.succeed(NIOLoopBound(replies, eventLoop: channel.eventLoop))
+          guard to.network == .cloudflare else { return try inside(channel.pipeline.syncOperations) }
+          let failed: @Sendable (CloudflareTunnel.Failure) -> Void = {
+            shaken.fail($0)
+            ready.fail($0)
+          }
+          try CloudflareTunnel.add(
+            to: channel.pipeline.syncOperations, endpoint: to, roots: dialer.tunnelRoots, failed: failed, inside: inside
+          )
         }
       }
     let channel: Channel
     do {
-      let at = dialer(to)
+      let at = dialer.at(to)
       channel = try await bootstrap.connect(host: at.host, port: at.port).get()
     } catch {
       shaken.fail(error)
       ready.fail(error)
+      if to.network == .cloudflare { throw CloudflareTunnel.Failure(status: 0) }
       throw NodeLinkError.unreachable
     }
     do {
@@ -71,6 +85,7 @@ final class NodeConnection: Sendable {
       return NodeConnection(channel: channel, fingerprint: fingerprint, replies: try await ready.futureResult.get())
     } catch {
       channel.hangUp()
+      if error is CloudflareTunnel.Failure { throw error }
       throw error as? NodeLinkError ?? NodeLinkError.unreachable
     }
   }

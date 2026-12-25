@@ -18,7 +18,7 @@ Pod::Spec.new do |s|
   # SwiftNIO comes as Swift packages only. React Native adds them to the Pods project.
   spm_dependency(s, url: 'https://github.com/apple/swift-nio.git',
     requirement: { kind: 'upToNextMajorVersion', minimumVersion: '2.106.1' },
-    products: ['NIOCore', 'NIOPosix', 'NIOHTTP1', 'NIOTLS'])
+    products: ['NIOCore', 'NIOPosix', 'NIOHTTP1', 'NIOTLS', 'NIOWebSocket'])
   spm_dependency(s, url: 'https://github.com/apple/swift-nio-ssl.git',
     requirement: { kind: 'upToNextMajorVersion', minimumVersion: '2.39.1' },
     products: ['NIOSSL'])

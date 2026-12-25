@@ -1,10 +1,21 @@
 package expo.modules.nodelink.core
 
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketAddress
 import java.net.URL
 import java.net.URLEncoder
+import java.security.KeyStore
+import java.security.cert.CertificateFactory
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
+import okhttp3.Dns
+import okhttp3.OkHttpClient
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,11 +47,50 @@ class NodeLinkCheck {
   private val at = HashMap<String, Int>()
   private val dialed = ArrayList<String>()
   private var skewMs = 0L
-  private val link by lazy {
-    NodeLink(vault, "Test phone", { to, ms ->
-      synchronized(dialed) { dialed += to.host }
-      TcpLink.open(InetSocketAddress("127.0.0.1", at[to.host] ?: 1), ms)
-    }, Limits(read = 2_000), { System.currentTimeMillis() + skewMs })
+  private var tunnelMs = 0L
+  private val link by lazy { client(trusted = true) }
+
+  private fun client(trusted: Boolean): NodeLink {
+    val tunnel by lazy { CloudflareDialer(edgeClient(trusted)) { System.nanoTime() / 1_000_000 + tunnelMs } }
+    val dialer = object : Dialer {
+      override fun dial(to: Endpoint, timeoutMs: Int): ByteLink {
+        synchronized(dialed) { dialed += to.host }
+        return if (to.network == CLOUDFLARE) tunnel.dial(to, timeoutMs)
+        else TcpLink.open(InetSocketAddress("127.0.0.1", at[to.host] ?: 1), timeoutMs)
+      }
+      override fun askedFor(to: Endpoint) { if (to.network == CLOUDFLARE) tunnel.askedFor(to) }
+    }
+    return NodeLink(vault, "Test phone", dialer, Limits(read = 2_000), { System.currentTimeMillis() + skewMs })
+  }
+
+  private val edge get() = where!!.getJSONObject("edge")
+  private fun route(name: String) = edge.getJSONObject("routes").getString(name)
+  private fun address(route: String) = "https://${edge.getString("host")}/node/cf#$route"
+  private fun dials(route: String) = ask("/edge?route=$route").getInt("dials")
+  private fun edgeReads(text: String) = ask("/edge?text=" + URLEncoder.encode(text, "UTF-8")).getBoolean("reads")
+
+  /** OkHttp as the app has it, but the name leads to the edge on loopback. `trusted`: and its CA counts. */
+  private fun edgeClient(trusted: Boolean): OkHttpClient {
+    val b = OkHttpClient.Builder()
+      .dns(object : Dns { override fun lookup(hostname: String) = listOf(InetAddress.getLoopbackAddress()) })
+      .socketFactory(object : SocketFactory() {
+        override fun createSocket() = object : Socket() {
+          override fun connect(endpoint: SocketAddress, timeout: Int) =
+            super.connect(InetSocketAddress("127.0.0.1", edge.getInt("port")), timeout)
+        }
+        override fun createSocket(h: String, p: Int) = throw UnsupportedOperationException()
+        override fun createSocket(h: String, p: Int, l: InetAddress, lp: Int) = throw UnsupportedOperationException()
+        override fun createSocket(h: InetAddress, p: Int) = throw UnsupportedOperationException()
+        override fun createSocket(h: InetAddress, p: Int, l: InetAddress, lp: Int) = throw UnsupportedOperationException()
+      })
+    if (!trusted) return b.build()
+    val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+      load(null)
+      setCertificateEntry("edge", CertificateFactory.getInstance("X.509").generateCertificate(edge.getString("ca").byteInputStream()))
+    }
+    val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }.trustManagers
+    val tls = SSLContext.getInstance("TLS").apply { init(null, trust, null) }
+    return b.sslSocketFactory(tls.socketFactory, trust[0] as X509TrustManager).build()
   }
 
   private fun port(name: String) = where!!.getJSONObject("desktops").getJSONObject(name).getInt("port")
@@ -197,6 +247,77 @@ class NodeLinkCheck {
     assertEquals(NodeLinkError.NOT_SENT, code { Protocol.checkRequest("DELETE", "/node/info") })
   }
 
+  @Test fun aTunnelCarriesThePinnedConnectionAndReadsNothing() {
+    assumeTrue(where != null)
+    val route = route("good")
+    val id = link.pair(CLOUDFLARE, address(route), null, code)["id"] as String
+    assertEquals(edge.getString("host"), host())
+    assertFalse("the route stays native", link.list().toString().contains(route))
+    val big = "\"${"y".repeat(2_000_000)}\""
+    assertEquals(Protocol.sha256(big.toByteArray()), json(link.request(id, "POST", "/node/api/tunnelled", big)).getString("sha"))
+    assertTrue(get(id, "big").body.size > 3_000_000)
+    assertEquals(json(get(id, "a")).getLong("connection"), json(get(id, "b")).getLong("connection"))
+    assertTrue("the edge does read its own part", edgeReads(route))
+    val secret = JSONObject(vault.text!!).toString().let { Regex("\"secret\":\"([^\"]+)").find(it)!!.groupValues[1] }
+    for (text in listOf("/node/api", "yyyyyyyy", "xxxxxxxx", secret, "X-Node-Sig", "proof")) assertFalse(text, edgeReads(text))
+
+    val pool = Executors.newSingleThreadExecutor()
+    val slow = pool.submit<String> { code { get(id, "slow") } }
+    Thread.sleep(500)
+    link.disconnect()
+    assertEquals(NodeLinkError.NO_REPLY, slow.get(1, TimeUnit.SECONDS))
+    pool.shutdown()
+
+    // Another certificate inside a tunnel that itself is fine.
+    assertEquals(NodeLinkError.WRONG_MACHINE, code { link.move(id, CLOUDFLARE, address(route("impostor")), null) })
+    assertTrue(seen("impostor").isEmpty())
+    at["192.168.1.20"] = port("good")
+    link.move(id, LAN, "192.168.1.20", null)
+    dialed.clear()
+    get(id, "a")
+    assertEquals(listOf("192.168.1.20"), dialed)
+  }
+
+  @Test fun aTunnelThatFailsWaitsAndThenStops() {
+    assumeTrue(where != null)
+    val untrusted = client(trusted = false)
+    val before = dials(route("good"))
+    assertEquals(NodeLinkError.NOT_SENT, code { untrusted.pair(CLOUDFLARE, address(route("good")), null, code) })
+    assertEquals("no route for a certificate that doesn't check", before, dials(route("good")))
+    val login = dials(route("login"))
+    assertEquals(NodeLinkError.NOT_SENT, code { link.pair(CLOUDFLARE, address(route("login")), null, code) })
+    assertEquals("not followed", login + 1, dials(route("login")))
+
+    val route = route("kotlin")
+    val id = link.pair(CLOUDFLARE, address(route), null, code)["id"] as String
+    link.disconnect()
+    ask("/edge?route=$route&to=503")
+    repeat(5) { assertEquals(NodeLinkError.NOT_SENT, code { get(id, "a") }); tunnelMs += 61_000 }
+    ask("/edge?route=$route&to=404")
+    val n = dials(route)
+    repeat(3) { assertEquals(NodeLinkError.NOT_SENT, code { get(id, "a") }) }
+    assertEquals("it waits before the next try", n + 1, dials(route))
+    repeat(3) { tunnelMs += 61_000; assertEquals(NodeLinkError.NOT_SENT, code { get(id, "a") }) }
+    tunnelMs += 3_600_000
+    assertEquals(NodeLinkError.ADDRESS, code { get(id, "a") })
+    assertEquals("four strangers, then nobody gets it", n + 4, dials(route))
+    // A person asks again, with the hostname alone: the route is the one it had.
+    assertEquals(NodeLinkError.NOT_SENT, code { link.move(id, CLOUDFLARE, edge.getString("host"), null) })
+    assertEquals(n + 5, dials(route))
+  }
+
+  @Test fun tunnelAddresses() {
+    val route = "a".repeat(43)
+    val e = Endpoint.parse(CLOUDFLARE, " https://Nodes.Example.test/node/cf#$route ", null)
+    assertEquals(listOf("nodes.example.test", 443, route), listOf(e.host, e.port, e.route))
+    assertEquals(route, Endpoint.parse(CLOUDFLARE, "other.example.test", null, route).route)
+    for (a in listOf("nodes.example.test", "http://nodes.example.test/node/cf#$route", "https://nodes.example.test/node/cf#${route}a",
+      "https://nodes.example.test:8443/node/cf#$route", "https://u@nodes.example.test/node/cf#$route", "https://192.168.1.2/node/cf#$route",
+      "https://nodes.example.test/x#$route", "https://localhost/node/cf#$route", "https://nodes.example.test/node/cf#", "")) {
+      assertEquals(a, NodeLinkError.ADDRESS, code { Endpoint.parse(CLOUDFLARE, a, null) })
+    }
+  }
+
   /** What the desktop's code makes of invented inputs: contract/vectors.json. */
   @Test fun theContractsVectors() {
     val v = where?.optJSONObject("vectors")
@@ -245,6 +366,21 @@ class NodeLinkCheck {
     assertEquals("network", json(get(id, "state")).getString("why"))
     link.move(id, TAILSCALE, "100.64.0.30", null)
     assertEquals(200, get(id, "state").status)
+
+    // Through its real Cloudflare entrance, behind the stand-in edge.
+    val far = ask("/invite?network=cloudflare")
+    assertEquals(id, link.pair(CLOUDFLARE, far.getString("address"), null, far.getString("code"))["id"])
+    val large = json(link.request(id, "POST", "/node/api/run", "\"${"y".repeat(1_000_000)}\""))
+    assertEquals(1_000_002, large.getInt("size"))
+    link.move(id, CLOUDFLARE, edge.getString("host"), null)
+    assertEquals(200, get(id, "state").status)
+    val another = run("allow('$me')") as String
+    link.disconnect()
+    assertEquals("its old route has ended", NodeLinkError.NOT_SENT, code { get(id, "state") })
+    link.move(id, CLOUDFLARE, another, null)
+    assertEquals(200, get(id, "state").status)
+    run("node_trust.set_peer_access('$me', 'tailscale')")
+    link.move(id, TAILSCALE, "100.64.0.30", null)
 
     skewMs = 600_000
     assertEquals("clock", json(get(id, "state")).getString("why"))

@@ -17,6 +17,17 @@ interface ByteLink : Closeable {
 fun interface Dialer {
   @Throws(IOException::class)
   fun dial(to: Endpoint, timeoutMs: Int): ByteLink
+
+  /** A person asked for this address just now, so an earlier failure doesn't hold it back. */
+  fun askedFor(to: Endpoint) {}
+}
+
+/** Each network its own way, and neither stands in for the other. */
+class NetworkDialer(private val tunnel: CloudflareDialer = CloudflareDialer()) : Dialer {
+  override fun dial(to: Endpoint, timeoutMs: Int): ByteLink =
+    if (to.network == CLOUDFLARE) tunnel.dial(to, timeoutMs) else DirectDialer.dial(to, timeoutMs)
+
+  override fun askedFor(to: Endpoint) = tunnel.askedFor(to)
 }
 
 object DirectDialer : Dialer {

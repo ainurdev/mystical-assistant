@@ -14,10 +14,18 @@ It speaks the node port's protocol as of `89bc66d1` (`bridge/node_trust.py`, `no
 
 ## What native code keeps to itself
 
-- **The pairing secret and the pinned certificate.** They are in one sealed file whose key never leaves Android Keystore, or in one Keychain item for this device only. JavaScript gets an id, a name and an address.
+- **The pairing secret and the pinned certificate.** They are in one sealed file whose key never leaves Android Keystore, or in one Keychain item for this device only. JavaScript gets an id, a name and an address, without the private part of a Cloudflare one.
 - **The certificate check.** The desktop's certificate is self-signed, so its SHA-256 is compared inside the TLS handshake, before a byte of the request goes out. Only the first connection of a pairing has nothing to compare with. It sends one random number, and stops unless the desktop proves that it knows the code for the certificate that connection got.
 - **One address.** It dials the saved one and no other. `move` saves a new one only after the same desktop answered there and let this phone in.
 - **One attempt.** Nothing is sent twice, a read included, and no redirect is followed.
+
+## Cloudflare
+
+The person gives the whole address the desktop shows, `https://<hostname>/node/cf#<route>`. The phone opens a WebSocket there, checked by the system's CAs and the hostname, and runs the same pinned connection inside it. Cloudflare sees the hostname, the route, the times and the sizes. It doesn't see the code, the secret, a path or a body.
+
+- To `move` within a tunnel, the new hostname alone is enough. The phone keeps the route it has.
+- After a failure it waits before it tries again, 1 s and doubling to 60 s, and requests in between reject with `not_sent`. After four answers that weren't the desktop's they reject with `address`, until someone pairs or moves again. Each try shows the route to whoever answers at that hostname.
+- It never falls back to another network.
 
 No trust is installed for the rest of the app, no cleartext is allowed and App Transport Security stays as it is.
 
@@ -32,7 +40,7 @@ A POST waits up to 130 s, a GET up to 45 s, connecting up to 15 s. A desktop get
 
 ## What the app needs
 
-- **Android:** `INTERNET`, which Expo's template has. No new dependency. From API 37 on, an app that *targets* it also needs the local network permission; SDK 58 targets 36.
+- **Android:** `INTERNET`, which Expo's template has. OkHttp 4.9.2, the version React Native 0.88 brings, carries the Cloudflare WebSocket. From API 37 on, an app that *targets* it also needs the local network permission; SDK 58 targets 36.
 - **iPhone:** `ios.infoPlist.NSLocalNetworkUsageDescription`, one sentence on why the app looks for a desktop on the local network. SwiftNIO and SwiftNIO SSL come as Swift packages through the podspec. React Native warns that this may need dynamic frameworks (`expo-build-properties`, `ios.useFrameworks: "dynamic"`). Not tried.
 
 ## Where things are
@@ -49,4 +57,4 @@ node --test checks/adapter.check.ts                  # needs contract/ and share
 
 Offline and on loopback, with made-up desktops ([`checks/desktop.py`](checks/desktop.py)). With `--source`, also against that checkout's own node port, in a process and an empty state folder of its own.
 
-**Not shown by them:** Android Keystore, Android's own TLS (Conscrypt), and anything on iOS itself. The Swift core is compiled and run on Linux. `NodeLinkModule.swift` and `KeychainVault.swift` have only been parsed, never compiled.
+**Not shown by them:** Android Keystore, Android's own TLS (Conscrypt), the real Cloudflare (a stand-in ends the outer HTTPS, with a CA made for the check), and anything on iOS itself. The Swift core is compiled and run on Linux. `NodeLinkModule.swift` and `KeychainVault.swift` have only been parsed, never compiled.

@@ -27,9 +27,10 @@ actor NodeLinkClient {
   private let limits: Limits
   private let now: @Sendable () -> Date
   private var lines: [String: Line] = [:]
+  private var waits = TunnelWaits()
 
   init(
-    vault: Vault, deviceName: String, dialer: @escaping Dialer = { ($0.host, $0.port) }, limits: Limits = Limits(),
+    vault: Vault, deviceName: String, dialer: Dialer = Dialer(), limits: Limits = Limits(),
     now: @escaping @Sendable () -> Date = { Date() }
   ) {
     book = NodeBook(vault: vault)
@@ -46,11 +47,12 @@ actor NodeLinkClient {
 
   func pair(network: String, address: String, port: Int?, code: String) async throws -> PairedNode {
     let to = try Endpoint.parse(network: network, address: address, port: port)
+    waits.forget(to) // a person asked for it just now
     let typed = try NodeProtocol.normalize(code: code)
     let me = try book.deviceId() // before anything is sent: a vault that doesn't work can't keep a pairing
     let mine = NodeProtocol.nonce(16)
 
-    let first = try await NodeConnection.open(to: to, pin: nil, dialer: dialer, seconds: limits.connect)
+    let first = try await open(to, pin: nil)
     let fingerprint = first.fingerprint
     // A nonce goes out and no proof does, so without an answer this phone is surely not paired.
     guard let said = try? await post(first, "/node/pair/hello", Hello(nonce: mine)) else {
@@ -65,7 +67,7 @@ actor NodeLinkClient {
       throw NodeLinkError(.wrongCode, "That code doesn't match this desktop, or another machine answers at its address.")
     }
 
-    let second = try await NodeConnection.open(to: to, pin: fingerprint, dialer: dialer, seconds: limits.connect)
+    let second = try await open(to, pin: fingerprint)
     let finish = Finish(
       nonce: mine,
       proof: NodeProtocol.proof(code: typed, role: "device", fingerprint: fingerprint, mine: mine, theirs: hello.nonce),
@@ -106,8 +108,9 @@ actor NodeLinkClient {
   /// Saves another address once this very desktop answered there and let this phone in. Else nothing changes.
   func move(_ id: String, network: String, address: String, port: Int?) async throws -> PairedNode {
     let was = try record(id)
-    let to = try Endpoint.parse(network: network, address: address, port: port)
-    let c = try await NodeConnection.open(to: to, pin: was.fingerprint, dialer: dialer, seconds: limits.connect)
+    let to = try Endpoint.parse(network: network, address: address, port: port, knownRoute: was.endpoint.route)
+    waits.forget(to)
+    let c = try await open(to, pin: was.fingerprint)
     defer { c.close() }
     let reply = try await signed(c, was, "GET", "/node/info", Data(), limits.connect).reply
     if reply.status == 401 || reply.status == 403 {
@@ -148,7 +151,7 @@ actor NodeLinkClient {
     let opening = Opening()
     let fresh: NodeConnection
     do {
-      fresh = try await NodeConnection.open(to: r.endpoint, pin: r.fingerprint, dialer: dialer, seconds: limits.connect) {
+      fresh = try await open(r.endpoint, pin: r.fingerprint, for: line) {
         try line.add($0)
         opening.channel = $0
       }
@@ -157,6 +160,25 @@ actor NodeLinkClient {
       throw error
     }
     return try await run(fresh, on: line, r, method, path, data, time)
+  }
+
+  /// A new connection, unless that tunnel has to wait. `line`: whose end isn't the tunnel's failure.
+  private func open(
+    _ to: Endpoint, pin: String?, for line: Line? = nil, opened: (Channel) async throws -> Void = { _ in }
+  ) async throws -> NodeConnection {
+    try waits.check(to)
+    do {
+      let c = try await NodeConnection.open(to: to, pin: pin, dialer: dialer, seconds: limits.connect, opened: opened)
+      waits.forget(to)
+      return c
+    } catch let e as CloudflareTunnel.Failure {
+      if line?.ended == true { throw NodeLinkError.disconnected }
+      waits.note(to, e)
+      throw NodeLinkError(.notSent, e.why)
+    } catch {
+      waits.forget(to) // the tunnel opened, and what was wrong is behind it
+      throw error
+    }
   }
 
   private func run(

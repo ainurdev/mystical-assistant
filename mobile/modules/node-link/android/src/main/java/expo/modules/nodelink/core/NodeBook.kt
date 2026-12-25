@@ -31,10 +31,11 @@ internal class NodeRecord(
   fun toJson(): JSONObject = JSONObject()
     .put("id", id).put("name", name).put("network", endpoint.network).put("host", endpoint.host)
     .put("port", endpoint.port).put("fingerprint", fingerprint).put("secret", secret).put("pairedAt", pairedAt)
+    .put("route", endpoint.route ?: JSONObject.NULL)
 
   companion object {
     fun from(o: JSONObject) = NodeRecord(
-      o.getString("id"), o.getString("name"), Endpoint(o.getString("network"), o.getString("host"), o.getInt("port")),
+      o.getString("id"), o.getString("name"), Endpoint(o.getString("network"), o.getString("host"), o.getInt("port"), if (o.isNull("route")) null else o.getString("route")),
       o.getString("fingerprint"), o.getString("secret"), o.getLong("pairedAt")
     )
   }

@@ -30,7 +30,7 @@ class Limits(
 class NodeLink(
   vault: Vault,
   private val deviceName: String,
-  private val dialer: Dialer = DirectDialer,
+  private val dialer: Dialer = NetworkDialer(),
   private val limits: Limits = Limits(),
   private val nowMs: () -> Long = System::currentTimeMillis
 ) {
@@ -44,7 +44,7 @@ class NodeLink(
   // ── pairing ───────────────────────────────────────────────────────────────
 
   fun pair(network: String, address: String, port: Int?, code: String): Map<String, Any> {
-    val to = Endpoint.parse(network, address, port)
+    val to = Endpoint.parse(network, address, port).also(dialer::askedFor)
     val typed = Protocol.normalizeCode(code)
     val me = book.deviceId() // before anything is sent: a vault that doesn't work can't keep a pairing
     val mine = Protocol.nonce(16)
@@ -101,7 +101,7 @@ class NodeLink(
   /** Saves another address once this very desktop answered there and let this phone in. Else nothing changes. */
   fun move(id: String, network: String, address: String, port: Int?): Map<String, Any> {
     val was = record(id)
-    val to = Endpoint.parse(network, address, port)
+    val to = Endpoint.parse(network, address, port, was.endpoint.route).also(dialer::askedFor)
     val reply = Connection.open(to, was.fingerprint, dialer, limits.connect).use {
       signed(it, was, "GET", "/node/info", NOTHING, limits.connect)
     }

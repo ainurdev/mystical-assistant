@@ -19,12 +19,14 @@ Stdlib only, plus the `openssl` command for throwaway certificates.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import hmac
 import http.server
 import json
 import os
 import secrets
+import select
 import socket
 import ssl
 import subprocess
@@ -34,6 +36,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
+HOST = "nodes.example.test"
 CODE = "ABCD-EFGH-JKLM-NPQR"
 FROM = os.environ.get("NODE_LINK_FROM", "")  # where run.sh was started
 VECTORS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../contract/vectors.json")
@@ -194,6 +197,119 @@ class Desktop:
         return Handler
 
 
+class Edge:
+    """Cloudflare and cloudflared, as far as a byte stream can tell. It ends the outer TLS for
+    HOST and keeps a copy of what it could read. Which desktop: by the route."""
+
+    def __init__(self, folder: str):
+        self.cert = make_cert(folder, "edge", HOST)
+        self.ctx = server_context(self.cert)
+        self.routes: "dict[str, object]" = {}  # route -> a port with the desktop's TLS, or an HTTP status
+        self.ingress = 0  # the real one's, for every other route
+        self.dials: "dict[str, int]" = {}
+        self.read = bytearray()
+        self.ls = socket.create_server(("127.0.0.1", 0))
+        self.port = self.ls.getsockname()[1]
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            raw, _ = self.ls.accept()
+            threading.Thread(target=self._one, args=(raw,), daemon=True).start()
+
+    def _one(self, raw):
+        try:
+            tls = self.ctx.wrap_socket(raw, server_side=True)
+            head = b""
+            while b"\r\n\r\n" not in head:
+                if not (got := tls.recv(4096)):
+                    return
+                head += got
+        except OSError:
+            return
+        self.read += head
+        text = head.decode("latin-1")
+        lines = dict(x.split(": ", 1) for x in text.split("\r\n")[1:] if ": " in x)
+        lines = {k.lower(): v for k, v in lines.items()}
+        route = lines.get("sec-websocket-protocol", "").partition("route.")[2]
+        self.dials[route] = self.dials.get(route, 0) + 1
+        to = self.routes.get(route, self.ingress)
+        try:
+            if to in (301, 404, 503) or not to or not text.startswith("GET /node/cf HTTP/1.1\r\n") or lines["host"] != HOST:
+                tls.sendall(f"HTTP/1.1 {to or 404} No\r\nLocation: https://{HOST}/login\r\nContent-Length: 0\r\n\r\n".encode())
+                return
+            back = socket.create_connection(("127.0.0.1", to))
+            if to == self.ingress:
+                back.sendall(head)
+                self._both(tls, back, lambda b: b, lambda b: b)
+                return
+            accept = base64.b64encode(hashlib.sha1((lines["sec-websocket-key"] + _WS).encode()).digest()).decode()
+            tls.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                         f"Sec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: mystical-node.v1\r\n\r\n").encode())
+            self._both(tls, back, Unframe().feed, reframe)
+        except (OSError, ValueError):
+            pass
+        finally:
+            tls.close()
+
+    def _both(self, tls, back, inward, outward):
+        """One loop, because an SSLSocket isn't for two threads."""
+        while True:
+            for s in [tls] if tls.pending() else select.select([tls, back], [], [], 60)[0]:
+                data = s.recv(65536)
+                if not data:
+                    return back.close()
+                if s is tls:
+                    data = inward(data)
+                self.read += data  # without the masks, which hide nothing from it
+                if s is tls:
+                    back.sendall(data)
+                else:
+                    tls.sendall(outward(data))
+
+
+_WS = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+class Unframe:
+    """A client's masked binary frames, joined. Anything it mustn't send is an error."""
+
+    def __init__(self):
+        self.buf = b""
+
+    def feed(self, data: bytes) -> bytes:
+        self.buf += data
+        out = b""
+        while len(self.buf) >= 6:
+            op, n, at = self.buf[0], self.buf[1] & 0x7F, 2
+            if not self.buf[1] & 0x80 or op not in (0x82, 0x88, 0x89, 0x8A):
+                raise ValueError("not a frame a device sends")
+            if n > 125:
+                size = 2 if n == 126 else 8
+                n, at = int.from_bytes(self.buf[2:2 + size], "big"), 2 + size
+            if n > 256 * 1024:
+                raise ValueError("too large")
+            if len(self.buf) < at + 4 + n:
+                break
+            key, body = self.buf[at:at + 4], self.buf[at + 4:at + 4 + n]
+            self.buf = self.buf[at + 4 + n:]
+            if op == 0x82:
+                pad = (key * (n // 4 + 1))[:n]
+                out += (int.from_bytes(body, "big") ^ int.from_bytes(pad, "big")).to_bytes(n, "big") if n else b""
+        return out
+
+
+def reframe(data: bytes) -> bytes:
+    """A message in two pieces with a ping between them, as a proxy may send it."""
+    def one(op: int, part: bytes) -> bytes:
+        n = len(part)
+        return bytes([op]) + (bytes([n]) if n < 126 else b"\x7e" + n.to_bytes(2, "big")) + part
+
+    half = min(len(data) // 2, 30000)
+    return one(0x02, data[:half]) + one(0x89, b"hi") + b"".join(
+        one(0x80 if i + 30000 >= len(data) else 0x00, data[i:i + 30000]) for i in range(half, len(data), 30000))
+
+
 # Runs each line it's sent and answers {"got": ...}: the pairing branch's own test trick.
 _REAL = """
 import json, sys, threading
@@ -210,6 +326,9 @@ def cloudflare(port, host):
     from bridge import node_cloudflare as cf
     cf.configure(mode="external", hostname=host, port=port); cf.enable(); cf.start(); cf._service.tick()
     return cf.state()["state"]
+def allow(device):
+    from bridge import node_cloudflare as cf
+    return cf.allow(device)
 print(json.dumps({"got": node_trust.node_id()}), flush=True)
 for line in sys.stdin:
     try:
@@ -275,6 +394,7 @@ class Control(http.server.BaseHTTPRequestHandler):
     /invite?network=lan (a code from the real one), /do?code=... (the real one)."""
 
     desks: "dict[str, Desktop]" = {}
+    edge: "Edge | None" = None
     real: "Real | None" = None
 
     def log_message(self, *args):
@@ -286,6 +406,10 @@ class Control(http.server.BaseHTTPRequestHandler):
         if u.path == "/seen":
             d = self.desks[q["of"]]
             out = {"seen": d.seen, "connections": d.connections}
+        elif u.path == "/edge":  # how often a route was used; whether the edge could read a text
+            if "to" in q:  # from now on this route gets that HTTP status
+                self.edge.routes[q["route"]] = int(q["to"])
+            out = {"dials": self.edge.dials.get(q.get("route"), 0), "reads": q.get("text", CODE).encode() in self.edge.read}
         elif u.path == "/unpair":
             self.desks[q["of"]].peers.clear()
             out = {}
@@ -317,9 +441,14 @@ def main() -> int:
             "swapped": Desktop(tmp, "swapped", faults=["swap_cert"]),
         }
         Control.desks = desks
+        edge = Control.edge = Edge(tmp)
+        routes = {k: (secrets.token_urlsafe(32), to) for k, to in
+                  {"good": good.port, "kotlin": good.port, "swift": good.port, "impostor": desks["impostor"].port, "gone": 404, "login": 301, "full": 503}.items()}
+        edge.routes = dict(routes.values())
         control = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Control)
         threading.Thread(target=control.serve_forever, daemon=True).start()
         where = {"code": CODE, "control": control.server_address[1],
+                 "edge": {"port": edge.port, "host": HOST, "ca": open(edge.cert[0]).read(), "routes": {k: v[0] for k, v in routes.items()}},
                  "desktops": {k: {"id": d.id, "port": d.port, "fingerprint": d.fp} for k, d in desks.items()}}
         if os.path.exists(vectors := os.path.join(FROM, a.vectors)):
             with open(vectors) as f:
@@ -329,6 +458,10 @@ def main() -> int:
             real = Control.real = Real(os.path.abspath(os.path.join(FROM, a.source)), home)
             where["real"] = {"id": real.id, "port": real.do("direct('lan')"),
                              "tailscale": real.do("direct('tailscale')")}
+            with socket.create_server(("127.0.0.1", 0)) as s:
+                edge.ingress = s.getsockname()[1]
+            if (state := real.do(f"cloudflare({edge.ingress}, {HOST!r})")) != "listening":
+                raise RuntimeError(f"its Cloudflare entrance is {state}")
         try:
             return subprocess.run([x for x in a.command if x != "--"], env={**os.environ, "NODE_LINK_CHECK": json.dumps(where)}).returncode
         finally:

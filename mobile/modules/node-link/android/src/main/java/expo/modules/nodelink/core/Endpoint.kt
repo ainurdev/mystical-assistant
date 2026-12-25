@@ -6,16 +6,20 @@ import java.net.InetAddress
 
 const val LAN = "lan"
 const val TAILSCALE = "tailscale"
+const val CLOUDFLARE = "cloudflare"
 const val DEFAULT_PORT = 8792
 
 /**
  * The one address a pairing uses. A direct one is an IP address and never a name, as on the
- * desktop (node_trust.classify), so no DNS answer decides where a request goes.
+ * desktop (node_trust.classify), so no DNS answer decides where a request goes. A Cloudflare one
+ * is a public hostname and `route`, the private part of the address the desktop gave this phone.
+ * It is a secret like the pairing's own: never in a message, a log line or what JavaScript gets.
  */
-class Endpoint(val network: String, val host: String, val port: Int) {
+class Endpoint(val network: String, val host: String, val port: Int, val route: String? = null) {
   companion object {
     /** `network` is the one the person picked. An address on another network is a mistake, not a fallback. */
-    fun parse(network: String, address: String, port: Int?): Endpoint {
+    fun parse(network: String, address: String, port: Int?, knownRoute: String? = null): Endpoint {
+      if (network == CLOUDFLARE) return tunnel(address.trim(), knownRoute)
       if (network != LAN && network != TAILSCALE) fail(NodeLinkError.ADDRESS, "Pick a network for this desktop.")
       var host = address.trim()
       if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length - 1)
@@ -31,6 +35,20 @@ class Endpoint(val network: String, val host: String, val port: Int) {
       val p = port ?: DEFAULT_PORT
       if (p !in 1..65535) fail(NodeLinkError.ADDRESS, "That port isn't valid.")
       return Endpoint(network, host, p)
+    }
+
+    private val NAME = Regex("(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
+    private val WHOLE = Regex("https://([^/?#]+)/node/cf#([A-Za-z0-9_-]{43})", RegexOption.IGNORE_CASE)
+
+    /** The whole address, or a new hostname for the tunnel this phone already has the rest for. */
+    private fun tunnel(address: String, knownRoute: String?): Endpoint {
+      val whole = WHOLE.matchEntire(address)
+      val host = (whole?.groupValues?.get(1) ?: address).lowercase(java.util.Locale.ROOT).removeSuffix(".")
+      val route = whole?.groupValues?.get(2) ?: knownRoute
+      if (!NAME.matches(host) || route == null) {
+        fail(NodeLinkError.ADDRESS, "Copy the desktop's whole Cloudflare address, to its end.")
+      }
+      return Endpoint(CLOUDFLARE, host, 443, route)
     }
 
     fun words(network: String) = if (network == TAILSCALE) "Tailscale" else "the local network"

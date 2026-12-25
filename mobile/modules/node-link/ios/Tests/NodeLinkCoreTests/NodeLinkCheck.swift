@@ -2,6 +2,7 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+import NIOSSL
 import XCTest
 
 @testable import NodeLinkCore
@@ -45,12 +46,24 @@ final class NodeLinkCheck: XCTestCase {
   override func setUp() async throws {
     guard let text = ProcessInfo.processInfo.environment["NODE_LINK_CHECK"] else { throw XCTSkip("run checks/run.sh") }
     place = try JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
+    at[edge["host"] as! String] = (edge["port"] as! Int)
+    let ca = try NIOSSLCertificate.fromPEMBytes(Array((edge["ca"] as! String).utf8))
+    link = client(.certificates(ca))
+  }
+
+  private func client(_ roots: NIOSSLTrustRoots) -> NodeLinkClient {
     let at = at
-    link = NodeLinkClient(
-      vault: vault, deviceName: "Test phone", dialer: { ("127.0.0.1", at.dial($0.host)) }, limits: Limits(read: 2),
-      now: { Date() + at.skew }
+    return NodeLinkClient(
+      vault: vault, deviceName: "Test phone", dialer: Dialer(at: { ("127.0.0.1", at.dial($0.host)) }, tunnelRoots: roots),
+      limits: Limits(read: 2), now: { Date() + at.skew }
     )
   }
+
+  private var edge: [String: Any] { place["edge"] as! [String: Any] }
+  private func route(_ name: String) -> String { (edge["routes"] as! [String: String])[name]! }
+  private func address(_ route: String) -> String { "https://\(edge["host"]!)/node/cf#\(route)" }
+  private func dials(_ route: String) async throws -> Int { try await ask("/edge?route=\(route)")["dials"] as! Int }
+  private func edgeReads(_ text: String) async throws -> Bool { try await ask("/edge?text=\(text)")["reads"] as! Bool }
 
   private func port(_ name: String) -> Int { ((place["desktops"] as! [String: Any])[name] as! [String: Any])["port"] as! Int }
 
@@ -251,6 +264,95 @@ final class NodeLinkCheck: XCTestCase {
     XCTAssertThrowsError(try NodeProtocol.check(method: "DELETE", path: "/node/info"))
   }
 
+  func testATunnelCarriesThePinnedConnectionAndReadsNothing() async throws {
+    let (link, route) = (link!, route("good"))
+    let id = try await link.pair(network: "cloudflare", address: address(route), port: nil, code: code).id
+    let listed = try await link.list()
+    XCTAssertEqual(listed[0].host, edge["host"] as? String)
+    XCTAssertFalse("\(listed)".contains(route), "the route stays native")
+    let big = "\"" + String(repeating: "y", count: 2_000_000) + "\""
+    let sent = try await link.request(id, method: "POST", path: "/node/api/tunnelled", body: big)
+    XCTAssertEqual(try object(sent.body)["sha"] as? String, NodeProtocol.sha256(Data(big.utf8)))
+    let got = try await get(id, "big")
+    XCTAssertGreaterThan(got.body.count, 3_000_000)
+    let (a, b) = (try await get(id, "a"), try await get(id, "b"))
+    XCTAssertEqual(try object(a.body)["connection"] as? Int, try object(b.body)["connection"] as? Int)
+    let own = try await edgeReads(route)
+    XCTAssertTrue(own, "the edge does read its own part")
+    let text = String(decoding: vault.data!, as: UTF8.self)
+    let secret = String(text[text.range(of: #"(?<="secret":")[^"]+"#, options: .regularExpression)!])
+    for text in ["/node/api", "yyyyyyyy", "xxxxxxxx", secret, "X-Node-Sig", "proof"] {
+      let reads = try await edgeReads(text)
+      XCTAssertFalse(reads, text)
+    }
+
+    let slow = Task { try await link.request(id, method: "GET", path: "/node/api/slow", body: nil) }
+    try await Task.sleep(nanoseconds: 500_000_000)
+    let start = Date()
+    await link.disconnect()
+    await fails(.noReply) { try await slow.value }
+    XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+
+    let impostor = address(self.route("impostor"))
+    await fails(.wrongMachine) { try await link.move(id, network: "cloudflare", address: impostor, port: nil) }
+    let asked = try await seen("impostor")
+    XCTAssertEqual(asked, [])
+    at["192.168.1.20"] = port("good")
+    _ = try await link.move(id, network: "lan", address: "192.168.1.20", port: nil)
+    at.dialed = []
+    _ = try await get(id, "a")
+    XCTAssertEqual(at.dialed, ["192.168.1.20"])
+  }
+
+  func testATunnelThatFailsWaitsAndThenStops() async throws {
+    let (link, code) = (link!, code)
+    let untrusted = client(.default)
+    let (good, login) = (route("good"), route("login"))
+    let (toGood, toLogin) = (address(good), address(login))
+    let before = try await dials(good)
+    await fails(.notSent) { try await untrusted.pair(network: "cloudflare", address: toGood, port: nil, code: code) }
+    let after = try await dials(good)
+    XCTAssertEqual(before, after, "no route for a certificate that doesn't check")
+    await fails(.notSent) { try await link.pair(network: "cloudflare", address: toLogin, port: nil, code: code) }
+    let once = try await dials(login)
+    XCTAssertEqual(once, 1, "not followed")
+
+    let route = route("swift")
+    let id = try await link.pair(network: "cloudflare", address: address(route), port: nil, code: code).id
+    await link.disconnect()
+    _ = try await ask("/edge?route=\(route)&to=404")
+    let n = try await dials(route)
+    for wait in [1.1, 2.1, 4.1, 0] { // real time: 1, 2 and 4 s between the tries
+      await fails(.notSent) { try await get(id, "a") }
+      if wait > 0 { await fails(.notSent, "it waits") { try await get(id, "a") } }
+      try await Task.sleep(nanoseconds: UInt64(wait * 1e9))
+    }
+    await fails(.address) { try await get(id, "a") }
+    let four = try await dials(route)
+    XCTAssertEqual(four, n + 4, "four strangers, then nobody gets it")
+    let host = edge["host"] as! String
+    await fails(.notSent) { try await link.move(id, network: "cloudflare", address: host, port: nil) }
+    let five = try await dials(route)
+    XCTAssertEqual(five, n + 5, "a person asked again, and the route is the one it had")
+  }
+
+  func testTunnelAddresses() throws {
+    let route = String(repeating: "a", count: 43)
+    func parse(_ a: String, _ known: String? = nil) throws -> Endpoint {
+      try Endpoint.parse(network: "cloudflare", address: a, port: nil, knownRoute: known)
+    }
+    let e = try parse(" https://Nodes.Example.test/node/cf#\(route) ")
+    XCTAssertEqual(e.host, "nodes.example.test")
+    XCTAssertEqual(e.port, 443)
+    XCTAssertEqual(e.route, route)
+    XCTAssertEqual(try parse("other.example.test", route).route, route)
+    for a in ["nodes.example.test", "http://nodes.example.test/node/cf#\(route)", "https://nodes.example.test/node/cf#\(route)a",
+      "https://nodes.example.test:8443/node/cf#\(route)", "https://u@nodes.example.test/node/cf#\(route)", "https://192.168.1.2/node/cf#\(route)",
+      "https://nodes.example.test/x#\(route)", "https://localhost/node/cf#\(route)", "https://nodes.example.test/node/cf#", ""] {
+      XCTAssertThrowsError(try parse(a), a) { XCTAssertEqual(($0 as? NodeLinkError)?.code, .address) }
+    }
+  }
+
   /// What the desktop's code makes of invented inputs: contract/vectors.json.
   func testTheContractsVectors() throws {
     guard let v = place["vectors"] as? [String: Any] else { throw XCTSkip("no contract/vectors.json") }
@@ -281,8 +383,8 @@ final class NodeLinkCheck: XCTestCase {
     let link = link!
     at["192.168.1.30"] = (real["port"] as! Int)
     at["100.64.0.30"] = (real["tailscale"] as! Int)
-    func run(_ python: String) async throws {
-      _ = try await ask("/do?code=" + python.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)
+    @discardableResult func run(_ python: String) async throws -> Any? {
+      try await ask("/do?code=" + python.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)["got"]
     }
     let code = try await ask("/invite?network=lan")["code"] as! String
     let id = try await link.pair(network: "lan", address: "192.168.1.30", port: nil, code: code.lowercased()).id
@@ -299,6 +401,26 @@ final class NodeLinkCheck: XCTestCase {
     XCTAssertEqual(try object(no.body)["why"] as? String, "network")
     let moved = try await link.move(id, network: "tailscale", address: "100.64.0.30", port: nil)
     XCTAssertEqual(moved.transport, "tailscale")
+    // Through its real Cloudflare entrance, behind the stand-in edge.
+    let invite = try await ask("/invite?network=cloudflare")
+    let same = try await link.pair(
+      network: "cloudflare", address: invite["address"] as! String, port: nil, code: invite["code"] as! String
+    )
+    XCTAssertEqual(same.id, id)
+    let large = "\"" + String(repeating: "y", count: 1_000_000) + "\""
+    let far = try await link.request(id, method: "POST", path: "/node/api/run", body: large)
+    XCTAssertEqual(try object(far.body)["size"] as? Int, 1_000_002)
+    _ = try await link.move(id, network: "cloudflare", address: edge["host"] as! String, port: nil)
+    let there = try await get(id, "state")
+    XCTAssertEqual(there.status, 200)
+    let another = try await run("allow('\(me)')") as! String
+    await link.disconnect()
+    await fails(.notSent, "its old route has ended") { try await get(id, "state") }
+    _ = try await link.move(id, network: "cloudflare", address: another, port: nil)
+    let back = try await get(id, "state")
+    XCTAssertEqual(back.status, 200)
+    try await run("node_trust.set_peer_access('\(me)', 'tailscale')")
+    _ = try await link.move(id, network: "tailscale", address: "100.64.0.30", port: nil)
     at.skew = 600
     let late = try await get(id, "state")
     XCTAssertEqual(try object(late.body)["why"] as? String, "clock")
