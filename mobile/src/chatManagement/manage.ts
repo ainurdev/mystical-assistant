@@ -3,7 +3,7 @@
 
    Make it once, next to `createDesktops`, from the same link and the same `sessions`:
 
-     const manage = createManagement({ app, link: pins.link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked, rowOf: (n, c) => controls.rowOf(n, c).get() });
+     const manage = createManagement({ app, link: pins.link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked, rowOf: (n, c) => placed.row(n, c) });
 
    `clear` goes with every unpairing and every new pairing (App.tsx `fresh`), before anything new is
    read there: an answer to the old pairing then counts for nothing. */
@@ -33,7 +33,7 @@ export const localOf = (s: Pick<Snapshot, "busy" | "draft" | "cards">, t: Pick<T
 });
 
 export function createManagement({ app, link, sessions, storage, files, blocked, rowOf }: {
-  /** `controls.rowOf`, read now: the chat's row in that desktop's list. */
+  /** `placed.row`, read now: what this phone was told of the chat before. */
   rowOf?(nodeId: string, chatId: string): Chat_ | null;
   /** `controls.blocked`: why a change of agent, login or mode holds this chat, or null (#74). */
   blocked(nodeId: string, chatId: string): string | null;

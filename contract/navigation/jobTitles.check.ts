@@ -2,6 +2,7 @@
    is real in here): its own title, which can be the prompt's first words, is neither drawn, read out nor put in a field.
    Every name is invented, and nothing runs or is sent to anyone. */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { addChatManagement } from "../chatManagement/mock.ts";
 import type { MockChat } from "../mock/desktop.ts";
@@ -141,13 +142,40 @@ test("the archived list goes with the access too", async (t) => {
   assert.deepEqual([x.sees("Rename?"), x.has(row), x.out().filter((s) => LEFT.test(s)), x.writes().length], [false, false, [], 0]);
 });
 
-// bridge/rivendell_jobs.py backfill files only a kind on an older run that a terminal's record brought in, and store.history has no column for it.
-for (const [origin, seen, says] of [["bridge", false, "Review"], ["terminal", true, "Review"], ["terminal", false, PROMPT]] as const) test(`archived, a job known only by its details (${origin}, ${seen ? "seen in the lists before" : "never seen"}) goes by ${says === PROMPT ? "its own title, as nothing the desktop sent says it is one, until it is opened" : "its kind"}`, async (t) => {
-  const x = await setup(t, { chat: { origin, job: { kind: "review" }, archived: seen ? 0 : 1 } }); x.of(S).archived = 1;
-  await x.tap("Settings"); await x.until(() => x.has(/^Archived chats/), "the settings"); const n = x.world.traffic.length; await x.tap(/^Archived chats/); await x.until(() => x.has(new RegExp(`^${says}, `)), "the list");
-  const row = x.nodes().filter((k) => new RegExp(`^${says}, `).test(String(k.props["accessibilityLabel"]))); assert.ok(row.length);
-  assert.equal(x.world.traffic.slice(n).filter((r) => r.nodeId === S && r.path.includes(C)).length, origin === "bridge" ? 1 : 0, "what places an editor's chat was asked before too, and nothing more is");
-  if (says !== PROMPT) x.clean("the list");
-  await x.tap(new RegExp(`^${says}, `)); await x.until(() => x.has("Rename"), "its page"); assert.ok(x.sees("Review")); x.clean("its page");
-  await x.tap("Back"); await x.until(() => x.has(/^Review, /), "named from then on"); x.clean("the list again");
+// bridge/rivendell_jobs.py backfill files only a kind on an older run that a terminal's or an editor's record brought in, and only
+// under a title that opens like this. store.history has no column for it: the mock's rows leave it out like the recorded ones.
+const OPENS = `You are an experienced software engineer perform ${PROMPT}`, HELD = "Terminal chat, name not shown", ID = `id …${C.slice(-6)}`;
+const archive = async (x: App) => { await x.tap("Settings"); await x.until(() => x.has(/^Archived chats/), "the settings"); await x.tap(/^Archived chats/); await x.until(() => x.sees(/^Newest first/), "the list"); };
+/** What a row of the archived list is called, as it is read out. */
+const rows = (x: App) => x.nodes().map((n) => String(n.props["accessibilityLabel"] ?? "")).filter((s) => / · (Archived|Done|Abandoned) · /.test(s));
+const row = (x: App, name: string) => rows(x).filter((s) => s.startsWith(`${name}, `));
+
+test("the archive says nothing of a job, on the real desktop's answer and here", async (t) => {
+  const real = JSON.parse(readFileSync(new URL("../chatManagement/answers.json", import.meta.url), "utf8")) as { answers: { path: string; body: { sessions?: object[] } }[] };
+  const old = real.answers.filter((a) => a.path.includes("history")).flatMap((a) => a.body.sessions ?? []); assert.ok(old.length); assert.ok(old.every((r) => !("job" in r)));
+  const x = await setup(t, { chat: { title: OPENS, origin: "terminal", job: { kind: "review" }, archived: 1 } }), got = (await x.world.link.request({ nodeId: S, method: "GET", path: "/node/api/history?archived=1" })).body as { sessions: { id: string }[] };
+  assert.ok(got.sessions.some((r) => r.id === C)); assert.ok(got.sessions.every((r) => !("job" in r)));
+});
+
+for (const [origin, held] of [["terminal", HELD], ["vscode", "Editor chat, name not shown"]] as const) for (const [job, then] of [[{ kind: "review" }, "Review"], [null, OPENS]] as const) test(`archived and never seen (${origin}): no name until it is opened, then ${job ? "the job's" : "its own title"}`, async (t) => {
+  const x = await setup(t, { chat: { title: OPENS, origin, job, archived: 1 } }), n = x.world.traffic.length; await archive(x);
+  assert.equal(row(x, held).length, 1); assert.ok(row(x, held)[0]!.includes(ID)); assert.ok(x.sees(/^Some names aren't shown\. Studio doesn't say/)); x.clean("the list");
+  assert.ok(!x.out().some((s) => /You are an/.test(s))); assert.deepEqual(x.world.traffic.slice(n).filter((r) => r.path.includes(C)), [], "nothing is asked about it");
+  await x.tap(new RegExp(`^${held}, `)); await x.until(() => x.has("Reopen, Puts it back in the lists. Starts nothing."), "its page"); assert.ok(x.sees(then)); if (job) x.clean("its page");
+  await x.tap("Back"); await x.until(() => row(x, then).length === 1, "named from then on"); assert.equal(row(x, held).length, 0); if (job) x.clean("the list again"); assert.equal(x.writes().length, 0);
+});
+
+test("what this phone was told before names an archived chat at once, and other titles stay as they are", async (t) => {
+  for (const [chat, says, seen] of [[{ origin: "terminal", job: { kind: "review" } }, "Review", true], [{ origin: "terminal", job: null }, OPENS, true], [{ origin: "bridge", job: { kind: "review" } }, "Review", false], [{ origin: "terminal", job: null, title: "Sort the lamps" }, "Sort the lamps", false]] as const) {
+    const x = await setup(t, { chat: { title: OPENS, ...chat, archived: seen ? 0 : 1 } }); x.of(S).archived = 1; await archive(x);
+    assert.equal(row(x, says).length, 1, JSON.stringify([chat, rows(x)])); assert.ok(!x.sees(/^Some names aren't shown/));
+  }
+});
+
+for (const level of ["run", "removed"] as const) test(`${level === "removed" ? "unpaired and paired again" : "lowered and raised again"}, the phone no longer knows which archived chat was a job, and the other desktop's of the same id is its own`, async (t) => {
+  const x = await setup(t, { chat: { title: OPENS, origin: "terminal", job: { kind: "review" } } }); Object.assign(x.of(L), { title: OPENS, origin: "terminal", job: null });
+  await x.refresh(); x.of(S).archived = 1; x.of(L).archived = 1; await archive(x); assert.equal(row(x, "Review").length, 1); await x.tap("Laptop"); await x.until(() => row(x, OPENS).length === 1, "Laptop's own word on its chat"); await x.tap("Close");
+  await lose(x, level); if (level === "removed") x.world.pairNow(S, DEMO_PAIRING.studio.grant); x.world.desktop(S).setLevel("admin"); await x.refresh(); await wait(50); await x.settle();
+  await x.tap(/^Archived chats/); await x.until(() => x.sees(/^Newest first/), "the list"); await x.tap("Studio"); await x.until(() => row(x, HELD).length === 1, "not known now"); assert.deepEqual([row(x, "Review"), row(x, OPENS)], [[], []]);
+  await x.tap("Laptop"); await x.until(() => row(x, OPENS).length === 1, "still known there");
 });

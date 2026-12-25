@@ -65,6 +65,10 @@ const refusedBy = (r: LinkResponse) => r.status === 401 || r.status === 403 || r
 /** What was learned of the chats of each desktop, for shared/deviceRuns: `rows` is its `Lists`. Never to be drawn; a job's chat is named by it. */
 export interface Placed {
   rows(nodeId: string): readonly Record<string, unknown>[];
+  /** One of them. `job` in it: what names a job, or null where a whole row said there is none. Not in it: nobody said. */
+  row(nodeId: string, chatId: string): Record<string, unknown> | null;
+  /** This phone's access there ended: which chats are jobs is forgotten, also by an answer still on its way. Whose a chat is stays known. */
+  unname(nodeId: string): void;
   /** Goes with a pairing. Null: all of them. */
   forget(nodeId: string | null): void;
 }
@@ -83,6 +87,8 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
   /** "<desktop>/<chat>": what it is, and the little that is kept of its row. */
   const chats = new Map<string, { kind: Received | "ordinary"; row: Body }>(), turns = new Set<string>(), listing = new Map<string, Promise<LinkResponse>>();
   const at = (nodeId: string, id: unknown) => `${nodeId}/${String(id)}`;
+  /** How often a desktop's jobs were forgotten: what was asked before then tells of none. */
+  const ages = new Map<string, number>(), ageOf = (nodeId: string) => ages.get(nodeId) ?? 0, older = (nodeId: string) => { ages.set(nodeId, ageOf(nodeId) + 1); };
   const kindAt = (nodeId: string, id: unknown) => chats.get(at(nodeId, id))?.kind;
   /** Not one to read or write: a teammate's, or not known to be anybody's. */
   const isTheirs = (nodeId: string, id: unknown) => { const kind = kindAt(nodeId, id); return !!kind && kind !== "ordinary"; };
@@ -95,23 +101,23 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
     const facts = d && { ...only(d, FACTS), ...(isObject(d.task) ? { task: only(d.task, ["key"]) } : {}) };
     return { ...rest, title: kind === "device_run" ? HOSTED_TITLE : UNKNOWN_TITLE, project: "", ...(d ? { device: facts } : {}) };
   };
-  const learn = (nodeId: string, row: unknown) => {
+  const learn = (nodeId: string, row: unknown, age: number) => {
     if (!isObject(row) || typeof row.id !== "string" || !("origin" in row)) return;
     const k = at(nodeId, row.id), kind = kindOf(row as Row), had = chats.get(k)?.kind, theirs = had === "team" || had === "device_run";
     if (kind === "silent" || (theirs && (kind === "ordinary" || kind === "unplaced"))) return;
     // A part of a row doesn't take back what a whole one couldn't place.
     if (kind === "ordinary" && had === "unplaced" && !("device" in row)) return;
-    const job = kind === "ordinary" ? jobOf(row) ?? (jobOf(row) === undefined ? chats.get(k)?.row.job : null) : null;
-    chats.set(k, { kind, row: kind === "ordinary" ? { ...only(row, PLACE), ...(job ? { job } : {}) } : only(bare(nodeId, row) as Body, KEPT) });
+    const says = age === ageOf(nodeId) ? jobOf(row) : undefined, job = says === undefined ? chats.get(k)?.row.job as Body | null | undefined : says;
+    chats.set(k, { kind, row: kind === "ordinary" ? { ...only(row, PLACE), ...(job === undefined ? {} : { job }) } : only(bare(nodeId, row) as Body, KEPT) });
   };
-  const take = (nodeId: string, body: unknown) => { if (isObject(body)) { learn(nodeId, body.session); for (const s of list(body.sessions)) learn(nodeId, s); } };
+  const take = (nodeId: string, body: unknown, age: number) => { if (isObject(body)) { learn(nodeId, body.session, age); for (const s of list(body.sessions)) learn(nodeId, s, age); } };
   async function look(nodeId: string, sub: string): Promise<LinkResponse> {
-    let got: LinkResponse;
+    let got: LinkResponse; const age = ageOf(nodeId);
     try { got = await link.request({ nodeId, method: "GET", path: `/node/api/${sub}` }); } catch (e) {
       const code = (e as { code?: unknown } | null)?.code;
       throw code && code !== "no_reply" && code !== "unknown" ? e : unread();
     }
-    take(nodeId, got.body);
+    take(nodeId, got.body, age);
     return got;
   }
   const unread = () => Object.assign(new Error("it couldn't be read whose chat that is, so nothing was sent"), { code: "not_sent" });
@@ -152,7 +158,9 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
 
   const made: NodeLink & Placed = {
     rows: (nodeId) => [...chats].flatMap(([k, c]) => (k.startsWith(`${nodeId}/`) ? [c.row] : [])),
-    forget(nodeId) { for (const k of [...chats.keys()]) if (nodeId === null || k.startsWith(`${nodeId}/`)) chats.delete(k); for (const k of [...turns]) if (nodeId === null || k.startsWith(`${nodeId}/`)) turns.delete(k); },
+    row: (nodeId, chatId) => chats.get(at(nodeId, chatId))?.row ?? null,
+    unname(nodeId) { older(nodeId); for (const [k, c] of chats) if (k.startsWith(`${nodeId}/`) && "job" in c.row) { const { job: _, ...row } = c.row; chats.set(k, { ...c, row }); } },
+    forget(nodeId) { for (const id of nodeId === null ? new Set([...chats.keys()].map((k) => k.slice(0, k.indexOf("/")))) : [nodeId]) older(id); for (const k of [...chats.keys()]) if (nodeId === null || k.startsWith(`${nodeId}/`)) chats.delete(k); for (const k of [...turns]) if (nodeId === null || k.startsWith(`${nodeId}/`)) turns.delete(k); },
     async request(r) {
       const { nodeId } = r, no = await refuse(nodeId, r);
       if (no) return no;
@@ -162,8 +170,8 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
         const row = isTheirs(nodeId, page) && chats.get(at(nodeId, page))!.row;
         if (row) return { status: 200, body: { session: row, turns: [], events: [], next_cursor: 0, has_older: false } };
       }
-      const got = await link.request(r);
-      take(nodeId, got.body);
+      const age = ageOf(nodeId), got = await link.request(r);
+      take(nodeId, got.body, age);
       if (!isObject(got.body)) return got;
       if (sub === "history") await placeRest(nodeId, list(got.body.sessions));
       const body = { ...got.body, ...("session" in got.body ? { session: bare(nodeId, got.body.session) } : {}), ...(Array.isArray(got.body.sessions) ? { sessions: got.body.sessions.map((s) => bare(nodeId, s)) } : {}) } as Body, theirs = (x: Body) => isTheirs(nodeId, x.session_id);

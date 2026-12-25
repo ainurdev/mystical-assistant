@@ -274,7 +274,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); boards.saw(id, now); views.saw(id, now); setups.saw(id, now); }
       const may = accessAt(desktops, id);
-      if (reach.get(id) !== may) { reach.set(id, may); endTools(id, may); if (may !== "admin" && may !== "unknown") { manage.leave(id); copyMove.clear(id); } }
+      if (reach.get(id) !== may) { reach.set(id, may); endTools(id, may); if (may !== "admin" && may !== "unknown") { manage.leave(id); copyMove.clear(id); if (may !== "work") placed.unname(id); } }
       autos.saw(id);
       flows.saw(id);
       rivendell.saw(id);
@@ -318,7 +318,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
   /** A chat's name, archive and star. The files staged beside a draft are only looked at. */
-  const manage = createManagement({ app, link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked, rowOf: (n, c) => controls.rowOf(n, c).get() ?? (placed.rows(n).find((r) => r["id"] === c) as Chat | undefined) ?? null });
+  const manage = createManagement({ app, link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked, rowOf: (n, c) => placed.row(n, c) as Chat | null });
   /** With the link that has a chat's switched-off tools in it: only whether there are any is kept, and a chat that has some isn't copied. */
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   /** Where a chat compacts by itself. A change of its agent or login from here that isn't settled holds it. */

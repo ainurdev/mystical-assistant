@@ -53,6 +53,8 @@ export interface ManagedChat {
   name: string;
   /** A Rivendell job's chat: `name` is the job's then, whatever the chat is called there. */
   job: boolean;
+  /** An archived chat whose row doesn't say whether it is a job's, and whose title can be one's prompt. `name` holds nothing of that title. */
+  unsure?: boolean;
   /** The project's key there, and its name. */
   project: string; projectName: string;
   /** Out of the lists. `tag` says why: a Lifecycle, or a newer desktop's word. Null: that desktop didn't say. */
@@ -95,7 +97,7 @@ export interface ChatManager {
   look(chatId: string): Promise<ManageResult<{ chat: ManagedChat; desktop: string; canManage: boolean }>>;
   /** The chats that are out of the lists, newest first. Needs admin. */
   hidden(): Promise<ManageResult<{ desktop: string; chats: ManagedChat[] }>>;
-  /** The same chat, called a job's by what this phone has learned since it was read, such as from its own page. Asks nothing. */
+  /** The same chat, named by what this phone has learned since it was read, such as from its own page: a job's, or by its title when it is none. Asks nothing. */
   named(chat: ManagedChat): ManagedChat;
   /** Only reads. Needs admin. */
   review(chatId: string, action: ChatAction): Promise<ManageResult<ChatReview>>;
@@ -124,6 +126,15 @@ export function screenName(c: Chat, row: Chat | null = null): { name: string; jo
   // A copy whose original isn't known may be a job's.
   return { name: !mirror && (c.origin ?? "").startsWith("mirror:") ? "A chat of another machine" : c.title || "Untitled", job: false };
 }
+
+/**
+ * GET history leaves `job` out. A chat that is a job's by that alone was filed so by the desktop's own backfill
+ * (89bc66d1, bridge/rivendell_jobs.py and store.py rivendell_without_job), and it files only a title that opens like
+ * this, and leaves it as it is. So this tells no job. It tells the titles that can't be one's prompt, which stay.
+ */
+const MAY_BE_PROMPT = /^\s*you are /i;
+const HELD: Record<string, string> = { terminal: "Terminal chat, name not shown", vscode: "Editor chat, name not shown" };
+const HELD_ANY = "Archived chat, name not shown";
 
 export const TITLE_MAX = 80;
 /** A name as the desktop will keep it. */
@@ -221,6 +232,11 @@ export function createChatManager({ link, desktop, deviceId, local, row: listed 
     hidden: !!c.archived, tag: c.lifecycle || null, updated: c.updated,
     copy: !!c.mirror || (c.origin ?? "").startsWith("mirror:"),
   });
+  /** The same for a history's row. */
+  const shelved = (c: ManagedRow, names: Record<string, string>): ManagedChat => {
+    const chat = asChat(c, names), had = listed(c.id), says = "job" in c || (!!had && "job" in had);
+    return says || chat.job || receivedChat(c) || !MAY_BE_PROMPT.test(chat.name) ? chat : { ...chat, name: HELD[c.origin ?? ""] ?? HELD_ANY, unsure: true };
+  };
   /** The desktop itself, and that this phone may manage chats there, asked now. */
   async function admitted(): Promise<ManageResult<string>> {
     const got = await desktop.connect();
@@ -415,12 +431,12 @@ export function createChatManager({ link, desktop, deviceId, local, row: listed 
       const [got, names] = await Promise.all([desktop.controls.history({ archived: true }), namesOf()]);
       if (closed) return ended();
       if (!got.ok) return no(got.problem.kind === "queue" || got.problem.kind === "unavailable" ? { kind: "unavailable", message: got.problem.message } : got.problem);
-      const chats = (got.value as (Chat & ManagedRow)[]).filter((c) => c.archived).map((c) => asChat(c, names));
+      const chats = (got.value as (Chat & ManagedRow)[]).filter((c) => c.archived).map((c) => shelved(c, names));
       return { ok: true, value: { desktop: who.value, chats: chats.sort((a, b) => b.updated - a.updated) } };
     },
     named(chat) {
-      const row = closed || chat.job || chat.nodeId !== nodeId ? null : listed(chat.chatId), now = row && screenName({ ...row, title: chat.title, project: chat.project });
-      return now?.job ? { ...chat, ...now } : chat;
+      const row = closed || chat.job || chat.nodeId !== nodeId ? null : listed(chat.chatId), now = row && "job" in row && screenName({ ...row, title: chat.title, project: chat.project });
+      return now && (now.job || chat.unsure) ? { ...chat, ...now, unsure: false } : chat;
     },
     async review(chatId, action) {
       const from = era, got = await read(chatId, action);

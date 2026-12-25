@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { FlatList, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { chatLine, type ManagedChat } from "../../../shared/chatManagement/index.ts";
+import { chatLine, namesHeld, type ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { Note } from "../projects/parts";
 import { Group, Label, PickRow } from "../sidebar";
 import { ChatSteps, type ChatHooks } from "./ChatSteps";
@@ -50,6 +50,7 @@ function Archived({ open, manage, desktops, at, onPick, onClose, onChanged, onAr
             )}
             {list.problem && <Trouble problem={list.problem} desktop={at.name} onAgain={list.again} />}
             {list.loading && !list.value && <Note say>{`Asking ${at.name}…`}</Note>}
+            {chats.some((c) => c.unsure) && <Note>{namesHeld(at.name)}</Note>}
             {list.value && <Note>{chats.length ? "Newest first. Open one to reopen or rename it." : `Nothing is archived on ${at.name}.`}</Note>}
           </View>
         } />

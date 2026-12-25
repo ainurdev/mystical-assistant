@@ -240,3 +240,16 @@ test("a chat that can't be placed closes in the app too, and its draft is still 
   assert.ok(l2.ok);
   assert.deepEqual([u.getSnapshot().received, u.getSnapshot().draft.text], [null, "half a thought"]);
 });
+
+test("which chats are jobs is forgotten for one desktop alone, and an answer asked for before then doesn't bring it back", async () => {
+  const row = { id: "c1", origin: "terminal", device: null, team: null, job: { kind: "review" } }; let hold: Promise<void> | null = null;
+  const link = withholdReceived({ async request() { await hold; return { status: 200, body: { sessions: [{ ...row }] } }; } }), ask = (nodeId: string) => link.request({ nodeId, method: "GET", path: "/node/api/sessions" });
+  const kind = (n: string) => { const r = link.row(n, "c1"); return r && "job" in r ? (r.job as Row | null)?.kind : "unsaid"; };
+  for (const [end, left] of [["unname", { id: "c1", origin: "terminal", device: null, team: null }], ["forget", null]] as const) {
+    await ask("a"); await ask("b"); assert.deepEqual([kind("a"), kind("b")], ["review", "review"]);
+    let free = () => {}; hold = new Promise((r) => { free = r; }); const late = ask("a"); await breathe();
+    link[end]("a"); assert.deepEqual(link.row("a", "c1"), left); assert.equal(kind("b"), "review");
+    free(); hold = null; await late; assert.equal(kind("a"), "unsaid", end);
+    await ask("a"); assert.equal(kind("a"), "review", "asked again, it says so again");
+  }
+});
