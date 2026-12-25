@@ -7,7 +7,8 @@ import type { Doc } from "./shelf.ts";
 
 const on = (branch: string | null) => (branch ? `on ${branch}` : "on no branch");
 export const sourceLine = (s: Source): string => `${s.desktop}, main checkout, ${on(s.branch)}`;
-export const apartLine = (s: Source): string => `“${s.chat}” works in a worktree ${on(s.chatBranch)}. ${s.desktop} reads docs from the main checkout, ${on(s.branch)}, and not from there. Documents changed in the worktree don't show here until they are merged.`;
+/** `chat`: what the app calls it. The source has its title as the desktop keeps it, to compare and not to show: a job's can be its prompt. */
+export const apartLine = (s: Source, chat: string): string => `“${chat}” works in a worktree ${on(s.chatBranch)}. ${s.desktop} reads docs from the main checkout, ${on(s.branch)}, and not from there. Documents changed in the worktree don't show here until they are merged.`;
 /** Before the first listing of a visit. The phone can't tell whether a project is trusted, only a person can. */
 export const trustLine = (s: Source): string => `Only do this for a project you trust. To list docs, ${s.desktop} looks through the project itself. If somebody else made it, that can overwrite your files on ${s.desktop} or show files from outside the project.`;
 export const NOT_ASKED = "Nothing has been asked yet. First see which project and folder the docs come from. No document is read for that.";
@@ -38,18 +39,18 @@ export function sayDocsProblem(p: DocsProblem, desktop: string): string {
   }
 }
 
-/** To do it at the desktop, in order. */
-export const desktopSteps = (desktop: string, chat: string, doc?: string): string[] => [
-  `On ${desktop}, open the chat “${chat}”.`, "Open the Project panel, then Docs.", ...(doc ? [`Open “${doc}”.`] : [])];
+/** To do it at the desktop, in order. `spot`: how to say which chat to look for, where its name alone may not be found there. */
+export const desktopSteps = (desktop: string, chat: string, doc?: string, spot = `the chat “${chat}”`): string[] => [
+  `On ${desktop}, open ${spot}.`, "Open the Project panel, then Docs.", ...(doc ? [`Open “${doc}”.`] : [])];
 
 export const changeTitle = (c: Change): string => (c.k === "add" ? "Add this comment?" : c.k === "edit" ? "Change this comment?" : "Remove this comment?");
 export const changeEffect = (c: Change, s: Source): string =>
   `${c.k === "add" ? "It is saved" : c.k === "edit" ? "The new words are saved" : "It is removed for good"} on ${s.desktop}, in ${s.folder}/.mystical, which Git leaves out. No agent and no teammate hears of it.`;
 export const askTitle = (r: AskReview): string => (r.ask.k === "contents" ? "Ask for a table of contents?" : `Ask to ${r.ask.k === "write" ? "write" : "update"} ${r.ask.ids.length} ${r.ask.ids.length === 1 ? "page" : "pages"}?`);
-export function askEffect(r: AskReview): string[] {
+export function askEffect(r: AskReview, chat: string): string[] {
   const { source: s, into } = r;
   return [
-    `These words are put in the message box of “${s.chat}”. Nothing is sent until you send it there, and that starts a turn.`,
+    `These words are put in the message box of “${chat}”. Nothing is sent until you send it there, and that starts a turn.`,
     r.ask.k === "contents" ? `The agent then reads the project and writes a table of contents to ${s.folder}/${into}. It replaces one that is there; pages already written stay if their name stays.` : `The agent then writes the pages to ${s.folder}/${into}, over what they say now.`,
     ...(into.startsWith(".mystical/") ? ["That folder never goes to Git."] : ["That folder is part of the project, so the files show up as changes to commit."]),
     ...(s.apart ? [`That is the main checkout, ${on(s.branch)}, and not the chat's own worktree.`] : []),

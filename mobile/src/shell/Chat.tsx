@@ -10,6 +10,7 @@ import type { Desktops } from "../data/desktops";
 import { HostedRun, SentRuns } from "../deviceRuns";
 import { ProjectDocs, type DrawView } from "../projectDocs";
 import { ProjectDetail } from "../projects";
+import { openName } from "./chatLabel";
 import { draftInto } from "./docs";
 import { useChatSession } from "../sessions";
 import { DETAIL_TABS, SidebarShell, Txt, useLook, type ChatContext, type Machine, type Project, type SidebarShellProps } from "../sidebar";
@@ -111,6 +112,6 @@ export function DocsTab({ on, at, book, trays, onDrafted, drawView }: { drawView
   const draft = useMemo(() => (session ? draftInto(session, () => trays.of(nodeId, id).get()) : undefined), [session, trays, nodeId, id]);
   if (!on) return null;
   if (!at.machine || !open.session || open.now.access === "unknown") return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said yet what this phone may read here.`}</Txt>;
-  const { access, received, title } = open.now;
-  return <ProjectDocs book={book} machine={at.machine} chatId={id} chat={title} readable={!received && (access === "drive" || access === "read")} draft={access === "drive" ? draft : undefined} onDrafted={onDrafted} drawView={drawView} />;
+  const { access, received } = open.now;
+  return <ProjectDocs book={book} machine={at.machine} chatId={id} {...openName(open.now, null, at)} readable={!received && (access === "drive" || access === "read")} draft={access === "drive" ? draft : undefined} onDrafted={onDrafted} drawView={drawView} />;
 }

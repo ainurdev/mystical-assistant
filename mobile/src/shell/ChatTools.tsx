@@ -13,6 +13,7 @@ import type { Desktops } from "../data/desktops";
 import { ChatPins, FoundJump, PinnedMessages, recordOf, usePinRecord } from "../messagePins";
 import { SessionDetail, useChatSession } from "../sessions";
 import type { ChatContext } from "../sidebar";
+import { openLabel } from "./chatLabel";
 import { asOfNow, levelNow, pinsAsOfNow } from "./latest";
 
 /** Over the message field. A press is judged by what is true at that press, and not by what was drawn. */
@@ -61,5 +62,5 @@ export function WithAside({ aside, desktops, at, desktop, children }: { aside: C
   useSyncExternalStore(desktops.subscribe, desktops.data);
   const { machine: nodeId, id: chatId } = at.ref, open = useChatSession(nodeId, chatId), now = open.session && !open.now.received ? open.now : null;
   const gate = now && gateOf({ online: now.link === "online", access: now.access, level: levelNow(desktops, nodeId, now.desktop?.rights.level), chat: now.chat });
-  return <ChatAsideHost aside={aside} nodeId={nodeId} chatId={chatId} desktop={desktop} chat={now?.title ?? "This chat"} gate={gate} locale={Intl.DateTimeFormat().resolvedOptions().locale}>{children}</ChatAsideHost>;
+  return <ChatAsideHost aside={aside} nodeId={nodeId} chatId={chatId} desktop={desktop} chat={openLabel(now, null, at)} gate={gate} locale={Intl.DateTimeFormat().resolvedOptions().locale}>{children}</ChatAsideHost>;
 }

@@ -2,6 +2,8 @@
    and read out, and what is left of it once this phone may read less. Every name is invented, and nothing runs. */
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { ASIDE, asideChats, MockAside } from "../chatAside/mock.ts";
+import { addDocs, DOC_CHATS, withDocs } from "../projectDocs/mock.ts";
 import { addBrowsers } from "../browserView/mock.ts";
 import { addComputers } from "../computerStatus/mock.ts";
 import { addBoards, BOARD_CHATS, withBoards } from "../designBoards/mock.ts";
@@ -13,7 +15,8 @@ const S = IDS.studio, L = IDS.laptop, JOB = BOARD_CHATS.maker, NAME = "Invented 
 const PRIVATE = /lighthouse|INVENTED PROMPT/, SPOT = `listed under Rivendell jobs (this phone calls it “${NAME}”; its name there may differ)`;
 const wait = (ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); });
 
-async function setup(t: TestContext, hide = false) {
+type Chats = (id: string) => Map<string, MockChat>;
+async function setup(t: TestContext, { hide = false, more }: { hide?: boolean; more?: (world: ReturnType<typeof twinWorld>, chats: Chats) => void } = {}) {
   const world = twinWorld(), chats = (id: string) => world.desktop(id)["chats"] as Map<string, MockChat>;
   for (const c of withBoards(demoDesktops()).find((d) => d.id === S)!.chats) if (Object.values(BOARD_CHATS).includes(c.chat.id as never)) chats(S).set(c.chat.id, structuredClone(c) as unknown as MockChat);
   chats(L).set(JOB, structuredClone(chats(S).get(JOB)!));
@@ -21,6 +24,7 @@ async function setup(t: TestContext, hide = false) {
   Object.assign(chats(L).get(JOB)!.chat, { title: TWIN });
   for (const id of [S, L]) world.desktop(id).experimental = true;
   addBrowsers(world); addComputers(world).get(S)!.allow(JOB, ["Pretend Notes"]); addBoards(world);
+  more?.(world, chats);
   if (hide) { const link = world.link as { request: (r: { nodeId: string; path: string }) => Promise<any> }, ask = link.request.bind(link);
     link.request = async (r) => { const got = await ask(r); return r.nodeId === S && /\/sessions(\?|$)/.test(r.path) && Array.isArray(got.body?.sessions) ? { ...got, body: { ...got.body, sessions: got.body.sessions.filter((c: { id: string }) => c.id !== JOB) } } : got; }; }
   const x = createAppHarness(world); t.after(() => x.end());
@@ -72,8 +76,36 @@ test("the same id on another desktop keeps its own name after the job's desktop 
 
 test("another chat's list says who made a board by the safe name, or by none where the maker's row isn't known", async (t) => {
   for (const hide of [false, true]) {
-    const x = await setup(t, hide); await x.chat(/^Talk about the checkout/); await x.tab("Designs"); await x.until(() => x.has(/^Checkout ideas, /), "the boards");
+    const x = await setup(t, { hide }); await x.chat(/^Talk about the checkout/); await x.tab("Designs"); await x.until(() => x.has(/^Checkout ideas, /), "the boards");
     assert.ok(x.has(hide ? /^Checkout ideas, .*made in another chat$/ : new RegExp(`^Checkout ideas, .*made in “${NAME}”$`)), x.out().filter((s) => /^Checkout/.test(s)).join(" | "));
     assert.ok(x.sees(/goes to “Talk about the checkout”/)); assert.equal(x.out().filter((s) => s.includes(PROMPT)).length, 0);
   }
+});
+
+/** In place of the boards' job: `id` ran one. */
+const ran = (chats: Chats, id: string, origin: string) => { chats(S).delete(JOB); Object.assign(chats(S).get(id)!.chat, { title: PROMPT, origin, device: null, team: null, job: { kind: "review", title: NAME, request: "r1", instance: "11111111", outcome: "completed" } }); };
+
+test("the docs of a job's project name its chat by the safe name, from where they come from to the words to send, and go with the access", async (t) => {
+  const x = await setup(t, { more: (world, chats) => { for (const c of withDocs(demoDesktops()).find((d) => d.id === S)!.chats) if (Object.values(DOC_CHATS).includes(c.chat.id as never)) chats(S).set(c.chat.id, structuredClone(c) as unknown as MockChat); addDocs(world); ran(chats, DOC_CHATS.worktree, "rivendell:team"); } });
+  const clean = (what: string) => assert.deepEqual(x.out().filter((s) => s.includes(PROMPT)), [], what);
+  await x.job(); await x.tab("Docs"); await x.until(() => x.has(/^See where/), "the docs"); await x.tap(/^See where/);
+  await x.until(() => x.sees(new RegExp(`^“${NAME}” works in a worktree`)), "where they come from"); clean("the source");
+  await x.tap("I trust this project, read its docs"); await x.until(() => x.has(/^Wiki, /), "the shelves");
+  await x.tap(/^README\. README\.md/); await x.until(() => x.sees(`From the main checkout, not from the worktree of “${NAME}”.`), "a document"); clean("a document");
+  await x.tap("Close the document"); await wait(300); await x.settle();
+  await x.tap(/^Wiki, /); await x.tap("Redo contents"); await x.until(() => x.has("Review the words"), "the folder"); await x.tap("Review the words"); await x.until(() => x.has("Put it in the message box"), "the words");
+  assert.ok(x.sees(NAME)); assert.ok(x.sees(new RegExp(`message box of “${NAME}”`))); clean("the words");
+  const kept = x.grab("Put it in the message box")!, before = x.writes().length;
+  x.world.desktop(S).setLevel("run"); await x.refresh(); kept(); await wait(100); await x.settle();
+  assert.deepEqual([x.has("Put it in the message box"), x.sees(/message box of “/), x.writes().length - before, x.runs()], [false, false, 0, 0]); clean("after");
+});
+
+test("an older job, kept as a terminal's chat, is named safely where a passage of it is explained", async (t) => {
+  let studio: MockAside | null = null;
+  const x = await setup(t, { more: (world, chats) => { const [c] = asideChats(Date.now() / 1000); chats(S).set(ASIDE.chat, c!); studio = new MockAside(world.desktop(S)); ran(chats, ASIDE.chat, "terminal"); } });
+  await x.job(); await x.until(() => x.has("Explain or translate"), "the way in"); await x.tap("Explain or translate"); await x.until(() => x.sees("Which part of the answer?"), "the parts");
+  (x.nodes().find((n) => n.props["accessibilityHint"] === "Opens this part, to pick words in it")!.props["onPress"] as () => void)(); await x.settle(); await x.until(() => x.has("All of it"), "the words"); await x.tap("All of it"); await x.tap("Look at what is sent");
+  await x.until(() => !!x.field("chat-aside-text"), "the review"); assert.ok(x.words(x.field("chat-aside")!).includes(NAME)); assert.deepEqual(x.out().filter((s) => s.includes(PROMPT)), []);
+  const kept = x.grab(/ on Studio$/)!; x.world.desktop(S).setLevel("run"); await x.refresh(); kept(); await wait(100); await x.settle();
+  assert.equal(x.field("chat-aside"), undefined); assert.equal(studio!.asked.length, 0);
 });
