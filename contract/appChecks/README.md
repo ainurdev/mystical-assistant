@@ -16,7 +16,7 @@ It was written on `d256b929` (#68), where neither the app nor its screens are. I
 | Answers, but isn't ready | The node port's 502 when its dashboard doesn't answer it (`node_peer.py` `_forward`, `89bc66d1`) | Whether it is starting or failed: the port doesn't say |
 | Version, extras | Proposed C1 fields | Every desktop of today reads "It doesn't say" |
 | Older Mystical | No `network` in `/node/info` | Which version |
-| Local Network on iPhone | A desktop that just answered over it | Otherwise not known: no permission is read or asked |
+| Local network permission | A desktop that just answered over that network | Otherwise not known, on both systems: no permission is read or asked |
 
 "Now" is 30 s, and ends when the phone has no network. An older question's answer, one from before an unpairing, and a failure from the app closing its own connections are dropped. Addresses, names and error texts from answers are never kept.
 
@@ -36,7 +36,15 @@ checks.clear(id: string | null): void           // in fresh(): forgotten or pair
 - **The patch changes a guard.** `quiet.check.ts` pins the text `quietLink(node.link)`; it now pins `quietLink(checks.watch(node.link))`. `node.link` is still used once. Please look at that line yourself.
 - The row that opens the page goes in the `desktops` slot, so it also works in #79's `SettingsHub`.
 - `parity-84.patch.txt` has the two lines of `contract/parity/parity.json`, for a tree with #84 in it as in `ef42c6bf`.
-- If the Android target goes past SDK 36, look again at "None to give" under Permissions: later versions may ask for local network access.
+
+## Android permissions, as found
+
+| Build | Declares | Asks a person |
+|---|---|---|
+| Debug, from its merged manifest at #62 | `ACCESS_LOCAL_NETWORK` and `SYSTEM_ALERT_WINDOW` from React Native's debug AAR; `INTERNET`, `ACCESS_WIFI_STATE`, `ACCESS_NETWORK_STATE`, `DETECT_SCREEN_CAPTURE` | React Native and Expo ask for `ACCESS_LOCAL_NETWORK` on Android 17 and later, to reach Metro. Refused, a desktop on the local network can be out of reach too |
+| Release, from its parts: no merged release manifest was there to read | The last four. React Native 0.88.2's release AAR declares none, and `node-link` and `app.json` add none | Nothing found: that code runs in debug builds only, and the app calls no permission request. The pickers it uses (`launchImageLibraryAsync`, `getDocumentAsync`) ask for none |
+
+`app.json` blocks the camera, microphone, storage and pictures permissions the libraries bring. So the page says "not known" on Android as on iPhone, and names the setting only if the phone lists it. Look again when a dependency, the target SDK or `app.json` changes, and read the merged **release** manifest once one is built.
 
 **Release:** only `appChecks.check.ts` imports `contract/`. The patch's switch is in `src/dev/mock.tsx`. Add `"Studio answers, but its chats don't"` to `MOCK` in `check-production.mjs`.
 
@@ -53,7 +61,8 @@ Settings, then **Check the app**:
 7. Airplane mode: "This phone is offline", Check again is off. Back on: it recovers.
 8. Home for a minute, then return: no false "Can't reach it" remains.
 9. Android Back closes the page and leaves Settings open. Tab and Enter reach every row and button.
-10. Text at 200 %, 320 dp wide, a light and a dark theme, TalkBack: the outcome is read once when it changes.
+10. On an Android 17 image, a debug build: refuse the local network question. The page says "Local network: not known", and a desktop that then doesn't answer has the step about that permission.
+11. Text at 200 %, 320 dp wide, a light and a dark theme, TalkBack: the outcome is read once when it changes.
 
 ## Checks
 

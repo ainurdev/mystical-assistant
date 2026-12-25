@@ -86,7 +86,8 @@ function reach({ name, via }: Paired, { net, system }: Here): string[] {
   const awake = `See that ${name} is awake and that Mystical runs there.`;
   switch (via) {
     case "lan": return [net === "mobile" ? `This phone is on mobile data. Join the network ${name} is on.` : `See that this phone is on the same network as ${name}.`,
-      ...(system === "ios" ? ["On this iPhone, open Settings, Privacy & Security, Local Network and see that Mystical is on. The app can't see that itself."] : []), awake];
+      system === "ios" ? "On this iPhone, open Settings, Privacy & Security, Local Network and see that Mystical is on. The app can't see that itself."
+        : "If this phone's settings list a local network permission for Mystical, see that it's on. The app can't see that itself.", awake];
     case "tailscale": return [`See that Tailscale is on here and on ${name}.`, awake];
     case "cloudflare": return [awake, `On ${name}, see that its tunnel is on and has the same hostname.`, "After a failure this phone waits up to a minute before it really tries again."];
     default: return [awake];
@@ -102,9 +103,11 @@ export function phoneReport(o: { version: string | null; vault: Vault; paired: n
     { name: "Network", value: net === null ? "Not known" : net === "off" ? "None" : net === "wifi" ? "Wi-Fi" : net === "mobile" ? "Mobile data" : "Connected", sub: net === "off" ? "Connect this phone, then check again" : undefined },
     { name: "Saved pairings", value: vault !== "ok" ? "Can't be opened" : paired === null ? "Reading…" : paired === 0 ? "None" : paired === 1 ? "1 desktop" : `${paired} desktops`,
       sub: vault !== "ok" ? "Unlock the phone. Settings, Paired desktops has what to do next" : undefined },
-    system === "ios"
-      ? { name: "Permissions", value: o.lan ? "Local Network works" : "Local Network: not known", sub: o.lan ? `A desktop just answered over ${over("lan")}` : "Only needed for a desktop on the local network. iPhone doesn't tell an app whether it's on: see Settings, Privacy & Security, Local Network" }
-      : { name: "Permissions", value: "None to give", sub: "Pictures and files come through the phone's own pickers" },
+    // Neither system's answer is read. On Android it depends on the build too: React Native's debug one declares
+    // ACCESS_LOCAL_NETWORK and asks for it from Android 17 on, its release one does neither.
+    { name: "Permissions", value: o.lan ? "Local network works" : "Local network: not known",
+      sub: o.lan ? `A desktop just answered over ${over("lan")}` : `Only matters for a desktop on the local network. ${system === "ios" ? "iPhone doesn't tell an app whether it's on: see Settings, Privacy & Security, Local Network"
+        : "If this phone's settings list a local network permission for Mystical, it has to be on"}` },
   ];
 }
 

@@ -51,6 +51,7 @@ test("what was true gets old: with time, without a network, and after silence", 
   assert.match(fact(STUDIO, /^This phone could/).sub!, /^Last known, 4 min ago/);
   assert.match(tell(STUDIO, { net: "mobile" }).words.steps![0]!, /mobile data/);
   assert.ok(!tell(STUDIO).words.steps!.some((s) => /iPhone/.test(s)) && tell(STUDIO, { system: "ios" }).words.steps!.some((s) => /Local Network/.test(s)));
+  assert.ok(tell(STUDIO).words.steps!.some((s) => /^If this phone's settings list a local network permission/.test(s)), "on Android it depends on the build and the version");
   time.now -= 3_600_000;
   assert.equal(tell(STUDIO).tone, "quiet", "a clock that was set back makes nothing current");
 });
@@ -130,7 +131,7 @@ test("a second tap asks nothing more, and a failure in a wrapped request still r
 test("this phone: what it can't know, it says so", async () => {
   const { checks, time, again } = phone(), o = { version: "0.1.0", vault: "ok", paired: 1, lan: false, net: "wifi", system: "ios" } as const;
   const value = (name: string, more: object = {}) => phoneReport({ ...o, ...more }).find((f) => f.name === name)!.value;
-  assert.deepEqual([value("Permissions"), value("Permissions", { lan: true }), value("Permissions", { system: "android" })], ["Local Network: not known", "Local Network works", "None to give"]);
+  assert.deepEqual([value("Permissions"), value("Permissions", { lan: true }), value("Permissions", { system: "android" })], ["Local network: not known", "Local network works", "Local network: not known"]);
   assert.deepEqual([value("App version", { version: null }), value("Saved pairings", { vault: "broken" }), value("Saved pairings", { paired: null })], ["Not known", "Can't be opened", "Reading…"]);
   assert.deepEqual([{}, { type: "UNKNOWN", isConnected: false }, { type: "NONE" }, { type: "CELLULAR", isConnected: true }].map(phoneNet), [null, null, "off", "mobile"]);
   await again(laptop);
