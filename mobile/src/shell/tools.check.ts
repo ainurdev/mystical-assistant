@@ -3,18 +3,25 @@
    ChatTools.tsx do: it stops with this phone's access, by whichever word comes first, and never crosses desktops. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { withButlers } from "../../../contract/butler/index.ts";
+import { withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
+import { ASIDE, asideChats, MockAside, PASSAGE } from "../../../contract/chatAside/mock.ts";
 import { MockSuggestions } from "../../../contract/composerSuggestions/mock.ts";
+import { withEvents } from "../../../contract/eventRows/mock.ts";
+import { namedChats } from "../../../contract/fileReferences/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
 import { addPins, PIN_CHATS, withPins } from "../../../contract/messagePins/mock.ts";
 import { createMockWorld, demoDesktops, IDS, manualClock } from "../../../contract/mock/index.ts";
 import { addReceived, DEVICE_RUN, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { ENDING_CHATS, withEndings } from "../../../contract/turnOutcomes/mock.ts";
+import { withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
+import { createChatAside, gateOf as asideGate, saidIn, type Gate, type Proposal } from "../../../shared/chatAside/index.ts";
 import { askFor, chatWords, createBox, createComposerSuggestions, createSuggester, gateOf as typingGate, optionsFrom, readSpot, type DraftOwner } from "../../../shared/composerSuggestions/index.ts";
 import { closedFor, createPinBoards, rowPin } from "../../../shared/messagePins/index.ts";
 import { createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
-import type { ChatSession } from "../../../shared/sessions/index.ts";
+import { blocksOf, type ChatSession } from "../../../shared/sessions/index.ts";
 import { createDesktops } from "../data/desktops.ts";
 import { quietLink, ruleless } from "../data/quiet.ts";
 import { recordOf } from "../messagePins/record.ts";
@@ -30,20 +37,22 @@ async function setup() {
   const theirs = specs.find((d) => d.id === L)!.chats[0]!;
   theirs.chat.id = CHAT;
   specs.find((d) => d.id === L)!.chats.push(structuredClone(specs.find((d) => d.id === S)!.chats.find((c) => c.chat.id === PIN_CHATS.mixed)!));
+  for (const id of [S, L]) specs.find((d) => d.id === id)!.chats.push(...asideChats(clock.now() / 1000));
   const world = createMockWorld(specs, { clock, latencyMs: 0 });
   world.pairNow(S, { network: "both", level: "admin", kind: "mine" });
   world.pairNow(L, { network: "tailscale", level: "admin", kind: "mine" });
   const projects = addProjects(world, demoProjects());
   addFiles(world, demoFiles());
   for (const d of world.desktops.values()) new MockSuggestions(d);
-  const pins = addPins(world);
+  const pins = addPins(world), asides = new Map([S, L].map((id) => [id, new MockAside(world.desktop(id))]));
+  asides.get(L)!.on.experimental = true;
   const had = new Map<string, string>(), storage = { getItem: async (k: string) => had.get(k) ?? null, setItem: async (k: string, v: string) => void had.set(k, v), removeItem: async (k: string) => void had.delete(k), getAllKeys: async () => [...had.keys()] };
   const link = ruleless(pinWorktrees(withholdReceived(quietLink(world.link)), storage).link), app = createMystical({ link, pairing: world.pairing });
   const desktops = createDesktops(app, storage, { link, clock: { now: clock.now, sleep: () => new Promise<void>(() => {}) } });
   await desktops.refresh();
   const open = async (node: string, id: string) => { const s = await desktops.sessions.session(node, id); await breathe(); return s; };
   const asked = (path: RegExp) => world.traffic.filter((r) => path.test(r.path)).map((r) => r.nodeId);
-  return { world, projects, pins, link, app, desktops, open, asked, had };
+  return { world, projects, pins, asides, link, app, desktops, open, asked, had };
 }
 type Phone = Awaited<ReturnType<typeof setup>>;
 
@@ -207,4 +216,78 @@ test("access that ends while the yes is looked at again stops it before the writ
   assert.deepEqual(await going, { ok: false, problem: { kind: "stale" } });
   assert.deepEqual(pinWrites(k), []);
   await k.desktops.sessions.suspend();
+});
+
+/** One chat's passages as WithAside has them, up to a proposal a person could say yes to. */
+async function passage(k: Phone, node: string) {
+  const s = await k.open(node, ASIDE.chat), aside = createChatAside({ link: k.link, blocksOf }), at = { nodeId: node, chatId: ASIDE.chat as string };
+  const gate = (): Gate | null => { const now = s.getSnapshot(); return now.received ? null : asideGate({ online: now.link === "online", access: now.access, level: levelNow(k.desktops, node, now.desktop?.rights.level), chat: now.chat }); };
+  const row = s.getSnapshot().rows.find((r) => r.k === "text" && r.text === PASSAGE), seen = gate();
+  assert.ok(row?.k === "text" && row.said && seen?.ask === "yes", JSON.stringify([row, seen]));
+  const got = await aside.check(at, seen, { said: row.said, text: row.text });
+  assert.ok(got.ok, got.ok ? "" : got.why);
+  const p = aside.propose(got.value, { action: "explain", part: 0, range: { start: 0, end: "The basket rounds".length }, around: false, language: null });
+  assert.ok(p.ok);
+  return { s, aside, gate, proposal: p.value as Proposal };
+}
+const asked = (k: Phone) => k.world.traffic.filter((r) => /chat\/(explain|translate)$/.test(r.path)).map((r) => r.nodeId);
+
+test("one yes sends one passage to its own desktop, with nothing beside it, and a lost reply isn't asked again", async () => {
+  const k = await setup(), a = await passage(k, S), z = await passage(k, L);
+  assert.deepEqual(asked(k), [], "looking at it sends none of it");
+  const both = await Promise.all([a.aside.confirm(a.proposal), a.aside.confirm(a.proposal)]);
+  assert.deepEqual(both.map((r) => r.ok), [true, false]);
+  assert.deepEqual([asked(k), k.asides.get(S)!.asked.map((x) => x.body)], [[S], [{ session_id: ASIDE.chat, text: "The basket rounds", context: "" }]]);
+  k.world.lose("reply", (r) => r.path.endsWith("chat/explain"));
+  assert.deepEqual(await z.aside.confirm(z.proposal), { ok: false, why: "uncertain" });
+  assert.equal((await z.aside.confirm(z.proposal)).ok, false);
+  assert.deepEqual([asked(k), k.asides.get(L)!.asked.length], [[S, L], 1]);
+  assert.doesNotMatch(JSON.stringify([...k.had]), /basket rounds/);
+  await k.desktops.sessions.suspend();
+});
+
+test("a passage that was looked at isn't sent once access fell or its chat isn't as it was", async () => {
+  const more: [string, (k: Phone, s: ChatSession) => Promise<void> | void][] = [
+    ["in another folder", (k) => k.projects.get(S)!.moveChat(ASIDE.chat, "/home/you/work/.worktrees/shop/wt-checkout")],
+    ["a teammate's after all", (k) => { k.world.desktop(S)["chats"].get(ASIDE.chat)!.chat.origin = "device-run:sample"; }],
+    ["failed after all", (k) => { k.asides.get(S)!.turns.set(ASIDE.good, { outcome: 0 }); }],
+    ["other words under the same ids", (k) => { const e = k.world.desktop(S)["chats"].get(ASIDE.chat)!.events[0] as { text?: string }; e.text = "Something else"; }],
+    ["Experimental off", (k) => { k.world.desktop(S).experimental = false; }],
+  ];
+  for (const [name, act] of [...LOST, ...more]) {
+    const k = await setup(), p = await passage(k, S);
+    await act(k, p.s);
+    if (name === "forgotten here") p.aside.forget(S);   // as App.tsx does in `fresh`
+    if (LOST.some(([n]) => n === name)) assert.notEqual(p.gate()?.ask, "yes", `${name}: no row to press`);
+    assert.equal((await p.aside.confirm(p.proposal)).ok, false, name);
+    assert.deepEqual([asked(k), k.asides.get(S)!.asked.length], [[], 0], name);
+    await k.desktops.sessions.suspend();
+  }
+});
+
+test("only answers of good turns can be picked from, on every sample chat with odd ends, and an answer after the end is dropped", async () => {
+  const k = await setup();
+  for (const id of [ENDING_CHATS.every, ENDING_CHATS.odd, PIN_CHATS.mixed, TEAM_CHAT, DEVICE_RUN]) {
+    const s = await k.open(S, id), now = s.getSnapshot(), picked = now.rows.flatMap((r) => (r.k === "text" && r.said ? [r] : []));
+    for (const r of picked) assert.ok(saidIn(now.received ? { id: "", status: "" } : s.record().turns.find((t) => t.id === r.turn)!, s.record().stored.filter((e) => e.turn_id === r.turn), r.text), id);
+    assert.doesNotMatch(JSON.stringify(picked), /PRIVATE|token|INVENTED-TEAMMATE/, id);
+  }
+  const p = await passage(k, S), going = p.aside.confirm(p.proposal);
+  p.aside.forget(S);                                    // App.tsx: the lists heard of another access
+  assert.deepEqual(await going, { ok: false, why: "late" });
+  assert.deepEqual(asked(k), []);
+  await k.desktops.sessions.suspend();
+});
+
+test("the samples of these tools stand beside all others of the development build, with chats and turns of their own", () => {
+  const specs = withPins(withDocs(withEndings(withButlerActivity(withEvents(demoDesktops()))))), wake = withButlers(specs), at = Date.UTC(2026, 11, 25, 9) / 1000, studio = specs.find((d) => d.id === S)!;
+  studio.chats.push(...namedChats(at), ...asideChats(at));
+  addReceived(studio);
+  const world = createMockWorld(specs, { clock: manualClock(), latencyMs: 0 });     // it refuses two chats of one id
+  wake(world);
+  addPins(world);
+  // Some older samples (event rows, Butler cards, endings) share turn ids between their own chats. These don't, with any.
+  const turns = [...world.desktop(S)["chats"].values()].flatMap((c) => c.turns.map((t) => ({ id: t.id, ours: c.chat.id === ASIDE.chat || Object.values(PIN_CHATS).includes(c.chat.id as never) }))), ours = turns.filter((t) => t.ours);
+  assert.ok(ours.length > 60);
+  assert.deepEqual(ours.filter((t) => turns.filter((x) => x.id === t.id).length !== 1), []);
 });

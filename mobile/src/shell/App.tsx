@@ -10,6 +10,7 @@ import { endsAccess } from "../../../shared/deviceRuns/index.ts";
 import { createEdits, createFilesClient, type FilesClient, type FileTarget } from "../../../shared/files/index.ts";
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
+import { createChatAside } from "../chatAside";
 import { createPinBoards } from "../../../shared/messagePins/index.ts";
 import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
 import { createDocs } from "../../../shared/projectDocs/index.ts";
@@ -31,6 +32,7 @@ import type { Parts } from "../parts";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { MarkdownText } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
+import { blocksOf } from "../../../shared/sessions/index.ts";
 import { ChatBody, Markdown, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
 import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
@@ -39,7 +41,7 @@ import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, Sen
 import { confirmStart } from "./confirm";
 import { accessAt, type AccessNow } from "./latest";
 import { WithNamedFiles } from "./Named";
-import { DetailWithPins, Suggestions, WithPins } from "./ChatTools";
+import { DetailWithPins, Suggestions, WithAside, WithPins } from "./ChatTools";
 import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -117,8 +119,10 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const suggestions = createComposerSuggestions({ link });
   /** Pinned messages. Without their words, in memory, and only of chats that are open. */
   const marks = createPinBoards({ link, desktop: (id) => app.desktop(id) });
+  /** One passage of an answer, explained or translated by its desktop. Nothing of it is kept past its page. */
+  const aside = createChatAside({ link, blocksOf });
   /** What was read before a desktop took access away, lowered it or stopped being the paired one counts for nothing. */
-  const reach = new Map<string, AccessNow>(), endTools = (id: string, may: AccessNow) => { suggestions.forget(id); if (may === "ended") marks.suspend(id); };
+  const reach = new Map<string, AccessNow>(), endTools = (id: string, may: AccessNow) => { aside.forget(id); suggestions.forget(id); if (may === "ended") marks.suspend(id); };
   const levels = new Map<string, Level | null>();
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
@@ -141,6 +145,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     copyMove.clear(id);
     reports.forget(id);
     refs.forget(id);
+    aside.forget(id);
     suggestions.forget(id);
     marks.forget(id);
     void manage.clear(id);
@@ -270,8 +275,10 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                     onTakenBack={() => setAsked((a) => (a?.from === "answer" && a.chat === `${at.ref.machine}/${at.ref.id}` ? null : a))}>
                   <WithReports reports={reports} at={at} desktop={nameAt(at.ref.machine)} renderText={drawText}>
                   <WithPins boards={marks} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)}>
+                  <WithAside aside={aside} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)}>
                   <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.chats }}
                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
+                  </WithAside>
                   </WithPins>
                   </WithReports>
                   </WithNamedFiles>

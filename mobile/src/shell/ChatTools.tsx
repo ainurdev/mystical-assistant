@@ -1,15 +1,17 @@
-/* What the app adds to an open chat's words: suggestions for the message being typed, and pinned messages. Each reads
+/* What the app adds to an open chat's words: suggestions for the message being typed, pinned messages, and
+   an explanation or a translation of a passage. Each reads
    the open chat and the lists itself, so it goes with whichever hears first that access is gone (latest.ts). */
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { DraftOwner } from "../../../shared/composerSuggestions/index.ts";
 import type { ChatRecord, PinBoards } from "../../../shared/messagePins/index.ts";
 import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
+import { ChatAsideHost, gateOf, type ChatAside } from "../chatAside";
 import { SuggestionList, type ComposerSuggestions, type SuggestBox } from "../composerSuggestions";
 import type { Desktops } from "../data/desktops";
 import { ChatPins, PinnedMessages, usePinRecord } from "../messagePins";
 import { SessionDetail, useChatSession } from "../sessions";
 import type { ChatContext } from "../sidebar";
-import { asOfNow, pinsAsOfNow } from "./latest";
+import { asOfNow, levelNow, pinsAsOfNow } from "./latest";
 
 /** Over the message field. A press is judged by what is true at that press, and not by what was drawn. */
 export function Suggestions({ engine, desktops, now, session, box }: { engine: ComposerSuggestions; desktops: Desktops; now: Snapshot; session: ChatSession; box: SuggestBox }) {
@@ -39,4 +41,12 @@ export function DetailWithPins({ boards, desktops, at, desktop, onGo }: { boards
       {open.session && !open.now.received && <PinnedMessages boards={boards} nodeId={at.ref.machine} chatId={at.ref.id} desktop={desktop} record={record} older={open.now.older} onOlder={() => void open.session.loadOlder()} onGo={onGo} />}
     </SessionDetail>
   );
+}
+
+/** Round a chat: a passage of an answer, explained or translated by that desktop after a person's yes to exactly what goes out. */
+export function WithAside({ aside, desktops, at, desktop, children }: { aside: ChatAside; desktops: Desktops; at: ChatContext; desktop: string; children: ReactNode }) {
+  useSyncExternalStore(desktops.subscribe, desktops.data);
+  const { machine: nodeId, id: chatId } = at.ref, open = useChatSession(nodeId, chatId), now = open.session && !open.now.received ? open.now : null;
+  const gate = now && gateOf({ online: now.link === "online", access: now.access, level: levelNow(desktops, nodeId, now.desktop?.rights.level), chat: now.chat });
+  return <ChatAsideHost aside={aside} nodeId={nodeId} chatId={chatId} desktop={desktop} chat={now?.title ?? "This chat"} gate={gate} locale={Intl.DateTimeFormat().resolvedOptions().locale}>{children}</ChatAsideHost>;
 }

@@ -21,6 +21,7 @@ import {
   type Run, type RunEvent, type StoredEvent, type Turn,
 } from "../node/index.ts";
 import { ACTIVITY, checkIns, hush, joinActivity } from "../butlerActivity/index.ts";
+import { saidIn } from "../chatAside/said.ts";
 import { sentRuns, withoutRunDetails, type TurnRead } from "../deviceRuns/index.ts";
 import { explainMark, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
 import { endingOf, withoutFailures } from "../turnOutcomes/index.ts";
@@ -256,7 +257,10 @@ export function createSession(o: SessionDeps): ChatSession {
         // Judged by the row and the events as they came. Only then are the errors' own words taken out.
         const ending = endingOf(t, clean, { state, row, next }), told = withoutFailures(t, clean);
         const { quiet, events } = auto.has(t.id) ? hush(shown, told) : { quiet: false, events: told };
-        folded.set(t.id, have = { of, rows: quiet ? [] : keepSame(have?.rows ?? [], foldTurn(shown, events, { live: going, ending })), run: sentRuns({ nodeId: client.nodeId, chatId }, [run]).marks.length ? run : null });
+        const made = quiet ? [] : foldTurn(shown, events, { live: going, ending });
+        // From the stored events as they came: the live list has no numbers, and its turn isn't on record as finished.
+        if (!going) for (const r of made) if (r.k === "text" && r.answer) { const said = saidIn(t, own, r.text); if (said) r.said = said; }
+        folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], made), run: sentRuns({ nodeId: client.nodeId, chatId }, [run]).marks.length ? run : null });
       }
       out.push(...have.rows);
       if (have.run) sent.push(have.run);

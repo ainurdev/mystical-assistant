@@ -16,6 +16,7 @@ import { addBackground, demoBackground } from "../../../contract/backgroundContr
 import { withButlers } from "../../../contract/butler/index.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
 import { MockSuggestions } from "../../../contract/composerSuggestions/mock.ts";
+import { ASIDE, asideChats, MockAside } from "../../../contract/chatAside/mock.ts";
 import { demoCopyMove } from "../../../contract/chatCopyMove/mock.ts";
 import { demoChatManagement } from "../../../contract/chatManagement/mock.ts";
 import { addReports } from "../../../contract/chatReports/mock.ts";
@@ -53,6 +54,8 @@ studioSpec.chats.push(...namedChats(Date.now() / 1000));
 addReceived(studioSpec);
 const laptopSpec = specs.find((d) => d.id === IDS.laptop)!;
 laptopSpec.chats.push({ ...twin, chat: { ...twin.chat, id: TEAM_CHAT, title: "Glaze for the kiln door" } });
+/** The same answers on two desktops, under one chat id: a passage must reach the one it was picked on. */
+for (const s of [studioSpec, laptopSpec]) s.chats.push(...asideChats(Date.now() / 1000));
 /** Studio: everything. Laptop: reads all, drives its own. Attic server: a guest there. Old tower isn't paired. */
 const world = createMockWorld(specs, { latencyMs: 80 });
 for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
@@ -77,6 +80,8 @@ const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true
 addPins(world);
 /** After projects and files: folders, worktrees and the tree are theirs. */
 for (const d of world.desktops.values()) new MockSuggestions(d);
+const aside = new MockAside(world.desktop(IDS.studio));
+new MockAside(world.desktop(IDS.laptop));
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
@@ -86,9 +91,12 @@ let waitsIn: string | null = null;
 let slow = false;
 /** The next look for a suggestion takes this long: time to type on, leave or change the chat. */
 let slowLook = false;
+/** The next explanation takes this long: time to press again, go back or leave the app. */
+let slowAside = false;
 const link: NodeLink = { ...world.link, async request(r) {
   if (slow && r.method === "POST" && /session\/profile$|api\/profiles$/.test(r.path)) { slow = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
   if (slowLook && /api\/(files\/tree|commands)/.test(r.path)) { slowLook = false; await new Promise((ok) => setTimeout(ok, 8_000)); }
+  if (slowAside && r.method === "POST" && /\/chat\/(?:explain|translate)$/.test(r.path)) { slowAside = false; await new Promise((ok) => setTimeout(ok, 15_000)); }
   return world.link.request(r);
 } };
 
@@ -154,6 +162,11 @@ function Tools() {
         {lose("Lose the reply to the next change of a chat's name, place or archive", /sessions\/[^/]+\/(retitle|lifecycle|move|duplicate)$/)}
         {lose("Lose the reply to the next change on a Butler's board", /api\/butler\//)}
         <PickRow kind="switch" label="Studio has its Experimental features on" on={studio.experimental} onPress={act(() => { studio.experimental = !studio.experimental; })} />
+        <PickRow kind="switch" label="Laptop has its Experimental features on" on={world.desktop(IDS.laptop).experimental} onPress={act(() => { const d = world.desktop(IDS.laptop); d.experimental = !d.experimental; })} />
+        {(["explain", "translate"] as const).map((k) => <PickRow key={k} kind="switch" label={`Studio has ${k} on`} on={aside.on[k]} onPress={act(() => { aside.on[k] = !aside.on[k]; })} />)}
+        <PickRow kind="switch" label="The first passage answer's turn says done and failed" on={aside.turns.has(ASIDE.good)} onPress={act(() => { if (!aside.turns.delete(ASIDE.good)) aside.turns.set(ASIDE.good, { outcome: { code: "crashed" } }); })} />
+        <PickRow kind="switch" label="The next explanation takes 15 seconds" on={slowAside} onPress={act(() => { slowAside = !slowAside; })} />
+        {lose("Lose the reply to the next explanation", /\/chat\/(?:explain|translate)$/)}
         <PickRow kind="switch" label="In 15 seconds, answer the Butler's first request at Studio" on={false} onPress={() => { setTimeout(() => studio.answerThere(butler.task(1).session!, "deny"), 15_000); }} />
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
         {lose("Lose the reply to the next pin", /message-pins$/)}

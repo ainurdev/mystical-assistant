@@ -8,6 +8,7 @@
  *
  * Nothing is dropped in silence. An event this app doesn't know gets a plain line.
  */
+import type { Said } from "../chatAside/said.ts";
 import { withActivity } from "../butlerActivity/index.ts";
 import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
 import { answersIn } from "../fileReferences/answered.ts";
@@ -36,7 +37,7 @@ export type Row =
   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
   /** `answer`: said by the agent in a turn that is on record as ended well, by its row and by its events. Left out when nobody knows.
    *  `sound`: the turn's own row says that it ended well, and nothing against it. Neither is ever on a result's words. */
-  | { k: "text"; key: string; turn: string; text: string; answer?: true; sound?: true }
+  | { k: "text"; key: string; turn: string; text: string; answer?: true; sound?: true; /** An answer beyond doubt, and where it is stored: shared/chatAside. The session adds it. */ said?: Said }
   | { k: "note"; key: string; turn: string; tone: NoteTone; text: string }
   /** Plans, checks, reports and the rest: shared/eventRows. */
   | { k: "event"; key: string; turn: string; row: EventRow }
