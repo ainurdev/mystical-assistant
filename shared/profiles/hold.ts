@@ -23,6 +23,8 @@ export interface Holds {
   end(at: { nodeId: string; chatId?: string; outcome: Outcome; modeSeen?: boolean }): void;
   /** Null: this doesn't stand in the way. "wait": nothing to ask yet, until `until` where that is known. "look": read the chat and ask. */
   blocked(nodeId: string, chatId: string): { state: "wait"; until: number | null } | { state: "look" } | null;
+  /** Something may still arrive in a chat of that desktop, or for all of it. */
+  arriving(nodeId: string): boolean;
   /** A person said yes to the agent, login and mode of a read begun at `readAt`. False: that read was too early. */
   agreed(nodeId: string, chatId: string, readAt: number): boolean;
   /** Unpaired. */
@@ -67,6 +69,7 @@ export function createHolds(o: { now?: () => number; kept?: KeptHolds; keep?: (h
       const until = Math.max(...on.map((h) => h.since));
       return until > now() ? { state: "wait", until } : { state: "look" };
     },
+    arriving: (nodeId) => [...all].some(([key, h]) => (key === nodeId || key.startsWith(`${nodeId}/`)) && (h.pending > 0 || Math.min(h.since, now() + MAY_ARRIVE_MS) > now())),
     agreed(nodeId, chatId, readAt) {
       const on = over(nodeId, chatId);
       if (on.some((h) => h.pending || readAt < h.since)) return false;
@@ -80,6 +83,8 @@ export function createHolds(o: { now?: () => number; kept?: KeptHolds; keep?: (h
 }
 
 export const HOLDS_KEY = "mystical.holds.1";
+/** Prompts that start work and whose answer never came (mobile/src/controls `begin`). Chat ids and times only, never their words. */
+export const STARTS_KEY = "mystical.starts.1";
 const isHold = (x: unknown): x is Hold => {
   const h = x as Partial<Hold> | null;
   return typeof h === "object" && h !== null && typeof h.pending === "number" && typeof h.since === "number" && typeof h.look === "boolean" && Array.isArray(h.seen);
@@ -88,14 +93,14 @@ const isHold = (x: unknown): x is Hold => {
  * The holds, stored on this phone, so that closing the app in the middle of a change doesn't open
  * its chats. When what was stored can't be read, every chat of every paired desktop is asked about.
  */
-export function openHolds(o: { storage: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<unknown> }; machines(): Promise<readonly string[]>; now?: () => number }): KeptGuard {
-  const now = o.now ?? Date.now;
+export function openHolds(o: { storage: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<unknown> }; machines(): Promise<readonly string[]>; now?: () => number; key?: string }): KeptGuard {
+  const now = o.now ?? Date.now, name = o.key ?? HOLDS_KEY;
   let is: Holds | null = null, writing: Promise<unknown> = Promise.resolve();
-  const keep = (h: KeptHolds) => { const text = JSON.stringify(h); writing = writing.catch(() => {}).then(() => o.storage.setItem(HOLDS_KEY, text)); writing.catch(() => {}); };
+  const keep = (h: KeptHolds) => { const text = JSON.stringify(h); writing = writing.catch(() => {}).then(() => o.storage.setItem(name, text)); writing.catch(() => {}); };
   const ready = (async () => {
     let kept: KeptHolds;
     try {
-      const got: unknown = JSON.parse(await o.storage.getItem(HOLDS_KEY) ?? "{}");
+      const got: unknown = JSON.parse(await o.storage.getItem(name) ?? "{}");
       if (typeof got !== "object" || got === null || !Object.values(got).every(isHold)) throw new Error("unreadable");
       kept = got as KeptHolds;
     } catch {
@@ -109,6 +114,7 @@ export function openHolds(o: { storage: { getItem(key: string): Promise<string |
     start(at) { if (!is) throw new Error("too early"); is.start(at); },
     end(at) { is?.end(at); },
     blocked: (nodeId, chatId) => (is ? is.blocked(nodeId, chatId) : { state: "wait", until: null }),
+    arriving: (nodeId) => !is || is.arriving(nodeId),
     agreed: (nodeId, chatId, readAt) => !!is?.agreed(nodeId, chatId, readAt),
     forget(nodeId) { if (is) is.forget(nodeId); else void ready.then(() => is?.forget(nodeId)); },
   };

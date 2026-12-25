@@ -13,9 +13,10 @@ import { createEdits, createFilesClient, type FilesClient, type FileTarget } fro
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
+import { createLessons } from "../../../shared/lessons/index.ts";
 import { createNoticesBook, type NoticeProblem } from "../../../shared/notices/index.ts";
 import { createDocs } from "../../../shared/projectDocs/index.ts";
-import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+import { createProfilesClient, openHolds, STARTS_KEY, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { createSettingsBook } from "../../../shared/settings/index.ts";
 import { createTerminalsClient, type TerminalsClient } from "../../../shared/terminals/index.ts";
@@ -50,6 +51,12 @@ import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { createAutos } from "./autos";
 import { AutomationsTab } from "./Autos";
+import { createFlows } from "./flowHub";
+import { FlowsTab, StartNote } from "./Flows";
+import { createLatch } from "./latch";
+import { LessonsTab } from "./Lessons";
+import { JobsSheet, JobsWays, TasksTab } from "./Rivendell";
+import { createRivendell } from "./rivendell";
 import { confirmStart } from "./confirm";
 import { followAccess, whileLetIn } from "./figures";
 import { QueueOf, WithLimit } from "./Limits";
@@ -68,9 +75,9 @@ import { watchStanding } from "./standing";
 
 /** How often the lists are read while the app is in front. */
 const EVERY_MS = 10_000;
-const DOCS_TAB = "docs";
+const DOCS_TAB = "docs", TASKS_TAB = "rivendell";
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => ["session", "files", "terminals", "git", "project", DOCS_TAB, "devServers", "computer", "automations", "usage"].includes(t.key));
+const TABS = DETAIL_TABS.filter((t) => ["session", "files", "terminals", "git", "project", "flows", TASKS_TAB, DOCS_TAB, "lessons", "devServers", "computer", "automations", "usage"].includes(t.key));
 
 /** A report's text, by the docs' own reader. Nothing in it can be pressed. */
 const drawText: RenderText = (text) => <MarkdownText text={text} />;
@@ -95,8 +102,10 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
   const whole = createMystical({ link: pins.link, pairing: node.pairing });
   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
+  /** Flows and offered reviews whose answer never came: their chats stay held over a restart. */
+  const starts = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id), key: STARTS_KEY });
   const reports = createReports({ link }), reviews = new Map<string, ProfilesClient>();
-  const controls = createPhoneControls({ app: base, picker, holds, queueTarget: queueTargetFrom(pins), lists: placed.rows, seen: (id, chat) => desktops.sessions.seen(id, chat), chatThere: (id, chat) => profilesOn(id).chat(chat) });
+  const controls = createPhoneControls({ app: base, picker, holds, starts, queueTarget: queueTargetFrom(pins), lists: placed.rows, seen: (id, chat) => desktops.sessions.seen(id, chat), chatThere: (id, chat) => profilesOn(id).chat(chat) });
   /** Its writes go out under a hold (controls.holding), so it is the only one the pages get. */
   const profilesOn = (id: string): ProfilesClient => {
     let c = reviews.get(id);
@@ -115,7 +124,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   const commandsOn = (id: string): BackgroundClient => {
     let c = commands.get(id);
     if (!c) commands.set(id, c = createBackgroundClient(link, app.desktop(id), {
-      deviceId: async () => (await app.device()).deviceId, folder: pins.mayQueue, held: holds.blocked, store: storage,
+      deviceId: async () => (await app.device()).deviceId, folder: pins.mayQueue, held: controls.unsettled, store: storage,
       own: async (nodeId, chatId) => {
         const s = await sessions.session(nodeId, chatId), now = s.getSnapshot();
         sessions.release(s);
@@ -137,6 +146,12 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   const access = followAccess(desktops, { lost(id) { usage.forget(id); compact.leave(id); limits.shut(id); }, level(id, now) { usage.saw(id, now); if (now !== "admin") compact.leave(id); limits.saw(id, now); } });
   /** What runs by itself there. Its writes go over the guarded link like any other, and what holds a chat's prompts holds a run or a wait that would go on in it. */
   const autos = createAutos({ link, contact: desktops.contact, onLost: () => void desktops.refresh(), mayQueue: pins.mayQueue, mayRun: pins.mayRun, blocked: controls.blocked, starting: controls.starting, locked: access.locked });
+  /** Flows, reviews, goals and work lists. Prompts leave through `controls.begin`, and nothing that a desktop starts for them passes its holds. */
+  const flows = createFlows({ link, over: (l, id) => createMystical({ link: l, pairing: node.pairing }).desktop(id), contact: desktops.contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: (n, c) => controls.trays.of(n, c).get().files.length });
+  /** Where a chat's lessons are, for a press. The lessons themselves are never asked for. */
+  const lessons = createLessons(link), learnLatch = createLatch(desktops.contact);
+  /** A desktop's Rivendell jobs, read only while their sheet is open, and a project's tasks, read only for a press. Both shut as soon as anything here hears that this phone may see less there. */
+  const rivendell = createRivendell({ link, over: (l, id) => createMystical({ link: l, pairing: node.pairing }).desktop(id), contact: desktops.contact, onLost: () => void desktops.refresh() });
   /** Each desktop's bell, as it was last read. In memory, and the only thing here that reads or marks notices. */
   const notices = createNoticesBook(link);
   /** Why this phone may not see that desktop's bell, by what anything here last heard of it. Silence after a refusal doesn't lift it. */
@@ -145,11 +160,17 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   const wordsLost = (id: string): string | null => [
     desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) && "Changes to files that you haven't saved there are lost.",
     autos.desk.drafts(id).length && "Automations you were writing for it are lost.",
+    flows.desk.count(id) && "What you were writing for its flows and lists is lost, and so is what was sent there and not answered yet.",
   ].filter(Boolean).join(" ") || null;
   const levels = new Map<string, Level | null>();
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
       autos.saw(id);
+      flows.saw(id);
+      rivendell.saw(id);
+      // Here every look is a press already, so a desktop that is back needs no other one.
+      learnLatch.saw(id);
+      if (learnLatch.state(id) === "shut") lessons.forget(id); else learnLatch.enter(id);
       const bar = barred(id);
       if (bar) notices.shut(id, bar);
       // Off its list, or lowered: words about its files go. Another machine at its address only hides them (work.ts).
@@ -184,7 +205,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   /** Where a chat compacts by itself. A change of its agent or login from here that isn't settled holds it. */
   const compact = createAutoCompact({ link: whileLetIn(link, access.barred), blocked: controls.blocked });
   /** What a chat does at a usage limit. Its own word of an answer that is on its way outlives the app, so it gets the real storage, and the app's one set of holds. */
-  const limits = createLimits({ link, locked: access.locked, barred: access.barred, folder: pins.mayRun, held: holds.blocked, store: storage });
+  const limits = createLimits({ link, locked: access.locked, barred: access.barred, folder: pins.mayRun, held: controls.unsettled, store: storage });
   const fresh = (id: string | null) => {
     if (id === null) notices.forgetAll(); else notices.forget(id);
     placed.forget(id);
@@ -193,13 +214,14 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     loads.forget(id);
     compact.clear(id);
     if (id === null) usage.forgetAll(); else usage.forget(id);
+    lessons.forget(id);
     copyMove.clear(id);
     reports.forget(id);
     refs.forget(id);
     if (id === null) settings.forgetAll(); else settings.forget(id);
     gitLevels.clear(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); limits.forget(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); flows.forget(x); rivendell.forget(x); learnLatch.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); limits.forget(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -224,6 +246,9 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     useEffect(() => { void keep.load(key).then((v) => setValue(read(v))); }, [key, read]);
     return [value, useCallback((next: T) => { setValue(next); void keep.save(key, next); }, [key])];
   }
+
+  /** That chat's Rivendell tab is what a person looks at, at this very moment: asked again after every wait. */
+  const tasksHere = (machine: string, id: string): boolean => last.chat?.machine === machine && last.chat.id === id && last.detail === TASKS_TAB && !last.sheets.length && AppState.currentState === "active";
 
   return function App() {
     const [prefs, setPrefs] = useKept<SidebarPrefs>("sidebar", toPrefs), [look, setLook] = useKept<LookPrefs>("look", toLook), [effects, setEffects] = useKept<Effects>("effects", toEffects);
@@ -259,7 +284,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     const extras = useMemo<ChatExtras>(() => {
       const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
       return { ...own, events: EVENTS, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
-        hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
+        hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><StartNote controls={controls} nodeId={now.nodeId} chatId={now.chatId} /><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
     }, []);
     /** One exact file that Git or an answer named, for the very chat it was named in. Closing it leads back to where it was named; any other way out forgets it. */
     const [asked, setAsked] = useState<{ chat: string; file: FileTarget; from: "git" | "answer" } | null>(null);
@@ -273,6 +298,8 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
         clearInterval(timer);
         // The provider below has told the chats already: its listener is the older one.
         if (state === "background") notices.rest();
+        if (state === "background") lessons.suspend();
+        if (state === "background") rivendell.tasks.book.suspend();
         if (state === "background") checks.cut();
         if (state === "background") void node.disconnect?.().catch(() => {});
         if (state !== "active") return;
@@ -375,6 +402,10 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 ? <ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
                 : tab === DOCS_TAB
                 ? <DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} />
+                : tab === TASKS_TAB
+                ? <TasksTab on={nav.state.detail === TASKS_TAB && !nav.state.sheets.length} at={at} rivendell={rivendell} controls={controls} here={() => tasksHere(at.ref.machine, at.ref.id)}
+                    onDrafted={() => { if (tasksHere(at.ref.machine, at.ref.id)) nav.back(); }}
+                    onOpenChat={(chatId, nodeId) => { if (nodeId === at.ref.machine && tasksHere(nodeId, at.ref.id) && rivendell.tasks.state(nodeId) === "open") nav.openChat({ machine: nodeId, id: chatId }); }} />
                 : tab === "files"
                 ? <FilesTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).files} edits={edits} asked={asked?.chat === `${at.ref.machine}/${at.ref.id}` ? asked.file : null}
                     onAskedGone={(file) => setAsked((a) => (a?.file === file ? null : a))}
@@ -390,6 +421,10 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 ? <ComputerTab at={at} desktops={desktops} controls={controls} checks={checks} looks={computers} />
                 : tab === "automations"
                 ? <AutomationsTab at={at} autos={autos} pins={pins} onOpenChat={nav.openChat} onBell={() => { if (!last.sheets.length) nav.openSheet({ k: "notifications" }); }} onQuiet={() => settingsAt(at.ref.machine, "notify")} />
+                : tab === "flows"
+                ? <FlowsTab at={at} flows={flows} onOpenChat={nav.openChat} />
+                : tab === "lessons"
+                ? <LessonsTab at={at} book={lessons} latch={learnLatch} level={desktops.level(at.ref.machine)} />
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
@@ -418,6 +453,10 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 onOpenChat={(c) => { if (last.sheets.at(-1)?.k === "notifications" && !barred(c.machine)) nav.openChat(c); }}
                 onSettings={(id) => settingsAt(id, "notify")}
                 onAttention={() => { nav.closeSheets(); if (nav.state.chat) nav.leave(nav.state.chat.machine); setPrefs({ ...prefs, tab: "attention" }); }} />,
+              plugins: (of) => <JobsWays of={of} onOpen={(id) => { rivendell.jobs.enter(id); nav.openSheet({ k: "jobs", id }); }} />,
+              jobs: (m) => <JobsSheet key={m.id} machine={m} rivendell={rivendell}
+                // Looked up after the press: by now the sheet may be closed, or that desktop shut.
+                onOpenChat={(chatId, nodeId) => { const top = last.sheets.at(-1); if (nodeId === m.id && top?.k === "jobs" && top.id === m.id && rivendell.jobs.state(m.id) === "open") nav.openChat({ machine: nodeId, id: chatId }); }} />,
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
               settings: () => <SettingsHub look={look} onLook={wear} effects={<EffectsGroup family={family} effects={effects} onEffects={setEffects} />} machines={data.machines} book={settings} tools={tools?.()} start={there} onStarted={() => setThere(null)}
                 links={{ connection, profiles: (id) => setProfiles({ nodeId: id, on: true }) }}

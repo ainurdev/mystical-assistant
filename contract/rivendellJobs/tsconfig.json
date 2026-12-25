@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["../../shared/rivendellJobs", "."],
+  "exclude": ["*.check.ts"]
+}

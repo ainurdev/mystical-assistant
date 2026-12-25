@@ -1,0 +1,95 @@
+/* node --import ./shared/themes/extless.mjs --test mobile/src/shell/holds.check.ts
+   One chat that several parts can set to work: what holds it for one of them holds it for all, joined as App.tsx joins them. */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { addFlows } from "../../../contract/flows/mock.ts";
+import { addLimits, LIMIT_CHATS, limitChats, stopLimitChats } from "../../../contract/limitRecovery/mock.ts";
+import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, manualClock } from "../../../contract/mock/index.ts";
+import { addProfiles } from "../../../contract/profiles/mock.ts";
+import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
+import type { Contact } from "../../../shared/deviceRuns/index.ts";
+import type { Ask } from "../../../shared/flows/index.ts";
+import { createMystical, withholdReceived } from "../../../shared/node/index.ts";
+import { MAY_ARRIVE_MS, openHolds, STARTS_KEY, type ProfilesClient } from "../../../shared/profiles/index.ts";
+import { pinWorktrees } from "../../../shared/projects/index.ts";
+import { createPhoneControls } from "../controls/phone.ts";
+import { queueTargetFrom } from "../controls/queue.ts";
+import { quietLink, ruleless } from "../data/quiet.ts";
+import { createLimits } from "../limitRecovery/limits.ts";
+import { createFlows } from "./flowHub.ts";
+
+const S = IDS.studio, L = IDS.laptop, NOTES = IDS.shortChat, LIMITED = LIMIT_CHATS.asks, YES = { confirmed: true, free: true, plain: true } as const;
+const START: Ask = { do: "flow", flow: "fix", prompt: "Sort them once more", bold: false, preset: false, replaces: null };
+
+async function setup() {
+  const clock = manualClock(), specs = demoDesktops(), studio = specs.find((d) => d.id === S)!;
+  studio.chats.push(...limitChats(clock.now() / 1000));
+  specs.find((d) => d.id === L)!.chats[0]!.chat.id = NOTES; // one id on both desktops
+  const world = createMockWorld(specs, { clock, latencyMs: 0 });
+  for (const n of ["studio", "laptop"] as const) { const { grant, code } = DEMO_PAIRING[n]; world.desktop(IDS[n]).openCode(grant, code, true); world.pairNow(IDS[n], grant); }
+  world.desktop(L).setLevel("admin");
+  addProjects(world, demoProjects()); addProfiles(world); addFlows(world, undefined, clock);
+  const stops = addLimits(world); stopLimitChats(stops, clock.now() / 1000);
+  const kept = new Map<string, string>(), storage = { getItem: async (k: string) => kept.get(k) ?? null, setItem: async (k: string, v: string) => { kept.set(k, v); }, removeItem: async (k: string) => { kept.delete(k); } };
+  const pins = pinWorktrees(withholdReceived(quietLink(world.link))), link = ruleless(pins.link), app = createMystical({ link, pairing: world.pairing });
+  const machines = async () => [S, L], holds = openHolds({ storage, machines, now: clock.now }), starts = openHolds({ storage, machines, now: clock.now, key: STARTS_KEY });
+  const controls = createPhoneControls({ app, holds, starts, queueTarget: queueTargetFrom(pins), now: clock.now }), contacts = new Map<string, Contact>();
+  for (const id of [S, L]) { const got = await controls.app.desktop(id).connect(); assert.ok(got.ok); contacts.set(id, { desktop: got.value, problem: null, readAt: 1 }); }
+  const flows = createFlows({ link, over: (l, id) => createMystical({ link: l, pairing: world.pairing }).desktop(id), contact: (id) => contacts.get(id)!, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: () => 0 });
+  const limits = createLimits({ link, locked: () => null, barred: () => null, folder: pins.mayRun, held: controls.unsettled, store: storage, now: clock.now });
+  await holds.ready; await starts.ready;
+  /** A flow whose answer is lost on the way back. */
+  const lose = async (chatId: string) => {
+    const got = await flows.on(S).prepare({ chatId }, START); assert.ok(got.ok, got.ok ? "" : got.problem.message);
+    world.lose("reply", (r) => r.path.endsWith("/run"));
+    assert.equal((await flows.desk.send(flows.on(S), got.value, YES)!).phase, "unsure");
+  };
+  const mode = async (id: string, to: string) => {
+    const chats = await controls.app.desktop(id).chats(); assert.ok(chats.ok);
+    const chat = chats.value.sessions.find((c) => c.id === NOTES)!;
+    const was = { model: chat.model ?? null, mode: chat.permission_mode ?? null, effort: chat.effort ?? null, profile: chat.profile_id ?? null };
+    return controls.pick(id, chat, { desktop: "Studio", pick: { permissionMode: to }, was, still: () => true });
+  };
+  /** Every request that sets a mode; a read of one goes by the same route. */
+  const modes = () => world.traffic.filter((r) => /session\/settings$/.test(r.path) && "permission_mode" in (r.body as object)).length;
+  return { clock, world, controls, holds, starts, flows, limits, lose, mode, modes };
+}
+
+test("a lost start keeps the mode it was reviewed with: only Plan can be picked, until a person has looked", async () => {
+  const k = await setup(); await k.lose(NOTES);
+  const no = await k.mode(S, "acceptEdits");
+  assert.equal(no.state, "refused"); assert.match(no.state === "refused" ? no.message : "", /no answer came/); assert.equal(k.modes(), 0);
+  const past = await k.controls.app.desktop(S).controls.choose(NOTES, { permissionMode: "bypassPermissions", confirmed: true });
+  assert.equal(past.ok, false, "nor past the picker"); assert.equal(k.modes(), 0);
+  assert.equal((await k.mode(L, "acceptEdits")).state, "set", "the same id on another desktop is another chat");
+  assert.equal((await k.mode(S, "plan")).state, "set", "that one takes away only");
+  k.clock.step(MAY_ARRIVE_MS + 1);
+  assert.equal((await k.mode(S, "acceptEdits")).state, "refused", "time alone lets nothing go");
+  assert.equal(k.controls.startSeen(S, NOTES), true); assert.equal((await k.mode(S, "acceptEdits")).state, "set");
+});
+
+test("a lost start holds a profile's change on that whole desktop while it can arrive, and on no other", async () => {
+  const k = await setup(); await k.lose(NOTES);
+  let went = 0;
+  const on = (nodeId: string) => k.controls.holding({ nodeId, apply: async () => { went++; return { state: "stale" }; } } as unknown as ProfilesClient);
+  const edit = { change: { do: "edit" } } as Parameters<ProfilesClient["apply"]>[0], sure = { confirmed: true } as Parameters<ProfilesClient["apply"]>[1];
+  assert.equal((await on(S).apply(edit, sure)).state, "refused"); assert.equal(went, 0);
+  await on(L).apply(edit, sure); assert.equal(went, 1);
+  k.clock.step(MAY_ARRIVE_MS + 1); await on(S).apply(edit, sure); assert.equal(went, 2, "nothing can arrive any more, and the chat itself still waits for a look");
+  assert.ok(k.controls.blocked(S, NOTES));
+});
+
+test("a lost start holds an answer to a usage limit that lets its chat go on, and never the one that keeps it stopped", async () => {
+  const k = await setup(), c = k.limits.at(S);
+  assert.equal((await c.review(LIMITED, { do: "wait" })).ok, true);
+  k.starts.start({ nodeId: S, chatId: LIMITED }); k.starts.end({ nodeId: S, chatId: LIMITED, outcome: "unsure" });
+  const wait = await c.review(LIMITED, { do: "wait" }); assert.equal(wait.ok, false); assert.match(wait.ok ? "" : wait.problem.message, /flow or review/);
+  assert.equal((await c.review(LIMITED, { do: "stay" })).ok, true);
+});
+
+test("the app gives every part the same holds", () => {
+  const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(app, /holds\.blocked/, "that one knows nothing of a lost start");
+  assert.equal(app.match(/held: controls\.unsettled/g)!.length, 2, "background commands and usage limits");
+});

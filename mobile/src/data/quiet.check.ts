@@ -10,14 +10,14 @@ import { quietLink, ruleless } from "./quiet.ts";
 test("nothing that answers with keys or sign-in links is ever asked", async () => {
   const asked: string[] = [], link: NodeLink = { request: async (r) => { asked.push(r.path); return { status: 200, body: {} }; }, bytes: async (r) => { asked.push(r.path); return { status: 413, body: null }; } };
   const q = quietLink(link);
-  for (const path of ["/node/api/acp/agents", "/node/api/acp/agents?x=1", "/node/api/acp/agents/", "/node/api/accounts", "/node/api/accounts/2/usage", "/node/api/x/../accounts", "/node/api/acp%2Fagents", "/node/api//accounts", "/node/api/%", "/node/api/state", "/node/api/state?x", "/node/api/rivendell/devices", "/node/api/rivendell//devices?x=1"]) {
+  for (const path of ["/node/api/acp/agents", "/node/api/acp/agents?x=1", "/node/api/acp/agents/", "/node/api/accounts", "/node/api/accounts/2/usage", "/node/api/x/../accounts", "/node/api/acp%2Fagents", "/node/api//accounts", "/node/api/%", "/node/api/state", "/node/api/state?x", "/node/api/rivendell/devices", "/node/api/rivendell//devices?x=1", "/node/api/rivendell", "/node/api/rivendell/?x=1"]) {
     await assert.rejects(q.request({ nodeId: "a", method: "GET", path }), { code: "not_sent" }, path);
     await assert.rejects(q.bytes!({ nodeId: "a", path, maxBytes: 1 }), { code: "not_sent" }, path);
   }
   assert.deepEqual(asked, []);
-  for (const path of ["/node/info", "/node/api/sessions/1?cursor=0", "/node/api/queue?s=accounts", "/node/api/stateful"]) await q.request({ nodeId: "a", method: "GET", path });
+  for (const path of ["/node/info", "/node/api/sessions/1?cursor=0", "/node/api/queue?s=accounts", "/node/api/stateful", "/node/api/rivendell/queue"]) await q.request({ nodeId: "a", method: "GET", path });
   await q.request({ nodeId: "a", method: "GET", path: "/node/api/git-level?project=%2Fshop" });
-  assert.equal(asked.length, 5, "a Git level may be read");
+  assert.equal(asked.length, 6, "a Git level may be read");
   assert.equal(quietLink({ request: link.request }).bytes, undefined, "a link without files stays one");
 });
 
@@ -31,6 +31,14 @@ test("no write to a checkout leaves, but a worktree, a drafted message and askin
   for (const sub of ["git/checked", "files/save"]) { await assert.rejects(go(quietLink(link), sub), { code: "not_sent" }); await go(quietLink(link, true), sub); }
   const made = readFileSync(new URL("../parts.ts", import.meta.url), "utf8");
   assert.doesNotMatch(made.slice(made.indexOf("export const production")), /unreleased/);
+});
+
+test("no yes, no start and no change of a task leaves for Rivendell; its team is held elsewhere", async () => {
+  const asked: string[] = [], q = quietLink({ request: async (r) => { asked.push(r.path); return { status: 200, body: {} }; } }, true);
+  const post = (sub: string) => q.request({ nodeId: "a", method: "POST", path: `/node/api/${sub}`, body: {} });
+  for (const sub of ["rivendell", "rivendell/queue", "rivendell/implement", "rivendell/taskstate", "rivendell/work", "rivendell/again", "rivendell//queue", "rivendell%2Fqueue", "Rivendell/Queue/", "x/../rivendell/queue"]) await assert.rejects(post(sub), { code: "not_sent" }, sub);
+  assert.deepEqual(asked, []);
+  await post("rivendell/team/send"); assert.equal(asked.length, 1);
 });
 
 test("the bell is marked read only by the numbers of a list, whoever asks", async () => {

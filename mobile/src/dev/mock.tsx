@@ -24,10 +24,12 @@ import { addLimits, LIMIT_CHATS, limitChats, stopLimitChats } from "../../../con
 import { addReports } from "../../../contract/chatReports/mock.ts";
 import { addDeviceRuns, RUNS } from "../../../contract/deviceRuns/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
+import { addLessons } from "../../../contract/lessons/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addNotices } from "../../../contract/notices/mock.ts";
+import { addFlows } from "../../../contract/flows/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
 import { demoGitLevels } from "../../../contract/gitLevels/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
@@ -37,10 +39,12 @@ import { LOUD } from "../../../contract/devServers/mock.ts";
 import { addTerminals } from "../../../contract/terminals/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
-import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+import { addProjects, demoProjects, repoOf, treeOf } from "../../../contract/projects/mock.ts";
 import { addReleaseNotes } from "../../../contract/releaseNotes/mock.ts";
 import { addSettings } from "../../../contract/settings/mock.ts";
 import { addUsage } from "../../../contract/usage/mock.ts";
+import { addRivendellJobs, demoRivendellJobs, JOBS } from "../../../contract/rivendellJobs/mock.ts";
+import { addTasks, TASK_BRANCH, TASK_CHATS, withTasks } from "../../../contract/rivendellTasks/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
 import { picker } from "../data/picker";
@@ -49,7 +53,7 @@ import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
 LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
 
-const specs = withDocs(withEndings(withButlerActivity(withEvents(demoDesktops())))), wake = withButlers(specs);
+const specs = withDocs(withEndings(withButlerActivity(withEvents(withTasks(demoDesktops()))))), wake = withButlers(specs);
 /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
 const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
 twin.chat.id = IDS.shortChat;
@@ -79,6 +83,10 @@ const places = demoProjects(), git = demoGit();
 /** Works where Git has changed files. */
 const rounding = places[IDS.studio]!.cwd![RUNS.asked] = git[IDS.studio]!["/shop"]!.trees[0]!.path;
 places[IDS.studio]!.cwd![LIMIT_CHATS.asks] = places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checkout";
+/** The branch of "Bigger baskets" is one of the shop's checkouts, and that chat works in it. */
+const basket = treeOf("/shop", TASK_BRANCH), shop = places[IDS.studio]!.repos!["/shop"]!;
+shop.trees.push(basket); shop.branches.push(basket.branch);
+places[IDS.studio]!.cwd![TASK_CHATS.worktree] = basket.path;
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
 const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world);
 addDocs(world);
@@ -94,8 +102,16 @@ const studioAutos = autos.get(IDS.studio)!;
 addReleaseNotes(world);
 /** After the automations, whose quiet hours it goes on from. A Butler made by another part is one here too, and Git's own mock answers every read of a level by itself. */
 demoGitLevels(world, addSettings(world));
+/** Studio has flows, a review, a goal and work lists under way. */
+const flows = addFlows(world)(IDS.studio);
 /** Last: the automations' and the settings' mocks answer this route too. Its teammate's chat and hosted run are the ones Studio lists already. */
 const bell = addNotices(world, undefined, { team: TEAM_CHAT, hosted: RUNS.done }).get(IDS.studio)!;
+/** After every other mock that has a chat's brief: theirs stands, and only what lessons need is filled in. */
+const lessons = addLessons(world).get(IDS.studio)!;
+/** Studio has one of each; Laptop shows only the jobs that have a chat. */
+const jobs = addRivendellJobs(world, demoRivendellJobs()).get(IDS.studio)!;
+/** What Studio's Rivendell answers about a project's tasks. */
+const tasks = addTasks(world).get(IDS.studio)!, shopBoard = tasks.boards["sample/shop"]!;
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
 /** One is open at Studio already, in a window there. The first of each desktop has the same id. */
@@ -130,7 +146,7 @@ const link: NodeLink = { ...world.link, async request(r) {
 
 /** The sample desktops begin anew with the app, so by default what the phone keeps of their chats does too: drafts,
  *  its own chats and folders. The app itself keeps them (AsyncStorage). The switch does as well, to try a restart. */
-const chats = new Map<string, string>(), ours = (k: string) => k.startsWith("mystical.sessions") || k.startsWith("mystical.pins");
+const chats = new Map<string, string>(), ours = (k: string) => k.startsWith("mystical.sessions") || k.startsWith("mystical.pins") || k.startsWith("mystical.starts");
 const KEEP = "mock-keep-chats";
 let keeps = false;
 const asked = AsyncStorage.getItem(KEEP).then((x) => { keeps = x === "1"; });
@@ -184,6 +200,7 @@ function Tools() {
         <PickRow kind="switch" label="Studio has this phone on its list" on={!!level}
           onPress={act(() => { if (level) studio.removeDevice(); else world.pairNow(IDS.studio, DEMO_PAIRING.studio.grant); })} />
         <PickRow kind="switch" label="Laptop lets this phone do everything" on={world.desktop(IDS.laptop).device?.level === "admin"} onPress={act(() => world.desktop(IDS.laptop).setLevel(world.desktop(IDS.laptop).device?.level === "admin" ? "work" : "admin"))} />
+        <PickRow kind="switch" label="Studio has lessons switched on" on={lessons.on} onPress={act(() => { lessons.on = !lessons.on; })} />
         <PickRow kind="switch" label="Attic server can't say a chat's mode" on={attic.lacks.has("session")} onPress={flip(attic.lacks, "session")} />
         <PickRow kind="switch" label="Studio is too old for release notes" on={studio.lacks.has("changelog")} onPress={flip(studio.lacks, "changelog")} />
         {lose("Lose the reply to the next new chat", /api\/sessions$/)}
@@ -242,10 +259,17 @@ function Tools() {
         {lose("Lose the reply to the next change of an automation or a wait", /automations\/(save|toggle|delete|run|try|test|script)$|sessions\/[^/]+\/wait$/)}
         <PickRow kind="switch" label="In 15 seconds, someone changes 'Morning look' at Studio" on={false} onPress={() => { setTimeout(() => studioAutos.change("a00000000001", { prompt: "Changed at the desktop." }), 15_000); }} />
         <PickRow kind="switch" label="The reading list waits for the basket rules" on={studioAutos.waits.some((w) => w.chat === IDS.shortChat && w.on)} onPress={act(() => studioAutos.waitOn(IDS.shortChat, IDS.longChat, "Split the basket rules", "merge the list"))} />
+        {lose("Lose the reply to the next change of a flow, review, goal or list", /api\/(flows|flow\/|council\/|tickets\/|worklist\/|spinoffs\/)|\/goal(\/act)?$/)}
+        <PickRow kind="switch" label="Studio's flows go off as the next one starts" on={flows.offMidStart} onPress={act(() => { flows.offMidStart = !flows.offMidStart; })} />
+        <PickRow kind="switch" label="Studio's flows are on" on={flows.settings.on} onPress={act(() => { flows.settings.on = !flows.settings.on; })} />
+        <PickRow kind="switch" label="In 15 seconds, the basket rules' flow is another one" on={false} onPress={() => { setTimeout(() => flows.replaceFlow(IDS.longChat), 15_000); }} />
         {lose("Lose the reply to the next notices marked read", /api\/notices$/)}
         <PickRow kind="switch" label="Someone reads Studio's bell" on={false} onPress={act(() => bell.mark(null))} />
         <PickRow kind="switch" label="In 10 seconds, someone reads Studio's bell" on={false} onPress={() => { setTimeout(() => bell.mark(null), 10_000); }} />
         <PickRow kind="switch" label="In 10 seconds, a new notice comes at Studio" on={false} onPress={() => { setTimeout(() => bell.add("done", IDS.editorChat), 10_000); }} />
+        <PickRow kind="switch" label="In 15 seconds, the chat of the job 'Show the stock on the product page' is another job's" on={false} onPress={() => { setTimeout(() => jobs.refile(JOBS.sent, { request: "another" }), 15_000); }} />
+        <PickRow kind="switch" label="A Rivendell project links the shop" on={tasks.boards["sample/shop"] === shopBoard} onPress={act(() => { tasks.boards["sample/shop"] = tasks.boards["sample/shop"] === shopBoard ? { projects: [], tasks: [] } : shopBoard; })} />
+        <PickRow kind="switch" label="As the tasks are read next, the shop's link goes away" on={false} onPress={() => tasks.before("rivendell/tasks", () => { tasks.boards["sample/shop"] = { projects: [], tasks: [] }; })} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>
@@ -267,6 +291,12 @@ function Tools() {
       <Txt size={13} color={c.txm} testID="mock-started">{studioAutos.started.length ? studioAutos.started.map((s) => `${s.by}, in ${s.folder}`).join("\n") : "None"}</Txt>
       <Label>Provider accounts Studio asked</Label>
       <Txt size={13} color={c.txm} testID="mock-provider-reads">{`For their limits: ${usage.get(IDS.studio)!.providerReads.length}`}</Txt>
+      <Label>Work that flows, reviews, goals and lists started at Studio</Label>
+      <Txt size={13} color={c.txm} testID="mock-flows">{flows.started.length ? flows.started.map((s) => `${s.by}, ${s.mode ?? "mode not said"}`).join("\n") : "None"}</Txt>
+      <Label>What was asked of Rivendell's jobs at Studio, but reading</Label>
+      <Txt size={13} color={c.txm} testID="mock-jobs">{jobs.asked.length ? jobs.asked.join("\n") : "None"}</Txt>
+      <Label>What Studio asked Rivendell about tasks</Label>
+      <Txt size={13} color={c.txm} testID="mock-tasks">{[...tasks.asked, ...tasks.writes.map((w) => `Not a read: ${w}`)].join("\n") || "Nothing"}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
     </>

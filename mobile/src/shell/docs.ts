@@ -1,6 +1,7 @@
 /** Whether words may be put into a chat's message box, and putting them there: one step, with no wait
  *  between the look and the write, so nothing can come in between (shared/projectDocs, `Draft`).
- *  Anything that isn't known counts as taken. It never sends. */
+ *  Anything that isn't known counts as taken. It never sends.
+ *  Words that a person agreed to a moment ago (shared/rivendellTasks) go the same way, and only while that person is still there. */
 import type { Draft } from "../../../shared/projectDocs/index.ts";
 import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
 import type { Tray } from "../controls/tray.ts";
@@ -22,4 +23,9 @@ export function draftInto(s: Pick<ChatSession, "nodeId" | "chatId" | "getSnapsho
     const { draft } = s.getSnapshot();
     return draft.text === text && draft.key !== had ? "placed" : "failed";
   };
+}
+
+/** `still`: the page they were agreed to on is still in front, and its desktop still lets this phone in. `held`: why this chat takes no message now. */
+export function agreedInto(put: Draft, o: { still(): boolean; held(): string | null }): Draft {
+  return (d) => (!o.still() ? "failed" : o.held() !== null ? "occupied" : put(d));
 }
