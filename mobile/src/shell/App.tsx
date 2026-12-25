@@ -46,6 +46,7 @@ import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
 import { SettingsHub } from "../settings";
 import { createAgentTools } from "../tools";
+import { createProvidersBook } from "../../../shared/providers/index.ts";
 import { EffectsGroup, EffectsLayer, ThemeEffects } from "../themeEffects";
 import { shield } from "./shield";
 import { watchStanding } from "./standing";
@@ -131,7 +132,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const gitLevels = createGitLevels({ link, deviceId: async () => (await app.device()).deviceId });
   /** Servers, skills and rules. It keeps one time for each desktop on the phone: until when a change without an answer may still arrive. */
   const agentTools = createAgentTools({ link, desktop: (id) => app.desktop(id), storage });
-  watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); agentTools.deny(id, problem); });
+  /** Each desktop's accounts, in memory only. They are read once a person agreed, and what they have left isn't here. */
+  const providers = createProvidersBook(link);
+  watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); agentTools.deny(id, problem); providers.deny(id, problem); });
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -147,6 +150,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     if (id === null) settings.forgetAll(); else settings.forget(id);
     gitLevels.clear(id);
     agentTools.clear(id);
+    if (id === null) providers.forgetAll(); else providers.forget(id);
     void manage.clear(id);
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
@@ -277,7 +281,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
               {git && paired(git.nodeId) && <GitLevelPage key={git.nodeId} levels={gitLevels} {...git} desktop={nameAt(git.nodeId)} onClose={() => setGit(null)}
                 onDesktopLevel={(id) => { setGit(null); setGitThere(id); nav.openSheet({ k: "settings" }); }} />}
               {notes.machine && <ReleaseNotesPage link={link} machine={notes.machine} level={desktops.level(notes.machine.id)} open={notes.on} onClose={notes.close} />}
-              <AgentPanels panels={panels} tools={agentTools} nameAt={nameAt} />
+              <AgentPanels panels={panels} tools={agentTools} providers={providers} machines={data.machines} nameAt={nameAt} onProfiles={(id) => setProfiles({ nodeId: id, on: true })} />
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
@@ -330,6 +334,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 links={{ connection, profiles: (id) => setProfiles({ nodeId: id, on: true }), more: [
                   { key: "tools", label: "Agent Tools", sub: "Servers, skills, rules", onOpen: (id) => panels.open({ k: "tools", nodeId: id }) },
                   { key: "plugins", label: "Plugins", sub: "Only on the desktop", onOpen: (id) => panels.open({ k: "plugins", nodeId: id }) },
+                  { key: "providers", label: "Providers and accounts", sub: "Logins, and turning one off", onOpen: (id) => panels.open({ k: "providers", nodeId: id }) },
                 ] }}
                 desktops={<>
                   <PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />

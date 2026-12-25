@@ -5,6 +5,7 @@ import type { NodeLink } from "../../../shared/node/index.ts";
 import { createMystical } from "../../../shared/node/index.ts";
 import { createProfilesClient } from "../../../shared/profiles/index.ts";
 import { createDemoWorld, IDS } from "../../../contract/mock/index.ts";
+import { permit, withdraw } from "../../../shared/providers/guard.ts";
 import { quietLink, ruleless } from "./quiet.ts";
 
 test("nothing that answers with keys or sign-in links is ever asked", async () => {
@@ -19,6 +20,45 @@ test("nothing that answers with keys or sign-in links is ever asked", async () =
   await q.request({ nodeId: "a", method: "GET", path: "/node/api/git-level?project=%2Fshop" });
   assert.equal(asked.length, 5, "a Git level may be read");
   assert.equal(quietLink({ request: link.request }).bytes, undefined, "a link without files stays one");
+});
+
+test("under the logins one permitted change leaves, once, and nothing else, whoever asks and however it is written", async () => {
+  const sent: unknown[] = [], link: NodeLink = { request: async (r) => { sent.push(r.body); return { status: 200, body: { ok: true } }; }, bytes: async () => { sent.push("bytes"); return { status: 413, body: null }; } }, q = quietLink(link), path = "/node/api/accounts";
+  const off = () => ({ action: "disable", slot: 2 }) as Record<string, unknown>;
+  const no = async (method: string, at: string, body: unknown, nodeId = "a") => {
+    if (typeof body === "object" && body) permit("a", body);          // also with a permit it has to be exactly this
+    await assert.rejects(q.request({ nodeId, method: method as "GET", path: at, body }), { code: "not_sent" }, `${method} ${at} ${JSON.stringify(body)}`);
+    if (typeof body === "object" && body) withdraw(body);
+  };
+  for (const at of [path, `${path}?x=1`, `${path}/`]) await no("GET", at, undefined);
+  for (const method of ["GET", "PUT", "PATCH", "DELETE", "post"]) await no(method, path, off());
+  for (const at of [`${path}/`, `${path}?x=1`, `${path}#x`, "/node/api//accounts", "/node/api/%61ccounts", "/node/api/x/../accounts", "/node/api/./accounts", "/node/api/ACCOUNTS", `${path}/2`]) await no("POST", at, off());
+  for (const body of [undefined, null, [], {}, "disable", { action: "disable" }, { slot: 2 }, { action: "disable", slot: 1 }, { action: "disable", slot: 0 }, { action: "disable", slot: -2 }, { action: "disable", slot: "2" }, { action: "disable", slot: 2.5 }, { action: "disable", slot: true }, { ...off(), order: [2, 1] }, { ...off(), auto_switch: false }, { ...off(), [Symbol("x")]: 1 }, Object.defineProperty(off(), "code", { value: "x", enumerable: false }),
+    { action: "Disable", slot: 2 }, { action: "remove", slot: 2 }, { action: "add" }, { action: "login_begin", slot: 2 }, { action: "login_submit", slot: 2 }, { action: "login_cancel", slot: 2 }, { action: "auto_switch", slot: 2, on: true }, { action: "order", slots: [2] }]) await no("POST", path, body);
+  await no("POST", path, off(), "b");                                 // permitted for another desktop
+  await assert.rejects(q.request({ nodeId: "a", method: "POST", path, body: off() }), { code: "not_sent" }, "the right shape, and nobody permitted it");
+  await assert.rejects(q.bytes!({ nodeId: "a", path, maxBytes: 1 }), { code: "not_sent" });
+  assert.deepEqual(sent, [], "none of them reached the connection");
+  const body = off();
+  permit("a", body);
+  await q.request({ nodeId: "a", method: "POST", path, body });
+  await assert.rejects(q.request({ nodeId: "a", method: "POST", path, body }), { code: "not_sent" }, "used up");
+  assert.equal(sent.length, 1);
+  // Nobody but the client that asked a person twice gives a permit.
+  const top = new URL("../../../", import.meta.url), users: string[] = [];
+  for (const dir of ["shared", "mobile/src"]) for (const f of readdirSync(new URL(`${dir}/`, top), { recursive: true, encoding: "utf8" })) if (/\.tsx?$/.test(f) && !/\.check\.ts$/.test(f) && /\bpermit\(|import [^;]*\bpermit\b[^;]*from/.test(readFileSync(new URL(`${dir}/${f}`, top), "utf8"))) users.push(`${dir}/${f}`);
+  assert.deepEqual(users.sort(), ["shared/providers/client.ts", "shared/providers/guard.ts"]);
+});
+
+test("neither answer about the logins brings on more than its list needs", async () => {
+  const MARK = "INVENTED-MARKER", dirty = { sign_in: `https://sign-in.invalid/?code=${MARK}`, saved: `sk-${MARK}`, command: `run ${MARK}`, email: `${MARK}@example.invalid` };
+  let status = 200;
+  const row = { key: "claude:2", agent: "claude", ok: true, signin: false, label: `work@${MARK}.invalid`, status: "signed in", ...dirty };
+  const q = quietLink({ request: async (r) => ({ status, body: r.method === "POST" ? { ok: true, error: MARK, ...dirty } : { reviewers: ["claude:2"], error: MARK, ...dirty, accounts: [row, { ...row, key: "claude:3", ok: false, status: `see ${MARK}` }, MARK] } }) });
+  const ask = async () => { const body = { action: "enable", slot: 2 }; permit("a", body); return [await q.request({ nodeId: "a", method: "POST", path: "/node/api/accounts", body }), await q.request({ nodeId: "a", method: "GET", path: "/node/api/council/settings" })]; };
+  for (status of [200, 400, 401, 403, 500]) assert.doesNotMatch(JSON.stringify(await ask()), /INVENTED-MARKER/, String(status));
+  status = 200;
+  assert.deepEqual((await ask()).map((r) => r.body), [{ ok: true }, { reviewers: ["claude:2"], accounts: [{ key: "claude:2", agent: "claude", label: "", hidden: true, ok: true, status: "signed in" }, { key: "claude:3", agent: "claude", label: "", hidden: true, ok: false, status: "" }, null] }]);
 });
 
 test("no write to a checkout leaves, but a worktree, a drafted message and asking the remote; the proposed ones only where they are pretended", async () => {
