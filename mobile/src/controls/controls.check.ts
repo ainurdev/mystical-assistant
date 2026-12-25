@@ -267,6 +267,31 @@ test("Bypass: only with its warning, and only while what the warning said still 
   assert.equal(await waits(), 0);
 });
 
+test("Bypass is never picked over a card that starts helpers, nor where nobody can say what runs", async () => {
+  const { controls, d, clock, desk, row, send, posts } = await setup(), chat = await row(C);
+  const go = (shown: Risk) => controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { permissionMode: "bypassPermissions" }, shown });
+  const sent = await send("spawn");
+  assert.ok(sent.ok && sent.value.state === "started");
+  const turn = sent.value.jobId;
+  clock.step(5000);
+  const run = await d.run(turn);
+  assert.ok(run.ok && run.value.pending.length === 1);
+  const card = run.value.pending[0]!, risk: Risk = { turn, live: true, cards: [card.request_id], approvals: 1 };
+  const no = await go(risk);
+  assert.ok(no.state === "refused" && /starts helpers/.test(no.message), JSON.stringify(no));
+  for (const scope of [undefined, "chat"] as const) assert.ok(!(await d.answerPermission({ chatId: C, jobId: turn, card }, "allow", scope ? { scope } : {})).ok);
+  assert.equal(changes(posts) + posts("/respond").length, 0);
+  assert.ok((await d.answerPermission({ chatId: C, jobId: turn, card }, "deny")).ok, "a Deny goes");
+  // Below `work` the chat can't be read, so a turn from somewhere else could run in it unseen.
+  desk.setLevel("run");
+  await d.connect();
+  for (const shown of [{ turn: null, live: false, cards: [], approvals: 0 }, { turn, live: false, cards: [], approvals: 0 }]) {
+    const got = await go(shown);
+    assert.ok(got.state === "refused" && /doesn't show whether a turn runs/.test(got.message), JSON.stringify(got));
+  }
+  assert.equal(changes(posts), 0);
+});
+
 test("settings and profiles: warned where the mode isn't known, and read back whatever came of it", async () => {
   const { controls, d, world, row, send, posts } = await setup();
   const chat = await row(C), none: Risk = { turn: null, live: false, cards: [], approvals: 0 };
@@ -289,10 +314,14 @@ test("settings and profiles: warned where the mode isn't known, and read back wh
   assert.equal(posts("session/profile").length, 0);
   const careful = await go({ profile: by("default") });
   assert.ok(careful.state === "set" && careful.kept?.mode === "default" && careful.kept.profile === by("default").id);
-  const open = await go({ profile: by("") }, { shown });
-  assert.ok(open.state === "set" && open.kept?.mode === "auto" && !open.ask, "the fallback, as the desktop's list says it");
+  const before = posts("session/profile").length, open = await go({ profile: by("") }, { shown });
+  assert.ok(open.state === "refused" && /names no mode/.test(open.message), "the fallback is told by no answer, so no yes covers it");
+  assert.equal(posts("session/profile").length, before);
+  const own = { model: null, mode: "default", effort: null, profile: by("default").id } as const;
+  const off = await go({ profile: null }, { shown, was: own });
+  assert.ok(off.state === "set" && off.kept?.mode === "default" && off.kept.profile === null && !off.ask, "without a profile it keeps the mode it had");
   const wrote = posts("session/profile").length;
-  assert.equal((await go({ profile: by("ask") }, { shown, was: { ...WAS, profile: by("").id } })).state, "review", "another agent's");
+  assert.equal((await go({ profile: by("ask") }, { shown, was: { ...WAS, profile: null } })).state, "review", "another agent's");
   assert.equal(posts("session/profile").length, wrote);
   await send("long");
   assert.equal((await go({ profile: by("bypassPermissions") }, { shown })).state, "moved", "a turn began under the warning");
@@ -345,12 +374,12 @@ test("mode: a profile change that is lost or came out otherwise is asked about; 
   const { controls, d, raw, world, clock, desk, row, send } = await setup();
   const chat = await row(C), m = controls.modes.of(S, C), page = await d.chat(C, { tail: 1 }), got = await d.controls.profiles();
   assert.ok(page.ok && got.ok);
-  const shown = { ...NONE, turn: page.value.turns.at(-1)!.id }, plain = got.value.profiles.find((p) => p.mode === "")!, careful = got.value.profiles.find((p) => p.mode === "default")!;
+  const shown = { ...NONE, turn: page.value.turns.at(-1)!.id }, free = got.value.profiles.find((p) => p.mode === "bypassPermissions")!, careful = got.value.profiles.find((p) => p.mode === "default")!;
   desk.fallbackMode = "bypassPermissions";
   // Its reads go through, its one write loses the answer.
   const choose = raw.controls.chooseProfile;
   raw.controls.chooseProfile = (...a) => { world.lose("reply"); return choose(...a); };
-  const lost = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: plain }, shown });
+  const lost = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: free }, shown });
   raw.controls.chooseProfile = choose;
   assert.ok(lost.state === "unsure" && lost.ask);
   assert.deepEqual([m.get().known?.mode, m.get().ask?.state, m.get().until], ["bypassPermissions", "unread", clock.now() + MAY_ARRIVE_MS]);

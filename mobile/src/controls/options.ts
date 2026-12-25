@@ -87,6 +87,8 @@ export async function pickSetting({ client, chat, desktop, pick, reads, was, rea
   const not = (why: string): Picked => ({ state: "refused", message: `Nothing was sent. ${why}`, kept: null, ask: null });
   // Only the warning's own button may confirm, whatever came in.
   if (risky && !shown) return not("This needs a second look first.");
+  // The desktop's own mode would stand in, and nothing this app may read tells which that is.
+  if ("profile" in pick && pick.profile && !pick.profile.mode) return not(`That profile names no mode. ${desktop} then decides, and this phone can't read what, so choose one that names its mode.`);
   const [there, look] = await Promise.all(["profile" in pick ? identity() : null, risky && shown ? sameNow(client, chat.id, shown, reads) : "same" as const]);
   if (there && "profile" in pick) {
     if (there.problem) return not(sayControl(there.problem, desktop));
@@ -111,11 +113,12 @@ export async function pickSetting({ client, chat, desktop, pick, reads, was, rea
       return kept ? { state: "other", kept, ask: why } : { state: "set", kept, ask: why };
     }
     if (!kept) return { state: "set", kept, ask: `The profile was changed, but ${desktop} didn't say which mode that leaves.` };
-    // What was agreed to is the mode on screen, or with none there, whatever it turned out to be.
-    const strange = got.unconfirmedMode || (seen ? kept.mode !== seen : !shown);
+    // What was agreed to is the mode on screen.
+    // Without a profile the desktop keeps what the chat had (profiles.bind).
+    const strange = got.unconfirmedMode || kept.mode !== (seen || was.mode);
     return { state: kept.profile === (pick.profile?.id ?? null) ? "set" : "other", kept, ask: strange ? "The profile didn't leave this chat in the mode you saw." : null };
   }
-  const got = await controls.choose(chat.id, "permissionMode" in pick ? { permissionMode: pick.permissionMode, ...word } : pick);
+  const got = await controls.choose(chat.id, "permissionMode" in pick ? { permissionMode: pick.permissionMode, ...word, ...(shown ? { turn: shown.turn } : {}) } : pick);
   if (!got.ok) return failed(got.problem);
   const v = got.value, kept = (await read()) ?? { model: v.model, mode: v.permissionMode, effort: v.effort, profile: was.profile };
   const has = "model" in pick ? kept.model === pick.model : "effort" in pick ? kept.effort === pick.effort : kept.mode === pick.permissionMode;
@@ -137,9 +140,12 @@ async function sameNow(client: DesktopClient, chatId: string, shown: Risk, reads
     const newest = page.value.turns.at(-1);
     if ((newest?.id ?? null) !== shown.turn || (newest?.status === "running" && !shown.live)) return "moved";
   }
+  // Below `work` only a turn this phone began and that still runs is sure to be the one that runs.
+  if (!reads && (!shown.turn || !shown.live)) return { why: (d) => `This phone's access doesn't show whether a turn runs in this chat now, and what waits in it could be allowed. Change it on ${d}, or while a turn you began here runs.` };
   if (!shown.turn || !shown.live) return "same";
   const run = await client.run(shown.turn, 0);
   if (!run.ok) return { why: (d) => sayControl(run.problem, d) };
+  if (run.value.exited) return "moved";
   const cards = run.value.pending.map((c) => c.request_id).sort();
   return cards.join() === shown.cards.join() ? "same" : "moved";
 }

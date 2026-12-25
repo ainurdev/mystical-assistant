@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { controlRights, type Choices, type Option, type Profile, type Profiles } from "../../../shared/node/index.ts";
-import { listsFor, NO_LISTS } from "../data/quiet.ts";
 import { sayMode, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
 import { needsWord, riskOf, sameRisk, type Kept, type Pick, type Risk } from "./options.ts";
@@ -13,7 +12,7 @@ import type { PhoneControls } from "./phone.ts";
 import { waitingIn, type Queue } from "./queue.ts";
 import { agentChange, goesTo, sayLogin, whoRuns } from "./agent.ts";
 import { FindInChat } from "./Find";
-import { elsewhere, plural, sayControl } from "./words.ts";
+import { elsewhere, plural, askingModels, noLists, sayControl } from "./words.ts";
 
 /** Which chat to open AgentPage for, and what was chosen, if anything was: `to` null is no profile. Nothing was changed yet. */
 export type ReviewAgent = (at: { nodeId: string; chatId: string; to?: string | null }) => void;
@@ -33,6 +32,8 @@ export function modelName(id: string | null | undefined, list?: readonly Option[
 const from = (p: Pick): Step => ("profile" in p ? "profile" : "mode");
 interface Lists { of: string; choices: Choices | null; profiles: Profiles | null; why: string | null }
 
+const AGENT: Record<string, string> = { claude: "Claude", codex: "Codex", kimi: "Kimi" };
+
 export function RunSheet({ controls, queue, now, session, desktop, open, onClose, onShowMessage, onReviewAgent }: {
   controls: PhoneControls; now: Snapshot; session: ChatSession; desktop: string;
   /** This chat's queue, where the phone may see it. */
@@ -51,6 +52,8 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
   useEffect(() => { latest.current = now; });
   const row = useStore(controls.rowOf(nodeId, chatId)), view = useStore(controls.modes.of(nodeId, chatId)), agent = row?.agent, account = row?.account;
   const of = `${nodeId}/${chatId}/${agent ?? ""}/${account ?? ""}`, ready = !!chat;
+  // The list brings every profile's rules along, so it is only asked for where one can be picked.
+  const reviews = !!now.desktop && controlRights(now.desktop.rights.level).profile;
 
   useEffect(() => {
     if (!open || !ready) return;
@@ -62,11 +65,11 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
         if (on && !got?.agent) setLists({ of, choices: null, profiles: null, why: `${desktop} doesn't tell this phone which agent runs this chat, so what it can be set to isn't known here.` });
         return;
       }
-      const [choices, profiles] = await Promise.all([client.controls.choices({ agent, account }), client.controls.profiles()]);
-      if (on) setLists({ of, choices: choices.ok ? choices.value : null, profiles: profiles.ok ? profiles.value : null, why: choices.ok ? null : sayControl(choices.problem, desktop) });
+      const [choices, profiles] = await Promise.all([client.controls.choices({ agent, account }), reviews ? client.controls.profiles() : null]);
+      if (on) setLists({ of, choices: choices.ok ? choices.value : null, profiles: profiles?.ok ? profiles.value : null, why: choices.ok ? null : choices.problem.kind === "unavailable" && choices.problem.why === "app" ? noLists(AGENT[agent] ?? agent, desktop) : sayControl(choices.problem, desktop) });
     })();
     return () => { on = false; };
-  }, [open, ready, of, agent, account, nodeId, controls, client, desktop]);
+  }, [open, ready, of, agent, account, nodeId, controls, client, desktop, reviews]);
 
   const mine = lists?.of === of ? lists : null, choices = mine?.choices ?? null;
   const run = shownRun(now, view, row), { ask } = view;
@@ -91,7 +94,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
 
   const profiles = mine?.profiles?.profiles ?? [];
   const profileName = (id: string | null) => (id ? profiles.find((p) => p.id === id)?.name ?? "One this phone doesn't know" : "None");
-  const agentLabel = (id: string) => mine?.profiles?.providers?.find((a) => a.id === id)?.label ?? (id === "claude" ? "Claude" : id === "codex" ? "Codex" : id);
+  const agentLabel = (id: string) => mine?.profiles?.providers?.find((a) => a.id === id)?.label ?? AGENT[id] ?? id;
   // Only for what the list offers. The desktop is asked again before anything is written.
   const who = ask?.who === undefined ? whoRuns(row, mine?.profiles?.profiles) : ask.who;
   const review = (to?: string | null) => { close(); onReviewAgent?.({ nodeId, chatId, ...(to !== undefined ? { to } : {}) }); };
@@ -138,13 +141,13 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
       {options.map((o, i) => <PickRow key={o.id} first={!i} label={o.label} sub={sub?.(o.id)} on={o.id === current} disabled={locked} onPress={() => { if (o.id !== current) onPick(o.id); }} />)}
     </Group>
   );
-  const none = (what: string) => <Txt size={14} lead={1.45} color={c.txm}>{!listsFor(agent) ? NO_LISTS : `This chat's agent hasn't told ${desktop} which ${what} it has.`}</Txt>;
+  const none = (what: string) => <Txt size={14} lead={1.45} color={c.txm}>{`This chat's agent hasn't told ${desktop} which ${what} it has.`}</Txt>;
   const away = !!chat && elsewhere(chat);
   const mayProfile = !!now.desktop && controlRights(now.desktop.rights.level).profile && !away;
   const target = risk && ("permissionMode" in risk.pick ? { mode: risk.pick.permissionMode, name: modeWords(risk.pick.permissionMode).label, live: risk.is.live }
     : "profile" in risk.pick ? { mode: risk.pick.profile?.mode ?? "", name: risk.pick.profile?.name ?? "no profile", live: false } : null);
   /** A profile without a mode: the desktop's own fallback decides, and it can be any. */
-  const unsaid = `${desktop} decides which mode that is, and it can be one that runs commands without asking you.`;
+  const unsaid = `Names no mode. ${desktop} then decides, and this phone can't read what, so it isn't chosen here. Give the profile a mode first.`, keeps = "The mode, model and effort stay as they are now.";
   const profileMode = (p: Profile) => (p.mode ? sayMode(p.mode, desktop, { agent: p.agent }).label : "Names no mode");
 
   const waiting = waitingIn(queue?.get().list ?? null).length;
@@ -178,7 +181,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
             </Group>
             <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{!mine && ready ? `Reading the choices from ${desktop}…` : mode.text}</Txt>
             {!!mine?.why && <Note tone="warn">{mine.why}</Note>}
-            {!mayProfile && !!is.profile && <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 8, paddingHorizontal: 2 }}>{`Profile: ${profileName(is.profile)}. ${away ? "This chat runs on another machine, so it can't be switched here." : "This phone's access doesn't include switching it."}`}</Txt>}
+            {!mayProfile && !!is.profile && <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 8, paddingHorizontal: 2 }}>{`It runs on a profile. ${away ? "This chat runs on another machine, so it can't be switched here." : "This phone's access doesn't include switching it."}`}</Txt>}
             {!!now.desktop && controlRights(now.desktop.rights.level).search && (
               <><Label>In this chat</Label><Group><LinkRow first value="Find what was said" onPress={() => setStep("find")} /></Group></>
             )}
@@ -188,28 +191,28 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
         {step === "mode" && <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{queued}</Txt>}
         {step === "model" && choices && (choices.models.length ? list("Model", choices.models, is.model, (model) => void pick({ model })) : none("models"))}
         {step === "effort" && choices && (choices.efforts.length ? list("Effort", [{ id: "", label: "The agent's own" }, ...choices.efforts], is.effort ?? "", (id) => void pick({ effort: id || null })) : none("efforts"))}
-        {(step === "model" || step === "effort") && <Txt size={13} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{step === "model" ? "A running turn changes over a moment later." : "Used from your next message on."}</Txt>}
+        {(step === "model" || step === "effort") && <Txt size={13} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{step === "model" ? `A running turn changes over a moment later. ${askingModels(desktop)}` : "Used from your next message on."}</Txt>}
         {step === "profile" && (
           <>
             <Group radio label="Profile">
               {[null, ...profiles].map((p, i) => {
                 const change = agentChange(who, p), then = goesTo(p), moves = change === "other" || change === "login", none = !p && change === "other", on = p ? p.id === is.profile : !is.profile, login = !!who && (p?.agent ?? "claude") === who.agent;
-                const sub = on ? (p ? profileMode(p) : unsaid)
+                const sub = on ? (p ? profileMode(p) : keeps)
                   : change === "unknown" ? "It isn't certain which agent runs this chat now, so this can't be chosen."
                     : none ? "Without a profile Claude runs it. To move this chat there, choose a profile of Claude."
                     : change === "other" ? `${login ? "Another login" : "Another agent"}: ${onReviewAgent ? "opens Change agent, which first shows what moves along." : "this app can't move a chat there. Start a new chat to use it."}`
                       : change === "login" && who && then ? `Another Claude login: ${sayLogin(then)} instead of ${sayLogin(who)}. ${onReviewAgent ? "Opens Change agent, which first shows what that means." : "This app can't do that here."}`
-                      : p ? [profileMode(p), p.model && modelName(p.model, choices?.models), p.effort].filter(Boolean).join(", ") : unsaid;
-                return <PickRow key={p?.id ?? ""} first={!i} label={p?.name ?? "None"} sub={sub} on={on} disabled={locked || (!on && (change === "unknown" || none || (moves && !onReviewAgent)))}
+                      : p && !p.mode ? unsaid : p ? [profileMode(p), p.model && modelName(p.model, choices?.models), p.effort].filter(Boolean).join(", ") : keeps;
+                return <PickRow key={p?.id ?? ""} first={!i} label={p?.name ?? "None"} sub={sub} on={on} disabled={locked || (!on && (change === "unknown" || none || (!!p && !p.mode && !moves) || (moves && !onReviewAgent)))}
                   onPress={() => { if (on) return; if (moves) review(p?.id ?? null); else choose({ profile: p }); }} />;
               })}
             </Group>
-            <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>Used from the next turn on. The model, mode and effort set by hand in this chat are replaced. {queued}</Txt>
+            <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>Used from the next turn on. Another profile replaces the model, mode and effort set by hand in this chat. {queued}</Txt>
           </>
         )}
         {step === "sure" && risk && target && (
           <View testID="mode-warning" style={{ gap: 10 }}>
-            <Note tone="warn">{target.mode ? `${target.name}: ${sayMode(target.mode, desktop, { agent: "profile" in risk.pick ? risk.pick.profile?.agent : runs }).text}` : `${"profile" in risk.pick && risk.pick.profile ? `The profile "${target.name}" names no mode.` : "Without a profile the mode isn't known beforehand."} ${unsaid}`}</Note>
+            <Note tone="warn">{target.mode ? `${target.name}: ${sayMode(target.mode, desktop, { agent: "profile" in risk.pick ? risk.pick.profile?.agent : runs }).text}` : `Without a profile this chat keeps the mode it has now: ${mode.label}. ${mode.text}`}</Note>
             {target.live && (risk.is.approvals > 0 ? (
               <Txt lead={1.45} color={c.txb}>{`${plural(risk.is.approvals, "approval")} ${risk.is.approvals === 1 ? "is" : "are"} waiting in this chat now. Once the agent takes the switch, ${risk.is.approvals === 1 ? "it" : "they"} can be allowed without another question.`}</Txt>
             ) : <Txt lead={1.45} color={c.txb}>A turn is running now. It can go on without asking.</Txt>)}

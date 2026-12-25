@@ -7,6 +7,11 @@ export const noPaths = (s: string): string => s.replace(/(?:[A-Za-z]:)?(?:[\\/][
 /** The name at the end of a path. */
 export const baseName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? "file";
 
+/** Beside every list of models. Setting one makes the desktop look it up, and its own list can be old. */
+export const askingModels = (desktop: string): string => `When you choose a model, ${desktop} may ask Anthropic which ones there are now.`;
+/** What another agent can be set to comes only together with keys and command lines, so it isn't read. */
+export const noLists = (agent: string, desktop: string): string => `This app doesn't read what ${agent} can be set to, because ${desktop} tells that only together with parts of saved keys. Open this chat on ${desktop} to change its mode, model or effort. Nothing is changed from here.`;
+
 export function sayControl(p: ControlProblem, desktop: string): string {
   if (p.kind === "unavailable") {
     return p.why === "desktop" ? `${desktop} doesn't have this. A newer Mystical there may.`

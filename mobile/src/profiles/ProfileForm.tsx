@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import type { Choices, Option } from "../../../shared/node/index.ts";
 import { agentName, badName, loginName, modeView, sayProfileProblem, type AgentProfile, type Change, type Fields, type ProfileList, type ProfilesClient } from "../../../shared/profiles/index.ts";
-import { listsFor, NO_LISTS } from "../data/quiet.ts";
+import { askingModels } from "../controls/words.ts";
 import { Button, Group, Label, PickRow } from "../sidebar";
 import { Field, LinkRow, Note } from "./parts";
 
@@ -21,7 +21,7 @@ export function ProfileForm({ client, desktop, list, was, busy, onReview }: {
   const { account } = rest;
   useEffect(() => {
     let on = true;
-    void client.choices(agent, account).then((r) => { if (on) setGot({ agent, choices: r.ok ? r.value : null, why: r.ok ? null : sayProfileProblem(r.problem, desktop) }); });
+    void client.choices(agent, account).then((r) => { if (on) setGot({ agent, choices: r.ok ? r.value : null, why: r.ok ? null : r.problem.kind === "unavailable" && r.problem.why === "app" ? `This app doesn't read what this agent can be set to, because ${desktop} tells that only together with parts of saved keys. ${was ? "Its mode, model and effort are changed there." : `Make its profile on ${desktop}.`}` : sayProfileProblem(r.problem, desktop) }); });
     return () => { on = false; };
   }, [client, agent, account, desktop]);
 
@@ -34,7 +34,6 @@ export function ProfileForm({ client, desktop, list, was, busy, onReview }: {
   // Another agent keeps its chats under the login they ran on, so that one isn't changed afterwards.
   const logins = !was || agent === "claude" ? [...new Set(list.profiles.filter((p) => p.agent === agent && p.account).map((p) => p.account))].sort() : [];
   const view = (id: string) => modeView(agent, id, true, choices?.modes.find((m) => m.id === id)?.label);
-  const own = choices?.defaultMode ? modeView(agent, choices.defaultMode, false, choices.modes.find((m) => m.id === choices.defaultMode)?.label).label : "one it doesn't tell";
 
   const part = (key: Part, label: string, value: string, options: Option[], now: string | null, pick: (id: string) => void, first: boolean, sub?: (id: string) => string | undefined) => (
     <View>
@@ -56,16 +55,16 @@ export function ProfileForm({ client, desktop, list, was, busy, onReview }: {
       )}
       <Label>How it runs</Label>
       <Group>
-        {part("mode", "Permissions", mode === null ? "Choose one" : mode ? view(mode).label : `Not set: ${desktop}'s own, now ${own}`,
-          [...offer(choices?.modes ?? [], mode ?? ""), { id: "", label: "Not set" }], mode, (id) => { setMode(id); setOpen(null); }, true,
-          (id) => (id ? view(id).text : `${desktop} decides, now ${own}. Its owner can change that to one that asks nothing.`))}
+        {part("mode", "Permissions", mode === null ? "Choose one" : mode ? view(mode).label : `Not set: ${desktop} decides, and this phone can't read what`,
+          [...offer(choices?.modes ?? [], mode ?? ""), ...(was && !was.mode ? [{ id: "", label: "Not set" }] : [])], mode, (id) => { setMode(id); setOpen(null); }, true,
+          (id) => (id ? view(id).text : `${desktop} decides. That can be a mode that asks nothing.`))}
         {part("model", "Model", (choices?.models.find((m) => m.id === rest.model)?.label ?? rest.model) || "The agent's own", [{ id: "", label: "The agent's own" }, ...offer(choices?.models ?? [], rest.model)], rest.model, (id) => set("model", id), false)}
         {part("effort", "Effort", rest.effort || "The agent's own", [{ id: "", label: "The agent's own" }, ...offer(choices?.efforts ?? [], rest.effort)], rest.effort, (id) => set("effort", id), false)}
         {logins.length > 0 && part("account", "Login", loginName(agent, account), ["", ...logins].map((id) => ({ id, label: loginName(agent, id) })), account, (id) => set("account", id), false)}
       </Group>
       {!got && <Note>{`Reading what ${who} can be set to…`}</Note>}
       {got?.agent === agent && !!got.why && <Note>{got.why}</Note>}
-      {!!choices && !choices.models.length && <Note>{!listsFor(agent) ? NO_LISTS : `${who} hasn't told ${desktop} which models it has. It does after its test there, in Settings.`}</Note>}
+      {open === "model" && !!choices && <Note>{askingModels(desktop)}</Note>}
       <Note>{`Logins are added on ${desktop}, not here.${was && agent === "claude" ? " Its output style and tool switches stay as they are." : ""}`}</Note>
       <View style={{ paddingTop: 12 }}><Button primary label={busy ? "Reading what this changes…" : mode === null ? "Choose permissions first" : "Look at what this does"} disabled={!ready} onPress={review} /></View>
     </View>

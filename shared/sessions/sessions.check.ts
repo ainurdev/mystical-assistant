@@ -508,7 +508,7 @@ test("a refused send that moved the chat to a profile: the mode is unknown, then
     if (profile) {
       const refused = await at.send({ chatId: got.chatId, project, prompt: "x", key: "draft-other", profile });
       assert.deepEqual([refused.ok, refused.refetchChat], [false, true]);
-    } else assert.ok((await at.controls.choose(got.chatId, { permissionMode: "bypassPermissions", confirmed: true })).ok);
+    } else assert.ok((await at.controls.choose(got.chatId, { permissionMode: "bypassPermissions", confirmed: true, turn: see(s).turn.id })).ok);
     const old = see(s).cards[0]!.key, read = s.recheck();
     assert.deepEqual([see(s).cards, see(s).mode.id], [[], null], "no card and no mode from before");
     await k.clock.pass(500);
