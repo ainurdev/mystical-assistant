@@ -6,6 +6,7 @@ import { AppState, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { createBackgroundClient, type BackgroundClient } from "../../../shared/backgroundControls/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
+import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
 import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
@@ -24,8 +25,9 @@ import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { MarkdownText } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
 import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
+import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
-import { ButlerLine, ButlerShell, DocsTab, FoundMessage, ProjectTab, WithReports, WorktreeNote } from "./Chat";
+import { ButlerLine, ButlerShell, DocsTab, FoundMessage, ProjectTab, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -94,8 +96,11 @@ export function createApp({ node, storage, picker, tools }: Parts) {
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); } }
   });
+  /** A chat's name, archive and star. The files staged beside a draft are only looked at. */
+  const manage = createManagement({ app, link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   const fresh = (id: string | null) => {
     reports.forget(id);
+    void manage.clear(id);
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
@@ -131,6 +136,9 @@ export function createApp({ node, storage, picker, tools }: Parts) {
     // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
     const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
+    // One of these pages at a time: iOS shows one modal.
+    const [managing, setManaging] = useState<{ nodeId: string; chatId: string } | null>(null), [archived, setArchived] = useState(false);
+    useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
     const extras = useMemo<ChatExtras>(() => {
       const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
@@ -175,17 +183,25 @@ export function createApp({ node, storage, picker, tools }: Parts) {
     if (!prefs || !look) return <View style={{ flex: 1, backgroundColor: theme.c.canvas }} />;
     const paired = (id: string) => data.machines.some((m) => m.id === id);
     const newIn = (machine: string, project: string) => { nav.closeSheets(); nav.openSheet({ k: "new", machine, project }); };
+    const steps = {
+      onChanged: () => void desktops.refresh(),
+      // Its draft and files stay, by the chat's id: leaving is all that is done here.
+      onArchived: (c: ManagedChat) => { const at = nav.state.chat; if (at?.machine === c.nodeId && at.id === c.chatId) nav.leave(c.nodeId); },
+      onOpen: (c: ManagedChat) => { setArchived(false); setManaging(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); },
+    };
     const pair = () => nav.openSheet({ k: "pairing" }), connection = (id: string) => nav.openSheet({ k: "machine", id });
     return (
       <SafeAreaProvider>
         <SessionsProvider sessions={sessions}><ButlersProvider butlers={butlers}>
-          <ButlerShell controls={controls} nav={nav} theme={theme} fonts={fonts} data={data} prefs={prefs} onPrefs={setPrefs} details={TABS}
+          <ButlerShell controls={controls} nav={nav} theme={theme} fonts={fonts} data={{ ...data, chats: withStars(data.chats, manage.stars) }} prefs={prefs} onPrefs={setPrefs} details={TABS}
             onSearch={found.onSearch} transcripts={found.transcripts} kept={start}
             placeOf={(m, p) => { const c = places.get(m, p); return c && { name: nameOf(c), main: c.main }; }}
             over={<>
               {agent && paired(agent.nodeId) && <AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => setAgent({ ...agent, on: false })}
                 onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />}
               {profiles && paired(profiles.nodeId) && <ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />}
+              {managing && paired(managing.nodeId) && <ChatSteps key={`${managing.nodeId}/${managing.chatId}`} open manage={manage} {...managing} desktop={nameAt(managing.nodeId)} onClose={() => setManaging(null)} {...steps} />}
+              {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
             refreshing={pulled} onRefresh={() => { setPulled(true); void desktops.refresh().finally(() => setPulled(false)); }}
@@ -207,7 +223,8 @@ export function createApp({ node, storage, picker, tools }: Parts) {
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
-                : <SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />),
+                : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive or reopen" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} /></Group>}
+                    of={<SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
                 return m && p && level ? <WorktreeChoice client={desktops.projects(m.id)} level={level} desktop={m.name} project={p} places={places} /> : null;
@@ -220,6 +237,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
               },
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
               settings: () => <Settings look={look} onLook={setLook} tools={tools?.()}
+                archived={data.machines.some((m) => m.state === "online") && <Group><Go first icon="history" label="Archived chats" onPress={() => setArchived(true)} /></Group>}
                 profiles={data.machines.some((m) => m.state === "online") && (
                   <>
                     <Label>Agent profiles</Label>

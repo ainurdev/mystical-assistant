@@ -3,7 +3,7 @@
 
    Make it once, next to `createDesktops`, from the same link and the same `sessions`:
 
-     const manage = createManagement({ app, link: pins.link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get() });
+     const manage = createManagement({ app, link: pins.link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
 
    `clear` goes with every unpairing and every new pairing (App.tsx `fresh`), before anything new is
    read there: an answer to the old pairing then counts for nothing. */
@@ -30,7 +30,9 @@ export const localOf = (s: Pick<Snapshot, "busy" | "draft" | "cards">, t: Pick<T
   draft: !!s.draft.text || t.files.length > 0,
 });
 
-export function createManagement({ app, link, sessions, storage, files }: {
+export function createManagement({ app, link, sessions, storage, files, blocked }: {
+  /** `controls.blocked`: why a change of agent, login or mode holds this chat, or null (#74). */
+  blocked(nodeId: string, chatId: string): string | null;
   /** The staged files of a chat (controls.trays). Only looked at: this never adds, clears or moves one. */
   files(nodeId: string, chatId: string): Pick<Tray, "busy" | "doubt" | "files">;
   app: Mystical; link: NodeLink; sessions: Pick<Sessions, "session" | "release">; storage: StarStore }): Management {
@@ -43,7 +45,7 @@ export function createManagement({ app, link, sessions, storage, files }: {
         link, desktop: app.desktop(nodeId), deviceId: async () => (await app.device()).deviceId,
         async local(chatId) {
           const s = await sessions.session(nodeId, chatId);
-          try { return localOf(s.getSnapshot(), files(nodeId, chatId)); } finally { sessions.release(s); }
+          try { return { ...localOf(s.getSnapshot(), files(nodeId, chatId)), held: blocked(nodeId, chatId) }; } finally { sessions.release(s); }
         },
       }));
       return m;

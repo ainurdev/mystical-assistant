@@ -14,7 +14,7 @@ function nameOf(t: ThemeData, follow: boolean): string {
   return follow || !t.twin ? name : `${name}, ${t.light ? "day" : "night"}`;
 }
 
-export function Settings({ look, onLook, desktops, profiles, tools }: { look: LookPrefs; onLook: (l: LookPrefs) => void; desktops: ReactNode; profiles?: ReactNode; tools?: ReactNode }) {
+export function Settings({ look, onLook, desktops, archived, profiles, tools }: { look: LookPrefs; onLook: (l: LookPrefs) => void; desktops: ReactNode; archived?: ReactNode; profiles?: ReactNode; tools?: ReactNode }) {
   const { theme } = useLook();
   const inset = useSafeAreaInsets();
   // While it follows the phone, a pair is one choice.
@@ -23,6 +23,7 @@ export function Settings({ look, onLook, desktops, profiles, tools }: { look: Lo
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: inset.bottom + 20 }}>
       {desktops}
+      {!!archived && <><Label>Chats</Label>{archived}</>}
       {profiles}
       <Label>Look</Label>
       <Group>

@@ -30,6 +30,7 @@ export type BlockWhy =
   | "belongs"        // to a Butler, a set of parts, a job or a parent chat: that one looks after it
   | "busy"           // a turn, a card, a wait or a goal
   | "queue" | "dependent" | "automation" | "phone"
+  | "held"           // its agent, login or mode is being changed from this phone, or waits for a yes
   | "unconfirmed";   // it couldn't be read for certain
 export interface Block { why: BlockWhy; message: string }
 export type ManageProblem =
@@ -78,6 +79,8 @@ export interface LocalChat {
   unsure: boolean;
   /** Unsent words or attached files. They stay. */
   draft: boolean;
+  /** Why nothing may go to this chat now: a change of its agent, login or mode isn't settled. */
+  held?: string | null;
 }
 
 export interface ChatManager {
@@ -323,6 +326,7 @@ export function createChatManager({ link, desktop, deviceId, local }: ManagerOpt
     if (!mine) block("phone", "This phone couldn't read what it keeps for this chat.");
     else if (mine.sending) block("phone", "This phone is still reading a file for this chat, or sending something to it.");
     else if (mine.unsure) block("phone", "A message or file from this phone may or may not have arrived in this chat. Settle that first.");
+    if (mine?.held) block("held", `${mine.held} Archived, that would be out of sight.`);
     return { blocks: out, notes };
   }
 

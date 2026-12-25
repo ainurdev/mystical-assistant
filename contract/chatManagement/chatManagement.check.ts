@@ -314,7 +314,7 @@ test("C09 after the background, or an unpairing, an old yes counts for nothing",
 
   const store = new Map<string, string>();
   const storage: KeyValue = { getItem: async (k) => store.get(k) ?? null, setItem: async (k, v) => { store.set(k, v); }, removeItem: async (k) => { store.delete(k); }, getAllKeys: async () => [...store.keys()] };
-  const sessions = createSessions({ app, storage }), manage = createManagement({ app, link: world.link, sessions, storage, files: () => createTrays().of("", "").get() });
+  const sessions = createSessions({ app, storage }), manage = createManagement({ app, link: world.link, sessions, storage, files: () => createTrays().of("", "").get(), blocked: () => null });
   const mine = manage.at(IDS.studio), s = await sessions.session(IDS.studio, CHAT);
   sessions.release(s);
   await manage.stars.set({ nodeId: IDS.studio, chatId: CHAT }, true);
@@ -372,7 +372,7 @@ test("C11 stars are this phone's: by desktop, kept, told when not saved, and gon
 test("C12 unsent words and staged files outlive archive and reopen; a file in doubt holds the chat", async () => {
   const { app, world, there } = demo(), store = new Map<string, string>(), trays = createTrays(), at = [IDS.studio, CHAT] as const;
   const storage: KeyValue = { getItem: async (k) => store.get(k) ?? null, setItem: async (k, v) => { store.set(k, v); }, removeItem: async (k) => { store.delete(k); }, getAllKeys: async () => [...store.keys()] };
-  const sessions = createSessions({ app, storage }), manage = createManagement({ app, link: world.link, sessions, storage, files: (n, c) => trays.of(n, c).get() });
+  const sessions = createSessions({ app, storage }), manage = createManagement({ app, link: world.link, sessions, storage, files: (n, c) => trays.of(n, c).get(), blocked: () => null });
   let s = await sessions.session(...at);
   s.setDraft("Not sent yet");
   const { key } = s.getSnapshot().draft;
@@ -421,4 +421,20 @@ test("C13 nothing else a reply carries is shown or logged", async (t) => {
   there.extra.set(CHAT, { lifecycle: secret });
   assert.equal(chatLine(val(await studio.look(CHAT)).chat, []).includes(secret), false, "a mark nobody knows");
   assert.ok(logs.every((l) => l.mock.callCount() === 0));
+});
+
+test("C14 a chat whose change of agent or login isn't settled isn't archived, and one that begins after the look stops the yes", async () => {
+  const { app, world, posts } = demo(), store = new Map<string, string>();
+  const storage: KeyValue = { getItem: async (k) => store.get(k) ?? null, setItem: async (k, v) => { store.set(k, v); }, removeItem: async (k) => { store.delete(k); }, getAllKeys: async () => [...store.keys()] };
+  let held: string | null = null;
+  const sessions = createSessions({ app, storage }), m = createManagement({ app, link: world.link, sessions, storage, files: () => createTrays().of("", "").get(), blocked: () => held }).at(IDS.studio);
+  const seen = val(await m.review(CHAT, DONE));
+  held = "Its change of login isn't settled.";
+  const got = await m.confirm(seen, YES);
+  assert.deepEqual(whys(got), ["held"]);
+  assert.match(JSON.stringify(got), /isn't settled/);
+  assert.deepEqual(whys(await m.review(CHAT, DONE)), ["held"]);
+  assert.equal(kind(await m.review(CHAT, { do: "rename", title: "Another name" })), "ok", "a name touches none of it");
+  assert.deepEqual(posts(), []);
+  await sessions.suspend();
 });

@@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockReports", "Reports, kept and not", "MockDocs", "Tidy the docs", "Sample shop", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "addCardDetails", "SHOP_TEST_KEY", "look at basket rule", "withEvents", "Records of every kind", "createButlerDemo", "withButlers", "attachButlers", "MockButler", "Harbor release", "the-desktop-itself", "withButlerActivity", "Butler with nothing to tell", "addBackground", "MockBackground", "invented-watch"];
+const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockChatManagement", "Sort the seed packets", "MockReports", "Reports, kept and not", "MockDocs", "Tidy the docs", "Sample shop", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "addCardDetails", "SHOP_TEST_KEY", "look at basket rule", "withEvents", "Records of every kind", "createButlerDemo", "withButlers", "attachButlers", "MockButler", "Harbor release", "the-desktop-itself", "withButlerActivity", "Butler with nothing to tell", "addBackground", "MockBackground", "invented-watch"];
 const REAL = "Pair a desktop to start";
 
 function bundles(platform, ...more) {
