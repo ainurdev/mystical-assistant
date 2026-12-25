@@ -11,7 +11,7 @@ import { AppState, Platform, ScrollView, TextInput, View } from "react-native";
 import { badLine, createTyping, FIELD_MAX, sayBadLine, typed, type Attached, type Key, type TerminalsClient } from "../../../shared/terminals/index.ts";
 import { Button, Tap, Txt, useLook } from "../sidebar";
 import { Buttons, Care, Note } from "./parts";
-import { Protected, type Shield } from "./Protected";
+import { Protected, type Cover } from "./Protected";
 
 type Cap = { cap: string; say: string } & ({ key: Key } | { ctrl: string });
 const CAPS: readonly Cap[] = [
@@ -29,7 +29,7 @@ const MODES: readonly { mode: Mode; name: string; say: string }[] = [
 const PLAIN = { autoCapitalize: "none", autoCorrect: false, autoComplete: "off", textContentType: "none", spellCheck: false, smartInsertDelete: false, importantForAutofill: "no", disableFullscreenUI: true } as const;
 const LOST = "Not connected, so nothing was sent.";
 
-export function Keys({ client, to, live, link, desktop, name, shield }: { client: TerminalsClient; to: Attached; live: boolean; link: number; desktop: string; name: string; shield?: Shield }) {
+export function Keys({ client, to, live, link, desktop, name, cover, onProtected }: { client: TerminalsClient; to: Attached; live: boolean; link: number; desktop: string; name: string; cover: Cover; /** Before the protected line is drawn. */ onProtected: () => void }) {
   const { c, theme, face } = useLook();
   const [mode, setMode] = useState<Mode>("line"), [picking, setPicking] = useState(false), [warned, setWarned] = useState(false);
   const [text, setText] = useState(""), [ctrl, setCtrl] = useState(false), [said, setSaid] = useState<string | null>(null), [on, setOn] = useState(false);
@@ -71,7 +71,7 @@ export function Keys({ client, to, live, link, desktop, name, shield }: { client
     if (why) return setSaid(sayBadLine(why));
     if (sent(text ? to.line(text) : to.key("enter"))) put("");
   };
-  const turn = (m: Mode) => { setPicking(false); if (m === mode) return; setMode(m); setSaid(null); setCtrl(false); keys.clear(); put(""); };
+  const turn = (m: Mode) => { setPicking(false); if (m === mode) return; if (m === "protected") onProtected(); setMode(m); setSaid(null); setCtrl(false); keys.clear(); put(""); };
 
   const cap = { minWidth: 48, minHeight: 48, paddingHorizontal: 10, alignItems: "center", justifyContent: "center", borderRadius: theme.radius.s, borderWidth: 1, borderColor: c.line2, backgroundColor: c.panel } as const;
   const now = MODES.find((m) => m.mode === mode)!, asks = mode === "keys" && !warned;
@@ -90,7 +90,7 @@ export function Keys({ client, to, live, link, desktop, name, shield }: { client
           <Tap key={k.cap} label={k.say} disabled={!live} onPress={() => { setCtrl(false); if (mode === "keys") empty(); sent("key" in k ? to.key(k.key) : to.ctrl(k.ctrl)); }} style={cap}><Txt size={14} w="600" color={live ? c.txb : c.txd}>{k.cap}</Txt></Tap>
         ))}
       </ScrollView>
-      {mode === "protected" ? <Protected client={client} to={to} live={live} link={link} desktop={desktop} shield={shield} /> : asks ? (
+      {mode === "protected" ? <Protected client={client} to={to} live={live} link={link} desktop={desktop} cover={cover} /> : asks ? (
         <Care title="Each key goes at once">
           <Note tone="care">{`${desktop} gets every letter as you type it, before you can look it over. This phone may show or read out the letters, and the keyboard sees them. Don't type a password this way.`}</Note>
           <Buttons>

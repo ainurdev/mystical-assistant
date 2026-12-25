@@ -10,10 +10,13 @@ import { markOf, sayBadLine, sayProblem, sendProtected, whoAsks, type Asking, ty
 import { Button, Txt, useLook } from "../sidebar";
 import { Buttons, Note } from "./parts";
 
-/** Hides the screen from screenshots and the app switcher until the answer is called. The app's own, as in pairing. */
-export type Shield = () => () => void;
+/** Hides the app's window from screenshots and the app switcher until the answer is called, and says
+    when it does. The app's own, as in pairing. TerminalPage holds it, for its own window has to follow. */
+export type Shield = (ready?: (ok: boolean) => void) => () => void;
+/** `wait`: asked for, so nothing can be typed yet. `no`: there is none, or the phone refused. */
+export type Cover = "wait" | "yes" | "no";
 
-export function Protected({ client, to, live, link, desktop, shield }: { client: TerminalsClient; to: Attached; live: boolean; link: number; desktop: string; shield?: Shield }) {
+export function Protected({ client, to, live, link, desktop, cover }: { client: TerminalsClient; to: Attached; live: boolean; link: number; desktop: string; cover: Cover }) {
   const { c, theme, face } = useLook();
   const [text, setText] = useState(""), [seen, setSeen] = useState<Asking | null>(null), [busy, setBusy] = useState(false), [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null), [on, setOn] = useState(false);
   // Another number: the person left the field, or the connection is another one. What was asked before that sends nothing.
@@ -29,7 +32,6 @@ export function Protected({ client, to, live, link, desktop, shield }: { client:
     if (!got.ok) setSaid({ text: sayProblem(got.problem, desktop), bad: true });
   }, [client, to, desktop]);
 
-  useEffect(() => (shield ? shield() : undefined), [shield]);
   useEffect(() => { drop(); if (live) void look(); return drop; }, [live, link, look, drop]);
   useEffect(() => {
     const sub = AppState.addEventListener("change", (s) => { drop(); if (s === "active" && to.get().phase.k === "live") void look(); });
@@ -37,7 +39,7 @@ export function Protected({ client, to, live, link, desktop, shield }: { client:
   }, [drop, look, to]);
 
   const send = async () => {
-    if (busy || !text || !seen) return;
+    if (busy || !text || !seen || cover === "wait") return;
     const mine = ++turn.current, words = text;
     setText(""); setBusy(true); setSaid(null);
     const end = await sendProtected(client, to, words, seen, () => mine === turn.current && AppState.currentState === "active");
@@ -56,8 +58,9 @@ export function Protected({ client, to, live, link, desktop, shield }: { client:
           {seen.atPrompt && <Note tone="care">{`Nothing seems to ask for a password. ${seen.title || "The shell"} would show it on the screen, run it as a command, and may keep it in its history.`}</Note>}
         </>
       )}
+      {cover === "no" && <Note tone="care">This phone doesn't block screenshots here. The line stays dots, but what the terminal prints can be pictured.</Note>}
       {said && <Note say tone={said.bad ? "bad" : "quiet"}>{said.text}</Note>}
-      <TextInput value={text} onChangeText={(s) => { setSaid(null); setText(s); }} secureTextEntry editable={live && !!seen && !busy} submitBehavior="submit" returnKeyType="done"
+      <TextInput value={text} onChangeText={(s) => { setSaid(null); setText(s); }} secureTextEntry editable={live && !!seen && !busy && cover !== "wait"} submitBehavior="submit" returnKeyType="done"
         autoCapitalize="none" autoCorrect={false} spellCheck={false} smartInsertDelete={false} autoComplete="off" textContentType="none" importantForAutofill="no" disableFullscreenUI
         placeholder="Protected line" placeholderTextColor={c.txd} accessibilityLabel="Protected line, not sent until you press Send"
         selectionColor={c.acc} cursorColor={c.acc} keyboardAppearance={theme.light ? "light" : "dark"} onFocus={() => setOn(true)} onBlur={() => setOn(false)}

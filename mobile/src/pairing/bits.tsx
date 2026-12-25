@@ -88,8 +88,10 @@ function useInFront(): boolean {
   return on;
 }
 
-/** Hides the screen from screenshots and the app switcher while `on`, where the app can (index.ts). */
-export type Shield = () => () => void;
+/** Hides the screen from screenshots and the app switcher while `on`, where the app can (index.ts).
+ *  It covers the app's own window. On Android a Modal is a window of its own, covered only when it is
+ *  made after `ready(true)`: see terminals/TerminalPage. `ready(false)`: the phone refused. */
+export type Shield = (ready?: (ok: boolean) => void) => () => void;
 export function useShield(shield: Shield | undefined, on: boolean): void {
   useEffect(() => (shield && on ? shield() : undefined), [shield, on]);
 }

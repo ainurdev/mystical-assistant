@@ -7,7 +7,7 @@ import { createAttached, markOf, sayPhase, type Size, type Terminal, type Termin
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
 import { Grid } from "./Grid";
 import { Keys } from "./Keys";
-import type { Shield } from "./Protected";
+import type { Cover, Shield } from "./Protected";
 import { Buttons, Care, EndIt, Note } from "./parts";
 
 export interface Opened { terminal: Pick<Terminal, "nodeId" | "id" | "cols" | "rows" | "where">; name: string; /** Another window showed it when it was opened here. */ shared: boolean; doubt: string | null }
@@ -26,6 +26,17 @@ export function TerminalPage({ client, streams, desktop, at, name, where, shield
   const [to] = useState(() => createAttached(streams, at.terminal, { fit: !at.shared })), state = useSyncExternalStore(to.subscribe, to.get);
   const [doubt, setDoubt] = useState(at.doubt), [ending, setEnding] = useState(false), [step, setStep] = useState<number>(SIZES.indexOf(BASE_SIZE));
   const { phase } = state, live = phase.k === "live", over = phase.k === "ended", strip = sayPhase(phase, desktop);
+
+  // This page is a window of its own on Android, and takes over the app's cover only when it is made.
+  // So it asks for the cover first, and is made again once it is there (`hardwareAccelerated` does that
+  // and changes nothing else). It stays until the page is left: what was printed is still above.
+  const [guarded, setGuarded] = useState(false), [cover, setCover] = useState<Cover>(shield ? "wait" : "no");
+  useEffect(() => {
+    if (!guarded || !shield) return;
+    let mine = true;
+    const lift = shield((ok) => { if (mine) setCover(ok ? "yes" : "no"); });
+    return () => { mine = false; lift(); };
+  }, [guarded, shield]);
 
   // Attached once its room is known, so a new shell draws its first prompt at the right width.
   const started = useRef(false), held = useRef(at.doubt !== null), later = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -50,13 +61,13 @@ export function TerminalPage({ client, streams, desktop, at, name, where, shield
     return (
       <>
         {live && state.unsure && <Care title="Did that arrive?"><Note say tone="care">The connection dropped right after you typed. It wasn't sent again. Look above before you do.</Note><Buttons><Button label="I looked" onPress={to.seen} /></Buttons></Care>}
-        <Keys client={client} to={to} live={live} link={state.link} desktop={desktop} name={name} shield={shield} />
+        <Keys client={client} to={to} live={live} link={state.link} desktop={desktop} name={name} cover={cover} onProtected={() => setGuarded(true)} />
       </>
     );
   })();
 
   return (
-    <Modal visible animationType={still ? "none" : "slide"} onRequestClose={back} statusBarTranslucent navigationBarTranslucent>
+    <Modal visible hardwareAccelerated={cover === "yes"} animationType={still || cover === "yes" ? "none" : "slide"} onRequestClose={back} statusBarTranslucent navigationBarTranslucent>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>
         <View style={{ flexDirection: "row", alignItems: "center", minHeight: 56, paddingLeft: 4, paddingRight: 4, borderBottomWidth: 1, borderBottomColor: c.line }}>
           <IconButton icon="chevron-left" label="Leave. The terminal goes on" onPress={onClose} />

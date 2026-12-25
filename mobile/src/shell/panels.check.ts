@@ -159,3 +159,11 @@ test("the dev servers' panel: folders of the chats listed, words without the com
   assert.equal(workplace("Studio", run, now, null, { what: "terminals" }).ok, false);
   assert.equal(workplace("Studio", { ...run, problem: { kind: "wrong_machine", message: "" } }, now, null, need).ok, false);
 });
+
+test("the terminal's own window is made again under the cover before a protected line can be typed", () => {
+  // Android copies the cover to a Modal only when it makes one. smoke.mjs asks the phone itself for the flag.
+  const of = (f: string) => readFileSync(new URL(`../terminals/${f}`, import.meta.url), "utf8");
+  assert.match(of("TerminalPage.tsx"), /<Modal visible hardwareAccelerated=\{cover === "yes"\}/);
+  assert.match(of("Keys.tsx"), /if \(m === "protected"\) onProtected\(\); setMode\(m\)/);
+  assert.match(of("Protected.tsx"), /editable=\{live && !!seen && !busy && cover !== "wait"\}/);
+});

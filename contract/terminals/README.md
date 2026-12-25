@@ -23,7 +23,7 @@ detail: (tab, at) => tab === "terminals" && at.machine && at.project
 
 - `folder` is the chat row's `cwd`, as the desktop sent it. Never work it out from a branch or a project. With `null` nothing can be opened in the project; the home folder still can.
 - Pass `link` as it is. The client sends the exact folder itself.
-- `shield` is the one pairing uses (`mobile/src/shell/shield.ts`). It hides the screen from screenshots and the app switcher while a protected line is open. Without it the line works, but unshielded.
+- `shield` is the one pairing uses (`mobile/src/shell/shield.ts`). It hides the page from screenshots and the app switcher from the first protected line until the page is left. Android draws the page in its own window, which takes over that cover only when it is made, so `TerminalPage` makes it again once the cover is there, and nothing can be typed before. Without `shield`, or when the phone refuses, the line works and says that it isn't covered.
 - The tab has to be let through in the shell's list of tabs: `terminals` is there but filtered out.
 - No new dependency. The panel uses #62's sidebar controls and themes, `react-native-svg` and `react-native-safe-area-context`.
 - A release check that looks for leaked mocks can look for `createTerminalsDemo` and `addTerminals`.
