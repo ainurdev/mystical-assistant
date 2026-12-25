@@ -37,7 +37,7 @@ function tap(what) {
   for (let next; (next = see(what, true)).y !== at.y || next.x !== at.x;) at = next;
   adb("shell", "input", "tap", `${at.x}`, `${at.y}`);
 }
-/** Scrolls down until it is there: at large text a sheet is longer than the screen. */
+/** Scrolls down until it is there: a list, or at large text a sheet, is longer than the screen. */
 function reach(what) {
   for (let i = 0; i < 12; i++) {
     const hit = screen().find((e) => what.test(e.says) || what.test(e.id));
@@ -60,6 +60,7 @@ for (const [desktop, chat] of [["Studio", /^Split the basket rules, /], ["Laptop
   tap(new RegExp(`^${desktop}$`));
   tap(/^Workspace: /);
   tap(desktop === "Studio" ? /^Client work, on Studio/ : /^Default, on Laptop/); // whichever it was left in
+  reach(chat); // the sample desktops have more chats than one screen shows
   tap(chat);
   see(/^Back to the sidebar(, |$)/); see(desktop === "Studio" ? /^Message to Studio$/ : /^Read only\. /);
   shot(`chat-${desktop.toLowerCase()}`);
