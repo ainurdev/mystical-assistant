@@ -60,8 +60,10 @@ export interface ListedChat { machine: string; id: string; title: string; plugin
 export interface Source { job: string | null }
 export interface Room {
   gate: Gate;
-  /** By thread, of what was sent only. What isn't in here can't be told from a job's. */
+  /** By thread, of what was sent and what came. What isn't in here can't be told from a job's. */
   sources: ReadonlyMap<string, Source>;
+  /** The thread that a chat of yours in a received share began, by its id. An id that isn't in here isn't worked out yet. */
+  roots: ReadonlyMap<string, string>;
   /** The last list that came, and when. It stays while another is asked for, and when that fails. */
   list: { value: Overview; at: number } | null;
   /** How the last ask for the list stands. Null: it came, or nobody asked. */
@@ -74,7 +76,7 @@ export interface TeamShares {
   subscribe(f: () => void): () => void;
   room(nodeId: string): Room | null;
   /** All paired desktops, each time the shell hears something. One that isn't among them, or removed this phone, is forgotten.
-   *  `chats`: the chats the app lists already. Without them no sent chat's own title is shown. */
+   *  `chats`: the chats the app lists already. Without them neither a sent chat's own title nor a returned one's is shown. */
   sync(machines: readonly { id: string; state: string; via?: string }[], level: (id: string) => Level | "ended" | null, chats?: readonly ListedChat[]): void;
   /** One desktop, for `sync`. The same again changes nothing. */
   allow(nodeId: string, gate: Gate | null): void;
@@ -94,7 +96,7 @@ export interface TeamShares {
 }
 
 const TAIL = 5;
-const NONE: ReadonlyMap<string, Source> = new Map();
+const NONE = { sources: new Map<string, Source>() as ReadonlyMap<string, Source>, roots: new Map<string, string>() as ReadonlyMap<string, string> };
 /** The thread of a chat that wasn't continued from a share, by the desktop's own rule (team._thread_hash). */
 export const threadOf = async (chatId: string): Promise<string> => (await sha256(Uint8Array.from(`team-thread:${chatId}`, (c) => c.charCodeAt(0)))).slice(0, 16);
 /** Why this phone can't ask, or null. */
@@ -118,25 +120,26 @@ export function createTeamShares({ link, now = Date.now }: { link: NodeLink; now
   const put = (id: string, part: Partial<Room>) => {
     const r = rooms.get(id);
     if (!r) return;
-    rooms.set(id, { ...r, ...part, ...(part.list === null ? { sources: NONE } : {}) });
+    rooms.set(id, { ...r, ...part, ...(part.list === null ? NONE : {}) });
     tell();
   };
-  const sentFrom = (id: string) => new Set(rooms.get(id)?.list?.value.sent.flatMap((s) => s.facts.thread ?? []));
-  /** Whose what was sent is, by what is known this moment. */
+  const threadsIn = (id: string) => { const l = rooms.get(id)?.list?.value; return new Set(l ? [...l.sent, ...l.inbox].flatMap((s) => s.facts.thread ?? []) : []); };
+  const ownIn = (id: string) => rooms.get(id)?.list?.value.inbox.flatMap((r) => r.own ?? []) ?? [];
+  /** Whose the chats of the list are, by what is known this moment. */
   function match(id: string): void {
-    const was = rooms.get(id)?.sources, want = sentFrom(id), is = new Map<string, Source>();
+    const r = rooms.get(id), was = r?.sources, want = threadsIn(id), is = new Map<string, Source>(), roots = new Map(ownIn(id).flatMap((c) => { const t = threads.get(c); return t ? [[c, t] as const] : []; }));
     for (const c of listed.get(id) ?? []) {
       const t = threads.get(c.id);
       if (t && want.has(t) && !is.get(t)?.job) is.set(t, { job: c.plugin ? c.title || c.plugin : null });
     }
-    if (was && (was.size !== is.size || [...is].some(([t, s]) => was.get(t)?.job !== s.job))) put(id, { sources: is });
+    if (was && (was.size !== is.size || [...is].some(([t, s]) => was.get(t)?.job !== s.job) || r!.roots.size !== roots.size || [...roots.keys()].some((c) => !r!.roots.has(c)))) put(id, { sources: is, roots });
   }
-  /** The ids that are new are hashed only once something sent is there to name. shortcut: one after the other, a block of SHA-256 for each. */
+  /** The ids that are new are hashed only once something is there to name. shortcut: one after the other, a block of SHA-256 for each. */
   async function place(id: string): Promise<void> {
     match(id);
-    const fresh = sentFrom(id).size ? (listed.get(id) ?? []).filter((c) => !threads.has(c.id)) : [];
+    const fresh = [...ownIn(id), ...(threadsIn(id).size ? (listed.get(id) ?? []).map((c) => c.id) : [])].filter((c) => !threads.has(c));
     if (!fresh.length) return;
-    for (const c of fresh) threads.set(c.id, await threadOf(c.id));
+    for (const c of fresh) threads.set(c, await threadOf(c));
     match(id);                                                                    // by the list and the access of now, not of when it began
   }
 
@@ -204,7 +207,7 @@ export function createTeamShares({ link, now = Date.now }: { link: NodeLink; now
       if (g && g.level === gate.level && g.online === gate.online && g.route === gate.route && !g.ended === !gate.ended) return;
       // A desktop that doesn't answer says nothing about its access: what it said last stands until it speaks.
       const level = gate.level ?? (gate.online || gate.ended ? null : g?.level ?? null), next = { ...gate, level };
-      if (!r || !g!.ended !== !gate.ended || (g!.level !== null && level !== g!.level) || gate.route !== g!.route) { rooms.set(id, { gate: next, sources: NONE, list: null, asked: null, copy: null, review: null }); tell(); }
+      if (!r || !g!.ended !== !gate.ended || (g!.level !== null && level !== g!.level) || gate.route !== g!.route) { rooms.set(id, { gate: next, ...NONE, list: null, asked: null, copy: null, review: null }); tell(); }
       else put(id, { gate: next });
     },
     read: (id) => into(id, "rivendell/team", (r) => r.asked, (_r, s) => ({ asked: s }), (r, got) => {

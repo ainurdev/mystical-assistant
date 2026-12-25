@@ -61,7 +61,15 @@ Each cell is in `answers.json` ("what it did: …", "what reading told the sende
   | A file | its own name | that name |
 
   Rows that would read alike get the end of the share's id. A branch isn't said where the title isn't: `continue_plan` can make one from a title. Not told apart, so without a title: chats that are archived, deleted, hidden, continued from a share, or sent from another desktop.
-- **Not covered:** a received share "sent back" has the title your own chat went under, and the words "You have it as" name your chat by its title there. Both can be a job's.
+- **What came back goes by a safe name too** (`nameGot`): in the list, on its page, over its copy and in "You have it on". The title a teammate's desktop gives it is the one it went under, or made from it, and `adopt` gives that same title to the chat that CONTINUE HERE makes. From the second time on it comes as an "update".
+  - One of yours: the desktop says "back", or its thread is one in "You sent", of another row that came back, or of a listed chat, or the chat it names as yours began the thread.
+  - A job there: the lists' name for it. The title that came is shown only when the desktop's own record names, by id, the chat that began the thread, and that is an ordinary one in its list. The thread alone, which is the sender's word, isn't enough. Else "A chat of yours in" its project.
+  - Its branch isn't said where its title isn't. Its text is read as before.
+- **Not covered, for want of anything that tells:**
+  - what is still coming in has a title and no thread, so one of yours shows its title there until it has arrived;
+  - a received picture shows the title its sender gave it, which can be that of a chat you sent them;
+  - an update whose first chat is gone from the desktop, or isn't what it names, when "You sent" doesn't have the thread either;
+  - the received copy itself is a chat there, called by the first 60 characters of that title (`_materialize`), and it can be archived. The sidebar and the archived list show it, and also the chat that CONTINUE HERE made. That isn't this folder's.
 - **A review is a count.** It proves nothing about the contents, and it doesn't count: helpers' share of the turns, what is left out to fit, turns past 500, pictures over 5 MB, and texts blanked in the earlier chat.
 - **Nothing stored or logged.**
 
@@ -76,7 +84,7 @@ As in `mobile/src/shell/App.tsx`:
   the desktop refused this phone or another machine answered for it: then all goes, and nothing is asked until the desktop itself
   lets this phone in again. Silence doesn't change that.
 - **`shares.sync(machines, gate, chats)`: not wired yet, for #62.** `chats` is `desktops.data().chats`, which the app has already; nothing more is asked.
-  In `App.tsx`: `desktops.subscribe(() => shares.sync(desktops.data().machines, shareGate, desktops.data().chats));`. Until then no sent chat shows its title, jobs and ordinary ones alike.
+  In `App.tsx`: `desktops.subscribe(() => shares.sync(desktops.data().machines, shareGate, desktops.data().chats));`. Until then no sent or returned chat shows its title, jobs and ordinary ones alike.
 - **`shares.allow(id, null)`** with an unpairing or a new pairing.
 - The page is in `over`, a row for each desktop is in Settings, and "What sharing would include" is in a chat's Session tab.
 - The mock has four switches, and its marks are in `check-production.mjs`.
@@ -104,7 +112,7 @@ None of this ran on a device. With the mock, on Studio:
 7. "In 15 seconds, lower Studio to Work" with the chat open: the text goes.
 8. "Studio can't ask Rivendell", "Rivendell isn't set up on Studio" and "Studio doesn't answer", each followed by **Read again**. Take the phone off Studio's list: nothing of it stays.
 9. The chat "Tidy the reading list", Session tab, **What sharing would include**, **Count what would go**. A received chat has no such row.
-10. **You sent**: the waiting one says that its content can still change, the failed one why it failed. Neither has a title. "You are an invented reviewer…" is nowhere: before the wiring its row is "A chat in shop", after it "Show the stock on the product page", and "Tidy the reading list" is back on the one that was opened. "Labels for the shelf" is in no list, so it stays "A chat". The picture is "basket.png".
+10. **You sent**: the waiting one says that its content can still change, the failed one why it failed. Neither has a title. "You are an invented reviewer…" is nowhere: before the wiring its row is "A chat in shop", after it "Show the stock on the product page", and "Tidy the reading list" is back on the one that was opened. "Labels for the shelf" is in no list, so it stays "A chat". The picture is "basket.png". **For you** has two that came back: before the wiring "A chat of yours in shop" with the ends of their ids, after it "Tidy the reading list" and "Show the stock on the product page". Look at the page of each, its copy's title and what TalkBack reads.
 11. TalkBack reads the title first on each page, "Careful" before each warning, and each result when it comes. 200% text, 320 wide, a dark and a light theme.
 12. `npm run check:production`: "MockShares" and "Kiln door, second firing" are in the development build and in no release.
 

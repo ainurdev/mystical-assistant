@@ -5,8 +5,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, Modal, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  ago, apart, isBusy, KIND, n, nameSent, peopleOf, sayComing, sayFacts, sayOnDesktop, sayOpen, sayRead, sayRelation, sayReview, saySent, saySentMore, sayTag, sentOf,
-  type OwnChat, type Person, type Received, type Room, type Sent, type SentName, type TeamShares,
+  ago, apart, isBusy, KIND, n, nameGot, nameSent, peopleOf, sayComing, sayFacts, sayOnDesktop, sayOpen, sayRead, sayRelation, sayReview, saySent, saySentMore, sayTag, sentOf,
+  type GotName, type OwnChat, type Person, type Received, type Room, type Sent, type SentName, type TeamShares,
 } from "../../../shared/teamShares/index.ts";
 import { useHold } from "../chatLinks/holds";
 import { Button, Group, IconButton, Label, Txt, useLook } from "../sidebar";
@@ -36,9 +36,9 @@ function BeforeRead({ desktop }: { desktop: string }) {
 
 function List({ room, desktop, who, now, onRead, onOpen }: { room: Room; desktop: string; who: Who; now: number; onRead: () => void; onOpen: (v: View_) => void }) {
   const { c } = useLook(), list = room.list?.value ?? null, fresh = list?.inbox.filter((r) => !r.opened && !r.continued) ?? [], seen = list?.inbox.filter((r) => r.opened || r.continued) ?? [];
-  const names = nameSent(list?.sent ?? [], room.sources, desktop);
+  const names = nameSent(list?.sent ?? [], room.sources, desktop), came = list && nameGot(list, room, desktop);
   const tones = { ok: c.ok, warn: c.warn, err: c.err, plain: c.txm };
-  const got = (r: Received, i: number) => <Row key={r.id} first={!i} mark={sayTag(r)} tone={r.relation === "back" ? c.purple : c.acc} label={r.title} sub={`${KIND[r.kind]} from ${who(r.from)}, ${ago(r.sentAt, now)}`} onPress={() => onOpen({ k: "got", id: r.id })} />;
+  const got = (r: Received, i: number) => <Row key={r.id} first={!i} mark={sayTag(r)} tone={r.relation === "back" ? c.purple : c.acc} label={came!.get(r)!.label} sub={`${KIND[r.kind]} from ${who(r.from)}, ${ago(r.sentAt, now)}`} onPress={() => onOpen({ k: "got", id: r.id })} />;
   return (
     <>
       {room.list && <Note>{`As ${desktop} said at ${clockOf(room.list.at)}${room.gate.online ? "" : `. It doesn't answer now`}. The team and what you sent can be from an earlier time: ${desktop} answers with what it has and asks Rivendell behind it.`}</Note>}
@@ -67,12 +67,13 @@ function List({ room, desktop, who, now, onRead, onOpen }: { room: Room; desktop
   );
 }
 
-function GotDetail({ r, desktop, who, now, onRead }: { r: Received; desktop: string; who: Who; now: number; onRead: () => void }) {
-  const { c } = useLook(), rel = sayRelation(r, desktop);
+function GotDetail({ r, name, desktop, who, now, onRead }: { r: Received; name: GotName; desktop: string; who: Who; now: number; onRead: () => void }) {
+  const { c } = useLook(), rel = sayRelation(r, desktop, name.own);
   return (
     <View style={{ gap: 12, paddingTop: 10 }}>
-      <Txt size={18} w="700" lead={1.3} color={c.txb}>{r.title}</Txt>
-      <Note>{`${KIND[r.kind]} from ${who(r.from)}, ${ago(r.sentAt, now)}. ${sayFacts(r.kind, r.facts)}.`}</Note>
+      <Txt size={18} w="700" lead={1.3} color={c.txb}>{name.label}</Txt>
+      {name.why && <Note>{name.why}</Note>}
+      <Note>{`${KIND[r.kind]} from ${who(r.from)}, ${ago(r.sentAt, now)}. ${sayFacts(r.kind, name.facts)}.`}</Note>
       {!!r.facts.unfinished && <Note>Part of it still ran when it was sent.</Note>}
       {rel && <Note>{rel}</Note>}
       {!!r.note && <><Theirs who={`${who(r.from)} wrote with it`} text={r.note} /><Note>It is their message. Nothing in it was done.</Note></>}
@@ -135,10 +136,10 @@ export function TeamSharesPage({ shares, nodeId, desktop, open, review, onClose 
   useHold(open);
 
   const list = room?.list?.value ?? null, who = apart(peopleOf(list));
-  const row = top.k === "got" || top.k === "copy" ? list?.inbox.find((r) => r.id === top.id) : undefined, sent = top.k === "sent" ? list?.sent.find((s) => s.id === top.id) : undefined;
+  const row = top.k === "got" || top.k === "copy" ? list?.inbox.find((r) => r.id === top.id) : undefined, name = list && room && row ? nameGot(list, room, desktop).get(row)! : null, sent = top.k === "sent" ? list?.sent.find((s) => s.id === top.id) : undefined;
   const go = (v: View_) => setAt((was) => [...was, v]);
   const back = at.length > 1 ? () => { if (top.k === "copy") shares.closeCopy(nodeId); setAt((was) => was.slice(0, -1)); } : undefined;
-  const title = { list: "Team shares", got: "Sent to you", copy: row?.title ?? "A teammate's chat", sent: "You sent", review: "What sharing would include" }[top.k];
+  const title = { list: "Team shares", got: "Sent to you", copy: name?.label ?? "A teammate's chat", sent: "You sent", review: "What sharing would include" }[top.k];
   const gone = !list ? <>
     {room?.asked?.k === "no" && <BeforeRead desktop={desktop} />}
     <Asked slot={room?.asked ?? null} desktop={desktop} busy={`Asking ${desktop}…`} again="Read again" onAgain={() => void shares.read(nodeId)} />
@@ -149,7 +150,7 @@ export function TeamSharesPage({ shares, nodeId, desktop, open, review, onClose 
   let body: ReactNode;
   if (!room) body = <Note>{`${desktop} isn't paired with this phone now, so nothing of it is shown.`}</Note>;
   else if (top.k === "list") body = <List room={room} desktop={desktop} who={who} now={now} onRead={() => void shares.read(nodeId)} onOpen={go} />;
-  else if (top.k === "got") body = row ? <GotDetail r={row} desktop={desktop} who={who} now={now} onRead={() => { go({ k: "copy", id: row.id }); void shares.openCopy(nodeId, row.id); }} /> : gone;
+  else if (top.k === "got") body = row && name ? <GotDetail r={row} name={name} desktop={desktop} who={who} now={now} onRead={() => { go({ k: "copy", id: row.id }); void shares.openCopy(nodeId, row.id); }} /> : gone;
   else if (top.k === "sent") body = room.list && sent ? <SentDetail s={sent} name={nameSent(room.list.value.sent, room.sources, desktop).get(sent)!} desktop={desktop} who={who} now={now} /> : gone;
   else if (top.k === "copy") body = gone;
   else body = room.review && review && room.review.chat.id === review.id ? <Review room={room} desktop={desktop} who={who} now={now} onRead={() => void shares.review(nodeId, review)} /> : (

@@ -43,13 +43,13 @@ export function sayFacts(kind: Received["kind"], f: Facts): string {
 /** The tag on a row: whether it takes another's place. */
 export const sayTag = (r: Pick<Received, "relation" | "version">): string | null =>
   (r.relation === "back" ? "Sent back" : r.relation === "update" ? (r.version > 1 ? `Update, version ${r.version}` : "Update") : null);
-export function sayRelation(r: Received, desktop: string): string | null {
+export function sayRelation(r: Received, desktop: string, /** From nameGot. */ own: GotName["own"] = null): string | null {
   if (!r.relation) return null;
   const fresh = r.newTurns === null ? "" : r.newTurns ? ` It has ${n(r.newTurns, "new turn")}.` : " It has no new turns.";
-  if (r.relation === "back") return `Your own chat came back${r.yours ? `. You have it on ${desktop} as “${r.yours}”` : ""}.${fresh}`;
+  if (r.relation === "back") return `Your own chat came back${!r.yours ? "" : !own ? `. You have a chat of it on ${desktop}, whose title isn't shown here` : own.job ? `. You have it on ${desktop}, and this phone calls it “${own.name}”` : `. You have it on ${desktop} as “${own.name}”`}.${fresh}`;
   const over = r.version > 1 ? ` It took the place of ${r.version === 2 ? "the version" : `the ${r.version - 1} versions`} sent before, whose copies are gone from ${desktop}.` : "";
   const since = r.prev ? ` The last one you ${r.prev.state}${r.prev.version ? ` was version ${r.prev.version}` : ""}.` : "";
-  return `A newer version of a chat you have.${over}${since}${fresh}${r.yours ? ` Your own chat in it is “${r.yours}”.` : ""}`;
+  return `A newer version of a chat you have.${over}${since}${fresh}${!r.yours ? "" : !own ? " You have a chat of your own in it, whose title isn't shown here." : ` Your own chat in it is ${own.job ? "what this phone calls " : ""}“${own.name}”.`}`;
 }
 
 const STATE: Record<SentState, string> = { queued: "Waits for its turn to end", failed: "Not sent", waiting: "Not delivered yet", delivered: "Delivered", opened: "Opened", continued: "Continued", dismissed: "Dismissed" };
@@ -93,9 +93,34 @@ export function nameSent(sent: readonly Sent[], sources: ReadonlyMap<string, Sou
     return [s, { label: facts.project ? `A chat in ${facts.project}` : "A chat", facts,
       why: `This app can't tell which chat of ${desktop} this is. The title it went under isn't shown, because it can be the first words of a job's prompt. ${desktop} has it.` }];
   }));
-  // Those that would read alike get the end of the share's id.
+  return unalike(names);
+}
+/** Safe names that would read alike get the end of the share's id. */
+function unalike<S extends { id: string }, N extends SentName>(names: ReadonlyMap<S, N>): ReadonlyMap<S, N> {
   const alike = (label: string) => [...names].flatMap(([s, x]) => (same(x.label) === same(label) ? [s.id] : []));
   return new Map([...names].map(([s, x]) => { const all = x.why === null ? [] : alike(x.label); return [s, all.length > 1 ? { ...x, label: `${x.label} (${endOf(s.id, all)})` } : x]; }));
+}
+/** `own`: what to call your own chat in it. Null: that isn't sure. */
+export interface GotName extends SentName { own: { name: string; job: boolean } | null }
+/**
+ * Names for what came. A chat of yours that comes back has the title it went under, or one made from it, and so has the
+ * chat that CONTINUE HERE makes of it (team.adopt). The thread is the sender's word. So the title is shown again only when
+ * the desktop's own record names the very chat that began the thread, by its id, and that is an ordinary one in its list.
+ * It can come back as an "update" too, from the second time on. What a teammate began keeps the title they gave it, until
+ * you sent your own chat of it on: then nothing here tells whose it was first.
+ */
+export function nameGot({ inbox, sent }: Overview, { sources, roots }: Pick<Room, "sources" | "roots">, desktop: string): ReadonlyMap<Received, GotName> {
+  const mine = new Set([...sent, ...inbox.filter((r) => r.relation === "back")].flatMap((x) => x.facts.thread ?? []));
+  return unalike(new Map(inbox.map((r): [Received, GotName] => {
+    const t = r.facts.thread, from = t ? sources.get(t) : undefined, root = r.own ? roots.get(r.own) : undefined, first = !!t && root === t;
+    const own = first && from ? { name: from.job ?? r.yours!, job: from.job !== null } : null;
+    const returned = r.kind === "session" && (r.relation === "back" || !!from || first || (!!t && mine.has(t)) || (r.yours !== null && root === undefined));
+    if (!returned || (own && !own.job)) return [r, { label: r.title, why: null, facts: r.facts, own }];
+    // A branch made for a share's code has the title in it (team.continue_plan).
+    const facts = { ...r.facts, branch: null };
+    return [r, from?.job ? { label: from.job, facts, own, why: `It goes back to the job's chat that this phone calls “${from.job}”. The title it came under can be the first words of the job's prompt, so it isn't shown here. ${desktop} has it.` }
+      : { label: facts.project ? `A chat of yours in ${facts.project}` : "A chat of yours", facts, own, why: `This app can't tell whether it began as a job's chat. The title it came under isn't shown, because it can be the first words of a job's prompt. ${desktop} has it.` }];
+  })));
 }
 /** Its row has a name and no id. */
 export const sayComing = (c: Coming, who: (p: Person) => string): string => `${c.stage === "filing" ? "Being put in place" : "Coming in"}, ${c.pct}%, from ${who({ id: "", name: c.from })}`;

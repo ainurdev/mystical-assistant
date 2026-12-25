@@ -1,18 +1,19 @@
 /* node --import ./shared/themes/extless.mjs --test contract/teamShares/sentNames.check.ts
-   What "You sent" calls a chat. The title it went under can be the first words of a job's prompt, so it is shown only for a
+   What "You sent" calls a chat, and what one of yours is called when it comes back. The title it went under can be the first words of a job's prompt, so it is shown only for a
    chat that is an ordinary one in that very desktop's list, by its thread. Everything here is invented and nobody is reached. */
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { createDesktops } from "../../mobile/src/data/desktops.ts";
 import { accessAt } from "../../mobile/src/shell/latest.ts";
 import { createMystical, type NodeLink } from "../../shared/node/index.ts";
-import { createTeamShares, nameSent, sentOf, threadOf, type ListedChat, type Room } from "../../shared/teamShares/index.ts";
+import { createTeamShares, nameGot, nameSent, sayRelation, sentOf, threadOf, type ListedChat, type Room } from "../../shared/teamShares/index.ts";
 import { themeOf } from "../../shared/themes/index.ts";
 import type { MockChat } from "../mock/desktop.ts";
 import { createDemoWorld, IDS } from "../mock/index.ts";
 import { createAppHarness, twinWorld } from "../navigation/app.ts";
 import { JOBS } from "../rivendellJobs/mock.ts";
 import { createFabric } from "../screenRecovery/fabric.ts";
+import { readOverview } from "../../shared/teamShares/wire.ts";
 import { addShares, JOB_PROMPT, PEOPLE, THREADS } from "./mock.ts";
 
 const S = IDS.studio, L = IDS.laptop, C = IDS.shortChat, NAME = "Invented lighthouse job", OWN = "Tidy the reading list";
@@ -72,6 +73,46 @@ test("two rows of one id keep their own names, and a late match lands only on wh
   assert.equal(shares.room(S)!.sources.size, 0, "what was listed before doesn't come back by itself");
 });
 
+const came = (r: Room, id: string) => { const row = r.list!.value.inbox.find((x) => x.id === id)!, name = nameGot(r.list!.value, r, "Studio").get(row)!; return { label: name.label, relation: sayRelation(row, "Studio", name.own) ?? "", branch: name.facts.branch }; };
+
+test("a chat of yours that came back: a job's name, an ordinary title only by the desktop's own record of that very chat", async () => {
+  const { shares, sync, team } = start(), studio = team.get(S)!, back = studio.shares.get("s-back")!, now = (id = "s-back") => came(shares.room(S)!, id);
+  const read = async (more: object) => { studio.shares.set("s-back", { ...back, title: JOB_PROMPT, yours: { id: C, title: JOB_PROMPT }, ...more }); await shares.read(S); };
+  sync(); await read({});
+  assert.deepEqual(now(), { label: "A chat of yours in shop (id ends in back)", relation: "Your own chat came back. You have a chat of it on Studio, whose title isn't shown here. It has 1 new turn.", branch: null });
+  assert.deepEqual([came(shares.room(S)!, "s-kiln").label, came(shares.room(S)!, "s-kiln").branch], ["Kiln door, second firing", "main"], "a teammate's own keeps its title");
+  sync([at(S, C, OWN)]); await read({ title: OWN, yours: { id: C, title: "Another name by now" } });
+  assert.equal(now().label, OWN); assert.match(now().relation, /as “Another name by now”/); assert.equal(now().branch, "main");
+  // Continued here since: the desktop names that chat, which has the title that came back.
+  sync([at(S, C, OWN), at(S, "e".repeat(32), JOB_PROMPT)]); await read({ yours: { id: "e".repeat(32), title: JOB_PROMPT } });
+  assert.equal(now().label, "A chat of yours in shop (id ends in back)"); assert.ok(!now().relation.includes(JOB_PROMPT));
+  // A job, also when it comes as an update, when it was continued, and when the desktop has no chat of it any more.
+  sync([at(S, C, NAME, "Rivendell jobs"), at(S, "e".repeat(32), JOB_PROMPT)]);
+  for (const more of [{}, { relation: "update", version: 2 }, { relation: "update", yours: { id: "e".repeat(32), title: JOB_PROMPT } }, { yours: undefined }] as const) { await read(more); assert.equal(now().label, NAME); assert.ok(!JSON.stringify(now()).includes(JOB_PROMPT)); assert.equal(now().branch, null); }
+  await read({}); assert.match(now().relation, /You have it on Studio, and this phone calls it “Invented lighthouse job”/);
+  // Not listed any more, and back as an update: that it was sent from here, or that its chat began it, still says whose it is.
+  sync(); await read({ relation: "update" }); assert.match(now().label, /^A chat of yours/);
+  studio.outbox = []; await read({ relation: "update" }); assert.match(now().label, /^A chat of yours/, "by the id of its chat");
+  await read({ relation: "update", yours: { id: "odd id", title: JOB_PROMPT } }); assert.match(now().label, /^A chat of yours/, "an id that can't be read is none");
+});
+
+test("a returned chat goes by its own desktop's list only, and lost access or a new pairing leaves no name", async () => {
+  const { shares, sync, team } = start(), back = { ...team.get(S)!.shares.get("s-back")!, title: JOB_PROMPT, yours: { id: C, title: JOB_PROMPT } };
+  team.get(S)!.shares.set("s-back", back); team.get(L)!.shares.set("s-back", back);
+  sync([at(L, C, OWN), at(S, C, NAME, "Rivendell jobs")]); await shares.read(S);
+  assert.equal(came(shares.room(S)!, "s-back").label, NAME);
+  sync([at(S, C, NAME, "Rivendell jobs")]); await shares.read(L);
+  assert.equal(came(shares.room(L)!, "s-back").label, "A chat of yours in shop");
+  sync([], "work"); await tick(); assert.deepEqual([shares.room(S)!.list, shares.room(S)!.sources.size, shares.room(S)!.roots.size], [null, 0, 0]);
+  shares.allow(S, null); assert.equal(shares.room(S), null);
+  sync(); await shares.read(S); assert.match(came(shares.room(S)!, "s-back").label, /^A chat of yours/);
+});
+
+test("a picture goes by the last part of its file's name, and by its chat's title never", () => {
+  const box = (meta: object) => { const o = readOverview({ inbox: [], roster: [], outbox: [{ id: "p", kind: "picture", title: JOB_PROMPT, to: PEOPLE.sam, meta }] })!; return nameSent(o.sent, new Map(), "Studio").get(o.sent[0]!)!.label; };
+  assert.deepEqual([{ name: "a.png" }, { name: "/home/you/private/a.png" }, { name: "C:\\you\\a.png" }, { name: "you/" }, {}].map(box), ["a.png", "a.png", "a.png", "A picture", "A picture"]);
+});
+
 /** All that is drawn or read out. */
 const said = (x: { nodes(): { props: Record<string, unknown> }[]; texts(): string[] }) => [...x.texts(), ...x.nodes().flatMap((n) => ["accessibilityLabel", "accessibilityHint", "accessibilityValue"].map((k) => n.props[k]))].filter(Boolean).map((s) => (typeof s === "string" ? s : JSON.stringify(s)));
 
@@ -79,7 +120,6 @@ test("in the app as it is wired now: no sent title is drawn or read out, the war
   const world = twinWorld(), chat = (world.desktop(S)["chats"] as Map<string, MockChat>).get(C)!.chat;
   Object.assign(chat, { title: JOB_PROMPT, origin: "rivendell:team", device: null, team: null, job: { kind: "review", title: NAME, request: "r1", instance: "11111111", outcome: "completed" } });
   const studio = addShares(world).get(S)!, x = createAppHarness(world); t.after(() => x.end());
-  studio.shares.delete("s-back");                                                 // a received one that names your own chat: not this list's
   const clean = (when: string) => assert.deepEqual(said(x).filter((s) => s.includes(JOB_PROMPT) || s.includes("Labels for the shelf")), [], when);
   await x.draw(); await x.until(() => x.has("Settings"), "the sidebar"); await x.tap("Settings"); await x.until(() => x.has(/^Team shares on Studio/), "the settings");
   await x.tap(/^Team shares on Studio/); await x.until(() => x.has("Read team shares"), "the page");
@@ -89,11 +129,17 @@ test("in the app as it is wired now: no sent title is drawn or read out, the war
   for (const [row, why] of [[/A chat in shop, Chat to Sam Lee/, /can't tell which chat of Studio this is/], [/A chat \(id ends in 0001\)/, /can't tell which chat/], [/basket\.png/, /This is the file's name/]] as const) {
     await x.tap(row); await x.until(() => said(x).some((s) => why.test(s)), String(why)); clean(String(row)); await x.tap("Back"); await x.until(() => x.sees("You sent") && x.has("Read again"), "the list again");
   }
+  for (const row of [/^Sent back, A chat of yours in shop \(id ends in back\)/, /^Sent back, A chat of yours in shop \(id ends in -job\)/]) {
+    await x.tap(row); await x.until(() => x.has("Read the chat here"), "the returned one"); clean("its page"); assert.ok(said(x).some((s) => /whose title isn't shown here/.test(s))); assert.ok(!said(x).some((s) => /from-you/.test(s)));
+    await x.tap("Read the chat here"); await x.until(() => said(x).some((s) => /And one of mine|Look at the totals again/.test(s)), "its text"); clean("the copy's title");
+    assert.ok(x.nodes().some((n) => n.props["accessibilityRole"] === "header" && /^A chat of yours in shop .*, on Studio$/.test(String(n.props["accessibilityLabel"]))));
+    await x.tap("Back"); await x.until(() => x.has("Read the chat here"), "its page again"); await x.tap("Back"); await x.until(() => x.has("Read again"), "the list again");
+  }
   assert.deepEqual([studio.asked.length, studio.writes.length], [1, 0]);
   await x.tap(/A chat in shop, Chat to Sam Lee/); world.desktop(S).setLevel("work"); await x.refresh(); await x.until(() => !x.sees("A chat in shop"), "its rows gone"); clean("without access");
 });
 
-test("wired with the app's own lists: the page shows a job's name and an ordinary chat's title", async () => {
+test("wired with the app's own lists: the page shows a job's name and an ordinary chat's title", async (t: TestContext) => {
   const world = twinWorld(), chats = world.desktop(S)["chats"] as Map<string, MockChat>;
   const job = structuredClone(chats.get(C)!); Object.assign(job.chat, { id: JOBS.sent, title: JOB_PROMPT, origin: "rivendell:team", device: null, team: null, job: { kind: "review", title: NAME, request: "r1", instance: "11111111", outcome: "completed" } }); chats.set(JOBS.sent, job);
   addShares(world);
@@ -102,6 +148,7 @@ test("wired with the app's own lists: the page shows a job's name and an ordinar
   desktops.subscribe(() => shares.sync(desktops.data().machines, (id) => { const may = accessAt(desktops, id); return may === "unknown" ? null : may; }, desktops.data().chats));
   await desktops.refresh(); await shares.read(S);
   const x = createFabric(false), h = x.React.createElement, off = { remove() {} };
+  t.after(async () => { await x.show(null); await desktops.sessions.suspend(); });
   Object.assign(x.reactNative, { Modal: x.reactNative["View"], StyleSheet: { create: (s: object) => s, flatten: (s: object) => s, hairlineWidth: 1, absoluteFill: {} }, useWindowDimensions: () => ({ width: 320, height: 640, scale: 2, fontScale: 2 }),
     AccessibilityInfo: { sendAccessibilityEvent() {}, isReduceMotionEnabled: async () => true, addEventListener: () => off } });
   const svg = (name: string) => (p: object) => h(name, p);
@@ -111,10 +158,12 @@ test("wired with the app's own lists: the page shows a job's name and an ordinar
   await x.show(h(LookProvider, { theme: themeOf("aqua") }, h(TeamSharesPage, { shares, nodeId: S, desktop: "Studio", open: true, onClose() {} })));
   const row = (label: RegExp) => x.nodes().find((n) => typeof n.props["onPress"] === "function" && label.test(String(n.props["accessibilityLabel"])))!;
   assert.ok(row(new RegExp(`^Opened .*, ${OWN}, Chat to Alex Kim`))); assert.ok(row(new RegExp(`^Delivered .*, ${NAME}, Chat to Sam Lee`)));
-  await x.press(String(row(new RegExp(NAME)).props["accessibilityLabel"]));
+  await x.press(String(row(new RegExp(`^Delivered .*, ${NAME}`)).props["accessibilityLabel"]));
   assert.ok(said(x).some((s) => /what this phone calls the job's chat now/.test(s)));
   assert.ok(!said(x).some((s) => s.includes(JOB_PROMPT)));
+  await x.press("Back"); assert.ok(row(new RegExp(`^Sent back, ${OWN}, Chat from Alex Kim`)));
+  await x.press(String(row(new RegExp(`^Sent back, ${NAME}`)).props["accessibilityLabel"]));
+  assert.ok(said(x).some((s) => s.includes(`You have it on Studio, and this phone calls it “${NAME}”`))); assert.ok(!said(x).some((s) => s.includes(JOB_PROMPT) || s.includes("from-you")));
   world.desktop(S).setLevel("work"); await desktops.refresh(); await x.settle();
   assert.ok(!said(x).some((s) => s.includes(NAME) || s.includes(OWN)), "nothing of it stays");
-  await x.show(null); await desktops.sessions.suspend();
 });

@@ -135,6 +135,8 @@ export class MockShares {
       ] as RunEvent[] })));
     this.put({ id: "s-back", kind: "session", title: own?.chat.title ?? "Your chat", from: PEOPLE.alex, sent: T0 + 3000, chat: hex(2), meta: { project: "/shop", branch: "main", turns: 2, pictures: 0, code: false, thread: own ? THREADS.own : null },
       relation: "back", new_turns: 1, ...(own ? { yours: { id: own.chat.id, title: own.chat.title } } : {}) }, [{ prompt: "Your first question", events: [{ type: "text", text: "The first answer." }] }, { prompt: "And one of mine", events: [{ type: "text", text: "Rounded to the cent." }] }]);
+    this.put({ id: "s-job", kind: "session", title: JOB_PROMPT, from: PEOPLE.sam, sent: T0 + 2400, chat: hex(3), meta: { project: "/shop", repo: "sample/shop", branch: "from-you/you-are-an-invented-reviewer", turns: 4, pictures: 0, code: true, thread: THREADS.job },
+      relation: "back", new_turns: 1, yours: { id: "4".padStart(32, "d"), title: JOB_PROMPT } }, [{ prompt: "Look at the totals again", events: [{ type: "text", text: "They hold." }] }]);
     this.put({ id: "p-curve", kind: "picture", title: "The curve", from: PEOPLE.otherSam, sent: T0 + 1800, file: "curve.png", meta: { name: "curve.png", bytes: 482_113 } });
     this.put({ id: "f-setup", kind: "file", title: "setup.sh", from: PEOPLE.alex, sent: T0 + 1200, file: "setup.sh", note: "Just run it", opened: true, meta: { name: "setup.sh", bytes: 2100 } });
     this.receiving = [{ id: "s-next", title: "Glaze tests", from: "Alex Kim", stage: "download", pct: 40 }];

@@ -19,6 +19,7 @@ export interface Facts {
   thread: string | null;
 }
 export interface Received {
+  /** `title` and `yours` can be the first words of a job's prompt when a chat of yours came back: a screen takes both from words.ts, nameGot. */
   id: string; kind: ShareKind; title: string; note: string; from: Person;
   /** When it was sent, as the desktop wrote it: part of which share this is. */
   sent: string; sentAt: number | null;
@@ -33,8 +34,8 @@ export interface Received {
   /** How many of it this person sent, this one included. */
   version: number; newTurns: number | null;
   prev: { state: "opened" | "continued"; version: number | null } | null;
-  /** The name of your own chat in the same thread. */
-  yours: string | null;
+  /** The title of your own chat in the same thread, and its id at that desktop. */
+  yours: string | null; own: string | null;
 }
 export type SentState = "queued" | "failed" | "waiting" | "delivered" | "opened" | "continued" | "dismissed";
 export interface Sent {
@@ -113,7 +114,8 @@ function facts(x: unknown): Facts {
     project: line(m.repo).split("/").pop() || line(m.project).split("/").pop() || null, branch: line(m.branch) || null,
     turns: count(m.turns), pictures: count(m.pictures), picturesOf: count(m.pictures_total), code: m.code === true,
     unfinished: count(m.unfinished) ?? 0, trimmed: m.trimmed === "outputs" || m.trimmed === "tools" ? m.trimmed : null,
-    name: line(m.name) || null, bytes: count(m.bytes), thread: thread(m.thread),
+    // Never a folder on the way to it.
+    name: line(m.name).split(/[\\/]/).pop()!.trim() || null, bytes: count(m.bytes), thread: thread(m.thread),
   };
 }
 
@@ -127,7 +129,7 @@ function received(x: unknown): Received | null {
     chat: kind === "session" && isChatId(x.session) ? x.session : null, opened: x.opened === true, continued: x.continued === true,
     relation: x.relation === "update" || x.relation === "back" ? x.relation : null, version: Math.max(1, count(x.version) ?? 1), newTurns: count(x.new_turns),
     prev: p && (p.state === "opened" || p.state === "continued") ? { state: p.state, version: count(p.version) } : null,
-    yours: isRow(x.yours) ? line(x.yours.title) || "Session" : null,
+    yours: isRow(x.yours) ? line(x.yours.title) || "Session" : null, own: isRow(x.yours) && isChatId(x.yours.id) ? x.yours.id : null,
   };
 }
 
