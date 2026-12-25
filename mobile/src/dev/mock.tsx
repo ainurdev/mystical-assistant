@@ -11,6 +11,8 @@ import { useState } from "react";
 import { LogBox } from "react-native";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
 import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
+import { COMPACT_CHATS, demoAutoCompact } from "../../../contract/autoCompact/mock.ts";
+import { sameFigures } from "../../../contract/autoCompact/withUsage.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
@@ -75,7 +77,8 @@ for (const [id, d] of world.desktops) git[id] ??= Object.fromEntries(d.spec.proj
 const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true })), named = new MockNamedFiles(world.desktop(IDS.studio));
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
-const usage = addUsage(world);
+const usage = addUsage(world), compacts = demoAutoCompact(world);
+sameFigures(world, usage, compacts);
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
 let waitsIn: string | null = null;
 
@@ -149,6 +152,8 @@ function Tools() {
         {lose("Lose the reply to the next change on a Butler's board", /api\/butler\//)}
         <PickRow kind="switch" label="Studio has its Experimental features on" on={studio.experimental} onPress={act(() => { studio.experimental = !studio.experimental; })} />
         <PickRow kind="switch" label="In 15 seconds, answer the Butler's first request at Studio" on={false} onPress={() => { setTimeout(() => studio.answerThere(butler.task(1).session!, "deny"), 15_000); }} />
+        {lose("Lose the reply to the next compact point", /\/autocompact$/)}
+        <PickRow kind="switch" label="In 15 seconds, set the button drawer to compact at 500,000" on={false} onPress={() => { setTimeout(() => compacts.get(IDS.studio)!.points.set(COMPACT_CHATS.full, "500000"), 15_000); }} />
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />

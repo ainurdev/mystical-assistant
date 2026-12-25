@@ -2,6 +2,7 @@
    anything it starts, and what goes with a desktop. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { COMPACT_CHATS } from "../../../contract/autoCompact/mock.ts";
 import { BUTLER_IDS, createButlerDemo } from "../../../contract/butler/index.ts";
 import { BUTLER_CHATS } from "../../../contract/butlerActivity/mock.ts";
 import { EVENT_CHATS } from "../../../contract/eventRows/mock.ts";
@@ -78,6 +79,6 @@ test("a pinned Butler is one row, which says so when its own chat asks, and anot
 });
 
 test("no two samples share an id, or one would stand for the other in the development build", () => {
-  const all = [IDS, BUTLER_IDS, BUTLER_CHATS, EVENT_CHATS].flatMap((x) => Object.values(x).flat() as string[]);
+  const all = [IDS, BUTLER_IDS, BUTLER_CHATS, EVENT_CHATS, COMPACT_CHATS].flatMap((x) => Object.values(x).flat() as string[]);
   assert.deepEqual(all.filter((id, i) => all.indexOf(id) !== i), []);
 });

@@ -1,23 +1,31 @@
 /* node --import ./shared/themes/extless.mjs --test mobile/src/shell/usage.check.ts
    A desktop's figures over the app's own link: whose they are, when they go, and that nothing but a tap makes a desktop
-   ask its providers. */
+   ask its providers. And the point at which a chat compacts, changed beside them and shown by them. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { addAutoCompact } from "../../../contract/autoCompact/mock.ts";
+import { sameFigures } from "../../../contract/autoCompact/withUsage.ts";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, manualClock } from "../../../contract/mock/index.ts";
 import { addReceived, DEVICE_RUN, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
 import { addUsage } from "../../../contract/usage/mock.ts";
+import { WHY, type CompactResult, type Point } from "../../../shared/autoCompact/index.ts";
 import type { Contact } from "../../../shared/deviceRuns/index.ts";
 import { createMystical, withholdReceived, type NodeLink } from "../../../shared/node/index.ts";
+import { createProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
-import { createUsageBook } from "../../../shared/usage/index.ts";
+import { contextWords, createUsageBook } from "../../../shared/usage/index.ts";
+import { createAutoCompact } from "../autoCompact/autoCompact.ts";
 import { createPhoneControls } from "../controls/phone.ts";
 import { queueTargetFrom } from "../controls/queue.ts";
 import { createDesktops } from "../data/desktops.ts";
 import { quietLink, ruleless } from "../data/quiet.ts";
 import { figuresShut, followAccess } from "./figures.ts";
 
+const YES = { confirmed: true } as const, isPoint = (r: { path: string }) => r.path.endsWith("/autocompact");
+const val = <T,>(r: CompactResult<T>): T => { assert.ok(r.ok, r.ok ? "" : JSON.stringify(r.problem)); return r.value; };
+const said = (r: CompactResult<unknown>) => (r.ok ? "ok" : r.problem.kind);
 const S = IDS.studio, L = IDS.laptop, CHAT = IDS.shortChat, SURE = { asked: true } as const;
 const breathe = async () => { for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r)); };
 
@@ -28,7 +36,8 @@ async function setup() {
   const world = createMockWorld(specs, { clock, latencyMs: 0 });
   for (const n of ["studio", "laptop"] as const) { const { grant, code } = DEMO_PAIRING[n]; world.desktop(IDS[n]).openCode(grant, code, true); world.pairNow(IDS[n], grant); }
   world.desktop(L).setLevel("admin");
-  const projects = addProjects(world, demoProjects()), profiles = addProfiles(world), usage = addUsage(world, { now: clock.now });
+  const projects = addProjects(world, demoProjects()), profiles = addProfiles(world), usage = addUsage(world, { now: clock.now }), points = addAutoCompact(world);
+  sameFigures(world, usage, points);
   const had = new Map<string, string>(), storage = { getItem: async (k: string) => had.get(k) ?? null, setItem: async (k: string, v: string) => void had.set(k, v), removeItem: async (k: string) => void had.delete(k), getAllKeys: async () => [...had.keys()] };
   /** Holds answers back until they are let go. */
   let gate: { path: string; open: Promise<void> } | null = null;
@@ -38,11 +47,12 @@ async function setup() {
   const controls = createPhoneControls({ app: createMystical({ link, pairing: world.pairing }), queueTarget: queueTargetFrom(pins), lists: placed.rows, now: clock.now }), { app } = controls;
   const desktops = createDesktops(app, storage, { link, clock: { now: clock.now, sleep: () => new Promise<void>(() => {}) } }), book = createUsageBook(link, clock.now);
   followAccess(book, desktops);
+  const compact = createAutoCompact({ link, blocked: controls.blocked });
   await desktops.refresh();
   const asked = (what: string) => world.traffic.filter((r) => r.path.includes(what)).length, machine = (id = S) => desktops.data().machines.find((m) => m.id === id)!;
   const look = (id = S, project = "/notes") => book.refresh(id, { id: CHAT, project }, "this");
   const shut = (id = S) => figuresShut(machine(id), desktops.contact(id), { access: "drive", received: null });
-  return { clock, world, projects, profiles, usage, had, hold, link, controls, desktops, book, asked, machine, look, shut };
+  return { clock, world, projects, profiles, usage, points, compact, writes: () => world.traffic.filter(isPoint).map((r) => (r.body as { autocompact: unknown }).autocompact), had, hold, link, controls, desktops, book, asked, machine, look, shut };
 }
 
 test("the guarded link lets every figure through, and only a tap reaches the providers", async () => {
@@ -114,4 +124,102 @@ test("beside a teammate's chat there is nothing, and its figures don't cross the
   for (const access of ["drive", "read", "mirror"] as const) assert.equal(figuresShut(k.machine(), fine, { access, received: null }), null);
   for (const id of [TEAM_CHAT, DEVICE_RUN]) { await k.book.refresh(S, { id, project: "" }, "this"); assert.equal(k.book.get(S).spent.value, null, id); }
   assert.equal(k.asked("/meter") + k.asked("/breakdown"), 0);
+});
+
+// ── Where the chat compacts ──────────────────────────────────────────────────
+
+test("a point saved from the Session tab is what Usage shows when it is opened again: a number, Auto, nothing set", async () => {
+  const k = await setup(), c = k.compact.at(S);
+  await k.look();
+  const set = async (to: Point) => { val(await c.confirm(val(await c.review(CHAT, to)), YES)); await k.look(); const chat = k.book.get(S).context.value!.chat!; return { chat, words: contextWords(chat, "Studio") }; };
+  const far = await set(500_000);
+  assert.deepEqual([far.chat.compacts, far.chat.point, far.words.value, far.words.tone], ["set", 500_000, "About 26%", "ok"]);
+  assert.match(far.words.lines[0]!, /set to compact at 500,000 tokens/);
+  for (const [to, compacts, words] of [["auto", "auto", /on Auto: Claude decides/], [null, "unset", /No compact point is set/]] as const) {
+    const { chat, words: w } = await set(to);
+    assert.deepEqual([chat.compacts, chat.point, chat.of, w.tone], [compacts, null, 1_000_000, "ok"]);
+    assert.match(w.lines.join(". "), words);
+    assert.match(w.lines.join(". "), /display scale/);
+  }
+  const near = await set(150_000);
+  assert.deepEqual([near.words.value, near.words.tone], ["About 87%", "bad"]);
+  assert.deepEqual(k.writes(), ["500000", "auto", null, "150000"]);
+  assert.equal(k.asked("provider-usage") + k.world.traffic.filter((r) => r.method === "POST" && /\/api\/run\b/.test(r.path)).length, 0, "no provider asked, no turn started");
+});
+
+test("a chat that went to another agent keeps an old number that neither calls its point, and it can't be changed", async () => {
+  const k = await setup(), c = k.compact.at(S), review = val(await c.review(CHAT, 500_000));
+  Object.assign(k.world.desktop(S)["chats"].get(CHAT)!.chat, { profile_id: "p_codex" });
+  assert.equal(said(await c.confirm(review, YES)), "held");
+  await k.look();
+  const chat = k.book.get(S).context.value!.chat!, w = contextWords(chat, "Studio"), seen = val(await c.see(CHAT));
+  assert.deepEqual([chat.agent, chat.compacts, chat.point, chat.of, w.part, w.tone], ["codex", "agent", 150_000, null, null, "ok"]);
+  assert.ok(seen.state === "closed" && seen.why === WHY.agent);
+  assert.deepEqual(k.writes(), []);
+});
+
+test("another login or profile after the review, and a change from this phone that isn't settled: nothing is sent", async () => {
+  for (const profile_id of ["p_careful", "p_second"]) {
+    const k = await setup(), c = k.compact.at(S);
+    k.world.desktop(S).spec.profiles!.push({ ...k.world.desktop(S).spec.profiles![0]!, id: "p_second", account: "2" });
+    const review = val(await c.review(CHAT, 500_000));
+    assert.equal(review.chat.login, 1);
+    Object.assign(k.world.desktop(S)["chats"].get(CHAT)!.chat, { profile_id });
+    assert.equal(said(await c.confirm(review, YES)), "changed", profile_id);
+    assert.deepEqual(k.writes(), []);
+    const again = await c.review(CHAT, 500_000);
+    assert.equal(val(again).chat.login, profile_id === "p_second" ? 2 : 1);
+  }
+  // The app's own hold, before the review, and between a review and its yes.
+  const k = await setup(), c = k.compact.at(S), review = val(await c.review(CHAT, 500_000));
+  k.world.desktop(S).spec.profiles!.push({ ...k.world.desktop(S).spec.profiles![0]!, id: "p_second", account: "2" });
+  // As App.tsx makes it: on the app before the controls, which refuse another login outside this review.
+  const whole = createMystical({ link: k.link, pairing: k.world.pairing }).desktop(S);
+  await whole.connect(); await k.controls.app.desktop(S).connect();
+  const client = createProfilesClient(k.link, whole), plan = await client.reviewMove(CHAT, "p_second");
+  assert.ok(plan.ok, plan.ok ? "" : plan.problem.message);
+  let go = () => {};
+  const moving = k.controls.holding({ ...client, move: async (...a: Parameters<typeof client.move>) => { await new Promise<void>((ok) => { go = ok; }); return client.move(...a); } }).move(plan.value, "whole", YES);
+  await breathe();
+  assert.ok(k.controls.blocked(S, CHAT), "a change on its way holds the chat");
+  const before = k.world.traffic.length;
+  for (const r of [await c.confirm(review, YES), await c.review(CHAT, "auto")]) assert.ok(!r.ok && r.problem.message === WHY.hold);
+  assert.equal(k.world.traffic.length, before, "not even asked");
+  go();
+  const moved = await moving;
+  assert.equal(moved.state, "done", JSON.stringify(moved));
+  assert.notEqual(said(await c.confirm(review, YES)), "ok", "the yes from before doesn't come back");
+  assert.deepEqual(k.writes(), []);
+});
+
+test("a lost answer is sent once, and both show what the desktop has", async () => {
+  const k = await setup(), c = k.compact.at(S), review = val(await c.review(CHAT, 500_000));
+  k.world.lose("reply", isPoint);
+  const [first, second] = await Promise.all([c.confirm(review, YES), c.confirm(review, YES)]);
+  assert.deepEqual([said(first), said(second)].sort(), ["changed", "uncertain"]);
+  await k.look(); await k.desktops.refresh(); await breathe();
+  assert.equal(k.book.get(S).context.value!.chat!.point, 500_000);
+  assert.ok(c.pending(CHAT), "Usage's look isn't the page's");
+  await c.see(CHAT);
+  assert.equal(c.pending(CHAT), null);
+  assert.deepEqual(k.writes(), ["500000"]);
+});
+
+test("removed, lowered, another machine, unpaired: an open review sends nothing, and the twin on Laptop is never touched", async () => {
+  const ways: [string, (k: Awaited<ReturnType<typeof setup>>) => unknown, string][] = [
+    ["lowered", (k) => k.world.desktop(S).setLevel("work"), "access"], ["removed", (k) => k.world.desktop(S).removeDevice(), "refused"],
+    ["another machine", (k) => k.world.impostors.add(S), "wrong_machine"], ["unpaired", (k) => k.compact.clear(S), "not_paired"],
+  ];
+  for (const [name, change, want] of ways) {
+    const k = await setup(), c = k.compact.at(S), review = val(await c.review(CHAT, 500_000));
+    change(k);
+    assert.equal(said(await c.confirm(review, YES)), want, name);
+    assert.equal((await c.see(CHAT)).ok, false, name);
+    assert.deepEqual(k.writes(), [], name);
+    assert.equal(k.points.get(L)!.points.has(CHAT), false);
+    assert.equal(said(await k.compact.at(L).see(CHAT)), "ok", "the other desktop goes on");
+  }
+  // A teammate's chat: said without its words, also when a page asks for it.
+  const k = await setup();
+  for (const id of [TEAM_CHAT, DEVICE_RUN]) { const s = await k.compact.at(S).see(id); assert.ok(!s.ok || (s.value.state === "closed" && !/INVENTED|kiln/i.test(JSON.stringify(s)))); assert.equal((await k.compact.at(S).review(id, "auto")).ok, false); }
 });

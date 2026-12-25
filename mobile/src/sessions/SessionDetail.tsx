@@ -1,4 +1,5 @@
 /* The right panel's Session tab: where this chat runs, and what this phone may do there. */
+import type { ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import { loginName } from "../../../shared/profiles/index.ts";
 import { receivedWords, sayMode, type Snapshot } from "../../../shared/sessions/index.ts";
@@ -16,7 +17,7 @@ const LINK: Record<Snapshot["link"], string> = { opening: "Connecting", online: 
 const AGENTS: Record<string, string> = { claude: "Claude", codex: "Codex" };
 const sayAgent = ({ agent, account }: { agent: string; account: string }) => (agent ? `${AGENTS[agent] ?? agent}. ${loginName(agent, account)}` : "Not named");
 
-export function SessionDetail({ nodeId, chatId, machineName }: { nodeId: string; chatId: string; machineName?: string }) {
+export function SessionDetail({ nodeId, chatId, machineName, children }: { nodeId: string; chatId: string; machineName?: string; /** What other parts of the app offer for this chat. Not there for a teammate's, or one not known yet. */ children?: ReactNode }) {
   const { c } = useLook();
   const at = useChatSession(nodeId, chatId);
   if (!at.session) return null;
@@ -40,6 +41,7 @@ export function SessionDetail({ nodeId, chatId, machineName }: { nodeId: string;
         ))}
       </Group>
       <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10 }}>{now.received ? receivedWords(now.received, name) : `The agent works on ${name} with that computer's rights, not on this phone.`}</Txt>
+      {children && !now.received && ["drive", "read", "mirror"].includes(now.access) && <View style={{ gap: 8, paddingTop: 14, alignItems: "flex-start" }}>{children}</View>}
     </ScrollView>
   );
 }
