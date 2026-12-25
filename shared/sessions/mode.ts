@@ -1,4 +1,5 @@
 import { ASKS_NOTHING } from "../node/index.ts";
+import { modeView } from "../profiles/modes.ts";
 
 /**
  * A chat's permission mode in words, for reading before a prompt goes out.
@@ -17,12 +18,18 @@ export interface ModeWords {
 /** Names for the modes in ASKS_NOTHING, which decides. */
 const CARELESS: Record<string, string> = { bypassPermissions: "Bypass", "full-access": "Full access", yolo: "Yolo" };
 
-/** `failed` and `editor` as in ModeView. */
-export function sayMode(mode: string | null | undefined, desktop: string, { failed, editor }: { failed?: boolean; editor?: boolean } = {}): ModeWords {
+/** `failed` and `editor` as in ModeView. The agent, `who.agent` or `agent`: an id means nothing without
+ *  it (Codex's "auto" isn't Claude's), so another agent's mode is told in that agent's words, and one
+ *  not known there is unknown. Nobody named: read as Claude's, which every older desktop runs. */
+export function sayMode(mode: string | null | undefined, desktop: string, { failed, editor, who, agent = who?.agent }: { failed?: boolean; editor?: boolean; who?: { agent: string } | null; agent?: string } = {}): ModeWords {
   if (!mode && editor) return { label: "Mode not known", tone: "unknown", text: `This chat was started in an editor or a terminal. Your first message from here gives it ${desktop}'s own mode for new chats, which is usually Bypass: then commands run without asking you.` };
   if (!mode && failed) return { label: "Mode not known", tone: "unread", text: `This chat's permission mode on ${desktop} couldn't be read, so nothing is sent until it can be.` };
   if (!mode) return { label: "Mode not known", tone: "unknown", text: `${desktop} didn't say which permission mode this chat has. Commands may run without asking you.` };
   if (ASKS_NOTHING.has(mode)) return { label: CARELESS[mode] ?? mode, tone: "careless", text: "Commands run and files change without asking you." };
+  if (agent && agent !== "claude") {
+    const { label, text, tone } = modeView(agent, mode, true);
+    return { label, text, tone: tone === "unknown" ? tone : tone === "free" ? "careless" : "asks" };
+  }
   switch (mode) {
     case "default": return { label: "Ask first", tone: "asks", text: `It asks before anything ${desktop} hasn't already allowed.` };
     case "acceptEdits": return { label: "Accept edits", tone: "asks", text: "Files change without asking you. It asks before other commands." };

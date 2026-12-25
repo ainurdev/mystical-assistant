@@ -74,10 +74,10 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
     let body;
     if (s.what === "move") {
       const { to, chats, why } = s;
-      body = to ? ask(`Move it to "${to.title || "Untitled chat"}"? It starts there at once when that chat is free. Mode there: ${sayMode(to.permission_mode, desktop).label}. ${sayMode(to.permission_mode, desktop).text}`, "Keep it here", "Move it", held, () => void queue.toChat(i, to)) : (
+      body = to ? ask(`Move it to "${to.title || "Untitled chat"}"? It starts there at once when that chat is free. Mode there: ${sayMode(to.permission_mode, desktop, { agent: to.agent }).label}. ${sayMode(to.permission_mode, desktop, { agent: to.agent }).text}`, "Keep it here", "Move it", held, () => void queue.toChat(i, to)) : (
         <>
           <Txt size={14} lead={1.45} color={c.txm}>{why ?? (!chats ? "Reading the other chats…" : chats.length ? "To which chat?" : "This project has no other chat there.")}</Txt>
-          {!!chats?.length && <View style={box}>{chats.slice(0, MOST).map((x, n) => <LinkRow key={x.id} first={!n} label={sayMode(x.permission_mode, desktop).label} value={x.title || "Untitled chat"} onPress={() => setSure({ ...s, to: x })} />)}</View>}
+          {!!chats?.length && <View style={box}>{chats.slice(0, MOST).map((x, n) => <LinkRow key={x.id} first={!n} label={sayMode(x.permission_mode, desktop, { agent: x.agent }).label} value={x.title || "Untitled chat"} onPress={() => setSure({ ...s, to: x })} />)}</View>}
           {(chats?.length ?? 0) > MOST && <Txt size={13} color={c.txd}>{`Only the first ${MOST} are shown.`}</Txt>}
           <View style={{ flexDirection: "row" }}><Button label="Keep it here" onPress={() => setSure(null)} /></View>
         </>

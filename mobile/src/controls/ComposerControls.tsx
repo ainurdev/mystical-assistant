@@ -97,7 +97,7 @@ export function ComposerControls({ controls, now, session, machineName, onShowMe
   const { picker, trays } = controls, canPick = !!(picker.photos ?? picker.files);
   const queue = chat && now.desktop && controlRights(now.desktop.rights.level).queue && !now.noQueue && !elsewhere(chat) ? controls.queue(nodeId, chat) : null;
   const run = shownRun(now, view, row), look = view.ask !== null || view.moving;
-  const mode = sayMode(run.mode, desktop), model = modelName(run.model), narrow = width > 0 && width < NARROW;
+  const mode = sayMode(run.mode, desktop, { agent: view.ask?.who?.agent || now.mode.who?.agent || row?.agent }), model = modelName(run.model), narrow = width > 0 && width < NARROW;
   const label = run.now || !run.mode ? mode.label : `Started in ${mode.label}`;
   return (
     <View testID="composer-controls" onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>

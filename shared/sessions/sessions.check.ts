@@ -383,6 +383,9 @@ test("a first prompt goes out only in the mode that was shown", async () => {
     assert.deepEqual([see(s).mode.id, see(s).draft.text], [mode, goes ? "" : "Look at it"]);
   }
   assert.deepEqual(["yolo", "default", "brand-new", null].map((m) => sayMode(m, "Studio").tone), ["careless", "asks", "unknown", "unknown"]);
+  // An id is read as its own agent's: the same one means something else, or nothing, elsewhere.
+  assert.deepEqual([["ask", "codex"], ["ask", "claude"], ["full-access", "codex"], ["auto", "kimi"]].map(([m, agent]) => sayMode(m, "Studio", { agent }).tone), ["asks", "unknown", "careless", "unknown"]);
+  assert.match(sayMode("auto", "Studio", { who: { agent: "codex" } }).text, /before it goes outside/);
 });
 
 test("the queue gets a prompt once, never in doubt, and never for a third machine", async () => {
@@ -423,7 +426,7 @@ test("the queue gets a prompt once, never in doubt, and never for a third machin
 test("nothing here reaches the mock, React or a platform", () => {
   const dir = new URL("./", import.meta.url);
   for (const f of readdirSync(dir).filter((x) => x.endsWith(".ts") && !x.endsWith(".check.ts"))) {
-    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$/, f);
+    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$/, f);
   }
 });
 

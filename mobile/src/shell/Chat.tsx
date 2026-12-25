@@ -28,7 +28,7 @@ export function WorktreeNote({ pins, now, desktop }: { pins: Pins; now: Snapshot
   if (!shown || pin?.main !== false) return null;
   return (
     <Txt testID="worktree-note" size={13} lead={1.35} color={c.txm} style={{ paddingHorizontal: 8, paddingTop: 4 }}>
-      {`Works in its own worktree${pin.branch ? `, ${pin.branch}` : ""}. Leave that folder in place until the work is done, also while it waits for a usage limit: if it is gone then, ${desktop} goes on in the main checkout.`}
+      {`Keep the folder of ${pin.branch ?? "this worktree"} until the work is done, also over a usage limit. Without it ${desktop} goes on in the main checkout.`}
     </Txt>
   );
 }

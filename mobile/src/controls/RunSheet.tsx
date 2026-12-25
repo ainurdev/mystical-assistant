@@ -70,9 +70,9 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
   const mine = lists?.of === of ? lists : null, choices = mine?.choices ?? null;
   const run = shownRun(now, view, row), { ask } = view;
   const is: Kept = run;
-  const claude = choices?.agent === "claude";
+  const claude = choices?.agent === "claude", runs = ask?.who?.agent || now.mode.who?.agent || agent;
   const modeWords = (id: string | null) => {
-    const own = sayMode(id, desktop), label = choices?.modes.find((m) => m.id === id)?.label;
+    const own = sayMode(id, desktop, { agent: runs }), label = choices?.modes.find((m) => m.id === id)?.label;
     return claude || !label ? own : { ...own, label };
   };
   const waits = riskOf(now), mode = modeWords(is.mode);
@@ -143,7 +143,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
     : "profile" in risk.pick ? { mode: risk.pick.profile?.mode ?? "", name: risk.pick.profile?.name ?? "no profile", live: false } : null);
   /** A profile without a mode: the desktop's own fallback decides, and it can be any. */
   const unsaid = `${desktop} decides which mode that is, and it can be one that runs commands without asking you.`;
-  const profileMode = (p: Profile) => (p.mode ? sayMode(p.mode, desktop).label : "Names no mode");
+  const profileMode = (p: Profile) => (p.mode ? sayMode(p.mode, desktop, { agent: p.agent }).label : "Names no mode");
 
   const waiting = waitingIn(queue?.get().list ?? null).length;
   const queued = `Prompts that wait in this chat's queue${waiting ? ` (${waiting} now)` : ""} run in the mode it has when they start, so this holds for them too.`;
@@ -182,7 +182,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
             )}
           </>
         )}
-        {step === "mode" && choices && (choices.modes.length ? list("Permissions", choices.modes, is.mode, (id) => choose({ permissionMode: id }), (id) => sayMode(id, desktop).text) : none("modes"))}
+        {step === "mode" && choices && (choices.modes.length ? list("Permissions", choices.modes, is.mode, (id) => choose({ permissionMode: id }), (id) => modeWords(id).text) : none("modes"))}
         {step === "mode" && <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{queued}</Txt>}
         {step === "model" && choices && (choices.models.length ? list("Model", choices.models, is.model, (model) => void pick({ model })) : none("models"))}
         {step === "effort" && choices && (choices.efforts.length ? list("Effort", [{ id: "", label: "The agent's own" }, ...choices.efforts], is.effort ?? "", (id) => void pick({ effort: id || null })) : none("efforts"))}
@@ -207,7 +207,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
         )}
         {step === "sure" && risk && target && (
           <View testID="mode-warning" style={{ gap: 10 }}>
-            <Note tone="warn">{target.mode ? `${target.name}: ${sayMode(target.mode, desktop).text}` : `${"profile" in risk.pick && risk.pick.profile ? `The profile "${target.name}" names no mode.` : "Without a profile the mode isn't known beforehand."} ${unsaid}`}</Note>
+            <Note tone="warn">{target.mode ? `${target.name}: ${sayMode(target.mode, desktop, { agent: "profile" in risk.pick ? risk.pick.profile?.agent : runs }).text}` : `${"profile" in risk.pick && risk.pick.profile ? `The profile "${target.name}" names no mode.` : "Without a profile the mode isn't known beforehand."} ${unsaid}`}</Note>
             {target.live && (risk.is.approvals > 0 ? (
               <Txt lead={1.45} color={c.txb}>{`${plural(risk.is.approvals, "approval")} ${risk.is.approvals === 1 ? "is" : "are"} waiting in this chat now. Once the agent takes the switch, ${risk.is.approvals === 1 ? "it" : "they"} can be allowed without another question.`}</Txt>
             ) : <Txt lead={1.45} color={c.txb}>A turn is running now. It can go on without asking.</Txt>)}
