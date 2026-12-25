@@ -20,7 +20,7 @@
 {"name": "read, behind a blank", "level": "admin", "method": "GET", "path": "/node/api/chat-report?session=00000000000000000000000000000001&path=%20docs%2Fkiln.md", "status": 404, "body": {"error": "not found"}},
 {"name": "read, with CRLF", "level": "admin", "method": "GET", "path": "/node/api/chat-report?session=00000000000000000000000000000001&path=docs%2Fcrlf.md", "status": 200, "body": {"text": "a\nb\n"}},
 {"name": "read, no UTF-8", "level": "admin", "method": "GET", "path": "/node/api/chat-report?session=00000000000000000000000000000001&path=docs%2Flatin.md", "status": 200, "body": {"text": "caf�\n"}},
-{"name": "read, over 400,000 characters", "status": 200, "body": {"keys": ["text"], "text": 400000}},
+{"name": "read, over 400,000 characters", "level": "admin", "method": "GET", "path": "/node/api/chat-report?session=00000000000000000000000000000001&path=docs%2Fhuge.md", "status": 200, "body": {"keys": ["text"], "text": 400000}},
 {"name": "where the chat is", "level": "admin", "method": "GET", "path": "/node/api/session/brief?session=00000000000000000000000000000001", "status": 200, "body": {"session": {"id": "00000000000000000000000000000001", "project": "/shop", "cwd": "/home/you/work/shop", "work_cwd": null, "node": ""}}},
 {"name": "read in the named project", "level": "admin", "method": "GET", "path": "/node/api/chat-report?project=%2Fshop&path=docs%2Fkiln.md", "status": 200, "body": {"text": "# Kiln\n\nIt was 1,240 degrees.\n"}},
 {"name": "read in the named project at work", "level": "work", "method": "GET", "path": "/node/api/chat-report?project=%2Fshop&path=docs%2Fkiln.md", "status": 403, "body": {"error": "this device's access (work) doesn't include that"}},

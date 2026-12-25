@@ -80,9 +80,9 @@ log.append({"name": "a plan of 9000 characters", "body": {**plan, "detail": len(
 
 # ── the file, as it is now ──────────────────────────────────────────────────
 def read(name, path, session=None, level="admin", long=False):
-    got = ask(name, "GET", f"chat-report?session={session or owners}&path={quote(path, safe='')}", None, level, keep=not long)
-    if long:
-        log.append({"name": name, "status": 200, "body": {"keys": sorted(got), "text": len(got["text"])}})
+    got = ask(name, "GET", f"chat-report?session={session or owners}&path={quote(path, safe='')}", None, level)
+    if long:                        # the request as it was, and of the text only how long it is
+        log[-1]["body"] = {"keys": sorted(got), "text": len(got["text"])}
 
 
 def read_in(name, project, path, level="admin"):
