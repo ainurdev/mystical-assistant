@@ -68,6 +68,10 @@ export interface Slots {
   bell?: (of: readonly string[], open: () => void) => ReactNode;
   /** A desktop's connection: its route, access and address. */
   machine?: (m: Machine) => ReactNode;
+  /** A desktop's Rivendell jobs, in a sheet of their own. */
+  jobs?: (m: Machine) => ReactNode;
+  /** Above the list under Plugins, for the desktops the sidebar shows: the way to what plugins do there. */
+  plugins?: (of: readonly Machine[]) => ReactNode;
   /** How a new chat runs (model, permissions, attachments), beside its Start button. */
   runOptions?: (m: Machine | null, p: Project | null) => ReactNode;
 }
@@ -169,7 +173,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
   const { loading, machines } = data;
   useEffect(() => {
     if (loading) return;
-    const open = [state.chat?.machine, ...state.sheets.map((s) => (s.k === "machine" ? s.id : undefined))];
+    const open = [state.chat?.machine, ...state.sheets.map((s) => (s.k === "machine" || s.k === "jobs" ? s.id : undefined))];
     for (const id of open) if (id !== undefined && !machines.some((m) => m.id === id)) live.current.leave(id);
   }, [loading, machines, state]);
   const waiting = countsIn(data, { machine: null, workspace: null }).ask - (at?.chat?.lane === "ask" && !at.chat.plugin ? 1 : 0);
@@ -182,7 +186,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
     onStarted: (ref, r) => { if (live.current.state.sheets.at(-1)?.k === "new") live.current.openChat({ ...ref, project: r.project, title: r.text.split("\n")[0]!.slice(0, 80) }); },
   });
 
-  const machineOf = shown?.k === "machine" ? data.machines.find((m) => m.id === shown.id) : undefined;
+  const machineOf = shown?.k === "machine" || shown?.k === "jobs" ? data.machines.find((m) => m.id === shown.id) : undefined;
   const sheetView = ((): { title: string; body: ReactNode; foot?: ReactNode; alert?: string; tall?: boolean; own?: boolean } | null => {
     switch (shown?.k) {
       case "workspaces": return { title: "Workspaces", body: <WorkspacePicker data={data} prefs={prefs} onPrefs={onPrefs} onDone={nav.closeSheets} /> };
@@ -192,12 +196,13 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
       case "pairing": return { title: "Pair a desktop", tall: true, own: true, body: slots.pairing() };
       case "notifications": return { title: "Notifications", tall: true, own: true, body: slots.notifications?.() };
       case "machine": return { title: machineOf?.name ?? "Desktop", tall: true, own: true, body: machineOf ? slots.machine?.(machineOf) : null };
+      case "jobs": return { title: `Rivendell jobs on ${machineOf?.name ?? "that desktop"}`, tall: true, own: true, body: machineOf ? slots.jobs?.(machineOf) : null };
       default: return null;
     }
   })();
 
   const covered = !!state.chat || !!sheet;
-  const has = { notifications: !!slots.notifications, bell: slots.bell, machine: !!slots.machine };
+  const has = { notifications: !!slots.notifications, bell: slots.bell, machine: !!slots.machine, plugins: slots.plugins };
   return (
     <PressedCtx.Provider value={pressed}>
       <StatusBar barStyle={theme.light ? "dark-content" : "light-content"} />

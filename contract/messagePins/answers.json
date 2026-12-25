@@ -1,0 +1,394 @@
+{
+ "desktop": "89bc66d1",
+ "answers": [
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 200,
+   "body": {
+    "ok": true
+   },
+   "turn": "000000000000000000000000000000b1",
+   "seq": null,
+   "pinned": true,
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 200,
+   "body": {
+    "ok": true
+   },
+   "turn": "000000000000000000000000000000b1",
+   "seq": 0,
+   "pinned": true,
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 200,
+   "body": {
+    "ok": true
+   },
+   "turn": "000000000000000000000000000000b1",
+   "seq": 2,
+   "pinned": true,
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 200,
+   "body": {
+    "ok": true
+   },
+   "turn": "000000000000000000000000000000b2",
+   "seq": 3,
+   "pinned": true,
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 200,
+   "body": {
+    "ok": true
+   },
+   "turn": "000000000000000000000000000000b2",
+   "seq": 5,
+   "pinned": true,
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 200,
+   "body": {
+    "ok": true
+   },
+   "turn": "000000000000000000000000000000b3",
+   "seq": 7,
+   "pinned": true,
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 200,
+   "body": {
+    "ok": true
+   },
+   "turn": "000000000000000000000000000000b1",
+   "seq": 0,
+   "pinned": true,
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 404,
+   "body": {
+    "error": "message not found"
+   },
+   "turn": "000000000000000000000000000000b1",
+   "seq": 1,
+   "pinned": true,
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 404,
+   "body": {
+    "error": "message not found"
+   },
+   "turn": "000000000000000000000000000000b2",
+   "seq": 0,
+   "pinned": true,
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 404,
+   "body": {
+    "error": "message not found"
+   },
+   "turn": "000000000000000000000000000000b3",
+   "seq": 99,
+   "pinned": true,
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 404,
+   "body": {
+    "error": "message not found"
+   },
+   "turn": "nobody",
+   "seq": null,
+   "pinned": true,
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 400,
+   "body": {
+    "error": "expected turn, event sequence or null, and pinned"
+   },
+   "turn": "000000000000000000000000000000b1",
+   "seq": true,
+   "pinned": true,
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 400,
+   "body": {
+    "error": "expected turn, event sequence or null, and pinned"
+   },
+   "turn": "000000000000000000000000000000b1",
+   "seq": 0,
+   "pinned": "yes",
+   "chat": "CHAT"
+  },
+  {
+   "name": "pin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 404,
+   "body": {
+    "error": "not found"
+   },
+   "turn": "000000000000000000000000000000b1",
+   "seq": 0,
+   "pinned": true,
+   "chat": "COPY"
+  },
+  {
+   "name": "unpin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 200,
+   "body": {
+    "ok": true
+   },
+   "turn": "000000000000000000000000000000b1",
+   "seq": 2,
+   "pinned": false,
+   "chat": "CHAT"
+  },
+  {
+   "name": "unpin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 200,
+   "body": {
+    "ok": true
+   },
+   "turn": "000000000000000000000000000000b1",
+   "seq": 2,
+   "pinned": false,
+   "chat": "CHAT"
+  },
+  {
+   "name": "unpin",
+   "method": "POST",
+   "path": "/node/api/message-pins",
+   "status": 200,
+   "body": {
+    "ok": true
+   },
+   "turn": "nobody",
+   "seq": 4,
+   "pinned": false,
+   "chat": "CHAT"
+  },
+  {
+   "name": "the list",
+   "method": "GET",
+   "path": "/node/api/message-pins?session=CHAT",
+   "status": 200,
+   "body": [
+    {
+     "turn": "000000000000000000000000000000b3",
+     "seq": 7,
+     "kind": "result",
+     "text": "Broke.",
+     "at": 0,
+     "attachments": []
+    },
+    {
+     "turn": "000000000000000000000000000000b2",
+     "seq": 5,
+     "kind": "steer",
+     "text": "Leave the lids",
+     "at": 0,
+     "attachments": []
+    },
+    {
+     "turn": "000000000000000000000000000000b2",
+     "seq": 3,
+     "kind": "question",
+     "text": "Which jars go first?\n- Tall\n- Short\n\n**Your answer**  \nTall",
+     "at": 0,
+     "attachments": []
+    },
+    {
+     "turn": "000000000000000000000000000000b1",
+     "seq": 0,
+     "kind": "text",
+     "text": "Sorted.",
+     "at": 0,
+     "attachments": []
+    },
+    {
+     "turn": "000000000000000000000000000000b1",
+     "seq": null,
+     "kind": "prompt",
+     "text": "Sort the shelf",
+     "at": 0,
+     "attachments": [
+      "/srv/.bridge_uploads/000000000000000000000000000000b1/a.png"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a copy's list",
+   "method": "GET",
+   "path": "/node/api/message-pins?session=COPY",
+   "status": 404,
+   "body": {
+    "error": "not found"
+   }
+  }
+ ],
+ "part": [
+  200,
+  [
+   [
+    3,
+    "000000000000000000000000000000b2",
+    "question"
+   ],
+   [
+    4,
+    "000000000000000000000000000000b2",
+    "question_answered"
+   ]
+  ],
+  8,
+  3
+ ],
+ "rows": [
+  200,
+  [],
+  [
+   [
+    "000000000000000000000000000000b1",
+    "Sort the shelf",
+    "done",
+    null
+   ],
+   [
+    "000000000000000000000000000000b2",
+    "Which jars?",
+    "done",
+    null
+   ],
+   [
+    "000000000000000000000000000000b3",
+    "Fail as an old desktop kept it",
+    "done",
+    null
+   ]
+  ]
+ ],
+ "pages": {
+  "dashboard": {
+   "origin": "dashboard",
+   "device": null,
+   "team": null
+  },
+  "adopted": {
+   "origin": "bridge",
+   "device": null,
+   "team": null
+  },
+  "telegram": {
+   "origin": null,
+   "device": null,
+   "team": null
+  },
+  "run": {
+   "origin": "device-run:a0",
+   "device": true,
+   "team": null
+  }
+ },
+ "levels": {
+  "run": [
+   false,
+   false
+  ],
+  "work": [
+   false,
+   false
+  ],
+  "admin": [
+   true,
+   true
+  ]
+ },
+ "editor": [
+  [
+   "11111111-2222-3333-4444-555555555555",
+   [
+    [
+     0,
+     "First."
+    ],
+    [
+     1,
+     "Second."
+    ]
+   ]
+  ],
+  [
+   "11111111-2222-3333-4444-555555555555",
+   [
+    [
+     0,
+     "First."
+    ],
+    [
+     1,
+     "New between."
+    ],
+    [
+     2,
+     "Second."
+    ]
+   ]
+  ]
+ ]
+}

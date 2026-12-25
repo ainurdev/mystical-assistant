@@ -78,9 +78,10 @@ export class MockReports {
       if (sub === "chat-report" && !q("session")) return this.file(q("project"), q("path"));
       const row = desktop.handle(from, "GET", `/node/api/sessions/${q("session")}?tail=1`, undefined);
       if (row.status !== 200) return no(404, "not found");
-      const s = (row.body as { session: Record<string, unknown> }).session, chat = this.chats.get(q("session"))!.chat;
+      const s = (row.body as { session: Record<string, unknown> }).session, chat = this.chats.get(q("session"))?.chat;
+      if (!chat && sub === "session/brief") return no(404, "not found");       // a helper's: the team mock has it
       // Over the whole short row, another part's where one answers: the page's row alone doesn't say the agent.
-      if (sub === "session/brief") {
+      if (chat && sub === "session/brief") {
         const theirs = inner(from, method, path, sent), whole = theirs.status === 200 ? (theirs.body as { session: Record<string, unknown> }).session : this.desktop["brief"](chat);
         return { status: 200, body: { session: { ...whole, ...s, node: "", ...(chat.mirror ? { mirror: chat.mirror } : {}) } } };
       }

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createMystical, type NodeLink } from "../../shared/node/index.ts";
-import { askChange, askMove, createHolds, createProfilesClient, MAY_ARRIVE_MS, modeView, needsCare, outcomeOf, recentOnly, removable, sayMoved, sayOutcome, sayProfileProblem, tellApart,
+import { askChange, askMove, createHolds, createProfilesClient, MAY_ARRIVE_MS, modeView, needsCare, openHolds, outcomeOf, recentOnly, removable, sayMoved, sayOutcome, sayProfileProblem, tellApart,
   type AgentMove, type AgentProfile, type KeptHolds, type Asked, type Change, type Fields, type Outcome, type ProfileResult, type Review } from "../../shared/profiles/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { createProfilesDemo } from "./mock.ts";
@@ -494,3 +494,38 @@ test("A26 a hold: from the yes until nothing can arrive any more and a person ha
 });
 
 export type { Review };
+
+test("A35 a stored record of holds that can't be read waits from that start for as long as a change can arrive, and nothing stored holds nothing", async () => {
+  const T0 = 1_800_000_000_000, good = { pending: 0, since: 0, look: true, seen: [] as string[] }, W = (until: number) => ({ state: "wait", until }), LOOK = { state: "look" };
+  const open = async (text: string | null | Error, ids: string[] | Error = ["a", "b"]) => {
+    const at = { t: T0 }, wrote: string[] = [];
+    const h = openHolds({ now: () => at.t, machines: async () => { if (ids instanceof Error) throw ids; return ids; }, storage: { getItem: async () => { if (text instanceof Error) throw text; return text; }, setItem: async (_k, v) => { wrote.push(v); } } });
+    await h.ready.catch(() => {});
+    return { h, at, wrote };
+  };
+  for (const text of [null, "{}"]) { const { h, wrote } = await open(text); assert.deepEqual([h.blocked("a", "c"), h.arriving("a"), wrote], [null, false, []], String(text)); }
+  // `{"x": 7}` names a desktop nobody knows, so it could be about any.
+  for (const text of [new Error("locked"), "", "{", "null", "[]", "7", '{"x":7}', JSON.stringify({ a: 7, x: 7 })]) {
+    const { h, at, wrote } = await open(text), what = String(text);
+    assert.deepEqual([h.blocked("a", "c"), h.blocked("b", "c"), h.blocked("a", ":logins"), h.arriving("a"), h.agreed("a", "c", at.t)], [W(T0 + MAY_ARRIVE_MS), W(T0 + MAY_ARRIVE_MS), W(T0 + MAY_ARRIVE_MS), true, false], what);
+    at.t = T0 + MAY_ARRIVE_MS - 1; assert.ok(h.arriving("a"), what);
+    at.t++; assert.deepEqual([h.arriving("a"), h.blocked("a", "c"), h.agreed("a", "c", T0)], [false, LOOK, false], `${what}: a read from before settles nothing`);
+    assert.deepEqual(wrote, [], `${what}: time and looking write nothing`);
+    assert.ok(h.agreed("a", "c", at.t)); await h.saved();
+    assert.deepEqual([h.blocked("a", "c"), h.blocked("a", "d"), h.blocked("b", "c"), wrote.length], [null, LOOK, LOOK, 1], what);
+    const next = await open(wrote[0]!); assert.deepEqual([next.h.blocked("a", "c"), next.h.blocked("b", "c")], [null, W(T0 + MAY_ARRIVE_MS)], `${what}: what is written has the others' waits in it, until the same moment`);
+  }
+  // Bad entries of a known desktop hold that one. What can be read stays exactly as it was, also one that was on its way.
+  for (const [key, bad] of [["a", { ...good, seen: [1] }], ["a/c", null], ["a/:logins", { ...good, since: "soon" }]] as const) {
+    const { h, wrote } = await open(JSON.stringify({ [key]: bad, "b/d": good, "b/e": { ...good, pending: 1 } }));
+    assert.deepEqual([h.blocked("a", "z"), h.blocked("b", "z"), h.blocked("b", "d"), h.blocked("b", "e"), wrote], [W(T0 + MAY_ARRIVE_MS), null, LOOK, W(T0 + MAY_ARRIVE_MS), []], key);
+  }
+  // Which desktops there are can't be told either: all is held, and nothing can be started.
+  const blind = await open("{", new Error("locked"));
+  assert.deepEqual([blind.h.blocked("a", "c"), blind.h.arriving("a")], [{ state: "wait", until: null }, true]); assert.throws(() => blind.h.start({ nodeId: "a" }));
+  // Unpaired, it goes with the pairing. A phone's clock that is put back makes no wait longer.
+  const k = await open("{"); k.h.forget("a"); assert.deepEqual([k.h.blocked("a", "c"), k.h.arriving("b")], [null, true]);
+  k.at.t = T0 - 9_000_000; assert.deepEqual(k.h.blocked("b", "c"), W(k.at.t + MAY_ARRIVE_MS));
+  // A chat that is made meanwhile can't be the one a lost start was for.
+  k.h.made("b", "new"); assert.deepEqual([k.h.blocked("b", "new"), k.h.blocked("b", "c")?.state], [null, "wait"]);
+});

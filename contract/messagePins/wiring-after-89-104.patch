@@ -1,0 +1,485 @@
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -4,7 +4,7 @@
+   "version": "0.1.0",
+   "main": "index.ts",
+   "scripts": {
+-    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../contract/deviceRuns/tsconfig.json && tsc -p ../contract/files/tsconfig.json && tsc -p ../contract/fileReferences/tsconfig.json && tsc -p ../contract/turnOutcomes/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
++    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/messagePins/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../contract/deviceRuns/tsconfig.json && tsc -p ../contract/files/tsconfig.json && tsc -p ../contract/fileReferences/tsconfig.json && tsc -p ../contract/turnOutcomes/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
+     "check:production": "node scripts/check-production.mjs",
+     "android:sdk": "scripts/android.sh sdk",
+     "android:emulator": "scripts/android.sh emulator",
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["withEndings", "Turns that ended every way", "createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "withEvents", "Records of every kind", "createFilesDemo", "MockNamedFiles", "Files it named"];
++const MOCK = ["withPins", "Pins of every kind", "withEndings", "Turns that ended every way", "createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "withEvents", "Records of every kind", "createFilesDemo", "MockNamedFiles", "Files it named"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -14,6 +14,7 @@
+ import { withEvents } from "../../../contract/eventRows/mock.ts";
+ import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
+ import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
++import { addPins, withPins } from "../../../contract/messagePins/mock.ts";
+ import { addProfiles } from "../../../contract/profiles/mock.ts";
+ import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
+ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+@@ -25,7 +26,7 @@
+ 
+ LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
+ 
+-const specs = withEndings(withEvents(demoDesktops()));
++const specs = withPins(withEndings(withEvents(demoDesktops())));
+ /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
+ const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
+ twin.chat.id = IDS.shortChat;
+@@ -52,6 +53,7 @@
+ for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
+ places[IDS.studio]!.cwd = { ...places[IDS.studio]!.cwd, [NAMED.tree]: "/home/you/work/.worktrees/shop/wt-checkout" };
+ const projects = addProjects(world, places), profiles = addProfiles(world), named = new MockNamedFiles(world.desktop(IDS.studio));
++addPins(world);
+ addFiles(world, demoFiles());
+ 
+ /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+@@ -121,6 +123,7 @@
+         {lose("Lose the reply to the next pairing", "pair")}
+         {lose("Lose the reply to the next change of agent or profile", /session\/profile$|api\/profiles$/)}
+         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
++        {lose("Lose the reply to the next pin", /message-pins$/)}
+         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
+         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />
+         <PickRow kind="switch" label="In 15 seconds, remove the basket rules' worktree" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.branch !== "wt/checkout"); }, 15_000); }} />
+--- a/mobile/src/sessions/SessionDetail.tsx
++++ b/mobile/src/sessions/SessionDetail.tsx
+@@ -1,4 +1,5 @@
+ /* The right panel's Session tab: where this chat runs, and what this phone may do there. */
++import type { ReactNode } from "react";
+ import { ScrollView, View } from "react-native";
+ import { loginName } from "../../../shared/profiles/index.ts";
+ import { receivedWords, sayMode, type Snapshot } from "../../../shared/sessions/index.ts";
+@@ -16,7 +17,7 @@
+ const AGENTS: Record<string, string> = { claude: "Claude", codex: "Codex" };
+ const sayAgent = ({ agent, account }: { agent: string; account: string }) => (agent ? `${AGENTS[agent] ?? agent}. ${loginName(agent, account)}` : "Not named");
+ 
+-export function SessionDetail({ nodeId, chatId, machineName }: { nodeId: string; chatId: string; machineName?: string }) {
++export function SessionDetail({ nodeId, chatId, machineName, children }: { nodeId: string; chatId: string; machineName?: string; /** More about this chat, under it. */ children?: ReactNode }) {
+   const { c } = useLook();
+   const at = useChatSession(nodeId, chatId);
+   if (!at.session) return null;
+@@ -40,6 +41,7 @@
+         ))}
+       </Group>
+       <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10 }}>{now.received ? receivedWords(now.received, name) : `The agent works on ${name} with that computer's rights, not on this phone.`}</Txt>
++      {children}
+     </ScrollView>
+   );
+ }
+--- a/mobile/src/sessions/Transcript.tsx
++++ b/mobile/src/sessions/Transcript.tsx
+@@ -6,6 +6,7 @@
+ import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
+ import type { EventRowViewProps } from "../eventRows";
+ import { endingContext } from "../../../shared/turnOutcomes/index.ts";
++import { RowPin, useAim } from "../messagePins";
+ import { Button, LaneDot, Tap, Txt, useLook } from "../sidebar";
+ import { Glyph, TAP } from "./glyph";
+ import { RowView } from "./rows";
+@@ -33,14 +34,14 @@
+   const context = useMemo(() => endingContext({ link, access, cards, chat }, desktop, limitRow), [link, access, cards.length > 0, chat?.origin, chat?.node, desktop, limitRow]);
+   const extra = useMemo(() => ({ open, context }), [open, context]);
+   const flip = useCallback((key: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(key)) n.add(key); return n; }), []);
+-  const live = liveLine(now, desktop);
++  const live = liveLine(now, desktop), missed = useAim(list, data);
+   const top = now.older !== "none" ? null
+     : now.history === "last_turn" ? `This phone's access on ${desktop} doesn't include the history of a chat. Only what it saw itself is here.`
+       : now.madeHere ? `Started on this phone. ${desktop} doesn't notify you about it, and doesn't carry it on after a restart.` : null;
+   return (
+     <View style={{ flex: 1 }}>
+       <FlatList ref={list} testID="transcript" inverted data={data} extraData={extra} keyExtractor={(r) => r.key}
+-        renderItem={({ item }) => <RowView row={item} open={open.has(item.key)} onOpen={flip} {...events} context={item.k === "end" ? context : undefined} />}
++        renderItem={({ item }) => <RowPin row={item}><RowView row={item} open={open.has(item.key)} onOpen={flip} {...events} context={item.k === "end" ? context : undefined} /></RowPin>} onScrollToIndexFailed={missed}
+         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={9} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
+         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
+         onEndReachedThreshold={1.5} onEndReached={() => void session.loadOlder()}
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -6,6 +6,7 @@
+ import { SafeAreaProvider } from "react-native-safe-area-context";
+ import { createEdits, createFilesClient, type FilesClient } from "../../../shared/files/index.ts";
+ import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
++import { createPinBoards } from "../../../shared/messagePins/index.ts";
+ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+ import { pinWorktrees } from "../../../shared/projects/index.ts";
+ import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+@@ -13,13 +14,14 @@
+ import { keepIn } from "../data/keep";
+ import { quietLink, ruleless } from "../data/quiet";
+ import { createFileReferences, type FileTarget } from "../fileReferences";
++import { usePinsAway } from "../messagePins";
+ import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
+ import type { Parts } from "../parts";
+ import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
+ import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
+-import { ChatBody, SessionDetail, SessionsProvider, type ChatExtras } from "../sessions";
++import { ChatBody, SessionsProvider, type ChatExtras } from "../sessions";
+ import { DETAIL_TABS, Group, HOME, Label, SidebarShell, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
+-import { FilesTab, FoundMessage, ProjectTab, WithNamedFiles, WorktreeNote } from "./Chat";
++import { FilesTab, FoundMessage, ProjectTab, SessionTab, WithNamedFiles, WithPins, WorktreeNote } from "./Chat";
+ import { confirmStart } from "./confirm";
+ import { useFonts } from "./fonts";
+ import { toLook, worn, type LookPrefs } from "./look";
+@@ -49,8 +51,11 @@
+     if (!c) reviews.set(id, c = controls.holding(createProfilesClient(pins.link, whole.desktop(id))));
+     return c;
+   };
++  /** Pinned messages. `link` holds back teammates' chats before this does. */
++  const marks = createPinBoards({ link, desktop: (id) => controls.app.desktop(id) });
+   const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
+   const fresh = (id: string | null) => {
++    marks.forget(id);
+     refs.forget(id);
+     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); edits.forget(x); readers.delete(x); reviews.delete(x); void pins.forget(x); }
+     void desktops.clear(id).then(desktops.refresh);
+@@ -83,6 +88,7 @@
+     const fonts = useFonts(theme), nav = useSidebarNav(last, (now) => { last = now; });
+     const data = useSyncExternalStore(desktops.subscribe, desktops.data);
+     useSyncExternalStore(places.subscribe, () => picks);
++    usePinsAway(marks);
+     const found = useTranscripts(controls, data);
+     // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
+     const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
+@@ -153,8 +159,8 @@
+                 <>
+                   <WithNamedFiles refs={refs} at={at} desktop={nameAt(at.ref.machine)} onBrowse={() => { setNamed(null); nav.openDetail("files"); }}
+                     onOpen={(file) => { setNamed({ machine: at.ref.machine, id: at.ref.id, file }); nav.openDetail("files"); }}>
+-                    <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras}
+-                      onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title })} />
++                    <WithPins boards={marks} at={at} desktop={nameAt(at.ref.machine)}><ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras}
++                      onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title })} /></WithPins>
+                   </WithNamedFiles>
+                   <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
+                 </>
+@@ -164,7 +170,7 @@
+                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
+                 : tab === "files" ? <FilesTab at={at} client={filesOn(at.ref.machine)} edits={edits} file={named?.machine === at.ref.machine && named.id === at.ref.id ? named.file : null}
+                     onFileClosed={() => { setNamed(null); nav.back(); }} onFileGone={(file) => setNamed((n) => (n?.file === file ? null : n))} />
+-                : <SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />),
++                : <SessionTab boards={marks} at={at} desktop={nameAt(at.ref.machine)} onGo={() => nav.back()} />),
+               runOptions: (m, p) => {
+                 const level = m && desktops.level(m.id);
+                 return m && p && level ? <WorktreeChoice client={desktops.projects(m.id)} level={level} desktop={m.name} project={p} places={places} /> : null;
+--- a/mobile/src/shell/Chat.tsx
++++ b/mobile/src/shell/Chat.tsx
+@@ -4,9 +4,11 @@
+ import { MessageSheet, targetOf, type PhoneControls } from "../controls";
+ import { FileReferencesHost, gateOf, useHandedFile, type FileReferences, type FileTarget } from "../fileReferences";
+ import { FilesDetail } from "../files";
++import { ChatPins, PinnedMessages, usePinRecord } from "../messagePins";
+ import { ProjectDetail } from "../projects";
+-import { useChatSession } from "../sessions";
++import { SessionDetail, useChatSession } from "../sessions";
+ import { Txt, useLook, type ChatContext } from "../sidebar";
++import type { PinBoards } from "../../../shared/messagePins/index.ts";
+ import type { Snapshot } from "../../../shared/sessions/index.ts";
+ import type { PlacedChat, Pin, Pins } from "../../../shared/projects/index.ts";
+ import type { Checkout, ProjectsClient } from "../../../shared/projects/index.ts";
+@@ -35,6 +37,22 @@
+   return <FilesDetail client={client} edits={edits} machine={at.machine} project={at.project} folder={folder} openFile={file} onFileClosed={onFileClosed} />;
+ }
+ 
++/** The pins round an open chat. */
++export function WithPins({ boards, at, desktop, children }: { boards: PinBoards; at: ChatContext; desktop: string; children: ReactNode }) {
++  const record = usePinRecord(useChatSession(at.ref.machine, at.ref.id));
++  return <ChatPins boards={boards} nodeId={at.ref.machine} chatId={at.ref.id} record={record} desktop={desktop}>{children}</ChatPins>;
++}
++
++/** The Session tab, with the chat's pinned messages under it. `onGo` leaves the panel for the chat. */
++export function SessionTab({ boards, at, desktop, onGo }: { boards: PinBoards; at: ChatContext; desktop: string; onGo: () => void }) {
++  const open = useChatSession(at.ref.machine, at.ref.id), record = usePinRecord(open);
++  return (
++    <SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name}>
++      {open.session && <PinnedMessages boards={boards} nodeId={at.ref.machine} chatId={at.ref.id} desktop={desktop} record={record} older={open.now.older} onOlder={() => void open.session.loadOlder()} onGo={onGo} />}
++    </SessionDetail>
++  );
++}
++
+ /** What the phone knows of the folder. For a chat it was never told of, such as one just made, the desktop is asked once. */
+ async function folderOf(pins: Pins, nodeId: string, chatId: string): Promise<Pin | null> {
+   const p = await pins.known(nodeId, chatId);
+--- a/shared/sessions/session.ts
++++ b/shared/sessions/session.ts
+@@ -117,6 +117,10 @@
+ export type QueueOutcome = { state: "queued" } | { state: "refused"; message: string } | { state: "unsure"; message?: string };
+ export type QueuePut = (req: QueueRequest) => Promise<QueueOutcome>;
+ 
++/** `rows` is the very array of the snapshot that shows them. */
++export interface Drawn { rows: readonly Row[]; turns: readonly Turn[]; stored: readonly StoredEvent[]; list(turn: string): readonly RunEvent[] }
++const NOTHING: Drawn = { rows: [], turns: [], stored: [], list: () => [] };
++
+ export interface ChatSession {
+   readonly nodeId: string;
+   readonly chatId: string;
+@@ -129,6 +133,12 @@
+   /** Stop for good. A write under way isn't taken back. */
+   close(): Promise<void>;
+   loadOlder(): Promise<void>;
++  /**
++   * What `rows` were made of when they were last drawn, for what has to name a stored event (shared/messagePins).
++   * A row's key is "<turn>:<place in list(turn)>". `list` is a turn's events before any filter: they can hold
++   * an error's or a report's words, so nothing of them is drawn, logged or kept. Empty for a teammate's chat.
++   */
++  record(): Drawn;
+   setDraft(text: string): void;
+   /**
+    * Start a turn with the draft. `force` after "held", when the person said it belongs here.
+@@ -217,7 +227,9 @@
+ 
+   // ── What is drawn ──────────────────────────────────────────────────────────
+ 
++  let drawn: Drawn = NOTHING;
+   function draw(): void {
++    const lists = new Map<string, () => readonly RunEvent[]>();
+     const by = new Map<string, StoredEvent[]>();
+     for (const e of stored) { const l = by.get(e.turn_id); if (l) l.push(e); else by.set(e.turn_id, [e]); }
+     const first = older === "none" ? 0 : turns.find((t) => by.has(t.id))?.seq ?? 0;
+@@ -234,8 +246,11 @@
+         folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], foldTurn(shown, withoutFailures(t, events), { live: going, ending })) });
+       }
+       next.push(...have.rows);
++      lists.set(t.id, () => joinLive(own, now));
+     }
+     rows = next;
++    const had = new Map<string, readonly RunEvent[]>();
++    drawn = { rows, turns, stored, list(id) { let l = had.get(id); if (!l) had.set(id, l = lists.get(id)?.() ?? []); return l; } };
+   }
+ 
+   function wipe(): void {
+@@ -243,6 +258,7 @@
+     folded.clear();
+     past.clear();
+     rows = [];
++    drawn = { ...NOTHING, rows };
+   }
+ 
+   function setCards(jobId: string, run: Pick<Run, "pending">): void {
+@@ -851,6 +867,7 @@
+       closed = true;
+       await shelf.flush().catch(() => {});
+     },
++    record: () => drawn,
+     async loadOlder() {
+       if (sealed || older !== "more" || link !== "online" || oldest === null) return;
+       older = "loading";
+--- /dev/null
++++ b/contract/messagePins/session.check.ts
+@@ -0,0 +1,104 @@
++/** Pins over the app's own open chat: createSessions, its rows and its record(). Comes with the wiring patch, since it needs record(). */
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { createMockWorld, demoDesktops, IDS } from "../mock/index.ts";
++import { addReceived, TEAM_CHAT } from "../mock/received.ts";
++import { createMystical, withholdReceived } from "../../shared/node/index.ts";
++import { closedFor, createPinBoards, placeOf, rowPin } from "../../shared/messagePins/index.ts";
++import { createSessions, type ChatSession } from "../../shared/sessions/index.ts";
++import { addPins, PIN_CHATS, turnOf, withPins } from "./mock.ts";
++
++async function setup() {
++  let t = Date.UTC(2026, 11, 25, 9), waiting: { at: number; go(): void }[] = [];
++  const breathe = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
++  const clock = { now: () => t, sleep: (ms: number) => new Promise<void>((go) => { waiting.push({ at: t + ms, go }); }) };
++  const pass = async (ms: number) => {
++    await breathe();
++    for (const end = t + ms; t < end;) { t += 500; const due = waiting.filter((w) => w.at <= t); waiting = waiting.filter((w) => w.at > t); for (const w of due) w.go(); await breathe(); }
++  };
++  const specs = withPins(demoDesktops());
++  addReceived(specs.find((d) => d.id === IDS.studio)!);
++  const world = createMockWorld(specs, { clock, latencyMs: 0 }), pins = addPins(world).get(IDS.studio)!;
++  world.pairNow(IDS.studio, { kind: "mine", level: "admin", network: "both" } as never);
++  const link = withholdReceived(world.link), app = createMystical({ link, pairing: world.pairing }), kept = new Map<string, string>();
++  const storage = { getItem: async (k: string) => kept.get(k) ?? null, setItem: async (k: string, v: string) => { kept.set(k, v); }, removeItem: async (k: string) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
++  let n = 0;
++  const sessions = createSessions({ app, storage, clock, newKey: () => `draft-${String(++n).padStart(4, "0")}` }), boards = createPinBoards({ link, desktop: (id) => app.desktop(id) });
++  const open = async (id: string) => { const s = await sessions.session(IDS.studio, id); await pass(500); return s; };
++  /** As mobile/src/messagePins/record.ts puts it together. */
++  const record = (s: ChatSession) => {
++    const now = s.getSnapshot();
++    assert.equal(s.record().rows, now.rows, "the events are those of the rows on the screen");
++    return { ...s.record(), nodeId: now.nodeId, chatId: now.chatId, chat: now.chat, desktop: "Studio", level: now.desktop?.rights.level ?? null, online: now.link === "online", received: !!now.received, older: now.older !== "none" };
++  };
++  const board = async (s: ChatSession) => { const b = boards.hold(IDS.studio, s.getSnapshot().chatId); b.show(record(s)); await b.read(); return b; };
++  return { world, pins, pass, open, record, board, kept };
++}
++
++test("each row the app shows leads to its own event and back, and none of an unproven turn does", async () => {
++  const k = await setup(), s = await k.open(PIN_CHATS.mixed), r = k.record(s), rows = s.getSnapshot().rows, b = await k.board(s);
++  const can = rows.flatMap((row) => { const p = rowPin(r, row); return p?.ok ? [{ row, ref: p.ref }] : []; });
++  assert.deepEqual([...new Set(can.filter((x) => x.ref.kind === "text").map((x) => x.ref.turn))], [1, 2, 3, 8].map((n) => turnOf(1, n)));
++  assert.deepEqual([...new Set(can.map((x) => x.ref.kind))].sort(), ["prompt", "question", "steer", "text"]);
++  assert.ok(!can.some((x) => x.ref.kind === "prompt" && x.ref.turn === turnOf(1, 8)), "a report's prompt");
++  for (const { row, ref } of can) {
++    const e = r.stored.find((x) => x.seq === ref.seq) as { text?: string } | undefined;
++    if (row.k === "text" || row.k === "added") assert.equal(e?.text, row.text);
++    k.pins.set(PIN_CHATS.mixed, ref.turn, ref.seq, true);
++  }
++  await b.read();
++  assert.equal(b.get().pins.length, can.length);
++  assert.deepEqual(b.get().pins.map((p) => placeOf(r, p)).reverse(), can.map((x) => ({ at: "here", row: x.row.key })));
++  assert.doesNotMatch(JSON.stringify([...k.kept]), /PRIVATE-PIN/, "nothing of it is kept on the phone");
++});
++
++test("a turn that runs, the same turn once it is over, and an editor's own turn beside it", async () => {
++  const k = await setup(), s = await k.open(PIN_CHATS.adopted), b = await k.board(s);
++  s.setDraft("long one");
++  const sent = s.send();
++  await k.pass(3000);
++  assert.equal(await sent, true);
++  const id = s.getSnapshot().turn.id!, of = () => { const r = k.record(s); return s.getSnapshot().rows.filter((x) => x.turn === id && x.k === "text").map((x) => rowPin(r, x)); };
++  assert.equal(s.getSnapshot().turn.state, "live");
++  assert.ok(of().every((p) => p && !p.ok && p.why === "open"));
++  await k.pass(120_000);
++  assert.equal(s.getSnapshot().turn.state, "ended");
++  const r = k.record(s), over = of().filter((p) => p?.ok);
++  assert.ok(over.length, JSON.stringify(of()));
++  for (const p of over) if (p?.ok) assert.equal(r.stored.find((e) => e.seq === p.ref.seq)?.turn_id, id);
++  // A row pressed while it ran is looked at anew: it stands for exactly what the desktop then pins.
++  const row = s.getSnapshot().rows.find((x) => x.turn === id && x.k === "text")!, now = rowPin(r, row);
++  assert.ok(now?.ok && row.k === "text");
++  b.show(r);
++  const look = await b.review({ row, ref: now.ref, pinned: true });
++  assert.ok(look.ok, JSON.stringify(look));
++  assert.ok((await b.confirm(look.value, { confirmed: true })).ok);
++  const kept = k.pins.saved.at(-1)!;
++  assert.equal((k.pins.chat(PIN_CHATS.adopted)!.events.find((e) => e.seq === kept.seq) as { text?: string }).text, row.text);
++  const old = s.getSnapshot().rows.filter((x) => x.turn.includes("-")).map((x) => rowPin(r, x)).filter(Boolean);
++  assert.ok(old.length && old.every((p) => p && !p.ok && p.why === "numbered"));
++});
++
++test("a pin before what was read: one page for each tap, and then its row", async () => {
++  const k = await setup(), s = await k.open(PIN_CHATS.long), first = turnOf(2, 1);
++  k.pins.set(PIN_CHATS.long, first, 0, true);
++  const b = await k.board(s), pin = b.get().pins[0]!, place = () => placeOf(k.record(s), pin), pages = () => k.world.traffic.filter((q) => /\/sessions\/.*before=/.test(q.path)).length;
++  assert.equal(place().at, "older");
++  const n = pages();
++  await k.pass(5000);
++  assert.equal(pages(), n, "nothing is read by itself");
++  assert.ok(!(await b.review({ pin, pinned: false })).ok);
++  for (let taps = 0; place().at === "older"; taps++) { assert.ok(taps < 4); await s.loadOlder(); await k.pass(500); }
++  assert.deepEqual(place(), { at: "here", row: `${first}:0` });
++  b.show(k.record(s));
++  assert.ok((await b.review({ pin, pinned: false })).ok);
++});
++
++test("a Telegram chat has pins, a teammate's has none and none are asked for", async () => {
++  const k = await setup(), t = await k.open(PIN_CHATS.telegram);
++  assert.equal(closedFor(k.record(t)), null);
++  const s = await k.open(TEAM_CHAT), b = await k.board(s);
++  assert.equal(closedFor(k.record(s)), "received");
++  assert.deepEqual([k.record(s).turns.length, k.record(s).stored.length, b.get().state], [0, 0, "none"]);
++  assert.ok(!k.world.traffic.some((q) => q.path.includes("message-pins")));
++});
+--- /dev/null
++++ b/contract/messagePins/siblings.check.ts
+@@ -0,0 +1,97 @@
++/** Pins behind the filters of #89, #102, #104 and #107, in the app's own chat. Comes with wiring-after-89-104.patch. */
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { createMockWorld, demoDesktops, IDS } from "../mock/index.ts";
++import { addReceived, DEVICE_RUN, TEAM_CHAT } from "../mock/received.ts";
++import { createMystical, withholdReceived } from "../../shared/node/index.ts";
++import { chatKind } from "../../shared/deviceRuns/index.ts";
++import { closedFor, createPinBoards, placeOf, rowPin, type ChatRecord } from "../../shared/messagePins/index.ts";
++import { createSessions } from "../../shared/sessions/index.ts";
++import { addPins, pinChat, turnOf, withPins } from "./mock.ts";
++
++const REPORT = "The device run you sent finished. PRIVATE-REPORT", text = (t: string) => ({ type: "text", text: t }), result = (t: string, is_error = false) => ({ type: "result", result: t, cost: 0, elapsed: 1, is_error });
++const BUSY = [
++  { prompt: REPORT, sent_by: "mystical:device", events: [text("I read it."), result("I read it.")] },
++  { prompt: "Work on it", events: [{ type: "tool", id: "r", name: "mcp__verify__Run", summary: "PRIVATE-RUN" }, { type: "tool_done", id: "r", is_error: false }, { type: "permission", request_id: "p1", kind: "tool", tool_name: "mcp__verify__RunOnDevice", summary: "PRIVATE-ASK" },
++    { type: "permission_resolved", request_id: "p1", decision: "allow" }, { type: "steer", sent_by: "mystical:device", text: REPORT }, { type: "steer", text: "Mind the lids" }, text("Same words."), { type: "tool", id: "t", name: "Bash", summary: "ls" }, { type: "tool_done", id: "t" }, text("Same words."), result("Same words.")] },
++  { prompt: "It fails", status: "error", outcome: { code: "delivered", label: "PRIVATE", detail: "PRIVATE" }, events: [text("I looked first."), text("Kiln PRIVATE broke"), result("Kiln PRIVATE broke", true), { type: "error", message: "PRIVATE" }] },
++  { prompt: "Done and failed", outcome: { code: "crashed" }, events: [text("It holds."), result("It holds.")] },
++];
++async function setup() {
++  const specs = withPins(demoDesktops()), clock = { now: () => Date.UTC(2026, 11, 25, 9), sleep: () => new Promise<void>(() => {}) }, busy = pinChat(5, "Behind filters", BUSY as never);
++  addReceived(specs.find((d) => d.id === IDS.studio)!);
++  for (const id of [IDS.studio, IDS.laptop]) specs.find((d) => d.id === id)!.chats.push(structuredClone(busy));
++  const world = createMockWorld(specs, { clock, latencyMs: 0 }), pins = addPins(world);
++  for (const id of [IDS.studio, IDS.laptop]) world.pairNow(id, { kind: "mine", level: "admin", network: id === IDS.studio ? "both" : "tailscale" } as never);
++  const link = withholdReceived(world.link), app = createMystical({ link, pairing: world.pairing }), kept = new Map<string, string>();
++  const storage = { getItem: async (k: string) => kept.get(k) ?? null, setItem: async (k: string, v: string) => { kept.set(k, v); }, removeItem: async (k: string) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
++  const sessions = createSessions({ app, storage, clock, newKey: () => "draft-0001" }), boards = createPinBoards({ link, desktop: (id) => app.desktop(id) });
++  const open = async (chat: string, node: string = IDS.studio) => {
++    const s = await sessions.session(node, chat);
++    for (let i = 0; i < 200 && s.getSnapshot().link !== "online"; i++) await new Promise((ok) => setImmediate(ok));
++    const now = s.getSnapshot(), r: ChatRecord = { ...s.record(), nodeId: now.nodeId, chatId: now.chatId, chat: now.chat, desktop: "Studio", level: now.desktop?.rights.level ?? null, online: now.link === "online", received: !!now.received, older: now.older !== "none" };
++    assert.equal(r.rows, now.rows);
++    const b = boards.hold(node, chat);
++    b.show(r);
++    await b.read();
++    return { s, r, b, rows: now.rows };
++  };
++  return { world, pins, open, chat: busy.chat.id, posts: () => world.traffic.filter((q) => q.method === "POST" && q.path.endsWith("message-pins")).length };
++}
++
++test("only what the filters let through can be pinned, as itself, and what they hold back is in no pin, look or word", async () => {
++  const k = await setup(), { r, b, rows } = await k.open(k.chat), T = (n: number) => turnOf(5, n);
++  const can = rows.flatMap((row) => { const p = rowPin(r, row); return p?.ok ? [{ row, ref: p.ref }] : []; });
++  assert.deepEqual(can.map((x) => [BUSY.findIndex((_, i) => T(i + 1) === x.ref.turn) + 1, x.ref.kind, x.ref.seq]), [[1, "text", 0], [2, "prompt", null], [2, "steer", 7], [2, "text", 8], [2, "text", 11], [3, "prompt", null], [4, "prompt", null]]);
++  for (const { row, ref } of can) {
++    if (row.k === "text") assert.equal(row.answer, true, "the same answers as #107");
++    const look = await b.review({ row, ref, pinned: true });
++    assert.ok(look.ok, JSON.stringify(look));
++    assert.doesNotMatch(JSON.stringify([look, b.get()]), /PRIVATE|words|lids/);
++    assert.ok((await b.confirm(look.value, { confirmed: true })).ok);
++    assert.deepEqual([k.pins.get(IDS.studio)!.saved.at(-1)!.turn, k.pins.get(IDS.studio)!.saved.at(-1)!.seq], [ref.turn, ref.seq]);
++  }
++  assert.equal(k.posts(), can.length, "one request each");
++  assert.equal(k.pins.get(IDS.laptop)!.saved.length, 0, "the chat with the same ids on Laptop");
++  // Everything the desktop would pin: each leads to its own row, or nowhere, and only the first kind can be removed here.
++  const there = k.pins.get(IDS.studio)!, n = k.posts();
++  for (const t of r.turns) for (const seq of [null, ...r.stored.filter((e) => e.turn_id === t.id).map((e) => e.seq)]) there.set(k.chat, t.id, seq, true);
++  await b.read();
++  assert.doesNotMatch(JSON.stringify(b.get()), /PRIVATE/);
++  const mine = new Map(can.map((x) => [`${x.ref.turn}:${x.ref.seq}`, x.row.key]));
++  for (const pin of b.get().pins) {
++    const place = placeOf(r, pin), got = await b.review({ pin, pinned: false });
++    assert.equal(got.ok, place.at === "here", JSON.stringify([pin, place, got]));
++    if (place.at === "here" && pin.kind !== "result") assert.equal(place.row, mine.get(`${pin.turn}:${pin.seq}`));
++  }
++  assert.equal(b.get().pins.filter((p) => placeOf(r, p).at === "here").length, can.length + 2, "and the results that say the same as a message");
++  assert.equal(k.posts(), n);
++});
++
++test("a press meant for one desktop is no press on the other", async () => {
++  const k = await setup(), a = await k.open(k.chat), z = await k.open(k.chat, IDS.laptop), row = a.rows.find((x) => x.k === "added" && x.text === "Mind the lids")!, p = rowPin(a.r, row);
++  assert.ok(p?.ok);
++  const look = await a.b.review({ row, ref: p.ref, pinned: true });
++  assert.ok(look.ok);
++  z.b.show(a.r);                                                      // the wrong desktop's record
++  assert.equal(z.b.get().state, "ready");
++  assert.deepEqual(await z.b.confirm(look.value, { confirmed: true }), { ok: false, problem: { kind: "stale" } });
++  assert.equal(k.posts(), 0);
++});
++
++test("a teammate's chat and a hosted run have no rows, no events and no pins, and are asked for none", async () => {
++  const k = await setup();
++  for (const id of [TEAM_CHAT, DEVICE_RUN]) {
++    const { r, b } = await k.open(id);
++    assert.deepEqual([closedFor(r), r.rows.length, r.stored.length, r.turns.length, r.list(r.turns[0]?.id ?? "").length, b.get().state], ["received", 0, 0, 0, 0, "none"]);
++  }
++  assert.ok(!k.world.traffic.some((q) => q.path.includes("message-pins")));
++});
++
++test("which chats count as ordinary: the rule of #102 for a whole row", () => {
++  for (const origin of ["dashboard", "bridge", null, undefined, "", "vscode", "terminal", "telegram", "bot", "node:1", "api:1", "hologram", "device-run:1", "ticket", "helper"]) for (const device of [undefined, null, {}]) for (const team of [undefined, null, {}]) for (const mirror of [undefined, { node: "9", origin: "dashboard" }]) {
++    const row = Object.fromEntries(Object.entries({ id: "x", origin, device, team, mirror }).filter(([, v]) => v !== undefined));
++    assert.equal(closedFor({ chat: row as never, chatId: "x", level: "admin", received: false }) === null, chatKind(row) === "ordinary", JSON.stringify(row));
++  }
++
++});

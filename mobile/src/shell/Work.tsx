@@ -21,7 +21,7 @@ function useWorkplace({ at, desktops, controls }: Base) {
   const now = open.session ? open.now : null, name = at.machine?.name ?? "That desktop";
   return { now, session: open.session, place: at.machine && at.project ? workplace(name, desktops.contact(nodeId), now, row) : { ok: false as const, say: `${name} hasn't said which project this is.` } };
 }
-function Closed({ children }: { children: ReactNode }) {
+export function Closed({ children }: { children: ReactNode }) {
   const { c } = useLook();
   return <Txt testID="work-closed" color={c.txm} style={{ padding: 16 }} accessibilityLiveRegion="polite">{children}</Txt>;
 }

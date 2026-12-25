@@ -1,0 +1,14 @@
+{
+"about": "Written by contract/lessons/real_answers.py from the bridge's own handlers. Do not edit.",
+"answers": [
+{"name": "switch as it ships", "level": "admin", "path": "/node/api/aifeatures", "status": 200, "body": {"features": [{"key": "learn", "enabled": false}]}},
+{"name": "switch at run", "level": "run", "path": "/node/api/aifeatures", "status": 403, "body": {"error": "this device's access (run) doesn't include that"}},
+{"name": "switch at work", "level": "work", "path": "/node/api/aifeatures", "status": 403, "body": {"error": "this device's access (work) doesn't include that"}},
+{"name": "switch on", "level": "admin", "path": "/node/api/aifeatures", "status": 200, "body": {"features": [{"key": "learn", "enabled": true}]}},
+{"name": "brief of the main chat", "level": "admin", "path": "/node/api/session/brief?session=chat-main", "status": 200, "body": {"session": {"project": "/shop", "origin": "dashboard", "node": "", "worktree": "", "work_cwd": null, "id": "chat-main"}}},
+{"name": "brief of the worktree chat", "level": "admin", "path": "/node/api/session/brief?session=chat-worktree", "status": 200, "body": {"session": {"project": "/shop", "origin": "dashboard", "node": "", "worktree": "wt", "work_cwd": null, "id": "chat-worktree"}}},
+{"name": "brief of the team chat", "level": "admin", "path": "/node/api/session/brief?session=chat-team", "status": 200, "body": {"session": {"project": "/shop", "origin": "team:t1", "node": "", "worktree": "", "work_cwd": null, "id": "chat-team"}}},
+{"name": "brief at work", "level": "work", "path": "/node/api/session/brief?session=chat-main", "status": 403, "body": {"error": "this device's access (work) doesn't include that"}},
+{"name": "brief of no chat", "level": "admin", "path": "/node/api/session/brief?session=nochat", "status": 404, "body": {"error": "not found"}}
+]
+}

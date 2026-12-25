@@ -1,0 +1,98 @@
+# Team shares on the phone (TEAM-07)
+
+What teammates sent, what you sent, a received chat to read, and what sharing one of yours would include. **The phone only asks. Nothing is sent, continued, dismissed, cloned, installed or downloaded from it. One of its asks does change the desktop: reading the list deletes copies that have run out (below).**
+
+| Folder | What | Ships |
+| --- | --- | --- |
+| `shared/teamShares/` | The reads, whose they are and when they stop counting, the words. No React, nothing stored | yes |
+| `mobile/src/teamShares/` | `TeamSharesPage` and the two rows that lead to it. From the app it uses only `../sidebar` and `shared/teamShares` | yes |
+| `contract/teamShares/` | The desktop's own answers, the mock, the check | **never** |
+
+Not in here: multi-agent teams (#82), local chat copies (#98), Rivendell's jobs and tasks (#99, #100), pictures (#85), files (#72). Desktop read at `89bc66d1`. No package and no desktop change is needed.
+
+## Why the phone doesn't send
+
+`answers.json` has what the desktop's own code answered, on invented people and with no network.
+
+| Fact at `89bc66d1` | So |
+| --- | --- |
+| `GET rivendell/team/preview` gives counts. No hash, version, person or chat id | A yes couldn't name what it covers |
+| `POST rivendell/team/send` packs the chat again when it runs, and takes no version either | Another content than the reviewed one can go |
+| Helpers' turns are in `turns`, unmarked. A chat that lost its steps to fit gets the same answer as one that didn't | The review says both, always |
+| A send that waits for its turn takes the chat as it is then. No route takes it off the queue | Said on every waiting row |
+| Sending has no key. A lost answer can't be told from a send that never went, and nothing takes a share back | No safe way to recover |
+
+To allow sending later, the desktop would have to keep the packed share, answer with its hash and what is in it (helpers, trimmed, pictures, code files), and take that hash, the person's id and a key with the send.
+
+## What it asks
+
+All `GET`, all `admin`, each one for one press. Opening a page, coming back to the app or a desktop that answers again asks for nothing, and nothing is tried twice.
+
+| Press | Route | Marks opened, tells the sender | Deletes | Asks Rivendell |
+| --- | --- | --- | --- | --- |
+| Read team shares, Read again | `rivendell/team`. The whole roster, inbox and outbox: there is no narrower one | no | **yes: every received share past its date** | the team and the outbox, unless asked within 20 s |
+| Read the chat here, Read earlier turns | `sessions/<id>?tail=5`, then `&before=`. The prompts of all turns come with each page | no | no | no |
+| Read what came before | `rivendell/team/earlier?id=` | no | no | no |
+| Count what would go | `rivendell/team/preview?session=`. The desktop packs the whole chat, helpers and pictures, to count it | no | no | no |
+
+Each cell is in `answers.json` ("what it did: …", "what reading told the sender"), from the desktop's own code.
+
+- **What the list deletes** (`team._prune`, only called by `inbox()`): the read-only chat, its pictures, and the file or packed code. The dashboard's TEAM tab does it too when it is open, so the phone's press may only be the first. The answer has no expiry dates, so the phone can't say which. The page says all this over every button that asks for the list, and no failure text says that nothing changed: the desktop deletes before it answers.
+- **The team and what you sent can be old.** Past 20 s the desktop answers with what it had, however old, and asks Rivendell behind that answer. The page says so.
+- **What Rivendell itself notes** about those two asks isn't in this repository, so it isn't known. The desktop sends no state with them.
+- Every request, these too, lets the desktop note when and over which way this phone was last there (`node_trust.touch_peer`). That stays on the desktop.
+- OPENED is only ever set by `POST rivendell/team/state`, which the dashboard makes and this doesn't.
+
+- **Whose it is.** By desktop, way there and access. A copy is shown only when its stored chat names the same share id, sender id, time and facts (project, repository, branch, commit, thread, counts) as the row that was pressed, and otherwise nothing of it is. A new version is a new share with a new id and a new chat; the old chat is a 404. A further page must also come over the same Rivendell connection and list the same turns.
+- **What can't be held against anything.** The list doesn't name a share's Rivendell connection, so that is only checked within the copy and between its pages. The team and outbox come from the first connection that is on, and the answer doesn't say which. The answers of `earlier` and `preview` don't repeat the id they were asked for (next point). A sender id that is missing, over 64 characters or has odd characters is no id: then nothing is asked and nothing is shown.
+- **The id picks the text, never a name or a title.** Each ask is signed over its whole path and goes to one paired desktop. `earlier?id=<share>` looks up that share's record and opens that share's own `earlier.json`; `sessions/<chat>` and `preview?session=<chat>` look up that chat. Two shares with the same sender, time, title and number of turns each gave their own text, and a replaced, dismissed or unknown id gave a 404 ("the earlier chat, by share id" in `answers.json`). Then the open copy's text goes too. The answer lands only where that very ask waits. The sender, time and turns of `earlier` are held against the copy as well, as a second check.
+- **When it goes.** Another access, another way, a refusal, another machine at its address or no pairing: everything. The background: a chat's text and the review. The list stays, with its time. Closing the page: a chat's text and the review. A late answer lands only where its own ask still waits.
+- **A teammate's words** are plain text under their name. No link, picture, Markdown or button comes from them. Hidden and direction-changing characters are taken out. Folders, download addresses and avatars are dropped when the answer is read. What tools printed and thoughts are counted, not shown.
+- **The sender isn't told** that a copy was read here: the desktop's OPENED mark is a write, so it isn't made. The share stays under "For you".
+- **Same names.** Two ids with one name get as much of the id's end as tells them apart, people and desktops alike. That doesn't prove who they are. Where the desktop gives a name and no id (what is coming in, a review's earlier chat), it says that which one isn't said.
+- **A review is a count.** It proves nothing about the contents, and it doesn't count: helpers' share of the turns, what is left out to fit, turns past 500, pictures over 5 MB, and texts blanked in the earlier chat.
+- **Nothing stored or logged.**
+
+## Wiring
+
+As in `mobile/src/shell/App.tsx`:
+
+- **Its own narrow link**, `sharesLink(quiet, link)` (`mobile/src/data/shares.ts`). `withholdReceived` answers a teammate's chat
+  with an empty page for everything in the app. This link lets only the list, one copy's pages and what came before it go past
+  that; what sharing your own chat would include goes by the guarded link. No write and no other route leaves by it.
+- **`shares.sync(machines, gate)`** on each change of the lists. `gate` gives the level, null when it isn't known, or `"ended"` once
+  the desktop refused this phone or another machine answered for it: then all goes, and nothing is asked until the desktop itself
+  lets this phone in again. Silence doesn't change that.
+- **`shares.allow(id, null)`** with an unpairing or a new pairing.
+- The page is in `over`, a row for each desktop is in Settings, and "What sharing would include" is in a chat's Session tab.
+- The mock has four switches, and its marks are in `check-production.mjs`.
+
+## Checks
+
+```sh
+node --test contract/teamShares/teamShares.check.ts            # Node 24, or 22 with type stripping
+tsc -p contract/teamShares/tsconfig.json
+python3 -B contract/teamShares/real_answers.py <a checkout at 89bc66d1>      # --write to renew the record
+```
+
+## On an emulator, for #62
+
+None of this ran on a device. With the mock, on Studio:
+
+1. Settings, **Team shares on Studio**: "Not read yet". Open it: it says what it will ask, and that Studio deletes copies that have run out. Nothing is read yet. **Read team shares**. "Writes that left this phone" stays at None through all of this.
+2. Two Sam Lees with the ends of their ids. "Update, version 2" and "Sent back" are words, not only colours.
+3. **Kiln door, second firing**: the note asks to run something and has an address. Neither can be pressed. **Read the chat here**, open a step, **Read earlier turns** twice (the place in the list holds), **Read what came before**.
+   Then leave the chat, press "Let the kiln share run out", and read it once more: it is still there. **Read again** in the list: now it is gone. The warning stood over that button.
+4. Android's Back goes from the chat to the share, to the list, to Settings. Escape on a keyboard does the same.
+5. With the chat open: Home, wait, come back. Its text is gone and a button offers to read it again. The list still has its time.
+6. "In 15 seconds, replace the kiln share", then **Read earlier turns**: the copy is gone. **Read again** in the list shows version 3.
+7. "In 15 seconds, lower Studio to Work" with the chat open: the text goes.
+8. "Studio can't ask Rivendell", "Rivendell isn't set up on Studio" and "Studio doesn't answer", each followed by **Read again**. Take the phone off Studio's list: nothing of it stays.
+9. The chat "Tidy the reading list", Session tab, **What sharing would include**, **Count what would go**. A received chat has no such row.
+10. **You sent**: the waiting one says that its content can still change, the failed one why it failed.
+11. TalkBack reads the title first on each page, "Careful" before each warning, and each result when it comes. 200% text, 320 wide, a dark and a light theme.
+12. `npm run check:production`: "MockShares" and "Kiln door, second firing" are in the development build and in no release.
+
+## Pins
+
+Desktop `89bc66d1`; base #68 `d256b929`; read: #70 `f608c7f2`, #82 `e66473aa`, #84 `cdb17151`, #87 `e08a1fe6`, #89 `8d948364`, #94 `0266958c`.

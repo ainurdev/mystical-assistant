@@ -5,20 +5,60 @@ import type { NodeLink } from "../../../shared/node/index.ts";
 import { createMystical } from "../../../shared/node/index.ts";
 import { createProfilesClient } from "../../../shared/profiles/index.ts";
 import { createDemoWorld, IDS } from "../../../contract/mock/index.ts";
+import { permit, withdraw } from "../../../shared/providers/guard.ts";
 import { quietLink, ruleless } from "./quiet.ts";
 
 test("nothing that answers with keys or sign-in links is ever asked", async () => {
   const asked: string[] = [], link: NodeLink = { request: async (r) => { asked.push(r.path); return { status: 200, body: {} }; }, bytes: async (r) => { asked.push(r.path); return { status: 413, body: null }; } };
   const q = quietLink(link);
-  for (const path of ["/node/api/acp/agents", "/node/api/acp/agents?x=1", "/node/api/acp/agents/", "/node/api/accounts", "/node/api/accounts/2/usage", "/node/api/x/../accounts", "/node/api/acp%2Fagents", "/node/api//accounts", "/node/api/%", "/node/api/state", "/node/api/state?x", "/node/api/rivendell/devices", "/node/api/rivendell//devices?x=1"]) {
+  for (const path of ["/node/api/acp/agents", "/node/api/acp/agents?x=1", "/node/api/acp/agents/", "/node/api/accounts", "/node/api/accounts/2/usage", "/node/api/x/../accounts", "/node/api/acp%2Fagents", "/node/api//accounts", "/node/api/%", "/node/api/state", "/node/api/state?x", "/node/api/rivendell/devices", "/node/api/rivendell//devices?x=1", "/node/api/rivendell", "/node/api/rivendell/?x=1"]) {
     await assert.rejects(q.request({ nodeId: "a", method: "GET", path }), { code: "not_sent" }, path);
     await assert.rejects(q.bytes!({ nodeId: "a", path, maxBytes: 1 }), { code: "not_sent" }, path);
   }
   assert.deepEqual(asked, []);
-  for (const path of ["/node/info", "/node/api/sessions/1?cursor=0", "/node/api/queue?s=accounts", "/node/api/stateful"]) await q.request({ nodeId: "a", method: "GET", path });
+  for (const path of ["/node/info", "/node/api/sessions/1?cursor=0", "/node/api/queue?s=accounts", "/node/api/stateful", "/node/api/rivendell/queue"]) await q.request({ nodeId: "a", method: "GET", path });
   await q.request({ nodeId: "a", method: "GET", path: "/node/api/git-level?project=%2Fshop" });
-  assert.equal(asked.length, 5, "a Git level may be read");
+  assert.equal(asked.length, 6, "a Git level may be read");
   assert.equal(quietLink({ request: link.request }).bytes, undefined, "a link without files stays one");
+});
+
+test("under the logins one permitted change leaves, once, and nothing else, whoever asks and however it is written", async () => {
+  const sent: unknown[] = [], link: NodeLink = { request: async (r) => { sent.push(r.body); return { status: 200, body: { ok: true } }; }, bytes: async () => { sent.push("bytes"); return { status: 413, body: null }; } }, q = quietLink(link), path = "/node/api/accounts";
+  const off = () => ({ action: "disable", slot: 2 }) as Record<string, unknown>;
+  const no = async (method: string, at: string, body: unknown, nodeId = "a") => {
+    if (typeof body === "object" && body) permit("a", body);          // also with a permit it has to be exactly this
+    await assert.rejects(q.request({ nodeId, method: method as "GET", path: at, body }), { code: "not_sent" }, `${method} ${at} ${JSON.stringify(body)}`);
+    if (typeof body === "object" && body) withdraw(body);
+  };
+  for (const at of [path, `${path}?x=1`, `${path}/`]) await no("GET", at, undefined);
+  for (const method of ["GET", "PUT", "PATCH", "DELETE", "post"]) await no(method, path, off());
+  for (const at of [`${path}/`, `${path}?x=1`, `${path}#x`, "/node/api//accounts", "/node/api/%61ccounts", "/node/api/x/../accounts", "/node/api/./accounts", "/node/api/ACCOUNTS", `${path}/2`]) await no("POST", at, off());
+  for (const body of [undefined, null, [], {}, "disable", { action: "disable" }, { slot: 2 }, { action: "disable", slot: 1 }, { action: "disable", slot: 0 }, { action: "disable", slot: -2 }, { action: "disable", slot: "2" }, { action: "disable", slot: 2.5 }, { action: "disable", slot: true }, { ...off(), order: [2, 1] }, { ...off(), auto_switch: false }, { ...off(), [Symbol("x")]: 1 }, Object.defineProperty(off(), "code", { value: "x", enumerable: false }),
+    { action: "Disable", slot: 2 }, { action: "remove", slot: 2 }, { action: "add" }, { action: "login_begin", slot: 2 }, { action: "login_submit", slot: 2 }, { action: "login_cancel", slot: 2 }, { action: "auto_switch", slot: 2, on: true }, { action: "order", slots: [2] }]) await no("POST", path, body);
+  await no("POST", path, off(), "b");                                 // permitted for another desktop
+  await assert.rejects(q.request({ nodeId: "a", method: "POST", path, body: off() }), { code: "not_sent" }, "the right shape, and nobody permitted it");
+  await assert.rejects(q.bytes!({ nodeId: "a", path, maxBytes: 1 }), { code: "not_sent" });
+  assert.deepEqual(sent, [], "none of them reached the connection");
+  const body = off();
+  permit("a", body);
+  await q.request({ nodeId: "a", method: "POST", path, body });
+  await assert.rejects(q.request({ nodeId: "a", method: "POST", path, body }), { code: "not_sent" }, "used up");
+  assert.equal(sent.length, 1);
+  // Nobody but the client that asked a person twice gives a permit.
+  const top = new URL("../../../", import.meta.url), users: string[] = [];
+  for (const dir of ["shared", "mobile/src"]) for (const f of readdirSync(new URL(`${dir}/`, top), { recursive: true, encoding: "utf8" })) if (/\.tsx?$/.test(f) && !/\.check\.ts$/.test(f) && /\bpermit\(|import [^;]*\bpermit\b[^;]*from/.test(readFileSync(new URL(`${dir}/${f}`, top), "utf8"))) users.push(`${dir}/${f}`);
+  assert.deepEqual(users.sort(), ["shared/providers/client.ts", "shared/providers/guard.ts"]);
+});
+
+test("neither answer about the logins brings on more than its list needs", async () => {
+  const MARK = "INVENTED-MARKER", dirty = { sign_in: `https://sign-in.invalid/?code=${MARK}`, saved: `sk-${MARK}`, command: `run ${MARK}`, email: `${MARK}@example.invalid` };
+  let status = 200;
+  const row = { key: "claude:2", agent: "claude", ok: true, signin: false, label: `work@${MARK}.invalid`, status: "signed in", ...dirty };
+  const q = quietLink({ request: async (r) => ({ status, body: r.method === "POST" ? { ok: true, error: MARK, ...dirty } : { reviewers: ["claude:2"], error: MARK, ...dirty, accounts: [row, { ...row, key: "claude:3", ok: false, status: `see ${MARK}` }, MARK] } }) });
+  const ask = async () => { const body = { action: "enable", slot: 2 }; permit("a", body); return [await q.request({ nodeId: "a", method: "POST", path: "/node/api/accounts", body }), await q.request({ nodeId: "a", method: "GET", path: "/node/api/council/settings" })]; };
+  for (status of [200, 400, 401, 403, 500]) assert.doesNotMatch(JSON.stringify(await ask()), /INVENTED-MARKER/, String(status));
+  status = 200;
+  assert.deepEqual((await ask()).map((r) => r.body), [{ ok: true }, { reviewers: ["claude:2"], accounts: [{ key: "claude:2", agent: "claude", label: "", hidden: true, ok: true, status: "signed in" }, { key: "claude:3", agent: "claude", label: "", hidden: true, ok: false, status: "" }, null] }]);
 });
 
 test("no write to a checkout leaves, but a worktree, a drafted message and asking the remote; the proposed ones only where they are pretended", async () => {
@@ -33,6 +73,14 @@ test("no write to a checkout leaves, but a worktree, a drafted message and askin
   assert.doesNotMatch(made.slice(made.indexOf("export const production")), /unreleased/);
 });
 
+test("no yes, no start and no change of a task leaves for Rivendell, and nothing for its team", async () => {
+  const asked: string[] = [], q = quietLink({ request: async (r) => { asked.push(r.path); return { status: 200, body: {} }; } }, true);
+  const post = (sub: string) => q.request({ nodeId: "a", method: "POST", path: `/node/api/${sub}`, body: {} });
+  for (const sub of ["rivendell", "rivendell/queue", "rivendell/implement", "rivendell/taskstate", "rivendell/work", "rivendell/again", "rivendell/team", "rivendell/team/send", "rivendell/team/open", "rivendell//team/send", "Rivendell/Team%2Fsend", "rivendell//queue", "rivendell%2Fqueue", "Rivendell/Queue/", "x/../rivendell/queue"]) await assert.rejects(post(sub), { code: "not_sent" }, sub);
+  assert.deepEqual(asked, []);
+  await q.request({ nodeId: "a", method: "GET", path: "/node/api/rivendell/team" }); assert.equal(asked.length, 1, "what was sent may be looked at");
+});
+
 test("the bell is marked read only by the numbers of a list, whoever asks", async () => {
   const sent: unknown[] = [], q = quietLink({ request: async (r) => { sent.push(r.body); return { status: 200, body: {} }; } }), post = (body: unknown, path = "/node/api/notices") => q.request({ nodeId: "a", method: "POST", path, body });
   for (const body of [{ op: "read", all: true }, { op: "read", ids: [1], all: true }, { op: "read", ids: [1], all: false }, { op: "read" }, { op: "read", ids: [] }, { op: "read", ids: ["1"] }, { op: "read", ids: [1, null] }, { op: "read", ids: "1" }]) for (const path of ["/node/api/notices", "/node/api//notices", "/node/api/x/../notices?x=1", "/node/api/notice%73"]) await assert.rejects(post(body, path), { code: "not_sent" }, JSON.stringify(body));
@@ -45,7 +93,9 @@ test("the bell is marked read only by the numbers of a list, whoever asks", asyn
 test("the app gives nobody the bare connection", () => {
   const app = readFileSync(new URL("../shell/App.tsx", import.meta.url), "utf8");
   assert.equal(app.match(/node\.link/g)!.filter(Boolean).length, 2, "once in a comment, once inside quietLink");
-  assert.match(app, /placed = withholdReceived\(quietLink\(checks\.watch\(node\.link\), !!unreleased\)\), pins = pinWorktrees\(placed, storage\)/);
+  assert.match(app, /quiet = quietLink\(checks\.watch\(node\.link\), !!unreleased\), placed = withholdReceived\(quiet\), pins = pinWorktrees\(placed, storage\)/);
+  assert.match(app, /createTeamShares\(\{ link: sharesLink\(quiet, link\) \}\)/);
+  assert.equal(app.match(/\bquiet\b(?!")/g)!.length, 3, "made, withheld for everything, and the team shares' own narrow reads (data/shares.ts)");
   assert.deepEqual(app.match(/\bplaced\b(?!\.rows|\.forget)/g)!.length, 2, "made, and given to the pins: nobody else reads through it");
   const src = new URL("../", import.meta.url);
   for (const f of readdirSync(src, { recursive: true, encoding: "utf8" })) if (/\.tsx?$/.test(f) && !/\.check\.ts$|quiet\.ts$/.test(f)) assert.doesNotMatch(readFileSync(new URL(f, src), "utf8"), /acp\/agents|api\/accounts|api\/state\b|["'`]accounts["'`/?]/, f);
@@ -70,6 +120,7 @@ test("a desktop's deny rules reach no list, no chat and no profile, but the page
   assert.doesNotMatch(JSON.stringify(seen), /INVENTED-MARKER/);
   assert.match(JSON.stringify(await createProfilesClient(dirty, whole).list()), /INVENTED-MARKER/, "its review says what stays");
   const src = readFileSync(new URL("../shell/App.tsx", import.meta.url), "utf8");
-  assert.equal(src.match(/pins\.link/g)!.length, 4, "ruleless, whole, the review's own client, and copying, which has to know that a chat has limits");
+  assert.equal(src.match(/pins\.link/g)!.length, 5, "ruleless, whole, the review's own client, copying, which has to know that a chat has limits, and the agents' review, which names the tools");
+  assert.match(src, /createTeamClient\(\{ link: pins\.link, /);
   assert.match(src, /createCopyMove\(\{ app, link: pins\.link, pins,/);
 });

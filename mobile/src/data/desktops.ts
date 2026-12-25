@@ -13,7 +13,7 @@
    `clear` ends an old pairing: its record goes at once, and nothing of that desktop is read or
    started until its drafts are erased. An answer to a question from before is dropped (`era`). */
 import type { Level, Mystical, NodeLink, PairedNode, Problem } from "../../../shared/node/index.ts";
-import type { Contact } from "../../../shared/deviceRuns/index.ts";
+import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
 import { tellApart } from "../../../shared/profiles/index.ts";
 import { createProjectsClient, type PlacedChat, type ProjectsClient } from "../../../shared/projects/index.ts";
 import { createSessions, sayMode, type Clock, type KeyValue, type ModeWords, type Sessions } from "../../../shared/sessions/index.ts";
@@ -95,10 +95,11 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     publish();
   };
 
-  /** Only its own word that this phone is off its list empties the lists. Drafts stay until you forget it. */
+  /** Only its own word that this phone is off its list empties the lists. Drafts stay until you forget it.
+   *  A refusal, or another machine at its address, holds until that desktop answers: silence after it gives nothing back. */
   function failed(id: string, p: Problem) {
     const { state, trouble } = troubleOf(p);
-    const was = reads.get(id)?.contact ?? UNKNOWN, contact = { ...was, problem: p, ...(state === "removed" ? { desktop: null } : {}) };
+    const was = reads.get(id)?.contact ?? UNKNOWN, contact = { ...was, problem: was.problem && endsAccess(was.problem) && !endsAccess(p) ? was.problem : p, ...(state === "removed" ? { desktop: null } : {}) };
     set(id, state === "removed" ? { contact, busy: null, limited: null, projects: [], chats: [], butlers: [], own: new Set(), machine: { state, trouble, lists: undefined, canStart: false } } : { contact, busy: null, machine: { state, trouble } });
   }
 

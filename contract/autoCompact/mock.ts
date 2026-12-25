@@ -39,7 +39,8 @@ export class MockAutoCompact {
       if (LEVELS.indexOf(level) < LEVELS.indexOf("admin")) return no(403, `this device's access (${level}) doesn't include that`);
       if (desktop.lacks.has(write ? "autocompact" : sub)) return no(404, "not found");
       const id = write ? write[1]! : decodeURIComponent(/(?:^|&)session=([^&]*)/.exec(search)?.[1] ?? ""), c = this.rows.get(id)?.chat;
-      if (!c) return no(404, "not found");
+      // A helper's chat is in no list here: the team's mock has its row.
+      if (!c) { const theirs = write ? null : this.inner(from, method, path, sent); return theirs?.status === 200 ? theirs : no(404, "not found"); }
       if (!write) {
         const theirs = this.inner(from, method, path, sent), row = theirs.status === 200 ? (theirs.body as { session: Row }).session : null;
         return { status: 200, body: { session: this.row(c, row) } };

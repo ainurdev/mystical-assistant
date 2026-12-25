@@ -8,6 +8,7 @@ import { foldKey, shownRows } from "../../../shared/butlerActivity/index.ts";
 import { endingContext } from "../../../shared/turnOutcomes/index.ts";
 import type { Activity } from "../butlerActivity";
 import type { EventRowViewProps } from "../eventRows";
+import { RowPin, useAim } from "../messagePins";
 import { Button, LaneDot, Tap, Txt, useLook } from "../sidebar";
 import { Glyph, TAP } from "./glyph";
 import { RowView } from "./rows";
@@ -35,14 +36,14 @@ export function Transcript({ session, now, desktop, events, activity, limitRow =
   const context = useMemo(() => endingContext({ link, access, cards, chat }, desktop, limitRow), [link, access, cards.length > 0, chat?.origin, chat?.node, desktop, limitRow]);
   const extra = useMemo(() => ({ open, context }), [open, context]);
   const flip = useCallback((key: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(key)) n.add(key); return n; }), []);
-  const live = liveLine(now, desktop);
+  const live = liveLine(now, desktop), missed = useAim(list, data);
   const top = now.older !== "none" ? null
     : now.history === "last_turn" ? `This phone's access on ${desktop} doesn't include the history of a chat. Only what it saw itself is here.`
       : now.madeHere ? `Started on this phone. ${desktop} doesn't notify you about it, and doesn't carry it on after a restart.` : null;
   return (
     <View style={{ flex: 1 }}>
       <FlatList ref={list} testID="transcript" inverted data={data} extraData={extra} keyExtractor={(r) => r.key}
-        renderItem={({ item }) => <RowView row={item} open={open.has(foldKey(item, activity.gate))} onOpen={flip} {...events} activity={activity} context={item.k === "end" ? context : undefined} />}
+        renderItem={({ item }) => <RowPin row={item}><RowView row={item} open={open.has(foldKey(item, activity.gate))} onOpen={flip} {...events} activity={activity} context={item.k === "end" ? context : undefined} /></RowPin>} onScrollToIndexFailed={missed}
         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={9} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
         onEndReachedThreshold={1.5} onEndReached={() => void session.loadOlder()}

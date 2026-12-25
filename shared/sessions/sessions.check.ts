@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { ASIDE, asideChats, MockAside } from "../../contract/chatAside/mock.ts";
 import { createDemoWorld, createMockWorld, demoDesktops, IDS } from "../../contract/mock/index.ts";
 import { createMystical } from "../node/index.ts";
 import { foldTurn, joinLive } from "./fold.ts";
@@ -462,7 +463,7 @@ test("the queue gets a prompt once, never in doubt, and never for a third machin
 test("nothing here reaches the mock, React or a platform", () => {
   const dir = new URL("./", import.meta.url);
   for (const f of readdirSync(dir).filter((x) => x.endsWith(".ts") && !x.endsWith(".check.ts"))) {
-    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/(cardDetails|eventRows|butlerActivity|deviceRuns|turnOutcomes)\/index\.ts$|^\.\.\/(fileReferences\/answered|limitRecovery\/state)\.ts$/, f);
+    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/(cardDetails|eventRows|butlerActivity|deviceRuns|turnOutcomes)\/index\.ts$|^\.\.\/(fileReferences\/answered|limitRecovery\/state|chatAside\/said)\.ts$/, f);
   }
 });
 
@@ -747,4 +748,17 @@ test("a chat the list leaves out is still known by its own profile, or not sent 
   await k.clock.pass(1000);
   assert.equal(see(s).mode.failed, true, "a profile nobody can read says nothing");
   d.controls.profiles = profiles;
+});
+
+test("only an answer of a turn that ended well can be asked about, until its row says otherwise", async () => {
+  const specs = demoDesktops(); specs.find((d) => d.id === IDS.studio)!.chats.push(...asideChats(Date.UTC(2026, 11, 25, 9) / 1000));
+  const k = setup({}, memory(), specs); k.world.pairNow(IDS.studio, { network: "both", level: "admin", kind: "mine" });
+  const d = new MockAside(k.world.desktop(IDS.studio)), s = await opened(k, ASIDE.chat);
+  const said = () => see(s).rows.flatMap((r) => (r.k === "text" && r.said ? [r.said] : []));
+  assert.deepEqual(said(), [{ turn: ASIDE.good, from: 0, to: 1 }, { turn: ASIDE.last, from: 8, to: 9 }]);
+  // No new event comes with it: only the row changes.
+  d.turns.set(ASIDE.good, { outcome: "" });
+  void s.open();
+  await k.clock.pass(1000);
+  assert.deepEqual(said().map((x) => x.turn), [ASIDE.last]);
 });

@@ -6,6 +6,8 @@ import type { OpenChat } from "./types";
 export type Sheet =
   | { k: "workspaces" } | { k: "options" } | { k: "settings" } | { k: "notifications" } | { k: "pairing" }
   | { k: "machine"; id: string }
+  /** That desktop's Rivendell jobs. */
+  | { k: "jobs"; id: string }
   /** A new chat, in this project when you came from its row. */
   | { k: "new"; machine?: string; project?: string };
 
@@ -24,7 +26,7 @@ export const dropSheets = (s: NavState): NavState => (s.sheets.length ? { ...s, 
 /** Everything of a desktop that is no longer paired; what else is open stays, such as the settings
  *  you removed it in. */
 export function leaveMachine(s: NavState, id: string): NavState {
-  const gone = s.chat?.machine === id, sheets = s.sheets.filter((x) => !(x.k === "machine" && x.id === id));
+  const gone = s.chat?.machine === id, sheets = s.sheets.filter((x) => !((x.k === "machine" || x.k === "jobs") && x.id === id));
   return gone || sheets.length !== s.sheets.length ? { chat: gone ? null : s.chat, detail: gone ? null : s.detail, sheets } : s;
 }
 

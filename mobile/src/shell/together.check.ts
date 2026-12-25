@@ -8,6 +8,8 @@ import { test } from "node:test";
 import { addAutoCompact } from "../../../contract/autoCompact/mock.ts";
 import { sameFigures } from "../../../contract/autoCompact/withUsage.ts";
 import { addReports } from "../../../contract/chatReports/mock.ts";
+import { addButlerSetup } from "../../../contract/butlerSetup/mock.ts";
+import { addTeam, HELPERS, STUDIO } from "../../../contract/team/mock.ts";
 import { addChatManagement } from "../../../contract/chatManagement/mock.ts";
 import { addAutomations, demoAutomations } from "../../../contract/automations/mock.ts";
 import { addDeviceRuns, RUNS } from "../../../contract/deviceRuns/mock.ts";
@@ -54,9 +56,9 @@ async function setup() {
   // In the order of src/dev/mock.tsx.
   addProjects(world, places); addProfiles(world); addChatManagement(world); addReports(world); addDeviceRuns(world, clock); addGit(world, demoGit());
   const autosThere = addAutomations(world, Object.fromEntries(Object.entries(demoAutomations()).map(([id, d]) => [id, { ...d, cwds: {}, trees: {} }])), clock);
-  addReleaseNotes(world, clock);
+  addReleaseNotes(world, clock); addButlerSetup(world);
   const settingsThere = addSettings(world); demoGitLevels(world, settingsThere);
-  const bells = addNotices(world, clock, { team: TEAM_CHAT, hosted: RUNS.done }), stops = addLimits(world);
+  const bells = addNotices(world, clock, { team: TEAM_CHAT, hosted: RUNS.done }); addTeam(world, { [S]: STUDIO }); const stops = addLimits(world);
   stopLimitChats(stops, nowS);
   const usageThere = addUsage(world, { now: clock.now });
   sameFigures(world, usageThere, addAutoCompact(world));
@@ -111,6 +113,16 @@ test("a desktop has one list of automations, also behind the mock of chat manage
   assert.ok(JSON.stringify(there).includes("Morning look"), JSON.stringify(there).slice(0, 400));
 });
 
+test("behind the Butlers' part and the team's the automations stay whole, a helper's short row is the team's, and an id nobody knows has none", async () => {
+  const k = await setup(), ask = async (path: string) => k.world.link.request({ nodeId: S, method: "GET", path: `/node/api/${path}` });
+  const all = (await ask("automations")).body as { automations: { name: string }[]; modes: unknown[]; kinds: unknown[]; now: number };
+  assert.ok(all.automations.some((a) => a.name === "Morning look") && all.modes.length && all.kinds.length && all.now > 0, JSON.stringify(all).slice(0, 300));
+  const row = async (id: string) => { const r = await ask(`session/brief?session=${id}`); return [r.status, (r.body as { session?: { agent?: string; origin?: string } }).session]; };
+  const [there, helper] = await row(HELPERS.docs) as [number, { origin?: string }]; assert.deepEqual([there, helper?.origin], [200, "helper"]);
+  assert.deepEqual((await row("f".repeat(32)))[0], 404);
+  const [, own] = await row(C) as [number, { agent?: string }]; assert.equal(own.agent, "claude");
+});
+
 test("a lockout shuts all of them, silence after it opens none, and let in again nothing is asked before a person does", async () => {
   for (const how of ["removed", "another machine", "lowered", "only silent"] as const) {
     const k = await setup(), desk = k.world.desktop(S), lost = how !== "only silent";
@@ -137,6 +149,6 @@ test("the app hears of an access before the parts that ask about it, and the dev
   const inOrder = (s: string, of: string[]) => { const at = of.map((x) => { const i = s.indexOf(x); assert.ok(i >= 0, x); return i; }); assert.deepEqual(at, [...at].sort((a, b) => a - b)); };
   inOrder(app, ["= followAccess(", "createAutos({", "= access.barred;", "notices.shut(id, bar)", "watchStanding("]);
   assert.match(app, /locked: access\.locked \}\)/); assert.equal(app.match(/createSettingsBook\(link\)/g)!.length, 1);
-  inOrder(mock, ["addProjects(world", "demoChatManagement(world)", "addAutomations(world", "demoGitLevels(world, addSettings(world))", "addNotices(world", "addLimits(world)", "addUsage(world)", "demoAutoCompact(world)", "sameFigures(world"]);
+  inOrder(mock, ["addProjects(world", "addTools(world)", "addProviders(world)", "demoChatManagement(world)", "addAutomations(world", "addButlerSetup(world", "extras = addSettings(world)", "demoGitLevels(world, extras)", "addFlows(world)", "addNotices(world", "addLessons(world)", "new MockAside(", "addTeam(world", "addLimits(world)", "addUsage(world)", "demoAutoCompact(world)", "sameFigures(world"]);
   assert.ok(!/\badd[A-Z]\w*\(world/.test(mock.slice(mock.indexOf("sameFigures(world"))), "nothing after it");
 });

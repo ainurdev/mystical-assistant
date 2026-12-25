@@ -335,9 +335,11 @@ test("closed in the middle of a write: the next start waits, then asks, and what
   await four.controls.modes.read(S, C);
   await four.controls.modes.accept(S, C, n.get().known!.mode!, n.get().ask?.who);
   assert.ok((await four.send(C, "draft-0001")).ok);
-  // What was stored is unreadable: every chat there is asked about.
+  // What was stored is unreadable: every chat there waits as after a lost answer, and is then asked about.
   const five = await setup(memory({ "mystical.holds.1": "{" }), one);
-  assert.ok(five.controls.modes.blocked(S, C) && five.controls.modes.blocked(S, IDS.longChat));
+  for (const id of [C, IDS.longChat]) assert.match(five.controls.modes.blocked(S, id)!, /may still arrive/);
+  one.clock.step(MAY_ARRIVE_MS);
+  assert.match(five.controls.modes.blocked(S, C)!, /say how to go on/);
   // No room: nothing is written there, and nothing stays held.
   const six = await setup(memory(), one), was = six.posts("session/profile"), again = await six.review.reviewMove(IDS.longChat, "p_codex");
   six.storage.fails = true;

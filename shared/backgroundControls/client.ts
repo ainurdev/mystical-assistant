@@ -55,7 +55,7 @@ export interface BackgroundOptions {
   own: (nodeId: string, chatId: string) => Promise<{ project: string; turn: string | null } | null>;
   /** #70's `pins.mayQueue`. */
   folder: (nodeId: string, chatId: string) => Promise<FolderSeen>;
-  /** #74's `holds.blocked`. */
+  /** #74's `holds.blocked`, and #131's for a start without an answer. */
   held: (nodeId: string, chatId: string) => unknown;
   /** The phone's storage, one key for each desktop. It holds turn ids, places and times, no words. */
   store: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<unknown> };
@@ -231,7 +231,7 @@ export function createBackgroundClient(link: NodeLink, desktop: DesktopClient, o
 
   /** What has to hold for anything that can start a turn there. Null when it does. */
   async function starts(chatId: string, seen: Seen): Promise<string | null> {
-    if (moving(chatId)) return "A change of this chat's agent or login isn't settled, or it couldn't be checked whether one is. Finish that first.";
+    if (moving(chatId)) return "A change of this chat's agent or login, or a flow or review started in it, isn't settled, or it couldn't be checked whether one is. Finish that first.";
     let f: FolderSeen;
     try { f = await seen.folder(nodeId, chatId); } catch { f = { ok: false, why: "unverified" }; }
     if (f.ok) return f.basis === "fresh" ? null : "It couldn't be checked just now which folder this chat works in.";

@@ -13,7 +13,7 @@
  */
 import { readOnly, type Chat, type Desktop } from "../../../shared/node/index.ts";
 import type { Snapshot } from "../../../shared/sessions/index.ts";
-import { shownRun, type ModeView } from "./mode.ts";
+import { shownRun, UNCONFIRMED, type ModeView } from "./mode.ts";
 
 /** Why this phone may not change how that chat runs, by what its desktop last said, or null. `desk` null: gone, or it never answered. */
 export function barredBy(desk: Desktop | null, chat: Pick<Chat, "origin" | "mirror" | "node"> | null, deviceId: string | null, name: string): string | null {
@@ -31,7 +31,7 @@ export interface Stand {
 }
 export function standOf(now: Snapshot, row: Chat | null, view: ModeView, barred: string | null, name: string): Stand {
   const is = shownRun(now, view, row), { chat } = now;
-  const why = view.moving ? "This chat's profile or agent is being changed right now. Wait until that is done."
+  const why = view.unread ? UNCONFIRMED : view.moving ? "This chat's profile or agent is being changed right now. Wait until that is done."
     : now.access === "unknown" ? `Connecting to ${name}…`
       : now.access !== "drive" ? "This phone may only read this chat, so it can't change how it runs."
         : now.link !== "online" ? `${name} isn't connected. Nothing can be changed now.`
