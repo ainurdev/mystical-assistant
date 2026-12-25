@@ -10,6 +10,7 @@ import { endsAccess } from "../../../shared/deviceRuns/index.ts";
 import { createEdits, createFilesClient, type FilesClient, type FileTarget } from "../../../shared/files/index.ts";
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
+import { createPinBoards } from "../../../shared/messagePins/index.ts";
 import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
 import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
@@ -24,12 +25,13 @@ import { keepIn } from "../data/keep";
 import { quietLink, ruleless } from "../data/quiet";
 import { createFileReferences } from "../fileReferences";
 import { EventRowView, type EventRowViewProps } from "../eventRows";
+import { usePinsAway } from "../messagePins";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import type { Parts } from "../parts";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { MarkdownText } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
-import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
+import { ChatBody, Markdown, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
 import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
@@ -37,7 +39,7 @@ import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, Sen
 import { confirmStart } from "./confirm";
 import { accessAt, type AccessNow } from "./latest";
 import { WithNamedFiles } from "./Named";
-import { Suggestions } from "./ChatTools";
+import { DetailWithPins, Suggestions, WithPins } from "./ChatTools";
 import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -113,13 +115,15 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const wordsLost = (id: string): string | null => (desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) ? "Changes to files that you haven't saved there are lost." : null);
   /** Commands, paths and names for the message being typed. It keeps nothing, and asks only on a press. */
   const suggestions = createComposerSuggestions({ link });
+  /** Pinned messages. Without their words, in memory, and only of chats that are open. */
+  const marks = createPinBoards({ link, desktop: (id) => app.desktop(id) });
   /** What was read before a desktop took access away, lowered it or stopped being the paired one counts for nothing. */
-  const reach = new Map<string, AccessNow>(), endTools = (id: string) => { suggestions.forget(id); };
+  const reach = new Map<string, AccessNow>(), endTools = (id: string, may: AccessNow) => { suggestions.forget(id); if (may === "ended") marks.suspend(id); };
   const levels = new Map<string, Level | null>();
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
       const may = accessAt(desktops, id);
-      if (reach.get(id) !== may) { reach.set(id, may); endTools(id); }
+      if (reach.get(id) !== may) { reach.set(id, may); endTools(id, may); }
       // Off its list, or lowered: words about its files go. Another machine at its address only hides them (work.ts).
       const { problem } = desktops.contact(id);
       if (now === "run" || (problem && endsAccess(problem) && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
@@ -138,6 +142,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     reports.forget(id);
     refs.forget(id);
     suggestions.forget(id);
+    marks.forget(id);
     void manage.clear(id);
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); reach.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
@@ -170,6 +175,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     const fonts = useFonts(theme), nav = useSidebarNav(last, (now) => { last = now; });
     const data = useSyncExternalStore(desktops.subscribe, desktops.data);
     useSyncExternalStore(places.subscribe, () => picks);
+    usePinsAway(marks);
     const found = useTranscripts(controls, data);
     // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
     const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
@@ -263,8 +269,10 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                     onOpen={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "answer" }); nav.openDetail("files"); }}
                     onTakenBack={() => setAsked((a) => (a?.from === "answer" && a.chat === `${at.ref.machine}/${at.ref.id}` ? null : a))}>
                   <WithReports reports={reports} at={at} desktop={nameAt(at.ref.machine)} renderText={drawText}>
+                  <WithPins boards={marks} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)}>
                   <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.chats }}
                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
+                  </WithPins>
                   </WithReports>
                   </WithNamedFiles>
                   <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
@@ -285,7 +293,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
                 : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} /></Group>}
-                    of={<SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />} />),
+                    of={<DetailWithPins boards={marks} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)} onGo={nav.back} />} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
                 return m && p && level ? <WorktreeChoice client={desktops.projects(m.id)} level={level} desktop={m.name} project={p} places={places} /> : null;

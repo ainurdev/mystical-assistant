@@ -26,6 +26,7 @@ import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferen
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
+import { addPins, withPins } from "../../../contract/messagePins/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
@@ -37,7 +38,7 @@ import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
 LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
 
-const specs = withDocs(withEndings(withButlerActivity(withEvents(demoDesktops())))), wake = withButlers(specs);
+const specs = withPins(withDocs(withEndings(withButlerActivity(withEvents(demoDesktops()))))), wake = withButlers(specs);
 /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
 const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
 twin.chat.id = IDS.shortChat;
@@ -73,6 +74,7 @@ demoCopyMove(world, projects);
 addDeviceRuns(world);
 for (const [id, d] of world.desktops) git[id] ??= Object.fromEntries(d.spec.projects.map((p) => [p, gitRepoOf(p)]));
 const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true })), named = new MockNamedFiles(world.desktop(IDS.studio));
+addPins(world);
 /** After projects and files: folders, worktrees and the tree are theirs. */
 for (const d of world.desktops.values()) new MockSuggestions(d);
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
@@ -154,6 +156,7 @@ function Tools() {
         <PickRow kind="switch" label="Studio has its Experimental features on" on={studio.experimental} onPress={act(() => { studio.experimental = !studio.experimental; })} />
         <PickRow kind="switch" label="In 15 seconds, answer the Butler's first request at Studio" on={false} onPress={() => { setTimeout(() => studio.answerThere(butler.task(1).session!, "deny"), 15_000); }} />
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
+        {lose("Lose the reply to the next pin", /message-pins$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
         <PickRow kind="switch" label="The next look for a suggestion takes 8 seconds" on={slowLook} onPress={act(() => { slowLook = !slowLook; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />

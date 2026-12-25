@@ -27,6 +27,12 @@ export function levelNow(lists: Listed, nodeId: string, there: Level | null | un
   return now !== "unknown" && ORDER.indexOf(now) < ORDER.indexOf(there) ? now : there;
 }
 
+/** The same in the record its pins rest on. Without a level nothing of them is shown, looked at or changed. */
+export function pinsAsOfNow<T extends { nodeId: string; level: Level | null }>(lists: Listed, record: T): T {
+  const level = levelNow(lists, record.nodeId, record.level);
+  return level === record.level ? record : { ...record, level };
+}
+
 /** The open chat's snapshot with that access in it. Without a desktop, when it has none or fell to "run", where this phone may read only chats of its own. */
 export function asOfNow<T extends { nodeId: string; desktop: { rights: { level: Level } } | null }>(lists: Listed, now: T): T {
   const at = now.desktop, level = levelNow(lists, now.nodeId, at?.rights.level);
