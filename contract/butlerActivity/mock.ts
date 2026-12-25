@@ -7,7 +7,8 @@ import type { RunEvent, StoredEvent, Turn } from "../../shared/node/wire.ts";
 import type { DesktopSpec, MockChat, MockDesktop } from "../mock/desktop.ts";
 import { IDS } from "../mock/fixtures.ts";
 
-const id = (n: number) => n.toString(16).padStart(32, "b");
+/** "a": every sample has its own letter, as they stand in one app (contract/butler has "b"). */
+const id = (n: number) => n.toString(16).padStart(32, "a");
 export const BUTLER_CHATS = { butler: id(1), rounding: id(2), receipt: id(3), quiet: id(4), elsewhere: id(9) } as const;
 const T0 = Date.UTC(2026, 11, 25, 8) / 1000;
 export const QUIET = "[butler:quiet]", FOLLOW = "mystical:butler-follow";

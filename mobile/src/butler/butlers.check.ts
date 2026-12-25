@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUTLER_IDS, createButlerDemo } from "../../../contract/butler/index.ts";
+import { BUTLER_CHATS } from "../../../contract/butlerActivity/mock.ts";
+import { EVENT_CHATS } from "../../../contract/eventRows/mock.ts";
 import { IDS, manualClock } from "../../../contract/mock/index.ts";
 import { createMystical } from "../../../shared/node/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
@@ -73,4 +75,9 @@ test("a pinned Butler is one row, which says so when its own chat asks, and anot
     assert.deepEqual(rows.flatMap((i) => (i.t === "butler" ? [i.pin.line] : i.t === "chat" ? [`${i.chat.machine}/${i.chat.id}`] : [])).sort(), ["1 working", "a/other", "b/butler"], tab);
     assert.deepEqual(items(data("ask")).flatMap((i) => (i.t === "butler" ? [[i.pin.state, i.pin.line]] : [])), [["ask", "Waits for your answer"]]);
   }
+});
+
+test("no two samples share an id, or one would stand for the other in the development build", () => {
+  const all = [IDS, BUTLER_IDS, BUTLER_CHATS, EVENT_CHATS].flatMap((x) => Object.values(x).flat() as string[]);
+  assert.deepEqual(all.filter((id, i) => all.indexOf(id) !== i), []);
 });
