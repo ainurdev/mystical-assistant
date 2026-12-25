@@ -10,29 +10,35 @@ import { PICTURES } from "../../../contract/projectAppearance/samples.ts";
 import { addBoards, BOARD_CHATS, BOARDS, withBoards } from "../../../contract/designBoards/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
 import { withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
-import { withEvents } from "../../../contract/eventRows/mock.ts";
+import { EVENT_CHATS, withEvents } from "../../../contract/eventRows/mock.ts";
 import { namedChats } from "../../../contract/fileReferences/mock.ts";
+import { addNextSteps } from "../../../contract/nextSteps/mock.ts";
 import { withDocs } from "../../../contract/projectDocs/mock.ts";
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addDesignSystems } from "../../../contract/designSystems/mock.ts";
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
-import { createBoards, feedbackGate } from "../../../shared/designBoards/index.ts";
+import { createBoards, feedbackGate, readDesignEvent } from "../../../shared/designBoards/index.ts";
 import { createDesignSystemsClient } from "../../../shared/designSystems/index.ts";
-import { createMystical, withholdReceived } from "../../../shared/node/index.ts";
+import { createNextSteps } from "../../../shared/nextSteps/index.ts";
+import { createMystical, withholdReceived, type DesktopClient } from "../../../shared/node/index.ts";
 import { createAppearanceBook, createAppearanceEditor } from "../../../shared/projectAppearance/index.ts";
-import { pinWorktrees } from "../../../shared/projects/index.ts";
+import { createProjectsClient, pinWorktrees } from "../../../shared/projects/index.ts";
 import { createPhoneControls } from "../controls/phone.ts";
+import { blocked } from "../nextSteps/newChat.ts";
+import { wordsInto } from "../sidebar/nav.ts";
 import { quietLink, ruleless } from "../data/quiet.ts";
 
+/** Studio's maker chat as a copied state folder leaves it: the same id at Laptop, and another chat. */
+const twinned = () => { const specs = withEvents(withBoards(demoDesktops())), l = specs.find((d) => d.id === IDS.laptop)!; l.chats.push({ ...l.chats[0]!, chat: { ...l.chats[0]!.chat, id: BOARD_CHATS.maker, title: "Laptop's own chat" } }); return specs; };
 const S = IDS.studio, L = IDS.laptop, ICON = PICTURES.icon.logo;
 const breathe = async () => { for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r)); };
 const memory = () => { const had = new Map<string, string>(); return { async getItem(k: string) { return had.get(k) ?? null; }, async setItem(k: string, v: string) { had.set(k, v); }, async removeItem(k: string) { had.delete(k); }, async getAllKeys() { return [...had.keys()]; } }; };
 
-function setup() {
-  const world = createMockWorld(withBoards(demoDesktops()), { latencyMs: 0 });
+function setup(specs = withBoards(demoDesktops())) {
+  const world = createMockWorld(specs, { latencyMs: 0 });
   for (const name of ["studio", "laptop"] as const) { const { grant, code } = DEMO_PAIRING[name]; world.desktop(IDS[name]).openCode(grant, code, true); world.pairNow(IDS[name], grant); }
   world.desktop(L).setLevel("admin");
-  addProjects(world, demoProjects()); addAppearance(world); addDesignSystems(world); const drawn = addBoards(world);
+  addProjects(world, demoProjects()); addAppearance(world); addDesignSystems(world); const drawn = addBoards(world); addNextSteps(world);
   const storage = memory(), gate = feedbackGate(quietLink(world.link)), placed = withholdReceived(gate.link), pins = pinWorktrees(placed, storage), marks = createAppearanceBook(pins.link), editor = createAppearanceEditor(marks), link = ruleless(marks.link);
   const base = createMystical({ link, pairing: world.pairing }), controls = createPhoneControls({ app: base, queueTarget: () => ({ state: "exact" }), lists: placed.rows }), { app } = controls;
   const boards = createBoards({ link, gate, desktop: (id) => app.desktop(id), keep: storage, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } });
@@ -120,6 +126,44 @@ test("feedback on a design leaves once through the app's own link, and not past 
   for (const r of j.world.traffic) assert.match(r.path, /^\/node\//, "nothing a page names is asked for");
 });
 
+test("a suggestion is read by GET for its one project, and ends as words in an empty New chat on its own desktop", async () => {
+  const k = setup(), [there, other] = [S, L].map((id) => createNextSteps(k.link, createProjectsClient(k.link, id))), from = k.world.traffic.length;
+  const got = await there!.board("/shop");
+  assert.ok(got.ok, JSON.stringify(got));
+  const step = got.value.steps[1]!, seen = await there!.reviewStart(got.value, step);
+  assert.ok(seen.ok, JSON.stringify(seen));
+  const sure = await there!.confirmStart(seen.value);
+  assert.ok(sure.ok);
+  assert.deepEqual([sure.value.checkout.nodeId, sure.value.checkout.main, sure.value.words], [S, true, step.prompt.trim()]);
+  assert.equal((await other!.reviewStart(got.value, step)).ok, false, "a list of another desktop");
+  const asked = k.world.traffic.slice(from);
+  assert.ok(asked.every((r) => r.method === "GET"), "a look and a dismissal are POSTs");
+  for (const r of asked.filter((x) => /api\/next/.test(x.path))) assert.match(r.path, /^\/node\/api\/next\?project=%2Fshop&kind=next$/);
+
+  const lists = { machines: [{ id: S, name: "Studio", state: "online", canStart: true }], projects: [{ machine: S, id: "/shop" }] };
+  assert.equal(blocked(sure.value, lists, "admin", {}), null);
+  for (const [l, level, kept] of [[lists, "admin", { text: "mine" }], [lists, "admin", { sending: true }], [lists, null, {}], [lists, "work", {}], [{ ...lists, projects: [{ machine: L, id: "/shop" }] }, "admin", {}], [{ ...lists, machines: [{ ...lists.machines[0]!, state: "offline" }] }, "admin", {}]] as const) assert.ok(blocked(sure.value, l, level, kept), JSON.stringify([level, kept]));
+  assert.deepEqual([wordsInto("", false, "words"), wordsInto("mine", false, "words"), wordsInto("", true, "words"), wordsInto("mine", false)], ["words", "mine", "", "mine"]);
+});
+
+test("a design's card opens the board of its own desktop and chat, beside the older samples and a chat of the same id elsewhere", async () => {
+  const k = setup(twinned());
+  for (const id of [S, L]) k.world.desktop(id).experimental = true;
+  const page = async (d: DesktopClient, id: string) => { const got = await d.chat(id); assert.ok(got.ok, JSON.stringify(got)); return got.value; };
+  const studio = k.app.desktop(S), maker = await page(studio, BOARD_CHATS.maker), card = readDesignEvent(maker.events.find((e) => e.type === "design"))!;
+  assert.deepEqual([maker.session.title, card.board, card.title], ["Design the checkout", BOARDS.shop, "Checkout ideas"]);
+  const here = k.boards.open(S, BOARD_CHATS.maker, card.board), elsewhere = k.boards.open(L, BOARD_CHATS.maker, card.board);
+  await here.refresh(); await elsewhere.refresh();
+  const { nodeId, chatId, board } = here.get();
+  assert.deepEqual([nodeId, chatId, board?.id, board?.title, board?.maker], [S, BOARD_CHATS.maker, BOARDS.shop, "Checkout ideas", BOARD_CHATS.maker]);
+  const older = await page(studio, EVENT_CHATS.every);
+  assert.ok(older.events.some((e) => e.type === "design") && older.session.title !== maker.session.title, "the older sample is there, under its own id");
+  assert.equal((await page(k.app.desktop(L), BOARD_CHATS.maker)).session.title, "Laptop's own chat", "one id on two desktops is two chats");
+  // What was read for one desktop goes without the other's.
+  k.boards.saw(L, null);
+  assert.equal(here.get().board?.title, "Checkout ideas");
+});
+
 test("the sample chats of every part have ids of their own", () => {
   const specs = withDocs(withEndings(withButlerActivity(withEvents(withBoards(demoDesktops())))));
   withButlers(specs);
@@ -135,7 +179,9 @@ test("the app forgets a project's look with its desktop, and shows nothing of it
   assert.match(app, /placed\.forget\(id\);\s+boards\.forget\(id\)/);
   assert.match(app, /docs\.saw\(id, now\); boards\.saw\(id, now\)/);
   assert.match(app, /keep: storage, guard:/);
-  assert.match(app, /systems\.delete\(x\)/);
-  assert.match(app, /<ProjectTab at=\{at\} client=\{[^}]*\} level=\{lets\(at\.ref\.machine\) \? desktops\.level\(at\.ref\.machine\) : null\}/);
+  assert.match(app, /levelNow = \(id: string\) => \(lets\(id\) \? desktops\.level\(id\) : null\)/);
+  assert.match(app, /blocked\(r, desktops\.data\(\), levelNow\(machine\), start\)/);
+  assert.match(app, /systems\.delete\(x\); suggestions\.delete\(x\)/);
+  assert.match(app, /<ProjectTab at=\{at\} client=\{[^}]*\} level=\{levelNow\(at\.ref\.machine\)\}/);
   assert.match(app, /addEventListener\("memoryWarning", marks\.trim\)/);
 });

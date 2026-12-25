@@ -23,6 +23,7 @@ import { withEvents } from "../../../contract/eventRows/mock.ts";
 import { addBoards, TASK_DESIGNS, withBoards } from "../../../contract/designBoards/mock.ts";
 import { addDesignSystems } from "../../../contract/designSystems/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
+import { addNextSteps, rawStep } from "../../../contract/nextSteps/mock.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
@@ -67,7 +68,7 @@ const places = demoProjects(), git = demoGit();
 const rounding = places[IDS.studio]!.cwd![RUNS.asked] = git[IDS.studio]!["/shop"]!.trees[0]!.path;
 places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checkout";
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
-const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world), looks = addAppearance(world), systems = addDesignSystems(world), boards = addBoards(world);
+const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world), looks = addAppearance(world), systems = addDesignSystems(world), boards = addBoards(world), next = addNextSteps(world).get(IDS.studio)!;
 butler.task(1).designs = TASK_DESIGNS;
 addDocs(world);
 addReports(world);
@@ -178,6 +179,8 @@ function Tools() {
         <PickRow kind="switch" label="In 15 seconds, the turn of 'One file it named' failed after all" on={false} onPress={() => { setTimeout(() => Object.assign(oneNamed, { status: "error", outcome: { code: "restarted" } }), 15_000); }} />
         {lose("Lose the reply to the next change of a project", /project\/settings$/)}
         <PickRow kind="switch" label="Rename Shop at Studio" on={false} onPress={act(() => { looks.get(IDS.studio)!.names["/shop"] = "Shop, renamed there"; })} />
+        <PickRow kind="switch" label="Studio has Next up switched on" on={next.on} onPress={act(() => { next.on = !next.on; })} />
+        <PickRow kind="switch" label="Studio looks at Shop for 15 seconds, as if started there" on={false} onPress={() => { next.looking.add("/shop"); setTimeout(() => next.finish("/shop", [rawStep("/shop", 0, "Invented newer step", "It came after the look.", "main")], Date.now() / 1000), 15_000); }} />
         {lose("Lose the reply to the next change of a design's comments", /design-comments$/)}
         <PickRow kind="switch" label="In 15 seconds, the checkout's basket page is drawn anew" on={false} onPress={() => { setTimeout(() => boards.get(IDS.studio)!.nextBasket(), 15_000); }} />
         {lose("Lose the reply to the next unlink", /design-system-unlink$/)}

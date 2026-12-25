@@ -13,9 +13,10 @@ import { createGitClient, createGitMemory, type GitClient } from "../../../share
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
 import { createAppearanceBook, createAppearanceEditor } from "../../../shared/projectAppearance/index.ts";
+import { createNextSteps, type NextSteps } from "../../../shared/nextSteps/index.ts";
 import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
-import { pinWorktrees } from "../../../shared/projects/index.ts";
+import { pinWorktrees, type Checkout } from "../../../shared/projects/index.ts";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createReports, recordDetail, type RenderText } from "../chatReports";
@@ -27,6 +28,7 @@ import { createBoards, feedbackGate } from "../designBoards";
 import { DesignSystem } from "../designSystems";
 import { createFileReferences } from "../fileReferences";
 import { EventRowView, type EventRowViewProps } from "../eventRows";
+import { blocked, NextStepsPage, NextStepsRow } from "../nextSteps";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import type { Parts } from "../parts";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
@@ -123,6 +125,13 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     if (!c) systems.set(id, c = createDesignSystemsClient(link, id));
     return c;
   };
+  /** What a desktop suggests to do next. The same one for as long as it stays paired. */
+  const suggestions = new Map<string, NextSteps<Checkout>>();
+  const suggestionsOn = (id: string): NextSteps<Checkout> => {
+    let s = suggestions.get(id);
+    if (!s) suggestions.set(id, s = createNextSteps(link, desktops.projects(id)));
+    return s;
+  };
   /** Words that are nowhere but in this phone's memory. */
   const wordsLost = (id: string): string | null => (desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) ? "Changes to files that you haven't saved there are lost." : null);
   const levels = new Map<string, Level | null>();
@@ -150,7 +159,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     reports.forget(id);
     refs.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); shutOut.delete(x); marks.forget(x); systems.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); shutOut.delete(x); marks.forget(x); systems.delete(x); suggestions.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -185,10 +194,13 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
     const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
+    const [next, setNext] = useState<{ nodeId: string; id: string; name: string; on: boolean } | null>(null);
     // One of these pages at a time: iOS shows one modal.
     const [managing, setManaging] = useState<{ nodeId: string; chatId: string } | null>(null), [archived, setArchived] = useState(false), [copying, setCopying] = useState<{ nodeId: string; chatId: string } | null>(null);
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
+    /** Null too while another machine answers there, or this phone was turned away: `level` alone keeps the last word. */
+    const levelNow = (id: string) => (lets(id) ? desktops.level(id) : null);
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
     const extras = useMemo<ChatExtras>(() => {
       const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
@@ -264,6 +276,16 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 // The chat may be open below, and it isn't read again by itself: Files and Git would go on in its old folder.
                 onChanged={() => { sessions.retry(copying.nodeId); steps.onChanged(); }}
                 onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />}
+              {next && paired(next.nodeId) && <NextStepsPage client={suggestionsOn(next.nodeId)} project={next} desktop={nameAt(next.nodeId)} level={levelNow(next.nodeId)} online={data.machines.some((m) => m.id === next.nodeId && m.state === "online")}
+                listed={data.projects.some((p) => p.machine === next.nodeId && p.id === next.id)} open={next.on} onClose={() => setNext({ ...next, on: false })}
+                onWrite={(r) => {
+                  const { nodeId: machine, project } = r.board, no = blocked(r, desktops.data(), levelNow(machine), start);
+                  if (no) return no;
+                  places.pick(r.checkout);
+                  setNext({ ...next, on: false });
+                  nav.closeSheets(); nav.openSheet({ k: "new", machine, project, words: r.words });
+                  return null;
+                }} />}
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={(id) => { marks.retry(id); desktops.retry(id); }}
@@ -299,8 +321,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 ? <GitTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).git} onChat={nav.back}
                     onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "git" }); nav.openDetail("files"); }} />
                 : tab === "project"
-                ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={lets(at.ref.machine) ? desktops.level(at.ref.machine) : null} pins={pins}
+                ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={levelNow(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }}
+                    extra={at.project && <NextStepsRow desktop={nameAt(at.ref.machine)} onPress={() => setNext({ nodeId: at.ref.machine, id: at.project!.id, name: at.project!.name, on: true })} />}
                     design={(m, p, level, folder) => <DesignSystem client={systemsOn(m.id)} machine={m} project={p} level={level} chat={at.ref.id} folder={folder} />}
                     // By its level too: a page left open under a lower access isn't there again with the higher one.
                     appearance={(m, p, level) => <ProjectAppearance key={level} editor={marksEditor} machine={m} project={p} level={level} onChanged={() => void desktops.refresh()} />} />

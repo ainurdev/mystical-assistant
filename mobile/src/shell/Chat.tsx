@@ -92,11 +92,11 @@ export function WorktreeNote({ pins, now, desktop }: { pins: Pins; now: Snapshot
 }
 
 /** `level` null: not said, or this desktop refused the phone or another machine answered for it. Then nothing of the project is drawn. */
-export function ProjectTab({ at, client, level, pins, workspace, onNewChat, appearance, design }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void; appearance: (machine: Machine, project: Project, level: Level) => ReactNode; design: (machine: Machine, project: Project, level: Level, folder: string | null) => ReactNode }) {
+export function ProjectTab({ at, client, level, pins, workspace, onNewChat, appearance, extra, design }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void; appearance: (machine: Machine, project: Project, level: Level) => ReactNode; extra?: ReactNode; design: (machine: Machine, project: Project, level: Level, folder: string | null) => ReactNode }) {
   const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat as PlacedChat | null : null;
   if (open.session && open.now.received) return <Txt color={c.txm} style={{ padding: 16 }}>{open.now.received === "unplaced" ? "This phone can't tell what this chat is, so it shows no project for it." : "This chat is a teammate's. It belongs to none of your projects."}</Txt>;
   if (!at.machine || !at.project || !level) return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said which project this is.`}</Txt>;
-  return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} appearance={appearance(at.machine, at.project, level)} design={design(at.machine, at.project, level, chat?.cwd ?? null)} />;
+  return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} appearance={appearance(at.machine, at.project, level)} extra={extra} design={design(at.machine, at.project, level, chat?.cwd ?? null)} />;
 }
 
 /** The Session tab, with what can be done to the chat above it. A teammate's chat, or one not known yet, has nothing to press. */

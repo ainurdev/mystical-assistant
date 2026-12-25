@@ -26,6 +26,8 @@ export interface ProjectDetailProps {
   onNewChat: (checkout: Checkout) => void;
   /** Its name, icon and colour: the way to change them, or why there is none. */
   appearance?: ReactNode;
+  /** More about the project, above its worktrees. */
+  extra?: ReactNode;
   /** Its design system there: the way to it, or why there is none. */
   design?: ReactNode;
 }
@@ -52,7 +54,7 @@ function Held({ pins, machine, chat }: { pins: Pins; machine: string; chat: stri
   );
 }
 
-function Detail({ client, level, machine, project, workspace, folder, chat, pins, onNewChat, appearance, design }: ProjectDetailProps) {
+function Detail({ client, level, machine, project, workspace, folder, chat, pins, onNewChat, appearance, extra, design }: ProjectDetailProps) {
   const { c, theme } = useLook(), inset = useSafeAreaInsets(), desktop = machine.name;
   const can = projectRights(level).worktrees && client.nodeId === machine.id;
   const about = useRead(project.id, () => client.projects()), trees = useRead(can ? project.id : null, () => client.checkouts(project.id));
@@ -97,6 +99,8 @@ function Detail({ client, level, machine, project, workspace, folder, chat, pins
       )}
 
       {chat && pins && <Held key={chat} pins={pins} machine={machine.id} chat={chat} />}
+
+      {extra}
 
       {design}
 
