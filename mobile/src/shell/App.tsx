@@ -24,6 +24,7 @@ import { ButlerPanel, BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler
 import { createDesktops } from "../data/desktops";
 import { keepIn } from "../data/keep";
 import { quietLink, ruleless } from "../data/quiet";
+import { sharesLink } from "../data/shares";
 import { createFileReferences } from "../fileReferences";
 import { EventRowView, type EventRowViewProps } from "../eventRows";
 import { usePinsAway } from "../messagePins";
@@ -43,6 +44,7 @@ import { confirmStart } from "./confirm";
 import { accessAt, type AccessNow } from "./latest";
 import { WithNamedFiles } from "./Named";
 import { DetailWithPins, Suggestions, WithAside, WithPins } from "./ChatTools";
+import { createTeamShares, ReviewShareRow, TeamSharesPage, TeamSharesRow, type OwnChat } from "../teamShares";
 import { anyHold, folderCheck } from "./team";
 import { TeamTab } from "./TeamTab";
 import { FilesTab, GitTab } from "./Work";
@@ -74,7 +76,7 @@ function WithBackground({ client, desktop, chatId, children }: { client: Backgro
 export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
   // could leave without its chat's folder being looked at.
-  const placed = withholdReceived(quietLink(node.link, !!unreleased)), pins = pinWorktrees(placed, storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
+  const quiet = quietLink(node.link, !!unreleased), placed = withholdReceived(quiet), pins = pinWorktrees(placed, storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
   /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
   const whole = createMystical({ link: pins.link, pairing: node.pairing });
   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
@@ -130,6 +132,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const endTeam = (id: string) => { teams.get(id)?.end(); teams.delete(id); teamAges.set(id, (teamAges.get(id) ?? 0) + 1); };
   /** The chat whose Agents tab the words in `teamDesk` were typed in. */
   let teamAt: { machine: string; id: string } | null = null;
+  /** What teammates sent, read on a press and never sent from here. Its own narrow link: everything else is kept from a teammate's words. */
+  const shares = createTeamShares({ link: sharesLink(quiet, link) });
   /** Words that are nowhere but in this phone's memory. */
   const wordsLost = (id: string): string | null => [desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) && "Changes to files that you haven't saved there are lost.",
     teamDesk.count(id) > 0 && "Messages to its agents that you haven't sent, or that had no answer yet, are lost."].filter(Boolean).join(" ") || null;
@@ -151,6 +155,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
       if (now === "run" || (problem && endsAccess(problem) && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
     }
   });
+  const shareGate = (id: string) => { const may = accessAt(desktops, id); return may === "unknown" ? null : may; };
+  desktops.subscribe(() => shares.sync(desktops.data().machines, shareGate));
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -167,7 +173,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     suggestions.forget(id);
     marks.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); reach.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); endTeam(x); teamDesk.forget(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); reach.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); endTeam(x); teamDesk.forget(x); shares.allow(x, null); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -205,6 +211,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
     // One of these pages at a time: iOS shows one modal.
     const [managing, setManaging] = useState<{ nodeId: string; chatId: string } | null>(null), [archived, setArchived] = useState(false), [copying, setCopying] = useState<{ nodeId: string; chatId: string } | null>(null);
+    const [sharing, setSharing] = useState<{ nodeId: string; review: OwnChat | null; on: boolean } | null>(null);
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
@@ -286,6 +293,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 // The chat may be open below, and it isn't read again by itself: Files and Git would go on in its old folder.
                 onChanged={() => { sessions.retry(copying.nodeId); steps.onChanged(); }}
                 onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />}
+              {sharing && paired(sharing.nodeId) && <TeamSharesPage key={sharing.nodeId} shares={shares} nodeId={sharing.nodeId} desktop={nameAt(sharing.nodeId)} open={sharing.on} review={sharing.review} onClose={() => setSharing({ ...sharing, on: false })} />}
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
@@ -326,7 +334,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
-                : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} /></Group>}
+                : <SessionTab at={at} above={(chat) => <View style={{ gap: 10 }}><Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} /></Group>
+                    <ReviewShareRow chat={chat} onPress={() => setSharing({ nodeId: at.ref.machine, review: { id: at.ref.id, title: chat?.title ?? at.chat?.title ?? "" }, on: true })} /></View>}
                     of={<DetailWithPins boards={marks} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)} onGo={nav.back} />} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
@@ -348,6 +357,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                       const level = desktops.level(m.id);
                       return <LinkRow key={m.id} first={!i} label={`Profiles on ${m.name}`} sub={level && controlRights(level).profile ? undefined : "To look at: this phone's access doesn't change them"} onPress={() => setProfiles({ nodeId: m.id, on: true })} />;
                     })}</Group>
+                    <Label>Team shares</Label>
+                    <Group>{data.machines.filter((m) => m.state === "online").map((m, i) => <TeamSharesRow key={m.id} first={!i} shares={shares} nodeId={m.id} desktop={m.name} onPress={() => setSharing({ nodeId: m.id, review: null, on: true })} />)}</Group>
                   </>
                 )}
                 desktops={<PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />} />,

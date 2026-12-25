@@ -31,6 +31,7 @@ import { addPins, withPins } from "../../../contract/messagePins/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+import { addShares } from "../../../contract/teamShares/mock.ts";
 import { addTeam } from "../../../contract/team/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
@@ -83,6 +84,7 @@ addPins(world);
 for (const d of world.desktops.values()) new MockSuggestions(d);
 const aside = new MockAside(world.desktop(IDS.studio));
 new MockAside(world.desktop(IDS.laptop));
+const sharing = addShares(world).get(IDS.studio)!;
 /** Last: it keeps what the others say of a chat. */
 const team = addTeam(world);
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
@@ -201,6 +203,10 @@ function Tools() {
         {lose("Lose the reply to the next change among the agents", /api\/(channel\/|chat\/config)/)}
         <PickRow kind="switch" label="In 15 seconds, the helper Tests ends" on={false} onPress={() => { setTimeout(() => { const t = team(IDS.studio); if (t.helper(IDS.longChat, "Tests").job) t.finish(IDS.longChat, "Tests"); }, 15_000); }} />
         <PickRow kind="switch" label="In 15 seconds, Tables says one more thing" on={false} onPress={() => { setTimeout(() => team(IDS.studio).agentSays(IDS.shortChat, "Tables", "main", "One author has no year."), 15_000); }} />
+        <PickRow kind="switch" label="Studio can't ask Rivendell" on={sharing.cutOff} onPress={act(() => { sharing.cutOff = !sharing.cutOff; })} />
+        <PickRow kind="switch" label="Rivendell isn't set up on Studio" on={!sharing.installed} onPress={act(() => { sharing.installed = !sharing.installed; })} />
+        <PickRow kind="switch" label="In 15 seconds, replace the kiln share" on={false} onPress={() => { setTimeout(() => sharing.replaceKiln(), 15_000); }} />
+        <PickRow kind="switch" label="Let the kiln share run out" on={sharing.ranOut.has("s-kiln")} onPress={act(() => { sharing.ranOut.add("s-kiln"); })} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>
