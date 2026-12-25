@@ -65,6 +65,8 @@ export interface StartInput {
   shownMode?: string;
   /** In its place: asks the person, now that the chat exists and says its mode, and sends the draft on a yes. Resolves to whether it went. */
   confirm?(made: ChatSession): Promise<boolean>;
+  /** Hands over the empty chat to start in, made just now for this. Without it the desktop makes one in the project's own folder. */
+  make?(): Promise<Result<Chat>>;
 }
 /**
  * `sent` false: the chat exists and holds the text as a draft. Either the send failed, and its
@@ -174,11 +176,11 @@ export function createSessions(o: SessionsOptions): Sessions {
       return { ok: true, value: { rights, lists: "all", stale: !!got.value.stale,
         chats: got.value.sessions.filter((c) => !c.archived).map((c) => listed(nodeId, deviceId, rights, shelf, c, lane(c.id))) } };
     },
-    async start({ nodeId, project, text, shownMode, confirm }) {
+    async start({ nodeId, project, text, shownMode, confirm, make: given }) {
       if (!text.trim()) return { ok: false, message: "Write what it should do first." };
       const client = app.desktop(nodeId), shelf = await shelfOf(nodeId);
       const name = (await app.machines()).find((m) => m.id === nodeId)?.name ?? "The desktop";
-      const made = await client.createChat({ project });
+      const made = await (given ? given() : client.createChat({ project }));
       if (!made.ok) {
         return { ok: false, message: made.problem.kind === "uncertain"
           ? `No answer came back. ${name} may have made an empty chat, but your message wasn't sent.` : `Not started. ${sayProblem(made.problem, name)}` };

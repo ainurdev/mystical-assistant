@@ -56,7 +56,7 @@ export class MockProfiles {
     desktop.handle = (from, method, path, sent) => {
       const [bare = "", search = ""] = path.split("?", 2), sub = bare.replace("/node/api/", ""), body = (sent ?? {}) as Body;
       const route = PROFILE_ROUTES.find((r) => r.method === method && r.path === sub);
-      if (!route) return method === "POST" && sub === "sessions" ? this.withDefault(text(body.project), () => inner(from, method, path, sent)) : inner(from, method, path, sent);
+      if (!route) return method === "POST" && (sub === "sessions" || sub === "run") ? this.withDefault(text(body.project), () => inner(from, method, path, sent)) : inner(from, method, path, sent);
       // Whoever isn't let in hears that first, whatever they asked for.
       const gate = inner(from, "GET", "/node/info", undefined), level = desktop.device?.level;
       if (gate.status !== 200 || !level) return gate;

@@ -626,3 +626,36 @@ test("a chat from an editor has no known mode until one is picked by hand", asyn
   await read;
   assert.equal(see(s).mode.id, "default");
 });
+
+test("an editor's chat takes the desktop's own mode with its first message, over its project's profile, and says so after", async () => {
+  const specs = demoDesktops(), spec = specs[0]!;
+  spec.chats.find((c) => c.chat.id === IDS.editorChat)!.chat.permission_mode = null;
+  spec.projectDefaults = { "/labs/weather": "p_careful" };
+  const k = setup({}, memory(), specs);
+  k.world.pairNow(IDS.studio, { network: "lan", level: "admin", kind: "mine" });
+  const s = await opened(k, IDS.editorChat);
+  s.setDraft("Turn it round");
+  const sent = s.send({ shown: see(s).mode.key });
+  await k.clock.pass(3000);
+  assert.equal(await sent, true);
+  const { mode, chat } = see(s);
+  assert.deepEqual([mode.id, mode.editor, mode.who?.profile, chat?.origin], ["bypassPermissions", false, "p_careful", "bridge"]);
+});
+
+test("a chat the list leaves out is still known by its own profile, or not sent to", async () => {
+  const k = setup(), d = k.app.desktop(IDS.studio), { chats } = d;
+  d.chats = async (p) => { const got = await chats(p); return got.ok ? { ok: true, value: { ...got.value, sessions: got.value.sessions.filter((c) => c.id !== IDS.shortChat) } } : got; };
+  const s = await opened(k), { mode } = see(s);
+  assert.deepEqual([mode.who?.agent, mode.failed], ["claude", false]);
+  s.setDraft("Hello");
+  const sent = s.send({ shown: mode.key });
+  await k.clock.pass(1000);
+  assert.equal(await sent, true);
+  const { profiles } = d.controls;
+  d.controls.profiles = async () => ({ ok: false, problem: { kind: "desktop", message: "no" } });
+  k.world.desktop(IDS.studio)["chats"].get(IDS.shortChat)!.chat.profile_id = "p_other";
+  void s.recheck();
+  await k.clock.pass(1000);
+  assert.equal(see(s).mode.failed, true, "a profile nobody can read says nothing");
+  d.controls.profiles = profiles;
+});

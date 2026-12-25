@@ -477,12 +477,26 @@ export class MockDesktop {
     if (this.live(c.chat.id)) return null;
     const id = this.files.get(images[0] ?? "")?.folder ?? this.id();
     const now = this.time;
+    this.adopt(c.chat);
     const turn: Turn = { id, seq: c.turns.length, prompt, status: "running", started: now / 1000, elapsed: null, cost: null, sent_by: sentBy, attachments: images };
     c.turns.push(turn);
     c.chat.updated = c.chat.asked = now / 1000;
     c.chat.title ??= prompt.slice(0, 60);
     this.jobs.set(id, { id, chat: c, turn, status: "running", exited: false, result: null, events: [], list: 1, pending: [], steps: stepsFor(prompt), from: now, switchAt: null, bypass: false });
     return id;
+  }
+
+  /**
+   * runner.py _adopt_native at 89bc66d1: the first turn from here of a chat an editor or a terminal began.
+   * A mode nobody picked becomes the desktop's own for new chats, stored on the chat, so it also stands over
+   * the mode of the profile that comes along: its project's, where that is one of Claude's.
+   */
+  private adopt(c: Chat): void {
+    if (c.origin !== "vscode" && c.origin !== "terminal") return;
+    c.permission_mode ||= this.newChatMode;
+    const own = this.profile(this.spec.projectDefaults?.[c.project]);
+    if (!c.profile_id && (own?.agent ?? "") === "claude") c.profile_id = own!.id;
+    c.origin = "bridge";
   }
 
   private emit(j: Job, e: RunEvent, at: number): void {

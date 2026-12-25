@@ -293,8 +293,15 @@ export function createSession(o: SessionDeps): ChatSession {
     // Only the list works out the agent and its login.
     const list = await client.chats(project || undefined);
     if (!list.ok) return list;
-    const row = list.value.sessions.find((c) => c.id === chatId);
-    if (list.value.stale || !row) return { ok: false, problem: { kind: "desktop", message: list.value.stale ? "it is still reading its chats" : "it doesn't list this chat any more" } };
+    if (list.value.stale) return { ok: false, problem: { kind: "desktop", message: "it is still reading its chats" } };
+    let row = list.value.sessions.find((c) => c.id === chatId);
+    if (!row) { // unused for 30 days: the chat itself and its profile say the same (profiles.effective)
+      const [page, all] = await Promise.all([client.chat(chatId, { tail: 1 }), client.controls.profiles()]);
+      if (!page.ok) return page;
+      const { session } = page.value, own = session.profile_id ? all.ok && all.value.profiles.find((p) => p.id === session.profile_id) : null;
+      if (own === false || own === undefined || session.profile_id === undefined) return { ok: false, problem: { kind: "desktop", message: "it doesn't list this chat, nor say which agent runs it" } };
+      row = { ...session, agent: own?.agent ?? "claude", account: own?.account ?? "" };
+    }
     const who = { agent: row.agent ?? "", account: row.account ?? "", profile: row.profile_id ?? null };
     const editor = EDITORS.has(row.origin ?? "");
     if (editor) { // the row as stored: only a mode picked by hand survives the first message
