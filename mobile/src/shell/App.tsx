@@ -157,7 +157,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   /** With the link that has a chat's switched-off tools in it: only whether there are any is kept, and a chat that has some isn't copied. */
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   // Heard here and not in a screen: Android can take the screen away and make it again under running code, and Root draws App anew after a fault.
-  // Whose chat it is, `placed` knows already from the app's own lists: nothing is asked for a link.
+  // Whose chat it is, the app's own lists have said already: nothing is asked for a link.
   const links = createLinkInbox({ holds: linkHolds, place: (id, chat) => chatAt(id, chat, placed.rows).k === "ordinary" });
   links.listen({
     initial: () => Linking.getInitialURL(), startIsFresh: false,
