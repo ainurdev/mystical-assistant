@@ -40,6 +40,8 @@ export class MockProfiles {
   atWrite: (() => void) | null = null;
   /** Chats that are another chat's helpers. */
   readonly helpers = new Set<string>();
+  /** Chats whose page shows a history that the store doesn't have. */
+  readonly unkept = new Set<string>();
   /** What the next turn of a chat is told, as the store would keep it. */
   readonly handoffs = new Map<string, { from: string; to: string; scope: string }>();
   /** Chat → agent → how many of its turns that agent's own session has seen. */
@@ -156,7 +158,7 @@ export class MockProfiles {
     const c = this.chat(id), p = this.get(pid);
     if (!c) return no(404, "not found");
     if (pid && !p) return no(404, "no such profile");
-    const now = this.row(id), to = p?.agent ?? "claude", seen = this.sessions.get(id)?.get(to), turns = c.turns.slice(seen ?? 0);
+    const now = this.row(id), to = p?.agent ?? "claude", seen = this.sessions.get(id)?.get(to), turns = this.unkept.has(id) ? [] : c.turns.slice(seen ?? 0);
     const ids = new Set(turns.map((t) => t.id)), words = turns.map((t) => t.prompt).join("").length + c.events.filter((e) => ids.has(e.turn_id) && e.type === "result").map((e) => String((e as { result?: unknown }).result ?? "")).join("").length;
     const tokens = Math.floor(words / 4), budget = 140000;
     return ok({ needs_dialog: (to !== now.agent || (to !== "claude" && (p?.account ?? "") !== now.account)) && c.turns.length > 0, from: LABEL[now.agent!], to: LABEL[to], resumes: seen !== undefined,

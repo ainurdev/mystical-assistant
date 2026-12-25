@@ -20,42 +20,99 @@ const desktop = tellApart(pairedNodes, nodeId);     // "Studio", or "Studio (192
 
 // Settings, and a desktop's own panel. Mount it once beside the slots, not inside a sheet.
 <ProfilesPage client={profiles} desktop={desktop} open={open} onClose={close}
-  onTouched={({ nodeId, chatIds }) => chatIds.forEach((id) => readChatAgain(nodeId, id))} />
+  onTouching={holds.start} onTouched={holds.end} />
 
-// A chat's options: "Change agent".
+// A chat's options, and #69's onReviewAgent: "Change agent or login".
 <AgentPage client={profiles} desktop={desktop} chatId={ref.id} open={open} onClose={close}
-  onMoved={({ nodeId, chatId, chat, modeSeen }) => { readChatAgain(nodeId, chatId); if (!modeSeen) askBeforeNextPrompt(nodeId, chatId); }}
+  onMoving={holds.start} onMoved={(at) => { holds.end(at); if (at.outcome !== "unchanged") controls.moved(at); }}
   onNewChat={startOne} onProfiles={openProfiles} />
 ```
 
-- `onTouched` and `onMoved` also fire after a lost answer, and after the page was closed. They don't fire when nothing was written.
-- After either one, #69's permission check has to run again before a prompt leaves: the mode shown in the composer may be the old one. `modeSeen` is true only when the mode read back is the one the person said yes to.
-- Another profile of the **same agent and login** stays the composer's (#69). Another agent, or another login of an agent that isn't Claude, belongs to `AgentPage`: it starts a new session. The composer's list has to send those there, "None" included when the chat isn't on Claude.
+```ts
+const holds = createHolds({ kept, keep });      // shared/profiles; one for the app, stored where the drafts are
+```
 
-## What it does and doesn't
+Whatever sends asks `holds.blocked(nodeId, chatId)` first: a message, one added to a turn, one put in the queue, "send it here", a retry. The best place is around `mystical.desktop(id)`, **under** #69's `createPhoneControls`, so nothing gets past it. Stopping a turn is never held.
+
+| What happens | Callbacks | The hold |
+|---|---|---|
+| A no, Back, or closing the page before the yes | None | None. Nothing left |
+| The yes | `onMoving` or `onTouching`, before the write | `wait`: that chat, or every chat of that desktop |
+| The page is closed while the write is on its way | The same as below. Closing doesn't take the write back | Goes on |
+| Stale, or refused | `unchanged` | Ends |
+| Done, exactly as agreed to (`modeSeen`) | `changed` | Ends for a move. #69's `moved` still asks, which is fine |
+| Done otherwise, or an edit or a removal | `changed` | `look`: read the chat, show agent, login and mode, and call `agreed(nodeId, chatId, readAt)` on a yes. `readAt` is when that read **began** |
+| No answer | `unsure` | `wait` for `MAY_ARRIVE_MS`, then `look`. A yes to an earlier read doesn't count |
+| The app is closed meanwhile | None any more | The next start takes it for `unsure` |
+
+What to forget at `changed` and `unsure`: the chat's row, page, mode, agent and login (`session.recheck()`, `controls.moved(at)`), for an edit or a removal of **every** chat of that desktop. Drafts and files stay. Don't open either page while a message of that chat is on its way (`busy`): that one left before the hold.
+
+### With #69 at b5cc4b1b
+
+`onReviewAgent({ nodeId, chatId })` opens `AgentPage` for that chat, and `onMoved`'s argument goes into `controls.moved` as it is. Its own check passes over this client. By itself `moved` isn't enough, and these were run:
+
+- Nothing is held between the yes and `onMoved`. A prompt left in that time.
+- After `unsure`, a yes at once lets the chat go, while the move may still arrive.
+- `chatIds.forEach(moved)` for `onTouched` misses the chats a desktop doesn't list.
+- For Claude it leaves the login out (`account: ""`), so its question doesn't say that the login changed. Its profile list also takes another Claude login as a plain pick, without this page. To have each one reviewed, `agentChange` has to compare Claude's logins too, with "1" the same as "".
+
+`holds` closes the first three. The last is #69's.
+
+- **The mode alone isn't enough.** "auto" is a mode of Claude and of Codex. A send that only compares the mode id passes when the chat has moved to another provider with the same id. Compare agent, login and profile as well, from `profiles.chat()`.
+- No hold reaches a prompt that waits **on the desktop**, or one sent from another device. Those run in what the chat has when they start.
+- Another profile on the same agent and login stays the composer's.
+
+## Another Claude login
+
+The agent stays, and the chat keeps its session, so a desktop treats it as a small thing: no switch, no look, no refusal while a turn runs, no word about it. But the next prompt sends the whole chat under another account, and going back doesn't undo that. So it is a move here: `AgentPage` lists it under "Another Claude login" and reviews it like the rest.
+
+What a desktop tells of a login: its number in a profile's or a chat's `account`, where "" and "1" are the one Claude has there anyway. **Not whose it is.** Its name and address are only in `GET accounts`, which can start the agent, so it isn't asked, and the page says to look on the desktop. A profile's name is somebody's own words and no proof.
+
+A desktop can also move a chat to another login by itself, when one is at its limit (`follow_account`). No callback tells of that. It shows in `profiles.chat()`.
+
+## What a review knows, and what the write looks at
+
+| | Known at the review | Looked at by the desktop when it writes |
+|---|---|---|
+| Edit | The profile, its mode, the chats the desktop lists and their queues | Level, that the profile exists, the name, the login of another agent's profile that ran. It sets the fields that were sent and leaves the others |
+| Remove, a Claude one | The same | Level, that it exists |
+| Default, project default | What new chats start on now | Level, that the profile exists |
+| Move a chat to another agent | The chat, its history, its queue, the profile | Level, that both exist, the experimental switch, a running turn, a helper, a job. **Not** the mode or login that was reviewed |
+| Move a chat to another Claude login | The same | Level, that both exist |
+
+The client reads everything again right before the write, and doesn't send when that differs from the review. What changes after that read isn't stopped: a field somebody saved then is overwritten if the edit has it too, a prompt queued then goes along, a profile changed then is used as it is. Reading back shows some of it, as `other`. It can't show how much of a chat was handed over.
 
 | Change | Takes effect | Said before the yes |
 |---|---|---|
-| New profile | On that desktop. No chat uses it yet | The first one becomes the default for all projects by itself |
-| Edit | In every chat on it, from its next turn | Which chats, the mode before and after, prompts that wait and will use it |
-| Remove | Chats on it lose it | A chat of another agent drops to Claude, which hasn't read it |
+| New profile | No chat uses it yet | The first one becomes the default by itself |
+| Edit | In every chat on it, from its next turn | At least which chats, that others change too, the mode before and after, the prompts that wait where they can be read. Another Claude login gets those chats with all that was said in them |
+| Remove, a Claude one | The same | They keep history, model, mode and effort, and go to the default login |
 | Default, project default | New chats only | The mode they start in |
-| Move a chat | From its next turn | What the other agent is told, what it costs, where the words go, the mode after |
+| Move a chat | From its next turn | What the other agent is told, what it costs, who gets it, the file it can open, the mode after |
 
-- Every change is read, reviewed, read again, written once, and read back. A desktop that moved in between gives a new review, not a write. Nothing is sent twice.
+A move sends the prompts, the answers and which tools ran, with the start of each command or path. With "the last turns only" the prompt is shorter, but `.mystical/handoff/<chat>.md` in the project still has the whole chat with what the tools returned. When the desktop fails to prepare the history, the turn runs without it, and only its log says so.
+
+## Refused here, though the desktop would do it
+
+| | Why |
+|---|---|
+| Removing a profile of another agent than Claude | All its chats go to Claude, which hasn't read them and isn't told, and lose their mode, model and effort. No route tells which chats those are |
+| Moving a chat that began in VS Code or a terminal, also once it was carried on (`bridge`) | Before, nothing goes along. After, its earlier turns only if their file was still there. No route tells. Carrying it on also gives it Bypass, over the mode its profile has. For that reason it isn't moved to another Claude login either before that |
+| Moving a chat whose history the desktop doesn't have, or that has run and shows none | The other agent would start without it |
+| Moving a chat whose queue can't be read, or has a prompt with a mode or model of its own | It would leave for the other agent by itself, with settings of the old one |
+
 - Reading the list works at `run`. The rest needs `admin`, which is full access. The page says so and offers no way around it.
 - "Not set" and modes this phone doesn't know are shown as such, never as safe.
-- The desktop has no compare-and-set. Somebody who saves between the second read and the write is overwritten. The read back catches a different result, not that.
 - Not called, on purpose: `GET accounts` (it can start the agent) and `POST provider/profile` (it makes a profile as a side effect). So logins offered are those that a profile already uses.
-- A chat that began in VS Code or a terminal and never ran in Mystical is refused: the desktop would move it and lose what was said.
-- Chats older than the desktop's 30 day list, and helpers, aren't counted in "which chats".
+- `tellApart` shows an address only when it is an IP in the home network or Tailscale, else the start of the desktop's id. Never a hostname: a Cloudflare one is the way in.
 
 ## Not checked here
 
-The screens were typed and driven without a browser or a device. How they look, the keyboard, TalkBack and VoiceOver are for the emulator:
+The screens were typed, driven without a device, and measured as a web page at 360 wide with 200% text. The native layout, the keyboard, TalkBack and VoiceOver are for the emulator:
 
 1. Font size at the largest, display size large, 360 dp wide. Open the profiles, a new profile, a review with warnings. Nothing is cut or runs off the side, and the last button can be reached.
 2. New profile, focus Name: the keyboard doesn't cover it. Review, then Android's back: the form still has what was typed.
 3. TalkBack: a new step reads its title, a warning starts with "Careful", an outcome is read by itself.
-4. Move a chat, turn on flight mode as you confirm: it says that it doesn't know, and sends nothing again.
-5. Pair two desktops with one name: each page says which address it is on.
+4. Move a chat, turn on flight mode as you confirm: it says that it doesn't know, and sends nothing again. The chat takes no message until it has been read again.
+5. Pair two desktops with one name, one of them over Cloudflare: each page says which one it is on, and no hostname is shown.
+6. Move a chat between two profiles that are both in Auto, with its page open under it: the message typed there doesn't leave before a person has seen that the agent changed.

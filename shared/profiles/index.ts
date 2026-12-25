@@ -2,3 +2,4 @@
 export * from "./modes.ts";
 export * from "./client.ts";
 export * from "./words.ts";
+export * from "./hold.ts";

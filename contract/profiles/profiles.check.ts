@@ -9,8 +9,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createMystical, type NodeLink } from "../../shared/node/index.ts";
-import { askChange, askMove, createProfilesClient, modeView, needsCare, recentOnly, sayMoved, sayOutcome, sayProfileProblem, tellApart,
-  type AgentMove, type AgentProfile, type Asked, type Change, type Fields, type Outcome, type ProfileResult, type Review } from "../../shared/profiles/index.ts";
+import { askChange, askMove, createHolds, createProfilesClient, MAY_ARRIVE_MS, modeView, needsCare, outcomeOf, recentOnly, removable, sayMoved, sayOutcome, sayProfileProblem, tellApart,
+  type AgentMove, type AgentProfile, type KeptHolds, type Asked, type Change, type Fields, type Outcome, type ProfileResult, type Review } from "../../shared/profiles/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { createProfilesDemo } from "./mock.ts";
 
@@ -101,6 +101,13 @@ test("A03 what no answer says is still how the bridge does it", () => {
   assert.deepEqual(facts["a chat whose Codex profile was removed"], { effort: null, handoff: null, model: null, permission_mode: null, profile_id: null }, "on Claude, and Claude isn't told");
   assert.equal(facts["a chat whose Claude profile was removed"]!.permission_mode, "acceptEdits");
   assert.deepEqual([said("a look at a chat from the editor").body.turns, said("a move of a chat from the editor").status], [0, 200], "its history is lost without a word");
+  // Why a list isn't all, and what an edit or a removal does to the rest.
+  assert.deepEqual(facts["chats on a profile that the history lists"], { claude: ["listed"], codex: ["listed"] }, "not the helper, not the one from 40 days ago");
+  assert.deepEqual(facts["the mode of each after an edit"], { listed: "bypassPermissions", helper: "bypassPermissions", old: "bypassPermissions" });
+  assert.deepEqual(facts["the agent of each after its Codex profile was removed"], { listed: "claude", helper: "claude", old: "claude" });
+  assert.deepEqual(facts["a move after its profile was edited"], { agent: "codex", permission_mode: "full-access" }, "the write doesn't look at the mode that was reviewed");
+  assert.deepEqual(facts["what a move sends"], { "a tool's output is in the file": true, "the last turns: an older prompt goes in the prompt": false, "the last turns: an older prompt is in the file": true, "the whole chat: a tool's command goes in the prompt": true });
+  for (const [t, turns] of [["there", 1], ["gone", 0]] as const) assert.deepEqual(facts[`an editor's chat carried on, its transcript ${t}`], { origin: "bridge", permission_mode: "bypassPermissions", turns, moves: true }, "one origin, whatever came along");
 });
 
 // ── Scope and warnings ───────────────────────────────────────────────────────
@@ -160,13 +167,18 @@ test("A07 defaults: the project alone, or every project but those with their own
   assert.equal(kind(await c.review({ do: "default", to: await profile(c, "p_careful") })), "invalid", "it is that already");
 });
 
-test("A08 removing another agent's profile says that Claude hasn't read its chats", async () => {
-  const { c, desk } = demo();
+test("A08 another agent's profile is never removed from here, with or without a chat in the list", async () => {
+  const { c, wrote } = demo(), was = await profile(c, "p_codex"), r = await c.review({ do: "remove", was });
+  assert.ok(!r.ok && r.problem.kind === "unsafe");
+  assert.match(sayProfileProblem(r.problem, "Studio"), /hasn't read what Codex did[\s\S]*doesn't list all/);
+  // A review made up, or kept from an older version of this app.
+  const forged = { ...val(await c.review({ do: "remove", was: await profile(c, "p_free") })), change: { do: "remove", was } as const };
+  const o = await c.apply(forged, YES);
+  assert.ok(o.state === "refused" && o.problem.kind === "unsafe" && outcomeOf(o) === "unchanged");
   await c.move(val(await c.reviewMove(CHAT, "p_codex")), "whole", YES);
-  const r = val(await c.review({ do: "remove", was: await profile(c, "p_codex") })), a = askChange(r, "Studio");
-  assert.match(all(a), /goes on with Claude[\s\S]*hasn't read what Codex did/);
-  assert.equal((await c.apply(r, YES)).state, "done");
-  assert.deepEqual([desk["brief"](desk["chats"].get(CHAT)!.chat).agent], ["claude"]);
+  assert.equal(kind(await c.review({ do: "remove", was })), "unsafe");
+  assert.deepEqual(wrote().map((w) => w.path), ["session/profile"]);
+  assert.ok(removable(await profile(c, "p_free")) && !removable(was));
 });
 
 // ── Nothing goes out on an old yes, and nothing twice ────────────────────────
@@ -213,6 +225,13 @@ test("A11 two desktops with one name, one profile id and one profile name stay a
   const d = demo({ twins: true }), tower = d.at(IDS.tower), nodes = await d.app.machines();
   const [a, b] = [tellApart(nodes, IDS.studio), tellApart(nodes, IDS.tower)];
   assert.deepEqual([a, b, tellApart(nodes, IDS.laptop)], ["Studio (192.168.1.20)", "Studio (192.168.1.31)", "Laptop"]);
+  // The hostname of a Cloudflare route is the way in, so it is in no label.
+  const far = nodes.map((n, i) => ({ ...n, name: "Studio", endpoint: { transport: "cloudflare" as const, host: `secret-route-${i}.example.com`, port: 443 } }));
+  assert.deepEqual(far.slice(0, 2).map((n) => tellApart(far, n.id)), far.slice(0, 2).map((n) => `Studio (id ${n.id.slice(0, 6)})`));
+  const mixed = [{ ...nodes.find((n) => n.id === IDS.studio)! }, { ...far.find((n) => n.id === IDS.tower)! }];
+  assert.deepEqual([tellApart(mixed, IDS.studio), tellApart(mixed, IDS.tower)], ["Studio (192.168.1.20)", `Studio (id ${IDS.tower.slice(0, 6)})`]);
+  const named = mixed.map((n) => ({ ...n, endpoint: { transport: "tailscale" as const, host: `${n.id.slice(0, 3)}.my-tailnet.ts.net`, port: 8792 } }));
+  assert.ok(!/tailnet/.test(tellApart(named, IDS.studio)));
   assert.notEqual(tellApart(nodes.map((n) => ({ ...n, endpoint: nodes[0]!.endpoint })), IDS.studio), tellApart(nodes.map((n) => ({ ...n, endpoint: nodes[0]!.endpoint })), IDS.tower));
   const r = val(await d.c.review(await edit(d.c, "p_careful", { effort: "high" })));
   assert.equal((await tower.c.apply(r, YES)).state, "refused", "the other Studio has the same profile");
@@ -315,6 +334,12 @@ test("A19 what can't move says why, unsent", async () => {
   const { c, desk, there, wrote, at } = demo();
   const why = async (chat: string, p = "p_codex") => { const r = await c.reviewMove(chat, p); return r.ok ? "ok" : sayProfileProblem(r.problem, "Studio"); };
   assert.match(await why(IDS.editorChat), /began outside Mystical/);
+  desk["chats"].get(CHAT)!.chat.origin = "bridge";
+  assert.match(await why(CHAT), /began outside Mystical/, "carried on since: what came along isn't told");
+  desk["chats"].get(CHAT)!.chat.origin = "dashboard";
+  there.unkept.add(CHAT);
+  assert.match(await why(CHAT), /none of it to hand over/);
+  there.unkept.clear();
   assert.match(await why(IDS.mirrorChat), /runs on another machine/);
   desk.sendThere(CHAT, "long");
   assert.match(await why(CHAT), /turn is running/);
@@ -349,6 +374,98 @@ test("A21 no release file reaches the mock, and the screens hold at large text",
     assert.ok(!/from "[^"]*contract\//.test(s), `${f} imports contract/`);
     if (f.endsWith(".tsx")) assert.ok(!/numberOfLines|lines=\{|allowFontScaling|maxFontSizeMultiplier|[^a-zA-Z](height|maxHeight): /.test(s), `${f} cuts text off or fixes a height`);
   }
+});
+
+test("A22 no count is told as all, and what isn't listed is said to change too", async () => {
+  const { c, there, desk } = demo();
+  const seen = askChange(val(await c.review(await edit(c, "p_careful", { effort: "high" }))), "Studio");
+  assert.match(all(seen), /At least 1 chat[\s\S]*doesn't list helpers, or chats unused for 30 days[\s\S]*change too/);
+  const none = askChange(val(await c.review(await edit(c, "p_free", { mode: "default" }))), "Studio");
+  assert.match(all(none), /sees no chat on it[\s\S]*change too[\s\S]*Prompts that wait in a chat this phone doesn't see/);
+  assert.ok(seen.care && none.care, "an unknown reach is a warning, also with nothing listed");
+  const login = askChange(val(await c.review(await edit(c, "p_careful", { account: "2" }))), "Studio");
+  assert.match(all(login), /every chat on it goes to Claude under login 2, with all that was said/);
+  there.edit("p_careful", { account: "2" });
+  assert.match(all(askChange(val(await c.review({ do: "remove", was: await profile(c, "p_careful") })), "Studio")), /At least 1 chat[\s\S]*default login[\s\S]*not login 2/);
+  desk.spec.projectDefaults!["/hidden/place"] = "p_codex";
+  const d = askChange(val(await c.review({ do: "default", to: await profile(c, "p_plain") })), "Studio");
+  assert.match(all(d), /except in 1 project this phone doesn't list/);
+});
+
+test("A23 a move tells what goes where, and isn't offered when what waits can't be told", async () => {
+  const { c, desk, wrote } = demo(), m = val(await c.reviewMove(IDS.longChat, "p_codex"));
+  assert.match(all(askMove(m, "Studio")), /start of each command or path[\s\S]*writes the whole chat[\s\S]*with the last turns only, too[\s\S]*fails to prepare/);
+  desk.pauseQueue(CHAT, true); desk.queueThere(CHAT, "Then sort the shelves");
+  const plain = desk.queue.snapshot.bind(desk.queue);     // the shared mock's rows name no mode
+  desk.queue.snapshot = (sid) => { const q = plain(sid); return { ...q, items: q.items.map((x) => ({ ...x, permission_mode: "bypassPermissions" })) } as unknown as ReturnType<typeof plain>; };
+  const r = await c.reviewMove(CHAT, "p_codex");
+  assert.ok(!r.ok && r.problem.kind === "unsafe" && /names a mode or model/.test(r.problem.message));
+  assert.deepEqual(wrote(), []);
+});
+
+test("A24 the same agent and mode under another login isn't a success", async () => {
+  const { c, there, desk } = demo(), m = val(await c.reviewMove(CHAT, "p_codex"));
+  there.atWrite = () => there.edit("p_codex", { account: "work" });
+  const o = await c.move(m, "whole", YES);
+  assert.equal(o.state, "other");
+  assert.equal(val(await c.chat(CHAT)).account, "work");
+  assert.equal(desk["chats"].get(CHAT)!.chat.agent, "codex");
+});
+
+test("A25 another Claude login is a move too: named, warned about, and reviewed before it leaves", async () => {
+  assert.deepEqual(facts["a chat on another Claude login"], { account: "2", handoff: null, "the same session": true });
+  assert.equal(said("another Claude login, while a turn runs and with Experimental off").status, 200, "nothing there stops it");
+  assert.deepEqual(facts["the mode of an editor's chat on an asking profile"], { "before its first message": "default", "after it": "bypassPermissions" });
+  const { c, there, desk, wrote } = demo();
+  desk.experimental = false;
+  desk.spec.profiles = [...there.profiles, { ...there.get("p_careful")!, id: "p_two", name: "Second", account: "2" }, { ...there.get("p_careful")!, id: "p_one", name: "First by number", account: "1" }];
+  assert.deepEqual(val(await c.targets(CHAT)).to.map((p) => p.id), ["p_codex", "p_two"], "login 1 is the default one");
+  desk.pauseQueue(CHAT, true); desk.queueThere(CHAT, "Then sort the shelves");
+  const m = val(await c.reviewMove(CHAT, "p_two")), a = askMove(m, "Studio");
+  assert.deepEqual([m.login, m.history, m.ran], [{ from: "The default login", into: "Login 2" }, null, true]);
+  assert.match(a.title, /another Claude login/);
+  assert.match(all(a), /from the default login to login 2[\s\S]*another account[\s\S]*not whose[\s\S]*everything in this chat[\s\S]*under the other login[\s\S]*doesn't undo[\s\S]*1 prompt waits[\s\S]*will go to login 2/);
+  assert.ok(a.care && a.yes === "Use login 2" && recentOnly(m) === null);
+  assert.deepEqual(wrote(), []);
+  there.atWrite = () => there.edit("p_two", { account: "" });
+  assert.equal((await c.move(m, "whole", YES)).state, "other", "another login than the one on screen");
+  there.edit("p_two", { account: "2" }); desk["chats"].get(CHAT)!.chat.profile_id = "p_careful";
+  assert.equal((await c.move(val(await c.reviewMove(CHAT, "p_two")), "whole", YES)).state, "done");
+  assert.equal(val(await c.chat(CHAT)).account, "2");
+  desk["chats"].get(IDS.editorChat)!.chat.profile_id = "p_careful";
+  assert.equal(kind(await c.reviewMove(IDS.editorChat, "p_two")), "unsafe");
+  desk.sendThere(CHAT, "long");
+  assert.equal(kind(await c.reviewMove(CHAT, "p_careful")), "declined", "also where the desktop wouldn't mind");
+});
+
+test("A26 a hold: from the yes until nothing can arrive any more and a person has looked", () => {
+  let t = 1000, kept: KeptHolds = {};
+  const make = () => createHolds({ now: () => t, kept, keep: (k) => { kept = JSON.parse(JSON.stringify(k)) as KeptHolds; } }), h = make(), A = { nodeId: "n", chatId: "a" };
+  h.start(A);
+  assert.deepEqual([h.blocked("n", "a"), h.blocked("n", "b"), h.agreed("n", "a", t)], [{ state: "wait", until: null }, null, false], "on its way");
+  h.end({ ...A, outcome: "unchanged" });
+  assert.equal(h.blocked("n", "a"), null);
+  h.start(A); h.end({ ...A, outcome: "changed", modeSeen: true });
+  assert.equal(h.blocked("n", "a"), null, "exactly what was agreed to");
+  h.start(A); h.end({ ...A, outcome: "unsure", modeSeen: false });
+  const until = t + MAY_ARRIVE_MS, early = t;
+  assert.deepEqual([h.blocked("n", "a"), h.agreed("n", "a", t)], [{ state: "wait", until }, false], "it may still arrive");
+  h.start(A); h.end({ ...A, outcome: "changed", modeSeen: true });
+  assert.deepEqual(h.blocked("n", "a"), { state: "wait", until }, "a later success doesn't take back an earlier doubt");
+  t = until;
+  assert.deepEqual([h.blocked("n", "a"), h.agreed("n", "a", early), h.agreed("n", "a", t), h.blocked("n", "a")], [{ state: "look" }, false, true, null]);
+  // A whole desktop, a chat nobody listed included; and another desktop isn't held.
+  h.start({ nodeId: "n" });
+  assert.deepEqual([h.blocked("n", "unlisted")?.state, h.blocked("m", "a")], ["wait", null]);
+  h.end({ nodeId: "n", outcome: "changed" });
+  assert.ok(h.agreed("n", "a", t));
+  assert.deepEqual([h.blocked("n", "a"), h.blocked("n", "unlisted")], [null, { state: "look" }]);
+  // Closed in the middle of a write: the next start can't know, so it waits.
+  h.start(A);
+  const next = make();
+  assert.deepEqual(next.blocked("n", "a"), { state: "wait", until: t + MAY_ARRIVE_MS });
+  next.forget("n");
+  assert.deepEqual([next.blocked("n", "a"), kept], [null, {}]);
 });
 
 export type { Review };

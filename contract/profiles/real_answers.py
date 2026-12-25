@@ -20,6 +20,7 @@ import re
 import socket
 import sys
 import tempfile
+import time
 
 here = os.path.dirname(os.path.abspath(__file__))
 args = [a for a in sys.argv[1:] if a != "--write"]
@@ -48,12 +49,14 @@ socket.create_connection = socket.getaddrinfo = _no_network
 sys.path.insert(0, root)
 sys.dont_write_bytecode = True
 
-from bridge import acp_agents, config, experimental, models, native, node_peer, node_trust, profiles, runner, store  # noqa: E402
+from bridge import acp_agents, config, experimental, handoff, models, native, node_peer, node_trust, profiles, runner, store  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 for f in (config.BRIDGE_DB, profiles.PATH, acp_agents.ACCOUNTS_FILE, acp_agents.OPTIONS_FILE, experimental._path()):
     assert os.path.realpath(f).startswith(home + os.sep), f"{f} isn't in the temporary folder"
 store.init()
+with store._connect() as _c:                # put() below writes rows by hand: only ever in there
+    assert os.path.realpath(_c.execute("PRAGMA database_list").fetchone()[2]).startswith(home + os.sep)
 CHAT, PHONE = config.DASH_CHAT_ID, "f0" * 16
 peer = {"id": PHONE, "name": "Phone", "kind": "mine", "level": "admin", "network": "both"}
 models.get_models = lambda: [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}, {"id": "claude-haiku-5-5", "label": "Claude Haiku 5.5"}]
@@ -109,7 +112,8 @@ def chat(title, **k):
 
 
 def put(sid, column, value):
-    """What a turn, or another part of the bridge, would have written there."""
+    """What a turn, or another part of the bridge, would have written there: one column of one
+    row of `sessions`, in the temporary database."""
     with store._connect() as c:
         c.execute(f"UPDATE sessions SET {column}=? WHERE id=?", (value, sid))
 
@@ -222,6 +226,92 @@ ask("the profiles afterwards", "GET", "profiles", None, "run")
 write("the default removed", "delete", id=plain)
 ask("none left", "GET", "profiles", None, "run")
 write("a word it doesn't know", "copy", id="p_none")
+
+# ── what a review can't see, and what the write doesn't look at ──────────────
+experimental.set_enabled(True)
+one = write("", "create", name="One", agent="codex", account="", model="", mode="ask", effort="")["profile"]["id"]
+two = write("", "create", name="Two", agent="claude", account="", model="", mode="default", effort="")["profile"]["id"]
+
+
+def unseen(pid, runtime=None):
+    """On this profile: a chat the lists show, a helper, and one unused for 40 days."""
+    out = {}
+    for who in ("listed", "helper", "old"):
+        out[who] = chat(who, profile_id=pid)
+        turn(out[who], "Do it", "Did it.", runtime)
+    put(out["helper"], "parent_session", out["listed"])
+    put(out["old"], "updated", time.time() - 40 * 86400)
+    return out
+
+
+def shown(pid):
+    return sorted(s["title"] for s in ask("", "GET", "history?archived=1")["sessions"] if s["profile_id"] == pid)
+
+
+mode_of = lambda sid: ask("", "GET", f"session/brief?session={sid}")["session"]["permission_mode"]  # noqa: E731
+on_two, on_one = unseen(two), unseen(one, "acp:codex")
+facts["chats on a profile that the history lists"] = {"claude": shown(two), "codex": shown(one)}
+write("", "update", id=two, mode="bypassPermissions")
+facts["the mode of each after an edit"] = {k: mode_of(v) for k, v in on_two.items()}
+late = chat("Looked at before", profile_id=two)
+turn(late, "Read the plan", "Read.")
+store.append_event(late, store.turns_of(late)[-1]["id"], {"type": "tool", "name": "Bash", "summary": "cat plan-sample.txt"})
+store.append_event(late, store.turns_of(late)[-1]["id"], {"type": "tool_done", "output": "sample output of a tool"})
+for n in range(6):
+    turn(late, f"Step {n}", f"Did {n}.")
+look("", late, one)
+write("", "update", id=one, mode="full-access")
+facts["a move after its profile was edited"] = {k: v for k, v in move("", late, one, scope="recent")["session"].items() if k in ("agent", "permission_mode")}
+told, row = handoff.consume(store.get_session(late), os.path.join(base, "shop"), None)
+with open(os.path.join(base, "shop", ".mystical", "handoff", f"{late}.md"), encoding="utf-8") as f:
+    kept_file = f.read()
+move("", late, two, scope="whole")
+put(late, "handoff", json.dumps({"from": "claude", "to": "codex", "scope": "whole", "account": ""}))
+facts["what a move sends"] = {
+    "the last turns: an older prompt goes in the prompt": "Read the plan" in told, "the last turns: an older prompt is in the file": "Read the plan" in kept_file,
+    "a tool's output is in the file": "sample output of a tool" in kept_file,
+    "the whole chat: a tool's command goes in the prompt": "cat plan-sample.txt" in handoff.consume(store.get_session(late), os.path.join(base, "shop"), None)[0]}
+write("", "delete", id=one)
+facts["the agent of each after its Codex profile was removed"] = {k: profiles.effective(store.get_session(v))["agent"] for k, v in on_one.items()}
+
+# A chat from the editor: the bridge brings its transcript in when it is first carried on, and gives it a mode.
+three = write("", "create", name="Three", agent="codex", account="", model="", mode="ask", effort="")["profile"]["id"]
+os.makedirs(os.path.join(home, ".claude", "projects", "shop"))
+for sid, has in (("sample-kept", True), ("sample-lost", False)):
+    if has:
+        with open(os.path.join(home, ".claude", "projects", "shop", sid + ".jsonl"), "w", encoding="utf-8") as f:
+            for i, (kind, words) in enumerate([("user", "Sort the shelves"), ("assistant", [{"type": "text", "text": "Sorted."}])]):
+                f.write(json.dumps({"type": kind, "uuid": f"u{i}", "sessionId": sid, "cwd": os.path.join(base, "shop"), "timestamp": "2026-12-01T10:00:00.000Z",
+                                    "message": {"role": kind, "id": f"m{i}", "model": "claude-haiku-5-5", "content": words}}) + "\n")
+    s = chat(sid, origin="vscode")
+    put(s, "claude_session_id", sid)
+    runner._adopt_native(store.get_session(s), "dashboard")
+    b = ask("", "GET", f"session/brief?session={s}")["session"]
+    facts[f"an editor's chat carried on, its transcript {'there' if has else 'gone'}"] = {
+        "origin": b["origin"], "permission_mode": b["permission_mode"], "turns": look("", s, three)["turns"],
+        "moves": "error" not in move("", s, three, scope="whole")}
+
+# ── one Claude login to another ─────────────────────────────────────────────
+experimental.set_enabled(False)
+profiles.claude_slot_usable = lambda slot: slot in (1, 2)      # a second login, with nothing behind it
+first = write("", "create", name="First login", agent="claude", account="", model="", mode="default", effort="")["profile"]["id"]
+second = write("", "create", name="Second login", agent="claude", account="2", model="", mode="default", effort="")["profile"]["id"]
+swap = chat("Changes login", profile_id=first)
+turn(swap, "Sort the shelves", "Sorted.")
+put(swap, "claude_session_id", "sample-swap")
+busy = runner.Job("cd" * 16, CHAT, swap)
+busy.proc = type("Child", (), {"poll": lambda self: None})()
+with runner._jobs_lock:
+    runner._jobs[busy.id] = busy
+now = move("another Claude login, while a turn runs and with Experimental off", swap, second)["session"]
+with runner._jobs_lock:
+    runner._jobs.pop(busy.id)
+row = store.get_session(swap)
+facts["a chat on another Claude login"] = {"account": now["account"], "handoff": row["handoff"], "the same session": row["claude_session_id"] == "sample-swap"}
+editors = chat("From the editor, on a profile that asks", origin="vscode", profile_id=first)
+before = mode_of(editors)
+runner._adopt_native(store.get_session(editors), "dashboard")
+facts["the mode of an editor's chat on an asking profile"] = {"before its first message": before, "after it": mode_of(editors)}
 
 seen = {}
 

@@ -1,6 +1,7 @@
 /** A profile, a change and what became of it, as a person reads them. No screen makes up its own. */
+import { networkOf } from "../node/address.ts";
 import type { Option, PairedNode } from "../node/index.ts";
-import { agentName, type AgentMove, type AgentProfile, type NewChats, type Outcome, type ProfileList, type ProfileProblem, type Review, type Waiting } from "./client.ts";
+import { agentName, loginName, type AgentMove, type AgentProfile, type NewChats, type Outcome, type ProfileList, type ProfileProblem, type Review, type Waiting } from "./client.ts";
 import { looser, modeView, needsCare, type ModeView } from "./modes.ts";
 
 export interface Line { tone: "plain" | "warn"; text: string }
@@ -20,13 +21,18 @@ const warn = (text: string): Line => ({ tone: "warn", text });
 const nameIn = (l: ProfileList, id: string | null | undefined): string => l.profiles.find((p) => p.id === id)?.name ?? "";
 const projectNames = (l: ProfileList, keys: readonly string[]): string => names(keys.map((k) => l.projects.find((p) => p.key === k)?.name ?? k));
 
-/** Two desktops may have one name. Then where each is, or its id, tells them apart. */
+/**
+ * Two desktops may have one name. Then an address in the home network or in Tailscale tells them
+ * apart, or else the start of the id each says to anyone. Never a name out of an address: a
+ * Cloudflare one is the way in to that desktop, and this text ends up in screenshots.
+ */
 export function tellApart(nodes: readonly Pick<PairedNode, "id" | "name" | "endpoint">[], nodeId: string): string {
   const n = nodes.find((x) => x.id === nodeId);
   if (!n) return "That desktop";
   const twins = nodes.filter((x) => x.name.trim() === n.name.trim());
   if (twins.length < 2) return n.name;
-  return `${n.name} (${twins.filter((x) => x.endpoint.host === n.endpoint.host).length > 1 ? n.id.slice(0, 6) : n.endpoint.host})`;
+  const { transport, host } = n.endpoint, shown = transport !== "cloudflare" && /^[\d.]+$/.test(host) && networkOf(host) === transport;
+  return `${n.name} (${shown && twins.filter((x) => x.endpoint.host === host).length < 2 ? host : `id ${n.id.slice(0, 6)}`})`;
 }
 
 export function sayProfileProblem(p: ProfileProblem, desktop: string): string {
@@ -44,12 +50,12 @@ export function sayProfileProblem(p: ProfileProblem, desktop: string): string {
       : p.message === "not found" ? `${desktop} runs an older Mystical that doesn't have this.` : sentence(p.message);
     case "not_found": return p.message === "not found" ? `That isn't on ${desktop} any more.` : sentence(p.message);
     case "desktop": return `${desktop} couldn't read that just now.`;
+    case "unsafe": return sentence(p.message);
     case "declined": return p.message === "no such profile" ? `That profile isn't on ${desktop} any more.` : sentence(p.message);
     default: return sentence(p.message);
   }
 }
 
-export const loginName = (agent: string, account: string): string => (!account ? "The default login" : agent === "claude" ? `Login ${account}` : account);
 /** "Codex, Ask first, low effort". Label lists are optional: ids do without. */
 export function describe(p: AgentProfile, l: ProfileList, mode: ModeView, models: readonly Option[] = []): string {
   return [agentName(l, p.agent), p.account && loginName(p.agent, p.account), p.model && (models.find((m) => m.id === p.model)?.label ?? p.model),
@@ -77,7 +83,10 @@ function newChatLines(r: Review, desktop: string): Line[] {
   if (!n) return [];
   const { list: l, change: c } = r, everywhere = c.do !== "project" && !(c.do === "remove" && l.default !== c.was.id);
   const own = Object.keys(l.projectDefaults).filter((k) => l.profiles.some((p) => p.id === l.projectDefaults[k]) && l.projects.some((p) => p.key === k) && !(c.do === "remove" && l.projectDefaults[k] === c.was.id));
-  const where = !everywhere ? `New chats in ${projectNames(l, n.projects)}` : `New chats on ${desktop}${own.length ? `, except in ${projectNames(l, own)},` : ", in every project,"}`;
+  // A project can have its own and be in no list.
+  const hidden = Object.keys(l.projectDefaults).filter((k) => l.projectDefaults[k] !== (c.do === "remove" ? c.was.id : null) && !l.projects.some((p) => p.key === k)).length;
+  const except = [...own.map((k) => projectNames(l, [k])), ...(hidden ? [`${count(hidden, "project")} this phone doesn't list`] : [])];
+  const where = !everywhere ? `New chats in ${projectNames(l, n.projects)}` : `New chats on ${desktop}${except.length ? `, except in ${names(except, 4)},` : ", in every project,"}`;
   if (!n.then) return [warn(`${where} started on this profile. ${desktop} picks another one itself: its first Claude profile that can run, or none. Look which one afterwards.`)];
   const lines = [(r.becomesDefault ? warn : plain)(`${where} ${r.becomesDefault === "maybe" ? "may " : ""}start on ${startsOn(n.then)} from now on${n.now.profile ? `, instead of ${startsOn(n.now)}` : ""}.`)];
   if (n.then.profile && n.now.profile && n.then.profile.agent !== n.now.profile.agent) lines.push(warn(`They run on ${agentName(l, n.then.profile.agent)}, not ${agentName(l, n.now.profile.agent)}.`));
@@ -90,8 +99,9 @@ const FIELD = { name: "Name", account: "Login", model: "Model", mode: "Mode", ef
 
 export function askChange(r: Review, desktop: string): Asked {
   const { change: c, chats, mode, list: l } = r, lines: Line[] = [];
-  const who = names(chats.map((x) => x.title)), have = chats.length === 1 ? "has" : "have";
-  const listed = "Chats unused for 30 days, helpers and other machines' chats aren't counted.";
+  const who = names(chats.map((x) => x.title));
+  const known = chats.length ? `At least ${count(chats.length, "chat")} on ${desktop} ${chats.length === 1 ? "uses" : "use"} it: ${who}.` : `This phone sees no chat on it.`;
+  const unseen = `${desktop} doesn't list helpers, or chats unused for 30 days. Any of those on this profile change too, and aren't counted here.`;
   let title: string, yes: string;
   if (c.do === "create") {
     title = `Make "${r.after!.name}" on ${desktop}?`; yes = "Make it";
@@ -103,7 +113,7 @@ export function askChange(r: Review, desktop: string): Asked {
     for (const k of Object.keys(FIELD) as (keyof typeof FIELD)[]) if (a[k] !== c.was[k]) lines.push(plain(`${FIELD[k]}: ${show(k, c.was)} → ${show(k, a)}`));
     const runs = (["account", "model", "mode", "effort"] as const).filter((k) => a[k] !== c.was[k]);
     if (runs.length) {
-      lines.push(plain(chats.length ? `${count(chats.length, "chat")} on ${desktop} ${chats.length === 1 ? "uses" : "use"} it: ${who}. The change counts from ${chats.length === 1 ? "its" : "their"} next turn, not in one that runs now. ${listed}` : `No chat in ${desktop}'s lists uses it now. ${listed}`));
+      lines.push(plain(`${known} The change counts in every chat on it, from its next turn.`), warn(unseen));
       const keep = chats.filter((x) => runs.some((k) => x.own.includes(k === "mode" ? "permission_mode" : k as "model" | "effort")));
       if (keep.length) lines.push(plain(`${names(keep.map((x) => x.title))} ${keep.length === 1 ? "keeps what was" : "keep what was"} set there by hand.`));
       if (l.default === c.was.id) lines.push(plain("New chats start on this profile too."));
@@ -112,21 +122,21 @@ export function askChange(r: Review, desktop: string): Asked {
       lines.push(modeLine("Its mode then:", mode.then!, desktop));
       if (looser(mode.now!, mode.then!)) lines.push(warn(`That asks less than now (${mode.now!.label}).`));
     }
+    if (a.account !== c.was.account) {
+      const claude = a.agent === "claude";
+      lines.push((claude ? warn : plain)(claude ? `From its next turn, every chat on it goes to Claude under ${loginName(a.agent, a.account).toLowerCase()}, with all that was said in it. This phone can't tell whose login that is.`
+        : `${desktop} refuses this when a chat on it already ran under the login it has now.`));
+    }
+    if (a.mode !== c.was.mode) lines.push(warn("Prompts that wait in a chat this phone doesn't see run in that mode too."));
     const q = a.mode !== c.was.mode && chats.length ? queueLine(r.waiting, mode.then!, chats.length > 1) : null;
     if (q) lines.push(q);
   } else if (c.do === "remove") {
     title = `Remove "${c.was.name}" from ${desktop}?`; yes = "Remove it";
     lines.push(plain("This can't be undone. Making one with the same name doesn't bring its chats back to it."));
-    const claude = c.was.agent === "claude";
-    if (!chats.length) lines.push(plain(`No chat in ${desktop}'s lists uses it now. ${listed}`));
-    else if (claude) lines.push(plain(`${who} ${have} it now, and ${chats.length === 1 ? "keeps" : "keep"} the model, mode and effort it gave${c.was.account ? `, but ${chats.length === 1 ? "runs" : "run"} on the default login from the next turn` : ""}. ${listed}`));
-    else {
-      lines.push(warn(`${who} ${have} it now, and ${chats.length === 1 ? "goes" : "go"} on with Claude from the next turn. Claude hasn't read what ${agentName(l, c.was.agent)} did there and isn't told. The model, mode and effort set there are dropped. To keep the history, move each chat to another agent first. ${listed}`));
-      const then = chats[0]!.then, q = queueLine(r.waiting, then, chats.length > 1);
-      lines.push(modeLine("Their mode then:", then, desktop));
-      if (chats.some((x) => looser(x.now, x.then))) lines.push(warn("That asks less than some of them do now."));
-      if (q) lines.push(q);
-    }
+    // Only a Claude one: the client refuses the others.
+    lines.push(plain(`${known} A chat on it stays on Claude, with its history and the model, mode and effort it has now.`), warn(unseen));
+    if (c.was.account) lines.push(warn(`They all go on under the default login from their next turn, not ${loginName("claude", c.was.account).toLowerCase()}, with all that was said in them. Prompts that wait go there too.`));
+    lines.push(plain("Where helpers of a project start on it, they start on their chat's own profile instead."));
     lines.push(...newChatLines(r, desktop));
   } else {
     const p = c.do === "project" ? projectNames(l, [c.project]) : null;
@@ -140,21 +150,29 @@ export function askChange(r: Review, desktop: string): Asked {
 const LOST: Record<string, string> = { model: "model", permission_mode: "mode", effort: "effort", style: "style", disabled_tools: "tool switches" };
 
 export function askMove(m: AgentMove, desktop: string): Asked {
-  const { history: h, into, from, mode } = m, lines: Line[] = [plain(`Only this chat on ${desktop}: "${m.chat.title || "Untitled"}". From its next turn it runs on ${into}, with the profile "${m.to.name}". ${into === from ? "The login changes." : ""}`.trim())];
-  if (!h) lines.push(plain("It hasn't run yet, so nothing has to be handed over."));
+  const { history: h, into, from, mode, login } = m, low = (s: string) => s.replace(/^(The|Login)/, (x) => x.toLowerCase());
+  const lines: Line[] = [plain(`Only this chat on ${desktop}: "${m.chat.title || "Untitled"}". From its next turn it runs on ${into}, with the profile "${m.to.name}".`)];
+  if (login) {
+    lines.push(warn(`It stays on ${into}, but goes from ${low(login.from)} to ${low(login.into)}. That is another account: it uses that one's plan and limits, and what is sent is under that one's terms.`));
+    lines.push(plain(`${desktop} tells this phone only which login it is, not whose. Look there, under Accounts, if you aren't sure.`));
+  }
+  if (login && !h && m.ran) lines.push(warn("It keeps its session. So everything in this chat, with what the tools returned, goes out under the other login with the next prompt, a waiting one too. Going back later doesn't undo that."));
+  else if (!h) lines.push(plain("It hasn't run yet, so nothing has to be handed over."));
   else {
     lines.push(plain(h.resumes ? `${into} picks up the session it had here and is told the ${count(h.turns, "turn")} since.` : `${into} starts a new session here and is told what was said: ${count(h.turns, "turn")}, about ${short(h.tokens)} tokens.`));
     if (!h.fits) lines.push(warn(`That is more than ${into} takes at once (${short(h.budget)}). The newest part goes in, and the rest is only in a file it can open.`));
-    lines.push(warn(`Your prompts, the answers and the names of the tools go to ${into}'s provider with the next prompt, a waiting one too. What the tools returned stays in a file in the project (.mystical/handoff), and ${into} can open it.`));
+    lines.push(warn(`${into === from ? "The other login" : `${into}'s provider`} gets it with the next prompt, a waiting one too: your prompts, the answers, and which tools ran, with the start of each command or path.`));
+    lines.push(warn(`${desktop} also writes the whole chat, with what the tools returned, to a file in the project (.mystical/handoff), and ${into} can open it. That is so with the last turns only, too.`));
     if (into !== from) lines.push(plain(`${from} keeps its own session, so you can move back later. It is then told what it missed.`));
+    lines.push(plain(`If ${desktop} fails to prepare the history, the next turn runs without it, and only its own log says so.`));
   }
   lines.push(modeLine(`Mode now: ${mode.now.label}. After it:`, mode.then, desktop));
   if (looser(mode.now, mode.then)) lines.push(warn(`That asks less than now. The mode this chat has doesn't come along.`));
   if (m.lost.length) lines.push(plain(`Set by hand in this chat, and dropped: ${names(m.lost.map((k) => LOST[k] ?? k), 5)}.`));
   const q = queueLine(m.waiting, mode.then, false);
   if (q) lines.push(q);
-  if (q && m.waiting !== null) lines.push(warn(`${m.waiting.prompts === 1 ? "It was" : "They were"} written for ${from}, and will go to ${into}.`));
-  return { title: `Move this chat to ${into}?`, lines, yes: h ? "Move it, with the whole chat" : `Move it to ${into}`, no: `Stay on ${from}`, care: lines.some((x) => x.tone === "warn") };
+  if (q) lines.push(warn(`${m.waiting.prompts === 1 ? "It was" : "They were"} written for ${login ? low(login.from) : from}, and will go to ${login ? low(login.into) : into}.`));
+  return { title: login ? `Move this chat to another ${into} login?` : `Move this chat to ${into}?`, lines, yes: h ? "Move it, with the whole chat" : login ? `Use ${low(login.into)}` : `Move it to ${into}`, no: login ? `Keep ${low(login.from)}` : `Stay on ${from}`, care: lines.some((x) => x.tone === "warn") };
 }
 /** The second way to say yes, where there is more than the last few turns to tell. */
 export const recentOnly = (m: AgentMove): string | null => (m.history && m.history.turns > m.history.recent && m.history.recent > 0 ? `Move it, with the last ${count(m.history.recent, "turn")} only` : null);
@@ -168,7 +186,7 @@ export function sayOutcome(r: Review, o: Outcome<ProfileList>, desktop: string):
   if (o.state === "stale") return STALE;
   if (o.state === "refused") return refused(o.problem, desktop);
   if (o.state === "unsure") {
-    return { tone: "warn", title: "It isn't known whether that was done", body: o.now ? lost(desktop, "It isn't there now, but it may still arrive. Look again before you try once more.")
+    return { tone: "warn", title: "It isn't known whether that was done", body: o.now ? lost(desktop, "It isn't there now, but it may still arrive in the next four minutes. Look again after that, before you try once more or send anything there.")
       : `${o.heard ? `${desktop} said yes, but the list couldn't be read afterwards.` : lost(desktop, "And the list couldn't be read either.")} Look again first.` };
   }
   const l = o.now, moved = l.default !== r.list.default && c.do !== "default";
@@ -183,9 +201,9 @@ export function sayMoved(m: AgentMove, o: Outcome<{ profile_id?: string | null; 
   if (o.state === "stale") return STALE;
   if (o.state === "refused") return refused(o.problem, desktop);
   if (o.state === "unsure") {
-    return { tone: "warn", title: "It isn't known whether the chat moved", body: `${o.now ? lost(desktop, `It is still on ${m.from} now, but the change may yet arrive.`) : o.heard ? `${desktop} said yes, but the chat couldn't be read afterwards.` : lost(desktop, "And the chat couldn't be read either.")} Look again before you send anything there.` };
+    return { tone: "warn", title: "It isn't known whether the chat moved", body: `${o.now ? lost(desktop, `It was still on ${m.login ? "its old login" : m.from} just now, but the change may yet arrive in the next four minutes.`) : o.heard ? `${desktop} said yes, but the chat couldn't be read afterwards.` : lost(desktop, "And the chat couldn't be read either.")} Look again before you send anything there.` };
   }
   const now = ` Its mode is ${sayModeView(o.state === "done" ? m.mode.then : modeView(o.now.agent ?? "claude", o.now.permission_mode, true), desktop)}`;
   if (o.state === "other") return { tone: "warn", title: "The chat isn't as you asked", body: `Somebody may have changed it at the same moment.${now} Look at it before you send anything there.` };
-  return { tone: "ok", title: `This chat runs on ${m.into} from its next turn`, body: `${o.heard ? "" : `${lost(desktop, "Reading the chat again shows that it moved.")}`}${now}`.trim() };
+  return { tone: "ok", title: `This chat runs on ${m.login ? `another ${m.into} login` : m.into} from its next turn`, body: `${o.heard ? "" : `${lost(desktop, "Reading the chat again shows that it moved.")}`}${now}`.trim() };
 }

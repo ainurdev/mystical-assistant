@@ -2,7 +2,7 @@
    behind a page that says what it does. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { agentName, askChange, describe, loginName, modeView, sayModeView, sayOutcome, sayProfileProblem, type AgentProfile, type Change, type ProfileList, type ProfileProblem, type ProfilesClient, type Review, type Told } from "../../../shared/profiles/index.ts";
+import { agentName, askChange, describe, loginName, modeView, outcomeOf, removable, sayModeView, sayOutcome, sayProfileProblem, type AgentProfile, type Change, type ProfileList, type ProfileProblem, type ProfilesClient, type Review, type Told } from "../../../shared/profiles/index.ts";
 import { Button, Group, Label, PickRow } from "../sidebar";
 import { Ask, LinkRow, Note, Outcome, Page, useAct } from "./parts";
 import { ProfileForm } from "./ProfileForm";
@@ -12,15 +12,21 @@ export interface ProfilesPageProps {
   /** What to call it, with what sets it apart from another of the same name: tellApart(). */
   desktop: string;
   open: boolean; onClose: () => void;
-  /** These chats may run in something else now, also after an answer that was lost. Read their mode again before anything is sent there. */
-  onTouched?: (at: { nodeId: string; chatIds: string[] }) => void;
+  /** An edit or a removal is about to leave. Until onTouched, nothing may be sent to any chat of this desktop. */
+  onTouching?: (at: { nodeId: string }) => void;
+  /**
+   * What became of it, once for every onTouching, also when this page was closed. "changed": every
+   * chat of this desktop may run in something else, and `chatIds` are only the ones it lists.
+   * "unsure": it may still arrive, for MAY_ARRIVE_MS. "unchanged": nothing left, or it was refused.
+   */
+  onTouched?: (at: { nodeId: string; chatIds: string[]; outcome: "changed" | "unsure" | "unchanged" }) => void;
 }
 type Step = { k: "list" } | { k: "one"; id: string } | { k: "form"; was: AgentProfile | null } | { k: "project"; key: string } | { k: "ask"; review: Review; from: Step };
 
 /** Everything on it belongs to one desktop, so another one starts afresh. */
 export function ProfilesPage(p: ProfilesPageProps) { return <Profiles key={p.client.nodeId} {...p} />; }
 
-function Profiles({ client, desktop, open, onClose, onTouched }: ProfilesPageProps) {
+function Profiles({ client, desktop, open, onClose, onTouching, onTouched }: ProfilesPageProps) {
   const [list, setList] = useState<ProfileList | null>(null), [problem, setProblem] = useState<ProfileProblem | null>(null), [step, setStep] = useState<Step>({ k: "list" }), [told, setTold] = useState<Told | null>(null);
   const { busy, run } = useAct(), turn = useRef(0);
   const load = useCallback(async () => {
@@ -43,9 +49,10 @@ function Profiles({ client, desktop, open, onClose, onTouched }: ProfilesPagePro
     if (r.problem.kind === "access") void load();
   });
   const apply = (r: Review, from: Step) => run(async () => {
+    const reaches = r.change.do === "edit" || r.change.do === "remove";
+    if (reaches) onTouching?.({ nodeId: r.nodeId });
     const o = await client.apply(r, { confirmed: true });
-    // Told also when this page has been closed meanwhile.
-    if (o.state !== "stale" && o.state !== "refused" && r.chats.length) onTouched?.({ nodeId: r.nodeId, chatIds: r.chats.map((c) => c.id) });
+    if (reaches) onTouched?.({ nodeId: r.nodeId, chatIds: r.chats.map((c) => c.id), outcome: outcomeOf(o) });
     return { o, again: o.state === "stale" ? await client.review(r.change) : null };
   }, ({ o, again }) => {
     setTold(sayOutcome(r, o, desktop));
@@ -100,7 +107,8 @@ function Profiles({ client, desktop, open, onClose, onTouched }: ProfilesPagePro
             <View style={{ gap: 8, paddingTop: 14 }}>
               <Button primary label="Change it" disabled={busy} onPress={() => go({ k: "form", was: one })} />
               {one.id !== list.default && <Button label="Start all new chats on it" disabled={busy} onPress={() => review({ do: "default", to: one })} />}
-              <Button label="Remove it" disabled={busy} onPress={() => review({ do: "remove", was: one })} />
+              {removable(one) ? <Button label="Remove it" disabled={busy} onPress={() => review({ do: "remove", was: one })} />
+                : <Note>{`It can't be removed from this phone. Every chat on it would go on with Claude, which hasn't read it, and ${desktop} doesn't list all of those chats. That includes helpers and chats unused for 30 days.`}</Note>}
             </View>
           )}
         </>

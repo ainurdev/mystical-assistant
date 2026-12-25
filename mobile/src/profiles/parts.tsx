@@ -95,7 +95,7 @@ export function Ask({ asked, more, busy, onYes, onMore, onNo }: { asked: Asked; 
 export function LinkRow({ label, sub, mark, first, disabled, open, onPress }: { label: string; sub?: string; mark?: string; first?: boolean; disabled?: boolean; /** It unfolds in place. */ open?: boolean; onPress: () => void }) {
   const { c } = useLook();
   return (
-    <Tap label={[label, mark, sub].filter(Boolean).join(", ")} state={open === undefined ? undefined : { expanded: open }} disabled={disabled} onPress={onPress}
+    <Tap label={[label, sub, mark].filter(Boolean).join(", ")} state={open === undefined ? undefined : { expanded: open }} disabled={disabled} onPress={onPress}
       style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: first ? 0 : 1, borderTopColor: c.line }}>
       <View style={{ flex: 1, gap: 2 }}>
         <Txt w="500" color={disabled ? c.txd : c.txh}>{label}</Txt>

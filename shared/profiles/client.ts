@@ -7,15 +7,27 @@
  * has now. Success is only ever said of what that last read showed. No write is sent twice: after
  * a lost reply the answer is what was read, or "unsure", and the next step is a person's.
  *
- * shortcut: the desktop takes no "only if it is still so", so a change made there between the
- * second read and the write isn't noticed before. The last read then says "other".
+ * What the write itself looks at (89bc66d1) is little: the level, that the profile exists, a name
+ * that is taken, a login of another agent's profile that ran; for a move also the experimental
+ * switch, a running turn, a helper and a job. Not the profile's mode or login as reviewed, the
+ * default, the chat's own settings, or what waits. So "stale" covers what the second read shows.
+ * What changes between that read and the write goes through or is overwritten, and the last read
+ * then says "other", but only where it still shows.
+ *
+ * And a review never sees every chat on a profile: the desktop lists no helpers and nothing unused
+ * for 30 days, and an edit or a removal reaches those too. So `chats` is "at least these", and
+ * what can't be bounded isn't offered: "unsafe".
  *
  * What the desktop does (bridge/profiles.py, handoff.py at 89bc66d1; contract/profiles holds its
  * recorded answers) and this file has to say beforehand, because no answer does:
  *  - with no default there, the first Claude profile becomes the default of every project;
- *  - removing another agent's profile puts its chats on Claude, which has not read them;
- *  - a chat from VS Code or a terminal that never ran in Mystical moves with nothing of its
- *    history, and the desktop's own look says "0 turns". That move is refused here;
+ *  - removing another agent's profile puts all its chats on Claude, which has not read them and
+ *    isn't told, and drops their settings. Refused here, always;
+ *  - a chat from VS Code or a terminal moves with nothing of its history, and the desktop's own
+ *    look says "0 turns". Carried on in Mystical it gets Bypass, and its earlier turns only when
+ *    their file is still there, which no route tells. Its move is refused here, before and after;
+ *  - a chat goes to another Claude login at once, also while a turn runs, and with the experimental
+ *    switch off. It keeps its session, so all of it goes to Anthropic under that other account;
  *  - a profile on a chat replaces the mode, model and effort set there by hand.
  *
  * Ids mean nothing without their desktop: two may both have "p_careful". A review carries its
@@ -33,7 +45,9 @@ export type Fields = Pick<AgentProfile, "name" | "account" | "model" | "mode" | 
 export type ProfileProblem =
   | ControlProblem
   /** The desktop said no, in its words, or it surely would. Nothing changed. */
-  | { kind: "declined"; message: string };
+  | { kind: "declined"; message: string }
+  /** The desktop would do it. This phone doesn't, because it can't tell what would be lost, or where it would go. */
+  | { kind: "unsafe"; message: string };
 export type ProfileResult<T> = { ok: true; value: T } | { ok: false; problem: ProfileProblem };
 
 export interface ProfileList {
@@ -76,9 +90,9 @@ export interface Review {
   after: AgentProfile | null;
   /** The mode the profile gives, before and after. Null where there is no such profile. */
   mode: { now: ModeView | null; then: ModeView | null };
-  /** Chats on this profile that the desktop lists: used within 30 days, without helpers. */
+  /** At least these are on the profile: the desktop lists no helpers and none unused for 30 days. Never all of them. */
   chats: TouchedChat[];
-  /** In the chats whose mode comes from the profile. Null: it couldn't be counted. */
+  /** In those of `chats` whose mode comes from the profile. Null: it couldn't be counted. */
   waiting: Waiting | null;
   /** What new chats start on in the projects this touches, when that changes. `then` null: the desktop picks another one. */
   newChats: { projects: string[]; now: NewChats; then: NewChats | null } | null;
@@ -91,11 +105,15 @@ export interface AgentMove {
   chat: Chat;
   to: AgentProfile;
   from: string; into: string;
+  /** Set when the agent stays and only its login changes. For Claude `history` is then null: it keeps its session. */
+  login: { from: string; into: string } | null;
   mode: { now: ModeView; then: ModeView };
   /** What was set by hand there and goes. */
   lost: string[];
-  waiting: Waiting | null;
-  /** Null: the chat never ran, so there is no history to take along. */
+  waiting: Waiting;
+  /** It has said or done something, so there is a history that goes along. */
+  ran: boolean;
+  /** What is handed over as text. Null: nothing is, because it never ran or keeps its own session. */
   history: { turns: number; tokens: number; budget: number; fits: boolean; recent: number; resumes: boolean } | null;
 }
 
@@ -106,10 +124,14 @@ export type Outcome<T> =
   | { state: "other"; now: T; heard: boolean }
   /** Not known. `now` is how it looks, when that could be read, and the change may yet arrive. `heard`: the desktop did say yes. */
   | { state: "unsure"; now: T | null; heard: boolean }
-  /** Something moved since the review. Nothing was sent: review again. */
+  /** The second read shows something else than the review. Nothing was sent: review again. */
   | { state: "stale" }
   /** Nothing was changed. */
   | { state: "refused"; problem: ProfileProblem };
+
+/** For whoever sends prompts: "unsure" keeps them back, and "changed" doesn't say to what. */
+export const outcomeOf = (o: Outcome<unknown>): "changed" | "unsure" | "unchanged" =>
+  o.state === "done" || o.state === "other" ? "changed" : o.state === "unsure" ? "unsure" : "unchanged";
 
 export interface ProfilesClient {
   readonly nodeId: string;
@@ -117,10 +139,12 @@ export interface ProfilesClient {
   choices(agent: string, account: string): Promise<ProfileResult<Choices>>;
   /** Works at `run`. Everything below needs admin, and says "access" unsent without it. */
   list(): Promise<ProfileResult<ProfileList>>;
+  /** One chat as the desktop has it now: its agent, login, profile and mode, also when no list shows it. */
+  chat(chatId: string): Promise<ProfileResult<Chat>>;
   review(change: Change): Promise<ProfileResult<Review>>;
   /** Exactly the review a person saw and said yes to. */
   apply(review: Review, sure: { confirmed: true }): Promise<Outcome<ProfileList>>;
-  /** The profiles this chat would change agent, or that agent's login, with. The others are the composer's (#69). */
+  /** The profiles this chat would change agent or login with, a Claude login included. The others are the composer's (#69). */
   targets(chatId: string): Promise<ProfileResult<{ chat: Chat; list: ProfileList; to: AgentProfile[] }>>;
   reviewMove(chatId: string, profileId: string): Promise<ProfileResult<AgentMove>>;
   /** `scope`: how much of the chat the new agent is told, where it has a history. */
@@ -133,6 +157,14 @@ type Body = Record<string, unknown>;
 const no = <P extends ProfileProblem>(problem: P): { ok: false; problem: P } => ({ ok: false, problem });
 const bad = (message: string) => no({ kind: "invalid", message });
 const declined = (message: string) => no({ kind: "declined", message });
+const unsafe = (message: string) => no({ kind: "unsafe", message });
+/**
+ * After "unsure" the change may still arrive for this long: a desktop takes a signed request
+ * within 120 s of its time, on either side of its own clock (node_trust.SIG_WINDOW_S).
+ */
+export const MAY_ARRIVE_MS = 240_000;
+/** Another agent's can't be: its chats, listed or not, would go to Claude without their history. */
+export const removable = (p: Pick<AgentProfile, "agent">): boolean => p.agent === "claude";
 const isObject = (x: unknown): x is Body => typeof x === "object" && x !== null && !Array.isArray(x);
 const isId = (s: string): boolean => /^[A-Za-z0-9_-]{1,64}$/.test(s);
 /** Key order doesn't matter, and an absent field is an unset one. */
@@ -141,6 +173,10 @@ const norm = (p: AgentProfile): AgentProfile => ({ id: p.id, name: p.name, agent
 const same = (a: AgentProfile | null | undefined, b: AgentProfile | null | undefined): boolean => (a && b ? print(norm(a)) === print(norm(b)) : !a && !b);
 const FIELDS = ["name", "account", "model", "mode", "effort"] as const;
 const byId = (l: ProfileList, id: string | null | undefined): AgentProfile | null => l.profiles.find((p) => p.id === id) ?? null;
+/** Slot 1 is the login Claude has there anyway, which a profile names with nothing. */
+const loginOf = (agent: string, account: string | null | undefined): string => (agent === "claude" && account === "1" ? "" : account ?? "");
+/** All a desktop tells of a login without starting its agent: which one, not whose. */
+export const loginName = (agent: string, account: string): string => (!loginOf(agent, account) ? "The default login" : agent === "claude" ? `Login ${account}` : account);
 export const agentName = (l: ProfileList, id: string): string => l.agents.find((a) => a.id === id)?.label ?? (id === "claude" ? "Claude" : id === "codex" ? "Codex" : id);
 
 /** Why this name won't do, or null. */
@@ -223,7 +259,10 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
       if (!same(there, was)) return no({ kind: "conflict", message: "That profile was changed there. Look at it again first." });
     }
     if (change.do === "project" && !l.projects.some((p) => p.key === change.project)) return no({ kind: "not_found", message: "That project isn't there any more." });
-    if (change.do === "remove") return { ok: true, value: null };
+    if (change.do === "remove") {
+      if (removable(change.was)) return { ok: true, value: null };
+      return unsafe(`Every chat on this profile would go on with Claude, which hasn't read what ${agentName(l, change.was.agent)} did there and isn't told, and would lose its mode, model and effort. The desktop doesn't list all of those chats, so this phone can't say which they are.`);
+    }
     if (change.do === "default" && l.default === change.to.id) return bad("New chats there start on this one already.");
     if (change.do === "project" && (byId(l, l.projectDefaults[change.project])?.id ?? null) === (change.to?.id ?? null)) return bad("That project is set like this already.");
     if (change.do !== "create" && change.do !== "edit") return { ok: true, value: change.to };
@@ -265,14 +304,13 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
       const rows = await controls.history({ archived: true });
       if (!rows.ok) return rows;
       const on = rows.value.filter((c) => c.profile_id === before.id);
-      // A Claude chat keeps what its removed profile gave. Another agent's falls back to Claude with nothing set.
-      const alone = change.do === "remove" && before.agent !== "claude" ? await modeOf(null) : null;
+      // A chat keeps the model, mode and effort its removed profile gave.
       chats = on.map((c) => {
         const own = (c.overrides ?? []).filter((k): k is TouchedChat["own"][number] => k === "model" || k === "permission_mode" || k === "effort");
         const its = modeView(before.agent, c.permission_mode, own.includes("permission_mode") || !!before.mode);
-        return { id: c.id, title: c.title || "Untitled", project: c.project, archived: !!c.archived, own, now: its, then: alone ?? (own.includes("permission_mode") || !then ? its : then) };
+        return { id: c.id, title: c.title || "Untitled", project: c.project, archived: !!c.archived, own, now: its, then: own.includes("permission_mode") || !then ? its : then };
       });
-      const reached = new Set(chats.filter((c) => alone || !c.own.includes("permission_mode")).map((c) => c.id));
+      const reached = new Set(chats.filter((c) => !c.own.includes("permission_mode")).map((c) => c.id));
       waiting = await waitingIn(on.filter((c) => reached.has(c.id) && !c.archived && !(c.origin ?? "").startsWith("mirror:")));
     }
     const newChats = moved && { projects: moved.projects, now: await start(moved.now), then: moved.picks ? null : await start(moved.then) };
@@ -326,7 +364,7 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
     const got = await ask<{ session: Chat }>("GET", `session/brief?session=${chatId}`, (b) => isObject(b.session) && b.session.id === chatId);
     return got.ok ? { ok: true, value: got.value.session } : got;
   };
-  const moves = (c: Chat, p: AgentProfile): boolean => p.agent !== (c.agent ?? "claude") || (p.agent !== "claude" && p.account !== (c.account ?? ""));
+  const moves = (c: Chat, p: AgentProfile): boolean => p.agent !== (c.agent ?? "claude") || loginOf(p.agent, p.account) !== loginOf(p.agent, c.account);
 
   async function targets(chatId: string): ReturnType<ProfilesClient["targets"]> {
     const l = await manage();
@@ -344,16 +382,22 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
     if (!got.ok) return got;
     const { chat, list: l, to: offered } = got.value, to = byId(l, profileId);
     if (!to) return no({ kind: "not_found", message: "That profile isn't there any more." });
-    if (!offered.includes(to)) return no({ kind: "conflict", message: "This chat runs on that agent already." });
-    if (["vscode", "terminal"].includes(chat.origin ?? "")) {
-      return declined("This chat began outside Mystical, so there is no history here to hand over. Send it one message first, then change its agent.");
+    if (!offered.includes(to)) return no({ kind: "conflict", message: "This chat runs on that agent and login already." });
+    const same = to.agent === (chat.agent ?? "claude"), keeps = same && to.agent === "claude";
+    // "bridge": such a chat once it was carried on. What came along of it then, no route tells.
+    if (["vscode", "terminal", "bridge"].includes(chat.origin ?? "")) {
+      // On another Claude login it keeps its history. But its first message here gives it a mode of the desktop's own, over the profile's.
+      if (!keeps) return unsafe("This chat began outside Mystical, and this phone can't tell how much of it the other agent would be told. Its history could be lost without a word. Start a new chat for the other agent.");
+      if (chat.origin !== "bridge") return unsafe("This chat began outside Mystical. Its first message here can give it another mode than its profile has, one that asks nothing, so this phone can't say what it would run in.");
     }
     const [page, live] = await Promise.all([desktop.chat(chatId, { tail: 1 }), desktop.running()]);
     if (!page.ok) return page;
     if (!live.ok) return live;
     if (live.value.jobs.some((j) => j.session_id === chatId)) return declined("A turn is running in this chat. Wait until it has ended, or stop it first.");
     let history: AgentMove["history"] = null;
-    if (page.value.turns.length) {
+    const ran = page.value.turns.length > 0 || !!chat.asked;
+    if (keeps) { /* the same session: nothing is handed over, and no switch or look is needed */ }
+    else if (page.value.turns.length) {
       const h = await ask<HandoffWire>("GET", `session/handoff?session=${chatId}&profile=${to.id}`, (b) => typeof b.turns === "number" && typeof b.tokens === "number" && typeof b.fits === "boolean");
       if (!h.ok) {
         // Its only 409: the switch that lets a chat that ran go to another agent is off there.
@@ -361,15 +405,20 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
       }
       const { refusal, turns, tokens, budget, fits, recent, resumes } = h.value;
       if (refusal) return declined(refusal);
+      if (!turns && !resumes) return unsafe("This chat has a history, but the desktop has none of it to hand over. The other agent would start without it. Start a new chat for it.");
       history = { turns, tokens, budget, fits, recent, resumes };
-    }
-    const waits = await waitingIn([chat]), said = await controls.choices({ agent: chat.agent ?? "claude", account: chat.account ?? "" });
+    } else if (chat.asked) return unsafe("This chat has run, but its history can't be read now, so this phone can't tell what the other agent would be told.");
+    const waits = await waitingIn([chat]);
+    // They would leave for the other agent by themselves.
+    if (!waits) return unsafe("This phone can't read what waits in this chat's queue. It would go to the other agent by itself.");
+    if (waits.named && !same) return unsafe(`${waits.named === 1 ? "A prompt" : `${waits.named} prompts`} in this chat's queue ${waits.named === 1 ? "names" : "name"} a mode or model of the agent it runs on now. What the other agent makes of that isn't known. Send or remove ${waits.named === 1 ? "it" : "them"} first.`);
+    const said = await controls.choices({ agent: chat.agent ?? "claude", account: chat.account ?? "" });
     const own = chat.overrides ?? [];
     const now = modeView(chat.agent ?? "claude", chat.permission_mode, own.includes("permission_mode") || !!byId(l, chat.profile_id)?.mode || (!chat.profile_id && !!chat.permission_mode),
       said.ok ? said.value.modes.find((m) => m.id === chat.permission_mode)?.label : undefined);
     const lost = chat.profile_id ? own.filter((k) => ["model", "permission_mode", "effort", "style", "disabled_tools"].includes(k))
       : (["model", "permission_mode", "effort"] as const).filter((k) => chat[k]);
-    return { ok: true, value: { nodeId, chat, to, from: agentName(l, chat.agent ?? "claude"), into: agentName(l, to.agent), mode: { now, then: await modes()(to) }, lost, waiting: waits, history } };
+    return { ok: true, value: { nodeId, chat, to, from: agentName(l, chat.agent ?? "claude"), into: agentName(l, to.agent), login: same ? { from: loginName(to.agent, chat.account ?? ""), into: loginName(to.agent, to.account) } : null, ran, mode: { now, then: await modes()(to) }, lost, waiting: waits, history } };
   }
 
   async function move(r: AgentMove, scope: "whole" | "recent", sure: { confirmed: true }): Promise<Outcome<Chat>> {
@@ -389,9 +438,10 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
     const read = await brief(r.chat.id), heard = sent.ok;
     if (!read.ok) return { state: "unsure", now: null, heard };
     const now = read.value;
-    if (now.profile_id === r.to.id && now.agent === r.to.agent && (now.permission_mode ?? null) === r.mode.then.id) return { state: "done", now, heard };
+    // The login too: the same agent under another one is somebody else's account.
+    if (now.profile_id === r.to.id && now.agent === r.to.agent && (now.account ?? "") === r.to.account && (now.model ?? "") === r.to.model && (now.permission_mode ?? null) === r.mode.then.id) return { state: "done", now, heard };
     return !heard && now.profile_id === r.chat.profile_id && now.agent === r.chat.agent ? { state: "unsure", now, heard } : { state: "other", now, heard };
   }
 
-  return { nodeId, choices: (agent, account) => controls.choices({ agent, account }), list, review: look, apply, targets, reviewMove, move };
+  return { nodeId, choices: (agent, account) => controls.choices({ agent, account }), list, chat: brief, review: look, apply, targets, reviewMove, move };
 }

@@ -1664,9 +1664,68 @@
     "id": "p_none"
    },
    "status": 400
+  },
+  {
+   "body": {
+    "ok": true,
+    "profile_id": "p_0000000f",
+    "session": {
+     "account": "2",
+     "agent": "claude",
+     "archived": 0,
+     "asked": 1800000000,
+     "autocompact": null,
+     "branch": "",
+     "butler": false,
+     "created": 1800000000,
+     "ctx_tokens": null,
+     "ctx_window": 1000000,
+     "cwd": "/home/you/work/shop",
+     "device": null,
+     "disabled_tools": [],
+     "effort": null,
+     "ended": null,
+     "fallback_policy": null,
+     "goal": null,
+     "id": "00000000000000000000000000000010",
+     "job": null,
+     "lifecycle": null,
+     "missing": false,
+     "model": null,
+     "node": "",
+     "origin": "dashboard",
+     "overrides": [],
+     "permission_mode": "default",
+     "profile_id": "p_0000000f",
+     "project": "/shop",
+     "slot": 1,
+     "spun_from": null,
+     "style": null,
+     "takes_style": true,
+     "team": null,
+     "title": "Changes login",
+     "updated": 1800000000,
+     "work_cwd": null,
+     "worktree": ""
+    }
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "another Claude login, while a turn runs and with Experimental off",
+   "path": "/node/api/session/profile",
+   "sent": {
+    "profile_id": "p_0000000f",
+    "session_id": "00000000000000000000000000000010"
+   },
+   "status": 200
   }
  ],
  "facts": {
+  "a chat on another Claude login": {
+   "account": "2",
+   "handoff": null,
+   "the same session": true
+  },
   "a chat whose Claude profile was removed": {
    "effort": null,
    "handoff": null,
@@ -1680,6 +1739,50 @@
    "model": null,
    "permission_mode": null,
    "profile_id": null
+  },
+  "a move after its profile was edited": {
+   "agent": "codex",
+   "permission_mode": "full-access"
+  },
+  "an editor's chat carried on, its transcript gone": {
+   "moves": true,
+   "origin": "bridge",
+   "permission_mode": "bypassPermissions",
+   "turns": 0
+  },
+  "an editor's chat carried on, its transcript there": {
+   "moves": true,
+   "origin": "bridge",
+   "permission_mode": "bypassPermissions",
+   "turns": 1
+  },
+  "chats on a profile that the history lists": {
+   "claude": [
+    "listed"
+   ],
+   "codex": [
+    "listed"
+   ]
+  },
+  "the agent of each after its Codex profile was removed": {
+   "helper": "claude",
+   "listed": "claude",
+   "old": "claude"
+  },
+  "the mode of an editor's chat on an asking profile": {
+   "after it": "bypassPermissions",
+   "before its first message": "default"
+  },
+  "the mode of each after an edit": {
+   "helper": "bypassPermissions",
+   "listed": "bypassPermissions",
+   "old": "bypassPermissions"
+  },
+  "what a move sends": {
+   "a tool's output is in the file": true,
+   "the last turns: an older prompt goes in the prompt": false,
+   "the last turns: an older prompt is in the file": true,
+   "the whole chat: a tool's command goes in the prompt": true
   },
   "what the next turn is told": {
    "account": "",
