@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { IDS } from "../../../contract/mock/index.ts";
 import type { MockChat } from "../../../contract/mock/desktop.ts";
 import { createProjectsDemo } from "../../../contract/projects/mock.ts";
-import { createMystical } from "../../../shared/node/index.ts";
+import { createMystical, type LinkResponse } from "../../../shared/node/index.ts";
 import type { ChatSession } from "../../../shared/sessions/index.ts";
 import { createDesktops } from "./desktops";
 
@@ -15,13 +15,14 @@ async function setup() {
   const { world } = createProjectsDemo({ paired: ["studio", "laptop"], latencyMs: 0 }), kept = new Map<string, string>(), chats = (id: string) => world.desktop(id)["chats"] as Map<string, MockChat>;
   chats(L).set(C, structuredClone(chats(S).get(C)!));              // the same id on another desktop
   const real = world.link.request.bind(world.link), held: (() => void)[] = []; let hold = false;
-  world.link.request = async (r) => { const got = await real(r); if (hold && /before=/.test(r.path)) await new Promise<void>((ok) => { held.push(ok); }); return got; };
+  const also: { answer: ((got: LinkResponse) => LinkResponse) | null } = { answer: null };
+  world.link.request = async (r) => { const got = await real(r); if (also.answer && /before=/.test(r.path)) return also.answer(got); if (hold && /before=/.test(r.path)) await new Promise<void>((ok) => { held.push(ok); }); return got; };
   const desktops = createDesktops(createMystical(world), { getItem: async (k) => kept.get(k) ?? null, setItem: async (k, v) => { kept.set(k, v); }, removeItem: async (k) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] },
     { link: world.link, clock: { now: () => Date.now(), sleep: () => new Promise<void>(() => {}) } });
   await desktops.refresh();
   const open = async (id: string, chat: string = C) => { const s = await desktops.sessions.session(id, chat); await breathe(); return s; };
   const asked = (chat: string = C) => world.traffic.filter((r) => r.nodeId === S && r.path.includes(`sessions/${chat}`)).length;
-  return { world, desktops, open, asked, held, hold: () => { hold = true; }, chats, runs: () => world.traffic.filter((r) => r.path.endsWith("/run")).length };
+  return { world, desktops, open, asked, held, also, hold: () => { hold = true; }, chats, runs: () => world.traffic.filter((r) => r.path.endsWith("/run")).length };
 }
 /** All a screen could draw, read out or go to. */
 const holds = (s: ChatSession) => { const { rows, pictures, runs, cards, older } = s.getSnapshot(), r = s.record(); return [rows.length, pictures.length, runs, cards.length, older, r.rows.length, r.turns.length, r.stored.length]; };
@@ -58,4 +59,17 @@ test("at Work it is still read, and a chat the list calls a teammate's closes at
   k.world.desktop(S).setLevel("work"); await k.desktops.refresh(); assert.equal(s.getSnapshot().rows, rows);
   k.chats(S).get(C)!.chat.origin = "device-run:sample"; await k.desktops.refresh();
   assert.deepEqual([holds(s), s.getSnapshot().received], [NONE, "device_run"]); await k.desktops.sessions.suspend();
+});
+
+test("an older read that is itself refused clears the chat then, and an answer about another chat adds nothing", async () => {
+  for (const how of ["run", "removed"] as const) {
+    const k = await setup(), s = await k.open(S); s.setDraft("my own words");
+    if (how === "run") k.world.desktop(S).setLevel("run"); else k.world.desktop(S).removeDevice();
+    await s.loadOlder(); await breathe(); assert.deepEqual([holds(s), s.getSnapshot().access, s.getSnapshot().draft.text], [NONE, "none", "my own words"], how);
+    await k.desktops.sessions.suspend();
+  }
+  const k = await setup(), s = await k.open(S), was = holds(s), { rows } = s.getSnapshot();
+  k.also.answer = (got) => { const body = structuredClone(got.body) as { session: { id: string } }; body.session.id = IDS.shortChat; return { ...got, body }; };
+  await s.loadOlder(); assert.deepEqual([holds(s), s.getSnapshot().rows === rows], [was, true]); assert.match(s.getSnapshot().notice!.text, /answered with another chat/);
+  k.also.answer = null; await s.loadOlder(); assert.ok(s.getSnapshot().rows.length > rows.length, "its own page, asked for again"); await k.desktops.sessions.suspend();
 });

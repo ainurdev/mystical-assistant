@@ -992,6 +992,9 @@ export function createSession(o: SessionDeps): HeldSession {
         oldest = got.value.oldest_seq ?? oldest;
         older = got.value.has_older ? "more" : "none";
         draw();
+      } else if (!got.ok && (removedThere(got.problem) || got.problem.kind === "access")) {
+        older = "more"; // the refusal itself says what `watch` would hear later: the same way out
+        return removedThere(got.problem) ? lost(got.problem, drop(), 0) : load();
       } else {
         older = "more";
         say("warn", `Earlier messages weren't read. ${sayProblem(got.ok ? { kind: "desktop", message: "the desktop answered with another chat" } : got.problem, name())}`);
