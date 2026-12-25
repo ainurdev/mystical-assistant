@@ -4,10 +4,13 @@ import { useEffect, useMemo, useState, type ComponentProps } from "react";
 import { butlerOf, isButlerRow } from "../../../shared/butler/index.ts";
 import { ButlerStrip, useButlerTabs } from "../butler";
 import { MessageSheet, targetOf, useStore, type PhoneControls } from "../controls";
+import { ProjectDocs } from "../projectDocs";
 import { ProjectDetail } from "../projects";
+import { draftInto } from "./docs";
 import { useChatSession } from "../sessions";
 import { DETAIL_TABS, SidebarShell, Txt, useLook, type ChatContext, type SidebarShellProps } from "../sidebar";
 import { createStore } from "../controls/store.ts";
+import type { DocsBook } from "../../../shared/projectDocs/index.ts";
 import type { Snapshot } from "../../../shared/sessions/index.ts";
 import type { PlacedChat, Pin, Pins } from "../../../shared/projects/index.ts";
 import type { Checkout, ProjectsClient } from "../../../shared/projects/index.ts";
@@ -65,4 +68,14 @@ export function ProjectTab({ at, client, level, pins, workspace, onNewChat }: { 
   if (open.session && open.now.received) return <Txt color={c.txm} style={{ padding: 16 }}>This chat is a teammate's. It belongs to none of your projects.</Txt>;
   if (!at.machine || !at.project || !level) return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said which project this is.`}</Txt>;
   return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} />;
+}
+
+/** The docs of the chat's project. `on` false takes the panel away at once, and with it the visit: it is never kept out of sight. */
+export function DocsTab({ on, at, book, trays, onDrafted }: { on: boolean; at: ChatContext; book: DocsBook; trays: PhoneControls["trays"]; onDrafted: () => void }) {
+  const { c } = useLook(), { machine: nodeId, id } = at.ref, open = useChatSession(nodeId, id), { session } = open;
+  const draft = useMemo(() => (session ? draftInto(session, () => trays.of(nodeId, id).get()) : undefined), [session, trays, nodeId, id]);
+  if (!on) return null;
+  if (!at.machine || !open.session || open.now.access === "unknown") return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said yet what this phone may read here.`}</Txt>;
+  const { access, received, title } = open.now;
+  return <ProjectDocs book={book} machine={at.machine} chatId={id} chat={title} readable={!received && (access === "drive" || access === "read")} draft={access === "drive" ? draft : undefined} onDrafted={onDrafted} />;
 }

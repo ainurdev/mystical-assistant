@@ -18,6 +18,7 @@ import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/
 import { withEvents } from "../../../contract/eventRows/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
+import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
@@ -27,7 +28,7 @@ import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
 LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
 
-const specs = withButlerActivity(withEvents(demoDesktops())), wake = withButlers(specs);
+const specs = withDocs(withButlerActivity(withEvents(demoDesktops()))), wake = withButlers(specs);
 /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
 const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
 twin.chat.id = IDS.shortChat;
@@ -52,6 +53,7 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
 const places = demoProjects();
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
 const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world);
+addDocs(world);
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
 let waitsIn: string | null = null;
 

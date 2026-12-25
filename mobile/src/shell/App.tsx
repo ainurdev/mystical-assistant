@@ -6,7 +6,8 @@ import { AppState, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { createBackgroundClient, type BackgroundClient } from "../../../shared/backgroundControls/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
-import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
+import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
+import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
@@ -22,7 +23,7 @@ import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
 import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
-import { ButlerLine, ButlerShell, FoundMessage, ProjectTab, WorktreeNote } from "./Chat";
+import { ButlerLine, ButlerShell, DocsTab, FoundMessage, ProjectTab, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -31,8 +32,9 @@ import { shield } from "./shield";
 
 /** How often the lists are read while the app is in front. */
 const EVERY_MS = 10_000;
+const DOCS_TAB = "docs";
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => t.key === "session" || t.key === "project");
+const TABS = DETAIL_TABS.filter((t) => ["session", "project", DOCS_TAB].includes(t.key));
 
 /** Made once: a new one would draw every row again. The row is #89's own; the button goes under it. */
 const EVENTS: NonNullable<ChatExtras["events"]> = {
@@ -81,8 +83,14 @@ export function createApp({ node, storage, picker, tools }: Parts) {
     }));
     return c;
   };
+  /** One for the app: what a visit read is here, in memory, and goes with the desktop or this phone's access to it. */
+  const docs = createDocs({ link, desktop: (id) => app.desktop(id) });
+  const levels = new Map<string, Level | null>();
+  desktops.subscribe(() => {
+    for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); } }
+  });
   const fresh = (id: string | null) => {
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -186,6 +194,8 @@ export function createApp({ node, storage, picker, tools }: Parts) {
               ),
               detail: (tab, at) => (tab === BUTLER_TAB.key
                 ? <ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
+                : tab === DOCS_TAB
+                ? <DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} />
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
