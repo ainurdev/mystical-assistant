@@ -5,7 +5,7 @@
  * `GET state` with the command lines and last output of dev servers, and `GET accounts` with
  * sign-in links that still work; the last two can also make the desktop call a provider. Leaving
  * those fields out afterwards is too late: they would have crossed the network and stood in memory.
- * `GET rivendell/devices` can answer with a connection's token.
+ * `GET rivendell/devices` can answer with a connection's token, and `GET rivendell` has addresses, folders and parts of tokens.
  * shared/node asks none of them. This is the second lock, for every other client in the app: the
  * connection refuses them before anything is sent.
  *
@@ -13,19 +13,24 @@
  * was looked at here (contract/git/effects.json), so none leaves. The two checked ones that are proposed (shared/git and
  * shared/files, proposed.ts) only the sample desktops have, and only `unreleased` lets them through.
  *
+ * And of Rivendell: no yes or no to a job, no start and no change of a task. At 89bc66d1 those routes hold no yes to what was
+ * looked at here (contract/rivendellJobs/README.md).
+ *
  * And of the bell: marking read can't be taken back there, so it leaves only with the numbers a person looked at. The
  * route's other form, `all`, would take notices nobody saw (shared/notices).
  */
 import type { LinkRequest, NodeLink } from "../../../shared/node/index.ts";
 
-const NEVER = /^\/*node\/+api\/+(?:acp\/+agents|accounts|state|rivendell\/+devices)(?![\w-])/i;
+const NEVER = /^\/*node\/+api\/+(?:(?:acp\/+agents|accounts|state|rivendell\/+devices)(?![\w-])|rivendell\/*$)/i;
+/** What Rivendell's part is only looked at with. Its team's routes aren't here: they are the team's own to hold. */
+const LOOKED = /^\/*node\/+api\/+rivendell\/+(?:queue|implement|taskstate|work|again)(?![\w-])/i;
 /** Under git, files and github, what a POST may be: asking the remote after a person's yes, a drafted message, and a worktree (shared/projects). */
 const WRITES = /^\/*node\/+api\/+(?:git|files|github)(?![\w-])/i, MAY = /^\/node\/api\/git\/(?:fetch|commit-message|worktree(?:\/remove)?)$/, SAFE = /^\/node\/api\/(?:git\/checked|files\/save)$/;
 /** The path as a server may read it: escapes and dot parts undone. One that can't be read counts as refused. */
 function refused(path: string, method: string, unreleased: boolean): boolean {
   let bare: string;
   try { bare = decodeURIComponent(new URL(path, "http://desktop.invalid").pathname); } catch { return true; }
-  return NEVER.test(bare) || (method !== "GET" && WRITES.test(bare) && !MAY.test(bare) && !(unreleased && SAFE.test(bare)));
+  return NEVER.test(bare) || (method !== "GET" && LOOKED.test(bare)) || (method !== "GET" && WRITES.test(bare) && !MAY.test(bare) && !(unreleased && SAFE.test(bare)));
 }
 
 /** Marking the bell read without a list of numbers. */

@@ -29,6 +29,7 @@ import { addNotices } from "../../../contract/notices/mock.ts";
 import { addFlows } from "../../../contract/flows/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
+import { addRivendellJobs, demoRivendellJobs, JOBS } from "../../../contract/rivendellJobs/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
@@ -85,6 +86,8 @@ const flows = addFlows(world)(IDS.studio);
 const bell = addNotices(world, undefined, { team: TEAM_CHAT, hosted: RUNS.done }).get(IDS.studio)!;
 /** After every other mock that has a chat's brief: theirs stands, and only what lessons need is filled in. */
 const lessons = addLessons(world).get(IDS.studio)!;
+/** Studio has one of each; Laptop shows only the jobs that have a chat. */
+const jobs = addRivendellJobs(world, demoRivendellJobs()).get(IDS.studio)!;
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
@@ -197,6 +200,7 @@ function Tools() {
         <PickRow kind="switch" label="Someone reads Studio's bell" on={false} onPress={act(() => bell.mark(null))} />
         <PickRow kind="switch" label="In 10 seconds, someone reads Studio's bell" on={false} onPress={() => { setTimeout(() => bell.mark(null), 10_000); }} />
         <PickRow kind="switch" label="In 10 seconds, a new notice comes at Studio" on={false} onPress={() => { setTimeout(() => bell.add("done", IDS.editorChat), 10_000); }} />
+        <PickRow kind="switch" label="In 15 seconds, the chat of the job 'Show the stock on the product page' is another job's" on={false} onPress={() => { setTimeout(() => jobs.refile(JOBS.sent, { request: "another" }), 15_000); }} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>
@@ -210,6 +214,8 @@ function Tools() {
       <Txt size={13} color={c.txm} testID="mock-started">{studioAutos.started.length ? studioAutos.started.map((s) => `${s.by}, in ${s.folder}`).join("\n") : "None"}</Txt>
       <Label>Work that flows, reviews, goals and lists started at Studio</Label>
       <Txt size={13} color={c.txm} testID="mock-flows">{flows.started.length ? flows.started.map((s) => `${s.by}, ${s.mode ?? "mode not said"}`).join("\n") : "None"}</Txt>
+      <Label>What was asked of Rivendell's jobs at Studio, but reading</Label>
+      <Txt size={13} color={c.txm} testID="mock-jobs">{jobs.asked.length ? jobs.asked.join("\n") : "None"}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
     </>

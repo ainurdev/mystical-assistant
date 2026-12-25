@@ -34,7 +34,7 @@ export interface SidebarProps {
   onRefresh?: () => void;
   refreshing?: boolean;
   /** Which of the app's own sheets exist: a button without one isn't drawn. */
-  has?: { notifications?: boolean; bell?: (of: readonly string[], open: () => void) => ReactNode; machine?: boolean };
+  has?: { notifications?: boolean; bell?: (of: readonly string[], open: () => void) => ReactNode; machine?: boolean; plugins?: (of: readonly Machine[]) => ReactNode };
   titleRef?: RefObject<HostInstance | null>;
 }
 
@@ -117,6 +117,7 @@ export function Sidebar(p: SidebarProps) {
       <SearchRow find={find} onFind={setFind} onOptions={() => onSheet({ k: "options" })} onNew={() => onSheet({ k: "new" })} />
     </View>
   );
+  const plugins = prefs.tab === "plugins" && !words && p.has?.plugins ? p.has.plugins(machine ? [machine] : data.machines) : null;
   const why = emptyLine(input, items), missed = words && p.transcripts?.query.trim() === words ? p.transcripts.missed ?? [] : [];
 
   if (!data.machines.length) {
@@ -135,7 +136,7 @@ export function Sidebar(p: SidebarProps) {
     <View style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>
       {roomy && top}
       <FlatList ref={list} style={{ flex: 1 }} data={items} keyExtractor={(i) => i.key} renderItem={render}
-        ListHeaderComponent={roomy ? undefined : top} ListHeaderComponentStyle={{ marginHorizontal: -10, marginTop: -8 }}
+        ListHeaderComponent={roomy && !plugins ? undefined : <>{!roomy && top}{plugins && <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{plugins}</View>}</>} ListHeaderComponentStyle={{ marginHorizontal: -10, marginTop: -8 }}
         contentContainerStyle={{ paddingHorizontal: 10, paddingTop: 8, paddingBottom: inset.bottom + 26 }}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" initialNumToRender={14} windowSize={9}
         onScroll={(e) => { if (shown.current !== "find") places.current[shown.current] = e.nativeEvent.contentOffset.y; }} scrollEventThrottle={64}

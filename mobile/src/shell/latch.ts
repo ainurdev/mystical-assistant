@@ -3,14 +3,17 @@
  *
  * A machine's `trouble` goes away with the next silence, and that says nothing about access. So once anything here heard
  * that a desktop doesn't let this phone in, or that another machine answers for it, it stays shut until that desktop itself
- * answered again with full access. Even then nothing is read by itself: a person asks for it anew ("ask").
+ * answered again with full access, or as much as the panel needs. Even then nothing is read by itself: a person asks for it anew ("ask").
  */
 import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
+import type { Level } from "../../../shared/node/index.ts";
 
+const LEVELS: readonly Level[] = ["run", "work", "admin"];
+export const covers = (has: Level, needs: Level): boolean => LEVELS.indexOf(has) >= LEVELS.indexOf(needs);
 /** Off its list or lowered, against another machine, a network or a clock in the way. */
-export const accessGone = ({ desktop, problem }: Contact): boolean =>
-  (!!desktop && desktop.rights.level !== "admin") || problem?.kind === "access" || problem?.kind === "not_paired" || (problem?.kind === "refused" && problem.why === "unpaired");
-const barred = (c: Contact): boolean => accessGone(c) || (!!c.problem && endsAccess(c.problem));
+export const accessGone = ({ desktop, problem }: Contact, needs: Level = "admin"): boolean =>
+  (!!desktop && !covers(desktop.rights.level, needs)) || problem?.kind === "access" || problem?.kind === "not_paired" || (problem?.kind === "refused" && problem.why === "unpaired");
+const barredFor = (needs: Level) => (c: Contact): boolean => accessGone(c, needs) || (!!c.problem && endsAccess(c.problem));
 
 export interface Latch {
   /** "new": that desktop hasn't said yet what this phone may do. Silence shuts nothing by itself. */
@@ -26,9 +29,9 @@ export interface Latch {
   version(): number;
 }
 
-/** `contact`: the same object until that desktop is heard of again. */
-export function createLatch(contact: (nodeId: string) => Contact): Latch {
-  const at = new Map<string, Contact>(), subs = new Set<() => void>();
+/** `contact`: the same object until that desktop is heard of again. `needs`: less access than that is a lost one. */
+export function createLatch(contact: (nodeId: string) => Contact, needs: Level = "admin"): Latch {
+  const barred = barredFor(needs), at = new Map<string, Contact>(), subs = new Set<() => void>();
   let version = 0;
   const tell = () => { version++; for (const f of [...subs]) f(); };
   const shut = (id: string) => { const first = !at.has(id); at.set(id, contact(id)); if (first) tell(); return first; };

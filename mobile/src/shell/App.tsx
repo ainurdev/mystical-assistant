@@ -42,6 +42,8 @@ import { createFlows } from "./flowHub";
 import { FlowsTab, StartNote } from "./Flows";
 import { createLatch } from "./latch";
 import { LessonsTab } from "./Lessons";
+import { JobsSheet, JobsWays } from "./Rivendell";
+import { createRivendell } from "./rivendell";
 import { confirmStart } from "./confirm";
 import { WithNamedFiles } from "./Named";
 import { FilesTab, GitTab } from "./Work";
@@ -123,6 +125,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const flows = createFlows({ link, over: (l, id) => createMystical({ link: l, pairing: node.pairing }).desktop(id), contact: desktops.contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: (n, c) => controls.trays.of(n, c).get().files.length });
   /** Where a chat's lessons are, for a press. The lessons themselves are never asked for. */
   const lessons = createLessons(link), learnLatch = createLatch(desktops.contact);
+  /** A desktop's Rivendell jobs, read only while their sheet is open, and shut as soon as anything here hears that this phone may see less there. */
+  const rivendell = createRivendell({ link, over: (l, id) => createMystical({ link: l, pairing: node.pairing }).desktop(id), contact: desktops.contact, onLost: () => void desktops.refresh() });
   /** Each desktop's bell, as it was last read. In memory, and the only thing here that reads or marks notices. */
   const notices = createNoticesBook(link);
   /** Why this phone may not see that desktop's bell, by what anything here last heard of it. A machine's `trouble` comes from the same answer. */
@@ -141,6 +145,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
       autos.saw(id);
       flows.saw(id);
+      rivendell.saw(id);
       // Here every look is a press already, so a desktop that is back needs no other one.
       learnLatch.saw(id);
       if (learnLatch.state(id) === "shut") lessons.forget(id); else learnLatch.enter(id);
@@ -166,7 +171,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     reports.forget(id);
     refs.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); flows.forget(x); learnLatch.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); flows.forget(x); rivendell.forget(x); learnLatch.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -335,6 +340,10 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 // Its chat was looked up after the press: by now the sheet may be closed, or the desktop shut.
                 onOpenChat={(c) => { if (last.sheets.at(-1)?.k === "notifications" && !barred(c.machine)) nav.openChat(c); }}
                 onAttention={() => { nav.closeSheets(); if (nav.state.chat) nav.leave(nav.state.chat.machine); setPrefs({ ...prefs, tab: "attention" }); }} />,
+              plugins: (of) => <JobsWays of={of} onOpen={(id) => { rivendell.jobs.enter(id); nav.openSheet({ k: "jobs", id }); }} />,
+              jobs: (m) => <JobsSheet key={m.id} machine={m} rivendell={rivendell}
+                // Looked up after the press: by now the sheet may be closed, or that desktop shut.
+                onOpenChat={(chatId, nodeId) => { const top = last.sheets.at(-1); if (nodeId === m.id && top?.k === "jobs" && top.id === m.id && rivendell.jobs.state(m.id) === "open") nav.openChat({ machine: nodeId, id: chatId }); }} />,
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
               settings: () => <Settings look={look} onLook={setLook} tools={tools?.()}
                 archived={data.machines.some((m) => m.state === "online") && <Group><Go first icon="history" label="Archived chats" onPress={() => setArchived(true)} /></Group>}
