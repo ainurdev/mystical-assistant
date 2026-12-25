@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { addChatManagement } from "../chatManagement/mock.ts";
 import type { MockChat } from "../mock/desktop.ts";
-import { IDS } from "../mock/index.ts";
+import { DEMO_PAIRING, IDS } from "../mock/index.ts";
 import { addShares } from "../teamShares/mock.ts";
 import { createAppHarness, twinWorld } from "./app.ts";
 
@@ -15,9 +15,11 @@ const wait = (ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); });
 
 async function setup(t: TestContext, { chat = {}, name = NAME }: { chat?: object; name?: string } = {}) {
   const world = twinWorld(), of = (id: string) => (world.desktop(id)["chats"] as Map<string, MockChat>).get(C)!.chat;
+  // First: it makes a teammate's copy of this very chat, under the title that it has by then.
+  const shares = addShares(world);
   Object.assign(of(S), { title: PROMPT, origin: "rivendell:team", device: null, team: null, job: JOB }, chat); Object.assign(of(L), { title: TWIN });
   for (const id of [S, L]) world.desktop(id).experimental = true;
-  const manage = addChatManagement(world), shares = addShares(world), x = createAppHarness(world); t.after(() => x.end());
+  const manage = addChatManagement(world), x = createAppHarness(world); t.after(() => x.end());
   await x.draw(); await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await x.until(() => x.has(new RegExp(`^${TWIN}`)), "the lists");
   /** All that is drawn, read out, hinted at or stands in a field. */
   const out = () => [...x.texts(), ...x.said, ...x.nodes().flatMap((n) => ["accessibilityLabel", "accessibilityHint", "accessibilityValue", "value", "defaultValue", "placeholder"].map((k) => n.props[k]))].filter(Boolean).map((s) => (typeof s === "string" ? s : JSON.stringify(s)));
@@ -68,9 +70,9 @@ test("a job's chat that got another title meanwhile isn't renamed, a lost answer
 
 test("Copy or move and the archived list, one step further, keep to the job's name too", async (t) => {
   const x = await setup(t); await x.job(); await x.toManage(); await x.tap(/^Copy or move/); await x.until(() => x.has(/^Copy this chat/), "its page"); assert.ok(x.sees(NAME)); x.clean("Copy or move"); await x.tap("Close");
-  // A history's row doesn't carry the job, only where the chat came from.
+  // A history's row doesn't carry the job. The lists did, before it was archived.
   x.of(S).archived = 1; await x.tap("Back to the chat"); await x.tap(/^Back to the sidebar/); await x.tap("Settings"); await x.until(() => x.has(/^Archived chats/), "the settings"); await x.tap(/^Archived chats/);
-  await x.until(() => x.has(/^Rivendell job/), "the archived job"); x.clean("the list"); await x.tap(/^Rivendell job/); await x.until(() => x.has("Rename"), "its page"); assert.ok(x.sees(NAME)); x.clean("its page"); assert.equal(x.writes().length, 0);
+  const row = new RegExp(`^${NAME}, .*Done|^${NAME}, .*Archived`); await x.until(() => x.has(row), "the archived job"); x.clean("the list"); await x.tap(row); await x.until(() => x.has("Rename"), "its page"); assert.ok(x.sees(NAME)); x.clean("its page"); assert.equal(x.writes().length, 0);
 });
 
 test("an ordinary chat, also one of the same id, has its own title on both pages and in the field", async (t) => {
@@ -81,12 +83,71 @@ test("an ordinary chat, also one of the same id, has its own title on both pages
   await x.toShare(); await x.tap("Count what would go"); await x.until(() => x.has("Count again"), "the count"); assert.ok(x.sees(NEW)); assert.ok(!x.out().some((s) => /The title that goes is/.test(s)));
 });
 
-for (const level of ["work", "run", "removed"] as const) test(`${level === "removed" ? level : `lowered to ${level}`} with a page open: its kept presses send nothing, and no title comes out`, async (t) => {
-  const lose = async (x: Awaited<ReturnType<typeof setup>>) => { if (level === "removed") x.world.desktop(S).removeDevice(); else x.world.desktop(S).setLevel(level); await x.refresh(); await wait(50); await x.settle(); };
-  const x = await setup(t); await x.job(); await x.toManage(); await x.review(NEW);
-  const yes = x.grab("Rename")!; await lose(x); x.clean("the review"); yes(); await wait(50); await x.settle(); yes(); await wait(50); await x.settle();
-  assert.deepEqual([x.writes().length, x.of(S).title], [0, PROMPT]); x.clean("after the press");
-  const y = await setup(t); await y.job(); await y.toShare(); await y.tap("Count what would go"); await y.until(() => y.has("Count again"), "the count");
-  const again = y.grab("Count again")!; await lose(y); y.clean("the count"); const asked = y.shares.asked.length; again(); await wait(50); await y.settle();
-  assert.deepEqual([y.writes().length, y.shares.writes.length, y.shares.asked.length - asked, y.has("Count again")], [0, 0, 0, false]); y.clean("after the press");
+type App = Awaited<ReturnType<typeof setup>>;
+const LEFT = /lighthouse|INVENTED PROMPT|Lamp room/;
+const lose = async (x: App, level: "work" | "run" | "removed") => { if (level === "removed") x.world.desktop(S).removeDevice(); else x.world.desktop(S).setLevel(level); await x.refresh(); await wait(50); await x.settle(); };
+/** Each page with something of the job's chat on it. Gives the presses a finger could still be on. */
+const PAGES: Record<string, (x: App) => Promise<(() => void)[]>> = {
+  "a new name being typed": async (x) => { await x.toManage(); await x.tap("Rename"); await x.type(NEW); return [x.grab("Review")!, x.grab("Cancel")!]; },
+  "the review of a new name": async (x) => { await x.toManage(); await x.review(NEW); return [x.grab("Rename")!, x.grab("Cancel")!]; },
+  "Manage chat": async (x) => { await x.toManage(); return [x.grab("Rename")!, x.grab(/^Archive as done/)!, x.grab(/^Copy or move/)!, x.grab(/^Star/)!]; },
+  "Copy or move": async (x) => { await x.toManage(); await x.tap(/^Copy or move/); await x.until(() => x.has(/^Move to a worktree/), "its page"); return [x.grab(/^Move to a worktree/)!, x.grab("Back")!]; },
+  "what sharing would include": async (x) => { await x.toShare(); await x.tap("Count what would go"); await x.until(() => x.has("Count again"), "the count"); return [x.grab("Count again")!, x.grab("Close")!]; },
+};
+const COVER = ["Rename?", "Rename chat", "Manage chat", "Copy or move", "What sharing would include"];
+const covers = (x: App) => x.nodes().filter((n) => n.props["accessibilityRole"] === "header").map((n) => x.words(n)).filter((w) => COVER.some((c) => w.startsWith(c)));
+
+for (const [what, open] of Object.entries(PAGES)) for (const level of ["run", "removed"] as const) test(`${what}, ${level === "removed" ? level : `lowered to ${level}`}: page, names and typed words go at once, no kept press asks or sends, and a new pairing brings nothing back`, async (t) => {
+  const x = await setup(t); await x.job(); const kept = await open(x); assert.ok(x.out().some((s) => s.includes(NAME)), "there before"); assert.equal(covers(x).length, 1);
+  x.said.length = 0; await lose(x, level);
+  const gone = (when: string) => assert.deepEqual([x.out().filter((s) => LEFT.test(s)), covers(x)], [[], []], when); gone("lost");
+  const press = async () => { const n = x.world.traffic.length; for (const f of kept) f(); await wait(50); await x.settle(); return x.world.traffic.slice(n).filter((r) => r.nodeId === S).map((r) => r.path); };
+  assert.deepEqual(await press(), [], "nothing asked"); gone("after the old presses");
+  if (level === "removed") x.world.pairNow(S, DEMO_PAIRING.studio.grant); x.world.desktop(S).setLevel("admin"); await x.refresh(); await wait(50); await x.settle();
+  await press(); assert.deepEqual([covers(x), x.out().filter((s) => /Lamp room|INVENTED PROMPT/.test(s)), x.writes().length, x.of(S).title], [[], [], 0, PROMPT], "let in again");
+});
+
+test("lowered to work, the chat and its safe name stay readable, and a review or typed name doesn't", async (t) => {
+  for (const what of ["a new name being typed", "the review of a new name"]) {
+    const x = await setup(t); await x.job(); const kept = await PAGES[what]!(x); x.said.length = 0; await lose(x, "work"); await x.until(() => x.sees(/^Renaming and archiving need full access/), "the menu, read anew");
+    for (const f of kept) f(); await wait(50); await x.settle();
+    assert.deepEqual([x.sees("Rename?"), x.sees("Rename chat"), x.out().filter((s) => /Lamp room|INVENTED PROMPT/.test(s)), x.writes().length], [false, false, [], 0], what); assert.ok(x.sees(NAME));
+  }
+});
+
+test("an answer that comes after the loss draws nothing, and a yes that was still being checked isn't sent", async (t) => {
+  for (const step of ["the review", "the yes"]) {
+    const x = await setup(t); await x.job(); await x.toManage();
+    if (step === "the yes") await x.review(NEW); else { await x.tap("Rename"); await x.type(NEW); }
+    const link = x.world.link, ask = link.request.bind(link), waits: (() => void)[] = []; let slow = true;
+    // The desktop did answer: the words of a time when this phone was let in.
+    link.request = async (r) => { const got = await ask(r); if (slow && r.nodeId === S && r.path.includes(`sessions/${C}?tail=10`)) await new Promise<void>((ok) => { waits.push(ok); }); return got; };
+    await x.tap(step === "the yes" ? "Rename" : "Review"); await x.until(() => waits.length > 0, "asked"); x.said.length = 0; slow = false;
+    await lose(x, "removed"); waits.forEach((f) => f()); await wait(100); await x.settle();
+    assert.deepEqual([x.out().filter((s) => LEFT.test(s)), covers(x), x.writes().length, x.of(S).title], [[], [], 0, PROMPT], step);
+  }
+});
+
+test("silence ends no page, and another desktop's loss leaves the page of the chat with the same id", async (t) => {
+  const x = await setup(t); await x.job(); await PAGES["a new name being typed"]!(x); x.world.down.add("lan"); x.world.down.add("tailscale"); await x.refresh(); await wait(50); await x.settle();
+  assert.equal(x.field().props["value"], NEW); assert.ok(x.sees("Rename chat")); x.world.down.clear();
+  const y = await setup(t); await y.session(new RegExp(`^${TWIN}`)); await y.toManage(); await y.review(NEW); await lose(y, "removed"); assert.ok(y.sees("Rename?"));
+  await y.tap("Rename"); await y.until(() => y.sees(`It is called “${NEW}” now.`), "the result"); assert.deepEqual([y.of(L).title, y.of(S).title], [NEW, PROMPT]);
+});
+
+test("the archived list goes with the access too", async (t) => {
+  const x = await setup(t); x.of(S).archived = 1; await x.tap("Settings"); await x.until(() => x.has(/^Archived chats/), "the settings"); await x.tap(/^Archived chats/); const row = new RegExp(`^${NAME}, .*Archived`); await x.until(() => x.has(row), "the list");
+  await x.tap(row); await x.until(() => x.has("Rename"), "its page"); await x.review(NEW); const yes = x.grab("Rename")!; x.said.length = 0; await lose(x, "run"); yes(); await wait(50); await x.settle();
+  assert.deepEqual([x.sees("Rename?"), x.has(row), x.out().filter((s) => LEFT.test(s)), x.writes().length], [false, false, [], 0]);
+});
+
+// bridge/rivendell_jobs.py backfill files only a kind on an older run that a terminal's record brought in, and store.history has no column for it.
+for (const [origin, seen, says] of [["bridge", false, "Review"], ["terminal", true, "Review"], ["terminal", false, PROMPT]] as const) test(`archived, a job known only by its details (${origin}, ${seen ? "seen in the lists before" : "never seen"}) goes by ${says === PROMPT ? "its own title, as nothing the desktop sent says it is one, until it is opened" : "its kind"}`, async (t) => {
+  const x = await setup(t, { chat: { origin, job: { kind: "review" }, archived: seen ? 0 : 1 } }); x.of(S).archived = 1;
+  await x.tap("Settings"); await x.until(() => x.has(/^Archived chats/), "the settings"); const n = x.world.traffic.length; await x.tap(/^Archived chats/); await x.until(() => x.has(new RegExp(`^${says}, `)), "the list");
+  const row = x.nodes().filter((k) => new RegExp(`^${says}, `).test(String(k.props["accessibilityLabel"]))); assert.ok(row.length);
+  assert.equal(x.world.traffic.slice(n).filter((r) => r.nodeId === S && r.path.includes(C)).length, origin === "bridge" ? 1 : 0, "what places an editor's chat was asked before too, and nothing more is");
+  if (says !== PROMPT) x.clean("the list");
+  await x.tap(new RegExp(`^${says}, `)); await x.until(() => x.has("Rename"), "its page"); assert.ok(x.sees("Review")); x.clean("its page");
+  await x.tap("Back"); await x.until(() => x.has(/^Review, /), "named from then on"); x.clean("the list again");
 });

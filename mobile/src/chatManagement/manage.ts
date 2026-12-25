@@ -19,6 +19,8 @@ export interface Management {
   stars: ChatStars;
   /** The app left the screen: every review from before has to be looked at again. */
   suspend(): void;
+  /** This phone's access to that desktop ended or was lowered: what was looked at there is over, and a press kept from it asks and sends nothing. Its stars stay. */
+  leave(nodeId: string): void;
   /** One desktop's, or all with null. False: its stars couldn't be erased from storage. */
   clear(nodeId: string | null): Promise<boolean>;
 }
@@ -39,6 +41,7 @@ export function createManagement({ app, link, sessions, storage, files, blocked,
   files(nodeId: string, chatId: string): Pick<Tray, "busy" | "doubt" | "files">;
   app: Mystical; link: NodeLink; sessions: Pick<Sessions, "session" | "release">; storage: StarStore }): Management {
   const managers = new Map<string, ChatManager>(), stars = createStars(storage);
+  const leave = (nodeId: string | null) => { for (const [id, m] of [...managers]) if (nodeId === null || id === nodeId) { m.close(); managers.delete(id); } };
   return {
     stars,
     at(nodeId) {
@@ -52,9 +55,10 @@ export function createManagement({ app, link, sessions, storage, files, blocked,
       }));
       return m;
     },
+    leave,
     suspend() { managers.forEach((m) => m.suspend()); },
     clear(nodeId) {
-      for (const [id, m] of [...managers]) if (nodeId === null || id === nodeId) { m.close(); managers.delete(id); }
+      leave(nodeId);
       return stars.forget(nodeId);
     },
   };

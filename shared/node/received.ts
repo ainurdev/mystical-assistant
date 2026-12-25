@@ -54,9 +54,15 @@ const KEPT = ["id", "title", "project", "origin", "mirror", "created", "updated"
 const only = (x: Body, keys: readonly string[]): Body => Object.fromEntries(keys.filter((k) => k in x).map((k) => [k, x[k]]));
 /** Of an ordinary chat's row, only what says that it is one. */
 const PLACE = ["id", "origin", "mirror", "device", "team"];
+/** And of a job on it, what names it (rivendellJobs jobChat): a history's row leaves the job out. Null: it has none. Undefined: the row doesn't say. */
+function jobOf(row: Body): Body | null | undefined {
+  let job = row.job;
+  if (typeof job === "string") try { job = JSON.parse(job); } catch { job = null; }
+  return isObject(job) ? only(job, ["kind", "title", "step", "date"]) : "job" in row ? null : undefined;
+}
 const refusedBy = (r: LinkResponse) => r.status === 401 || r.status === 403 || r.status === 404;
 
-/** What was learned of the chats of each desktop, for shared/deviceRuns: `rows` is its `Lists`. Never to be drawn. */
+/** What was learned of the chats of each desktop, for shared/deviceRuns: `rows` is its `Lists`. Never to be drawn; a job's chat is named by it. */
 export interface Placed {
   rows(nodeId: string): readonly Record<string, unknown>[];
   /** Goes with a pairing. Null: all of them. */
@@ -95,7 +101,8 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
     if (kind === "silent" || (theirs && (kind === "ordinary" || kind === "unplaced"))) return;
     // A part of a row doesn't take back what a whole one couldn't place.
     if (kind === "ordinary" && had === "unplaced" && !("device" in row)) return;
-    chats.set(k, { kind, row: kind === "ordinary" ? only(row, PLACE) : only(bare(nodeId, row) as Body, KEPT) });
+    const job = kind === "ordinary" ? jobOf(row) ?? (jobOf(row) === undefined ? chats.get(k)?.row.job : null) : null;
+    chats.set(k, { kind, row: kind === "ordinary" ? { ...only(row, PLACE), ...(job ? { job } : {}) } : only(bare(nodeId, row) as Body, KEPT) });
   };
   const take = (nodeId: string, body: unknown) => { if (isObject(body)) { learn(nodeId, body.session); for (const s of list(body.sessions)) learn(nodeId, s); } };
   async function look(nodeId: string, sub: string): Promise<LinkResponse> {

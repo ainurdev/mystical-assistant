@@ -95,6 +95,8 @@ export interface ChatManager {
   look(chatId: string): Promise<ManageResult<{ chat: ManagedChat; desktop: string; canManage: boolean }>>;
   /** The chats that are out of the lists, newest first. Needs admin. */
   hidden(): Promise<ManageResult<{ desktop: string; chats: ManagedChat[] }>>;
+  /** The same chat, called a job's by what this phone has learned since it was read, such as from its own page. Asks nothing. */
+  named(chat: ManagedChat): ManagedChat;
   /** Only reads. Needs admin. */
   review(chatId: string, action: ChatAction): Promise<ManageResult<ChatReview>>;
   /** Sends once, for one review that a person said yes to. A review is good for one call. */
@@ -105,7 +107,7 @@ export interface ChatManager {
   close(): void;
 }
 export interface ManagerOptions {
-  /** The chat's row in that desktop's list, as last read. It alone says what a copy is a copy of. Asks nothing. */
+  /** What this phone last read of the chat elsewhere, such as its row in the list: what a copy is a copy of, and the job that a history's row leaves out. Asks nothing. */
   row?(chatId: string): Chat | null;
   link: NodeLink;
   desktop: DesktopClient;
@@ -116,7 +118,7 @@ export interface ManagerOptions {
 
 /** What to call a chat on a screen: a job's by the rule of the lists (jobChat), any other by its own title. `row`: as in ManagerOptions. */
 export function screenName(c: Chat, row: Chat | null = null): { name: string; job: boolean } {
-  const mirror = c.mirror ?? (row?.id === c.id ? row.mirror : undefined), whole = mirror ? { ...c, mirror } : c;
+  const had = row?.id === c.id ? row as ManagedRow : null, mirror = c.mirror ?? had?.mirror, whole = { ...c, ...(mirror ? { mirror } : {}), ...(!("job" in c) && had?.job ? { job: had.job } : {}) };
   const job = receivedChat(whole) ? null : jobChat(whole);
   if (job) return { name: job.title, job: true };
   // A copy whose original isn't known may be a job's.
@@ -415,6 +417,10 @@ export function createChatManager({ link, desktop, deviceId, local, row: listed 
       if (!got.ok) return no(got.problem.kind === "queue" || got.problem.kind === "unavailable" ? { kind: "unavailable", message: got.problem.message } : got.problem);
       const chats = (got.value as (Chat & ManagedRow)[]).filter((c) => c.archived).map((c) => asChat(c, names));
       return { ok: true, value: { desktop: who.value, chats: chats.sort((a, b) => b.updated - a.updated) } };
+    },
+    named(chat) {
+      const row = closed || chat.job || chat.nodeId !== nodeId ? null : listed(chat.chatId), now = row && screenName({ ...row, title: chat.title, project: chat.project });
+      return now?.job ? { ...chat, ...now } : chat;
     },
     async review(chatId, action) {
       const from = era, got = await read(chatId, action);

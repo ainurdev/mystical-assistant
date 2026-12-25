@@ -6,7 +6,7 @@ import { badTitle, cleanTitle, jobNamed, tagLabel, TITLE_MAX, type ChatAction, t
 import { Field, Note, useAct } from "../projects/parts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
 import type { Management } from "./manage";
-import { Fact, Go, Page, Trouble, useAsked, useAway } from "./parts";
+import { Fact, Go, Page, Trouble, useAsked, useAway, useHere } from "./parts";
 
 export interface ChatHooks {
   /** That desktop's lists changed, or may have: read them again. Called once for each change that was sent. */
@@ -32,7 +32,8 @@ type Step = { k: "menu" } | { k: "rename"; /** The field began empty, as for a j
 const verb = (a: ChatAction): string => (a.do === "rename" ? "Rename" : a.do === "restore" ? "Reopen" : a.as === "done" ? "Archive as done" : "Archive as abandoned");
 const TITLES = { menu: "Manage chat", rename: "Rename chat", stopped: "Not changed", after: "Manage chat" } as const;
 
-export function ChatSteps({ open, manage, nodeId, chatId, desktop, onBack, onClose, onChanged, onArchived, onOpen, onCopyMove }: ChatStepsProps) {
+export function ChatSteps({ open, manage, nodeId, chatId, desktop, onChanged, ...on_ }: ChatStepsProps) {
+  const here = useHere(), onClose = here(on_.onClose), onBack = on_.onBack && here(on_.onBack), onArchived = on_.onArchived && here(on_.onArchived), onOpen = on_.onOpen && here(on_.onOpen), onCopyMove = on_.onCopyMove && here(on_.onCopyMove);
   const at = `${nodeId}/${chatId}`, chats = manage.at(nodeId), { stars } = manage;
   const now = useAsked(at, () => chats.look(chatId)), act = useAct();
   const [step, setStep] = useState<Step>({ k: "menu" }), [name, setName] = useState(""), [note, setNote] = useState<string | null>(null), [sent, setSent] = useState(false);
@@ -86,7 +87,7 @@ export function ChatSteps({ open, manage, nodeId, chatId, desktop, onBack, onClo
         <Label>Only on this phone</Label>
         <Group>
           <PickRow first kind="switch" label="Star" sub="Puts it first in your lists here. The desktop doesn't get this star, nor this phone the desktop's." on={starred}
-            onPress={() => { setNote(null); void stars.set({ nodeId, chatId }, !starred).then((ok) => { if (!ok) setNote("This phone couldn't save the star."); }); }} />
+            onPress={here(() => { setNote(null); void stars.set({ nodeId, chatId }, !starred).then((ok) => { if (!ok) setNote("This phone couldn't save the star."); }); })} />
         </Group>
         {!!note && <Note say tone="bad">{note}</Note>}
         <Label>{`On ${on}`}</Label>

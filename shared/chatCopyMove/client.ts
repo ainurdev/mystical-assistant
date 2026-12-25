@@ -428,9 +428,10 @@ export function createChatMover({ link, desktop, projects, manager, deviceId, lo
       if (!got.ok) return got;
       const s = got.value, copyNo = await noCopy(s);
       if (closed) return ended();
-      return { ok: true, value: { desktop: s.name, chat: placed(s.row, s.names), canChange: s.level === "admin", missing: s.listed?.missing === true, readOnly: theirs(s.row, s.listed), noCopy: copyNo, noMove: noMove(s) } };
+      return { ok: true, value: { desktop: s.name, chat: placed(s.row, s.names, s.listed), canChange: s.level === "admin", missing: s.listed?.missing === true, readOnly: theirs(s.row, s.listed), noCopy: copyNo, noMove: noMove(s) } };
     },
     async targets(chatId) {
+      if (closed) return ended();
       const [got, all] = await Promise.all([see(chatId), places()]);
       if (!got.ok) return got;
       return all.ok ? { ok: true, value: all.value.filter((p) => p.project !== got.value.row.project) } : all;

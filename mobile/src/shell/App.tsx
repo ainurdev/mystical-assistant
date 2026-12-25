@@ -1,7 +1,7 @@
 /** The app put together: the sidebar as home, over the data of the paired desktops, with the chat,
  *  pairing and settings in its slots. One connection, one set of chats and one pairing for all. */
 import { addNetworkStateListener, useNetworkState } from "expo-network";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Linking, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { createModelHandoff } from "../../../shared/actionPalette/index.ts";
@@ -19,7 +19,7 @@ import { createGitClient, createGitMemory, type GitClient } from "../../../share
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { createChatAside } from "../chatAside";
 import { createJumps, createPinBoards } from "../../../shared/messagePins/index.ts";
-import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
+import { controlRights, createMystical, withholdReceived, type Chat, type Level } from "../../../shared/node/index.ts";
 import { createLessons } from "../../../shared/lessons/index.ts";
 import { createNoticesBook, type NoticeProblem } from "../../../shared/notices/index.ts";
 import { createAppearanceBook, createAppearanceEditor } from "../../../shared/projectAppearance/index.ts";
@@ -96,7 +96,7 @@ import { createUsageBook } from "../usage";
 import { shareOf } from "./chatLabel";
 import { accessAt, type AccessNow } from "./latest";
 import { DetailWithPins, Suggestions, WithAside, WithFound, WithPins } from "./ChatTools";
-import { createTeamShares, ReviewShareRow, TeamSharesPage, TeamSharesRow, type OwnChat } from "../teamShares";
+import { createTeamShares, ReviewShareRow, TeamSharesPage, TeamSharesRow, type OwnChat, type TeamShares } from "../teamShares";
 import { anyHold, folderCheck, pressStop } from "./team";
 import { TeamTab } from "./TeamTab";
 import { createPasteDesk, type PictureClipboard } from "./paste";
@@ -274,7 +274,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); boards.saw(id, now); views.saw(id, now); setups.saw(id, now); }
       const may = accessAt(desktops, id);
-      if (reach.get(id) !== may) { reach.set(id, may); endTools(id, may); }
+      if (reach.get(id) !== may) { reach.set(id, may); endTools(id, may); if (may !== "admin" && may !== "unknown") { manage.leave(id); copyMove.clear(id); } }
       autos.saw(id);
       flows.saw(id);
       rivendell.saw(id);
@@ -318,7 +318,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
   /** A chat's name, archive and star. The files staged beside a draft are only looked at. */
-  const manage = createManagement({ app, link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked, rowOf: (n, c) => controls.rowOf(n, c).get() });
+  const manage = createManagement({ app, link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked, rowOf: (n, c) => controls.rowOf(n, c).get() ?? (placed.rows(n).find((r) => r["id"] === c) as Chat | undefined) ?? null });
   /** With the link that has a chat's switched-off tools in it: only whether there are any is kept, and a chat that has some isn't copied. */
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   /** Where a chat compacts by itself. A change of its agent or login from here that isn't settled holds it. */
@@ -426,9 +426,17 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
     useEffect(() => { if (limit && !isOpen(limit)) setLimit(null); if (queueOf && !isOpen(queueOf)) setQueueOf(null); }); // eslint-disable-line react-hooks/exhaustive-deps
     const openLimit = useCallback((nodeId: string, chatId: string) => { limits.chat(nodeId, chatId).look(); setLimit({ nodeId, chatId }); }, []);
     const closeQueue = useCallback(() => setQueueOf(null), []);
-    const [sharing, setSharing] = useState<{ nodeId: string; review: OwnChat | null; on: boolean } | null>(null);
+    const [sharing, setSharing] = useState<{ nodeId: string; review: OwnChat | null; on: boolean; /** Of a review: stops asking with its page. */ by?: TeamShares } | null>(null);
     // As the pages above: a desktop that is paired again opens none by itself.
     useEffect(() => { if (sharing && !data.loading && !data.machines.some((m) => m.id === sharing.nodeId)) setSharing(null); }, [sharing, data]);
+    // A look at one chat goes with this phone's leave to read there, at once and for good: names, typed words and all. Silence ends nothing.
+    const shut = (id: string) => { const may = accessAt(desktops, id); return may === "ended" || may === "run"; };
+    useEffect(() => { if (managing && shut(managing.nodeId)) setManaging(null); if (copying && shut(copying.nodeId)) setCopying(null); if (sharing?.review && shut(sharing.nodeId)) setSharing(null); }); // eslint-disable-line react-hooks/exhaustive-deps
+    const sharingNow = useRef(sharing);
+    useEffect(() => { sharingNow.current = sharing; });
+    const lookAtSharing = (nodeId: string, review: OwnChat) => {
+      setSharing({ nodeId, review, on: true, by: { ...shares, review: async (id, chat) => { const now = sharingNow.current; if (now?.on && now.review === review) await shares.review(id, chat); } } });
+    };
     const panels = useAgentPanels(data.machines), onLogins = (id: string) => { if (last.chat?.machine === id) setLimitSeq((n) => n + 1); };
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const [checking, setChecking] = useState(false), net = phoneNet(useNetworkState());
@@ -552,10 +560,10 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                 onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />)} />}
               {profiles && paired(profiles.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[profiles.nodeId, "profiles"]} open={profiles.on} look={lookOf({ theme })} desktop={nameAt(profiles.nodeId)}
                 back={{ label: "Close", onPress: () => setProfiles({ ...profiles, on: false }) }} draw={() => (<ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />)} />}
-              {managing && paired(managing.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[managing.nodeId, "manage", managing.chatId]} look={lookOf({ theme })} desktop={nameAt(managing.nodeId)}
-                back={{ label: "Close", onPress: () => setManaging(null) }} draw={() => (<ChatSteps key={`${managing.nodeId}/${managing.chatId}`} open manage={manage} {...managing} desktop={nameAt(managing.nodeId)} onClose={() => setManaging(null)} onCopyMove={() => { setCopying(managing); setManaging(null); }} {...steps} />)} />}
-              {copying && paired(copying.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[copying.nodeId, "copy", copying.chatId]} look={lookOf({ theme })} desktop={nameAt(copying.nodeId)}
-                back={{ label: "Close", onPress: () => setCopying(null) }} draw={() => (<CopyMovePage key={`${copying.nodeId}/${copying.chatId}`} open copyMove={copyMove} manage={manage} {...copying} desktop={nameAt(copying.nodeId)}
+              {managing && paired(managing.nodeId) && !shut(managing.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[managing.nodeId, "manage", managing.chatId]} look={lookOf({ theme })} desktop={nameAt(managing.nodeId)}
+                back={{ label: "Close", onPress: () => setManaging(null) }} draw={() => (<ChatSteps key={`${managing.nodeId}/${managing.chatId}/${desktops.level(managing.nodeId)}`} open manage={manage} {...managing} desktop={nameAt(managing.nodeId)} onClose={() => setManaging(null)} onCopyMove={() => { setCopying(managing); setManaging(null); }} {...steps} />)} />}
+              {copying && paired(copying.nodeId) && !shut(copying.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[copying.nodeId, "copy", copying.chatId]} look={lookOf({ theme })} desktop={nameAt(copying.nodeId)}
+                back={{ label: "Close", onPress: () => setCopying(null) }} draw={() => (<CopyMovePage key={`${copying.nodeId}/${copying.chatId}/${desktops.level(copying.nodeId)}`} open copyMove={copyMove} manage={manage} {...copying} desktop={nameAt(copying.nodeId)}
                 onBack={() => { setManaging(copying); setCopying(null); }} onClose={() => setCopying(null)}
                 // The chat may be open below, and it isn't read again by itself: Files and Git would go on in its old folder.
                 onChanged={() => { sessions.retry(copying.nodeId); steps.onChanged(); }}
@@ -588,15 +596,15 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                   nav.closeSheets(); nav.openSheet({ k: "new", machine, project, words: r.words });
                   return null;
                 }} />)} />}
-              {sharing && paired(sharing.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[sharing.nodeId, "shares", sharing.review?.id ?? ""]} open={sharing.on} look={lookOf({ theme })} desktop={nameAt(sharing.nodeId)}
-                back={{ label: "Close", onPress: () => setSharing({ ...sharing, on: false }) }} draw={() => (<TeamSharesPage key={sharing.nodeId} shares={shares} nodeId={sharing.nodeId} desktop={nameAt(sharing.nodeId)} open={sharing.on} review={sharing.review} onClose={() => setSharing({ ...sharing, on: false })} />)} />}
+              {sharing && paired(sharing.nodeId) && !(sharing.review && shut(sharing.nodeId)) && <ScreenRecovery kind="page" shape="cover" at={[sharing.nodeId, "shares", sharing.review?.id ?? ""]} open={sharing.on} look={lookOf({ theme })} desktop={nameAt(sharing.nodeId)}
+                back={{ label: "Close", onPress: () => setSharing((s) => s && { ...s, on: false }) }} draw={() => (<TeamSharesPage key={sharing.nodeId} shares={sharing.by ?? shares} nodeId={sharing.nodeId} desktop={nameAt(sharing.nodeId)} open={sharing.on} review={sharing.review} onClose={() => setSharing((s) => s && { ...s, on: false })} />)} />}
               {panels.now && <ScreenRecovery kind="page" shape="cover" at={panelPlace(panels.now)} open={panels.on} look={lookOf({ theme })} desktop={nameAt(panels.now.nodeId)}
                 back={{ label: "Close", onPress: () => { const p = panels.now; panels.close(); if (p?.k === "providers") onLogins(p.nodeId); } }} draw={() => (<AgentPanels panels={panels} tools={agentTools} providers={providers} setups={setups} machines={data.machines} nameAt={nameAt} onProfiles={(id) => setProfiles({ nodeId: id, on: true })}
                 usageAt={nav.state.chat?.machine ?? null} onUsage={(id) => { if (last.chat?.machine === id) { nav.closeSheets(); nav.openDetail("usage"); } }}
                 onLogins={onLogins}
                 onMade={(m) => { nav.closeSheets(); nav.openChat({ machine: m.nodeId, id: m.chatId, project: m.project, title: m.title }); }} onLists={() => void desktops.refresh()}
                 onRole={(c) => { sessions.retry(c.nodeId); void desktops.refresh(); if (paired(c.nodeId) && !access.locked(c.nodeId)) void readBoard(butlers, c); }} />)} />}
-              {archived && <ScreenRecovery kind="page" shape="cover" at={["archived"]} look={lookOf({ theme })} back={{ label: "Close", onPress: () => setArchived(false) }} draw={() => (<ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />)} />}
+              {archived && <ScreenRecovery kind="page" shape="cover" at={["archived"]} look={lookOf({ theme })} back={{ label: "Close", onPress: () => setArchived(false) }} draw={() => (<ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online").map((m) => ({ id: m.id, name: m.name, level: desktops.level(m.id) }))} start={null} onClose={() => setArchived(false)} {...steps} />)} />}
               <ScreenRecovery kind="page" shape="cover" at={["link", linkNote]} open={linkUp} look={lookOf({ theme })} onDown={(down) => { if (down) links.failed(); }}
                 draw={() => <ChatLinkPage inbox={links} data={data} latest={desktops.data} onOpenChat={nav.openChat} />} />
             </>}
@@ -690,7 +698,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                       <DevServerLine at={at} onPress={() => nav.openDetail("devServers")} />
                       {full(at.ref.machine) && <ToolsRow at={at} controls={controls} onOpen={panels.open} />}
                       {full(at.ref.machine) && <RoleRow at={at} controls={controls} onOpen={panels.open} />}</Group>
-                    <ReviewShareRow chat={chat} onPress={() => { if (chat) setSharing({ nodeId: at.ref.machine, review: shareOf(chat, controls.rowOf(at.ref.machine, at.ref.id).get(), at), on: true }); }} /></View>} />),
+                    <ReviewShareRow chat={chat} onPress={() => { if (chat) lookAtSharing(at.ref.machine, shareOf(chat, controls.rowOf(at.ref.machine, at.ref.id).get(), at)); }} /></View>} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
                 if (!m || !p || !level) return null;

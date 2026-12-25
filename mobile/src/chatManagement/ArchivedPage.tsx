@@ -11,8 +11,8 @@ import { Go, Page, Trouble, useAsked, useAway } from "./parts";
 
 export interface ArchivedPageProps extends ChatHooks {
   open: boolean; manage: Management;
-  /** The paired desktops that answer, by the sidebar's names. */
-  desktops: readonly { id: string; name: string }[];
+  /** The paired desktops that answer, by the sidebar's names. `level`: this phone's access there. With another one nothing stays that was read or begun. */
+  desktops: readonly { id: string; name: string; level?: string | null }[];
   /** Where to begin; else the first. */
   start?: string | null;
   onClose: () => void;
@@ -22,14 +22,15 @@ export function ArchivedPage({ desktops, start = null, ...rest }: ArchivedPagePr
   const [picked, setPicked] = useState<string | null>(null);
   const at = desktops.find((d) => d.id === (picked ?? start)) ?? desktops[0];
   if (!at) return <Page open={rest.open} title="Archived chats" on="No desktop answers" onClose={rest.onClose}><Note>Connect to a desktop to see the chats archived there.</Note></Page>;
-  return <Archived key={at.id} {...rest} at={at} desktops={desktops} onPick={setPicked} />;
+  return <Archived key={`${at.id}/${at.level ?? ""}`} {...rest} at={at} desktops={desktops} onPick={setPicked} />;
 }
 
 function Archived({ open, manage, desktops, at, onPick, onClose, onChanged, onArchived, onOpen }: Omit<ArchivedPageProps, "start"> & { at: { id: string; name: string }; onPick: (id: string) => void }) {
   const inset = useSafeAreaInsets();
-  const list = useAsked(at.id, () => manage.at(at.id).hidden()), [chat, setChat] = useState<string | null>(null);
+  // The manager of this drawing: a press kept from it asks no later one.
+  const own = manage.at(at.id), list = useAsked(at.id, () => own.hidden()), [chat, setChat] = useState<string | null>(null);
   useAway(manage, () => {}, list.again);
-  const chats = list.value?.chats ?? [];
+  const chats = (list.value?.chats ?? []).map(own.named);
   if (chat) {
     return <ChatSteps key={chat} open={open} manage={manage} nodeId={at.id} chatId={chat} desktop={at.name} onChanged={(x) => { list.again(); onChanged(x); }} onArchived={onArchived} onOpen={onOpen}
       onBack={() => setChat(null)} onClose={onClose} />;

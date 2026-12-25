@@ -2,7 +2,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { WORKTREE_MOVE, WRONG_COPY, type CopyMoveAction, type CopyMoveOutcome, type CopyMoveProblem, type CopyMoveReview, type Place, type PlacedOne } from "../../../shared/chatCopyMove/index.ts";
-import { Fact, Go, Page, Trouble, useAsked, useAway } from "../chatManagement/parts";
+import { Fact, Go, Page, Trouble, useAsked, useAway, useHere } from "../chatManagement/parts";
 import type { Management } from "../chatManagement/manage";
 import { Field, Note, useAct } from "../projects/parts";
 import { Button, Group, Label, Txt, useLook } from "../sidebar";
@@ -25,7 +25,8 @@ type Step = { k: "menu" } | { k: "pick" } | { k: "worktree" } | { k: "review"; r
   | { k: "stopped"; problem: CopyMoveProblem; action: CopyMoveAction } | { k: "after"; review: CopyMoveReview; outcome: CopyMoveOutcome };
 const TITLES = { menu: "Copy or move", pick: "Move to which project?", worktree: "Move to a worktree", stopped: "Not changed", after: "Copy or move" } as const;
 
-export function CopyMovePage({ open, copyMove, manage, nodeId, chatId, desktop, onBack, onClose, onChanged, onOpen }: CopyMovePageProps) {
+export function CopyMovePage({ open, copyMove, manage, nodeId, chatId, desktop, onChanged, ...on_ }: CopyMovePageProps) {
+  const here = useHere(), onClose = here(on_.onClose), onBack = on_.onBack && here(on_.onBack), onOpen = on_.onOpen && here(on_.onOpen);
   const chats = copyMove.at(nodeId), now = useAsked(`${nodeId}/${chatId}`, () => chats.look(chatId)), act = useAct(), wave = useRef(0);
   const [step, setStep] = useState<Step>({ k: "menu" }), [sent, setSent] = useState(false);
   const go = (to: Step) => { wave.current++; setStep(to); };
@@ -83,7 +84,7 @@ export function CopyMovePage({ open, copyMove, manage, nodeId, chatId, desktop, 
 }
 
 function Pick({ copyMove, nodeId, chatId, desktop, busy, onPick }: { copyMove: CopyMove; nodeId: string; chatId: string; desktop: string; busy: boolean; onPick: (key: string) => void }) {
-  const list = useAsked(`${nodeId}/${chatId}`, () => copyMove.at(nodeId).targets(chatId)), [find, setFind] = useState("");
+  const own = copyMove.at(nodeId), list = useAsked(`${nodeId}/${chatId}`, () => own.targets(chatId)), [find, setFind] = useState("");
   if (list.problem) return <Trouble problem={list.problem} desktop={desktop} onAgain={list.again} />;
   if (!list.value) return <Note say>{`Asking ${desktop}…`}</Note>;
   const want = find.trim().toLowerCase(), shown = list.value.filter((p) => `${p.projectName}\n${p.folder}`.toLowerCase().includes(want));
