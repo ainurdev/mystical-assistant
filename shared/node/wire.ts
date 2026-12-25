@@ -29,7 +29,12 @@ export interface Projects {
   remotes: Record<string, string>;
 }
 
-/** A row of GET sessions, and the answer to POST sessions. */
+/**
+ * A row of GET sessions, and the answer to POST sessions. The `session` of a ChatPage is
+ * the stored row instead: no `agent`, `asked`, `mirror`, `branch` or `missing`, and `node` null for
+ * this desktop. Its `permission_mode` is null where a profile or the desktop's fallback decides,
+ * so the mode to show is the list row's. Keep that row next to the page.
+ */
 export interface Chat {
   id: string;
   title: string | null;
@@ -39,7 +44,7 @@ export interface Chat {
   /** Another machine's chat, only copied here. This desktop won't let a device drive it. */
   mirror?: { node: string; origin?: string | null; project?: string };
   /** The machine its turns run on, when that isn't this desktop. */
-  node?: string;
+  node?: string | null;
   created?: number;
   updated: number;
   asked?: number | null;
@@ -50,6 +55,11 @@ export interface Chat {
   permission_mode?: string | null;
   effort?: string | null;
   agent?: string;
+  /** The agent's login it runs on, "" for the default. */
+  account?: string;
+  profile_id?: string | null;
+  /** What was set by hand in this chat, over its profile. */
+  overrides?: string[];
 }
 
 /** GET sessions. `stale`: the saved list of the last run, while the real one is built. Ask again. */
@@ -64,6 +74,8 @@ export interface Turn {
   elapsed: number | null;
   cost: number | null;
   sent_by?: string | null;
+  /** Paths on the desktop of the files sent with the prompt. Kept there about a week. */
+  attachments?: string[];
   /** The outline, on a read with `tail` only. */
   sum?: { answer: string; tools: number; ended: number | null; marks: unknown[] };
 }
@@ -106,9 +118,9 @@ export type KnownEvent =
   | { type: "steer"; text: string; images?: string[]; sent_by?: string }
   | { type: "log"; src: string; label?: string; text: string; error?: boolean }
   | { type: "permission"; request_id: string; tool_name: string; summary: string; detail?: string; cmd?: CommandMeta; unclear?: boolean; scopes?: AllowScope[] }
-  | { type: "permission_resolved"; request_id: string; behavior: "allow" | "deny"; scope?: AllowScope }
+  | { type: "permission_resolved"; request_id: string; behavior: "allow" | "deny"; scope?: AllowScope; images?: string[] }
   | { type: "question"; request_id: string; questions: Question[] }
-  | { type: "question_answered"; request_id: string; answers: QuestionAnswer[]; sent_by?: string }
+  | { type: "question_answered"; request_id: string; answers: QuestionAnswer[]; sent_by?: string; images?: string[] }
   | { type: "background"; id: string; state: "running"; kind: "command" | "monitor"; text: string; command: string }
   | { type: "background_done"; id: string; state: string; text: string }
   | { type: "retry"; attempt: number; max: number; delay_ms: number; error: string };
