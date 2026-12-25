@@ -88,7 +88,7 @@ What stays open:
 - Schedules are the desktop's wall clock. The phone sends "09:00", never a moment or an offset. The phone's own zone is only named beside it.
 - The offset is measured for today, and for a day further on by itself, so a July time isn't shown by December's offset. The zone's name isn't known.
 - When the desktop's clocks change: "once" keeps its wall time, a timer counts minutes that pass, and "times a day" run an hour off on that one day, as they are minutes after midnight (reproduced for spring). The previews show it.
-- Quiet hours are only switched on and off here. Their times are shown, are by the desktop's clock, and are changed there, though its route would take them. They hold back no automation and no automation's result.
+- Quiet hours are only shown here. The one place that switches them and sets their times is that desktop's settings (`contract/settings`), and this page leads there. They hold back no automation and no automation's result.
 
 ## Changes by two people
 

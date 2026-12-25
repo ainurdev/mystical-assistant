@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { FlatList, Platform, ScrollView, TextInput, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { IconName } from "./icons";
+import { useGlow } from "../themeEffects/glow";
 import { useLook } from "./look";
 import { buildList, countsIn, emptyLine, keyOf, sameChat, scopeOf, workspacesOf, type Counts, type Item } from "./model";
 import type { Sheet } from "./nav";
@@ -178,7 +179,7 @@ function MachineRow({ machines, picked, onPick }: { machines: Machine[]; picked:
 const said = (n: Counts) => [n.ask && `${n.ask} waiting on you`, n.done && `${n.done} finished`, n.work && `${n.work} working`].filter(Boolean).join(", ");
 
 function Cap({ data, scope, onSheet, bell, drawBell, titleRef }: { data: SidebarData; scope: Scope; onSheet: (s: Sheet) => void; bell: boolean; drawBell?: (of: readonly string[], open: () => void) => ReactNode; titleRef?: RefObject<HostInstance | null> }) {
-  const { c, theme, scale, width, wordmark } = useLook();
+  const { c, theme, scale, width, wordmark } = useLook(), glow = useGlow();
   const machine = data.machines.find((m) => m.id === scope.machine), all = machine ? workspacesOf(machine) : [];
   const here = all.find((w) => w.id === scope.workspace) ?? null;
   // What waits in this desktop's other workspaces. On All nothing is out of sight.
@@ -190,7 +191,7 @@ function Cap({ data, scope, onSheet, bell, drawBell, titleRef }: { data: Sidebar
       <Emblem />
       {/* Large text on a narrow phone: the emblem stays, the word gives its room to the workspace. */}
       <Txt ref={titleRef} size={20} lead={1.25} color={c.txb} accessibilityRole="header" accessibilityLabel="Mystical"
-        lines={1} style={[wordmark, tight && { width: 1, opacity: 0 }]}>Mystical</Txt>
+        lines={1} style={[wordmark, glow, tight && { width: 1, opacity: 0 }]}>Mystical</Txt>
       <View style={{ flex: 1 }} />
       {data.machines.length > 0 && (
         <Tap label={`Workspace: ${here ? `${here.name} on ${machine!.name}` : "every workspace on every desktop"}${said(news) ? `. In others: ${said(news)}` : ""}`} hint="Switches workspace"

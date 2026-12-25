@@ -17,7 +17,10 @@ import { createNoticesBook, type NoticeProblem } from "../../../shared/notices/i
 import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
+import { createSettingsBook } from "../../../shared/settings/index.ts";
 import { createTerminalsClient, type TerminalsClient } from "../../../shared/terminals/index.ts";
+import { afterPick, toEffects, type Effects } from "../../../shared/themeEffects/index.ts";
+import { themeOf } from "../../../shared/themes";
 import build from "../../app.json";
 import { AppChecksPage, createAppChecks, phoneNet } from "../appChecks";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
@@ -34,8 +37,10 @@ import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDeskto
 import { Body } from "../pairing/bits";
 import type { Parts } from "../parts";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
+import { createGitLevels, GitLevelPage, type GitTarget } from "../gitLevels";
 import { MarkdownText } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
+import { ReleaseNotesPage, useReleaseNotes } from "../releaseNotes";
 import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
 import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
@@ -49,9 +54,11 @@ import { ComputerTab, DevServerLine, DevServersTab, MachineLoad, TerminalsTab } 
 import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
-import { Settings } from "./Settings";
+import { SettingsHub, type SettingsStart } from "../settings";
+import { EffectsGroup, EffectsLayer, ThemeEffects } from "../themeEffects";
 import { shield } from "./shield";
 import { shutOut } from "./work";
+import { watchStanding } from "./standing";
 
 /** How often the lists are read while the app is in front. */
 const EVERY_MS = 10_000;
@@ -155,6 +162,11 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   const computers = createComputerLooks(link), loads = createDesktopLoads(link);
   // An answer to anything in the app can show that this phone isn't let in there now. The reading goes then, and one still on its way.
   checks.subscribe(() => { const id = loads.get().nodeId; if (id !== null && shutOut(checks.get()[id]?.link?.value) && (loads.get().last || loads.get().asking)) loads.forget(id); });
+  /** What was read of each desktop's settings, in memory only. It goes with this phone's access, as soon as the lists hear of that. */
+  const settings = createSettingsBook(link);
+  /** The Git levels of chats and projects. It only reads. */
+  const gitLevels = createGitLevels({ link, deviceId: async () => (await app.device()).deviceId });
+  watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); });
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -171,6 +183,8 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     copyMove.clear(id);
     reports.forget(id);
     refs.forget(id);
+    if (id === null) settings.forgetAll(); else settings.forget(id);
+    gitLevels.clear(id);
     void manage.clear(id);
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
@@ -199,17 +213,23 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   }
 
   return function App() {
-    const [prefs, setPrefs] = useKept<SidebarPrefs>("sidebar", toPrefs), [look, setLook] = useKept<LookPrefs>("look", toLook);
+    const [prefs, setPrefs] = useKept<SidebarPrefs>("sidebar", toPrefs), [look, setLook] = useKept<LookPrefs>("look", toLook), [effects, setEffects] = useKept<Effects>("effects", toEffects);
     const light = useColorScheme() === "light", theme = worn(look ?? toLook(null), light);
     const fonts = useFonts(theme), nav = useSidebarNav(last, (now) => { last = now; });
     const data = useSyncExternalStore(desktops.subscribe, desktops.data);
     useSyncExternalStore(places.subscribe, () => picks);
-    const found = useTranscripts(controls, data);
+    const found = useTranscripts(controls, data), notes = useReleaseNotes(data.machines);
     // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
     const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
     // One of these pages at a time: iOS shows one modal.
     const [managing, setManaging] = useState<{ nodeId: string; chatId: string } | null>(null), [archived, setArchived] = useState(false), [copying, setCopying] = useState<{ nodeId: string; chatId: string } | null>(null);
+    const [git, setGit] = useState<{ nodeId: string; target: GitTarget } | null>(null);
+    /** The page of a desktop's settings that another part leads to. */
+    const [there, setThere] = useState<SettingsStart | null>(null);
+    const settingsAt = (id: string, spot: SettingsStart["spot"]) => { setThere({ id, spot }); nav.closeSheets(); nav.openSheet({ k: "settings" }); };
+    // Unpaired, its page goes for good: paired again, nothing opens by itself.
+    useEffect(() => { if (git && !data.machines.some((m) => m.id === git.nodeId)) setGit(null); }, [git, data.machines]);
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const [checking, setChecking] = useState(false), net = phoneNet(useNetworkState());
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
@@ -261,7 +281,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
       if (JSON.stringify(next) !== JSON.stringify(prefs)) setPrefs(next);
     }, [prefs, data, setPrefs]);
 
-    if (!prefs || !look) return <View style={{ flex: 1, backgroundColor: theme.c.canvas }} />;
+    if (!prefs || !look || !effects) return <View style={{ flex: 1, backgroundColor: theme.c.canvas }} />;
     const paired = (id: string) => data.machines.some((m) => m.id === id);
     const newIn = (machine: string, project: string) => { nav.closeSheets(); nav.openSheet({ k: "new", machine, project }); };
     const steps = {
@@ -271,13 +291,24 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
       onOpen: (c: ManagedChat) => { setArchived(false); setManaging(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); },
     };
     const pair = () => nav.openSheet({ k: "pairing" }), connection = (id: string) => nav.openSheet({ k: "machine", id });
+    const family = themeOf(look.theme).family, top = nav.state.sheets.at(-1)?.k;
+    /** AURORA comes with its effects; another of its colours keeps the switches as they are. */
+    const wear = (l: LookPrefs) => {
+      const next = afterPick(effects, family, themeOf(l.theme).family);
+      if (next !== effects) setEffects(next);
+      setLook(l);
+    };
+    /** Codes, keys, access, reviews and rules are read without anything over them. */
+    const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on || checking || top === "notifications";
     return (
       <SafeAreaProvider>
         <SessionsProvider sessions={sessions}><ButlersProvider butlers={butlers}>
+          <ThemeEffects theme={theme} effects={effects} plain={plain} covered={!!top}>
           <ButlerShell controls={controls} nav={nav} theme={theme} fonts={fonts} data={{ ...data, chats: withStars(data.chats, manage.stars) }} prefs={prefs} onPrefs={setPrefs} details={TABS}
             onSearch={found.onSearch} transcripts={found.transcripts} kept={start}
             placeOf={(m, p) => { const c = places.get(m, p); return c && { name: nameOf(c), main: c.main }; }}
             over={<>
+              <EffectsLayer />
               {agent && paired(agent.nodeId) && <AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => setAgent({ ...agent, on: false })}
                 onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />}
               {profiles && paired(profiles.nodeId) && <ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />}
@@ -289,6 +320,9 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />}
               <AppChecksPage checks={checks} machines={data.machines} loading={data.loading} vault={vault} desktop={app.desktop} net={net} version={build.expo.version} open={checking}
                 onClose={() => setChecking(false)} onConnection={(id) => { setChecking(false); connection(id); }} />
+              {git && paired(git.nodeId) && <GitLevelPage key={git.nodeId} levels={gitLevels} {...git} desktop={nameAt(git.nodeId)} onClose={() => setGit(null)}
+                onDesktopLevel={(id) => { setGit(null); settingsAt(id, "git"); }} />}
+              {notes.machine && <ReleaseNotesPage link={link} machine={notes.machine} level={desktops.level(notes.machine.id)} open={notes.on} onClose={notes.close} />}
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
@@ -326,11 +360,13 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 : tab === "computer"
                 ? <ComputerTab at={at} desktops={desktops} controls={controls} checks={checks} looks={computers} />
                 : tab === "automations"
-                ? <AutomationsTab at={at} autos={autos} pins={pins} onOpenChat={nav.openChat} onBell={() => { if (!last.sheets.length) nav.openSheet({ k: "notifications" }); }} />
+                ? <AutomationsTab at={at} autos={autos} pins={pins} onOpenChat={nav.openChat} onBell={() => { if (!last.sheets.length) nav.openSheet({ k: "notifications" }); }} onQuiet={() => settingsAt(at.ref.machine, "notify")} />
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
-                : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} /><DevServerLine at={at} onPress={() => nav.openDetail("devServers")} /></Group>}
+                : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} />
+                      <Go icon="git-branch" label="May agents commit and push?" sub="Git access of this chat, its project and this desktop" onPress={() => setGit({ nodeId: at.ref.machine, target: { scope: "chat", chatId: at.ref.id } })} />
+                      <DevServerLine at={at} onPress={() => nav.openDetail("devServers")} /></Group>}
                     of={<SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
@@ -347,25 +383,21 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
               notifications: () => <NoticesSheet book={notices} machines={data.machines} start={nav.state.detail === "automations" ? nav.state.chat?.machine : prefs.machine} barred={barred}
                 // Its chat was looked up after the press: by now the sheet may be closed, or the desktop shut.
                 onOpenChat={(c) => { if (last.sheets.at(-1)?.k === "notifications" && !barred(c.machine)) nav.openChat(c); }}
+                onSettings={(id) => settingsAt(id, "notify")}
                 onAttention={() => { nav.closeSheets(); if (nav.state.chat) nav.leave(nav.state.chat.machine); setPrefs({ ...prefs, tab: "attention" }); }} />,
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
-              settings: () => <Settings look={look} onLook={setLook} tools={tools?.()}
-                archived={data.machines.some((m) => m.state === "online") && <Group><Go first icon="history" label="Archived chats" onPress={() => setArchived(true)} /></Group>}
-                profiles={data.machines.some((m) => m.state === "online") && (
-                  <>
-                    <Label>Agent profiles</Label>
-                    <Group>{data.machines.filter((m) => m.state === "online").map((m, i) => {
-                      const level = desktops.level(m.id);
-                      return <LinkRow key={m.id} first={!i} label={`Profiles on ${m.name}`} sub={level && controlRights(level).profile ? undefined : "To look at: this phone's access doesn't change them"} onPress={() => setProfiles({ nodeId: m.id, on: true })} />;
-                    })}</Group>
-                  </>
-                )}
+              settings: () => <SettingsHub look={look} onLook={wear} effects={<EffectsGroup family={family} effects={effects} onEffects={setEffects} />} machines={data.machines} book={settings} tools={tools?.()} start={there} onStarted={() => setThere(null)}
+                links={{ connection, profiles: (id) => setProfiles({ nodeId: id, on: true }) }}
                 desktops={<>
                   <PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />
                   <View style={{ height: 10 }} />
                   <Group><LinkRow first label="Check the app" sub="Connections, versions, access and what to do" onPress={() => setChecking(true)} /></Group>
+                  {data.machines.some((m) => m.state === "online") && <><Label>Chats</Label><Group><Go first icon="history" label="Archived chats" onPress={() => setArchived(true)} /></Group>
+                    <Label>Release notes</Label>
+                    <Group>{data.machines.filter((m) => m.state === "online").map((m, i) => <LinkRow key={m.id} first={!i} label={`What changed on ${m.name}`} onPress={() => notes.open(m.id)} />)}</Group></>}
                 </>} />,
             }} />
+          </ThemeEffects>
         </ButlersProvider></SessionsProvider>
       </SafeAreaProvider>
     );

@@ -188,7 +188,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
       case "workspaces": return { title: "Workspaces", body: <WorkspacePicker data={data} prefs={prefs} onPrefs={onPrefs} onDone={nav.closeSheets} /> };
       case "options": return { title: "List options", body: <ListOptions prefs={prefs} onPrefs={onPrefs} /> };
       case "new": return { title: "New chat", tall: true, alert: fresh.error, body: <NewChatBody data={data} chat={fresh} />, foot: <NewChatFoot chat={fresh} options={slots.runOptions?.(fresh.machine, fresh.project)} /> };
-      case "settings": return { title: "This phone", tall: true, own: true, body: slots.settings() };
+      case "settings": return { title: "Settings", tall: true, own: true, body: slots.settings() };
       case "pairing": return { title: "Pair a desktop", tall: true, own: true, body: slots.pairing() };
       case "notifications": return { title: "Notifications", tall: true, own: true, body: slots.notifications?.() };
       case "machine": return { title: machineOf?.name ?? "Desktop", tall: true, own: true, body: machineOf ? slots.machine?.(machineOf) : null };

@@ -13,6 +13,7 @@ import { useChatSession, useSessions } from "./context";
 import { Glyph, TAP } from "./glyph";
 import { ActivityGone, useActivity, type ActivityFrom } from "../butlerActivity";
 import type { EventRowViewProps } from "../eventRows";
+import { Plain } from "../themeEffects/stage";
 import { Transcript } from "./Transcript";
 
 /** What another part of the app adds to the composer. What isn't given isn't drawn. */
@@ -208,6 +209,7 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
         <>
           {!!trouble && !!now.held && <Txt size={13.5} lead={1.4} color={c.warn} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{trouble}</Txt>}
           <Held session={session} now={now} desktop={desktop} busy={moving} onElsewhere={() => void elsewhere()} />
+          {now.cards.length > 0 && <Plain why="card" />}
           <CardDock session={session} now={now} desktop={desktop} folded={keys > 0} />
           <Composer session={session} now={now} desktop={desktop} bottom={bottom} extras={extras} />
         </>

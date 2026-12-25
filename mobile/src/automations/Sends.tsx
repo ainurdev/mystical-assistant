@@ -4,9 +4,9 @@ import { useRef, useState } from "react";
 import { View } from "react-native";
 import { NOTICE_GROUPS, ROUTES, sayProblem, type AutomationsClient, type PrefChange, type Route, type Sends as Settings } from "../../../shared/automations/index.ts";
 import { Button, Group, Label, PickRow } from "../sidebar";
-import { Choice, Note, Trouble, useRead } from "./parts";
+import { Choice, Note, Row, Trouble, useRead } from "./parts";
 
-export function Sends({ client, desktop, onBell }: { client: AutomationsClient; desktop: string; onBell?: () => void }) {
+export function Sends({ client, desktop, onBell, onQuiet }: { client: AutomationsClient; desktop: string; onBell?: () => void; onQuiet?: () => void }) {
   const got = useRead<Settings>(() => client.sends()), [busy, setBusy] = useState(false), [said, setSaid] = useState<string | null>(null), [open, setOpen] = useState(false), going = useRef(false);
   const n = got.value;
   if (!n) return got.problem ? <Trouble problem={got.problem} desktop={desktop} onRetry={got.reload} /> : <Note>{`Asking ${desktop}…`}</Note>;
@@ -27,7 +27,7 @@ export function Sends({ client, desktop, onBell }: { client: AutomationsClient; 
       {got.problem && <Trouble problem={got.problem} desktop={desktop} onRetry={got.reload} />}
       <View>
         <Label>{`What ${desktop} sends`}</Label>
-        <Group><PickRow first kind="switch" label="Quiet hours" sub={`${n.prefs.quiet.from} to ${n.prefs.quiet.to} by its own clock${n.quiet ? ", on now" : ""}. ${n.prefs.quiet.needs ? "What needs you still comes through." : "Nothing comes through."} The hours are changed there.`} on={n.prefs.quiet.on} disabled={busy} onPress={() => void change({ what: "quiet", from: n.prefs.quiet.on, to: !n.prefs.quiet.on })} /></Group>
+        <Group><Row first title={`Quiet hours: ${n.prefs.quiet.on ? "on" : "off"}`} sub={`${n.prefs.quiet.from} to ${n.prefs.quiet.to} by its own clock${n.quiet ? ", on now" : ""}. ${n.prefs.quiet.needs ? "What needs you still comes through." : "Nothing comes through."} They are changed in its settings.`} onPress={onQuiet} /></Group>
       </View>
       {onBell && <Button label={`Open the notifications of ${desktop}`} onPress={onBell} />}
       <Note>An automation's result goes to Telegram at any hour. Quiet hours and the settings below don't hold it back.</Note>
@@ -44,7 +44,7 @@ export function Sends({ client, desktop, onBell }: { client: AutomationsClient; 
               </View>
             );
           })}
-          <Note>{`"When away" means ${n.prefs.away_min} minutes without anyone at ${desktop}. Sounds and the hours themselves are set there.`}</Note>
+          <Note>{`"When away" means ${n.prefs.away_min} minutes without anyone at ${desktop}. Sounds are set there.`}</Note>
         </View>
       )}
     </View>

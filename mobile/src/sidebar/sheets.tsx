@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Animated, Easing, KeyboardAvoidingView, Pressable, ScrollView, View, type HostInstance, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useGlow } from "../themeEffects/glow";
 import { useLook } from "./look";
 import { countsIn, scopeOf, workspacesOf } from "./model";
 import { Icon, IconButton, MachineDot, Tap, Txt, WorkspaceAvatar } from "./parts";
@@ -22,7 +23,7 @@ export function SheetFrame({ open, title, titleRef, back, tall, scroll = true, f
   onBack: () => void; onClose: () => void; onShown: () => void; onGone: () => void; children: ReactNode;
 }) {
   const { c, theme, still, height, scale } = useLook();
-  const inset = useSafeAreaInsets();
+  const inset = useSafeAreaInsets(), glow = useGlow();
   const [up] = useState(() => new Animated.Value(0));
   const done = useRef({ onShown, onGone });
   useEffect(() => { done.current = { onShown, onGone }; });
@@ -65,7 +66,7 @@ export function SheetFrame({ open, title, titleRef, back, tall, scroll = true, f
         }}>
           <View style={{ flexDirection: "row", alignItems: "center", minHeight: 56, paddingLeft: back ? 4 : 18, paddingRight: 6, paddingTop: 4 }}>
             {back && <IconButton icon="chevron-left" label="Back" onPress={onBack} />}
-            <Txt ref={titleRef} size={17} w="700" color={c.txb} accessibilityRole="header" style={{ flex: 1 }}>{title}</Txt>
+            <Txt ref={titleRef} size={17} w="700" color={c.txb} accessibilityRole="header" style={[{ flex: 1 }, glow]}>{title}</Txt>
             <IconButton icon="x" label="Close" onPress={onClose} />
           </View>
           {scroll ? (

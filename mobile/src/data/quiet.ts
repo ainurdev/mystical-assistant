@@ -15,12 +15,13 @@
  *
  * And of the bell: marking read can't be taken back there, so it leaves only with the numbers a person looked at. The
  * route's other form, `all`, would take notices nobody saw (shared/notices).
+ * Nor does it set or take away a Git level: no such write is held to the one chat, project or desktop it names (contract/gitLevels/README.md).
  */
 import type { LinkRequest, NodeLink } from "../../../shared/node/index.ts";
 
 const NEVER = /^\/*node\/+api\/+(?:acp\/+agents|accounts|state|rivendell\/+devices)(?![\w-])/i;
-/** Under git, files and github, what a POST may be: asking the remote after a person's yes, a drafted message, and a worktree (shared/projects). */
-const WRITES = /^\/*node\/+api\/+(?:git|files|github)(?![\w-])/i, MAY = /^\/node\/api\/git\/(?:fetch|commit-message|worktree(?:\/remove)?)$/, SAFE = /^\/node\/api\/(?:git\/checked|files\/save)$/;
+/** Under git, files and github, and of a Git level, what a POST may be: asking the remote after a person's yes, a drafted message, and a worktree (shared/projects). */
+const WRITES = /^\/*node\/+api\/+(?:git|git-level|files|github)(?![\w-])/i, MAY = /^\/node\/api\/git\/(?:fetch|commit-message|worktree(?:\/remove)?)$/, SAFE = /^\/node\/api\/(?:git\/checked|files\/save)$/;
 /** The path as a server may read it: escapes and dot parts undone. One that can't be read counts as refused. */
 function refused(path: string, method: string, unreleased: boolean): boolean {
   let bare: string;

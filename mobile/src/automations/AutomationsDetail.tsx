@@ -27,6 +27,8 @@ export interface AutomationsDetailProps {
   onOpenChat?: (chatId: string) => void;
   /** Opens the sidebar's bell on this desktop. Notices are read and marked only there. */
   onBell?: () => void;
+  /** To the quiet hours, which only that desktop's settings change. */
+  onQuiet?: () => void;
 }
 
 export function AutomationsDetail(p: AutomationsDetailProps) {
@@ -37,7 +39,7 @@ export function AutomationsDetail(p: AutomationsDetailProps) {
 const LANES: readonly (readonly [Lane, string])[] = [["needs", "Needs you"], ["on", "On"], ["off", "Paused"]];
 const EVERY_MS = 30_000;
 
-function Panel({ client, desk, machine, project, worktree, onOpenChat, onBell }: AutomationsDetailProps) {
+function Panel({ client, desk, machine, project, worktree, onOpenChat, onBell, onQuiet }: AutomationsDetailProps) {
   const inset = useSafeAreaInsets(), desktop = machine.name;
   const [tab, setTab] = useState<"list" | "waits" | "sends">("list"), [all, setAll] = useState(false), [steps, setSteps] = useState<Step[]>([]);
   const mine = client.nodeId === machine.id;
@@ -60,7 +62,7 @@ function Panel({ client, desk, machine, project, worktree, onOpenChat, onBell }:
         <View style={{ paddingTop: 12 }}><Segments label="What to show" on={tab} of={[["list", "Automations"], ["waits", "Waiting"], ["sends", "What it sends"]]} onPick={setTab} /></View>
         {strips.length > 0 && <Group>{strips}</Group>}
         {tab === "waits" ? <Waiting client={client} desktop={desktop} seen={ended} onAsk={(ask) => setSteps([{ at: "review", ask }])} onOpenChat={onOpenChat && open} />
-          : tab === "sends" ? <Sends client={client} desktop={desktop} onBell={onBell} />
+          : tab === "sends" ? <Sends client={client} desktop={desktop} onBell={onBell} onQuiet={onQuiet} />
             : !got.value ? (got.problem ? <Trouble problem={got.problem} desktop={desktop} onRetry={reload} /> : <Note>{`Asking ${desktop}…`}</Note>)
               : <List board={got.value} desk={desk} machine={machine} project={project} worktree={worktree ?? null} all={all} onAll={setAll} problem={got.problem && <Trouble problem={got.problem} desktop={desktop} onRetry={reload} />} onOpen={(id) => setSteps([{ at: "one", id }])} onNew={() => setSteps([{ at: "form", id: "new" }])} />}
       </ScrollView>

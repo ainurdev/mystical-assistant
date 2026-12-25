@@ -25,7 +25,7 @@ export interface NoticesSheetProps {
   onOpenChat: (chat: OpenChat) => void;
   /** To the Attention tab. */
   onAttention?: () => void;
-  /** To the page that says what that desktop sends where. */
+  /** To that desktop's quiet hours, in its settings. */
   onSettings?: (machine: string) => void;
 }
 
@@ -140,7 +140,7 @@ function Desk({ book, at, pick, barred, onOpenChat, onAttention, onSettings }: N
       {(onAttention || onSettings) && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {onAttention && <Button label="Go to Attention" onPress={onAttention} />}
-          {onSettings && !closed && <Button label="What it sends" onPress={() => onSettings(id)} />}
+          {onSettings && !closed && <Button label="Quiet hours" onPress={() => onSettings(id)} />}
         </View>
       )}
     </Page>

@@ -26,6 +26,7 @@ import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferen
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addNotices } from "../../../contract/notices/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
+import { demoGitLevels } from "../../../contract/gitLevels/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
 import { addComputers } from "../../../contract/computerStatus/mock.ts";
 import { addLoads, NO_PSUTIL, SAMPLE } from "../../../contract/desktopLoad/mock.ts";
@@ -34,6 +35,8 @@ import { addTerminals } from "../../../contract/terminals/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+import { addReleaseNotes } from "../../../contract/releaseNotes/mock.ts";
+import { addSettings } from "../../../contract/settings/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
 import { picker } from "../data/picker";
@@ -84,7 +87,10 @@ const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true
 /** Studio's and Laptop's have one id. The folders are those of the projects' mock, so its switches count here too. */
 const autos = addAutomations(world, Object.fromEntries(Object.entries(demoAutomations()).map(([id, d]) => [id, { ...d, cwds: {}, trees: {} }])));
 const studioAutos = autos.get(IDS.studio)!;
-/** Last: the automations' mock answers this route too. Its teammate's chat and hosted run are the ones Studio lists already. */
+addReleaseNotes(world);
+/** After the automations, whose quiet hours it goes on from. A Butler made by another part is one here too, and Git's own mock answers every read of a level by itself. */
+demoGitLevels(world, addSettings(world));
+/** Last: the automations' and the settings' mocks answer this route too. Its teammate's chat and hosted run are the ones Studio lists already. */
 const bell = addNotices(world, undefined, { team: TEAM_CHAT, hosted: RUNS.done }).get(IDS.studio)!;
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
@@ -165,6 +171,7 @@ function Tools() {
           onPress={act(() => { if (level) studio.removeDevice(); else world.pairNow(IDS.studio, DEMO_PAIRING.studio.grant); })} />
         <PickRow kind="switch" label="Laptop lets this phone do everything" on={world.desktop(IDS.laptop).device?.level === "admin"} onPress={act(() => world.desktop(IDS.laptop).setLevel(world.desktop(IDS.laptop).device?.level === "admin" ? "work" : "admin"))} />
         <PickRow kind="switch" label="Attic server can't say a chat's mode" on={attic.lacks.has("session")} onPress={flip(attic.lacks, "session")} />
+        <PickRow kind="switch" label="Studio is too old for release notes" on={studio.lacks.has("changelog")} onPress={flip(studio.lacks, "changelog")} />
         {lose("Lose the reply to the next new chat", /api\/sessions$/)}
         {lose("Lose the reply to the next message", /api\/run$/)}
         {lose("Lose the reply to the next answer", /\/respond$/)}
@@ -174,6 +181,7 @@ function Tools() {
         {lose("Lose the reply to the next change on a Butler's board", /api\/butler\//)}
         <PickRow kind="switch" label="Studio has its Experimental features on" on={studio.experimental} onPress={act(() => { studio.experimental = !studio.experimental; })} />
         <PickRow kind="switch" label="In 15 seconds, answer the Butler's first request at Studio" on={false} onPress={() => { setTimeout(() => studio.answerThere(butler.task(1).session!, "deny"), 15_000); }} />
+        {lose("Lose the reply to the next change of a desktop's setting", /api\/(notices|aifeatures|savers)$/)}
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />

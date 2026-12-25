@@ -16,7 +16,8 @@ test("nothing that answers with keys or sign-in links is ever asked", async () =
   }
   assert.deepEqual(asked, []);
   for (const path of ["/node/info", "/node/api/sessions/1?cursor=0", "/node/api/queue?s=accounts", "/node/api/stateful"]) await q.request({ nodeId: "a", method: "GET", path });
-  assert.equal(asked.length, 4);
+  await q.request({ nodeId: "a", method: "GET", path: "/node/api/git-level?project=%2Fshop" });
+  assert.equal(asked.length, 5, "a Git level may be read");
   assert.equal(quietLink({ request: link.request }).bytes, undefined, "a link without files stays one");
 });
 
@@ -24,8 +25,8 @@ test("no write to a checkout leaves, but a worktree, a drafted message and askin
   const asked: string[] = [], link: NodeLink = { request: async (r) => { asked.push(r.path); return { status: 200, body: {} }; } };
   const go = (q: NodeLink, sub: string) => q.request({ nodeId: "a", method: "POST", path: `/node/api/${sub}`, body: {} });
   for (const q of [quietLink(link), quietLink(link, true)]) {
-    for (const sub of ["git/commit", "git/push", "git/stage", "git/discard", "git/pull", "git/undo", "git/checkout", "git/made-up", "files/write", "files/delete", "github/pr", "git/fetch/../push", "git%2Fpush", "git//push", "GIT/push", "x/../git/push", "git/fetch/", "git"]) await assert.rejects(go(q, sub), { code: "not_sent" }, sub);
-    for (const sub of ["git/fetch", "git/commit-message", "git/worktree", "git/worktree/remove", "git-level", "run"]) await go(q, sub);
+    for (const sub of ["git/commit", "git/push", "git/stage", "git/discard", "git/pull", "git/undo", "git/checkout", "git/made-up", "files/write", "files/delete", "github/pr", "git/fetch/../push", "git%2Fpush", "git//push", "GIT/push", "x/../git/push", "git/fetch/", "git", "git-level", "git-level/", "GIT-LEVEL", "git%2Dlevel", "x/../git-level"]) await assert.rejects(go(q, sub), { code: "not_sent" }, sub);
+    for (const sub of ["git/fetch", "git/commit-message", "git/worktree", "git/worktree/remove", "run"]) await go(q, sub);
   }
   for (const sub of ["git/checked", "files/save"]) { await assert.rejects(go(quietLink(link), sub), { code: "not_sent" }); await go(quietLink(link, true), sub); }
   const made = readFileSync(new URL("../parts.ts", import.meta.url), "utf8");
