@@ -1,0 +1,23 @@
+/** What a problem means to the person holding the phone, in one or two plain sentences. */
+import type { Problem } from "../node/index.ts";
+
+export function sayProblem(p: Problem, desktop: string): string {
+  switch (p.kind) {
+    case "unreachable": return `Can't reach ${desktop}.`;
+    case "uncertain": return "No answer came back, so it isn't known whether it was done.";
+    case "wrong_machine": return `Another machine answered at ${desktop}'s address, so nothing was sent to it. Check the address.`;
+    case "address": return `${desktop}'s address needs checking before this phone tries it again.`;
+    case "not_paired": return `This phone is no longer paired with ${desktop}.`;
+    case "not_found": return `${desktop} doesn't have it, or this phone may not see it.`;
+    case "access": return `This phone's access on ${desktop} doesn't include that. It can be changed there, under Settings, Nodes.`;
+    case "conflict": return "Something changed there first.";
+    case "refused":
+      switch (p.why) {
+        case "unpaired": return `${desktop} removed this phone. Pair it again to go on.`;
+        case "network": return `${desktop} no longer lets this phone in over this network.`;
+        case "clock": return `The clocks of ${desktop} and this phone are more than two minutes apart. Set the right time, then try again.`;
+        default: return `${desktop} didn't accept this phone's signature.`;
+      }
+    default: return p.message.endsWith(".") ? p.message : `${p.message}.`;
+  }
+}

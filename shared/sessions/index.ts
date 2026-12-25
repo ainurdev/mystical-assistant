@@ -1,0 +1,208 @@
+/**
+ * Every open chat, on every paired desktop: what the app keeps one of.
+ *
+ *   const sessions = createSessions({ app, storage });
+ *   sessions.session(nodeId, chatId)      one chat; a screen subscribes to it
+ *   sessions.chats(nodeId)                what to list for a desktop
+ *   sessions.start({nodeId, project, text})
+ *   sessions.suspend() / resume()         from the app's own state
+ *   sessions.forget(nodeId)               with every unpairing, and before a new pairing is used
+ *
+ * An id means nothing without its desktop, so everything here takes both. Nothing in this
+ * folder imports a mock, React or a platform API.
+ */
+import { madeHere, readOnly, removedThere, type Chat, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
+import { createSession, type ChatSession, type Clock, type LinkState } from "./session.ts";
+import { openShelf, pruneShelves, type KeyValue, type Shelf } from "./shelf.ts";
+import { sayProblem } from "./words.ts";
+
+export * from "./session.ts";
+export type { Draft, KeyValue, OwnChat, Unsure } from "./shelf.ts";
+export type { NoteTone, Row, Step } from "./fold.ts";
+export { blocksOf, spansOf, type Block, type Span } from "./markdown.ts";
+export { asking, type Asking } from "./card.ts";
+export { sayMode, type ModeWords } from "./mode.ts";
+export { sayProblem } from "./words.ts";
+
+export interface ListedChat {
+  nodeId: string;
+  id: string;
+  title: string;
+  project: string;
+  branch?: string;
+  /** Epoch seconds: when it was last asked something. */
+  at: number;
+  /** The desktop's own workspace for it, when it says. */
+  workspace?: string;
+  /** ask: waits on you. Left out when this phone may not see what runs there: not known, never "idle". */
+  lane?: "ask" | "work" | "idle";
+  madeHere: boolean;
+  /** Why this phone can't write in it, or null. */
+  readOnly: "level" | "other_machine" | null;
+}
+export interface ChatList {
+  rights: Rights;
+  chats: ListedChat[];
+  /** all: the desktop's own list. own: only the chats this phone remembers making in this pairing; its access gives no list. */
+  lists: "all" | "own";
+  /** The desktop is still building its list. Ask again soon. */
+  stale: boolean;
+}
+export interface StartInput {
+  nodeId: string; project: string; text: string;
+  /** The permission mode the person had before them when they tapped Start. Leave it out when none was shown, or it wasn't known. */
+  shownMode?: string;
+}
+/**
+ * `sent` false: the chat exists and holds the text as a draft. Either the send failed, and its
+ * notice says how, or `mode` isn't the one that was shown: then nothing was tried, and the
+ * chat shows its mode for the person to send it there.
+ */
+export type Started = { ok: true; chatId: string; sent: boolean; mode: string | null } | { ok: false; message: string };
+
+export interface SessionsOptions {
+  app: Mystical;
+  storage: KeyValue;
+  clock?: Clock;
+  newKey?(): string;
+  /** A chat's reads and writes tell how its desktop is doing. `removed`: that desktop itself said it unpaired this phone. */
+  onLink?(nodeId: string, state: LinkState | "removed", problem: Problem | null): void;
+  everyMs?: number;
+}
+export interface Sessions {
+  /** The same object for the same chat while it is open. Opens it. */
+  session(nodeId: string, chatId: string): Promise<ChatSession>;
+  /** Closes it once no screen shows it. Its draft stays. */
+  release(session: ChatSession): void;
+  chats(nodeId: string): Promise<Result<ChatList>>;
+  start(input: StartInput): Promise<Started>;
+  suspend(): Promise<void>;
+  resume(): void;
+  /** "Try again" on one desktop. */
+  retry(nodeId: string): void;
+  /** Erases all this phone kept of a desktop, and closes its chats. Doesn't unpair: that is app.forget. */
+  forget(nodeId: string): Promise<void>;
+}
+
+const timer = globalThis as unknown as { setTimeout(f: () => void, ms: number): unknown };
+const realClock: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((done) => { timer.setTimeout(done, ms); }) };
+/** Has to be new, not secret: it only tells one draft from another. */
+const randomKey = (): string => Date.now().toString(36) + Array.from({ length: 3 }, () => Math.floor(Math.random() * 2 ** 32).toString(36)).join("");
+
+export function createSessions(o: SessionsOptions): Sessions {
+  const { app, storage } = o, clock = o.clock ?? realClock, newKey = o.newKey ?? randomKey;
+  const open = new Map<string, { session: ChatSession; users: number }>();
+  const shelves = new Map<string, Promise<Shelf>>();
+  const at = (nodeId: string, chatId: string) => `${nodeId}/${chatId}`;
+  let away = false, first: Promise<string> | null = null;
+
+  /** This phone's id, once what is stored for others has been cleared away. */
+  const self = (): Promise<string> => (first ??= (async () => {
+    const [{ deviceId }, machines] = [await app.device(), await app.machines()];
+    await pruneShelves(storage, deviceId, machines.map((m) => m.id));
+    return deviceId;
+  })().catch((e: unknown) => { first = null; throw e; }));
+  const shelfOf = (nodeId: string): Promise<Shelf> => {
+    let s = shelves.get(nodeId);
+    if (!s) shelves.set(nodeId, s = self().then((id) => openShelf(storage, id, nodeId)).catch((e: unknown) => { shelves.delete(nodeId); throw e; }));
+    return s;
+  };
+
+  async function make(nodeId: string, chatId: string): Promise<ChatSession> {
+    const deviceId = await self(), shelf = await shelfOf(nodeId), key = at(nodeId, chatId);
+    const had = open.get(key);
+    if (had) { had.users++; return had.session; }
+    const session = createSession({
+      client: app.desktop(nodeId), deviceId, chatId, shelf, clock, newKey, everyMs: o.everyMs,
+      onLink: (state, problem) => o.onLink?.(nodeId, problem && removedThere(problem) ? "removed" : state, problem),
+    });
+    open.set(key, { session, users: 1 });
+    if (away) await session.suspend(); else void session.open();
+    return session;
+  }
+
+  const listed = (nodeId: string, deviceId: string, rights: Rights, c: Chat & { workspace?: unknown }, lane: ListedChat["lane"]): ListedChat => ({
+    nodeId, id: c.id, title: c.title ?? "New chat", project: c.project, ...(c.branch ? { branch: c.branch } : {}),
+    ...(typeof c.workspace === "string" ? { workspace: c.workspace } : {}), ...(lane ? { lane } : {}),
+    at: c.asked ?? c.updated, madeHere: madeHere(c, deviceId), readOnly: readOnly(c, deviceId, rights),
+  });
+
+  /** What an open chat itself shows, where the desktop's list doesn't say. */
+  const laneOpen = (nodeId: string, chatId: string): ListedChat["lane"] => {
+    const s = open.get(at(nodeId, chatId))?.session.getSnapshot();
+    if (!s || s.link !== "online" || s.turn.state === "unclear") return undefined;
+    return s.cards.length ? "ask" : s.turn.state === "live" ? "work" : "idle";
+  };
+  const drop = (key: string) => { const x = open.get(key); open.delete(key); void x?.session.close(); };
+
+  return {
+    session: make,
+    release(session) {
+      const key = at(session.nodeId, session.chatId), had = open.get(key);
+      if (had?.session === session && --had.users <= 0) drop(key);
+    },
+    async chats(nodeId) {
+      const deviceId = await self(), shelf = await shelfOf(nodeId), client = app.desktop(nodeId);
+      const who = await client.connect();
+      if (!who.ok) return who;
+      const { rights } = who.value;
+      if (!rights.readChats) {
+        return { ok: true, value: { rights, lists: "own", stale: false, chats: shelf.ownChats().map((c) =>
+          listed(nodeId, deviceId, rights, { ...c, origin: `node:${deviceId}`, archived: 0 }, laneOpen(nodeId, c.id))) } };
+      }
+      const [got, running] = await Promise.all([client.chats(), rights.seeRunning ? client.running() : null]);
+      if (!got.ok) return got;
+      const states = running?.ok ? running.value.status : null; // the list is worth showing without its badges
+      const lane = (id: string): ListedChat["lane"] => { if (!states) return laneOpen(nodeId, id); const s = states[id]?.state; return s === "awaiting" ? "ask" : s === "working" ? "work" : "idle"; };
+      return { ok: true, value: { rights, lists: "all", stale: !!got.value.stale,
+        chats: got.value.sessions.filter((c) => !c.archived).map((c) => listed(nodeId, deviceId, rights, c, lane(c.id))) } };
+    },
+    async start({ nodeId, project, text, shownMode }) {
+      if (!text.trim()) return { ok: false, message: "Write what it should do first." };
+      const client = app.desktop(nodeId), shelf = await shelfOf(nodeId);
+      const name = (await app.machines()).find((m) => m.id === nodeId)?.name ?? "The desktop";
+      const made = await client.createChat({ project });
+      if (!made.ok) {
+        return { ok: false, message: made.problem.kind === "uncertain"
+          ? `No answer came back. ${name} may have made an empty chat, but your message wasn't sent.` : `Not started. ${sayProblem(made.problem, name)}` };
+      }
+      const chat = made.value;
+      shelf.putOwn({ id: chat.id, project: chat.project, title: chat.title, turn: null, prompt: "", updated: clock.now() / 1000, mode: chat.permission_mode ?? null });
+      for (const [key, x] of [...open]) if (!x.users) drop(key); // started, and never looked at
+      const session = await make(nodeId, chat.id);
+      session.setDraft(text);
+      await settled(session);
+      // The desktop picks a new chat's mode, often one that asks nothing. Only a mode that was seen may run a prompt.
+      const mode = session.getSnapshot().mode.id ?? chat.permission_mode ?? null;
+      const sent = mode !== null && mode === shownMode && await session.send();
+      const held = open.get(at(nodeId, chat.id));
+      if (held) held.users--; // stays open for the screen that shows it next, with its notice
+      return { ok: true, chatId: chat.id, sent, mode };
+    },
+    async suspend() {
+      away = true;
+      await Promise.all([...open.values()].map((x) => x.session.suspend()));
+    },
+    resume() {
+      if (!away) return;
+      away = false;
+      for (const x of open.values()) void x.session.open();
+    },
+    retry(nodeId) {
+      for (const x of open.values()) if (x.session.nodeId === nodeId) void x.session.open();
+    },
+    async forget(nodeId) {
+      for (const [key, x] of open) if (x.session.nodeId === nodeId) { open.delete(key); await x.session.close(); }
+      const s = shelves.get(nodeId) ?? shelfOf(nodeId);
+      shelves.delete(nodeId);
+      await (await s).erase();
+    },
+  };
+}
+
+/** Resolves when the first read is over, well or not. */
+function settled(s: ChatSession): Promise<void> {
+  const over = () => !["opening", "retrying"].includes(s.getSnapshot().link);
+  if (over()) return Promise.resolve();
+  return new Promise((done) => { const off = s.subscribe(() => { if (over()) { off(); done(); } }); });
+}

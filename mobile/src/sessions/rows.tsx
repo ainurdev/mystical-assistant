@@ -1,0 +1,100 @@
+/* The transcript's rows. Each is drawn again only when its own row object changed (fold.ts keepSame). */
+import { memo, useState } from "react";
+import { View } from "react-native";
+import { fade, mix } from "../../../shared/themes";
+import type { Row, Step } from "../../../shared/sessions/index.ts";
+import { Icon, Tap, Txt, useLook } from "../sidebar";
+import { Glyph, TAP } from "./glyph";
+import { Markdown } from "./Markdown";
+
+/** "14:02" today, else with its day. */
+export function clockOf(at: number): string {
+  const d = new Date(at * 1000), two = (n: number) => String(n).padStart(2, "0"), time = `${two(d.getHours())}:${two(d.getMinutes())}`;
+  return d.toDateString() === new Date().toDateString() ? time : `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${time}`;
+}
+const spell = (ms: number): string => (ms < 1000 ? "" : ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
+const MOST = 6000;
+/** The end of a long output: that is where a command says how it went. */
+const tail = (s: string): string => (s.length > MOST ? `The first ${s.length - MOST} characters aren't shown.\n…${s.slice(-MOST)}` : s);
+
+function Said({ text, foot, wash }: { text: string; foot: string; wash: number }) {
+  const { c, theme } = useLook();
+  return (
+    <View style={{ marginTop: 16, paddingHorizontal: 14, paddingVertical: 11, gap: 5, borderWidth: 1, borderColor: c.line, borderRadius: theme.radius.l, backgroundColor: mix(c.acc, wash, c.panel) }}>
+      <Txt selectable lead={1.45} color={c.txb}>{text}</Txt>
+      <Txt mono size={12} color={c.txd}>{foot}</Txt>
+    </View>
+  );
+}
+
+const WORD: Record<Step["state"], string> = { running: "running", done: "", failed: "failed", unknown: "end not seen" };
+
+function StepRow({ step }: { step: Step }) {
+  const { c, theme } = useLook();
+  const [open, setOpen] = useState(false);
+  const more = [step.detail !== step.text && step.detail, step.patch?.join("\n"), step.output && tail(step.output)].filter(Boolean).join("\n\n");
+  const text = step.text.length > 300 ? `${step.text.slice(0, 300)}…` : step.text;
+  const full = more || (text !== step.text ? step.text : "");
+  const side = [WORD[step.state], step.stat, step.ms ? spell(step.ms) : ""].filter(Boolean).join(", ");
+  const line = (
+    <Txt mono size={12.5} lead={1.4} color={step.state === "failed" ? c.err : c.tool} style={{ flex: 1 }}>
+      {step.name}{text ? `  ${text}` : ""}{side ? <Txt mono size={12.5} color={step.state === "failed" ? c.err : c.txd}>{`  ${side}`}</Txt> : null}
+    </Txt>
+  );
+  return (
+    <View>
+      {full ? (
+        <Tap label={[step.name, text, side].filter(Boolean).join(", ")} state={{ expanded: open }} onPress={() => setOpen(!open)}
+          style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: TAP, paddingHorizontal: 12 }}>
+          {line}<Icon name={open ? "chevron-down" : "chevron-right"} size={16} color={c.txd} />
+        </Tap>
+      ) : <View accessible style={{ paddingHorizontal: 12, paddingVertical: 5 }}>{line}</View>}
+      {open && !!full && (
+        <View style={{ marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 10, paddingVertical: 8, borderRadius: theme.radius.s, backgroundColor: c.panel3 }}>
+          <Txt selectable mono size={12} lead={1.5}>
+            {full.split("\n").map((l, i) => <Txt key={i} mono size={12} lead={1.5} color={step.patch && l.startsWith("+") ? c.ok : step.patch && l.startsWith("-") ? c.err : c.txm}>{`${i ? "\n" : ""}${l}`}</Txt>)}
+          </Txt>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function Work({ row, open, onOpen }: { row: Extract<Row, { k: "work" }>; open: boolean; onOpen: (key: string) => void }) {
+  const { c, theme } = useLook();
+  const n = row.steps.length, bad = row.steps.filter((s) => s.state === "failed").length, ms = row.steps.reduce((a, s) => a + (s.ms ?? 0), 0);
+  const last = row.running ? row.steps.at(-1) : undefined;
+  const sum = [`${n} ${n === 1 ? "step" : "steps"}`, spell(ms), bad && `${bad} failed`].filter(Boolean).join(", ");
+  return (
+    <View style={{ marginTop: 12, borderWidth: 1, borderColor: c.line, borderRadius: theme.radius.m, backgroundColor: c.panel2, overflow: "hidden" }}>
+      <Tap label={`Work, ${sum}`} state={{ expanded: open }} onPress={() => onOpen(row.key)} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: TAP, paddingHorizontal: 12, paddingVertical: 6 }}>
+        <Glyph name="wrench" size={17} color={c.txm} />
+        <View style={{ flex: 1 }}>
+          <Txt size={14} color={c.txm}><Txt size={14} w="600" color={c.txh}>Work</Txt>{`  ${sum}`}</Txt>
+          {last && !open && <Txt mono size={12.5} color={c.tool} lines={1}>{`${last.name}  ${last.text}`}</Txt>}
+        </View>
+        <Icon name={open ? "chevron-down" : "chevron-right"} size={18} />
+      </Tap>
+      {open && <View style={{ paddingBottom: 7 }}>{row.steps.map((s) => <StepRow key={s.key} step={s} />)}</View>}
+    </View>
+  );
+}
+
+export const RowView = memo(function RowView({ row, open, onOpen }: { row: Row; open: boolean; onOpen: (key: string) => void }) {
+  const { c } = useLook();
+  switch (row.k) {
+    case "prompt": return <Said text={row.text} foot={`${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
+    case "added": return <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
+    case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /></View>;
+    case "work": return <Work row={row} open={open} onOpen={onOpen} />;
+    case "note": {
+      const color = { plain: c.txm, ok: c.ok, bad: c.err, ask: c.ask }[row.tone];
+      return (
+        <View accessible style={{ flexDirection: "row", gap: 9, marginTop: 13 }}>
+          <View style={{ width: 7, height: 7, borderRadius: 4, marginTop: 6, backgroundColor: row.tone === "plain" ? fade(c.txl, 0.8) : color }} />
+          <Txt selectable size={13.5} lead={1.4} color={row.tone === "bad" ? c.err : c.txm} style={{ flex: 1 }}>{row.text}</Txt>
+        </View>
+      );
+    }
+  }
+});
