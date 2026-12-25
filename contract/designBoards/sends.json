@@ -1,0 +1,9 @@
+[
+{"name": "a phone's prompt", "status": 200, "answer": ["job_id", "session_id"]},
+{"name": "the same while it runs", "status": 409, "answer": {"error": "busy"}},
+{"name": "a phone's words into the turn", "status": 200, "answer": []},
+{"name": "the dashboard's words into the turn", "status": 200, "answer": []},
+{"name": "words into a turn it has let go of", "status": 404, "answer": {"error": "not found"}},
+{"name": "the same prompt at the dashboard", "status": 200, "answer": ["job_id", "session_id"]},
+{"name": "how the chat reads", "the chat's own mode": "bypassPermissions", "status": 200, "turns": [{"prompt": "Same words\n(Feedback reference ref-0001)", "sent_by": null, "permission_mode": "acceptEdits"}, {"prompt": "Same words\n(Feedback reference ref-0001)", "sent_by": "dashboard", "permission_mode": "bypassPermissions"}], "steers": [{"text": "Same words", "sent_by": "(not there)"}, {"text": "Same words", "sent_by": "dashboard"}]}
+]

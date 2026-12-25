@@ -1,0 +1,217 @@
+--- a/mobile/src/sidebar/nav.ts
++++ b/mobile/src/sidebar/nav.ts
+@@ -7,7 +7,7 @@
+   | { k: "workspaces" } | { k: "options" } | { k: "settings" } | { k: "notifications" } | { k: "pairing" }
+   | { k: "machine"; id: string }
+   /** A new chat, in this project when you came from its row. */
+-  | { k: "new"; machine?: string; project?: string };
++  | { k: "new"; machine?: string; project?: string; /** For an empty message only: what is written there stays. */ words?: string };
+ 
+ export interface NavState { chat: OpenChat | null; detail: string | null; sheets: Sheet[] }
+ 
+--- a/mobile/src/sidebar/NewChat.tsx
++++ b/mobile/src/sidebar/NewChat.tsx
+@@ -47,13 +47,15 @@
+   return machine === p.machine && project === p.project ? p : { ...p, machine, project };
+ }
+ 
++/** Where the sheet was opened from. `words` fill a message that is empty, once, and are sent by the person as any others. */
++interface Seed { machine?: string; project?: string; words?: string }
+ /** What outlives the screen. `sending`: a start had left when the screen went, so how it ended was never shown. */
+-export interface KeptStart { text?: string; picked?: Picked; seed?: { machine?: string; project?: string } | null; sending?: boolean }
++export interface KeptStart { text?: string; picked?: Picked; seed?: Seed | null; sending?: boolean }
+ 
+ /** `seed` is where the sheet was opened from. A new seed is a new pick; the words stay, and so
+  *  does a failed start's line, which may have come while the sheet was closed. */
+ export function useNewChat({ data, prefs, seed, onStart, onStarted, placeOf, kept = NOTHING }: {
+-  data: SidebarData; prefs: SidebarPrefs; seed: { machine?: string; project?: string } | null;
++  data: SidebarData; prefs: SidebarPrefs; seed: Seed | null;
+   onStart: (r: StartRequest) => Promise<ChatRef>;
+   onStarted: (chat: ChatRef, r: StartRequest) => void;
+   placeOf?: (machine: string, project: string) => { name: string; main: boolean } | null;
+@@ -70,7 +72,7 @@
+   // Worked out afresh each time, a desktop dropping out or a chat finishing would move the work
+   // to another computer or repo between reading the button and pressing it.
+   let next = picked;
+-  if (seed && seed !== from) { setFrom(seed); next = { machine: seed.machine, project: seed.project }; }
++  if (seed && seed !== from) { setFrom(seed); next = { machine: seed.machine, project: seed.project }; if (seed.words && !text.trim() && !busy) { setText(seed.words); setError(""); } }
+   if (seed) next = settle(next, data, scope);
+   if (next !== picked) setPicked(next);
+   const machine = data.machines.find((m) => m.id === picked.machine) ?? null;
+--- a/mobile/src/projects/ProjectDetail.tsx
++++ b/mobile/src/projects/ProjectDetail.tsx
+@@ -4,7 +4,7 @@
+    A desktop can only remove a worktree by force so far, so nothing is removed from here: the
+    review still says what holds it, and then where to do it. The yes is for a client with a
+    SafeRemove (shared/projects/client.ts), which only the mock has. */
+-import { useEffect, useState } from "react";
++import { useEffect, useState, type ReactNode } from "react";
+ import { ScrollView, View } from "react-native";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { projectRights, sayProjectProblem, type Checkout, type ProjectProblem, type Pins, type ProjectsClient, type RemovalReview, type Target } from "../../../shared/projects/index.ts";
+@@ -24,6 +24,8 @@
+   chat?: string; pins?: Pins;
+   /** Opens New chat with this checkout picked (`places.pick`). */
+   onNewChat: (checkout: Checkout) => void;
++  /** More about the project, above its worktrees. */
++  extra?: ReactNode;
+ }
+ 
+ export function ProjectDetail(p: ProjectDetailProps) {
+@@ -48,7 +50,7 @@
+   );
+ }
+ 
+-function Detail({ client, level, machine, project, workspace, folder, chat, pins, onNewChat }: ProjectDetailProps) {
++function Detail({ client, level, machine, project, workspace, folder, chat, pins, onNewChat, extra }: ProjectDetailProps) {
+   const { c, theme } = useLook(), inset = useSafeAreaInsets(), desktop = machine.name;
+   const can = projectRights(level).worktrees && client.nodeId === machine.id;
+   const about = useRead(project.id, () => client.projects()), trees = useRead(can ? project.id : null, () => client.checkouts(project.id));
+@@ -91,6 +93,7 @@
+       )}
+ 
+       {chat && pins && <Held key={chat} pins={pins} machine={machine.id} chat={chat} />}
++      {extra}
+ 
+       <Label>Worktrees</Label>
+       {!can && <Note>{`This phone's access on ${desktop} is "${level}". Seeing and making worktrees needs "work". You can change that on ${desktop}.`}</Note>}
+--- a/mobile/src/shell/Chat.tsx
++++ b/mobile/src/shell/Chat.tsx
+@@ -1,6 +1,6 @@
+ /* What the app adds round an open chat: a message a search led to, where the chat works, and the
+    Project tab. Each reads the open chat itself, so it can't speak for another one. */
+-import { useEffect, useMemo, useState, type ComponentProps } from "react";
++import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+ import { butlerOf, isButlerRow } from "../../../shared/butler/index.ts";
+ import { ButlerStrip, useButlerTabs } from "../butler";
+ import { MessageSheet, targetOf, useStore, type PhoneControls } from "../controls";
+@@ -60,9 +60,9 @@
+   );
+ }
+ 
+-export function ProjectTab({ at, client, level, pins, workspace, onNewChat }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void }) {
++export function ProjectTab({ at, client, level, pins, workspace, onNewChat, extra }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void; extra?: ReactNode }) {
+   const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat as PlacedChat | null : null;
+   if (open.session && open.now.received) return <Txt color={c.txm} style={{ padding: 16 }}>This chat is a teammate's. It belongs to none of your projects.</Txt>;
+   if (!at.machine || !at.project || !level) return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said which project this is.`}</Txt>;
+-  return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} />;
++  return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} extra={extra} />;
+ }
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -5,14 +5,16 @@
+ import { AppState, useColorScheme, View } from "react-native";
+ import { SafeAreaProvider } from "react-native-safe-area-context";
+ import { createButlers } from "../../../shared/butler/index.ts";
++import { createNextSteps, type NextSteps } from "../../../shared/nextSteps/index.ts";
+ import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
+ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+-import { pinWorktrees } from "../../../shared/projects/index.ts";
++import { pinWorktrees, type Checkout } from "../../../shared/projects/index.ts";
+ import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+ import { ButlerPanel, BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
+ import { createDesktops } from "../data/desktops";
+ import { keepIn } from "../data/keep";
+ import { quietLink, ruleless } from "../data/quiet";
++import { blocked, NextStepsPage, NextStepsRow } from "../nextSteps";
+ import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
+ import type { Parts } from "../parts";
+ import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
+@@ -53,8 +55,11 @@
+   } }), { sessions, places } = desktops;
+   // Over the same guarded link and clients as the chats: what holds a chat's prompts holds what its Butler starts.
+   const butlers = createButlers({ app, link, starting: controls.starting, madeHere: (nodeId, chatId) => desktops.own({ machine: nodeId, id: chatId }) });
++  /** The same one for as long as a desktop stays paired. */
++  const steps = new Map<string, NextSteps<Checkout>>();
++  const stepsOn = (id: string) => { let s = steps.get(id); if (!s) steps.set(id, s = createNextSteps(link, desktops.projects(id))); return s; };
+   const fresh = (id: string | null) => {
+-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); void pins.forget(x); }
++    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); steps.delete(x); void pins.forget(x); }
+     void desktops.clear(id).then(desktops.refresh);
+   };
+   // Android builds the screen anew when the text size changes, and this outlives it.
+@@ -89,6 +94,7 @@
+     // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
+     const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
+     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
++    const [next, setNext] = useState<{ nodeId: string; id: string; name: string; on: boolean } | null>(null);
+     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
+     const extras = useMemo<ChatExtras>(() => {
+       const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
+@@ -144,6 +150,16 @@
+               {agent && paired(agent.nodeId) && <AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => setAgent({ ...agent, on: false })}
+                 onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />}
+               {profiles && paired(profiles.nodeId) && <ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />}
++              {next && paired(next.nodeId) && <NextStepsPage client={stepsOn(next.nodeId)} project={next} desktop={nameAt(next.nodeId)} level={desktops.level(next.nodeId)} online={data.machines.some((m) => m.id === next.nodeId && m.state === "online")}
++                listed={data.projects.some((p) => p.machine === next.nodeId && p.id === next.id)} open={next.on} onClose={() => setNext({ ...next, on: false })}
++                onWrite={(r) => {
++                  const { nodeId: machine, project } = r.board, no = blocked(r, desktops.data(), desktops.level(machine), start);
++                  if (no) return no;
++                  places.pick(r.checkout);
++                  setNext({ ...next, on: false });
++                  nav.closeSheets(); nav.openSheet({ k: "new", machine, project, words: r.words });
++                  return null;
++                }} />}
+             </>}
+             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
+             refreshing={pulled} onRefresh={() => { setPulled(true); void desktops.refresh().finally(() => setPulled(false)); }}
+@@ -160,7 +176,8 @@
+                 ? <ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
+                 : tab === "project"
+                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
+-                    workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
++                    workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }}
++                    extra={at.project && <NextStepsRow desktop={nameAt(at.ref.machine)} onPress={() => setNext({ nodeId: at.ref.machine, id: at.project!.id, name: at.project!.name, on: true })} />} />
+                 : <SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />),
+               runOptions: (m, p) => {
+                 const level = m && desktops.level(m.id);
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -16,6 +16,7 @@
+ import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
+ import { withEvents } from "../../../contract/eventRows/mock.ts";
+ import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
++import { addNextSteps, rawStep } from "../../../contract/nextSteps/mock.ts";
+ import { addProfiles } from "../../../contract/profiles/mock.ts";
+ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+ import type { Level, NodeLink } from "../../../shared/node/index.ts";
+@@ -50,7 +51,7 @@
+ // Each stands in front of the one before it, so projects come first.
+ const places = demoProjects();
+ for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
+-const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio;
++const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, next = addNextSteps(world), steps = next.get(IDS.studio)!;
+ 
+ /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+ let slow = false;
+@@ -132,6 +133,8 @@
+           <PickRow key={to} kind="switch" label={`In 30 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 30_000); }} />
+         ))}
+         <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
++        <PickRow kind="switch" label="Studio has Next up switched on" on={steps.on} onPress={act(() => { steps.on = !steps.on; })} />
++        <PickRow kind="switch" label="Studio looks at Shop for 15 seconds, as if started there" on={false} onPress={() => { steps.looking.add("/shop"); setTimeout(() => steps.finish("/shop", [rawStep("/shop", 0, "Invented newer step", "It came after the look.", "main")], Date.now() / 1000), 15_000); }} />
+         <PickRow kind="switch" label="Explanations of commands never come" on={cards.stuck} onPress={act(() => { cards.stuck = !cards.stuck; })} />
+         <PickRow kind="switch" label="In 15 seconds, the waiting command is another one" on={false} onPress={() => { setTimeout(() => cards.replace(IDS.studio, CARDS.tidy.request_id, CARDS.plain), 15_000); }} />
+         <PickRow kind="switch" label="In 15 seconds, the sample Butler sends a message between turns" on={false} onPress={() => { setTimeout(() => actBetween(studio, BUTLER_CHATS.butler, Date.now() / 1000), 15_000); }} />
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -4,7 +4,7 @@
+   "version": "0.1.0",
+   "main": "index.ts",
+   "scripts": {
+-    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/cardDetails/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../contract/butler/tsconfig.json && tsc -p ../contract/butlerActivity/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
++    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/cardDetails/tsconfig.json && tsc -p ../contract/nextSteps/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../contract/butler/tsconfig.json && tsc -p ../contract/butlerActivity/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
+     "check:production": "node scripts/check-production.mjs",
+     "android:sdk": "scripts/android.sh sdk",
+     "android:emulator": "scripts/android.sh emulator",
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "addCardDetails", "SHOP_TEST_KEY", "look at basket rule", "withEvents", "Records of every kind", "createButlerDemo", "withButlers", "attachButlers", "MockButler", "Harbor release", "the-desktop-itself", "withButlerActivity", "Butler with nothing to tell"];
++const MOCK = ["MockNextSteps", "Invented step of another folder", "createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "addCardDetails", "SHOP_TEST_KEY", "look at basket rule", "withEvents", "Records of every kind", "createButlerDemo", "withButlers", "attachButlers", "MockButler", "Harbor release", "the-desktop-itself", "withButlerActivity", "Butler with nothing to tell"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {

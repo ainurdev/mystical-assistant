@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Modal, ScrollView, View, type HostInstance, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Asked, DesktopStep, Line, Told } from "../../../shared/tools/index.ts";
+import { useHold } from "../chatLinks/holds";
 import { Button, Group, Icon, IconButton, Label, PickRow, Tap, Txt, useLook } from "../sidebar";
 import { focusOn } from "../sidebar/parts";
 
@@ -24,6 +25,7 @@ export function Page({ open, title, on, step, onBack, onClose, children }: {
   open: boolean; title: string; on: string; step: string; onBack?: () => void; onClose: () => void; children: ReactNode;
 }) {
   const { c, still } = useLook(), inset = useSafeAreaInsets(), head = useRef<HostInstance>(null), was = useRef(step), body = useRef<ScrollViewInstance>(null);
+  useHold(open);
   useEffect(() => { if (was.current !== step) { was.current = step; body.current?.scrollTo({ y: 0, animated: false }); focusOn(head); } }, [step]);
   return (
     <Modal visible={open} animationType={still ? "none" : "slide"} onRequestClose={onBack ?? onClose} statusBarTranslucent navigationBarTranslucent supportedOrientations={["portrait", "landscape"]}>

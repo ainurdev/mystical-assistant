@@ -8,6 +8,7 @@ import {
   ago, apart, isBusy, KIND, peopleOf, sayComing, sayFacts, sayOnDesktop, sayOpen, sayRead, sayRelation, sayReview, saySent, saySentMore, sayTag, sentOf,
   type OwnChat, type Person, type Received, type Room, type Sent, type TeamShares,
 } from "../../../shared/teamShares/index.ts";
+import { useHold } from "../chatLinks/holds";
 import { Button, Group, IconButton, Label, Txt, useLook } from "../sidebar";
 import { focusOn, useNow } from "../sidebar/parts";
 import { CopyView } from "./CopyView";
@@ -129,6 +130,7 @@ export function TeamSharesPage({ shares, nodeId, desktop, open, review, onClose 
   useEffect(() => { const sub = AppState.addEventListener("change", (s) => { if (s === "background") shares.pause(); }); return () => sub.remove(); }, [shares]);
   const step = "id" in top ? `${top.k}/${top.id}` : top.k;
   useEffect(() => { if (open) focusOn(head); }, [open, step]);
+  useHold(open);
 
   const list = room?.list?.value ?? null, who = apart(peopleOf(list));
   const row = top.k === "got" || top.k === "copy" ? list?.inbox.find((r) => r.id === top.id) : undefined, sent = top.k === "sent" ? list?.sent.find((s) => s.id === top.id) : undefined;

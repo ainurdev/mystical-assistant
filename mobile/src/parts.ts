@@ -4,9 +4,11 @@
  * pairing always share a connection.
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { nodeLink, terminalStreams, type NodeLinkModule } from "../modules/node-link/index.ts";
+import { pictureClipboard, type PictureBoxProps } from "../modules/picture-paste/index.ts";
 import type { FilePicker } from "./controls";
+import type { PictureClipboard } from "./shell/paste.ts";
 import { clearPicked, picker } from "./data/picker";
 import type { ProposedChecked } from "../../shared/git/index.ts";
 import type { KeyValue } from "../../shared/sessions/index.ts";
@@ -20,6 +22,9 @@ export interface Parts {
   storage: KeyValue;
   /** The phone's own pickers. */
   picker: FilePicker;
+  /** The phone's clipboard, read on a press only. Without it nothing offers to paste a picture. `Box` goes round the
+   *  message's text field and tells of a Paste there that holds a picture. */
+  clipboard?: PictureClipboard & { Box?: ComponentType<PictureBoxProps> };
   /** Development only: controls under the phone's settings. */
   tools?: () => ReactNode;
   /** Development only: the pretend desktops have the safe writes that no real one has yet (shared/files/proposed.ts, shared/git/proposed.ts). */
@@ -27,4 +32,4 @@ export interface Parts {
 }
 
 clearPicked();
-export const production: Parts = { node: nodeLink, streams: terminalStreams, storage: AsyncStorage, picker };
+export const production: Parts = { node: nodeLink, streams: terminalStreams, storage: AsyncStorage, picker, clipboard: pictureClipboard };

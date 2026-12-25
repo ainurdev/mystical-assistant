@@ -2,6 +2,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { AccessibilityInfo, Modal, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { Button, Icon, IconButton, Tap, Txt, useLook } from "../sidebar";
 
 export type Tone = "ok" | "care" | "bad" | "quiet";
@@ -52,6 +53,7 @@ export function Again({ children, onPress, show = true }: { children: string; on
 export function Page({ step, title, where, first, onBack, foot, children }: { /** Another step starts at its top, with a screen reader on its title. */ step: string; title: string; where: string; first: boolean; onBack: () => void;
   /** It stands after the text, so it is reached through it, on a hardware keyboard too. */ foot?: ReactNode; children: ReactNode }) {
   const { c, still } = useLook(), inset = useSafeAreaInsets(), head = useRef<HostInstance>(null);
+  useHold(true);
   useEffect(() => {
     const t = setTimeout(() => { if (head.current) AccessibilityInfo.sendAccessibilityEvent(head.current, "focus"); }, 350);
     return () => clearTimeout(t);

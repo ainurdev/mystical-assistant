@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, KeyboardAvoidingView, Modal, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { createAttached, markOf, sayPhase, type Size, type Terminal, type TerminalsClient, type TerminalStreams } from "../../../shared/terminals/index.ts";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
 import { Grid } from "./Grid";
@@ -22,6 +23,7 @@ export function TerminalPage({ client, streams, desktop, at, name, where, shield
   shield?: Shield;
   onClose: () => void;
 }) {
+  useHold(true);
   const { c, still, scale, height } = useLook(), inset = useSafeAreaInsets();
   const [to] = useState(() => createAttached(streams, at.terminal, { fit: !at.shared })), state = useSyncExternalStore(to.subscribe, to.get);
   const [doubt, setDoubt] = useState(at.doubt), [ending, setEnding] = useState(false), [step, setStep] = useState<number>(SIZES.indexOf(BASE_SIZE));

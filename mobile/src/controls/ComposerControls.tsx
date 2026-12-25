@@ -2,6 +2,7 @@
    ChatBody's `extras`; everything it opens rises as a sheet of its own. */
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
+import type { ModelAsk, ModelHandoff } from "../../../shared/actionPalette/index.ts";
 import { controlRights, type MessageRef } from "../../../shared/node/index.ts";
 import { sayMode, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
 import type { ChatExtras } from "../sessions";
@@ -63,13 +64,19 @@ function QueueLine({ queue, now, desktop, mode, controls, onReviewStop }: { queu
   );
 }
 
-export function ComposerControls({ controls, now, session, machineName, onShowMessage, onReviewAgent, onReviewStop }: {
-  controls: PhoneControls; now: Snapshot; session: ChatSession; machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent; onReviewStop?: ReviewStop;
+const NO_HANDOFF: Pick<ModelHandoff, "get" | "subscribe"> = { get: () => null, subscribe: () => () => {} };
+
+export function ComposerControls({ controls, now, session, machineName, onShowMessage, onReviewAgent, onReviewStop, onPaste, handoff }: {
+  onPaste?: (now: Snapshot) => void; controls: PhoneControls; now: Snapshot; session: ChatSession; machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent; onReviewStop?: ReviewStop;
+  /** From the palette: opens the Model step of exactly this chat, and picks nothing. */
+  handoff?: ModelHandoff;
 }) {
   const { c, theme } = useLook();
   const { nodeId, chatId, chat } = now, desktop = now.desktop?.info.name ?? machineName ?? "The desktop";
   const tray = useStore(controls.trays.of(nodeId, chatId));
   const [open, setOpen] = useState<"attach" | "run" | null>(null), [width, setWidth] = useState(0);
+  const [seek, setSeek] = useState<ModelAsk | null>(null), asked = useStore(handoff ?? NO_HANDOFF);
+  useEffect(() => { const a = asked && handoff?.take(nodeId, chatId); if (a) { setSeek(a); setOpen("run"); } }, [asked, handoff, nodeId, chatId]);
   const turn = now.turn.id, row = useStore(controls.rowOf(nodeId, chatId)), view = useStore(controls.modes.of(nodeId, chatId));
   // The chat's own page leaves out a mode that its profile or the desktop decides; its list row has it,
   // and at `run` only the desktop's settings do.
@@ -96,7 +103,7 @@ export function ComposerControls({ controls, now, session, machineName, onShowMe
   useEffect(() => { if (meant !== null && meant !== waits) controls.trays.answerWith(nodeId, chatId, null); }, [controls, nodeId, chatId, meant, waits]);
   useEffect(() => { controls.watching(nodeId, chatId, turn); }, [controls, nodeId, chatId, turn]);
 
-  const { picker, trays } = controls, canPick = !!(picker.photos ?? picker.files);
+  const { picker, trays } = controls, canPick = !!(picker.photos ?? picker.files ?? onPaste);
   const queue = chat && now.desktop && controlRights(now.desktop.rights.level).queue && !now.noQueue && !elsewhere(chat) ? controls.queue(nodeId, chat) : null;
   const run = shownRun(now, view, row), look = view.ask !== null || view.moving;
   const mode = sayMode(run.mode, desktop, { editor: now.mode.editor, agent: view.ask?.who?.agent || now.mode.who?.agent || row?.agent }), model = modelName(run.model), narrow = width > 0 && width < NARROW;
@@ -122,14 +129,14 @@ export function ComposerControls({ controls, now, session, machineName, onShowMe
           </Tap>
         )}
       </View>
-      <AttachSheet picker={picker} tray={tray} trays={trays} nodeId={nodeId} chatId={chatId} desktop={desktop} open={open === "attach"} onClose={() => setOpen(null)} />
-      <RunSheet controls={controls} queue={queue} now={now} session={session} desktop={desktop} open={open === "run"} onClose={() => setOpen(null)} onShowMessage={onShowMessage} onReviewAgent={onReviewAgent} />
+      <AttachSheet picker={picker} tray={tray} trays={trays} nodeId={nodeId} chatId={chatId} desktop={desktop} open={open === "attach"} onClose={() => setOpen(null)} onPaste={onPaste && (() => onPaste(now))} />
+      <RunSheet controls={controls} queue={queue} now={now} session={session} desktop={desktop} open={open === "run"} seek={seek} onClose={() => { setOpen(null); setSeek(null); }} onShowMessage={onShowMessage} onReviewAgent={onReviewAgent} />
     </View>
   );
 }
 
 /** ChatBody's `extras`. Keep the result: a new one each time draws the composer anew. */
-export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent; onReviewStop?: ReviewStop } = {}): ChatExtras {
+export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent; onReviewStop?: ReviewStop; /** Pastes the clipboard's picture into this chat. */ onPaste?: (now: Snapshot) => void; handoff?: ModelHandoff } = {}): ChatExtras {
   return {
     options: (now, session) => <ComposerControls controls={controls} now={now} session={session} {...o} />,
     queue: controls.put,

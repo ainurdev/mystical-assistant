@@ -22,7 +22,7 @@ import type { MockWorld } from "../mock/world.ts";
 export interface MockTask {
   id: string; seq: number; title: string; brief: string; project: string; state: TaskState; session: string | null; after?: string; updated: number;
   steps?: [title: string, status: "completed" | "in_progress" | "pending"][];
-  line?: string; note?: string; branch?: string; pr?: Task["pr"]; node_name?: string;
+  line?: string; note?: string; branch?: string; designs?: Record<string, unknown>[]; pr?: Task["pr"]; node_name?: string;
 }
 export interface ButlerSeed {
   /** The chat that is the Butler. It must be among the desktop's chats. */
@@ -98,7 +98,7 @@ export class MockButler {
       label: ({ needs: "waits for you", working: "working…", stopped: "its turn ended", queued: "starts when a slot frees" } as Record<string, string>)[live] ?? live,
       updated: Math.max(t.updated, turn?.started ?? 0), plan: steps.length ? { done: steps.filter((s) => s[1] === "completed").length, total: steps.length,
         steps: steps.map(([title, status], i) => ({ id: `s${i + 1}`, title, status, note: "", substeps: [] })) } : null,
-      cards, branch: t.branch ?? "", ahead: null, pr: t.pr ?? null, line: t.line ?? "",
+      cards, branch: t.branch ?? "", ahead: null, pr: t.pr ?? null, line: t.line ?? "", ...(t.designs ? { designs: t.designs } : {}),
     };
   }
   private board(): object {

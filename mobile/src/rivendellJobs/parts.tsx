@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { AccessibilityInfo, Modal, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Tone } from "../../../shared/rivendellJobs/index.ts";
+import { useHold } from "../chatLinks/holds";
 import { Icon, IconButton, Tap, Txt, useLook } from "../sidebar";
 
 export function useTone(): (t: Tone) => string {
@@ -38,6 +39,7 @@ export function Section({ title, children }: { title: string; children: ReactNod
 /** Over everything. Android's Back and the button in its head are both `onClose`. */
 export function Page({ title, where, onClose, children }: { title: string; where: string; onClose: () => void; children: ReactNode }) {
   const { c, still } = useLook(), inset = useSafeAreaInsets(), head = useRef<HostInstance>(null);
+  useHold(true);
   useEffect(() => {
     const t = setTimeout(() => { if (head.current) AccessibilityInfo.sendAccessibilityEvent(head.current, "focus"); }, 350);
     return () => clearTimeout(t);

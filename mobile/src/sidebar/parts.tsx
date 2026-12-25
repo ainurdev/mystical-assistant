@@ -1,5 +1,5 @@
 /* The small pieces: text, icons, buttons, dots, tiles, a desktop's name and connection. */
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ComponentType, type ReactNode, type Ref, type RefObject } from "react";
 import {
   AccessibilityInfo, Image, Pressable, Text, View, type AccessibilityRole, type AccessibilityState, type HostInstance,
 type StyleProp, type TextProps, type ViewStyle,
@@ -128,6 +128,9 @@ export function LaneDot({ lane, size = 9 }: { lane: ShownLane; size?: number }) 
 /** A project's colour: its own, else one of the theme's by its name, as the dashboard picks it
  *  (lib/surfaces hashTint). */
 export function tintOf(p: Project, c: Paint): string {
+  // One of the theme's own inks, "var(--acc)": the desktop stores its name, so it follows this theme.
+  const ink = /^var\(--(acc|purple|ok|info|warn|err)\)$/.exec(p.color ?? "")?.[1] as "acc" | "purple" | "ok" | "info" | "warn" | "err" | undefined;
+  if (ink) return c[ink];
   if (p.color && /^#[0-9a-f]{6}$/i.test(p.color)) return p.color;
   const half = (a: string, b: string) => mix(a, 0.5, b);
   const all = [c.acc, c.purple, c.ok, c.info, c.warn, c.err, half(c.purple, c.err), half(c.ok, c.info), half(c.warn, c.err),
@@ -138,7 +141,14 @@ export function tintOf(p: Project, c: Paint): string {
   return all[h % all.length]!;
 }
 
-export function ProjectTile({ project, size = 18 }: { project: Project; size?: number }) {
+/** What draws a project's tile when the app knows more of it than its record says: src/projectAppearance. Null: the letters below. */
+export const TileCtx = createContext<ComponentType<{ project: Project; size?: number }> | null>(null);
+
+export function ProjectTile(p: { project: Project; size?: number }) {
+  const Own = useContext(TileCtx);
+  return Own ? <Own {...p} /> : <PlainTile {...p} />;
+}
+function PlainTile({ project, size = 18 }: { project: Project; size?: number }) {
   const { c, theme } = useLook();
   const [broken, setBroken] = useState(false);
   const tint = tintOf(project, c), corner = theme.radius.m ? Math.round(size * 0.25) : 0;

@@ -1,0 +1,183 @@
+--- a/mobile/app.json
++++ b/mobile/app.json
+@@ -2,6 +2,7 @@
+   "expo": {
+     "name": "Mystical",
+     "slug": "mystical",
++    "scheme": "mystical",
+     "version": "0.1.0",
+     "orientation": "default",
+     "icon": "./assets/icon.png",
+--- a/mobile/src/cardDetails/Command.tsx
++++ b/mobile/src/cardDetails/Command.tsx
+@@ -4,6 +4,7 @@
+    the connection, the reader goes with it. */
+ import { useMemo, useState } from "react";
+ import { FlatList, Modal, View } from "react-native";
++import { useHold } from "../chatLinks/holds";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { rows, seen, type Command as Asked, type Row, type Tok } from "../../../shared/cardDetails/index.ts";
+ import type { Paint } from "../../../shared/themes";
+@@ -78,6 +79,7 @@
+ function Reader({ cmd, original, set, onEnd, onClose }: { cmd: Asked; original: boolean; set: (on: boolean) => void; onEnd: () => void; onClose: () => void }) {
+   const { c, still } = useLook(), inset = useSafeAreaInsets();
+   const all = useMemo(() => drawn(cmd.text, original), [cmd.text, original]), wide = gutter(all);
++  useHold(true);
+   return (
+     <Modal visible animationType={still ? "none" : "slide"} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+       <View testID="command-reader" accessibilityViewIsModal style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>
+--- a/mobile/src/controls/parts.tsx
++++ b/mobile/src/controls/parts.tsx
+@@ -1,6 +1,7 @@
+ /* What the controls share: their icons, a sheet that can rise from anywhere, small notes. */
+ import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+ import { Modal, View, type HostInstance } from "react-native";
++import { useHold } from "../chatLinks/holds";
+ import Svg, { Circle, Path, Rect } from "react-native-svg";
+ import { Icon, Tap, Txt, useLook } from "../sidebar";
+ import { SheetFrame } from "../sidebar/sheets";
+@@ -42,6 +43,7 @@
+ }) {
+   const [there, setThere] = useState(open);
+   if (open && !there) setThere(true);
++  useHold(there);
+   const head = useRef<HostInstance>(null), step = back && onBack ? onBack : onClose;
+   if (!there) return null;
+   return (
+--- a/mobile/src/profiles/parts.tsx
++++ b/mobile/src/profiles/parts.tsx
+@@ -4,6 +4,7 @@
+ import { KeyboardAvoidingView, Modal, ScrollView, TextInput, View, type HostInstance, type ScrollViewInstance } from "react-native";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import type { Asked, Line, Told } from "../../../shared/profiles/index.ts";
++import { useHold } from "../chatLinks/holds";
+ import { Button, Icon, IconButton, Tap, Txt, useLook } from "../sidebar";
+ import { focusOn } from "../sidebar/parts";
+ 
+@@ -23,6 +24,7 @@
+   open: boolean; title: string; on: string; step: string; onBack?: () => void; onClose: () => void; children: ReactNode;
+ }) {
+   const { c, still } = useLook(), inset = useSafeAreaInsets(), head = useRef<HostInstance>(null), was = useRef(step), body = useRef<ScrollViewInstance>(null);
++  useHold(open);
+   // Moved, not made again: a form under its own review keeps what was filled in.
+   useEffect(() => { if (was.current !== step) { was.current = step; body.current?.scrollTo({ y: 0, animated: false }); focusOn(head); } }, [step]);
+   return (
+--- a/mobile/src/projects/parts.tsx
++++ b/mobile/src/projects/parts.tsx
+@@ -1,6 +1,7 @@
+ /* What the project screens share: reading a list, one act at a time, a field, a full-screen page. */
+ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+ import { KeyboardAvoidingView, Modal, ScrollView, TextInput, View } from "react-native";
++import { useHold } from "../chatLinks/holds";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { sayProjectProblem, type ProjectProblem, type ProjectResult } from "../../../shared/projects/index.ts";
+ import { Button, IconButton, Txt, useLook } from "../sidebar";
+@@ -81,6 +82,7 @@
+ /** A page over everything, with its own scroll and room for the keyboard. */
+ export function Page({ open, title, on, onClose, children }: { open: boolean; title: string; on: string; onClose: () => void; children: ReactNode }) {
+   const { c, still } = useLook(), inset = useSafeAreaInsets();
++  useHold(open);
+   return (
+     <Modal visible={open} animationType={still ? "none" : "slide"} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>
+--- a/mobile/src/sessions/ChatBody.tsx
++++ b/mobile/src/sessions/ChatBody.tsx
+@@ -7,6 +7,7 @@
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { receivedWords, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
+ import { mix } from "../../../shared/themes";
++import { linkHolds } from "../chatLinks/holds";
+ import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
+ import { CardDock, Held } from "./Cards";
+ import { useChatSession, useSessions } from "./context";
+@@ -97,7 +98,11 @@
+   const unsure = mode.tone === "unknown" || mode.tone === "unread", first = online && !!now.chat && now.access === "drive" && now.mode.now && (now.turn.state === "none" || unsure);
+   const shown = now.mode.key, go = () => void (adding ? session.add({ shown }) : session.send({ shown }));
+   // A mode nobody can name needs its own yes, and not only a line above the field.
+-  const send = () => (mode.tone !== "unknown" ? go() : Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}`, [{ text: "Don't send", style: "cancel" }, { text: "Send anyway", onPress: go }], { cancelable: true }));
++  const send = () => {
++    if (mode.tone !== "unknown") return go();
++    const free = linkHolds.hold();
++    Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}`, [{ text: "Don't send", style: "cancel", onPress: free }, { text: "Send anyway", onPress: () => { free(); go(); } }], { cancelable: true, onDismiss: free });
++  };
+   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
+   return (
+     // Where it can't all fit, a card gives way first and then the field, which scrolls. Never the buttons.
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -2,11 +2,14 @@
+  *  pairing and settings in its slots. One connection, one set of chats and one pairing for all. */
+ import { addNetworkStateListener } from "expo-network";
+ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+-import { AppState, useColorScheme, View } from "react-native";
++import { AppState, Linking, useColorScheme, View } from "react-native";
+ import { SafeAreaProvider } from "react-native-safe-area-context";
++import { createLinkInbox, keepRows } from "../../../shared/chatLinks/index.ts";
++import { chatAt } from "../../../shared/deviceRuns/index.ts";
+ import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
+ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+ import { pinWorktrees } from "../../../shared/projects/index.ts";
++import { ChatLinkPage, linkHolds, useAppDrawn, useHold } from "../chatLinks";
+ import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+ import { createDesktops } from "../data/desktops";
+ import { keepIn } from "../data/keep";
+@@ -32,7 +35,7 @@
+ export function createApp({ node, storage, picker, tools }: Parts) {
+   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
+   // could leave without its chat's folder being looked at.
+-  const pins = pinWorktrees(withholdReceived(quietLink(node.link)), storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
++  const pins = pinWorktrees(withholdReceived(quietLink(node.link)), storage), seenRows = keepRows(ruleless(pins.link)), link = seenRows.link, base = createMystical({ link, pairing: node.pairing });
+   /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
+   const whole = createMystical({ link: pins.link, pairing: node.pairing });
+   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
+@@ -45,8 +48,16 @@
+     return c;
+   };
+   const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
++  // Heard here and not in a screen: Android can take the screen away and make it again under running code.
++  const links = createLinkInbox({ holds: linkHolds, place: (id, chat) => chatAt(id, chat, seenRows.of).k === "ordinary" });
++  links.listen({
++    initial: () => Linking.getInitialURL(), startIsFresh: false,
++    onLink: (f) => { Linking.addEventListener("url", ({ url }) => f(url)); },
++    onLeave: (f) => { AppState.addEventListener("change", (s) => { if (s === "background") f(); }); },
++  });
+   const fresh = (id: string | null) => {
+-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); void pins.forget(x); }
++    links.forget(id);
++    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); seenRows.forget(x); void pins.forget(x); }
+     void desktops.clear(id).then(desktops.refresh);
+   };
+   // Android builds the screen anew when the text size changes, and this outlives it.
+@@ -78,6 +89,8 @@
+     const data = useSyncExternalStore(desktops.subscribe, desktops.data);
+     useSyncExternalStore(places.subscribe, () => picks);
+     const found = useTranscripts(controls, data);
++    useAppDrawn();
++    useHold(nav.state.sheets.length > 0);
+     // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
+     const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
+     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
+@@ -136,6 +149,7 @@
+               {agent && paired(agent.nodeId) && <AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => setAgent({ ...agent, on: false })}
+                 onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />}
+               {profiles && paired(profiles.nodeId) && <ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />}
++              <ChatLinkPage inbox={links} data={data} latest={desktops.data} onOpenChat={nav.openChat} />
+             </>}
+             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
+             refreshing={pulled} onRefresh={() => { setPulled(true); void desktops.refresh().finally(() => setPulled(false)); }}
+--- a/mobile/src/shell/confirm.ts
++++ b/mobile/src/shell/confirm.ts
+@@ -3,9 +3,12 @@
+  *  shortcut: it can't change the mode, only say it. A picker belongs beside Start (the shell's
+  *  `runOptions`) and in the composer (`extras.options`). */
+ import { Alert } from "react-native";
++import { linkHolds } from "../chatLinks/holds";
+ import type { Confirm } from "../data/desktops";
+ 
+-export const confirmStart: Confirm = ({ machine, project, worktree, mode }) => new Promise((done) => {
++export const confirmStart: Confirm = ({ machine, project, worktree, mode }) => new Promise((say) => {
++  // Its sheet may be gone by now, so the question holds links back itself.
++  const free = linkHolds.hold(), done: typeof say = (x) => { free(); say(x); };
+   const unread = mode.tone === "unread", unknown = unread || mode.tone === "unknown";
+   Alert.alert(`Send this to ${machine}?`, `New chat in ${project}, ${worktree ? `in the worktree ${worktree}. Leave that folder in place until the work is done: without it ${machine} can go on in the main checkout` : "in its main checkout"}.\n\nPermissions: ${mode.label}. ${mode.text}`, [
+     ...(unknown ? [{ text: "Check again", onPress: () => done("check") }] : []),

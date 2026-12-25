@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { diffLines, plural, sayGitProblem, type GitProblem, type GitResult, type Said } from "../../../shared/git/index.ts";
 import { fade } from "../../../shared/themes";
 import { Button, Icon, IconButton, Tap, Txt, useLook, type IconName } from "../sidebar";
@@ -118,8 +119,10 @@ export function Field({ label, value, onChange, hint, many, disabled, max }: { l
 /** What is about to happen, where, and the two ways on. Leaving it any other way is a no. */
 export function Confirm({ said, onYes, onNo }: { said: Said | null; onYes: () => void; onNo: () => void }) {
   const { c, theme, still } = useLook(), inset = useSafeAreaInsets();
+  const up = !!said;
+  useHold(up);
   return (
-    <Modal visible={!!said} transparent animationType={still ? "none" : "fade"} onRequestClose={onNo} statusBarTranslucent navigationBarTranslucent>
+    <Modal visible={up} transparent animationType={still ? "none" : "fade"} onRequestClose={onNo} statusBarTranslucent navigationBarTranslucent>
       <View style={{ flex: 1, justifyContent: "flex-end" }}>
         <Pressable accessible={false} importantForAccessibility="no" onPress={onNo} style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: c.scrim }} />
         {said && (
@@ -143,6 +146,7 @@ export function Confirm({ said, onYes, onNo }: { said: Said | null; onYes: () =>
 /** A page over everything, with its own scroll and room for the keyboard. */
 export function Page({ open, title, on, onClose, children }: { open: boolean; title: string; on: string; onClose: () => void; children: ReactNode }) {
   const { c, still } = useLook(), inset = useSafeAreaInsets();
+  useHold(open);
   return (
     <Modal visible={open} animationType={still ? "none" : "slide"} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>

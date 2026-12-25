@@ -2,6 +2,7 @@
 import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Modal, View, type HostInstance } from "react-native";
 import Svg, { Circle, Path, Rect } from "react-native-svg";
+import { useHold } from "../chatLinks/holds";
 import { Icon, Tap, Txt, useLook } from "../sidebar";
 import { SheetFrame } from "../sidebar/sheets";
 import type { Store } from "./store.ts";
@@ -42,6 +43,7 @@ export function Sheet({ open, title, tall, scroll, top, back, onBack, onClose, c
 }) {
   const [there, setThere] = useState(open);
   if (open && !there) setThere(true);
+  useHold(there);
   const head = useRef<HostInstance>(null), step = back && onBack ? onBack : onClose;
   if (!there) return null;
   return (

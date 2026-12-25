@@ -1,0 +1,56 @@
+/* Where the app shows design boards: a card in the chat that made one, the panel's Designs tab, and a Butler's
+   tasks. Each has the one host round it, which closes an open board when its chat may not be read any more.
+   Nothing is asked of a desktop until one of them is opened. */
+import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { BoardsHost, DesignCard, ProjectBoards, type Boards } from "../designBoards";
+import { useChatSession } from "../sessions";
+import { Txt, useLook, type ChatContext, type DetailTab } from "../sidebar";
+import { headOf } from "../../../shared/gallery/index.ts";
+import type { RunEvent } from "../../../shared/node/index.ts";
+
+/** Not one of the desktop's own tabs: there the boards are in the chat. */
+export const DESIGNS_TAB: DetailTab = { key: "designs", icon: "monitor", label: "Designs" };
+
+export interface BoardsAt {
+  book: Boards; at: ChatContext; desktop: string;
+  /** False once this desktop refused the phone or another machine answered for it. */
+  lets: boolean;
+  onOpenChat: (chatId: string) => void;
+  /** To the open chat's Browser tab. Only its own card gets the button. */
+  onBrowser?: () => void;
+}
+/** The open chat, where its designs may be opened. Null: its rows stay plain. */
+const Here = createContext<{ id: string; title: string } | null>(null);
+
+export function useReadable({ at, lets }: Pick<BoardsAt, "at" | "lets">): { title: string } | null {
+  const { session, now } = { now: null, ...useChatSession(at.ref.machine, at.ref.id) };
+  return lets && session && now && !now.received && (now.access === "drive" || now.access === "read") ? { title: now.title || at.ref.title || "this chat" } : null;
+}
+/** `head`: only for a picture whose bytes are in the page itself. draw.ts asks for no address and holds a page to one share of pixels. */
+function Host({ book, at, desktop, onOpenChat, onBrowser, readable, children }: BoardsAt & { readable: boolean; children: ReactNode }) {
+  return <BoardsHost book={book} machine={{ id: at.ref.machine, name: desktop, state: at.machine?.state }} readable={readable} head={headOf} onBrowser={onBrowser && ((id) => { if (id === at.ref.id) onBrowser(); })} onOpenChat={onOpenChat}>{children}</BoardsHost>;
+}
+
+/** Round a chat. */
+export function WithBoards({ children, ...p }: BoardsAt & { children: ReactNode }) {
+  const chat = useReadable(p), title = chat?.title, { id } = p.at.ref;
+  const here = useMemo(() => (title === undefined ? null : { id, title }), [id, title]);
+  return <Host {...p} readable={!!chat}><Here.Provider value={here}>{children}</Here.Provider></Host>;
+}
+/** A `design` event of that chat. */
+export function ChatDesign({ event, plain }: { event: RunEvent; plain: ReactNode }) {
+  const here = useContext(Here);
+  return here ? <DesignCard event={event} chatId={here.id} chat={here.title} /> : plain;
+}
+
+/** The boards of the open chat's project. Feedback goes to that chat. */
+export function DesignsTab(p: BoardsAt) {
+  const { c } = useLook(), chat = useReadable(p), { machine, project, ref } = p.at;
+  if (!chat || !machine || !project) return <Txt color={c.txm} style={{ padding: 16 }}>{`${p.desktop} hasn't said that this phone may see the designs of this chat's project.`}</Txt>;
+  return <Host {...p} readable><ProjectBoards chatId={ref.id} chat={chat.title} project={project.name} /></Host>;
+}
+
+/** Round a Butler's panel. Its tasks' designs open here. */
+export function ButlerBoards({ children, ...p }: BoardsAt & { children: ReactNode }) {
+  return <Host {...p} readable={!!useReadable(p)}>{children}</Host>;
+}

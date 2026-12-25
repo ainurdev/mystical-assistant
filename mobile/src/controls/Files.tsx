@@ -1,7 +1,9 @@
 /* Files: picking them, the chips of what is staged, and showing one that was sent. */
 import { useEffect, useRef, useState } from "react";
 import { Image, ScrollView, View } from "react-native";
+import { stagedPictures } from "../../../shared/gallery/index.ts";
 import { canReadBack, FILE_MAX_BYTES, FILE_MAX_COUNT, type ControlProblem, type SessionControls } from "../../../shared/node/index.ts";
+import { PictureButton } from "../gallery";
 import { Button, Group, Icon, Tap, Txt, useLook } from "../sidebar";
 import type { FilePicker, PickedFile, Tray, Trays } from "./tray.ts";
 import { Glyph, LinkRow, Note, Sheet, TAP } from "./parts";
@@ -9,7 +11,7 @@ import { baseName, plural, sayControl, sizeOf } from "./words.ts";
 
 interface At { trays: Trays; nodeId: string; chatId: string }
 
-/** What is staged, one chip each. A chip's press takes the file away. */
+/** What is staged, one chip each: its picture opens full screen, its cross takes it away. Under a <ChatGallery>. */
 export function StagedFiles({ tray, trays, nodeId, chatId, desktop, draft, card }: At & {
   tray: Tray; desktop: string; draft: string;
   /** The card that waits on screen: its answer can take the files instead of a message. */
@@ -17,6 +19,8 @@ export function StagedFiles({ tray, trays, nodeId, chatId, desktop, draft, card 
 }) {
   const { c, theme } = useLook();
   if (!tray.files.length && !tray.note) return null;
+  // Read from the tray at each look: what was taken away since is gone there too.
+  const pictures = stagedPictures(tray.files.map(({ id, name, mime }) => ({ id, name, mime, read: () => trays.of(nodeId, chatId).get().files.find((x) => x.id === id)?.base64 ?? null })));
   // With the message's own words still in the composer, its note covers them too.
   const doubt = tray.doubt !== null, ask = doubt && (tray.doubt === "" || tray.doubt !== draft.trim());
   const withCard = !!card && tray.answer === card.id;
@@ -25,17 +29,24 @@ export function StagedFiles({ tray, trays, nodeId, chatId, desktop, draft, card 
       {!!tray.note && <Txt size={13} lead={1.35} color={c.warn} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 8 }}>{tray.note}</Txt>}
       {tray.files.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 6, paddingHorizontal: 4 }}>
-          {tray.files.map((f) => (
-            <Tap key={f.id} label={`Remove ${f.name}, ${sizeOf(f.bytes)}`} disabled={!!tray.busy} onPress={() => trays.remove(nodeId, chatId, f.id)}
-              style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: TAP, maxWidth: 230, paddingLeft: 8, paddingRight: 10, borderWidth: 1, borderStyle: doubt ? "dashed" : "solid", borderColor: doubt ? c.warn : c.line2, borderRadius: theme.radius.m, backgroundColor: c.panel2 }}>
-              {f.thumb ? <Image source={{ uri: f.thumb }} accessible={false} style={{ width: 32, height: 32, borderRadius: Math.min(6, theme.radius.s) }} /> : <Glyph name={f.mime.startsWith("image/") ? "image" : "file"} size={18} color={c.txm} />}
-              <View style={{ flexShrink: 1 }}>
+          {tray.files.map((f) => {
+            const picture = pictures.find((p) => p.source.from === "phone" && p.source.id === f.id);
+            return (
+            <View key={f.id}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: TAP + 2, maxWidth: 270, paddingLeft: picture ? 0 : 8, paddingRight: tray.busy ? 10 : 0, borderWidth: 1, borderStyle: doubt ? "dashed" : "solid", borderColor: doubt ? c.warn : c.line2, borderRadius: theme.radius.m, backgroundColor: c.panel2 }}>
+              {picture ? <PictureButton all={pictures} picture={picture} size={TAP} thumb={f.thumb} /> : <Glyph name="file" size={18} color={c.txm} />}
+              <View accessible style={{ flexShrink: 1 }}>
                 <Txt size={13.5} color={c.txh} lines={1} ellipsizeMode="middle">{f.name}</Txt>
                 <Txt size={12} color={c.txd}>{sizeOf(f.bytes)}</Txt>
               </View>
-              {!tray.busy && <Icon name="x" size={16} color={c.txd} />}
-            </Tap>
-          ))}
+              {!tray.busy && (
+                <Tap label={`Remove ${f.name}, ${sizeOf(f.bytes)}`} onPress={() => trays.remove(nodeId, chatId, f.id)} style={{ width: TAP, height: TAP, alignItems: "center", justifyContent: "center", borderRadius: theme.radius.m }}>
+                  <Icon name="x" size={16} color={c.txd} />
+                </Tap>
+              )}
+            </View>
+            );
+          })}
         </ScrollView>
       )}
       {!!card && !doubt && !tray.busy && tray.files.length > 0 && (
@@ -60,7 +71,7 @@ export function StagedFiles({ tray, trays, nodeId, chatId, desktop, draft, card 
 }
 
 /** Where to take a file from. What the app has no picker for isn't offered. */
-export function AttachSheet({ picker, tray, trays, nodeId, chatId, desktop, open, onClose }: At & { picker: FilePicker; tray: Tray; desktop: string; open: boolean; onClose: () => void }) {
+export function AttachSheet({ picker, tray, trays, nodeId, chatId, desktop, open, onClose, onPaste }: At & { picker: FilePicker; tray: Tray; desktop: string; open: boolean; onClose: () => void; /** Reads the clipboard's picture, on this press only. Left out where the app has no way to. */ onPaste?: () => void }) {
   const { c } = useLook();
   const [busy, setBusy] = useState(false);
   const most = FILE_MAX_COUNT - tray.files.length, full = most <= 0;
@@ -83,6 +94,7 @@ export function AttachSheet({ picker, tray, trays, nodeId, chatId, desktop, open
       <Group>
         {photos && <LinkRow first lead={<Glyph name="image" color={c.txm} />} value="A photo from this phone" disabled={busy || full} onPress={() => void take(photos)} />}
         {files && <LinkRow first={!photos} lead={<Glyph name="file" color={c.txm} />} value="A file from this phone" disabled={busy || full} onPress={() => void take(files)} />}
+        {onPaste && <LinkRow first={!photos && !files} lead={<Glyph name="image" color={c.txm} />} value="The picture on the clipboard" disabled={busy} onPress={() => { onClose(); onPaste(); }} />}
       </Group>
       <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>
         {full ? `At most ${FILE_MAX_COUNT} files go with one message.` : `They go to ${desktop} with your next message, up to ${FILE_MAX_COUNT} files of ${FILE_MAX_BYTES / 1024 / 1024} MB. Until then they are only on this phone, and closing the app drops them.`}

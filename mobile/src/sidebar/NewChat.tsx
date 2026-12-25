@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, TextInput, View } from "react-native";
 import { useLook } from "./look";
+import { wordsInto } from "./nav";
 import { routeOf, scopeOf, workspacesOf } from "./model";
 import { Button, Icon, kindIcon, ProjectTile, Tap, Txt } from "./parts";
 import { Group, Label, PickRow } from "./sheets";
@@ -47,13 +48,15 @@ function settle(p: Picked, data: SidebarData, scope: Scope): Picked {
   return machine === p.machine && project === p.project ? p : { ...p, machine, project };
 }
 
+/** Where the sheet was opened from. `words` fill a message that is empty, once, and are sent by the person as any others. */
+interface Seed { machine?: string; project?: string; words?: string }
 /** What outlives the screen. `sending`: a start had left when the screen went, so how it ended was never shown. */
-export interface KeptStart { text?: string; picked?: Picked; seed?: { machine?: string; project?: string } | null; sending?: boolean }
+export interface KeptStart { text?: string; picked?: Picked; seed?: Seed | null; sending?: boolean }
 
 /** `seed` is where the sheet was opened from. A new seed is a new pick; the words stay, and so
  *  does a failed start's line, which may have come while the sheet was closed. */
 export function useNewChat({ data, prefs, seed, onStart, onStarted, placeOf, kept = NOTHING }: {
-  data: SidebarData; prefs: SidebarPrefs; seed: { machine?: string; project?: string } | null;
+  data: SidebarData; prefs: SidebarPrefs; seed: Seed | null;
   onStart: (r: StartRequest) => Promise<ChatRef>;
   onStarted: (chat: ChatRef, r: StartRequest) => void;
   placeOf?: (machine: string, project: string) => { name: string; main: boolean } | null;
@@ -63,14 +66,14 @@ export function useNewChat({ data, prefs, seed, onStart, onStarted, placeOf, kep
   const [error, setError] = useState(() => (kept.sending ? "The screen was built anew while this was being started. Look for it in the list before you start it again." : ""));
   const [picked, setPicked] = useState<Picked>(kept.picked ?? {});
   // Rebuilt under an open sheet, the same seed isn't a new pick.
-  const [from, setFrom] = useState(() => (kept.seed && seed && kept.seed.machine === seed.machine && kept.seed.project === seed.project ? seed : kept.seed === undefined ? seed : null));
+  const [from, setFrom] = useState(() => (kept.seed && seed && kept.seed.machine === seed.machine && kept.seed.project === seed.project && kept.seed.words === seed.words ? seed : kept.seed === undefined ? seed : null));
   useEffect(() => { if (kept !== NOTHING) Object.assign(kept, { text, picked, seed: from }); });
   const scope = useMemo(() => scopeOf(data.machines, prefs), [data.machines, prefs]);
   // The desktop and project are settled once, when the sheet opens (or when the lists arrive).
   // Worked out afresh each time, a desktop dropping out or a chat finishing would move the work
   // to another computer or repo between reading the button and pressing it.
   let next = picked;
-  if (seed && seed !== from) { setFrom(seed); next = { machine: seed.machine, project: seed.project }; }
+  if (seed && seed !== from) { setFrom(seed); next = { machine: seed.machine, project: seed.project }; const now = wordsInto(text, busy, seed.words); if (now !== text) { setText(now); setError(""); } }
   if (seed) next = settle(next, data, scope);
   if (next !== picked) setPicked(next);
   const machine = data.machines.find((m) => m.id === picked.machine) ?? null;
