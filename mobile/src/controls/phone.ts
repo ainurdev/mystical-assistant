@@ -11,12 +11,12 @@
  * and along with a `send`. So the review's own client is made over `mystical`, not over this one,
  * and tells `moved` what became of it.
  */
-import type { Chat, Desktop, DesktopClient, Mystical } from "../../../shared/node/index.ts";
+import type { Chat, Desktop, DesktopClient, Mystical, SendInput, SendResult } from "../../../shared/node/index.ts";
 import { controlRights, removedThere, type ControlProblem, type Profile } from "../../../shared/node/index.ts";
 import { createHolds, outcomeOf, type Holds, type KeptGuard, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import type { QueuePut } from "../../../shared/sessions/index.ts";
 import { createTrays, withFiles, type FilePicker, type Trays } from "./tray.ts";
-import { createModes, type Expected, type Modes } from "./mode.ts";
+import { createModes, inMinutes, type Expected, type Modes } from "./mode.ts";
 import { agentChange, goesTo, loginOf, NO_AGENT, OTHER_AGENT, whoRuns, type Who } from "./agent.ts";
 import { pickSetting, type Identity, type Kept, type Picked, type PickInput } from "./options.ts";
 import { barredBy } from "./press.ts";
@@ -80,6 +80,19 @@ export interface PhoneControls {
    * and a change of who runs it waits until this is over. `held`: `act` wasn't called.
    */
   starting<T>(nodeId: string, chatId: string, act: () => Promise<T>): Promise<{ held: string } | { did: T }>;
+  /**
+   * The one prompt that isn't the message box's: it starts a flow or an offered review. All that holds the chat's messages
+   * holds it, and it takes none of the files staged beside the draft. From before it leaves until its answer is known,
+   * everything else for that chat is held, and that is stored first, or nothing is sent. Without an answer the hold stays,
+   * over a restart too, until a person has looked (`startSeen`). Nothing is ever sent again by itself.
+   */
+  begin(nodeId: string, input: SendInput): Promise<SendResult>;
+  /** Such a prompt that is on its way there or was never answered. `until`: up to then it can still arrive. */
+  startOf(nodeId: string, chatId: string): ReturnType<Holds["blocked"]>;
+  /** The person looked at the chat and lets messages go again. False while the lost one can still arrive. */
+  startSeen(nodeId: string, chatId: string): boolean;
+  /** Changes with every `startOf`, but for time that goes by. */
+  starts: Store<number>;
   /** This chat was made there by a request that began at `askedAt`, so a change that was over by then is in it already. */
   born(nodeId: string, chat: Chat, askedAt: number): void;
   /** Drops all that was kept of a desktop here: paired anew, or every pairing erased. Unpairs nothing. */
@@ -97,6 +110,8 @@ export function createPhoneControls(o: {
   queueTarget: QueueGuard;
   /** openHolds(…), so that a hold outlives the app. Without it they last as long as this object. */
   holds?: Holds & Partial<Pick<KeptGuard, "ready" | "saved">>;
+  /** openHolds(… key: STARTS_KEY), for `begin`. Without it a lost start is forgotten with this object. */
+  starts?: Holds & Partial<Pick<KeptGuard, "ready" | "saved">>;
   /** Reads one chat past every list: ProfilesClient.chat. Without it a chat the lists leave out stays held after a change. */
   chatThere?(nodeId: string, chatId: string): ReturnType<ProfilesClient["chat"]>;
   /** withholdReceived(…).rows. Without it a search hit says nothing and opens nothing. */
@@ -108,6 +123,17 @@ export function createPhoneControls(o: {
   const clock = o.now ?? Date.now, holds: Holds & Partial<Pick<KeptGuard, "ready" | "saved">> = o.holds ?? createHolds({ now: clock });
   const trays = createTrays(), modes = createModes((nodeId) => client(nodeId).controls, async (nodeId, chatId) => { const is = await identity(nodeId, chatId); return is.who ?? (is.absent ? undefined : null); }, holds, clock);
   void holds.ready?.then(() => modes.sync(), () => {});
+  const starts: Holds & Partial<Pick<KeptGuard, "ready" | "saved">> = o.starts ?? createHolds({ now: clock }), told = createStore(0), tell = () => { told.set(told.get() + 1); };
+  void starts.ready?.then(tell, () => {});
+  /** What a start without an answer says to everything else that would go to its chat. */
+  const startHeld = (nodeId: string, chatId: string): string | null => {
+    const s = starts.blocked(nodeId, chatId);
+    return !s ? null : s.state === "look" ? "A flow or review was started here and no answer came. Look at this chat, then say above your message that messages may go."
+      : s.until === null ? "A flow or review is being started in this chat. Wait until its answer is here."
+        : `A flow or review was started here and no answer came. It may still arrive. Wait ${inMinutes(s.until - clock())}, then look at this chat.`;
+  };
+  /** Why nothing may go to this chat now, whatever holds it. */
+  const stopped = (nodeId: string, chatId: string): string | null => modes.blocked(nodeId, chatId) ?? startHeld(nodeId, chatId);
   /** Goes up when a desktop is forgotten: what was under way for it then says nothing any more. */
   const ages = new Map<string, number>(), ageOf = (nodeId: string) => ages.get(nodeId) ?? 0;
   /** Prompts on their way, by chat: a change that overtakes one would decide where it runs. */
@@ -176,6 +202,8 @@ export function createPhoneControls(o: {
     ages.set(nodeId, ageOf(nodeId) + 1);
     trays.forget(nodeId);
     modes.forget(nodeId);
+    starts.forget(nodeId);
+    tell();
     heard(nodeId, null);
     for (const [key, r] of rows) if (key.startsWith(`${nodeId}/`)) r.set(null);
     for (const key of [...movedAt.keys()]) if (key.startsWith(`${nodeId}/`)) movedAt.delete(key);
@@ -185,7 +213,7 @@ export function createPhoneControls(o: {
     const of = o.app.desktop(nodeId), had = clients.get(nodeId);
     if (had?.of === of) return had.client;
     const off = (chatId: string | undefined) => {
-      const message = chatId === undefined ? null : modes.blocked(nodeId, chatId);
+      const message = chatId === undefined ? null : stopped(nodeId, chatId);
       return message ? { ok: false as const, problem: { kind: "invalid" as const, message } } : null;
     };
     const base = withFiles(of, trays);
@@ -241,7 +269,7 @@ export function createPhoneControls(o: {
     let q = queues.get(key);
     if (!q) {
       const row = rowAt(nodeId, chat.id).get(); // a page's chat leaves `mirror` out
-      queues.set(key, q = createQueue({ controls: client(nodeId).controls, desktop: () => name(nodeId), row: (c) => read(nodeId, c), blocked: (to) => modes.blocked(nodeId, (to ?? chat).id), target: (to) => o.queueTarget(nodeId, to ?? rowAt(nodeId, chat.id).get() ?? chat),
+      queues.set(key, q = createQueue({ controls: client(nodeId).controls, desktop: () => name(nodeId), row: (c) => read(nodeId, c), blocked: (to) => stopped(nodeId, (to ?? chat).id), target: (to) => o.queueTarget(nodeId, to ?? rowAt(nodeId, chat.id).get() ?? chat),
         chat: { id: chat.id, project: chat.project, origin: chat.origin ?? row?.origin, mirror: chat.mirror ?? row?.mirror, node: chat.node || row?.node || null } }));
     }
     return q;
@@ -263,7 +291,7 @@ export function createPhoneControls(o: {
     if (got.ask) await modes.raise(nodeId, chat.id, got.ask, got.kept, "profile" in pick ? { seen: got.kept?.who ?? null } : undefined);
     else if (got.kept) modes.learn(nodeId, chat, got.kept, got.state === "set" && ("profile" in pick || "permissionMode" in pick));
   }
-  function born(nodeId: string, chat: Chat, askedAt: number): void { if (holds.blocked(nodeId, chat.id)?.state === "look") holds.agreed(nodeId, chat.id, askedAt); }
+  function born(nodeId: string, chat: Chat, askedAt: number): void { for (const h of [holds, starts]) if (h.blocked(nodeId, chat.id)?.state === "look") h.agreed(nodeId, chat.id, askedAt); }
   /** What was known of a chat goes, and the question is put. Its hold is in place already. */
   function doubt(nodeId: string, chatId: string, chat: Chat | null, expect: Expected | null, why = "This chat may run on another agent or login now."): void {
     const row = rowAt(nodeId, chatId), project = chat?.project ?? row.get()?.project, account = loginOf(chat?.agent, chat?.account);
@@ -286,6 +314,9 @@ export function createPhoneControls(o: {
     if (holds.ready) await holds.ready.catch(() => {});
     const { nodeId, chatId } = to, age = ageOf(nodeId);
     if (holds.blocked(nodeId, chatId ?? "")?.state === "wait") return off(`Another change there isn't over yet. ${modes.blocked(nodeId, chatId ?? "")}`);
+    // A lost start would arrive under another agent or login than its review said.
+    const lost = chatId === undefined ? null : startHeld(nodeId, chatId);
+    if (lost) return off(lost);
     if (chatId === undefined ? [...leaving.keys()].some((k) => k.startsWith(`${nodeId}/`)) : leaving.has(at(nodeId, chatId))) return off("A message or another change is on its way there. Wait until it has arrived.");
     holds.start(to);
     modes.sync(nodeId, chatId);
@@ -338,10 +369,32 @@ export function createPhoneControls(o: {
         return changing({ nodeId, chatId: chat.id }, go, (got) => (got.state === "unsure" ? { outcome: "unsure" } : got.state === "set" || got.state === "other" || (got.state === "refused" && got.ask) ? { outcome: "changed", modeSeen: got.state === "set" && !got.ask } : { outcome: "unchanged" }), not, after);
       }
     },
+    starts: told, startOf: (nodeId, chatId) => starts.blocked(nodeId, chatId),
+    startSeen(nodeId, chatId) { const ok = starts.agreed(nodeId, chatId, clock()); tell(); return ok; },
+    async begin(nodeId, input) {
+      const { chatId } = input, to = { nodeId, chatId }, age = ageOf(nodeId), no = (message: string): SendResult => ({ ok: false, problem: { kind: "invalid", message } });
+      const gone = () => (age === ageOf(nodeId) ? null : "That desktop was removed from this phone or paired anew.");
+      await starts.ready?.catch(() => {});
+      const why = gone() ?? stopped(nodeId, chatId) ?? (leaving.has(at(nodeId, chatId)) || picking.has(at(nodeId, chatId)) ? "A message or a change is on its way there. Wait until it has arrived." : null);
+      if (why) return no(why);
+      starts.start(to);
+      tell();
+      const end = (outcome: "unsure" | "unchanged") => { if (!gone()) { starts.end({ ...to, outcome }); tell(); } };
+      return carry1(nodeId, chatId, async () => {
+        try { await starts.saved?.(); } catch { end("unchanged"); return no("This phone couldn't store that something is being started, so it wasn't sent."); }
+        const since = gone() ?? modes.blocked(nodeId, chatId);
+        if (since) { end("unchanged"); return no(since); }
+        let got: SendResult;
+        try { got = await o.app.desktop(nodeId).send(input); } catch (e) { end("unsure"); throw e; }
+        end(!got.ok && got.problem.kind === "uncertain" ? "unsure" : "unchanged");
+        if (got.ok && got.value.state === "started" && !gone()) client(nodeId).turnOf(got.value.jobId, got.value.chatId);
+        return got;
+      });
+    },
     moved, born,
     clear(nodeId) { drop(nodeId); clients.delete(nodeId); },
     blocked(nodeId, chatId) {
-      if (chatId !== undefined) return modes.blocked(nodeId, chatId);
+      if (chatId !== undefined) return stopped(nodeId, chatId);
       return holds.blocked(nodeId, "")?.state === "wait" ? modes.blocked(nodeId, "") : null; // one that is over is in a new chat already
     },
     holding(client) {
@@ -362,7 +415,7 @@ export function createPhoneControls(o: {
         } };
     },
     async starting(nodeId, chatId, act) {
-      const off = () => modes.blocked(nodeId, chatId) ?? (holds.blocked(nodeId, "")?.state === "wait" ? modes.blocked(nodeId, "") : null);
+      const off = () => stopped(nodeId, chatId) ?? (holds.blocked(nodeId, "")?.state === "wait" ? modes.blocked(nodeId, "") : null);
       const held = off();
       if (held) return { held };
       let is: Awaited<ReturnType<QueueGuard>>;

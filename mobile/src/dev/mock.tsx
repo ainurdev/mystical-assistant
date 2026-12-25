@@ -25,6 +25,7 @@ import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addNotices } from "../../../contract/notices/mock.ts";
+import { addFlows } from "../../../contract/flows/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
@@ -77,6 +78,8 @@ const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true
 /** Studio's and Laptop's have one id. The folders are those of the projects' mock, so its switches count here too. */
 const autos = addAutomations(world, Object.fromEntries(Object.entries(demoAutomations()).map(([id, d]) => [id, { ...d, cwds: {}, trees: {} }])));
 const studioAutos = autos.get(IDS.studio)!;
+/** Studio has flows, a review, a goal and work lists under way. The Git level is the Git mock's. */
+const flows = addFlows(world)(IDS.studio);
 /** Last: the automations' mock answers this route too. Its teammate's chat and hosted run are the ones Studio lists already. */
 const bell = addNotices(world, undefined, { team: TEAM_CHAT, hosted: RUNS.done }).get(IDS.studio)!;
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
@@ -93,7 +96,7 @@ const link: NodeLink = { ...world.link, async request(r) {
 
 /** The sample desktops begin anew with the app, so by default what the phone keeps of their chats does too: drafts,
  *  its own chats and folders. The app itself keeps them (AsyncStorage). The switch does as well, to try a restart. */
-const chats = new Map<string, string>(), ours = (k: string) => k.startsWith("mystical.sessions") || k.startsWith("mystical.pins");
+const chats = new Map<string, string>(), ours = (k: string) => k.startsWith("mystical.sessions") || k.startsWith("mystical.pins") || k.startsWith("mystical.starts");
 const KEEP = "mock-keep-chats";
 let keeps = false;
 const asked = AsyncStorage.getItem(KEEP).then((x) => { keeps = x === "1"; });
@@ -182,6 +185,10 @@ function Tools() {
         {lose("Lose the reply to the next change of an automation or a wait", /automations\/(save|toggle|delete|run|try|test|script)$|sessions\/[^/]+\/wait$/)}
         <PickRow kind="switch" label="In 15 seconds, someone changes 'Morning look' at Studio" on={false} onPress={() => { setTimeout(() => studioAutos.change("a00000000001", { prompt: "Changed at the desktop." }), 15_000); }} />
         <PickRow kind="switch" label="The reading list waits for the basket rules" on={studioAutos.waits.some((w) => w.chat === IDS.shortChat && w.on)} onPress={act(() => studioAutos.waitOn(IDS.shortChat, IDS.longChat, "Split the basket rules", "merge the list"))} />
+        {lose("Lose the reply to the next change of a flow, review, goal or list", /api\/(flows|flow\/|council\/|tickets\/|worklist\/|spinoffs\/)|\/goal(\/act)?$/)}
+        <PickRow kind="switch" label="Studio's flows go off as the next one starts" on={flows.offMidStart} onPress={act(() => { flows.offMidStart = !flows.offMidStart; })} />
+        <PickRow kind="switch" label="Studio's flows are on" on={flows.settings.on} onPress={act(() => { flows.settings.on = !flows.settings.on; })} />
+        <PickRow kind="switch" label="In 15 seconds, the basket rules' flow is another one" on={false} onPress={() => { setTimeout(() => flows.replaceFlow(IDS.longChat), 15_000); }} />
         {lose("Lose the reply to the next notices marked read", /api\/notices$/)}
         <PickRow kind="switch" label="Someone reads Studio's bell" on={false} onPress={act(() => bell.mark(null))} />
         <PickRow kind="switch" label="In 10 seconds, someone reads Studio's bell" on={false} onPress={() => { setTimeout(() => bell.mark(null), 10_000); }} />
@@ -197,6 +204,8 @@ function Tools() {
       <Txt size={13} color={c.txm} testID="mock-reads">{`Contents of files asked for: ${world.traffic.filter((r) => r.path.startsWith("/node/api/files/read")).length}`}</Txt>
       <Label>Agents that automations started at Studio</Label>
       <Txt size={13} color={c.txm} testID="mock-started">{studioAutos.started.length ? studioAutos.started.map((s) => `${s.by}, in ${s.folder}`).join("\n") : "None"}</Txt>
+      <Label>Work that flows, reviews, goals and lists started at Studio</Label>
+      <Txt size={13} color={c.txm} testID="mock-flows">{flows.started.length ? flows.started.map((s) => `${s.by}, ${s.mode ?? "mode not said"}`).join("\n") : "None"}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
     </>
