@@ -15,7 +15,7 @@ type Body = Record<string, unknown>;
 interface Entry { name: string; level: Level; chat: "chat" | "other" | "mirror" | "lost"; status: number; body: Body }
 interface StopEntry { name: string; status: number; answer: Body; reviewed: string[] | null; now: string[] | null; still_allowed: number }
 const file = <T,>(name: string): T => JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8")) as T;
-const LOG = file<Entry[]>("./answers.json");
+const LOG = file<{ answers: Entry[] }>("./answers.json").answers;
 const said = (name: string): Body => { const e = LOG.find((x) => x.name === name); assert.ok(e, name); return e.body; };
 const seen = (name: string): ComputerSeen => { const s = readStatus(said(name)); assert.ok(s, name); return s; };
 const at = (more: Partial<ComputerTarget> = {}): ComputerTarget => ({ nodeId: IDS.studio, chatId: IDS.longChat, level: "admin", turn: null, elsewhere: false, ...more });

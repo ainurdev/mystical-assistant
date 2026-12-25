@@ -1,3 +1,25 @@
+diff --git a/contract/parity/parity.json b/contract/parity/parity.json
+index 6363478..95b605c 100644
+--- a/contract/parity/parity.json
++++ b/contract/parity/parity.json
+@@ -168,7 +168,7 @@
+   {"id": "VIS-08", "name": "Pictures not looked at yet", "phase": 4, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/shots.py"], "test": "tests/test_shots.py", "routes": ["GET shots"]},
+   {"id": "VIS-09", "name": "Images in the text", "phase": 2, "dashboard": "works", "miniapp": "works", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/chat_images.py", "bridge/imagesize.py"], "test": "tests/test_chat_images.py", "routes": ["GET chat-images", "GET chat-images/file", "POST chat-images", "POST chat-images*", "POST chat-images/upload"]},
+   {"id": "VIS-10", "name": "What was learned about interfaces", "phase": "desktop", "dashboard": "na: an agent asks for it", "miniapp": "na: an agent asks for it", "bot": "na: an agent asks for it", "phone": "na: The desktop does it by itself; there is nothing to show", "source": ["bridge/ux_mcp.py"], "test": "tests/test_ux_mcp.py"},
+-  {"id": "VIS-11", "name": "See and drive the desktop", "phase": 4, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "missing: no view of it and no stop of its own; its state is a plain line", "needs": "app", "source": ["bridge/computer.py", "bridge/computer_mcp.py"], "test": "tests/test_computer.py", "routes": ["GET sessions/*/computer", "POST sessions/*/computer"], "events": ["computer_state"]},
++  {"id": "VIS-11", "name": "See and drive the desktop", "phase": 4, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "reduced: says whether a chat drives, how old that is and how to stop it there; no picture, and no stop, since the desktop's names a chat and not the drive", "needs": "desktop", "proof": {"level": "check", "at": "mobile/src/computerStatus/ComputerStatus.tsx", "check": "contract/computerStatus/computer.check.ts :: the reader keeps who drives, and no name"}, "source": ["bridge/computer.py", "bridge/computer_mcp.py"], "test": "tests/test_computer.py", "routes": ["GET sessions/*/computer", "POST sessions/*/computer"], "events": ["computer_state"]},
+   {"id": "TEAM-01", "name": "Rivendell jobs", "phase": 4, "dashboard": "works", "miniapp": "missing", "bot": "works", "phone": "missing: no screen", "needs": "app", "source": ["bridge/rivendell.py", "bridge/rivendell_instances.py"], "test": "tests/test_rivendell.py", "routes": ["GET rivendell", "GET rivendell/queue", "POST rivendell", "POST rivendell#add", "POST rivendell#remove", "POST rivendell#update", "POST rivendell/again", "POST rivendell/queue", "POST rivendell/queue#accept", "POST rivendell/queue#reject"]},
+   {"id": "TEAM-02", "name": "Labels and groups of jobs", "phase": 4, "dashboard": "works", "miniapp": "works", "bot": "missing", "phone": "missing: a job's chat looks like any other; the Plugins tab stays empty", "needs": "app", "source": ["bridge/rivendell_jobs.py"], "test": "tests/test_rivendell_jobs.py"},
+   {"id": "TEAM-03", "name": "Before and after pictures", "phase": 4, "dashboard": "na: the desktop does it by itself", "miniapp": "na: the desktop does it by itself", "bot": "na: the desktop does it by itself", "phone": "missing: no screen", "needs": "app", "source": ["bridge/rivendell_evidence.py"], "test": "tests/test_rivendell_evidence.py"},
+@@ -214,7 +214,7 @@
+   {"id": "DESK-06", "name": "Summon with a key", "phase": 5, "dashboard": "works", "miniapp": "na: a desktop system's own", "bot": "na: a desktop system's own", "phone": "missing: no quick control beyond the icon", "needs": "native", "source": ["macos/Sources/Mystical/SummonShortcut.swift"]},
+   {"id": "DESK-07", "name": "System notifications with buttons", "phase": 2, "dashboard": "works", "miniapp": "na: a desktop system's own", "bot": "na: a desktop system's own", "phone": "missing: the app sends none, and nothing arrives when it is closed", "needs": "native", "source": ["macos/Sources/Mystical/Notifier.swift", "windows/app/Notifier.cs"]},
+   {"id": "DESK-08", "name": "Design browser as a native view", "phase": 3, "dashboard": "works", "miniapp": "na: a desktop system's own", "bot": "na: a desktop system's own", "phone": "missing: no screen", "needs": "app", "source": ["macos/Sources/Mystical/BrowserViews.swift", "windows/app/BrowserViews.cs"], "test": "tests/test_design_browser.py"},
+-  {"id": "DESK-09", "name": "Let an agent drive the desktop", "phase": 4, "dashboard": "na: an agent asks for it", "miniapp": "na: an agent asks for it", "bot": "na: an agent asks for it", "phone": "missing: no view of it and no stop of its own", "needs": "app", "source": ["macos/Sources/Mystical/ComputerUse.swift"], "test": "tests/test_computer.py", "routes": ["POST computer/app", "POST computer/call"]},
++  {"id": "DESK-09", "name": "Let an agent drive the desktop", "phase": 4, "dashboard": "na: an agent asks for it", "miniapp": "na: an agent asks for it", "bot": "na: an agent asks for it", "phone": "reduced: as VIS-11", "needs": "desktop", "proof": {"level": "check", "at": "mobile/src/computerStatus/ComputerStatus.tsx", "check": "contract/computerStatus/computer.check.ts :: the steps say what each stop ends"}, "source": ["macos/Sources/Mystical/ComputerUse.swift"], "test": "tests/test_computer.py", "routes": ["POST computer/app", "POST computer/call"]},
+   {"id": "DESK-10", "name": "Capture for checking", "phase": 5, "dashboard": "na: done from a shell", "miniapp": "na: done from a shell", "bot": "na: done from a shell", "phone": "missing: no report a person could send", "needs": "app", "source": ["macos/probe.sh", "macos/capture.sh"]},
+   {"id": "DESK-11", "name": "mystical:// links", "phase": 2, "dashboard": "works", "miniapp": "na: a desktop system's own", "bot": "na: a desktop system's own", "phone": "missing: the app claims no link", "needs": "native", "source": ["macos/Sources/MysticalCore/DeepLink.swift", "windows/app/Core/DeepLink.cs"]},
+   {"id": "DESK-12", "name": "The app's own settings", "phase": 2, "dashboard": "works: in the desktop windows", "miniapp": "na: a desktop system's own", "bot": "na: a desktop system's own", "phone": "reduced: theme and list options", "needs": "app", "proof": {"level": "check", "at": "mobile/src/sidebar/model.ts", "check": "mobile/src/sidebar/model.check.ts :: stored prefs of any shape read back whole"}, "source": ["bridge/dashboard/web/src/components/hud/SettingsModal.tsx", "macos/Sources/MysticalCore/MacPrefs.swift"]},
 diff --git a/mobile/scripts/check-production.mjs b/mobile/scripts/check-production.mjs
 index d28de37..4430c65 100644
 --- a/mobile/scripts/check-production.mjs
@@ -12,7 +34,7 @@ index d28de37..4430c65 100644
  
  function bundles(platform, ...more) {
 diff --git a/mobile/src/dev/mock.tsx b/mobile/src/dev/mock.tsx
-index ffc28b1..b66aa71 100644
+index 3cd214c..7804011 100644
 --- a/mobile/src/dev/mock.tsx
 +++ b/mobile/src/dev/mock.tsx
 @@ -10,6 +10,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -32,10 +54,10 @@ index ffc28b1..b66aa71 100644
  
  /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
  let slow = false;
-@@ -104,6 +105,9 @@ function Tools() {
-         {(["work", "run"] as const).map((to) => (
+@@ -119,6 +120,9 @@ function Tools() {
            <PickRow key={to} kind="switch" label={`In 30 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 30_000); }} />
          ))}
+         <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
 +        <PickRow kind="switch" label="Mystical.app on Studio is quiet" on={!computer.appOnline} onPress={act(() => { computer.appOnline = !computer.appOnline; })} />
 +        <PickRow kind="switch" label="The basket rules drive Studio" on={computer.holder?.chatId === IDS.longChat} onPress={act(() => { if (computer.holder) computer.turnEnds(); else { computer.allow(IDS.longChat, ["Pretend Sheets"]); computer.drive(IDS.longChat, "Split the basket rules"); } })} />
 +        <PickRow kind="switch" label="Press Esc at Studio" on={false} onPress={act(() => computer.stopThere())} />

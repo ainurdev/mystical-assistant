@@ -162,7 +162,7 @@ def status(name, sid=chat, level="admin"):
     before = ({k: v for k, v in computer._grants.items()}, computer._holder and dict(computer._holder), {k: list(t.did) for k, t in turns.items()})
     got = ask("GET", f"sessions/{sid}/computer", level=level)
     assert before == ({k: v for k, v in computer._grants.items()}, computer._holder, {k: t.did for k, t in turns.items()}), name    # reading changes nothing
-    answers.append({"name": name, "level": level, "chat": {chat: "chat", other: "other", mirror: "mirror", lost: "lost"}[sid], **got})
+    answers.append({"name": name, "method": "GET", "path": "sessions/{id}/computer", "level": level, "chat": {chat: "chat", other: "other", mirror: "mirror", lost: "lost"}[sid], **got})
     return got["body"]
 
 
@@ -222,7 +222,9 @@ mac[0] = False
 status("not a Mac")
 
 for name, rows in (("answers.json", answers), ("stops.json", stops)):
-    text = "[\n" + ",\n".join(json.dumps(e, ensure_ascii=False) for e in rows) + "\n]\n"
+    text = "[\n" + ",\n".join(json.dumps(e, ensure_ascii=False) for e in rows) + "\n]"
+    # contract/parity/check.py reads every answers.json of contract/, by this shape.
+    text = f'{{"about": "Written by real_answers.py from the bridge at 89bc66d1.", "answers": {text}}}\n' if name == "answers.json" else text + "\n"
     assert home not in text
     file = os.path.join(here, name)
     if "--write" in sys.argv:

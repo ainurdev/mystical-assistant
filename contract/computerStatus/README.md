@@ -65,8 +65,8 @@ It asks once on opening, on a new turn or access and on coming back to the front
 
 ## Wiring it into the app
 
-`wiring.patch` is for #62 at 12a2ea3b, not applied: `git apply contract/computerStatus/wiring.patch`. It type-checks there. It adds a Computer tab,
-one `createComputerLooks(link)` for the app, `looks.forget` where a desktop is forgotten, the mock with three switches, and its marks in `check-production.mjs`.
+`wiring.patch` is for #62 at ef42c6bf, not applied: `git apply contract/computerStatus/wiring.patch`. It type-checks there. It adds a Computer tab,
+one `createComputerLooks(link)` for the app, `looks.forget` where a desktop is forgotten, the mock with three switches, its marks in `check-production.mjs`, and the lines of VIS-11 and DESK-09 in #84's `parity.json`.
 
 ```tsx
 <ComputerStatusPanel looks={looks} target={target} desktop={machine.name} chat={title} />
@@ -81,7 +81,6 @@ const target: ComputerTarget = {
 - **`desktop`** has to be the name from `tellApart()`, as #62's machines have. It is what sets two desktops of one name apart.
 - **`ComputerStatusSheet`** is the same over a chat, with `onClose`. **From #89:** its `computer_state` rows stay history. One may open this sheet for its chat, and hands over nothing else.
 - **#96** is the shared browser, which is something else: a browser there isn't a drive here.
-- **#84's row** for VIS-11 and DESK-09: "reduced: who drives, how old that is, and steps to stop; no picture, and no Stop, since the desktop's isn't bound to a drive".
 - **Release:** the patch adds `"MockComputer"`, `"addComputers"` and `"Pretend Sheets"` to `MOCK` in `scripts/check-production.mjs`. That script wasn't run here.
 
 ## Limits
