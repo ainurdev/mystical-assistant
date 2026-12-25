@@ -151,7 +151,7 @@ const LOST: Record<string, string> = { model: "model", permission_mode: "mode", 
 
 export function askMove(m: AgentMove, desktop: string): Asked {
   const { history: h, into, from, mode, login } = m, low = (s: string) => s.replace(/^(The|Login)/, (x) => x.toLowerCase());
-  const lines: Line[] = [plain(`Only this chat on ${desktop}: "${m.chat.title || "Untitled"}". From its next turn it runs on ${into}, ${m.to ? `with the profile "${m.to.name}"` : "without a profile. It keeps the model, mode and effort it has now"}.`)];
+  const lines: Line[] = [plain(`Only this chat on ${desktop}: "${m.chat.title || "Untitled"}". From its next turn it runs on ${into}${!login && m.to?.account ? `, ${low(loginName(m.to.agent, m.to.account))}` : ""}, ${m.to ? `with the profile "${m.to.name}"` : "without a profile. It keeps the model, mode and effort it has now"}.`)];
   if (login) {
     lines.push(warn(`It stays on ${into}, but goes from ${low(login.from)} to ${low(login.into)}. That is another account: it uses that one's plan and limits, and what is sent is under that one's terms.`));
     lines.push(plain(`${desktop} tells this phone only which login it is, not whose. Look there, under Accounts, if you aren't sure.`));
