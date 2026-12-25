@@ -42,6 +42,8 @@ test("a malformed answer shows nothing, a partial one what it has", () => {
   for (const b of [null, undefined, "", [], {}, { ...SAMPLE, available: "yes" }, { ...SAMPLE, available: undefined }, { available: true }, { available: true, cpu: "42", mem_pct: 30 }]) assert.equal(readLoad(b), null, JSON.stringify(b));
   for (const cpu of [null, "42", NaN, Infinity, -1, 101]) assert.deepEqual(values({ ...SAMPLE, cpu }), ["Not known", "30% in use"], String(cpu));
   for (const more of [{ mem_pct: null }, { mem_pct: 130 }, { mem_total: -4 }, { mem_total: "31" }, { mem_total: Infinity }]) assert.equal((readLoad({ ...SAMPLE, ...more }) as Measured).memory, null, JSON.stringify(more));
+  const { cpu: _c, ...noCpu } = SAMPLE, { mem_total: _t, ...noTotal } = SAMPLE, { mem_pct: _p, ...noPercent } = SAMPLE;
+  assert.deepEqual([noCpu, noTotal, noPercent].map(values), [["Not known", "30% in use"], ["42% in use", "Not known"], ["42% in use", "Not known"]], "a field that isn't there is no 0");
   assert.deepEqual(readLoad(SAMPLE), { kind: "measured", cpu: 42, memory: { percent: 30, total: 31.2 } }, "no host, processes, network or load average");
 });
 
@@ -83,6 +85,44 @@ test("a late answer belongs to nobody: another desktop, unpaired, closed", async
   assert.equal(loads.get().problem, null, "the app closed it itself");
   loads.forget("a");
   assert.notEqual(loads.get().last, null, "another one's pairing ended");
+});
+
+test("an old answer that comes during or after a newer question restores nothing", async () => {
+  const OLD = { status: 200, body: { ...SAMPLE, cpu: 77 } }, DENIED = { status: 403, body: { error: "made up" } };
+  const UNPAIRED = { status: 401, body: { why: "unpaired" } };
+  const between: [string, (l: ReturnType<typeof held>["loads"]) => void, LinkResponse, string | undefined][] = [
+    ["access denied", (l) => l.leave(), DENIED, "access"],
+    ["unpaired there", (l) => l.leave(), UNPAIRED, "refused"],
+    ["paired anew", (l) => { l.forget("a"); l.aim("a"); }, YES, undefined],
+    ["to another desktop and back", (l) => { l.aim("b"); l.aim("a"); }, YES, undefined],
+  ];
+  for (const [name, change, newer, problem] of between) for (const oldFirst of [true, false]) {
+    const { waiting, loads } = held();
+    loads.aim("a");
+    const first = loads.ask();
+    change(loads);
+    const second = loads.ask();
+    assert.deepEqual(waiting.map((w) => w.nodeId), ["a", "a"], name);
+    if (oldFirst) {
+      waiting[0]!.ok(OLD);
+      assert.equal(await first, false, name);
+      assert.deepEqual(loads.get(), { nodeId: "a", asking: true, last: null, problem: null }, `${name}: the newer question still waits`);
+    }
+    waiting[1]!.ok(newer);
+    assert.equal(await second, newer === YES, name);
+    const then = loads.get();
+    if (!oldFirst) { waiting[0]!.ok(OLD); assert.equal(await first, false, name); }
+    assert.equal(loads.get(), then, `${name}: nothing changed after it`);
+    assert.equal(then.problem?.kind, problem, name);
+    assert.deepEqual(then.last?.reading, newer === YES ? readLoad(SAMPLE) : undefined, name);
+  }
+});
+
+test("on the screen only the button asks", () => {
+  const code = readFileSync(new URL("../../mobile/src/desktopLoad/DesktopLoad.tsx", import.meta.url), "utf8");
+  assert.equal(code.match(/loads\.ask\(/g)?.length, 1);
+  assert.equal(code.match(/(?<![\w.])ask\(\)/g)?.length, 2, "its definition and one use");
+  assert.match(code, /<Button [^\n]* onPress=\{\(\) => void ask\(\)\} \/>/);
 });
 
 test("out of touch keeps the last reading as old; a refusal keeps nothing", async () => {
