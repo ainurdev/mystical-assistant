@@ -1,0 +1,260 @@
+/**
+ * Keeps a chat's prompts in the folder that chat works in, or keeps them on the phone.
+ *
+ * What the desktop does at 89bc66d1:
+ *  - a turn runs in the folder stored with the chat. When that folder is gone it runs in the
+ *    project's own, without a word (runner.py _finalize_run_context);
+ *  - `POST run` takes a `cwd`, and answers 410 when no such folder is there (server.py _run).
+ *    That is all it does with it: it isn't compared with the chat's folder, and the turn
+ *    doesn't use it. A chat moved to another folder, or a path that is another thing now, passes;
+ *  - a queued prompt names no folder, and the desktop starts it later by the first rule
+ *    (queue_manager.py _default_run_fn). Retry, resume, move and "send now" do the same.
+ *
+ * So this link reads the chat right before each prompt, and for a worktree the project's list
+ * too, sends that folder along, and refuses what isn't as it was. And it starts nothing
+ * through the queue unless the chat works in the project's own folder.
+ *
+ * One exception: a phone at `run` may not read chats. A chat it last knew in the project's own
+ * folder still gets its prompts there, on what was saved, and `Target.basis` says "saved".
+ *
+ * Fail closed: a chat it knows nothing of is looked up first, and one that can't be looked up
+ * gets no prompt. A refusal is a 410 for `run` and a 409 with `why` for the queue, never a
+ * lost reply, so the words stay a draft. It repeats nothing and changes no chat.
+ *
+ * What it can't close: between the desktop's own 410 check and the start of the turn the
+ * folder can still go. With that desktop's relevance check on, that is up to 25 seconds.
+ * contract/projects/README.md, P5, has what would.
+ */
+import { linkCode, type LinkResponse, type NodeLink } from "../node/index.ts";
+import { pathOf, type PlacedChat, type ProjectsWire, type WorktreesWire } from "./wire.ts";
+
+/** AsyncStorage's own names. */
+export interface PinStore { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> }
+export const PINS_KEY = "mystical.pins.2";
+const MOST = 500;
+
+/** A chat's folder as this phone last knew it. */
+export interface Pin {
+  project: string;
+  folder: string;
+  /** The project's own folder. Null: not told apart yet. */
+  main: boolean | null;
+  /** The worktree's branch, null for none. Left out until it was read. */
+  branch?: string | null;
+}
+export type TargetWhy =
+  | "gone"        // its folder is no worktree of the project any more
+  | "moved"       // the chat works in another folder now
+  | "branch"      // the same folder, on another branch
+  | "outside"     // that desktop lets no device work there
+  | "unverified"  // it couldn't be read, so nobody knows
+  | "queue";      // a worktree, and that desktop's queue can't hold on to one
+/**
+ * "fresh": that desktop said so just now, for this very answer.
+ * "saved": its access rules let this phone look nothing up, so this is what the phone last knew, maybe from
+ * before a relaunch. Only ever the project's own folder. Never show it as confirmed: the chat may have moved since.
+ */
+export type TargetBasis = "fresh" | "saved";
+export type Target =
+  /** `folder` null: the project's own. */
+  | { ok: true; folder: string | null; branch: string | null; basis: TargetBasis }
+  /** `now`: where the chat stands, for the person to look at. `accept` takes it. Left out where no prompt could go. */
+  | { ok: false; why: TargetWhy; message: string; now?: { folder: string; branch: string | null } };
+
+export interface Pins {
+  /** Give this one to everything: createMystical, createProjectsClient. */
+  link: NodeLink;
+  /** What this phone last knew, from storage, a list or a check. Asks nobody, so it confirms nothing: `mayRun` does. Null: nothing. */
+  known(nodeId: string, chatId: string): Promise<Pin | null>;
+  /** Whether a prompt may go to this chat now. Always asks that desktop. `basis` says whether it answered. The link asks this itself, again, for each prompt. */
+  mayRun(nodeId: string, chatId: string): Promise<Target>;
+  /** Whether that desktop's queue may start something in this chat. Always reads, and "fresh" when ok. For a move, ask it of the chat it goes to. */
+  mayQueue(nodeId: string, chatId: string): Promise<Target>;
+  /** A person saw `now` and goes on there. Read once more: what changed again since is refused again. */
+  accept(nodeId: string, chatId: string, seen: { folder: string; branch: string | null }): Promise<Target>;
+  /** With every unpairing. Paired again, each chat is looked up anew. */
+  forget(nodeId: string): Promise<void>;
+}
+
+/** The queue's operations that start no prompt and add none. Any other, a new one too, needs `mayQueue`. */
+const QUEUE_QUIET: ReadonlySet<string> = new Set(["remove", "rewrite", "bump", "reorder", "pause", "cancel", "clear-done", "clear-updates"]);
+/** The chat in whose folder a `POST queue/<op>` can start a prompt, or null when it can't. For #68's names: enqueue, steer, retry, resume, move. */
+export function queueStartsIn(op: string, body: unknown): string | null {
+  const b = isObject(body) ? body : {}, chat = String((op === "move" ? b.to : b.session_id) ?? "").trim();
+  // Words sent straight into the running turn stay in that turn's folder. With none running they are refused there.
+  return QUEUE_QUIET.has(op) || (op === "steer" && !b.item_id) ? null : chat;
+}
+
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+const isPin = (x: unknown): x is Pin => isObject(x) && typeof x.folder === "string" && typeof x.project === "string";
+const no = (why: TargetWhy, message: string, now?: { folder: string; branch: string | null }): Extract<Target, { ok: false }> => ({ ok: false, why, message, ...(now ? { now } : {}) });
+/** The desktop answered that this phone may not read the chat: no failure, and nothing learned. */
+const BARRED = no("unverified", "This phone can't check which folder this chat works in, so nothing was sent. A new chat in the main checkout can go on.");
+const on = (branch: string | null) => (branch ? `on ${branch}` : "on no branch");
+
+/** The same link with another `request`. Native's object can be of any kind, so what else it has is passed on untouched. */
+function withRequest(link: NodeLink, request: NodeLink["request"]): NodeLink {
+  const read = (key: PropertyKey): unknown => {
+    if (key === "request") return request;
+    const v: unknown = Reflect.get(link, key);
+    return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(link) : v;
+  };
+  return new Proxy({} as NodeLink, {
+    get: (_t, key) => read(key),
+    has: (_t, key) => Reflect.has(link, key),
+    ownKeys: () => [...new Set([...Reflect.ownKeys(link), "request"])],
+    getOwnPropertyDescriptor: (_t, key) => (key === "request" || Reflect.getOwnPropertyDescriptor(link, key) ? { value: read(key), enumerable: true, configurable: true } : undefined),
+  });
+}
+
+/** The desktop doesn't let this phone in: its own answer, for whoever asked. */
+class Shut extends Error {
+  reply: LinkResponse;
+  constructor(reply: LinkResponse) { super("refused"); this.reply = reply; }
+}
+
+export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
+  /** "<desktop>/<chat>". The newest last. */
+  const pins = new Map<string, Pin>(), bases = new Map<string, string>(), ages = new Map<string, number>();
+  const keyOf = (nodeId: string, chatId: string) => `${nodeId}/${chatId}`;
+  const ageOf = (nodeId: string) => ages.get(nodeId) ?? 0;
+  const ready = (async () => {
+    try {
+      const kept: unknown = JSON.parse(await store?.getItem(PINS_KEY) ?? "null");
+      if (Array.isArray(kept)) for (const x of kept as unknown[]) if (Array.isArray(x) && typeof x[0] === "string" && isPin(x[1])) pins.set(x[0], x[1]);
+    } catch { /* unreadable: each chat is looked up before its next prompt */ }
+  })();
+  let writing = Promise.resolve();
+  const save = () => (writing = writing.then(() => store?.setItem(PINS_KEY, JSON.stringify([...pins].slice(-MOST)))).catch(() => { /* this run of the app still knows, the next one looks up */ }));
+  const put = (nodeId: string, chatId: string, pin: Pin) => { const k = keyOf(nodeId, chatId); pins.delete(k); pins.set(k, pin); return save(); };
+
+  /** From the rows that pass. It fills in what isn't known and changes nothing that is: a chat that moved is for a person to see. */
+  async function learn(nodeId: string, rows: unknown[], asked: Record<string, unknown> | null) {
+    let news = false;
+    for (const r of rows as PlacedChat[]) {
+      if (!isObject(r) || typeof r.id !== "string" || typeof r.cwd !== "string" || !r.cwd || typeof r.project !== "string" || r.mirror || r.node) continue;
+      const k = keyOf(nodeId, r.id), old = pins.get(k);
+      if (old) {
+        if (old.folder !== r.cwd && old.main) { pins.set(k, { ...old, main: null }); news = true; }   // looked up before its next prompt
+        continue;
+      }
+      const base = bases.get(nodeId);
+      // Made here just now without a folder: the project's own is what the desktop takes then.
+      const main = asked && !asked.cwd && !asked.branch ? true : base ? r.cwd === pathOf(base, r.project) || null : null;
+      const branch = asked?.cwd && !r.work_cwd && typeof r.branch === "string" && r.branch ? r.branch : undefined;
+      pins.set(k, { project: r.project, folder: r.cwd, main, ...(branch ? { branch } : {}) });
+      news = true;
+    }
+    if (news) await save();
+  }
+
+  /** A read for a prompt that hasn't left. Whatever happens to it, the prompt wasn't sent, and the code says so. */
+  async function read(nodeId: string, sub: string): Promise<LinkResponse> {
+    let got: LinkResponse;
+    try {
+      got = await link.request({ nodeId, method: "GET", path: `/node/api/${sub}` });
+    } catch (e) {
+      const code = linkCode(e);
+      throw code && code !== "no_reply" && code !== "unknown" ? e : Object.assign(new Error("no answer about the chat's folder, so nothing was sent"), { code: "not_sent" });
+    }
+    if (got.status === 401) throw new Shut(got);
+    return got;
+  }
+
+  interface Facts { project: string; folder: string; main: boolean; listed: boolean; usable: boolean; branch: string | null }
+  async function look(nodeId: string, chatId: string): Promise<Facts | Extract<Target, { ok: false }>> {
+    const unread = (what: string, status: number) => no("unverified", status === 403 ? `This phone's access there doesn't let it check ${what}, so nothing was sent.` : `It couldn't be checked ${what}, so nothing was sent.`);
+    const one = await read(nodeId, `sessions/${encodeURIComponent(chatId)}?tail=1`);
+    if (one.status === 403) return BARRED;
+    const row = isObject(one.body) ? one.body.session as PlacedChat | undefined : undefined;
+    if (one.status !== 200 || !isObject(row)) return unread("which folder this chat works in", one.status);
+    if (row.id !== chatId || typeof row.cwd !== "string" || !row.cwd || typeof row.project !== "string" || row.node) return no("unverified", row.node ? "This chat's work runs on another machine, so its folder can't be checked from here. Nothing was sent." : "That desktop doesn't say which folder this chat works in, so nothing was sent.");
+    const { project, cwd: folder } = row;
+    if (!bases.has(nodeId)) {
+      const p = await read(nodeId, "projects"), base = isObject(p.body) ? (p.body as Partial<ProjectsWire>).base : undefined;
+      if (p.status !== 200 || typeof base !== "string") return unread("which folder this chat works in", p.status);
+      bases.set(nodeId, base);
+    }
+    if (folder === pathOf(bases.get(nodeId)!, project)) return { project, folder, main: true, listed: true, usable: true, branch: null };
+    const t = await read(nodeId, `git/worktrees?project=${encodeURIComponent(project)}`), trees = isObject(t.body) ? (t.body as Partial<WorktreesWire>).worktrees : undefined;
+    if (t.status !== 200 || !Array.isArray(trees)) return unread("this chat's worktree", t.status);
+    const tree = trees.find((x) => x.path === folder);
+    return { project, folder, main: !!tree?.is_main, listed: !!tree, usable: !!tree && tree.rel !== null, branch: tree && !tree.detached && tree.branch ? tree.branch : null };
+  }
+
+  /** The chat as it is, held against what was known. `seen`: what a person agreed to instead. */
+  async function check(nodeId: string, chatId: string, seen?: { folder: string; branch: string | null }): Promise<Target> {
+    const age = ageOf(nodeId), f = await look(nodeId, chatId);
+    if ("ok" in f) return f;
+    const now = { folder: f.folder, branch: f.branch }, pin = pins.get(keyOf(nodeId, chatId));
+    const want = seen ?? pin;
+    const listed = f.main || f.listed;
+    // Seen elsewhere: what was saved is no longer good for a time when nothing can be read.
+    if (pin?.main && pin.folder !== f.folder && age === ageOf(nodeId)) await put(nodeId, chatId, { ...pin, main: null });
+    if (want && want.folder !== f.folder) return no("moved", `This chat works in another folder now: ${f.folder}. It was ${want.folder}. Nothing was sent.`, listed && f.usable ? now : undefined);
+    if (!listed) return no("gone", `This chat's folder is no worktree of its project any more: ${f.folder}. Nothing was sent. Start a new chat to go on.`);
+    if (!f.usable) return no("outside", `That desktop doesn't let this phone work in ${f.folder}. Nothing was sent.`);
+    if (want && !f.main && want.branch !== undefined && want.branch !== f.branch) return no("branch", `This chat's worktree is ${on(f.branch)} now, not ${on(want.branch)}. Nothing was sent.`, now);
+    if (age === ageOf(nodeId)) await put(nodeId, chatId, { project: f.project, folder: f.folder, main: f.main, ...(f.main ? {} : { branch: f.branch }) });
+    return { ok: true, folder: f.main ? null : f.folder, branch: f.branch, basis: "fresh" };
+  }
+  /** For a caller that isn't the link: a desktop that can't be asked is an answer too. */
+  const told = async (ask: () => Promise<Target>): Promise<Target> => {
+    await ready;
+    try { return await ask(); } catch { return no("unverified", "That desktop couldn't be asked which folder this chat works in. Nothing was sent."); }
+  };
+  const run = async (nodeId: string, chatId: string): Promise<Target> => {
+    const t = await check(nodeId, chatId);
+    return t === BARRED && pins.get(keyOf(nodeId, chatId))?.main ? { ok: true, folder: null, branch: null, basis: "saved" } : t;
+  };
+  const queue = async (nodeId: string, chatId: string): Promise<Target> => {
+    const t = await check(nodeId, chatId);
+    return t.ok && t.folder ? no("queue", "This chat works in its own worktree. That desktop's queue doesn't hold on to the folder, so a waiting prompt could end up in the project's main one. Nothing was queued. Send it when the turn has ended.") : t;
+  };
+
+  const request: NodeLink["request"] = async (req) => {
+    await ready;
+    const { nodeId } = req, sub = req.path.split("?", 1)[0]!.replace("/node/api/", ""), body = isObject(req.body) ? req.body : null, post = req.method === "POST";
+    let send = req;
+    try {
+      if (post && sub === "git/worktree/remove") {
+        return { status: 409, body: { error: "That desktop always removes a worktree with force, so this app doesn't ask it to.", why: "forced" } };
+      }
+      if (post && sub === "run" && body?.session_id) {
+        const t = await run(nodeId, String(body.session_id).trim());
+        if (!t.ok) return { status: 410, body: { error: t.message, why: t.why } };
+        if (t.folder && body.cwd && body.cwd !== t.folder) return { status: 410, body: { error: `This chat works in ${t.folder}, not in ${String(body.cwd)}. Nothing was sent.`, why: "moved" } };
+        if (t.folder) send = { ...req, body: { ...body, cwd: t.folder } };
+      }
+      if (post && sub.startsWith("queue/")) {
+        const chat = queueStartsIn(sub.slice(6), body);
+        const t = chat ? await queue(nodeId, chat) : null;
+        if (t && !t.ok) return { status: 409, body: { error: t.message, why: `folder_${t.why}` } };
+      }
+    } catch (e) {
+      if (e instanceof Shut) return e.reply;
+      throw e;
+    }
+    const age = ageOf(nodeId), got = await link.request(send);
+    if (got.status === 200 && isObject(got.body) && age === ageOf(nodeId)) {
+      if (sub === "projects" && typeof got.body.base === "string") bases.set(nodeId, got.body.base);
+      if (sub === "sessions") await learn(nodeId, Array.isArray(got.body.sessions) ? got.body.sessions : [got.body.session], post ? body ?? {} : null);
+    }
+    return got;
+  };
+
+  return {
+    link: withRequest(link, request),
+    async known(nodeId, chatId) { await ready; return pins.get(keyOf(nodeId, chatId)) ?? null; },
+    mayRun: (nodeId, chatId) => told(() => run(nodeId, chatId)),
+    mayQueue: (nodeId, chatId) => told(() => queue(nodeId, chatId)),
+    accept: (nodeId, chatId, seen) => told(() => check(nodeId, chatId, seen)),
+    async forget(nodeId) {
+      await ready;
+      ages.set(nodeId, ageOf(nodeId) + 1);     // an answer still under way is not remembered
+      for (const k of [...pins.keys()]) if (k.startsWith(`${nodeId}/`)) pins.delete(k);
+      bases.delete(nodeId);
+      await save();
+    },
+  };
+}
