@@ -326,6 +326,15 @@ test("at run: only this pairing's own chats, their newest turn, and nothing afte
   assert.equal([...k.storage.data].some(([key, v]) => key.includes(IDS.attic) || v.includes(chatId)), false);
 });
 
+test("lowered to run while a chat of the desktop's is open: what was read goes from the screen, and the draft stays unsent", async () => {
+  const k = setup(), s = await opened(k);
+  s.setDraft("after lowering");
+  assert.ok(see(s).rows.length);
+  k.world.desktop(IDS.studio).setLevel("run");
+  await k.clock.pass(20_000);
+  assert.deepEqual([see(s).access, see(s).rows, see(s).cards, see(s).draft.text, await s.send(), k.posts()], ["none", [], [], "after lowering", false, 0]);
+});
+
 test("the desktop out of reach: two quiet tries, then it says so; only its own word means removed", async () => {
   const k = setup(), s = await opened(k);
   k.world.down.add("lan");

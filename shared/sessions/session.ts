@@ -516,7 +516,8 @@ export function createSession(o: SessionDeps): ChatSession {
       if (cursor === undefined) return;
       const got = await client.chat(chatId, { cursor });
       if (g !== gen) return;
-      if (!got.ok) return retryable(got.problem) ? load() : lost(got.problem, g, 0);
+      // Refused where it was read a moment ago: this phone's access was lowered, and what it may still show is asked anew.
+      if (!got.ok) return retryable(got.problem) || got.problem.kind === "access" ? load() : lost(got.problem, g, 0);
       if (seal(got.value.session)) { changed(); continue; }
       const newest = got.value.turns.at(-1);
       if (access === "drive" && newest && (newest.id !== turn.id || (newest.status === "running") !== (turn.state !== "ended"))) return load(true);
