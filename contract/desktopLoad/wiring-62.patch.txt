@@ -1,0 +1,117 @@
+diff --color -ru base62/contract/parity/parity.json app62/contract/parity/parity.json
+--- a/contract/parity/parity.json
++++ b/contract/parity/parity.json
+@@ -37,7 +37,7 @@
+   {"id": "CORE-12", "name": "Export and import an install", "phase": 4, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/move.py", "bridge/movejob.py"], "test": "tests/test_move.py", "routes": ["GET move/*", "GET move/*#files", "GET move/*#jobs", "GET move/*#plan", "GET move/*#read", "POST move/*", "POST move/*#cancel", "POST move/*#delete", "POST move/*#dismiss", "POST move/*#export", "POST move/*#forget", "POST move/*#import", "POST move/*#read"]},
+   {"id": "CORE-13", "name": "Clear what sessions left", "phase": 4, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/storage.py"], "test": "tests/test_storage.py", "routes": ["GET storage", "POST storage/clear"]},
+   {"id": "CORE-14", "name": "A project's .mystical folder", "phase": 4, "dashboard": "works", "miniapp": "works", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/mystical_dir.py"], "test": "tests/test_mystical_dir.py", "routes": ["GET mystical-dir", "GET mystical-dir/read", "POST mystical-dir/clear", "POST mystical-dir/delete", "POST mystical-dir/keep"]},
+-  {"id": "CORE-15", "name": "Computer load", "phase": 2, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/sysinfo.py"], "routes": ["GET sysinfo"]},
++  {"id": "CORE-15", "name": "Computer load", "phase": 2, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "reduced: processor and memory in the desktop's own sheet, on a tap, with their age; the desktop sends 0 for a processor it couldn't measure, so 0 is shown as either", "needs": "desktop", "proof": {"level": "check", "at": "mobile/src/desktopLoad/DesktopLoad.tsx", "check": "contract/desktopLoad/load.check.ts :: unavailable, unknown and 0 are three things"}, "source": ["bridge/sysinfo.py"], "routes": ["GET sysinfo"]},
+   {"id": "CORE-16", "name": "One tab strip for all windows", "phase": 2, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "missing: the phone shows one chat at a time and reads none of the desktop's tabs", "needs": "app", "source": ["bridge/tabs.py"], "test": "tests/test_tabs.py", "routes": ["GET tabs", "POST tabs"]},
+   {"id": "CORE-17", "name": "Folders outside the projects folder", "phase": 3, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "missing: no screen to allow or remove one", "needs": "app", "source": ["bridge/roots.py"], "test": "tests/test_newproject.py", "routes": ["POST roots/remove"]},
+   {"id": "CORE-18", "name": "Compressed answers", "phase": 1, "dashboard": "na: the desktop does it by itself", "miniapp": "na: the desktop does it by itself", "bot": "na: the desktop does it by itself", "phone": "missing: the node port doesn't pass on that they were asked for; it is only a name in the mock's list", "needs": "desktop", "source": ["bridge/httpgz.py"], "test": "tests/test_httpgz.py"},
+diff --color -ru base62/mobile/package.json app62/mobile/package.json
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -4,7 +4,7 @@
+   "version": "0.1.0",
+   "main": "index.ts",
+   "scripts": {
+-    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/cardDetails/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
++    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/cardDetails/tsconfig.json && tsc -p ../contract/desktopLoad/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
+     "check:production": "node scripts/check-production.mjs",
+     "android:sdk": "scripts/android.sh sdk",
+     "android:emulator": "scripts/android.sh emulator",
+diff --color -ru base62/mobile/scripts/check-production.mjs app62/mobile/scripts/check-production.mjs
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "addCardDetails", "SHOP_TEST_KEY", "look at basket rule"];
++const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "addCardDetails", "SHOP_TEST_KEY", "look at basket rule", "pretend-host", "What Studio says of its load"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {
+diff --color -ru base62/mobile/src/dev/mock.tsx app62/mobile/src/dev/mock.tsx
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -12,6 +12,7 @@
+ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
+ import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
+ import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
++import { addLoads, NO_PSUTIL, SAMPLE } from "../../../contract/desktopLoad/mock.ts";
+ import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
+ import { addProfiles } from "../../../contract/profiles/mock.ts";
+ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+@@ -49,6 +50,11 @@
+ for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
+ const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world);
+ 
++const load = addLoads(world).get(IDS.studio)!;
++/** What Studio says of its load, one after the other. */
++const LOADS = { "an ordinary load": SAMPLE, "a high load": { ...SAMPLE, cpu: 97, mem_pct: 91 }, "0 for its processor": { ...SAMPLE, cpu: 0 }, "no memory": { ...SAMPLE, mem_total: 0, mem_pct: 0 }, "that it can't measure": NO_PSUTIL, "something unreadable": { available: "?" } };
++let says: keyof typeof LOADS = "an ordinary load";
++
+ /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+ let slow = false;
+ const link: NodeLink = { ...world.link, async request(r) {
+@@ -128,9 +134,14 @@
+         <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
+         <PickRow kind="switch" label="Explanations of commands never come" on={cards.stuck} onPress={act(() => { cards.stuck = !cards.stuck; })} />
+         <PickRow kind="switch" label="In 15 seconds, the waiting command is another one" on={false} onPress={() => { setTimeout(() => cards.replace(IDS.studio, CARDS.tidy.request_id, CARDS.plain), 15_000); }} />
++        <PickRow kind="switch" label="Studio refuses to tell its load" on={load.status === 403} onPress={act(() => { load.status = load.status === 403 ? 200 : 403; })} />
+         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
+         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
+       </Group>
++      <Label>What Studio says of its load</Label>
++      <Group radio label="What Studio says of its load">
++        {(Object.keys(LOADS) as (keyof typeof LOADS)[]).map((k, i) => <PickRow key={k} first={!i} label={k} on={says === k} onPress={act(() => { says = k; load.body = LOADS[k]; })} />)}
++      </Group>
+       <Label>What Studio lets this phone do</Label>
+       <Group radio label="What Studio lets this phone do">
+         {levels.map(([key, label], i) => <PickRow key={key} first={!i} label={label} on={level === key} disabled={!level} onPress={act(() => studio.setLevel(key))} />)}
+diff --color -ru base62/mobile/src/shell/App.tsx app62/mobile/src/shell/App.tsx
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -5,13 +5,16 @@
+ import { AppState, useColorScheme, View } from "react-native";
+ import { SafeAreaProvider } from "react-native-safe-area-context";
+ import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
++import { createDesktopLoads } from "../../../shared/desktopLoad/index.ts";
+ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+ import { pinWorktrees } from "../../../shared/projects/index.ts";
+ import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+ import { createDesktops } from "../data/desktops";
++import { DesktopLoad } from "../desktopLoad";
+ import { keepIn } from "../data/keep";
+ import { quietLink, ruleless } from "../data/quiet";
+ import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
++import { Body } from "../pairing/bits";
+ import type { Parts } from "../parts";
+ import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
+ import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
+@@ -45,7 +48,9 @@
+     return c;
+   };
+   const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
++  const loads = createDesktopLoads(link);
+   const fresh = (id: string | null) => {
++    loads.forget(id);
+     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); void pins.forget(x); }
+     void desktops.clear(id).then(desktops.refresh);
+   };
+@@ -157,9 +162,10 @@
+               },
+               machine: (m) => {
+                 const link = <DesktopConnection pairing={pairing} nodeId={m.id} name={m.name} shield={shield} onPair={pair} />, level = desktops.level(m.id);
++                const load = <DesktopLoad loads={loads} nodeId={m.id} desktop={m.name} removed={m.state === "removed"} />;
+                 return m.state === "online" && level
+-                  ? <DesktopPanel client={desktops.projects(m.id)} level={level} desktop={m.name} onChoose={(p) => newIn(m.id, p.key)} onChanged={() => void desktops.refresh()}><InScroller>{link}</InScroller></DesktopPanel>
+-                  : link;
++                  ? <DesktopPanel client={desktops.projects(m.id)} level={level} desktop={m.name} onChoose={(p) => newIn(m.id, p.key)} onChanged={() => void desktops.refresh()}>{load}<InScroller>{link}</InScroller></DesktopPanel>
++                  : <Body><InScroller>{link}</InScroller>{load}</Body>;
+               },
+               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
+               settings: () => <Settings look={look} onLook={setLook} tools={tools?.()}
