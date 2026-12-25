@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { addAutoCompact } from "../../../contract/autoCompact/mock.ts";
 import { sameFigures } from "../../../contract/autoCompact/withUsage.ts";
+import { addReports } from "../../../contract/chatReports/mock.ts";
 import { addAutomations, demoAutomations } from "../../../contract/automations/mock.ts";
 import { addDeviceRuns, RUNS } from "../../../contract/deviceRuns/mock.ts";
 import { addGit, demoGit } from "../../../contract/git/mock.ts";
@@ -50,7 +51,7 @@ async function setup() {
   world.desktop(L).setLevel("admin");
   (places[S]!.cwd ??= {})[C] = TREE;
   // In the order of src/dev/mock.tsx.
-  addProjects(world, places); addProfiles(world); addDeviceRuns(world, clock); addGit(world, demoGit());
+  addProjects(world, places); addProfiles(world); addReports(world); addDeviceRuns(world, clock); addGit(world, demoGit());
   const autosThere = addAutomations(world, Object.fromEntries(Object.entries(demoAutomations()).map(([id, d]) => [id, { ...d, cwds: {}, trees: {} }])), clock);
   addReleaseNotes(world, clock);
   const settingsThere = addSettings(world); demoGitLevels(world, settingsThere);
@@ -73,7 +74,7 @@ async function setup() {
   const limits = createLimits({ link, locked: access.locked, barred: access.barred, folder: pins.mayRun, held: holds.blocked, store: storage, now: clock.now });
   await holds.ready; await desktops.refresh();
   const posts = () => world.traffic.filter((r) => r.method === "POST" && !r.path.endsWith("/preview")).map((r) => [r.nodeId === S ? "S" : "L", r.body]);
-  return { clock, world, desktops, access, autos, bell, settings, levels, usage, limits, sent, posts, bells, stops, autosThere, settingsThere };
+  return { clock, world, desktops, compact, access, autos, bell, settings, levels, usage, limits, sent, posts, bells, stops, autosThere, settingsThere };
 }
 
 test("four parts write to one route: each has its effect once, at its own desktop, and leaves what the others keep there", async () => {
@@ -97,6 +98,11 @@ test("four parts write to one route: each has its effect once, at its own deskto
   p = await sends(); assert.deepEqual([p.events[group]!.tg, p.quiet.on, p.quiet.from], [to, true, "21:15"]);
   assert.deepEqual(k.posts().map(([at, b]) => [at, (b as { op: string }).op]), [["S", "prefs"], ["S", "prefs"], ["S", "prefs"], ["S", "read"], ["S", "limit"]]);
   assert.equal(JSON.stringify([await sends(L), k.bells.get(L)!.rows.map((r) => r.read), k.stops.get(L)!.taken]), laptop, "the other desktop's, with the same ids, stay");
+});
+
+test("a chat's short row keeps its agent through every mock before it, so its compact point and Git level are the real pages", async () => {
+  const k = await setup(), point = await k.compact.at(S).see(C), level = await k.levels.at(S).see({ scope: "chat", chatId: C });
+  assert.ok(point.ok && point.value.state !== "closed", JSON.stringify(point)); assert.ok(level.ok && level.value.state === "known" && level.value.agent === "claude", JSON.stringify(level));
 });
 
 test("a lockout shuts all of them, silence after it opens none, and let in again nothing is asked before a person does", async () => {
