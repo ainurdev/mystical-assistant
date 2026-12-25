@@ -1,0 +1,303 @@
+diff --git a/mobile/package.json b/mobile/package.json
+index f6b6672b..099ee972 100644
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -4,7 +4,7 @@
+   "version": "0.1.0",
+   "main": "index.ts",
+   "scripts": {
+-    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/cardDetails/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
++    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/cardDetails/tsconfig.json && tsc -p ../contract/projectAppearance/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
+     "check:production": "node scripts/check-production.mjs",
+     "android:sdk": "scripts/android.sh sdk",
+     "android:emulator": "scripts/android.sh emulator",
+diff --git a/mobile/scripts/check-production.mjs b/mobile/scripts/check-production.mjs
+index 141b8400..10635a3b 100644
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "addCardDetails", "SHOP_TEST_KEY", "look at basket rule"];
++const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "addCardDetails", "SHOP_TEST_KEY", "MockAppearance", "look at basket rule"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {
+diff --git a/mobile/src/dev/mock.tsx b/mobile/src/dev/mock.tsx
+index 70f0d8f2..32974d48 100644
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -13,6 +13,7 @@ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from
+ import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
+ import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
+ import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
++import { addAppearance } from "../../../contract/projectAppearance/mock.ts";
+ import { addProfiles } from "../../../contract/profiles/mock.ts";
+ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+ import type { Level, NodeLink } from "../../../shared/node/index.ts";
+@@ -47,7 +48,7 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
+ // Each stands in front of the one before it, so projects come first.
+ const places = demoProjects();
+ for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
+-const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world);
++const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), looks = addAppearance(world);
+ 
+ /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+ let slow = false;
+@@ -128,6 +129,8 @@ function Tools() {
+         <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
+         <PickRow kind="switch" label="Explanations of commands never come" on={cards.stuck} onPress={act(() => { cards.stuck = !cards.stuck; })} />
+         <PickRow kind="switch" label="In 15 seconds, the waiting command is another one" on={false} onPress={() => { setTimeout(() => cards.replace(IDS.studio, CARDS.tidy.request_id, CARDS.plain), 15_000); }} />
++        {lose("Lose the reply to the next change of a project", /project\/settings$/)}
++        <PickRow kind="switch" label="Rename Shop at Studio" on={false} onPress={act(() => { looks.get(IDS.studio)!.names["/shop"] = "Shop, renamed there"; })} />
+         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
+         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
+       </Group>
+diff --git a/mobile/src/projects/ProjectDetail.tsx b/mobile/src/projects/ProjectDetail.tsx
+index 6fbf4e28..dd86fcee 100644
+--- a/mobile/src/projects/ProjectDetail.tsx
++++ b/mobile/src/projects/ProjectDetail.tsx
+@@ -4,7 +4,7 @@
+    A desktop can only remove a worktree by force so far, so nothing is removed from here: the
+    review still says what holds it, and then where to do it. The yes is for a client with a
+    SafeRemove (shared/projects/client.ts), which only the mock has. */
+-import { useEffect, useState } from "react";
++import { useEffect, useState, type ReactNode } from "react";
+ import { ScrollView, View } from "react-native";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { projectRights, sayProjectProblem, type Checkout, type ProjectProblem, type Pins, type ProjectsClient, type RemovalReview, type Target } from "../../../shared/projects/index.ts";
+@@ -24,6 +24,8 @@ export interface ProjectDetailProps {
+   chat?: string; pins?: Pins;
+   /** Opens New chat with this checkout picked (`places.pick`). */
+   onNewChat: (checkout: Checkout) => void;
++  /** Its name, icon and colour: the way to change them, or why there is none. */
++  appearance?: ReactNode;
+ }
+ 
+ export function ProjectDetail(p: ProjectDetailProps) {
+@@ -48,7 +50,7 @@ function Held({ pins, machine, chat }: { pins: Pins; machine: string; chat: stri
+   );
+ }
+ 
+-function Detail({ client, level, machine, project, workspace, folder, chat, pins, onNewChat }: ProjectDetailProps) {
++function Detail({ client, level, machine, project, workspace, folder, chat, pins, onNewChat, appearance }: ProjectDetailProps) {
+   const { c, theme } = useLook(), inset = useSafeAreaInsets(), desktop = machine.name;
+   const can = projectRights(level).worktrees && client.nodeId === machine.id;
+   const about = useRead(project.id, () => client.projects()), trees = useRead(can ? project.id : null, () => client.checkouts(project.id));
+@@ -81,6 +83,8 @@ function Detail({ client, level, machine, project, workspace, folder, chat, pins
+       {about.problem && <Trouble problem={about.problem} desktop={desktop} onRetry={() => void about.reload()} />}
+       {about.value && !info && <Note say tone="bad">{`This project isn't on ${desktop} any more.`}</Note>}
+ 
++      {about.value && info && appearance}
++
+       <Label>This chat works in</Label>
+       {folder === null ? <Note>{`${desktop} hasn't said which folder this chat works in.`}</Note> : (
+         <View style={{ gap: 3 }}>
+diff --git a/mobile/src/shell/App.tsx b/mobile/src/shell/App.tsx
+index bbbe3ec9..e2fdd195 100644
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -4,6 +4,7 @@ import { addNetworkStateListener } from "expo-network";
+ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+ import { AppState, useColorScheme, View } from "react-native";
+ import { SafeAreaProvider } from "react-native-safe-area-context";
++import { createAppearanceBook, createAppearanceEditor } from "../../../shared/projectAppearance/index.ts";
+ import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
+ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+ import { pinWorktrees } from "../../../shared/projects/index.ts";
+@@ -14,9 +15,10 @@ import { quietLink, ruleless } from "../data/quiet";
+ import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
+ import type { Parts } from "../parts";
+ import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
++import { AppearanceProvider, ProjectAppearance, ProjectMark } from "../projectAppearance";
+ import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
+ import { ChatBody, SessionDetail, SessionsProvider, type ChatExtras } from "../sessions";
+-import { DETAIL_TABS, Group, HOME, Label, SidebarShell, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
++import { DETAIL_TABS, Group, HOME, Label, SidebarShell, TileCtx, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
+ import { FoundMessage, ProjectTab, WorktreeNote } from "./Chat";
+ import { confirmStart } from "./confirm";
+ import { useFonts } from "./fonts";
+@@ -32,7 +34,7 @@ const TABS = DETAIL_TABS.filter((t) => t.key === "session" || t.key === "project
+ export function createApp({ node, storage, picker, tools }: Parts) {
+   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
+   // could leave without its chat's folder being looked at.
+-  const pins = pinWorktrees(withholdReceived(quietLink(node.link)), storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
++  const pins = pinWorktrees(withholdReceived(quietLink(node.link)), storage), marks = createAppearanceBook(pins.link), marksEditor = createAppearanceEditor(marks), link = ruleless(marks.link), base = createMystical({ link, pairing: node.pairing });
+   /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
+   const whole = createMystical({ link: pins.link, pairing: node.pairing });
+   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
+@@ -46,7 +48,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+   };
+   const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
+   const fresh = (id: string | null) => {
+-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); void pins.forget(x); }
++    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); marks.forget(x); void pins.forget(x); }
+     void desktops.clear(id).then(desktops.refresh);
+   };
+   // Android builds the screen anew when the text size changes, and this outlives it.
+@@ -99,13 +101,13 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+         timer = setInterval(() => void desktops.refresh(), EVERY_MS);
+       };
+       run(AppState.currentState);
+-      const sub = AppState.addEventListener("change", run);
++      const sub = AppState.addEventListener("change", run), low = AppState.addEventListener("memoryWarning", marks.trim);
+       const way = addNetworkStateListener(({ type, isConnected }) => {
+         const now = `${type}/${isConnected}`, moved = net !== "" && net !== now;
+         net = now;
+         if (moved && AppState.currentState === "active") void reconnect();
+       });
+-      return () => { clearInterval(timer); sub.remove(); way.remove(); };
++      return () => { clearInterval(timer); sub.remove(); low.remove(); way.remove(); };
+     }, []);
+ 
+     // Secure storage that can't be opened isn't "no desktop paired": show it where it can be mended.
+@@ -128,6 +130,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+     const pair = () => nav.openSheet({ k: "pairing" }), connection = (id: string) => nav.openSheet({ k: "machine", id });
+     return (
+       <SafeAreaProvider>
++        <AppearanceProvider value={marks}><TileCtx.Provider value={ProjectMark}>
+         <SessionsProvider sessions={sessions}>
+           <SidebarShell nav={nav} theme={theme} fonts={fonts} data={data} prefs={prefs} onPrefs={setPrefs} details={TABS}
+             onSearch={found.onSearch} transcripts={found.transcripts} kept={start}
+@@ -137,8 +140,8 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+                 onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />}
+               {profiles && paired(profiles.nodeId) && <ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />}
+             </>}
+-            onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
+-            refreshing={pulled} onRefresh={() => { setPulled(true); void desktops.refresh().finally(() => setPulled(false)); }}
++            onStart={(q) => desktops.start(q, confirmStart)} onRetry={(id) => { marks.retry(id); desktops.retry(id); }}
++            refreshing={pulled} onRefresh={() => { setPulled(true); for (const m of data.machines) marks.retry(m.id); void desktops.refresh().finally(() => setPulled(false)); }}
+             slots={{
+               chat: (at) => (
+                 <>
+@@ -149,7 +152,8 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+               ),
+               detail: (tab, at) => (tab === "project"
+                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
+-                    workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
++                    workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }}
++                    appearance={(m, p, level) => <ProjectAppearance editor={marksEditor} machine={m} project={p} level={level} onChanged={() => void desktops.refresh()} />} />
+                 : <SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />),
+               runOptions: (m, p) => {
+                 const level = m && desktops.level(m.id);
+@@ -175,6 +179,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+                 desktops={<PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />} />,
+             }} />
+         </SessionsProvider>
++        </TileCtx.Provider></AppearanceProvider>
+       </SafeAreaProvider>
+     );
+   };
+diff --git a/mobile/src/shell/Chat.tsx b/mobile/src/shell/Chat.tsx
+index 8b767ee4..082b5e22 100644
+--- a/mobile/src/shell/Chat.tsx
++++ b/mobile/src/shell/Chat.tsx
+@@ -1,8 +1,9 @@
+ /* What the app adds round an open chat: a message a search led to, where the chat works, and the
+    Project tab. Each reads the open chat itself, so it can't speak for another one. */
+-import { useEffect, useMemo, useState } from "react";
++import { useEffect, useMemo, useState, type ReactNode } from "react";
+ import { MessageSheet, targetOf, type PhoneControls } from "../controls";
+ import { ProjectDetail } from "../projects";
++import type { Machine, Project } from "../sidebar";
+ import { useChatSession } from "../sessions";
+ import { Txt, useLook, type ChatContext } from "../sidebar";
+ import type { Snapshot } from "../../../shared/sessions/index.ts";
+@@ -42,9 +43,9 @@ export function WorktreeNote({ pins, now, desktop }: { pins: Pins; now: Snapshot
+   );
+ }
+ 
+-export function ProjectTab({ at, client, level, pins, workspace, onNewChat }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void }) {
++export function ProjectTab({ at, client, level, pins, workspace, onNewChat, appearance }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void; appearance: (machine: Machine, project: Project, level: Level) => ReactNode }) {
+   const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat as PlacedChat | null : null;
+   if (open.session && open.now.received) return <Txt color={c.txm} style={{ padding: 16 }}>This chat is a teammate's. It belongs to none of your projects.</Txt>;
+   if (!at.machine || !at.project || !level) return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said which project this is.`}</Txt>;
+-  return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} />;
++  return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} appearance={appearance(at.machine, at.project, level)} />;
+ }
+diff --git a/mobile/src/sidebar/index.ts b/mobile/src/sidebar/index.ts
+index d083ff52..5aeac0f3 100644
+--- a/mobile/src/sidebar/index.ts
++++ b/mobile/src/sidebar/index.ts
+@@ -16,7 +16,7 @@ export { HOME, type NavState, type Sheet } from "./nav";
+ export { DEFAULT_PREFS, toPrefs } from "./model";
+ export { LookProvider, useLook, type Faces, type Fonts, type Look } from "./look";
+ /* The same pieces for the screens the slots draw, so they look like one app. */
+-export { Button, ConnectionStrip, Icon, IconButton, LaneDot, MachineDot, MachineName, ProjectTile, Tap, Txt } from "./parts";
++export { Button, ConnectionStrip, Icon, IconButton, LaneDot, MachineDot, MachineName, ProjectTile, Tap, TileCtx, Txt } from "./parts";
+ export { Group, Label, PickRow } from "./sheets";
+ export type { IconName } from "./icons";
+ export type * from "./types";
+diff --git a/mobile/src/sidebar/parts.tsx b/mobile/src/sidebar/parts.tsx
+index 78708eae..9021c2eb 100644
+--- a/mobile/src/sidebar/parts.tsx
++++ b/mobile/src/sidebar/parts.tsx
+@@ -1,5 +1,5 @@
+ /* The small pieces: text, icons, buttons, dots, tiles, a desktop's name and connection. */
+-import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
++import { createContext, useContext, useEffect, useRef, useState, type ComponentType, type ReactNode, type Ref, type RefObject } from "react";
+ import {
+   AccessibilityInfo, Image, Pressable, Text, View, type AccessibilityRole, type AccessibilityState, type HostInstance,
+ type StyleProp, type TextProps, type ViewStyle,
+@@ -128,6 +128,9 @@ export function LaneDot({ lane, size = 9 }: { lane: ShownLane; size?: number })
+ /** A project's colour: its own, else one of the theme's by its name, as the dashboard picks it
+  *  (lib/surfaces hashTint). */
+ export function tintOf(p: Project, c: Paint): string {
++  // One of the theme's own inks, "var(--acc)": the desktop stores its name, so it follows this theme.
++  const ink = /^var\(--(acc|purple|ok|info|warn|err)\)$/.exec(p.color ?? "")?.[1] as "acc" | "purple" | "ok" | "info" | "warn" | "err" | undefined;
++  if (ink) return c[ink];
+   if (p.color && /^#[0-9a-f]{6}$/i.test(p.color)) return p.color;
+   const half = (a: string, b: string) => mix(a, 0.5, b);
+   const all = [c.acc, c.purple, c.ok, c.info, c.warn, c.err, half(c.purple, c.err), half(c.ok, c.info), half(c.warn, c.err),
+@@ -138,7 +141,14 @@ export function tintOf(p: Project, c: Paint): string {
+   return all[h % all.length]!;
+ }
+ 
+-export function ProjectTile({ project, size = 18 }: { project: Project; size?: number }) {
++/** What draws a project's tile when the app knows more of it than its record says: src/projectAppearance. Null: the letters below. */
++export const TileCtx = createContext<ComponentType<{ project: Project; size?: number }> | null>(null);
++
++export function ProjectTile(p: { project: Project; size?: number }) {
++  const Own = useContext(TileCtx);
++  return Own ? <Own {...p} /> : <PlainTile {...p} />;
++}
++function PlainTile({ project, size = 18 }: { project: Project; size?: number }) {
+   const { c, theme } = useLook();
+   const [broken, setBroken] = useState(false);
+   const tint = tintOf(project, c), corner = theme.radius.m ? Math.round(size * 0.25) : 0;
+diff --git a/mobile/src/sidebar/types.ts b/mobile/src/sidebar/types.ts
+index af3689ff..a3200880 100644
+--- a/mobile/src/sidebar/types.ts
++++ b/mobile/src/sidebar/types.ts
+@@ -50,7 +50,7 @@ export interface Project {
+   workspace: string;
+   id: string;                       // its key on that desktop
+   name: string;
+-  /** Its own colour, "#rrggbb"; without one it wears one of the theme's. */
++  /** Its own colour, "#rrggbb" or a theme's ink, "var(--acc)"; without one it wears one of the theme's. */
+   color?: string;
+   logo?: ImageSourcePropType;
+ }
+diff --git a/shared/projects/client.ts b/shared/projects/client.ts
+index 5f9628de..660f788e 100644
+--- a/shared/projects/client.ts
++++ b/shared/projects/client.ts
+@@ -54,7 +54,7 @@ export interface ProjectInfo {
+   path: string;
+   /** GitHub "owner/repo". */
+   remote?: string;
+-  /** "#rrggbb", when it has its own. */
++  /** "#rrggbb" or a theme's ink, "var(--acc)", when it has its own. */
+   color?: string;
+   /** Someone hid it at the desktop. */
+   hidden: boolean;
+@@ -281,7 +281,7 @@ export function createProjectsClient(link: NodeLink, nodeId: string, { random =
+         const outside = key.startsWith("/.."), color = p.marks?.[key]?.color, remote = p.remotes?.[key];
+         const path = pathOf(p.base, key);
+         return { nodeId, key, name: p.names?.[key] || lastOf(key), kind: outside ? "outside" as const : talk && key.startsWith(talk) ? "chat" as const : "repo" as const, path,
+-          ...(remote ? { remote } : {}), ...(color && /^#[0-9a-f]{6}$/i.test(color) ? { color } : {}), hidden: !!p.hidden?.includes(key) };
++          ...(remote ? { remote } : {}), ...(color && /^(#[0-9a-f]{6}|var\(--(acc|purple|ok|info|warn|err)\))$/i.test(color) ? { color } : {}), hidden: !!p.hidden?.includes(key) };
+       }) } };
+     },
+     async browse(key) {
