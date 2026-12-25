@@ -10,14 +10,16 @@ import { ASKS_NOTHING } from "../node/index.ts";
 export interface ModeWords {
   label: string;
   text: string;
-  /** careless: commands run without a card. unknown: they may. */
-  tone: "careless" | "asks" | "unknown";
+  /** careless: commands run without a card. unknown: they may. unread: no message may leave yet. */
+  tone: "careless" | "asks" | "unknown" | "unread";
 }
 
 /** Names for the modes in ASKS_NOTHING, which decides. */
 const CARELESS: Record<string, string> = { bypassPermissions: "Bypass", "full-access": "Full access", yolo: "Yolo" };
 
-export function sayMode(mode: string | null | undefined, desktop: string): ModeWords {
+/** `failed`: it was asked and the look failed, so a message can't go out until one succeeds. */
+export function sayMode(mode: string | null | undefined, desktop: string, failed = false): ModeWords {
+  if (!mode && failed) return { label: "Mode not known", tone: "unread", text: `This chat's permission mode on ${desktop} couldn't be read, so nothing is sent until it can be.` };
   if (!mode) return { label: "Mode not known", tone: "unknown", text: `${desktop} didn't say which permission mode this chat has. Commands may run without asking you.` };
   if (ASKS_NOTHING.has(mode)) return { label: CARELESS[mode] ?? mode, tone: "careless", text: "Commands run and files change without asking you." };
   switch (mode) {

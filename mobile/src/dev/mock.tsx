@@ -15,7 +15,7 @@ import type { KeyValue } from "../../../shared/sessions/index.ts";
 import type { Parts } from "../parts";
 import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
-LogBox.ignoreLogs(["Cannot create devtools"]);      // the self-contained test build has no Metro to talk to
+LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
 
 const specs = demoDesktops();
 /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
@@ -68,11 +68,14 @@ function Tools() {
         <PickRow kind="switch" label="Another machine answers for Laptop" on={world.impostors.has(IDS.laptop)} onPress={flip(world.impostors, IDS.laptop)} />
         <PickRow kind="switch" label="Studio has this phone on its list" on={!!level}
           onPress={act(() => { if (level) studio.removeDevice(); else world.pairNow(IDS.studio, DEMO_PAIRING.studio.grant); })} />
-        <PickRow kind="switch" label="Attic server can't say a chat's mode" on={attic.lacks.has("session/settings")} onPress={flip(attic.lacks, "session/settings")} />
+        <PickRow kind="switch" label="Attic server can't say a chat's mode" on={attic.lacks.has("session")} onPress={flip(attic.lacks, "session")} />
         {lose("Lose the reply to the next new chat", /api\/sessions$/)}
         {lose("Lose the reply to the next message", /api\/run$/)}
         {lose("Lose the reply to the next answer", /\/respond$/)}
         {lose("Lose the reply to the next pairing", "pair")}
+        {(["work", "run"] as const).map((to) => (
+          <PickRow key={to} kind="switch" label={`In 15 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 15_000); }} />
+        ))}
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>

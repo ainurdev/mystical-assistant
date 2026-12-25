@@ -90,7 +90,7 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   const ready = online && !!text.trim() && !now.busy && now.turn.state !== "unclear";
   const queue = extras?.queue, queueing = now.busy === "queue";
   const edge = docked ? mix(c.ask, 0.55, c.line2) : focus ? c.acc : c.line2;
-  const mode = sayMode(now.mode.id, desktop), first = online && !!now.chat && now.turn.state === "none";
+  const mode = sayMode(now.mode.id, desktop, now.mode.failed), first = online && !!now.chat && now.turn.state === "none";
   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
   return (
     <View style={{ paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>

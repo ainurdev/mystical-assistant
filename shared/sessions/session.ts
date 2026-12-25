@@ -80,7 +80,8 @@ export interface Snapshot {
   draft: Draft;
   busy: null | "send" | "add" | "queue" | "stop" | "answer";
   /** The chat's permission mode; null when the desktop didn't say. `now` false: as it was when last said, and not asked again yet. */
-  mode: { id: string | null; now: boolean };
+  /** failed: the desktop was asked and the look failed. Nothing is sent then, whatever is agreed to. */
+  mode: { id: string | null; now: boolean; failed: boolean };
   /** Why a prompt can't go to the desktop's queue from here, or null. other_machine: the chat's turns run on a third machine. */
   noQueue: null | "level" | "other_machine" | "not_ready";
   /** The desktop thinks the prompt belongs in another chat. Nothing was started. */
@@ -166,7 +167,7 @@ export function createSession(o: SessionDeps): ChatSession {
   /** At "run": the lists of our earlier turns, which the desktop won't give a second time. */
   const past = new Map<string, readonly RunEvent[]>();
   /** The mode was asked for since this phone last read the chat, so it isn't only remembered. */
-  let modeRead = false;
+  let modeRead = false, modeFailed = false;
   let turn: TurnView = IDLE, cards: CardView[] = [], shown = 0;
   let busy: Snapshot["busy"] = null, held: Snapshot["held"] = null, notice: Notice | null = null;
   let draft: Draft = shelf.draft(chatId) ?? { text: "", key: o.newKey() };
@@ -265,13 +266,13 @@ export function createSession(o: SessionDeps): ChatSession {
     const got = await client.controls.settings(chatId);
     if (got.ok) return { ok: true, value: got.value.permissionMode };
     const p = got.problem;
-    // A 404 is an answer too: a desktop without the route, or a chat that is gone, which the send itself
-    // is told. Either way not known, and that leaves only for someone who was shown "not known".
-    return p.kind === "unavailable" || p.kind === "queue" || p.kind === "not_found" ? { ok: true, value: null } : { ok: false, problem: p };
+    // A 404 is the chat being gone or not ours: a desktop too old for the route says 403. Both are failed
+    // looks, and nobody's yes to "not known" covers those.
+    return p.kind === "unavailable" || p.kind === "queue" ? { ok: true, value: null } : { ok: false, problem: p };
   }
   /** Take in what was just asked. A failed look leaves the mode not known: never the one from before. */
   function takeMode(got: Awaited<ReturnType<typeof modeNow>>): void {
-    modeRead = true;
+    modeRead = true; modeFailed = !got.ok;
     if (chat) chat = { ...chat, permission_mode: got.ok ? got.value : null };
     const own = shelf.own(chatId);
     if (own) shelf.putOwn({ ...own, mode: chat?.permission_mode ?? null });
@@ -286,17 +287,17 @@ export function createSession(o: SessionDeps): ChatSession {
     if (!got.ok) return got.problem;
     if (got.value.page.session.id !== chatId) return { kind: "desktop", message: "the desktop answered with another chat" };
     const why = readOnly(got.value.page.session, deviceId, rights);
-    let mode = got.value.page.session.permission_mode ?? null;
+    let mode = got.value.page.session.permission_mode ?? null, failed = false;
     if (!mode && !why) {
       const said = await modeNow();
       if (g !== gen) return null;
-      mode = said.ok ? said.value : null;
+      mode = said.ok ? said.value : null; failed = !said.ok;
     } else if (!mode) { // not ours to ask about: the desktop's list says it
       const list = await client.chats(got.value.page.session.project);
       if (g !== gen) return null;
       mode = list.ok ? list.value.sessions.find((c) => c.id === chatId)?.permission_mode ?? null : null;
     }
-    modeRead = true;
+    modeRead = true; modeFailed = failed;
     if (guess && !why) { // ours after all
       got = await resume(client, chatId, { ...at, readOnly: false });
       if (g !== gen) return null;
@@ -725,7 +726,7 @@ export function createSession(o: SessionDeps): ChatSession {
       title: chat?.title ?? shelf.own(chatId)?.title ?? "New chat", project: chat?.project ?? null, access,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
       rows, older, turn, cards, draft, busy, held, notice,
-      mode: { id: chat?.permission_mode ?? null, now: modeRead }, noQueue: noQueue(),
+      mode: { id: chat?.permission_mode ?? null, now: modeRead, failed: modeFailed }, noQueue: noQueue(),
     }),
     subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },
     open: () => load(),

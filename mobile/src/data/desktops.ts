@@ -146,7 +146,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: { clock?: Cl
         for (;;) {
           const { link, mode } = made.getSnapshot();
           if (link !== "online" || era(r.machine) !== of) return false;
-          const said = await confirm({ machine: at.name, project, mode: sayMode(mode.id, at.name) });
+          const said = await confirm({ machine: at.name, project, mode: sayMode(mode.id, at.name, mode.failed) });
           if (said === "no" || era(r.machine) !== of) return false;
           if (said === "check") { await made.recheck(); continue; }
           if (await made.send({ shownMode: mode.id })) return true;

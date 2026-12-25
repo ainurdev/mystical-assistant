@@ -521,18 +521,22 @@ test("a refused send that moved the chat to a profile: the mode is unknown, then
   }
 });
 
-test("a desktop that can't say the mode gets a message only from someone who was shown that", async () => {
-  const k = setup({ paired: ["attic"] });
-  k.world.desktop(IDS.attic).lacks.add("session");
-  let made: ChatSession | undefined;
-  const go = k.sessions.start({ nodeId: IDS.attic, project: "/backups", text: "Say hello", confirm: async (s) => { made = s; return false; } });
+test("a failed look at the mode is no yes: nothing leaves until one succeeds, and a chat that is gone never gets it", async () => {
+  const k = setup({ paired: ["attic"] }), attic = k.world.desktop(IDS.attic);
+  attic.lacks.add("session"); // answers 404, as for a chat that is gone or not ours
+  let s!: ChatSession;
+  const go = k.sessions.start({ nodeId: IDS.attic, project: "/backups", text: "Say hello", confirm: async (made) => { s = made; return false; } });
   await k.clock.pass(2000);
   await go;
-  const s = made!;
+  const send = async () => { const sent = s.send({ shownMode: see(s).mode.id }); await k.clock.pass(1000); return [await sent, k.posts("/api/run")]; };
+  assert.deepEqual([see(s).mode.id, see(s).mode.failed], [null, true]);
+  assert.equal(sayMode(null, "Attic", see(s).mode.failed).tone, "unread");
+  assert.deepEqual(await send(), [false, 0]);
   assert.equal(see(s).draft.text, "Say hello");
-  for (const [shownMode, goes] of [["bypassPermissions", false], [null, true]] as const) {
-    const sent = s.send({ shownMode });
-    await k.clock.pass(1000);
-    assert.deepEqual([await sent, k.posts("/api/run")], [goes, goes ? 1 : 0]);
-  }
+  attic.lacks.clear();
+  const read = s.recheck();
+  await k.clock.pass(500);
+  await read;
+  assert.equal(see(s).mode.failed, false);
+  assert.deepEqual(await send(), [true, 1]);
 });

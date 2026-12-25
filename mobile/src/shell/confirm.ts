@@ -6,10 +6,10 @@ import { Alert } from "react-native";
 import type { Confirm } from "../data/desktops";
 
 export const confirmStart: Confirm = ({ machine, project, mode }) => new Promise((done) => {
-  const unknown = mode.tone === "unknown";
+  const unread = mode.tone === "unread", unknown = unread || mode.tone === "unknown";
   Alert.alert(`Send this to ${machine}?`, `New chat in ${project}.\n\nPermissions: ${mode.label}. ${mode.text}`, [
     ...(unknown ? [{ text: "Check again", onPress: () => done("check") }] : []),
     { text: "Don't send", style: "cancel" as const, onPress: () => done("no") },
-    { text: unknown ? "Send anyway" : "Send", onPress: () => done("send") },
+    ...(unread ? [] : [{ text: unknown ? "Send anyway" : "Send", onPress: () => done("send") }]),
   ], { cancelable: true, onDismiss: () => done("no") });
 });

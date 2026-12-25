@@ -64,7 +64,7 @@ export function ChatFrame({ waiting = 0, onBack, onDetails, ...rest }: FrameProp
   return (
     <Frame {...rest}
       start={<IconButton icon="panel-left" label={`Back to the sidebar${waiting ? `, ${waiting} waiting on you` : ""}`} badge={waiting} onPress={onBack} />}
-      end={onDetails && <IconButton icon="panel-right" label="Files, Git, terminals and more" onPress={onDetails} />} />
+      end={onDetails && <IconButton icon="panel-right" label="About this chat" onPress={onDetails} />} />
   );
 }
 
