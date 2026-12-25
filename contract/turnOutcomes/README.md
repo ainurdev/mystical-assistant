@@ -43,8 +43,8 @@ Advice is given on the chat's last turn only. It goes when a turn follows, a car
 Not applied here. Take **one**:
 
 ```sh
-patch -p1 < contract/turnOutcomes/wiring.patch             # on ef42c6bf, without #89
-patch -p1 < contract/turnOutcomes/wiring-after-89.patch    # on ef42c6bf with #89's and #94's patches in
+patch -p1 < contract/turnOutcomes/wiring.patch             # on cf376d05, without #89
+patch -p1 < contract/turnOutcomes/wiring-after-89.patch    # on cf376d05 with #89's patch in
 ```
 
 | File | Edit |
@@ -67,7 +67,7 @@ sayEnding(ending: TurnEnding, context: EndingContext): { title: string; text: st
 - **#90:** set `extras.limitRow: true` where `ChatLimit` is mounted, and not before. Its `said` has to come from the turn's events or result, since no row holds an error's words any more.
 - **#102:** in `draw()`, filter for the fold and give `endingOf` the original row: `const { turn: shown, events } = withoutRunDetails(t, joinLive(own, now))`, then `endingOf(t, events, …)` and `foldTurn(shown, events, …)`. `sessions.check.ts` needs that import allowed too.
 - **#84:** SES-08 in `contract/parity/parity.json` still says "reduced". #62 changes it once the app uses this.
-- **`mobile/package.json`:** the patches fit `ef42c6bf`. #89's and #94's own patches were made before #84's line in `check` and miss there; add their `tsc -p` by hand. One hunk of #94's in `mobile/src/dev/mock.tsx`, three switches, misses as well.
+- **Order:** #89's own patch misses three places at `cf376d05`: its `tsc -p` in `mobile/package.json`, its two marks in `check-production.mjs`, and `import { withEvents }` in `mobile/src/dev/mock.tsx`. Add those by hand first; then `wiring-after-89.patch` fits. #94's patch goes with either and meets this one only in those same three files.
 
 ## Release
 

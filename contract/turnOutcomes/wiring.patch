@@ -133,22 +133,22 @@
  import { tmpdir } from "node:os";
  import { join } from "node:path";
  
--const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login"];
-+const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "withEndings", "Turns that ended every way"];
+-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door"];
++const MOCK = ["withEndings", "Turns that ended every way", "createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door"];
  const REAL = "Pair a desktop to start";
  
  function bundles(platform, ...more) {
 --- a/mobile/src/dev/mock.tsx
 +++ b/mobile/src/dev/mock.tsx
-@@ -10,6 +10,7 @@
- import { useState } from "react";
- import { LogBox } from "react-native";
+@@ -12,6 +12,7 @@
  import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
-+import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
+ import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
  import { addProfiles } from "../../../contract/profiles/mock.ts";
++import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
  import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
  import type { Level, NodeLink } from "../../../shared/node/index.ts";
-@@ -20,7 +21,7 @@
+ import type { KeyValue } from "../../../shared/sessions/index.ts";
+@@ -21,7 +22,7 @@
  
  LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
  
@@ -168,7 +168,7 @@
    /** One write to the desktop's queue. The session guards it: see ChatSession.queue. */
    queue?: QueuePut;
  }
-@@ -173,7 +175,7 @@
+@@ -181,7 +183,7 @@
            <Button label="Try again" onPress={() => void session.open()} />
          </View>
        )}
@@ -332,14 +332,14 @@
 --- a/shared/sessions/session.ts
 +++ b/shared/sessions/session.ts
 @@ -20,6 +20,7 @@
-   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer,
+   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
    type Run, type RunEvent, type StoredEvent, type Turn,
  } from "../node/index.ts";
 +import { endingOf } from "../turnOutcomes/index.ts";
  import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
  import type { Draft, Shelf } from "./shelf.ts";
  import { sayMode } from "./mode.ts";
-@@ -214,13 +215,17 @@
+@@ -220,13 +221,17 @@
      for (const e of stored) { const l = by.get(e.turn_id); if (l) l.push(e); else by.set(e.turn_id, [e]); }
      const first = older === "none" ? 0 : turns.find((t) => by.has(t.id))?.seq ?? 0;
      const next: Row[] = [];
