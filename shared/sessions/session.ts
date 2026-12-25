@@ -150,7 +150,8 @@ export interface ChatSession {
   suspend(): Promise<void>;
   /** Stop for good. A write under way isn't taken back. */
   close(): Promise<void>;
-  /** One page of older turns. `may`: asked when the page is here; on a no it is dropped unread, since access can go while it is on its way. */
+  /** One page of older turns, if this phone may read the chat (`SessionDeps.mayRead`) when it is asked for and when it is here: access
+   *  can go while it is on its way, and then it is dropped unread. `may`: a caller's own rule on top, asked when the page is here. */
   loadOlder(may?: () => boolean): Promise<void>;
   /**
    * What `rows` were made of when they were last drawn, for what has to name a stored event (shared/messagePins).
@@ -210,6 +211,8 @@ export interface SessionDeps {
   received?: Chat;
   /** What the list said last of an editor or a terminal in this chat, if that was just now. */
   elsewhere?(): EditorActivity | null;
+  /** False: the app has heard that this phone may no longer read this desktop's chats. An idle chat hears that later by itself. */
+  mayRead?(): boolean;
   /** What a read or a write said about the connection, for the list of machines. */
   onLink?(state: LinkState, problem: Problem | null): void;
   /** Milliseconds between reads of a live turn on a desktop without waiting reads. */
@@ -235,6 +238,8 @@ export function createSession(o: SessionDeps): HeldSession {
   let chat: Chat | null = null, access: Access = "unknown";
   let turns: Turn[] = [], stored: StoredEvent[] = [], cursor: number | undefined, oldest: number | null = null;
   let older: Snapshot["older"] = "none";
+  /** Which older page is waited for. One asked for before a `wipe` is of another reading. */
+  let page = 0;
   /** The followed turn's own list, and how far it was read. */
   let live: { id: string; events: RunEvent[]; next: number } | null = null;
   /** At "run": the lists of our earlier turns, which the desktop won't give a second time. */
@@ -311,6 +316,7 @@ export function createSession(o: SessionDeps): HeldSession {
   }
 
   function wipe(): void {
+    page++;
     chat = null; turns = []; stored = []; cursor = undefined; oldest = null; older = "none"; live = null; turn = IDLE; cards = []; elsewhere = null;
     folded.clear();
     past.clear();
@@ -972,20 +978,23 @@ export function createSession(o: SessionDeps): HeldSession {
     },
     record: () => drawn,
     async loadOlder(may) {
-      if (sealed || older !== "more" || link !== "online" || oldest === null) return;
+      const readable = () => !closed && !sealed && readsChats() && (o.mayRead?.() ?? true);
+      if (older !== "more" || link !== "online" || oldest === null || !readable()) return;
+      const mine = ++page;
       older = "loading";
       changed();
       const got = await client.chat(chatId, { tail: OLDER_TURNS, before: oldest });
-      if (older !== "loading") return; // wiped meanwhile
-      if (may && !may()) { older = "more"; return changed(); }
-      if (got.ok) {
+      if (mine !== page || closed) return; // wiped or left meanwhile
+      if (!readable() || (may && !may())) { older = "more"; return changed(); }
+      if (got.ok && got.value.session.id === chatId && seal(got.value.session)) return changed();
+      if (got.ok && got.value.session.id === chatId) {
         stored = mergeEvents(stored, got.value);
         oldest = got.value.oldest_seq ?? oldest;
         older = got.value.has_older ? "more" : "none";
         draw();
       } else {
         older = "more";
-        say("warn", `Earlier messages weren't read. ${sayProblem(got.problem, name())}`);
+        say("warn", `Earlier messages weren't read. ${sayProblem(got.ok ? { kind: "desktop", message: "the desktop answered with another chat" } : got.problem, name())}`);
       }
       changed();
     },

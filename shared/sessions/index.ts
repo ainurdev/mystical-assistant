@@ -95,6 +95,8 @@ export interface SessionsOptions {
   storage: KeyValue;
   clock?: Clock;
   newKey?(): string;
+  /** False: that desktop's chats may no longer be read here, by its latest word to any part of the app. Without it only the chat's own reads tell. */
+  mayRead?(nodeId: string): boolean;
   /** A chat's reads and writes tell how its desktop is doing. `removed`: that desktop itself said it unpaired this phone. */
   onLink?(nodeId: string, state: LinkState | "removed", problem: Problem | null): void;
   everyMs?: number;
@@ -170,6 +172,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     if (had) { had.users++; return had.session; }
     const session = createSession({
       client: app.desktop(nodeId), deviceId, chatId, shelf, clock, newKey, received: theirs.get(key), elsewhere: () => { const x = elsewhere.get(nodeId); return x && clock.now() - x.at < FRESH_MS ? x.by.get(chatId) ?? null : null; }, everyMs: o.everyMs,
+      mayRead: () => o.mayRead?.(nodeId) ?? true,
       onLink: (state, problem) => o.onLink?.(nodeId, problem && removedThere(problem) ? "removed" : state, problem),
     });
     open.set(key, { session, users: 1 });
