@@ -2,12 +2,13 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { checkIns, hush, isActivity, joinActivity, taskChats, withActivity, type ActivityRow, type Here } from "../../shared/butlerActivity/index.ts";
+import { checkIns, foldKey, guardOf, hush, isActivity, joinActivity, shownRows, taskChat, withActivity, type ActivityRow, type Here, type ListedChat, type Seen } from "../../shared/butlerActivity/index.ts";
 import { opens, readEvents, textOf } from "../../shared/eventRows/index.ts";
 import { createMystical, type RunEvent } from "../../shared/node/index.ts";
 import { foldTurn, joinLive } from "../../shared/sessions/fold.ts";
 import { createSessions, type ChatSession, type Row } from "../../shared/sessions/index.ts";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS } from "../mock/index.ts";
+import { SAMPLES } from "../eventRows/samples.gen.ts";
 import { act, actBetween, BUTLER_CHATS as B, chatOf, FOLLOW, ODD, QUIET, result, text, TURNS, withButlerActivity } from "./mock.ts";
 
 const turn = { id: "t", prompt: "Go", started: 0, sent_by: null };
@@ -32,6 +33,9 @@ test("what was said is whole and inert, and nothing private is in any word of a 
   assert.equal(cardsOf(odd).length, ODD.length);
   assert.ok(!JSON.stringify(odd).includes("PRIVATE"), JSON.stringify(odd));
   assert.ok(!JSON.stringify(rows).includes("/shop"));
+  // A card has these fields and no other: not the event, a tool's input or output, a folder or the record's id.
+  const may = ["at", "chat", "items", "key", "kind", "note", "outcome", "parts", "task", "tease", "title", "turn", "word"];
+  for (const r of [...rows, ...cardsOf(odd)]) assert.deepEqual(Object.keys(r).filter((k) => !may.includes(k)), []);
 });
 
 test("a record that comes twice is one card, and every other row keeps its key and its object", () => {
@@ -76,9 +80,9 @@ async function setup() {
   };
   const world = createMockWorld(withButlerActivity(demoDesktops()), { clock, latencyMs: 0 }), data = new Map<string, string>();
   for (const n of ["studio", "laptop"] as const) world.pairNow(IDS[n], DEMO_PAIRING[n].grant);
-  const sessions = createSessions({ app: createMystical(world), clock, storage: { getItem: async (k) => data.get(k) ?? null, setItem: async (k, v) => void data.set(k, v), removeItem: async (k) => void data.delete(k), getAllKeys: async () => [...data.keys()] } });
+  const storage = { getItem: async (k: string) => data.get(k) ?? null, setItem: async (k: string, v: string) => void data.set(k, v), removeItem: async (k: string) => void data.delete(k), getAllKeys: async () => [...data.keys()] }, sessions = createSessions({ app: createMystical(world), clock, storage });
   const open = async (id: string) => { const s = await sessions.session(IDS.studio, id); await pass(500); return s; };
-  return { world, sessions, open, pass, data, now: () => t / 1000, studio: world.desktop(IDS.studio) };
+  return { world, sessions, open, pass, data, clock, storage, now: () => t / 1000, studio: world.desktop(IDS.studio) };
 }
 const rowsOf = (s: ChatSession) => s.getSnapshot().rows;
 const writes = (k: Awaited<ReturnType<typeof setup>>) => k.world.traffic.filter((r) => r.method === "POST" && !r.path.endsWith("session/settings")).length;
@@ -122,25 +126,113 @@ test("a late card of a turn that isn't read yet waits for it, and leaves no gap"
   assert.equal(cardsOf(rowsOf(s)).length, 1);
 });
 
-test("an agent's chat opens only where this phone may read, from that desktop's own list", async () => {
-  const k = await setup(), s = await k.open(B.butler);
-  const list = async () => { const out = []; for (const id of [IDS.studio, IDS.laptop]) { const got = k.sessions.chats(id); await k.pass(500); const l = await got; if (l.ok) out.push(...l.value.chats.map((c) => ({ machine: c.nodeId, id: c.id, project: c.project, title: c.title }))); } return out; };
-  const all = await list(), may = (x: Here = s.getSnapshot(), l = all) => [...taskChats(x, l).keys()].sort();
-  assert.deepEqual(may(), [B.rounding, B.receipt].sort());         // "elsewhere" is Laptop's
-  assert.deepEqual(may({ ...s.getSnapshot(), link: "offline" }), []);
-  assert.deepEqual(may(s.getSnapshot(), all.filter((c) => c.id !== B.receipt)), [B.rounding]);
-  k.studio.setLevel("run");                                         // the old list is still there: it doesn't count
-  await k.pass(30_000);
-  assert.deepEqual(may(), []);
-  void s.open(); await k.pass(1000);                                // the engine keeps what was read until the chat is read again
-  assert.deepEqual([may(), cardsOf(rowsOf(s)).length], [[], 0]);
-  k.studio.setLevel("admin"); void s.open(); await k.pass(1000);
-  assert.equal(may().length, 2);
-  k.studio.removeDevice(); void s.open(); await k.pass(1000);
-  assert.deepEqual(may(), []);
-  await k.sessions.forget(IDS.studio);
-  assert.ok(![...k.data.values()].join().includes("Rounding"));
-  assert.equal(writes(k), 0);
+const ONLINE: Seen = { state: "online", lists: "all" };
+test("a card leads only to this Butler's own task, on this desktop, by the desktop's own list", async () => {
+  const k = await setup(), s = await k.open(B.butler), g = guardOf(s);
+  const all: ListedChat[] = [];
+  for (const id of [IDS.studio, IDS.laptop]) { const got = k.sessions.chats(id); await k.pass(500); const l = await got; if (l.ok) all.push(...l.value.chats.map((c) => ({ ...c, machine: c.nodeId }))); }
+  g.tell(ONLINE);
+  const to = (list = all, ...[seen = ONLINE, unread]: [Seen?, boolean?]) => [...new Set(cardsOf(rowsOf(s)).flatMap((r) => taskChat(r, s.getSnapshot(), unread ? undefined : seen, g.get(), list) ? [r.task] : []))];
+  const but = (id: string, more: object) => all.map((c) => (c.id === id ? { ...c, ...more } : c));
+  assert.deepEqual(to(), [4, 5]);                                   // #6 is Laptop's, under the same ids and number
+  assert.deepEqual(to(but(B.receipt, { task: undefined })), [4]);   // only known to exist
+  assert.deepEqual(to(but(B.receipt, { task: { butler: B.quiet, n: 5 } })), [4]);
+  assert.deepEqual(to(but(B.receipt, { task: { butler: B.butler, n: 4 } })), [4]);
+  assert.deepEqual(to(but(B.receipt, { machine: IDS.laptop })), [4]);
+  assert.deepEqual(to([]), []);
+  assert.deepEqual([to(all, { state: "offline", lists: "all" }), to(all, { state: "online" }), to(all, undefined, true)], [[], [], []]);
+  // A copy of another machine's task, listed by this desktop under its id: that machine's word isn't this one's.
+  Object.assign(k.studio["chats"].get(B.receipt)!.chat, { origin: `mirror:${"9".repeat(32)}`, mirror: { node: "9".repeat(32) } });
+  const got = k.sessions.chats(IDS.studio); await k.pass(500); const l = await got;
+  assert.deepEqual(to(l.ok ? l.value.chats.map((c) => ({ ...c, machine: c.nodeId })) : []), [4]);
+});
+
+test("the list hears first: the cards go at once, and neither an old answer nor the list alone brings them back", async () => {
+  const k = await setup(), s = await k.open(B.butler), g = guardOf(s), shown = () => shownRows(rowsOf(s), g.get()), first = cardsOf(rowsOf(s))[0]!;
+  g.tell(ONLINE);
+  const words = rowsOf(s).filter((r) => r.k !== "event"), key = foldKey({ key: first.key, k: "event", row: first }, g.get());
+  // A reading that this desktop answered before the cut, still on its way.
+  const send = k.world.link.request; let go = () => {}; const held = new Promise<void>((r) => { go = r; });
+  k.world.link.request = async (r) => { const got = await send(r); if (/sessions\/b/.test(r.path)) await held; return got; };
+  void s.open(); await k.pass(500);
+  g.tell({ state: "online", lists: "own" });
+  assert.equal(cardsOf(rowsOf(s)).length, 13);                     // #66 hasn't heard
+  assert.deepEqual([cardsOf(shown()).length, g.get().hidden], [0, true]);
+  assert.deepEqual(shown(), words);                                // the same rows, in order
+  go(); await k.pass(1000);
+  assert.equal(s.getSnapshot().link, "online");
+  assert.deepEqual([cardsOf(rowsOf(s)).length, cardsOf(shown()).length], [13, 0]);
+  // Granted again at once: what came in meanwhile was asked for before the cut, and doesn't count.
+  g.tell({ state: "offline" }); g.tell(undefined);
+  assert.equal(cardsOf(shown()).length, 0);
+  g.tell(ONLINE);
+  assert.equal(cardsOf(shown()).length, 0);
+  g.tell({ state: "online", lists: "own" });
+  k.world.link.request = send;
+  k.studio.setLevel("run"); void s.open(); await k.pass(1000);
+  assert.equal(cardsOf(shown()).length, 0);
+  // Granted again, and read again.
+  k.studio.setLevel("admin"); g.tell(ONLINE);
+  assert.equal(cardsOf(shown()).length, 0);
+  void s.open(); await k.pass(1000);
+  assert.equal(cardsOf(shown()).length, 13);
+  assert.notEqual(foldKey({ key: first.key, k: "event", row: first }, g.get()), key);   // shut again
+});
+
+test("the list alone, cut and granted again, doesn't show what was read before", async () => {
+  const k = await setup(), s = await k.open(B.butler), g = guardOf(s);
+  g.tell(null); g.tell(ONLINE);
+  assert.equal(g.get().hidden, true);
+  void s.open(); await k.pass(1000);
+  assert.equal(g.get().hidden, false);
+});
+
+test("a reading that has only begun shows nothing: the rows on screen are still the old ones", () => {
+  let now: Here = { nodeId: IDS.studio, chatId: B.butler, link: "online", access: "drive", problem: null, desktop: { rights: { readChats: true } as never }, rows: [{ key: "a", k: "event" }] }, tell = () => {};
+  const g = guardOf({ getSnapshot: () => now, subscribe: (l) => { tell = l; return () => {}; } }), next = (more: Partial<Here>) => { now = { ...now, ...more }; tell(); return g.get(); };
+  assert.equal(next({}).hidden, false);
+  g.tell({ state: "online", lists: "own" });
+  assert.deepEqual(next({ desktop: { rights: { readChats: false } as never } }), { hidden: true, era: 1 });
+  assert.deepEqual(next({ rows: [] }), { hidden: false, era: 1 });
+  assert.equal(next({ problem: { kind: "access", message: "" } as never }).era, 2);
+  assert.equal(next({ problem: null, link: "retrying" }).hidden, true);
+  assert.equal(next({ link: "online", desktop: { rights: { readChats: true } as never } }).hidden, true);
+  assert.equal(next({ rows: [] }).hidden, true);                   // the list still says "own"
+  g.tell(ONLINE);
+  assert.equal(next({ desktop: { rights: { readChats: true } as never } }).hidden, true);
+  assert.equal(next({ rows: [] }).hidden, false);
+});
+
+test("the chat hears first: unpaired there, the cards go, and stay gone through every try", async () => {
+  const k = await setup(), s = await k.open(B.butler), g = guardOf(s);
+  g.tell(ONLINE);
+  const after: boolean[] = [];
+  k.studio.removeDevice();
+  await k.pass(16_000);
+  assert.deepEqual([g.get().hidden, cardsOf(rowsOf(s)).length], [true, 13]);
+  const off = s.subscribe(() => after.push(g.get().hidden)); void s.open(); await k.pass(8000); off();
+  assert.ok(after.length > 1 && after.every(Boolean));
+  assert.equal(k.world.traffic.filter((r) => r.method === "POST" && !r.path.endsWith("session/settings")).length, 0);
+});
+
+test("no connection isn't a loss: the cards stay as last read, without a way on", async () => {
+  const k = await setup(), s = await k.open(B.butler), g = guardOf(s);
+  g.tell(ONLINE); k.world.down.add("lan"); void s.open(); await k.pass(10_000);
+  assert.deepEqual([s.getSnapshot().link, g.get().hidden, cardsOf(shownRows(rowsOf(s), g.get())).length], ["offline", false, 13]);
+  assert.equal(taskChat(cardsOf(rowsOf(s))[0]!, s.getSnapshot(), ONLINE, g.get(), [{ machine: IDS.studio, id: B.rounding, project: "/shop", title: "x", task: { butler: B.butler, n: 4 } }]), undefined);
+});
+
+test("a quiet ending keeps a card, a finding, a report and a reply, also after the app starts anew", async () => {
+  const k = await setup(), end = [text(QUIET), result(QUIET)], ask = (name: string, events: RunEvent[]) => ({ prompt: name, by: FOLLOW, events: [...events, ...end] });
+  const c = chatOf(B.elsewhere, "Kept", [ask("card", [act("k1", "sent", { said: "Go on." })]), ask("finding", [text("Finding: two totals differ.")]), ask("report", [SAMPLES.report]),
+    ask("reply", [{ type: "steer", text: "Also look at the tax", sent_by: "dashboard" }]), ask("nothing", [{ type: "tool", id: "1", name: "Read", summary: "PRIVATE" }, { type: "tool_done", id: "1", output: "PRIVATE" }])], 900);
+  k.studio["chats"].set(c.chat.id, c);
+  const s = await k.open(B.elsewhere), rows = rowsOf(s);
+  assert.deepEqual(rows.map((r) => (r.k === "event" ? r.row.kind : r.k === "prompt" || r.k === "text" || r.k === "added" ? r.text : r.k)),
+    ["card", "butler", "finding", "Finding: two totals differ.", "report", "report", "reply", "Also look at the tax"]);
+  const again = createSessions({ app: createMystical(k.world), clock: k.clock, storage: k.storage }), t = again.session(IDS.studio, B.elsewhere);
+  await k.pass(1000);
+  assert.deepEqual(rowsOf(await t), rows);
 });
 
 test("nothing that ships reaches the mock, the network, storage or a log", () => {

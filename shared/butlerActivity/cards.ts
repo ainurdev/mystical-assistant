@@ -14,8 +14,8 @@ import type { EventRow, Read } from "../eventRows/index.ts";
 import type { RunEvent } from "../node/index.ts";
 
 export const ACTIVITY = "butler_activity";
-/** `at`: epoch seconds, where the desktop's stored copy says it. A running turn's own list doesn't. */
-export interface ActivityRow extends EventRow { kind: "butler"; at?: number }
+/** `at`: epoch seconds, where the desktop's stored copy says it. A running turn's own list doesn't. `task`: its number at this Butler. */
+export interface ActivityRow extends EventRow { kind: "butler"; at?: number; task?: number }
 export const isActivity = (row: EventRow): row is ActivityRow => row.kind === "butler";
 
 type Fields = Record<string, unknown>;
@@ -28,6 +28,7 @@ function told(row: EventRow, e: Fields): ActivityRow {
   const line = out.parts?.[0]?.text.split("\n").find((l) => l.trim())?.trim();
   if (line) out.tease = line.length > 160 ? `${line.slice(0, /[\ud800-\udbff]/.test(line[159] ?? "") ? 159 : 160).trimEnd()}…` : line; else delete out.tease;
   if (typeof at === "number" && at > 0 && at < 1e11) out.at = at;
+  if (typeof e.n === "number" && Number.isSafeInteger(e.n) && e.n > 0) out.task = e.n;
   switch (e.action) {
     case "held": out.note = "Not delivered at that time: the agent's turn had to end first. Another card says when it goes out."; break;
     case "failed":
@@ -74,25 +75,5 @@ export function joinActivity(stored: readonly RunEvent[], live: readonly RunEven
   // The stored copy of a card says when it was; the live one doesn't.
   const out = join(plain, live).map((e) => (e.type === ACTIVITY && kept.get(idOf(e))) || e);
   for (const [at, e] of extra.reverse()) out.splice(at, 0, e);
-  return out;
-}
-
-/** What the phone knows of the open Butler chat (shared/sessions Snapshot), and of the chats that desktop listed. */
-export interface Here {
-  nodeId: string; chatId: string; link: string; access: string;
-  desktop: { rights: { readChats: boolean } } | null;
-  rows: readonly { k: string; row?: EventRow }[];
-}
-export interface ListedChat { machine: string; id: string; project: string; title: string }
-/**
- * The agents' chats that may be opened from these cards, by id. A card only names one. It counts when
- * this phone may read that desktop's chats now (#71's `openTasks`) and that very desktop has it in its
- * list. Not its number, its title, or having the Butler's board. The desktop decides again on opening.
- */
-export function taskChats(now: Here, listed: readonly ListedChat[]): ReadonlyMap<string, ListedChat> {
-  const out = new Map<string, ListedChat>();
-  if (now.link !== "online" || now.access === "unknown" || now.access === "none" || !now.desktop?.rights.readChats) return out;
-  const named = new Set(now.rows.flatMap((r) => (r.row && isActivity(r.row) && r.row.chat ? [r.row.chat] : [])));
-  for (const c of listed) if (c.machine === now.nodeId && c.id !== now.chatId && named.has(c.id)) out.set(c.id, c);
   return out;
 }

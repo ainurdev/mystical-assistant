@@ -53,12 +53,13 @@ export function chatOf(cid: string, title: string, turns: readonly Said[], ago: 
 const QUIET_TURNS: Said[] = [{ prompt: "Watch the build", events: [act("q1", "started", { said: "Watch the build." }), result("It is being watched.")] },
   ...Array.from({ length: 30 }, (): Said => ({ prompt: "Task #4 works", by: FOLLOW, events: [...look, result(QUIET)] }))];
 
-/** Gives Studio two Butlers and two agents' chats. Laptop has a chat under the same id as one: another machine's, never to be opened from here. */
+/** Gives Studio two Butlers and two agents' chats. Laptop has #6 under the same ids and number, as after a copied state folder: another machine's, never to be opened from here. */
 export function withButlerActivity(specs: DesktopSpec[]): DesktopSpec[] {
-  const agent = (cid: string, title: string) => chatOf(cid, title, [{ prompt: "Your task", by: "mystical:butler", events: [text("On it."), result("Done.")] }], 4000);
+  /** As the desktop lists a task's chat: whose it is, and its number there. */
+  const agent = (cid: string, title: string, n: number, butler: string = BUTLER_CHATS.butler) => { const c = chatOf(cid, title, [{ prompt: "Your task", by: "mystical:butler", events: [text("On it."), result("Done.")] }], 4000); Object.assign(c.chat, { origin: "butler", butler_of: { butler, title: "Butler", task: `t${n}`, seq: n } }); return c; };
   specs.find((d) => d.id === IDS.studio)?.chats.push(chatOf(BUTLER_CHATS.butler, "Butler of the shop, sample", TURNS, 3000), chatOf(BUTLER_CHATS.quiet, "Butler with nothing to tell", QUIET_TURNS, 6000),
-    agent(BUTLER_CHATS.rounding, "Rounding in the basket"), agent(BUTLER_CHATS.receipt, "Receipt in two languages"));
-  specs.find((d) => d.id === IDS.laptop)?.chats.push(agent(BUTLER_CHATS.elsewhere, "Old price list"));
+    agent(BUTLER_CHATS.rounding, "Rounding in the basket", 4), agent(BUTLER_CHATS.receipt, "Receipt in two languages", 5));
+  specs.find((d) => d.id === IDS.laptop)?.chats.push(agent(BUTLER_CHATS.elsewhere, "Old price list", 6));
   return specs;
 }
 
