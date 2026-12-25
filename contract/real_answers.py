@@ -528,6 +528,8 @@ time.sleep(1.2)
 log[-1]["got"] = {"waits": bool(j_.pending), "starts": list(starts)}
 # 139 characters are all there, the new line as a space. 140 and 141 come out the same.
 helpers("tasks about as long as a card shows", tasks=[{"name": f"T{n}", "brief": "One.\n" + "a" * (n - 5)} for n in (139, 140, 141)])("those denied", behavior="deny")
+# The route goes by the id alone: what a phone sends for a question is a yes to this card.
+helpers(None)("helpers answered as if asked a question", behavior="allow", answers=[{"header": "Basket", "labels": ["Nothing"]}])
 node_trust.read, experimental.enabled = real_read, was
 
 # ── fixed ids, times and folders ────────────────────────────────────────────
