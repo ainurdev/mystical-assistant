@@ -34,6 +34,12 @@ public final class NodeLinkModule: Module {
       return ["status": reply.status, "body": String(decoding: reply.body, as: UTF8.self)]
     }
 
+    AsyncFunction("bytes") { (id: String, path: String, maxBytes: Int) async throws -> [String: Any] in
+      let r = try await said { try await link.bytes(id, path: path, maxBytes: maxBytes) }
+      if r.status != 200 { return ["status": r.status, "body": String(decoding: r.body, as: UTF8.self)] }
+      return ["status": 200, "contentType": r.contentType ?? "", "base64": r.body.base64EncodedString()]
+    }
+
     AsyncFunction("disconnect") { (id: String?) async throws -> Void in await link.disconnect(id) }
 
     AsyncFunction("forget") { (id: String) async throws -> Void in

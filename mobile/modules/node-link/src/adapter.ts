@@ -14,10 +14,15 @@ export interface NativeNodeLink {
   pair(transport: string, address: string, port: number | null, code: string): Promise<PairedNode>;
   move(id: string, transport: string, address: string, port: number | null): Promise<PairedNode>;
   request(id: string, method: string, path: string, body: string | null): Promise<{ status: number; body: string }>;
+  /** Missing in an app built before it: then `link.bytes` is too, and the app says so. */
+  bytes?(id: string, path: string, maxBytes: number): Promise<NativeBytes>;
   disconnect(id: string | null): Promise<void>;
   forget(id: string): Promise<void>;
   forgetAll(): Promise<void>;
 }
+
+/** Base64 for a 200, text for any other status. */
+export type NativeBytes = { status: number; contentType?: string | null; base64?: string; body?: string };
 
 export interface NodeLinkModule {
   link: NodeLink;
@@ -52,6 +57,20 @@ const parsed = (text: string): unknown => {
   }
 };
 
+interface BytesRequest { nodeId: string; path: string; maxBytes: number }
+
+const MAX_BYTES = 64 * 1024 * 1024; // as much as native reads
+
+/** NodeLink.bytes. Native reads no more than `maxBytes`, and says 413 to a longer answer. */
+async function bytes(native: NativeNodeLink, { nodeId, path, maxBytes }: BytesRequest) {
+  const most = maxBytes > 0 ? Math.min(Math.floor(maxBytes), MAX_BYTES) : 0;
+  const got = await named(native.bytes!(nodeId, path, most));
+  if (got.status === 200) {
+    return { status: 200 as const, contentType: got.contentType || 'application/octet-stream', base64: got.base64 ?? '' };
+  }
+  return { status: got.status, body: parsed(got.body ?? '') };
+}
+
 export function createNodeLink(native: NativeNodeLink): NodeLinkModule {
   return {
     link: {
@@ -60,6 +79,7 @@ export function createNodeLink(native: NativeNodeLink): NodeLinkModule {
         const got = await named(native.request(nodeId, method, path, text));
         return { status: got.status, body: parsed(got.body) };
       },
+      ...(native.bytes ? { bytes: (req: BytesRequest) => bytes(native, req) } : {}),
     },
     pairing: {
       self: () => native.self(),

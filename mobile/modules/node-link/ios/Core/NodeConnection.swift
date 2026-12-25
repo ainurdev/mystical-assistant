@@ -8,6 +8,18 @@ import NIOTLS
 struct Reply: Sendable {
   let status: Int
   let body: Data
+  var contentType: String?
+}
+
+/// The most an answer may be. `quietly`: a longer one becomes a 413 with nothing in it, unread;
+/// else it is an error. An answer that isn't a 200 only explains itself, so it always gets 64 KiB.
+struct Most: Sendable {
+  let bytes: Int
+  let quietly: Bool
+
+  static let any = Most(bytes: NodeProtocol.maxBody, quietly: false)
+
+  func allows(_ status: Int, _ length: Int) -> Bool { length <= (status == 200 ? bytes : max(bytes, 64 * 1024)) }
 }
 
 /// Where a connection to an endpoint really goes: the address itself, trusted as the system
@@ -118,7 +130,7 @@ final class NodeConnection: Sendable {
   /// Sends one request. Never throws `notSent`: once this is called, it may have arrived.
   /// `reusable`: whether the desktop leaves the connection open for another.
   func exchange(
-    method: String, path: String, headers: [(String, String)], body: Data, seconds: Double
+    method: String, path: String, headers: [(String, String)], body: Data, seconds: Double, most: Most = .any
   ) async throws -> (reply: Reply, reusable: Bool) {
     var head = HTTPRequestHead(version: .http1_1, method: HTTPMethod(rawValue: method), uri: path)
     head.headers.add(name: "Host", value: "mystical-node")
@@ -132,7 +144,7 @@ final class NodeConnection: Sendable {
         let promise = channel.eventLoop.makePromise(of: (reply: Reply, reusable: Bool).self)
         let alarm = channel.eventLoop.scheduleTask(in: .milliseconds(Int64(seconds * 1000))) { channel.hangUp() }
         promise.futureResult.whenComplete { _ in alarm.cancel() }
-        guard channel.isActive, replies.value.expect(promise) else {
+        guard channel.isActive, replies.value.expect(promise, most) else {
           promise.fail(NodeLinkError.interrupted)
           return promise.futureResult
         }
@@ -220,10 +232,12 @@ private final class ReplyHandler: ChannelInboundHandler {
   private var head: HTTPResponseHead?
   private var body = Data()
   private var over = false
+  private var most = Most.any
 
-  func expect(_ promise: EventLoopPromise<(reply: Reply, reusable: Bool)>) -> Bool {
+  func expect(_ promise: EventLoopPromise<(reply: Reply, reusable: Bool)>, _ most: Most) -> Bool {
     guard waiting == nil, !over else { return false }
     waiting = promise
+    self.most = most
     return true
   }
 
@@ -236,7 +250,11 @@ private final class ReplyHandler: ChannelInboundHandler {
       guard (200...599).contains(h.status.code), h.headers["Transfer-Encoding"].isEmpty,
         let length = lengths.first.flatMap({ Int($0) }), Set(lengths).count == 1, length >= 0
       else { return end(context, .notAnAnswer) }
-      if length > NodeProtocol.maxBody {
+      if !most.allows(Int(h.status.code), length) {
+        if most.quietly {
+          waiting?.succeed((Reply(status: 413, body: Data()), false))
+          waiting = nil
+        }
         return end(context, NodeLinkError(.noReply, "The desktop's answer is too large."))
       }
       head = h
@@ -245,7 +263,7 @@ private final class ReplyHandler: ChannelInboundHandler {
       body.append(contentsOf: part.readableBytesView)
     case .end:
       guard let h = head, let promise = waiting else { return }
-      let reply = Reply(status: Int(h.status.code), body: body)
+      let reply = Reply(status: Int(h.status.code), body: body, contentType: h.headers.first(name: "Content-Type"))
       (waiting, head, body) = (nil, nil, Data())
       promise.succeed((reply, h.isKeepAlive))
     }

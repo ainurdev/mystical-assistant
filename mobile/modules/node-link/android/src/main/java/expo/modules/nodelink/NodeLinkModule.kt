@@ -2,6 +2,7 @@ package expo.modules.nodelink
 
 import android.os.Build
 import android.provider.Settings
+import android.util.Base64
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Coroutine
@@ -38,6 +39,17 @@ class NodeLinkModule : Module() {
 
     AsyncFunction("request") Coroutine { id: String, method: String, path: String, body: String? ->
       off { request(id, method, path, body).let { mapOf("status" to it.status, "body" to String(it.body)) } }
+    }
+
+    AsyncFunction("bytes") Coroutine { id: String, path: String, maxBytes: Int ->
+      off {
+        val r = bytes(id, path, maxBytes)
+        if (r.status == 200) {
+          mapOf("status" to 200, "contentType" to r.contentType, "base64" to Base64.encodeToString(r.body, Base64.NO_WRAP))
+        } else {
+          mapOf("status" to r.status, "body" to String(r.body))
+        }
+      }
     }
 
     AsyncFunction("disconnect") Coroutine { id: String? -> off { disconnect(id) } }

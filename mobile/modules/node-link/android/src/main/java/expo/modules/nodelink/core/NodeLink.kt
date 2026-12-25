@@ -120,9 +120,17 @@ class NodeLink(
   // ── requests ──────────────────────────────────────────────────────────────
 
   fun request(id: String, method: String, path: String, body: String?): Reply {
-    Protocol.checkRequest(method, path)
     val data = body?.toByteArray() ?: NOTHING
     if (data.size > Protocol.MAX_BODY) fail(NodeLinkError.NOT_SENT, "That is too large to send.")
+    return send(id, method, path, data, Most.ANY)
+  }
+
+  /** A GET for a file, a picture in a chat. One longer than `maxBytes` is a 413, and isn't read. */
+  fun bytes(id: String, path: String, maxBytes: Int): Reply =
+    send(id, "GET", path, NOTHING, Most(maxBytes.coerceIn(0, Protocol.MAX_BODY), quietly = true))
+
+  private fun send(id: String, method: String, path: String, data: ByteArray, most: Most): Reply {
+    Protocol.checkRequest(method, path)
     record(id)
     val line = synchronized(lines) { lines.getOrPut(id) { Line() } }
     if (!line.slots.tryAcquire(limits.connect.toLong(), TimeUnit.MILLISECONDS)) {
@@ -133,14 +141,17 @@ class NodeLink(
       // the new address or a line that is already over.
       val r = record(id)
       val c = line.take(limits.keep) ?: line.open(r, dialer, limits.connect)
-      return line.run(c) { signed(it, r, method, path, data, if (method == "GET") limits.read else limits.write) }
+      return line.run(c) { signed(it, r, method, path, data, if (method == "GET") limits.read else limits.write, most) }
     } finally {
       line.slots.release()
     }
   }
 
-  private fun signed(c: Connection, r: NodeRecord, method: String, path: String, body: ByteArray, timeoutMs: Int): Reply =
-    c.exchange(method, path, Protocol.signedHeaders(book.deviceId(), r.secret, method, path, body, nowMs() / 1000), body, timeoutMs)
+  private fun signed(
+    c: Connection, r: NodeRecord, method: String, path: String, body: ByteArray, timeoutMs: Int, most: Most = Most.ANY
+  ): Reply = c.exchange(
+    method, path, Protocol.signedHeaders(book.deviceId(), r.secret, method, path, body, nowMs() / 1000), body, timeoutMs, most
+  )
 
   // ── lifecycle ─────────────────────────────────────────────────────────────
 

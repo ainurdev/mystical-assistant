@@ -29,6 +29,12 @@ The person gives the whole address the desktop shows, `https://<hostname>/node/c
 
 No trust is installed for the rest of the app, no cleartext is allowed and App Transport Security stays as it is.
 
+## Pictures
+
+`link.bytes({ nodeId, path, maxBytes })` is a GET whose answer isn't JSON, for `/node/api/attachment?path=…`. It is `request` in everything else: the saved address, the pin, the signature, the path rules and the desktop's own say in what this phone may read. A 200 comes as base64 with its content type, any other status as JSON. The desktop says the length first, so an answer longer than `maxBytes` becomes `{status: 413, body: null}` without being read, and that connection ends. Nothing is kept on the phone.
+
+The type is `eae93e66`'s. In an app built before this method, `link.bytes` is missing and the client says files can't be shown yet.
+
 ## Beyond the contract
 
 | | |

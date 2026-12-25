@@ -135,9 +135,18 @@ actor NodeLinkClient {
   // MARK: - Requests
 
   func request(_ id: String, method: String, path: String, body: String?) async throws -> Reply {
-    try NodeProtocol.check(method: method, path: path)
     let data = Data((body ?? "").utf8)
     if data.count > NodeProtocol.maxBody { throw NodeLinkError(.notSent, "That is too large to send.") }
+    return try await send(id, method, path, data, .any)
+  }
+
+  /// A GET for a file, a picture in a chat. One longer than `maxBytes` is a 413, and isn't read.
+  func bytes(_ id: String, path: String, maxBytes: Int) async throws -> Reply {
+    try await send(id, "GET", path, Data(), Most(bytes: min(max(maxBytes, 0), NodeProtocol.maxBody), quietly: true))
+  }
+
+  private func send(_ id: String, _ method: String, _ path: String, _ data: Data, _ most: Most) async throws -> Reply {
+    try NodeProtocol.check(method: method, path: path)
     _ = try record(id)
     let line = lines[id] ?? Line(free: Self.maxConnections)
     lines[id] = line
@@ -147,7 +156,7 @@ actor NodeLinkClient {
     // Read after waiting: a move saves first and then ends the line, so this is either the new
     // address or a line that is already over.
     let r = try record(id)
-    if let kept = line.take(keep: limits.keep) { return try await run(kept, on: line, r, method, path, data, time) }
+    if let kept = line.take(keep: limits.keep) { return try await run(kept, on: line, r, method, path, data, time, most) }
     let opening = Opening()
     let fresh: NodeConnection
     do {
@@ -159,7 +168,7 @@ actor NodeLinkClient {
       if let channel = opening.channel { line.drop(channel) }
       throw error
     }
-    return try await run(fresh, on: line, r, method, path, data, time)
+    return try await run(fresh, on: line, r, method, path, data, time, most)
   }
 
   /// A new connection, unless that tunnel has to wait. `line`: whose end isn't the tunnel's failure.
@@ -182,11 +191,12 @@ actor NodeLinkClient {
   }
 
   private func run(
-    _ c: NodeConnection, on line: Line, _ r: NodeRecord, _ method: String, _ path: String, _ body: Data, _ time: Double
+    _ c: NodeConnection, on line: Line, _ r: NodeRecord, _ method: String, _ path: String, _ body: Data, _ time: Double,
+    _ most: Most
   ) async throws -> Reply {
     if line.ended { throw NodeLinkError.disconnected }
     do {
-      let (reply, reusable) = try await signed(c, r, method, path, body, time)
+      let (reply, reusable) = try await signed(c, r, method, path, body, time, most)
       if reusable, !line.ended { line.idle.append((c, .now())) } else { line.drop(c.channel) }
       return reply
     } catch {
@@ -196,12 +206,13 @@ actor NodeLinkClient {
   }
 
   private func signed(
-    _ c: NodeConnection, _ r: NodeRecord, _ method: String, _ path: String, _ body: Data, _ time: Double
+    _ c: NodeConnection, _ r: NodeRecord, _ method: String, _ path: String, _ body: Data, _ time: Double,
+    _ most: Most = .any
   ) async throws -> (reply: Reply, reusable: Bool) {
     let headers = NodeProtocol.signedHeaders(
       deviceId: try book.deviceId(), secret: r.secret, method: method, path: path, body: body, now: now()
     )
-    return try await c.exchange(method: method, path: path, headers: headers, body: body, seconds: time)
+    return try await c.exchange(method: method, path: path, headers: headers, body: body, seconds: time, most: most)
   }
 
   private func slot(on line: Line) async throws {

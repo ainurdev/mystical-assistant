@@ -304,6 +304,47 @@ final class NodeLinkCheck: XCTestCase {
     XCTAssertEqual(at.dialed, ["192.168.1.20"])
   }
 
+  /// The same way in as request(): NodeLink.bytes of the contract.
+  private func picture(_ id: String) async throws {
+    let path = "/node/api/attachment?path=%2Fup%2F1-plan.png"
+    let r = try await link.bytes(id, path: path, maxBytes: 307_208)
+    XCTAssertEqual(r.status, 200)
+    XCTAssertEqual(r.contentType, "image/png")
+    XCTAssertEqual(NodeProtocol.sha256(r.body), place["picture"] as? String)
+    let long = try await link.bytes(id, path: path, maxBytes: 307_207)
+    XCTAssertEqual(long.status, 413)
+    XCTAssertEqual(long.body.count, 0)
+    let next = try await link.bytes(id, path: path, maxBytes: 1_000_000)
+    XCTAssertEqual(next.status, 200, "the connection after it is a good one")
+    let none = try await link.bytes(id, path: "/node/api/attachment?path=%2Fup%2Fnone.png", maxBytes: 1)
+    XCTAssertEqual(none.status, 404)
+    XCTAssertEqual(try object(none.body)["error"] as? String, "not found", "a refusal is read, however small the limit")
+  }
+
+  func testAPictureComesThroughWholeOrNotAtAll() async throws {
+    let id = try await paired("album")
+    let link = link!
+    try await picture(id)
+    let endless = try await link.bytes(id, path: "/node/api/endless", maxBytes: 1_000_000)
+    XCTAssertEqual(endless.status, 413, "an endless one isn't read")
+    await fails(.noReply) { try await link.bytes(id, path: "/node/api/cut", maxBytes: 1_000) }
+    for p in ["/node/term/ab", "/local/attachment?path=x", "/node/api/../info"] {
+      await fails(.notSent) { try await link.bytes(id, path: p, maxBytes: 1_000) }
+    }
+    _ = try await link.move(id, network: "cloudflare", address: address(route("album")), port: nil)
+    try await picture(id)
+    let reads = try await edgeReads("PNG")
+    XCTAssertFalse(reads)
+    _ = try await ask("/unpair?of=album")
+    let r = try await link.bytes(id, path: "/node/api/attachment?path=%2Fup%2F1-plan.png", maxBytes: 1_000_000)
+    XCTAssertEqual(r.status, 401)
+    XCTAssertEqual(try object(r.body)["why"] as? String, "unpaired")
+    let mine = try await paired()
+    at["192.168.1.20"] = port("impostor")
+    await link.disconnect()
+    await fails(.wrongMachine) { try await link.bytes(mine, path: "/node/api/attachment", maxBytes: 9) }
+  }
+
   func testATunnelThatFailsWaitsAndThenStops() async throws {
     let (link, code) = (link!, code)
     let untrusted = client(.default)
@@ -393,6 +434,7 @@ final class NodeLinkCheck: XCTestCase {
     let r = try object(try await link.request(id, method: "POST", path: "/node/api/run?x=1", body: "{\"a\":\"✓\"}").body)
     XCTAssertEqual(r["path"] as? String, "/local/run?x=1")
     XCTAssertEqual(r["via"] as? String, me)
+    try await picture(id)
     _ = try await ask("/invite?network=tailscale")
     await fails(.closed) { try await link.move(id, network: "tailscale", address: "100.64.0.30", port: nil) }
     try await run("node_trust.set_peer_access('\(me)', 'tailscale')")
@@ -413,6 +455,7 @@ final class NodeLinkCheck: XCTestCase {
     _ = try await link.move(id, network: "cloudflare", address: edge["host"] as! String, port: nil)
     let there = try await get(id, "state")
     XCTAssertEqual(there.status, 200)
+    try await picture(id)
     let another = try await run("allow('\(me)')") as! String
     await link.disconnect()
     await fails(.notSent, "its old route has ended") { try await get(id, "state") }

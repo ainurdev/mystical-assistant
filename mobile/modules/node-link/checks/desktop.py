@@ -37,6 +37,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 HOST = "nodes.example.test"
+PICTURE = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 1200  # 307,208 bytes that aren't text
 CODE = "ABCD-EFGH-JKLM-NPQR"
 FROM = os.environ.get("NODE_LINK_FROM", "")  # where run.sh was started
 VECTORS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../contract/vectors.json")
@@ -187,6 +188,10 @@ class Desktop:
                     return None
                 if what == "text":
                     return self.say(b"<p>hello</p>", ctype="text/html")
+                if what == "attachment":
+                    if "none.png" in self.path:
+                        return self.say({"error": "not found"}, 404)
+                    return self.say(PICTURE, ctype="image/png")
                 if what == "big":
                     return self.say({"pad": "x" * 3_000_000})
                 return self.say({"method": self.command, "path": self.path, "size": len(body),
@@ -378,10 +383,15 @@ class _Dash(http.server.BaseHTTPRequestHandler):
 
     def _say(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path.startswith("/local/attachment?"):
+            return self._out(200, PICTURE, "image/png") if "plan.png" in self.path else self._out(404, b'{"error": "not found"}')
         out = json.dumps({"path": self.path, "method": self.command, "size": len(body),
                           "via": self.headers.get("X-Mystical-Via-Node")}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+        self._out(200, out)
+
+    def _out(self, status, out, ctype="application/json"):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
         self.wfile.write(out)
@@ -435,6 +445,7 @@ def main() -> int:
         desks = {
             "good": good,
             "other": Desktop(tmp, "other"),
+            "album": Desktop(tmp, "album"),
             # says it is `good`, with a certificate of its own
             "impostor": Desktop(tmp, "impostor", node_id=good.id),
             "lost": Desktop(tmp, "lost", faults=["lost_finish"]),
@@ -443,11 +454,11 @@ def main() -> int:
         Control.desks = desks
         edge = Control.edge = Edge(tmp)
         routes = {k: (secrets.token_urlsafe(32), to) for k, to in
-                  {"good": good.port, "kotlin": good.port, "swift": good.port, "impostor": desks["impostor"].port, "gone": 404, "login": 301, "full": 503}.items()}
+                  {"good": good.port, "kotlin": good.port, "swift": good.port, "album": desks["album"].port, "impostor": desks["impostor"].port, "gone": 404, "login": 301, "full": 503}.items()}
         edge.routes = dict(routes.values())
         control = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Control)
         threading.Thread(target=control.serve_forever, daemon=True).start()
-        where = {"code": CODE, "control": control.server_address[1],
+        where = {"code": CODE, "control": control.server_address[1], "picture": hashlib.sha256(PICTURE).hexdigest(),
                  "edge": {"port": edge.port, "host": HOST, "ca": open(edge.cert[0]).read(), "routes": {k: v[0] for k, v in routes.items()}},
                  "desktops": {k: {"id": d.id, "port": d.port, "fingerprint": d.fp} for k, d in desks.items()}}
         if os.path.exists(vectors := os.path.join(FROM, a.vectors)):

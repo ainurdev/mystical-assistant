@@ -102,3 +102,30 @@ test('what native rejects with is what the client reads', async () => {
   const { link } = createNodeLink({ request: async () => ({ status: 502, body: '<html>' }) } as unknown as NativeNodeLink);
   assert.deepEqual(await link.request({ nodeId: 'x', method: 'GET', path: '/node/info' }), { status: 502, body: null });
 });
+
+test('a picture goes through as base64, and an app without bytes says so', async () => {
+  const calls: unknown[][] = [];
+  const answers: Awaited<ReturnType<NonNullable<NativeNodeLink['bytes']>>>[] = [
+    { status: 200, contentType: 'image/png', base64: 'iVBORw0KGgo=' },
+    { status: 404, body: '{"error":"not found"}' },
+    { status: 413, body: '' },
+  ];
+  const bytes = async (...a: unknown[]) => { calls.push(a); return answers[calls.length - 1]!; };
+  const { link } = createNodeLink({ bytes } as unknown as NativeNodeLink);
+  const ask = (maxBytes: number) => link.bytes!({ nodeId: 'x', path: '/node/api/attachment?path=%2Fa.png', maxBytes });
+  assert.deepEqual(await ask(16.5), { status: 200, contentType: 'image/png', base64: 'iVBORw0KGgo=' });
+  assert.deepEqual(await ask(Infinity), { status: 404, body: { error: 'not found' } });
+  assert.deepEqual(await ask(NaN), { status: 413, body: null });
+  assert.deepEqual(calls.map((c) => c[2]), [16, 64 * 1024 * 1024, 0]);
+
+  const file = async (native: Partial<NativeNodeLink>) => {
+    const { world } = setup();
+    const id = (await world.pairing.list())[0]!.id;
+    return createMystical(createNodeLink(native as NativeNodeLink)).desktop(id).controls.file('/a/1-plan.png');
+  };
+  const shown = await file({ bytes: async () => answers[0]! });
+  assert.ok(shown.ok);
+  assert.deepEqual(shown.value, { mime: 'image/png', base64: 'iVBORw0KGgo=' });
+  const old = await file({});
+  assert.ok(!old.ok && old.problem.kind === 'unavailable');
+});

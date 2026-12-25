@@ -278,6 +278,39 @@ class NodeLinkCheck {
     assertEquals(listOf("192.168.1.20"), dialed)
   }
 
+  /** The same way in as request(): NodeLink.bytes of the contract. */
+  private fun picture(id: String) {
+    val path = "/node/api/attachment?path=%2Fup%2F1-plan.png"
+    val r = link.bytes(id, path, 307_208)
+    assertEquals(listOf(200, "image/png", where!!.getString("picture")), listOf(r.status, r.contentType, Protocol.sha256(r.body)))
+    val long = link.bytes(id, path, 307_207)
+    assertEquals(listOf(413, 0), listOf(long.status, long.body.size))
+    assertEquals("the connection after it is a good one", 200, link.bytes(id, path, 1_000_000).status)
+    val none = link.bytes(id, "/node/api/attachment?path=%2Fup%2Fnone.png", 1)
+    assertEquals("a refusal is read, however small the limit", "not found", json(none).getString("error"))
+    assertEquals(404, none.status)
+  }
+
+  @Test fun aPictureComesThroughWholeOrNotAtAll() {
+    val id = paired("album")
+    picture(id)
+    assertEquals("an endless one isn't read", 413, link.bytes(id, "/node/api/endless", 1_000_000).status)
+    assertEquals(NodeLinkError.NO_REPLY, code { link.bytes(id, "/node/api/cut", 1_000) })
+    for (p in listOf("/node/term/ab", "/local/attachment?path=x", "/node/api/../info")) {
+      assertEquals(NodeLinkError.NOT_SENT, code { link.bytes(id, p, 1_000) })
+    }
+    link.move(id, CLOUDFLARE, address(route("album")), null)
+    picture(id)
+    assertFalse(edgeReads("PNG"))
+    ask("/unpair?of=album")
+    val r = link.bytes(id, "/node/api/attachment?path=%2Fup%2F1-plan.png", 1_000_000)
+    assertEquals(listOf(401, "unpaired"), listOf(r.status, json(r).getString("why")))
+    val mine = paired()
+    at["192.168.1.20"] = port("impostor")
+    link.disconnect()
+    assertEquals(NodeLinkError.WRONG_MACHINE, code { link.bytes(mine, "/node/api/attachment", 9) })
+  }
+
   @Test fun aTunnelThatFailsWaitsAndThenStops() {
     assumeTrue(where != null)
     val untrusted = client(trusted = false)
@@ -357,6 +390,8 @@ class NodeLinkCheck {
     assertEquals(9 + 2, r.getInt("size"))
     assertEquals(NodeLinkError.CLOSED, code { link.pair(LAN, "192.168.1.30", null, invite.getString("code")) })
 
+    picture(id)
+
     // Not let in on the other network until the desktop says so, and then only there. An open
     // code for a network opens that door, so the desktop answers and says why.
     ask("/invite?network=tailscale")
@@ -374,6 +409,7 @@ class NodeLinkCheck {
     assertEquals(1_000_002, large.getInt("size"))
     link.move(id, CLOUDFLARE, edge.getString("host"), null)
     assertEquals(200, get(id, "state").status)
+    picture(id)
     val another = run("allow('$me')") as String
     link.disconnect()
     assertEquals("its old route has ended", NodeLinkError.NOT_SENT, code { get(id, "state") })
