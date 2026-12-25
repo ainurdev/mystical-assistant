@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import type { Choices, Option } from "../../../shared/node/index.ts";
 import { agentName, badName, loginName, modeView, sayProfileProblem, type AgentProfile, type Change, type Fields, type ProfileList, type ProfilesClient } from "../../../shared/profiles/index.ts";
+import { listsFor, NO_LISTS } from "../data/quiet.ts";
 import { Button, Group, Label, PickRow } from "../sidebar";
 import { Field, LinkRow, Note } from "./parts";
 
@@ -64,7 +65,7 @@ export function ProfileForm({ client, desktop, list, was, busy, onReview }: {
       </Group>
       {!got && <Note>{`Reading what ${who} can be set to…`}</Note>}
       {got?.agent === agent && !!got.why && <Note>{got.why}</Note>}
-      {!!choices && !choices.models.length && <Note>{`${who} hasn't told ${desktop} which models it has. It does after its test there, in Settings.`}</Note>}
+      {!!choices && !choices.models.length && <Note>{!listsFor(agent) ? NO_LISTS : `${who} hasn't told ${desktop} which models it has. It does after its test there, in Settings.`}</Note>}
       <Note>{`Logins are added on ${desktop}, not here.${was && agent === "claude" ? " Its output style and tool switches stay as they are." : ""}`}</Note>
       <View style={{ paddingTop: 12 }}><Button primary label={busy ? "Reading what this changes…" : mode === null ? "Choose permissions first" : "Look at what this does"} disabled={!ready} onPress={review} /></View>
     </View>

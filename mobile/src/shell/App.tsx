@@ -10,6 +10,7 @@ import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createDesktops } from "../data/desktops";
 import { keepIn } from "../data/keep";
+import { quietApp, quietLink } from "../data/quiet";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import type { Parts } from "../parts";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
@@ -31,7 +32,7 @@ const TABS = DETAIL_TABS.filter((t) => t.key === "session" || t.key === "project
 export function createApp({ node, storage, picker, tools }: Parts) {
   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
   // could leave without its chat's folder being looked at.
-  const pins = pinWorktrees(node.link, storage), base = createMystical({ link: pins.link, pairing: node.pairing });
+  const pins = pinWorktrees(quietLink(node.link), storage), base = quietApp(createMystical({ link: pins.link, pairing: node.pairing }));
   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
   const reviews = new Map<string, ProfilesClient>();
   const controls = createPhoneControls({ app: base, picker, holds, queueTarget: queueTargetFrom(pins), chatThere: (id, chat) => profilesOn(id).chat(chat) });

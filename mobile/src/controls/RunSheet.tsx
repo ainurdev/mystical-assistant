@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { controlRights, type Choices, type Option, type Profile, type Profiles } from "../../../shared/node/index.ts";
+import { listsFor, NO_LISTS } from "../data/quiet.ts";
 import { sayMode, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
 import { needsWord, riskOf, sameRisk, type Kept, type Pick, type Risk } from "./options.ts";
@@ -137,7 +138,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
       {options.map((o, i) => <PickRow key={o.id} first={!i} label={o.label} sub={sub?.(o.id)} on={o.id === current} disabled={locked} onPress={() => { if (o.id !== current) onPick(o.id); }} />)}
     </Group>
   );
-  const none = (what: string) => <Txt size={14} lead={1.45} color={c.txm}>{`This chat's agent hasn't told ${desktop} which ${what} it has.`}</Txt>;
+  const none = (what: string) => <Txt size={14} lead={1.45} color={c.txm}>{!listsFor(agent) ? NO_LISTS : `This chat's agent hasn't told ${desktop} which ${what} it has.`}</Txt>;
   const away = !!chat && elsewhere(chat);
   const mayProfile = !!now.desktop && controlRights(now.desktop.rights.level).profile && !away;
   const target = risk && ("permissionMode" in risk.pick ? { mode: risk.pick.permissionMode, name: modeWords(risk.pick.permissionMode).label, live: risk.is.live }
