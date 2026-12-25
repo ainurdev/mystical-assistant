@@ -107,6 +107,27 @@ test("in the text: the picture goes to its own chat's message at the caret, and 
   await s.close(); await other.close();
 });
 
+test("a picture that lands late keeps every word typed or selected meanwhile, and stays out of the chat that is open by then", async () => {
+  const k = setup(), s = await k.open(), other = await k.open(S, IDS.longChat);
+  k.studio.mode = "inline";
+  let free!: () => void;
+  const wait = new Promise<void>((r) => { free = r; }), real = k.world.link.request.bind(k.world.link);
+  const desk = createPasteDesk({ trays: k.trays, link: { request: async (r) => { const got = await real(r); if (r.path.endsWith("chat-images/upload")) await wait; return got; } }, clipboard: { async picture() { return { name: "a.png", mime: "image/png", read: () => PNG }; } } });
+  s.setDraft("Old words"); other.setDraft("Another chat");
+  const going = desk.start(HERE, project(s), "Studio");
+  await until(() => desk.of(S, C).get()?.step === "saving", "saves");
+  s.setDraft("New words, keep these please");
+  free(); await going;
+  assert.equal(desk.land(other, { start: 0, end: 7 }), null);
+  assert.equal(other.getSnapshot().draft.text, "Another chat");
+  // "keep these" is selected, and dragged from its end to its start.
+  const to = desk.land(s, { start: 21, end: 11 }), { text } = s.getSnapshot().draft;
+  assert.match(text, /^New words, keep these !\[image\]\([^)]+\) please$/);
+  assert.equal(text.slice(to!), " please");
+  assert.equal(desk.land(s, { start: 0, end: 0 }), null, "once");
+  await s.close(); await other.close();
+});
+
 test("attached: the picture is staged with the same bytes, a busy tray loses nothing, and no draft changes", async () => {
   const k = setup(), s = await k.open();
   s.setDraft("My words");

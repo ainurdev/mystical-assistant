@@ -41,7 +41,7 @@ export interface PasteDesk {
   attach(at: Place): Promise<void>;
   again(at: Place): void;
   leave(at: Place): void;
-  /** Puts what landed into that chat's own message, at `caret`. Where the caret goes then, or null: not now. */
+  /** Puts what landed into that chat's own message, at `caret` or after what is selected. Where the caret goes then, or null: not now. */
   land(s: Pick<ChatSession, "nodeId" | "chatId" | "getSnapshot" | "setDraft">, caret: Caret | null): number | null;
   /** The list with this phone's own copies where it still has them. */
   local(at: Place, pictures: readonly Picture[]): readonly Picture[];
@@ -137,7 +137,8 @@ export function createPasteDesk({ link, trays, clipboard }: { link: Pick<NodeLin
       // Words in doubt keep their warning: adding to them would make them look like new ones.
       if (now.access !== "drive" || now.received || now.busy !== null || now.held || now.draft.unsure || now.project === null) return null;
       if (now.project !== p.project) { go(p, "failed", "This chat moved to another project, where the picture isn't. It wasn't put into the message.", { attach: true }); return null; }
-      const put = putAt(now.draft.text, caret, p.markdown);
+      // After a selection and never over it: it may have been made while the picture was on its way.
+      const put = putAt(now.draft.text, caret && { start: Math.max(caret.start, caret.end), end: Math.max(caret.start, caret.end) }, p.markdown);
       s.setDraft(put.text);
       if (s.getSnapshot().draft.text !== put.text) return null;
       end(p);
