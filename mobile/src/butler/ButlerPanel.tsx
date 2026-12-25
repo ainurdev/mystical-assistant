@@ -1,0 +1,130 @@
+/* A Butler's board, for the right panel's Butler tab. The first screen is the tasks; the rest is
+   one step in, and Back comes out again before it closes the panel.
+
+   Every rule about what may be sent, and when, is in shared/butler/desk.ts; this only shows it. */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, BackHandler, Keyboard, Platform, ScrollView, View, type HostInstance } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { boardLine, openRecs, sayTrouble } from "../../../shared/butler/index.ts";
+import { Button, Group, Icon, Label, Tap, Txt, useLook, type OpenChat } from "../sidebar";
+import { Buttons, Hint, Notice, Panel, Row, TAP, Trouble, useDead, usePanel, when, type PanelCtx } from "./bits";
+import { Card } from "./Card";
+import { useButler, useButlers } from "./context";
+import { FollowUpsView, LimitsView, RecsView, RetroPart, UpdatesView } from "./Parts";
+import { TaskList, TaskView } from "./Tasks";
+
+export interface ButlerPanelProps {
+  nodeId: string;
+  /** The Butler's own chat. */
+  chatId: string;
+  /** The desktop's name as this phone saved it, for before it has answered. */
+  machineName?: string;
+  /** Opens a task's chat: the sidebar's nav.openChat. */
+  onOpenChat: (chat: OpenChat) => void;
+  /** How the app draws an agent's Markdown. Without it the text is shown as it was written. */
+  markdown?: (text: string) => ReactNode;
+}
+type View_ = { k: "home" } | { k: "task"; id: string } | { k: "updates" | "followups" | "recs" | "retro" | "limits" };
+const TITLES = { updates: "Updates", followups: "Follow-ups", recs: "Recommended", retro: "Retro", limits: "Limits and overlaps" } as const;
+
+export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, markdown }: ButlerPanelProps) {
+  const { c } = useLook(), butlers = useButlers(), at = useButler(nodeId, chatId, 4000);
+  const [view, setView] = useState<View_>({ k: "home" });
+  const now = at?.now, desk = at?.desk, card = now?.card ?? null, name = now?.desktop?.info.name ?? machineName ?? "the desktop";
+  const ctx = useMemo<PanelCtx | null>(() => (!now || !desk ? null : {
+    desk, now, name, markdown,
+    openChat: !now.access.openTasks ? null : (t) => {
+      butlers.opened(nodeId, t.id, { chatId, name: now.board?.butler.name || now.board?.butler.title || "the Butler", seq: t.seq });
+      onOpenChat({ machine: nodeId, id: t.id, title: t.title, ...(t.project ? { project: t.project } : {}), ...(t.target ? { target: t.target } : {}) });
+    },
+  }), [now, desk, name, markdown, butlers, nodeId, chatId, onOpenChat]);
+
+  // A card isn't left open behind a closed panel.
+  useEffect(() => () => desk?.closeCard(), [desk]);
+  const deep = !!card || view.k !== "home";
+  const back = () => { if (card) desk?.closeCard(); else setView({ k: "home" }); };
+  const live = useRef(back);
+  useEffect(() => { live.current = back; });
+  useEffect(() => {
+    if (!deep) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => { live.current(); return true; });
+    return () => sub.remove();
+  }, [deep]);
+
+  const frame = useRef<HostInstance>(null), over = useKeyboardOver(frame), { bottom } = useSafeAreaInsets();
+  if (!ctx || !now || !desk) return <Wait />;
+  const title = card ? "Request" : view.k === "task" ? "Task" : view.k === "home" ? "" : TITLES[view.k];
+  const gone = !now.board && now.problem;
+  return (
+    <Panel.Provider value={ctx}>
+      <View ref={frame} testID="butler-panel" style={{ flex: 1, paddingBottom: over }}>
+        {deep && (
+          <Tap label={`Back from ${title}`} onPress={back} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: TAP, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: c.line }}>
+            <Icon name="chevron-left" size={20} /><Txt w="600" color={c.txh}>{title}</Txt>
+          </Tap>
+        )}
+        {now.board && now.link === "offline" && now.problem && (
+          <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 6, backgroundColor: c.panel2, borderBottomWidth: 1, borderBottomColor: c.line }}>
+            <Txt size={13.5} lead={1.4} color={c.txm} style={{ flex: 1, minWidth: 180 }}>{`${sayTrouble(now.problem, name)}${now.readAt ? ` This was read ${when(now.readAt)}.` : ""}`}</Txt>
+            <Button label="Try again" onPress={() => void desk.open()} />
+          </View>
+        )}
+        <ScrollView key={card?.key ?? (view.k === "task" ? view.id : view.k)} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 28 + (over ? 0 : bottom) }}>
+          {card ? <Card key={card.key} card={card} />
+            : gone ? <Trouble problem={gone} onRetry={() => void desk.open()} />
+              : !now.board ? <Wait />
+                : view.k === "task" ? <TaskView id={view.id} /> : view.k === "updates" ? <UpdatesView /> : view.k === "followups" ? <FollowUpsView /> : view.k === "recs" ? <RecsView />
+                  : view.k === "retro" ? <RetroPart /> : view.k === "limits" ? <LimitsView /> : <Home go={setView} />}
+        </ScrollView>
+        <Notice />
+      </View>
+    </Panel.Provider>
+  );
+}
+
+function Wait() {
+  const { c } = useLook();
+  return <ActivityIndicator color={c.txm} accessibilityLabel="Reading the board" style={{ padding: 32 }} />;
+}
+
+function Home({ go }: { go: (v: View_) => void }) {
+  const { c } = useLook(), { desk, now, name } = usePanel(), dead = useDead(), b = now.board!, online = now.link === "online";
+  useEffect(() => { if (online) void desk.load("recs"); }, [desk, online]);
+  const recs = now.recs.value ? openRecs(now.recs.value.cards).length : 0, r = b.retro;
+  const rows: { k: keyof typeof TITLES; sub: string; count?: string }[] = [
+    { k: "updates", sub: b.updates?.highlight || "What the tasks have said", count: b.updates?.unread ? `${b.updates.unread} new` : "" },
+    { k: "followups", sub: b.followups?.first || "Who still owes what", count: b.followups?.yours ? `${b.followups.yours} yours` : "" },
+    { k: "recs", sub: "Work the Butler suggests", count: recs ? `${recs} open` : "" },
+    { k: "retro", sub: b.retro_off ? "Not on this desktop" : r?.state === "building" ? "Being made" : r?.state === "ready" ? `${r.handled ?? 0} of ${r.total ?? 0} handled` : "Look back on the work" },
+    { k: "limits", sub: "What may run at the same time, and who changes the same files", count: b.locks?.locks.length ? String(b.locks.locks.length) : "" },
+  ];
+  return (
+    <>
+      <View accessible style={{ gap: 3, paddingTop: 14 }}>
+        <Txt size={18} w="700" color={c.txb}>{b.butler.name || b.butler.title}</Txt>
+        <Txt size={13.5} color={c.txm}>{boardLine(b)}</Txt>
+      </View>
+      {!now.access.act && <Hint icon="lock">{now.access.why === "other_machine" ? "Read only. This Butler belongs to another machine." : `Read only. To act from this phone, raise its access on ${name}, under Settings, Nodes.`}</Hint>}
+      <TaskList onTask={(id) => go({ k: "task", id })} />
+      <Label>Also here</Label>
+      <Group>{rows.map((x, i) => <Row key={x.k} first={!i} title={TITLES[x.k]} sub={x.sub} count={x.count} onPress={() => go({ k: x.k })} />)}</Group>
+      {now.access.act && now.desktop?.rights.level === "admin" && (
+        <View style={{ paddingTop: 16 }}><Buttons><Button label={b.butler.pinned ? `Unpin on ${name}` : `Pin on ${name}`} grow disabled={dead} onPress={() => void desk.setPinned(!b.butler.pinned)} /></Buttons></View>
+      )}
+    </>
+  );
+}
+
+/** How much of this view the keyboard covers, measured as ChatBody does. */
+function useKeyboardOver(ref: { current: HostInstance | null }): number {
+  const [over, setOver] = useState(0);
+  useEffect(() => {
+    const ios = Platform.OS === "ios";
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", (e) => {
+      ref.current?.measureInWindow((_x, y, _w, h) => setOver(Math.max(0, Math.round(y + h - e.endCoordinates.screenY))));
+    });
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setOver(0));
+    return () => { show.remove(); hide.remove(); };
+  }, [ref]);
+  return over;
+}

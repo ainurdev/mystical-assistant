@@ -1,0 +1,145 @@
+/**
+ * The Butler routes, over the app's one signed NodeLink. Each call is one request, once.
+ *
+ * What isn't here, on purpose, because the route can't say what the person was looking at
+ * (UNSUPPORTED has the words for a screen):
+ *  - butler/respond names a task and a request, not the turn. A request id comes back in
+ *    later turns, so a late Allow could approve another command. The desk answers through
+ *    run/<turn>/respond, which names both.
+ *  - butler/tell turns into the answer of whatever question the task asks by then.
+ *  - butler/clear hides whatever has finished by then, and names no task.
+ *  - butler/retro/submit and dismiss act on the Retro that is open by then. A submit also
+ *    answers cards by task and request alone.
+ *  - butler/locks overwrites a limit and takes no version. butler/add has no key.
+ *
+ * shortcut: `refusal` repeats the unexported one in shared/node/client.ts. Export that and
+ * drop this when shared/node is next touched.
+ */
+import { problemOf, type ErrorBody, type Method, type NodeLink, type Problem } from "../node/index.ts";
+import { asBoard, isObject, type Board, type FollowUps, type Overlap, type Pin, type Recs, type RetroDraft, type RetroItem, type RetroScope, type RetroView, type UpdateMode, type Updates } from "./wire.ts";
+
+export type ButlerProblem =
+  | Problem
+  /** Trying again won't help by itself. butler_offline: the Butler lives on a third machine, which doesn't answer. */
+  | { kind: "unavailable"; why: "desktop" | "experimental_off" | "not_butler" | "butler_offline"; message: string };
+export type ButlerResult<T> = { ok: true; value: T } | { ok: false; problem: ButlerProblem };
+
+/** What the phone leaves to the desktop, in words for the person. */
+export const UNSUPPORTED = {
+  tell: "To message a task, open its chat. Sent from the board, your words could answer a question you haven't seen.",
+  clear: "Clear finished tasks on the desktop. From here it could also hide one that has just finished.",
+  submitRetro: "Send or drop the Retro on the desktop. Your answers here are kept there as a draft.",
+  retroCard: "This stands for a request that is waiting now. Answer it under Tasks.",
+  limits: "Ask the Butler to change a limit, in its chat.",
+  designs: "Open designs on the desktop.",
+  add: "To hand over new work, write to the Butler in its chat.",
+} as const;
+
+export interface FollowSave { source: string; title: string; owes: "you" | "agent" }
+
+export interface ButlerClient {
+  readonly nodeId: string;
+  /** Needs admin. */
+  pins(): Promise<ButlerResult<Pin[]>>;
+  board(butler: string): Promise<ButlerResult<Board>>;
+  updates(butler: string, at?: { mode?: UpdateMode; query?: string; before?: number }): Promise<ButlerResult<Updates>>;
+  recs(butler: string): Promise<ButlerResult<Recs>>;
+  /** Only where this phone may read the chat itself: its own, or at admin. */
+  followups(butler: string, skip?: number): Promise<ButlerResult<FollowUps>>;
+  /** As followups. */
+  overlap(butler: string): Promise<ButlerResult<Overlap>>;
+  retro(butler: string): Promise<ButlerResult<RetroView>>;
+
+  setTask(butler: string, task: string, state: "done" | "cancelled" | "queued"): Promise<ButlerResult<Board>>;
+  /** At most 24 at once. It only adds, so nothing is unread by it. */
+  markRead(butler: string, ids: number[]): Promise<ButlerResult<unknown>>;
+  /** Each becomes one task, however often it is sent. */
+  startRecs(butler: string, ids: string[]): Promise<ButlerResult<Recs>>;
+  dismissRec(butler: string, id: string, on: boolean): Promise<ButlerResult<Recs>>;
+  /** `rev`: the note_rev it was written over. "conflict" when that has moved on. */
+  noteRec(butler: string, id: string, note: string, rev: number): Promise<ButlerResult<Recs>>;
+  saveFollowUp(butler: string, save: FollowSave): Promise<ButlerResult<{ id: string; added: boolean }>>;
+  resolveFollowUp(butler: string, id: string, result: string): Promise<ButlerResult<unknown>>;
+  /** Null: no date. */
+  deferFollowUp(butler: string, id: string, until: number | null): Promise<ButlerResult<unknown>>;
+  reopenFollowUp(butler: string, id: string): Promise<ButlerResult<unknown>>;
+  startRetro(butler: string, scope: RetroScope): Promise<ButlerResult<RetroView>>;
+  stopRetro(butler: string, retro: string): Promise<ButlerResult<RetroView>>;
+  draftRetro(butler: string, item: string, draft: RetroDraft): Promise<ButlerResult<RetroItem>>;
+  setPinned(butler: string, on: boolean): Promise<ButlerResult<unknown>>;
+}
+
+const isId = (s: string): boolean => /^[A-Za-z0-9_-]{1,64}$/.test(s);
+const word = (s: string): string => encodeURIComponent([...s].map((c) => (/^[\ud800-\udfff]$/.test(c) ? "�" : c)).join(""));
+const bad = (message: string): { ok: false; problem: ButlerProblem } => ({ ok: false, problem: { kind: "invalid", message } });
+
+function refusal(status: number, body: unknown, write: boolean, denied404: boolean): ButlerProblem {
+  const b = (isObject(body) ? body : {}) as ErrorBody & { offline?: unknown; old_node?: unknown };
+  const message = b.error || `HTTP ${status}`;
+  const off = (why: "desktop" | "experimental_off" | "not_butler" | "butler_offline"): ButlerProblem => ({ kind: "unavailable", why, message });
+  if (status === 401) return { kind: "refused", why: (["unpaired", "network", "clock"] as const).find((w) => w === b.why) ?? "signature", message };
+  if (status === 403) return { kind: "access", message };
+  if (status === 404) return denied404 || /^no such (chat|butler)/i.test(message) ? { kind: "not_found", message } : off("desktop");
+  if (status === 409) return /experimental/i.test(message) ? off("experimental_off") : b.old_node === true ? off("desktop") : { kind: "conflict", message };
+  if (status === 400 && /isn't a butler/i.test(message)) return off("not_butler");
+  if (status >= 400 && status < 500) return { kind: "invalid", message };
+  // A desktop that passes a write on to the Butler's own machine answers 503 also when only the reply was lost.
+  if (write) return { kind: "uncertain", message };
+  return status === 503 && b.offline === true ? off("butler_offline") : { kind: "desktop", message };
+}
+
+export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient {
+  async function ask<T>(method: Method, sub: string, read: (b: Record<string, unknown>) => T | null, body?: unknown, denied404 = false): Promise<ButlerResult<T>> {
+    const write = method === "POST";
+    let got;
+    try {
+      got = await link.request({ nodeId, method, path: `/node/api/${sub}`, ...(body === undefined ? {} : { body }) });
+    } catch (e) {
+      return { ok: false, problem: problemOf(e, write) };
+    }
+    if (got.status !== 200) return { ok: false, problem: refusal(got.status, got.body, write, denied404) };
+    if (isObject(got.body) && got.body.butler === null) return { ok: false, problem: { kind: "unavailable", why: "not_butler", message: "This chat isn't a Butler." } };
+    const value = isObject(got.body) ? read(got.body) : null;
+    return value === null ? { ok: false, problem: { kind: write ? "uncertain" : "desktop", message: "an answer this app can't read" } } : { ok: true, value };
+  }
+  const as = <T>(...lists: string[]) => (b: Record<string, unknown>): T | null => (lists.every((k) => Array.isArray(b[k])) ? (b as T) : null);
+  const board = (b: Record<string, unknown>) => asBoard(b);
+  const yes = (b: Record<string, unknown>) => (b.ok === true ? b : null);
+  const got = (butler: string, sub: string, more = "") => `${sub}?session=${butler}${more}`;
+  /** One write. An id that isn't one is stopped here: the path and the body carry it as it is. */
+  const post = async <T>(butler: string, sub: string, read: (b: Record<string, unknown>) => T | null, body: object, ...ids: string[]): Promise<ButlerResult<T>> =>
+    ([butler, ...ids].every(isId) ? ask("POST", `butler/${sub}`, read, { session_id: butler, ...body }) : bad("not an id"));
+  const get = async <T>(butler: string, sub: string, read: (b: Record<string, unknown>) => T | null, more = "", denied404 = false): Promise<ButlerResult<T>> =>
+    (isId(butler) ? ask("GET", got(butler, sub, more), read, undefined, denied404) : bad("not a chat id"));
+
+  return {
+    nodeId,
+    async pins() {
+      const r = await ask<{ butlers: Pin[] }>("GET", "butlers", as("butlers"));
+      return r.ok ? { ok: true, value: r.value.butlers.filter((p) => isObject(p) && typeof p.id === "string") } : r;
+    },
+    board: (b) => get(b, "butler", board),
+    updates: (b, { mode = "", query = "", before = 0 } = {}) =>
+      get<Updates>(b, "butler/updates", as("items"), `&mode=${mode}&query=${word(query.trim().slice(0, 200))}&before=${Math.max(0, Math.trunc(before))}`),
+    recs: (b) => get<Recs>(b, "butler/recs", as("cards")),
+    followups: (b, skip = 0) => get<FollowUps>(b, "butler/followups", as("items"), `&skip=${skip}`, true),
+    overlap: (b) => get<Overlap>(b, "butler/overlap", as("pairs", "unchecked"), "", true),
+    retro: (b) => get<RetroView>(b, "butler/retro", as("items")),
+
+    setTask: (b, task, state) => post(b, "task", board, { task, state }, task),
+    markRead: async (b, ids) => (ids.length && ids.length <= 24 && ids.every((i) => Number.isSafeInteger(i) && i > 0) ? post(b, "read", yes, { ids }) : bad("1 to 24 updates")),
+    startRecs: async (b, ids) => (ids.length ? post<Recs>(b, "recs/start", as("cards"), { ids }, ...ids) : bad("nothing picked")),
+    dismissRec: (b, id, on) => post<Recs>(b, "recs/dismiss", as("cards"), { id, on }, id),
+    noteRec: (b, id, note, rev) => post<Recs>(b, "recs/note", as("cards"), { id, text: note, rev }, id),
+    saveFollowUp: (b, s) => post(b, "followup/save", (r) => (typeof r.id === "string" ? { id: r.id, added: r.added === true } : null), s),
+    // A follow-up's own id can hold a colon ("retro:…"), and only ever travels in the body.
+    resolveFollowUp: async (b, id, result) => (result.trim() ? post(b, "followup/resolve", (r) => r, { id, result: result.trim() }) : bad("say how it ended")),
+    deferFollowUp: (b, id, until) => post(b, "followup/defer", (r) => r, { id, until }),
+    reopenFollowUp: (b, id) => post(b, "followup/reopen", (r) => r, { id }),
+    startRetro: (b, scope) => post<RetroView>(b, "retro/start", as("items"), { scope }),
+    stopRetro: (b, retro) => post<RetroView>(b, "retro/stop", as("items"), { retro }, retro),
+    draftRetro: (b, item, d) => post<RetroItem>(b, "retro/item", (r) => (typeof r.id === "string" ? (r as unknown as RetroItem) : null),
+      "later" in d ? { item, later_until: d.later } : { item, ...d }, item),
+    setPinned: (b, on) => post(b, "pin", (r) => r, { on }),
+  };
+}

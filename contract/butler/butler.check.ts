@@ -1,0 +1,266 @@
+/**
+ * node --test contract/butler/butler.check.ts — the phone's Butler against the mock desktop:
+ * who may see and do what, cards that went stale, and replies that got lost.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createMystical, type LinkRequest } from "../../shared/node/index.ts";
+import { createButlerClient, createButlerDesk, findButlers, groupOf, sayTrouble, type ButlerDesk, type Task } from "../../shared/butler/index.ts";
+import { IDS, manualClock } from "../mock/index.ts";
+import { BUTLER_IDS, createButlerDemo, type ButlerDemoOptions } from "./index.ts";
+
+const DEVICE = "f0".repeat(16);
+async function setup(o: ButlerDemoOptions & { on?: "studio" | "laptop" | "attic"; madeHere?: boolean; chat?: string } = {}) {
+  const clock = manualClock(), demo = createButlerDemo({ clock, latencyMs: 0, ...o }), on = o.on ?? "studio", nodeId = IDS[on];
+  clock.step(5000);
+  const app = createMystical(demo.world), desktop = app.desktop(nodeId), butler = createButlerClient(demo.world.link, nodeId);
+  const desk = createButlerDesk({ desktop, butler, deviceId: DEVICE, clock, chatId: o.chat ?? (on === "laptop" ? BUTLER_IDS.laptopButler : BUTLER_IDS.butler), madeHere: o.madeHere });
+  const posts = () => demo.world.traffic.filter((r) => r.method === "POST");
+  return { ...demo, clock, desktop, butler, desk, posts, now: () => desk.getSnapshot(), task: (seq: number): Task => desk.getSnapshot().board!.tasks.find((t) => t.seq === seq)! };
+}
+const said = (d: ButlerDesk) => d.getSnapshot().notice?.text ?? "";
+const to = (path: string) => (r: LinkRequest) => r.path.startsWith(`/node/api/${path}`);
+const respond = (r: LinkRequest) => r.path.endsWith("/respond");
+
+test("a managed desktop: its pins, board and every part", async () => {
+  const s = await setup();
+  const found = await findButlers(s.desktop, s.butler);
+  assert.deepEqual(found.state === "listed" && found.pins.map((p) => [p.name, p.needs, p.state]), [["Harbor release", 2, "ask"]]);
+  await s.desk.open();
+  assert.equal(s.now().link, "online");
+  assert.deepEqual(s.now().board!.tasks.map(groupOf), ["needs", "needs", "progress", "waiting", "finished", "finished"]);
+  for (const p of ["updates", "recs", "followups", "overlap", "retro"] as const) { await s.desk.load(p); assert.ok(s.now()[p].value, p); assert.equal(s.now()[p].problem, null); }
+  assert.equal(s.posts().length, 0);
+});
+
+test("read only at work: the board, but no list, no private parts and no write", async () => {
+  const s = await setup({ on: "laptop" });
+  assert.equal((await findButlers(s.desktop, s.butler)).state, "not_granted");
+  await s.desk.open();
+  assert.deepEqual(s.now().access, { read: true, private: false, act: false, openTasks: true, why: "level" });
+  await s.desk.load("followups"); await s.desk.load("overlap");
+  await s.desk.openCard(s.task(1), s.task(1).cards[0]!);
+  assert.equal(await s.desk.setTask(s.task(1), "cancelled"), false);
+  assert.equal(await s.desk.setPinned(false), false);
+  assert.equal(s.now().card, null);
+  assert.ok(!s.world.traffic.some((r) => /followups|overlap|butlers|\/run\//.test(r.path)));
+  assert.equal(s.posts().length, 0);
+});
+
+test("run: a Butler this phone made can be driven, another's id isn't even asked for", async () => {
+  const own = await setup({ on: "laptop", ownLaptopButler: true, madeHere: true });
+  own.world.desktop(IDS.laptop).setLevel("run");
+  await own.desk.open();
+  assert.deepEqual(own.now().access, { read: true, private: true, act: true, openTasks: false, why: null });
+  assert.equal(await own.desk.setTask(own.task(1), "done"), true);
+  // Its task's chat is the desktop's own, so its turn is a 404 for this phone: said, not guessed around.
+  const more = await setup({ on: "laptop", ownLaptopButler: true, madeHere: true });
+  more.world.desktop(IDS.laptop).setLevel("run");
+  await more.desk.open();
+  await more.desk.openCard(more.task(1), more.task(1).cards[0]!);
+  assert.equal(more.now().card, null);
+  assert.match(said(more.desk), /can't be answered from here/);
+
+  const other = await setup({ on: "laptop" });
+  other.world.desktop(IDS.laptop).setLevel("run");
+  await other.desk.open();
+  assert.equal(other.now().board, null);
+  assert.ok(!other.world.traffic.some(to("butler")));
+});
+
+test("Experimental off, an older desktop, and a chat that is no Butler are told apart", async () => {
+  const off = await setup();
+  off.world.desktop(IDS.studio).experimental = false;
+  await off.desk.open();
+  assert.match(sayTrouble(off.now().problem!, "Studio"), /switched off on Studio/);
+  const old = await setup();
+  old.world.desktop(IDS.studio).lacks.add("butler");
+  await old.desk.open();
+  assert.match(sayTrouble(old.now().problem!, "Studio"), /too old/);
+  const plain = await setup({ chat: IDS.shortChat });
+  await plain.desk.open();
+  assert.equal(plain.now().problem?.kind === "unavailable" && plain.now().problem!.message, "This chat isn't a Butler.");
+});
+
+test("an approval goes to its own turn, once, and the next request is another card", async () => {
+  const s = await setup();
+  await s.desk.open();
+  const t = s.task(1), job = t.cards[0]!.job_id;
+  await s.desk.openCard(t, t.cards[0]!);
+  const { key } = s.now().card!;
+  const [a, b] = await Promise.all([s.desk.answerPermission(key, "allow"), s.desk.answerPermission(key, "allow")]); // a double tap
+  assert.deepEqual([a, b], [true, false]);
+  assert.deepEqual(s.posts().map((r) => [r.path, (r.body as { behavior: string }).behavior]), [[`/node/api/run/${job}/respond`, "allow"]]);
+  s.clock.step(5000);
+  await s.desk.open();
+  assert.equal(s.task(1).cards[0]!.request_id, "req-2");
+  assert.equal(await s.desk.answerPermission(key, "allow"), false);
+  assert.equal(s.posts().length, 1);
+});
+
+test("a question is answered with its options", async () => {
+  const s = await setup();
+  await s.desk.open();
+  await s.desk.openCard(s.task(2), s.task(2).cards[0]!);
+  const q = s.now().card!.ref.card.questions![0]!;
+  assert.equal(await s.desk.answerQuestion(s.now().card!.key, [{ header: q.header, labels: [q.options[0]!.label] }]), true);
+  assert.deepEqual((s.posts()[0]!.body as { answers: unknown }).answers, [{ header: "Basket", labels: ["A short hint"] }]);
+});
+
+test("the same request id on a newer turn is not the card that was read", async () => {
+  const s = await setup();
+  await s.desk.open();
+  await s.desk.openCard(s.task(1), s.task(1).cards[0]!);
+  const d = s.world.desktop(IDS.studio);
+  d.answerThere(BUTLER_IDS.publish, "deny"); s.clock.step(5000);
+  d.answerThere(BUTLER_IDS.publish, "deny"); s.clock.step(5000);
+  assert.ok(s.studio.start(1, "approve something else")); s.clock.step(5000);
+  assert.equal(await s.desk.answerPermission(s.now().card!.key, "allow"), false);
+  assert.equal(s.task(1).cards[0]!.request_id, "req-1");
+  assert.equal(s.posts().length, 0);
+  assert.match(said(s.desk), /no longer open/);
+  assert.equal(s.now().card, null);
+});
+
+test("a lost answer is looked up, never sent again", async () => {
+  for (const what of ["reply", "request"] as const) {
+    const s = await setup();
+    await s.desk.open();
+    await s.desk.openCard(s.task(1), s.task(1).cards[0]!);
+    s.world.lose(what, respond);
+    assert.equal(await s.desk.answerPermission(s.now().card!.key, "allow"), false);
+    assert.equal(s.posts().length, 1);
+    assert.match(said(s.desk), what === "reply" ? /isn't known.*shows that it was answered/ : /isn't known.*still waits/);
+    assert.equal(s.now().card, null);
+    await s.desk.openCard(s.task(1), s.task(1).cards[0] ?? { request_id: "req-1", kind: "permission", job_id: "0".repeat(32) });
+    assert.equal(!!s.now().card, what === "request");
+    assert.equal(s.posts().length, 1);
+  }
+});
+
+test("a switch to Bypass settles the open card, before the tap or while it travels", async () => {
+  const bypass = { permissionMode: "bypassPermissions", confirmed: true };
+  const s = await setup();
+  await s.desk.open();
+  await s.desk.openCard(s.task(1), s.task(1).cards[0]!);
+  assert.ok((await s.desktop.controls.choose(BUTLER_IDS.publish, bypass)).ok);
+  s.clock.step(400); // the agent takes the switch a moment after the desktop said ok
+  assert.equal(await s.desk.answerPermission(s.now().card!.key, "deny"), false);
+  assert.equal(s.posts().filter(respond).length, 0);
+  assert.equal(s.now().card, null);
+
+  const r = await setup();
+  await r.desk.open();
+  await r.desk.openCard(r.task(1), r.task(1).cards[0]!);
+  const plain = r.world.link.request.bind(r.world.link);
+  r.world.link.request = async (q) => {
+    if (respond(q)) { await plain({ nodeId: q.nodeId, method: "POST", path: "/node/api/session/settings", body: { session_id: BUTLER_IDS.publish, permission_mode: "bypassPermissions", pick: "permission_mode" } }); r.clock.step(400); }
+    return plain(q);
+  };
+  assert.equal(await r.desk.answerPermission(r.now().card!.key, "deny"), false);
+  assert.match(said(r.desk), /^Not done.*was answered. It doesn't say by whom/);
+  assert.equal(r.posts().filter(respond).length, 1);
+});
+
+test("a changed task isn't acted on, and a lost change is read back", async () => {
+  const s = await setup();
+  await s.desk.open();
+  const seen = s.task(3);
+  s.clock.step(1000);
+  s.studio.change(3, { title: "Read the new notes" });
+  assert.equal(await s.desk.setTask(seen, "cancelled"), false);
+  assert.equal(s.posts().length, 0);
+  assert.match(said(s.desk), /nothing was sent/);
+  s.world.lose("reply", to("butler/task"));
+  assert.equal(await s.desk.setTask(s.task(3), "cancelled"), false);
+  assert.match(said(s.desk), /isn't known.*shows #3 as cancelled/);
+  assert.equal(s.posts().length, 1);
+  assert.equal(await s.desk.setTask(s.task(6), "queued"), true);
+  assert.equal(s.task(6).state, "queued");
+});
+
+test("access taken away between the read and the tap", async () => {
+  const s = await setup();
+  await s.desk.open();
+  await s.desk.openCard(s.task(1), s.task(1).cards[0]!);
+  s.world.desktop(IDS.studio).setLevel("work");
+  assert.equal(await s.desk.answerPermission(s.now().card!.key, "allow"), false);
+  assert.equal(s.now().access.act, false);
+  s.world.impostors.add(IDS.studio);
+  await s.desk.open();
+  assert.equal(s.now().problem?.kind, "wrong_machine");
+  assert.equal(s.posts().length, 0);
+});
+
+test("leaving the app drops the card and what hadn't left, and says what may have", async () => {
+  const early = await setup();
+  await early.desk.open();
+  await early.desk.openCard(early.task(1), early.task(1).cards[0]!);
+  const { key } = early.now().card!, tap = early.desk.answerPermission(key, "allow");
+  early.desk.suspend();
+  assert.equal(await tap, false);
+  assert.equal(early.posts().length, 0);
+  await early.desk.open();
+  assert.match(said(early.desk), /Nothing was sent/);
+  assert.equal(early.now().card, null);
+  assert.equal(await early.desk.answerPermission(key, "allow"), false);
+
+  const late = await setup();
+  await late.desk.open();
+  // Suspended at the very moment the write is on the wire.
+  const plain = late.world.link.request.bind(late.world.link);
+  late.world.link.request = async (r) => { const got = plain(r); if (r.method === "POST") late.desk.suspend(); return got; };
+  assert.equal(await late.desk.setTask(late.task(3), "done"), false);
+  await late.desk.open();
+  assert.match(said(late.desk), /isn't known whether it arrived/);
+  assert.equal(late.task(3).state, "done");
+  assert.equal(late.posts().length, 1);
+});
+
+test("a desktop that went quiet is read again by itself, and nothing is sent", async () => {
+  const s = await setup();
+  let tick = () => {};
+  const clock = { now: s.clock.now, sleep: () => new Promise<void>((done) => { tick = done; }) };
+  const desk = createButlerDesk({ desktop: s.desktop, butler: s.butler, deviceId: DEVICE, clock, chatId: BUTLER_IDS.butler });
+  const step = async () => { s.clock.step(4000); tick(); await new Promise((done) => setTimeout(done, 5)); };
+  await desk.open();
+  const stop = desk.watch(4000);
+  s.world.down.add("lan");
+  await step();
+  assert.deepEqual([desk.getSnapshot().link, desk.getSnapshot().problem?.kind, !!desk.getSnapshot().board], ["offline", "unreachable", true]);
+  s.world.down.delete("lan");
+  await step();
+  assert.equal(desk.getSnapshot().link, "online");
+  stop();
+  const asked = s.world.traffic.length;
+  await step();
+  assert.equal(s.world.traffic.length, asked);
+  assert.equal(s.posts().length, 0);
+});
+
+test("recommendations, follow-ups, updates and Retro: once, and only as they were seen", async () => {
+  const s = await setup();
+  await s.desk.open();
+  await Promise.all((["recs", "followups", "updates", "retro"] as const).map((p) => s.desk.load(p)));
+  const [hours, links] = s.now().recs.value!.cards[0]!.rows;
+  assert.equal(await s.desk.noteRec(hours!, "Also on Sundays"), true);
+  assert.equal(await s.desk.startRecs([hours!]), false, "the note changed it since");
+  s.world.lose("reply", to("butler/recs/start"));
+  assert.equal(await s.desk.startRecs([links!]), false);
+  assert.equal(s.now().recs.value!.cards[0]!.rows[1]!.state, "started");
+  assert.equal(s.now().board!.tasks.length, 7);
+
+  const f = s.now().followups.value!.items[0]!;
+  assert.equal(await s.desk.resolveFollowUp(f, "Installed it"), true);
+  assert.equal(await s.desk.deferFollowUp(f, null), false);
+  const u = s.now().updates.value!.items[0]!;
+  assert.equal(await s.desk.saveFollowUp(u, "Keep the winter page", "agent"), true);
+  assert.equal(await s.desk.markRead([u]), true);
+  assert.equal(s.now().updates.value!.items[0]!.read, true);
+
+  const [winter, , card] = s.now().retro.value!.items;
+  assert.equal(await s.desk.draftRetro(card!, { state: "answered", picks: [], none: false, reply: "yes" }), false, "a live request is no draft");
+  assert.equal(await s.desk.draftRetro(winter!, { state: "answered", picks: [0], none: false, reply: "" }), true);
+  assert.equal(await s.desk.draftRetro(winter!, { state: "answered", picks: [1], none: false, reply: "" }), false);
+  assert.equal(s.posts().filter((r) => /tell|clear|respond|submit|dismiss|locks/.test(r.path)).length, 0);
+});
