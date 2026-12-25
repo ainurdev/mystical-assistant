@@ -61,9 +61,9 @@ for (const [desktop, chat] of [["Studio", /^Split the basket rules, /], ["Laptop
   tap(/^Workspace: /);
   tap(desktop === "Studio" ? /^Client work, on Studio/ : /^Default, on Laptop/); // whichever it was left in
   tap(chat);
-  see(/^Back to the sidebar$/); see(desktop === "Studio" ? /^Message to Studio$/ : /^Read only\. /);
+  see(/^Back to the sidebar(, |$)/); see(desktop === "Studio" ? /^Message to Studio$/ : /^Read only\. /);
   shot(`chat-${desktop.toLowerCase()}`);
-  if (desktop === "Studio") back(); else tap(/^Back to the sidebar$/);
+  if (desktop === "Studio") back(); else tap(/^Back to the sidebar(, |$)/);
   see(/^New chat$/);
 }
 step("a chat opens on each of two desktops, and both ways back work");
