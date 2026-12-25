@@ -247,6 +247,14 @@ test("files: a press opens one from a proven answer only, and a page opened befo
     page.onTake(page.look.found.choices[0]);
     const shut = await app.again();
     assert.deepEqual([shut.taps.length, shut.page, app.opened], [0, undefined, []], name);
+    // Changed there, and nothing has read it here: the last press does, and opens nothing.
+    app.says.lets = true;
+    await app.again();
+    page = await press();
+    Object.assign(k.stored(), change);
+    page.onTake(page.look.found.choices[0]);
+    const late = await app.again();
+    assert.deepEqual([late.taps.length, late.page, app.opened], [0, undefined, []], `${name}, unread`);
     // And from the start.
     const other = setup([{ prompt: "How does it round?", events: [text(ANSWER), result(ANSWER, false)], ...change }], { cwd: treeAt("/shop", "main", { is_main: true }).path });
     await other.sessions.chats(IDS.studio);
