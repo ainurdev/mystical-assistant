@@ -63,6 +63,13 @@ internal object Protocol {
     if (!fine) fail(NodeLinkError.NOT_SENT, "A path is /node/info or /node/api/...")
   }
 
+  /** The one stream: a terminal's, by an id as node_peer._terminal takes it, with what it kept so far. */
+  fun checkTerminal(path: String) {
+    if (!TERMINAL.matches(path)) fail(NodeLinkError.NOT_SENT, "A terminal's path is /node/term/<id>?replay=1")
+  }
+
+  private val TERMINAL = Regex("/node/term/[0-9a-f]{6,32}\\?replay=1")
+
   private fun hex(b: ByteArray): String {
     val digits = "0123456789abcdef"
     val out = StringBuilder(b.size * 2)

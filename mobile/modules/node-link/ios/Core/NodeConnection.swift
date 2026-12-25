@@ -4,6 +4,7 @@ import NIOHTTP1
 import NIOPosix
 import NIOSSL
 import NIOTLS
+import NIOWebSocket
 
 struct Reply: Sendable {
   let status: Int
@@ -53,7 +54,8 @@ final class NodeConnection: Sendable {
 
   /// Up to and with the pinned handshake. Throws CloudflareTunnel.Failure when no tunnel opened. `opened` gets the channel early, so that it can be closed.
   static func open(
-    to: Endpoint, pin: String?, dialer: Dialer, seconds: Double, opened: (Channel) async throws -> Void = { _ in }
+    to: Endpoint, pin: String?, dialer: Dialer, seconds: Double, terminal: Terminal? = nil,
+    opened: (Channel) async throws -> Void = { _ in }
   ) async throws -> NodeConnection {
     let deadline = NIODeadline.now() + .milliseconds(Int64(seconds * 1000))
     let loop = MultiThreadedEventLoopGroup.singleton.next()
@@ -61,7 +63,7 @@ final class NodeConnection: Sendable {
     let ready = loop.makePromise(of: NIOLoopBound<ReplyHandler>.self)
     // Cloudflare carries the desktop's TLS inside a websocket; the rest is the same for both.
     let inside: @Sendable (ChannelPipeline.SynchronousOperations) throws -> Void = { pipeline in
-      ready.succeed(NIOLoopBound(try pinned(pipeline, pin: pin, shaken: shaken), eventLoop: loop))
+      ready.succeed(NIOLoopBound(try pinned(pipeline, pin: pin, shaken: shaken, terminal: terminal), eventLoop: loop))
     }
     let bootstrap = ClientBootstrap(group: loop)
       .connectTimeout(.milliseconds(Int64(seconds * 1000)))
@@ -104,7 +106,7 @@ final class NodeConnection: Sendable {
 
   /// The desktop's TLS and HTTP, at the end of whatever the pipeline has.
   private static func pinned(
-    _ pipeline: ChannelPipeline.SynchronousOperations, pin: String?, shaken: EventLoopPromise<String>
+    _ pipeline: ChannelPipeline.SynchronousOperations, pin: String?, shaken: EventLoopPromise<String>, terminal: Terminal?
   ) throws -> ReplyHandler {
     var tls = TLSConfiguration.makeClientConfiguration()
     tls.minimumTLSVersion = .tlsv12
@@ -121,8 +123,30 @@ final class NodeConnection: Sendable {
       )
     )
     try pipeline.addHandler(handshake)
-    try pipeline.addHTTPClientHandlers()
     let replies = ReplyHandler()
+    if let terminal {
+      try pipeline.addHandler(LastWordsHandler())
+      // It adds the websocket's headers to the request, and checks Sec-WebSocket-Accept in the answer.
+      let mine = NIOLoopBound(replies, eventLoop: pipeline.eventLoop)
+      let upgrader = NIOWebSocketClientUpgrader(maxFrameSize: Terminal.backlog, automaticErrorHandling: false) { channel, head in
+        channel.eventLoop.makeCompletedFuture {
+          // Nothing was offered, so an extension or a protocol in the answer is a mistake too.
+          guard head.headers["Sec-WebSocket-Extensions"].isEmpty, head.headers["Sec-WebSocket-Protocol"].isEmpty else {
+            throw NodeLinkError.notAnAnswer
+          }
+          let pipeline = channel.pipeline.syncOperations
+          try pipeline.addHandler(TerminalHandler(terminal))
+          mine.value.became101()
+          pipeline.removeHandler(mine.value, promise: nil)
+        }
+      }
+      // The desktop's first frames may come in one piece with the 101, and by default they are dropped.
+      try pipeline.addHTTPClientHandlers(
+        leftOverBytesStrategy: .forwardBytes, withClientUpgrade: (upgraders: [upgrader], completionHandler: { _ in })
+      )
+    } else {
+      try pipeline.addHTTPClientHandlers()
+    }
     try pipeline.addHandler(replies)
     return replies
   }
@@ -173,9 +197,40 @@ private struct HangUp: Sendable {}
 /// First in the pipeline, so that its close reaches the socket and nothing in between.
 private final class HangUpHandler: ChannelInboundHandler {
   typealias InboundIn = ByteBuffer
+  private var ours = false
 
   func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
-    if event is HangUp { context.close(promise: nil) } else { context.fireUserInboundEventTriggered(event) }
+    guard event is HangUp else { return context.fireUserInboundEventTriggered(event) }
+    ours = true
+    context.close(promise: nil)
+  }
+
+  // NIO's TLS keeps what it decrypted until the read is complete, and a reset connection never
+  // says so. What the desktop sent before it goes first, unless it was this side that hung up.
+  func errorCaught(context: ChannelHandlerContext, error: Error) {
+    if !ours { context.fireChannelReadComplete() }
+    context.fireErrorCaught(error)
+  }
+
+  func channelInactive(context: ChannelHandlerContext) {
+    if !ours { context.fireChannelReadComplete() }
+    context.fireChannelInactive()
+  }
+}
+
+/// NIO finishes an upgrade one turn of the loop after its 101. A desktop that says why and hangs up
+/// at once must not overtake that: what it said is still on its way to the terminal.
+private final class LastWordsHandler: ChannelInboundHandler {
+  typealias InboundIn = ByteBuffer
+
+  func errorCaught(context: ChannelHandlerContext, error: Error) {
+    let bound = NIOLoopBound(context, eventLoop: context.eventLoop)
+    context.eventLoop.execute { bound.value.fireErrorCaught(error) }
+  }
+
+  func channelInactive(context: ChannelHandlerContext) {
+    let bound = NIOLoopBound(context, eventLoop: context.eventLoop)
+    context.eventLoop.execute { bound.value.fireChannelInactive() }
   }
 }
 
@@ -225,7 +280,7 @@ private final class HandshakeHandler: ChannelInboundHandler {
 }
 
 /// Gathers one answer at a time. Anything the desktop never sends ends the connection.
-private final class ReplyHandler: ChannelInboundHandler {
+private final class ReplyHandler: ChannelInboundHandler, RemovableChannelHandler {
   typealias InboundIn = HTTPClientResponsePart
 
   private var waiting: EventLoopPromise<(reply: Reply, reusable: Bool)>?
@@ -239,6 +294,12 @@ private final class ReplyHandler: ChannelInboundHandler {
     waiting = promise
     self.most = most
     return true
+  }
+
+  /// The answer was a websocket: no body, and the connection is the terminal's from here.
+  func became101() {
+    waiting?.succeed((Reply(status: 101, body: Data()), false))
+    waiting = nil
   }
 
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {

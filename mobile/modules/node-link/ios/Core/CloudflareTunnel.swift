@@ -155,7 +155,9 @@ private final class StreamHandler: ChannelDuplexHandler {
       send(context, .pong, frame.unmaskedData, promise: nil)
       context.flush()
     case .pong: break
-    default: context.channel.hangUp() // closed, or something this protocol doesn't have
+    default: // closed, or something this protocol doesn't have
+      context.fireChannelReadComplete() // the TLS inside may still hold what came before it
+      context.channel.hangUp()
     }
   }
 

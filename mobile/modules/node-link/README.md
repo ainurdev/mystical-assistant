@@ -35,6 +35,25 @@ No trust is installed for the rest of the app, no cleartext is allowed and App T
 
 The type is `eae93e66`'s. In an app built before this method, `link.bytes` is missing and the client says files can't be shown yet.
 
+## Terminals
+
+```ts
+import { terminalStreams } from './modules/node-link/index.ts'; // null in an app built before it
+const client = createTerminalsClient(nodeLink.link, nodeId, terminalStreams);
+```
+
+It is `TerminalStreams` of [`shared/terminals/stream.ts`](../../../shared/terminals/stream.ts), and only that: `/node/term/<id>?replay=1`, no other websocket. The upgrade is a signed GET over the saved address and the pin, direct or in the tunnel.
+
+- **Each `open` has a number of its own**, and native knows a stream by nothing else.
+- **`send` is true when native has the message**, whole and in turn. The protocol has no receipt, so nobody can say that the desktop got it. Keys sent shortly before an end, or before `close()`, may or may not have arrived. They are never sent again: say so, and let a person look. It is false before `live` for keys (a resize goes from `opened` on), after an end, after `close()`, and with 1 MB unsent; then nothing of it left.
+- **`close()` drops what hasn't left**, says 1000 and lets go of that one stream. The shell goes on.
+- **1 MB that JavaScript hasn't taken ends the stream** as `dropped`, and so do 10,000 messages.
+- **A stream ends** with `disconnect`, `move`, `forget`, a new pairing, and when the app leaves the screen. None opens until it is back. At most four are open for a desktop.
+- A ping goes every 20 s. No answer for 60 s is `dropped`.
+- Nothing opens again by itself, and nothing of it is logged.
+
+On Android the frames are read and written by `okhttp3.internal.ws`, public in 4.9.2 but not a promise: a new OkHttp may need a change in `Terminals.kt`, and then doesn't compile without it.
+
 ## Beyond the contract
 
 | | |
@@ -58,9 +77,9 @@ A POST waits up to 130 s, a GET up to 45 s, connecting up to 15 s. A desktop get
 ```sh
 checks/run.sh android --source <checkout with #60>   # JDK 17 and Gradle
 checks/run.sh ios --source <checkout with #60>       # Swift, or Docker with the official image
-node --test checks/adapter.check.ts                  # needs contract/ and shared/
+node --test checks/*.check.ts                        # needs contract/ and shared/, terminals too
 ```
 
-Offline and on loopback, with made-up desktops ([`checks/desktop.py`](checks/desktop.py)). With `--source`, also against that checkout's own node port, in a process and an empty state folder of its own.
+Offline and on loopback, with made-up desktops ([`checks/desktop.py`](checks/desktop.py)). With `--source`, also against that checkout's own node port, in a process and an empty state folder of its own. No check starts a shell: the terminals are pretend ones, also behind the real node port.
 
 **Not shown by them:** Android Keystore, Android's own TLS (Conscrypt), the real Cloudflare (a stand-in ends the outer HTTPS, with a CA made for the check), and anything on iOS itself. The Swift core is compiled and run on Linux. `NodeLinkModule.swift` and `KeychainVault.swift` have only been parsed, never compiled.

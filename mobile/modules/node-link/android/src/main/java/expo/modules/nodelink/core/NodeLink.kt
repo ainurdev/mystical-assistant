@@ -17,7 +17,11 @@ class Limits(
    * How long a quiet connection is used again. The desktop closes it after 30 s. Much shorter,
    * because a request on a connection that died unnoticed ends as "it may have arrived".
    */
-  val keep: Int = 5_000
+  val keep: Int = 5_000,
+  /** How often a terminal's link is pinged. The desktop drops one that was silent for 60 s. */
+  val ping: Int = 20_000,
+  /** How long the answer to a ping may take. */
+  val pong: Int = 60_000
 )
 
 /**
@@ -36,6 +40,7 @@ class NodeLink(
 ) {
   private val book = NodeBook(vault)
   private val lines = HashMap<String, Line>()
+  private val terminals = Terminals(limits)
 
   fun self(): Map<String, String> = mapOf("deviceId" to book.deviceId(), "name" to deviceName)
 
@@ -153,14 +158,42 @@ class NodeLink(
     method, path, Protocol.signedHeaders(book.deviceId(), r.secret, method, path, body, nowMs() / 1000), body, timeoutMs, most
   )
 
+  // ── terminals ─────────────────────────────────────────────────────────────
+
+  /**
+   * Opens a terminal's stream: at once a number that no other open gets, and the rest through it.
+   * `heard` is called, never on this thread, when takeTerminal(number) has something.
+   */
+  fun openTerminal(id: String, path: String, heard: (Int) -> Unit): Int = terminals.open(id, heard) { t ->
+    Protocol.checkTerminal(path)
+    // Read after it is listed: a move saves first and then ends what is listed, so this is either
+    // the new address or a stream that is already over.
+    val r = record(id)
+    val c = Connection.open(r.endpoint, r.fingerprint, dialer, limits.connect, t::hold)
+    try {
+      val headers = Protocol.signedHeaders(book.deviceId(), r.secret, "GET", path, NOTHING, nowMs() / 1000)
+      t.run(c, c.upgrade(path, headers, limits.connect))
+    } finally {
+      c.close()
+    }
+  }
+
+  fun takeTerminal(number: Int): List<TerminalEvent> = terminals.take(number)
+  fun sendTerminal(number: Int, message: ByteArray): Boolean = terminals.send(number, message)
+  fun closeTerminal(number: Int) = terminals.close(number)
+
+  /** Off the screen every terminal's stream ends, and none opens. The shells go on. */
+  fun onScreen(yes: Boolean) = terminals.onScreen(yes)
+
   // ── lifecycle ─────────────────────────────────────────────────────────────
 
-  /** Ends every connection to one desktop, or to all. What was under way fails; the next request dials again. */
+  /** Ends every connection to one desktop, or to all, terminals too. What was under way fails; the next request dials again. */
   fun disconnect(id: String? = null) {
     val gone = synchronized(lines) {
       if (id != null) listOfNotNull(lines.remove(id)) else lines.values.toList().also { lines.clear() }
     }
     gone.forEach { it.end() }
+    terminals.cut(id)
   }
 
   /** Erases this phone's side. The desktop goes on listing the phone until someone removes it there. */

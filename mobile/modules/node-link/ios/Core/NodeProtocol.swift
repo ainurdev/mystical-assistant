@@ -70,6 +70,15 @@ enum NodeProtocol {
     if !fine { throw NodeLinkError(.notSent, "A path is /node/info or /node/api/...") }
   }
 
+  /// The one stream: a terminal's, by an id as node_peer._terminal takes it, with what it kept so far.
+  static func checkTerminal(_ path: String) throws {
+    let (before, after) = ("/node/term/", "?replay=1")
+    let id = path.dropFirst(before.count).dropLast(after.count).utf8
+    guard path.hasPrefix(before), path.hasSuffix(after), path.utf8.count == before.count + id.count + after.count,
+      (6...32).contains(id.count), id.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+    else { throw NodeLinkError(.notSent, "A terminal's path is /node/term/<id>?replay=1") }
+  }
+
   private static func hex<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
     let digits = Array("0123456789abcdef".utf8)
     return String(decoding: bytes.flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] }, as: UTF8.self)

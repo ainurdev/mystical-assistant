@@ -10,6 +10,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.nodelink.core.NodeLink
 import expo.modules.nodelink.core.NodeLinkError
+import expo.modules.nodelink.core.TerminalEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -52,6 +53,24 @@ class NodeLinkModule : Module() {
       }
     }
 
+    // A terminal's stream (src/terminals.ts). These four return at once: the network has threads
+    // of its own. "onTerminal" says only that there is something to take.
+    Events("onTerminal")
+
+    Function("terminalOpen") { id: String, path: String ->
+      links.value.openTerminal(id, path) { sendEvent("onTerminal", mapOf("stream" to it)) }
+    }
+
+    Function("terminalTake") { stream: Int -> links.value.takeTerminal(stream).map(::shown) }
+
+    Function("terminalSend") { stream: Int, message: ByteArray -> links.value.sendTerminal(stream, message) }
+
+    Function("terminalClose") { stream: Int -> links.value.closeTerminal(stream) }
+
+    OnActivityEntersBackground { if (links.isInitialized()) links.value.onScreen(false) }
+
+    OnActivityEntersForeground { if (links.isInitialized()) links.value.onScreen(true) }
+
     AsyncFunction("disconnect") Coroutine { id: String? -> off { disconnect(id) } }
 
     AsyncFunction("forget") Coroutine { id: String -> off { forget(id) } }
@@ -61,6 +80,16 @@ class NodeLinkModule : Module() {
     OnDestroy {
       if (links.isInitialized()) links.value.disconnect()
     }
+  }
+
+  private fun shown(e: TerminalEvent): Map<String, Any> = when (e) {
+    is TerminalEvent.Opened -> mapOf("kind" to "opened")
+    is TerminalEvent.Output -> mapOf("kind" to "output", "bytes" to e.bytes)
+    is TerminalEvent.Control -> mapOf("kind" to "control", "text" to e.text)
+    is TerminalEvent.Closed -> mapOf("kind" to "closed", "code" to e.code, "reason" to e.reason)
+    is TerminalEvent.Refused -> mapOf("kind" to "refused", "status" to e.reply.status, "body" to String(e.reply.body))
+    is TerminalEvent.Failed -> mapOf("kind" to "failed", "code" to e.error.code, "message" to e.error.message.orEmpty())
+    is TerminalEvent.Dropped -> mapOf("kind" to "dropped")
   }
 
   private suspend fun <T> off(work: NodeLink.() -> T): T = withContext(Dispatchers.IO) {

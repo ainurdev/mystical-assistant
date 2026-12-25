@@ -22,6 +22,8 @@ import javax.net.ssl.X509ExtendedTrustManager
  * installed for anything else in the app.
  *
  * SSLEngine and not an SSLSocket, because it also runs over a stream that isn't a socket.
+ *
+ * One thread may read while another writes, as a terminal does.
  */
 internal class PinnedTls(private val link: ByteLink, pin: String?) : ByteLink {
   private val trust = OneCertificate(pin)
@@ -84,7 +86,8 @@ internal class PinnedTls(private val link: ByteLink, pin: String?) : ByteLink {
     while (true) (engine.delegatedTask ?: return).run()
   }
 
-  private fun wrap(src: ByteBuffer) {
+  /** Under a lock: a read may have to answer a key update while another thread writes. */
+  @Synchronized private fun wrap(src: ByteBuffer) {
     toNet.clear()
     val r = engine.wrap(src, toNet)
     when (r.status) {
