@@ -146,13 +146,13 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: { clock?: Cl
         for (;;) {
           const { link, mode } = made.getSnapshot();
           if (link !== "online" || era(r.machine) !== of) return false;
-          const said = await confirm({ machine: at.name, project, mode: sayMode(mode.id, at.name, mode.failed) });
+          const said = await confirm({ machine: at.name, project, mode: sayMode(mode.id, at.name, mode) });
           if (said === "no" || era(r.machine) !== of) return false;
           if (said === "check") { await made.recheck(); continue; }
-          if (await made.send({ shownMode: mode.id })) return true;
+          if (await made.send({ shown: mode.key })) return true;
           // Another mode by now: that is another question. Anything else the chat itself says.
           const after = made.getSnapshot();
-          if (after.link !== "online" || after.draft.unsure || after.mode.id === mode.id || !after.mode.id) return false;
+          if (after.link !== "online" || after.draft.unsure || after.mode.key === mode.key || !after.mode.key) return false;
         }
       } });
       if (!got.ok) throw new Error(got.message);

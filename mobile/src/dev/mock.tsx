@@ -21,6 +21,8 @@ const specs = demoDesktops();
 /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
 const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
 twin.chat.id = IDS.shortChat;
+/** As on a real desktop: no mode is stored for a chat that only an editor has run. */
+specs.find((d) => d.id === IDS.studio)!.chats.find((c) => c.chat.id === IDS.editorChat)!.chat.permission_mode = null;
 /** Studio: everything. Laptop: reads all, drives its own. Attic server: a guest there. Old tower isn't paired. */
 const world = createMockWorld(specs, { latencyMs: 80 });
 for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {

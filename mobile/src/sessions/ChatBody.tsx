@@ -3,7 +3,7 @@
 
    Every rule about what may be sent, and when, is in shared/sessions; this file only shows it. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Keyboard, Platform, TextInput, View, type HostInstance } from "react-native";
+import { Alert, Keyboard, Platform, TextInput, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
 import { mix } from "../../../shared/themes";
@@ -90,7 +90,11 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   const ready = online && !!text.trim() && !now.busy && now.turn.state !== "unclear";
   const queue = extras?.queue, queueing = now.busy === "queue";
   const edge = docked ? mix(c.ask, 0.55, c.line2) : focus ? c.acc : c.line2;
-  const mode = sayMode(now.mode.id, desktop, now.mode.failed), first = online && !!now.chat && now.turn.state === "none";
+  const mode = sayMode(now.mode.id, desktop, now.mode);
+  const unsure = mode.tone === "unknown" || mode.tone === "unread", first = online && !!now.chat && now.access === "drive" && now.mode.now && (now.turn.state === "none" || unsure);
+  const shown = now.mode.key, go = () => void (adding ? session.add({ shown }) : session.send({ shown }));
+  // A mode nobody can name needs its own yes, and not only a line above the field.
+  const send = () => (mode.tone !== "unknown" ? go() : Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}`, [{ text: "Don't send", style: "cancel" }, { text: "Send anyway", onPress: go }], { cancelable: true }));
   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
   return (
     <View style={{ paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>
@@ -116,9 +120,9 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
               <Glyph name="square" size={15} color={c.err} /><Txt size={14} w="600" color={c.err}>{now.turn.stopping ? "Stopping…" : "Stop"}</Txt>
             </Tap>
           )}
-          {live && queue && !now.noQueue && <Button label={queueing ? "Queueing…" : "Queue"} disabled={!ready || !!now.draft.unsure} onPress={() => void session.queue(queue)} />}
+          {live && queue && !now.noQueue && <Button label={queueing ? "Queueing…" : "Queue"} disabled={!ready || !!now.draft.unsure} onPress={() => void session.queue(queue, { shown: now.mode.key })} />}
           <Tap label={now.busy === "send" || now.busy === "add" ? `Sending to ${desktop}` : now.draft.unsure ? `Look for it on ${desktop}, then send` : adding ? `Add to the work on ${desktop}` : `Send to ${desktop}`}
-            disabled={!ready} onPress={() => void (adding ? session.add() : session.send({ shownMode: now.mode.id }))} down={{ opacity: 0.8 }}
+            disabled={!ready} onPress={send} down={{ opacity: 0.8 }}
             style={{ width: TAP, height: TAP, alignItems: "center", justifyContent: "center", borderRadius: theme.radius.m, borderWidth: ready ? 0 : 1, borderColor: c.line2, backgroundColor: ready ? c.acc : "transparent" }}>
             <Glyph name="arrow-up" size={21} color={ready ? c["acc-on"] : c.txd} />
           </Tap>

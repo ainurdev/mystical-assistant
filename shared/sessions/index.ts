@@ -191,7 +191,7 @@ export function createSessions(o: SessionsOptions): Sessions {
       await settled(session);
       // The desktop picks a new chat's mode, often one that asks nothing. Only a mode that was seen may run a prompt.
       const mode = session.getSnapshot().mode.id ?? chat.permission_mode ?? null;
-      const sent = confirm ? await confirm(session) : mode !== null && mode === shownMode && await session.send({ shownMode });
+      const sent = confirm ? await confirm(session) : mode !== null && mode === shownMode && await session.send({ shown: session.getSnapshot().mode.key });
       const held = open.get(at(nodeId, chat.id));
       if (held) held.users--; // stays open for the screen that shows it next, with its notice
       return { ok: true, chatId: chat.id, sent, mode: session.getSnapshot().mode.id ?? mode };

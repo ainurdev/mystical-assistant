@@ -17,8 +17,9 @@ export interface ModeWords {
 /** Names for the modes in ASKS_NOTHING, which decides. */
 const CARELESS: Record<string, string> = { bypassPermissions: "Bypass", "full-access": "Full access", yolo: "Yolo" };
 
-/** `failed`: it was asked and the look failed, so a message can't go out until one succeeds. */
-export function sayMode(mode: string | null | undefined, desktop: string, failed = false): ModeWords {
+/** `failed` and `editor` as in ModeView. */
+export function sayMode(mode: string | null | undefined, desktop: string, { failed, editor }: { failed?: boolean; editor?: boolean } = {}): ModeWords {
+  if (!mode && editor) return { label: "Mode not known", tone: "unknown", text: `This chat was started in an editor or a terminal. Your first message from here gives it ${desktop}'s own mode for new chats, which is usually Bypass: then commands run without asking you.` };
   if (!mode && failed) return { label: "Mode not known", tone: "unread", text: `This chat's permission mode on ${desktop} couldn't be read, so nothing is sent until it can be.` };
   if (!mode) return { label: "Mode not known", tone: "unknown", text: `${desktop} didn't say which permission mode this chat has. Commands may run without asking you.` };
   if (ASKS_NOTHING.has(mode)) return { label: CARELESS[mode] ?? mode, tone: "careless", text: "Commands run and files change without asking you." };
