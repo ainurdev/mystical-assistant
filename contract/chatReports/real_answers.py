@@ -85,12 +85,25 @@ def read(name, path, session=None, level="admin", long=False):
         log.append({"name": name, "status": 200, "body": {"keys": sorted(got), "text": len(got["text"])}})
 
 
+def read_in(name, project, path, level="admin"):
+    """By the project it names, as the phone asks: no chat decides whose file it is."""
+    ask(name, "GET", f"chat-report?project={quote(project, safe='')}&path={quote(path, safe='')}", None, level)
+
+
+def turn_of(name, session):
+    """The report's own turn, up to the report: what the phone holds its event against."""
+    seq = next(e["seq"] for e in ask("", "GET", f"sessions/{session}?tail=1", None, "admin", keep=False)["events"] if e["type"] == "report")
+    ask(name, "GET", f"sessions/{session}?tail=1&before={seq + 1}", None, "admin")
+    s, last = log[-1]["body"]["session"], log[-1]["body"]["events"][-1]
+    log[-1]["body"] = {"session": {k: s.get(k) for k in ("id", "project", "cwd", "work_cwd", "node", "origin") if k in s}, "events": [{k: v for k, v in last.items() if k != "at"}]}
+
+
 def brief(name, session=None, level="admin"):
     got = ask(name, "GET", f"session/brief?session={session or owners}", None, level)
     row = log[-1]
-    if "session" in (got or {}):    # the four fields that are looked at, and the names of the rest
+    if "session" in (got or {}):    # the fields that are looked at, and the names of the rest
         s = got["session"]
-        row["body"] = {"session": {k: s.get(k) for k in ("id", "project", "cwd", "node", "mirror") if k in s}}
+        row["body"] = {"session": {k: s.get(k) for k in ("id", "project", "cwd", "work_cwd", "node", "mirror") if k in s}}
 
 
 read("read", "docs/kiln.md")
@@ -109,6 +122,10 @@ read("read, no UTF-8", "docs/latin.md")
 write(f"{shop}/docs/huge.md", "y" * 400_001)
 read("read, over 400,000 characters", "docs/huge.md", long=True)
 brief("where the chat is")
+read_in("read in the named project", "/shop", "docs/kiln.md")
+read_in("read in the named project at work", "/shop", "docs/kiln.md", "work")
+read_in("read in a project outside the projects folder", "/../private", "x.md")
+turn_of("the report in its turn", owners)
 brief("where the chat is, at work", mine, "work")
 brief("where the chat is, at run", mine, "run")
 brief("where a third machine's chat is", mirror)
@@ -120,6 +137,8 @@ on[0] = True
 store.rehome(owners, "/other", other)
 read("read after the chat moved", "docs/kiln.md")
 brief("where the chat is after it moved")
+read_in("read in the named project after the chat moved", "/shop", "docs/kiln.md")
+turn_of("the report in its turn after the chat moved", owners)
 
 # ── ids, times and folders by fixed ones ────────────────────────────────────
 text = json.dumps(log, ensure_ascii=False, indent=1)

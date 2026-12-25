@@ -228,11 +228,11 @@ index a0f74040..e127bce2 100644
  async function folderOf(pins: Pins, nodeId: string, chatId: string): Promise<Pin | null> {
    const p = await pins.known(nodeId, chatId);
 diff --git a/shared/eventRows/read.ts b/shared/eventRows/read.ts
-index 76fb7957..d1ff75c4 100644
+index bb70b9e3..852e4f4f 100644
 --- a/shared/eventRows/read.ts
 +++ b/shared/eventRows/read.ts
-@@ -231,7 +231,7 @@ export function readEvents(turn: string, events: readonly RunEvent[], o: { live:
-   let tries: { row: EventRow; n: number; e: Fields } | null = null, driving: EventRow | null = null, before = "", odd: { row: EventRow; n: number } | null = null;
+@@ -233,7 +233,7 @@ export function readEvents(turn: string, events: readonly RunEvent[], o: { live:
+   let started = 0, tries: { row: EventRow; n: number; e: Fields } | null = null, driving: EventRow | null = null, before = "", odd: { row: EventRow; n: number } | null = null;
  
    const put = (i: number, d: Draft): EventRow => {
 -    const row: EventRow = { key: `${turn}:${i}`, turn, ...d, ...(isSlot(d.kind) ? { event: events[i]! } : {}) };

@@ -25,8 +25,8 @@ const RecordDetail = memo(function RecordDetail({ row }: { row: RowLike }) {
       {s.kept && !short && <Button label={s.kind === "plan" ? "Read the plan" : "Read the report"} disabled={!gate} onPress={() => open(s, false)} />}
       {lacks(s) && (why ? <Txt size={13.5} lead={1.45} color={c.txm}>{sayWhy(why, desktop).text}</Txt> : (
         <>
-          <Txt size={13.5} lead={1.45} color={c.txm}>{`${desktop} can read the file as it is now. It may have changed since.`}</Txt>
-          <Button label="Read the file as it is now" onPress={() => open(s, true)} />
+          <Txt size={13.5} lead={1.45} color={c.txm}>{`${desktop} may have a file at the report's place today. It needn't be this report. You see which file it would be before you choose to read it.`}</Txt>
+          <Button label="Look for today's file" onPress={() => open(s, true)} />
         </>
       ))}
     </View>

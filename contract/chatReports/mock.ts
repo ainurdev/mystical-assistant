@@ -2,7 +2,7 @@
  * Reports and plans on the mock desktops of contract/mock. DEVELOPMENT AND TESTS ONLY: no release may
  * hold `addReports`, `MockReports` or "Reports, kept and not".
  *
- * It stands in front of a desktop's `handle` for the two routes the reader asks, by the rules read off
+ * It stands in front of a desktop's `handle` for the three routes the reader asks, by the rules read off
  * 89bc66d1, and chatReports.check.ts holds it to what the real handlers answered (answers.json). Who is
  * let in stays the mock desktop's own. All content is invented.
  */
@@ -63,21 +63,29 @@ export class MockReports {
     const inner = desktop.handle.bind(desktop);
     desktop.handle = (from, method, path, sent) => {
       const [bare = "", search = ""] = path.split("?", 2), sub = bare.replace("/node/api/", "");
-      if (method !== "GET" || (sub !== "chat-report" && sub !== "session/brief")) return inner(from, method, path, sent);
+      if (method !== "GET" || (sub !== "chat-report" && sub !== "session/brief" && !/^sessions\/[^/]+$/.test(sub))) return inner(from, method, path, sent);
       const gate = inner(from, "GET", "/node/info", undefined), device = desktop.device;
       if (gate.status !== 200 || !device) return gate;
       this.asked.push(path);
+      if (sub !== "chat-report" && sub !== "session/brief") {      // the page, with the folder a stored row has
+        const page = inner(from, method, path, sent), b = page.body as { session?: { project?: string; cwd?: string | null } } | null;
+        return page.status === 200 && b?.session && !b.session.cwd ? { ...page, body: { ...b, session: { ...b.session, cwd: `/home/you/work${b.session.project}` } } } : page;
+      }
       if (device.level !== "admin") return no(403, `this device's access (${device.level}) doesn't include that`);
       const q = (k: string) => decodeURIComponent(search.split("&").find((p) => p.startsWith(`${k}=`))?.slice(k.length + 1) ?? "");
       if (sub === "chat-report" && !desktop.experimental) return no(409, "The experimental features are off. Turn them on in Settings.");
       // The chat's own row, so its project and folder are what every other mock says they are.
-      const row = inner(from, "GET", `/node/api/sessions/${q("session")}?tail=1`, undefined);
+      if (sub === "chat-report" && !q("session")) return this.file(q("project"), q("path"));
+      const row = desktop.handle(from, "GET", `/node/api/sessions/${q("session")}?tail=1`, undefined);
       if (row.status !== 200) return no(404, "not found");
       const s = (row.body as { session: Record<string, unknown> }).session, chat = this.chats.get(q("session"))!.chat;
       if (sub === "session/brief") return { status: 200, body: { session: { ...s, node: "", ...(chat.mirror ? { mirror: chat.mirror } : {}) } } };
-      const at = q("path"), text = this.files.get(`${String(s.project)}\n${at}`);
-      return text === undefined || at.startsWith("/") || at.split("/").includes("..") || !/\.(md|markdown|txt)$/.test(at) ? no(404, "not found") : { status: 200, body: { text: [...text].slice(0, 400_000).join("") } };
+      return this.file(String(s.project), q("path"));
     };
+  }
+  private file(project: string, at: string): Reply {
+    const text = this.files.get(`${project}\n${at}`);
+    return text === undefined || at.startsWith("/") || at.split("/").includes("..") || !/\.(md|markdown|txt)$/.test(at) ? no(404, "not found") : { status: 200, body: { text: [...text].slice(0, 400_000).join("") } };
   }
   private get chats(): Map<string, MockChat> { return this.desktop["chats"]; }
 

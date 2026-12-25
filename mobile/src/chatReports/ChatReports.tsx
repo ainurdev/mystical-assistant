@@ -2,7 +2,7 @@
    leaves the list as soon as it scrolls away, and the page must not go with it. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState } from "react-native";
-import type { FileNow, Gate, Place, Reports, Shown } from "../../../shared/chatReports/index.ts";
+import type { Choice, FileNow, Gate, Place, Reports, Shown } from "../../../shared/chatReports/index.ts";
 import { Reader } from "./Reader";
 import type { RenderText } from "./Words";
 
@@ -12,7 +12,7 @@ interface Room {
   desktop: string;
   gate: Gate | null;
   by?: RenderText;
-  /** `file`: a person pressed for the file as it is now. Else the copy in the chat. */
+  /** `file`: at the choice of today's file, which reads nothing yet. Else the copy in the chat. */
   open(s: Shown, file: boolean): void;
 }
 const Ctx = createContext<Room | null>(null);
@@ -45,13 +45,17 @@ export function ChatReports({ reports, nodeId, chatId, desktop, gate: given, ren
   const gate = useSyncExternalStore(reports.subscribe, () => reports.gate(at)), mark = useSyncExternalStore(reports.subscribe, () => reports.mark(at));
   const fresh = useSyncExternalStore(reports.subscribe, () => reports.fresh(at));
 
-  const [shown, setShown] = useState<{ s: Shown; at: Place; mark: number; file: boolean } | null>(null), [file, setFile] = useState<FileState>(null);
+  const [shown, setShown] = useState<{ s: Shown; at: Place; mark: number; file: boolean } | null>(null), [file, setFile] = useState<FileState>(null), [tries, setTries] = useState(0);
   const turn = useRef(0);
   const close = useCallback(() => { turn.current++; setShown(null); setFile(null); }, []);
-  const read = useCallback((s: Shown) => {
+  const read = useCallback((c: Choice) => {
     const n = ++turn.current;
     setFile({ k: "reading" });
-    void reports.read(at, s).then((got) => { if (turn.current === n) setFile({ k: "got", got, clock: clockNow(), of: reports.fresh(at) }); });
+    void reports.read(c).then((got) => {
+      if (turn.current !== n) return;
+      setTries(n);                                    // a choice is good once: another try is another choice
+      setFile({ k: "got", got, clock: clockNow(), of: reports.fresh(at) });
+    });
   }, [reports, at]);
   const open = useCallback((s: Shown, wants: boolean) => {
     const m = reports.mark(at);
@@ -59,11 +63,12 @@ export function ChatReports({ reports, nodeId, chatId, desktop, gate: given, ren
     turn.current++;
     setFile(null);
     setShown({ s, at, mark: m, file: wants });
-    if (wants) read(s);
-  }, [reports, at, read]);
+  }, [reports, at]);
   // Another access, another project, or no pairing: what is open belongs to what was before.
   const on = shown !== null && shown.at === at && shown.mark === mark ? shown : null;
   useEffect(() => { if (shown && !on) close(); }, [shown, on, close]);
+  // What a person would agree to now. Made anew when anything it stands on changed, so an old one is never pressed.
+  const choice = useMemo(() => (on ? reports.choice(at, on.s) : null), [on, reports, at, fresh, tries]);
   // What was read before the app went away isn't kept.
   const now: FileState = file?.k === "got" && file.of !== fresh ? { ...file, got: { ok: false, why: "late" } } : file;
   useEffect(() => { if (file?.k === "got" && file.got.ok && file.of !== fresh) setFile({ ...file, got: { ok: false, why: "late" } }); }, [file, fresh]);
@@ -72,7 +77,7 @@ export function ChatReports({ reports, nodeId, chatId, desktop, gate: given, ren
   return (
     <Ctx.Provider value={room}>
       {children}
-      {on && <Reader key={`${on.s.key}/${on.mark}`} s={on.s} wantsFile={on.file} file={now} gate={gate} desktop={desktop} by={renderText} onRead={() => read(on.s)} onClose={close} />}
+      {on && <Reader key={`${on.s.key}/${on.mark}`} s={on.s} wantsFile={on.file} file={now} gate={gate} desktop={desktop} by={renderText} choice={choice} onRead={read} onClose={close} />}
     </Ctx.Provider>
   );
 }

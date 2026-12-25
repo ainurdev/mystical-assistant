@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { createReports, gateOf, hasDetail, lacks, noFileHere, piecesOf, plainBits, sayFile, sayKept, sayWhy, shownOf, type FileNow, type Gate, type RowLike, type Shown } from "../../shared/chatReports/index.ts";
+import { createReports, gateOf, hasDetail, lacks, noFileHere, piecesOf, plainBits, sayChoice, sayFile, sayKept, sayWhy, shownOf, type Choice, type FileNow, type Gate, type Reports, type RowLike, type Shown } from "../../shared/chatReports/index.ts";
 import { tidy } from "../../shared/chatReports/text.ts";
 import type { LinkRequest, LinkResponse } from "../../shared/node/index.ts";
 import { createDemoWorld, IDS } from "../mock/fixtures.ts";
@@ -15,22 +15,30 @@ const row = (event: object, kind = "report", turn = "t"): RowLike => ({ key: `${
 const shown = (event: object, kind?: string): Shown => { const s = shownOf(row(event, kind)); assert.ok(s); return s; };
 
 const AT = { nodeId: "n", chatId: "c" }, GATE: Gate = { file: true, project: "/shop", folder: "/home/you/work/shop" };
-const brief = (more: object = {}) => ({ status: 200, body: { session: { id: "c", project: "/shop", cwd: "/home/you/work/shop", node: "", ...more } } });
-/** A link that answers by the start of the route, and can be held. */
-function desk(a: { file?: LinkResponse | Error; brief?: LinkResponse | Error; hold?: Promise<void> } = {}) {
-  const asked: LinkRequest[] = [];
-  const reports = createReports({ link: { async request(r) {
+const PLACE = { id: "c", project: "/shop", cwd: "/home/you/work/shop", work_cwd: null };
+const brief = (more: object = {}): LinkResponse => ({ status: 200, body: { session: { ...PLACE, node: "", ...more } } });
+const REPORT = { type: "report", path: "docs/kiln.md", title: "Kiln", summary: "", bytes: 7, seq: 4, turn_id: "t" };
+const page = (events: object[] = [{ type: "text", text: "x", seq: 3, turn_id: "t" }, REPORT], more: object = {}): LinkResponse => ({ status: 200, body: { session: { ...PLACE, node: null, ...more }, events } });
+type Step = "brief" | "page" | "file";
+type Said1 = LinkResponse | Error;
+/** A link that answers by the route. A list answers in turn, its last one from then on: before the file, and after. `on` runs as a question arrives. */
+function desk(a: { file?: Said1; brief?: Said1 | Said1[]; page?: Said1 | Said1[]; on?: (n: number, step: Step, r: Reports) => void } = {}) {
+  const asked: LinkRequest[] = [], n = { brief: 0, page: 0 };
+  const nth = (x: Said1 | Said1[] | undefined, k: "brief" | "page", or: Said1) => { const i = n[k]++; return Array.isArray(x) ? x[Math.min(i, x.length - 1)]! : x ?? or; };
+  const reports: Reports = createReports({ link: { async request(r) {
     asked.push(r);
-    if (a.hold) await a.hold;
-    const got = r.path.includes("chat-report") ? a.file ?? { status: 200, body: { text: "# Kiln\n" } } : a.brief ?? brief();
+    const step: Step = r.path.includes("chat-report") ? "file" : r.path.includes("brief") ? "brief" : "page";
+    a.on?.(asked.length, step, reports);
+    const got = step === "file" ? a.file ?? { status: 200, body: { text: "# Kiln\n" } } : step === "brief" ? nth(a.brief, "brief", brief()) : nth(a.page, "page", page());
     if (got instanceof Error) throw got;
     return got;
   } } });
   reports.allow(AT, GATE);
-  return { reports, asked };
+  const steps = () => asked.map((r) => (r.path.includes("chat-report") ? "file" : r.path.includes("brief") ? "brief" : "page"));
+  return { reports, asked, steps, press: async (s: Shown = shown(REPORT)): Promise<FileNow> => { const c = reports.choice(AT, s); return c ? reports.read(c) : { ok: false, why: noFileHere(s, reports.gate(AT)) ?? "no_path" }; } };
 }
 const why = (f: FileNow) => (f.ok ? "ok" : f.why);
-const REPORT = { type: "report", path: "docs/kiln.md", title: "Kiln", summary: "", bytes: 7 };
+const ALL: Step[] = ["brief", "page", "file", "brief", "page"];
 
 test("what the desktop records: a copy only in the phone's own chats, whole as it was", () => {
   const own = shown(real("shown in the phone's own chat").body), owners = shown(real("shown in the owner's chat").body);
@@ -57,7 +65,7 @@ test("a malformed record is a report without a way to its file, and never throws
   const odd: [object, string][] = [
     [{ type: "report" }, "no_path"], [{ ...REPORT, path: 7, title: null, bytes: "x", snapshot: [1] }, "no_path"], [{ ...REPORT, path: "" }, "no_path"],
     [{ ...REPORT, path: "../trees/a.md" }, "outside"], [{ ...REPORT, path: "docs/../../a.md" }, "outside"], [{ ...REPORT, path: "/etc/x.md" }, "outside"],
-    [{ ...REPORT, path: "a.json" }, "kind"], [{ ...REPORT, path: "a\n.md" }, "no_path"], [{ ...REPORT, path: "\ud800.md" }, "no_path"],
+    [{ ...REPORT, path: "a.json" }, "kind"], [{ ...REPORT, path: "a\n.md" }, "no_path"], [{ ...REPORT, path: "docs/\u202egnp.md" }, "no_path"], [{ ...REPORT, path: "a//b.md" }, "no_path"], [{ ...REPORT, path: "./b.md" }, "no_path"], [{ ...REPORT, path: "a  b.md" }, "no_path"], [{ ...REPORT, path: "\ud800.md" }, "no_path"],
     [{ ...REPORT, turn_id: "another" }, "mismatch"],
   ];
   for (const [e, w] of odd) { const s = shown(e); assert.deepEqual([s.noFile, s.path, s.kept], [w, null, null]); assert.ok(sayKept(s).text && s.title); }
@@ -66,41 +74,83 @@ test("a malformed record is a report without a way to its file, and never throws
   assert.ok(!hasDetail(row({ type: "checks" }, "checks")), "no other kind is taken from its owner");
 });
 
-test("one press is one read of the event's own path in its own chat, and then the chat is confirmed", async () => {
-  const { reports, asked } = desk(), s = shown({ ...REPORT, path: "docs/a b&path=c#?.md" });
-  assert.equal(asked.length, 0, "opening a chat asks for nothing");
-  const [a, b] = await Promise.all([reports.read(AT, s), reports.read(AT, s)]);
+test("before anything is asked, the choice names desktop, project, checkout and file, and says it may be another file", async () => {
+  const { reports, asked } = desk(), c = reports.choice(AT, shown(REPORT))!, say = sayChoice(c, "Studio");
+  assert.deepEqual(say.facts, [["Desktop", "Studio"], ["Project", "/shop"], ["Checkout", "Main checkout"], ["File", "docs/kiln.md"]]);
+  assert.match(say.title, /not the recorded report/);
+  assert.match(say.warning, /may be a different file.*ever moved.*even if the name and size are the same/);
+  assert.equal(asked.length, 0, "opening the chat, the row and the choice asks for nothing");
+  assert.ok(Object.isFrozen(c));
+  assert.equal(why(await reports.read({ ...c, path: "docs/private.md" } as Choice)), "late", "only a choice made here is read");
+  assert.equal(asked.length, 0);
+});
+
+test("one yes: the chat and the event, then the named project's file, then the chat and the event again", async () => {
+  const s = shown({ ...REPORT, path: "docs/a b&path=c#?.md" }), { reports, asked } = desk({ page: page([{ ...REPORT, path: "docs/a b&path=c#?.md" }]) }), c = reports.choice(AT, s)!;
+  const [a, b] = await Promise.all([reports.read(c), reports.read(c)]);
   assert.equal(a, b);
-  assert.deepEqual(asked.map((r) => [r.method, r.nodeId, r.path]), [["GET", "n", "/node/api/chat-report?session=c&path=docs%2Fa%20b%26path%3Dc%23%3F.md"], ["GET", "n", "/node/api/session/brief?session=c"]]);
-  assert.deepEqual(a, { ok: true, text: "# Kiln\n", cut: false, size: "same", bytes: 7, project: "/shop" });
+  const place = ["/node/api/session/brief?session=c", "/node/api/sessions/c?tail=1&before=5"];
+  assert.deepEqual(asked.map((r) => r.path), [...place, "/node/api/chat-report?project=%2Fshop&path=docs%2Fa%20b%26path%3Dc%23%3F.md", ...place]);
+  assert.ok(asked.every((r) => r.method === "GET" && r.nodeId === "n" && r.body === undefined));
+  assert.deepEqual(a, { ok: true, text: "# Kiln\n", cut: false, size: "same", bytes: 7, from: c });
+  assert.equal(why(await reports.read(c)), "late", "a yes is good once");
+  assert.equal(asked.length, 5);
 });
 
-test("changed, replaced or longer than is read: the file is never called the report", async () => {
-  const s = shown(REPORT), say = async (text: string, x = s) => { const got = await desk({ file: { status: 200, body: { text } } }).reports.read(AT, x); assert.ok(got.ok); return sayFile(got, x, "Studio", "14:02"); };
-  assert.match((await say("# Kiln\n")).text, /doesn't prove that it's unchanged/);
-  assert.match((await say("# Kiln, again\n")).text, /had 7 B and this has 14 B, so it was changed since, or it's another file/);
-  assert.match((await say("x", shown({ ...REPORT, bytes: null }))).text, /Nothing on record/);
-  assert.match((await say("y".repeat(400_000))).text, /first part/);
-  for (const t of ["# Kiln\n", "x"]) assert.equal((await say(t)).label, "The file as it is now, not the recorded report");
+test("the file is never called the report, whatever its size, and always may be another", async () => {
+  const s = shown(REPORT), say = async (text: string, x = s, e: object = REPORT) => { const got = await desk({ file: { status: 200, body: { text } }, page: page([e]) }).press(x); assert.ok(got.ok); return sayFile(got, x, "Studio", "14:02"); };
+  const none = { ...REPORT, bytes: null };
+  const all = [await say("# Kiln\n"), await say("# Kiln, again\n"), await say("x", shown(none), none), await say("y".repeat(400_000))];
+  for (const x of all) { assert.equal(x.label, "Today's file, not the recorded report"); assert.match(x.text, /^Studio read docs\/kiln\.md in the main checkout of \/shop at 14:02\. It may be a different file/); assert.equal(x.doubt, true); }
+  assert.match(all[0]!.text, /as large as the report was, which proves nothing/);
+  assert.match(all[1]!.text, /had 7 B and this has 14 B, so it isn't the same text/);
+  assert.match(all[2]!.text, /can't be compared/);
+  assert.match(all[3]!.text, /first part/);
 });
 
-test("a chat that is elsewhere by now: the real desktop hands out another project's file, and it isn't shown", async () => {
-  assert.match(String(real("read after the chat moved").body.text), /Another project's/);
+test("a chat that isn't where the choice says: before, no file is asked for; after, it isn't shown", async () => {
   const moved = real("where the chat is after it moved").body.session as object, third = real("where a third machine's chat is").body.session as object;
-  const read = (b: LinkResponse | Error) => desk({ brief: b }).reports.read(AT, shown(REPORT)).then(why);
-  assert.equal(await read(brief({ ...moved, id: "c" })), "moved");
-  assert.equal(await read(brief({ ...third, id: "c" })), "moved");
-  assert.equal(await read(brief({ node: "f".repeat(32) })), "moved");
-  assert.equal(await read(brief({ cwd: "/home/you/work/trees/a" })), "moved");
-  assert.equal(await read(brief({ id: "d" })), "unconfirmed");
-  assert.equal(await read({ status: 404, body: null }), "unconfirmed");
-  assert.equal(await read(Object.assign(new Error("x"), { code: "no_reply" })), "unconfirmed");
+  const bad: [Partial<Record<"brief" | "page", LinkResponse | Error>>, string][] = [
+    [{ brief: brief({ ...moved, id: "c" }) }, "moved"], [{ brief: brief({ ...third, id: "c" }) }, "moved"], [{ brief: brief({ node: "f".repeat(32) }) }, "moved"],
+    [{ brief: brief({ cwd: "/home/you/work/trees/a" }) }, "moved"], [{ brief: brief({ work_cwd: "/home/you/trees/a" }) }, "moved"], [{ brief: brief({ id: "d" }) }, "unconfirmed"],
+    [{ brief: { status: 404, body: { error: "not found" } } }, "unconfirmed"], [{ brief: { status: 200, body: null } }, "unconfirmed"], [{ brief: { status: 403, body: {} } }, "level"],
+    [{ page: page([REPORT], { project: "/other" }) }, "moved"], [{ page: page([REPORT], { origin: "mirror:ab" }) }, "moved"], [{ page: page([REPORT], { node: '{"id":"ab"}' }) }, "moved"],
+    [{ page: page([]) }, "event"], [{ page: page([{ ...REPORT, bytes: 8 }]) }, "event"], [{ page: page([{ ...REPORT, path: "docs/other.md" }]) }, "event"], [{ page: page([{ ...REPORT, seq: 5 }]) }, "event"], [{ page: page([{ ...REPORT, turn_id: "u" }]) }, "event"],
+    [{ page: { status: 200, body: { session: PLACE } } }, "unconfirmed"], [{ page: { status: 404, body: {} } }, "unconfirmed"],
+    [{ page: Object.assign(new Error("x"), { code: "no_reply" }) }, "offline"], [{ brief: Object.assign(new Error("x"), { code: "wrong_machine" }) }, "wrong_machine"],
+  ];
+  for (const [i, [b, w]] of bad.entries()) {
+    const at = Object.keys(b)[0] as "brief" | "page", was = desk(b);
+    assert.equal(why(await was.press()), w, `before ${i}`);
+    assert.ok(!was.steps().includes("file"), `before ${i}`);
+    const then = desk({ [at]: [at === "brief" ? brief() : page(), b[at]!] });
+    assert.equal(why(await then.press()), w, `after ${i}`);
+    assert.deepEqual(then.steps(), ALL.slice(0, at === "brief" ? 4 : 5), `after ${i}`);
+  }
+});
+
+test("by its project the real desktop gives the named project's file, also when the chat moved in between", () => {
+  assert.match(String(real("read after the chat moved").body.text), /Another project's/, "by its chat it would be another one");
+  assert.deepEqual(real("read in the named project after the chat moved").body, real("read in the named project").body);
+  assert.deepEqual([real("read in the named project at work").status, real("read in a project outside the projects folder").status], [403, 404]);
+  const was = real("the report in its turn").body as { session: object; events: Record<string, unknown>[] }, now = real("the report in its turn after the chat moved").body as typeof was;
+  assert.equal((was.session as { project: string }).project, "/shop");
+  assert.equal((now.session as { project: string }).project, "/other");
+  assert.deepEqual(was.events, now.events, "nothing in the event tells a moved chat, so the choice has to say so");
+});
+
+test("a report that only came live has no place yet: it is looked for in the last turn, and one alone has to fit", async () => {
+  const { seq: _s, turn_id: _t, ...live } = REPORT, s = shown(live), one = desk();
+  assert.equal(why(await one.press(s)), "ok");
+  assert.ok(one.asked[1]!.path.endsWith("/sessions/c?tail=1"));
+  assert.equal(why(await desk({ page: page([REPORT, { ...REPORT, seq: 6 }]) }).press(s)), "event", "two alike");
+  assert.equal(why(await desk({ page: page([{ ...REPORT, turn_id: "later" }]) }).press(s)), "event", "another turn since");
 });
 
 test("what a refusal is, by the real answers, and no address or path in any words", async () => {
-  const s = shown(REPORT), read = (file: LinkResponse | Error) => desk({ file }).reports.read(AT, s).then(why);
+  const read = (file: LinkResponse | Error) => desk({ file }).press().then(why);
   const as = (n: string) => { const a = real(n); return { status: a.status!, body: a.body }; };
-  assert.equal(await read(as("read at work")), "level");
+  assert.equal(await read(as("read in the named project at work")), "level");
   assert.equal(await read(as("read, gone")), "gone");
   assert.equal(await read(as("read, Experimental off")), "experimental");
   assert.equal(await read({ status: 200, body: { text: 5 } }), "desktop");
@@ -108,11 +158,11 @@ test("what a refusal is, by the real answers, and no address or path in any word
   assert.equal(await read({ status: 502, body: { error: "/home/you/secret" } }), "desktop");
   assert.equal(await read({ status: 401, body: { why: "clock" } }), "refused");
   for (const [code, w] of [["not_sent", "offline"], ["no_reply", "offline"], ["wrong_machine", "wrong_machine"], ["not_paired", "not_paired"], ["address", "address"]] as const) assert.equal(await read(Object.assign(new Error("https://10.0.0.1 token"), { code })), w);
-  for (const w of ["unread", "level", "other_machine", "plan", "no_path", "outside", "kind", "mismatch", "experimental", "gone", "removed", "moved", "unconfirmed", "late", "offline", "wrong_machine", "not_paired", "address", "refused", "desktop"] as const) assert.ok(sayWhy(w, "Studio").text.length > 10);
+  for (const w of ["unread", "level", "other_machine", "checkout", "plan", "no_path", "outside", "kind", "mismatch", "experimental", "gone", "removed", "moved", "event", "unconfirmed", "late", "offline", "wrong_machine", "not_paired", "address", "refused", "desktop"] as const) assert.ok(sayWhy(w, "Studio").text.length > 10);
 });
 
 test("nothing is asked for without the right to it", async () => {
-  const chat = { project: "/shop", cwd: "/home/you/work/shop", node: null };
+  const chat = { project: "/shop", cwd: "/home/you/work/shop", work_cwd: null, node: null };
   assert.equal(gateOf({ access: "unknown", level: "admin", chat }), null);
   assert.equal(gateOf({ access: "none", level: "admin", chat }), null);
   assert.equal(gateOf({ access: "drive", level: null, chat }), null);
@@ -121,27 +171,35 @@ test("nothing is asked for without the right to it", async () => {
   assert.equal(gateOf({ access: "drive", level: "work", chat })?.file, "level");
   assert.equal(gateOf({ access: "mirror", level: "admin", chat })?.file, "other_machine");
   for (const [node, file] of [["", true], ['{"id":""}', true], ['{"id":"ab"}', "other_machine"], ["ab", "other_machine"], ["{", "other_machine"]] as const) assert.equal(gateOf({ access: "drive", level: "admin", chat: { ...chat, node } })?.file, file);
-  const { reports, asked } = desk();
-  for (const gate of [null, { ...GATE, file: "level" as const }, { ...GATE, file: "other_machine" as const }]) { reports.allow(AT, gate); assert.equal(why(await reports.read(AT, shown(REPORT))), gate ? gate.file : "unread"); }
-  assert.equal(why(await reports.read({ nodeId: "m", chatId: "c" }, shown(REPORT))), "unread", "the same chat id on another desktop");
+  const odd = [{ cwd: "/home/you/trees/shop-a" }, { cwd: null }, { cwd: "shop" }, { work_cwd: "/home/you/trees/a" }, { project: "/" }, { project: "" }, { project: "@home", cwd: "/x/@home" }, { project: "/../dotfiles", cwd: "/home/you/dotfiles" }, { project: "/a//b", cwd: "/x/a//b" }];
+  for (const x of odd) assert.equal(gateOf({ access: "drive", level: "admin", chat: { ...chat, ...x } })?.file, "checkout", JSON.stringify(x));
+  const { reports, asked, press } = desk();
+  for (const gate of [null, { ...GATE, file: "level" as const }, { ...GATE, file: "other_machine" as const }, { ...GATE, file: "checkout" as const }]) { reports.allow(AT, gate); assert.equal(reports.choice(AT, shown(REPORT)), null); assert.equal(why(await press()), gate ? gate.file : "unread"); }
+  reports.allow(AT, { ...GATE, folder: null });
+  assert.equal(reports.choice(AT, shown(REPORT)), null, "a folder nobody named");
+  reports.allow(AT, GATE);
+  assert.equal(reports.choice({ nodeId: "m", chatId: "c" }, shown(REPORT)), null, "the same chat id on another desktop");
   assert.equal(asked.length, 0);
 });
 
-test("a late answer is thrown away: background, another access, leaving, unpairing", async () => {
-  for (const [what, act] of [["pause", (r) => r.pause()], ["access", (r) => r.allow(AT, { ...GATE, file: "level" })], ["left and opened again", (r) => { r.allow(AT, null); r.allow(AT, GATE); }], ["unpaired", (r) => r.forget("n")], ["all", (r) => r.forget(null)]] as [string, (r: ReturnType<typeof createReports>) => void][]) {
-    let go!: () => void;
-    const { reports, asked } = desk({ hold: new Promise((ok) => { go = ok; }) }), before = reports.fresh(AT), got = reports.read(AT, shown(REPORT));
-    act(reports);
-    go();
-    assert.equal(why(await got), "late", what);
-    assert.equal(asked.length, 1, "and the second question isn't asked");
-    assert.notEqual(reports.fresh(AT), before);
+test("background, another access, leaving, unpairing: an open choice is void, and at each step the rest isn't asked or shown", async () => {
+  const acts: [string, (r: Reports) => void][] = [["pause", (r) => r.pause()], ["access", (r) => r.allow(AT, { ...GATE, file: "level" })], ["project", (r) => r.allow(AT, { ...GATE, project: "/other", folder: "/home/you/work/other" })], ["left and opened again", (r) => { r.allow(AT, null); r.allow(AT, GATE); }], ["unpaired", (r) => r.forget("n")], ["all", (r) => r.forget(null)]];
+  for (const [what, act] of acts) {
+    const open = desk(), c = open.reports.choice(AT, shown(REPORT))!;
+    act(open.reports);
+    assert.equal(why(await open.reports.read(c)), "late", what);
+    assert.equal(open.asked.length, 0, what);
+    for (let at = 1; at <= 5; at++) {
+      const k = desk({ on: (n, _s, r) => { if (n === at) act(r); } });
+      assert.equal(why(await k.press()), "late", `${what} at ${at}`);
+      assert.equal(k.asked.length, at, `${what} at ${at}`);
+    }
   }
   const { reports } = desk(), mark = reports.mark(AT);
   reports.pause();
   assert.equal(reports.mark(AT), mark, "the copy in the chat stays open over a pause");
   const gone = desk({ file: { status: 401, body: { why: "unpaired" } } });
-  assert.equal(why(await gone.reports.read(AT, shown(REPORT))), "removed");
+  assert.equal(why(await gone.press()), "removed");
   assert.equal(gone.reports.gate(AT), null);
 });
 
@@ -189,6 +247,7 @@ test("the mock answers as the real desktop does, and its chat holds each kind", 
   const same = async (sub: string, name: string) => { const got = await get(sub), was = real(name); assert.equal(got.status, was.status, name); assert.deepEqual(Object.keys(got.body as object), Object.keys(was.body), name); if (got.status !== 200) assert.deepEqual(got.body, was.body); };
   await same(q("docs/kiln.md"), "read");
   await same(q("docs/none.md"), "read, gone");
+  await same(`chat-report?project=${encodeURIComponent(project)}&path=docs%2Fkiln.md`, "read in the named project");
   await same(q("../other/docs/kiln.md"), "read, up and out");
   await same(q("notes.json"), "read, not a text report");
   await same(`session/brief?session=${REPORTS_CHAT}`, "where the chat is");
@@ -206,7 +265,7 @@ test("the mock answers as the real desktop does, and its chat holds each kind", 
   const reports = createReports({ link: world.link }), at = { nodeId: IDS.studio, chatId: REPORTS_CHAT };
   reports.allow(at, gateOf({ access: "drive", level: "admin", chat: page.session }));
   const end: string[] = [];
-  for (const s of all.filter(lacks)) { const got = await reports.read(at, s); end.push(got.ok ? got.size : got.why); }
+  for (const s of all.filter(lacks)) { const c = reports.choice(at, s), got = c && await reports.read(c); end.push(!got ? s.noFile! : got.ok ? got.size : got.why); }
   assert.deepEqual(end, ["more", "same", "same", "gone", "outside", "kind", "no_path"]);
   assert.deepEqual(all.filter((s) => !lacks(s)).map((s) => s.kept!.is), ["whole", "whole", "whole", "whole", "whole", "limit"]);
   assert.equal(page.session.project, project);
