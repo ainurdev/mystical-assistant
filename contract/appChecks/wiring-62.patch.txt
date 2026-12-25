@@ -1,0 +1,117 @@
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -1,12 +1,14 @@
+ /** The app put together: the sidebar as home, over the data of the paired desktops, with the chat,
+  *  pairing and settings in its slots. One connection, one set of chats and one pairing for all. */
+-import { addNetworkStateListener } from "expo-network";
++import { addNetworkStateListener, useNetworkState } from "expo-network";
+ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+ import { AppState, useColorScheme, View } from "react-native";
+ import { SafeAreaProvider } from "react-native-safe-area-context";
+ import { controlRights, createMystical } from "../../../shared/node/index.ts";
+ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+ import { pinWorktrees } from "../../../shared/projects/index.ts";
++import build from "../../app.json";
++import { AppChecksPage, createAppChecks, phoneNet } from "../appChecks";
+ import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+ import { createDesktops } from "../data/desktops";
+ import { keepIn } from "../data/keep";
+@@ -32,7 +34,9 @@
+ export function createApp({ node, storage, picker, tools }: Parts) {
+   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
+   // could leave without its chat's folder being looked at.
+-  const pins = pinWorktrees(quietLink(node.link), storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
++  // `checks` listens right on the native link, so a request the app itself refuses isn't news of a desktop.
++  const checks = createAppChecks();
++  const pins = pinWorktrees(quietLink(checks.watch(node.link)), storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
+   /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
+   const whole = createMystical({ link: pins.link, pairing: node.pairing });
+   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
+@@ -46,7 +50,8 @@
+   };
+   const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
+   const fresh = (id: string | null) => {
+-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); void pins.forget(x); }
++    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { checks.clear(x); controls.clear(x); reviews.delete(x); void pins.forget(x); }
++    if (id === null) checks.clear(null);
+     void desktops.clear(id).then(desktops.refresh);
+   };
+   // Android builds the screen anew when the text size changes, and this outlives it.
+@@ -58,6 +63,7 @@
+   /** On another network an old connection may hang for a minute. Every chat starts over, as after the background. */
+   async function reconnect(): Promise<void> {
+     await sessions.suspend();
++    checks.cut();
+     await node.disconnect?.().catch(() => {});
+     if (AppState.currentState !== "active") return;
+     sessions.resume();
+@@ -81,6 +87,7 @@
+     // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
+     const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
+     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
++    const [checking, setChecking] = useState(false), net = phoneNet(useNetworkState());
+     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
+     const extras = useMemo<ChatExtras>(() => {
+       const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
+@@ -93,6 +100,7 @@
+       const run = (state: string | null | undefined) => {
+         clearInterval(timer);
+         // The provider below has told the chats already: its listener is the older one.
++        if (state === "background") checks.cut();
+         if (state === "background") void node.disconnect?.().catch(() => {});
+         if (state !== "active") return;
+         void desktops.refresh();
+@@ -136,6 +144,8 @@
+               {agent && paired(agent.nodeId) && <AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => setAgent({ ...agent, on: false })}
+                 onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />}
+               {profiles && paired(profiles.nodeId) && <ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />}
++              <AppChecksPage checks={checks} machines={data.machines} loading={data.loading} vault={vault} desktop={app.desktop} net={net} version={build.expo.version} open={checking}
++                onClose={() => setChecking(false)} onConnection={(id) => { setChecking(false); connection(id); }} />
+             </>}
+             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
+             refreshing={pulled} onRefresh={() => { setPulled(true); void desktops.refresh().finally(() => setPulled(false)); }}
+@@ -172,7 +182,11 @@
+                     })}</Group>
+                   </>
+                 )}
+-                desktops={<PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />} />,
++                desktops={<>
++                  <PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />
++                  <View style={{ height: 10 }} />
++                  <Group><LinkRow first label="Check the app" sub="Connections, versions, access and what to do" onPress={() => setChecking(true)} /></Group>
++                </>} />,
+             }} />
+         </SessionsProvider>
+       </SafeAreaProvider>
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -44,7 +44,10 @@
+ 
+ /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+ let slow = false;
++/** Studio lets this phone in, and the part with its chats doesn't answer: as while it starts, or after it failed. */
++let down = false;
+ const link: NodeLink = { ...world.link, async request(r) {
++  if (down && r.nodeId === IDS.studio && r.path.startsWith("/node/api/")) return { status: 502, body: { error: "this node's dashboard isn't answering: made up" } };
+   if (slow && r.method === "POST" && /session\/profile$|api\/profiles$/.test(r.path)) { slow = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
+   return world.link.request(r);
+ } };
+@@ -83,6 +86,7 @@
+       <Label>Sample desktops, development only</Label>
+       <Group>
+         <PickRow first kind="switch" label="Studio doesn't answer" on={world.down.has("lan")} onPress={flip(world.down, "lan")} />
++        <PickRow kind="switch" label="Studio answers, but its chats don't" on={down} onPress={act(() => { down = !down; })} />
+         <PickRow kind="switch" label="Laptop doesn't answer" on={world.down.has("tailscale")} onPress={flip(world.down, "tailscale")} />
+         <PickRow kind="switch" label="Attic server doesn't answer" on={world.down.has("cloudflare")} onPress={flip(world.down, "cloudflare")} />
+         <PickRow kind="switch" label="Another machine answers for Laptop" on={world.impostors.has(IDS.laptop)} onPress={flip(world.impostors, IDS.laptop)} />
+--- a/mobile/src/data/quiet.check.ts
++++ b/mobile/src/data/quiet.check.ts
+@@ -23,7 +23,7 @@
+ test("the app gives nobody the bare connection", () => {
+   const app = readFileSync(new URL("../shell/App.tsx", import.meta.url), "utf8");
+   assert.equal(app.match(/node\.link/g)!.filter(Boolean).length, 2, "once in a comment, once inside quietLink");
+-  assert.match(app, /pinWorktrees\(quietLink\(node\.link\), storage\)/);
++  assert.match(app, /pinWorktrees\(quietLink\(checks\.watch\(node\.link\)\), storage\)/);
+   const src = new URL("../", import.meta.url);
+   for (const f of readdirSync(src, { recursive: true, encoding: "utf8" })) if (/\.tsx?$/.test(f) && !/\.check\.ts$|quiet\.ts$/.test(f)) assert.doesNotMatch(readFileSync(new URL(f, src), "utf8"), /acp\/agents|api\/accounts|api\/state\b|["'`]accounts["'`/?]/, f);
+ });
