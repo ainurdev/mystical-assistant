@@ -181,17 +181,41 @@ def cards(root):
 
 # ---- the phone's side
 
-def recorded(root):
+def recorded(root, book):
     """What contract/ holds for the client, out of routes.json and every answers.json: what the
     desktop answered at all, and what it answered with a yes. A 404 may be a route made up
-    to be one, and a 403 comes before the desktop has looked whether there is such a route."""
-    out, yes = set(), set()
+    to be one, and a 403 comes before the desktop has looked whether there is such a route.
+    A file is {"answers": […]} or the list itself. One that asked a single route over and over may leave
+    the path out of its rows: parity.json names that route under `one_route`. An entry with a name
+    and a body alone was seen on the desktop, not asked of it. Then: what can't be read, and how many were seen."""
+    out, yes, bad, one, seen = set(), set(), [], book.get("one_route", {}), 0
     for full in glob.glob(os.path.join(root, "contract", "**", "*.json"), recursive=True):
         base = os.path.basename(full)
         if base not in ("routes.json", "answers.json"):
             continue
-        got = json.loads(read(root, os.path.relpath(full, root)))
-        for r in got.get("routes" if base == "routes.json" else "answers", []):
+        rel, key = os.path.relpath(full, root), "routes" if base == "routes.json" else "answers"
+        try:
+            got = json.loads(read(root, rel))
+        except ValueError as e:
+            bad.append(f"{rel}: not JSON ({e})")
+            continue
+        got = got.get(key) if isinstance(got, dict) else got if key == "answers" else None
+        if not isinstance(got, list) or not got:
+            bad.append(f"{rel}: no list of {key} in it")
+            continue
+        for n, r in enumerate(got):
+            if isinstance(r, dict) and set(r) == {"name", "body"} and rel not in one:
+                seen += 1
+                continue
+            if isinstance(r, dict) and "path" not in r and rel in one:
+                method, path = one[rel].split(" ", 1)
+                r = {**r, "method": method, "path": path}
+            if not isinstance(r, dict) or not isinstance(r.get("path"), str):
+                bad.append(f"{rel}: entry {n} names no path. If all of the file asks one route, name it under `one_route` in parity.json")
+                continue
+            if key == "answers" and not isinstance(r.get("status"), int) and r["path"]:
+                bad.append(f"{rel}: entry {n} has no status")
+                continue
             path = r["path"].split("/node/api/")[-1].split("?")[0]
             if not path:
                 continue                       # an answer of the client's own, that asked nothing
@@ -200,7 +224,7 @@ def recorded(root):
                 out.add(ask)
             if status is not None and status < 300:
                 yes.add(ask)
-    return out, yes
+    return out, yes, bad, seen
 
 
 def same(route, asked):
@@ -300,14 +324,15 @@ def problems(root, book):
         bad += [f"{kind[:-1]} {x}: on the desktop, under no capability" for x in sorted(got - named)]
         bad += [f"{kind[:-1]} {x}: under {owner[kind, x]}, and not on the desktop" for x in sorted(named - got - later)]
 
-    held, yes = recorded(root)
+    held, yes, unread, seen = recorded(root, book)
+    bad += unread
     bad += [f"contract/ asks {a}, which the desktop doesn't have" for a in sorted(held) if not any(same(r, a) for r in there["routes"])]
     known = re.search(r"const KNOWN = new Set\(\[(.*?)\]\)", read(root, "shared/node/wire.ts"), re.S)
     typed = set(re.findall(r"\"(\w+)\"", known[1])) if known else set()
     if not typed:
         bad.append("shared/node/wire.ts: no list of known events found, so mend this check first")
     bad += [f"event {e}: known to the phone, and the desktop doesn't send it" for e in sorted(typed - there["events"])]
-    return bad, there, typed, yes
+    return bad, there, typed, yes, seen
 
 
 def main(argv):
@@ -328,7 +353,7 @@ def main(argv):
             if state in ("missing", "reduced") and all(w.lower() in line.lower() for w in rest):
                 print(line)
         return 0
-    bad, there, typed, yes = problems(root, book)
+    bad, there, typed, yes, seen = problems(root, book)
     print(f"{len(rows)} capabilities, {len(there['routes'])} routes, {len(there['events'])} events, {len(there['cards'])} card kinds in {root}")
     if not bad:
         for s in ("dashboard", "miniapp", "bot", "android", "iphone"):
@@ -339,7 +364,7 @@ def main(argv):
         have = {r for r in there["routes"] if any(same(r, a) for a in yes)}
         if came := set(book.get("coming", {}).get("routes", [])) & there["routes"]:
             print(f"  here now, so take them out of `coming`: {', '.join(sorted(came))}")
-        print(f"  {len(have)} of the routes have a recorded yes in contract/")
+        print(f"  {len(have)} of the routes have a recorded yes in contract/, beside {seen} things seen there that no route was asked for")
         bare = [r["id"] for r in rows if split(r["phone"])[0] in ("works", "reduced") and r.get("routes") and not have & set(r["routes"])]
         print(f"  on the phone, with no recorded yes for a route of their own: {', '.join(bare) or 'none'}")
         if not os.path.isdir(os.path.join(root, "mobile")):

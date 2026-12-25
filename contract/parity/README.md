@@ -61,7 +61,7 @@ It needs no package, no network, no Git and no other checkout. Without a `mobile
 - **Whether a sentence here is true.** It knows that a file and a check's name exist, not that the check still proves the line, or that a screen works.
 - **A feature that adds no route, event or card:** a new button, field, setting or bot command on something that is there. That stays with the person who makes the change.
 - **Routes written another way.** It finds `path ==`, `in`, `startswith` and `endswith`, and `op`, `action` and their like up to two functions further. It doesn't find words looked up in other tables, such as those below `worklist/plan/*` and `butler/followup/*`, nor `saved-views/delete`, which is only what is left after another path. The number is a floor, and `at_least` fails when it drops.
-- **A body or an answer that changes shape.** `contract/**/answers.json` and `real_answers.py` hold some of those.
+- **A body or an answer that changes shape.** `contract/**/answers.json` and `real_answers.py` hold some of those. The check takes such a file as `{"answers": […]}` or as the bare list, and fails on one it can't read. Entries without a path need their file's one route under `one_route` in `parity.json`; an entry of a name and a body alone is something seen, and asks no route.
 - **A recorded 403 or 404.** Neither shows that the route exists: access is checked first, and some are proposals. So a route recorded only that way can go without a word here.
 - **The Mini App's own `/api/` routes, the bot's commands and the node port's levels.** `contract/backend_check.py` has the levels for the client's routes.
 - **Events built from parts.** It reads the literals in `bridge/*.py` and the dashboard's own list. One that is in neither is missed.
