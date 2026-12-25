@@ -174,7 +174,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
               <LinkRow label="Model" value={modelName(is.model, choices?.models)} disabled={!choices} onPress={() => setStep("model")} />
               <LinkRow label="Effort" value={is.effort ?? "The agent's own"} disabled={!choices} onPress={() => setStep("effort")} />
               {mayProfile && <LinkRow label="Profile" value={mine?.profiles || !is.profile ? profileName(is.profile) : "One it has set"} disabled={!mine?.profiles} onPress={() => setStep("profile")} />}
-              {mayProfile && !!onReviewAgent && <LinkRow label="Agent" value={who ? agentLabel(who.agent) : "Change agent"} disabled={locked} onPress={() => review()} />}
+              {mayProfile && !!onReviewAgent && <LinkRow label="Agent" value={who ? `${agentLabel(who.agent)}${who.account ? `, ${sayLogin(who)}` : ""}` : "Change agent"} disabled={locked} onPress={() => review()} />}
             </Group>
             <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{!mine && ready ? `Reading the choices from ${desktop}…` : mode.text}</Txt>
             {!!mine?.why && <Note tone="warn">{mine.why}</Note>}

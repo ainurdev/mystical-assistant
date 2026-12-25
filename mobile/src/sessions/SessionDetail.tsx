@@ -1,5 +1,6 @@
 /* The right panel's Session tab: where this chat runs, and what this phone may do there. */
 import { ScrollView, View } from "react-native";
+import { loginName } from "../../../shared/profiles/index.ts";
 import { sayMode, type Snapshot } from "../../../shared/sessions/index.ts";
 import { Group, Label, Txt, useLook } from "../sidebar";
 import { useChatSession } from "./context";
@@ -11,6 +12,9 @@ const ACCESS: Record<Snapshot["access"], string> = {
 };
 const LINK: Record<Snapshot["link"], string> = { opening: "Connecting", online: "Connected", retrying: "Reconnecting", offline: "Not connected", away: "Paused" };
 
+const AGENTS: Record<string, string> = { claude: "Claude", codex: "Codex" };
+const sayAgent = ({ agent, account }: { agent: string; account: string }) => (agent ? `${AGENTS[agent] ?? agent}. ${loginName(agent, account)}` : "Not named");
+
 export function SessionDetail({ nodeId, chatId, machineName }: { nodeId: string; chatId: string; machineName?: string }) {
   const { c } = useLook();
   const at = useChatSession(nodeId, chatId);
@@ -20,7 +24,7 @@ export function SessionDetail({ nodeId, chatId, machineName }: { nodeId: string;
     ["Runs on", now.chat?.node ? `Another machine, through ${name}` : name], ["Connection", LINK[now.link]], ["Project", now.project?.replace(/^\//, "") || "Not known yet"],
     ...(now.chat?.branch ? [["Branch", now.chat.branch] as [string, string]] : []),
     ...(now.chat ? [[now.mode.now || !now.mode.id ? "Permission mode" : "Permission mode when last seen", `${sayMode(now.mode.id, name, now.mode).label}. ${sayMode(now.mode.id, name, now.mode).text}`] as [string, string]] : []),
-    ...(now.access === "drive" && now.mode.key ? [["Agent", now.mode.who ? now.mode.who.agent || "Not named" : `This phone's access on ${name} doesn't show which agent or login this chat uses.`] as [string, string]] : []),
+    ...(now.access === "drive" && now.mode.key ? [["Agent", now.mode.who ? sayAgent(now.mode.who) : `This phone's access on ${name} doesn't show which agent or login this chat uses.`] as [string, string]] : []),
     ["This phone, in this chat", ACCESS[now.access]], [`This phone, on ${name}`, now.desktop ? LEVEL[now.desktop.rights.level] : "Not known yet"],
     ...(now.madeHere ? [["Started", `On this phone. ${name} doesn't notify you about it, and doesn't carry it on after a restart.`] as [string, string]] : []),
   ];

@@ -17,6 +17,14 @@ export function FoundMessage({ controls, at, desktop }: { controls: PhoneControl
   return <MessageSheet controls={controls} message={target && target !== read ? message : null} words={target?.q ?? ""} desktop={desktop} onClose={() => setRead(target)} />;
 }
 
+/** What the phone knows of the folder. For a chat it was never told of, such as one just made, the desktop is asked once. */
+async function folderOf(pins: Pins, nodeId: string, chatId: string): Promise<Pin | null> {
+  const p = await pins.known(nodeId, chatId);
+  if (p) return p;
+  await pins.mayRun(nodeId, chatId);
+  return pins.known(nodeId, chatId);
+}
+
 /**
  * Beside the message of a chat in its own worktree. The link checks that folder before each prompt,
  * but the desktop doesn't when it goes on by itself, such as after a usage limit.
@@ -24,7 +32,7 @@ export function FoundMessage({ controls, at, desktop }: { controls: PhoneControl
 export function WorktreeNote({ pins, now, desktop }: { pins: Pins; now: Snapshot; desktop: string }) {
   const { c } = useLook(), { nodeId, chatId } = now;
   const [pin, setPin] = useState<Pin | null>(null), shown = now.turn.state === "live" || !!now.draft.text.trim();
-  useEffect(() => { let on = true; if (shown) void pins.known(nodeId, chatId).then((p) => { if (on) setPin(p); }); return () => { on = false; }; }, [pins, nodeId, chatId, shown, now.turn.id]);
+  useEffect(() => { let on = true; if (shown) void folderOf(pins, nodeId, chatId).then((p) => { if (on) setPin(p); }); return () => { on = false; }; }, [pins, nodeId, chatId, shown, now.turn.id]);
   if (!shown || pin?.main !== false) return null;
   return (
     <Txt testID="worktree-note" size={13} lead={1.35} color={c.txm} style={{ paddingHorizontal: 8, paddingTop: 4 }}>
