@@ -14,8 +14,8 @@ export interface AutoCompactPageProps {
   compact: AutoCompact; nodeId: string; chatId: string;
   /** The desktop's name as the sidebar shows it, until it says its own. */
   desktop: string;
-  /** What the app last heard of this phone's access there, as a word that changes with it. Another word: what is shown and reviewed goes, and it is read anew. */
-  access: string;
+  /** Why this phone may not change it there now, by what the app heard. The page then drops all it had and asks nothing, also not when this ends: that takes a tap. */
+  barred: CompactProblem | null;
   onClose: () => void;
 }
 
@@ -24,14 +24,25 @@ export function AutoCompactPage(p: AutoCompactPageProps) {
   return <One key={`${p.nodeId}|${p.chatId}`} {...p} />;
 }
 
-function One({ compact, nodeId, chatId, desktop, access, onClose }: AutoCompactPageProps) {
+function One({ compact, nodeId, chatId, desktop, barred, onClose }: AutoCompactPageProps) {
   const [client] = useState(() => compact.at(nodeId));
   const [seen, setSeen] = useState<CompactSeen | null>(null), [problem, setProblem] = useState<CompactProblem | null>(null), [busy, setBusy] = useState<"read" | "review" | "save" | null>("read");
   const [review, setReview] = useState<CompactReview | null>(null), [saved, setSaved] = useState<Point | undefined>(undefined), [before, setBefore] = useState<Point | undefined>(undefined);
   // Whatever comes in for an earlier wave is for a page nobody is on any more. Set before anything waits, so a second tap does nothing.
   const wave = useRef(0), on = useRef(false);
 
+  const [stopped, setStopped] = useState(false), idle = useRef(false), shut = !!barred;
+  useLayoutEffect(() => {
+    if (!shut) return;
+    idle.current = true; wave.current++; on.current = false;
+    client.leave();
+    setStopped(true); setBusy(null); setSeen(null); setReview(null); setProblem(null); setSaved(undefined); setBefore(undefined);
+  }, [client, shut]);
+
+  /** By a person's tap, or while nothing stopped it. */
   async function read(after?: Point) {
+    if (shut) return;
+    idle.current = false; setStopped(false);
     const mine = ++wave.current, was = client.pending(chatId);
     on.current = false;
     setBusy("read"); setReview(null); setSaved(undefined);
@@ -71,25 +82,22 @@ function One({ compact, nodeId, chatId, desktop, access, onClose }: AutoCompactP
   const latest = useRef(read);
   useEffect(() => { latest.current = read; });
   useEffect(() => {
-    void latest.current();
+    if (!idle.current) void latest.current();
     let away = false;
     const sub = AppState.addEventListener("change", (s) => {
       if (s === "background") { away = true; wave.current++; client.leave(); }
-      if (s === "active" && away) { away = false; void latest.current(); }
+      if (s === "active" && away) { away = false; if (!idle.current) void latest.current(); }
     });
     return () => { wave.current++; client.leave(); sub.remove(); };
   }, [client]);
-  const heard = useRef(access);
-  useLayoutEffect(() => {
-    if (heard.current === access) return;
-    heard.current = access;
-    client.leave();
-    setSeen(null); setProblem(null); setBefore(undefined);
-    void latest.current();
-  }, [client, access]);
-
   const name = seen?.desktop ?? desktop, pending = client.pending(chatId);
   const where = seen ? `${seen.title}\nOn ${exactDesktop(seen)}` : `On ${desktop} (${nodeId.slice(0, 6)})`;
+  if (barred || stopped) return (
+    <Page step="shut" title="When this chat compacts" where={`On ${desktop} (${nodeId.slice(0, 6)})`} first onBack={onClose}>
+      <Note say tone={barred ? "bad" : undefined}>{barred ? problemWords(barred, desktop) : `This phone's access on ${desktop} is back. Nothing was read since, and a review from before doesn't count.`}</Note>
+      {!barred && <Buttons><Button label="Look again" onPress={() => void read()} /></Buttons>}
+    </Page>
+  );
   if (review) return (
     <Page step="review" title="Change where this chat compacts?" where={where} first={false} onBack={back}>
       <Group>

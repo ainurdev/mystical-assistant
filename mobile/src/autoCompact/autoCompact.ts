@@ -6,6 +6,8 @@ import { createAutoCompactClient, type AutoCompactClient, type Blocked } from ".
 export interface AutoCompact {
   /** The same one until that desktop is cleared. */
   at(nodeId: string): AutoCompactClient;
+  /** This phone was shut out there, or lowered: no review from before counts. A lost answer stays in doubt. */
+  leave(nodeId: string): void;
   /** One desktop's, or all with null: with every unpairing and every new pairing. */
   clear(nodeId: string | null): void;
 }
@@ -19,6 +21,7 @@ export function createAutoCompact({ link, blocked }: { link: NodeLink; blocked: 
       if (!c) clients.set(nodeId, c = createAutoCompactClient(link, nodeId, blocked));
       return c;
     },
+    leave(nodeId) { clients.get(nodeId)?.leave(); },
     clear(nodeId) { for (const [id, c] of [...clients]) if (nodeId === null || id === nodeId) { c.close(); clients.delete(id); } },
   };
 }

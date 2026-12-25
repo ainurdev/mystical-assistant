@@ -1,13 +1,27 @@
-/* The Usage tab of the open chat: nothing of it is drawn, or read, unless this phone may see that desktop now (figures.ts). */
-import type { Desktops } from "../data/desktops";
+/* The Usage tab of the open chat: nothing of it is drawn, or read, unless this phone may see that desktop now (figures.ts).
+   After it wasn't let in, or got more access, nothing is read by itself: a tap, or opening the tab anew, asks. */
+import { useState } from "react";
+import { View } from "react-native";
+import type { Level } from "../../../shared/node/index.ts";
 import { useChatSession } from "../sessions";
-import { Txt, useLook, type ChatContext } from "../sidebar";
+import { Button, Txt, useLook, type ChatContext } from "../sidebar";
 import { UsageDetail, type UsageBook } from "../usage";
-import { figuresShut } from "./figures";
+import { figuresShut, type Access } from "./figures";
 
-export function UsageTab({ at, book, desktops, names }: { at: ChatContext; book: UsageBook; desktops: Desktops; /** Project key to name, on that desktop. */ names: Record<string, string> }) {
-  const { c } = useLook(), { machine, ref, project } = at, open = useChatSession(ref.machine, ref.id);
-  const why = machine ? figuresShut(machine, desktops.contact(machine.id), open.session ? open.now : null) : "That desktop isn't paired with this phone.";
+const LEVELS: Level[] = ["run", "work", "admin"];
+
+export function UsageTab({ at, book, access, level, names }: { at: ChatContext; book: UsageBook; access: Access; level: Level | null; /** Project key to name, on that desktop. */ names: Record<string, string> }) {
+  const { c } = useLook(), { machine, ref, project } = at, open = useChatSession(ref.machine, ref.id), lock = access.locked(ref.machine);
+  const [asked, setAsked] = useState(true), [was, setWas] = useState(level);
+  if (lock && asked) setAsked(false);
+  if (level !== was) { setWas(level); if (level && was && LEVELS.indexOf(level) > LEVELS.indexOf(was)) setAsked(false); }
+  const why = machine ? figuresShut(machine.name, lock, open.session ? open.now : null) : "That desktop isn't paired with this phone.";
   if (why || !machine) return <Txt testID="usage-closed" color={c.txm} style={{ padding: 16 }} accessibilityLiveRegion="polite">{why}</Txt>;
+  if (!asked) return (
+    <View style={{ padding: 16, gap: 12, alignItems: "flex-start" }}>
+      <Txt testID="usage-again" color={c.txm} accessibilityLiveRegion="polite">{`This phone's access on ${machine.name} is back or has changed. Nothing was read since.`}</Txt>
+      <Button label={`Show usage on ${machine.name}`} onPress={() => setAsked(true)} />
+    </View>
+  );
   return <UsageDetail book={book} machine={machine} project={project?.id ?? ref.project ?? ""} chatId={ref.id} names={names} />;
 }

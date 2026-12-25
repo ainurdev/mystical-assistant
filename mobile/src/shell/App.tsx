@@ -35,7 +35,7 @@ import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../cha
 import { Button, DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
-import { followAccess } from "./figures";
+import { followAccess, whileLetIn } from "./figures";
 import { WithNamedFiles } from "./Named";
 import { UsageTab } from "./UsageTab";
 import { createUsageBook } from "../usage";
@@ -121,8 +121,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     }
   });
   /** What each desktop said of its usage, in memory. Its providers are asked only from a tap on the button that says so. */
-  const usage = createUsageBook(link);
-  followAccess(usage, desktops);
+  const usage = createUsageBook(whileLetIn(link, (id) => access.locked(id)));
+  /** Heard before the screen is drawn: what was read or reviewed there is void, also when the access is back a moment later. */
+  const access = followAccess(desktops, { lost(id) { usage.forget(id); compact.leave(id); }, level(id, now) { usage.saw(id, now); if (now !== "admin") compact.leave(id); } });
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -131,7 +132,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   /** With the link that has a chat's switched-off tools in it: only whether there are any is kept, and a chat that has some isn't copied. */
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   /** Where a chat compacts by itself. A change of its agent or login from here that isn't settled holds it. */
-  const compact = createAutoCompact({ link, blocked: controls.blocked });
+  const compact = createAutoCompact({ link: whileLetIn(link, access.barred), blocked: controls.blocked });
   const fresh = (id: string | null) => {
     placed.forget(id);
     compact.clear(id);
@@ -254,7 +255,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 // The chat may be open below, and it isn't read again by itself: Files and Git would go on in its old folder.
                 onChanged={() => { sessions.retry(copying.nodeId); steps.onChanged(); }}
                 onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />}
-              {compacts && paired(compacts.nodeId) && <AutoCompactPage compact={compact} {...compacts} desktop={nameAt(compacts.nodeId)} access={`${lets(compacts.nodeId)}/${desktops.level(compacts.nodeId)}`} onClose={() => setCompacts(null)} />}
+              {compacts && paired(compacts.nodeId) && <AutoCompactPage compact={compact} {...compacts} desktop={nameAt(compacts.nodeId)} barred={access.barred(compacts.nodeId)} onClose={() => setCompacts(null)} />}
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
@@ -289,7 +290,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
                 : tab === "usage"
-                ? <UsageTab at={at} book={usage} desktops={desktops} names={Object.fromEntries(data.projects.filter((p) => p.machine === at.ref.machine).map((p) => [p.id, p.name]))} />
+                ? <UsageTab at={at} book={usage} access={access} level={desktops.level(at.ref.machine)} names={Object.fromEntries(data.projects.filter((p) => p.machine === at.ref.machine).map((p) => [p.id, p.name]))} />
                 : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} /></Group>}
                     of={<SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name}>
                         <Button label="When does this chat compact?" onPress={() => setCompacts({ nodeId: at.ref.machine, chatId: at.ref.id })} />

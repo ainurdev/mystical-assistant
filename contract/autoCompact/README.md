@@ -76,8 +76,9 @@ page then shows what the desktop has.
 every unpairing and new pairing. `mobile/src/shell/usage.check.ts` runs it there, together with Usage.
 
 - The entry is a button in the Session tab, in `SessionDetail`'s `children`: "When does this chat compact?". A teammate's chat has none.
-- `access` is what the app last heard of this phone's access there. When it changes (a lower level, a removed phone, another machine at the
-  address) the page drops what it shows and any open review, and asks again, so it says why itself.
+- `barred` is what the app last heard: a lower level, a removed phone, another machine at the address. The page then drops what it shows and any
+  open review, says why, and asks the desktop nothing. Silence after it doesn't end it. When access is back it waits for a tap on "Look again".
+  The registry voids reviews at the same moment (`leave`), drawn or not. A lost answer stays in doubt over it; only unpairing forgets that.
 - Usage reads the point anew each time its tab opens, so a change shows there on the next look.
 - iOS shows one modal at a time: close this page before opening another.
 - No new dependency, no text field, no storage. The message box, attachments, queue and cards aren't touched.

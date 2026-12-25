@@ -32,7 +32,9 @@ show anything, `usage.check.ts` runs it over the app's own link.
 
 - **One book for the app.** `fresh` forgets with every unpairing and new pairing, before anything else is read.
 - **`followAccess`** hands the book what the lists learn: a lower level at once, and a refusal, a removed phone or another
-  machine at the address as a reason to forget. The tab then says why instead of its figures (`Machine.trouble`).
+  machine at the address as a reason to forget. The tab then says why instead of its figures. It stays so over a silence after it,
+  until the lists were let in again; silence alone shuts nothing. `whileLetIn` keeps every request in until then, and drops late answers.
+- **Nothing is read by itself when access is back** or was raised: a tap asks, or opening the tab anew.
 - A teammate's chat, and one nobody can place, has no usage beside it, also not the desktop's.
 - **Never `node.link`.** That one is bare, and `quiet.check.ts` fails when anything but `quietLink` gets it. The guard lets every route of this tab through; it never needed `accounts` or `state`.
 - **`machine` is the whole record** from the sidebar's data, not an id and a name. Its `state` marks shared figures as last known while the desktop isn't online, and closes a review when it says "removed".

@@ -11,7 +11,6 @@ import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
 import { addUsage } from "../../../contract/usage/mock.ts";
 import { WHY, type CompactResult, type Point } from "../../../shared/autoCompact/index.ts";
-import type { Contact } from "../../../shared/deviceRuns/index.ts";
 import { createMystical, withholdReceived, type NodeLink } from "../../../shared/node/index.ts";
 import { createProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
@@ -21,7 +20,7 @@ import { createPhoneControls } from "../controls/phone.ts";
 import { queueTargetFrom } from "../controls/queue.ts";
 import { createDesktops } from "../data/desktops.ts";
 import { quietLink, ruleless } from "../data/quiet.ts";
-import { figuresShut, followAccess } from "./figures.ts";
+import { figuresShut, followAccess, whileLetIn } from "./figures.ts";
 
 const YES = { confirmed: true } as const, isPoint = (r: { path: string }) => r.path.endsWith("/autocompact");
 const val = <T,>(r: CompactResult<T>): T => { assert.ok(r.ok, r.ok ? "" : JSON.stringify(r.problem)); return r.value; };
@@ -39,20 +38,23 @@ async function setup() {
   const projects = addProjects(world, demoProjects()), profiles = addProfiles(world), usage = addUsage(world, { now: clock.now }), points = addAutoCompact(world);
   sameFigures(world, usage, points);
   const had = new Map<string, string>(), storage = { getItem: async (k: string) => had.get(k) ?? null, setItem: async (k: string, v: string) => void had.set(k, v), removeItem: async (k: string) => void had.delete(k), getAllKeys: async () => [...had.keys()] };
+  /** All that was put on the wire, answered or not. */
+  const sent: string[] = [];
   /** Holds answers back until they are let go. */
   let gate: { path: string; open: Promise<void> } | null = null;
-  const wire: NodeLink = { ...world.link, async request(r) { const got = await world.link.request(r); if (gate && r.path.includes(gate.path)) await gate.open; return got; } };
+  const wire: NodeLink = { ...world.link, async request(r) { sent.push(`${r.method} ${r.path.replace("/node/api/", "").replace(CHAT, "CHAT")}`); const got = await world.link.request(r); if (gate && r.path.includes(gate.path)) await gate.open; return got; } };
   const hold = (path: string) => { let go = () => {}; gate = { path, open: new Promise((ok) => { go = () => { gate = null; ok(); }; }) }; return go; };
   const placed = withholdReceived(quietLink(wire)), pins = pinWorktrees(placed, storage), link = ruleless(pins.link);
   const controls = createPhoneControls({ app: createMystical({ link, pairing: world.pairing }), queueTarget: queueTargetFrom(pins), lists: placed.rows, now: clock.now }), { app } = controls;
-  const desktops = createDesktops(app, storage, { link, clock: { now: clock.now, sleep: () => new Promise<void>(() => {}) } }), book = createUsageBook(link, clock.now);
-  followAccess(book, desktops);
-  const compact = createAutoCompact({ link, blocked: controls.blocked });
+  const desktops = createDesktops(app, storage, { link, clock: { now: clock.now, sleep: () => new Promise<void>(() => {}) } }), book = createUsageBook(whileLetIn(link, (id) => access.locked(id)), clock.now);
+  // As App.tsx has it.
+  const access = followAccess(desktops, { lost(id) { book.forget(id); compact.leave(id); }, level(id, now) { book.saw(id, now); if (now !== "admin") compact.leave(id); } });
+  const compact = createAutoCompact({ link: whileLetIn(link, access.barred), blocked: controls.blocked });
   await desktops.refresh();
   const asked = (what: string) => world.traffic.filter((r) => r.path.includes(what)).length, machine = (id = S) => desktops.data().machines.find((m) => m.id === id)!;
   const look = (id = S, project = "/notes") => book.refresh(id, { id: CHAT, project }, "this");
-  const shut = (id = S) => figuresShut(machine(id), desktops.contact(id), { access: "drive", received: null });
-  return { clock, world, projects, profiles, usage, points, compact, writes: () => world.traffic.filter(isPoint).map((r) => (r.body as { autocompact: unknown }).autocompact), had, hold, link, controls, desktops, book, asked, machine, look, shut };
+  const shut = (id = S) => figuresShut(machine(id).name, access.locked(id), { access: "drive", received: null });
+  return { clock, world, projects, profiles, usage, points, compact, writes: () => world.traffic.filter(isPoint).map((r) => (r.body as { autocompact: unknown }).autocompact), had, hold, link, controls, desktops, access, sent, book, asked, machine, look, shut };
 }
 
 test("the guarded link lets every figure through, and only a tap reaches the providers", async () => {
@@ -119,9 +121,9 @@ test("the same chat id on two desktops has two sets of figures", async () => {
 });
 
 test("beside a teammate's chat there is nothing, and its figures don't cross the link", async () => {
-  const k = await setup(), fine: Contact = { ...k.desktops.contact(S), problem: null };
-  for (const n of [null, { access: "unknown", received: null }, { access: "none", received: null }, { access: "received", received: "team" }, { access: "read", received: "unplaced" }] as Parameters<typeof figuresShut>[2][]) assert.ok(figuresShut(k.machine(), fine, n), JSON.stringify(n));
-  for (const access of ["drive", "read", "mirror"] as const) assert.equal(figuresShut(k.machine(), fine, { access, received: null }), null);
+  const k = await setup();
+  for (const n of [null, { access: "unknown", received: null }, { access: "none", received: null }, { access: "received", received: "team" }, { access: "read", received: "unplaced" }] as Parameters<typeof figuresShut>[2][]) assert.ok(figuresShut("Studio", null, n), JSON.stringify(n));
+  for (const access of ["drive", "read", "mirror"] as const) assert.equal(figuresShut("Studio", null, { access, received: null }), null);
   for (const id of [TEAM_CHAT, DEVICE_RUN]) { await k.book.refresh(S, { id, project: "" }, "this"); assert.equal(k.book.get(S).spent.value, null, id); }
   assert.equal(k.asked("/meter") + k.asked("/breakdown"), 0);
 });
@@ -222,4 +224,55 @@ test("removed, lowered, another machine, unpaired: an open review sends nothing,
   // A teammate's chat: said without its words, also when a page asks for it.
   const k = await setup();
   for (const id of [TEAM_CHAT, DEVICE_RUN]) { const s = await k.compact.at(S).see(id); assert.ok(!s.ok || (s.value.state === "closed" && !/INVENTED|kiln/i.test(JSON.stringify(s)))); assert.equal((await k.compact.at(S).review(id, "auto")).ok, false); }
+});
+
+test("shut out or lowered: nothing goes on the wire by itself, silence doesn't open it, and what was open stays void once it is back", async () => {
+  for (const how of ["lowered", "removed", "impostor", "offline"] as const) {
+    const k = await setup(), c = k.compact.at(S), lost = how !== "offline", desk = k.world.desktop(S), INFO = "GET /node/info", BRIEF = "GET session/brief?session=CHAT";
+    await k.look(); await k.book.readLimits(S, SURE);
+    const review = val(await c.review(CHAT, 500_000));
+    // A look and a yes on their way when the lists hear of it.
+    const second = val(await c.review(CHAT, "auto")), go = k.hold("session/brief"), late = [c.see(CHAT), c.confirm(second, YES)];
+    await breathe();
+    if (how === "lowered") desk.setLevel("work"); else if (how === "removed") desk.removeDevice(); else if (how === "impostor") k.world.impostors.add(S); else k.world.down.add("lan");
+    await k.desktops.refresh();
+    const step = async () => { k.sent.length = 0; const got = [await c.see(CHAT), await c.review(CHAT, "auto")]; if (how !== "lowered") await Promise.all([k.look(), k.book.readLimits(S, SURE)]); return { ok: got.some((x) => x.ok), sent: [...k.sent] }; };
+    assert.equal(!!k.access.barred(S), lost, how);
+    if (lost) {
+      assert.deepEqual(await step(), { ok: false, sent: [] }, how);
+      go();
+      for (const x of await Promise.all(late)) assert.equal(x.ok, false, "a late answer counts for nothing");
+      k.world.down.add("lan"); await k.desktops.refresh();
+      assert.deepEqual([!!k.access.barred(S), !!k.shut(), await step()], [true, how !== "lowered", { ok: false, sent: [] }], `${how}, then silent`);
+      k.world.down.delete("lan"); await k.desktops.refresh();
+      assert.deepEqual([!!k.access.barred(S), await step()], [true, { ok: false, sent: [] }], `${how}, answers again`);
+    } else { go(); await Promise.all(late); assert.deepEqual([k.shut(), !!k.book.get(S).week.value], [null, true], "silence alone shuts nothing"); k.world.down.delete("lan"); }
+    // Let in again.
+    k.world.impostors.delete(S);
+    if (how === "lowered") desk.setLevel("admin");
+    if (how === "removed") k.world.pairNow(S, DEMO_PAIRING.studio.grant);
+    await k.desktops.refresh(); k.sent.length = 0; await breathe();
+    assert.deepEqual([k.access.barred(S), k.sent], [null, []], `${how}: back, and nothing is asked before a person does`);
+    if (lost) { assert.equal(said(await c.confirm(review, YES)), "changed"); assert.deepEqual(k.sent, [], "a yes from before isn't even looked at"); }
+    assert.equal((await c.see(CHAT)).ok, true); assert.deepEqual(k.sent, [INFO, BRIEF], "a tap");
+    assert.deepEqual([k.writes(), k.asked("provider-usage")], [[], 1], how);
+  }
+});
+
+test("a lost write over a lockout stays in doubt, isn't sent again and is settled by a look; unpairing forgets it", async () => {
+  for (const arrived of [true, false]) for (const how of ["lowered", "impostor"]) {
+    const k = await setup(), c = k.compact.at(S), review = val(await c.review(CHAT, 500_000));
+    k.world.lose(arrived ? "reply" : "request", isPoint);
+    assert.equal(said(await c.confirm(review, YES)), "uncertain");
+    const posts = () => k.sent.filter((x) => x.startsWith("POST") && x.endsWith("/autocompact")).length;
+    if (how === "lowered") k.world.desktop(S).setLevel("work"); else k.world.impostors.add(S);
+    await k.desktops.refresh(); await c.see(CHAT);
+    k.world.down.add("lan"); await k.desktops.refresh(); k.world.down.delete("lan");
+    k.world.desktop(S).setLevel("admin"); k.world.impostors.delete(S); await k.desktops.refresh();
+    assert.deepEqual([c.pending(CHAT)?.to, c.pending(CHAT)?.looked, posts()], [500_000, false, 1]);
+    const seen = val(await c.see(CHAT));
+    assert.deepEqual([seen.state === "open" && seen.point, !!c.pending(CHAT), posts()], [arrived ? 500_000 : 150_000, !arrived, 1]);
+    k.compact.clear(S);
+    assert.deepEqual([k.compact.at(S).pending(CHAT), said(await c.see(CHAT)), posts()], [null, "not_paired", 1]);
+  }
 });
