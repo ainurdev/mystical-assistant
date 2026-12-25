@@ -1,0 +1,7 @@
+[
+{"name": "Stop, after another turn began to drive", "status": 200, "answer": {"available": true, "on": true, "app": {"online": true, "screen": true, "accessibility": true, "signed": "Pretend Signer"}, "driving": false, "busy_with": null, "actions": 0, "apps": []}, "reviewed": ["driving"], "now": ["driving", "stopped", "interrupted"], "still_allowed": 0},
+{"name": "Stop, after the drive ended by itself and a turn runs that doesn't drive", "status": 200, "answer": {"available": true, "on": true, "app": {"online": true, "screen": true, "accessibility": true, "signed": "Pretend Signer"}, "driving": false, "busy_with": null, "actions": 0, "apps": []}, "reviewed": ["driving"], "now": ["stopped"], "still_allowed": 0},
+{"name": "Stop, with nothing to stop", "status": 200, "answer": {"available": true, "on": true, "app": {"online": true, "screen": true, "accessibility": true, "signed": "Pretend Signer"}, "driving": false, "busy_with": null, "actions": 0, "apps": []}, "reviewed": null, "now": null, "still_allowed": 0},
+{"name": "The turn's own stop", "status": 200, "answer": {"status": "done"}, "reviewed": ["driving", "interrupted"], "now": ["driving", "interrupted"], "still_allowed": 1},
+{"name": "The turn's own stop, after another turn began", "status": 409, "answer": {"error": "not running"}, "reviewed": ["driving", "interrupted"], "now": ["driving"], "still_allowed": 1}
+]
