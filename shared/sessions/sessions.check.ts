@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { createDemoWorld, IDS } from "../../contract/mock/index.ts";
 import { createMystical } from "../node/index.ts";
 import { foldTurn, joinLive } from "./fold.ts";
-import { blocksOf, createSessions, type ChatSession, type KeyValue, type Snapshot } from "./index.ts";
+import { asking, blocksOf, createSessions, type ChatSession, type KeyValue, type Snapshot } from "./index.ts";
 
 const breathe = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
 function handClock() {
@@ -344,6 +344,16 @@ test("folding: a list that began anew, a cut-off turn, and plain Markdown", () =
   assert.ok(cut[2]?.k === "note" && /No answer is recorded/.test(cut[2].text));
   assert.deepEqual(blocksOf("# A\nx **b** `c`\n- one\n  more\n```\n# not\n```\n[l](javascript:x) ![i](https://a.b/c.png)").map((x) => x.t), ["h", "p", "li", "code", "p"]);
   assert.ok(!JSON.stringify(blocksOf("[l](javascript:x) ![i](https://a.b/c.png)")).includes('"link"'));
+});
+
+test("a card says all of what it asks, and when it can't", () => {
+  const card = (more: object) => asking({ request_id: "r", kind: "permission", tool_name: "Bash", summary: "npm run a…", ...more }, "Studio");
+  const whole = card({ input: { command: "npm run a && npm run b" }, cmd: { complete: true, digest: "d" } });
+  assert.deepEqual([whole.body, whole.warn], ["npm run a && npm run b", undefined]);
+  assert.match(card({ cmd: { complete: false, digest: "d" } }).warn ?? "", /isn't the whole command/);
+  const masked = card({ detail: "curl -H ***", input: { command: "curl -H token" }, cmd: { complete: true, digest: "d", masked: true } });
+  assert.ok(masked.body === "curl -H ***" && masked.warn);
+  assert.match(card({ tool_name: "Edit", summary: "a.ts", input: { file_path: "a.ts", new_string: "x" } }).body, /new_string/);
 });
 
 test("nothing here reaches the mock, React or a platform", () => {

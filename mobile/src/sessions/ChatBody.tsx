@@ -1,0 +1,178 @@
+/* One chat, below its header: the transcript, the card that waits, and the composer. It goes in
+   the shell's `slots.chat`. It pads itself for the keyboard and the bottom inset.
+
+   Every rule about what may be sent, and when, is in shared/sessions; this file only shows it. */
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Keyboard, Platform, TextInput, View, type HostInstance } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { sayProblem, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
+import { mix } from "../../../shared/themes";
+import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
+import { CardDock, Held } from "./Cards";
+import { useChatSession, useSessions } from "./context";
+import { Glyph, TAP } from "./glyph";
+import { Transcript } from "./Transcript";
+
+/** What another part of the app adds to the composer. What isn't given isn't drawn. */
+export interface ChatExtras {
+  /** Model, permissions, attachments: at the left of the composer's bar. */
+  options?: (now: Snapshot) => ReactNode;
+  /** Put the draft in the desktop's queue, to run after this turn. Null when it is there; else why
+   *  not, in words to show. When its reply was lost it says so and never sends twice by itself. */
+  queue?: (now: Snapshot) => Promise<string | null>;
+}
+export interface OpenedChat { nodeId: string; chatId: string; project: string; title: string }
+export interface ChatBodyProps {
+  nodeId: string;
+  chatId: string;
+  /** The desktop's name as this phone saved it, for before it has answered. */
+  machineName?: string;
+  /** A prompt went to a new chat instead. */
+  onOpenChat?: (chat: OpenedChat) => void;
+  extras?: ChatExtras;
+}
+
+/** How much of this view the keyboard covers. Measured, since a header stands above it and
+ *  Android may already have made the window smaller. */
+function useKeyboardOver(ref: { current: HostInstance | null }): number {
+  const [over, setOver] = useState(0);
+  useEffect(() => {
+    const ios = Platform.OS === "ios";
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", (e) => {
+      ref.current?.measureInWindow((_x, y, _w, h) => setOver(Math.max(0, Math.round(y + h - e.endCoordinates.screenY))));
+    });
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setOver(0));
+    return () => { show.remove(); hide.remove(); };
+  }, [ref]);
+  return over;
+}
+
+function Line({ now, session, desktop }: { now: Snapshot; session: ChatSession; desktop: string }) {
+  const { c } = useLook();
+  if (!now.notice) return null;
+  return (
+    <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", paddingLeft: 14, borderTopWidth: 1, borderTopColor: c.line, backgroundColor: c.panel2 }}>
+      <Txt size={13.5} lead={1.4} color={{ plain: c.txm, warn: c.warn, bad: c.err }[now.notice.tone]} style={{ flex: 1, paddingVertical: 8 }}>{now.notice.text}</Txt>
+      <IconButton icon="x" size={18} label={`Dismiss this note about ${desktop}`} onPress={session.dismissNotice} />
+    </View>
+  );
+}
+
+/** In place of the composer: why this phone can't write here. */
+function ReadOnly({ now, desktop, bottom }: { now: Snapshot; desktop: string; bottom: number }) {
+  const { c, theme } = useLook();
+  const text = now.access === "mirror" ? `Read only. This is a copy of another machine's chat. Continue it from that machine.`
+    : now.access === "read" ? `Read only. This phone may read ${desktop}'s chats, not write in them. To change that, raise its access on ${desktop}, under Settings, Nodes.`
+      : `This phone's access on ${desktop} doesn't include this chat, or the chat is gone.`;
+  return (
+    <View testID="read-only" accessible style={{ flexDirection: "row", gap: 12, marginHorizontal: 10, marginTop: 8, marginBottom: bottom + 10, padding: 14, borderWidth: 1, borderColor: c.line, borderRadius: theme.radius.l, backgroundColor: c.panel2 }}>
+      <Glyph name="lock" color={c.txm} />
+      <Txt size={14} lead={1.4} color={c.txm} style={{ flex: 1 }}>{text}</Txt>
+    </View>
+  );
+}
+
+/** What the draft's own state asks you to know before you send it. */
+function draftNote(now: Snapshot, desktop: string): string {
+  const { draft, desktop: at } = now;
+  if (draft.unsure) return `This may not have been sent. Sending again looks for it on ${desktop} first.${at?.features.has("run_key") && !draft.unsure.steer ? "" : " If it still arrives later, it could run twice."}`;
+  if (now.link !== "online" && now.link !== "opening" && draft.text.trim()) return "Your draft is only on this phone. It isn't sent until you send it.";
+  return "";
+}
+
+function Composer({ session, now, desktop, bottom, extras }: { session: ChatSession; now: Snapshot; desktop: string; bottom: number; extras?: ChatExtras }) {
+  const { c, theme, face, scale } = useLook();
+  const [focus, setFocus] = useState(false), [queueing, setQueueing] = useState(false), [refused, setRefused] = useState("");
+  const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text;
+  const online = now.link === "online", docked = now.cards.length > 0, note = refused || draftNote(now, desktop);
+  const ready = online && !!text.trim() && !now.busy && !queueing && now.turn.state !== "unclear";
+  const queue = async () => {
+    if (!extras?.queue) return;
+    setQueueing(true);
+    const why = await extras.queue(now).catch(() => `It isn't known whether ${desktop} queued it. Look at its queue before you try again.`);
+    setQueueing(false);
+    setRefused(why ?? "");
+    if (why === null) session.setDraft("");
+  };
+  const edge = docked ? mix(c.ask, 0.55, c.line2) : focus ? c.acc : c.line2;
+  const how = [now.chat?.model, now.chat?.permission_mode].filter(Boolean).join(", ");
+  return (
+    <View style={{ paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>
+      {!!note && !docked && <Txt size={13} lead={1.35} color={now.draft.unsure || refused ? c.warn : c.txm} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{note}</Txt>}
+      <View style={{ borderWidth: 1, borderColor: edge, borderTopColor: docked ? c.line : edge, borderRadius: theme.radius.l, ...(docked ? { borderTopLeftRadius: 0, borderTopRightRadius: 0 } : {}), backgroundColor: c.panel }}>
+        {!!note && docked && <Txt size={13} lead={1.35} color={now.draft.unsure || refused ? c.warn : c.txm} style={{ paddingHorizontal: 14, paddingTop: 9 }}>{note}</Txt>}
+        <TextInput testID="composer" value={text} multiline editable={now.busy !== "send" && now.busy !== "add" && !queueing}
+          onChangeText={(t) => { setRefused(""); session.setDraft(t); }} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+          placeholder={adding ? "Add to the work" : now.rows.length ? "Reply" : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel={`Message to ${desktop}`}
+          style={[{ minHeight: 46, maxHeight: 128 * Math.min(scale, 1.5), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb, textAlignVertical: "top" }, face("400")]} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 6, paddingHorizontal: 4, paddingBottom: 4 }}>
+          <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 90, paddingLeft: extras?.options ? 0 : 10 }}>
+            {extras?.options ? extras.options(now) : !!how && <Txt mono size={12} color={c.txd} lines={1}>{how}</Txt>}
+          </View>
+          {live && (
+            <Tap label={now.turn.stopping ? "Asked to stop" : `Stop the work on ${desktop}`} disabled={!online || !!now.busy || now.turn.stopping} onPress={() => void session.stop()}
+              style={{ flexDirection: "row", alignItems: "center", gap: 7, minHeight: TAP, paddingHorizontal: 13, borderWidth: 1, borderColor: mix(c.err, 0.45, c.line2), borderRadius: theme.radius.m, opacity: online ? 1 : 0.6 }}>
+              <Glyph name="square" size={15} color={c.err} /><Txt size={14} w="600" color={c.err}>{now.turn.stopping ? "Stopping…" : "Stop"}</Txt>
+            </Tap>
+          )}
+          {live && extras?.queue && <Button label={queueing ? "Queueing…" : "Queue"} disabled={!ready} onPress={() => void queue()} />}
+          <Tap label={now.busy === "send" || now.busy === "add" ? `Sending to ${desktop}` : now.draft.unsure ? `Look for it on ${desktop}, then send` : adding ? `Add to the work on ${desktop}` : `Send to ${desktop}`}
+            disabled={!ready} onPress={() => void (adding ? session.add() : session.send())} down={{ opacity: 0.8 }}
+            style={{ width: TAP, height: TAP, alignItems: "center", justifyContent: "center", borderRadius: theme.radius.m, borderWidth: ready ? 0 : 1, borderColor: c.line2, backgroundColor: ready ? c.acc : "transparent" }}>
+            <Glyph name="arrow-up" size={21} color={ready ? c["acc-on"] : c.txd} />
+          </Tap>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+export function ChatBody({ nodeId, chatId, machineName, onOpenChat, extras }: ChatBodyProps) {
+  const { c } = useLook();
+  const inset = useSafeAreaInsets(), sessions = useSessions();
+  const box = useRef<HostInstance>(null), keys = useKeyboardOver(box);
+  const at = useChatSession(nodeId, chatId);
+  const [moving, setMoving] = useState(false), [trouble, setTrouble] = useState("");
+  if (!at.session) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 28 }}>
+        <Txt color={c.txd} lead={1.45} style={{ textAlign: "center" }}>{at.failed ? "This phone couldn't read its own storage, so the chat stays closed. Close the app and open it again." : `Opening the chat on ${machineName ?? "the desktop"}…`}</Txt>
+      </View>
+    );
+  }
+  const { session, now } = at, desktop = now.desktop?.info.name ?? machineName ?? "the desktop", bottom = keys ? 0 : inset.bottom;
+  const elsewhere = async () => {
+    if (!now.chat || moving) return;
+    const text = now.draft.text;
+    setMoving(true);
+    setTrouble("");
+    const got = await sessions.start({ nodeId, project: now.chat.project, text });
+    setMoving(false);
+    if (!got.ok) { setTrouble(got.message); return; }
+    session.setDraft("");
+    session.dismissHeld();
+    onOpenChat?.({ nodeId, chatId: got.chatId, project: now.chat.project, title: text.split("\n")[0]?.slice(0, 80) ?? "" });
+  };
+  // Silence is the header's to tell. Anything else needs its own words and a way on.
+  const stuck = now.link === "offline" && now.problem && now.problem.kind !== "unreachable" && now.access !== "none";
+  return (
+    <View ref={box} testID="chat" style={{ flex: 1, paddingBottom: keys }}>
+      {stuck && now.problem && (
+        <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: c.line, backgroundColor: c.panel2 }}>
+          <Txt size={13.5} lead={1.4} color={c.txm} style={{ flex: 1, minWidth: 180 }}>{sayProblem(now.problem, desktop)}</Txt>
+          <Button label="Try again" onPress={() => void session.open()} />
+        </View>
+      )}
+      <Transcript session={session} now={now} desktop={desktop} />
+      <Line now={now} session={session} desktop={desktop} />
+      {now.access === "read" || now.access === "mirror" || now.access === "none" ? <ReadOnly now={now} desktop={desktop} bottom={bottom} /> : (
+        <>
+          {!!trouble && !!now.held && <Txt size={13.5} lead={1.4} color={c.warn} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{trouble}</Txt>}
+          <Held session={session} now={now} desktop={desktop} busy={moving} onElsewhere={() => void elsewhere()} />
+          <CardDock session={session} now={now} desktop={desktop} folded={keys > 0} />
+          <Composer session={session} now={now} desktop={desktop} bottom={bottom} extras={extras} />
+        </>
+      )}
+    </View>
+  );
+}

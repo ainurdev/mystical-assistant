@@ -1,0 +1,38 @@
+/* The right panel's Session tab: where this chat runs, and what this phone may do there. */
+import { ScrollView, View } from "react-native";
+import type { Snapshot } from "../../../shared/sessions/index.ts";
+import { Group, Label, Txt, useLook } from "../sidebar";
+import { useChatSession } from "./context";
+
+const LEVEL = { run: "Run chats it starts itself", work: "Read all chats, use files, Git and terminals", admin: "Everything, settings too" } as const;
+const ACCESS: Record<Snapshot["access"], string> = {
+  unknown: "Not known yet", drive: "Read it, write in it, answer and stop it", read: "Read it only",
+  mirror: "Read it only: a copy of another machine's chat", none: "Nothing",
+};
+const LINK: Record<Snapshot["link"], string> = { opening: "Connecting", online: "Connected", retrying: "Reconnecting", offline: "Not connected", away: "Paused" };
+
+export function SessionDetail({ nodeId, chatId, machineName }: { nodeId: string; chatId: string; machineName?: string }) {
+  const { c } = useLook();
+  const at = useChatSession(nodeId, chatId);
+  if (!at.session) return null;
+  const { now } = at, name = now.desktop?.info.name ?? machineName ?? "The desktop";
+  const rows: [string, string][] = [
+    ["Runs on", now.chat?.node ? `Another machine, through ${name}` : name], ["Connection", LINK[now.link]], ["Project", now.project?.replace(/^\//, "") || "Not known yet"],
+    ...(now.chat?.branch ? [["Branch", now.chat.branch] as [string, string]] : []),
+    ["This phone, in this chat", ACCESS[now.access]], [`This phone, on ${name}`, now.desktop ? LEVEL[now.desktop.rights.level] : "Not known yet"],
+    ...(now.madeHere ? [["Started", `On this phone. ${name} doesn't notify you about it, and doesn't carry it on after a restart.`] as [string, string]] : []),
+  ];
+  return (
+    <ScrollView contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 28 }}>
+      <Label>This session</Label>
+      <Group>
+        {rows.map(([k, v], i) => (
+          <View key={k} accessible style={{ gap: 2, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}>
+            <Txt size={13} color={c.txd}>{k}</Txt><Txt color={c.txh}>{v}</Txt>
+          </View>
+        ))}
+      </Group>
+      <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10 }}>{`The agent works on ${name} with that computer's rights, not on this phone.`}</Txt>
+    </ScrollView>
+  );
+}

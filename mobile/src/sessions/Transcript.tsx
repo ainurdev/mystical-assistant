@@ -1,0 +1,68 @@
+/* The transcript, from its end. The list is drawn upside down, so a chat of thousands of events
+   opens on its newest line without measuring what came before, and older pages join at the far
+   end without moving what you read. */
+import { useCallback, useMemo, useRef, useState } from "react";
+import { FlatList, View, type FlatListInstance } from "react-native";
+import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
+import { Button, LaneDot, Tap, Txt, useLook } from "../sidebar";
+import { Glyph, TAP } from "./glyph";
+import { RowView } from "./rows";
+
+/** What goes on right now, in a line. Null between turns. */
+export function liveLine(s: Snapshot, desktop: string): { text: string; lane: "work" | "ask" | "watch" | "lost" } | null {
+  const { turn } = s;
+  if (turn.state === "unclear") return { lane: "lost", text: `Asking ${desktop} what became of this turn…` };
+  if (turn.state !== "live") return null;
+  if (s.link === "offline" || s.link === "retrying") return { lane: "lost", text: "Working when last seen. What happened since isn't known." };
+  if (turn.stopping) return { lane: "work", text: "Asked to stop. It hasn't stopped yet." };
+  if (s.cards.length) return { lane: "ask", text: "Waiting for your answer" };
+  if (turn.lingering) return { lane: "watch", text: "Answered. Background work still runs." };
+  return { lane: "work", text: turn.boot ? `${turn.boot[0]?.toUpperCase()}${turn.boot.slice(1)}…` : "Working…" };
+}
+
+export function Transcript({ session, now, desktop }: { session: ChatSession; now: Snapshot; desktop: string }) {
+  const { c, theme } = useLook();
+  const list = useRef<FlatListInstance>(null);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [far, setFar] = useState(false);
+  const data = useMemo(() => [...now.rows].reverse(), [now.rows]);
+  const flip = useCallback((key: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(key)) n.add(key); return n; }), []);
+  const live = liveLine(now, desktop);
+  const top = now.older !== "none" ? null
+    : now.history === "last_turn" ? `This phone's access on ${desktop} doesn't include the history of a chat. Only what it saw itself is here.`
+      : now.madeHere ? `Started on this phone. ${desktop} doesn't notify you about it, and doesn't carry it on after a restart.` : null;
+  return (
+    <View style={{ flex: 1 }}>
+      <FlatList ref={list} testID="transcript" inverted data={data} extraData={open} keyExtractor={(r) => r.key}
+        renderItem={({ item }) => <RowView row={item} open={open.has(item.key)} onOpen={flip} />}
+        initialNumToRender={12} maxToRenderPerBatch={12} windowSize={9} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
+        maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
+        onEndReachedThreshold={1.5} onEndReached={() => void session.loadOlder()}
+        scrollEventThrottle={100} onScroll={(e) => { const is = e.nativeEvent.contentOffset.y > 600; if (is !== far) setFar(is); }}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 16, paddingBottom: 8 }}
+        ListHeaderComponent={live && (
+          <View accessible accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 14 }}>
+            <LaneDot lane={live.lane} /><Txt size={14} color={c.txm} style={{ flex: 1 }}>{live.text}</Txt>
+          </View>
+        ) || undefined}
+        ListFooterComponent={
+          now.older === "loading" ? <Txt size={13} color={c.txd} style={{ textAlign: "center", paddingVertical: 14 }}>Reading earlier messages…</Txt>
+            : now.older === "more" ? <View style={{ alignItems: "center", paddingVertical: 8 }}><Button label="Earlier messages" onPress={() => void session.loadOlder()} /></View>
+              : top ? <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 12 }}>{top}</Txt> : undefined
+        } />
+      {!data.length && (
+        <View pointerEvents="none" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", padding: 28 }}>
+          <Txt color={c.txd} lead={1.45} style={{ textAlign: "center" }}>
+            {now.link === "opening" ? `Reading this chat from ${desktop}…` : now.link === "online" ? "Nothing said here yet." : `This phone has no copy of this chat, and ${desktop} isn't connected.`}
+          </Txt>
+        </View>
+      )}
+      {far && (
+        <Tap label="Go to the newest message" onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })}
+          style={{ position: "absolute", right: 12, bottom: 10, width: TAP, height: TAP, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.l, backgroundColor: c.panel }}>
+          <Glyph name="arrow-down" color={c.txb} />
+        </Tap>
+      )}
+    </View>
+  );
+}

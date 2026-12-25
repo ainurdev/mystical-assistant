@@ -20,6 +20,7 @@ export * from "./session.ts";
 export type { Draft, KeyValue, OwnChat, Unsure } from "./shelf.ts";
 export type { NoteTone, Row, Step } from "./fold.ts";
 export { blocksOf, spansOf, type Block, type Span } from "./markdown.ts";
+export { asking, type Asking } from "./card.ts";
 export { sayProblem } from "./words.ts";
 
 export interface ListedChat {
