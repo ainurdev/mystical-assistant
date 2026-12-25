@@ -436,8 +436,9 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
     // Also for a page that failed: its stand-in is no Modal and can't hold links back itself. Every page in `over` belongs in these two.
     // The palette asks the same at a press: nothing it opens may come up under one of them.
     const paged = archived || checking || stands(managing) || stands(copying) || stands(git) || stands(compacts) || [limit, queueOf].some((p) => isOpen(p) && stands(p));
-    const covered = paged || (!!notes.machine && notes.on) || panels.on || [agent, profiles, next, sharing].some((p) => p?.on && stands(p));
-    useHold(covered);
+    // Named inside the hold: contract/chatLinks/source.ts reads there that each of these pages has one.
+    let covered = false;
+    useHold(covered = paged || (!!notes.machine && notes.on) || panels.on || [agent, profiles, next, sharing].some((p) => !!p?.on && stands(p)));
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
     /** Null too while another machine answers there, or this phone was turned away: `level` alone keeps the last word. */
     const levelNow = (id: string) => (lets(id) ? desktops.level(id) : null);
