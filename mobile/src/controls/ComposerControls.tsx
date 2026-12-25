@@ -78,7 +78,7 @@ export function ComposerControls({ controls, now, session, machineName, onShowMe
   useEffect(() => { if (vague) void controls.modes.read(nodeId, chatId, last.current); }, [controls, nodeId, chatId, vague, profile, turn, chat?.model, chat?.effort]);
   // Something may have changed who runs it, or in what: what the chat itself remembers of that goes too.
   const doubt = view.ask?.why, asking = view.ask?.state, held = !!doubt || view.moving, wasHeld = useRef(held);
-  useEffect(() => { if (wasHeld.current !== held) { wasHeld.current = held; void session.recheck(); } }, [held, session]);
+  useEffect(() => { if (wasHeld.current !== held) { wasHeld.current = held; void session.recheck({ decided: !held }); } }, [held, session]);
   // The question is read by itself once: now, or when nothing can arrive any more. Only a yes ends it.
   const { until } = view, online = now.link === "online", unread = asking === "unread";
   useEffect(() => {

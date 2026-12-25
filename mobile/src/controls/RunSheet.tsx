@@ -100,7 +100,8 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
     setSaid(null);
     const got = await controls.pick(nodeId, chat, { desktop, pick: p, was: { model: is.model, mode: is.mode, effort: is.effort, profile: is.profile }, shown });
     setBusy(false);
-    void session.open();
+    if ("profile" in p && got.state === "set") void session.recheck({ decided: true });
+    else void session.open();
     if (got.state === "moved") {
       setSaid({ tone: "warn", text: "Something changed there while you were choosing. Nothing was switched. Choose again if you still want to." });
       if ("profile" in p) void client.controls.profiles().then((r) => { if (r.ok) setLists((l) => l && { ...l, profiles: r.value }); });

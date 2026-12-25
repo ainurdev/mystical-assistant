@@ -141,8 +141,9 @@ export interface ChatSession {
    * Its mode, or its profile, was changed or may have been: call it after `controls.choose` and
    * `chooseProfile`, whatever they answered, and after any send that says `refetchChat`. Forgets the
    * mode and every card, and reads both anew. It sends nothing and puts nothing back.
+   * `decided`: a person here has just said yes to who runs it, so that isn't told again.
    */
-  recheck(): Promise<void>;
+  recheck(o?: { decided?: boolean }): Promise<void>;
   /** One tap on the card shown under `key`. */
   answerPermission(key: string, choice: "allow" | "deny", scope?: AllowScope): Promise<void>;
   answerQuestion(key: string, answers: QuestionAnswer[]): Promise<void>;
@@ -188,6 +189,9 @@ export function createSession(o: SessionDeps): ChatSession {
   const past = new Map<string, readonly RunEvent[]>();
   /** The mode was asked for since this phone last read the chat, so it isn't only remembered. */
   let modeRead = false, modeFailed = false, choice: Choice | null = null;
+  /** Who ran it when a person was last told or decided it here. A chat that is watched takes a change in by
+   *  itself, and only its mode stands on the screen, so another agent or login is told at the next send. */
+  let toldWho: Who | null = null;
   /** What the chat's own row said of it when `choice` was read. */
   let rowThen = "";
   let turn: TurnView = IDLE, cards: CardView[] = [], shown = 0;
@@ -316,6 +320,7 @@ export function createSession(o: SessionDeps): ChatSession {
   function takeChoice(got: Awaited<ReturnType<typeof choiceNow>>): void {
     modeRead = true; modeFailed = !got.ok;
     choice = got.ok ? got.value : null;
+    toldWho ??= choice?.who ?? null;
     if (chat) chat = { ...chat, permission_mode: choice?.mode ?? null };
     const own = shelf.own(chatId);
     if (own) shelf.putOwn({ ...own, mode: choice?.mode ?? null });
@@ -327,14 +332,17 @@ export function createSession(o: SessionDeps): ChatSession {
     if (shown === undefined) return true;
     const was = choice, got = await choiceNow();
     if (link !== "online" || closed) { busy = null; changed(); return false; }
-    if (got.ok && keyOf(got.value) === shown) return true;
+    const unlike = (a: Who | null | undefined, b: Who | null) => !!a && !!b && JSON.stringify(a) !== JSON.stringify(b);
+    const untold = got.ok && unlike(toldWho, got.value.who);
+    if (got.ok && keyOf(got.value) === shown && !untold) return true;
     takeChoice(got);
     if (!got.ok) {
       say("warn", `Not sent, because its permission mode couldn't be read. ${sayProblem(got.problem, name())}`);
       after(got.problem);
       return false;
     }
-    const now = got.value, other = was?.who && now.who && JSON.stringify(was.who) !== JSON.stringify(now.who);
+    const now = got.value, other = untold || unlike(was?.who, now.who);
+    toldWho = now.who ?? toldWho;
     say("warn", other ? `Not sent: this chat now runs on another agent, login or profile on ${name()}. Look at it, then send again if that is what you want.`
       : was && was.mode === now.mode && was.model !== now.model ? `Not sent: this chat's model is now ${now.model ?? "the desktop's own"}. Send it again if that is what you want.`
       : `Not sent: the permission mode here is now ${sayMode(now.mode, name(), now).label}. Send it again if that is what you want.`);
@@ -365,6 +373,7 @@ export function createSession(o: SessionDeps): ChatSession {
     }
     modeRead = true; modeFailed = !!said && !said.ok;
     choice = said?.ok ? said.value : null;
+    toldWho ??= choice?.who ?? null;
     rowThen = rowOf(got.value.page);
     if (guess && !why) { // ours after all
       got = await resume(client, chatId, { ...at, readOnly: false });
@@ -718,8 +727,9 @@ export function createSession(o: SessionDeps): ChatSession {
     after(p);
   }
 
-  async function recheck(): Promise<void> {
+  async function recheck({ decided = false }: { decided?: boolean } = {}): Promise<void> {
     forgetChoice();
+    if (decided) toldWho = null;
     if (busy || link === "away" || closed) return changed(); // that write reads again when it is done
     await load(true);
   }

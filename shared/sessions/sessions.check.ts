@@ -474,7 +474,7 @@ test("Ask first picked by hand over a Bypass profile holds for one prompt after 
   const chats = await at.chats(), row = chats.ok ? chats.value.sessions.find((c) => c.id === id)! : assert.fail();
   assert.ok((await at.controls.chooseProfile(row, { id: "p_free", mode: "bypassPermissions" }, { confirmed: true })).ok);
   assert.ok((await at.controls.choose(id, { permissionMode: "default" })).ok);
-  const read = s.recheck();
+  const read = s.recheck({ decided: true });
   assert.equal(see(s).mode.id, null, "not the one from before while it is read");
   await k.clock.pass(500);
   await read;
@@ -577,6 +577,32 @@ test("another login under the same mode is another choice, for a message, a stee
   s.setDraft("Then the photos");
   let put = 0;
   await moved(() => s.queue(async () => { put++; return { state: "queued" }; }, { shown: see(s).mode.key }), () => put);
+});
+
+test("another login that the open chat took in by itself is told before anything goes, and once decided here it isn't", async () => {
+  const k = setup(), studio = k.world.desktop(IDS.studio), s = await opened(k), at = k.app.desktop(IDS.studio);
+  const login = (account: string) => ({ id: `p_${account || 1}`, name: `Login ${account || 1}`, agent: "claude", account, model: "", mode: "default", effort: "" }), one = login(""), two = login("2");
+  studio.spec.profiles = [...studio.spec.profiles ?? [], one, two];
+  const put = async (p: typeof one) => { const l = await at.chats(); assert.ok(l.ok && (await at.controls.chooseProfile(l.value.sessions.find((c) => c.id === IDS.shortChat)!, p)).ok); };
+  const send = async () => { const go = s.send({ shown: see(s).mode.key }); await k.clock.pass(500); return go; };
+  await put(one);
+  const read = s.recheck({ decided: true });
+  await k.clock.pass(500);
+  await read;
+  await put(two);                                   // at the desktop
+  await k.clock.pass(60_000);
+  assert.deepEqual([see(s).mode.id, see(s).mode.who?.account], ["default", "2"], "taken in while nobody did anything");
+  s.setDraft("Hello");
+  assert.deepEqual([await send(), k.posts("/api/run"), see(s).draft.text], [false, 0, "Hello"]);
+  assert.match(see(s).notice!.text, /another agent, login or profile/);
+  assert.deepEqual([await send(), k.posts("/api/run")], [true, 1]);
+  await k.clock.pass(9000);
+  await put(one);                                   // here, after a review
+  const again = s.recheck({ decided: true });
+  await k.clock.pass(500);
+  await again;
+  s.setDraft("And on");
+  assert.deepEqual([await send(), k.posts("/api/run")], [true, 2]);
 });
 
 test("at run a desktop doesn't tell the agent: ordinary messages go, and what it does tell is compared", async () => {
