@@ -99,7 +99,7 @@ function Panel({ reader, level, machine, project, chat, chats, onOpenChat, onTer
       {chat && (
         <View>
           <Label>Last seen in this chat</Label>
-          <Note>{asked ? `${sayAsked(asked, nowS())} It may have changed since.` : "No request for a dev server in the part of this chat that is loaded."}</Note>
+          <Note>{asked ? `${sayAsked(asked, nowS())} It may have changed since.` : "No use of Mystical's Run tool in the part of this chat that is loaded. Agents other than Claude Code aren't recognised here."}</Note>
         </View>
       )}
 
@@ -112,7 +112,7 @@ function Panel({ reader, level, machine, project, chat, chats, onOpenChat, onTer
               {online && held.problem && <Note say tone="bad">{sayPlaceProblem(held.problem, desktop)}</Note>}
               {read && <Note tone={old ? "care" : "quiet"}>{old ? `This list is old: last read at ${clock(read.at, nowS())}.` : `Folders read at ${clock(read.at, nowS())}.`}</Note>}
               {!read && loading && <Note>{`Asking ${desktop}…`}</Note>}
-              {read && !read.value.repo && <Note>{`This project has no git repository. A server runs in its own folder. ${startHow({ nodeId: machine.id, project: project.id, path: "", branch: null, main: true, usable: true }, desktop)}`}</Note>}
+              {read && !read.value.repo && <Note>{`This project has no git repository. A server runs in its own folder. ${old ? "Look again before you start one." : startHow({ nodeId: machine.id, project: project.id, path: "", branch: null, main: true, usable: true }, desktop)}`}</Note>}
               {read?.value.repo && (
                 <Group>
                   {read.value.checkouts.map((x, i) => {
@@ -129,9 +129,12 @@ function Panel({ reader, level, machine, project, chat, chats, onOpenChat, onTer
                         {on && (
                           <View style={{ gap: 10, paddingHorizontal: 12, paddingBottom: 14 }}>
                             <Txt mono size={12.5} lead={1.45} color={c.txm} selectable>{x.path}</Txt>
-                            <How title="To start one">{startHow(x, desktop)}</How>
-                            <How title="To stop it">{stopHow(x, desktop)}</How>
-                            {here.length > 0 && <Txt size={13} w="600" color={c.txb}>Chats that work here</Txt>}
+                            {/* RUN and ■ for a folder that went away since would reach another project. */}
+                            {old ? <Note tone="care">Look again before you start or stop anything here: this folder may be gone.</Note> : <>
+                              <How title="To start one">{startHow(x, desktop)}</How>
+                              <How title="To stop one">{stopHow(x, desktop)}</How>
+                            </>}
+                            {here.length > 0 && <Txt size={13} w="600" color={c.txb}>Chats kept in this folder</Txt>}
                             {here.slice(0, SHOWN).map((s) => (s.id === chat?.id ? <Note key={s.id}>{`${s.title || "Untitled"} (this chat)`}</Note>
                               : <View key={s.id} style={{ alignItems: "flex-start" }}><Button label={`Open ${s.title || "Untitled"}`} onPress={() => onOpenChat({ machine: s.machine, id: s.id })} /></View>))}
                             {here.length > SHOWN && <Note>{`${here.length - SHOWN} more in the sidebar.`}</Note>}

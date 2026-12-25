@@ -43,7 +43,7 @@ export interface ChatAt { machine: string; id: string; title: string; cwd: strin
 
 const inside = (path: string, at: string): boolean => at === path || at.startsWith(`${path}/`);
 
-/** The chats that work in each checkout, by its path. A worktree inside the main checkout keeps its own. */
+/** The chats kept in each checkout or below it, by its path. To open one, not to reach a server through it. A worktree inside the main checkout keeps its own. */
 export function chatsByPlace(places: Places, chats: readonly ChatAt[]): Map<string, ChatAt[]> {
   const out = new Map<string, ChatAt[]>();
   for (const chat of chats) {

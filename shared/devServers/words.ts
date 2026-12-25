@@ -14,7 +14,7 @@ export function sayAsked(a: Asked, now: number): string {
   const what = a.what === "stop" ? "stop the dev server" : a.what === "start" ? "start the dev server" : "start or stop a dev server";
   const call = a.call === "running" ? "That request was still open when last read." : a.call === "failed" ? "That request failed or was refused."
     : a.call === "ended" ? "The desktop's answer isn't kept in the chat." : "How that request ended isn't known.";
-  return `${when}, the agent asked Mystical to ${what}. ${call}`;
+  return `${when}, the agent asked Mystical to ${what}. ${call} Which folder it reached isn't recorded either.`;
 }
 export function sayAskedShort(a: Asked, now: number): string {
   const what = a.what === "stop" ? "stop asked" : a.what === "start" ? "start asked" : "start or stop asked";
@@ -23,23 +23,30 @@ export function sayAskedShort(a: Asked, now: number): string {
 
 export const nameOfPlace = (p: Pick<Place, "main" | "branch">): string => (p.main ? "Main checkout" : p.branch ?? "On no branch");
 
-/** The dashboard's RUN and ■ name the project, which is always the main checkout (TermDrawer.tsx). */
+/**
+ * Where to go at the desktop. The dashboard's RUN and ■ name the project, so they reach its own folder
+ * and no worktree (TermDrawer.tsx). A folder the desktop can't use is not refused there: it takes its
+ * active project instead (server.py _server_cwd), so no way through Mystical is given for one. Asking a
+ * chat's agent is never given: its tool can name another folder than the one listed here
+ * (contract/devServers/README.md). None of these says that a server runs, or that a press worked.
+ */
 export function startHow(p: Place, desktop: string): string {
-  if (p.main) return `On ${desktop}, open this project's terminal drawer. Check the command there, then press RUN.`;
+  if (!p.usable) return `Mystical on ${desktop} isn't allowed in this folder, and its RUN could start another project instead. Use a terminal of your own there, in this folder.`;
+  if (p.main) return `On ${desktop}, open this project's terminal drawer. Check the command there, press RUN, and look there whether it came up.`;
   return `RUN in ${desktop}'s terminal drawer starts the main checkout, not this worktree. On ${desktop}, start this one in a terminal in this folder.`;
 }
-/** A chat's Run tool names its own folder. One in a folder the desktop keeps closed falls back to that desktop's active project (server.py _server_cwd). */
 export function stopHow(p: Place, desktop: string): string {
-  if (p.main) return `On ${desktop}, press the stop button beside the server in this project's terminal drawer.`;
-  if (!p.usable) return `The stop button in ${desktop}'s terminal drawer doesn't reach this worktree, and a chat here could stop another project's server. End its process on ${desktop}.`;
-  return `The stop button in ${desktop}'s terminal drawer doesn't reach this worktree. Ask the agent of a chat that works here, or end its process on ${desktop}.`;
+  const own = "If it was started in a terminal, stop it in that terminal.";
+  if (!p.usable) return `Don't use Mystical's stop for this folder: it could stop another project's server. ${own} Otherwise find the process that runs in this folder on ${desktop}.`;
+  if (p.main) return `${own} Otherwise use the stop button in this project's terminal drawer on ${desktop}. It acts on the main checkout only, even if the server shown beside it is a worktree's. Look there whether it ended.`;
+  return `The stop button in ${desktop}'s terminal drawer doesn't reach this worktree. ${own} Otherwise find the process that runs in this folder on ${desktop}.`;
 }
 
 export interface Reason { key: "status" | "start" | "stop" | "open"; title: string; text: string }
 export const reasons = (desktop: string): Reason[] => [
   { key: "status", title: "See what runs now", text: `${desktop} only sends the status together with the command lines and recent output of every dev server on it, from all projects. Those can hold passwords, so this app doesn't ask for them.` },
   { key: "start", title: "Start or restart", text: `A server started by Mystical gets a copy of the environment Mystical itself runs in, and that can hold its secrets. The saved command may also have been replaced by a guess, and it can't be checked from here.` },
-  { key: "stop", title: "Stop", text: `A stop names a folder, not one server. It would end whatever runs there by then, whoever started it. ${desktop}'s answer would also carry the commands and output of the others.` },
+  { key: "stop", title: "Stop", text: `A stop names a folder, not one server. It would end whatever runs there by then, whoever started it, and for a folder ${desktop} can't use it takes another project's. ${desktop}'s answer would also carry the commands and output of the others.` },
   { key: "open", title: "Open the page or read the log", text: `The page's address works only on ${desktop}, and a log can hold passwords. Look at both on ${desktop}.` },
 ];
 

@@ -5,11 +5,12 @@
  * answer is stored as "3 lines": bridge/transcript_jsonl.py result_stat), and the server can have
  * ended, been replaced or been started from elsewhere since. So nothing here says "running".
  *
- * The step's text is the command line that was given, which can hold a password. It is compared
- * and dropped: no field of `Asked` can carry it.
+ * The step's text is the event's `summary`: the first 120 characters of the command line as it was
+ * given, unmasked, so it can hold a password. The event's `detail` has up to 16,000 of them. The text
+ * is compared and dropped, `detail` is never read, and no field of `Asked` can carry either.
  */
 
-/** The name Claude Code gives the tool (bridge/verify_mcp.py, runner.py "verify"). Another agent may name it differently, and is then not seen. */
+/** The name Claude Code gives the tool (bridge/verify_mcp.py, runner.py "verify"). Other agents get mcp__mystical__run_project or a name of their own (gateway.py), and those are not seen. */
 export const RUN_TOOL = "mcp__verify__Run";
 
 /** The parts of shared/sessions' `Row` this needs, so its rows go in as they are. */

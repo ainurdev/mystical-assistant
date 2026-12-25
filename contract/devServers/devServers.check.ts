@@ -27,6 +27,8 @@ test("D01 the desktop still gives the reasons the panel gives", () => {
   const popen = part(dev, "subprocess.Popen(", "threading.Thread");
   assert.ok(!/\benv\s*=/.test(popen), "servers get an environment of their own now");
   assert.match(part(dev, "def stop(cwd", "\ndef "), /_servers\.pop\(cwd, None\)/);
+  assert.match(part(src("bridge/gateway.py"), "def _run_project(", "\ndef "), /"cwd": s\.get\("work_cwd"\) or s\.get\("cwd"\) or ""/);
+  assert.match(src("bridge/transcript_jsonl.py"), /^_SUMMARY_KEYS = \("command",/m);
   const drawer = src("bridge/dashboard/web/src/components/hud/TermDrawer.tsx");
   assert.match(drawer, /api\.server\("start", \{ cmd, project \}\)/); assert.match(drawer, /api\.server\("stop", \{ project \}\)/);
   assert.match(src("bridge/verify_mcp.py"), /"action": "stop" if args\.get\("action"\) == "stop" else "start",\s+"cwd": os\.getcwd\(\)/);
@@ -77,8 +79,9 @@ test("D06 a chat is listed where it works, on its own desktop only", () => {
 test("D07 the way at the desktop fits the checkout, and every missing action has a reason", () => {
   const [main, tree, , outside] = samplePlaces().checkouts;
   assert.match(startHow(main!, "studio"), /press RUN/); assert.match(startHow(tree!, "studio"), /not this worktree/);
-  assert.match(stopHow(main!, "studio"), /press the stop button/); assert.match(stopHow(tree!, "studio"), /doesn't reach this worktree\. Ask the agent/);
-  assert.doesNotMatch(stopHow(outside!, "studio"), /Ask the agent/);
+  assert.match(stopHow(main!, "studio"), /acts on the main checkout only/); assert.match(stopHow(tree!, "studio"), /doesn't reach this worktree/);
+  for (const p of [outside!, { ...main!, usable: false }]) { assert.doesNotMatch(startHow(p, "studio"), /press RUN/); assert.match(stopHow(p, "studio"), /^Don't use Mystical's stop/); }
+  for (const p of samplePlaces().checkouts) assert.doesNotMatch(`${startHow(p, "studio")} ${stopHow(p, "studio")}`, /\b(agent|chat|has started|has stopped|is running)\b/i);
   assert.deepEqual(reasons("studio").map((r) => r.key), ["status", "start", "stop", "open"]);
 });
 
