@@ -290,14 +290,33 @@ test("with the stored holds unreadable, a login's change that may still arrive i
   }
 });
 
+const say = async (a: Pick<Kit, "controls">, id: string) => {
+  const d = a.controls.app.desktop(id), all = await d.chats(); assert.ok(all.ok);
+  return d.send({ chatId: C, project: all.value.sessions.find((c) => c.id === C)!.project, prompt: "And the late ones", key: `words-${id.slice(0, 8)}` });
+};
+
+test("messages go while a known login change may still arrive, there and at another desktop; a bad start of one desktop holds that one only", async () => {
+  const k = await setup(), p = await k.plan();
+  k.world.lose("request", (r) => r.path.endsWith("/accounts")); assert.equal((await k.providers.send(p, BOTH))!.phase, "unsure");
+  assert.ok(k.waits.limit(S, C)); assert.equal(k.waits.limit(L, C), null);
+  for (const id of [S, L]) { const got = await say(k, id); assert.ok(got.ok, JSON.stringify(got)); }
+  assert.deepEqual(k.posts(), ["S accounts", "S run", "L run"]);
+  const m = await setup(); m.had.set(STARTS_KEY, JSON.stringify({ [`${S}/${C}`]: 7 }));
+  const a = await m.start();
+  assert.equal((await say(a, S)).ok, false); assert.equal(a.controls.startSaid(L, C), null); assert.ok((await say(a, L)).ok);
+  assert.deepEqual(m.posts(), ["L run"]);
+});
+
 test("with the stored starts unreadable, an old chat waits and is then looked at, and one made now takes messages", async () => {
   const k = await setup(); k.had.set(STARTS_KEY, "[]");
   const a = await k.start();
-  assert.match(a.controls.blocked(S, C) ?? "", /may still arrive/);
+  const said = (x: string | null, ...of: RegExp[]) => { assert.ok(x); assert.doesNotMatch(x, /was started here and no answer came|is being started/, "it isn't known that one was"); for (const r of [/can't read its note/, ...of]) assert.match(x, r); };
+  said(a.controls.blocked(S, C), /doesn't know whether/, /may still arrive\. Wait 4 minutes, then look/); said(a.controls.startSaid(S, C), /messages wait a few minutes/, /stop a turn meanwhile/);
   const got = await a.controls.app.desktop(S).createChat({ project: "/shop" }); assert.ok(got.ok);
   assert.equal(a.controls.blocked(S, got.value.id), null);
   assert.equal(a.controls.startSeen(S, C), false);
   k.clock.step(HOLD_MS);
-  assert.ok(a.controls.blocked(S, C)); assert.equal(a.controls.startSeen(S, C), true); assert.equal(a.controls.blocked(S, C), null);
+  said(a.controls.blocked(S, C), /Look at this chat for one, then say/); said(a.controls.startSaid(S, C), /Nothing is sent again\. Look at the chat's latest messages/);
+  assert.equal((await say(a, S)).ok, false, "time alone lets nothing go"); assert.equal(a.controls.startSeen(S, C), true); assert.equal(a.controls.blocked(S, C), null);
   assert.ok(a.controls.blocked(L, C), "Laptop's chat of the same id waits for a look of its own");
 });

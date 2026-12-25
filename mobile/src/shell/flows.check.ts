@@ -194,5 +194,5 @@ test("the app makes them once, over the guarded link, and forgets them with the 
   const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
   assert.equal(app.match(/createFlows\(/g)!.length, 1);
   assert.match(app, /createFlows\(\{ link, over: \(l, id\) => createMystical\(\{ link: l, pairing: node\.pairing \}\)\.desktop\(id\), contact: desktops\.contact, pins, begin: controls\.begin, starting: controls\.starting, blocked: controls\.blocked,/);
-  assert.match(app, /key: STARTS_KEY/); assert.match(app, /holds, starts, queueTarget/); assert.match(app, /flows\.saw\(id\)/); assert.match(app, /flows\.forget\(x\)/); assert.match(app, /<StartNote /);
+  assert.match(app, /key: STARTS_KEY/); assert.match(app, /holds, starts, queueTarget/); assert.match(app, /flows\.saw\(id\)/); assert.match(app, /flows\.forget\(x\)/); assert.match(app, /<StartNote /); assert.match(readFileSync(new URL("./Flows.tsx", import.meta.url), "utf8"), /\{controls\.startSaid\(nodeId, chatId\)\}/);
 });

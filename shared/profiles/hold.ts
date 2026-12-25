@@ -23,6 +23,8 @@ export interface Holds {
   end(at: { nodeId: string; chatId?: string; outcome: Outcome; modeSeen?: boolean }): void;
   /** Null: this doesn't stand in the way. "wait": nothing to ask yet, until `until` where that is known. "look": read the chat and ask. */
   blocked(nodeId: string, chatId: string): { state: "wait"; until: number | null } | { state: "look" } | null;
+  /** What holds that chat is about that very chat. False for a hold of its whole desktop, and while what was stored isn't read. */
+  own(nodeId: string, chatId: string): boolean;
   /** Something may still arrive in a chat of that desktop, or for all of it. */
   arriving(nodeId: string): boolean;
   /** A person said yes to the agent, login and mode of a read begun at `readAt`. False: that read was too early. */
@@ -71,6 +73,7 @@ export function createHolds(o: { now?: () => number; kept?: KeptHolds; keep?: (h
       const until = Math.max(...on.map((h) => h.since));
       return until > now() ? { state: "wait", until } : { state: "look" };
     },
+    own: (nodeId, chatId) => all.has(`${nodeId}/${chatId}`),
     arriving: (nodeId) => [...all].some(([key, h]) => (key === nodeId || key.startsWith(`${nodeId}/`)) && (h.pending > 0 || Math.min(h.since, now() + MAY_ARRIVE_MS) > now())),
     agreed(nodeId, chatId, readAt) {
       const on = over(nodeId, chatId);
@@ -125,6 +128,7 @@ export function openHolds(o: { storage: { getItem(key: string): Promise<string |
     start(at) { if (!is) throw new Error("too early"); is.start(at); },
     end(at) { is?.end(at); },
     blocked: (nodeId, chatId) => (is ? is.blocked(nodeId, chatId) : { state: "wait", until: null }),
+    own: (nodeId, chatId) => !!is?.own(nodeId, chatId),
     arriving: (nodeId) => !is || is.arriving(nodeId),
     agreed: (nodeId, chatId, readAt) => !!is?.agreed(nodeId, chatId, readAt),
     made(nodeId, chatId) { is?.made(nodeId, chatId); },

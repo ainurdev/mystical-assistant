@@ -1,5 +1,5 @@
 /* The Work tab of the open chat, drawn only while that desktop lets this phone do everything (flowHub.ts), and the line above
-   the message box while a flow or review that was started from here has no known end. */
+   the message box while a flow or review that was started from here has no known end, or this phone can't tell whether one was. */
 import { useEffect, useReducer, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { FlowsDetail } from "../flows";
@@ -31,8 +31,7 @@ export function StartNote({ controls, nodeId, chatId }: { controls: PhoneControl
   return (
     <View testID="start-note" style={{ paddingHorizontal: 8, paddingTop: 4, gap: 6, alignItems: "flex-start" }}>
       <Txt size={13} lead={1.35} color={c.warn} accessibilityLiveRegion="polite">
-        {s.state === "wait" && until === null ? "A flow or review is being started here. Messages wait until its answer is here."
-          : `A flow or review was started here and no answer came. It isn't sent again. ${until === null ? "Look at the chat before you go on: a message now could do the work twice." : "It may still arrive, so messages wait a few minutes."}`}
+        {controls.startSaid(nodeId, chatId)}
       </Txt>
       {s.state === "look" && <Button label="I looked. Let messages go" onPress={() => { controls.startSeen(nodeId, chatId); }} />}
     </View>

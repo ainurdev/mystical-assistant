@@ -91,6 +91,8 @@ export interface PhoneControls {
   unsettled(nodeId: string, chatId: string): ReturnType<Holds["blocked"]>;
   /** Such a prompt that is on its way there or was never answered. `until`: up to then it can still arrive. */
   startOf(nodeId: string, chatId: string): ReturnType<Holds["blocked"]>;
+  /** The same for a person, for the line above the message box. */
+  startSaid(nodeId: string, chatId: string): string | null;
   /** The person looked at the chat and lets messages go again. False while the lost one can still arrive. */
   startSeen(nodeId: string, chatId: string): boolean;
   /** Changes with every `startOf`, but for time that goes by. */
@@ -109,6 +111,9 @@ export interface PhoneControls {
   /** Tells which chat a turn is in, so files find their way into it. */
   watching(nodeId: string, chatId: string, turnId: string | null): void;
 }
+
+const NO_NOTE = "This phone can't read its note of the flows and reviews it started, so it doesn't know whether one was started here.";
+const NOT_READ = "This phone hasn't read yet whether a flow or review was started here. Messages wait until it has. If this stays, close the app and open it again.";
 
 export function createPhoneControls(o: {
   app: Mystical;
@@ -134,12 +139,19 @@ export function createPhoneControls(o: {
   void holds.ready?.then(() => modes.sync(), () => {});
   const starts: Holds & Partial<Pick<KeptGuard, "ready" | "saved">> = o.starts ?? createHolds({ now: clock }), told = createStore(0), tell = () => { told.set(told.get() + 1); };
   void starts.ready?.then(tell, () => {});
-  /** What a start without an answer says to everything else that would go to its chat. */
+  /**
+   * What a start without an answer says to everything else that would go to its chat. `begin` holds one chat, never a desktop. So a
+   * hold that isn't the chat's own is there only because the note of starts couldn't be read (openHolds), and says no more than that.
+   */
   const startHeld = (nodeId: string, chatId: string): string | null => {
     const s = starts.blocked(nodeId, chatId);
-    return !s ? null : s.state === "look" ? "A flow or review was started here and no answer came. Look at this chat, then say above your message that messages may go."
-      : s.until === null ? "A flow or review is being started in this chat. Wait until its answer is here."
-        : `A flow or review was started here and no answer came. It may still arrive. Wait ${inMinutes(s.until - clock())}, then look at this chat.`;
+    if (!s) return null;
+    const wait = s.state === "wait" && s.until !== null ? inMinutes(s.until - clock()) : null;
+    if (!starts.own(nodeId, chatId)) return s.state === "look" ? `${NO_NOTE} Look at this chat for one, then say above your message that messages may go.`
+      : wait === null ? NOT_READ : `${NO_NOTE} If one was, it may still arrive. Wait ${wait}, then look at this chat.`;
+    return s.state === "look" ? "A flow or review was started here and no answer came. Look at this chat, then say above your message that messages may go."
+      : wait === null ? "A flow or review is being started in this chat. Wait until its answer is here."
+        : `A flow or review was started here and no answer came. It may still arrive. Wait ${wait}, then look at this chat.`;
   };
   /** Why nothing may go to this chat now, whatever holds it. */
   const stopped = (nodeId: string, chatId: string): string | null => modes.blocked(nodeId, chatId) ?? startHeld(nodeId, chatId);
@@ -329,7 +341,8 @@ export function createPhoneControls(o: {
     const { nodeId, chatId } = to, age = ageOf(nodeId);
     if (holds.blocked(nodeId, chatId ?? "")?.state === "wait") return off(`Another change there isn't over yet. ${modes.blocked(nodeId, chatId ?? "")}`);
     // A lost start would arrive under another agent, login or mode than its review said. Which chats a profile's change reaches nobody tells.
-    const lost = chatId !== undefined ? startHeld(nodeId, chatId) : starts.arriving(nodeId) ? "A flow or review was started on that desktop and may still arrive. Wait a few minutes before you change a profile there." : null;
+    const lost = chatId !== undefined ? startHeld(nodeId, chatId) : !starts.arriving(nodeId) ? null
+      : `${starts.blocked(nodeId, "")?.state === "wait" ? "This phone can't read its note of the flows and reviews it started. One may still arrive on that desktop." : "A flow or review was started on that desktop and may still arrive."} Wait a few minutes before you change a profile there.`;
     if (lost) return off(lost);
     if (chatId === undefined ? [...leaving.keys()].some((k) => k.startsWith(`${nodeId}/`)) : leaving.has(at(nodeId, chatId))) return off("A message or another change is on its way there. Wait until it has arrived.");
     holds.start(to);
@@ -385,6 +398,14 @@ export function createPhoneControls(o: {
     },
     unsettled: (nodeId, chatId) => holds.blocked(nodeId, chatId) ?? starts.blocked(nodeId, chatId),
     starts: told, startOf: (nodeId, chatId) => starts.blocked(nodeId, chatId),
+    startSaid(nodeId, chatId) {
+      const s = starts.blocked(nodeId, chatId), until = s?.state === "wait" ? s.until : null;
+      if (!s) return null;
+      if (starts.own(nodeId, chatId)) return s.state === "wait" && until === null ? "A flow or review is being started here. Messages wait until its answer is here."
+        : `A flow or review was started here and no answer came. It isn't sent again. ${until === null ? "Look at the chat before you go on: a message now could do the work twice." : "It may still arrive, so messages wait a few minutes."}`;
+      if (s.state === "look") return `${NO_NOTE} Nothing is sent again. Look at the chat's latest messages before you go on: if one was, a message now could do the work twice.`;
+      return until === null ? NOT_READ : `${NO_NOTE} If one was sent just before the app closed, it may still arrive, so messages wait a few minutes. You can read the chat and stop a turn meanwhile. Then look, and let messages go.`;
+    },
     startSeen(nodeId, chatId) { const ok = starts.agreed(nodeId, chatId, clock()); tell(); return ok; },
     async begin(nodeId, input) {
       const { chatId } = input, to = { nodeId, chatId }, age = ageOf(nodeId), no = (message: string): SendResult => ({ ok: false, problem: { kind: "invalid", message } });
