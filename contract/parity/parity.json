@@ -1,6 +1,6 @@
 {
  "about": "What each surface of Mystical can do, one line for each capability. README.md has the rules; check.py holds it to the source.",
- "read_at": {"desktop": "75978168", "pairing": "89bc66d1", "app": "b40dc28b"},
+ "read_at": {"desktop": "75978168", "pairing": "89bc66d1", "app": "ccf1db7c"},
  "systems": {
   "android": {"built": true, "shown": "emulator"},
   "iphone": {"built": false, "shown": "source", "why": "No iPhone app was ever built or run; its code was only bundled."}
