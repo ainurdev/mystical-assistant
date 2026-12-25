@@ -146,6 +146,7 @@ const theirs = (...rows: (Pick<Row, "origin"> | null | undefined)[]): string | n
     : from.some((o) => o.startsWith("team:")) ? "A teammate sent this chat, and it is read only. To go on with it, continue it on the desktop first. That makes a chat of your own." : null;
 };
 
+const CHANGING = "This chat's agent, login or mode is being changed from this phone, or waits for your yes. Settle that beside its message field first.";
 /** #87's reasons, for a move. Its own words are about archiving. */
 const HOLDS: Record<BlockWhy, string> = {
   other_machine: "This chat, or its work, belongs to another machine, device or person. Move it there.",
@@ -155,6 +156,7 @@ const HOLDS: Record<BlockWhy, string> = {
   dependent: "Another chat waits for this one, or was started from it and still works. Let that finish first.",
   automation: "An automation runs in this chat and would go on in the new project. Turn it off first.",
   phone: "This phone is still sending something to this chat, or doesn't know whether it arrived. Settle that first.",
+  held: CHANGING,
   unconfirmed: "It couldn't be checked for certain that nothing in this chat goes on by itself. Look again later, or move it on the desktop.",
 };
 
@@ -184,7 +186,6 @@ const GIT = ["off", "ask", "commit", "push"];
 /** `git-level`: the chat's own pick, and what holds without it. */
 interface GitLevel { own: string | null; without: string }
 
-const CHANGING = "This chat's agent, login or mode is being changed from this phone, or waits for your yes. Settle that beside its message field first.";
 const COPY_THERE = "To copy it, right-click it on the desktop and choose “Duplicate session”. Then set the same limits in the copy, before anything is written in it: “Tools & MCP…” in the same menu, the Git level beside the message field, and Settings, Agent Tools for the rest.";
 
 function refusal(status: number, body: unknown): CopyMoveProblem {

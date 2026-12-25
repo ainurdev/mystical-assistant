@@ -15,6 +15,7 @@ import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
+import { demoCopyMove } from "../../../contract/chatCopyMove/mock.ts";
 import { demoChatManagement } from "../../../contract/chatManagement/mock.ts";
 import { addReports } from "../../../contract/chatReports/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
@@ -58,6 +59,7 @@ const projects = addProjects(world, places), profiles = addProfiles(world), card
 addDocs(world);
 addReports(world);
 demoChatManagement(world);
+demoCopyMove(world, projects);
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
 let waitsIn: string | null = null;
 

@@ -43,7 +43,7 @@ function demo() {
   const storage: KeyValue = { getItem: async (k) => kept.get(k) ?? null, setItem: async (k, v) => { kept.set(k, v); }, removeItem: async (k) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
   const pins = pinWorktrees(world.link, storage), controls = createPhoneControls({ app: createMystical({ link: ruleless(pins.link), pairing: world.pairing }), queueTarget: queueTargetFrom(pins), now: () => clock.now() });
   const { app, trays } = controls, sessions = createSessions({ app, storage });
-  const files = (n: string, c: string) => trays.of(n, c).get(), manage = createManagement({ app, link: pins.link, sessions, storage, files });
+  const files = (n: string, c: string) => trays.of(n, c).get(), manage = createManagement({ app, link: pins.link, sessions, storage, files, blocked: controls.blocked });
   opened.push(sessions);
   const moves = createCopyMove({ app, link: pins.link, pins, manage, sessions, files, blocked: controls.blocked });
   // Opening a chat asks for its run settings with a POST that names the chat only, and changes nothing.

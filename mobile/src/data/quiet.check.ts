@@ -47,5 +47,6 @@ test("a desktop's deny rules reach no list, no chat and no profile, but the page
   assert.doesNotMatch(JSON.stringify(seen), /INVENTED-MARKER/);
   assert.match(JSON.stringify(await createProfilesClient(dirty, whole).list()), /INVENTED-MARKER/, "its review says what stays");
   const src = readFileSync(new URL("../shell/App.tsx", import.meta.url), "utf8");
-  assert.equal(src.match(/pins\.link/g)!.length, 3, "ruleless, whole, and the review's own client");
+  assert.equal(src.match(/pins\.link/g)!.length, 4, "ruleless, whole, the review's own client, and copying, which has to know that a chat has limits");
+  assert.match(src, /createCopyMove\(\{ app, link: pins\.link, pins,/);
 });
