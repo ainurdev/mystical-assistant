@@ -17,8 +17,10 @@
  * under every client of the app: what was said and done there reaches no screen, and nothing goes to it.
  */
 import { chatKind, UNKNOWN_TITLE } from "../deviceRuns/guard.ts";
-import { createCopyNames } from "./copies.ts";
+import { jobChat } from "../rivendellJobs/wire.ts";
+import { createCopyNames, mayBePrompt } from "./copies.ts";
 import type { LinkRequest, LinkResponse, NodeLink } from "./link.ts";
+import type { Chat } from "./wire.ts";
 
 export type Received = "team" | "device_run" | "unplaced";
 type Row = { origin?: string | null; mirror?: { origin?: string | null } | null };
@@ -112,6 +114,17 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
     // One of their own keeps its title beside it: a new name is weighed against that (chatManagement).
     return name === null ? row : { ...row, ...(kind === "team" ? { title: name } : { name_here: name }) };
   };
+  /**
+   * What a search hit in an ordinary chat goes by. It brings the stored title, a job's prompt too, and its chat may be in
+   * no list. So by what its row said, as the lists name it; by its title where that is known to be none or can't be one.
+   */
+  const hitTitle = async (nodeId: string, hit: Body, age: number): Promise<unknown> => {
+    const row = chats.get(at(nodeId, hit.session_id))?.row, job = jobChat({ ...row, project: String(hit.project ?? "") } as unknown as Chat);
+    const name = job?.title ?? await copies.name(nodeId, { id: hit.session_id, title: hit.title }, false);
+    // Access that ended meanwhile took what was known of its jobs along.
+    if (age === ageOf(nodeId) && (name || (row && "job" in row) || !mayBePrompt(hit.title))) return name ?? hit.title;
+    return `Chat, name not shown (id …${String(hit.session_id).slice(-6)})`;
+  };
   const learn = (nodeId: string, row: unknown, age: number) => {
     if (!isObject(row) || typeof row.id !== "string" || !("origin" in row)) return;
     const k = at(nodeId, row.id), kind = kindOf(row as Row), had = chats.get(k)?.kind, theirs = had === "team" || had === "device_run";
@@ -200,7 +213,8 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
       if (sub === "chats-search" && Array.isArray(body.hits)) {
         const hits = list(body.hits), sure = await Promise.all(hits.map((h) => settle(nodeId, String(h.session_id)).then(() => chats.has(at(nodeId, h.session_id)), () => false)));
         // Of a chat that can't be placed only that something was found, for a line that says so.
-        return { ...got, body: { ...body, hits: hits.filter((h, i) => sure[i] && (!theirs(h) || kindAt(nodeId, h.session_id) === "unplaced")).map((h) => (theirs(h) ? { session_id: h.session_id, title: UNKNOWN_TITLE, project: "", at: h.at, snippet: "" } : h)) } };
+        const shown = hits.filter((h, i) => sure[i] && (!theirs(h) || kindAt(nodeId, h.session_id) === "unplaced"));
+        return { ...got, body: { ...body, hits: await Promise.all(shown.map(async (h) => (theirs(h) ? { session_id: h.session_id, title: UNKNOWN_TITLE, project: "", at: h.at, snippet: "" } : { ...h, title: await hitTitle(nodeId, h, age) }))) } };
       }
       return { ...got, body };
     },
