@@ -26,10 +26,11 @@ import { createFileReferences } from "../fileReferences";
 import { EventRowView, type EventRowViewProps } from "../eventRows";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import type { Parts } from "../parts";
-import { AgentPage, ProfilesPage } from "../profiles";
+import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { createGitLevels, GitLevelPage, type GitTarget } from "../gitLevels";
 import { MarkdownText } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
+import { ReleaseNotesPage, useReleaseNotes } from "../releaseNotes";
 import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
 import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
@@ -170,7 +171,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     const fonts = useFonts(theme), nav = useSidebarNav(last, (now) => { last = now; });
     const data = useSyncExternalStore(desktops.subscribe, desktops.data);
     useSyncExternalStore(places.subscribe, () => picks);
-    const found = useTranscripts(controls, data);
+    const found = useTranscripts(controls, data), notes = useReleaseNotes(data.machines);
     // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
     const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
@@ -255,6 +256,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />}
               {git && paired(git.nodeId) && <GitLevelPage key={git.nodeId} levels={gitLevels} {...git} desktop={nameAt(git.nodeId)} onClose={() => setGit(null)}
                 onDesktopLevel={(id) => { setGit(null); setGitThere(id); nav.openSheet({ k: "settings" }); }} />}
+              {notes.machine && <ReleaseNotesPage link={link} machine={notes.machine} level={desktops.level(notes.machine.id)} open={notes.on} onClose={notes.close} />}
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
@@ -306,7 +308,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 links={{ connection, profiles: (id) => setProfiles({ nodeId: id, on: true }) }}
                 desktops={<>
                   <PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />
-                  {data.machines.some((m) => m.state === "online") && <><Label>Chats</Label><Group><Go first icon="history" label="Archived chats" onPress={() => setArchived(true)} /></Group></>}
+                  {data.machines.some((m) => m.state === "online") && <><Label>Chats</Label><Group><Go first icon="history" label="Archived chats" onPress={() => setArchived(true)} /></Group>
+                    <Label>Release notes</Label>
+                    <Group>{data.machines.filter((m) => m.state === "online").map((m, i) => <LinkRow key={m.id} first={!i} label={`What changed on ${m.name}`} onPress={() => notes.open(m.id)} />)}</Group></>}
                 </>} />,
             }} />
         </ButlersProvider></SessionsProvider>

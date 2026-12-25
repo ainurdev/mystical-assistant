@@ -29,6 +29,7 @@ import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contrac
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+import { addReleaseNotes } from "../../../contract/releaseNotes/mock.ts";
 import { addSettings } from "../../../contract/settings/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
@@ -74,6 +75,7 @@ demoCopyMove(world, projects);
 addDeviceRuns(world);
 for (const [id, d] of world.desktops) git[id] ??= Object.fromEntries(d.spec.projects.map((p) => [p, gitRepoOf(p)]));
 const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true })), named = new MockNamedFiles(world.desktop(IDS.studio));
+addReleaseNotes(world);
 /** Last: a Butler made by another part is one here too, and Git's own mock answers every read of a level by itself. */
 demoGitLevels(world, addSettings(world));
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
@@ -142,6 +144,7 @@ function Tools() {
           onPress={act(() => { if (level) studio.removeDevice(); else world.pairNow(IDS.studio, DEMO_PAIRING.studio.grant); })} />
         <PickRow kind="switch" label="Laptop lets this phone do everything" on={world.desktop(IDS.laptop).device?.level === "admin"} onPress={act(() => world.desktop(IDS.laptop).setLevel(world.desktop(IDS.laptop).device?.level === "admin" ? "work" : "admin"))} />
         <PickRow kind="switch" label="Attic server can't say a chat's mode" on={attic.lacks.has("session")} onPress={flip(attic.lacks, "session")} />
+        <PickRow kind="switch" label="Studio is too old for release notes" on={studio.lacks.has("changelog")} onPress={flip(studio.lacks, "changelog")} />
         {lose("Lose the reply to the next new chat", /api\/sessions$/)}
         {lose("Lose the reply to the next message", /api\/run$/)}
         {lose("Lose the reply to the next answer", /\/respond$/)}
