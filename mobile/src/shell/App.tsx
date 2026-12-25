@@ -36,8 +36,10 @@ import { NoticesBell, NoticesSheet } from "../notices";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import { Body } from "../pairing/bits";
 import type { Parts } from "../parts";
+import { AutoCompactPage, createAutoCompact } from "../autoCompact";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { createGitLevels, GitLevelPage, type GitTarget } from "../gitLevels";
+import { createLimits, LimitPage } from "../limitRecovery";
 import { MarkdownText } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
 import { ReleaseNotesPage, useReleaseNotes } from "../releaseNotes";
@@ -49,8 +51,12 @@ import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, Sen
 import { createAutos } from "./autos";
 import { AutomationsTab } from "./Autos";
 import { confirmStart } from "./confirm";
+import { followAccess, whileLetIn } from "./figures";
+import { QueueOf, WithLimit } from "./Limits";
 import { WithNamedFiles } from "./Named";
 import { ComputerTab, DevServerLine, DevServersTab, MachineLoad, TerminalsTab } from "./Panels";
+import { UsageTab } from "./UsageTab";
+import { createUsageBook } from "../usage";
 import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -64,7 +70,7 @@ import { watchStanding } from "./standing";
 const EVERY_MS = 10_000;
 const DOCS_TAB = "docs";
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => ["session", "files", "terminals", "git", "project", DOCS_TAB, "devServers", "computer", "automations"].includes(t.key));
+const TABS = DETAIL_TABS.filter((t) => ["session", "files", "terminals", "git", "project", DOCS_TAB, "devServers", "computer", "automations", "usage"].includes(t.key));
 
 /** A report's text, by the docs' own reader. Nothing in it can be pressed. */
 const drawText: RenderText = (text) => <MarkdownText text={text} />;
@@ -127,15 +133,14 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     if (!w) works.set(id, w = { files: createFilesClient(link, id), git: createGitClient(link, id, { memory: gitMemory, ...(unreleased ? { proposed: unreleased.git } : {}) }) });
     return w;
   };
+  /** Heard before the screen is drawn: what was read or reviewed there is void, also when the access is back a moment later. Before everything that asks it: they hear the lists after it did. */
+  const access = followAccess(desktops, { lost(id) { usage.forget(id); compact.leave(id); limits.shut(id); }, level(id, now) { usage.saw(id, now); if (now !== "admin") compact.leave(id); limits.saw(id, now); } });
   /** What runs by itself there. Its writes go over the guarded link like any other, and what holds a chat's prompts holds a run or a wait that would go on in it. */
-  const autos = createAutos({ link, contact: desktops.contact, onLost: () => void desktops.refresh(), mayQueue: pins.mayQueue, mayRun: pins.mayRun, blocked: controls.blocked, starting: controls.starting });
+  const autos = createAutos({ link, contact: desktops.contact, onLost: () => void desktops.refresh(), mayQueue: pins.mayQueue, mayRun: pins.mayRun, blocked: controls.blocked, starting: controls.starting, locked: access.locked });
   /** Each desktop's bell, as it was last read. In memory, and the only thing here that reads or marks notices. */
   const notices = createNoticesBook(link);
-  /** Why this phone may not see that desktop's bell, by what anything here last heard of it. A machine's `trouble` comes from the same answer. */
-  const barred = (id: string): NoticeProblem | null => {
-    const { problem } = desktops.contact(id), level = desktops.level(id);
-    return problem && endsAccess(problem) ? problem : level && level !== "admin" ? { kind: "access", message: "" } : null;
-  };
+  /** Why this phone may not see that desktop's bell, by what anything here last heard of it. Silence after a refusal doesn't lift it. */
+  const barred: (id: string) => NoticeProblem | null = access.barred;
   /** Words that are nowhere but in this phone's memory. */
   const wordsLost = (id: string): string | null => [
     desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) && "Changes to files that you haven't saved there are lost.",
@@ -167,6 +172,8 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   /** The Git levels of chats and projects. It only reads. */
   const gitLevels = createGitLevels({ link, deviceId: async () => (await app.device()).deviceId });
   watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); });
+  /** What each desktop said of its usage, in memory. Its providers are asked only from a tap on the button that says so. */
+  const usage = createUsageBook(whileLetIn(link, (id) => access.locked(id)));
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -174,19 +181,25 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   const manage = createManagement({ app, link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   /** With the link that has a chat's switched-off tools in it: only whether there are any is kept, and a chat that has some isn't copied. */
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
+  /** Where a chat compacts by itself. A change of its agent or login from here that isn't settled holds it. */
+  const compact = createAutoCompact({ link: whileLetIn(link, access.barred), blocked: controls.blocked });
+  /** What a chat does at a usage limit. Its own word of an answer that is on its way outlives the app, so it gets the real storage, and the app's one set of holds. */
+  const limits = createLimits({ link, locked: access.locked, barred: access.barred, folder: pins.mayRun, held: holds.blocked, store: storage });
   const fresh = (id: string | null) => {
     if (id === null) notices.forgetAll(); else notices.forget(id);
     placed.forget(id);
     checks.clear(id);
     computers.forget(id);
     loads.forget(id);
+    compact.clear(id);
+    if (id === null) usage.forgetAll(); else usage.forget(id);
     copyMove.clear(id);
     reports.forget(id);
     refs.forget(id);
     if (id === null) settings.forgetAll(); else settings.forget(id);
     gitLevels.clear(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); limits.forget(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -230,6 +243,15 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     const settingsAt = (id: string, spot: SettingsStart["spot"]) => { setThere({ id, spot }); nav.closeSheets(); nav.openSheet({ k: "settings" }); };
     // Unpaired, its page goes for good: paired again, nothing opens by itself.
     useEffect(() => { if (git && !data.machines.some((m) => m.id === git.nodeId)) setGit(null); }, [git, data.machines]);
+    const [compacts, setCompacts] = useState<{ nodeId: string; chatId: string } | null>(null);
+    // A desktop that is paired again doesn't open the page of before.
+    useEffect(() => { if (compacts && !data.loading && !data.machines.some((m) => m.id === compacts.nodeId)) setCompacts(null); }, [compacts, data]);
+    /** The page about the open chat's usage limit, and its queue from there. Both go with that chat. */
+    const [limit, setLimit] = useState<{ nodeId: string; chatId: string } | null>(null), [queueOf, setQueueOf] = useState<{ nodeId: string; chatId: string } | null>(null), [limitSeq, setLimitSeq] = useState(0);
+    const openChat = nav.state.chat, isOpen = (x: { nodeId: string; chatId: string } | null) => !!x && openChat?.machine === x.nodeId && openChat.id === x.chatId;
+    useEffect(() => { if (limit && !isOpen(limit)) setLimit(null); if (queueOf && !isOpen(queueOf)) setQueueOf(null); }); // eslint-disable-line react-hooks/exhaustive-deps
+    const openLimit = useCallback((nodeId: string, chatId: string) => { limits.chat(nodeId, chatId).look(); setLimit({ nodeId, chatId }); }, []);
+    const closeQueue = useCallback(() => setQueueOf(null), []);
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const [checking, setChecking] = useState(false), net = phoneNet(useNetworkState());
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
@@ -299,7 +321,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
       setLook(l);
     };
     /** Codes, keys, access, reviews and rules are read without anything over them. */
-    const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on || checking || top === "notifications";
+    const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on || checking || !!compacts || !!limit || top === "notifications";
     return (
       <SafeAreaProvider>
         <SessionsProvider sessions={sessions}><ButlersProvider butlers={butlers}>
@@ -309,7 +331,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
             placeOf={(m, p) => { const c = places.get(m, p); return c && { name: nameOf(c), main: c.main }; }}
             over={<>
               <EffectsLayer />
-              {agent && paired(agent.nodeId) && <AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => setAgent({ ...agent, on: false })}
+              {agent && paired(agent.nodeId) && <AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => { setAgent({ ...agent, on: false }); setLimitSeq((n) => n + 1); }}
                 onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />}
               {profiles && paired(profiles.nodeId) && <ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />}
               {managing && paired(managing.nodeId) && <ChatSteps key={`${managing.nodeId}/${managing.chatId}`} open manage={manage} {...managing} desktop={nameAt(managing.nodeId)} onClose={() => setManaging(null)} onCopyMove={() => { setCopying(managing); setManaging(null); }} {...steps} />}
@@ -323,6 +345,10 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
               {git && paired(git.nodeId) && <GitLevelPage key={git.nodeId} levels={gitLevels} {...git} desktop={nameAt(git.nodeId)} onClose={() => setGit(null)}
                 onDesktopLevel={(id) => { setGit(null); settingsAt(id, "git"); }} />}
               {notes.machine && <ReleaseNotesPage link={link} machine={notes.machine} level={desktops.level(notes.machine.id)} open={notes.on} onClose={notes.close} />}
+              {compacts && paired(compacts.nodeId) && <AutoCompactPage compact={compact} {...compacts} desktop={nameAt(compacts.nodeId)} barred={access.barred(compacts.nodeId)} onClose={() => setCompacts(null)} />}
+              {limit && isOpen(limit) && paired(limit.nodeId) && <LimitPage limits={limits} {...limit} desktop={nameAt(limit.nodeId)} barred={access.locked(limit.nodeId)} onClose={() => setLimit(null)}
+                links={{ onReviewLogin: (c) => setAgent({ ...c, start: null, on: true }), onQueue: setQueueOf, onUsage: () => nav.openDetail("usage") }} />}
+              {queueOf && isOpen(queueOf) && paired(queueOf.nodeId) && <QueueOf controls={controls} {...queueOf} desktop={nameAt(queueOf.nodeId)} onClose={closeQueue} />}
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
@@ -335,8 +361,11 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                     onOpen={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "answer" }); nav.openDetail("files"); }}
                     onTakenBack={() => setAsked((a) => (a?.from === "answer" && a.chat === `${at.ref.machine}/${at.ref.id}` ? null : a))}>
                   <WithReports reports={reports} at={at} desktop={nameAt(at.ref.machine)} renderText={drawText}>
+                  <WithLimit limits={limits} desktops={desktops} access={access} at={at} desktop={nameAt(at.ref.machine)} paging={limit?.nodeId === at.ref.machine && limit.chatId === at.ref.id} seq={limitSeq}
+                    onOpen={() => openLimit(at.ref.machine, at.ref.id)} extras={extras}>{(extras) => (
                   <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.chats }}
                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
+                  )}</WithLimit>
                   </WithReports>
                   </WithNamedFiles>
                   <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
@@ -364,8 +393,12 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
+                : tab === "usage"
+                ? <UsageTab at={at} book={usage} access={access} level={desktops.level(at.ref.machine)} names={Object.fromEntries(data.projects.filter((p) => p.machine === at.ref.machine).map((p) => [p.id, p.name]))} onLimit={() => openLimit(at.ref.machine, at.ref.id)} />
                 : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} />
                       <Go icon="git-branch" label="May agents commit and push?" sub="Git access of this chat, its project and this desktop" onPress={() => setGit({ nodeId: at.ref.machine, target: { scope: "chat", chatId: at.ref.id } })} />
+                      <Go icon="gauge" label="When does this chat compact?" sub="The point where it sums itself up to make room" onPress={() => setCompacts({ nodeId: at.ref.machine, chatId: at.ref.id })} />
+                      <Go icon="history" label="What happens at a usage limit?" sub="What its desktop does by itself, and what you can answer" onPress={() => openLimit(at.ref.machine, at.ref.id)} />
                       <DevServerLine at={at} onPress={() => nav.openDetail("devServers")} /></Group>}
                     of={<SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />} />),
               runOptions: (m, p) => {

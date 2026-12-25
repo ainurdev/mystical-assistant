@@ -24,7 +24,7 @@ export function liveLine(s: Snapshot, desktop: string): { text: string; lane: "w
   return { lane: "work", text: turn.boot ? `${turn.boot[0]?.toUpperCase()}${turn.boot.slice(1)}…` : "Working…" };
 }
 
-export function Transcript({ session, now, desktop, events, activity }: { session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat" | "detail">; activity: Activity }) {
+export function Transcript({ session, now, desktop, events, activity, limitRow = false }: { session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat" | "detail">; activity: Activity; limitRow?: boolean }) {
   const { c, theme } = useLook();
   const list = useRef<FlatListInstance>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -32,7 +32,7 @@ export function Transcript({ session, now, desktop, events, activity }: { sessio
   const data = useMemo(() => [...shownRows(now.rows, activity.gate)].reverse(), [now.rows, activity.gate]);
   const { link, access, cards, chat } = now;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- of the chat and its cards only what the words depend on
-  const context = useMemo(() => endingContext({ link, access, cards, chat }, desktop), [link, access, cards.length > 0, chat?.origin, chat?.node, desktop]);
+  const context = useMemo(() => endingContext({ link, access, cards, chat }, desktop, limitRow), [link, access, cards.length > 0, chat?.origin, chat?.node, desktop, limitRow]);
   const extra = useMemo(() => ({ open, context }), [open, context]);
   const flip = useCallback((key: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(key)) n.add(key); return n; }), []);
   const live = liveLine(now, desktop);

@@ -125,7 +125,7 @@ sayEnding(ending: TurnEnding, context: EndingContext): { title: string; text: st
 <TurnEnd ending={row.ending} context={context} />
 ```
 
-- **#90:** set `extras.limitRow: true` where `ChatLimit` is mounted, and not before. Its `said` has to come from the turn's events or result, since no row holds an error's words any more.
+- **#90:** in the app. `extras.limitRow` is true only while its row says what happens next, so a row that couldn't be read leaves the advice here. Its `said` comes from the turn's events, inside the session.
 - **#102:** first its filters, then these, and `endingOf` and `withoutFailures` always get the original row:
 
 ```ts

@@ -28,6 +28,8 @@ export interface Autos {
   on(nodeId: string): AutomationsClient;
   /** Why that desktop's automations may not be shown, or null. With what its own requests heard, before the lists know. */
   shut(desktop: string, nodeId: string, received: Received | null): string | null;
+  /** This phone was let in no longer, or has less than full access there. After that a person asks first. */
+  out(nodeId: string): boolean;
   /** When one of its requests heard that. */
   subscribe(f: () => void): () => void;
   version(): number;
@@ -37,12 +39,14 @@ export interface Autos {
   forget(nodeId: string): void;
 }
 
-export function createAutos({ link, contact, onLost, starting, ...gates }: {
+export function createAutos({ link, contact, onLost, starting, locked = () => null, ...gates }: {
   link: NodeLink;
   /** The same object until that desktop is heard of again. */
   contact: (nodeId: string) => Contact;
   /** One of these requests was refused, or another machine answered: read that desktop again. */
   onLost?: (nodeId: string) => void;
+  /** `followAccess`: a refusal counts until the lists were let in again, so silence after it opens nothing. */
+  locked?: (nodeId: string) => unknown;
   /** `controls.starting`: what holds a chat's prompts holds a wait that goes on in it, and a change of its agent waits until that is over. */
   starting: <T>(nodeId: string, chatId: string, act: () => Promise<T>) => Promise<{ held: string } | { did: T }>;
 } & Required<Gates>): Autos {
@@ -51,7 +55,7 @@ export function createAutos({ link, contact, onLost, starting, ...gates }: {
   const lost = new Map<string, Contact>();
   const subs = new Set<() => void>();
   let version = 0;
-  const shut = (name: string, id: string, received: Received | null = null) => (lost.get(id) === contact(id) ? turned(name) : autosShut(name, contact(id), received));
+  const shut = (name: string, id: string, received: Received | null = null) => (lost.get(id) === contact(id) || locked(id) ? turned(name) : autosShut(name, contact(id), received));
   const fail = (code: string) => Object.assign(new Error("this phone may not see that desktop's automations now"), { code });
 
   function clientOf(nodeId: string) {
@@ -88,6 +92,7 @@ export function createAutos({ link, contact, onLost, starting, ...gates }: {
   }
   return {
     desk, shut,
+    out: (id) => lost.get(id) === contact(id) || !!locked(id) || (contact(id).desktop?.rights.level ?? "admin") !== "admin",
     subscribe(f) { subs.add(f); return () => { subs.delete(f); }; },
     version: () => version,
     on(id) { let c = clients.get(id); if (!c) clients.set(id, c = clientOf(id)); return c.client; },

@@ -67,7 +67,7 @@ export interface Pins {
   /** What this phone last knew, from storage, a list or a check. Asks nobody, so it confirms nothing: `mayRun` does. Null: nothing. */
   known(nodeId: string, chatId: string): Promise<Pin | null>;
   /** Whether a prompt may go to this chat now. Always asks that desktop. `basis` says whether it answered. The link asks this itself, again, for each prompt. */
-  mayRun(nodeId: string, chatId: string): Promise<Target>;
+  mayRun(nodeId: string, chatId: string, /** Asked before each read. On a no nothing more is asked, and it is "unverified". */ still?: () => boolean): Promise<Target>;
   /** Whether that desktop's queue may start something in this chat. Always reads, and "fresh" when ok. For a move, ask it of the chat it goes to. */
   mayQueue(nodeId: string, chatId: string): Promise<Target>;
   /** A person saw `now` and goes on there. Read once more: what changed again since is refused again. */
@@ -149,8 +149,9 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
   }
 
   /** A read for a prompt that hasn't left. Whatever happens to it, the prompt wasn't sent, and the code says so. */
-  async function read(nodeId: string, sub: string): Promise<LinkResponse> {
+  async function read(nodeId: string, sub: string, still?: () => boolean): Promise<LinkResponse> {
     let got: LinkResponse;
+    if (still && !still()) throw Object.assign(new Error("this phone isn't let in there now"), { code: "not_sent" });
     try {
       got = await link.request({ nodeId, method: "GET", path: `/node/api/${sub}` });
     } catch (e) {
@@ -162,29 +163,29 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
   }
 
   interface Facts { project: string; folder: string; main: boolean; listed: boolean; usable: boolean; branch: string | null }
-  async function look(nodeId: string, chatId: string): Promise<Facts | Extract<Target, { ok: false }>> {
+  async function look(nodeId: string, chatId: string, still?: () => boolean): Promise<Facts | Extract<Target, { ok: false }>> {
     const unread = (what: string, status: number) => no("unverified", status === 403 ? `This phone's access there doesn't let it check ${what}, so nothing was sent.` : `It couldn't be checked ${what}, so nothing was sent.`);
-    const one = await read(nodeId, `sessions/${encodeURIComponent(chatId)}?tail=1`);
+    const one = await read(nodeId, `sessions/${encodeURIComponent(chatId)}?tail=1`, still);
     if (one.status === 403) return BARRED;
     const row = isObject(one.body) ? one.body.session as PlacedChat | undefined : undefined;
     if (one.status !== 200 || !isObject(row)) return unread("which folder this chat works in", one.status);
     if (row.id !== chatId || typeof row.cwd !== "string" || !row.cwd || typeof row.project !== "string" || row.node) return no("unverified", row.node ? "This chat's work runs on another machine, so its folder can't be checked from here. Nothing was sent." : "That desktop doesn't say which folder this chat works in, so nothing was sent.");
     const { project, cwd: folder } = row;
     if (!bases.has(nodeId)) {
-      const p = await read(nodeId, "projects"), base = isObject(p.body) ? (p.body as Partial<ProjectsWire>).base : undefined;
+      const p = await read(nodeId, "projects", still), base = isObject(p.body) ? (p.body as Partial<ProjectsWire>).base : undefined;
       if (p.status !== 200 || typeof base !== "string") return unread("which folder this chat works in", p.status);
       bases.set(nodeId, base);
     }
     if (folder === pathOf(bases.get(nodeId)!, project)) return { project, folder, main: true, listed: true, usable: true, branch: null };
-    const t = await read(nodeId, `git/worktrees?project=${encodeURIComponent(project)}`), trees = isObject(t.body) ? (t.body as Partial<WorktreesWire>).worktrees : undefined;
+    const t = await read(nodeId, `git/worktrees?project=${encodeURIComponent(project)}`, still), trees = isObject(t.body) ? (t.body as Partial<WorktreesWire>).worktrees : undefined;
     if (t.status !== 200 || !Array.isArray(trees)) return unread("this chat's worktree", t.status);
     const tree = trees.find((x) => x.path === folder);
     return { project, folder, main: !!tree?.is_main, listed: !!tree, usable: !!tree && tree.rel !== null, branch: tree && !tree.detached && tree.branch ? tree.branch : null };
   }
 
   /** The chat as it is, held against what was known. `seen`: what a person agreed to instead. */
-  async function check(nodeId: string, chatId: string, seen?: { folder: string; branch: string | null }): Promise<Target> {
-    const age = ageOf(nodeId), f = await look(nodeId, chatId);
+  async function check(nodeId: string, chatId: string, seen?: { folder: string; branch: string | null }, still?: () => boolean): Promise<Target> {
+    const age = ageOf(nodeId), f = await look(nodeId, chatId, still);
     if ("ok" in f) return f;
     const now = { folder: f.folder, branch: f.branch }, pin = pins.get(keyOf(nodeId, chatId));
     const want = seen ?? pin;
@@ -203,8 +204,8 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
     await ready;
     try { return await ask(); } catch { return no("unverified", "That desktop couldn't be asked which folder this chat works in. Nothing was sent."); }
   };
-  const run = async (nodeId: string, chatId: string): Promise<Target> => {
-    const t = await check(nodeId, chatId);
+  const run = async (nodeId: string, chatId: string, still?: () => boolean): Promise<Target> => {
+    const t = await check(nodeId, chatId, undefined, still);
     return t === BARRED && pins.get(keyOf(nodeId, chatId))?.main ? { ok: true, folder: null, branch: null, basis: "saved" } : t;
   };
   const queue = async (nodeId: string, chatId: string): Promise<Target> => {
@@ -246,7 +247,7 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
   return {
     link: withRequest(link, request),
     async known(nodeId, chatId) { await ready; return pins.get(keyOf(nodeId, chatId)) ?? null; },
-    mayRun: (nodeId, chatId) => told(() => run(nodeId, chatId)),
+    mayRun: (nodeId, chatId, still) => told(() => run(nodeId, chatId, still)),
     mayQueue: (nodeId, chatId) => told(() => queue(nodeId, chatId)),
     accept: (nodeId, chatId, seen) => told(() => check(nodeId, chatId, seen)),
     async forget(nodeId) {

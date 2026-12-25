@@ -2,10 +2,12 @@
    anything it starts, and what goes with a desktop. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { COMPACT_CHATS } from "../../../contract/autoCompact/mock.ts";
 import { BUTLER_IDS, createButlerDemo } from "../../../contract/butler/index.ts";
 import { BUTLER_CHATS } from "../../../contract/butlerActivity/mock.ts";
 import { EVENT_CHATS } from "../../../contract/eventRows/mock.ts";
 import { GIT_CHATS } from "../../../contract/gitLevels/mock.ts";
+import { LIMIT_CHATS } from "../../../contract/limitRecovery/mock.ts";
 import { IDS, manualClock } from "../../../contract/mock/index.ts";
 import { createMystical } from "../../../shared/node/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
@@ -79,6 +81,6 @@ test("a pinned Butler is one row, which says so when its own chat asks, and anot
 });
 
 test("no two samples share an id, or one would stand for the other in the development build", () => {
-  const all = [IDS, BUTLER_IDS, BUTLER_CHATS, EVENT_CHATS, GIT_CHATS].flatMap((x) => Object.values(x).flat() as string[]);
+  const all = [IDS, BUTLER_IDS, BUTLER_CHATS, EVENT_CHATS, GIT_CHATS, COMPACT_CHATS, LIMIT_CHATS].flatMap((x) => Object.values(x).flat() as string[]);
   assert.deepEqual(all.filter((id, i) => all.indexOf(id) !== i), []);
 });

@@ -124,6 +124,6 @@ test("one id on two desktops stays two, and unpairing one ends what it had on it
 test("the app makes them once, over the guarded link, and forgets them with the pairing", () => {
   const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
   assert.equal(app.match(/createAutos\(/g)!.length, 1);
-  assert.match(app, /createAutos\(\{ link, contact: desktops\.contact,.*mayQueue: pins\.mayQueue, mayRun: pins\.mayRun, blocked: controls\.blocked, starting: controls\.starting \}\)/);
+  assert.match(app, /createAutos\(\{ link, contact: desktops\.contact,.*mayQueue: pins\.mayQueue, mayRun: pins\.mayRun, blocked: controls\.blocked, starting: controls\.starting, locked: access\.locked \}\)/);
   assert.match(app, /autos\.saw\(id\)/); assert.match(app, /autos\.forget\(x\)/);
 });

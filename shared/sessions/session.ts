@@ -23,6 +23,7 @@ import {
 import { ACTIVITY, checkIns, hush, joinActivity } from "../butlerActivity/index.ts";
 import { sentRuns, withoutRunDetails, type TurnRead } from "../deviceRuns/index.ts";
 import { explainMark, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
+import { mayBeLimit, saidLimit } from "../limitRecovery/state.ts";
 import { endingOf, withoutFailures } from "../turnOutcomes/index.ts";
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
 import type { Draft, Shelf } from "./shelf.ts";
@@ -106,6 +107,9 @@ export interface Snapshot {
   readAt: number | null;
   older: "none" | "more" | "loading";
   turn: TurnView;
+  /** A usage limit is, or was, in the newest turn's way, so its desktop is worth asking (shared/limitRecovery). row: by the turn's row.
+   *  words: by what this phone's own turn ended with, where it gets no row. Never the words themselves. */
+  limit: "row" | "words" | null;
   cards: CardView[];
   draft: Draft;
   busy: null | "send" | "add" | "queue" | "stop" | "answer";
@@ -250,6 +254,12 @@ export function createSession(o: SessionDeps): ChatSession {
       if (have.run) sent.push(have.run);
     }
     rows = out; runs = sent;
+  }
+
+  function limitNow(): Snapshot["limit"] {
+    if (sealed || !chat) return null;
+    if (readsChats()) return mayBeLimit(turns.at(-1)) ? "row" : null;
+    return turn.state === "ended" && live?.id === turn.id && saidLimit(live.events) ? "words" : null;
   }
 
   function wipe(): void {
@@ -860,7 +870,7 @@ export function createSession(o: SessionDeps): ChatSession {
       nodeId: client.nodeId, chatId, link, problem, desktop, chat: chat ?? summary,
       title: chat?.title ?? summary?.title ?? shelf.own(chatId)?.title ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
-      rows, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, cards, draft, busy, held, notice,
+      rows, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, draft, busy, held, notice,
       mode: { id: chat?.permission_mode ?? null, now: modeRead, failed: modeFailed, editor: !!choice?.editor, who: choice?.who ?? null, key: choice && keyOf(choice) }, noQueue: noQueue(),
     }),
     subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },

@@ -65,6 +65,8 @@ export interface ChatList {
   stale: boolean;
   /** The chats it says something runs in. Null: not read. */
   busy: ReadonlySet<string> | null;
+  /** Of these, the ones it says wait for a usage limit or for credits, a teammate's left out. Null: not read. */
+  limited: ReadonlySet<string> | null;
 }
 export interface StartInput {
   nodeId: string; project: string; text: string;
@@ -192,7 +194,7 @@ export function createSessions(o: SessionsOptions): Sessions {
       if (!who.ok) return who;
       const { rights } = who.value;
       if (!rights.readChats) {
-        return { ok: true, value: { rights, lists: "own", stale: false, busy: null, chats: shelf.ownChats().map((c) =>
+        return { ok: true, value: { rights, lists: "own", stale: false, busy: null, limited: null, chats: shelf.ownChats().map((c) =>
           listed(nodeId, deviceId, rights, shelf, { ...c, origin: `node:${deviceId}`, archived: 0 }, laneOpen(nodeId, c.id))) } };
       }
       const [got, running] = await Promise.all([client.chats(), rights.seeRunning ? client.running() : null]);
@@ -200,6 +202,7 @@ export function createSessions(o: SessionsOptions): Sessions {
       const states = running?.ok ? running.value.status : null; // the list is worth showing without its badges
       const lane = (id: string): ListedChat["lane"] => { if (!states) return laneOpen(nodeId, id); const s = states[id]?.state; return s === undefined ? "idle" : LANES[s]; };
       return { ok: true, value: { rights, lists: "all", stale: !!got.value.stale, busy: states && new Set(Object.keys(states)),
+        limited: states && new Set(got.value.sessions.filter((c) => !receivedChat(c) && ["parked", "credits"].includes(states[c.id]?.state ?? "")).map((c) => c.id)),
         chats: got.value.sessions.filter((c) => !c.archived).map((c) => listed(nodeId, deviceId, rights, shelf, c, lane(c.id))) } };
     },
     seen: (nodeId, chatId) => open.get(at(nodeId, chatId))?.session.getSnapshot().rows ?? null,

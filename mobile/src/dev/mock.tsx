@@ -12,12 +12,15 @@ import { LogBox } from "react-native";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
 import { addAutomations, demoAutomations } from "../../../contract/automations/mock.ts";
 import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
+import { COMPACT_CHATS, demoAutoCompact } from "../../../contract/autoCompact/mock.ts";
+import { sameFigures } from "../../../contract/autoCompact/withUsage.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
 import { demoCopyMove } from "../../../contract/chatCopyMove/mock.ts";
 import { demoChatManagement } from "../../../contract/chatManagement/mock.ts";
+import { addLimits, LIMIT_CHATS, limitChats, stopLimitChats } from "../../../contract/limitRecovery/mock.ts";
 import { addReports } from "../../../contract/chatReports/mock.ts";
 import { addDeviceRuns, RUNS } from "../../../contract/deviceRuns/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
@@ -37,6 +40,7 @@ import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
 import { addReleaseNotes } from "../../../contract/releaseNotes/mock.ts";
 import { addSettings } from "../../../contract/settings/mock.ts";
+import { addUsage } from "../../../contract/usage/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
 import { picker } from "../data/picker";
@@ -55,7 +59,7 @@ specs.find((d) => d.id === IDS.studio)!.chats.find((c) => c.chat.id === IDS.edit
 const studioSpec = specs.find((d) => d.id === IDS.studio)!, careful = studioSpec.profiles!.find((p) => p.id === "p_careful")!;
 studioSpec.profiles = [...studioSpec.profiles!, { ...careful, id: "p_second", name: "Careful, second login", account: "2" }];
 Object.assign(studioSpec.chats.find((c) => c.chat.id === IDS.shortChat)!.chat, { profile_id: "p_careful", permission_mode: null });
-studioSpec.chats.push(...namedChats(Date.now() / 1000));
+studioSpec.chats.push(...namedChats(Date.now() / 1000), ...limitChats(Date.now() / 1000));
 /** Its agent ran the project with a command that has a made-up password in it. */
 const loud = studioSpec.chats.find((c) => c.chat.id === NAMED.main)!, { turn_id, at } = loud.events[0]!;
 loud.events = [{ type: "tool", id: "loud", name: "mcp__verify__Run", summary: LOUD, turn_id, at, seq: 0 }, { type: "tool_done", id: "loud", stat: "3 lines", turn_id, at, seq: 1 }, ...loud.events.map((e) => ({ ...e, seq: e.seq + 2 }))];
@@ -74,7 +78,7 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
 const places = demoProjects(), git = demoGit();
 /** Works where Git has changed files. */
 const rounding = places[IDS.studio]!.cwd![RUNS.asked] = git[IDS.studio]!["/shop"]!.trees[0]!.path;
-places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checkout";
+places[IDS.studio]!.cwd![LIMIT_CHATS.asks] = places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checkout";
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
 const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world);
 addDocs(world);
@@ -103,15 +107,25 @@ const LOADS = { "an ordinary load": SAMPLE, "a high load": { ...SAMPLE, cpu: 97,
 let says: keyof typeof LOADS = "an ordinary load";
 /** Studio lets this phone in, and the part with its chats doesn't answer: as while it starts, or after it failed. */
 let down = false;
+const limits = addLimits(world);
+stopLimitChats(limits, Date.now() / 1000);
+// The last of all, after the bell too, whose route the answers to a limit share. Both read the chats as the others left them.
+const usage = addUsage(world), compacts = demoAutoCompact(world);
+sameFigures(world, usage, compacts);
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
 let waitsIn: string | null = null;
 
 /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
 let slow = false;
+/** The next answer to a limit takes this long to be told: time to close the app while it is on its way. */
+let slowLimit = false;
+const isLimit = /api\/notices$|\/policy$/;
 const link: NodeLink = { ...world.link, async request(r) {
   if (down && r.nodeId === IDS.studio && r.path.startsWith("/node/api/")) return { status: 502, body: { error: "this node's dashboard isn't answering: made up" } };
   if (slow && r.method === "POST" && /session\/profile$|api\/profiles$/.test(r.path)) { slow = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
-  return world.link.request(r);
+  const got = await world.link.request(r);
+  if (slowLimit && r.method === "POST" && isLimit.test(r.path)) { slowLimit = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
+  return got;
 } };
 
 /** The sample desktops begin anew with the app, so by default what the phone keeps of their chats does too: drafts,
@@ -182,6 +196,14 @@ function Tools() {
         <PickRow kind="switch" label="Studio has its Experimental features on" on={studio.experimental} onPress={act(() => { studio.experimental = !studio.experimental; })} />
         <PickRow kind="switch" label="In 15 seconds, answer the Butler's first request at Studio" on={false} onPress={() => { setTimeout(() => studio.answerThere(butler.task(1).session!, "deny"), 15_000); }} />
         {lose("Lose the reply to the next change of a desktop's setting", /api\/(notices|aifeatures|savers)$/)}
+        {lose("Lose the reply to the next compact point", /\/autocompact$/)}
+        <PickRow kind="switch" label="In 15 seconds, set the button drawer to compact at 500,000" on={false} onPress={() => { setTimeout(() => compacts.get(IDS.studio)!.points.set(COMPACT_CHATS.full, "500000"), 15_000); }} />
+        {lose("Lose the reply to the next answer to a limit", isLimit)}
+        <PickRow kind="switch" label="The next answer to a limit takes 20 seconds" on={slowLimit} onPress={act(() => { slowLimit = !slowLimit; })} />
+        <PickRow kind="switch" label="In 15 seconds, the early apples reach a newer limit" on={false} onPress={() => { setTimeout(() => limits.get(IDS.studio)!.stop(LIMIT_CHATS.asks, { slot: 2, since: Date.now() / 1000, at: Date.now() / 1000 + 9000, offer: [{ slot: 3, label: "Account 3 (80% left)" }] }), 15_000); }} />
+        <PickRow kind="switch" label="In 15 seconds, the limit of the early apples is over" on={false} onPress={() => { setTimeout(() => limits.get(IDS.studio)!.reset(LIMIT_CHATS.asks), 15_000); }} />
+        <PickRow kind="switch" label="Queue a prompt at Studio, behind the early apples" on={false} onPress={act(() => { studio.pauseQueue(LIMIT_CHATS.asks, true); studio.queueThere(LIMIT_CHATS.asks, "Then the pears"); })} />
+        <PickRow kind="switch" label="In 15 seconds, remove the worktree of the early apples" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.branch !== "wt/checkout"); }, 15_000); }} />
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />
@@ -243,6 +265,8 @@ function Tools() {
       <Txt size={13} color={c.txm} testID="mock-keys">{[...shells.all.values()].filter((t) => t.keys.length).map((t) => `#${t.wire.id.slice(0, 4)} ${JSON.stringify(t.keys)} at ${t.sizes.map((x) => `${x.cols}x${x.rows}`).join(" ")}`).join("\n") || "None"}</Txt>
       <Label>Agents that automations started at Studio</Label>
       <Txt size={13} color={c.txm} testID="mock-started">{studioAutos.started.length ? studioAutos.started.map((s) => `${s.by}, in ${s.folder}`).join("\n") : "None"}</Txt>
+      <Label>Provider accounts Studio asked</Label>
+      <Txt size={13} color={c.txm} testID="mock-provider-reads">{`For their limits: ${usage.get(IDS.studio)!.providerReads.length}`}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
     </>
