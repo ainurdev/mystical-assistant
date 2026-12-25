@@ -126,6 +126,25 @@ test("what only the desktop knows goes out once, is refused there, and nothing i
   assert.ok(!x.has(/^Sonnet/) || x.grab(/^Sonnet/) === null, "and by now the phone knows"); assert.equal(x.picks().length, sent);
 });
 
+test("Next steps and the project's files only lead to this chat's own tabs, and a row kept from before a change leads nowhere", async (t) => {
+  for (const [door, there] of [[/^Next steps\. /, /^Next steps/], [/^Files of this project\. /, null]] as const) {
+    const x = await setup(t);
+    await x.chat("Split the basket rules"); await x.type("composer", "my words"); await x.actions(); await x.until(() => !!(x.has(door) && x.grab(door)), "the row");
+    await x.tap(door, 2); await x.settle(); assert.equal(x.field("action-palette"), undefined, "the palette made way");
+    if (there) await x.until(() => x.has(there), "the project's own row");
+    assert.equal(x.writes().length, 0); assert.equal(x.world.traffic.some((r) => /api\/next/.test(r.path)), false, "the suggestions wait for their own press");
+    await x.tap("Back to the chat"); assert.equal(x.draft(), "my words");
+    await x.end();
+    for (const [what, change] of CHANGES.filter(([w]) => /place on it|sheet, closed$|twin/.test(w))) {
+      const y = await setup(t);
+      await y.chat(); await y.actions(); await y.until(() => !!(y.has(door) && y.grab(door)), "the row");
+      const kept = y.grab(door)!; await change(y); await y.settle(); kept(); kept(); await y.settle();
+      assert.equal(y.has("Back to the chat"), false, what); assert.equal(y.writes().length, 0, what);
+      await y.end();
+    }
+  }
+});
+
 test("under a page or a link's own page the palette leads nowhere, and a link waits for the palette", async (t) => {
   const x = await setup(t);
   await x.chat(); await x.actions(); await x.until(() => !!(x.has(/^Use Sonnet/) && x.grab(/^Use Sonnet/)), "the models");

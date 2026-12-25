@@ -22,7 +22,9 @@ Read from `commands` in the dashboard's `App.tsx` at `89bc66d1`.
 | Unfold the sidebar | Back to the sidebar |
 | Dashboard settings | This phone's settings, and its paired desktops |
 | Use *model* | Opens the chat's own Model step with that row marked. **You pick it there** |
-| Copy chat as markdown, Next up, Analyze, HTTP inspector, Keyboard shortcuts, Replay boot intro | Not on the phone. A search for one says why |
+| Go to Next up | "Next steps": the open chat's Project tab, where that project's last suggestions have a row of their own. It starts no new look and reads none. The ranking of every project stays on the desktop |
+| Analyze active project | "Files of this project": the open chat's Files tab. At `89bc66d1` this opens the project's file window and runs no agent |
+| Copy chat as markdown, HTTP inspector, Keyboard shortcuts, Replay boot intro | Not on the phone. A search for one says why |
 
 ## Rules
 
@@ -67,7 +69,7 @@ cleared?: number;                                     // SidebarShell: another n
 By hand:
 
 - `check` in `mobile/package.json`: `tsc -p ../contract/actionPalette/tsconfig.json`.
-- `contract/parity/parity.json`, DASH-09, once it was seen on the emulator: `"phone": "reduced: seven of thirteen actions and Claude's models; each leads to the screen that does it, and nothing opens it from a keyboard"`, with `proof` at `mobile/src/actionPalette/ActionPalette.tsx`, check `contract/actionPalette/actionPalette.check.ts :: a model only opens its own chat's Model step`.
+- `contract/parity/parity.json`, DASH-09, once it was seen on the emulator: `"phone": "reduced: nine of thirteen actions and Claude's models; each leads to the screen that does it, and nothing opens it from a keyboard"`, with `proof` at `mobile/src/actionPalette/ActionPalette.tsx`, check `contract/actionPalette/actionPalette.check.ts :: a model only opens its own chat's Model step`.
 
 ### Beside other slices
 

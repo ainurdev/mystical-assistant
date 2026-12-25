@@ -22,6 +22,7 @@ export function perform(act: Act, { nav, tab, handoff, onRecent, draft }: Ways):
     case "new": nav.openSheet({ k: "new", ...(act.machine !== undefined ? { machine: act.machine, project: act.project } : {}) }); return true;
     case "settings": nav.openSheet({ k: "settings" }); return true;
     case "about": if (!tab) return false; nav.openDetail(tab); return true;
+    case "tab": nav.openDetail(act.tab); return true;
     case "chat": nav.openChat({ machine: act.machine, id: act.id }); return true;
     case "sidebar": home(); return true;
     case "recent": onRecent(); home(); return true;

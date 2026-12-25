@@ -3,8 +3,6 @@
 /** Desktop entries (App.tsx `commands` at 89bc66d1) that nothing on the phone does. Found by searching, never pressed. */
 export const DESKTOP_ONLY: readonly { id: string; label: string; more: string; why: string }[] = [
   { id: "copy-chat", label: "Copy chat as markdown", more: "session clipboard", why: "This app never writes a chat to the clipboard. Use Mystical on the desktop." },
-  { id: "view-next", label: "Next up", more: "view suggestions", why: "It ranks every project at once, and a new look runs agents, so both stay on the desktop. What it last suggested for one project is in a chat's Project tab." },
-  { id: "analyze", label: "Analyze a project", more: "project active", why: "It runs an agent over the whole project. Start it on the desktop." },
   { id: "inspector", label: "HTTP inspector", more: "session requests", why: "It shows raw requests, which can hold keys. It stays on the desktop." },
   { id: "shortcuts", label: "Keyboard shortcuts", more: "help keys", why: "They are the dashboard's own keys. The phone has none." },
   { id: "replay-boot", label: "Replay the intro", more: "display boot", why: "Only the dashboard has an intro." },
@@ -33,6 +31,7 @@ export const say = {
   files: "Files wait to be sent with your next message. Send or remove them first.",
   empty: "Nothing was said in this chat yet.",
   noAgent: "This phone doesn't know which agent runs this chat. Open the mode beside your message.",
+  noProject: "This phone doesn't know which project this chat belongs to.",
   offline: (desktop: string) => `${desktop} isn't connected.`,
 } as const;
 

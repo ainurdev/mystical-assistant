@@ -74,6 +74,21 @@ test("typing and listing ask nobody, and every desktop entry is found with its p
   assert.ok(DESKTOP_ONLY.every((x) => one(find(all, x.label), x.id).act === null));
 });
 
+test("Next steps and the project's files need this chat's own project on a desktop that answers", async () => {
+  const k = await setup(), p = { ...k.place(), placed: true }, l = p.lists, row = l.chats.find((c) => c.machine === S && c.id === C)!;
+  for (const id of ["view-next", "analyze"]) {
+    const sub = (more: Partial<Place>) => { const e = one(build({ ...p, ...more }), id); return e.act ? "leads" : e.sub; }, machines = (o: object) => l.machines.map((m) => (m.id === S ? { ...m, ...o } : m));
+    assert.deepEqual(one(build(p), id).act, { do: "tab", machine: S, id: C, tab: id === "analyze" ? "files" : "project" });
+    assert.equal(sub({ open: null }), say.noChat); assert.equal(sub({ placed: false }), say.unplaced);
+    assert.equal(sub({ lists: { ...l, machines: machines({ state: "removed" }) } }), say.noAccess);
+    assert.match(sub({ lists: { ...l, machines: machines({ state: "offline" }) } }), /isn't connected/);
+    assert.equal(sub({ lists: { ...l, projects: [] } }), say.noProject);
+    assert.equal(sub({ lists: { ...l, chats: [{ ...row, project: "" }] } }), say.theirs);
+    assert.equal(sub({ lists: { ...l, chats: [row, row] } }), say.unclear);
+    assert.equal(press(one(build(p), id), { ...p, open: { machine: L, id: C } }), null, "the twin on another desktop");
+  }
+});
+
 test("Compact goes in an empty message box, and is never sent from here", async () => {
   const k = await setup(), e = one(build(k.place()), "compact"), writes = k.writes();
   assert.ok(e.act, e.sub);

@@ -57,6 +57,8 @@ export interface Place {
 export type Act =
   | { do: "new"; machine?: string; project?: string }
   | { do: "chat" | "about"; machine: string; id: string }
+  /** A tab of the right panel, for exactly this chat. The tab has its own rules about what this phone may see. */
+  | { do: "tab"; machine: string; id: string; tab: "project" | "files" }
   | { do: "sidebar" | "recent" | "settings" }
   /** Into the empty message box. The person sends it. */
   | { do: "draft"; machine: string; id: string; text: string }
@@ -112,6 +114,14 @@ export function build(p: Place): Entry[] {
       : !chat || (chat.access === "unknown" && chat.link !== "offline") ? say.reading
         : chat.link !== "online" ? say.offline(desktop.name) : chat.access !== "drive" || !chat.chat ? say.noAccess : p.placed === null && !ordinary(chat.chat) ? say.unplaced
           : p.hold ?? (chat.busy ? say.busy : null);
+
+  // The desktop's Next up and Analyze. Next up ranks every project there; here it is one project's, behind its own row. Analyze opens
+  // the project's file window at 89bc66d1, and runs nothing. Both only lead to a tab, which can be looked at without driving the chat.
+  const apart = !open ? say.noChat : !desktop || desktop.state === "removed" || (desktop.lists === "own" && !rows.length) ? say.noAccess : rows.length > 1 ? say.unclear
+    : rows[0]?.project === "" || chat?.received ? say.theirs : p.placed === false || (p.placed === null && !(chat?.chat && ordinary(chat.chat))) ? say.unplaced
+      : desktop.state !== "online" ? say.offline(desktop.name) : !project ? say.noProject : null;
+  add("This chat", "view-next", "Next steps", "go to next up view suggestions project", apart ?? { do: "tab", ...open!, tab: "project" }, "In this chat's Project tab. No new look is started.", !open);
+  add("This chat", "analyze", "Files of this project", "analyze active project editor window", apart ?? { do: "tab", ...open!, tab: "files" }, "This chat's Files tab", !open);
 
   // As #109 has it: `/` commands are Claude's. To another agent this could be plain words.
   const blocked = shut ?? (!chat ? say.reading : chat.cards.length ? say.card : chat.draft.unsure ? say.unsure : chat.held ? say.held : chat.turn.state === "live" ? say.running
