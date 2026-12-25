@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Modal, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import type { Tone } from "../../../shared/backgroundControls/index.ts";
 import { IconButton, Txt, useLook } from "../sidebar";
 
@@ -53,6 +54,7 @@ export function Page({ step, title, where, first, onBack, foot, children }: { /*
     const t = setTimeout(() => { if (head.current) AccessibilityInfo.sendAccessibilityEvent(head.current, "focus"); }, 350);
     return () => clearTimeout(t);
   }, [step]);
+  useHold(true);
   return (
     <Modal visible animationType={still ? "none" : "slide"} onRequestClose={onBack} statusBarTranslucent navigationBarTranslucent>
       <View style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>

@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { BackHandler, Keyboard, StatusBar, View, type HostInstance } from "react-native";
 import type { Theme } from "../../../shared/themes";
+import { useHold } from "../chatLinks/holds";
 import { lookOf, ScreenRecovery } from "../screenRecovery";
 import { ChatFrame, DetailFrame, DETAIL_TABS, Layer, type DetailTab } from "./frames";
 import { LookProvider, useLook, type Fonts } from "./look";
@@ -115,6 +116,9 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
   const look = useLook(), { c } = look, plain = useMemo(() => lookOf(look), [look]);
   /** A sheet whose body failed has no foot either: nothing may be started without its picks in view. */
   const [bodyDown, setBodyDown] = useState(false);
+  /** A stand-in is no Modal and no sheet, but a link mustn't cover it either: somebody is finding the way on. */
+  const [listDown, setListDown] = useState(false), [chatDown, setChatDown] = useState(false), [tabDown, setTabDown] = useState(false);
+  useHold(listDown || chatDown || tabDown);
   const data = useMemo(() => tidy(given), [given]);
   const { state } = nav, sheet = state.sheets.at(-1) ?? null;
   const [chat, dropChat] = useHeld(state.chat), [tab, dropTab] = useHeld(state.detail), [shown, dropSheet] = useHeld<Sheet>(sheet);
@@ -204,7 +208,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
       <StatusBar barStyle={theme.light ? "dark-content" : "light-content"} />
       <View style={{ flex: 1, overflow: "hidden", backgroundColor: c.canvas }}>
         <View style={{ flex: 1 }} accessibilityElementsHidden={covered} importantForAccessibility={covered ? "no-hide-descendants" : "auto"}>
-          <ScreenRecovery kind="list" at={["home"]} look={plain} shape="cover" hidden={covered}
+          <ScreenRecovery kind="list" onDown={setListDown} at={["home"]} look={plain} shape="cover" hidden={covered}
             ways={[{ label: "New chat", onPress: () => nav.openSheet({ k: "new" }) }, { label: "This phone", onPress: () => nav.openSheet({ k: "settings" }) }]}
             draw={() => (
               <Sidebar data={data} prefs={prefs} onPrefs={onPrefs} open={chat} onOpen={nav.openChat} onSheet={nav.openSheet} onSearch={onSearch}
@@ -217,7 +221,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
             <ChatFrame {...where} title={at.chat?.title ?? at.ref.title ?? "Chat"} titleRef={titles.chat} waiting={waiting}
               onBack={nav.back} onDetails={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}>
               <View key={chatKey(at.ref)} style={{ flex: 1 }}>
-                <ScreenRecovery kind="chat" at={[at.ref.machine, at.ref.id]} look={plain} desktop={at.machine?.name} hidden={!!state.detail || !!sheet}
+                <ScreenRecovery kind="chat" onDown={setChatDown} at={[at.ref.machine, at.ref.id]} look={plain} desktop={at.machine?.name} hidden={!!state.detail || !!sheet}
                   back={{ label: "Back to the sidebar", onPress: nav.back }} draw={() => slots.chat(at)} />
               </View>
             </ChatFrame>
@@ -227,7 +231,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
           <Layer open={!!state.detail} hidden={!!sheet} onBack={nav.back} onShown={() => { if (!sheet) focusOn(titles.detail); }} onGone={() => { dropTab(); if (state.chat) giveBack("detail"); }}>
             <DetailFrame {...where} titleRef={titles.detail} tabs={details} tab={tab} onTab={nav.openDetail} onBack={nav.back}>
               <View key={keyOf(chatKey(at.ref), tab)} style={{ flex: 1 }}>
-                <ScreenRecovery kind="panel" at={[at.ref.machine, at.ref.id, tab]} look={plain} desktop={at.machine?.name} hidden={!!sheet}
+                <ScreenRecovery kind="panel" onDown={setTabDown} at={[at.ref.machine, at.ref.id, tab]} look={plain} desktop={at.machine?.name} hidden={!!sheet}
                   back={{ label: "Back to the chat", onPress: nav.back }} draw={() => slots.detail?.(tab, at)} />
               </View>
             </DetailFrame>

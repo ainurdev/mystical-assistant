@@ -4,6 +4,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, FlatList, Modal, Platform, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { lacks, noFileHere, piecesOf, sayBytes, sayChoice, sayFile, sayKept, sayWhy, type Choice, type Gate, type Piece, type Shown } from "../../../shared/chatReports/index.ts";
 import { Button, Icon, IconButton, Tap, Txt, useLook } from "../sidebar";
 import type { FileState } from "./ChatReports";
@@ -89,6 +90,7 @@ export function Reader({ s, wantsFile, file, choice, gate, desktop, by, onRead, 
     </View>
   );
   const more = text !== null && (onFile ? read?.cut : s.kept?.is === "limit");
+  useHold(true);
   return (
     <Modal visible animationType={still ? "none" : "slide"} statusBarTranslucent navigationBarTranslucent supportedOrientations={["portrait", "landscape"]} onRequestClose={back}
       onShow={() => { if (head.current) AccessibilityInfo.sendAccessibilityEvent(head.current, "focus"); }}>

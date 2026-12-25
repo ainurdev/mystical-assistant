@@ -5,6 +5,7 @@
 import { useMemo, useState } from "react";
 import { FlatList, Modal, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { rows, seen, type Command as Asked, type Row, type Tok } from "../../../shared/cardDetails/index.ts";
 import type { Paint } from "../../../shared/themes";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
@@ -78,6 +79,7 @@ function How({ original, set }: { original: boolean; set: (on: boolean) => void 
 function Reader({ cmd, original, set, onEnd, onClose }: { cmd: Asked; original: boolean; set: (on: boolean) => void; onEnd: () => void; onClose: () => void }) {
   const { c, still } = useLook(), inset = useSafeAreaInsets();
   const all = useMemo(() => drawn(cmd.text, original), [cmd.text, original]), wide = gutter(all);
+  useHold(true);
   return (
     <Modal visible animationType={still ? "none" : "slide"} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <View testID="command-reader" accessibilityViewIsModal style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>

@@ -5,6 +5,7 @@
    book.ts), which reads everything again first. Drafts live as long as this screen. */
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Modal, ScrollView, View } from "react-native";
+import { useHold } from "../chatLinks/holds";
 import {
   aboutOf, changedLine, desktopSteps, draw, LIKENESS, line, MARKED, MARKED_MEANS, MAX_WORDS, modeName, modeWarning, NOTES, outcomeLine, pathOf, sayBoardProblem, sendLabel, wayLine,
   type BoardDesk, type BoardProblem, type Boards, type BoardView, type Comment, type El, type PictureHead, type Review,
@@ -37,6 +38,7 @@ export function BoardScreen({ open, place, onClose }: { open: OpenBoard; place: 
   const { still } = useLook(), { book, machine } = place, [desk, setDesk] = useState<BoardDesk | null>(null);
   useEffect(() => { const d = book.open(machine.id, open.chatId, open.board); setDesk(d); void d.refresh(); return () => { d.close(); }; }, [book, machine.id, open.chatId, open.board]);
   const [back, setBack] = useState<{ go: () => void } | null>(null);
+  useHold(true);
   return (
     <Modal visible animationType={still ? "none" : "slide"} onRequestClose={() => (back ? back.go() : onClose())} statusBarTranslucent navigationBarTranslucent>
       {desk ? <Board desk={desk} open={open} place={place} onClose={onClose} onBack={setBack} /> : <Page title={open.title} back="Close" icon="x" onBack={onClose}><View /></Page>}

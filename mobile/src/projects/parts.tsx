@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Modal, ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { sayProjectProblem, type ProjectProblem, type ProjectResult } from "../../../shared/projects/index.ts";
 import { Button, IconButton, Txt, useLook } from "../sidebar";
 
@@ -81,6 +82,7 @@ export function Confirm({ title, children, yes, no, busy, onYes, onNo }: { title
 /** A page over everything, with its own scroll and room for the keyboard. */
 export function Page({ open, title, on, onClose, children }: { open: boolean; title: string; on: string; onClose: () => void; children: ReactNode }) {
   const { c, still } = useLook(), inset = useSafeAreaInsets();
+  useHold(open);
   return (
     <Modal visible={open} animationType={still ? "none" : "slide"} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>

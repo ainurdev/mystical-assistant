@@ -2,12 +2,13 @@
  *  pairing and settings in its slots. One connection, one set of chats and one pairing for all. */
 import { addNetworkStateListener } from "expo-network";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { AppState, useColorScheme, View } from "react-native";
+import { AppState, Linking, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { createBackgroundClient, type BackgroundClient } from "../../../shared/backgroundControls/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
+import { createLinkInbox } from "../../../shared/chatLinks/index.ts";
 import { createDesignSystemsClient, type DesignSystemsClient } from "../../../shared/designSystems/index.ts";
-import { endsAccess } from "../../../shared/deviceRuns/index.ts";
+import { chatAt, endsAccess } from "../../../shared/deviceRuns/index.ts";
 import { createEdits, createFilesClient, type FilesClient, type FileTarget } from "../../../shared/files/index.ts";
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
@@ -18,6 +19,7 @@ import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees, type Checkout } from "../../../shared/projects/index.ts";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
+import { ChatLinkPage, linkHolds, useAppDrawn, useHold, useStarting } from "../chatLinks";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createReports, recordDetail, type RenderText } from "../chatReports";
 import { ButlerPanel, BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
@@ -154,7 +156,16 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const manage = createManagement({ app, link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   /** With the link that has a chat's switched-off tools in it: only whether there are any is kept, and a chat that has some isn't copied. */
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
+  // Heard here and not in a screen: Android can take the screen away and make it again under running code, and Root draws App anew after a fault.
+  // Whose chat it is, `placed` knows already from the app's own lists: nothing is asked for a link.
+  const links = createLinkInbox({ holds: linkHolds, place: (id, chat) => chatAt(id, chat, placed.rows).k === "ordinary" });
+  links.listen({
+    initial: () => Linking.getInitialURL(), startIsFresh: false,
+    onLink: (f) => { Linking.addEventListener("url", ({ url }) => f(url)); },
+    onLeave: (f) => { AppState.addEventListener("change", (s) => { if (s === "background") f(); }); },
+  });
   const fresh = (id: string | null) => {
+    links.forget(id);
     placed.forget(id);
     boards.forget(id);
     copyMove.clear(id);
@@ -196,6 +207,10 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     const data = useSyncExternalStore(desktops.subscribe, desktops.data);
     useSyncExternalStore(places.subscribe, () => picks);
     const found = useTranscripts(controls, data);
+    useAppDrawn();
+    useStarting(!prefs || !look);
+    useHold(nav.state.sheets.length > 0);
+    const linkUp = useSyncExternalStore(links.subscribe, links.get) !== null, linkNote = useSyncExternalStore(links.subscribe, links.note);
     // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
     const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
@@ -203,6 +218,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     // One of these pages at a time: iOS shows one modal.
     const [managing, setManaging] = useState<{ nodeId: string; chatId: string } | null>(null), [archived, setArchived] = useState(false), [copying, setCopying] = useState<{ nodeId: string; chatId: string } | null>(null);
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
+    const there = (p: { nodeId: string } | null) => !!p && data.machines.some((m) => m.id === p.nodeId);
+    // Also for a page that failed: its stand-in is no Modal and can't hold links back itself. Every page in `over` belongs in here.
+    useHold(archived || there(managing) || there(copying) || [agent, profiles, next].some((p) => p?.on && there(p)));
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
     /** Null too while another machine answers there, or this phone was turned away: `level` alone keeps the last word. */
     const levelNow = (id: string) => (lets(id) ? desktops.level(id) : null);
@@ -297,6 +315,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                   return null;
                 }} />)} />}
               {archived && <ScreenRecovery kind="page" shape="cover" at={["archived"]} look={lookOf({ theme })} back={{ label: "Close", onPress: () => setArchived(false) }} draw={() => (<ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />)} />}
+              <ScreenRecovery kind="page" shape="cover" at={["link", linkNote]} open={linkUp} look={lookOf({ theme })} onDown={(down) => { if (down) links.failed(); }}
+                draw={() => <ChatLinkPage inbox={links} data={data} latest={desktops.data} onOpenChat={nav.openChat} />} />
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={(id) => { marks.retry(id); desktops.retry(id); }}
             refreshing={pulled} onRefresh={() => { setPulled(true); for (const m of data.machines) marks.retry(m.id); void desktops.refresh().finally(() => setPulled(false)); }}
