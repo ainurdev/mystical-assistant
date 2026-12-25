@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { RunEvent } from "../../shared/node/index.ts";
-import { CODES, endingContext, endingOf, provenHit, sayEnding, UNPROVEN, withoutFailures, type Cause, type EndedTurn, type EndingContext, type TurnEnding } from "../../shared/turnOutcomes/index.ts";
+import { CODES, endedWell, endingContext, endingOf, provenHit, sayEnding, UNPROVEN, withoutFailures, type Cause, type EndedTurn, type EndingContext, type TurnEnding } from "../../shared/turnOutcomes/index.ts";
 
 interface Case { turn: EndedTurn & { outcome?: { code: string } }; events: RunEvent[] }
-const real = (JSON.parse(readFileSync(new URL("./answers.json", import.meta.url), "utf8")) as { cases: Record<string, Case> }).cases;
+const real: Record<string, Case> = Object.fromEntries((JSON.parse(readFileSync(new URL("./answers.json", import.meta.url), "utf8")) as { answers: { name: string; body: Case }[] }).answers.map((a) => [a.name, a.body]));
 const X: EndingContext = { desktop: "Studio", online: true, writes: true, waits: false, paired: false, elsewhere: false, limitRow: false };
 const over = { state: "over", row: "desktop" } as const;
 const clean = (e: TurnEnding | null) => { const all = JSON.stringify([e, e && sayEnding(e, X)]); assert.doesNotMatch(all, /PRIVATE|kim|token|Traceback|claude exited|API Error/); return e; };
@@ -77,6 +77,23 @@ test("an answer is a result marked as good; that the agent said the words too pr
   assert.equal(withoutFailures(row("done"), fine), fine);
   assert.equal(withoutFailures(told, [tool])[0], tool, "tool output is the transcript's own");
   assert.match(JSON.stringify(withoutFailures(row("done"), [{ type: "retry", attempt: 1, max: 2, delay_ms: 1, error: "at /PRIVATE" }])), /the request failed/);
+});
+
+test("a reason that can't be read, or stands beside \"done\", never proves an answer; none and null are normal", () => {
+  const odd = [{ code: 7 }, { code: null }, { code: " " }, {}, "crashed", "", false, 0, true, 7, [], ["crashed"], { label: "PRIVATE" }], good = [says("The list."), res("The list.", { is_error: false })];
+  for (const [status, reasons] of [["done", [...odd, { code: "crashed" }, { code: "delivered" }, { code: "melted" }]], ["error", odd]] as const) for (const o of reasons) {
+    const t = row(status, o), e = clean(endingOf(t, good, over)), at = `${status} ${JSON.stringify(o)}`;
+    assert.deepEqual([e?.cause, e?.answer, endedWell(t)], [status === "done" ? "mixed" : "unsaid", false, false], at);
+    for (const cut of [false, true]) assert.doesNotMatch(JSON.stringify(withoutFailures(t, good, { cut })), /The list/, at);
+    assert.match(sayEnding(e!, X).text, /on Studio/, at);
+    assert.match(JSON.stringify(withoutFailures(t, [text, ...good])), /I began/, at);
+  }
+  for (const o of [undefined, null]) {
+    const t = row("done", o);
+    assert.deepEqual([endingOf(t, good, over), withoutFailures(t, good), withoutFailures(t, good, { cut: true }), endedWell(t)], [null, good, good, true]);
+    assert.equal(endingOf(row("error", o), good, over)?.answer, true, "an older desktop's failed row, its result marked as good");
+  }
+  for (const s of ["error", "running", "paused", undefined]) assert.equal(endedWell({ status: s }), false);
 });
 
 test("a page that ends at a message: in a turn that didn't end well its last one isn't shown", () => {

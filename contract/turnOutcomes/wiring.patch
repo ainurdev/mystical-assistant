@@ -444,7 +444,7 @@
        const going = t.id === turn.id ? turn.state === "live" || turn.state === "unclear" : false;
 -      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${going}/${t.prompt.length}`;
 +      const state = !going ? "over" : turn.state === "live" && turn.lingering ? "lingering" : "live", row = readsChats() ? "desktop" : "phone", after = turns[i + 1];
-+      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${state}/${t.prompt.length}/${t.status}/${t.outcome?.code}/${row}/${after?.id}`;
++      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${state}/${t.prompt.length}/${t.status}/${JSON.stringify(t.outcome)}/${row}/${after?.id}`;
        let have = folded.get(t.id);
 -      if (have?.of !== of) folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], foldTurn(t, joinLive(own, now), { live: going })) });
 +      if (have?.of !== of) {

@@ -90,13 +90,23 @@ function formOf(words: string, other: boolean, refused: "limit" | "credits" | nu
 
 /** outcomes._error_shaped, and any error that names itself at the start. */
 const isShaped = (words: string): boolean => HEAD.test(words) || (words.length <= 300 && formOf(words, true, null) !== null);
+/**
+ * A desktop sends a reason with status "error" only, and always as an object with a code. A row that is well has none, or null
+ * (store.transcript, store.last_turn). So whatever else stands there, "" and false too, takes proof away and never gives any.
+ */
+const hasReason = (turn: EndedTurn): boolean => turn.outcome !== undefined && turn.outcome !== null;
+const codeOf = (turn: EndedTurn): string => str(fields(turn.outcome).code).trim();
 /** The row says that it failed, or gives a reason for failing beside another status. */
-const hasFailed = (turn: EndedTurn): boolean => turn.status === "error" || !!str(fields(turn.outcome).code);
+const hasFailed = (turn: EndedTurn): boolean => turn.status === "error" || hasReason(turn);
+/** The row speaks against itself, or its reason can't be read. Then no mark of a result is believed. */
+const isAtOdds = (turn: EndedTurn): boolean => hasReason(turn) && (turn.status !== "error" || !codeOf(turn));
+/** The row says that it finished, and nothing on it speaks against that. Its events have to say the same: `answersIn` of shared/fileReferences. */
+export const endedWell = (turn: { status?: unknown; outcome?: unknown }): boolean => turn.status === "done" && !hasReason(turn as EndedTurn);
 /** Older desktops kept a failing result without its mark, so on a failed row a missing mark isn't a good sign. */
-const isFailing = (e: Fields, failedRow: boolean): boolean => !!e.is_error || (failedRow && (e.is_error !== false || isShaped(str(e.result).trim())));
+const isFailing = (e: Fields, failedRow: boolean, atOdds: boolean): boolean => !!e.is_error || atOdds || (failedRow && (e.is_error !== false || isShaped(str(e.result).trim())));
 
 /** What the events say. A good answer takes back what failed before it in the same turn. */
-function scan(events: readonly unknown[], failedRow: boolean) {
+function scan(events: readonly unknown[], failedRow: boolean, atOdds: boolean) {
   let answer = false, bad: { words: string } | null = null, refused: "limit" | "credits" | null = null, stopped = false, ended = false;
   const asks = new Set<string>(), runs = new Set<string>();
   for (const raw of events) {
@@ -105,11 +115,11 @@ function scan(events: readonly unknown[], failedRow: boolean) {
       case "result": {
         const words = str(e.result).trim();
         ended = true;
-        const failing = isFailing(e, failedRow);
+        const failing = isFailing(e, failedRow, atOdds);
         answer = !failing && !!words;
         // A long one may only speak of an error (outcomes._error_shaped).
         bad = failing ? { words: words.length > 300 ? "" : words } : null;
-        if (!bad) refused = null;
+        if (!bad || e.is_error === false) refused = null;
         break;
       }
       case "error": bad = { words: str(e.message) }; break;
@@ -128,9 +138,9 @@ function scan(events: readonly unknown[], failedRow: boolean) {
 /** Null: it goes on, it ended well, or the desktop's word on it is still to come. */
 export function endingOf(turn: EndedTurn, events: readonly RunEvent[], o: EndingOptions): TurnEnding | null {
   if (o.state === "live") return null;
-  const seen = scan(events, hasFailed(turn)), other = str(turn.runtime).startsWith("acp:"), row = fields(turn.outcome), code = str(row.code);
+  const seen = scan(events, hasFailed(turn), isAtOdds(turn)), other = str(turn.runtime).startsWith("acp:"), row = fields(turn.outcome), code = codeOf(turn);
   const end = (cause: Cause, basis: TurnEnding["basis"]): TurnEnding => ({
-    turn: turn.id, cause, basis, answer: seen.answer && cause !== "mixed", open: o.state === "lingering", stopped: seen.stopped && cause !== "stopped", background: seen.background, asked: seen.asked && o.state === "over",
+    turn: turn.id, cause, basis, answer: seen.answer, open: o.state === "lingering", stopped: seen.stopped && cause !== "stopped", background: seen.background, asked: seen.asked && o.state === "over",
     agent: cause === "agent_login" ? (AGENT.exec(str(row.agent)) ?? AGENT.exec(other ? str(turn.runtime).slice(4) : ""))?.[0] ?? null : null,
     other: other || cause === "agent_login", after: !o.next ? "nothing" : o.next.sent_by === "mystical:resume" || (!o.next.sent_by && str(o.next.prompt).startsWith("⏮ ")) ? "carried" : "turn",
   });
@@ -145,7 +155,7 @@ export function endingOf(turn: EndedTurn, events: readonly RunEvent[], o: Ending
   if (o.row === "phone") return seen.bad || seen.stopped ? guess() : seen.ended ? null : end("unseen", "none");
   switch (turn.status) {
     case "running": return null;                       // its row is read again once it ends
-    case "done": return code ? end("mixed", "none") : seen.stopped ? end("stopped", "recorded") : null;
+    case "done": return hasReason(turn) ? end("mixed", "none") : seen.stopped ? end("stopped", "recorded") : null;
     case "error": return !code ? guess() : (CODES as readonly string[]).includes(code) ? end(code as Code, "said") : end("newer", "none");
     default: return end("unseen", "none");             // a word a newer desktop has for a row
   }
@@ -171,14 +181,14 @@ export const WITHHELD = "These words may be an error's own, so they aren't shown
  * ended well stays only if the agent's work or a result follows it here.
  */
 export function withoutFailures(turn: EndedTurn, events: readonly RunEvent[], o: { cut?: boolean } = {}): readonly RunEvent[] {
-  const failed = hasFailed(turn), code = str(fields(turn.outcome).code), named = failed && !!code && code !== "delivered";
+  const failed = hasFailed(turn), atOdds = isAtOdds(turn), code = codeOf(turn), named = failed && !!code && code !== "delivered";
   const failing: string[] = [];
   let stopped = false, last = -1;
   events.forEach((raw, i) => {
     const e = fields(raw), words = squash(str(e.type === "error" ? e.message : e.result));
     if (e.type === "stopped") stopped = true;
     if (e.type === "text" || e.type === "thinking" || e.type === "tool" || e.type === "result") last = i;
-    if (words && (e.type === "error" || (e.type === "result" && isFailing(e, failed)))) failing.push(words);
+    if (words && (e.type === "error" || (e.type === "result" && isFailing(e, failed, atOdds)))) failing.push(words);
   });
   const isError = (words: string): boolean => failing.some((f) => overlap(f, squash(words))) || (HEAD.test(words) && (failed || turn.status !== "done"))
     || (named && words.length <= 300 && formOf(words, true, null) === code);
@@ -192,7 +202,7 @@ export function withoutFailures(turn: EndedTurn, events: readonly RunEvent[], o:
       if (words && (open || isError(words))) return but({ text: "" });
     }
     // `is_error` is set, so nobody takes what is left for an answer.
-    if (e.type === "result" && (isFailing(e, failed) || (failed && stopped))) return but({ result: "", is_error: true });
+    if (e.type === "result" && (isFailing(e, failed, atOdds) || (failed && stopped))) return but({ result: "", is_error: true });
     return raw;
   });
   return changed ? safe : events;

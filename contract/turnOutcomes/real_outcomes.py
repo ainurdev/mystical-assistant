@@ -86,10 +86,11 @@ for i, (status, elapsed, runtime, events) in enumerate(CASES.values()):
     store.finish_turn(tid, status, None, elapsed)
 page = store.transcript(sid)
 KEEP = ("id", "seq", "status", "elapsed", "runtime", "outcome")
-out = {}
+out = []
 for name, t in zip(CASES, page["turns"]):
-    out[name] = {"turn": {k: t[k] for k in KEEP if k in t}, "events": [{**e, "at": 0} for e in page["events"] if e["turn_id"] == t["id"]]}
-said = json.dumps({"desktop": "89bc66d1", "cases": out}, ensure_ascii=False, indent=1) + "\n"
+    out.append({"name": name, "body": {"turn": {k: t[k] for k in KEEP if k in t}, "events": [{**e, "at": 0} for e in page["events"] if e["turn_id"] == t["id"]]}})
+# A name and a body alone: seen on the desktop, not asked of a route (contract/parity/check.py `recorded`).
+said = json.dumps({"about": "Written by contract/turnOutcomes/real_outcomes.py from the bridge's own store at 89bc66d1. Do not edit.", "answers": out}, ensure_ascii=False, indent=1) + "\n"
 path = os.path.join(here, "answers.json")
 if "--write" in sys.argv:
     with open(path, "w", encoding="utf-8") as f:

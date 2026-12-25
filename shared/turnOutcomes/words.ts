@@ -73,7 +73,7 @@ const SAYS: Record<Cause, Says> = {
   crashed: { title: "Ended with an error", tone: "bad", text: (_at, desktop) => `The agent stopped unexpectedly. The error itself is in this chat on ${desktop}.`, here: LOOK, self: true },
   failed: { title: "Failed", tone: "bad", text: () => "It ended with an error, and no reason was recorded.", here: LOOK, self: true },
   newer: { title: "Failed", tone: "bad", text: (_at, desktop) => `The reason is one this app doesn't know yet. It is in this chat on ${desktop}.`, here: LOOK, self: true },
-  mixed: { title: "End not clear", tone: "care", text: () => "The desktop says that this turn finished and also that it failed.", here: LOOK },
+  mixed: { title: "End not clear", tone: "care", text: (_at, desktop) => `${desktop} says that this turn finished and also that it failed. Words that could be an error's are left out here, and are in this chat on ${desktop}.`, here: LOOK },
   unsaid: { title: "Failed", tone: "bad", text: (_at, desktop) => `This phone wasn't told why. Look at this chat on ${desktop}.`, here: LOOK, self: true },
   unseen: { title: "End not known", tone: "care", text: () => "It is over, but this phone has no record of how it ended.", here: LOOK, self: true },
 };
