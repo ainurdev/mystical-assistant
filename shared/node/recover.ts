@@ -106,7 +106,7 @@ export type SendFate =
   | { state: "unknown"; problem: Problem };
 
 /** `knownTurns`: the ids of the chat's turns before the send. `keyed`: as the "uncertain" problem said; leave it out if the app died before it knew. */
-export async function checkSend(d: DesktopClient, sent: Pick<SendInput, "chatId" | "prompt" | "key"> & { keyed?: boolean }, knownTurns: readonly string[]): Promise<SendFate> {
+export async function checkSend(d: DesktopClient, sent: Pick<SendInput, "chatId" | "prompt" | "key" | "flow"> & { keyed?: boolean }, knownTurns: readonly string[]): Promise<SendFate> {
   if (sent.keyed) {
     const key = await d.findKey(sent.key);
     if (!key.ok) return { state: "unknown", problem: key.problem };
@@ -114,7 +114,9 @@ export async function checkSend(d: DesktopClient, sent: Pick<SendInput, "chatId"
   }
   const page = await d.chat(sent.chatId, { tail: 1 });
   if (!page.ok) return { state: "unknown", problem: page.problem };
-  const turn = page.value.turns.find((t) => !knownTurns.includes(t.id) && t.prompt.trim() === sent.prompt.trim());
+  // A flow's turn is kept with its step's command in front, and for some with words behind (paths.start_flow).
+  const words = sent.prompt.trim(), same = (t: string) => (sent.flow ? t.includes(words) : t.trim() === words);
+  const turn = page.value.turns.find((t) => !knownTurns.includes(t.id) && same(t.prompt));
   return turn ? { state: "looks_started", jobId: turn.id } : { state: "not_seen", keyed: false };
 }
 

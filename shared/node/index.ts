@@ -6,5 +6,6 @@ export * from "./rights.ts";
 export * from "./client.ts";
 export * from "./attach.ts";
 export * from "./controls.ts";
+export { FLOW_TRIMS, refuseFlow, type FlowRun, type FlowStart } from "./flow.ts";
 export * from "./recover.ts";
 export { PROTOCOL, type Feature } from "./proposed.ts";

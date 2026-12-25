@@ -52,7 +52,7 @@ socket.socket.connect = socket.socket.connect_ex = _no_network
 socket.create_connection = socket.getaddrinfo = _no_network
 sys.path.insert(0, root)
 
-from bridge import acp_agents, config, experimental, models, node_peer, node_trust, profiles, queue_manager, relevance, runner, store  # noqa: E402
+from bridge import acp_agents, aifeatures, config, experimental, models, node_peer, node_trust, paths, profiles, queue_manager, relevance, runner, store  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 store.init()
@@ -83,9 +83,17 @@ class Child:
     kill = terminate
 
 
+asked = {}      # what the last run was started with
+
+
 def start(chat_id, prompt, image_paths, project=None, job_id=None, session_id=None, **k):
     if runner.live_job(session_id):
         return None
+    asked.clear()
+    asked.update({n: k.get(n) for n in ("model", "permission_mode", "effort", "ponytail", "style", "flow", "flow_by", "bold")})
+    if k.get("flow"):                       # as runner.start_streaming_job has it, for a Claude turn on this machine
+        prompt = paths.start_flow(session_id, k["flow"], k.get("flow_by") or "you", prompt, k.get("bold") or False)
+    asked["prompt"] = prompt
     job = runner.Job(job_id or os.urandom(16).hex(), chat_id, session_id)
     job.proc = Child()
     job.cwd = os.path.join(base, "shop")
@@ -406,6 +414,51 @@ profiles.update(ask_first, {"mode": "bypassPermissions"})
 ask("a prompt with a profile that changed since", "POST", "run", {**plain_, "profile_id": ask_first, "permission_mode": "default"}, "run")
 settled("the settings after a profile that changed since")
 config.MINIAPP_PERMISSION_MODE = was
+
+# ── a prompt that starts a flow ──────────────────────────────────────────────
+flows = new(title="A flow")
+RUN = {"session_id": flows, "project": "/shop", "prompt": "Totals are off by a cent", "pick_once": True}
+flow_ = lambda name, level="admin", **k: ask(name, "POST", "run", {**RUN, **k}, level)  # noqa: E731
+FIX = {"flow": "fix", "by": "you"}
+flow_("a flow while flows are off", **FIX)
+aifeatures.set_enabled("router", True)
+ask("no flow yet", "GET", f"flow?session={flows}")
+ask("the flow below admin", "GET", f"flow?session={flows}", None, "work")
+flow_("a flow nobody has", flow="paint", by="you")
+flow_("a flow without who picked it", flow="fix")
+flow_("a flow with a command", **{**FIX, "prompt": "/compact"})
+flow_("Bold without Design", **FIX, bold=True)
+flow_("a flow with a model nobody has", **FIX, model="nope")
+flow_("a flow with a mode nobody has", **FIX, permission_mode="nope")
+flow_("a flow with a style that is no name", **FIX, style="x" * 65)
+flow_("a flow that is held", **{**FIX, "prompt": "held subject"})
+
+
+def began(name, **k):
+    """A flow's start, and what its turn was given."""
+    out = flow_(name, **k)
+    log[-1]["got"] = dict(asked)
+    return out["job_id"]
+
+
+ask("", "POST", "session/settings", {"session_id": flows, "permission_mode": "plan", "pick": "permission_mode"}, "run", keep=False)
+PRESET = {"model": "opus", "permission_mode": "bypassPermissions", "effort": "max", "ponytail": "lite", "style": "Concise"}
+turn = began("a flow with its preset", **FIX, **PRESET)
+settled_ = lambda name: ask(name, "POST", "session/settings", {"session_id": flows}, "run")  # noqa: E731
+settled_("the settings after a flow with its preset")
+ask("the flow that is open", "GET", f"flow?session={flows}")
+flow_("a flow in a busy chat", flow="ship", by="you")
+finish(turn, "Done.")
+finish(began("the same flow again", **FIX), "Done.")
+finish(began("a flow with knobs nobody has", flow="ship", by="you", effort="huge", ponytail="huge"), "Done.")
+finish(began("a flow the box guessed", flow="ask", by="guess"), "Done.")
+finish(began("Design, Bold, without the design pack", flow="design", by="you", bold=True), "Done.")
+ask("the turns that began flows", "GET", f"sessions/{flows}?tail=9", None, "work")
+aifeatures.set_enabled("router", None)
+moved = new(title="Runs elsewhere")
+for name, node in (("a chat whose turns run on another machine", "9" * 32), ("a chat that came back", "")):
+    store.set_node(moved, {"id": node, "project": {}, "remote": {"9" * 32: "8" * 32}, "profile": {}})   # as node_run.set_node leaves it
+    ask(name, "GET", f"sessions/{moved}?tail=1", None, "work")
 
 # ── fixed ids, times and folders ────────────────────────────────────────────
 ids: dict = {PHONE: PHONE}

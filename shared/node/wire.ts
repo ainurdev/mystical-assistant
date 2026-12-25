@@ -43,7 +43,7 @@ export interface Chat {
   origin?: string | null;
   /** Another machine's chat, only copied here. This desktop won't let a device drive it. */
   mirror?: { node: string; origin?: string | null; project?: string };
-  /** The machine its turns run on, when that isn't this desktop. */
+  /** The machine its turns run on, when that isn't this desktop. In a ChatPage it is the stored JSON text, whose `id` is "" for a chat that came back. */
   node?: string | null;
   created?: number;
   updated: number;

@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BODY_MAX_BYTES, checkQueued, controlRights, createDesktopClient, createMystical, FILE_MAX_BYTES, FILE_MAX_COUNT, messageKey, pageAt, refuseFiles, retryable, wireName,
   type Attachment, type Chat, type ControlResult, type DesktopClient, type LinkResponse, type NodeLink, type QueueItem } from "../shared/node/index.ts";
-import { createDemoWorld, IDS, manualClock } from "./mock/index.ts";
+import { createDemoWorld, FlowStarts, IDS, manualClock } from "./mock/index.ts";
 
 interface Said { name: string; method: "GET" | "POST"; path: string; sent?: unknown; status: number; body?: unknown; bytes?: [string, number] }
 const { answers } = JSON.parse(readFileSync(new URL("./answers.json", import.meta.url), "utf8")) as { answers: Said[] };
@@ -236,7 +236,7 @@ function sameShape(mock: unknown, real: unknown, at: string): void {
       const tag = m?.type ? "type" : m?.kind ? "kind" : null;
       const like = tag ? (real as Body[]).filter((r) => r[tag] === m[tag]) : real as unknown[];
       if (!like.length) continue;
-      sameShape(m, typeof like[0] === "object" ? Object.assign({}, ...like) : like[0], `${at}[]`);
+      sameShape(m, typeof like[0] === "object" && !Array.isArray(like[0]) ? Object.assign({}, ...like) : like[0], `${at}[]`);
     }
     return;
   }
@@ -478,10 +478,53 @@ test("the mock answers with the bridge's statuses, words and fields, and no fiel
   await like("a prompt with a profile that changed since", "POST", "run", go("Go on", { profile_id: "p_careful", permission_mode: "default" }));
   await same("the settings after a profile that changed since", "session/settings", its({}));
 
+  // a prompt that starts a flow
+  const flows = desk.flows = new FlowStarts();
+  const fid = (await like("a new chat", "POST", "sessions", { project: "/shop", title: "A flow" })).session.id as string;
+  const begin = (name: string, more: object) => like(name, "POST", "run", { session_id: fid, project: "/shop", prompt: "Totals are off by a cent", pick_once: true, ...more });
+  const FIX = { flow: "fix", by: "you" };
+  flows.on = false;
+  await begin("a flow while flows are off", FIX);
+  flows.on = true;
+  await like("no flow yet", "GET", `flow?session=${fid}`);
+  desk.setLevel("work");
+  await like("the flow below admin", "GET", `flow?session=${fid}`);
+  desk.setLevel("admin");
+  await begin("a flow nobody has", { flow: "paint", by: "you" });
+  await begin("a flow without who picked it", { flow: "fix" });
+  await begin("a flow with a command", { ...FIX, prompt: "/compact" });
+  await begin("Bold without Design", { ...FIX, bold: true });
+  await begin("a flow with a model nobody has", { ...FIX, model: "nope" });
+  await begin("a flow with a mode nobody has", { ...FIX, permission_mode: "nope" });
+  await begin("a flow with a style that is no name", { ...FIX, style: "x".repeat(65) });
+  await like("a mode picked", "POST", "session/settings", { session_id: fid, permission_mode: "plan", pick: "permission_mode" });
+  /** Both sides give the turn the same: its prompt, and everything it was started with. */
+  const began = async (name: string, more: object) => {
+    await begin(name, more);
+    const { flow_by, prompt, ...got } = (said(name) as unknown as { got: Body }).got, { chat: _c, by, ...mine } = flows.runs.at(-1)!;
+    assert.deepEqual([mine, by, desk.turnsOf(fid).at(-1)!.prompt], [got, flow_by, prompt], name);
+  };
+  await began("a flow with its preset", { ...FIX, model: "opus", permission_mode: "bypassPermissions", effort: "max", ponytail: "lite", style: "Concise" });
+  await same("the settings after a flow with its preset", "session/settings", { session_id: fid });
+  assert.deepEqual((await like("the flow that is open", "GET", `flow?session=${fid}`)).flow.stations, body("the flow that is open").flow.stations);
+  await begin("a flow in a busy chat", { flow: "ship", by: "you" });
+  assert.equal(flows.open.get(fid)!.path, "fix", "and it starts none");
+  clock.step(60_000);
+  await begin("a flow that is held", { ...FIX, prompt: "held subject" });
+  for (const [name, more] of [["the same flow again", FIX], ["a flow with knobs nobody has", { flow: "ship", by: "you", effort: "huge", ponytail: "huge" }],
+    ["a flow the box guessed", { flow: "ask", by: "guess" }], ["Design, Bold, without the design pack", { flow: "design", by: "you", bold: true }]] as const) {
+    await began(name, more);
+    clock.step(60_000);
+  }
+  const turns = (b: Body) => (b.turns as Body[]).map((t) => t.prompt);
+  assert.deepEqual(turns(await like("the turns that began flows", "GET", `sessions/${fid}?tail=9`)), turns(body("the turns that began flows")));
+
   // What isn't played above is played elsewhere, or can't be in the mock: say which, so a new recording can't be forgotten.
   const left = answers.map((a) => a.name).filter((n) => !compared.has(n)).sort();
   assert.deepEqual(left, ["a file too large", "a picture read back", "a question answered", "a route nobody has", "a turn with a question",
     "an answer's letters past ASCII", "an effort picked", "asked to stop", "removed", "said in an answer",
+    // flow.check.ts plays the client against these.
+    "a chat whose turns run on another machine", "a chat that came back",
     // Bypass and Persian have tests of their own below.
     "Bypass picked", "the cards before the agent answered", "the cards after the agent refused it", "the cards after the agent took it",
     "Persian, said in a prompt and an answer", "Persian in any chat", "the answer by its English word", "the answer by words in both", "the answer by its quotation"].sort());
@@ -725,7 +768,7 @@ test("a Butler's automatic row: to look at, and no control changes or clears it"
 });
 
 test("nothing the app ships reaches the mock", () => {
-  for (const f of ["index", "client", "controls", "attach", "link", "wire"]) {
+  for (const f of ["index", "client", "controls", "flow", "attach", "link", "wire"]) {
     assert.doesNotMatch(readFileSync(new URL(`../shared/node/${f}.ts`, import.meta.url), "utf8"), /from "[^"]*(contract|mock)/, f);
   }
 });

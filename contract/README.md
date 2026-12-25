@@ -73,6 +73,35 @@ Every desktop call resolves to `{ok: true, value}` or `{ok: false, problem}`. Ru
 - **Files:** 8 of 10 MB each, 64 MB for the whole request, checked before anything leaves. The desktop keeps them about a week. A device can read back pictures and videos sent with a prompt, no other files, and nothing sent by `steer`.
 - **Pass the chat row** from `chats` or `createChat`. The one in a `ChatPage` has no `agent` or `mirror`.
 
+## A prompt that starts a flow
+
+`send` with `flow`, typed in [`shared/node/flow.ts`](../shared/node/flow.ts). It reads the chat and `GET flow`, then sends one `POST run`. It needs `admin`, for that second read.
+
+```ts
+desktop.send({ chatId, project, prompt, key, confirmed,
+  flow: { id: "fix", by: "you", run: { model: "opus", mode: "bypassPermissions", effort: "max", trim: "", style: "" } } });
+```
+
+| Field | On the wire | Rule |
+|---|---|---|
+| `id` | `flow` | Up to 12 small letters and digits. Whether it is there and switched on, the desktop says |
+| `by` | `by` | `"you"` only. The desktop refuses a flow without it, and starts one for `"guess"` just the same, so a guess isn't sent |
+| `bold` | `bold: true` | With `design` only, and only where `GET flow` says `pack` |
+| `run.model`, `.mode`, `.effort`, `.trim`, `.style` | `model`, `permission_mode`, `effort`, `ponytail`, `style` | Empty or left out isn't sent and means the chat's own. Any other field is refused |
+| always | `pick_once: true` | The run holds for this prompt. Nothing of it is saved on the chat |
+
+- **The desktop adds no preset.** Without `run` the prompt runs as the chat does. For a flow's preset, read its `run` in `GET flows` and pass it on.
+- **`confirmed: true`** is asked for a `run.mode` in `ASKS_NOTHING`. An empty mode is the chat's own, as with any prompt. **Later steps of a flow run in the chat's own mode**, model and effort, also when the first was stricter.
+- **Not with `profile` or `permissionMode`.** The desktop puts the chat on the profile before it looks at the flow, so a refused flow would leave it there. Use `chooseProfile` first. `permissionMode` without a profile is still refused on an ordinary prompt.
+- **Git level and account can't be given.** The desktop would keep `git_level` on the chat for good, and `agent` moves the chat to another login. The flow follows what the chat has. Branches a flow makes there don't ask the Git level.
+- **Refused before the write**, as `conflict`, since the desktop would answer 200 and start no such flow: a chat whose turns run on another machine, a flow that is open in this chat already, and Bold without the design pack. An unknown effort or trim is `invalid`; the desktop would drop it without a word.
+- **The desktop's own no** comes back in its words as `invalid`: flows off, that flow off, no such flow, another agent than Claude. A busy chat is `conflict`, `held` works as ever. None of them starts anything.
+- **Another open flow is ended by a new one.** Say so before.
+- **`uncertain`: nothing goes out again by itself.** `checkSend` with the same input, `flow` included: a flow's turn is stored with its step's command in front of the words. Then read `GET flow`.
+- **"started" says that the turn began.** If flows were switched off in the moment between the desktop's check and the start, it sends the words as typed and answers the same. Read `GET flow` after a start. A skill's flow is never recorded there.
+- **A style isn't used** in a chat this phone made on the desktop, and none of `trim` where the ponytail plugin is off. The answer doesn't say so.
+- **In a chat an editor or a terminal began**, the first turn from here also stores a mode where the chat had none: the owner's "New session mode". Later steps run in that.
+
 ## For native: `NodeLink` and `NodePairing`
 
 [`shared/node/link.ts`](../shared/node/link.ts) has both interfaces, the error codes and what native has to guarantee. In short: `request({nodeId, method, path, body?})` resolves to `{status, body}` for every HTTP answer, and rejects with a `code` when there was none. Reject with `not_sent` only when no byte left; otherwise `no_reply`. Never repeat a request.
@@ -98,6 +127,8 @@ A prompt's first word picks what the agent does: `approve`, `question`, `long`, 
 
 Faults: `world.lose("reply")`, `lose("request")`, `lose("reply", "pair")`, `world.down.add("lan")`, `world.impostors.add(id)`. At a desktop: `restart`, `newList`, `setLevel`, `setNetwork`, `removeDevice`, `clockOff`, `answerThere`, `sendThere`, `pauseQueue`, `queueThere`, and the switches `experimental`, `newChatMode`, `fallbackMode`, `refusesBypass`, `deaf` (a turn that takes no steering), `queue.diskFull` and `lacks` (routes an older desktop hasn't got, such as `"queue"`). `createDemoWorld({noBytes: true})` is an app that can't fetch pictures. Studio has Experimental on and an archived chat; Laptop has it off, and starts new chats in `/shop` on a profile that asks first. `world.traffic` and `world.dials` show what left the phone. With `manualClock()` nothing takes real time. State lives in memory, so reloading the app starts over.
 
+`desktop.flows = new FlowStarts()` lets a mock desktop start flows: `on`, `off`, `packs` and `finish(chatId)` set the stage, `open` and `runs` show what came of it. Until then `GET flow` and a prompt with a flow answer 501, so that `contract/flows`, which has all of flows, can stand in front.
+
 ## Proposed, on no desktop yet
 
 `createDemoWorld({proposed: ["run_key", "run_wait", "gzip"]})` makes Studio pretend to have the plan's C1, C4, C6 and C8. Their names and shapes were chosen here, in [`proposed.ts`](../shared/node/proposed.ts), and need the desktop side to agree. The client uses one only when `connect()` found it listed. C2, the Chats grant, isn't modelled because it isn't approved.
@@ -105,7 +136,7 @@ Faults: `world.lose("reply")`, `lose("request")`, `lose("reply", "pair")`, `worl
 ## Checks
 
 ```sh
-node --test contract/contract.check.ts contract/controls.check.ts
+node --test contract/contract.check.ts contract/controls.check.ts contract/flow.check.ts
 python3 -B contract/backend_check.py [another checkout]
 python3 -B contract/real_answers.py [another checkout] [--write]
 bridge/dashboard/web/node_modules/.bin/tsc -p contract/tsconfig.json
@@ -117,10 +148,11 @@ None of them runs in the pre-push hook or `npm run check` yet.
 
 ## Not covered
 
-- **Real answers** are recorded for the 137 requests in `answers.json`. `projects`, `/node/info` and pairing aren't among them, and no answer crossed a real socket or came from a real agent.
+- **Real answers** are recorded for the 159 requests in `answers.json`. `projects`, `/node/info` and pairing aren't among them, and no answer crossed a real socket or came from a real agent.
 - **TLS, pinning, signing, tunnels, suspension.** The mock has none of them. Compression (C8) is only a name in its list.
 - **Event folding** into rows and cards. `wire.ts` types 16 of the 39 events; the rest arrive as `UnknownEvent`.
 - **No call for** making or changing profiles, and moving a chat that ran to another agent. The desktop has routes for them, at `admin`; the last one only with Experimental on.
 - **A profile for a chat that runs on another machine** is `unavailable`: it needs that machine's profiles, and no call lists them.
 - **Routes:** workspaces, background-command buttons, secret cards, project files, Git and worktrees, terminals, Butler. The mock answers 501 to them.
+- **A flow in the mock** doesn't go on to its next step, and Build and Design never start on a branch of their own. The recorder starts flows with the bridge's own `paths.start_flow`, not through the runner, and no skill's flow.
 - **In the mock:** two cards at once, a turn carried on after a restart, a chat whose turns run on another machine, and waiting between tries over Cloudflare (it does stop after four refusals).

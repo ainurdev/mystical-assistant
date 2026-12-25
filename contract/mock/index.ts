@@ -4,3 +4,4 @@ export * from "./desktop.ts";
 export * from "./world.ts";
 export * from "./fixtures.ts";
 export { SCRIPTS } from "./scripts.ts";
+export { FlowStarts } from "./starts.ts";

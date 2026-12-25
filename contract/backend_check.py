@@ -55,6 +55,28 @@ assert set(re.findall(r'id: "(\w+)"', modes)) == config.MINIAPP_PERMISSION_MODES
 efforts = controls.split("CLAUDE_EFFORTS", 1)[1].split("].map", 1)[0]
 assert set(re.findall(r'"(\w+)"', efforts)) == config.MINIAPP_EFFORTS, "efforts"
 
+with open(os.path.join(os.path.dirname(here), "shared", "node", "flow.ts"), encoding="utf-8") as f:
+    flow = f.read()
+with open(os.path.join(here, "mock", "starts.ts"), encoding="utf-8") as f:
+    starts = f.read()
+from bridge import flowsettings, paths, runner, skillflows  # noqa: E402
+
+flow_id = re.compile(re.search(r"!/(\^\[a-z\].*?\$)/\.test\(f\.id\)", flow)[1])
+assert all(flow_id.match(x) for x in flowsettings.FLOWS), "flow ids"
+assert skillflows._LABEL.pattern.lower() == flow_id.pattern.strip("^$"), "a skill flow's id"
+assert paths.BY.keys() == {"you", "guess"}, "who picked a flow"
+trims = flow.split("FLOW_TRIMS", 1)[1].split("];", 1)[0]
+assert tuple(re.findall(r'"(\w+)"', trims)) == runner._PONYTAIL_LEVELS, "trims"
+assert set(re.findall(r"^  (\w+): \(v\)", flow, re.M)) == set(flowsettings._RUN), "a flow's run"
+for name in flowsettings.FLOWS:     # the mock's steps, spread out as starts.ts has them
+    const = {m[1]: m[2] for m in re.finditer(r"(GRILL|REVIEW|RETRO|AUDIT): Station = (\[.*?\])", starts)}
+    const["...PARTS"] = steps = re.search(r"PARTS: Station\[\] = \[(.*)\];", starts)[1]
+    const = {"...PARTS.slice(1)": steps.split("], ", 1)[1], **const}   # the longer name first
+    row = re.search(rf"^  {name}: \[(.*)\],$", starts, re.M)[1]
+    for k, val in const.items():
+        row = row.replace(k, val)
+    assert json.loads(f"[{row}]") == [list(st[:3]) for st in paths.PATHS[name]], f"the steps of {name}"
+
 v = read("vectors.json")
 p = v["pairing"]
 for role in ("node", "device"):
