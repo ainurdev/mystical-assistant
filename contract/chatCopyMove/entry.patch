@@ -1,0 +1,28 @@
+--- a/mobile/src/chatManagement/ChatSteps.tsx
++++ b/mobile/src/chatManagement/ChatSteps.tsx
+@@ -23,6 +23,8 @@
+   /** Where the first step's Back leads. Left out: the page closes. */
+   onBack?: () => void;
+   onClose: () => void;
++  /** Opens copying and moving for this chat (chatCopyMove). Left out: not offered. */
++  onCopyMove?: () => void;
+ }
+ 
+ type Step = { k: "menu" } | { k: "rename" } | { k: "review"; review: ChatReview } | { k: "stopped"; problem: ManageProblem; action: ChatAction } | { k: "after"; review: ChatReview; outcome: ManageOutcome };
+@@ -30,7 +32,7 @@
+ const verb = (a: ChatAction): string => (a.do === "rename" ? "Rename" : a.do === "restore" ? "Reopen" : a.as === "done" ? "Archive as done" : "Archive as abandoned");
+ const TITLES = { menu: "Manage chat", rename: "Rename chat", stopped: "Not changed", after: "Manage chat" } as const;
+ 
+-export function ChatSteps({ open, manage, nodeId, chatId, desktop, onBack, onClose, onChanged, onArchived, onOpen }: ChatStepsProps) {
++export function ChatSteps({ open, manage, nodeId, chatId, desktop, onBack, onClose, onChanged, onArchived, onOpen, onCopyMove }: ChatStepsProps) {
+   const at = `${nodeId}/${chatId}`, chats = manage.at(nodeId), { stars } = manage;
+   const now = useAsked(at, () => chats.look(chatId)), act = useAct();
+   const [step, setStep] = useState<Step>({ k: "menu" }), [name, setName] = useState(""), [note, setNote] = useState<string | null>(null), [sent, setSent] = useState(false);
+@@ -93,6 +95,7 @@
+               : <>
+                 <Go label="Archive as done" sub="Out of the lists. Everything in it stays." disabled={act.busy} onPress={() => look({ do: "hide", as: "done" })} />
+                 <Go label="Archive as abandoned" sub="The same, marked as given up." disabled={act.busy} onPress={() => look({ do: "hide", as: "abandoned" })} />
++                {onCopyMove && <Go label="Copy or move" sub="A second chat from this one, or another project." disabled={act.busy} onPress={onCopyMove} />}
+               </>}
+           </Group>
+         ) : <Note>{chat.copy ? "This is a copy of a chat on another machine. Rename or archive it on that machine." : `Renaming and archiving need full access on ${on}. Someone can change this phone's access there, under Paired devices.`}</Note>}
