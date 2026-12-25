@@ -34,6 +34,7 @@ import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contrac
 import { addAppearance } from "../../../contract/projectAppearance/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
+import { addMaps } from "../../../contract/projectMap/world.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
@@ -77,6 +78,7 @@ butler.task(1).designs = TASK_DESIGNS;
 const gallery = addGallery(world).get(IDS.studio)!;
 addDocs(world);
 addReports(world);
+const maps = addMaps(world, projects).get(IDS.studio)!;
 const kept = addViews(world).get(IDS.studio)!;
 demoChatManagement(world);
 demoCopyMove(world, projects);
@@ -164,6 +166,8 @@ function Tools() {
         <PickRow kind="switch" label="In 15 seconds, answer the Butler's first request at Studio" on={false} onPress={() => { setTimeout(() => studio.answerThere(butler.task(1).session!, "deny"), 15_000); }} />
         {lose("Lose the reply to the next change of a kept view", /view-save$|saved-views\/delete$/)}
         <Txt testID="mock-views" size={13} color={c.txm} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{`Kept views Studio wrote or removed: ${kept.writes.length}`}</Txt>
+        <PickRow kind="switch" label="In 15 seconds, the basket rules' worktree is on another branch" on={false} onPress={() => { setTimeout(() => { const t = projects.get(IDS.studio)!.repos.get("/shop")!.trees.find((x) => x.branch === "wt/checkout"); if (t) t.branch = "wt/other"; }, 15_000); }} />
+        <Txt testID="mock-maps" size={13} color={c.txm} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{`Code map requests that aren't reads: ${maps.others.length}`}</Txt>
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />

@@ -18,6 +18,7 @@ import { createNextSteps, type NextSteps } from "../../../shared/nextSteps/index
 import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createViewsBook } from "../../../shared/views/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+import { createMapClient, type MapClient } from "../../../shared/projectMap/index.ts";
 import { pinWorktrees, type Checkout } from "../../../shared/projects/index.ts";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
@@ -48,7 +49,7 @@ import { WithNamedFiles } from "./Named";
 import { createPasteDesk } from "./paste";
 import { MessagePictures, WithPictures } from "./Pictures";
 import { ChatData, PageView, ViewsTab, VIEWS_TAB, WithViews } from "./Views";
-import { FilesTab, GitTab } from "./Work";
+import { FilesTab, GitTab, MapTab, MAP_TAB } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
 import { Settings } from "./Settings";
@@ -58,7 +59,7 @@ import { shield } from "./shield";
 const EVERY_MS = 10_000;
 const DOCS_TAB = "docs";
 /** The right panel's tabs that are built. */
-const TABS = [...DETAIL_TABS.filter((t) => ["session", "files", "git", "project", DOCS_TAB].includes(t.key)), DESIGNS_TAB, VIEWS_TAB];
+const TABS = [...DETAIL_TABS.filter((t) => ["session", "files", "git", "project", DOCS_TAB].includes(t.key)), DESIGNS_TAB, VIEWS_TAB, MAP_TAB];
 
 const drawView: DrawView = (event) => <PageView event={event} />;
 /** A report's text, by the docs' own reader. Only a view in it can be pressed: it opens whole, from what is here already. */
@@ -123,6 +124,13 @@ export function createApp({ node, storage, picker, clipboard, tools, unreleased 
     if (!w) works.set(id, w = { files: createFilesClient(link, id), git: createGitClient(link, id, { memory: gitMemory, ...(unreleased ? { proposed: unreleased.git } : {}) }) });
     return w;
   };
+  /** Code maps are read, never made. What was read is the panel's own, and goes with it. */
+  const maps = new Map<string, MapClient>();
+  const mapsOn = (id: string): MapClient => {
+    let c = maps.get(id);
+    if (!c) maps.set(id, c = createMapClient(link, desktops.projects(id)));
+    return c;
+  };
   /** Design boards, in memory. Only the note of a message without an answer is kept, by the storage itself: `keep` turns a failed read into null. */
   const boards = createBoards({ link, gate, desktop: (id) => app.desktop(id), keep: storage, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } });
   /** What projects keep of their views, in memory. */
@@ -173,7 +181,7 @@ export function createApp({ node, storage, picker, clipboard, tools, unreleased 
     reports.forget(id);
     refs.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); shutOut.delete(x); marks.forget(x); systems.delete(x); suggestions.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); shutOut.delete(x); marks.forget(x); systems.delete(x); suggestions.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); maps.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -223,7 +231,7 @@ export function createApp({ node, storage, picker, clipboard, tools, unreleased 
         hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
     }, []);
     /** One exact file that Git or an answer named, for the very chat it was named in. Closing it leads back to where it was named; any other way out forgets it. */
-    const [asked, setAsked] = useState<{ chat: string; file: FileTarget; from: "git" | "answer" } | null>(null);
+    const [asked, setAsked] = useState<{ chat: string; file: FileTarget; from: "git" | "map" | "answer" } | null>(null);
     const askedFor = nav.state.chat && nav.state.detail === "files" ? `${nav.state.chat.machine}/${nav.state.chat.id}` : null;
     useEffect(() => { if (asked && asked.chat !== askedFor) setAsked(null); }, [asked, askedFor]);
     const [pulled, setPulled] = useState(false);
@@ -338,10 +346,13 @@ export function createApp({ node, storage, picker, clipboard, tools, unreleased 
                 : tab === "files"
                 ? <FilesTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).files} edits={edits} asked={asked?.chat === `${at.ref.machine}/${at.ref.id}` ? asked.file : null}
                     onAskedGone={(file) => setAsked((a) => (a?.file === file ? null : a))}
-                    onAskedClosed={() => { setAsked(null); if (asked?.from === "git") nav.openDetail("git"); else nav.back(); }} />
+                    onAskedClosed={() => { setAsked(null); if (asked?.from === "git" || asked?.from === "map") nav.openDetail(asked.from); else nav.back(); }} />
                 : tab === "git"
                 ? <GitTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).git} onChat={nav.back}
                     onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "git" }); nav.openDetail("files"); }} />
+                : tab === MAP_TAB.key
+                ? <MapTab at={at} desktops={desktops} controls={controls} client={mapsOn(at.ref.machine)}
+                    onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "map" }); nav.openDetail("files"); }} />
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={levelNow(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }}
