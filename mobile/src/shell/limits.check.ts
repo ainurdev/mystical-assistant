@@ -312,3 +312,23 @@ test("unpaired: the stored note is emptied, also when nothing was opened, and a 
   u.limits.forget(L); await breathe();
   assert.equal(u.storage.had.get(answersKey(L)), "{}");
 });
+
+test("the hold after a restart stands until its last second whatever is read there, and unreadable storage of one desktop holds no other", async () => {
+  for (const lost of [true, false]) {        // the reply was lost, or the app was closed with the answer on its way
+    const k = await setup(), c = k.limits.at(S), v = val(await c.review(C, WAIT)), go = lost ? () => {} : k.hold("notices");
+    if (lost) { k.world.lose("reply", (r) => r.path.endsWith("/notices")); await c.apply(v, YES); } else { void c.apply(v, YES); await breathe(); }
+    const again = (await k.start()).limits.at(S), read = await again.read(C);
+    assert.ok(read.ok && read.value.state.k === "waiting" && !read.value.state.offers.length, "it stands there as it was asked for");
+    k.clock.step(MAY_ARRIVE_MS - 1000);
+    assert.equal(said(await again.review(C, STAY)), "pending", `lost ${lost}`);
+    k.clock.step(1001);
+    assert.deepEqual([said(await again.review(C, STAY)), k.posts().length], ["ok", 1]);
+    go();
+  }
+  for (const broken of ["words", "throws"]) {
+    const k = await setup(), get = k.storage.getItem;
+    k.stops.get(L)!.stop(C, { slot: 1, since: k.nowS, at: k.nowS + 3600 });
+    if (broken === "words") k.storage.had.set(answersKey(S), "{oops"); else k.storage.getItem = async (key) => { if (key === answersKey(S)) throw new Error("storage"); return get(key); };
+    assert.deepEqual([said(await k.limits.at(S).review(C, STAY)), said(await k.limits.at(S).review(LIMIT_CHATS.waits, STAY)), said(await k.limits.at(L).review(C, STAY))], ["pending", "pending", "ok"], broken);
+  }
+});
