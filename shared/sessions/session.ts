@@ -938,7 +938,7 @@ export function createSession(o: SessionDeps): HeldSession {
     nodeId: client.nodeId, chatId,
     getSnapshot: () => (snap ??= {
       nodeId: client.nodeId, chatId, link, problem, desktop, chat: chat ?? summary,
-      title: chat?.title ?? summary?.title ?? shelf.own(chatId)?.title ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
+      title: chat?.title ?? summary?.title ?? (access === "none" ? null : shelf.own(chatId)?.title) ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
       rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, draft, busy, held, notice,
       mode: { id: chat?.permission_mode ?? null, now: modeRead, failed: modeFailed, editor: !!choice?.editor, who: choice?.who ?? null, key: choice && keyOf(choice) }, elsewhere, noQueue: noQueue(),
@@ -960,9 +960,9 @@ export function createSession(o: SessionDeps): HeldSession {
       if (now) desktop = now;
       const own = !!now && !!shelf.own(chatId);
       if (!own) access = "none";
-      link = now ? "online" : "offline"; problem = why; // whoever tells has heard it already
+      link = own ? "opening" : now ? "online" : "offline"; problem = why; // whoever tells has heard it already
       changed();
-      if (own) void load(); // at "run" a chat this phone made still has its newest turn
+      if (own) void load(true); // at "run" a chat this phone made still has its newest turn
     },
     theirs(row) { if (!closed && !sealed && seal(row)) changed(); },
     async suspend() {

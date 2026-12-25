@@ -27,7 +27,7 @@ export { blocksOf, spansOf, type Block, type Span } from "./markdown.ts";
 export { asking, type Asking } from "./card.ts";
 export { firstReview, sayElsewhere, type EditorActivity, type Elsewhere } from "./elsewhere.ts";
 export { sayMode, type ModeWords } from "./mode.ts";
-export { receivedWords, sayProblem } from "./words.ts";
+export { emptyWords, receivedWords, sayProblem } from "./words.ts";
 
 export type Lane = "ask" | "work" | "wait" | "watch" | "parked" | "idle";
 /** The desktop's own words for a state (dashboard lib/lanes.ts SV). */
@@ -113,7 +113,10 @@ export interface Sessions {
   remember(nodeId: string, chat: Chat): Promise<void>;
   /** What a chat that is open here shows now. Null: it isn't open. Opens and reads nothing. */
   seen(nodeId: string, chatId: string): readonly Row[] | null;
-  /** `f` runs whenever `seen` may say something else: an open chat changed or closed. */
+  /** Whether a chat that is open here is one this phone may not read now, or that is gone, so that its name isn't shown either. Silence, or another
+   *  machine at the address, doesn't make it so. Opens and reads nothing. */
+  barred(nodeId: string, chatId: string): boolean;
+  /** `f` runs whenever `seen` or `barred` may say something else: an open chat changed or closed. */
   watch(f: () => void): () => void;
   start(input: StartInput): Promise<Started>;
   suspend(): Promise<void>;
@@ -240,6 +243,7 @@ export function createSessions(o: SessionsOptions): Sessions {
         chats: got.value.sessions.filter((c) => !c.archived).map((c) => ({ ...listed(nodeId, deviceId, rights, shelf, c, lane(c.id)), ...editor(c.id) })) } };
     },
     seen: (nodeId, chatId) => open.get(at(nodeId, chatId))?.session.getSnapshot().rows ?? null,
+    barred: (nodeId, chatId) => open.get(at(nodeId, chatId))?.session.getSnapshot().access === "none",
     watch(f) { watching.add(f); return () => { watching.delete(f); }; },
     async start({ nodeId, project, text, shownMode, confirm, make: given }) {
       if (!text.trim()) return { ok: false, message: "Write what it should do first." };

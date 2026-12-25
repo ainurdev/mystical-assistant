@@ -107,3 +107,44 @@ test("lowered to Run while a chat stands idle: the app's own next look at its li
   for (let i = 0; i < 44 && x.warnings().length; i++) await wait(250);     // App.tsx EVERY_MS is 10 s; nothing here pulls the list
   await x.settle(); assert.deepEqual([x.warnings().length, TOLD.exec(x.out())?.[0], reads(x) - n, x.writes().length], [0, undefined, 0, 0]);
 });
+
+const NAME = "Zebrafish ledger 4471", TWIN = "Quince ledger 8820", EMPTY = "Nothing of this chat is shown here.", FALSE = /Nothing said here yet/;
+/** An ordinary chat, whose row's own name stands over it, and one of the same id on Laptop. */
+async function named(t: TestContext, mine = false) {
+  const x = await setup(t), desk = x.world.desktop(S), grant = { level: desk.device!.level, network: desk.device!.network };
+  const chat = pinChat(9, NAME, turns("Shelf").slice(0, 3), mine ? `node:${desk.device!.id}` : "dashboard"), id = chat.chat.id, twin = pinChat(9, TWIN, turns("Jar").slice(0, 3));
+  (desk["chats"] as Map<string, MockChat>).set(id, chat); (x.world.desktop(L)["chats"] as Map<string, MockChat>).set(id, twin); await x.refresh();
+  const seen = () => JSON.stringify([x.texts(), x.nodes().map((n) => [n.props["accessibilityLabel"], n.props["accessibilityHint"], n.props["accessibilityValue"]]), x.said]);
+  const heads = () => x.nodes().filter((n) => n.props["accessibilityRole"] === "header").map((n) => x.words(n));
+  const about = () => x.world.traffic.filter((r) => r.nodeId === S && `${r.path} ${JSON.stringify((r as { body?: unknown }).body ?? "")}`.includes(id)).length;
+  const open = async (name = NAME) => { await x.tap(new RegExp(`^${name}`)); await x.until(() => x.sees(/is done\.$/) && !!x.field("composer"), "the chat"); await wait(200); await x.settle(); };
+  await open(); await x.type("composer", "my own words"); await wait(100); await x.settle(); assert.ok(heads().includes(NAME));
+  return { ...x, id, desk, grant, seen, heads, about, open, kept: x.kept };
+}
+
+for (const how of ["run", "removed"] as const) test(`${how === "run" ? "lowered to Run" : "removed"}: the open chat's name goes from the heading and all that is read out, it isn't called empty, and nothing more is asked about it`, async (t) => {
+  const x = await named(t), n = x.about();
+  if (how === "run") x.desk.setLevel("run"); else x.desk.removeDevice();
+  await x.refresh(); await wait(300); await x.settle();
+  assert.deepEqual([x.seen().includes(NAME), TOLD.exec(x.seen())?.[0], x.heads().at(-1), x.sees(EMPTY), x.sees(FALSE), x.about() - n, x.writes().length], [false, undefined, "Chat", true, false, 0, 0]);
+  // Silence after it gives nothing back.
+  x.world.down.add("lan"); x.world.down.add("tailscale"); await x.refresh(); assert.deepEqual([x.seen().includes(NAME), x.sees(FALSE)], [false, false]); x.world.down.clear();
+  assert.ok([...x.kept.values()].some((v) => v.includes("my own words")), "the draft");
+  await x.tap(/^Back to the sidebar/); await wait(50); await x.settle(); assert.equal(x.seen().includes(NAME), false, "nor while it slides away");
+  await x.open(TWIN); assert.ok(x.heads().includes(TWIN) && x.sees("Jar 3 is done.")); await x.tap(/^Back to the sidebar/);
+  if (how === "removed") return;
+  x.desk.setLevel(x.grant.level); await x.refresh(); await x.open();
+  assert.deepEqual([x.heads().includes(NAME), x.sees("Shelf 3 is done."), x.field("composer")!.props["value"], x.writes().length], [true, true, "my own words", 0], "opened again");
+});
+
+test("no answer, a refused network and another machine at the address keep the open chat's name and words", async (t) => {
+  const x = await named(t), kept = (why: string) => assert.deepEqual([x.heads().includes(NAME), x.sees("Shelf 3 is done."), x.sees(EMPTY)], [true, true, false], why);
+  x.world.down.add("lan"); x.world.down.add("tailscale"); await x.refresh(); kept("no answer"); x.world.down.clear();
+  x.desk.setNetwork("off"); await x.refresh(); kept("network"); x.desk.setNetwork(x.grant.network); await x.refresh();
+  x.world.impostors.add(S); await x.refresh(); kept("another machine"); assert.equal(x.writes().length, 0);
+});
+
+test("a chat this phone made keeps its name and its message box at Run", async (t) => {
+  const x = await named(t, true); x.desk.setLevel("run"); await x.refresh(); await wait(300); await x.settle();
+  assert.deepEqual([x.heads().includes(NAME), x.field("composer")!.props["value"], x.sees("Shelf 3 please"), x.sees("Shelf 1 please"), x.sees(EMPTY), x.sees(FALSE)], [true, "my own words", true, false, false, false]);
+});

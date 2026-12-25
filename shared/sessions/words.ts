@@ -1,5 +1,6 @@
 /** What a problem means to the person holding the phone, in one or two plain sentences. */
 import type { Problem, Received } from "../node/index.ts";
+import type { Snapshot } from "./session.ts";
 
 export function sayProblem(p: Problem, desktop: string): string {
   switch (p.kind) {
@@ -20,6 +21,15 @@ export function sayProblem(p: Problem, desktop: string): string {
       }
     default: return `${p.message.charAt(0).toUpperCase()}${p.message.slice(1)}${p.message.endsWith(".") ? "" : "."}`;
   }
+}
+
+/** Where a chat has no rows to show. Only one that was read and has none may be called empty. */
+export function emptyWords(now: Pick<Snapshot, "link" | "access" | "older" | "history">, desktop: string): string {
+  if (now.link === "opening") return `Reading this chat from ${desktop}…`;
+  if (now.access === "none") return "Nothing of this chat is shown here.";
+  if (now.link !== "online") return `This phone has no copy of this chat, and ${desktop} isn't connected.`;
+  if (now.older !== "none") return "The newest turns had nothing for you. There are earlier messages.";
+  return now.history === "last_turn" ? "This phone hasn't seen anything said here." : "Nothing said here yet.";
 }
 
 /** In place of a teammate's chat, which this app doesn't show. */

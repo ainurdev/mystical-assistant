@@ -30,10 +30,11 @@ async function setup(t: TestContext, { hide = false, more }: { hide?: boolean; m
   const x = createAppHarness(world); t.after(() => x.end());
   await x.draw(); await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await x.until(() => x.has(/^Talk about the checkout/) && x.has(new RegExp(`^${TWIN}`)), "the lists");
   const out = () => [...x.texts(), ...x.nodes().flatMap((n) => [n.props["accessibilityLabel"], n.props["accessibilityHint"], n.props["accessibilityValue"]]), ...x.said].filter(Boolean).map((s) => (typeof s === "string" ? s : JSON.stringify(s)));
+  const heads = () => x.nodes().filter((n) => n.props["accessibilityRole"] === "header").map((n) => x.words(n));
   const chat = async (name: RegExp) => { await x.tap(name); await x.until(() => !!x.field("composer"), "the chat"); };
   const tab = async (name: string) => { if (x.has("About this chat")) await x.tap("About this chat"); await x.until(() => x.has(name), name); await x.tap(name); await wait(50); await x.settle(); };
   const job = async () => { await x.tap(/^Plugins/); await x.until(() => x.has(new RegExp(`^${NAME}`)), "the job"); await chat(new RegExp(`^${NAME}`)); };
-  return { ...x, out, chat, tab, job, runs: () => world.traffic.filter((r) => r.path.endsWith("/run")).length };
+  return { ...x, out, heads, chat, tab, job, runs: () => world.traffic.filter((r) => r.path.endsWith("/run")).length };
 }
 
 test("the three tabs draw and read out the job's safe name, and no step tells a person to look for it as a title", async (t) => {
@@ -44,28 +45,38 @@ test("the three tabs draw and read out the job's safe name, and no step tells a 
     if (name !== "Designs") assert.ok(x.out().some((s) => s.includes(SPOT)), `${name}: ${x.texts().slice(-20).join(" | ")}`);
   }
   assert.ok(x.has(/^Checkout ideas, .*made in this chat/));
-  // Everything of these tabs. The transcript and its header under them are another part's.
   assert.equal(x.out().filter((s) => s.includes(PROMPT)).length, 0);
 });
 
-for (const level of ["work", "run"] as const) test(`lowered to ${level} in the middle of a review: it goes with its names, and its kept press sends nothing`, async (t) => {
-  const x = await setup(t); await x.job(); await x.tab("Designs");
+for (const level of ["work", "run", "removed"] as const) test(`${level === "removed" ? level : `lowered to ${level}`} in the middle of a review: it goes with its names, and its kept press sends nothing`, async (t) => {
+  const x = await setup(t); await x.job(); assert.ok(x.heads().includes(NAME), "over the chat, before"); await x.tab("Designs");
   await x.until(() => x.has(/^Checkout ideas, /), "the boards"); await x.tap(/^Checkout ideas, /); await x.until(() => !!(x.has("Send feedback") && x.grab("Send feedback")), "the board"); await x.tap("Send feedback");
   const note = x.nodes().findLast((n) => typeof n.props["onChangeText"] === "function")!; (note.props["onChangeText"] as (s: string) => void)("Bigger buttons"); await x.settle();
   await x.tap("Review the message"); await x.until(() => x.has("Send and start a turn"), "the review");
   assert.ok(x.sees(NAME)); assert.ok(x.sees("Checkout ideas"));
   const kept = x.grab("Send and start a turn")!, before = x.writes().length;
-  x.world.desktop(S).setLevel(level); await x.refresh(); await wait(50); await x.settle();
+  if (level === "removed") x.world.desktop(S).removeDevice(); else x.world.desktop(S).setLevel(level);
+  await x.refresh(); await wait(50); await x.settle();
   kept(); await wait(100); await x.settle();
   assert.deepEqual([x.has("Send and start a turn"), x.has("Review the message"), x.runs(), x.writes().length - before], [false, false, 0, 0]);
   assert.equal(x.out().filter((s) => /INVENTED PROMPT/.test(s)).length, 0); assert.equal([...x.kept].filter((e) => /INVENTED PROMPT/.test(JSON.stringify(e)) || (/boards/.test(e[0]) && PRIVATE.test(e[1]))).length, 0);
   // At Work the chat is still this phone's to read, and its safe name with it.
-  if (level === "work") return;
-  // The heading of the chat's own frame is another part's (#145). Nothing but that one may still have the safe name, and it goes with the chat.
-  const heads = x.nodes().filter((n) => n.props["accessibilityRole"] === "header" && x.words(n) === NAME).length, left = x.texts().filter((s) => PRIVATE.test(s));
-  assert.ok(heads <= 1); assert.equal(left.length, heads, left.join(" | ")); assert.deepEqual(x.nodes().filter((n) => PRIVATE.test(JSON.stringify([n.props["accessibilityHint"], n.props["accessibilityValue"]]))), []);
-  if (x.has("Back to the chat")) await x.tap("Back to the chat");
-  await x.tap(/^Back to the sidebar/); await wait(500); await x.settle(); assert.equal(x.has(new RegExp(NAME)), false);
+  if (level === "work") return assert.ok(x.heads().includes(NAME));
+  const gone = (when: string) => assert.deepEqual([x.out().filter((s) => PRIVATE.test(s)), x.heads().includes(NAME)], [[], false], when);
+  gone("under the panel"); if (x.has("Back to the chat")) await x.tap("Back to the chat");
+  assert.ok(x.heads().includes("Chat")); gone("over the chat");
+  x.world.down.add("lan"); x.world.down.add("tailscale"); await x.refresh(); gone("silence gives nothing back"); x.world.down.clear();
+  await x.tap(/^Back to the sidebar/); await wait(50); gone("while it slides away"); await wait(500); await x.settle(); gone("in the sidebar"); assert.equal(x.writes().length - before, 0);
+});
+
+test("a chat that may not be read any more has its project's name only from a list this phone may still read, and no branch", async (t) => {
+  const x = await setup(t), desk = x.world.desktop(S), where = () => x.texts().filter((s) => /^\/ /.test(s)), lists = () => x.world.traffic.filter((r) => r.nodeId === S && /\/projects(\?|$)/.test(r.path)).length;
+  await x.job(); assert.ok(where().includes("/ Shop / main"), where().join(" | "));
+  desk.setLevel("run"); const n = lists(); await x.refresh(); await wait(50); await x.settle(); assert.ok(lists() > n, "asked anew, at Run"); assert.deepEqual(where(), ["/ Shop"]);
+  desk.spec.names = { ...desk.spec.names, "/shop": "Renamed kiosk" }; await x.refresh(); assert.deepEqual(where(), ["/ Renamed kiosk"], "the desktop's word now, not what was kept");
+  desk.spec.projects = desk.spec.projects.filter((p) => p !== "/shop"); await x.refresh(); assert.deepEqual(where(), [], "off the list, off the screen");
+  desk.spec.projects = ["/shop", ...desk.spec.projects]; await x.refresh(); assert.deepEqual(where(), ["/ Renamed kiosk"]);
+  desk.removeDevice(); await x.refresh(); await wait(50); await x.settle(); assert.deepEqual(where(), []); assert.deepEqual(x.out().filter((s) => PRIVATE.test(s) || /kiosk/.test(s)), []);
 });
 
 test("the same id on another desktop keeps its own name after the job's desktop lowered this phone", async (t) => {
@@ -97,7 +108,7 @@ test("the docs of a job's project name its chat by the safe name, from where the
   assert.ok(x.sees(NAME)); assert.ok(x.sees(new RegExp(`message box of “${NAME}”`))); clean("the words");
   const kept = x.grab("Put it in the message box")!, before = x.writes().length;
   x.world.desktop(S).setLevel("run"); await x.refresh(); kept(); await wait(100); await x.settle();
-  assert.deepEqual([x.has("Put it in the message box"), x.sees(/message box of “/), x.writes().length - before, x.runs()], [false, false, 0, 0]); clean("after");
+  assert.deepEqual([x.has("Put it in the message box"), x.sees(/message box of “/), x.writes().length - before, x.runs()], [false, false, 0, 0]); assert.deepEqual(x.out().filter((s) => PRIVATE.test(s)), [], "after");
 });
 
 test("an older job, kept as a terminal's chat, is named safely where a passage of it is explained", async (t) => {
@@ -107,5 +118,5 @@ test("an older job, kept as a terminal's chat, is named safely where a passage o
   (x.nodes().find((n) => n.props["accessibilityHint"] === "Opens this part, to pick words in it")!.props["onPress"] as () => void)(); await x.settle(); await x.until(() => x.has("All of it"), "the words"); await x.tap("All of it"); await x.tap("Look at what is sent");
   await x.until(() => !!x.field("chat-aside-text"), "the review"); assert.ok(x.words(x.field("chat-aside")!).includes(NAME)); assert.deepEqual(x.out().filter((s) => s.includes(PROMPT)), []);
   const kept = x.grab(/ on Studio$/)!; x.world.desktop(S).setLevel("run"); await x.refresh(); kept(); await wait(100); await x.settle();
-  assert.equal(x.field("chat-aside"), undefined); assert.equal(studio!.asked.length, 0);
+  assert.equal(x.field("chat-aside"), undefined); assert.deepEqual(x.out().filter((s) => PRIVATE.test(s)), []); assert.equal(studio!.asked.length, 0);
 });

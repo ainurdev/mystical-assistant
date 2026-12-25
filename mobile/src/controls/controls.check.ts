@@ -497,3 +497,15 @@ test("words: no path of the desktop or the phone reaches the screen", () => {
   assert.equal(noPaths("read and/or write"), "read and/or write");
   assert.doesNotMatch(sayControl({ kind: "unreachable", message: "can't reach 192.168.1.20" }, "Studio"), /192/);
 });
+
+test("queue: nothing is asked for a desktop that has turned this phone away, nor by an old queue through a new pairing", async () => {
+  let looks = 0; const { controls, d, desk, row, world } = await setup({}, () => { looks++; return { state: "exact" }; }), chat = await row(C), old = controls.queue(S, chat), grant = { level: desk.device!.level, network: desk.device!.network };
+  desk.pauseQueue(C, true); desk.queueThere(C, "Waits"); await old.read(); const item = old.get().list!.items[0]!;
+  desk.removeDevice(); assert.equal((await d.connect()).ok, false);
+  const n = world.traffic.length, was = looks, next = controls.queue(S, chat); assert.notEqual(next, old);
+  await next.read(); await old.read(); assert.deepEqual([world.traffic.length - n, looks - was, next.get().list, old.get().list, next.get().reading], [0, 0, null, null, false]);
+  world.pairNow(S, grant as Parameters<typeof world.pairNow>[1]); controls.clear(S); assert.ok((await controls.app.desktop(S).connect()).ok);
+  const m = world.traffic.length; await old.read(); await old.recheck(); await old.pause(); await old.remove(item); await old.sendNow(item); await old.stop(item); await old.toChat(item, chat); assert.equal((await old.put("Later", [])).state, "refused");
+  assert.deepEqual([world.traffic.length - m, looks - was], [0, 0]);
+  const now = controls.queue(S, chat); await now.read(); assert.deepEqual(texts(now), ["Waits"]);
+});
