@@ -2,6 +2,7 @@
  * Invented desktops and chats, made by code so a 2,600-event chat costs no bytes here.
  * Names, paths, hosts (example.com, private ranges) and codes belong to nobody.
  */
+import type { Profile } from "../../shared/node/controls.ts";
 import type { Feature } from "../../shared/node/proposed.ts";
 import type { RunEvent, StoredEvent, Turn } from "../../shared/node/wire.ts";
 import type { DesktopSpec, Grant, MockChat } from "./desktop.ts";
@@ -47,6 +48,10 @@ export const IDS = {
   longChat: hex(1), shortChat: hex(2), editorChat: hex(3), mirrorChat: hex(4), laptopChat: hex(5), towerChat: hex(6), archivedChat: hex(7),
 } as const;
 
+const profile = (id: string, name: string, mode: string, agent = "claude"): Profile => ({ id, name, agent, account: "", model: "", mode, effort: "" });
+/** On Studio nothing uses them until picked. Laptop starts its new chats in /shop on the first. */
+const PROFILES = [profile("p_careful", "Careful", "default"), profile("p_plain", "No mode of its own", ""), profile("p_free", "Hands off", "bypassPermissions"), profile("p_codex", "Codex", "ask", "codex")];
+
 export type DemoName = "studio" | "laptop" | "attic" | "tower";
 
 /** What to type in the pairing screen. The demo's codes work again and again; real ones don't. */
@@ -65,7 +70,7 @@ export function demoDesktops(proposed?: Feature[]): DesktopSpec[] {
   old.chat.archived = 1;
   return [
     { id: IDS.studio, name: "Studio", addresses: { lan: "192.168.1.20", tailscale: "100.101.4.2" }, ...(proposed ? { proposed } : {}),
-      experimental: true,
+      experimental: true, profiles: PROFILES,
       projects: ["/shop", "/notes", "/labs/weather"], names: { "/shop": "Shop" },
       chats: [
         chat(1, "/shop", "Split the basket rules", "dashboard", longTurns(), 9000),
@@ -73,7 +78,7 @@ export function demoDesktops(proposed?: Feature[]): DesktopSpec[] {
         chat(3, "/labs/weather", "Fix the wind arrow", "vscode", [short("The arrow points the wrong way", "It showed where the wind goes. Now it shows where it comes from.")], 86400),
         mirror, old,
       ] },
-    { id: IDS.laptop, name: "Laptop", addresses: { tailscale: "100.101.4.7" }, projects: ["/shop"],
+    { id: IDS.laptop, name: "Laptop", addresses: { tailscale: "100.101.4.7" }, projects: ["/shop"], profiles: PROFILES, projectDefaults: { "/shop": "p_careful" },
       chats: [chat(5, "/shop", "Try the new checkout", "dashboard", [short("Start the checkout page", "It opens on port 5173.")], 1800)] },
     { id: IDS.attic, name: "Attic server", addresses: { cloudflare: DEMO_PAIRING.attic.address }, projects: ["/backups"], chats: [] },
     { id: IDS.tower, name: "Old tower", build: "baseline", addresses: { lan: "192.168.1.31" }, projects: ["/archive"],

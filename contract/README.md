@@ -42,20 +42,27 @@ Every desktop call resolves to `{ok: true, value}` or `{ok: false, problem}`. Ru
 
 | Want | Call | Needs there |
 |---|---|---|
-| The queue | `queue`, `enqueue`, `editQueued`, `reorderQueued`, `removeQueued`, `steerQueued` | `admin`, for the phone's own chats too |
+| The queue | `queue`, `enqueue`, `editQueued`, `reorderQueued`, `bumpQueued`, `moveQueued`, `removeQueued`, `steerQueued`, `cancelQueued`, `retryQueued`, `resumeQueue` | `admin`, for the phone's own chats too |
 | Search all chats | `searchChats` (three letters or more) | `admin` |
 | Search one chat | `searchChat` | `admin`, and Experimental switched on |
 | Every project's chats | `history` | `admin` |
 | Models, modes, efforts | `choices`, `profiles`, `choose` | `run` in its own chats |
-| Send files | `files` on `send`, `steer`'s third argument, `enqueue` | as those calls |
+| Put a chat on a profile | `chooseProfile` | `admin` |
+| The same, with a prompt | `profile` on `send` | `run` in its own chats |
+| Read any chat there | `chats`, `chat` (archived ones by id) | `work` |
+| Send files | `files` on `send`, `enqueue`, `answerPermission` (deny only); the last argument of `steer` and `answerQuestion` | as those calls |
 | Show a sent picture | `file(path)` | `run` in its own chats, and `NodeLink.bytes` |
 
 - **Draw by `controlRights(level)`**, and offer for a queue row only what its `can` lists. Pass the row as the person read it: words changed there since are refused with `changed`.
 - **Read `done` and `applied`.** The desktop answers 200 when a remove or a reorder did nothing, and when it cleared an effort it doesn't know.
 - **`uncertain` from the queue:** `checkQueued`, with the ids that were there before. The desktop knows no key for a queued prompt, so a second call is a second prompt.
-- **A chat made from a phone starts in `bypassPermissions`** when its project has no profile: commands run without a card. Show the mode before the first prompt. Picking a mode in `ASKS_NOTHING` needs `confirmed: true`, because it also allows the cards that wait right now.
+- **A new chat's mode is the desktop's to decide.** On its project's profile, or the desktop's default one, it takes that profile's mode; a profile without one falls back to `Choices.defaultMode`. With no profile at all it takes the owner's "New session mode", which is `bypassPermissions` unless they changed it. No route tells which beforehand. Read `permission_mode` of what `createChat` returned, and show it before the first prompt. In a `ChatPage` it is null wherever a profile or the fallback decides.
+- **`confirmed: true`** is asked for a mode, or a profile whose mode, is in `ASKS_NOTHING`. Bypass picked during a Claude turn can also allow waiting permission cards: after the agent took the switch, and not the ones Bypass itself still asks about (an ask rule, a safety check, a plan). Questions stay open. Say "may be allowed", then read the turn again.
+- **A `send` with `profile` moves the chat first.** Held, busy or refused, the prompt didn't go and the profile has changed all the same. Model, mode and effort set by hand are cleared by it.
+- **`cancelQueued` stops a turn** and the next prompt then starts. `retryQueued` runs one again without its files, which are gone; it wants `withoutFiles` for that. `moveQueued` starts at once in a free chat. After an `uncertain`, read the queue, and for a move both.
+- **Files with a card's answer** reach Claude with a deny or a question. With an allow the desktop drops them and still says `noted`, so the client refuses that. `noted: false` with files: other agents may not have got them.
 - **A search hit's `message`** names desktop, project, chat, turn and event. `messageKey` makes it a string and `pageAt` gives what to ask `chat()` for. `seq: null` is the turn's prompt.
-- **Search finds letters outside ASCII only in prompts.** Answers are stored with them escaped, so Persian or "Größe" isn't found there.
+- **Words outside ASCII are found in prompts, not in answers or steered messages.** Those are stored as escaped JSON, so a search for سبد finds the chat where it was asked and never where it was only answered. The same answer is found by an ASCII word in it, with its Persian in the snippet. A search with `"`, `\` or a curly quote misses answers too. Say "searched prompts" when such a search comes back empty.
 - **Files:** 8 of 10 MB each, 64 MB for the whole request, checked before anything leaves. The desktop keeps them about a week. A device can read back pictures and videos sent with a prompt, no other files, and nothing sent by `steer`.
 - **Pass the chat row** from `chats` or `createChat`. The one in a `ChatPage` has no `agent` or `mirror`.
 
@@ -80,9 +87,9 @@ Every desktop call resolves to `{ok: true, value}` or `{ok: false, problem}`. Ru
 | Attic server | `https://attic.example.com/node/cf#mock-route-token___________________________` | `ATTC-ABCD-EFGH-JKLM` | Cloudflare, guest at `run` |
 | Old tower | `192.168.1.31` | `TWER-ABCD-EFGH-JKLM` | Local network, `admin`, a desktop from before per-device access |
 
-A prompt's first word picks what the agent does: `approve`, `question`, `long`, `fail`, `unknown`; `held` in a chat with turns asks for confirmation; anything else gets a short answer.
+A prompt's first word picks what the agent does: `approve`, `question`, `long`, `fail`, `unknown`; `held` in a chat with turns asks for confirmation; anything else gets a short answer. `rule` shows a card that Bypass leaves waiting. Cards come whatever mode the chat started in.
 
-Faults: `world.lose("reply")`, `lose("request")`, `lose("reply", "pair")`, `world.down.add("lan")`, `world.impostors.add(id)`. At a desktop: `restart`, `newList`, `setLevel`, `setNetwork`, `removeDevice`, `clockOff`, `answerThere`, `sendThere`, `pauseQueue`, `queueThere`, and the switches `experimental`, `deaf` (a turn that takes no steering), `queue.diskFull` and `lacks` (routes an older desktop hasn't got, such as `"queue"`). `createDemoWorld({noBytes: true})` is an app that can't fetch pictures. Studio has Experimental on and an archived chat; Laptop has it off. `world.traffic` and `world.dials` show what left the phone. With `manualClock()` nothing takes real time. State lives in memory, so reloading the app starts over.
+Faults: `world.lose("reply")`, `lose("request")`, `lose("reply", "pair")`, `world.down.add("lan")`, `world.impostors.add(id)`. At a desktop: `restart`, `newList`, `setLevel`, `setNetwork`, `removeDevice`, `clockOff`, `answerThere`, `sendThere`, `pauseQueue`, `queueThere`, and the switches `experimental`, `newChatMode`, `refusesBypass`, `deaf` (a turn that takes no steering), `queue.diskFull` and `lacks` (routes an older desktop hasn't got, such as `"queue"`). `createDemoWorld({noBytes: true})` is an app that can't fetch pictures. Studio has Experimental on and an archived chat; Laptop has it off, and starts new chats in `/shop` on a profile that asks first. `world.traffic` and `world.dials` show what left the phone. With `manualClock()` nothing takes real time. State lives in memory, so reloading the app starts over.
 
 ## Proposed, on no desktop yet
 
@@ -103,9 +110,10 @@ None of them runs in the pre-push hook or `npm run check` yet.
 
 ## Not covered
 
-- **Real answers** are recorded for the 72 requests in `answers.json`. `projects`, `/node/info` and pairing aren't among them, and no answer crossed a real socket or came from a real agent.
+- **Real answers** are recorded for the 114 requests in `answers.json`. `projects`, `/node/info` and pairing aren't among them, and no answer crossed a real socket or came from a real agent.
 - **TLS, pinning, signing, tunnels, suspension.** The mock has none of them. Compression (C8) is only a name in its list.
 - **Event folding** into rows and cards. `wire.ts` types 16 of the 39 events; the rest arrive as `UnknownEvent`.
-- **Queue operations:** `bump`, `move`, `cancel`, `retry`, clearing, and pausing or resuming. A phone sees that a queue is paused and can't resume it. Neither switching a profile nor files on a card's answer has a call.
+- **No call for** pausing a queue or clearing its ended rows, making or changing profiles, and moving a chat that ran to another agent. The desktop has routes for them, at `admin`; the last one only with Experimental on.
+- **A profile for a chat that runs on another machine** is `unavailable`: it needs that machine's profiles, and no call lists them.
 - **Routes:** workspaces, background-command buttons, secret cards, project files, Git and worktrees, terminals, Butler. The mock answers 501 to them.
 - **In the mock:** two cards at once, a turn carried on after a restart, a chat whose turns run on another machine, and waiting between tries over Cloudflare (it does stop after four refusals).

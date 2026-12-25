@@ -22,6 +22,12 @@
     { "method": "POST", "path": "queue/reorder", "level": "admin" },
     { "method": "POST", "path": "queue/remove", "level": "admin" },
     { "method": "POST", "path": "queue/steer", "level": "admin" },
+    { "method": "POST", "path": "queue/resume", "level": "admin" },
+    { "method": "POST", "path": "queue/bump", "level": "admin" },
+    { "method": "POST", "path": "queue/cancel", "level": "admin" },
+    { "method": "POST", "path": "queue/retry", "level": "admin" },
+    { "method": "POST", "path": "queue/move", "level": "admin" },
+    { "method": "POST", "path": "session/profile", "level": "admin" },
     { "method": "GET", "path": "chats-search", "level": "admin" },
     { "method": "GET", "path": "chat-search", "level": "admin" },
     { "method": "GET", "path": "history", "level": "admin" }

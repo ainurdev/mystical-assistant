@@ -13,13 +13,13 @@
  * same run. What stands under "At the desktop" is what its owner would do there.
  */
 import { FILE_MAX_BYTES, FILE_MAX_COUNT } from "../../shared/node/attach.ts";
-import { CLAUDE_EFFORTS, CLAUDE_MODES, type Option } from "../../shared/node/controls.ts";
+import { CLAUDE_EFFORTS, CLAUDE_MODES, type Option, type Profile } from "../../shared/node/controls.ts";
 import type { Transport } from "../../shared/node/link.ts";
 import type { Feature } from "../../shared/node/proposed.ts";
-import type { Card, Chat, Level, Network, QuestionAnswer, RunEvent, StoredEvent, Turn } from "../../shared/node/wire.ts";
+import type { Chat, Level, Network, QuestionAnswer, RunEvent, StoredEvent, Turn } from "../../shared/node/wire.ts";
 import type { Clock } from "./clock.ts";
 import { MockQueue } from "./queue.ts";
-import { stepsFor, type Step } from "./scripts.ts";
+import { stepsFor, type AskCard, type Step } from "./scripts.ts";
 import { acrossChats, inChat } from "./search.ts";
 
 /** `bytes`: not JSON but a file, as the attachment route sends. */
@@ -39,6 +39,9 @@ export interface DesktopSpec {
   portStaysOpen?: boolean;
   /** The Experimental switch in its Settings: off on a real desktop until someone turns it on. */
   experimental?: boolean;
+  profiles?: Profile[];
+  /** Which of them a new chat in a project gets. */
+  projectDefaults?: Record<string, string>;
   projects: string[];
   names?: Record<string, string>;
   chats: MockChat[];
@@ -47,10 +50,12 @@ export interface DesktopSpec {
 interface Job {
   id: string; chat: MockChat; turn: Turn; status: "running" | "done" | "error"; exited: boolean; result: string | null;
   events: RunEvent[]; list: number;
-  pending: { card: Card; allow: Step[]; deny: Step[] }[];
+  pending: { card: AskCard; allow: Step[]; deny: Step[] }[];
   steps: Step[];
   /** When the last step happened: the next is due `after` ms later. */
   from: number;
+  /** When the agent answers a switch to Bypass, and whether it has taken one. */
+  switchAt: number | null; bypass: boolean;
 }
 
 const LEVELS: Level[] = ["run", "work", "admin"];
@@ -62,13 +67,15 @@ const ROUTES: [method: string, path: RegExp, level: Level][] = [
   ["POST", /^(run|run\/[0-9a-f]{8,64}\/(respond|interrupt|steer)|sessions|session\/settings)$/, "run"],
   ["GET", /^sessions(\/[A-Za-z0-9_-]+)?$/, "work"],
   ["GET", /^(running|queue|chats-search|chat-search|history)$/, "admin"],
-  ["POST", /^queue\/[a-z-]+$/, "admin"],
+  ["POST", /^(queue\/[a-z-]+|session\/profile)$/, "admin"],
 ];
 /** The lowest level a modelled route needs, or null for one the mock doesn't have. */
 export const levelFor = (method: string, sub: string): Level | null =>
   ROUTES.find(([m, rx]) => m === method && rx.test(sub))?.[2] ?? null;
 
 export const MODELS: Option[] = [{ id: "claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" }, { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" }];
+/** MINIAPP_PERMISSION_MODE: what a chat runs in when neither it nor its profile says. */
+const FALLBACK_MODE = "auto";
 const ALIASES = ["opus", "sonnet", "haiku", "fable"];
 /** An agent that isn't Claude, with what it said it offers. */
 const AGENTS = {
@@ -95,6 +102,10 @@ export class MockDesktop {
   readonly lacks = new Set<string>();
   /** The running turn takes no message, as when it is just ending. */
   deaf = false;
+  /** The mode a new chat starts in when no profile applies: its "New session mode" setting. */
+  newChatMode = "bypassPermissions";
+  /** The agent takes no switch to Bypass, as a managed machine's doesn't. The pick is saved all the same. */
+  refusesBypass = false;
   readonly queue: MockQueue;
   private readonly files = new Map<string, { folder: string; base64: string }>();
   private readonly clock: Clock;
@@ -114,6 +125,7 @@ export class MockDesktop {
       newId: () => `q${(++this.made).toString(16).padStart(10, "0")}`,
       // shortcut: a queue for a chat that isn't here just waits. The real one puts the prompt in the project's latest chat.
       run: (sid, it) => { const c = this.chats.get(sid); return c ? this.start(c, it.text, it.images, it.sentBy) : null; },
+      stop: (id) => { const j = this.jobs.get(id); if (j && !j.exited) this.askToStop(j); },
       steer: (sid, it) => {
         const j = this.live(sid);
         return !!j && this.steerInto(j, it.text, it.images, { ...(it.sentBy ? { sent_by: it.sentBy } : {}), said_at: it.created });
@@ -224,16 +236,17 @@ export class MockDesktop {
       if (method === "POST") {
         const project = String(body.project ?? "");
         if (!this.spec.projects.includes(project)) return no(404, "no such project on this machine");
+        const pid = this.spec.projectDefaults?.[project] ?? null;
         const chat: Chat = { id: this.id(), title: String(body.title ?? "") || null, project, origin: `node:${d.id}`, created: now, updated: now, asked: null, archived: 0, agent: "claude",
-          account: "", profile_id: null, node: "", missing: false, branch: "", model: null, effort: null, overrides: [],
-          // What a desktop with no profile gives a new chat (config.NEW_SESSION_PERMISSION_MODE): it asks for nothing.
-          permission_mode: "bypassPermissions" };
+          account: "", profile_id: pid, node: "", missing: false, branch: "", model: null, effort: null, overrides: [],
+          // On a profile, that one's mode shows through. Else config.NEW_SESSION_PERMISSION_MODE, which its owner can change.
+          permission_mode: pid ? null : this.newChatMode };
         this.chats.set(chat.id, { chat, turns: [], events: [] });
-        return { status: 200, body: { session: chat } };
+        return { status: 200, body: { session: this.brief(chat) } };
       }
       if (!id) {
         const rows = [...this.chats.values()].map((c) => c.chat).filter((c) => !c.archived && (!q.has("project") || c.project === q.get("project")));
-        return { status: 200, body: { sessions: rows.sort((a, b) => b.updated - a.updated) } };
+        return { status: 200, body: { sessions: rows.sort((a, b) => b.updated - a.updated).map((c) => this.brief(c)) } };
       }
       const c = this.chats.get(id);
       return c ? { status: 200, body: { ...page(c, num(q.get("cursor")) ?? 0, num(q.get("tail")), num(q.get("before"))), now } } : no(404, "not found");
@@ -248,8 +261,11 @@ export class MockDesktop {
       if (!rid) return no(400, "missing request_id");
       // The real route's own rule: only the exact word denies.
       const behavior = body.behavior === "deny" ? "deny" : "allow";
-      if (!this.answer(j, rid, behavior, (body.answers ?? []) as QuestionAnswer[])) return no(409, "no such pending request");
-      return { status: 200, body: { ...this.snapshot(j, at), noted: behavior === "deny" && !!String(body.message ?? "").trim() } };
+      const images = this.save(this.id(), body.images);
+      if (!Array.isArray(images)) return images;
+      if (!this.answer(j, rid, behavior, (body.answers ?? []) as QuestionAnswer[], images)) return no(409, "no such pending request");
+      // "noted" for an allow with files too, which nobody gets to see: so the real one says.
+      return { status: 200, body: { ...this.snapshot(j, at), noted: images.length > 0 || (behavior === "deny" && !!String(body.message ?? "").trim()) } };
     }
     if (j.status !== "running") return no(409, verb === "steer" ? "nothing running" : "not running");
     if (verb === "steer") {
@@ -259,10 +275,7 @@ export class MockDesktop {
       if (!Array.isArray(images)) return images;
       if (!this.steerInto(j, text, images)) return no(409, "nothing running");
     } else {
-      // Asked to stop, not stopped: the process ends a moment later.
-      j.steps = [{ after: 400, emit: { type: "stopped" } }, { after: 0, end: "done" }];
-      j.pending = [];
-      j.from = this.clock.now();
+      this.askToStop(j);
     }
     return { status: 200, body: this.snapshot(j, at) };
   }
@@ -300,6 +313,9 @@ export class MockDesktop {
 
   private run(c: MockChat | undefined, body: Record<string, unknown>): Reply {
     if (!this.owns(c)) return no(403, "run in a session this device made here");
+    // Before anything else is looked at: a prompt refused below has moved the chat to the profile.
+    const refused = body.profile_id ? this.bind(c, String(body.profile_id).trim()) : null;
+    if (refused) return refused;
     const prompt = String(body.prompt ?? "").trim();
     if (!prompt && !(body.images as unknown[] | undefined)?.length) return no(400, "empty prompt");
     if (Array.isArray(body.images) && body.images.length > FILE_MAX_COUNT) return no(413, `too many images (max ${FILE_MAX_COUNT})`);
@@ -318,6 +334,34 @@ export class MockDesktop {
     const answer = { job_id: jobId, session_id: c.chat.id };
     if (key) this.keys.set(key, { content, answer });
     return { status: 200, body: answer };
+  }
+
+  /** Asked to stop, not stopped: the process ends a moment later. */
+  private askToStop(j: Job): void {
+    j.steps = [{ after: 400, emit: { type: "stopped" } }, { after: 0, end: "done" }];
+    j.pending = [];
+    j.from = this.clock.now();
+  }
+
+  private profile(id: unknown): Profile | undefined { return this.spec.profiles?.find((p) => p.id === id); }
+  /** profiles.brief: a chat as the lists give it, with what its next turn really runs in. MockChat keeps only what was set by hand. */
+  private brief(c: Chat): Chat {
+    const p = this.profile(c.profile_id);
+    const agent = p?.agent ?? "claude";
+    return { ...c, agent, account: p?.account ?? "", model: c.model || p?.model || null, effort: c.effort || p?.effort || null,
+      permission_mode: c.permission_mode || p?.mode || (agent === "claude" ? FALLBACK_MODE : "auto"),
+      overrides: p ? (["model", "permission_mode", "effort"] as const).filter((k) => c[k]) : [] };
+  }
+  /** profiles.bind without its Experimental part, a chat changing agents. The refusal, or null. */
+  private bind(c: MockChat, pid: string): Reply | null {
+    const p = this.profile(pid), was = this.brief(c.chat);
+    if (pid && !p) return no(404, "no such profile");
+    if (pid && pid === c.chat.profile_id) return null;
+    const agent = p?.agent ?? "claude";
+    if (agent !== was.agent && c.turns.length) return no(409, "This session already ran on another agent. Start a new session with that profile.");
+    const keep = !p && was.agent === "claude";
+    Object.assign(c.chat, { profile_id: p?.id ?? null, agent, model: keep ? was.model : null, permission_mode: keep ? was.permission_mode : null, effort: keep ? was.effort : null });
+    return null;
   }
 
   private live(chatId: string): Job | undefined { return [...this.jobs.values()].find((j) => j.chat.chat.id === chatId && !j.exited); }
@@ -365,14 +409,14 @@ export class MockDesktop {
       return c ? ok({ hits: inChat(c, q.get("q") ?? "") }) : no(404, "not found");
     }
     if (sub === "history") {
-      const rows = all.filter((c) => !c.chat.archived || q.get("archived") === "1").map(({ chat: c, turns }) => ({
+      const rows = all.filter((c) => !c.chat.archived || q.get("archived") === "1").map(({ chat, turns }) => ({ c: this.brief(chat), turns })).map(({ c, turns }) => ({
         id: c.id, title: c.title, project: c.project, origin: c.origin ?? null, created: c.created ?? 0, updated: c.updated, archived: c.archived, model: c.model ?? null,
         permission_mode: c.permission_mode ?? "auto", effort: c.effort ?? null, profile_id: c.profile_id ?? null, agent: c.agent ?? "claude", account: c.account ?? "", overrides: c.overrides ?? [],
         turn_count: turns.length, last_activity: turns.at(-1)?.started ?? c.updated }));
       return ok({ sessions: rows.sort((a, b) => b.last_activity - a.last_activity) });
     }
-    if (sub === "state") return ok({ project: { rel: this.spec.projects[0] ?? "/", name: "work" }, permission_mode: "auto", models: MODELS });
-    if (sub === "profiles") return ok({ profiles: [], default: null, project_defaults: {}, providers: [{ id: "claude", label: "Claude" }, { id: "codex", label: "Codex" }] });
+    if (sub === "state") return ok({ project: { rel: this.spec.projects[0] ?? "/", name: "work" }, permission_mode: FALLBACK_MODE, models: MODELS });
+    if (sub === "profiles") return ok({ profiles: this.spec.profiles ?? [], default: null, project_defaults: this.spec.projectDefaults ?? {}, providers: [{ id: "claude", label: "Claude" }, { id: "codex", label: "Codex" }] });
     if (sub === "acp/agents") return ok(AGENTS);
     if (sub === "attachment") {
       const f = this.files.get(q.get("path") ?? "");
@@ -380,6 +424,12 @@ export class MockDesktop {
       const c = f && all.find((x) => x.turns.some((t) => t.id === f.folder));
       const mime = MIME[/\.([a-z0-9]+)$/i.exec(q.get("path") ?? "")?.[1]?.toLowerCase() ?? ""];
       return f && mime && this.owns(c) ? { status: 200, body: null, bytes: { contentType: mime, base64: f.base64 } } : no(404, "not found");
+    }
+    if (sub === "session/profile") {
+      const c = this.chats.get(String(body.session_id ?? "").trim());
+      if (!c) return no(404, "not found");
+      const pid = String(body.profile_id ?? "").trim();
+      return this.bind(c, pid) ?? ok({ ok: true, profile_id: pid || null, session: this.brief(c.chat) });
     }
     if (method === "POST" && sub === "session/settings") {
       const c = this.chats.get(String(body.session_id ?? "").trim());
@@ -392,16 +442,23 @@ export class MockDesktop {
   private settings(c: MockChat, body: Record<string, unknown>): Reply {
     const s = (k: string) => String(body[k] ?? "").trim();
     const model = s("model"), mode = s("permission_mode");
-    if (model && !MODELS.some((m) => m.id === model) && !ALIASES.includes(model) && !model.startsWith("claude-")) return no(400, "invalid model");
-    if (mode && !CLAUDE_MODES.some((m) => m.id === mode)) return no(400, "invalid permission_mode");
-    if (model) c.chat.model = model;
-    if (mode) c.chat.permission_mode = mode;
-    if ("effort" in body) c.chat.effort = CLAUDE_EFFORTS.some((e) => e.id === s("effort")) ? s("effort") : null;
-    const j = this.live(c.chat.id);
-    if (j && body.pick === "permission_mode" && mode === "bypassPermissions") {
-      for (const p of j.pending.filter((x) => x.card.kind === "permission")) this.answer(j, p.card.request_id, "allow", []);
+    const p = this.profile(c.chat.profile_id);
+    if ((p?.agent ?? "claude") === "claude") {
+      if (model && !MODELS.some((m) => m.id === model) && !ALIASES.includes(model) && !model.startsWith("claude-")) return no(400, "invalid model");
+      if (mode && !CLAUDE_MODES.some((m) => m.id === mode)) return no(400, "invalid permission_mode");
     }
-    return { status: 200, body: { ok: true, model: c.chat.model ?? null, permission_mode: c.chat.permission_mode ?? "auto", effort: c.chat.effort ?? null, style: null, overrides: [] } };
+    // save_pick: what the profile says already isn't kept as set by hand.
+    if (model || (p && "model" in body)) c.chat.model = model === (p?.model ?? "") ? null : model || null;
+    if (mode || (p && "permission_mode" in body)) c.chat.permission_mode = mode === (p?.mode ?? "") ? null : mode || null;
+    if ("effort" in body) {
+      const e = CLAUDE_EFFORTS.some((x) => x.id === s("effort")) ? s("effort") : "";
+      c.chat.effort = e === (p?.effort ?? "") ? null : e || null;
+    }
+    const j = this.live(c.chat.id);
+    // Written to the agent, not switched: it answers a moment later (runner.control_answered).
+    if (j && body.pick === "permission_mode" && mode === "bypassPermissions" && !this.refusesBypass) j.switchAt = this.clock.now() + 300;
+    const b = this.brief(c.chat);
+    return { status: 200, body: { ok: true, model: b.model, permission_mode: b.permission_mode, effort: b.effort, style: null, overrides: b.overrides } };
   }
 
   /** Files are saved under the id their turn gets, before it starts: a queued prompt's too (run_job_id). */
@@ -413,7 +470,7 @@ export class MockDesktop {
     c.turns.push(turn);
     c.chat.updated = c.chat.asked = now / 1000;
     c.chat.title ??= prompt.slice(0, 60);
-    this.jobs.set(id, { id, chat: c, turn, status: "running", exited: false, result: null, events: [], list: 1, pending: [], steps: stepsFor(prompt), from: now });
+    this.jobs.set(id, { id, chat: c, turn, status: "running", exited: false, result: null, events: [], list: 1, pending: [], steps: stepsFor(prompt), from: now, switchAt: null, bypass: false });
     return id;
   }
 
@@ -440,12 +497,13 @@ export class MockDesktop {
     this.end(j, "done", at);
   }
 
-  private answer(j: Job, rid: string, behavior: "allow" | "deny", answers: QuestionAnswer[]): boolean {
+  private answer(j: Job, rid: string, behavior: "allow" | "deny", answers: QuestionAnswer[], images: string[] = []): boolean {
     const p = j.pending.find((x) => x.card.request_id === rid);
     if (!p) return false;
     j.pending = j.pending.filter((x) => x !== p);
     const asked = p.card.kind === "question";
-    this.emit(j, asked ? { type: "question_answered", request_id: rid, answers } : { type: "permission_resolved", request_id: rid, behavior }, this.clock.now() / 1000);
+    const shots = images.length && (asked || behavior === "deny") ? { images } : {};
+    this.emit(j, asked ? { type: "question_answered", request_id: rid, answers, ...shots } : { type: "permission_resolved", request_id: rid, behavior, ...shots }, this.clock.now() / 1000);
     j.steps = [...(asked || behavior === "allow" ? p.allow : p.deny), ...j.steps];
     j.from = this.clock.now();
     return true;
@@ -455,6 +513,11 @@ export class MockDesktop {
     const now = this.clock.now();
     // A turn that ends starts the next queued one at that very moment, and the loop reaches it: new jobs join the map's end.
     for (const j of this.jobs.values()) {
+      if (j.switchAt !== null && j.switchAt <= now) {
+        j.switchAt = null;
+        j.bypass = true;
+        for (const p of j.pending.filter((x) => x.card.kind === "permission" && !x.card.matched_ask_rule)) this.answer(j, p.card.request_id, "allow", []);
+      }
       while (!j.exited && !j.pending.length && j.steps.length && j.from + j.steps[0]!.after <= now) {
         const s = j.steps.shift()!;
         j.from += s.after;
@@ -462,10 +525,11 @@ export class MockDesktop {
         const at = j.from / 1000;
         if ("emit" in s) this.emit(j, s.emit, at);
         else if ("end" in s) this.end(j, s.end, at);
+        else if (j.bypass && s.ask.kind === "permission" && !s.ask.matched_ask_rule) j.steps.unshift(...s.allow);
         else {
           j.pending.push({ card: s.ask.kind === "question" ? { ...s.ask, at } : s.ask, allow: s.allow, deny: s.deny });
-          const { kind, input: _input, ...shown } = s.ask;
-          this.emit(j, { ...shown, type: kind }, at);
+          const { kind, input: _input, matched_ask_rule: _rule, tool_name, ...shown } = s.ask;
+          this.emit(j, { ...shown, ...(tool_name && kind !== "question" ? { tool_name } : {}), type: kind }, at);
         }
       }
     }

@@ -125,6 +125,62 @@ test("the client asks what the bridge takes, and reads what it answers", async (
   assert.equal(kind(await against("a sheet read back", (d) => d.controls.file(sheet))), "not_found");
 });
 
+test("the client's later calls: the rest of the queue, profiles, files with a card's answer", async () => {
+  const project = "/shop";
+  const sent = (name: string) => said(name).sent as Body;
+  const chatIn = (name: string) => ({ id: sent(name).session_id as string, project, origin: "dashboard" });
+  const all = ["steer", "move", "remove", "rewrite", "bump", "reorder", "cancel", "retry"] as const;
+  const row = (name: string): QueueItem => ({ ...(body("the queue").items as QueueItem[])[1]!, id: sent(name).item_id as string, can: [...all] });
+  const done = (r: ControlResult<{ done: boolean }>) => val(r).done;
+
+  const line = chatIn("resumed");
+  assert.equal(done(await against("resumed", (d) => d.controls.resumeQueue(line))), true);
+  assert.equal(kind(await against("resumed below admin", (d) => d.controls.resumeQueue(line))), "access");
+  for (const [name, is] of [["bumped", true], ["bumped, but it runs", false]] as const) assert.equal(done(await against(name, (d) => d.controls.bumpQueued(line, row(name)))), is, name);
+  for (const [name, is] of [["cancelled", true], ["cancelled, but it waits", false]] as const) assert.equal(done(await against(name, (d) => d.controls.cancelQueued(line, row(name)))), is, name);
+  assert.equal(done(await against("run again", (d) => d.controls.retryQueued(line, row("run again")))), true);
+  const to = { ...line, id: sent("moved to another chat").to as string };
+  assert.equal(done(await against("moved to another chat", (d) => d.controls.moveQueued(line, row("moved to another chat"), to))), true);
+  assert.equal(why(await against("moved, but gone", (d) => d.controls.moveQueued(line, row("moved, but gone"), to))), "gone");
+
+  const mode = async (name: string) => val(await against(name, (d) => d.createChat({ project }))).permission_mode;
+  assert.deepEqual([await mode("a new chat, the owner starts them in Plan"), await mode("a new chat, its project has a profile"), await mode("a new chat, that profile has no mode")], ["plan", "default", "auto"]);
+  const { profiles } = val(await against("the profiles, three of them", (d) => d.controls.profiles()));
+  const careful = profiles[0]!, codex = profiles[2]!, bound = chatIn("a profile picked"), nobody = { id: "p_none", mode: "" };
+  assert.equal(val(await against("a profile picked", (d) => d.controls.chooseProfile(bound, careful))).permission_mode, "default");
+  assert.equal(kind(await against("a profile picked below admin", (d) => d.controls.chooseProfile(bound, careful))), "access");
+  assert.equal(val(await against("no profile any more", (d) => d.controls.chooseProfile(bound, null))).permission_mode, "acceptEdits", "what it ran in stays");
+  assert.equal(kind(await against("a profile nobody has", (d) => d.controls.chooseProfile(bound, nobody))), "not_found");
+  assert.equal(kind(await against("another agent's profile after a turn", (d) => d.controls.chooseProfile(bound, codex))), "conflict");
+  assert.deepEqual(val(await against("another mode than the profile's", (d) => d.controls.choose(bound.id, { permissionMode: "acceptEdits" }))).overrides, ["permission_mode"]);
+  const ask = (prompt: string, profile: { id: string; mode: string }) => (d: DesktopClient) => d.send({ chatId: bound.id, project, prompt, profile, key: "draft-0001" });
+  assert.equal(val(await against("a prompt with a profile", ask("Check the basket", careful))).state, "started");
+  assert.equal(kind(await against("a prompt with a profile nobody has", ask("And this", nobody))), "not_found");
+  assert.equal(kind(await against("a busy chat's prompt with a profile", ask("And this", profiles[1]!))), "conflict");
+  assert.equal(body("the stored row of a chat with a profile").session.profile_id, profiles[1]!.id, "the refused send had moved the chat to that profile");
+
+  const jobId = /run\/([0-9a-f]+)/.exec(said("denied with a file").path)![1]!;
+  const at = (name: string, k: string) => ({ chatId: bound.id, jobId, card: { request_id: sent(name).request_id as string, kind: k, questions: [{ question: "Which page?", header: "Page", options: [] }] } });
+  assert.equal(val(await against("denied with a file", (d) => d.answerPermission(at("denied with a file", "permission"), "deny", { files: [CSV] }))).noted, true);
+  assert.equal(val(await against("a question answered with a file", (d) => d.answerQuestion(at("a question answered with a file", "question"), [{ header: "Page", labels: ["This one"] }], [PNG]))).noted, true);
+  const allowed = body("allowed with a file");
+  assert.deepEqual([allowed.noted, allowed.events.at(-1).images], [true, undefined], "the bridge says noted and names no file: so the client sends none with an allow");
+});
+
+test("what the bridge itself says of Bypass, reading and Persian", async () => {
+  const cards = (name: string) => (body(name).pending as Body[]).map((p) => p.request_id);
+  assert.deepEqual([cards("the cards before the agent answered"), cards("the cards after the agent refused it"), cards("the cards after the agent took it")],
+    [["req-1", "req-2"], ["req-1", "req-2"], ["req-2"]], "only once it is taken, and not the one an ask rule caught");
+  assert.deepEqual([said("the owner's archived chat at work").status, said("the history at work").status, said("a chat at run").status], [200, 403, 403]);
+
+  const chat = { id: /session=([0-9a-f]+)/.exec(said("the answer by its English word").path)![1]!, project: "/shop", title: "Persian" };
+  const found = async (name: string, words: string) => val(await against(name, (d) => d.controls.searchChat(chat, words))).map((h) => h.kind);
+  assert.deepEqual(await found("Persian, said in a prompt and an answer", "سبد"), ["prompt"], "the answer has it too, and isn't found");
+  assert.deepEqual(await found("the answer by its English word", "trolley"), ["result"]);
+  assert.deepEqual([await found("the answer by words in both", "خرید: the"), await found("the answer by its quotation", 'says "empty"')], [[], []]);
+  assert.equal(val(await against("Persian in any chat", (d) => d.controls.searchChats("سبد خرید")))[0]?.kind, "prompt");
+});
+
 // ── The mock against the bridge's own answers ────────────────────────────────
 
 /** Every field the mock sends is one the bridge sends there, of the same type. It may send fewer. */
@@ -253,10 +309,85 @@ test("the mock answers with the bridge's statuses, words and fields, and no fiel
   desk.lacks.add("queue");
   assert.deepEqual((await world.link.request({ nodeId: IDS.studio, method: "GET", path: `/node/api/queue?session=${cid}` })).body, said("a route nobody has").body);
 
+  desk.lacks.clear();
+  desk.experimental = true;
+
+  // who reads what
+  desk.setLevel("work");
+  await like("the history at work", "GET", "history?archived=1");
+  await like("the owner's archived chat at work", "GET", `sessions/${IDS.archivedChat}?tail=1`);
+  desk.setLevel("run");
+  await like("a chat at run", "GET", `sessions/${cid}?tail=1`);
+
+  // new chats and profiles
+  desk.newChatMode = "plan";
+  assert.equal((await like("a new chat, the owner starts them in Plan", "POST", "sessions", { project: "/shop" })).session.permission_mode, "plan");
+  desk.newChatMode = "bypassPermissions";
+  for (const [name, pid, mode] of [["a new chat, its project has a profile", "p_careful", "default"], ["a new chat, that profile has no mode", "p_plain", "auto"]] as const) {
+    desk.spec.projectDefaults = { "/shop": pid };
+    assert.equal((await like(name, "POST", "sessions", { project: "/shop" })).session.permission_mode, mode, name);
+  }
+  delete desk.spec.projectDefaults;
+  await like("the profiles, three of them", "GET", "profiles");
+  const bound = (await like("a new chat", "POST", "sessions", { project: "/shop", title: "Which profile" })).session.id as string;
+  const on = (profile_id: string) => ({ session_id: bound, profile_id });
+  const mode = (permission_mode: string) => ({ session_id: bound, permission_mode, pick: "permission_mode" });
+  await like("a profile picked below admin", "POST", "session/profile", on("p_careful"));
+  desk.setLevel("admin");
+  assert.equal((await like("a profile picked", "POST", "session/profile", on("p_careful"))).session.permission_mode, "default");
+  assert.deepEqual((await like("the profile's own mode picked", "POST", "session/settings", mode("default"))).overrides, []);
+  assert.deepEqual((await like("another mode than the profile's", "POST", "session/settings", mode("acceptEdits"))).overrides, ["permission_mode"]);
+  assert.equal((await like("no profile any more", "POST", "session/profile", on(""))).session.permission_mode, "acceptEdits");
+  await like("a profile nobody has", "POST", "session/profile", on("p_none"));
+  const send = (prompt: string, profile_id: string) => ({ session_id: bound, project: "/shop", prompt, profile_id });
+  const turn = (await like("a prompt with a profile", "POST", "run", send("approve it", "p_careful"))).job_id as string;
+  await like("a prompt with a profile nobody has", "POST", "run", send("And this", "p_none"));
+  await like("a busy chat's prompt with a profile", "POST", "run", send("And this", "p_plain"));
+  const stored = (await like("the stored row of a chat with a profile", "GET", `sessions/${bound}?tail=1`)).session;
+  assert.deepEqual([stored.profile_id, stored.permission_mode], ["p_plain", null]);
+  await like("another agent's profile after a turn", "POST", "session/profile", on("p_codex"));
+  clock.step(1400);
+  const respond = (id: string, more: object) => [`run/${id}/respond`, more] as const;
+  await like("allowed with a file", "POST", ...respond(turn, { request_id: "req-1", behavior: "allow", images: [csv] }));
+  clock.step(3000);
+  await like("denied with a file", "POST", ...respond(turn, { request_id: "req-2", behavior: "deny", images: [csv] }));
+  clock.step(5000);
+  const asked = (await like("a prompt with a profile", "POST", "run", send("question", "p_plain"))).job_id as string;
+  clock.step(2000);
+  await like("a question answered with a file", "POST", ...respond(asked, { request_id: "req-1", behavior: "allow", answers: [{ header: "Basket", labels: ["Nothing"] }], images: [png] }));
+
+  // the rest of the queue
+  const line = (await like("a new chat", "POST", "sessions", { project: "/shop" })).session.id as string;
+  const other = (await like("a new chat", "POST", "sessions", { project: "/shop" })).session.id as string;
+  const put = async (text: string, images?: string[]) => ((await world.link.request({ nodeId: IDS.studio, method: "POST", path: "/node/api/queue/enqueue",
+    body: { session_id: line, text, project: "/shop", ...(images ? { images } : {}) } })).body as Body).item_id as string;
+  const l = (op: string, more: object = {}) => [`queue/${op}`, { session_id: line, ...more }] as const;
+  const states = (b: Body) => (b.items as QueueItem[]).map((i) => [i.text, i.status, i.files]);
+  const [a, b, c] = [await put("long", [csv]), await put("Two"), await put("Three")];
+  desk.setLevel("work");
+  await like("resumed below admin", "POST", ...l("resume"));
+  desk.setLevel("admin");
+  desk.pauseQueue(line, true);
+  await like("resumed", "POST", ...l("resume"));
+  assert.deepEqual(states(await like("bumped", "POST", ...l("bump", { item_id: c }))).map((x) => x[0]), ["long", "Three", "Two"]);
+  await like("bumped, but it runs", "POST", ...l("bump", { item_id: a }));
+  await like("moved to another chat", "POST", ...l("move", { item_id: c, to: other }));
+  await like("moved, but gone", "POST", ...l("move", { item_id: c, to: other }));
+  assert.deepEqual(states(await like("the other chat's queue", "GET", `queue?session=${other}`)), [["Three", "running", 0]]);
+  await like("cancelled, but it waits", "POST", ...l("cancel", { item_id: b }));
+  assert.deepEqual(states(await like("cancelled", "POST", ...l("cancel", { item_id: a }))), [["long", "failed", 1], ["Two", "queued", 0]]);
+  clock.step(400);
+  assert.deepEqual(states(await like("the next one after a cancel", "GET", `queue?session=${line}`)), [["long", "failed", 1], ["Two", "running", 0]]);
+  assert.deepEqual(states(await like("run again", "POST", ...l("retry", { item_id: a }))), [["long", "queued", 0], ["Two", "running", 0]], "without its file");
+  await like("run again, but it waits", "POST", ...l("retry", { item_id: a }));
+
   // What isn't played above is played elsewhere, or can't be in the mock: say which, so a new recording can't be forgotten.
   const left = answers.map((a) => a.name).filter((n) => !compared.has(n)).sort();
   assert.deepEqual(left, ["a file too large", "a mode picked", "a picture read back", "a question answered", "a route nobody has", "a turn with a question",
-    "an answer's letters past ASCII", "an effort picked", "asked to stop", "removed", "said in an answer"].sort());
+    "an answer's letters past ASCII", "an effort picked", "asked to stop", "removed", "said in an answer",
+    // Bypass and Persian have tests of their own below.
+    "Bypass picked", "the cards before the agent answered", "the cards after the agent refused it", "the cards after the agent took it",
+    "Persian, said in a prompt and an answer", "Persian in any chat", "the answer by its English word", "the answer by words in both", "the answer by its quotation"].sort());
 });
 
 // ── Behaviour ────────────────────────────────────────────────────────────────
@@ -392,8 +523,57 @@ test("settings: one pick at a time, and a mode that asks nothing takes a confirm
   assert.equal(posts(), before);
   assert.equal(val(await d.run(job)).pending.length, 1);
   val(await c.choose(id, { permissionMode: "bypassPermissions", confirmed: true }));
+  assert.equal(val(await d.run(job)).pending.length, 1, "the agent hasn't taken it yet");
+  clock.step(300);
   assert.equal(val(await d.run(job)).pending.length, 0, "it allowed the card that waited");
   assert.deepEqual([(await chatOf(d, id)).model, (await chatOf(d, id)).permission_mode], ["claude-haiku-5-5", "bypassPermissions"]);
+});
+
+test("Bypass leaves a card a rule asked for, a question, and all of them where the agent won't switch", async () => {
+  for (const [prompt, refuses] of [["rule", false], ["question", false], ["approve", true]] as const) {
+    const { d, clock, desk } = setup();
+    desk.refusesBypass = refuses;
+    const got = val(await d.send({ chatId: IDS.shortChat, project: "/notes", prompt, key: "draft-0001" }));
+    clock.step(2000);
+    const pick = val(await d.controls.choose(IDS.shortChat, { permissionMode: "bypassPermissions", confirmed: true }));
+    clock.step(5000);
+    assert.equal(pick.applied, true, "saved for the next turn either way");
+    assert.equal(got.state === "started" && val(await d.run(got.jobId)).pending.length, 1, prompt);
+  }
+});
+
+test("Persian is found in what was asked, not in what was answered", async () => {
+  const { d, clock } = setup();
+  val(await d.send({ chatId: IDS.shortChat, project: "/notes", prompt: "سبد خرید", key: "draft-0001" }));
+  clock.step(60_000); // the answer says the prompt back
+  const kinds = async (q: string) => val(await d.controls.searchChat({ id: IDS.shortChat, project: "/notes", title: null }, q)).map((h) => h.kind);
+  assert.deepEqual([await kinds("سبد"), await kinds("You said:"), await kinds("said: سبد")], [["prompt"], ["result"], []]);
+});
+
+test("profiles and the rest of the queue: asked first, and refused here before anything leaves", async () => {
+  const { d, app, posts, clock } = setup();
+  const c = d.controls, chat = await chatOf(d, IDS.shortChat), far = await chatOf(d, IDS.mirrorChat);
+  const { profiles } = val(await c.profiles());
+  const free = profiles.find((p) => p.mode === "bypassPermissions")!;
+  const before = posts();
+  const send = (more: object) => d.send({ chatId: chat.id, project: "/notes", prompt: "Hello", key: "draft-0001", profile: free, ...more });
+  assert.deepEqual([kind(await c.chooseProfile(chat, free)), kind(await send({}))], ["invalid", "invalid"]);
+  assert.equal(kind(await c.chooseProfile(far, free, { confirmed: true })), "access");
+  assert.equal(kind(await c.chooseProfile({ ...chat, node: "b".repeat(32) }, free, { confirmed: true })), "unavailable");
+  assert.equal(kind(await c.resumeQueue(far)), "access");
+  const card = { chatId: chat.id, jobId: "a".repeat(32), card: { request_id: "req-1", kind: "permission" } };
+  assert.equal(kind(await d.answerPermission(card, "allow", { files: [CSV] })), "invalid");
+  assert.equal(posts(), before);
+  assert.equal(val(await c.chooseProfile(chat, free, { confirmed: true })).permission_mode, "bypassPermissions");
+
+  const first = val(await c.enqueue(chat, { text: "Look at this", files: [PNG] })).queue.items[0]!;
+  clock.step(60_000);
+  const over = val(await c.queue(chat)).items.find((i) => i.id === first.id)!, at = posts();
+  assert.deepEqual([kind(await c.retryQueued(chat, over)), kind(await c.moveQueued(chat, first, far)), posts()], ["invalid", "access", at]);
+  assert.equal(val(await c.retryQueued(chat, over, { withoutFiles: true })).done, true);
+
+  const laptop = app.desktop(IDS.laptop);
+  assert.equal(val(await laptop.createChat({ project: "/shop" })).permission_mode, "default", "its project's profile, not Bypass");
 });
 
 test("nothing the app ships reaches the mock", () => {

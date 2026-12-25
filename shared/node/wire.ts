@@ -32,7 +32,8 @@ export interface Projects {
 /**
  * A row of GET sessions, and the answer to POST sessions. The `session` of a ChatPage is
  * the stored row instead: no `agent`, `asked`, `mirror`, `branch` or `missing`, and `node` null for
- * this desktop. Keep the list's row next to the page.
+ * this desktop. Its `permission_mode` is null where a profile or the desktop's fallback decides,
+ * so the mode to show is the list row's. Keep that row next to the page.
  */
 export interface Chat {
   id: string;
@@ -117,9 +118,9 @@ export type KnownEvent =
   | { type: "steer"; text: string; images?: string[]; sent_by?: string }
   | { type: "log"; src: string; label?: string; text: string; error?: boolean }
   | { type: "permission"; request_id: string; tool_name: string; summary: string; detail?: string; cmd?: CommandMeta; unclear?: boolean; scopes?: AllowScope[] }
-  | { type: "permission_resolved"; request_id: string; behavior: "allow" | "deny"; scope?: AllowScope }
+  | { type: "permission_resolved"; request_id: string; behavior: "allow" | "deny"; scope?: AllowScope; images?: string[] }
   | { type: "question"; request_id: string; questions: Question[] }
-  | { type: "question_answered"; request_id: string; answers: QuestionAnswer[]; sent_by?: string }
+  | { type: "question_answered"; request_id: string; answers: QuestionAnswer[]; sent_by?: string; images?: string[] }
   | { type: "background"; id: string; state: "running"; kind: "command" | "monitor"; text: string; command: string }
   | { type: "background_done"; id: string; state: string; text: string }
   | { type: "retry"; attempt: number; max: number; delay_ms: number; error: string };

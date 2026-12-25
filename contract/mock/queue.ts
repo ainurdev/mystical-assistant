@@ -20,6 +20,8 @@ export interface QueueHands {
   newId(): string;
   /** Start a turn. Its id, or null when the chat is busy or isn't there. */
   run(chatId: string, item: { text: string; images: string[]; sentBy: string | null }): string | null;
+  /** Ask a turn to stop. */
+  stop(jobId: string): void;
   /** Put it into the running turn. False: nothing took it. */
   steer(chatId: string, item: { text: string; images: string[]; sentBy: string | null; created: number }): boolean;
 }
@@ -177,7 +179,35 @@ export class MockQueue {
         b.items.splice(at < 0 ? b.items.length : at, 0, from);
         b.rev++;
       }
-    } else if (["bump", "move", "pause", "resume", "cancel", "retry", "clear-done"].includes(op)) return no(501, `the mock doesn't model queue/${op}`);
+    } else if (op === "resume") this.pause(sid, false);
+    else if (op === "bump") {
+      why = refusal(it, "bump");
+      if (!why && it) { b.items = b.items.filter((x) => x !== it); this.toFront(b, it); b.rev++; }
+    } else if (op === "cancel") {
+      why = refusal(it, "cancel");
+      if (!why && it) {
+        Object.assign(it, { status: "failed", error: "cancelled by user" });
+        b.rev++;
+        if (it.jobId) this.hands.stop(it.jobId);
+      }
+    } else if (op === "retry") {
+      why = refusal(it, "retry");
+      if (!why && it) {
+        Object.assign(it, { status: "queued", jobId: null, result: null, error: null, elapsed: null, started: null, images: [] });
+        this.advance(sid);
+        b.rev++;
+      }
+    } else if (op === "move") {
+      const to = s("to");
+      why = !to || to === sid ? "gone" : refusal(it, "move");
+      if (why) return no(409, STEER[why]!, { why });
+      const d = this.of(to);
+      b.items = b.items.filter((x) => x !== it);
+      d.items.push(it!);
+      this.advance(to);
+      d.rev++;
+      b.rev++;
+    } else if (["pause", "clear-done"].includes(op)) return no(501, `the mock doesn't model queue/${op}`);
     else return no(404, "unknown queue op");
     return why === "automatic" ? no(409, AUTOMATIC, { why }) : { status: 200, body: this.snapshot(sid) };
   }

@@ -52,7 +52,7 @@ socket.socket.connect = socket.socket.connect_ex = _no_network
 socket.create_connection = socket.getaddrinfo = _no_network
 sys.path.insert(0, root)
 
-from bridge import acp_agents, config, experimental, models, node_peer, node_trust, queue_manager, relevance, runner, store  # noqa: E402
+from bridge import acp_agents, config, experimental, models, node_peer, node_trust, profiles, queue_manager, relevance, runner, store  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 store.init()
@@ -145,9 +145,9 @@ def ask(name, method, sub, body=None, level="admin", keep=True):
     return box.get("body")
 
 
-def card(job_id, rid, tool="Bash", inp=None):
+def card(job_id, rid, tool="Bash", inp=None, **why):
     runner._handle_control_request(runner.get_job(job_id), {"request_id": rid, "request": {
-        "subtype": "can_use_tool", "tool_name": tool, "input": inp or {"command": "npm test"}}})
+        "subtype": "can_use_tool", "tool_name": tool, "input": inp or {"command": "npm test"}, **why}})
 
 
 png = "data:image/png;name=plan.png;base64," + base64.b64encode(
@@ -264,6 +264,100 @@ ask("a route nobody has", "GET", "no-such-route")
 store.archive(theirs)
 ask("the history", "GET", "history?archived=1")
 
+# ── who may read what ───────────────────────────────────────────────────────
+ask("the history at work", "GET", "history?archived=1", None, "work")
+ask("the owner's archived chat at work", "GET", f"sessions/{theirs}?tail=1", None, "work")
+ask("a chat at run", "GET", f"sessions/{cid}?tail=1", None, "run")
+
+# ── letters past ASCII, in a prompt and in an answer ─────────────────────────
+experimental.enabled = lambda: True
+
+
+def new(**body):
+    return ask("", "POST", "sessions", {"project": "/shop", **body}, "run", keep=False)["session"]["id"]
+
+
+def say(sid, prompt):
+    return ask("", "POST", "run", {"session_id": sid, "project": "/shop", "prompt": prompt}, "run", keep=False)["job_id"]
+
+
+farsi = new(title="Persian")
+finish(say(farsi, "سبد خرید را ببین"), 'سبد خرید: the trolley says "empty"')
+for name, q in (("Persian, said in a prompt and an answer", "سبد"), ("the answer by its English word", "trolley"),
+                ("the answer by words in both", "خرید: the"), ("the answer by its quotation", 'says "empty"')):
+    ask(name, "GET", f"chat-search?session={farsi}&q={quote(q, safe='')}")
+ask("Persian in any chat", "GET", f"chats-search?q={quote('سبد خرید', safe='')}&limit=12")
+experimental.enabled = lambda: False
+
+# ── the mode a new chat starts in, and profiles ─────────────────────────────
+config.NEW_SESSION_PERMISSION_MODE, was = "plan", config.NEW_SESSION_PERMISSION_MODE
+ask("a new chat, the owner starts them in Plan", "POST", "sessions", {"project": "/shop"}, "run")
+config.NEW_SESSION_PERMISSION_MODE = was
+# The first profile made is also every project's default from then on.
+ask_first = profiles.create({"name": "Careful", "mode": "default", "model": "claude-haiku-5-5"})["id"]
+no_mode = profiles.create({"name": "No mode"})["id"]
+codex = profiles.create({"name": "Codex", "agent": "codex", "mode": "ask"})["id"]
+for name, pid in (("a new chat, its project has a profile", ask_first), ("a new chat, that profile has no mode", no_mode)):
+    profiles.set_project_default("/shop", pid)
+    ask(name, "POST", "sessions", {"project": "/shop"}, "run")
+ask("the profiles, three of them", "GET", "profiles", None, "run")
+profiles.set_project_default("/shop", None)
+bound = new(title="Which profile")
+ask("a profile picked below admin", "POST", "session/profile", {"session_id": bound, "profile_id": ask_first}, "run")
+ask("a profile picked", "POST", "session/profile", {"session_id": bound, "profile_id": ask_first})
+ask("the profile's own mode picked", "POST", "session/settings", {"session_id": bound, "permission_mode": "default", "pick": "permission_mode"}, "run")
+ask("another mode than the profile's", "POST", "session/settings", {"session_id": bound, "permission_mode": "acceptEdits", "pick": "permission_mode"}, "run")
+ask("no profile any more", "POST", "session/profile", {"session_id": bound, "profile_id": ""})
+ask("a profile nobody has", "POST", "session/profile", {"session_id": bound, "profile_id": "p_none"})
+turn = ask("a prompt with a profile", "POST", "run", {"session_id": bound, "project": "/shop", "prompt": "Check the basket", "profile_id": ask_first}, "run")["job_id"]
+ask("a prompt with a profile nobody has", "POST", "run", {"session_id": bound, "project": "/shop", "prompt": "And this", "profile_id": "p_none"}, "run")
+ask("a busy chat's prompt with a profile", "POST", "run", {"session_id": bound, "project": "/shop", "prompt": "And this", "profile_id": no_mode}, "run")
+ask("the stored row of a chat with a profile", "GET", f"sessions/{bound}?tail=1", None, "work")
+ask("another agent's profile after a turn", "POST", "session/profile", {"session_id": bound, "profile_id": codex})
+
+# ── Bypass picked while cards wait: runner.control_answered ──────────────────
+card(turn, "req-1")
+card(turn, "req-2", inp={"command": "npm run publish-page"}, matched_ask_rule="Bash(npm run publish-page)")
+job_ = runner.get_job(turn)
+for name, took in (("refused it", False), ("took it", True)):
+    ask("Bypass picked" if not took else "Bypass picked again", "POST", "session/settings", {"session_id": bound, "permission_mode": "bypassPermissions", "pick": "permission_mode"}, "run", keep=not took)
+    if not took:
+        ask("the cards before the agent answered", "GET", f"run/{turn}?cursor=99", None, "run")
+    job_.control_answered(next(k for k, v in job_._controls.items() if v[1] == "bypassPermissions"), took)
+    ask(f"the cards after the agent {name}", "GET", f"run/{turn}?cursor={2 if took else 99}", None, "run")
+
+# ── files with a card's answer ───────────────────────────────────────────────
+ask("denied with a file", "POST", f"run/{turn}/respond", {"request_id": "req-2", "behavior": "deny", "images": [csv]}, "run")
+card(turn, "req-3")
+ask("allowed with a file", "POST", f"run/{turn}/respond", {"request_id": "req-3", "behavior": "allow", "images": [csv]}, "run")
+card(turn, "req-4", "AskUserQuestion", {"questions": [{"question": "Which page?", "header": "Page", "multiSelect": False,
+                                                    "options": [{"label": "This one", "description": "Attached"}, {"label": "None", "description": "Skip"}]}]})
+ask("a question answered with a file", "POST", f"run/{turn}/respond",
+    {"request_id": "req-4", "behavior": "allow", "answers": [{"header": "Page", "labels": ["This one"]}], "images": [png]}, "run")
+finish(turn, "Done.")
+
+# ── the rest of the queue's operations ───────────────────────────────────────
+line, other = new(title="A line of prompts"), new(title="Somewhere else")
+put = lambda text, **k: ask("", "POST", "queue/enqueue", {"session_id": line, "text": text, "project": "/shop", **k}, keep=False)["item_id"]  # noqa: E731
+a, b, c = put("One", images=[csv]), put("Two"), put("Three")
+ask("resumed below admin", "POST", "queue/resume", {"session_id": line}, "work")
+queue_manager.pause(line)
+ask("resumed", "POST", "queue/resume", {"session_id": line})
+ask("bumped", "POST", "queue/bump", {"session_id": line, "item_id": c})
+ask("bumped, but it runs", "POST", "queue/bump", {"session_id": line, "item_id": a})
+ask("moved to another chat", "POST", "queue/move", {"session_id": line, "item_id": c, "to": other})
+ask("moved, but gone", "POST", "queue/move", {"session_id": line, "item_id": c, "to": other})
+ask("the other chat's queue", "GET", f"queue?session={other}")
+ask("cancelled, but it waits", "POST", "queue/cancel", {"session_id": line, "item_id": b})
+ran = runner.live_job(line)
+ask("cancelled", "POST", "queue/cancel", {"session_id": line, "item_id": a})
+if (t := getattr(ran, "_interrupt_timer", None)):
+    t.cancel()
+finish(ran.id, "")
+ask("the next one after a cancel", "GET", f"queue?session={line}")
+ask("run again", "POST", "queue/retry", {"session_id": line, "item_id": a})
+ask("run again, but it waits", "POST", "queue/retry", {"session_id": line, "item_id": a})
+
 # ── fixed ids, times and folders ────────────────────────────────────────────
 ids: dict = {PHONE: PHONE}
 TIMES = {"at", "now", "created", "updated", "started", "asked", "last_activity", "said_at", "ended"}
@@ -279,6 +373,7 @@ def plain(x, key=""):
     if isinstance(x, str):
         x = x.replace(quote(base, safe=""), quote("/home/you/work", safe="")).replace(base, "/home/you/work").replace(tmp.name, "/home/you")
         x = re.sub(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", lambda m: ids.setdefault(m[0], f"{len(ids):032x}"), x)
+        x = re.sub(r"\bp_[0-9a-f]{8}\b", lambda m: ids.setdefault(m[0], f"p_{len(ids):08x}"), x)
         return re.sub(r"\bq[0-9a-f]{10}\b", lambda m: ids.setdefault(m[0], f"q{len(ids):010x}"), x)
     return x
 

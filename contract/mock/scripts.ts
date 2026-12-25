@@ -1,26 +1,30 @@
 /**
  * What the mock's agent does with a prompt, picked by the prompt's first word, so a
  * person at an emulator can reach every state by typing. No model is behind any of it
- * and no command is ever run: the ones on the cards are only words.
+ * and no command is ever run: the ones on the cards are only words. The cards come whatever
+ * mode the chat started in, or a phone's own chats, often in Bypass, could never show one.
  */
 import type { Card, RunEvent } from "../../shared/node/wire.ts";
+
+/** A card with the reason the agent gave for asking. The bridge sends it along (_ASK_WHY). */
+export type AskCard = Card & { matched_ask_rule?: string };
 
 export type Step =
   | { after: number; emit: RunEvent }
   /** Waits for an answer. `allow` also follows a question's answer. */
-  | { after: number; ask: Card; allow: Step[]; deny: Step[] }
+  | { after: number; ask: AskCard; allow: Step[]; deny: Step[] }
   | { after: number; end: "done" | "error" };
 
 const say = (text: string, after = 600): Step => ({ after, emit: { type: "text", text } });
 const finish = (result: string, after = 500): Step[] => [
   { after, emit: { type: "result", result, cost: 0, elapsed: 4, is_error: false } }, { after: 0, end: "done" }];
 
-function command(n: number, text: string): Step {
+function command(n: number, text: string, rule?: string): Step {
   return {
     after: 700,
     ask: {
       request_id: `req-${n}`, kind: "permission", tool_name: "Bash", summary: text, input: { command: text },
-      cmd: { complete: true, digest: `mock-${n}-${text.length}` },
+      cmd: { complete: true, digest: `mock-${n}-${text.length}` }, ...(rule ? { matched_ask_rule: rule } : {}),
     },
     allow: [
       { after: 200, emit: { type: "tool", id: `t${n}`, name: "Bash", summary: text } },
@@ -35,6 +39,10 @@ export const SCRIPTS: Record<string, { about: string; steps: () => Step[] }> = {
     about: "Two commands that each wait for Allow or Deny",
     steps: () => [say("I'll run the tests first."), command(1, "npm test"), say("Now I'd like to publish the page."),
       command(2, "npm run publish-page"), ...finish("Finished what you allowed.")],
+  },
+  rule: {
+    about: "A command that Bypass still asks about, because a rule says so",
+    steps: () => [command(1, "npm run publish-page", "Bash(npm run publish-page)"), ...finish("Finished what you allowed.")],
   },
   question: {
     about: "One question with two options",
