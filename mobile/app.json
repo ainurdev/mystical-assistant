@@ -9,7 +9,10 @@
     "platforms": ["android", "ios"],
     "ios": {
       "bundleIdentifier": "com.ainurdev.mystical",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Mystical connects to your own computers on this network, the ones you pair it with."
+      }
     },
     "android": {
       "package": "com.ainurdev.mystical",
@@ -22,6 +25,7 @@
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_IMAGES",
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.VIBRATE"
       ]

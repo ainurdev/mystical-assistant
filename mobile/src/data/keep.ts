@@ -1,6 +1,5 @@
-/** What the phone itself remembers: how you left the sidebar, the theme, and the ids of the chats
- *  it started. No chat text besides a message whose sending is unclear, and never a secret. */
-import AsyncStorage from "@react-native-async-storage/async-storage";
+/** Settings of this phone: how you left the sidebar, and the theme. Chats keep their own (shared/sessions/shelf.ts). */
+import type { KeyValue } from "../../../shared/sessions/index.ts";
 
 export interface Keep {
   /** The stored value, or null when there is none or it can't be read. */
@@ -8,10 +7,9 @@ export interface Keep {
   save(key: string, value: unknown): Promise<void>;
 }
 
-/** `space` keeps a development world's leftovers out of the real app's. */
-export const phoneKeep = (space = "mystical"): Keep => ({
+export const keepIn = (storage: KeyValue): Keep => ({
   async load(key) {
-    try { return JSON.parse((await AsyncStorage.getItem(`${space}.${key}`)) ?? "null"); } catch { return null; }
+    try { return JSON.parse((await storage.getItem(`mystical.${key}`)) ?? "null"); } catch { return null; }
   },
-  save: (key, value) => AsyncStorage.setItem(`${space}.${key}`, JSON.stringify(value)),
+  save: (key, value) => storage.setItem(`mystical.${key}`, JSON.stringify(value)),
 });

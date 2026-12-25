@@ -5,64 +5,48 @@
    refuses holds up and changes nothing of another. What a desktop lets this phone see is worked
    out again on every read: when its owner lowers the access, what it no longer covers goes.
 
-   Starting a chat is two writes, "make a chat" and "send the message", with a person between them:
-   only the made chat says what it may do without asking, so that is shown before anything is sent
-   (modes.ts). An empty chat does nothing, and the next try uses it. Either answer can get lost,
-   and nothing here repeats a write. When the message's answer was lost, `start` throws a line that
-   names the desktop to look at, so the draft stays too, and the chat is listed as unclear until a
-   read shows its turn. The person decides about starting again; that is another chat. */
-import { checkSend, removedThere, type Chat as WireChat, type DesktopClient, type Mystical, type Problem } from "../../../shared/node/index.ts";
-import type { ChatRef, Lane, Machine, SidebarData, StartRequest, Chat, Project } from "../sidebar/types";
-import type { Keep } from "./keep";
-import { modeOf, type Mode } from "./modes";
-import { chatsOf, laneIn, listsOf, ownRow, projectsOf, sentence, troubleOf, type OwnChat } from "./rows";
+   Chats belong to `sessions` (shared/sessions): it makes, sends, follows and remembers them, and is
+   the only thing here that does. Starting one puts a person between "make a chat" and "send the
+   message", because only the made chat says what it may do without asking. On a no the message is
+   that chat's draft.
+
+   `clear` ends an old pairing: its record goes at once, and nothing of that desktop is read or
+   started until its drafts are erased. An answer to a question from before is dropped (`era`). */
+import type { Mystical, Problem } from "../../../shared/node/index.ts";
+import { createSessions, sayMode, type Clock, type KeyValue, type ModeWords, type Sessions } from "../../../shared/sessions/index.ts";
+import type { ChatRef, Machine, SidebarData, StartRequest, Chat, Project } from "../sidebar/types";
+import { aboutLink, chatsOf, projectsOf, troubleOf } from "./rows";
 
 interface Read { machine: Machine; projects: Project[]; chats: Chat[] }
-type Own = Record<string, OwnChat[]>;
-type Turn = { cursor: number; lane: Lane; over: boolean };
 
 /** What a person is asked before a new chat's first message goes out. */
 export interface Question {
-  machine: string; project: string; mode: Mode;
-  /** This phone may ask the desktop once more; at "run" it can't. */
-  canCheck: boolean;
+  machine: string; project: string; mode: ModeWords;
 }
 export type Confirm = (q: Question) => Promise<"send" | "check" | "no">;
 
 export interface Desktops {
+  sessions: Sessions;
   data(): SidebarData;
   subscribe(changed: () => void): () => void;
   /** Read every desktop again. Resolves when each has answered or failed. */
   refresh(): Promise<void>;
   retry(machine: string): void;
-  /** Starts a chat, once, after `confirm` said "send". Throws an Error to show when it didn't
-   *  start, or nobody knows. */
+  /** Makes the chat, asks, and sends once on a yes. Resolves with the chat, also when the message
+   *  is still its draft; throws an Error to show when there is no chat. */
   start(r: StartRequest, confirm: Confirm): Promise<ChatRef>;
-  /** What this phone knows of a chat it started. */
-  own(ref: ChatRef): OwnChat | undefined;
-  /** Looks whether an unclear message arrived. Only reads. */
-  settle(ref: ChatRef): Promise<"started" | "not_seen" | "unknown">;
-  client(machine: string): DesktopClient | null;
+  /** Erases what this phone kept of a desktop, or of all with null: forgotten, or paired anew. */
+  clear(machine: string | null): Promise<void>;
 }
 
-/** 32 hex digits. It names a draft and guards nothing, so Math.random will do. */
-const draftKey = () => Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-const titled = (text: string) => text.split("\n")[0]!.slice(0, 80);
+const FAILED: { ok: false; problem: Problem } = { ok: false, problem: { kind: "desktop", message: "this phone's storage" } };
 
-function toOwn(v: unknown): Own {
-  if (!v || typeof v !== "object") return {};
-  const ok = (o: unknown): o is OwnChat => { const c = o as Partial<OwnChat> | null; return !!c && [c.id, c.project, c.title].every((s) => typeof s === "string") && typeof c.at === "number"; };
-  return Object.fromEntries(Object.entries(v).map(([id, l]) => [id, Array.isArray(l) ? l.filter(ok) : []]));
-}
-
-/** `app` null: this build has no connection to desktops, so there are none. */
-export function createDesktops(app: Mystical | null, keep: Keep, now: () => number = () => Date.now() / 1000): Desktops {
-  let order: string[] = [], listed = !app, own: Own = {}, seen: SidebarData;
-  const reads = new Map<string, Read>(), busy = new Map<string, Promise<void>>(), turns = new Map<string, Turn>();
-  /** Chats made here that hold no message for certain, by desktop and project: the next try uses them. */
-  const empty = new Map<string, WireChat>();
+export function createDesktops(app: Mystical, storage: KeyValue, o: { clock?: Clock; everyMs?: number } = {}): Desktops {
+  const now = () => (o.clock?.now() ?? Date.now()) / 1000;
+  let order: string[] = [], listed = false, seen: SidebarData, clearing: Promise<void> = Promise.resolve();
+  const reads = new Map<string, Read>(), busy = new Map<string, Promise<void>>(), eras = new Map<string, number>();
   const listeners = new Set<() => void>();
-  const loaded = keep.load("chats").then((v) => { own = toOwn(v); });
+  const era = (id: string) => eras.get(id) ?? 0;
 
   const publish = () => {
     const all = order.flatMap((id) => reads.get(id) ?? []);
@@ -72,73 +56,63 @@ export function createDesktops(app: Mystical | null, keep: Keep, now: () => numb
   publish();
   const set = (id: string, part: Partial<Omit<Read, "machine">> & { machine?: Partial<Machine> }) => {
     const r = reads.get(id);
-    if (r) reads.set(id, { projects: part.projects ?? r.projects, chats: part.chats ?? r.chats, machine: { ...r.machine, ...part.machine } });
+    if (!r) return;
+    reads.set(id, { projects: part.projects ?? r.projects, chats: part.chats ?? r.chats, machine: { ...r.machine, ...part.machine } });
     publish();
   };
-  const mine = (id: string) => own[id] ?? [];
-  const note = async (id: string, chat: OwnChat) => {
-    own = { ...own, [id]: [chat, ...mine(id).filter((c) => c.id !== chat.id)] };
-    await keep.save("chats", own);
-  };
 
+  /** Only its own word that this phone is off its list empties the lists. Drafts stay until you forget it. */
   function failed(id: string, p: Problem) {
     const { state, trouble } = troubleOf(p);
-    if (removedThere(p)) {
-      // The desktop's own word that this phone is off its list: the one answer that may erase.
-      delete own[id];
-      void keep.save("chats", own);
-      return set(id, { projects: [], chats: [], machine: { state, trouble, lists: undefined, canStart: false } });
-    }
-    set(id, { machine: { state, trouble } });
+    set(id, state === "removed" ? { projects: [], chats: [], machine: { state, trouble, lists: undefined, canStart: false } } : { machine: { state, trouble } });
   }
 
-  /** The newest turn of a chat we started, where the desktop doesn't tell us who is busy. */
-  async function turnLane(d: DesktopClient, job: string): Promise<Lane | undefined> {
-    const had = turns.get(job);
-    if (had?.over) return had.lane;
-    const got = await d.run(job, had?.cursor ?? 0);
-    if (!got.ok) return undefined;
-    const lane: Lane = got.value.pending.length ? "ask" : got.value.exited ? "idle" : "work";
-    turns.set(job, { cursor: got.value.next_cursor, lane, over: got.value.exited });
-    return lane;
-  }
+  const sessions = createSessions({
+    app, storage, ...o,
+    onLink(id, state, problem) {
+      const at = reads.get(id)?.machine;
+      if (!at || state === "away" || state === "opening") return;
+      if (state === "online") { if (at.state !== "online") void read(id); return; }
+      // A chat that is gone or refused says nothing about its desktop.
+      if (problem && aboutLink(problem)) { if (state === "retrying") set(id, { machine: { state: "connecting" } }); else failed(id, problem); }
+    },
+  });
 
   async function readOne(id: string): Promise<void> {
-    const d = app!.desktop(id), here = () => reads.has(id);
+    const d = app.desktop(id), of = era(id), here = () => reads.has(id) && era(id) === of;
     const hello = await d.connect();
     if (!here()) return;
     if (!hello.ok) return failed(id, hello.problem);
-    const r = hello.value.rights;
-    const [projects, chats, running] = await Promise.all([d.projects(), r.readChats ? d.chats() : null, r.seeRunning ? d.running() : null]);
-    const lanes = new Map<string, Lane | undefined>();
-    if (!running) for (const c of mine(id)) if (c.job) lanes.set(c.id, await turnLane(d, c.job));
+    const [projects, chats] = await Promise.all([d.projects(), sessions.chats(id).catch(() => FAILED)]);
     if (!here()) return;
-    for (const got of [projects, chats, running]) if (got && !got.ok && (got.problem.kind === "unreachable" || removedThere(got.problem))) return failed(id, got.problem);
-    const lane = (chat: string) => (running ? (running.ok ? laneIn(running.value, chat) : undefined) : lanes.get(chat));
+    for (const got of [projects, chats]) if (!got.ok && aboutLink(got.problem)) return failed(id, got.problem);
     const before = reads.get(id)!, hidden = projects.ok ? projects.value.hidden : [];
     set(id, {
       projects: projects.ok ? projectsOf(id, projects.value) : before.projects,
       // A read that failed at the desktop leaves the last list; one it refuses leaves nothing of it.
-      chats: chats?.ok ? chatsOf(id, chats.value.sessions, hidden, mine(id), lane)
-        : chats && chats.problem.kind !== "access" ? before.chats
-        : mine(id).filter((c) => !hidden.includes(c.project)).map((c) => ownRow(id, c, lane(c.id))),
+      chats: chats.ok ? chatsOf(chats.value.chats, hidden, order) : chats.problem.kind === "access" ? [] : before.chats,
       machine: {
-        name: hello.value.info.name, state: "online", trouble: undefined, seen: now(), lists: chats && !chats.ok && chats.problem.kind === "access" ? "own" : listsOf(hello.value),
+        name: hello.value.info.name, state: "online", trouble: undefined, seen: now(),
+        lists: chats.ok ? chats.value.lists : hello.value.rights.readChats ? "all" : "own",
         canStart: true, canWorktree: false,     // POST sessions takes no worktree
       },
     });
   }
   const read = (id: string): Promise<void> => {
     let p = busy.get(id);
-    if (!p) busy.set(id, p = readOne(id).finally(() => busy.delete(id)));
+    if (!p) {
+      const mine: Promise<void> = readOne(id).finally(() => { if (busy.get(id) === mine) busy.delete(id); });
+      busy.set(id, p = mine);
+    }
     return p;
   };
 
   async function refresh(): Promise<void> {
-    if (!app) return;
-    await loaded;
+    await clearing;
+    const at = clearing;
     let paired;
     try { paired = await app.machines(); } catch { return; }     // the phone's own list; try again on the next read
+    if (at !== clearing) return refresh();                       // forgotten or paired meanwhile: ask again
     order = paired.map((n) => n.id);
     for (const id of [...reads.keys()]) if (!order.includes(id)) reads.delete(id);
     for (const n of paired) {
@@ -151,86 +125,44 @@ export function createDesktops(app: Mystical | null, keep: Keep, now: () => numb
     await Promise.all(order.map(read));
   }
 
-  /** The chat as its desktop has it now: its row, or "gone". Throws when that can't be read. */
-  async function rowNow(d: DesktopClient, chat: WireChat, name: string): Promise<WireChat | "gone"> {
-    const got = await d.chats(chat.project);
-    if (!got.ok) throw new Error(`${sentence(got.problem, name)} Your message wasn't sent.`);
-    const row = got.value.sessions.find((c) => c.id === chat.id);
-    // Asked: someone used it at the desktop meanwhile, so it isn't an empty chat any more.
-    return row && !row.archived && !row.asked ? row : got.value.stale ? chat : "gone";
-  }
-
-  async function start(r: StartRequest, confirm: Confirm): Promise<ChatRef> {
-    const at = reads.get(r.machine)?.machine;
-    if (!app || !at) throw new Error("That desktop isn't paired with this phone. Nothing was sent.");
-    await loaded;
-    const d = app.desktop(r.machine), slot = `${r.machine}\n${r.project}`, canCheck = at.lists === "all";
-    let made = empty.get(slot);
-    if (made && canCheck) {           // its mode may have been changed there since
-      const now = await rowNow(d, made, at.name);
-      if (now === "gone") { empty.delete(slot); made = undefined; } else empty.set(slot, made = now);
-    }
-    if (!made) {
-      const got = await d.createChat({ project: r.project });
-      if (!got.ok) {
-        throw new Error(got.problem.kind === "uncertain"
-          ? `${at.name} didn't confirm the new chat, so your message wasn't sent. It may have made an empty chat: check on ${at.name} before you start again.`
-          : `${sentence(got.problem, at.name)} Nothing was sent.`);
-      }
-      empty.set(slot, made = got.value);
-    }
-    const project = reads.get(r.machine)?.projects.find((p) => p.id === r.project)?.name ?? r.project;
-    for (;;) {
-      const said = await confirm({ machine: at.name, project, mode: modeOf(made, at.name), canCheck });
-      if (said === "send") break;
-      if (said === "no") throw new Error(`Not sent. ${at.name} keeps the empty chat for when you start it.`);
-      const now = await rowNow(d, made, at.name);
-      if (now === "gone") { empty.delete(slot); throw new Error(`The new chat isn't empty or isn't there any more on ${at.name}. Your message wasn't sent.`); }
-      empty.set(slot, made = now);
-    }
-    const id = made.id;
-    // Marked before it goes out: if the app dies now, it comes back saying the message is unclear.
-    const key = draftKey(), chat: OwnChat = { id, project: r.project, title: titled(r.text), at: now() };
-    await note(r.machine, { ...chat, unsure: { prompt: r.text, key } });
-    empty.delete(slot);
-    const sent = await d.send({ chatId: id, project: r.project, prompt: r.text, key });
-    if (sent.ok && sent.value.state === "started") await note(r.machine, { ...chat, job: sent.value.jobId });
-    else if (!sent.ok && sent.problem.kind === "uncertain") {
-      await note(r.machine, { ...chat, unsure: { prompt: r.text, key, ...(sent.problem.keyed ? { keyed: true } : {}) } });
-    } else {
-      // Certainly not started. The words stay in the draft, and the next try uses this same chat.
-      own = { ...own, [r.machine]: mine(r.machine).filter((c) => c.id !== id) };
-      await keep.save("chats", own);
-      empty.set(slot, made);
-      throw new Error(sent.ok ? `${at.name} asks whether this belongs in a new chat. Nothing was sent.` : `${sentence(sent.problem, at.name)} Your message wasn't sent.`);
-    }
-    // Listed at once; a read already on its way would bring the list from before.
-    const kept = mine(r.machine).find((c) => c.id === id)!, had = reads.get(r.machine);
-    if (had) set(r.machine, { chats: [ownRow(r.machine, kept, "work"), ...had.chats.filter((c) => c.id !== id)] });
-    void (busy.get(r.machine) ?? Promise.resolve()).then(() => read(r.machine));
-    if (kept.unsure) throw new Error(`This may have started on ${at.name}. Check there before you start it again.`);
-    return { machine: r.machine, id };
-  }
-
   return {
+    sessions,
     data: () => seen,
     subscribe(f) { listeners.add(f); return () => { listeners.delete(f); }; },
     refresh,
-    retry(id) { if (reads.has(id)) { set(id, { machine: { state: "connecting", trouble: undefined } }); void read(id); } },
-    start,
-    own: (ref) => mine(ref.machine).find((c) => c.id === ref.id),
-    async settle(ref) {
-      const c = mine(ref.machine).find((x) => x.id === ref.id);
-      if (!app || !c?.unsure) return "started";
-      // The chat was new, so any turn in it with these words is this one.
-      const fate = await checkSend(app.desktop(ref.machine), { chatId: c.id, ...c.unsure }, []);
-      if (fate.state === "unknown") return "unknown";
-      if (fate.state === "not_seen") return "not_seen";
-      const { unsure: _, ...rest } = c;
-      await note(ref.machine, { ...rest, job: fate.jobId });
-      await read(ref.machine);
-      return "started";
+    retry(id) {
+      if (!reads.has(id)) return;
+      set(id, { machine: { state: "connecting", trouble: undefined } });
+      sessions.retry(id);
+      void read(id);
     },
-    client: (id) => (app && reads.has(id) ? app.desktop(id) : null),
+    async start(r, confirm) {
+      await clearing;
+      const at = reads.get(r.machine)?.machine, of = era(r.machine);
+      if (!at) throw new Error("That desktop isn't paired with this phone. Nothing was sent.");
+      if (r.worktree) throw new Error("This app can't make a worktree yet. Nothing was sent.");
+      const project = reads.get(r.machine)!.projects.find((p) => p.id === r.project)?.name ?? r.project;
+      const got = await sessions.start({ nodeId: r.machine, project: r.project, text: r.text, async confirm(made) {
+        for (;;) {
+          const { link, mode } = made.getSnapshot();
+          if (link !== "online" || era(r.machine) !== of) return false;
+          const said = await confirm({ machine: at.name, project, mode: sayMode(mode.id, at.name) });
+          if (said === "no" || era(r.machine) !== of) return false;
+          if (said === "check") { await made.recheck(); continue; }
+          if (await made.send({ shownMode: mode.id })) return true;
+          // Another mode by now: that is another question. Anything else the chat itself says.
+          const after = made.getSnapshot();
+          if (after.link !== "online" || after.draft.unsure || after.mode.id === mode.id || !after.mode.id) return false;
+        }
+      } });
+      if (!got.ok) throw new Error(got.message);
+      void read(r.machine);
+      return { machine: r.machine, id: got.chatId };
+    },
+    clear(id) {
+      for (const x of id === null ? [...reads.keys()] : [id]) { eras.set(x, era(x) + 1); reads.delete(x); busy.delete(x); }
+      publish();
+      return (clearing = clearing.then(() => (id === null ? sessions.forgetAll() : sessions.forget(id))).catch(() => {}));
+    },
   };
 }

@@ -95,6 +95,8 @@ export interface Sessions {
   retry(nodeId: string): void;
   /** Erases all this phone kept of a desktop, and closes its chats. Doesn't unpair: that is app.forget. */
   forget(nodeId: string): Promise<void>;
+  /** The same for all of them, and for the phone's own id: every pairing was erased. */
+  forgetAll(): Promise<void>;
 }
 
 const timer = globalThis as unknown as { setTimeout(f: () => void, ms: number): unknown };
@@ -211,6 +213,14 @@ export function createSessions(o: SessionsOptions): Sessions {
       const s = shelves.get(nodeId) ?? shelfOf(nodeId);
       shelves.delete(nodeId);
       await (await s).erase();
+    },
+    async forgetAll() {
+      const was = [...open.values()], had = [...shelves.values()];
+      open.clear(); shelves.clear();
+      first = null;                                    // the phone gets another id with its next pairing
+      await Promise.all(was.map((x) => x.session.close()));
+      for (const s of had) await s.then((x) => x.erase(), () => {});
+      await pruneShelves(storage, "", []);             // also what couldn't be opened
     },
   };
 }

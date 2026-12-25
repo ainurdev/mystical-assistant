@@ -1,4 +1,4 @@
-/* What this phone itself remembers and can change: the look. Desktops and their settings come later. */
+/* What this phone itself remembers and can change: its pairings and the look. */
 import type { ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,7 +14,7 @@ function nameOf(t: ThemeData, follow: boolean): string {
   return follow || !t.twin ? name : `${name}, ${t.light ? "day" : "night"}`;
 }
 
-export function Settings({ look, onLook, tools }: { look: LookPrefs; onLook: (l: LookPrefs) => void; tools?: ReactNode }) {
+export function Settings({ look, onLook, desktops, tools }: { look: LookPrefs; onLook: (l: LookPrefs) => void; desktops: ReactNode; tools?: ReactNode }) {
   const { theme } = useLook();
   const inset = useSafeAreaInsets();
   // While it follows the phone, a pair is one choice.
@@ -22,6 +22,7 @@ export function Settings({ look, onLook, tools }: { look: LookPrefs; onLook: (l:
   const on = (t: ThemeData) => t.key === look.theme || (look.follow && t.twin === look.theme);
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: inset.bottom + 20 }}>
+      {desktops}
       <Label>Look</Label>
       <Group>
         <PickRow first kind="switch" label="Follow the phone's day and night" sub="Themes made for one of them stay as they are" on={look.follow}

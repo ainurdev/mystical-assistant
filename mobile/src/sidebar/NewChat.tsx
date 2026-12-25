@@ -135,7 +135,7 @@ export function NewChatBody({ data, chat }: { data: SidebarData; chat: NewChat }
           {found.length > SHOWN && <Txt size={13} color={c.txd} style={{ paddingTop: 8, paddingHorizontal: 2 }}>{`${found.length - SHOWN} more. Type a name to find one.`}</Txt>}
           <Label>Where it edits</Label>
           {machine.canWorktree === false ? (
-            <Txt size={13.5} color={c.txm} lead={1.45}>{`In the main checkout. This phone's access on ${machine.name} doesn't include making a worktree.`}</Txt>
+            <Txt size={13.5} color={c.txm} lead={1.45}>{`In the main checkout on ${machine.name}. This app can't make a worktree yet.`}</Txt>
           ) : (
             <Group radio label="Where it edits">
               <PickRow first label="New worktree" sub="On its own branch" on={chat.worktree} onPress={() => chat.pick({ worktree: true })} />

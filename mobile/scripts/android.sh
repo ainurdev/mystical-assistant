@@ -77,20 +77,25 @@ stop)  # the emulator and this script's adb server
   running && adb -s $serial emu kill
   adb kill-server 2>/dev/null || true ;;
 
-build)  # build [debug|release]
-  variant=${2:-debug}
-  [ "$variant" = debug ] || [ "$variant" = release ] || die "build debug or release"
+build)  # build [debug|release|mock]. mock: a debug build with the sample desktops inside, which needs no Metro
+  what=${2:-debug} variant=${2:-debug}
+  case $what in debug | release) ;; mock) variant=debug ;; *) die "build debug, release or mock" ;; esac
   # android/ is generated from app.json every time and never edited by hand.
   CI=1 npx expo prebuild --platform android --clean --no-install
+  if [ "$what" = mock ]; then
+    mkdir -p android/app/src/main/assets
+    EXPO_PUBLIC_MYSTICAL_MOCK=1 npx expo export:embed --platform android --dev true --reset-cache --entry-file index.ts \
+      --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
+  fi
   cd android
   # sdkDownload=false: Gradle must not add packages to the SDK by itself.
   ./gradlew "app:assemble${variant^}" --no-daemon --console=plain -Pandroid.builder.sdkDownload=false \
     -PreactNativeArchitectures="${MYSTICAL_ABI:-x86_64}" -PreactNativeDevServerPort=$metro_port
   mkdir -p "$state/apk"
-  cp "app/build/outputs/apk/$variant/app-$variant.apk" "$state/apk/"
-  echo "built $state/apk/app-$variant.apk" ;;
+  cp "app/build/outputs/apk/$variant/app-$variant.apk" "$state/apk/app-$what.apk"
+  echo "built $state/apk/app-$what.apk" ;;
 
-install)  # install [debug|release], then open it
+install)  # install [debug|release|mock], then open it
   running || die "start the emulator first"
   adb -s $serial install -r "$state/apk/app-${2:-debug}.apk"
   adb -s $serial shell am force-stop $app

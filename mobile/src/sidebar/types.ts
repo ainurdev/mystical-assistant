@@ -39,7 +39,7 @@ export interface Machine {
   lists?: "all" | "own";
   /** False when this phone's access there doesn't include starting a chat. */
   canStart?: boolean;
-  /** False when this phone's access there doesn't include making a worktree. */
+  /** False when a new chat can't get a worktree there: this app has no way to make one yet. */
   canWorktree?: boolean;
 }
 

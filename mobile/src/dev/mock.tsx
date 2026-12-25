@@ -1,69 +1,84 @@
 /**
  * DEVELOPMENT ONLY. The app over contract/'s pretend desktops, with switches for what can go
  * wrong. index.ts is the only file that may load this; the real client runs unchanged on top.
+ * It proves nothing about TLS, pins or Keystore: that is the native module's part.
  *
- * The pretend desktops forget everything on a reload, so the chats this phone started there are
- * kept in memory too; the sidebar and the theme persist, apart from the real app's.
+ * The pretend desktops forget everything on a reload, so what is kept of their chats lives in
+ * memory too; the sidebar and the theme persist, apart from the real app's.
  */
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useState } from "react";
-import { DEMO_PAIRING, IDS, createDemoWorld } from "../../../contract/mock/index.ts";
-import { createMystical } from "../../../shared/node/index.ts";
-import { phoneKeep, type Keep } from "../data/keep";
+import { LogBox } from "react-native";
+import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
+import type { Level } from "../../../shared/node/index.ts";
+import type { KeyValue } from "../../../shared/sessions/index.ts";
 import type { Parts } from "../parts";
 import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
-/** Studio: everything. Laptop: read only. Attic server: a guest there, who can't list its chats. */
-const world = createDemoWorld({ paired: ["studio", "laptop", "attic"] });
+LogBox.ignoreLogs(["Cannot create devtools"]);      // the self-contained test build has no Metro to talk to
 
-/* A desktop says a chat's mode in its row and in the answer that makes it (89bc66d1); this mock
-   doesn't yet, so it is put in here. Studio runs new chats in Bypass, as a desktop does unless its
-   owner changed that. Laptop leaves it out of the first answer, and Attic server always.
-   shortcut: goes away when contract/'s own mock has permission modes. */
-const plain = world.link.request.bind(world.link);
-const MODES: Record<string, string> = { [IDS.studio]: "bypassPermissions", [IDS.laptop]: "default" };
-world.link.request = async (r) => {
-  const got = await plain(r), body = got.body as { session?: object; sessions?: object[] } | null, mode = MODES[r.nodeId];
-  if (got.status !== 200 || !mode || !body || !/^\/node\/api\/sessions(\?|$)/.test(r.path)) return got;
-  if (body.sessions) return { ...got, body: { ...body, sessions: body.sessions.map((s) => ({ permission_mode: mode, ...s })) } };
-  return body.session && r.nodeId !== IDS.laptop ? { ...got, body: { ...body, session: { permission_mode: mode, ...body.session } } } : got;
-};
-const disk = phoneKeep("mystical-mock"), chats: { now: unknown } = { now: null };
-const keep: Keep = {
-  load: async (key) => (key === "chats" ? chats.now : disk.load(key)),
-  save: async (key, value) => { if (key === "chats") chats.now = value; else await disk.save(key, value); },
+const specs = demoDesktops();
+/** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
+const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
+twin.chat.id = IDS.shortChat;
+/** Studio: everything. Laptop: reads all, drives its own. Attic server: a guest there. Old tower isn't paired. */
+const world = createMockWorld(specs, { latencyMs: 80 });
+for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
+  const { grant, code } = DEMO_PAIRING[name];
+  world.desktop(IDS[name]).openCode(grant, code, true);
+  if (name !== "tower") world.pairNow(IDS[name], grant);
+}
+
+const chats = new Map<string, string>(), ours = (k: string) => k.startsWith("mystical.sessions");
+const storage: KeyValue = {
+  getItem: async (k) => (ours(k) ? chats.get(k) ?? null : AsyncStorage.getItem(`mock.${k}`)),
+  setItem: async (k, v) => { if (ours(k)) chats.set(k, v); else await AsyncStorage.setItem(`mock.${k}`, v); },
+  removeItem: async (k) => { if (ours(k)) chats.delete(k); else await AsyncStorage.removeItem(`mock.${k}`); },
+  getAllKeys: async () => [...chats.keys()],
 };
 
 /** Replies to lose, once each. */
 const armed = new Set<string>();
+/** Asks for a chat's mode; nothing is saved by it. */
+const onlyReads = (r: { path: string; body?: unknown }) => r.path.endsWith("session/settings") && Object.keys(r.body as object).length === 1;
 
 function Tools() {
   const { c } = useLook();
   const [, again] = useState(0);
   const act = (f: () => void) => () => { f(); again((n) => n + 1); };
-  const flip = (net: "lan" | "tailscale" | "cloudflare") => act(() => { if (!world.down.delete(net)) world.down.add(net); });
-  const studio = world.desktop(IDS.studio), level = studio.device?.level ?? null;
-  const sends = world.traffic.filter((r) => r.method === "POST").map((r) => `${world.desktop(r.nodeId).spec.name} ${r.path.replace("/node/api/", "")}`);
-  const lose = (label: string, path: string) => (
-    <PickRow label={label} on={armed.has(path)} kind="switch" onPress={act(() => {
-      if (armed.delete(path)) return;
-      armed.add(path);
-      world.lose("reply", (r) => r.method === "POST" && r.path === `/node/api/${path}` && armed.delete(path));
+  const flip = <T,>(set: Set<T>, x: T) => act(() => { if (!set.delete(x)) set.add(x); });
+  const studio = world.desktop(IDS.studio), attic = world.desktop(IDS.attic), level = studio.device?.level ?? null;
+  const sends = world.traffic.filter((r) => r.method === "POST" && !onlyReads(r)).map((r) => `${world.desktop(r.nodeId).spec.name} ${r.path.replace("/node/api/", "").replace(/[0-9a-f]{32}/, "…")}`);
+  const lose = (label: string, path: RegExp | "pair") => (
+    <PickRow label={label} on={armed.has(label)} kind="switch" onPress={act(() => {
+      if (armed.delete(label)) return;
+      armed.add(label);
+      if (path === "pair") world.lose("reply", "pair");
+      else world.lose("reply", (r) => r.method === "POST" && path.test(r.path) && armed.delete(label));
     })} />
   );
+  const levels: [Level, string][] = [["admin", "Everything"], ["work", "Work"], ["run", "Run"]];
   return (
     <>
       <Label>Sample desktops, development only</Label>
       <Group>
-        <PickRow first kind="switch" label="Studio doesn't answer" on={world.down.has("lan")} onPress={flip("lan")} />
-        <PickRow kind="switch" label="Laptop doesn't answer" on={world.down.has("tailscale")} onPress={flip("tailscale")} />
-        <PickRow kind="switch" label="Attic server doesn't answer" on={world.down.has("cloudflare")} onPress={flip("cloudflare")} />
-        <PickRow kind="switch" label="Another machine answers for Laptop" on={world.impostors.has(IDS.laptop)}
-          onPress={act(() => { if (!world.impostors.delete(IDS.laptop)) world.impostors.add(IDS.laptop); })} />
-        <PickRow kind="switch" label="Studio gives this phone full access" on={level === "admin"} disabled={!level} onPress={act(() => studio.setLevel(level === "admin" ? "work" : "admin"))} />
+        <PickRow first kind="switch" label="Studio doesn't answer" on={world.down.has("lan")} onPress={flip(world.down, "lan")} />
+        <PickRow kind="switch" label="Laptop doesn't answer" on={world.down.has("tailscale")} onPress={flip(world.down, "tailscale")} />
+        <PickRow kind="switch" label="Attic server doesn't answer" on={world.down.has("cloudflare")} onPress={flip(world.down, "cloudflare")} />
+        <PickRow kind="switch" label="Another machine answers for Laptop" on={world.impostors.has(IDS.laptop)} onPress={flip(world.impostors, IDS.laptop)} />
         <PickRow kind="switch" label="Studio has this phone on its list" on={!!level}
           onPress={act(() => { if (level) studio.removeDevice(); else world.pairNow(IDS.studio, DEMO_PAIRING.studio.grant); })} />
-        {lose("Lose the reply to the next new chat", "sessions")}
-        {lose("Lose the reply to the next message", "run")}
+        <PickRow kind="switch" label="Attic server can't say a chat's mode" on={attic.lacks.has("session/settings")} onPress={flip(attic.lacks, "session/settings")} />
+        {lose("Lose the reply to the next new chat", /api\/sessions$/)}
+        {lose("Lose the reply to the next message", /api\/run$/)}
+        {lose("Lose the reply to the next answer", /\/respond$/)}
+        {lose("Lose the reply to the next pairing", "pair")}
+        <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
+        <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
+      </Group>
+      <Label>What Studio lets this phone do</Label>
+      <Group radio label="What Studio lets this phone do">
+        {levels.map(([key, label], i) => <PickRow key={key} first={!i} label={label} on={level === key} disabled={!level} onPress={act(() => studio.setLevel(key))} />)}
       </Group>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
@@ -71,4 +86,4 @@ function Tools() {
   );
 }
 
-export const mock: Parts = { app: createMystical(world), keep, tools: () => <Tools /> };
+export const mock: Parts = { node: { link: world.link, pairing: world.pairing }, storage, tools: () => <Tools /> };
