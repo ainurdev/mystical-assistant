@@ -11,7 +11,7 @@
  * An id means nothing without its desktop, so everything here takes both. Nothing in this
  * folder imports a mock, React or a platform API.
  */
-import { madeHere, readOnly, removedThere, type Chat, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
+import { madeHere, readOnly, receivedChat, removedThere, titleOf, type Chat, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
 import { createSession, type ChatSession, type Clock, type LinkState } from "./session.ts";
 import { openShelf, pruneShelves, type KeyValue, type Shelf } from "./shelf.ts";
 import { sayProblem } from "./words.ts";
@@ -22,7 +22,7 @@ export type { NoteTone, Row, Step } from "./fold.ts";
 export { blocksOf, spansOf, type Block, type Span } from "./markdown.ts";
 export { asking, type Asking } from "./card.ts";
 export { sayMode, type ModeWords } from "./mode.ts";
-export { sayProblem } from "./words.ts";
+export { receivedWords, sayProblem } from "./words.ts";
 
 export type Lane = "ask" | "work" | "wait" | "watch" | "parked" | "idle";
 /** The desktop's own words for a state (dashboard lib/lanes.ts SV). */
@@ -49,7 +49,7 @@ export interface ListedChat {
   copyOf?: string;
   madeHere: boolean;
   /** Why this phone can't write in it, or null. */
-  readOnly: "level" | "other_machine" | null;
+  readOnly: ReturnType<typeof readOnly>;
 }
 export interface ChatList {
   rights: Rights;
@@ -110,6 +110,8 @@ export function createSessions(o: SessionsOptions): Sessions {
   const { app, storage } = o, clock = o.clock ?? realClock, newKey = o.newKey ?? randomKey;
   const open = new Map<string, { session: ChatSession; users: number }>();
   const shelves = new Map<string, Promise<Shelf>>();
+  /** Teammates' chats as a list named them, so that opening one is never a guess. */
+  const theirs = new Map<string, Chat>();
   const at = (nodeId: string, chatId: string) => `${nodeId}/${chatId}`;
   let away = false, first: Promise<string> | null = null;
 
@@ -130,7 +132,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     const had = open.get(key);
     if (had) { had.users++; return had.session; }
     const session = createSession({
-      client: app.desktop(nodeId), deviceId, chatId, shelf, clock, newKey, everyMs: o.everyMs,
+      client: app.desktop(nodeId), deviceId, chatId, shelf, clock, newKey, received: theirs.get(key), everyMs: o.everyMs,
       onLink: (state, problem) => o.onLink?.(nodeId, problem && removedThere(problem) ? "removed" : state, problem),
     });
     open.set(key, { session, users: 1 });
@@ -138,13 +140,22 @@ export function createSessions(o: SessionsOptions): Sessions {
     return session;
   }
 
-  const listed = (nodeId: string, deviceId: string, rights: Rights, shelf: Shelf, c: Chat & { workspace?: unknown }, lane: ListedChat["lane"]): ListedChat => ({
+  const listed = (nodeId: string, deviceId: string, rights: Rights, shelf: Shelf, c: Chat & { workspace?: unknown }, lane: ListedChat["lane"]): ListedChat => {
+    const kind = receivedChat(c), hosted = kind === "device_run";
+    if (kind) {
+      theirs.set(at(nodeId, c.id), c);
+      shelf.putDraft(c.id, null);
+      shelf.dropOwn(c.id);
+      if (lane === "ask") lane = "work"; // a card there is the desktop's to answer
+    }
+    return {
     ...(shelf.draft(c.id)?.unsure ? { unsure: true as const } : {}),
     ...(c.mirror || c.origin?.startsWith("mirror:") ? { copyOf: c.mirror?.node ?? c.origin!.slice(7) } : {}),
-    nodeId, id: c.id, title: c.title ?? "New chat", project: c.project, ...(c.branch ? { branch: c.branch } : {}),
+    nodeId, id: c.id, title: titleOf(c) ?? "New chat", project: kind ? "" : c.project, ...(c.branch && !hosted ? { branch: c.branch } : {}),
     ...(typeof c.workspace === "string" ? { workspace: c.workspace } : {}), ...(lane ? { lane } : {}),
     at: c.asked ?? c.updated, madeHere: madeHere(c, deviceId), readOnly: readOnly(c, deviceId, rights),
-  });
+    };
+  };
 
   /** What an open chat itself shows, where the desktop's list doesn't say. */
   const laneOpen = (nodeId: string, chatId: string): ListedChat["lane"] => {
@@ -211,6 +222,7 @@ export function createSessions(o: SessionsOptions): Sessions {
       for (const x of open.values()) if (x.session.nodeId === nodeId) void x.session.open();
     },
     async forget(nodeId) {
+      for (const key of [...theirs.keys()]) if (key.startsWith(`${nodeId}/`)) theirs.delete(key);
       for (const [key, x] of open) if (x.session.nodeId === nodeId) { open.delete(key); await x.session.close(); }
       const s = shelves.get(nodeId) ?? shelfOf(nodeId);
       shelves.delete(nodeId);
@@ -218,7 +230,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     },
     async forgetAll() {
       const was = [...open.values()], had = [...shelves.values()];
-      open.clear(); shelves.clear();
+      open.clear(); shelves.clear(); theirs.clear();
       first = null;                                    // the phone gets another id with its next pairing
       await Promise.all(was.map((x) => x.session.close()));
       for (const s of had) await s.then((x) => x.erase(), () => {});

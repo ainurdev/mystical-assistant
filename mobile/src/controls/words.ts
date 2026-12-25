@@ -1,5 +1,5 @@
 /** What a control's problem means to the person holding the phone. */
-import type { Chat, ControlProblem, QueueItem, RowOp } from "../../../shared/node/index.ts";
+import { receivedChat, type Chat, type ControlProblem, type QueueItem, type RowOp } from "../../../shared/node/index.ts";
 import { sayProblem } from "../../../shared/sessions/index.ts";
 
 /** A desktop's own words can name a folder there. The last part says enough, on a screen others may see. */
@@ -37,8 +37,8 @@ export function sayControl(p: ControlProblem, desktop: string): string {
 /** Whether what this phone shows of that desktop's chat has to go: it may no longer see it. */
 export const shutOut = (p: ControlProblem): boolean => p.kind === "access" || p.kind === "refused" || p.kind === "not_paired" || p.kind === "wrong_machine";
 
-/** Turns that run on a third machine, and copies of its chats. This app doesn't touch their queue. */
-export const elsewhere = (c: Pick<Chat, "node" | "mirror" | "origin">): boolean => !!c.node || !!c.mirror || (c.origin ?? "").startsWith("mirror:");
+/** Turns that run on a third machine, copies of its chats, and a teammate's. This app doesn't touch their queue. */
+export const elsewhere = (c: Pick<Chat, "node" | "mirror" | "origin">): boolean => !!receivedChat(c) || !!c.node || !!c.mirror || (c.origin ?? "").startsWith("mirror:");
 
 /** What a person may do with a row. Mystical's own (a Butler update) is only ever read, whatever `can` says. */
 export const takes = (item: QueueItem, op: RowOp): boolean => !item.automatic && !!item.can?.includes(op);

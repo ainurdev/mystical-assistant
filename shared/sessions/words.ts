@@ -1,5 +1,5 @@
 /** What a problem means to the person holding the phone, in one or two plain sentences. */
-import type { Problem } from "../node/index.ts";
+import type { Problem, Received } from "../node/index.ts";
 
 export function sayProblem(p: Problem, desktop: string): string {
   switch (p.kind) {
@@ -20,4 +20,10 @@ export function sayProblem(p: Problem, desktop: string): string {
       }
     default: return `${p.message.charAt(0).toUpperCase()}${p.message.slice(1)}${p.message.endsWith(".") ? "" : "."}`;
   }
+}
+
+/** In place of a teammate's chat, which this app doesn't show. */
+export function receivedWords(kind: Received, desktop: string): string {
+  return kind === "team" ? `A teammate sent this chat, so it is read only and nothing in it is shown here. Read it on ${desktop}. To work on it, use Continue here there: that makes a chat of your own.`
+    : `This is a teammate's run on ${desktop}. It is read only, and it can hold their code and settings, so nothing in it is shown here. Read it on ${desktop}.`;
 }

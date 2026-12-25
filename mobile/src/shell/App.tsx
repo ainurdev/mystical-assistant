@@ -4,7 +4,7 @@ import { addNetworkStateListener } from "expo-network";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AppState, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { controlRights, createMystical } from "../../../shared/node/index.ts";
+import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
@@ -32,7 +32,7 @@ const TABS = DETAIL_TABS.filter((t) => t.key === "session" || t.key === "project
 export function createApp({ node, storage, picker, tools }: Parts) {
   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
   // could leave without its chat's folder being looked at.
-  const pins = pinWorktrees(quietLink(node.link), storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
+  const pins = pinWorktrees(withholdReceived(quietLink(node.link)), storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
   /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
   const whole = createMystical({ link: pins.link, pairing: node.pairing });
   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });

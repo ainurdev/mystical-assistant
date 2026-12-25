@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, ScrollView, TextInput, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
+import { receivedWords, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
 import { mix } from "../../../shared/themes";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
 import { CardDock, Held } from "./Cards";
@@ -65,7 +65,7 @@ function Line({ now, session, desktop }: { now: Snapshot; session: ChatSession; 
 /** In place of the composer: why this phone can't write here. */
 function ReadOnly({ now, desktop, bottom }: { now: Snapshot; desktop: string; bottom: number }) {
   const { c, theme } = useLook();
-  const text = now.access === "mirror" ? `Read only. This is a copy of another machine's chat. Continue it from that machine.`
+  const text = now.received ? receivedWords(now.received, desktop) : now.access === "mirror" ? `Read only. This is a copy of another machine's chat. Continue it from that machine.`
     : now.access === "read" ? `Read only. This phone may read ${desktop}'s chats, not write in them. To change that, raise its access on ${desktop}, under Settings, Nodes.`
       : `This phone's access on ${desktop} doesn't include this chat, or the chat is gone.`;
   return (
@@ -163,6 +163,14 @@ export function ChatBody({ nodeId, chatId, machineName, onOpenChat, extras }: Ch
     session.dismissHeld();
     onOpenChat?.({ nodeId, chatId: got.chatId, project: now.chat.project, title: text.split("\n")[0]?.slice(0, 80) ?? "" });
   };
+  if (now.received) {
+    return (
+      <View testID="chat" style={{ flex: 1, justifyContent: "flex-end" }}>
+        {now.link === "offline" && now.problem && <Txt size={13.5} lead={1.4} color={c.txm} style={{ paddingHorizontal: 16 }}>{sayProblem(now.problem, desktop)}</Txt>}
+        <ScrollView style={{ flexGrow: 0 }}><ReadOnly now={now} desktop={desktop} bottom={bottom} /></ScrollView>
+      </View>
+    );
+  }
   // Silence is the header's to tell. Anything else needs its own words and a way on.
   const stuck = now.link === "offline" && now.problem && now.problem.kind !== "unreachable" && now.access !== "none";
   return (

@@ -6,6 +6,7 @@
  * /node/info doesn't say whether this phone is a guest. It needn't: a guest is always
  * "run", and at "run" the two may do the same things.
  */
+import { receivedChat } from "./received.ts";
 import type { Chat, Level, NodeInfo } from "./wire.ts";
 
 export interface Rights {
@@ -26,8 +27,9 @@ export function rights(info: Pick<NodeInfo, "level">): Rights {
 /** Made by this phone: its desktop won't ping for it, nor carry it on after a restart. */
 export const madeHere = (chat: Pick<Chat, "origin">, deviceId: string): boolean => chat.origin === `node:${deviceId}`;
 
-/** Why the composer and the cards of a chat are read only, or null when they aren't. */
-export function readOnly(chat: Pick<Chat, "origin" | "mirror">, deviceId: string, r: Rights): "level" | "other_machine" | null {
+/** Why the composer and the cards of a chat are read only, or null when they aren't. "received": a teammate's, at every level. */
+export function readOnly(chat: Pick<Chat, "origin" | "mirror">, deviceId: string, r: Rights): "received" | "level" | "other_machine" | null {
+  if (receivedChat(chat)) return "received";
   if (madeHere(chat, deviceId)) return null;
   if (chat.mirror || (chat.origin ?? "").startsWith("mirror:")) return "other_machine";
   return r.driveDesktopChats ? null : "level";

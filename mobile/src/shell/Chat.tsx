@@ -44,6 +44,7 @@ export function WorktreeNote({ pins, now, desktop }: { pins: Pins; now: Snapshot
 
 export function ProjectTab({ at, client, level, pins, workspace, onNewChat }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void }) {
   const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat as PlacedChat | null : null;
+  if (open.session && open.now.received) return <Txt color={c.txm} style={{ padding: 16 }}>This chat is a teammate's. It belongs to none of your projects.</Txt>;
   if (!at.machine || !at.project || !level) return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said which project this is.`}</Txt>;
   return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} />;
 }

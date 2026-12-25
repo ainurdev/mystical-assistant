@@ -10,7 +10,7 @@ import { quietLink, ruleless } from "./quiet.ts";
 test("nothing that answers with keys or sign-in links is ever asked", async () => {
   const asked: string[] = [], link: NodeLink = { request: async (r) => { asked.push(r.path); return { status: 200, body: {} }; }, bytes: async (r) => { asked.push(r.path); return { status: 413, body: null }; } };
   const q = quietLink(link);
-  for (const path of ["/node/api/acp/agents", "/node/api/acp/agents?x=1", "/node/api/acp/agents/", "/node/api/accounts", "/node/api/accounts/2/usage", "/node/api/x/../accounts", "/node/api/acp%2Fagents", "/node/api//accounts", "/node/api/%", "/node/api/state", "/node/api/state?x"]) {
+  for (const path of ["/node/api/acp/agents", "/node/api/acp/agents?x=1", "/node/api/acp/agents/", "/node/api/accounts", "/node/api/accounts/2/usage", "/node/api/x/../accounts", "/node/api/acp%2Fagents", "/node/api//accounts", "/node/api/%", "/node/api/state", "/node/api/state?x", "/node/api/rivendell/devices", "/node/api/rivendell//devices?x=1"]) {
     await assert.rejects(q.request({ nodeId: "a", method: "GET", path }), { code: "not_sent" }, path);
     await assert.rejects(q.bytes!({ nodeId: "a", path, maxBytes: 1 }), { code: "not_sent" }, path);
   }
@@ -23,7 +23,7 @@ test("nothing that answers with keys or sign-in links is ever asked", async () =
 test("the app gives nobody the bare connection", () => {
   const app = readFileSync(new URL("../shell/App.tsx", import.meta.url), "utf8");
   assert.equal(app.match(/node\.link/g)!.filter(Boolean).length, 2, "once in a comment, once inside quietLink");
-  assert.match(app, /pinWorktrees\(quietLink\(node\.link\), storage\)/);
+  assert.match(app, /pinWorktrees\(withholdReceived\(quietLink\(node\.link\)\), storage\)/);
   const src = new URL("../", import.meta.url);
   for (const f of readdirSync(src, { recursive: true, encoding: "utf8" })) if (/\.tsx?$/.test(f) && !/\.check\.ts$|quiet\.ts$/.test(f)) assert.doesNotMatch(readFileSync(new URL(f, src), "utf8"), /acp\/agents|api\/accounts|api\/state\b|["'`]accounts["'`/?]/, f);
 });

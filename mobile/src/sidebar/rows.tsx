@@ -4,7 +4,7 @@ import { memo } from "react";
 import { View } from "react-native";
 import { mix } from "../../../shared/themes";
 import { useLook } from "./look";
-import { ageOf, laneSays, type Item } from "./model";
+import { ageOf, laneSays, NO_PROJECT, type Item } from "./model";
 import { Icon, IconButton, LaneDot, MachineName, ProjectTile, Tap, TAP, tintOf, Txt } from "./parts";
 import type { Chat, Machine, OpenChat, Project } from "./types";
 
@@ -65,7 +65,7 @@ export const ProjectRow = memo(function ProjectRow({ item, machines, onFold, onN
   const { c, theme } = useLook();
   const { project, machine, shut, count, lanes } = item;
   const waits = lanes.filter((l) => l === "ask").length, runs = lanes.length - waits;
-  const canStart = onNew && machine?.state === "online" && machine.canStart !== false;
+  const canStart = onNew && project.id !== NO_PROJECT && machine?.state === "online" && machine.canStart !== false;
   return (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       <Tap role="button" state={{ expanded: !shut }} disabled={!count}

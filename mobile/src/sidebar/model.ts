@@ -116,9 +116,11 @@ export type Item =
   /** This desktop lets the phone list only the chats it started. */
   | { t: "limit"; key: string; machine: Machine };
 
+/** Chats of teammates belong to none of your projects: their rows name "", and nothing starts there. */
+export const NO_PROJECT = "";
 /** A project the list doesn't have, so a chat's row can still name it. */
 const stray = (machine: string, workspace: string, id: string): Project =>
-  ({ machine, workspace, id, name: id.split("/").filter(Boolean).pop() ?? id });
+  ({ machine, workspace, id, name: id === NO_PROJECT ? "From teammates" : id.split("/").filter(Boolean).pop() ?? id });
 
 interface Group { key: string; machine: string; workspace: string; up: boolean; has: (x: { machine: string; workspace: string }) => boolean }
 

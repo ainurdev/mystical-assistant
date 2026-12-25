@@ -16,8 +16,8 @@
  * A desktop's refusal always wins over the rights worked out here.
  */
 import {
-  checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, removedThere, resume, retryable, sameCard,
-  type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer,
+  checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, receivedChat, RECEIVED_REFUSAL, removedThere, resume, retryable, sameCard, titleOf,
+  type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
   type Run, type RunEvent, type StoredEvent, type Turn,
 } from "../node/index.ts";
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
@@ -32,9 +32,9 @@ export type LinkState = "opening" | "online" | "retrying" | "offline" | "away";
 /**
  * drive: send, answer and stop. read: a desktop chat this phone may only read. mirror: a copy
  * of another machine's chat, which this desktop lets no device drive. none: this phone may not
- * see it at all.
+ * see it at all. received: a teammate's, of which only its name and kind are kept here.
  */
-export type Access = "unknown" | "drive" | "read" | "mirror" | "none";
+export type Access = "unknown" | "drive" | "read" | "mirror" | "none" | "received";
 
 export interface CardView {
   /** New whenever the card is shown anew: a button must start over with it. */
@@ -89,6 +89,8 @@ export interface Snapshot {
   title: string;
   project: string | null;
   access: Access;
+  /** With access "received": sent by a teammate, or a teammate's run on that desktop. */
+  received: Received | null;
   /** Made on this phone: its desktop won't ping for it, nor carry it on after a restart. */
   madeHere: boolean;
   /** last_turn: this phone's access doesn't include the chat's history, only its own newest turn. */
@@ -158,6 +160,8 @@ export interface SessionDeps {
   shelf: Shelf;
   clock: Clock;
   newKey(): string;
+  /** Its row, when a list has already said that it is a teammate's. */
+  received?: Chat;
   /** What a read or a write said about the connection, for the list of machines. */
   onLink?(state: LinkState, problem: Problem | null): void;
   /** Milliseconds between reads of a live turn on a desktop without waiting reads. */
@@ -200,6 +204,8 @@ export function createSession(o: SessionDeps): ChatSession {
   let rows: Row[] = [];
   const folded = new Map<string, { of: string; rows: Row[] }>();
   let snap: Snapshot | null = null;
+  /** Once a teammate's, always: no later read makes it ours. */
+  let sealed: Received | null = null, summary: Chat | null = null;
 
   const changed = () => { snap = null; for (const l of [...listeners]) l(); };
   const say = (tone: Notice["tone"], text: string) => { notice = { tone, text }; };
@@ -240,6 +246,23 @@ export function createSession(o: SessionDeps): ChatSession {
       return had ? { ...had, ref } : { key: `${jobId}/${card.request_id}/${++shown}`, ref, state: "open" };
     });
   }
+
+  /** Whether a row says it is a teammate's. Then all but its name goes, a draft too, and stays gone. */
+  function seal(row: Chat): boolean {
+    const kind = sealed ?? receivedChat(row);
+    if (!kind) return false;
+    halt(); halt = () => {};
+    wipe();
+    sealed = kind; access = "received";
+    const { id, project, updated, archived, origin, mirror } = row;
+    summary = { id, title: titleOf(row), project: kind === "team" ? project : "", updated, archived, origin, ...(mirror ? { mirror } : {}) };
+    choice = null; toldWho = null; modeRead = false; modeFailed = false; held = null; notice = null;
+    draft = { text: "", key: o.newKey() };
+    shelf.putDraft(chatId, null);
+    shelf.dropOwn(chatId);
+    return true;
+  }
+  if (o.received) seal(o.received);
 
   // ── Reading ────────────────────────────────────────────────────────────────
 
@@ -299,6 +322,7 @@ export function createSession(o: SessionDeps): ChatSession {
     if (!list.ok) return list;
     if (list.value.stale) return { ok: false, problem: { kind: "desktop", message: "it is still reading its chats" } };
     let row = list.value.sessions.find((c) => c.id === chatId);
+    if (row && seal(row)) return { ok: false, problem: { kind: "invalid", message: RECEIVED_REFUSAL } };
     if (!row) { // unused for 30 days: the chat itself and its profile say the same (profiles.effective)
       const [page, all] = await Promise.all([client.chat(chatId, { tail: 1 }), client.controls.profiles()]);
       if (!page.ok) return page;
@@ -354,22 +378,26 @@ export function createSession(o: SessionDeps): ChatSession {
   /** The chat with its history. Returns a problem, or null when it was read. */
   async function readChat(g: number): Promise<Problem | null> {
     const rights = desktop!.rights;
+    if (sealed) { access = "received"; void watch(g); return null; } // its page is never asked for: a hosted run's holds its secrets
     const guess = chat ? readOnly(chat, deviceId, rights) !== null : !rights.driveDesktopChats && !shelf.own(chatId);
     const at = cursor === undefined ? { tail: FIRST_TURNS } : { cursor };
     let got = await resume(client, chatId, { ...at, readOnly: guess });
     if (g !== gen) return null;
     if (!got.ok) return got.problem;
     if (got.value.page.session.id !== chatId) return { kind: "desktop", message: "the desktop answered with another chat" };
+    if (seal(got.value.page.session)) { void watch(g); return null; }
     const why = readOnly(got.value.page.session, deviceId, rights);
     let mode = got.value.page.session.permission_mode ?? null, said: Awaited<ReturnType<typeof choiceNow>> | null = null;
     if (!why) {
       said = await choiceNow(got.value.page.session.project);
       if (g !== gen) return null;
+      if (sealed) { void watch(g); return null; } // the page didn't say so, the list does
       mode = said.ok ? said.value.mode : null;
     } else if (!mode) { // not ours to ask about: the desktop's list says it
-      const list = await client.chats(got.value.page.session.project);
+      const list = await client.chats(got.value.page.session.project), row = list.ok && list.value.sessions.find((c) => c.id === chatId);
       if (g !== gen) return null;
-      mode = list.ok ? list.value.sessions.find((c) => c.id === chatId)?.permission_mode ?? null : null;
+      if (row && seal(row)) { void watch(g); return null; }
+      mode = row ? row.permission_mode ?? null : null;
     }
     modeRead = true; modeFailed = !!said && !said.ok;
     choice = said?.ok ? said.value : null;
@@ -394,7 +422,7 @@ export function createSession(o: SessionDeps): ChatSession {
 
   /** At "run" the desktop refuses the chat itself. Only a chat we made, and only its newest turn. */
   async function readOwn(g: number): Promise<Problem | null> {
-    const own = shelf.own(chatId);
+    const own = sealed ? null : shelf.own(chatId);
     if (stored.length || !own) wipe(); // read with wider access than we have now
     if (!own) { access = "none"; return null; }
     access = "drive";
@@ -483,10 +511,13 @@ export function createSession(o: SessionDeps): ChatSession {
   async function watch(g: number): Promise<void> {
     while (g === gen) {
       await clock.sleep(access !== "drive" && turn.state === "live" ? WATCH_LIVE_MS : WATCH_MS);
-      if (g !== gen || cursor === undefined) return;
+      if (g !== gen) return;
+      if (sealed) return load(true);
+      if (cursor === undefined) return;
       const got = await client.chat(chatId, { cursor });
       if (g !== gen) return;
       if (!got.ok) return retryable(got.problem) ? load() : lost(got.problem, g, 0);
+      if (seal(got.value.session)) { changed(); continue; }
       const newest = got.value.turns.at(-1);
       if (access === "drive" && newest && (newest.id !== turn.id || (newest.status === "running") !== (turn.state !== "ended"))) return load(true);
       if (access === "drive" && rowOf(got.value) !== rowThen) return load(true); // its mode or profile was changed there
@@ -506,6 +537,7 @@ export function createSession(o: SessionDeps): ChatSession {
   function ready(): boolean {
     if (busy || closed) return false;
     if (link !== "online") say("warn", `Not connected to ${desktop?.info.name ?? "the desktop"}. Nothing was sent.`);
+    else if (sealed) say("warn", RECEIVED_REFUSAL);
     else if (access !== "drive") say("warn", "This phone may only read this chat.");
     else return true;
     changed();
@@ -574,7 +606,7 @@ export function createSession(o: SessionDeps): ChatSession {
   }
 
   function setDraft(text: string): void {
-    if (busy === "send" || busy === "add" || busy === "queue" || text === draft.text) return;
+    if (sealed || busy === "send" || busy === "add" || busy === "queue" || text === draft.text) return;
     putDraft({ text, key: o.newKey() }); // other words are another prompt
     held = null;
     changed();
@@ -793,8 +825,8 @@ export function createSession(o: SessionDeps): ChatSession {
   return {
     nodeId: client.nodeId, chatId,
     getSnapshot: () => (snap ??= {
-      nodeId: client.nodeId, chatId, link, problem, desktop, chat,
-      title: chat?.title ?? shelf.own(chatId)?.title ?? "New chat", project: chat?.project ?? null, access,
+      nodeId: client.nodeId, chatId, link, problem, desktop, chat: chat ?? summary,
+      title: chat?.title ?? summary?.title ?? shelf.own(chatId)?.title ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
       rows, older, turn, cards, draft, busy, held, notice,
       mode: { id: chat?.permission_mode ?? null, now: modeRead, failed: modeFailed, editor: !!choice?.editor, who: choice?.who ?? null, key: choice && keyOf(choice) }, noQueue: noQueue(),
@@ -813,7 +845,7 @@ export function createSession(o: SessionDeps): ChatSession {
       await shelf.flush().catch(() => {});
     },
     async loadOlder() {
-      if (older !== "more" || link !== "online" || oldest === null) return;
+      if (sealed || older !== "more" || link !== "online" || oldest === null) return;
       older = "loading";
       changed();
       const got = await client.chat(chatId, { tail: OLDER_TURNS, before: oldest });

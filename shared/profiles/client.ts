@@ -33,7 +33,7 @@
  * Ids mean nothing without their desktop: two may both have "p_careful". A review carries its
  * `nodeId`, and another desktop's client refuses it unsent.
  */
-import { problemOf, type Chat, type Choices, type ControlProblem, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Option, type Profile, type QueueChat, type Rights } from "../node/index.ts";
+import { problemOf, receivedChat, type Chat, type Choices, type ControlProblem, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Option, type Profile, type QueueChat, type Rights } from "../node/index.ts";
 import { modeView, type ModeView } from "./modes.ts";
 
 export const NAME_MAX = 32;
@@ -316,7 +316,7 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
         return { id: c.id, title: c.title || "Untitled", project: c.project, archived: !!c.archived, own, now: its, then: own.includes("permission_mode") || !then ? its : then };
       });
       const reached = new Set(chats.filter((c) => !c.own.includes("permission_mode")).map((c) => c.id));
-      waiting = await waitingIn(on.filter((c) => reached.has(c.id) && !c.archived && !(c.origin ?? "").startsWith("mirror:")));
+      waiting = await waitingIn(on.filter((c) => reached.has(c.id) && !c.archived && !receivedChat(c) && !(c.origin ?? "").startsWith("mirror:")));
     }
     // Back to a default that names no mode, or to none at all: the same.
     if (moved && !moved.picks && !moved.then?.mode) return unsafe(moved.then ? nameless(moved.then.name) : "New chats would start without a profile, in a mode only the desktop knows. It can be one that asks nothing. Pick a profile with a mode.");
@@ -379,6 +379,7 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
     const got = await brief(chatId);
     if (!got.ok) return got;
     const chat = got.value, origin = chat.origin ?? "";
+    if (receivedChat(chat)) return declined("This chat is a teammate's and read only here, so its agent can't be changed.");
     if (chat.mirror || origin.startsWith("mirror:") || chat.node) return no({ kind: "unavailable", why: "desktop", message: "This chat runs on another machine. Its agent is changed there." });
     if ((chat as { parent_session?: string | null }).parent_session) return declined("A helper stays on the agent it was started on.");
     return { ok: true, value: { chat, list: l.value, to: l.value.profiles.filter((p) => moves(chat, p)),

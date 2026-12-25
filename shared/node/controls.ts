@@ -22,6 +22,7 @@ import { refuseFiles, toDataUrl, type Attachment } from "./attach.ts";
 import type { Problem } from "./client.ts";
 import { areCards, PAST_ALL, startsHelpers } from "./helpers.ts";
 import type { LinkBytes, Method } from "./link.ts";
+import { receivedChat, RECEIVED_REFUSAL } from "./received.ts";
 import type { Chat, ChatPage, ErrorBody, Run } from "./wire.ts";
 
 // ── What crosses the wire ────────────────────────────────────────────────────
@@ -320,6 +321,7 @@ export function createControls(wire: ControlWire): SessionControls {
    * for a third machine's chat that is only copied there. Not from this app.
    */
   const refuseChat = (c: QueueChat) => !isId(c.id) ? bad("not a chat id")
+    : receivedChat(c) ? bad(RECEIVED_REFUSAL)
     : c.mirror || (c.origin ?? "").startsWith("mirror:") ? no({ kind: "access" as const, message: "that chat lives on another machine" }) : null;
   const refuseItem = (it: QueueItem, op: RowOp) => !isId(it.id) ? bad("not a queued prompt")
     : it.can === undefined ? no({ kind: "unavailable" as const, why: "desktop" as const, message: "that desktop doesn't say what its queue takes" })

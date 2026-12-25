@@ -3,6 +3,7 @@ export * from "./link.ts";
 export * from "./address.ts";
 export * from "./wire.ts";
 export * from "./rights.ts";
+export * from "./received.ts";
 export * from "./client.ts";
 export * from "./attach.ts";
 export * from "./controls.ts";

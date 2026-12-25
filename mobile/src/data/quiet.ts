@@ -5,12 +5,13 @@
  * `GET state` with the command lines and last output of dev servers, and `GET accounts` with
  * sign-in links that still work; the last two can also make the desktop call a provider. Leaving
  * those fields out afterwards is too late: they would have crossed the network and stood in memory.
+ * `GET rivendell/devices` can answer with a connection's token.
  * shared/node asks none of them. This is the second lock, for every other client in the app: the
  * connection refuses them before anything is sent.
  */
 import type { NodeLink } from "../../../shared/node/index.ts";
 
-const NEVER = /^\/*node\/+api\/+(?:acp\/+agents|accounts|state)(?![\w-])/i;
+const NEVER = /^\/*node\/+api\/+(?:acp\/+agents|accounts|state|rivendell\/+devices)(?![\w-])/i;
 /** The path as a server may read it: escapes and dot parts undone. One that can't be read counts as refused. */
 function refused(path: string): boolean {
   try { return NEVER.test(decodeURIComponent(new URL(path, "http://desktop.invalid").pathname)); } catch { return true; }

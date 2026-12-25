@@ -1,7 +1,7 @@
 /* The right panel's Session tab: where this chat runs, and what this phone may do there. */
 import { ScrollView, View } from "react-native";
 import { loginName } from "../../../shared/profiles/index.ts";
-import { sayMode, type Snapshot } from "../../../shared/sessions/index.ts";
+import { receivedWords, sayMode, type Snapshot } from "../../../shared/sessions/index.ts";
 import { Group, Label, Txt, useLook } from "../sidebar";
 import { useChatSession } from "./context";
 
@@ -9,6 +9,7 @@ const LEVEL = { run: "Run chats it starts itself", work: "Read all chats, use fi
 const ACCESS: Record<Snapshot["access"], string> = {
   unknown: "Not known yet", drive: "Read it, write in it, answer and stop it", read: "Read it only",
   mirror: "Read it only: a copy of another machine's chat", none: "Nothing",
+  received: "Nothing but its name: it is a teammate's",
 };
 const LINK: Record<Snapshot["link"], string> = { opening: "Connecting", online: "Connected", retrying: "Reconnecting", offline: "Not connected", away: "Paused" };
 
@@ -23,7 +24,7 @@ export function SessionDetail({ nodeId, chatId, machineName }: { nodeId: string;
   const rows: [string, string][] = [
     ["Runs on", now.chat?.node ? `Another machine, through ${name}` : name], ["Connection", LINK[now.link]], ["Project", now.project?.replace(/^\//, "") || "Not known yet"],
     ...(now.chat?.branch ? [["Branch", now.chat.branch] as [string, string]] : []),
-    ...(now.chat ? [[now.mode.now || !now.mode.id ? "Permission mode" : "Permission mode when last seen", `${sayMode(now.mode.id, name, now.mode).label}. ${sayMode(now.mode.id, name, now.mode).text}`] as [string, string]] : []),
+    ...(now.chat && !now.received ? [[now.mode.now || !now.mode.id ? "Permission mode" : "Permission mode when last seen", `${sayMode(now.mode.id, name, now.mode).label}. ${sayMode(now.mode.id, name, now.mode).text}`] as [string, string]] : []),
     ...(now.access === "drive" && now.mode.key ? [["Agent", now.mode.who ? sayAgent(now.mode.who) : `This phone's access on ${name} doesn't show which agent or login this chat uses.`] as [string, string]] : []),
     ["This phone, in this chat", ACCESS[now.access]], [`This phone, on ${name}`, now.desktop ? LEVEL[now.desktop.rights.level] : "Not known yet"],
     ...(now.madeHere ? [["Started", `On this phone. ${name} doesn't notify you about it, and doesn't carry it on after a restart.`] as [string, string]] : []),
@@ -38,7 +39,7 @@ export function SessionDetail({ nodeId, chatId, machineName }: { nodeId: string;
           </View>
         ))}
       </Group>
-      <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10 }}>{`The agent works on ${name} with that computer's rights, not on this phone.`}</Txt>
+      <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10 }}>{now.received ? receivedWords(now.received, name) : `The agent works on ${name} with that computer's rights, not on this phone.`}</Txt>
     </ScrollView>
   );
 }

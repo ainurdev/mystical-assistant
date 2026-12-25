@@ -10,6 +10,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useState } from "react";
 import { LogBox } from "react-native";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
+import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
@@ -30,6 +31,10 @@ specs.find((d) => d.id === IDS.studio)!.chats.find((c) => c.chat.id === IDS.edit
 const studioSpec = specs.find((d) => d.id === IDS.studio)!, careful = studioSpec.profiles!.find((p) => p.id === "p_careful")!;
 studioSpec.profiles = [...studioSpec.profiles!, { ...careful, id: "p_second", name: "Careful, second login", account: "2" }];
 Object.assign(studioSpec.chats.find((c) => c.chat.id === IDS.shortChat)!.chat, { profile_id: "p_careful", permission_mode: null });
+/** Two chats of teammates at Studio, and an ordinary one on Laptop with the id of one of them. */
+addReceived(studioSpec);
+const laptopSpec = specs.find((d) => d.id === IDS.laptop)!;
+laptopSpec.chats.push({ ...twin, chat: { ...twin.chat, id: TEAM_CHAT, title: "Glaze for the kiln door" } });
 /** Studio: everything. Laptop: reads all, drives its own. Attic server: a guest there. Old tower isn't paired. */
 const world = createMockWorld(specs, { latencyMs: 80 });
 for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {

@@ -5,7 +5,7 @@
  * access for this phone leaves search out, is named in `missed`, so a short list never passes
  * for all there is.
  */
-import { controlRights, messageKey, pageAt, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit } from "../../../shared/node/index.ts";
+import { controlRights, messageKey, pageAt, receivedChat, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit } from "../../../shared/node/index.ts";
 import type { Scope, SidebarData, TranscriptHit, TranscriptResult } from "../sidebar/types";
 import { createStore, type Store } from "./store.ts";
 
@@ -67,6 +67,7 @@ export async function readMessage(client: DesktopClient, ref: MessageRef): Promi
   if (client.nodeId !== ref.nodeId) return { ok: false, problem: { kind: "invalid", message: "that message is on another desktop" } };
   const got = await client.chat(ref.chatId, pageAt(ref));
   if (!got.ok) return got;
+  if (receivedChat(got.value.session)) return { ok: false, problem: { kind: "invalid", message: "This is a teammate's chat. It is read on the desktop itself." } };
   const turn = got.value.turns.find((t) => t.id === ref.turnId);
   const gone = { ok: false as const, problem: { kind: "not_found" as const, message: "that message isn't there" } };
   if (!turn) return gone;
