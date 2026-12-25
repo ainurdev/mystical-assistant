@@ -148,7 +148,8 @@ test("no flow starts in a chat while words to its agents are on their way", asyn
 test("the app gives every part the same holds", () => {
   const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(app, /holds\.blocked/, "that one knows nothing of a lost start");
-  assert.equal(app.match(/held: controls\.unsettled/g)!.length, 2, "background commands and usage limits");
+  assert.equal(app.match(/held: controls\.unsettled/g)!.length, 2, "background commands, and what waits for what");
+  assert.match(app, /folder: pins\.mayRun, held: waits\.limit,/, "usage limits, which also wait for a login's change");
   assert.match(app, /teamHold = anyHold\(controls\.blocked, \(nodeId\) => controls\.blocked\(nodeId\)\)/); assert.match(app, /guard: teamHold, folder: folderCheck\(pins, id\), carry: \(chatIds, act\) => controls\.carrying\(id, chatIds, act\)/);
   assert.match(app, /<QueueOf [^>]*?onClose=\{closeQueue\}\s+onReviewStop=/, "the queue opened from a usage limit has the same way to look first");
 });

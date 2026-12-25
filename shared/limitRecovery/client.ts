@@ -47,7 +47,7 @@ export type FolderSeen = { ok: true; folder: string | null; branch: string | nul
 export interface LimitOptions {
   /** #70's `pins.mayRun`: whether the chat's folder is still what it was. Only a "fresh" answer lets "wait" through. */
   folder: (nodeId: string, chatId: string) => Promise<FolderSeen>;
-  /** #74's `holds.blocked`, of `openHolds`: a change of agent or login that isn't settled, and #131's for a start without an answer. Then only "stay" can be reviewed. */
+  /** #74's `holds.blocked`, of `openHolds`: a change of agent or login that isn't settled, here or of a login of that desktop, and #131's for a start without an answer. Then only "stay" can be reviewed. */
   held: (nodeId: string, chatId: string) => unknown;
   /** The phone's storage, one key for each desktop. It holds chat ids and times, no words. */
   store: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<unknown> };
@@ -104,7 +104,7 @@ export const shutOut = (p: LimitProblem): boolean =>
 const no = (problem: LimitProblem): { ok: false; problem: LimitProblem } => ({ ok: false, problem });
 const unsafe = (message: string) => no({ kind: "unsafe", message });
 const LEFT: LimitProblem = { kind: "left", message: "The app or this page was left before anything went out. Nothing was sent." };
-const MOVING = "A change of this chat's agent or login, or a flow or review started in it, isn't settled, or it couldn't be checked whether one is. Finish that first.";
+const MOVING = "A change of this chat's agent or login, or of a login of that desktop, or a flow or review started in it, isn't settled, or it couldn't be checked whether one is. Finish that first.";
 const isId = (s: string): boolean => /^[A-Za-z0-9_-]{1,64}$/.test(s);
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 

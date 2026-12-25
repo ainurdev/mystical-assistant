@@ -124,7 +124,7 @@ export class MockFlows {
     if (got.status === 200 && method === "GET" && sub === "session/brief") { const b = got.body as { session: { id: string } }; return ok({ session: { ...b.session, goal: this.goals.get(b.session.id) ?? null } }); }
     // A desktop may have contract/mock's own starts too. The flows kept here are the whole of them, so they answer.
     if (got.status !== 501 && !(got.status === 200 && sub === "flow")) return got;
-    const shape = sub.replace(/^council\/.+$/, "council/<id>").replace(/^sessions\/[^/]+\//, "sessions/<id>/");
+    const shape = sub.replace(/^council\/(?!settings$).+$/, "council/<id>").replace(/^sessions\/[^/]+\//, "sessions/<id>/");
     if (!FLOW_ROUTES.some((r) => r.method === method && r.path === shape)) return got;
     const level = this.desktop.device!.level;
     if (level !== "admin") return no(403, `this device's access (${level}) doesn't include that`);

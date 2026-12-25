@@ -6,6 +6,9 @@
  * sign-in links that still work; the last two can also make the desktop call a provider. Leaving
  * those fields out afterwards is too late: they would have crossed the network and stood in memory.
  * `GET rivendell/devices` can answer with a connection's token, and `GET rivendell` has addresses, folders and parts of tokens.
+ * One request under `accounts` leaves: an added Claude login off or on, permitted by shared/providers for that one
+ * body after a person's two yeses, and only once (shared/providers/guard.ts). Nobody else's does, and reading there
+ * stays refused. Of its answer, and of the list of accounts it is reviewed on, only what that part reads goes on.
  * shared/node asks none of them. This is the second lock, for every other client in the app: the
  * connection refuses them before anything is sent.
  *
@@ -21,12 +24,15 @@
  * Nor does it set or take away a Git level: no such write is held to the one chat, project or desktop it names (contract/gitLevels/README.md).
  */
 import type { LinkRequest, NodeLink } from "../../../shared/node/index.ts";
+import { bareCouncil, bareSwitch, take } from "../../../shared/providers/guard.ts";
 
 const NEVER = /^\/*node\/+api\/+(?:(?:acp\/+agents|accounts|state|rivendell\/+devices)(?![\w-])|rivendell\/*$)/i;
 /** What Rivendell's part is only looked at with, and what teammates sent (shares.ts): nothing here sends, takes in or opens a share. */
 const LOOKED = /^\/*node\/+api\/+rivendell\/+(?:queue|implement|taskstate|work|again|team)(?![\w-])/i;
 /** Under git, files and github, and of a Git level, what a POST may be: asking the remote after a person's yes, a drafted message, and a worktree (shared/projects). */
 const WRITES = /^\/*node\/+api\/+(?:git|git-level|files|github)(?![\w-])/i, MAY = /^\/node\/api\/git\/(?:fetch|commit-message|worktree(?:\/remove)?)$/, SAFE = /^\/node\/api\/(?:git\/checked|files\/save)$/;
+/** The list of accounts, and one chat's review as shared/flows asks for it: that route shares its first word, has no accounts in it, and comes through whole. */
+const COUNCIL = /^\/node\/api\/council(?![\w-])/, REVIEW = /^\/node\/api\/council\/(?!settings(?:\?|$))[A-Za-z0-9_-]+(?:\?full=1)?$/;
 /** The path as a server may read it: escapes and dot parts undone. One that can't be read counts as refused. */
 function refused(path: string, method: string, unreleased: boolean): boolean {
   let bare: string;
@@ -46,7 +52,12 @@ function sweeps(r: LinkRequest): boolean {
 /** Give this one to everything that talks to a desktop. `unreleased`: only src/dev/ has it. */
 export function quietLink(link: NodeLink, unreleased = false): NodeLink {
   const off = () => Promise.reject(Object.assign(new Error("this app doesn't ask that"), { code: "not_sent" }));
-  const made: NodeLink = { request: (r) => (refused(r.path, r.method, unreleased) || sweeps(r) ? off() : link.request(r)) };
+  const made: NodeLink = { async request(r) {
+    if (take(r)) { const got = await link.request(r); return { ...got, body: bareSwitch(got.status, got.body) }; }
+    if (refused(r.path, r.method, unreleased) || sweeps(r)) return off();
+    const got = await link.request(r);
+    return COUNCIL.test(r.path) && !REVIEW.test(r.path) ? { ...got, body: bareCouncil(got.status, got.body) } : got;
+  } };
   if (link.bytes) made.bytes = (r) => (refused(r.path, "GET", unreleased) ? off() : link.bytes!(r));
   return made;
 }
