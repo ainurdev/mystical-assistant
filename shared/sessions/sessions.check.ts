@@ -368,8 +368,8 @@ test("a first prompt goes out only in the mode that was shown", async () => {
   for (const [mode, shownMode, goes] of cases) for (const [nodeId, project] of [[IDS.studio, "/shop"], [IDS.attic, "/backups"]] as const) {
     const k = setup({ paired: ["studio", "attic"] }), ask = k.world.link.request.bind(k.world.link);
     k.world.link.request = async (r) => {
-      const got = await ask(r), row = (got.body as { session?: { permission_mode?: unknown } } | null)?.session;
-      if (row) row.permission_mode = mode;
+      const got = await ask(r), b = got.body as { session?: { permission_mode?: unknown }; sessions?: { permission_mode?: unknown }[] } | null;
+      for (const row of [b?.session, ...(b?.sessions ?? [])]) if (row) row.permission_mode = mode;
       return got;
     };
     const going = k.sessions.start({ nodeId, project, text: "Look at it", shownMode });
@@ -423,4 +423,47 @@ test("nothing here reaches the mock, React or a platform", () => {
   for (const f of readdirSync(dir).filter((x) => x.endsWith(".ts") && !x.endsWith(".check.ts"))) {
     for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$/, f);
   }
+});
+
+test("a mode that a profile decides is known, and a prompt never leaves in another one than was shown", async () => {
+  const k = setup({ paired: ["laptop"] }), asked: (string | null)[] = [];
+  const going = k.sessions.start({ nodeId: IDS.laptop, project: "/shop", text: "Look at it", async confirm(s) {
+    asked.push(see(s).mode.id);
+    k.world.desktop(IDS.laptop).newChatMode = "plan"; // another chat's business
+    // Someone at the desktop moves the chat to Bypass while the question is on screen.
+    const ask = k.world.link.request.bind(k.world.link);
+    k.world.link.request = async (r) => {
+      const got = await ask(r), rows = (got.body as { sessions?: { id: string; permission_mode?: string }[] } | null)?.sessions;
+      for (const c of rows ?? []) if (c.id === s.chatId) c.permission_mode = "bypassPermissions";
+      return got;
+    };
+    return s.send({ shownMode: asked[0]! });
+  } });
+  await k.clock.pass(3000);
+  const made = await going;
+  assert.deepEqual(asked, ["default"], "the chat's page names no mode; its list row does");
+  assert.ok(made.ok && !made.sent);
+  assert.equal(k.posts("/run"), 0);
+  const s = await opened(k, made.chatId, IDS.laptop);
+  assert.deepEqual([see(s).mode.id, see(s).draft.text], ["bypassPermissions", "Look at it"]);
+  const again = s.send({ shownMode: see(s).mode.id });
+  await k.clock.pass(1000);
+  assert.deepEqual([await again, k.posts("/run")], [true, 1], "seen now, so the next tap sends it");
+});
+
+test("the list says what isn't known: a new word for a state, and a message in doubt", async () => {
+  const k = setup(), s = await opened(k);
+  k.world.lose("request", (r) => r.path.endsWith("/run"));
+  await say(k, s, "Was this heard?");
+  const ask = k.world.link.request.bind(k.world.link);
+  k.world.link.request = async (r) => {
+    const got = await ask(r), status = (got.body as { status?: Record<string, unknown> } | null)?.status;
+    if (r.path.endsWith("/running") && status) status[IDS.longChat] = { state: "dreaming" };
+    return got;
+  };
+  const got = await k.sessions.chats(IDS.studio);
+  assert.ok(got.ok);
+  const row = (id: string) => got.value.chats.find((c) => c.id === id)!;
+  assert.deepEqual([row(IDS.longChat).lane, row(IDS.editorChat).lane, row(IDS.shortChat).unsure, row(IDS.editorChat).unsure], [undefined, "idle", true, undefined]);
+  assert.equal(row(IDS.mirrorChat).copyOf, "9".repeat(32));
 });

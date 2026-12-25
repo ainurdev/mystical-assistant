@@ -18,10 +18,11 @@
 import {
   checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, removedThere, resume, retryable, sameCard,
   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer,
-  type Run, type RunEvent, type StoredEvent, type Turn,
+  type Result, type Run, type RunEvent, type StoredEvent, type Turn,
 } from "../node/index.ts";
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
 import type { Draft, Shelf } from "./shelf.ts";
+import { sayMode } from "./mode.ts";
 import { sayProblem } from "./words.ts";
 
 export interface Clock { now(): number; sleep(ms: number): Promise<void> }
@@ -106,8 +107,12 @@ export interface ChatSession {
   close(): Promise<void>;
   loadOlder(): Promise<void>;
   setDraft(text: string): void;
-  /** Start a turn with the draft. `force` after "held", when the person said it belongs here. */
-  send(o?: { force?: boolean }): Promise<boolean>;
+  /**
+   * Start a turn with the draft. `force` after "held", when the person said it belongs here.
+   * `shownMode`: the permission mode on screen at the tap, null when it said "not known". The
+   * chat's mode is then read once more, and when it is another one nothing leaves.
+   */
+  send(o?: { force?: boolean; shownMode?: string | null }): Promise<boolean>;
   /** Add the draft to the running turn. */
   add(): Promise<boolean>;
   /** Hand the draft to `put` once, for the desktop's queue. A draft in doubt is never queued. */
@@ -246,6 +251,14 @@ export function createSession(o: SessionDeps): ChatSession {
   }
 
   /** The chat with its history. Returns a problem, or null when it was read. */
+  /** The mode its next turn runs in. A chat's own page leaves that out where a profile or the
+   *  desktop's setting decides; the list row has it. At "run" there is no list: what was said last. */
+  async function modeNow(of: Pick<Chat, "project">): Promise<Result<string | null>> {
+    if (!readsChats()) return { ok: true, value: chat?.permission_mode ?? null };
+    const got = await client.chats(of.project);
+    return got.ok ? { ok: true, value: got.value.sessions.find((c) => c.id === chatId)?.permission_mode ?? null } : got;
+  }
+
   async function readChat(g: number): Promise<Problem | null> {
     const rights = desktop!.rights;
     const guess = chat ? readOnly(chat, deviceId, rights) !== null : !rights.driveDesktopChats && !shelf.own(chatId);
@@ -255,6 +268,12 @@ export function createSession(o: SessionDeps): ChatSession {
     if (!got.ok) return got.problem;
     if (got.value.page.session.id !== chatId) return { kind: "desktop", message: "the desktop answered with another chat" };
     const why = readOnly(got.value.page.session, deviceId, rights);
+    let mode = got.value.page.session.permission_mode ?? null;
+    if (!mode) {
+      const row = await modeNow(got.value.page.session);
+      if (g !== gen) return null;
+      mode = row.ok ? row.value : null;
+    }
     if (guess && !why) { // ours after all
       got = await resume(client, chatId, { ...at, readOnly: false });
       if (g !== gen) return null;
@@ -262,7 +281,7 @@ export function createSession(o: SessionDeps): ChatSession {
     }
     const { page, run } = got.value, newest = got.value.turn;
     access = why === null ? "drive" : why === "level" ? "read" : "mirror";
-    take(page);
+    take(page, mode);
     // A turn of a chat we only read is a 404 to us, which says nothing about it.
     const state = why ? (newest?.status === "running" ? "live" : "ended") : got.value.state;
     turn = newest ? { ...IDLE, id: newest.id, state, started: newest.started, stopping: turn.id === newest.id && state === "live" && turn.stopping } : IDLE;
@@ -295,15 +314,16 @@ export function createSession(o: SessionDeps): ChatSession {
     return null;
   }
 
-  function take(page: ChatPage): void {
-    chat = page.session;
+  /** `mode`: from the list row. Without it a page that names none leaves the one we had. */
+  function take(page: ChatPage, mode = page.session.permission_mode ?? chat?.permission_mode ?? null): void {
+    chat = { ...page.session, permission_mode: mode };
     turns = page.turns;
     if (cursor === undefined) { older = page.has_older ? "more" : "none"; oldest = page.oldest_seq ?? null; }
     stored = mergeEvents(stored, page);
     cursor = page.next_cursor;
     const newest = turns.at(-1);
     if (madeHere(page.session, deviceId)) {
-      shelf.putOwn({ id: chatId, project: page.session.project, title: page.session.title, turn: newest?.id ?? null, prompt: (newest?.prompt ?? "").slice(0, 4000), updated: page.session.updated, mode: page.session.permission_mode ?? null });
+      shelf.putOwn({ id: chatId, project: page.session.project, title: page.session.title, turn: newest?.id ?? null, prompt: (newest?.prompt ?? "").slice(0, 4000), updated: page.session.updated, mode });
     } else shelf.dropOwn(chatId);
   }
 
@@ -462,7 +482,7 @@ export function createSession(o: SessionDeps): ChatSession {
     void load(!p || !["unreachable", "uncertain", "refused", "wrong_machine", "address", "not_paired"].includes(p.kind));
   }
 
-  async function send(how: { force?: boolean } = {}): Promise<boolean> {
+  async function send(how: { force?: boolean; shownMode?: string | null } = {}): Promise<boolean> {
     const text = draft.text;
     if (!text.trim() || !ready()) return false;
     busy = "send"; notice = null; held = null;
@@ -471,6 +491,18 @@ export function createSession(o: SessionDeps): ChatSession {
       const fate = await lookForDraft();
       if (fate === "there") { say("plain", "Your message had already arrived, so it wasn't sent again."); busy = null; changed(); return true; }
       if (link !== "online" || closed) { busy = null; changed(); return false; }
+    }
+    if (how.shownMode !== undefined) {
+      const mode = await modeNow({ project: chat?.project ?? "" });
+      if (link !== "online" || closed) { busy = null; changed(); return false; }
+      if (!mode.ok) { say("warn", `Not sent. ${sayProblem(mode.problem, name())}`); after(mode.problem); return false; }
+      if (mode.value !== how.shownMode) {
+        if (chat) chat = { ...chat, permission_mode: mode.value };
+        busy = null;
+        say("warn", `Not sent: the permission mode here is now ${sayMode(mode.value, name()).label}. Send it again if that is what you want.`);
+        changed();
+        return false;
+      }
     }
     const was = draft.unsure;
     if (!(await mark({ at: clock.now(), known: was?.known ?? knownTurns() })) || link !== "online" || closed) {

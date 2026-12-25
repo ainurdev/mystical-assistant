@@ -24,6 +24,13 @@ export { asking, type Asking } from "./card.ts";
 export { sayMode, type ModeWords } from "./mode.ts";
 export { sayProblem } from "./words.ts";
 
+export type Lane = "ask" | "work" | "wait" | "watch" | "parked" | "idle";
+/** The desktop's own words for a state (dashboard lib/lanes.ts SV). */
+const LANES: Record<string, Lane> = {
+  working: "work", checking: "work", awaiting: "ask", asking: "ask", credits: "ask",
+  waiting: "wait", parked: "parked", background: "watch", live: "idle", idle: "idle",
+};
+
 export interface ListedChat {
   nodeId: string;
   id: string;
@@ -34,8 +41,12 @@ export interface ListedChat {
   at: number;
   /** The desktop's own workspace for it, when it says. */
   workspace?: string;
-  /** ask: waits on you. Left out when this phone may not see what runs there: not known, never "idle". */
-  lane?: "ask" | "work" | "idle";
+  /** ask: waits on you. Left out when this phone may not see what runs there, or doesn't know the desktop's word for it: not known, never "idle". */
+  lane?: Lane;
+  /** Its draft may have been sent: nobody knows. */
+  unsure?: true;
+  /** The machine whose chat this is a copy of. */
+  copyOf?: string;
   madeHere: boolean;
   /** Why this phone can't write in it, or null. */
   readOnly: "level" | "other_machine" | null;
@@ -52,6 +63,8 @@ export interface StartInput {
   nodeId: string; project: string; text: string;
   /** The permission mode the person had before them when they tapped Start. Leave it out when none was shown, or it wasn't known. */
   shownMode?: string;
+  /** In its place: asks the person, now that the chat exists and says its mode, and sends the draft on a yes. Resolves to whether it went. */
+  confirm?(made: ChatSession): Promise<boolean>;
 }
 /**
  * `sent` false: the chat exists and holds the text as a draft. Either the send failed, and its
@@ -121,7 +134,9 @@ export function createSessions(o: SessionsOptions): Sessions {
     return session;
   }
 
-  const listed = (nodeId: string, deviceId: string, rights: Rights, c: Chat & { workspace?: unknown }, lane: ListedChat["lane"]): ListedChat => ({
+  const listed = (nodeId: string, deviceId: string, rights: Rights, shelf: Shelf, c: Chat & { workspace?: unknown }, lane: ListedChat["lane"]): ListedChat => ({
+    ...(shelf.draft(c.id)?.unsure ? { unsure: true as const } : {}),
+    ...(c.mirror || c.origin?.startsWith("mirror:") ? { copyOf: c.mirror?.node ?? c.origin!.slice(7) } : {}),
     nodeId, id: c.id, title: c.title ?? "New chat", project: c.project, ...(c.branch ? { branch: c.branch } : {}),
     ...(typeof c.workspace === "string" ? { workspace: c.workspace } : {}), ...(lane ? { lane } : {}),
     at: c.asked ?? c.updated, madeHere: madeHere(c, deviceId), readOnly: readOnly(c, deviceId, rights),
@@ -148,16 +163,16 @@ export function createSessions(o: SessionsOptions): Sessions {
       const { rights } = who.value;
       if (!rights.readChats) {
         return { ok: true, value: { rights, lists: "own", stale: false, chats: shelf.ownChats().map((c) =>
-          listed(nodeId, deviceId, rights, { ...c, origin: `node:${deviceId}`, archived: 0 }, laneOpen(nodeId, c.id))) } };
+          listed(nodeId, deviceId, rights, shelf, { ...c, origin: `node:${deviceId}`, archived: 0 }, laneOpen(nodeId, c.id))) } };
       }
       const [got, running] = await Promise.all([client.chats(), rights.seeRunning ? client.running() : null]);
       if (!got.ok) return got;
       const states = running?.ok ? running.value.status : null; // the list is worth showing without its badges
-      const lane = (id: string): ListedChat["lane"] => { if (!states) return laneOpen(nodeId, id); const s = states[id]?.state; return s === "awaiting" ? "ask" : s === "working" ? "work" : "idle"; };
+      const lane = (id: string): ListedChat["lane"] => { if (!states) return laneOpen(nodeId, id); const s = states[id]?.state; return s === undefined ? "idle" : LANES[s]; };
       return { ok: true, value: { rights, lists: "all", stale: !!got.value.stale,
-        chats: got.value.sessions.filter((c) => !c.archived).map((c) => listed(nodeId, deviceId, rights, c, lane(c.id))) } };
+        chats: got.value.sessions.filter((c) => !c.archived).map((c) => listed(nodeId, deviceId, rights, shelf, c, lane(c.id))) } };
     },
-    async start({ nodeId, project, text, shownMode }) {
+    async start({ nodeId, project, text, shownMode, confirm }) {
       if (!text.trim()) return { ok: false, message: "Write what it should do first." };
       const client = app.desktop(nodeId), shelf = await shelfOf(nodeId);
       const name = (await app.machines()).find((m) => m.id === nodeId)?.name ?? "The desktop";
@@ -174,10 +189,10 @@ export function createSessions(o: SessionsOptions): Sessions {
       await settled(session);
       // The desktop picks a new chat's mode, often one that asks nothing. Only a mode that was seen may run a prompt.
       const mode = session.getSnapshot().mode.id ?? chat.permission_mode ?? null;
-      const sent = mode !== null && mode === shownMode && await session.send();
+      const sent = confirm ? await confirm(session) : mode !== null && mode === shownMode && await session.send({ shownMode });
       const held = open.get(at(nodeId, chat.id));
       if (held) held.users--; // stays open for the screen that shows it next, with its notice
-      return { ok: true, chatId: chat.id, sent, mode };
+      return { ok: true, chatId: chat.id, sent, mode: session.getSnapshot().mode.id ?? mode };
     },
     async suspend() {
       away = true;

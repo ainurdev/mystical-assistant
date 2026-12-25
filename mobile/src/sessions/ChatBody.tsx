@@ -118,7 +118,7 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
           )}
           {live && queue && !now.noQueue && <Button label={queueing ? "Queueing…" : "Queue"} disabled={!ready || !!now.draft.unsure} onPress={() => void session.queue(queue)} />}
           <Tap label={now.busy === "send" || now.busy === "add" ? `Sending to ${desktop}` : now.draft.unsure ? `Look for it on ${desktop}, then send` : adding ? `Add to the work on ${desktop}` : `Send to ${desktop}`}
-            disabled={!ready} onPress={() => void (adding ? session.add() : session.send())} down={{ opacity: 0.8 }}
+            disabled={!ready} onPress={() => void (adding ? session.add() : session.send({ shownMode: now.mode.id }))} down={{ opacity: 0.8 }}
             style={{ width: TAP, height: TAP, alignItems: "center", justifyContent: "center", borderRadius: theme.radius.m, borderWidth: ready ? 0 : 1, borderColor: c.line2, backgroundColor: ready ? c.acc : "transparent" }}>
             <Glyph name="arrow-up" size={21} color={ready ? c["acc-on"] : c.txd} />
           </Tap>

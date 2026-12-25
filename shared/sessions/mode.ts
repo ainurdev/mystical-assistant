@@ -1,3 +1,5 @@
+import { ASKS_NOTHING } from "../node/index.ts";
+
 /**
  * A chat's permission mode in words, for reading before a prompt goes out.
  *
@@ -12,12 +14,12 @@ export interface ModeWords {
   tone: "careless" | "asks" | "unknown";
 }
 
-// shortcut: the same three as ASKS_NOTHING in shared/node/controls.ts, which this branch's base doesn't have. Import that once both are in.
+/** Names for the modes in ASKS_NOTHING, which decides. */
 const CARELESS: Record<string, string> = { bypassPermissions: "Bypass", "full-access": "Full access", yolo: "Yolo" };
 
 export function sayMode(mode: string | null | undefined, desktop: string): ModeWords {
   if (!mode) return { label: "Mode not known", tone: "unknown", text: `${desktop} didn't say which permission mode this chat has. Commands may run without asking you.` };
-  if (Object.hasOwn(CARELESS, mode)) return { label: CARELESS[mode]!, tone: "careless", text: "Commands run and files change without asking you." };
+  if (ASKS_NOTHING.has(mode)) return { label: CARELESS[mode] ?? mode, tone: "careless", text: "Commands run and files change without asking you." };
   switch (mode) {
     case "default": return { label: "Ask first", tone: "asks", text: `It asks before anything ${desktop} hasn't already allowed.` };
     case "acceptEdits": return { label: "Accept edits", tone: "asks", text: "Files change without asking you. It asks before other commands." };

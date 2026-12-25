@@ -173,7 +173,7 @@ export function Held({ session, now, desktop, onElsewhere, busy }: { session: Ch
       <Txt w="600" color={c.txb}>{`Not sent. ${desktop} thinks this belongs in a new chat.`}</Txt>
       {!!now.held.reason && <Txt size={13.5} lead={1.4} color={c.txm}>{now.held.reason}</Txt>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Button label="Send it here" grow disabled={dead} onPress={() => void session.send({ force: true })} />
+        <Button label="Send it here" grow disabled={dead} onPress={() => void session.send({ force: true, shownMode: now.mode.id })} />
         <Button label={busy ? "Starting…" : "Start a new chat"} primary grow disabled={dead} onPress={onElsewhere} />
       </View>
     </View>
