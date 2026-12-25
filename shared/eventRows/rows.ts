@@ -10,8 +10,8 @@ import type { RunEvent } from "../node/index.ts";
 export type Outcome = "none" | "waiting" | "running" | "ok" | "refused" | "failed" | "stopped" | "unknown";
 
 /** Whose own screen or card can stand in for a row (see SlotKind in contract/eventRows/README.md). */
-export type SlotKind = "data" | "design" | "figure" | "offer" | "spinoffs" | "recommendations" | "delegation" | "merge" | "limit";
-export type EventKind = SlotKind | "plan" | "proposal" | "checks" | "report" | "rule" | "background" | "retry" | "resume" | "switch" | "divider"
+export type SlotKind = "data" | "design" | "figure" | "offer" | "spinoffs" | "recommendations" | "delegation" | "merge" | "limit" | "background";
+export type EventKind = SlotKind | "plan" | "proposal" | "checks" | "report" | "rule" | "retry" | "resume" | "switch" | "divider"
   | "butler" | "browser" | "computer" | "secret" | "message" | "step" | "unknown" | "partial";
 
 export interface Item { text: string; mark?: "done" | "now" | "bad" }
@@ -45,7 +45,7 @@ export interface EventRow {
   event?: RunEvent;
 }
 
-const SLOTS: ReadonlySet<string> = new Set<SlotKind>(["data", "design", "figure", "offer", "spinoffs", "recommendations", "delegation", "merge", "limit"]);
+const SLOTS: ReadonlySet<string> = new Set<SlotKind>(["data", "design", "figure", "offer", "spinoffs", "recommendations", "delegation", "merge", "limit", "background"]);
 export const isSlot = (kind: EventKind): kind is SlotKind => SLOTS.has(kind);
 
 /** How many of `items` a shut row shows. */

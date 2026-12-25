@@ -16,6 +16,7 @@
  * - A rule's `why` stays out. It holds the command that was stopped, or a path somebody protects.
  */
 import type { RunEvent } from "../node/index.ts";
+import { bareCommand } from "../backgroundControls/command.ts";
 import { isSlot, type EventRow, type Item, type Outcome, type Part } from "./rows.ts";
 import { body, count, fileName, hostOf, lasted, line, lines, many, num, size } from "./text.ts";
 
@@ -233,7 +234,7 @@ export function readEvents(turn: string, events: readonly RunEvent[], o: { live:
   let started = 0, tries: { row: EventRow; n: number; e: Fields } | null = null, driving: EventRow | null = null, before = "", odd: { row: EventRow; n: number } | null = null;
 
   const put = (i: number, d: Draft): EventRow => {
-    const row: EventRow = { key: `${turn}:${i}`, turn, ...d, ...(isSlot(d.kind) ? { event: events[i]! } : {}) };
+    const row: EventRow = { key: `${turn}:${i}`, turn, ...d, ...(isSlot(d.kind) ? { event: d.kind === "background" ? bareCommand(events[i]!) : events[i]! } : {}) };
     if (row.parts && !row.parts.length) delete row.parts;
     out.set(i, { row });
     return row;

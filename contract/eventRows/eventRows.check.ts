@@ -149,7 +149,7 @@ test("a long history folds fast, and the words of a row can be searched", () => 
 });
 
 test("nothing here reaches the mock, React, a platform or a network", () => {
-  for (const [dir, may] of [["../../shared/eventRows/", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$/], ["../../mobile/src/eventRows/", /^react(-native(-svg)?)?$|^\.\/[A-Za-z]+$|^\.\.\/sidebar$|^\.\.\/\.\.\/\.\.\/shared\/(themes|(node|eventRows)\/index\.ts)$/]] as const) {
+  for (const [dir, may] of [["../../shared/eventRows/", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/backgroundControls\/command\.ts$/], ["../../mobile/src/eventRows/", /^react(-native(-svg)?)?$|^\.\/[A-Za-z]+$|^\.\.\/sidebar$|^\.\.\/\.\.\/\.\.\/shared\/(themes|(node|eventRows)\/index\.ts)$/]] as const) {
     const at = new URL(dir, import.meta.url);
     for (const f of readdirSync(at)) {
       const src = readFileSync(new URL(f, at), "utf8");

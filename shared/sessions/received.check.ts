@@ -25,7 +25,7 @@ function setup(guarded = true, bend: (path: string, body: any) => void = () => {
   const writes = () => world.traffic.filter((r) => r.method === "POST" && !(r.path.endsWith("session/settings") && Object.keys(r.body as object).length === 1));
   /** Reads of a teammate's own page. */
   const pages = () => world.traffic.filter((r) => r.nodeId === IDS.studio && (r.path.includes(`sessions/${TEAM_CHAT}`) || r.path.includes(`sessions/${DEVICE_RUN}`) || r.path.includes("chat-search?")));
-  return { world, app, data, start, writes, pages, studio: app.desktop(IDS.studio) };
+  return { world, app, link, data, start, writes, pages, studio: app.desktop(IDS.studio) };
 }
 
 test("both kinds are told by their origin at every level, and nothing that only looks like one", () => {
@@ -124,6 +124,9 @@ test("under every client: no words of it from a page or a search, and no write t
   assert.ok(busy.ok);
   assert.deepEqual([busy.value.jobs, busy.value.status[DEVICE_RUN]?.label], [[], ""]);
   for (const got of [await k.studio.run(job), await k.studio.steer(job, "x"), await k.studio.stop(job)]) assert.deepEqual(got, refused);
+  // What is done to a chat by its address: a name, the archive, a copy, a move.
+  for (const sub of ["archive", "lifecycle", "retitle", "duplicate", "relocate", "move", "made-up"]) assert.deepEqual((await k.link.request({ nodeId: IDS.studio, method: "POST", path: `/node/api/sessions/${DEVICE_RUN}/${sub}`, body: {} })).body, { error: RECEIVED_REFUSAL }, sub);
+  assert.equal(k.world.traffic.filter((r) => r.method === "POST").length, 0);
   assert.ok((await c.settings(IDS.shortChat)).ok);
   assert.ok((await k.studio.send({ chatId: IDS.shortChat, project: "/notes", prompt: "x", key: "draft-0002" })).ok);
 });

@@ -1,4 +1,5 @@
 /** The rows inside the chat's own fold. It needs wiring.patch, so it comes with it. */
+import { refOf } from "../../shared/backgroundControls/index.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RunEvent } from "../../shared/node/index.ts";
@@ -91,13 +92,19 @@ test("a tool that has a name, and what the agent says, stay whole", () => {
 test("work in the background: its words are in no row of the chat, and each row leads to its own event", () => {
   const events = freeze(JSON.parse(JSON.stringify([...BACKGROUND, { type: "tool", id: "b", name: "Bash", summary: "npm test" }])) as RunEvent[]);
   for (const live of [true, false]) {
+    let led = 0;
     const rows = foldTurn(turn, joinLive(events.slice(0, 4), events), { live });
-    assert.ok(!/PRIVATE|SHOP_PASS/.test(JSON.stringify(rows, (k, v: unknown) => (k === "event" ? undefined : v))));
+    assert.ok(!/PRIVATE|SHOP_PASS/.test(JSON.stringify(rows)));
     assert.ok(words(rows).includes("npm test"));
     const kept = rows.flatMap((r) => (r.k === "event" && /^Background/.test(r.row.title) ? [events[Number(r.key.split(":")[1])]] : []));
     assert.deepEqual(kept, [0, 1, 6, 7].map((i) => events[i]));
-    // Only an owner of the row gets the event, and then it is the very one.
-    for (const r of rows) if (r.k === "event" && r.row.event) assert.equal(r.row.event, events[Number(r.key.split(":")[1])]);
+    // The row's owner gets which command it is, told by a print of its words, and leads to the very same one as the event does.
+    for (const r of rows) if (r.k === "event" && r.row.event) {
+      const at = { nodeId: "a", project: "/p", chatId: "c" }, ref = refOf(at, r.row, r.row.event);
+      assert.deepEqual(ref, refOf(at, r.row, events[Number(r.key.split(":")[1])]!)); // null for a row that starts none
+      if (ref) led++;
+    }
+    assert.ok(led >= 2);
   }
 });
 

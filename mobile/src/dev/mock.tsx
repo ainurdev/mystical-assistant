@@ -12,6 +12,7 @@ import { LogBox } from "react-native";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
 import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
+import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
@@ -50,7 +51,9 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
 // Each stands in front of the one before it, so projects come first.
 const places = demoProjects();
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
-const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio;
+const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world);
+/** Two commands of the reading list run at Studio, and its turn waits for them. */
+let waitsIn: string | null = null;
 
 /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
 let slow = false;
@@ -135,6 +138,9 @@ function Tools() {
         <PickRow kind="switch" label="Explanations of commands never come" on={cards.stuck} onPress={act(() => { cards.stuck = !cards.stuck; })} />
         <PickRow kind="switch" label="In 15 seconds, the waiting command is another one" on={false} onPress={() => { setTimeout(() => cards.replace(IDS.studio, CARDS.tidy.request_id, CARDS.plain), 15_000); }} />
         <PickRow kind="switch" label="In 15 seconds, the sample Butler sends a message between turns" on={false} onPress={() => { setTimeout(() => actBetween(studio, BUTLER_CHATS.butler, Date.now() / 1000), 15_000); }} />
+        <PickRow kind="switch" label="The reading list's agent starts two background commands" on={false} onPress={act(() => { waitsIn = demoBackground(background); })} />
+        <PickRow kind="switch" label="In 15 seconds, one of them ends by itself" on={false} onPress={() => { setTimeout(() => waitsIn && background.get(IDS.studio)!.finish(waitsIn, "demo1"), 15_000); }} />
+        <PickRow kind="switch" label="In 15 seconds, one of them is stopped at the desktop" on={false} onPress={() => { setTimeout(() => waitsIn && background.get(IDS.studio)!.there(waitsIn, "demo1", "stop"), 15_000); }} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>

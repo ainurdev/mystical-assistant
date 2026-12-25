@@ -80,10 +80,12 @@ export function withholdReceived(link: NodeLink): NodeLink {
     const one = await look(nodeId, `session/brief?session=${id}`);
     if (!chats.has(at(nodeId, id)) && one.status !== 404) throw unread();
   }
-  function parts(r: Pick<LinkRequest, "path"> & { body?: unknown }) {
+  function parts(r: Pick<LinkRequest, "path"> & { method?: string; body?: unknown }) {
     const [path = "", query = ""] = r.path.split("?", 2), sub = path.replace("/node/api/", ""), body = isObject(r.body) ? r.body : {};
     const asked = query.split("&").filter((q) => /^session(_id)?=/.test(q)).map((q) => q.slice(q.indexOf("=") + 1));
-    const ids = [...asked, body.session_id, body.session, ...(sub === "queue/move" ? [body.to] : [])].filter((x): x is string => typeof x === "string" && !!x);
+    // Whatever is done to a chat by its address: its name, archive, copy and move. Its page alone is answered here.
+    const own = /^sessions\/([^/]+)(\/.+)?$/.exec(sub), done = own && (own[2] || (r.method ?? "GET") !== "GET") ? own[1] : null;
+    const ids = [...asked, done, body.session_id, body.session, ...(sub === "queue/move" ? [body.to] : [])].filter((x): x is string => typeof x === "string" && !!x);
     return { sub, ids, page: /^sessions\/([^/]+)$/.exec(sub)?.[1], turn: /^run\/([^/]+)/.exec(sub)?.[1] };
   }
   /** Null: it may go. */

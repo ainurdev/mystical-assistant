@@ -1,23 +1,26 @@
 /** The app put together: the sidebar as home, over the data of the paired desktops, with the chat,
  *  pairing and settings in its slots. One connection, one set of chats and one pairing for all. */
 import { addNetworkStateListener } from "expo-network";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { createBackgroundClient, type BackgroundClient } from "../../../shared/backgroundControls/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
 import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
+import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { ButlerPanel, BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
 import { createDesktops } from "../data/desktops";
 import { keepIn } from "../data/keep";
 import { quietLink, ruleless } from "../data/quiet";
+import { EventRowView, type EventRowViewProps } from "../eventRows";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import type { Parts } from "../parts";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
-import { ChatBody, Markdown, SessionDetail, SessionsProvider, type ChatExtras } from "../sessions";
+import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
 import { ButlerLine, ButlerShell, FoundMessage, ProjectTab, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
@@ -30,6 +33,17 @@ import { shield } from "./shield";
 const EVERY_MS = 10_000;
 /** The right panel's tabs that are built. */
 const TABS = DETAIL_TABS.filter((t) => t.key === "session" || t.key === "project");
+
+/** Made once: a new one would draw every row again. The row is #89's own; the button goes under it. */
+const EVENTS: NonNullable<ChatExtras["events"]> = {
+  slots: { background: ({ row, event, open, onOpen }) => <><EventRowView row={row} open={open} onOpen={onOpen} /><ManageHere row={row} event={event} /></> } satisfies EventRowViewProps["slots"],
+};
+
+/** `useChatSession` shares the chat's one session: nothing is read twice. */
+function WithBackground({ client, desktop, chatId, children }: { client: BackgroundClient; desktop: string; chatId: string; children: ReactNode }) {
+  const now = useChatSession(client.nodeId, chatId), s = now.session ? now.now : null;
+  return <BackgroundControls client={client} desktop={desktop} chatId={chatId} project={s?.project ?? null} may={s?.access === "drive"} news={s ? `${s.turn.id}/${s.turn.state}/${s.turn.lingering}` : ""}>{children}</BackgroundControls>;
+}
 
 export function createApp({ node, storage, picker, tools }: Parts) {
   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
@@ -53,8 +67,22 @@ export function createApp({ node, storage, picker, tools }: Parts) {
   } }), { sessions, places } = desktops;
   // Over the same guarded link and clients as the chats: what holds a chat's prompts holds what its Butler starts.
   const butlers = createButlers({ app, link, starting: controls.starting, madeHere: (nodeId, chatId) => desktops.own({ machine: nodeId, id: chatId }) });
+  /** Exactly one for each desktop: two would overwrite each other's note of what is on its way. */
+  const commands = new Map<string, BackgroundClient>();
+  const commandsOn = (id: string): BackgroundClient => {
+    let c = commands.get(id);
+    if (!c) commands.set(id, c = createBackgroundClient(link, app.desktop(id), {
+      deviceId: async () => (await app.device()).deviceId, folder: pins.mayQueue, held: holds.blocked, store: storage,
+      own: async (nodeId, chatId) => {
+        const s = await sessions.session(nodeId, chatId), now = s.getSnapshot();
+        sessions.release(s);
+        return now.madeHere && now.project !== null ? { project: now.project, turn: now.turn.id } : null;
+      },
+    }));
+    return c;
+  };
   const fresh = (id: string | null) => {
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -92,7 +120,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
     const extras = useMemo<ChatExtras>(() => {
       const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
-      return { ...own, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
+      return { ...own, events: EVENTS, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
     }, []);
     const [pulled, setPulled] = useState(false);
 
@@ -149,12 +177,12 @@ export function createApp({ node, storage, picker, tools }: Parts) {
             refreshing={pulled} onRefresh={() => { setPulled(true); void desktops.refresh().finally(() => setPulled(false)); }}
             slots={{
               chat: (at) => (
-                <>
+                <WithBackground key={`${at.ref.machine}/${at.ref.id}`} client={commandsOn(at.ref.machine)} desktop={nameAt(at.ref.machine)} chatId={at.ref.id}>
                   <ButlerLine controls={controls} at={at} onOpenBoard={() => nav.openDetail(BUTLER_TAB.key)} onOpenChat={nav.openChat} />
                   <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.chats }}
                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
                   <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
-                </>
+                </WithBackground>
               ),
               detail: (tab, at) => (tab === BUTLER_TAB.key
                 ? <ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />

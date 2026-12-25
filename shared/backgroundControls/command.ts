@@ -59,6 +59,8 @@ function sum(s: string): string {
   return `${(b >>> 0).toString(16).padStart(8, "0")}${(a >>> 0).toString(16).padStart(8, "0")}`;
 }
 const printOf = (e: RunEvent): string => { const x = e as Record<string, unknown>; return sum(JSON.stringify([str(x.kind), str(x.text), str(x.command)])); };
+/** The same event for a row of the chat: which command it is, and neither its line nor the agent's words. `refOf` takes it as it takes the event. */
+export const bareCommand = (e: RunEvent): RunEvent => { const x = e as Record<string, unknown>; return { type: x.type, id: x.id, state: x.state, kind: x.kind, print: printOf(e) } as unknown as RunEvent; };
 
 export function commandsOf(events: readonly RunEvent[]): Commands {
   const list: Command[] = [], open = new Map<string, Command>();
@@ -93,5 +95,6 @@ export function commandsOf(events: readonly RunEvent[]): Commands {
 export function refOf(at: { nodeId: string; project: string; chatId: string }, row: { key: string; turn: string }, event: RunEvent): CommandRef | null {
   const place = /^\d{1,9}$/.exec(row.key.slice(row.turn.length + 1))?.[0], id = (event as Record<string, unknown>).id;
   if (event.type !== "background" || !isTask(id) || place === undefined || row.key !== `${row.turn}:${place}`) return null;
-  return { nodeId: at.nodeId, project: at.project, chatId: at.chatId, jobId: row.turn, place: Number(place), taskId: id, print: printOf(event) };
+  const x = event as Record<string, unknown>, bare = typeof x.print === "string" && !("text" in x) && !("command" in x);
+  return { nodeId: at.nodeId, project: at.project, chatId: at.chatId, jobId: row.turn, place: Number(place), taskId: id, print: bare ? x.print as string : printOf(event) };
 }
