@@ -1,0 +1,103 @@
+/**
+ * What was said, on every paired desktop: the sidebar's `onSearch` and `transcripts`.
+ *
+ * One read for each desktop in scope, none repeated. A desktop that can't be asked, or whose
+ * access for this phone leaves search out, is named in `missed`, so a short list never passes
+ * for all there is.
+ */
+import { controlRights, messageKey, pageAt, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit } from "../../../shared/node/index.ts";
+import type { Scope, SidebarData, TranscriptHit, TranscriptResult } from "../sidebar/types";
+import { createStore, type Store } from "./store.ts";
+
+export interface TranscriptSearch extends Store<TranscriptResult | undefined> {
+  /** Every call makes the ones before it stale. Empty words clear it. */
+  search(query: string, scope: Scope, data: Pick<SidebarData, "machines" | "chats" | "projects">): Promise<void>;
+}
+
+/** `level`: this phone's level on a desktop, asked there when it isn't known yet. */
+export function createTranscriptSearch(o: { client(nodeId: string): DesktopClient; level(nodeId: string): Promise<string | null> }): TranscriptSearch {
+  const store = createStore<TranscriptResult | undefined>(undefined);
+  let latest = 0;
+  return {
+    get: store.get, subscribe: store.subscribe,
+    async search(query, scope, data) {
+      const mine = ++latest, words = query.trim();
+      if ([...words].length < SEARCH_MIN) return store.set(words ? { query, loading: false, hits: [] } : undefined);
+      const machines = data.machines.filter((m) => scope.machine === null || m.id === scope.machine);
+      const found = new Map<string, TranscriptHit>(), missed: string[] = [];
+      let open = machines.length;
+      const show = () => { if (mine === latest) store.set({ query, loading: open > 0, hits: [...found.values()].sort((a, b) => b.at - a.at), missed: [...missed] }); };
+      /** A hit names no workspace: the chat's own, else its project's. */
+      const spaceOf = (h: SearchHit) => data.chats.find((c) => c.machine === h.nodeId && c.id === h.chatId)?.workspace
+        ?? data.projects.find((p) => p.machine === h.nodeId && p.id === h.project)?.workspace ?? "default";
+      show();
+      await Promise.all(machines.map(async (m) => {
+        const level = m.state === "offline" || m.state === "removed" ? null : await o.level(m.id);
+        if (mine !== latest) return;
+        const got = level && controlRights(level).search ? await o.client(m.id).controls.searchChats(words) : null;
+        open--;
+        if (got?.ok) {
+          for (const h of got.value) {
+            const workspace = spaceOf(h);
+            if (h.nodeId !== m.id || (scope.machine !== null && scope.workspace !== null && workspace !== scope.workspace)) continue;
+            found.set(h.message ? messageKey(h.message) : `${h.nodeId}/${h.chatId}`, {
+              machine: h.nodeId, id: h.chatId, workspace, project: h.project ?? "", title: h.title ?? "Untitled chat", at: h.at ?? 0, snippet: h.snippet,
+              ...(h.message ? { turn: h.message.turnId, seq: h.message.seq } : {}),
+            });
+          }
+        } else missed.push(m.name);
+        show();
+      }));
+      if (!machines.length) show();
+    },
+  };
+}
+
+/** A message with what stands round it in its turn. */
+export interface Found {
+  prompt: string;
+  /** What was said in that turn up to the message. `steps`: work between, counted. */
+  parts: { key: string; who: "you" | "agent"; text: string; hit: boolean; steps: number }[];
+  /** The prompt itself is the hit. */
+  promptHit: boolean;
+}
+
+/** Reads the page that ends at a message. "not_found": that event isn't in the chat now. */
+export async function readMessage(client: DesktopClient, ref: MessageRef): Promise<ControlResult<Found>> {
+  if (client.nodeId !== ref.nodeId) return { ok: false, problem: { kind: "invalid", message: "that message is on another desktop" } };
+  const got = await client.chat(ref.chatId, pageAt(ref));
+  if (!got.ok) return got;
+  const turn = got.value.turns.find((t) => t.id === ref.turnId);
+  const gone = { ok: false as const, problem: { kind: "not_found" as const, message: "that message isn't there" } };
+  if (!turn) return gone;
+  if (ref.seq === null) return { ok: true, value: { prompt: turn.prompt, promptHit: true, parts: [] } };
+  const parts: Found["parts"] = [];
+  let steps = 0;
+  for (const e of got.value.events) {
+    if (e.turn_id !== ref.turnId || e.seq > ref.seq) continue;
+    const x = e as { text?: unknown; result?: unknown }, hit = e.seq === ref.seq;
+    const text = e.type === "text" || e.type === "steer" ? x.text : e.type === "result" ? x.result : null;
+    if (typeof text !== "string" || !text.trim()) { if (e.type === "tool") steps++; continue; }
+    // The last thing said comes a second time as the result.
+    if (hit && parts.at(-1)?.text.trim() === text.trim()) { parts.at(-1)!.hit = true; continue; }
+    parts.push({ key: messageKey({ ...ref, seq: e.seq }), who: e.type === "steer" ? "you" : "agent", text, hit, steps });
+    steps = 0;
+  }
+  return parts.some((p) => p.hit) ? { ok: true, value: { prompt: turn.prompt, promptHit: false, parts } } : gone;
+}
+
+/** `text` cut where the words are, for marking them. */
+export function marked(text: string, words: string): { text: string; on: boolean }[] {
+  const q = words.trim().toLowerCase(), low = text.toLowerCase();
+  // Lower case can be longer than the letters it came from ("İ"); then nothing lines up.
+  if (!q || low.length !== text.length) return [{ text, on: false }];
+  const out: { text: string; on: boolean }[] = [];
+  let at = 0;
+  for (let i = low.indexOf(q); i >= 0; i = low.indexOf(q, at)) {
+    if (i > at) out.push({ text: text.slice(at, i), on: false });
+    out.push({ text: text.slice(i, i + q.length), on: true });
+    at = i + q.length;
+  }
+  if (at < text.length) out.push({ text: text.slice(at), on: false });
+  return out;
+}

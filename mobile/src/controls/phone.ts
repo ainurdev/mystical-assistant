@@ -1,0 +1,118 @@
+/**
+ * The controls' one object for the whole app, made once beside the chat engine:
+ *
+ *   const controls = createPhoneControls({ app: mystical, picker, queueTarget });
+ *   const sessions = createSessions({ app: controls.app, storage });
+ *
+ * `controls.app` is the same client with staged files added to a chat's messages (tray.ts).
+ * The engine has to get that one, or files would stay behind while their message leaves.
+ */
+import type { Chat, Desktop, DesktopClient, Mystical } from "../../../shared/node/index.ts";
+import { removedThere } from "../../../shared/node/index.ts";
+import type { QueuePut } from "../../../shared/sessions/index.ts";
+import { createTrays, withFiles, type FilePicker, type Trays } from "./tray.ts";
+import { createQueue, type Queue, type QueueGuard } from "./queue.ts";
+import { createStore, type Store } from "./store.ts";
+import { elsewhere } from "./words.ts";
+import { createTranscriptSearch, type TranscriptSearch } from "./search.ts";
+
+export interface PhoneControls {
+  app: Mystical;
+  picker: FilePicker;
+  trays: Trays;
+  /** The composer's `extras.queue`. */
+  put: QueuePut;
+  transcripts: TranscriptSearch;
+  /** A chat's queue; the same one for the same chat until its desktop is forgotten. */
+  queue(nodeId: string, chat: Chat): Queue;
+  /** The desktop's list row of a chat as last read: the only place that says which agent runs it, and the mode where its profile decides. */
+  rowOf(nodeId: string, chatId: string): Store<Chat | null>;
+  /** Reads that row again. Null when this phone can't. */
+  read(nodeId: string, chat: Pick<Chat, "id" | "project">): Promise<Chat | null>;
+  /** The chats a queued prompt can move to: the others of its project there. Null when they can't be read. */
+  others(nodeId: string, chat: Chat): Promise<Chat[] | null>;
+  /** Tells which chat a turn is in, so files find their way into it. */
+  watching(nodeId: string, chatId: string, turnId: string | null): void;
+}
+
+export function createPhoneControls(o: {
+  app: Mystical;
+  picker?: FilePicker;
+  /** Asked right before anything that can make a queued prompt run. The app has to say: nothing here can tell a chat's folder for sure. */
+  queueTarget: QueueGuard;
+}): PhoneControls {
+  const trays = createTrays();
+  const clients = new Map<string, { of: DesktopClient; client: ReturnType<typeof withFiles> }>();
+  const desks = new Map<string, Desktop>(), rows = new Map<string, Store<Chat | null> & { set(v: Chat | null): void }>(), queues = new Map<string, Queue>();
+  const at = (nodeId: string, chatId: string) => `${nodeId}/${chatId}`;
+  const name = (nodeId: string) => desks.get(nodeId)?.info.name ?? "The desktop";
+
+  const rowAt = (nodeId: string, chatId: string) => {
+    const key = at(nodeId, chatId);
+    let r = rows.get(key);
+    if (!r) rows.set(key, r = createStore<Chat | null>(null));
+    return r;
+  };
+  async function list(nodeId: string, project: string): Promise<Chat[] | null> {
+    if (!desks.get(nodeId)?.rights.readChats) return null;
+    const got = await client(nodeId).chats(project);
+    return got.ok ? got.value.sessions : null;
+  }
+  const read: PhoneControls["read"] = async (nodeId, chat) => (await list(nodeId, chat.project))?.find((c) => c.id === chat.id) ?? null;
+  function drop(nodeId: string): void {
+    trays.forget(nodeId);
+    desks.delete(nodeId);
+    for (const [key, r] of rows) if (key.startsWith(`${nodeId}/`)) r.set(null);
+    for (const key of [...queues.keys()]) if (key.startsWith(`${nodeId}/`)) queues.delete(key);
+  }
+  function client(nodeId: string) {
+    const of = o.app.desktop(nodeId), had = clients.get(nodeId);
+    if (had?.of === of) return had.client;
+    const base = withFiles(of, trays);
+    const keep = (c: Chat) => { rowAt(nodeId, c.id).set(c); };
+    const made: typeof base = {
+      ...base,
+      async connect() {
+        const got = await base.connect();
+        if (got.ok) desks.set(nodeId, got.value);
+        else if (removedThere(got.problem)) drop(nodeId);
+        return got;
+      },
+      async chats(project) { const got = await base.chats(project); if (got.ok) got.value.sessions.forEach(keep); return got; },
+      async createChat(req) { const got = await base.createChat(req); if (got.ok) keep(got.value); return got; },
+    };
+    clients.set(nodeId, { of, client: made });
+    return made;
+  }
+  const queue = (nodeId: string, chat: Chat): Queue => {
+    const key = at(nodeId, chat.id);
+    let q = queues.get(key);
+    if (!q) {
+      const row = rowAt(nodeId, chat.id).get(); // a page's chat leaves `mirror` out
+      queues.set(key, q = createQueue({ controls: client(nodeId).controls, desktop: () => name(nodeId), row: (c) => read(nodeId, c), target: (to) => o.queueTarget(nodeId, to ?? rowAt(nodeId, chat.id).get() ?? chat),
+        chat: { id: chat.id, project: chat.project, origin: chat.origin ?? row?.origin, mirror: chat.mirror ?? row?.mirror, node: chat.node || row?.node || null } }));
+    }
+    return q;
+  };
+
+  return {
+    app: { ...o.app, desktop: client, async forget(nodeId) { await o.app.forget(nodeId); drop(nodeId); clients.delete(nodeId); } },
+    picker: o.picker ?? {}, trays, queue,
+    async put({ nodeId, chat, text }) {
+      const got = await trays.carry(nodeId, chat.id, text, (files) => queue(nodeId, chat).put(text, files),
+        (r) => (r.state === "queued" ? "sent" : r.state === "refused" ? "kept" : "unsure"));
+      return "refused" in got ? { state: "refused", message: `Not queued. ${got.refused}` } : got;
+    },
+    transcripts: createTranscriptSearch({ client, async level(nodeId) {
+      const known = desks.get(nodeId);
+      if (known) return known.rights.level;
+      const got = await client(nodeId).connect();
+      return got.ok ? got.value.rights.level : null;
+    } }),
+    rowOf: rowAt, read,
+    async others(nodeId, chat) {
+      return (await list(nodeId, chat.project))?.filter((c) => c.id !== chat.id && c.project === chat.project && !c.archived && !elsewhere(c)) ?? null;
+    },
+    watching(nodeId, chatId, turnId) { if (turnId) client(nodeId).turnOf(turnId, chatId); },
+  };
+}

@@ -1,0 +1,41 @@
+/** What a control's problem means to the person holding the phone. */
+import type { Chat, ControlProblem, QueueItem, RowOp } from "../../../shared/node/index.ts";
+import { sayProblem } from "../../../shared/sessions/index.ts";
+
+/** A desktop's own words can name a folder there. The last part says enough, on a screen others may see. */
+export const noPaths = (s: string): string => s.replace(/(?:[A-Za-z]:)?(?:[\\/][^\s\\/:"'<>|]+){2,}[\\/]?/g, (p) => p.split(/[\\/]/).filter(Boolean).at(-1) ?? "");
+/** The name at the end of a path. */
+export const baseName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? "file";
+
+export function sayControl(p: ControlProblem, desktop: string): string {
+  if (p.kind === "unavailable") {
+    return p.why === "desktop" ? `${desktop} doesn't have this. A newer Mystical there may.`
+      : p.why === "experimental_off" ? `This is one of ${desktop}'s Experimental features, and they are off there. Turn them on in its Settings.`
+        : "This version of the app can't do that yet.";
+  }
+  if (p.kind === "queue") {
+    switch (p.why) {
+      case "gone": return "It isn't waiting any more: it started or was removed.";
+      case "changed": return "It was changed there since you opened it.";
+      case "automatic": return "Mystical queued that one itself, so it can't be changed.";
+      case "paused": return "The queue is paused, so nothing was sent.";
+      case "busy": return "The running turn can't take a message now. It stays in the queue.";
+      case "unsaved": return `${desktop} couldn't save the change.`;
+      default: return noPaths(p.message);
+    }
+  }
+  return noPaths(sayProblem(p, desktop));
+}
+
+/** Whether what this phone shows of that desktop's chat has to go: it may no longer see it. */
+export const shutOut = (p: ControlProblem): boolean => p.kind === "access" || p.kind === "refused" || p.kind === "not_paired" || p.kind === "wrong_machine";
+
+/** Turns that run on a third machine, and copies of its chats. This app doesn't touch their queue. */
+export const elsewhere = (c: Pick<Chat, "node" | "mirror" | "origin">): boolean => !!c.node || !!c.mirror || (c.origin ?? "").startsWith("mirror:");
+
+/** What a person may do with a row. Mystical's own (a Butler update) is only ever read, whatever `can` says. */
+export const takes = (item: QueueItem, op: RowOp): boolean => !item.automatic && !!item.can?.includes(op);
+export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+export function sizeOf(bytes: number): string {
+  return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}

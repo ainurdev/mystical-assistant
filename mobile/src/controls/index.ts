@@ -1,0 +1,26 @@
+/* A chat's other controls for the phone: queue, search, files, and how it runs. They fill the
+   slots ../sessions and ../sidebar leave open, and own no screen:
+
+     const controls = createPhoneControls({ app: mystical, picker, queueTarget }); // once, outside render
+     const sessions = createSessions({ app: controls.app, storage });              // controls.app, not mystical
+     const extras = chatExtras(controls);
+
+     <ChatBody … extras={extras} />
+     const found = useTranscripts(controls, data);
+     <SidebarShell … onSearch={found.onSearch} transcripts={found.transcripts} />
+     <MessageSheet … message={targetOf(at.ref)} words={at.ref.target?.q ?? ""} />  // over a chat a search opened
+
+   Unpairing goes through `controls.app.forget`, which also drops staged files.
+   `queueTarget` (QueueGuard in queue.ts) says whether a chat's queued prompt is sure to run in that
+   chat's own folder. Unless it answers "exact", nothing that can make one run leaves the phone.
+   Needs shared/node as of 7c414c68.
+   `picker` is native's: FilePicker in tray.ts. Without one no attach button is drawn. */
+export { createPhoneControls, type PhoneControls } from "./phone.ts";
+export { chatExtras, ComposerControls } from "./ComposerControls";
+export { targetOf, useTranscripts } from "./transcripts";
+export { FindInChat, MessageSheet, MessageView } from "./Find";
+export { QueueSheet } from "./QueueSheet";
+export { RunSheet } from "./RunSheet";
+export { AttachSheet, SentFiles, StagedFiles } from "./Files";
+export type { FilePicker, PickedFile, StagedFile, Tray, Trays } from "./tray.ts";
+export type { Queue, QueueGuard, QueueTarget, QueueView } from "./queue.ts";

@@ -1,0 +1,103 @@
+/* The composer's left side: attach, how the chat runs, what waits in the queue. It fills
+   ChatBody's `extras`; everything it opens rises as a sheet of its own. */
+import { useEffect, useState } from "react";
+import { View } from "react-native";
+import { controlRights, type MessageRef } from "../../../shared/node/index.ts";
+import { sayMode, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
+import type { ChatExtras } from "../sessions";
+import { Icon, Tap, Txt, useLook } from "../sidebar";
+import { AttachSheet, filesLabel, StagedFiles } from "./Files";
+import { Glyph, TAP, useStore } from "./parts";
+import type { PhoneControls } from "./phone.ts";
+import { waitingIn, type Queue } from "./queue.ts";
+import { QueueSheet } from "./QueueSheet";
+import { modelName, RunSheet } from "./RunSheet";
+import { elsewhere, plural } from "./words.ts";
+
+const EVERY_MS = 10_000;
+/** Below this the bar has room for the mode only. */
+const NARROW = 190;
+
+function QueueLine({ queue, now, desktop, mode, controls }: { queue: Queue; now: Snapshot; desktop: string; mode: string; controls: PhoneControls }) {
+  const { c, theme } = useLook();
+  const q = useStore(queue), [open, setOpen] = useState(false);
+  const live = now.turn.state === "live", online = now.link === "online", doubt = !!now.draft.unsure?.queue;
+  // Read when a turn starts or ends, and now and then while one runs: others add to it too.
+  useEffect(() => {
+    if (!online) return;
+    void queue.read();
+    if (!live) return;
+    const t = setInterval(() => { if (!queue.get().reading) void queue.read(); }, EVERY_MS);
+    return () => clearInterval(t);
+  }, [queue, online, live, now.turn.id]);
+  const waits = waitingIn(q.list).length, failed = q.list?.items.filter((i) => i.status === "failed").length ?? 0;
+  const text = [waits ? `${waits} waiting` : "", q.list?.paused ? "paused" : "", failed ? `${failed} didn't finish` : ""].filter(Boolean).join(", ") || (doubt ? "Look at the queue" : "");
+  return (
+    <>
+      {!!text && (
+        <Tap label={`Queue on ${desktop}: ${text}`} onPress={() => setOpen(true)} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: TAP, paddingHorizontal: 10, borderRadius: theme.radius.m }}>
+          <Glyph name="queue" size={18} color={c.txm} />
+          <Txt size={13.5} color={q.list?.paused || failed || doubt ? c.warn : c.txm} style={{ flexShrink: 1 }}>{text}</Txt>
+          <Icon name="chevron-right" size={16} color={c.txd} />
+        </Tap>
+      )}
+      <QueueSheet queue={queue} desktop={desktop} open={open} live={live && !now.turn.lingering} mode={mode}
+        others={async () => (now.chat ? controls.others(now.nodeId, now.chat) : null)} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+export function ComposerControls({ controls, now, session, machineName, onShowMessage }: {
+  controls: PhoneControls; now: Snapshot; session: ChatSession; machineName?: string; onShowMessage?: (m: MessageRef) => void;
+}) {
+  const { c, theme } = useLook();
+  const { nodeId, chatId, chat } = now, desktop = now.desktop?.info.name ?? machineName ?? "The desktop";
+  const tray = useStore(controls.trays.of(nodeId, chatId));
+  const [open, setOpen] = useState<"attach" | "run" | null>(null), [width, setWidth] = useState(0);
+  const turn = now.turn.id, row = useStore(controls.rowOf(nodeId, chatId));
+  // The chat's own page leaves out a mode that its profile or the desktop decides; its list row has it.
+  const project = chat?.project, unsaid = !!chat && !now.mode.id, profile = chat?.profile_id;
+  useEffect(() => { if (unsaid && project !== undefined && now.link === "online") void controls.read(nodeId, { id: chatId, project }); }, [controls, nodeId, chatId, project, unsaid, profile, turn, now.link]);
+  const top = now.cards[0]?.ref.card, card = top && (top.kind === "question" || top.kind === "permission") ? { id: top.request_id, question: top.kind === "question" } : null;
+  const waits = card?.id ?? null, meant = tray.answer;
+  // The card the files were meant for is gone: they go with a message again.
+  useEffect(() => { if (meant !== null && meant !== waits) controls.trays.answerWith(nodeId, chatId, null); }, [controls, nodeId, chatId, meant, waits]);
+  useEffect(() => { controls.watching(nodeId, chatId, turn); }, [controls, nodeId, chatId, turn]);
+
+  const { picker, trays } = controls, canPick = !!(picker.photos ?? picker.files);
+  const queue = chat && now.desktop && controlRights(now.desktop.rights.level).queue && !now.noQueue && !elsewhere(chat) ? controls.queue(nodeId, chat) : null;
+  const said = now.mode.id ?? row?.permission_mode ?? null;
+  const mode = sayMode(said, desktop), model = modelName(chat?.model), narrow = width > 0 && width < NARROW;
+  const label = now.mode.now || !said ? mode.label : `Started in ${mode.label}`;
+  return (
+    <View testID="composer-controls" onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      {queue && <QueueLine queue={queue} now={now} desktop={desktop} mode={label} controls={controls} />}
+      <StagedFiles tray={tray} trays={trays} nodeId={nodeId} chatId={chatId} desktop={desktop} draft={now.draft.text} card={card} />
+      {tray.busy === "sending" && <Txt size={13} color={c.txd} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 8, paddingTop: 4 }}>{`Sending ${plural(tray.files.length, "file")} to ${desktop}. Large ones take a while.`}</Txt>}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
+        {canPick && (
+          <Tap label={tray.busy === "reading" ? "Reading the files" : filesLabel(tray.files.length)} disabled={!!tray.busy || now.access !== "drive"} onPress={() => setOpen("attach")}
+            style={{ width: 44, height: TAP, alignItems: "center", justifyContent: "center", borderRadius: theme.radius.m }}>
+            <Glyph name="paperclip" size={20} color={tray.busy ? c.txd : c.txm} />
+          </Tap>
+        )}
+        {!!chat && (
+          <Tap label={`${label}, ${model}. Change how it runs`} onPress={() => setOpen("run")} style={{ flexShrink: 1, minWidth: 44, minHeight: TAP, justifyContent: "center", paddingHorizontal: 8, borderRadius: theme.radius.m }}>
+            <Txt mono size={12.5} lead={1.25} color={mode.tone === "asks" ? c.txm : c.warn} lines={2}>{label}</Txt>
+            {!narrow && <Txt mono size={12} lead={1.25} color={c.txd} lines={1}>{model}</Txt>}
+          </Tap>
+        )}
+      </View>
+      <AttachSheet picker={picker} tray={tray} trays={trays} nodeId={nodeId} chatId={chatId} desktop={desktop} open={open === "attach"} onClose={() => setOpen(null)} />
+      <RunSheet controls={controls} now={now} session={session} desktop={desktop} open={open === "run"} onClose={() => setOpen(null)} onShowMessage={onShowMessage} />
+    </View>
+  );
+}
+
+/** ChatBody's `extras`. Keep the result: a new one each time draws the composer anew. */
+export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: (m: MessageRef) => void } = {}): ChatExtras {
+  return {
+    options: (now, session) => <ComposerControls controls={controls} now={now} session={session} {...o} />,
+    queue: controls.put,
+  };
+}
