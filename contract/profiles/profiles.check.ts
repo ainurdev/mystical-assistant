@@ -88,9 +88,9 @@ test("A02 the client sends what the bridge was sent, and only what differs", asy
   const keys = (name: string) => Object.keys(said(name).sent!).sort();
   await c.apply(val(await c.review({ do: "create", agent: "claude", fields: F() })), YES);
   await c.apply(val(await c.review(await edit(c, "p_careful", { mode: "acceptEdits" }))), YES);
-  await c.apply(val(await c.review({ do: "default", to: await profile(c, "p_plain") })), YES);
+  await c.apply(val(await c.review({ do: "default", to: await profile(c, "p_free") })), YES);
   await c.apply(val(await c.review({ do: "project", project: "/shop", to: await profile(c, "p_codex") })), YES);
-  await c.apply(val(await c.review({ do: "remove", was: await profile(c, "p_free") })), YES);
+  await c.apply(val(await c.review({ do: "remove", was: await profile(c, "p_plain") })), YES);
   await c.move(val(await c.reviewMove(CHAT, "p_codex")), "recent", YES);
   assert.deepEqual(wrote().map((w) => Object.keys(w.body).sort()),
     ["the first profile", "only the mode changed", "the default picked", "a project's own", "a Codex profile removed", "moved, the last turns"].map(keys));
@@ -146,13 +146,25 @@ test("A06 a mode that is missing, unfamiliar or asks nothing is never told as a 
     assert.ok(needsCare(modeView(agent, id, named)), `${agent} ${id}`);
   }
   assert.ok(!needsCare(modeView("claude", "default", true)) && !needsCare(modeView("codex", "read-only", true)));
-  const { c, desk } = demo();
-  desk.fallbackMode = "bypassPermissions";
-  const a = askChange(val(await c.review(await edit(c, "p_careful", { mode: "" }))), "Studio");
-  assert.match(all(a), /Studio's own, now Bypass\. It can be changed there/);
-  assert.ok(a.care);
-  const lonely = askChange(val(await c.review({ do: "remove", was: await profile(c, "p_careful") })), "Studio");
-  assert.match(all(lonely), /picks another one itself/, "the default goes with it");
+  // What stands in for a missing mode is told by no answer, so nothing may newly rest on it: no yes could cover it.
+  const { c, desk, there, wrote } = demo(), plain = await profile(c, "p_plain"), careful = await profile(c, "p_careful");
+  for (const fallback of ["default", "bypassPermissions"]) {
+    desk.fallbackMode = fallback;
+    for (const change of [await edit(c, "p_careful", { mode: "" }), { do: "create", agent: "claude", fields: F({ mode: "" }) }, { do: "default", to: plain }, { do: "project", project: "/shop", to: plain }, { do: "remove", was: careful }] as Change[]) {
+      const r = await c.review(change);
+      assert.equal(kind(r), "unsafe", change.do);
+    }
+  }
+  assert.match(sayProfileProblem((await c.review({ do: "default", to: plain }) as { problem: any }).problem, "Studio"), /names no mode[\s\S]*can't read[\s\S]*Give the profile a mode first/);
+  // Naming a mode is the way out, and what keeps an unknown mode as it was still can be changed, with the warning.
+  const named = askChange(val(await c.review(await edit(c, "p_plain", { mode: "default" }))), "Studio");
+  assert.match(all(named), /Its mode then: Ask first/);
+  assert.equal(kind(await c.review(await edit(c, "p_plain", { effort: "high" }))), "ok");
+  // A project that would fall back on a default without a mode, or on none.
+  desk.spec.projectDefaults!["/shop"] = "p_careful";
+  there.picked = "p_plain";
+  assert.equal(kind(await c.review({ do: "project", project: "/shop", to: null })), "unsafe");
+  assert.deepEqual(wrote(), []);
 });
 
 test("A07 defaults: the project alone, or every project but those with their own", async () => {
@@ -189,12 +201,17 @@ test("A09 a stale choice sends nothing", async () => {
   there.edit("p_careful", { mode: "bypassPermissions" });
   assert.equal((await c.apply(r, YES)).state, "stale", "the profile");
   assert.equal(kind(await c.review(change)), "conflict", "the form was opened on another record");
-  const d = val(await c.review({ do: "default", to: await profile(c, "p_plain") }));
-  desk.fallbackMode = "bypassPermissions";
-  assert.equal((await c.apply(d, YES)).state, "stale", "the mode behind a missing one");
+  const d = val(await c.review({ do: "default", to: await profile(c, "p_free") }));
+  there.edit("p_free", { mode: "" });
+  assert.equal((await c.apply(d, YES)).state, "stale", "its mode is gone, and the desktop's own would stand in unseen");
+  there.edit("p_free", { mode: "bypassPermissions" });
   const m = val(await c.reviewMove(CHAT, "p_codex"));
   there.edit("p_codex", { mode: "full-access" });
   assert.equal((await c.move(m, "whole", YES)).state, "stale", "the target's mode");
+  const open = val(await c.reviewMove(CHAT, "p_codex"));
+  there.edit("p_codex", { mode: "" });
+  assert.equal((await c.move(open, "whole", YES)).state, "refused", "nobody can say what it would run in");
+  there.edit("p_codex", { mode: "full-access" });
   const g = val(await c.review({ do: "remove", was: await profile(c, "p_free") }));
   desk.spec.profiles = desk.spec.profiles!.filter((p) => p.id !== "p_free");
   assert.equal((await c.apply(g, YES)).state, "stale", "gone already");
@@ -244,8 +261,8 @@ test("A11 two desktops with one name, one profile id and one profile name stay a
 test("A12 a lost reply: read again, never sent again, and success only when it shows", async () => {
   for (const what of ["reply", "request"] as const) {
     const { c, world, wrote } = demo(), cut = () => world.lose(what, (r) => r.method === "POST" && WRITES.test(r.path));
-    const changes: Change[] = [{ do: "create", agent: "claude", fields: F() }, await edit(c, "p_careful", { effort: "high" }), { do: "default", to: await profile(c, "p_plain") },
-      { do: "project", project: "/shop", to: await profile(c, "p_codex") }, { do: "remove", was: await profile(c, "p_free") }];
+    const changes: Change[] = [{ do: "create", agent: "claude", fields: F() }, await edit(c, "p_careful", { effort: "high" }), { do: "default", to: await profile(c, "p_free") },
+      { do: "project", project: "/shop", to: await profile(c, "p_codex") }, { do: "remove", was: await profile(c, "p_plain") }];
     for (const [i, change] of changes.entries()) {
       const r = val(await c.review(change));
       cut();
@@ -301,10 +318,12 @@ test("A16 a chat that ran: what goes along, to whom, and in which mode", async (
   desk["chats"].get(CHAT)!.chat.permission_mode = "plan";
   desk.pauseQueue(CHAT, true); desk.queueThere(CHAT, "Then sort the shelves");
   there.edit("p_codex", { mode: "" });
+  assert.equal(kind(await c.reviewMove(CHAT, "p_codex")), "unsafe", "a profile without a mode: the desktop's own, which nothing tells");
+  there.edit("p_codex", { mode: "auto" });
   const { to } = val(await c.targets(CHAT));
   assert.deepEqual(to.map((p) => p.id), ["p_codex"], "the same agent's are the composer's");
   const m = val(await c.reviewMove(CHAT, "p_codex")), a = askMove(m, "Studio");
-  assert.match(all(a), /starts a new session[\s\S]*1 turn[\s\S]*Codex's provider[\s\S]*Mode now: Plan\. After it: Studio's own, now Auto[\s\S]*asks less than now[\s\S]*dropped: mode[\s\S]*1 prompt waits[\s\S]*written for Claude/);
+  assert.match(all(a), /starts a new session[\s\S]*1 turn[\s\S]*Codex's provider[\s\S]*Mode now: Plan\. After it: Auto\. Works in the project[\s\S]*asks less than now[\s\S]*dropped: mode[\s\S]*1 prompt waits[\s\S]*written for Claude/);
   assert.equal(recentOnly(m), null, "one turn is the whole chat");
   assert.equal((await c.move(m, "whole", YES)).state, "done");
   assert.deepEqual([wrote().length, there.handoffs.get(CHAT)?.scope], [1, "whole"]);
@@ -386,9 +405,11 @@ test("A22 no count is told as all, and what isn't listed is said to change too",
   const login = askChange(val(await c.review(await edit(c, "p_careful", { account: "2" }))), "Studio");
   assert.match(all(login), /every chat on it goes to Claude under login 2, with all that was said/);
   there.edit("p_careful", { account: "2" });
+  there.picked = "p_free"; // the default itself isn't removed from here
   assert.match(all(askChange(val(await c.review({ do: "remove", was: await profile(c, "p_careful") })), "Studio")), /At least 1 chat[\s\S]*default login[\s\S]*not login 2/);
   desk.spec.projectDefaults!["/hidden/place"] = "p_codex";
-  const d = askChange(val(await c.review({ do: "default", to: await profile(c, "p_plain") })), "Studio");
+  there.picked = "p_careful";
+  const d = askChange(val(await c.review({ do: "default", to: await profile(c, "p_free") })), "Studio");
   assert.match(all(d), /except in 1 project this phone doesn't list/);
 });
 

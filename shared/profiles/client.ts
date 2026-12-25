@@ -159,6 +159,8 @@ type Body = Record<string, unknown>;
 const no = <P extends ProfileProblem>(problem: P): { ok: false; problem: P } => ({ ok: false, problem });
 const bad = (message: string) => no({ kind: "invalid", message });
 const declined = (message: string) => no({ kind: "declined", message });
+/** The desktop's own mode stands in, and no answer this app reads tells it (shared/node/controls.ts). A yes can't cover what may be anything by then. */
+const nameless = (name: string): string => `"${name}" names no mode. The desktop then decides, and this phone can't read which mode that is now, nor whether it changes. It can be one that asks nothing. Give the profile a mode first.`;
 const unsafe = (message: string) => no({ kind: "unsafe", message });
 /**
  * After "unsure" the change may still arrive for this long: a desktop takes a signed request
@@ -262,12 +264,13 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
     }
     if (change.do === "project" && !l.projects.some((p) => p.key === change.project)) return no({ kind: "not_found", message: "That project isn't there any more." });
     if (change.do === "remove") {
-      if (removable(change.was)) return { ok: true, value: null };
+      if (removable(change.was)) return l.default === change.was.id ? unsafe("New chats start on it, and the desktop would pick another start by itself: this phone can't say which, nor in which mode. Make another profile the default first.") : { ok: true, value: null };
       return unsafe(`Every chat on this profile would go on with Claude, which hasn't read what ${agentName(l, change.was.agent)} did there and isn't told, and would lose its mode, model and effort. The desktop doesn't list all of those chats, so this phone can't say which they are.`);
     }
     if (change.do === "default" && l.default === change.to.id) return bad("New chats there start on this one already.");
     if (change.do === "project" && (byId(l, l.projectDefaults[change.project])?.id ?? null) === (change.to?.id ?? null)) return bad("That project is set like this already.");
-    if (change.do !== "create" && change.do !== "edit") return { ok: true, value: change.to };
+    if (change.do !== "create" && change.do !== "edit") return change.to && !change.to.mode ? unsafe(nameless(change.to.name)) : { ok: true, value: change.to };
+    if (!change.fields.mode && (change.do === "create" || change.was.mode)) return unsafe("Choose a mode for it. Without one the desktop decides, and this phone can't read which mode that is now, nor whether it changes. It can be one that asks nothing.");
     const fields: Fields = { ...change.fields, name: change.fields.name.trim() }, why = badName(fields.name, l, was?.id);
     if (why) return bad(why);
     if (change.do === "edit") {
@@ -315,6 +318,8 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
       const reached = new Set(chats.filter((c) => !c.own.includes("permission_mode")).map((c) => c.id));
       waiting = await waitingIn(on.filter((c) => reached.has(c.id) && !c.archived && !(c.origin ?? "").startsWith("mirror:")));
     }
+    // Back to a default that names no mode, or to none at all: the same.
+    if (moved && !moved.picks && !moved.then?.mode) return unsafe(moved.then ? nameless(moved.then.name) : "New chats would start without a profile, in a mode only the desktop knows. It can be one that asks nothing. Pick a profile with a mode.");
     const newChats = moved && { projects: moved.projects, now: await start(moved.now), then: moved.picks ? null : await start(moved.then) };
     return { ok: true, value: { nodeId, change, list: l, after, mode: { now, then }, chats, waiting, newChats, becomesDefault } };
   }
@@ -386,6 +391,7 @@ export function createProfilesClient(link: NodeLink, desktop: DesktopClient): Pr
     const { chat, list: l, to: offered, none } = got.value, to = byId(l, profileId);
     if (profileId === null && (chat.agent ?? "claude") !== "claude") return bad("Without a profile Claude runs a chat. To move this one there, choose a profile of Claude.");
     if (!to && profileId !== null) return no({ kind: "not_found", message: "That profile isn't there any more." });
+    if (to && !to.mode) return unsafe(nameless(to.name));
     if (to ? !offered.includes(to) : !none) return no({ kind: "conflict", message: "This chat runs on that agent and login already." });
     const into = to?.agent ?? "claude", login = to?.account ?? "", same = into === (chat.agent ?? "claude"), keeps = same && into === "claude";
     // "bridge": such a chat once it was carried on. What came along of it then, no route tells.
