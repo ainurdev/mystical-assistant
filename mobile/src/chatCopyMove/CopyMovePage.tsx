@@ -1,7 +1,7 @@
 /* Copy or move one chat, step by step: what can be done, where to, the look before the yes, and what came of it. */
 import { useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { WORKTREE_MOVE, type CopyMoveAction, type CopyMoveOutcome, type CopyMoveProblem, type CopyMoveReview, type Place, type PlacedOne } from "../../../shared/chatCopyMove/index.ts";
+import { WORKTREE_MOVE, WRONG_COPY, type CopyMoveAction, type CopyMoveOutcome, type CopyMoveProblem, type CopyMoveReview, type Place, type PlacedOne } from "../../../shared/chatCopyMove/index.ts";
 import { Fact, Go, Page, Trouble, useAsked, useAway } from "../chatManagement/parts";
 import type { Management } from "../chatManagement/manage";
 import { Field, Note, useAct } from "../projects/parts";
@@ -157,10 +157,9 @@ function After({ review, outcome, onAgain, onOpen, onClose }: { review: CopyMove
       <View style={col}>
         <Note say tone="care">{`${desktop}'s answer was lost, so it isn't known whether this was done. It was not sent again.`}</Note>
         <Note>{copy
-          ? seen ? `There is a new chat called “${title}” now. It is most likely the copy.` : `No new chat called “${title}” was seen. It may still turn up, so look at the list before you copy again.`
-          : seen ? `When this phone looked just now, the chat was in ${seen.projectName}, ${seen.folder || "in a folder that desktop didn't name"}. The move may still arrive.` : "The chat couldn't be read either."}</Note>
+          ? seen ? `There is a new chat called “${title}” now (id …${seen.chatId.slice(-6)}). It may be the copy, but this phone can't confirm that, so it doesn't open it for you. Find it in the list and compare it with this chat before you write in it. Your unsent words and files stay here.` : `No new chat called “${title}” was seen. It may still turn up, so look at the list before you copy again.`
+          : seen ? `When this phone looked just now, the chat was in ${seen.projectName}, ${seen.folder || "in a folder that desktop didn't name"}. The move may still arrive. This phone then holds your messages until you agree to the new folder in the chat's Project tab.` : "The chat couldn't be read either."}</Note>
         <View style={row}>
-          {copy && seen && onOpen && <Button label="Look at that chat" onPress={() => onOpen(seen)} />}
           <Button label="Look at this chat again" onPress={onAgain} />
           <Button primary label="Close" onPress={onClose} />
         </View>
@@ -173,14 +172,15 @@ function After({ review, outcome, onAgain, onOpen, onClose }: { review: CopyMove
       <Txt size={17} w="700" lead={1.4} color={c.txb} accessibilityRole="alert" accessibilityLiveRegion="assertive">
         {outcome.state === "copied" ? `Copied on ${desktop}. The new chat is called “${chat.title}”.` : `Moved on ${desktop}. The chat is in ${chat.projectName} now.`}
       </Txt>
-      {outcome.state === "copied" && outcome.cut && <Note say tone="care">A turn began in the original just as it was copied, and the copy shows it as running until that desktop restarts. Archive this copy and make a new one when the turn is done.</Note>}
+      {outcome.state === "copied" && outcome.wrong && <Note say tone="care">{WRONG_COPY[outcome.wrong]}</Note>}
       {outcome.state === "moved" && <>
         {outcome.read && <Note>The answer was lost, but the chat shows the change.</Note>}
         {!outcome.asReviewed && <Note say tone="care">{`It isn't where you chose: that was ${to.folder}, and it is in ${chat.folder || "a folder that desktop didn't name"}. Look at it before you write in it.`}</Note>}
-        {!outcome.ready && <Note tone="care">Before your next message, agree to its new folder in the chat's Project tab. Until then this phone sends nothing to it.</Note>}
+        <Note tone={outcome.ready ? "quiet" : "care"}>{outcome.ready ? `Nothing was sent. Your next message works in ${chat.folder}, when you press Send.`
+          : "Nothing was sent. Look at its new folder in the chat's Project tab and agree to it there. Until then this phone sends nothing to this chat, and keeps your unsent words and files."}</Note>
       </>}
       <View style={row}>
-        {onOpen && <Button label={copy ? "Go to the copy" : "Go to the chat"} onPress={() => onOpen(chat)} />}
+        {onOpen && !(outcome.state === "copied" && outcome.wrong) && <Button label={copy ? "Go to the copy" : "Go to the chat"} onPress={() => onOpen(chat)} />}
         <Button primary label="Close" onPress={onClose} />
       </View>
     </View>

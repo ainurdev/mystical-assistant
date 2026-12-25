@@ -71,7 +71,7 @@ from bridge import config  # noqa: E402
 
 assert os.path.realpath(config.BRIDGE_DB) == os.path.join(home, "state", "bridge.db"), config.BRIDGE_DB
 
-from bridge import node_peer, node_trust, profiles, state, store  # noqa: E402
+from bridge import gitlevel, node_peer, node_trust, profiles, rules, state, store, tool_policy  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 store.init()
@@ -139,7 +139,13 @@ def turns(sid):
 # ── copying ─────────────────────────────────────────────────────────────────
 basket = make("Basket rules", "/shop", origin="dashboard")
 store.set_claude_session_id(basket, "a" * 32)
-store.set_disabled_tools(basket, ["Bash"])
+tight = make("With limits of its own", "/shop", origin="dashboard", permission_mode="bypassPermissions")
+store.set_claude_session_id(tight, "c" * 32)
+store.set_disabled_tools(tight, ["WebFetch"])
+tool_policy.set_patterns("chat", ["Bash(git push*)"], None, store.get_session(tight))
+rules.set_rule("chat", "destructive", True, None, None, store.get_session(tight))
+gitlevel.put("chat", tight, "off")
+gitlevel.put("project", "/kiln", "push")
 team = make("A teammate's", "/shop", origin="team:sample")
 hosted = make("A teammate's run here", "/shop", origin="device-run:sample")
 other = make("On another agent", "/shop", origin="dashboard")
@@ -152,7 +158,17 @@ ask("the copy", "GET", f"sessions/{copy}?tail=1")
 row = store.get_session(copy)
 assert store.transcript(basket) == before, "the original stays as it is"
 assert row["claude_session_id"] is None and row["fork_from"] == "a" * 32, "only a pointer to the original's history"
-assert row["disabled_tools"] is None and row["title"] == "Basket rules (copy)", "a tool switched off by hand is on again"
+assert row["title"] == "Basket rules (copy)"
+ask("its Git level", "GET", f"git-level?session={basket}")
+ask("a chat with limits of its own", "GET", f"sessions/{tight}?tail=1")
+ask("the Git level of that chat", "GET", f"git-level?session={tight}")
+free = ask("the chat with limits copied", "POST", f"sessions/{tight}/duplicate", {})["session"]["id"]
+ask("the copy without them", "GET", f"sessions/{free}?tail=1")
+ask("the Git level of that copy", "GET", f"git-level?session={free}")
+row, was = store.get_session(free), store.get_session(tight)
+assert row["permission_mode"] == "bypassPermissions" and row["disabled_tools"] is None and row["chat_config"] is None, "every limit of its own is gone"
+assert tool_policy.patterns("/shop", was) == ["Bash(git push*)"] and tool_policy.patterns("/shop", row) == []
+assert rules.state_of("destructive", "/shop", was)["on"] and not rules.state_of("destructive", "/shop", row)["on"]
 second = ask("a copy of a copy nobody wrote in", "POST", f"sessions/{copy}/duplicate", {})["session"]["id"]
 row = store.get_session(second)
 assert row["claude_session_id"] is None and row["fork_from"] is None and turns(second), "it shows the messages and remembers none"
@@ -177,6 +193,7 @@ rows = ask("the lists with a folder gone", "GET", "sessions")["sessions"]
 assert {r["id"]: r["missing"] for r in rows}[lost] is True and not {r["id"]: r["missing"] for r in rows}[basket]
 ask("the chat whose folder is gone", "GET", f"sessions/{lost}?tail=1")
 ask("the projects", "GET", "projects")
+ask("the Git level of another project", "GET", "git-level?project=%2Fkiln")
 ask("moved at work", "POST", f"sessions/{lost}/move", {"project": "/kiln"}, "work")
 ask("moved to no project", "POST", f"sessions/{lost}/move", {"project": "/nowhere"})
 state._run_chats[lost] = CHAT
@@ -202,7 +219,7 @@ del state._run_chats[basket]
 assert got["ok"] and got["cwd"] == base + "/shop", "the main folder, and it says ok"
 ask("a teammate's relocated", "POST", f"sessions/{team}/relocate", {"project": "/kiln"})
 assert store.get_session(team)["cwd"] == base + "/kiln", "it doesn't ask whose chat it is either"
-print("effects: a copy only points at the original's history, a copied turn stays running, a move is plain text, relocate asks nothing")
+print("effects: a copy only points at the original's history and loses its own limits, a copied turn stays running, a move is plain text, relocate asks nothing")
 
 # ── fixed ids, times and folders ────────────────────────────────────────────
 ids: dict = {PHONE: PHONE}

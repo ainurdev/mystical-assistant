@@ -8,13 +8,22 @@
  *  its first turn resumes the original's transcript as that is by then, and forks off. So:
  *   - a chat that has no Claude session of its own (a copy nobody wrote in yet) would give a copy that shows everything and
  *     remembers nothing. The desktop makes it all the same; this app doesn't;
- *   - a turn that runs is copied as running, and nothing ever ends that row but a restart. The route doesn't look;
- *   - goal, queue, waits, tool switches, Git level and compaction aren't copied, and nothing says so there.
+ *   - a turn that runs is copied as running, and nothing ever ends that row but a restart. The route doesn't look. Once
+ *     somebody has written in such a copy it has a session of its own, and a restart then goes on with that turn by itself
+ *     (recovery.py): so a copy like that is for archiving, and no way into it is offered;
+ *   - goal, queue, waits and compaction aren't copied, nor are the chat's OWN LIMITS: its switched-off tools
+ *     (`disabled_tools`), its deny patterns, rules and holds (`chat_config`) and its Git level. Nothing says so there, and
+ *     the copy keeps the permission mode, so it can do what the original may not. A review can't make up for that, and
+ *     setting them afterwards would be a second write that can fail. So a chat with such limits isn't copied from here.
+ *     Only whether there are any is kept: their words can hold a command or a key (mobile/src/data/quiet.ts).
  *
  *  MOVE TO PROJECT, `sessions/<id>/move` (store.py relocate, with a project). The dashboard offers it only for a chat whose
  *  project folder is gone. The route doesn't check that, but it does refuse a running turn and a folder that is no project.
  *  It changes the chat's project and folder, and replaces the old folder's path in every stored prompt and event, as plain
- *  text. No file moves. The agent's own transcript isn't touched, and nothing puts the old paths back.
+ *  text. No file moves. The agent's own transcript isn't touched, and nothing puts the old paths back. It starts, sends and
+ *  releases nothing. The chat's own limits stay, and the new project's take the place of the old one's.
+ *  This phone's folder guard (#70) learns the new folder only when the desktop said yes and nothing unsent was written for
+ *  the old one. In every other case it keeps the old folder, so the next message is held until a person agrees to the new.
  *
  *  RELOCATE, `sessions/<id>/relocate`: the same for another worktree. It asks nothing: it rewrites a chat in the middle of a
  *  turn, and when the worktree is gone it takes the project's own folder and says ok. No read from here can stand in front
@@ -61,9 +70,9 @@ export interface CopyMoveReview {
   notes: string[];
 }
 export type CopyMoveOutcome =
-  /** `cut`: a turn began at that very moment, and the copy shows it as running for good. */
-  | { state: "copied"; chat: PlacedOne; cut: boolean }
-  /** `read`: the answer was lost, and the chat is there. `asReviewed` false: it went somewhere else. `ready`: this phone's next message goes there without asking. */
+  /** `wrong`: not one to write in. "turn": one began at that very moment, and the copy has it as running. "limits": the original got a limit of its own by then. "unread": neither could be looked at. */
+  | { state: "copied"; chat: PlacedOne; wrong: null | "turn" | "limits" | "unread" }
+  /** `read`: the answer was lost, and the chat is there. `asReviewed` false: it went somewhere else. `ready`: this phone's folder guard knows the new folder. False: it holds every message until a person agrees to it. */
   | { state: "moved"; chat: PlacedOne; read: boolean; asReviewed: boolean; ready: boolean }
   /** Nobody knows. It was not sent again. `seen`: for a copy, a new chat of that name; for a move, the chat as it is now. */
   | { state: "unsure"; seen: PlacedOne | null };
@@ -88,9 +97,24 @@ export interface MoverOptions {
   /** #87's for the same desktop, asked for anew each time. Only its review is used. */
   manager(): Pick<ChatManager, "review">;
   deviceId(): Promise<string>;
-  local(chatId: string): Promise<LocalChat> | LocalChat;
-  /** The person agreed to this folder for this chat: #70's `pins.accept`. False when it doesn't hold. */
-  accept?(chatId: string, folder: string): Promise<boolean>;
+  local(chatId: string): Promise<HeldHere> | HeldHere;
+  /** #70's folder guard for this desktop. Left out: no chat is moved. */
+  guard?: FolderGuard;
+}
+/** What this phone holds for a chat. */
+export interface HeldHere extends LocalChat {
+  /** Unsent words, and how many files wait beside them. */
+  words: boolean; files: number;
+  /** A change of its agent, login or mode is under way, or waits for a person's yes (#74): nothing may be sent to it. */
+  blocked: boolean;
+}
+export interface FolderGuard {
+  /** The folder this phone last agreed to for this chat, or null. */
+  known(chatId: string): Promise<string | null>;
+  /** The person agreed to this folder. False when the chat isn't there. */
+  accept(chatId: string, folder: string): Promise<boolean>;
+  /** Looks where the chat is now and agrees to nothing. */
+  look(chatId: string): Promise<void>;
 }
 
 type Obj = Record<string, unknown>;
@@ -134,6 +158,35 @@ const HOLDS: Record<BlockWhy, string> = {
   unconfirmed: "It couldn't be checked for certain that nothing in this chat goes on by itself. Look again later, or move it on the desktop.",
 };
 
+type Parsed = Obj | null | undefined;
+/** JSON in a column. Null: empty. Undefined: not there, or not readable. */
+const column = (row: Obj, key: string): Parsed | unknown[] => {
+  if (!(key in row)) return undefined;
+  const v = row[key];
+  if (v === null || v === "") return null;
+  try { const x: unknown = typeof v === "string" ? JSON.parse(v) : v; return isObject(x) || Array.isArray(x) ? x : undefined; } catch { return undefined; }
+};
+/** Its keys that limit nothing: how full the context was, and folders on other machines it was allowed. */
+const NO_LIMIT = new Set(["_pack_top", "_pack_again", "_nodes_at", "_nodes_ok"]);
+/** Whether a chat's own settings hold anything that keeps it from something. What isn't known here counts as that. */
+function limits(config: Obj): boolean {
+  return Object.entries(config).some(([k, v]) => {
+    if (NO_LIMIT.has(k)) return false;
+    if (k === "held") return v !== false;          // its agents' messages wait for a person
+    if (!isObject(v)) return true;
+    // A tool or a rule by name. A tool that is on, or a rule that is off, only makes the chat freer than its copy.
+    if (k === "_policy") return Object.entries(v).some(([name, on]) => (name === "_patterns" ? !Array.isArray(on) || on.length > 0 : on !== true));
+    if (k === "_rules") return Object.values(v).some((x) => !isObject(x) || x.on !== false);
+    return true;
+  });
+}
+const GIT = ["off", "ask", "commit", "push"];
+/** `git-level`: the chat's own pick, and what holds without it. */
+interface GitLevel { own: string | null; without: string }
+
+const CHANGING = "This chat's agent, login or mode is being changed from this phone, or waits for your yes. Settle that beside its message field first.";
+const COPY_THERE = "To copy it, right-click it on the desktop and choose “Duplicate session”. Then set the same limits in the copy, before anything is written in it: “Tools & MCP…” in the same menu, the Git level beside the message field, and Settings, Agent Tools for the rest.";
+
 function refusal(status: number, body: unknown): CopyMoveProblem {
   const b = (isObject(body) ? body : {}) as ErrorBody;
   if (status === 401) return { kind: "refused", why: (["unpaired", "network", "clock"] as const).find((w) => w === b.why) ?? ("signature" satisfies RefusalWhy), message: "refused" };
@@ -148,7 +201,7 @@ function refusal(status: number, body: unknown): CopyMoveProblem {
 interface Facts { review: CopyMoveReview; mark: string; /** Every chat listed before the request. */ known: ReadonlySet<string> }
 interface Seen { name: string; level: string; row: Row; listed: Row | null; list: Row[]; turn: string; running: boolean; names: Record<string, string> }
 
-export function createChatMover({ link, desktop, projects, manager, deviceId, local, accept }: MoverOptions): ChatMover {
+export function createChatMover({ link, desktop, projects, manager, deviceId, local, guard }: MoverOptions): ChatMover {
   const { nodeId } = desktop;
   const kept = new WeakMap<CopyMoveReview, { era: number; mark: string }>(), sending = new Set<string>();
   let era = 0, closed = false;
@@ -205,6 +258,30 @@ export function createChatMover({ link, desktop, projects, manager, deviceId, lo
     return null;
   }
 
+  async function get(sub: string): Promise<Obj | null> {
+    try {
+      const got = await link.request({ nodeId, method: "GET", path: `/node/api/${sub}` });
+      return got.status === 200 && isObject(got.body) ? got.body : null;
+    } catch { return null; }
+  }
+  async function gitLevel(of: string): Promise<GitLevel | null> {
+    const b = await get(`git-level?${of}`), pick = (k: string) => (b && (b[k] === null || GIT.includes(b[k] as string)) ? b[k] as string | null : undefined);
+    const own = pick("chat"), project = pick("project"), machine = pick("machine"), usual = pick("default");
+    return own === undefined || project === undefined || machine === undefined || !usual ? null : { own, without: project ?? machine ?? usual };
+  }
+  /** The limits that are this chat's own and that a copy of it wouldn't have, in words. Null: it can't be told. */
+  async function ownLimits(chatId: string): Promise<string[] | null> {
+    const [page, git] = await Promise.all([get(`sessions/${chatId}?tail=1`), gitLevel(`session=${chatId}`)]), row = page?.session;
+    if (!git || !isObject(row) || row.id !== chatId) return null;
+    const tools = column(row, "disabled_tools"), config = column(row, "chat_config");
+    if (tools === undefined || (tools && !Array.isArray(tools)) || config === undefined || Array.isArray(config)) return null;
+    return [
+      ...(tools?.length ? ["tools that were switched off in it"] : []),
+      ...(config && limits(config) ? ["limits or rules that were set for it"] : []),
+      ...(git.own && GIT.indexOf(git.own) < GIT.indexOf(git.without) ? [`its Git level (${git.own.toUpperCase()}, and ${git.without.toUpperCase()} in the copy)`] : []),
+    ];
+  }
+
   async function places(): Promise<ManageResult<Place[]>> {
     const got = await projects.projects();
     if (closed) return ended();
@@ -230,17 +307,23 @@ export function createChatMover({ link, desktop, projects, manager, deviceId, lo
       const state = (busy.value.status as Record<string, { state: string }>)[chatId]?.state;
       if (s.running || busy.value.jobs.some((j) => j.session_id === chatId) || busy.value.awaiting.some((a) => a.session_id === chatId) || (state && !OVER.has(state))) reasons.push("The agent is working in this chat or waits for your answer. A copy made now would show that turn as running for good. Wait until it is done, or stop it first.");
       if (!mine || mine.sending || mine.unsure) reasons.push(HOLDS.phone);
+      if (mine?.blocked) reasons.push(CHANGING);
+      const own = await ownLimits(chatId);
+      if (!own) reasons.push(`It couldn't be read whether this chat has limits of its own, such as tools that are off. A copy would lose them. ${COPY_THERE}`);
+      else if (own.length) reasons.push(`A copy would lose ${own.join(", and ")}, and could then do what this chat may not. ${COPY_THERE}`);
       if (reasons.length) return held(reasons);
       title = copyTitle(row.title);
       if (s.list.some((r) => r.title === title && r.project === row.project && r.id !== chatId)) notes.push(`There is a chat called “${title}” in this project already. If an earlier copy seemed to fail, look at that one first.`);
       notes.push(
         "The original stays as it is. Nothing is sent, and no turn starts.",
+        "The copy gets every message, step and result stored in this chat, from its first one on, also what isn't shown here.",
         "Your first message in the copy continues from everything the original has said by then, also what you add there after copying. From that message on the two go separate ways.",
         "Both chats work in the same folder and can change the same files.",
-        "The copy keeps the model, profile and permission mode.",
-        "Not copied: the goal, the queue, tool switches, the Git level and when to compact. The copy starts with that desktop's usual ones, so a tool you switched off by hand here may be on there.",
+        "The copy keeps the model, profile and permission mode. The limits of the profile, the project and that desktop hold for it too. This chat has none of its own that it would lose.",
+        "Not copied: the goal, the queue, waits, when to compact, and anything that was allowed or switched on for this chat only.",
+        "If a turn starts in the original just as it is copied, this phone can't stop that. It looks afterwards and tells you.",
         "Files you sent aren't copied. The copy shows the original's, which the desktop clears after about a week.",
-        "Unsent words and files on this phone stay with the original.",
+        "Unsent words and files on this phone stay with the original. None of them go to the copy.",
       );
       if (row.work_cwd) notes.push(`The original has gone on in ${row.work_cwd}. The copy starts in the folder above.`);
       if (state && PAUSED.has(state)) notes.push("The original waits for something and goes on by itself after that. The copy doesn't.");
@@ -250,6 +333,11 @@ export function createChatMover({ link, desktop, projects, manager, deviceId, lo
         const p = holds!.problem;
         return p.kind === "blocked" ? held([...new Set(p.blocks.map((b) => HOLDS[b.why]))]) : no(p);
       }
+      if (!mine || mine.sending || mine.unsure) return held([HOLDS.phone]);
+      if (mine.blocked) return held([CHANGING]);
+      // The guard holds a message by the folder it knows. When that isn't where the chat is now, an earlier move wasn't agreed to yet.
+      const agreed = await guard?.known(chatId).catch(() => null);
+      if (!agreed || agreed !== chat.folder) return held(["This phone hasn't agreed to the folder this chat is in now, maybe after an earlier move. Look at it in the chat's Project tab first."]);
       const all = await places();
       if (!all.ok) return all as CopyMoveResult<Facts>;
       const there = all.value.find((p) => p.project === action.to);
@@ -257,14 +345,21 @@ export function createChatMover({ link, desktop, projects, manager, deviceId, lo
       to = there;
       notes.push(
         "Only this chat moves. No file or folder is moved, copied or deleted, and its helper chats stay where they are.",
-        "From its next message on it works in the new folder, which is the project's own and not a worktree. Nothing is sent now.",
+        "From its next message on it works in the new folder, which is the project's own and not a worktree. Moving sends nothing, uploads nothing and starts nothing.",
       );
+      const waits = [...(mine.words ? ["an unsent message"] : []), ...(mine.files ? [mine.files === 1 ? "1 attached file" : `${mine.files} attached files`] : [])].join(" and ");
+      notes.push(waits
+        ? `This phone holds ${waits}, written for ${chat.folder}. That stays with the chat and isn't sent. Before you can send it, you agree to ${to.folder} in the chat's Project tab.`
+        : `Nothing unsent waits here. By saying yes you also agree to ${to.folder} for your next messages. Each one is sent only when you press Send, and only if the chat is still there then.`);
+      const [was, then] = await Promise.all([gitLevel(`session=${chatId}`), gitLevel(`project=${encodeURIComponent(to.project)}`)]);
+      const before = was && (was.own ?? was.without), after = was && then && (was.own ?? then.without);
+      notes.push(`Limits set for this chat itself stay. Those of its old project end, and those of ${to.projectName} hold instead: tools that are off, rules and the Git level. ${
+        !before || !after ? "The Git levels couldn't be read." : before === after ? `The Git level stays ${after.toUpperCase()}.` : `The Git level goes from ${before.toUpperCase()} to ${after.toUpperCase()}.`}`);
       if (chat.folder) notes.push(`In all its stored messages ${chat.folder} becomes ${to.folder}. That is plain text: a longer name that begins the same, such as ${chat.folder}-old, changes too.`);
       notes.push(
         "This phone can't undo it, and the old paths can't be told apart afterwards.",
         "The agent's own record of the chat isn't rewritten, and it can't be checked from here that the agent finds it from the new folder. If it doesn't remember, tell it what it needs.",
         "Reports in the chat are looked up in the new project. A file of the same name there is another file.",
-        "Unsent words and attached files on this phone stay with the chat.",
       );
       if (row.work_cwd) notes.push(`It had gone on in ${row.work_cwd}. It doesn't return there.`);
       if (/^(vscode|terminal)$/.test(row.origin ?? "")) notes.push("This chat comes from an editor or a terminal. Until its next message here, that desktop files it by the agent's own record, so look where it is before you write.");
@@ -292,9 +387,9 @@ export function createChatMover({ link, desktop, projects, manager, deviceId, lo
     const names = { [chat.project]: chat.projectName }, sent = await post(`sessions/${chat.chatId}/duplicate`, {});
     if (closed) return ended();
     if (sent.ok && sent.value.id !== chat.chatId) {
-      const now = await row(sent.value.id);
+      const [now, own] = await Promise.all([row(sent.value.id), ownLimits(chat.chatId)]);
       if (closed) return ended();
-      return { ok: true, value: { state: "copied", chat: placed(now?.row ?? sent.value, names), cut: !!now?.running } };
+      return { ok: true, value: { state: "copied", chat: placed(now?.row ?? sent.value, names), wrong: now?.running ? "turn" : own?.length ? "limits" : !now || !own ? "unread" : null } };
     }
     if (!sent.ok && sent.problem.kind !== "uncertain") return sent;
     // A chat of that name that wasn't there before is most likely the copy. Somebody else can have made it.
@@ -312,7 +407,13 @@ export function createChatMover({ link, desktop, projects, manager, deviceId, lo
     if (closed) return ended();
     const seen = now && placed(now, names), asReviewed = !!seen && seen.project === to.project && seen.folder === to.folder;
     if (!seen || !(sent.ok || asReviewed)) return { ok: true, value: { state: "unsure", seen } };
-    const ready = asReviewed && !theirs(now) && !!accept && await accept(chat.chatId, to.folder).catch(() => false);
+    // Agreed to only for what the desktop itself said, and with nothing here that was written for the old place.
+    const mine = await (async () => local(chat.chatId))().catch(() => null);
+    if (closed) return ended();
+    const clear = sent.ok && asReviewed && !theirs(now) && !!mine && !mine.words && !mine.files && !mine.sending && !mine.unsure;
+    const ready = clear && !!guard && await guard.accept(chat.chatId, to.folder).catch(() => false);
+    // So that what it knew of the old folder isn't good any more either.
+    if (!ready) await guard?.look(chat.chatId).catch(() => {});
     if (closed) return ended();
     return { ok: true, value: { state: "moved", chat: seen, read: !sent.ok, asReviewed, ready } };
   }

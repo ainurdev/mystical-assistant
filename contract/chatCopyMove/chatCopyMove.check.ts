@@ -14,7 +14,9 @@ import { createProjectsClient, pinWorktrees } from "../../shared/projects/index.
 import { createSessions, type KeyValue } from "../../shared/sessions/index.ts";
 import { createCopyMove } from "../../mobile/src/chatCopyMove/copyMove.ts";
 import { createManagement } from "../../mobile/src/chatManagement/manage.ts";
-import { createTrays } from "../../mobile/src/controls/tray.ts";
+import { createPhoneControls } from "../../mobile/src/controls/phone.ts";
+import { queueTargetFrom } from "../../mobile/src/controls/queue.ts";
+import { ruleless } from "../../mobile/src/data/quiet.ts";
 import { addChatManagement } from "../chatManagement/mock.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { createProjectsDemo } from "../projects/mock.ts";
@@ -37,16 +39,17 @@ afterEach(async () => { await Promise.all(opened.splice(0).map((s) => s.suspend(
 /** The app's own parts in its own order, on the mock. */
 function demo() {
   const clock = manualClock(), { world, projects } = createProjectsDemo({ clock, latencyMs: 0 }), managed = addChatManagement(world), desks = demoCopyMove(world, projects);
-  const kept = new Map<string, string>(), trays = createTrays();
+  const kept = new Map<string, string>();
   const storage: KeyValue = { getItem: async (k) => kept.get(k) ?? null, setItem: async (k, v) => { kept.set(k, v); }, removeItem: async (k) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
-  const pins = pinWorktrees(world.link, storage), app = createMystical({ link: pins.link, pairing: world.pairing }), sessions = createSessions({ app, storage });
+  const pins = pinWorktrees(world.link, storage), controls = createPhoneControls({ app: createMystical({ link: ruleless(pins.link), pairing: world.pairing }), queueTarget: queueTargetFrom(pins), now: () => clock.now() });
+  const { app, trays } = controls, sessions = createSessions({ app, storage });
   const files = (n: string, c: string) => trays.of(n, c).get(), manage = createManagement({ app, link: pins.link, sessions, storage, files });
   opened.push(sessions);
-  const moves = createCopyMove({ app, link: pins.link, pins, manage, sessions, files });
+  const moves = createCopyMove({ app, link: pins.link, pins, manage, sessions, files, blocked: controls.blocked });
   // Opening a chat asks for its run settings with a POST that names the chat only, and changes nothing.
   const reads = (r: LinkRequest) => r.path.endsWith("/session/settings") && Object.keys(r.body as object).join() === "session_id";
   const posts = () => world.traffic.filter((r) => r.method === "POST" && !reads(r)).map((r) => [r.path.replace("/node/api/", ""), r.body]);
-  return { world, clock, app, pins, sessions, trays, manage, moves, posts, kept, studio: moves.at(IDS.studio), desk: world.desktop(IDS.studio), there: desks.get(IDS.studio)!, held: managed.get(IDS.studio)!, places: projects.get(IDS.studio)! };
+  return { world, clock, app, controls, pins, sessions, trays, manage, moves, posts, kept, studio: moves.at(IDS.studio), desk: world.desktop(IDS.studio), there: desks.get(IDS.studio)!, held: managed.get(IDS.studio)!, places: projects.get(IDS.studio)! };
 }
 type Demo = ReturnType<typeof demo>;
 const once = async (d: Demo, id: string, a: CopyMoveAction): Promise<CopyMoveOutcome> => val(await d.studio.confirm(val(await d.studio.review(id, a)), YES));
@@ -60,19 +63,30 @@ test("M01 the real desktop answers as the client and the mock have it", async ()
       if (r.method === "POST") { sent.push(r); return said(write); }
       if (r.path === "/node/info") return { status: 200, body: { id: "a".repeat(32), name: "Real", level: "admin" } };
       if (sub === "running") return { status: 200, body: { jobs: [], awaiting: [], status: {} } };
-      return said(sub === "sessions" ? lists : sub === "projects" ? "the projects" : sent.length ? after : chat);
+      if (sub === "git-level") return said(r.path.includes("project=") ? "the Git level of another project" : chat === "a chat with limits of its own" ? "the Git level of that chat" : "its Git level");
+      return said(sub === "sessions" ? lists : sub === "projects" ? "the projects" : sent.length && sub.endsWith(said(after).body.session.id) ? after : chat);
     } };
     const quiet = { review: async () => ({ ok: true, value: {} }) } as unknown as ChatManager;
-    const m = createChatMover({ link, desktop: createDesktopClient(link, "a".repeat(32)), projects: createProjectsClient(link, "a".repeat(32)), manager: () => quiet, deviceId: async () => "f0".repeat(16), local: () => ({ sending: false, unsure: false, draft: false }) });
+    const m = createChatMover({ link, desktop: createDesktopClient(link, "a".repeat(32)), projects: createProjectsClient(link, "a".repeat(32)), manager: () => quiet, deviceId: async () => "f0".repeat(16), local: () => ({ sending: false, unsure: false, draft: false, words: false, files: 0, blocked: false }),
+      guard: { known: async () => said(chat).body.session.cwd, accept: async () => true, look: async () => {} } });
+    if (write === "none") return { held: reasons(await m.review(id, a)), sent } as never;
     const review = val(await m.review(id, a)), out = val(await m.confirm(review, YES));
     assert.deepEqual(sent.map((r) => [r.path, r.body]), [[said(write).path, said(write).sent]]);
     return { review, out };
   };
   const copied = await play(said("the chat").body.session.id, "the chat", "the lists", "copied", COPY, "the copy");
-  assert.ok(copied.out.state === "copied" && !copied.out.cut && copied.out.chat.title === copied.review.title && copied.out.chat.folder === `${BASE}/shop`);
+  assert.ok(copied.out.state === "copied" && copied.out.wrong === null && copied.out.chat.title === copied.review.title && copied.out.chat.folder === `${BASE}/shop`);
   const lost = said("the moved chat").body.session.id as string;
   const out = await play(lost, "the chat whose folder is gone", "the lists with a folder gone", "moved", { do: "move", to: "/kiln" }, "the moved chat");
   assert.ok(out.out.state === "moved" && out.out.asReviewed && out.out.chat.folder === `${BASE}/kiln`);
+
+  // The real desktop drops a chat's own limits without a word, so the app doesn't ask it to.
+  const tight = await play(said("a chat with limits of its own").body.session.id, "a chat with limits of its own", "the lists", "none", COPY) as unknown as { held: string; sent: unknown[] };
+  assert.match(tight.held, /switched off in it, and limits or rules that were set for it, and its Git level \(OFF, and ASK in the copy\)/);
+  assert.ok(!/WebFetch|git push/.test(tight.held) && tight.sent.length === 0);
+  assert.equal(said("the chat with limits copied").status, 200, "the route does it all the same");
+  const lostThere = said("the copy without them").body.session;
+  assert.deepEqual([lostThere.disabled_tools, lostThere.chat_config, lostThere.permission_mode, said("the Git level of that copy").body.chat], [null, null, "bypassPermissions", null]);
 
   assert.deepEqual(["copied at work", "moved at work", "moved to no project", "moved during a turn", "a copy of a teammate's", "a copy of a hosted run", "a teammate's moved", "a hosted run moved", "a copy on another agent", "a copy of no chat"].map((x) => said(x).status), [403, 403, 400, 409, 409, 409, 409, 409, 409, 404]);
   assert.equal(said("moved though its folder is there").status, 200, "the route doesn't ask, so the app does");
@@ -91,12 +105,12 @@ test("M02 a copy is one request, leaves the original alone, starts nothing, and 
   const d = demo(), before = JSON.stringify([d.there.chat(CHAT), d.desk.turnsOf(CHAT)]);
   const r = val(await d.studio.review(CHAT, COPY));
   assert.deepEqual([r.desktop, r.title, r.to.folder, r.to.project], ["Studio", copyTitle(d.there.chat(CHAT).title), `${BASE}/notes`, "/notes"]);
-  assert.ok(["also what you add there after copying", "same folder", "tool you switched off by hand", "Git level"].every((w) => r.notes.join("\n").includes(w)));
+  assert.ok(["also what you add there after copying", "same folder", "from its first one on", "None of them go to the copy", "a turn starts in the original just as it is copied"].every((w) => r.notes.join("\n").includes(w)));
   assert.equal(kind(await d.studio.confirm(r, undefined as never)), "invalid");
   assert.deepEqual(d.posts(), []);
   const [a, b] = await Promise.all([d.studio.confirm(r, YES), d.studio.confirm(r, YES)]), o = val(a);
   assert.equal(kind(b), "stale", "a second tap");
-  assert.ok(o.state === "copied" && !o.cut && o.chat.chatId !== CHAT && o.chat.title === r.title);
+  assert.ok(o.state === "copied" && o.wrong === null && o.chat.chatId !== CHAT && o.chat.title === r.title);
   assert.deepEqual(d.posts(), [[`sessions/${CHAT}/duplicate`, {}]]);
   assert.equal(JSON.stringify([d.there.chat(CHAT), d.desk.turnsOf(CHAT)]), before);
   assert.ok(d.desk.turnsOf(o.chat.chatId).every((t) => t.status === "done"));
@@ -145,12 +159,26 @@ test("M04 a move is for a chat whose folder is gone, shows both places, and the 
   assert.deepEqual([r.chat.folder, r.to.folder], [`${BASE}${GONE_PROJECT}`, `${BASE}/notes`]);
   assert.ok(["No file or folder is moved", "plain text", "can't undo", "looked up in the new project"].every((w) => r.notes.join("\n").includes(w)));
   const o = val(await d.studio.confirm(r, YES));
-  assert.ok(o.state === "moved" && o.asReviewed && o.ready && !o.read && o.chat.chatId === GONE_CHAT);
+  assert.match(r.notes.join("\n"), /an unsent message and 1 attached file, written for \/home\/you\/work\/greenhouse/);
+  assert.ok(o.state === "moved" && o.asReviewed && !o.ready && !o.read && o.chat.chatId === GONE_CHAT, "what was written for the old folder isn't agreed to with the move");
   assert.deepEqual(d.posts(), [[`sessions/${GONE_CHAT}/move`, { project: "/notes" }]]);
   assert.equal(d.desk.turnsOf(GONE_CHAT)[0]!.prompt, `Look at ${BASE}/notes/shelves.txt`);
-  assert.deepEqual(await d.pins.mayRun(IDS.studio, GONE_CHAT), { ok: true, folder: null, branch: null, basis: "fresh" });
-  assert.equal(s.getSnapshot().draft.text, "Not sent yet");
-  assert.equal(d.trays.of(IDS.studio, GONE_CHAT).get().files.length, 1);
+  const kept = () => [s.getSnapshot().draft.text, d.trays.of(IDS.studio, GONE_CHAT).get().files.length], runs = () => d.posts().filter(([p]) => p === "run").length;
+  assert.deepEqual(kept(), ["Not sent yet", 1]);
+  // A deliberate Send is held by #70: nothing leaves, and both stay.
+  await s.open();
+  await s.send();
+  assert.deepEqual([runs(), ...kept()], [0, "Not sent yet", 1]);
+  assert.match(JSON.stringify(s.getSnapshot()), /works in another folder now/);
+  // What the Project tab does: it shows the folder, and a person agrees. That sends nothing either.
+  const now = await d.pins.mayRun(IDS.studio, GONE_CHAT);
+  assert.ok(!now.ok && now.why === "moved" && now.now?.folder === `${BASE}/notes`);
+  assert.ok((await d.pins.accept(IDS.studio, GONE_CHAT, now.now)).ok);
+  assert.deepEqual([runs(), ...kept()], [0, "Not sent yet", 1]);
+  assert.equal(await s.send(), true);
+  assert.deepEqual([runs(), ...kept()], [1, "", 0], "one Send, with its file");
+  assert.equal(d.desk.turnsOf(GONE_CHAT).at(-1)!.prompt, "Not sent yet");
+  await s.suspend();
   assert.match(reasons(await d.studio.review(GONE_CHAT, MOVE)), /is there/, "done is done");
   d.sessions.release(s);
 });
@@ -192,7 +220,7 @@ test("M06 what changed since the look stops it, and what changes at the very mom
   d = demo(); r = val(await d.studio.review(CHAT, COPY));
   d.there.beforeWrite = () => { d.desk.sendThere(CHAT, "One more thing"); };
   const o = val(await d.studio.confirm(r, YES));
-  assert.ok(o.state === "copied" && o.cut);
+  assert.ok(o.state === "copied" && o.wrong === "turn");
 });
 
 test("M07 a lost answer is looked up and never sent again", async () => {
@@ -209,7 +237,10 @@ test("M07 a lost answer is looked up and never sent again", async () => {
   assert.equal(d.posts().length, 1);
   d = demo(); d.world.lose("reply", write);
   o = await once(d, GONE_CHAT, MOVE);
-  assert.ok(o.state === "moved" && o.read && o.ready);
+  assert.ok(o.state === "moved" && o.read && !o.ready, "a yes whose answer was lost isn't agreed to for the next message");
+  const held = await d.pins.mayRun(IDS.studio, GONE_CHAT);
+  assert.ok(!held.ok && held.why === "moved");
+  assert.equal((await d.pins.known(IDS.studio, GONE_CHAT))?.main, null, "nor good without a fresh look, as with less access");
   d = demo(); d.world.lose("request", write);
   o = await once(d, GONE_CHAT, MOVE);
   assert.ok(o.state === "unsure" && o.seen?.project === GONE_PROJECT);
@@ -266,7 +297,10 @@ test("M10 nothing private is shown, stored or logged, and relocate is never sent
   d.there.claude.set(CHAT, secret);
   for (const c of [CHAT, GONE_CHAT]) d.desk.turnsOf(c).forEach((x) => { x.prompt = secret; });
   d.held.status.set(CHAT, { state: "waiting", label: secret, then: secret });
-  out.push(await d.studio.look(CHAT), await once(d, CHAT, COPY), await d.studio.look(GONE_CHAT), await once(d, GONE_CHAT, MOVE), [...d.kept]);
+  out.push(await d.studio.look(CHAT), await d.studio.review(CHAT, COPY));
+  assert.match(reasons(await d.studio.review(CHAT, COPY)), /couldn't be read whether this chat has limits/);
+  d.there.extra.set(CHAT, { handoff: secret, goal: secret });
+  out.push(await once(d, CHAT, COPY), await d.studio.look(GONE_CHAT), await once(d, GONE_CHAT, MOVE), [...d.kept]);
   assert.equal(JSON.stringify(out).includes(secret), false);
   assert.ok(logs.every((l) => l.mock.callCount() === 0));
   assert.ok(!d.world.traffic.some((r) => r.path.includes("relocate")));
@@ -298,4 +332,114 @@ test("M11 a teammate's chat stays read only at admin, also when it becomes one a
       assert.deepEqual([d.there.chatsNow().length, d.there.chat(id).project, d.posts().length], [before, at, 1]);
     }
   }
+});
+
+test("M12 a chat with limits of its own isn't copied, and one that gets them meanwhile is told", async () => {
+  const cases: [string, (d: Demo) => void, RegExp | null][] = [
+    ["a tool that is off", (d) => { d.there.extra.set(CHAT, { disabled_tools: '["WebFetch"]' }); }, /switched off in it/],
+    ["every tool on", (d) => { d.there.extra.set(CHAT, { disabled_tools: "[]" }); }, null],
+    ["a deny pattern", (d) => { d.there.extra.set(CHAT, { chat_config: '{"_policy":{"_patterns":["Bash(git push*)"]}}' }); }, /limits or rules/],
+    ["a tool that is off by name", (d) => { d.there.extra.set(CHAT, { chat_config: '{"_policy":{"tool:Bash:claude":false}}' }); }, /limits or rules/],
+    ["a rule", (d) => { d.there.extra.set(CHAT, { chat_config: '{"_rules":{"destructive":{"on":true}}}' }); }, /limits or rules/],
+    ["a setting nobody here knows", (d) => { d.there.extra.set(CHAT, { chat_config: '{"new":1}' }); }, /limits or rules/],
+    ["only what frees or counts", (d) => { d.there.extra.set(CHAT, { chat_config: '{"_pack_top":9000,"held":false,"_policy":{"tool:Bash:claude":true},"_rules":{"destructive":{"on":false}}}' }); }, null],
+    ["a stricter Git level", (d) => { d.there.git.set(CHAT, "off"); }, /Git level \(OFF, and ASK/],
+    ["a freer one", (d) => { d.there.git.set(CHAT, "push"); }, null],
+    ["not readable", (d) => { d.there.extra.set(CHAT, { chat_config: "{" }); }, /couldn't be read whether/],
+    ["no word of its tools", (d) => { d.there.extra.set(CHAT, { disabled_tools: undefined }); }, /couldn't be read whether/],
+  ];
+  for (const [name, make, want] of cases) {
+    const d = demo();
+    make(d);
+    const got = await d.studio.review(CHAT, COPY);
+    if (want) { assert.match(reasons(got), want, name); assert.match(reasons(got), /Duplicate session/); } else assert.equal(kind(got), "ok", name);
+    assert.deepEqual(d.posts(), [], name);
+  }
+  // The rest of the app gets answers without the tools. With that connection it can't be told, so nothing is copied.
+  let d = demo();
+  const blind = createCopyMove({ app: d.app, link: ruleless(d.pins.link), pins: d.pins, manage: d.manage, sessions: d.sessions, files: (n, c) => d.trays.of(n, c).get(), blocked: d.controls.blocked });
+  assert.match(reasons(await blind.at(IDS.studio).review(CHAT, COPY)), /couldn't be read whether/);
+  // Between the look and the yes, and after the last read.
+  let r = val(await d.studio.review(CHAT, COPY));
+  d.there.git.set(CHAT, "off");
+  assert.equal(kind(await d.studio.confirm(r, YES)), "held");
+  assert.deepEqual(d.posts(), []);
+  d = demo(); r = val(await d.studio.review(CHAT, COPY));
+  d.there.beforeWrite = () => { d.there.git.set(CHAT, "off"); };
+  const o = val(await d.studio.confirm(r, YES));
+  assert.ok(o.state === "copied" && o.wrong === "limits");
+});
+
+test("M13 a move agrees to its folder only when nothing waits here, and then a Send checks it once more", async () => {
+  const d = demo();
+  d.there.git.set(GONE_PROJECT, "off"); d.there.git.set("/notes", "push");
+  const r = val(await d.studio.review(GONE_CHAT, MOVE)), said = r.notes.join("\n");
+  assert.match(said, /you also agree to \/home\/you\/work\/notes/);
+  assert.match(said, /The Git level goes from OFF to PUSH/);
+  const o = val(await d.studio.confirm(r, YES));
+  assert.ok(o.state === "moved" && o.ready);
+  assert.deepEqual(d.posts(), [[`sessions/${GONE_CHAT}/move`, { project: "/notes" }]]);
+  assert.equal((await d.pins.known(IDS.studio, GONE_CHAT))?.folder, `${BASE}/notes`);
+  // Moved again by somebody there: the Send is held, and its words stay.
+  const s = await d.sessions.session(IDS.studio, GONE_CHAT);
+  await s.open();
+  d.there.chat(GONE_CHAT).project = "/shop"; d.places.moveChat(GONE_CHAT, `${BASE}/shop`);
+  s.setDraft("For the notes");
+  await s.send();
+  assert.equal(d.posts().length, 1, "no message left");
+  assert.equal(s.getSnapshot().draft.text, "For the notes");
+  await s.suspend();
+  d.sessions.release(s);
+});
+
+test("M14 words typed after the look make it stale, and a second move waits for a yes to the first", async () => {
+  const d = demo(), r = val(await d.studio.review(GONE_CHAT, MOVE)), s = await d.sessions.session(IDS.studio, GONE_CHAT);
+  s.setDraft("For the greenhouse");
+  assert.equal(kind(await d.studio.confirm(r, YES)), "stale");
+  assert.deepEqual(d.posts(), []);
+  assert.ok(((o) => o.state === "moved" && !o.ready)(await once(d, GONE_CHAT, MOVE)));
+  // Its new project goes too, before anybody agreed to it.
+  d.desk.spec.projects.splice(d.desk.spec.projects.indexOf("/notes"), 1);
+  const again: CopyMoveAction = { do: "move", to: "/shop" };
+  assert.match(reasons(await d.studio.review(GONE_CHAT, again)), /hasn't agreed to the folder/);
+  assert.ok((await d.pins.accept(IDS.studio, GONE_CHAT, { folder: `${BASE}/notes`, branch: null })).ok);
+  s.setDraft("");
+  const o = await once(d, GONE_CHAT, again);
+  assert.ok(o.state === "moved" && o.ready);
+  assert.equal(d.posts().length, 2);
+  assert.equal((await d.pins.known(IDS.studio, GONE_CHAT))?.folder, `${BASE}/shop`);
+  // A first move that lands late: #70 sees another folder than the one agreed to.
+  d.there.chat(GONE_CHAT).project = "/labs/weather"; d.places.moveChat(GONE_CHAT, `${BASE}/labs/weather`);
+  const late = await d.pins.mayRun(IDS.studio, GONE_CHAT);
+  assert.ok(!late.ok && late.why === "moved");
+  d.sessions.release(s);
+});
+
+test("M15 while #74 holds a chat it is neither copied nor moved, and its hold stays", async () => {
+  const d = demo();
+  for (const [id, a] of [[CHAT, COPY], [GONE_CHAT, MOVE]] as [string, CopyMoveAction][]) {
+    const r = val(await d.studio.review(id, a));
+    d.controls.moved({ nodeId: IDS.studio, chatId: id });
+    assert.match(reasons(await d.studio.confirm(r, YES)), /agent, login or mode/);
+    assert.match(reasons(await d.studio.review(id, a)), /agent, login or mode/);
+    assert.ok(d.controls.blocked(IDS.studio, id), "looking at it lets nothing go");
+  }
+  assert.deepEqual(d.posts(), []);
+});
+
+test("M16 a copy that is only guessed at gets nothing of this phone's", async () => {
+  const d = demo(), s = await d.sessions.session(IDS.studio, CHAT);
+  s.setDraft("For the original");
+  await d.trays.add(IDS.studio, CHAT, [{ name: "plan.txt", mime: "text/plain", size: 3, read: async () => "YWJj" }]);
+  d.world.lose("reply", (r) => r.path.endsWith("/duplicate"));
+  const o = await once(d, CHAT, COPY);
+  assert.ok(o.state === "unsure" && o.seen);
+  const c = await d.sessions.session(IDS.studio, o.seen.chatId);
+  assert.deepEqual([c.getSnapshot().draft.text, d.trays.of(IDS.studio, o.seen.chatId).get().files.length], ["", 0]);
+  assert.deepEqual([s.getSnapshot().draft.text, d.trays.of(IDS.studio, CHAT).get().files.length], ["For the original", 1]);
+  assert.equal(d.posts().length, 1);
+  // The page names it and has no way into it.
+  const page = readFileSync(new URL("../../mobile/src/chatCopyMove/CopyMovePage.tsx", import.meta.url), "utf8");
+  assert.ok(!page.includes("onOpen(seen)"));
+  d.sessions.release(s); d.sessions.release(c);
 });

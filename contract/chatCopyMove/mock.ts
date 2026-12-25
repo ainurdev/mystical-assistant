@@ -29,6 +29,8 @@ export class MockCopyMove {
   readonly extra = new Map<string, Record<string, unknown>>();
   /** Runs once, right before the next copy or move is done: somebody else is faster. */
   beforeWrite: (() => void) | null = null;
+  /** Git levels by chat id and by project key. Without one it is "ask". */
+  readonly git = new Map<string, string>();
   private made = 0;
 
   constructor(desktop: MockDesktop, projects: MockProjects) {
@@ -38,6 +40,7 @@ export class MockCopyMove {
     desktop.handle = (from, method, path, sent) => {
       const got = inner(from, method, path, sent), sub = path.split("?", 1)[0]!.replace("/node/api/", "");
       if (got.status === 200) return this.dress(got, sub, method);
+      if (got.status === 501 && method === "GET" && sub === "git-level") return desktop.device!.level === "admin" ? this.gitLevel(path) : no(403, "this device's access doesn't include that");
       const m = got.status === 501 && method === "POST" ? /^sessions\/([A-Za-z0-9_-]+)\/(duplicate|move|relocate)$/.exec(sub) : null;
       if (!m) return got;                            // whoever isn't let in heard that already
       const level = desktop.device!.level;
@@ -66,9 +69,15 @@ export class MockCopyMove {
     // The stored row: it has the agent's session, and doesn't say whether the folder is gone.
     if (/^sessions\/[^/]+$/.test(sub) && b.session) {
       const { missing: _m, ...rest } = this.extra.get(b.session.id) ?? {}, id = b.session.id as string;
-      return { status: 200, body: { ...b, session: { ...b.session, claude_session_id: this.claude.has(id) ? this.claude.get(id) : `claude-${id}`, ...rest } } };
+      return { status: 200, body: { ...b, session: { ...b.session, claude_session_id: this.claude.has(id) ? this.claude.get(id) : `claude-${id}`, disabled_tools: null, chat_config: null, ...rest } } };
     }
     return got;
+  }
+
+  private gitLevel(path: string): Reply {
+    const q = new Map((path.split("?")[1] ?? "").split("&").map((p) => { const [k = "", v = ""] = p.split("="); return [k, decodeURIComponent(v)] as const; })), c = this.chats.get(q.get("session") ?? "")?.chat, project = c?.project ?? q.get("project");
+    const chat = (c && this.git.get(c.id)) ?? null, own = (project && this.git.get(project)) ?? null;
+    return { status: 200, body: { level: chat ?? own ?? "ask", source: chat ? "chat" : own ? "project" : "default", levels: ["off", "ask", "commit", "push"], default: "ask", machine: null, project: own, chat, project_key: project } };
   }
 
   private answer(c: Chat): Reply {

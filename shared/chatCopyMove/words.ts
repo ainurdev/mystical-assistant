@@ -9,3 +9,10 @@ export const WORKTREE_MOVE = {
   ],
   why: "The desktop doesn't check there whether a turn is running. And if the worktree is gone by then, it puts the chat in the project's main folder without saying so. This phone can't rule out either at the last moment, so it doesn't send this.",
 } as const;
+
+/** A copy that was made and isn't one to write in, by why. */
+export const WRONG_COPY = {
+  turn: "A turn began in the original just as it was copied, and the copy has it as still running. Don't write in this copy: after a message there, a restart of that desktop could go on with that turn by itself. Archive it, and make a new one when the turn is done.",
+  limits: "The original got limits of its own just as it was copied, and the copy may not have them. Don't write in this copy before you compared the two on the desktop, or archive it.",
+  unread: "The copy was made, but it couldn't be checked whether a turn began or limits were set in the original meanwhile. Look at both on the desktop before you write in the copy.",
+} as const;
