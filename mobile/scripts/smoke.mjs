@@ -49,6 +49,8 @@ function reach(what) {
   throw new Error(`not found by scrolling: ${what}`);
 }
 const back = () => adb("shell", "input", "keyevent", "BACK");
+/** Puts the keyboard away, when it is up: otherwise Back would leave the page. */
+const hideKeyboard = () => { pause(600); if (/mInputShown=true/.test(adb("shell", "dumpsys", "input_method").toString())) back(); };
 const type = (text) => { adb("shell", "input", "text", text.replaceAll(" ", "%s")); pause(500); };
 /** Whether each window of the app is kept out of screenshots. A Modal has one of its own. */
 function covered() {
@@ -162,7 +164,7 @@ must(!screen().some((e) => /madeup/.test(e.says + e.text)), "the protected line 
 tap(/^Send$/);
 see(/^Taken, and not shown\.$/);
 must(!screen().some((e) => /madeup/.test(e.says + e.text)), "the protected line is still there");
-back(); // the keyboard
+hideKeyboard();
 tap(/^End .*, asks first$/);
 tap(/^End terminal$/);
 tap(/^OK$/);
