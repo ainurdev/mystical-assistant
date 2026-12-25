@@ -14,6 +14,7 @@ import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
+import { addButlerSetup } from "../../../contract/butlerSetup/mock.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
 import { demoCopyMove } from "../../../contract/chatCopyMove/mock.ts";
 import { demoChatManagement } from "../../../contract/chatManagement/mock.ts";
@@ -24,7 +25,7 @@ import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
-import { demoGitLevels } from "../../../contract/gitLevels/mock.ts";
+import { demoGitLevels, GIT_CHATS } from "../../../contract/gitLevels/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
@@ -69,7 +70,7 @@ const places = demoProjects(), git = demoGit();
 const rounding = places[IDS.studio]!.cwd![RUNS.asked] = git[IDS.studio]!["/shop"]!.trees[0]!.path;
 places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checkout";
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
-const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world);
+const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), woke = wake(world), butler = woke.studio, background = addBackground(world);
 for (const t of addTools(world).values()) furnish(t);
 addProviders(world);
 addDocs(world);
@@ -80,6 +81,10 @@ addDeviceRuns(world);
 for (const [id, d] of world.desktops) git[id] ??= Object.fromEntries(d.spec.projects.map((p) => [p, gitRepoOf(p)]));
 const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true })), named = new MockNamedFiles(world.desktop(IDS.studio));
 addReleaseNotes(world);
+/** After every part that has a board of its own, and before the chats of Git's: its Butler has a task, so it stays one. */
+const setup = addButlerSetup(world, { boards: { [IDS.studio]: [woke.studio], [IDS.laptop]: [woke.laptop] } }).get(IDS.studio)!;
+setup.elevateThere(GIT_CHATS.butler); setup.tasks.set(GIT_CHATS.butler, [{ id: "seeds", seq: 1, state: "running" }]);
+setup.rows.set(GIT_CHATS.kimi, { agent: "kimi" });
 /** Last: a Butler made by another part is one here too, and Git's own mock answers every read of a level by itself. */
 demoGitLevels(world, addSettings(world));
 /** The mock's own turn of "One file it named", whose row changes without a new event. */

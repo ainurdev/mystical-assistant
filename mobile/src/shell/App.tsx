@@ -20,7 +20,8 @@ import { themeOf } from "../../../shared/themes";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createReports, recordDetail, type RenderText } from "../chatReports";
-import { ButlerPanel, BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
+import { createButlerSetups, NewButlerButton } from "../butlerSetup";
+import { BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
 import { createDesktops } from "../data/desktops";
 import { keepIn } from "../data/keep";
 import { quietLink, ruleless } from "../data/quiet";
@@ -37,7 +38,8 @@ import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, ty
 import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
-import { AgentPanels, ToolsRow, useAgentPanels } from "./Agents";
+import { AgentPanels, RoleRow, ToolsRow, useAgentPanels } from "./Agents";
+import { ButlerTab, readBoard } from "./Butler";
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
 import { WithNamedFiles } from "./Named";
@@ -118,9 +120,12 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   };
   /** Words that are nowhere but in this phone's memory. */
   const wordsLost = (id: string): string | null => (desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) ? "Changes to files that you haven't saved there are lost." : null);
+  /** Making Butlers, and ordinary chats of them again. It asks and changes through the same guarded link. */
+  const setups = createButlerSetups({ app, link, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked,
+    born: (n, chat, askedAt) => { controls.born(n, chat, askedAt); return sessions.remember(n, chat); } });
   const levels = new Map<string, Level | null>();
   desktops.subscribe(() => {
-    for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
+    for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); setups.saw(id, now); }
       // Off its list, or lowered: words about its files go. Another machine at its address only hides them (work.ts).
       const { problem } = desktops.contact(id);
       if (now === "run" || (problem && endsAccess(problem) && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
@@ -134,7 +139,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const agentTools = createAgentTools({ link, desktop: (id) => app.desktop(id), storage });
   /** Each desktop's accounts, in memory only. They are read once a person agreed, and what they have left isn't here. */
   const providers = createProvidersBook(link);
-  watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); agentTools.deny(id, problem); providers.deny(id, problem); });
+  watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); agentTools.deny(id, problem); providers.deny(id, problem); setups.deny(id, problem); });
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -143,6 +148,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   /** With the link that has a chat's switched-off tools in it: only whether there are any is kept, and a chat that has some isn't copied. */
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   const fresh = (id: string | null) => {
+    setups.clear(id);
     placed.forget(id);
     copyMove.clear(id);
     reports.forget(id);
@@ -281,7 +287,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
               {git && paired(git.nodeId) && <GitLevelPage key={git.nodeId} levels={gitLevels} {...git} desktop={nameAt(git.nodeId)} onClose={() => setGit(null)}
                 onDesktopLevel={(id) => { setGit(null); setGitThere(id); nav.openSheet({ k: "settings" }); }} />}
               {notes.machine && <ReleaseNotesPage link={link} machine={notes.machine} level={desktops.level(notes.machine.id)} open={notes.on} onClose={notes.close} />}
-              <AgentPanels panels={panels} tools={agentTools} providers={providers} machines={data.machines} nameAt={nameAt} onProfiles={(id) => setProfiles({ nodeId: id, on: true })} />
+              <AgentPanels panels={panels} tools={agentTools} providers={providers} setups={setups} machines={data.machines} nameAt={nameAt} onProfiles={(id) => setProfiles({ nodeId: id, on: true })}
+                onMade={(m) => { nav.closeSheets(); nav.openChat({ machine: m.nodeId, id: m.chatId, project: m.project, title: m.title }); }} onLists={() => void desktops.refresh()}
+                onRole={(c) => { sessions.retry(c.nodeId); void desktops.refresh(); if (paired(c.nodeId) && lets(c.nodeId)) void readBoard(butlers, c); }} />
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
@@ -302,7 +310,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 </WithBackground>
               ),
               detail: (tab, at) => (tab === BUTLER_TAB.key
-                ? <ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
+                ? <ButlerTab onRole={(c, to) => panels.open({ k: "role", ...c, to })} nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
                 : tab === DOCS_TAB
                 ? <DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} />
                 : tab === "files"
@@ -317,11 +325,19 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
                 : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} />
                       <Go icon="git-branch" label="May agents commit and push?" sub="Git access of this chat, its project and this desktop" onPress={() => setGit({ nodeId: at.ref.machine, target: { scope: "chat", chatId: at.ref.id } })} />
-                      {desktops.level(at.ref.machine) === "admin" && <ToolsRow at={at} controls={controls} onOpen={panels.open} />}</Group>}
+                      {desktops.level(at.ref.machine) === "admin" && <ToolsRow at={at} controls={controls} onOpen={panels.open} />}
+                      {desktops.level(at.ref.machine) === "admin" && <RoleRow at={at} controls={controls} onOpen={panels.open} />}</Group>}
                     of={<SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
-                return m && p && level ? <WorktreeChoice client={desktops.projects(m.id)} level={level} desktop={m.name} project={p} places={places} /> : null;
+                if (!m || !p || !level) return null;
+                const picked = places.get(m.id, p.id);
+                return (
+                  <View style={{ alignItems: "flex-start", gap: 6 }}>
+                    <WorktreeChoice client={desktops.projects(m.id)} level={level} desktop={m.name} project={p} places={places} />
+                    <NewButlerButton onPress={() => panels.open({ k: "newButler", nodeId: m.id, project: p.id, worktree: picked && !picked.main ? nameOf(picked) : null })} />
+                  </View>
+                );
               },
               machine: (m) => {
                 const link = <DesktopConnection pairing={pairing} nodeId={m.id} name={m.name} shield={shield} onPair={pair} loses={wordsLost(m.id)} />, level = desktops.level(m.id);

@@ -1,16 +1,20 @@
-/* What the app adds for agents, on pages of their own: Agent Tools, Plugins, and the accounts of a desktop. One page at a
+/* What the app adds for agents, on pages of their own: Agent Tools, Plugins and the accounts of a desktop, and making a Butler. One page at a
    time for one desktop, over everything. It is gone for good once that desktop is unpaired. */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatRef } from "../../../shared/tools/index.ts";
+import { isButlerRow } from "../../../shared/butler/index.ts";
+import type { MadeChat, Role } from "../../../shared/butlerSetup/index.ts";
 import type { ProvidersBook } from "../../../shared/providers/index.ts";
+import { ButlerRole, ButlerRoleRow, NewButler, type ButlerSetups } from "../butlerSetup";
 import { Go } from "../chatManagement";
 import { useStore, type PhoneControls } from "../controls";
 import { ProvidersPage } from "../providers";
+import { useChatSession } from "../sessions";
 import type { ChatContext, Machine } from "../sidebar";
 import { AgentToolsPage, PluginsPage, type AgentTools } from "../tools";
 import { chatRefOf } from "./agentTools.ts";
 
-export type AgentPanel = { nodeId: string } & ({ k: "tools"; chat?: ChatRef } | { k: "plugins" } | { k: "providers" });
+export type AgentPanel = { nodeId: string } & ({ k: "tools"; chat?: ChatRef } | { k: "plugins" } | { k: "providers" } | { k: "newButler"; project: string; worktree: string | null } | { k: "role"; chatId: string; to: Role });
 export interface Panels { now: AgentPanel | null; on: boolean; open: (p: AgentPanel) => void; close: () => void; /** Closes this one first: an iPhone shows one page at a time. */ then: (go: () => void) => void }
 const GONE_MS = 400;
 
@@ -28,7 +32,7 @@ export function useAgentPanels(machines: readonly Machine[]): Panels {
   };
 }
 
-export function AgentPanels({ panels, tools, providers, machines, nameAt, onProfiles }: { panels: Panels; tools: AgentTools; providers: ProvidersBook; machines: readonly Machine[]; nameAt: (nodeId: string) => string; onProfiles: (nodeId: string) => void }) {
+export function AgentPanels({ panels, tools, setups, providers, machines, nameAt, onProfiles, onMade, onLists, onRole }: { panels: Panels; tools: AgentTools; setups: ButlerSetups; /** Go to the Butler that was made. */ onMade: (made: MadeChat) => void; /** That desktop's lists changed, or may have. */ onLists: (nodeId: string) => void; /** The same of one chat. */ onRole: (chat: { nodeId: string; chatId: string }) => void; providers: ProvidersBook; machines: readonly Machine[]; nameAt: (nodeId: string) => string; onProfiles: (nodeId: string) => void }) {
   const { now, on, open, close, then } = panels, nodeId = now?.nodeId ?? "";
   const cut = useSyncExternalStore(tools.subscribe, () => tools.cut(nodeId));
   if (!now) return null;
@@ -40,6 +44,8 @@ export function AgentPanels({ panels, tools, providers, machines, nameAt, onProf
     const machine = on ? machines.find((m) => m.id === nodeId) : undefined;
     return machine ? <ProvidersPage key={nodeId} machine={machine} book={providers} links={{ profiles: (id) => then(() => onProfiles(id)) }} onClose={close} /> : null;
   }
+  if (now.k === "newButler") return <NewButler key={nodeId} open={on} setups={setups} nodeId={nodeId} desktop={desktop} project={now.project} worktree={now.worktree} onClose={close} onOpen={(m) => then(() => onMade(m))} onChanged={onLists} />;
+  if (now.k === "role") return <ButlerRole key={nodeId} open={on} setups={setups} nodeId={nodeId} chatId={now.chatId} desktop={desktop} to={now.to} onClose={close} onChanged={onRole} />;
   return <PluginsPage desktop={desktop} open={on} onClose={close} />;
 }
 
@@ -47,4 +53,10 @@ export function AgentPanels({ panels, tools, providers, machines, nameAt, onProf
 export function ToolsRow({ at, controls, onOpen }: { at: ChatContext; controls: PhoneControls; onOpen: (p: AgentPanel) => void }) {
   const { machine: nodeId, id } = at.ref, row = useStore(controls.rowOf(nodeId, id)), chat = row && chatRefOf(row);
   return chat && <Go icon="puzzle" label="Agent Tools" sub="The rules that count in this chat, and what agents share" onPress={() => onOpen({ k: "tools", nodeId, chat })} />;
+}
+
+/** The same place: a Butler of this chat, or an ordinary chat again. Not for a chat this phone only reads; every other reason why not is on the page itself. */
+export function RoleRow({ at, controls, onOpen }: { at: ChatContext; controls: PhoneControls; onOpen: (p: AgentPanel) => void }) {
+  const { machine: nodeId, id } = at.ref, row = useStore(controls.rowOf(nodeId, id)), is = row && isButlerRow(row), chat = useChatSession(nodeId, id);
+  return typeof is !== "boolean" || !chat.session || chat.now.access !== "drive" ? null : <ButlerRoleRow isButler={is} onPress={(to) => onOpen({ k: "role", nodeId, chatId: id, to })} />;
 }

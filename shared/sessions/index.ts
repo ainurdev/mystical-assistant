@@ -97,6 +97,8 @@ export interface Sessions {
   /** Closes it once no screen shows it. Its draft stays. */
   release(session: ChatSession): void;
   chats(nodeId: string): Promise<Result<ChatList>>;
+  /** Keeps an empty chat this phone just made without a message, so that "run", which lists nothing, still shows it. */
+  remember(nodeId: string, chat: Chat): Promise<void>;
   /** What a chat that is open here shows now. Null: it isn't open. Opens and reads nothing. */
   seen(nodeId: string, chatId: string): readonly Row[] | null;
   /** `f` runs whenever `seen` may say something else: an open chat changed or closed. */
@@ -180,8 +182,11 @@ export function createSessions(o: SessionsOptions): Sessions {
   };
   const drop = (key: string) => { const x = open.get(key); open.delete(key); if (x) tell(); void x?.session.close(); };
 
+  const own = (shelf: Shelf, chat: Chat) => shelf.putOwn({ id: chat.id, project: chat.project, title: chat.title, turn: null, prompt: "", updated: clock.now() / 1000, mode: chat.permission_mode ?? null });
+
   return {
     session: make,
+    async remember(nodeId, chat) { own(await shelfOf(nodeId), chat); },
     release(session) {
       const key = at(session.nodeId, session.chatId), had = open.get(key);
       if (had?.session === session && --had.users <= 0) drop(key);
@@ -214,7 +219,7 @@ export function createSessions(o: SessionsOptions): Sessions {
           ? `No answer came back. ${name} may have made an empty chat, but your message wasn't sent.` : `Not started. ${sayProblem(made.problem, name)}` };
       }
       const chat = made.value;
-      shelf.putOwn({ id: chat.id, project: chat.project, title: chat.title, turn: null, prompt: "", updated: clock.now() / 1000, mode: chat.permission_mode ?? null });
+      own(shelf, chat);
       for (const [key, x] of [...open]) if (!x.users) drop(key); // started, and never looked at
       const session = await make(nodeId, chat.id);
       session.setDraft(text);
