@@ -66,6 +66,8 @@ export interface Slots {
   settings: () => ReactNode;
   pairing: () => ReactNode;
   notifications?: () => ReactNode;
+  /** The actions and models, found by their words. */
+  actions?: () => ReactNode;
   /** A desktop's connection: its route, access and address. */
   machine?: (m: Machine) => ReactNode;
   /** How a new chat runs (model, permissions, attachments), beside its Start button. */
@@ -94,6 +96,8 @@ export interface SidebarShellProps {
   onRetry?: (machine: string) => void;
   onSearch?: (query: string, scope: Scope) => void;
   transcripts?: TranscriptResult;
+  /** Another number ends the sidebar's search. */
+  cleared?: number;
   onRefresh?: () => void;
   refreshing?: boolean;
 }
@@ -112,7 +116,7 @@ function useHeld<T>(v: T | null): [T | null, () => void] {
 type Depth = "chat" | "detail" | "sheet";
 type Spot = RefObject<HostInstance | null>;
 
-function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details = DETAIL_TABS, data: given, onStart, onRetry, onSearch, transcripts, onRefresh, refreshing }: SidebarShellProps) {
+function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details = DETAIL_TABS, data: given, onStart, onRetry, onSearch, transcripts, cleared, onRefresh, refreshing }: SidebarShellProps) {
   const look = useLook(), { c } = look, plain = useMemo(() => lookOf(look), [look]);
   /** A sheet whose body failed has no foot either: nothing may be started without its picks in view. */
   const [bodyDown, setBodyDown] = useState(false);
@@ -196,13 +200,14 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
       case "settings": return { title: "This phone", tall: true, own: true, body: () => slots.settings() };
       case "pairing": return { title: "Pair a desktop", tall: true, own: true, body: () => slots.pairing() };
       case "notifications": return { title: "Notifications", tall: true, own: true, body: () => slots.notifications?.() };
+      case "actions": return { title: "Actions", tall: true, own: true, body: () => slots.actions?.() };
       case "machine": return { title: machineOf?.name ?? "Desktop", tall: true, own: true, body: () => (machineOf ? slots.machine?.(machineOf) : null) };
       default: return null;
     }
   })();
 
   const covered = !!state.chat || !!sheet;
-  const has = { notifications: !!slots.notifications, machine: !!slots.machine };
+  const has = { notifications: !!slots.notifications, actions: !!slots.actions, machine: !!slots.machine };
   return (
     <PressedCtx.Provider value={pressed}>
       <StatusBar barStyle={theme.light ? "dark-content" : "light-content"} />
@@ -212,14 +217,14 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
             ways={[{ label: "New chat", onPress: () => nav.openSheet({ k: "new" }) }, { label: "This phone", onPress: () => nav.openSheet({ k: "settings" }) }]}
             draw={() => (
               <Sidebar data={data} prefs={prefs} onPrefs={onPrefs} open={chat} onOpen={nav.openChat} onSheet={nav.openSheet} onSearch={onSearch}
-                transcripts={transcripts} onRefresh={onRefresh} refreshing={refreshing} has={has} titleRef={titles.home} />
+                transcripts={transcripts} cleared={cleared} onRefresh={onRefresh} refreshing={refreshing} has={has} titleRef={titles.home} />
             )} />
         </View>
         {at && where && (
           <Layer open={!!state.chat} hidden={!!state.detail || !!sheet} onBack={nav.back} onForward={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}
             onShown={() => { if (!sheet && !state.detail) focusOn(titles.chat); }} onGone={() => { dropChat(); giveBack("chat"); }}>
             <ChatFrame {...where} title={at.chat?.title ?? at.ref.title ?? "Chat"} titleRef={titles.chat} waiting={waiting}
-              onBack={nav.back} onDetails={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}>
+              onBack={nav.back} onActions={slots.actions && (() => nav.openSheet({ k: "actions" }))} onDetails={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}>
               <View key={chatKey(at.ref)} style={{ flex: 1 }}>
                 <ScreenRecovery kind="chat" onDown={setChatDown} at={[at.ref.machine, at.ref.id]} look={plain} desktop={at.machine?.name} hidden={!!state.detail || !!sheet}
                   back={{ label: "Back to the sidebar", onPress: nav.back }} draw={() => slots.chat(at)} />

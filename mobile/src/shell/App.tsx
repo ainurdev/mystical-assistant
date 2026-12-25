@@ -4,6 +4,7 @@ import { addNetworkStateListener } from "expo-network";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Linking, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { createModelHandoff } from "../../../shared/actionPalette/index.ts";
 import { createBackgroundClient, type BackgroundClient } from "../../../shared/backgroundControls/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
 import { createLinkInbox } from "../../../shared/chatLinks/index.ts";
@@ -18,6 +19,7 @@ import { createNextSteps, type NextSteps } from "../../../shared/nextSteps/index
 import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees, type Checkout } from "../../../shared/projects/index.ts";
+import { ActionPalette } from "../actionPalette";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { ChatLinkPage, linkHolds, useAppDrawn, useHold, useStarting } from "../chatLinks";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
@@ -173,11 +175,12 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     refs.forget(id);
     void manage.clear(id);
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); shutOut.delete(x); marks.forget(x); systems.delete(x); suggestions.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    handoff.forget(id);
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
   let last: NavState = HOME, picks = 0;
-  const start: KeptStart = {};
+  const start: KeptStart = {}, handoff = createModelHandoff();
   /** What it wore last, and whether that is the standard look because the picked one failed. */
   let dressed: Theme | null = null, standard = false;
   places.subscribe(() => { picks++; });
@@ -220,13 +223,14 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const there = (p: { nodeId: string } | null) => !!p && data.machines.some((m) => m.id === p.nodeId);
     // Also for a page that failed: its stand-in is no Modal and can't hold links back itself. Every page in `over` belongs in here.
+    // The palette asks the same at a press: nothing it opens may come up under one of them.
     useHold(archived || there(managing) || there(copying) || [agent, profiles, next].some((p) => p?.on && there(p)));
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
     /** Null too while another machine answers there, or this phone was turned away: `level` alone keeps the last word. */
     const levelNow = (id: string) => (lets(id) ? desktops.level(id) : null);
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
     const extras = useMemo<ChatExtras>(() => {
-      const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
+      const own = chatExtras(controls, { handoff, onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
       return { ...own, events: EVENTS, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
         hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
     }, []);
@@ -234,7 +238,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     const [asked, setAsked] = useState<{ chat: string; file: FileTarget; from: "git" | "answer" } | null>(null);
     const askedFor = nav.state.chat && nav.state.detail === "files" ? `${nav.state.chat.machine}/${nav.state.chat.id}` : null;
     useEffect(() => { if (asked && asked.chat !== askedFor) setAsked(null); }, [asked, askedFor]);
-    const [pulled, setPulled] = useState(false);
+    const [pulled, setPulled] = useState(false), [cleared, setCleared] = useState(0);
 
     useEffect(() => {
       let timer: ReturnType<typeof setInterval> | undefined, net = "";
@@ -287,7 +291,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
         <AppearanceProvider value={marks}><TileCtx.Provider value={ProjectMark}>
         <SessionsProvider sessions={sessions}><ButlersProvider butlers={butlers}>
           <ButlerShell controls={controls} nav={nav} theme={theme} fonts={fonts} data={{ ...data, chats: withStars(data.chats, manage.stars) }} prefs={prefs} onPrefs={setPrefs} details={TABS}
-            onSearch={found.onSearch} transcripts={found.transcripts} kept={start}
+            onSearch={found.onSearch} transcripts={found.transcripts} cleared={cleared} kept={start}
             placeOf={(m, p) => { const c = places.get(m, p); return c && { name: nameOf(c), main: c.main }; }}
             over={<>
               {agent && paired(agent.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[agent.nodeId, "agent", agent.chatId]} open={agent.on} look={lookOf({ theme })} desktop={nameAt(agent.nodeId)}
@@ -369,6 +373,10 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                   ? <DesktopPanel client={desktops.projects(m.id)} level={level} desktop={m.name} onChoose={(p) => newIn(m.id, p.key)} onChanged={() => void desktops.refresh()}><InScroller>{link}</InScroller></DesktopPanel>
                   : link;
               },
+              actions: () => <ActionPalette nav={nav} data={data} latest={desktops.data} controls={controls} handoff={handoff} tab={TABS[0]?.key ?? null}
+                onRecent={() => { setPrefs({ ...prefs, tab: "recent" }); setCleared((n) => n + 1); }}
+                placed={(m, id) => desktops.own({ machine: m, id }) || chatAt(m, id, placed.rows).k === "ordinary"}
+                covered={() => !!links.get() || archived || there(managing) || there(copying) || [agent, profiles, next].some((p) => !!p?.on && there(p))} />,
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
               settings: () => <Settings look={look} onLook={(l) => { standard = false; setLook(l); }} tools={tools?.()}
                 archived={data.machines.some((m) => m.state === "online") && <Group><Go first icon="history" label="Archived chats" onPress={() => setArchived(true)} /></Group>}

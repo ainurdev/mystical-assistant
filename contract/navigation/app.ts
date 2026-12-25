@@ -26,11 +26,13 @@ interface ReactLike {
 }
 export interface Asked { title: string; text: string; buttons: { text: string; onPress?: () => void }[]; options?: { onDismiss?: () => void } }
 
-/** Studio and Laptop, both at full access, with a chat of the same id on each, as after a copied state folder. */
+/** Studio and Laptop, both at full access, with a chat of the same id on each, as after a copied state folder. Studio has a second login of the same agent, "p_second". */
 export function twinWorld(): MockWorld {
   const specs = demoDesktops(), chat = specs.find((d) => d.id === IDS.studio)!.chats.find((c) => c.chat.id === IDS.shortChat)!.chat;
   Object.assign(chat, { profile_id: "p_careful", permission_mode: null });
   specs.find((d) => d.id === IDS.laptop)!.chats[0]!.chat.id = IDS.shortChat;
+  const studio = specs.find((d) => d.id === IDS.studio)!, careful = studio.profiles!.find((p) => p.id === "p_careful")!;
+  studio.profiles = [...studio.profiles!, { ...careful, id: "p_second", name: "Second login", account: "2" }];
   const world = createMockWorld(specs, { latencyMs: 0 });
   for (const name of ["studio", "laptop"] as const) world.pairNow(IDS[name], DEMO_PAIRING[name].grant);
   world.desktop(IDS.laptop).setLevel("admin");

@@ -61,11 +61,11 @@ function Frame({ title, titleRef, machine, project, branch, onRetry, start, end,
 }
 
 /** A chat over the sidebar. `waiting`: chats elsewhere that need you, counted on the way back. */
-export function ChatFrame({ waiting = 0, onBack, onDetails, ...rest }: FrameProps & { waiting?: number; onDetails?: () => void }) {
+export function ChatFrame({ waiting = 0, onBack, onDetails, onActions, ...rest }: FrameProps & { waiting?: number; onDetails?: () => void; onActions?: () => void }) {
   return (
     <Frame {...rest}
       start={<IconButton icon="panel-left" label={`Back to the sidebar${waiting ? `, ${waiting} waiting on you` : ""}`} badge={waiting} onPress={onBack} />}
-      end={onDetails && <IconButton icon="panel-right" label="About this chat" onPress={onDetails} />} />
+      end={<>{onActions && <IconButton icon="command" label="Actions and models" onPress={onActions} />}{onDetails && <IconButton icon="panel-right" label="About this chat" onPress={onDetails} />}</>} />
   );
 }
 
