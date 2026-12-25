@@ -4,6 +4,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { FlatList, View, type FlatListInstance } from "react-native";
 import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
+import { emptyWords } from "../../../shared/sessions/index.ts";
 import { foldKey, shownRows } from "../../../shared/butlerActivity/index.ts";
 import { endingContext } from "../../../shared/turnOutcomes/index.ts";
 import type { Activity } from "../butlerActivity";
@@ -47,7 +48,7 @@ export function Transcript({ session, now, desktop, events, activity, limitRow =
   const extra = useMemo(() => ({ open, context, by }), [open, context, by]);
   const flip = useCallback((key: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(key)) n.add(key); return n; }), []);
   const live = liveLine(now, desktop), missed = useAim(list, data);
-  const top = now.older !== "none" ? null
+  const top = now.older !== "none" || access === "none" ? null
     : now.history === "last_turn" ? `This phone's access on ${desktop} doesn't include the history of a chat. Only what it saw itself is here.`
       : now.madeHere ? `Started on this phone. ${desktop} doesn't notify you about it, and doesn't carry it on after a restart.` : null;
   return (
@@ -73,7 +74,7 @@ export function Transcript({ session, now, desktop, events, activity, limitRow =
       {!data.length && (
         <View pointerEvents="none" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", padding: 28 }}>
           <Txt color={c.txd} lead={1.45} style={{ textAlign: "center" }}>
-            {now.link === "opening" ? `Reading this chat from ${desktop}…` : now.link === "online" ? now.older === "none" ? "Nothing said here yet." : "The newest turns had nothing for you. There are earlier messages." : `This phone has no copy of this chat, and ${desktop} isn't connected.`}
+            {emptyWords(now, desktop)}
           </Txt>
         </View>
       )}
