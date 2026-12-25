@@ -70,7 +70,7 @@ Fetch is not read-only. At 89bc66d1 `POST git/fetch` runs `git fetch --quiet` in
 - **Run**, with real git on a throwaway repository (`effects.json`, "fetch"): the commit the folder is on, its changed and staged files and its local branches were as before, and it then counted one commit to bring in.
 - **Not run**: a repository whose own git settings give fetch more to do, such as pruning or writing to local branches. The route adds no flags, so those settings count.
 
-It merges nothing and publishes nothing. It isn't held to a review because it takes nothing the phone reviewed. A lost answer is not noted, and nobody sends it again but a person.
+It merges nothing and publishes nothing. It isn't held to a review because it takes nothing the phone reviewed. It is noted like a write before it leaves. After a lost answer that folder takes no other step, after a restart too, until a person presses "Look what became of it". That look only reads. It never says "done": the time of the last fetch is one for all worktrees, git moves it for a fetch that then fails, and the dashboard fetches by itself. So it says whether the desktop has been to the remote since, or shows no sign of it.
 
 ### Why
 

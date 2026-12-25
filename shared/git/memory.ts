@@ -16,7 +16,9 @@ export const OPEN_KEY = "mystical.git.open";
 
 /** A write that left. Enough to look for its trace, and no code. */
 export interface OpenWrite {
-  id: string; place: Place; do: Exclude<Doing["do"], "draft">;
+  id: string; place: Place;
+  /** "fetch" has no review: it changes no file and no branch, but all worktrees see what it brings. */
+  do: Exclude<Doing["do"], "draft"> | "fetch";
   /** When it left, ms. */
   at: number;
   paths: string[];
@@ -24,6 +26,8 @@ export interface OpenWrite {
   subject?: string;
   /** undo: the commit before it. */
   parent?: string;
+  /** fetch: when the desktop had last asked the remote, as this phone saw it. */
+  fetched?: number | null;
 }
 export interface Draft { message: string; title: string; body: string }
 

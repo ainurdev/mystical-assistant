@@ -60,7 +60,7 @@ export interface MockCheckout {
   /** Git can't read it: it looks clean, and names no branch. */
   broken: boolean;
 }
-export interface MockRepo { main: MockCheckout; trees: MockCheckout[]; base: string; origin: boolean; issues: IssuesWire["issues"]; /** `gh` is signed in there. */ gh: boolean }
+export interface MockRepo { main: MockCheckout; trees: MockCheckout[]; base: string; origin: boolean; issues: IssuesWire["issues"]; /** `gh` is signed in there. */ gh: boolean; /** When it last asked the remote, seconds: one time for all worktrees. */ fetched: number | null }
 
 const sha = (n: number) => (n * 0x9e3779b1 >>> 0).toString(16).padStart(8, "0").repeat(5);
 const patch = (path: string, body: string[], head: string[] = []) => [`diff --git a/${path} b/${path}`, ...head, `--- a/${path}`, `+++ b/${path}`, ...body, ""].join("\n");
@@ -71,7 +71,7 @@ export const checkoutOf = (path: string, branch: string, more: Partial<MockCheck
   ({ path, branch, files: [], commits: [commitOf(900, "Start")], upstream: branch ? `origin/${branch}` : "", ahead: 0, incoming: [], waiting: [], clash: [], baseBehind: 0, baseClash: [], refs: [], pr: null, broken: false, ...more });
 export const treeOf = (project: string, branch: string, more: Partial<MockCheckout> = {}): MockCheckout =>
   checkoutOf(`${BASE}/.worktrees/${project.split("/").pop()}/${branch.replace(/[^A-Za-z0-9._-]+/g, "-")}`, branch, more);
-export const repoOf = (project: string, trees: MockCheckout[] = [], more: Partial<MockRepo> = {}): MockRepo => ({ main: checkoutOf(`${BASE}${project}`, "main"), trees, base: "main", origin: true, issues: [], gh: true, ...more });
+export const repoOf = (project: string, trees: MockCheckout[] = [], more: Partial<MockRepo> = {}): MockRepo => ({ main: checkoutOf(`${BASE}${project}`, "main"), trees, base: "main", origin: true, issues: [], gh: true, fetched: T0 - 600, ...more });
 export const prOf = (head: string, more: Partial<PrWire> = {}): PrWire => ({ number: 12, title: "Round totals once", url: "https://github.com/example/shop/pull/12", state: "OPEN", base: "main", head, sha: sha(1), draft: false, additions: 12, deletions: 4,
   conflicts: false, checks: [], passed: 0, failed: 0, running: 0, total: 0, decision: "", requested: [], reviews: [], review: null, status: "ready", ...more });
 
@@ -179,7 +179,7 @@ export class MockGit {
       case "git/worktrees": return ok({ worktrees: this.trees(q.get("project")!).map((x) => x.wire), merged: [] });
       case "git": {
         const files = t.broken ? [] : t.files.map(({ diff: _, ...f }) => f);
-        return ok({ is_repo: true, branch: t.broken ? "" : t.branch || "(detached)", upstream: t.upstream, ahead: t.upstream ? t.ahead : 0, behind: t.incoming.length, dirty: files.length, files, fetched_at: T0 - 600,
+        return ok({ is_repo: true, branch: t.broken ? "" : t.branch || "(detached)", upstream: t.upstream, ahead: t.upstream ? t.ahead : 0, behind: t.incoming.length, dirty: files.length, files, fetched_at: repo.fetched,
           ...(t.branch && !t.upstream ? { unpublished: repo.origin ? t.ahead : null } : {}) });
       }
       case "git/ledger": {
@@ -301,7 +301,7 @@ export class MockGit {
         if (t.incoming.length || t.waiting.length) return failed(` ! [rejected]        ${t.branch} -> ${t.branch} (fetch first)\nerror: failed to push some refs`);
         t.ahead = 0; t.upstream = t.upstream || `origin/${t.branch}`;
         return done("To github.com:example/shop.git");
-      case "git/fetch": t.incoming = [...t.waiting.splice(0), ...t.incoming]; return done();
+      case "git/fetch": repo.fetched = T0 + ++this.made; t.incoming = [...t.waiting.splice(0), ...t.incoming]; return done();
       case "git/pull":
         t.incoming = [...t.waiting.splice(0), ...t.incoming];
         if (t.ahead) return failed("fatal: Not possible to fast-forward, aborting.");

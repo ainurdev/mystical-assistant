@@ -109,10 +109,12 @@ const busyFolder = (s: GitState): string[] => (s.files.length ? [`${plural(s.fil
 
 const DONE: Record<Doing["do"], string> = { stage: "Staged.", unstage: "Unstaged.", discard: "Thrown away.", commit: "Committed. Not pushed yet.", draft: "The message is in the box. Read it before you commit.", push: "Pushed.", pull: "Up to date with the remote.", merge: "Merged. Not pushed yet.", update: "Brought in. Not pushed yet.", undo: "Taken back. Its changes are staged.", pr: "The pull request is open." };
 export const sayDone = (d: Doing): string => DONE[d.do];
-const WHAT: Record<Doing["do"], string> = { stage: "Staging", unstage: "Unstaging", discard: "Throwing edits away", commit: "The commit", draft: "The message", push: "The push", pull: "The pull", merge: "The merge", update: "The merge", undo: "Taking the commit back", pr: "The pull request" };
+const WHAT: Record<Doing["do"] | "fetch", string> = { fetch: "Asking the remote", stage: "Staging", unstage: "Unstaging", discard: "Throwing edits away", commit: "The commit", draft: "The message", push: "The push", pull: "The pull", merge: "The merge", update: "The merge", undo: "Taking the commit back", pr: "The pull request" };
 export const sayOpen = (w: OpenWrite, desktop: string): string => `${WHAT[w.do]} got no answer from ${desktop}. It may have been done. Look before you do anything else here.`;
 export const saySettled = (s: Settled, desktop: string): string =>
-  s.outcome === "done" ? `It was done. ${DONE[s.write.do]}`
+  s.write.do === "fetch" ? (s.outcome === "unknown" ? `${desktop} has been to the remote since. Whether that was this request, and whether it got all, isn't certain. What it knows now is shown here.`
+    : `${desktop} shows no sign of it so far. It may still be running there. Nothing is asked again unless you do.`)
+  : s.outcome === "done" ? `It was done. ${DONE[s.write.do]}`
     : s.outcome === "not_seen" ? `${desktop} shows no sign of it so far. It may still be running there, so give it a moment and look again before you repeat it.`
       : "Something changed there, but it isn't certain that this was it. Look at the history before you go on.";
 

@@ -153,7 +153,8 @@ function Panel({ client, level, machine, project, chatId, place, onPlace, onFind
     setSaid({ tone: r.value.outcome === "done" ? "ok" : "care", text: saySettled(r.value, desktop) });
     again();
   });
-  const fetch = () => { setSaid(null); run(() => client.fetch(place), (r) => { if (r.ok) { setSaid({ tone: "ok", text: "The remote answered." }); again(); } else fail(r.problem); }); };
+  // Without an answer the foot asks for a look, now and after a restart (client.open).
+  const fetch = () => { setSaid(null); run(() => client.fetch(place, s?.fetchedAt ?? null), (r) => { if (r.ok) { setSaid({ tone: "ok", text: "The remote answered." }); again(); } else fail(r.problem); }); };
 
   const stop = busy || !!open, writes = !!s && s.mark !== null, left = s && !writes ? sayFinish(s, desktop) : null;
   const ledger = s?.ledger, unsent = s ? (s.upstream ? s.ahead : s.unpublished ?? 0) : 0, clash = said?.clash ?? (s?.incoming?.clash?.length ? s.incoming.clash : null);

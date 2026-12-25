@@ -317,7 +317,7 @@ test("G23 a push the remote refuses is a no, and nothing is forced or fetched af
   studio.there.at("/shop", "fix/rounding").waiting = [{ sha: "f0f0f0f", subject: "Theirs", ts: 1 }];
   assert.equal(kind(await go(studio.d, s, { do: "push" })), "declined");
   assert.deepEqual(posts(), ["push"]);
-  val(await studio.d.fetch(s.place));
+  val(await studio.d.fetch(s.place, s.fetchedAt));
   assert.match(standing({ ...(await stateOn(studio.d, "fix/rounding")), files: [] }), /both moved/);
 });
 
@@ -471,7 +471,7 @@ test("G36 forgetting a desktop drops its open write, and one still on its way do
 
 test("G37 on a desktop as it is: reading, asking the remote and a draft still work, and what is left is said", async () => {
   const { studio, posts } = demo({ real: true }), s = await stateOn(studio.d, "fix/rounding");
-  val(await studio.d.fetch(s.place));
+  val(await studio.d.fetch(s.place, s.fetchedAt));
   assert.equal(val(await go(studio.d, s, { do: "draft" })).message, "fix(basket): round the total once");
   assert.deepEqual(posts(), ["git/fetch", "git/commit-message"]);
   const says = sayFinish(s, "Studio").lines.join(" ");

@@ -9,7 +9,7 @@ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, manualClock } from ".
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
 import type { Contact } from "../../../shared/deviceRuns/index.ts";
 import { createEdits, createFilesClient } from "../../../shared/files/index.ts";
-import { createGitClient, createGitMemory, sayFetch } from "../../../shared/git/index.ts";
+import { createGitClient, createGitMemory, sayFetch, sayOpen, saySettled } from "../../../shared/git/index.ts";
 import { createMystical, withholdReceived, type Chat } from "../../../shared/node/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { createSessions, type Snapshot } from "../../../shared/sessions/index.ts";
@@ -82,9 +82,28 @@ test("nothing asks the remote but a yes to what it does there, and one yes asks 
   const said = JSON.stringify(sayFetch(place, "Studio"));
   for (const w of [/contacts .*remote over the network/, /All worktrees of \/shop share/, /own sign-in/]) assert.match(said, w);
   k.world.lose("reply", (r) => r.path.endsWith("git/fetch"));
-  assert.equal((await k.G.fetch(place)).ok, false);
+  assert.equal(kind(await k.G.fetch(place, ok(await k.G.read(place)).fetchedAt)), "uncertain");
   await breathe();
   assert.deepEqual(k.posts(), ["git/fetch"], "a lost answer isn't asked again");
+});
+
+test("a fetch without an answer stays open over a restart, as in the app: only a person's look ends it", async () => {
+  for (const lost of ["reply", "request"] as const) {
+    const k = setup(), s = ok(await k.G.read(ok(await k.G.locate({ project: "/shop", folder: FIX })))), place = s.place;
+    k.world.lose(lost, (r) => r.path.endsWith("git/fetch"));
+    assert.equal(kind(await k.G.fetch(place, s.fetchedAt)), "uncertain");
+    const again = createGitClient(k.world.link, S, { memory: createGitMemory(k.storage) }), sent = k.posts().length;
+    assert.equal(kind(await again.fetch(place, null)), "held", "held also before anything was read");
+    const now = ok(await again.read(place));
+    assert.equal(again.open(place)?.do, "fetch");
+    assert.match(sayOpen(again.open(place)!, "Studio"), /Asking the remote got no answer from Studio/);
+    assert.equal(kind(await again.fetch(place, now.fetchedAt)), "held");
+    const seen = ok(await again.settle(place));
+    assert.equal(seen.outcome, lost === "reply" ? "unknown" : "not_seen", "never a claim that it was this one");
+    assert.match(saySettled(seen, "Studio"), lost === "reply" ? /has been to the remote since.*isn't certain/ : /no sign of it.*Nothing is asked again unless you do/);
+    assert.deepEqual([again.open(place), k.posts().length], [null, sent], "looking sends nothing");
+    assert.equal((await again.fetch(place, now.fetchedAt)).ok, true, "and then a person may");
+  }
 });
 
 test("with the pretended checks: a lost answer holds the folder over a restart until somebody looks, and nothing goes twice", async () => {

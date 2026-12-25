@@ -171,7 +171,8 @@ export interface GitClient {
   /** Asks GitHub. Only on a person's press. */
   issues(project: string): Promise<GitResult<IssuesWire>>;
   /** Asks the remote what is new. Changes no file and no branch. Only on a person's press. */
-  fetch(place: Place): Promise<GitResult<Done>>;
+  /** Noted like a write: without an answer it isn't asked again here until `settle` has looked. `seen`: the `fetchedAt` on screen. */
+  fetch(place: Place, seen: number | null): Promise<GitResult<Done>>;
 
   /** Whether this can be done to what is on screen, and all a person should see first. Sends no write. */
   review(state: GitState, doing: Doing): Promise<GitResult<Review>>;
@@ -474,15 +475,19 @@ export function createGitClient(link: NodeLink, nodeId: string, { memory = creat
     const got = await ask<{ message: string }>("POST", "git/commit-message", {}, (b) => typeof b.message === "string", { project: r.place.key, paths: r.paths });
     return got.ok ? yes({ said: "", message: got.value.message }) : got;
   }
+  const newId = (): string => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${++sent}`;
+  const notable = async (): Promise<GitProblem | null> => (await memory.ready() ? null : { kind: "held", message: "This phone can't read its notes about earlier steps, so it sends none." });
+  const busy = (p: Place): GitProblem | null => (memory.taken(p) ? { kind: "held", message: memory.open(p) ? "An earlier step here got no answer. Look what became of it first." : "Another step is still running in this checkout." } : null);
+  const unnoted = (p: Place) => held(memory.taken(p) ? "Another step is still open in this checkout." : "This phone can't note down what it sends, so after a lost answer it couldn't tell. Nothing was sent.");
   async function checked(r: Review, route: string): Promise<GitResult<Done>> {
-    const { doing: d, place: p, state: s } = r, id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${++sent}`;
+    const { doing: d, place: p, state: s } = r, id = newId();
     if (d.do === "draft") return no({ kind: "invalid", message: "A draft isn't a write." });
     const body: CheckedWrite = { id, mark: s.mark!, project: p.key, path: p.path, branch: p.branch ?? "", head: p.head, do: d.do,
       ...(r.paths.length ? { paths: r.paths } : {}), ...(d.do === "commit" ? { what: d.what, message: d.message.trim() } : {}),
       ...(d.do === "update" || d.do === "pr" ? { base: s.ledger!.base } : {}), ...(d.do === "pr" ? { title: d.title.trim(), body: d.body } : {}) };
     const w: OpenWrite = { id, place: p, do: d.do, at: Date.now(), paths: d.do === "stage" || d.do === "unstage" || d.do === "discard" ? r.paths : [],
       ...(d.do === "commit" ? { subject: subjectOf(d.message) } : {}), ...(d.do === "undo" ? { parent: r.commit!.parents[0]! } : {}) };
-    if (!(await memory.note(w))) return held(memory.taken(p) ? "Another step is still open in this checkout." : "This phone can't note down what it sends, so after a lost answer it couldn't tell. Nothing was sent.");
+    if (!(await memory.note(w))) return unnoted(p);
     const got = await ask<CheckedDone>("POST", route, {}, (b) => b.checked === true && b.id === id && typeof b.ok === "boolean" && typeof b.output === "string", body);
     if (!got.ok) {
       if (got.problem.kind === "uncertain") memory.lose(w); else memory.strike(w);
@@ -552,18 +557,21 @@ export function createGitClient(link: NodeLink, nodeId: string, { memory = creat
     },
     agentLevel: ({ project, chatId }) => get("git-level", { project, ...(chatId ? { session: chatId } : {}) }, (b) => ["off", "ask", "commit", "push"].includes(b.level as string)),
     issues: (project) => get("github/issues", { project }, (b) => Array.isArray(b.issues) && typeof b.has_remote === "boolean"),
-    async fetch(place) {
-      const off = mine(place);
+    async fetch(place, seen) {
+      const off = mine(place) ?? (await notable()) ?? busy(place);
       if (off) return no(off);
+      const w: OpenWrite = { id: newId(), place, do: "fetch", at: Date.now(), paths: [], fetched: seen };
+      if (!(await memory.note(w))) return unnoted(place);
       const got = await ask<DoneWire>("POST", "git/fetch", {}, (b) => typeof b.ok === "boolean" && typeof b.output === "string", { project: place.key });
-      return !got.ok ? got : got.value.ok ? yes({ said: got.value.output }) : no(failed(got.value.output));
+      const r: GitResult<Done> = !got.ok ? got : got.value.ok ? yes({ said: got.value.output }) : no(failed(got.value.output));
+      if (!r.ok && r.problem.kind === "uncertain") memory.lose(w); else memory.strike(w);
+      return r;
     },
 
     async review(state, doing) {
       const p = state.place, write = doing.do !== "draft";
       const off = mine(p) ?? (write && state.mark === null ? { kind: "unbound" as const, doing: doing.do, message: "This desktop can't hold a change to what you looked at." } : null)
-        ?? (write && !(await memory.ready()) ? { kind: "held" as const, message: "This phone can't read its notes about earlier steps, so it sends none." } : null)
-        ?? (write && memory.taken(p) ? { kind: "held" as const, message: memory.open(p) ? "An earlier step here got no answer. Look what became of it first." : "Another step is still running in this checkout." } : null)
+        ?? (write ? (await notable()) ?? busy(p) : null)
         ?? against(state, doing);
       if (off) return no(off);
       const more = await closer(state, doing);
@@ -599,7 +607,10 @@ export function createGitClient(link: NodeLink, nodeId: string, { memory = creat
       }
       const s = now.value, was = w.place.head, moved = s.place.head !== was;
       let outcome: Settled["outcome"] = "not_seen";
-      if (w.do === "commit" && moved) {
+      if (w.do === "fetch") {
+        // Never "done": the time is one for all worktrees, git moves it for a fetch that then fails, and the dashboard fetches by itself.
+        if (s.fetchedAt !== null && s.fetchedAt !== (w.fetched ?? null)) outcome = "unknown";
+      } else if (w.do === "commit" && moved) {
         const c = await info(s.place, s.place.head);
         if (!c.ok) return c;
         outcome = c.value.subject === w.subject && c.value.parents.some((p) => sameCommit(p, was)) ? "done" : "unknown";
