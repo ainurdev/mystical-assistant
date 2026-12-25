@@ -20,6 +20,7 @@ import {
   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
   type Run, type RunEvent, type StoredEvent, type Turn,
 } from "../node/index.ts";
+import { explainMark, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
 import type { Draft, Shelf } from "./shelf.ts";
 import { sayMode } from "./mode.ts";
@@ -146,8 +147,8 @@ export interface ChatSession {
    * `decided`: a person here has just said yes to who runs it, so that isn't told again.
    */
   recheck(o?: { decided?: boolean }): Promise<void>;
-  /** One tap on the card shown under `key`. */
-  answerPermission(key: string, choice: "allow" | "deny", scope?: AllowScope): Promise<void>;
+  /** One tap on the card shown under `key`. `words` go with a deny, where the card's agent takes them. */
+  answerPermission(key: string, choice: "allow" | "deny", scope?: AllowScope, words?: string): Promise<void>;
   answerQuestion(key: string, answers: QuestionAnswer[]): Promise<void>;
   dismissHeld(): void;
   dismissNotice(): void;
@@ -240,7 +241,7 @@ export function createSession(o: SessionDeps): ChatSession {
   }
 
   function setCards(jobId: string, run: Pick<Run, "pending">): void {
-    cards = run.pending.map((card) => {
+    cards = run.pending.filter(isCard).map((card) => {
       const ref: CardRef = { chatId, jobId, card };
       const had = cards.find((c) => sameCard(c.ref, ref));
       return had ? { ...had, ref } : { key: `${jobId}/${card.request_id}/${++shown}`, ref, state: "open" };
@@ -474,9 +475,10 @@ export function createSession(o: SessionDeps): ChatSession {
       everyMs: o.everyMs ?? 1000, sleep: clock.sleep,
       onRun(run, fresh) {
         if (g !== gen) return;
-        const was = [live?.next, turn.state, turn.lingering, turn.boot, cards.map((c) => c.key).join()].join("|");
+        // An explanation comes to the same card, with no event of its own.
+        const mark = () => [live?.next, turn.state, turn.lingering, turn.boot, cards.map((c) => c.key + explainMark(c.ref.card)).join()].join("|"), was = mark();
         adopt(jobId, run, fresh);
-        if (was === [live?.next, turn.state, turn.lingering, turn.boot, cards.map((c) => c.key).join()].join("|")) return;
+        if (was === mark()) return;
         draw();
         changed();
       },
@@ -767,10 +769,13 @@ export function createSession(o: SessionDeps): ChatSession {
     await load(true);
   }
 
-  async function answer(key: string, act: (ref: CardRef) => ReturnType<DesktopClient["answerQuestion"]>): Promise<void> {
+  /** `refuse`: why this answer can't go. `worded`: it carries a reason, so say when nobody confirms that. */
+  async function answer(key: string, act: (ref: CardRef) => ReturnType<DesktopClient["answerQuestion"]>, refuse: (ref: CardRef) => string | null, worded = false): Promise<void> {
     const view = cards.find((c) => c.key === key);
     if (!view) { say("warn", "That card is no longer there. Nothing was sent."); return changed(); }
     if (view.state !== "open" || !ready()) return;
+    const no = refuse(view.ref);
+    if (no) { say("warn", `Nothing was sent. ${no}`); return changed(); }
     const { ref } = view, g = gen;
     const show = (state: CardView["state"]) => { cards = cards.map((c) => (c.key === key ? { ...c, state } : c)); changed(); };
     busy = "answer"; notice = null;
@@ -780,14 +785,18 @@ export function createSession(o: SessionDeps): ChatSession {
     if (!look.ok) { say("warn", `Nothing was sent. ${sayProblem(look.problem, name())}`); return after(look.problem); }
     // `gen` moved: the app was away or the picture was read anew, so this tap was for another one.
     if (g !== gen || closed) { busy = null; say("warn", "The chat was read again before your answer left. Nothing was sent."); return changed(); }
-    const now = look.value.pending.filter((card) => card.request_id === ref.card.request_id); // two under one id: which one is meant can't be told
-    if (now.length !== 1 || !sameCard({ ...ref, card: now[0]! }, ref)) {
+    const now = look.value.pending.filter((card) => isCard(card) && card.request_id === ref.card.request_id); // two under one id: which one is meant can't be told
+    if (look.value.exited || now.length !== 1 || !sameCard({ ...ref, card: now[0]! }, ref) || !sameAsk(now[0]!, ref.card)) {
       say("warn", "The card changed or went away before your answer. Nothing was sent.");
       return after(null);
     }
     // Whatever breaks here, the card is looked up afterwards and the chat is never left busy.
     const got = await act(ref).catch(() => ({ ok: false, problem: { kind: "uncertain", message: "this app couldn't finish the answer" } }) as const);
-    if (got.ok) return again(ref.jobId);
+    if (got.ok) {
+      const unheard = worded ? sayNoted(got.value.noted, name()) : null;
+      if (unheard) say("warn", unheard);
+      return again(ref.jobId);
+    }
     const p = got.problem;
     if (p.kind !== "conflict" && p.kind !== "uncertain") {
       say("warn", `Nothing was sent. ${sayProblem(p, name())}`);
@@ -863,8 +872,9 @@ export function createSession(o: SessionDeps): ChatSession {
       changed();
     },
     setDraft, send, add, queue, stop, recheck,
-    answerPermission: (key, choice, scope) => answer(key, (ref) => client.answerPermission(ref, choice, scope ? { scope } : {})),
-    answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers)),
+    answerPermission: (key, choice, scope, words) => answer(key, (ref) => client.answerPermission(ref, choice, { ...(scope ? { scope } : {}), ...(words?.trim() ? { say: words.trim() } : {}) }),
+      ({ card }) => (choice !== "deny" ? refuseAllow(card, name()) : words?.trim() ? refuseWords(card) ?? refuseText(words) : null), !!words?.trim()),
+    answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers), ({ card }) => refuseAnswer(card, answers, name())),
     dismissHeld() { held = null; changed(); },
     dismissNotice() { notice = null; changed(); },
   };

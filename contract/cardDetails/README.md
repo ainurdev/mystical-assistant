@@ -12,11 +12,11 @@ Read from the desktop at `89bc66d1`. Nothing here asks a provider for anything: 
 
 ## Wiring
 
-`wiring.patch` is made against `bdde897b` and holds every edit outside these folders. It touches no file of `shared/node` and none of `contract/mock`.
+Wired in the app. `wiring.patch` stays as the list of what that took outside these folders; it was made against `bdde897b` and doesn't apply any more. Three things are different in the app:
 
-```sh
-git apply --check contract/cardDetails/wiring.patch && git apply contract/cardDetails/wiring.patch
-```
+- **Allow waits until all of the card's text was on the screen**, not only for a long command. With large text, a notice and a queue there may be room for a line or two of it. `Shell` in `Cards.tsx` watches the scroll, and says "Scroll through what is asked before you allow it." Deny never waits.
+- **Helpers** show #68's `helperCard` in place of these details: what would start, where, and why it can only be denied. Nothing is filled in that the card doesn't say.
+- **A list with something in it that is no card** is not read at all (`areCards` in `shared/node`), so nothing of it can be answered.
 
 | File | Edit | Why |
 | --- | --- | --- |

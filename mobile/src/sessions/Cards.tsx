@@ -2,12 +2,14 @@
    reach. What you tick here is kept only while the card is on screen. A card shown anew has a
    new key, so its buttons start over, dead for a moment: a tap meant for the card before it
    must not land on this one. */
-import { useEffect, useState, type ReactNode } from "react";
-import { ScrollView, TextInput, View } from "react-native";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ScrollView, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { asksForSecret, denyComputer, guidanceOf, refuseText } from "../../../shared/cardDetails/index.ts";
 import { helperCard, type HelperCard } from "../../../shared/node/index.ts";
 import { asking, type CardView, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
 import { fade, mix } from "../../../shared/themes";
-import { Button, Icon, IconButton, LaneDot, Tap, Txt, useLook } from "../sidebar";
+import { DetailsBody, DetailsFoot, Special, useCardDetails, useWords, type Words } from "../cardDetails";
+import { Button, IconButton, LaneDot, Tap, Txt, useLook } from "../sidebar";
 import { TAP } from "./glyph";
 import { Markdown } from "./Markdown";
 import { clockOf } from "./rows";
@@ -25,13 +27,28 @@ function AskButton({ label, disabled, onPress }: { label: string; disabled: bool
   );
 }
 
-function Shell({ kind, view, count, folded, title, children, foot }: { kind: string; view: CardView; count: number; folded: boolean; title: string; children: ReactNode; foot: ReactNode }) {
+function Shell({ kind, view, count, folded, typing = false, title, children, foot, onSeen }: {
+  kind: string; view: CardView; count: number; folded: boolean; title: string; children: ReactNode; foot: ReactNode;
+  /** The keyboard is up for a field of this card. */
+  typing?: boolean;
+  /** All of `children` was on the screen, in one look or by scrolling to its end. */
+  onSeen?: () => void;
+}) {
   const { c, theme, height, scale } = useLook();
   const [mine, setMine] = useState<boolean | null>(null);
-  const shut = mine ?? folded;
+  const shut = mine ?? (folded && !typing);
+  // The frame shows `box` of the text from `top` on, and what is asked is `need` long.
+  const extent = useRef({ top: 0, box: 0, need: 0 });
+  const look = (p: Partial<typeof extent.current>) => {
+    const s = Object.assign(extent.current, p);
+    if (s.box > 0 && s.need > 0 && s.top + s.box >= s.need - 2) onSeen?.();
+  };
+  // A short way to the end can be over between two events: where it stopped counts as well.
+  const moved = (e: NativeSyntheticEvent<NativeScrollEvent>) => look({ top: e.nativeEvent.contentOffset.y });
   // What is asked comes before what happened to it, so the note never pushes the command away from Allow.
   // Typing folds it; once the keyboard goes, it is as you left it.
   useEffect(() => { setMine(null); }, [folded]);
+  useEffect(() => { if (shut) extent.current = { top: 0, box: 0, need: 0 }; }, [shut]); // unfolded, it starts at its top again
   const at = view.ref.card.at ? `, asked at ${clockOf(view.ref.card.at)}` : "";
   return (
     <View accessibilityLabel="Needs you" style={{ flexShrink: 1, maxHeight: height * Math.min(0.72, 0.54 * Math.max(1, scale)), marginHorizontal: 10, borderWidth: 1, borderBottomWidth: 0, borderTopWidth: 3, borderColor: mix(c.ask, 0.55, c.line2), borderTopColor: c.ask,
@@ -43,18 +60,27 @@ function Shell({ kind, view, count, folded, title, children, foot }: { kind: str
       </View>
       {!shut && (
         <>
-          <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 4, gap: 8 }}>
-            {children}
+          {/* The text gives way first; with large text over a keyboard the buttons scroll too. */}
+          <ScrollView testID="card-text" persistentScrollbar style={{ flexGrow: 0, flexShrink: 1000 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 4, gap: 8 }}
+            scrollEventThrottle={16} onScroll={moved} onScrollEndDrag={moved} onMomentumScrollEnd={moved} onLayout={(e) => look({ box: e.nativeEvent.layout.height })}>
+            <View style={{ gap: 8 }} onLayout={(e) => look({ need: e.nativeEvent.layout.y + e.nativeEvent.layout.height })}>{children}</View>
             {!!view.note && <Txt size={13.5} lead={1.4} color={c.warn}>{view.note}</Txt>}
           </ScrollView>
-          <View style={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 13 }}>{foot}</View>
+          {!!foot && <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 13 }}>{foot}</ScrollView>}
         </>
       )}
     </View>
   );
 }
 
-interface CardProps { view: CardView; session: ChatSession; now: Snapshot; desktop: string; count: number; folded: boolean }
+interface CardProps { view: CardView; session: ChatSession; now: Snapshot; desktop: string; count: number; folded: boolean; words: Words }
+
+/** Whether the keyboard is up for a field of this card. The composer's folds the card, its own must not. */
+function useTyping(folded: boolean): [boolean, () => void] {
+  const [on, set] = useState(false);
+  useEffect(() => { if (!folded) set(false); }, [folded]);
+  return [on, () => set(true)];
+}
 
 function useArmed(): boolean {
   const [on, set] = useState(false);
@@ -80,38 +106,34 @@ function Helpers({ card, desktop }: { card: HelperCard; desktop: string }) {
   );
 }
 
-function Permission({ view, session, now, desktop, count, folded }: CardProps) {
-  const { c, theme } = useLook();
+function Permission({ view, session, now, desktop, count, folded, words }: CardProps) {
+  const { c } = useLook(), [typing, type] = useTyping(folded), [seen, setSeen] = useState(false), onSeen = useCallback(() => setSeen(true), []);
   const armed = useArmed(), a = asking(view.ref.card, desktop), wait = busyWord(view, desktop);
   const dead = !armed || now.link !== "online" || !!now.busy;
   // Helpers: what would start isn't all on the card, so no Allow is offered, in no scope. Deny is.
-  const helpers = helperCard(view.ref.card), scopes = helpers ? [] : view.ref.card.scopes ?? [];
+  const d = useCardDetails(view.ref.card, desktop, a, words), helpers = helperCard(view.ref.card), never = !!helpers || !!d.refuse || !!d.guidance;
+  // With large text, a notice and a queue, little of the card is in view: a yes waits until all of it was.
+  const unseen = never || seen ? null : "Scroll through what is asked before you allow it.";
+  const scopes = never ? [] : view.ref.card.scopes ?? [], shut = dead || !!d.noAllow || !!unseen;
   return (
-    <Shell kind="Approval" view={view} count={count} folded={folded} title={a.title} foot={
+    <Shell kind="Approval" view={view} count={count} folded={folded} typing={typing} title={helpers ? "Start helpers?" : d.title} onSeen={onSeen} foot={
       wait ? <Button label={wait} disabled grow onPress={() => {}} /> : (
         <View style={{ gap: 8 }}>
+          <DetailsFoot parts={helpers ? { ...d, noAllow: null } : { ...d, noAllow: d.noAllow ?? unseen }} disabled={!!now.busy} onTyping={type} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            <Button label="Deny" grow disabled={dead} onPress={() => void session.answerPermission(view.key, "deny")} />
-            {!helpers && <AskButton label="Allow once" disabled={dead} onPress={() => void session.answerPermission(view.key, "allow")} />}
+            <Button label={d.deny} grow disabled={dead || d.noDeny} onPress={() => void session.answerPermission(view.key, "deny", undefined, d.say)} />
+            {!never && <AskButton label="Allow once" disabled={shut} onPress={() => void session.answerPermission(view.key, "allow")} />}
           </View>
           {scopes.length > 0 && (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {scopes.includes("turn") && <Button label="Allow for this turn" grow disabled={dead} onPress={() => void session.answerPermission(view.key, "allow", "turn")} />}
-              {scopes.includes("chat") && <Button label="Allow in this chat" grow disabled={dead} onPress={() => void session.answerPermission(view.key, "allow", "chat")} />}
+              {scopes.includes("turn") && <Button label="Allow for this turn" grow disabled={shut} onPress={() => void session.answerPermission(view.key, "allow", "turn")} />}
+              {scopes.includes("chat") && <Button label="Allow in this chat" grow disabled={shut} onPress={() => void session.answerPermission(view.key, "allow", "chat")} />}
             </View>
           )}
         </View>
       )}>
-      <Txt size={16} w="700" color={c.txb} lead={1.35}>{helpers ? "Start helpers?" : a.title}</Txt>
-      {helpers ? null : a.mono ? (
-        <View style={{ paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.s, backgroundColor: c.panel3 }}>
-          <Txt selectable mono size={13} lead={1.5} color={c.txh}>{a.body}</Txt>
-        </View>
-      ) : <Markdown text={a.body} />}
-      {!!a.cwd && <Txt mono size={12} color={c.txd}>{`In ${a.cwd}`}</Txt>}
-      {!!a.why && <Txt size={13} lead={1.45} color={c.txm}>{a.why}</Txt>}
-      {!!helpers && <Helpers card={helpers} desktop={desktop} />}
-      {!!a.warn && <Txt size={13.5} lead={1.4} w="600" color={c.warn}>{a.warn}</Txt>}
+      <Txt size={16} w="700" color={c.txb} lead={1.35}>{helpers ? "Start helpers?" : d.title}</Txt>
+      {helpers ? <Helpers card={helpers} desktop={desktop} /> : <DetailsBody parts={d} card={view.ref.card} asked={a} prose={(text) => <Markdown text={text} />} />}
     </Shell>
   );
 }
@@ -119,19 +141,19 @@ function Permission({ view, session, now, desktop, count, folded }: CardProps) {
 interface Pick { labels: string[]; notes: string }
 
 function Questions({ view, session, now, desktop, count, folded }: CardProps) {
-  const { c, theme, face } = useLook();
+  const { c, theme, face } = useLook(), [typing, type] = useTyping(folded);
   const armed = useArmed(), wait = busyWord(view, desktop), questions = view.ref.card.questions ?? [];
   const [picks, setPicks] = useState<Pick[]>(() => questions.map(() => ({ labels: [], notes: "" })));
   const set = (i: number, p: Partial<Pick>) => setPicks((all) => all.map((x, k) => (k === i ? { ...x, ...p } : x)));
-  const full = questions.length > 0 && picks.every((p) => p.labels.length || p.notes.trim());
+  const full = questions.length > 0 && picks.every((p) => p.labels.length || p.notes.trim()) && !picks.some((p) => p.notes.trim() && refuseText(p.notes));
   const send = () => void session.answerQuestion(view.key, questions.map((q, i) => ({ header: q.header, labels: picks[i]?.labels ?? [], ...(picks[i]?.notes.trim() ? { notes: picks[i].notes.trim() } : {}) })));
   return (
-    <Shell kind="Question" view={view} count={count} folded={folded} title={questions[0]?.question ?? "Question"} foot={
+    <Shell kind="Question" view={view} count={count} folded={folded} typing={typing} title={questions[0]?.question ?? "Question"} foot={
       <View style={{ flexDirection: "row" }}>
         <AskButton label={wait ?? (full ? "Send answer" : questions.length > 1 ? "Answer each one first" : "Pick one to answer")} disabled={!!wait || !full || !armed || now.link !== "online" || !!now.busy} onPress={send} />
       </View>}>
       {questions.map((q, i) => {
-        const p = picks[i] ?? { labels: [], notes: "" };
+        const p = picks[i] ?? { labels: [], notes: "" }, key = asksForSecret(q), wrong = p.notes.trim() ? refuseText(p.notes) : null;
         return (
           <View key={i} accessibilityRole={q.multiSelect ? undefined : "radiogroup"} style={{ gap: 7, marginTop: i ? 10 : 0 }}>
             <Txt size={16} w="700" color={c.txb} lead={1.35}>{q.question}</Txt>
@@ -151,9 +173,10 @@ function Questions({ view, session, now, desktop, count, folded }: CardProps) {
                 </Tap>
               );
             })}
-            <TextInput value={p.notes} editable={!wait} onChangeText={(notes) => set(i, { notes })} multiline placeholder="Or say it in your own words" placeholderTextColor={c.txd}
+            {key ? <Txt testID="no-keys" size={13.5} lead={1.4} color={c.txm}>{`Type a key only on ${desktop}. Pick a choice here, or answer there.`}</Txt> : <TextInput value={p.notes} editable={!wait} onFocus={type} onChangeText={(notes) => set(i, { notes })} multiline placeholder="Or say it in your own words" placeholderTextColor={c.txd}
               accessibilityLabel={`Your own words for: ${q.question}`}
-              style={[{ minHeight: TAP, paddingHorizontal: 12, paddingVertical: 11, fontSize: 15, color: c.txb, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.s, backgroundColor: c.panel2 }, face("400")]} />
+              style={[{ minHeight: TAP, paddingHorizontal: 12, paddingVertical: 11, fontSize: 15, color: c.txb, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.s, backgroundColor: c.panel2 }, face("400")]} />}
+            {!!wrong && <Txt size={13} lead={1.4} color={c.err} accessibilityLiveRegion="polite">{wrong}</Txt>}
           </View>
         );
       })}
@@ -161,26 +184,24 @@ function Questions({ view, session, now, desktop, count, folded }: CardProps) {
   );
 }
 
-/** A key request, or a kind newer than this app. It can't be answered here, and says where it can. */
-function Elsewhere({ view, desktop, count, folded }: CardProps) {
-  const { c } = useLook();
-  const secret = view.ref.card.kind === "secret";
+/** A key request, computer use, or a kind newer than this app. It says where it can be answered; computer use can be denied here too. */
+function Elsewhere({ view, session, now, desktop, count, folded }: CardProps) {
+  const armed = useArmed(), wait = busyWord(view, desktop), about = guidanceOf(view.ref.card, desktop), no = denyComputer(view.ref.card);
+  if (!about) return null;
   return (
-    <Shell kind="Needs you" view={view} count={count} folded={folded} title={`Answer this on ${desktop}`} foot={null}>
-      <View style={{ flexDirection: "row", gap: 10 }}>
-        <Icon name="monitor" size={18} />
-        <Txt lead={1.45} style={{ flex: 1 }}>{`${secret ? "The agent asks for a key or password" : "This app doesn't know this kind of card"}. Answer it on ${desktop}.`}</Txt>
-      </View>
-      {!!view.ref.card.summary && <Txt size={13.5} color={c.txm}>{view.ref.card.summary}</Txt>}
+    <Shell kind="Needs you" view={view} count={count} folded={folded} title={about.title} foot={no && (
+      <Button label={wait ?? "Deny"} grow disabled={!!wait || !armed || now.link !== "online" || !!now.busy} onPress={() => void session.answerQuestion(view.key, no)} />
+    )}>
+      <Special about={about} />
     </Shell>
   );
 }
 
-export function CardDock(p: Omit<CardProps, "view" | "count">) {
-  const { cards } = p.now, view = cards[0];
+export function CardDock(p: Omit<CardProps, "view" | "count" | "words">) {
+  const { cards } = p.now, view = cards[0], words = useWords(p.now.nodeId, view?.ref);
   if (!view) return null;
-  const One = view.ref.card.kind === "permission" ? Permission : view.ref.card.kind === "question" ? Questions : Elsewhere;
-  return <One key={view.key} {...p} view={view} count={cards.length} />;
+  const One = view.ref.card.kind === "permission" ? Permission : view.ref.card.kind === "question" && !guidanceOf(view.ref.card, p.desktop) ? Questions : Elsewhere;
+  return <One key={view.key} {...p} words={words} view={view} count={cards.length} />;
 }
 
 export function Held({ session, now, desktop, onElsewhere, busy }: { session: ChatSession; now: Snapshot; desktop: string; onElsewhere: () => void; busy: boolean }) {
