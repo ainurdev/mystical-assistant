@@ -31,6 +31,7 @@ import { addPins, withPins } from "../../../contract/messagePins/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+import { addTeam } from "../../../contract/team/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
 import { picker } from "../data/picker";
@@ -82,6 +83,8 @@ addPins(world);
 for (const d of world.desktops.values()) new MockSuggestions(d);
 const aside = new MockAside(world.desktop(IDS.studio));
 new MockAside(world.desktop(IDS.laptop));
+/** Last: it keeps what the others say of a chat. */
+const team = addTeam(world);
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
@@ -195,6 +198,9 @@ function Tools() {
         <PickRow kind="switch" label="In 15 seconds, move 'Files it named, in a worktree' to fix/rounding" on={false} onPress={() => { setTimeout(() => projects.get(IDS.studio)!.moveChat(NAMED.tree, rounding), 15_000); }} />
         <PickRow kind="switch" label="The agent of 'Files it named' went on in wt/checkout" on={named.rows.has(NAMED.main)} onPress={act(() => { if (!named.rows.delete(NAMED.main)) named.rows.set(NAMED.main, { work_cwd: "/home/you/work/.worktrees/shop/wt-checkout" }); })} />
         <PickRow kind="switch" label="In 15 seconds, the turn of 'One file it named' failed after all" on={false} onPress={() => { setTimeout(() => Object.assign(oneNamed, { status: "error", outcome: { code: "restarted" } }), 15_000); }} />
+        {lose("Lose the reply to the next change among the agents", /api\/(channel\/|chat\/config)/)}
+        <PickRow kind="switch" label="In 15 seconds, the helper Tests ends" on={false} onPress={() => { setTimeout(() => { const t = team(IDS.studio); if (t.helper(IDS.longChat, "Tests").job) t.finish(IDS.longChat, "Tests"); }, 15_000); }} />
+        <PickRow kind="switch" label="In 15 seconds, Tables says one more thing" on={false} onPress={() => { setTimeout(() => team(IDS.studio).agentSays(IDS.shortChat, "Tables", "main", "One author has no year."), 15_000); }} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>

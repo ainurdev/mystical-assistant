@@ -33,6 +33,7 @@ import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { MarkdownText } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
 import { blocksOf } from "../../../shared/sessions/index.ts";
+import { createDesk, createTeamClient, type TeamClient } from "../../../shared/team/index.ts";
 import { ChatBody, Markdown, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
 import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
@@ -42,6 +43,8 @@ import { confirmStart } from "./confirm";
 import { accessAt, type AccessNow } from "./latest";
 import { WithNamedFiles } from "./Named";
 import { DetailWithPins, Suggestions, WithAside, WithPins } from "./ChatTools";
+import { anyHold, folderCheck } from "./team";
+import { TeamTab } from "./TeamTab";
 import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -50,9 +53,9 @@ import { shield } from "./shield";
 
 /** How often the lists are read while the app is in front. */
 const EVERY_MS = 10_000;
-const DOCS_TAB = "docs";
+const DOCS_TAB = "docs", TEAM_TAB = "team";
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => ["session", "files", "git", "project", DOCS_TAB].includes(t.key));
+const TABS = [...DETAIL_TABS.filter((t) => ["session", "files", "git", "project", DOCS_TAB].includes(t.key)), { key: TEAM_TAB, icon: "puzzle" as const, label: "Agents" }];
 
 /** A report's text, by the docs' own reader. Nothing in it can be pressed. */
 const drawText: RenderText = (text) => <MarkdownText text={text} />;
@@ -113,8 +116,23 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     if (!w) works.set(id, w = { files: createFilesClient(link, id), git: createGitClient(link, id, { memory: gitMemory, ...(unreleased ? { proposed: unreleased.git } : {}) }) });
     return w;
   };
+  /** Words to agents and what was sent to them without an answer yet, in memory. One for the app; the clients are one for each desktop. */
+  const teamDesk = createDesk(), teams = new Map<string, TeamClient>(), teamAges = new Map<string, number>();
+  /** Everything that holds a prompt of a chat, or of all of that desktop, holds what makes its agents work. #131's flow hold goes in here too. */
+  const teamHold = anyHold(controls.blocked, (nodeId) => controls.blocked(nodeId));
+  const teamOn = (id: string): TeamClient => {
+    let c = teams.get(id);
+    // The link with the rules in it: the client keeps only the tools' names.
+    if (!c) teams.set(id, c = createTeamClient({ link: pins.link, desktop: app.desktop(id), guard: teamHold, folder: folderCheck(pins, id), carry: (chatIds, act) => controls.carrying(id, chatIds, act) }));
+    return c;
+  };
+  /** Nothing prepared before this leaves any more, and a page made of it is another one. */
+  const endTeam = (id: string) => { teams.get(id)?.end(); teams.delete(id); teamAges.set(id, (teamAges.get(id) ?? 0) + 1); };
+  /** The chat whose Agents tab the words in `teamDesk` were typed in. */
+  let teamAt: { machine: string; id: string } | null = null;
   /** Words that are nowhere but in this phone's memory. */
-  const wordsLost = (id: string): string | null => (desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) ? "Changes to files that you haven't saved there are lost." : null);
+  const wordsLost = (id: string): string | null => [desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) && "Changes to files that you haven't saved there are lost.",
+    teamDesk.count(id) > 0 && "Messages to its agents that you haven't sent, or that had no answer yet, are lost."].filter(Boolean).join(" ") || null;
   /** Commands, paths and names for the message being typed. It keeps nothing, and asks only on a press. */
   const suggestions = createComposerSuggestions({ link });
   /** Pinned messages. Without their words, in memory, and only of chats that are open. */
@@ -122,7 +140,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   /** One passage of an answer, explained or translated by its desktop. Nothing of it is kept past its page. */
   const aside = createChatAside({ link, blocksOf });
   /** What was read before a desktop took access away, lowered it or stopped being the paired one counts for nothing. */
-  const reach = new Map<string, AccessNow>(), endTools = (id: string, may: AccessNow) => { aside.forget(id); suggestions.forget(id); if (may === "ended") marks.suspend(id); };
+  const reach = new Map<string, AccessNow>(), endTools = (id: string, may: AccessNow) => { aside.forget(id); suggestions.forget(id); endTeam(id); teamDesk.leave(id); if (may === "ended") marks.suspend(id); };
   const levels = new Map<string, Level | null>();
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
@@ -149,7 +167,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     suggestions.forget(id);
     marks.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); reach.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); reach.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); endTeam(x); teamDesk.forget(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -200,6 +218,12 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     const [asked, setAsked] = useState<{ chat: string; file: FileTarget; from: "git" | "answer" } | null>(null);
     const askedFor = nav.state.chat && nav.state.detail === "files" ? `${nav.state.chat.machine}/${nav.state.chat.id}` : null;
     useEffect(() => { if (asked && asked.chat !== askedFor) setAsked(null); }, [asked, askedFor]);
+    // Words to one chat's agents go when you leave it. Kept out here, so a screen that is built anew loses nothing.
+    const openAt = nav.state.chat;
+    useEffect(() => {
+      if (teamAt && (teamAt.machine !== openAt?.machine || teamAt.id !== openAt.id)) teamDesk.leave(teamAt.machine);
+      teamAt = openAt && { machine: openAt.machine, id: openAt.id };
+    }, [openAt?.machine, openAt?.id]); // eslint-disable-line react-hooks/exhaustive-deps
     const [pulled, setPulled] = useState(false);
 
     useEffect(() => {
@@ -289,6 +313,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 ? <ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
                 : tab === DOCS_TAB
                 ? <DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} />
+                : tab === TEAM_TAB
+                ? <TeamTab key={`${at.ref.machine}/${at.ref.id}/${teamAges.get(at.ref.machine) ?? 0}`} on={nav.state.detail === TEAM_TAB && !nav.state.sheets.length} at={at} desktops={desktops} client={teamOn(at.ref.machine)} desk={teamDesk}
+                    onOpenChat={(id) => (id === at.ref.id ? nav.back() : nav.openChat({ machine: at.ref.machine, id, project: at.project?.id }))} />
                 : tab === "files"
                 ? <FilesTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).files} edits={edits} asked={asked?.chat === `${at.ref.machine}/${at.ref.id}` ? asked.file : null}
                     onAskedGone={(file) => setAsked((a) => (a?.file === file ? null : a))}

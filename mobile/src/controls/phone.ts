@@ -80,6 +80,11 @@ export interface PhoneControls {
    * and a change of who runs it waits until this is over. `held`: `act` wasn't called.
    */
   starting<T>(nodeId: string, chatId: string, act: () => Promise<T>): Promise<{ held: string } | { did: T }>;
+  /**
+   * Round one request that makes agents of these chats work, and that was held against `blocked` and its folder already
+   * (shared/team): a change of who runs any of them waits until it is over. Calls `act` at once.
+   */
+  carrying<T>(nodeId: string, chatIds: readonly string[], act: () => Promise<T>): Promise<T>;
   /** This chat was made there by a request that began at `askedAt`, so a change that was over by then is in it already. */
   born(nodeId: string, chat: Chat, askedAt: number): void;
   /** Drops all that was kept of a desktop here: paired anew, or every pairing erased. Unpairs nothing. */
@@ -371,6 +376,7 @@ export function createPhoneControls(o: {
       const since = off(); // a change can have begun while that was read
       return since ? { held: since } : { did: await carry1(nodeId, chatId, act) };
     },
+    carrying: (nodeId, chatIds, act) => chatIds.reduce((inner, id) => () => carry1(nodeId, id, inner), act)(),
     async others(nodeId, chat) {
       return (await list(nodeId, chat.project))?.filter((c) => c.id !== chat.id && c.project === chat.project && !c.archived && !elsewhere(c)) ?? null;
     },
