@@ -3,7 +3,7 @@ package expo.modules.picturepaste
 import androidx.core.view.ContentInfoCompat
 
 /**
- * What the last Paste in a message box held, until JavaScript takes it: the clip the system handed over, so the
+ * What the last Paste in a message box or press in the attach sheet held, until JavaScript takes it: the clip the system handed over, so the
  * clipboard isn't read a second time. It is an address and no bytes. It stays held while it is read, since a keyboard's
  * leave to read ends with the object.
  */

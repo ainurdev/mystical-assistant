@@ -47,5 +47,21 @@ test('the clipboard is the one of the press until the last byte is here, or noth
   // Not there at the press, there when it was read.
   mark = null; await assert.rejects(clip.picture(), code('changed'));
   mark = null; assert.equal(await createPictureClipboard({ ...native, read: async () => null }).picture(), null);
-  mark = 0; assert.ok(await clip.picture(), 'a phone that never says');
+});
+
+test('Android holds the clip in the press, so what is copied later is never read, also where the phone never says when', async () => {
+  const OLD = samplePng(4, 3), NEW = samplePng(9, 9);
+  for (const says of [true, false]) {
+    let now: string | null = OLD, copies = 1, held: string | null = null;
+    const calls: string[] = [], mark = () => (says ? copies : 0);
+    const clip = createPictureClipboard({ mark, hold() { calls.push('hold'); held = now; return held === null ? null : { id: 1, mark: mark() }; }, async take() { calls.push('take'); await null; return held!; } });
+    const got = clip.picture();
+    assert.deepEqual(calls, ['hold', 'take'], 'before any wait');
+    now = NEW; copies++;
+    if (says) await assert.rejects(got, code('changed')); else assert.equal((await got)!.read(), OLD);
+    assert.equal((await clip.picture())!.read(), NEW, 'the next press');
+    now = null; calls.length = 0;
+    assert.equal(await clip.picture(), null);
+    assert.deepEqual(calls, ['hold']);
+  }
 });

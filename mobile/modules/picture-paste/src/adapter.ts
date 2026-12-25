@@ -10,14 +10,18 @@
 import { bytesOf, headOf } from '../../../../shared/gallery/head.ts';
 import { FILE_MAX_BYTES } from '../../../../shared/node/index.ts';
 
-/** Both give plain base64 without line breaks, and reject with a `code`: see PasteCode. */
+/** `read` and `take` give plain base64 without line breaks, and reject with a `code`: see PasteCode. */
 export interface NativePicturePaste {
   /** Another number after each copy, at once and without reading what is there. Null: nothing there, or the system doesn't
-   *  say now. 0: this phone never says (Android 7). */
+   *  say now. 0: this phone never says (Android 7), so it proves nothing. */
   mark(): number | null;
-  /** The clipboard's picture, for the attach sheet. Null when it holds none. */
-  read(maxBytes: number): Promise<string | null>;
-  /** What one Paste in a message box held. It can be taken once. */
+  /** Android, for the attach sheet: takes hold of the clip itself, at once, so that what is copied later can't be the one
+   *  that is read, also where `mark` never says. Null when it holds no file. */
+  hold?(): { id: number; mark: number } | null;
+  /** iPhone, for the attach sheet: the clipboard's picture, or null. It may wait for "Allow Paste?", so it can't be held
+   *  at once, but there `mark` always says. */
+  read?(maxBytes: number): Promise<string | null>;
+  /** What was held, or what one Paste in a message box held. It can be taken once. */
   take(id: number, maxBytes: number): Promise<string>;
 }
 /** `gone`: it can't be read any more. `changed`: something else was copied meanwhile. */
@@ -37,21 +41,22 @@ function checked(base64: string): ClipboardPicture {
 
 export function createPictureClipboard(native: NativePicturePaste): PictureSource & { pasted(id: number, mark?: number): PictureSource } {
   const same = (mark: number | null) => { if (mark === null || native.mark() !== mark) throw no('changed'); };
+  const take = async (id: number, mark?: number) => {
+    const got = await native.take(id, FILE_MAX_BYTES);
+    if (mark !== undefined) same(mark);
+    return checked(got);
+  };
   return {
     async picture() {
-      const mark = native.mark(); // before the first wait, so still in the press
-      const got = await native.read(FILE_MAX_BYTES);
+      // Before the first wait, so still in the press.
+      if (native.hold) { const held = native.hold(); return held && take(held.id, held.mark); }
+      if (!native.read) return null;
+      const mark = native.mark(), got = await native.read(FILE_MAX_BYTES);
       if (got || mark !== null) same(mark);
       return got ? checked(got) : null;
     },
     /** One Paste in a message box. Making this reads nothing. `mark`: the clipboard's at that Paste, left out where a
      *  keyboard handed over a picture of its own. */
-    pasted: (id, mark) => ({
-      async picture() {
-        const got = await native.take(id, FILE_MAX_BYTES);
-        if (mark !== undefined) same(mark);
-        return checked(got);
-      },
-    }),
+    pasted: (id, mark) => ({ picture: () => take(id, mark) }),
   };
 }

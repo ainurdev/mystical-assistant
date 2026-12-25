@@ -20,6 +20,8 @@ private val KINDS = listOf("image/png", "image/jpeg", "image/gif", "image/webp")
 /** When it was copied, by the system's clock. 0 before Android 8, which doesn't say. */
 internal fun ClipDescription.mark(): Double = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) timestamp.toDouble() else 0.0
 
+internal fun ClipData.hasFile(): Boolean = (0 until itemCount).any { getItemAt(it).uri != null }
+
 /** By the clip's own description, so that nobody is asked on the main thread. Words win: with them it is an ordinary paste. */
 internal fun ClipData.isPictureOnly(): Boolean =
   description.hasMimeType("image/*") &&

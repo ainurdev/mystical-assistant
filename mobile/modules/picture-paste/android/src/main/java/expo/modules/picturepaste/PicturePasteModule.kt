@@ -2,6 +2,7 @@ package expo.modules.picturepaste
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.core.view.ContentInfoCompat
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Coroutine
@@ -21,10 +22,12 @@ class PicturePasteModule : Module() {
       (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClipDescription?.mark()
     }
 
-    AsyncFunction("read") Coroutine { maxBytes: Int ->
-      off { context ->
-        val board = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        board.primaryClip?.let { readPicture(context, it, maxBytes) }
+    // At once, in the press: the clip is a copy of this app's own from here on. Its files are read by `take`.
+    Function("hold") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.takeIf { it.hasFile() }?.let {
+        val id = Pasted.put(ContentInfoCompat.Builder(it, ContentInfoCompat.SOURCE_CLIPBOARD).build())
+        mapOf("id" to id, "mark" to it.description.mark())
       }
     }
 
@@ -32,7 +35,7 @@ class PicturePasteModule : Module() {
       off { context ->
         val payload = Pasted.take(id) ?: throw PasteError("gone")
         try {
-          readPicture(context, payload.clip, maxBytes) ?: throw PasteError("gone")
+          readPicture(context, payload.clip, maxBytes) ?: throw PasteError("kind")
         } finally {
           Pasted.done(id)
         }

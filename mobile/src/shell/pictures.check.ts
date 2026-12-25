@@ -328,3 +328,18 @@ test("another picture copied while the clipboard is read is neither staged nor u
     await s.close();
   }
 });
+
+test("a phone that never says when something was copied pastes the picture of the press, in both modes", async () => {
+  for (const mode of ["inline", "attachment"] as const) {
+    const k = setup(), s = await k.open(), NEW = samplePng(9, 9);
+    k.studio.mode = mode;
+    let now = PNG, held = "";
+    const clip = createPictureClipboard({ mark: () => 0, hold: () => { held = now; return { id: 1, mark: 0 }; }, async take() { await null; return held; } });
+    const going = k.desk.start(HERE, project(s), "Studio", clip);
+    now = NEW;
+    await going;
+    const picture = mode === "inline" ? k.desk.of(S, C).get()!.picture!.read() : k.trays.of(S, C).get().files[0]!.base64;
+    assert.deepEqual([picture, k.ups().length], [PNG, mode === "inline" ? 1 : 0]);
+    await s.close();
+  }
+});
