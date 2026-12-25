@@ -34,6 +34,7 @@ import { addBoards, TASK_DESIGNS, withBoards } from "../../../contract/designBoa
 import { addDesignSystems } from "../../../contract/designSystems/mock.ts";
 import { addGallery } from "../../../contract/gallery/mock.ts";
 import { samplePng } from "../../../contract/gallery/samples.ts";
+import { addHookWarning, hasHookWarning, HOOK_TITLE } from "../../../contract/mock/hookWarning.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { addNextSteps, rawStep } from "../../../contract/nextSteps/mock.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
@@ -400,6 +401,11 @@ function Tools() {
       <Txt size={13} color={c.txm} testID="mock-pictures">{`Pictures asked for: ${gallery.asked.length}`}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
+      {/* Below all that the smoke test scrolls to, so nothing it looks for moves down. */}
+      <Label>A turn without Mystical's hooks</Label>
+      <Group>
+        <PickRow first kind="switch" label={`Studio lists '${HOOK_TITLE}'`} on={hasHookWarning(studio)} onPress={act(() => addHookWarning(studio, Date.now() / 1000))} />
+      </Group>
     </>
   );
 }
