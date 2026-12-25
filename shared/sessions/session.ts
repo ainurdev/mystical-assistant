@@ -147,7 +147,8 @@ export interface ChatSession {
   suspend(): Promise<void>;
   /** Stop for good. A write under way isn't taken back. */
   close(): Promise<void>;
-  loadOlder(): Promise<void>;
+  /** One page of older turns. `may`: asked when the page is here; on a no it is dropped unread, since access can go while it is on its way. */
+  loadOlder(may?: () => boolean): Promise<void>;
   /**
    * What `rows` were made of when they were last drawn, for what has to name a stored event (shared/messagePins).
    * A row's key is "<turn>:<place in list(turn)>". `list` is a turn's events before any filter: they can hold an
@@ -914,12 +915,13 @@ export function createSession(o: SessionDeps): ChatSession {
       await shelf.flush().catch(() => {});
     },
     record: () => drawn,
-    async loadOlder() {
+    async loadOlder(may) {
       if (sealed || older !== "more" || link !== "online" || oldest === null) return;
       older = "loading";
       changed();
       const got = await client.chat(chatId, { tail: OLDER_TURNS, before: oldest });
       if (older !== "loading") return; // wiped meanwhile
+      if (may && !may()) { older = "more"; return changed(); }
       if (got.ok) {
         stored = mergeEvents(stored, got.value);
         oldest = got.value.oldest_seq ?? oldest;

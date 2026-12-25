@@ -6,7 +6,8 @@
  * of the message that was looked at only take away: a row that says something else is refused, and equal words prove nothing.
  *
  * A phone may hold less than its desktop. So a turn it doesn't know is asked for once, and older turns are read page
- * by page, JUMP_PAGES for each press. After that a person says whether to go on.
+ * by page, JUMP_PAGES for each press. After that a person says whether to go on. A prompt is in the list of turns and not in
+ * the pages, so once pages were read that list is read anew too: the desktop may have dropped the turn since.
  */
 import type { MessageRef } from "../node/index.ts";
 import { closedFor, placeOf, rowOf, type ChatRecord, type Closed, type PinKind, type PinRef, type Unfit } from "./identity.ts";
@@ -82,6 +83,7 @@ export async function findMessage(chat: JumpChat, m: MessageRef, said: string, o
     if (!r) return { k: "no", why: "unread" };
     const at = placeFound(r, chat.project(), m, said);
     if (at.k === "no" && at.why === "gone" && !asked && r.online) { asked = true; await chat.read(); continue; } // newer than what was read
+    if (at.k === "here" && m.seq === null && pages && !asked && r.online) { asked = true; await chat.read(); continue; }
     if (at.k !== "further") return at;
     if (chat.loading()) { await chat.changed(); continue; }
     if (pages++ === JUMP_PAGES) return at;

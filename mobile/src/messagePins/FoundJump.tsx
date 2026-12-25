@@ -8,24 +8,26 @@ import type { ChatSession } from "../../../shared/sessions/index.ts";
 import { Button, Txt, useLook } from "../sidebar";
 import { PinsHere, usePins } from "./RowPins";
 
-export function FoundJump({ jumps, nodeId, chatId, desktop, session, record, front, children }: {
+export function FoundJump({ jumps, nodeId, chatId, desktop, session, record, readable, front, children }: {
   jumps: Jumps; nodeId: string; chatId: string; desktop: string; session: ChatSession | null;
   /** The chat as it is at that moment, with this phone's access as last heard. */
   record: () => ChatRecord | null;
+  /** Whether this phone may read this chat now, by the latest word from anywhere in the app. */
+  readable: () => boolean;
   /** The chat is what the person looks at: no panel, sheet or page over it. */
   front: boolean; children: ReactNode;
 }) {
   const { c } = useLook(), ctx = useContext(PinsHere), board = ctx?.board ?? null, aim = usePins(board)?.aim ?? null;
   const any = useSyncExternalStore(jumps.subscribe, jumps.get), jump = any?.message.nodeId === nodeId && any.message.chatId === chatId ? any : null;
-  const now = useRef(record);
-  useEffect(() => { now.current = record; });
+  const now = useRef({ record, readable });
+  useEffect(() => { now.current = { record, readable }; });
 
   useEffect(() => {
     if (!session || jump?.step.k !== "looking") return;
     let on = true, wake = () => {};
     const draft = session.getSnapshot().draft.text;
     void findMessage({
-      record: () => now.current(), project: () => session.getSnapshot().project, read: () => session.open(), loadOlder: () => session.loadOlder(),
+      record: () => (now.current.readable() ? now.current.record() : null), project: () => session.getSnapshot().project, read: () => session.open(), loadOlder: () => session.loadOlder(() => now.current.readable()),
       loading: () => session.getSnapshot().older === "loading",
       changed: () => new Promise((ok) => { const off = session.subscribe(() => wake()); wake = () => { off(); ok(); }; }),
     }, jump.message, jump.said, () => on && session.getSnapshot().draft.text === draft).then((step) => { if (on) { if (step) jumps.step(jump, step); else jumps.end(jump); } });

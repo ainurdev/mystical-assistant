@@ -6,6 +6,8 @@ import { test, type TestContext } from "node:test";
 import { addPins, MIXED, pinChat, turnOf } from "../messagePins/mock.ts";
 import { IDS } from "../mock/index.ts";
 import type { MockChat } from "../mock/desktop.ts";
+import { addReceived, DEVICE_RUN, MARK as THEIRS, TEAM_CHAT } from "../mock/received.ts";
+import { acrossChats } from "../mock/search.ts";
 import { createAppHarness, twinWorld } from "./app.ts";
 
 const S = IDS.studio, L = IDS.laptop, SHOW = "Show it in the chat", MARK = "The found message starts here";
@@ -13,11 +15,18 @@ const wait = (ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); });
 const shelves = (n: number, word = "Shelf") => Array.from({ length: n }, (_, i) => ({ prompt: `${word} ${i + 1} please`, events: [{ type: "text", text: `${word} ${i + 1} is done.` }, { type: "result", result: `${word} ${i + 1} is done.`, cost: 0, elapsed: 3, is_error: false }] as MockChat["events"] }));
 interface Went { to: "row"; key: string } interface Near { to: "near" }
 
-async function setup(t: TestContext, o: { stuck?: boolean } = {}) {
+async function setup(t: TestContext, o: { stuck?: boolean; received?: boolean } = {}) {
   const world = twinWorld(), chats = (id: string) => world.desktop(id)["chats"] as Map<string, MockChat>;
   const put = (at: string, c: MockChat) => { chats(at).set(c.chat.id, c); return c; };
   const mixed = put(S, pinChat(1, "Every kind", MIXED)), long = put(S, pinChat(2, "Sixty shelves", shelves(60))), far = put(S, pinChat(5, "Far shelves", shelves(130)));
   put(L, pinChat(2, "Laptop shelves", shelves(60, "Jar")));      // the same chat id and turn ids, on another machine
+  if (o.received) {
+    const spec = { chats: [] as MockChat[] };
+    addReceived(spec as never);
+    for (const c of spec.chats) put(S, c);
+    // Ordinary chats of this person's own, with the very ids of those two, on the other machine.
+    for (const [n, id] of [[6, TEAM_CHAT], [7, DEVICE_RUN]] as const) { const c = pinChat(n, `Own twin ${n}`, shelves(3, `${THEIRS} twin ${n} jar`)); c.chat.id = id; put(L, c); }
+  }
   addPins(world); world.desktop(L).experimental = true;          // without it a desktop doesn't look inside one chat
   const x = createAppHarness(world), went: (Went | Near)[] = [], React = x.React as any, h = React.createElement, View = x.reactNative["View"];
   const FlatList = ({ data, renderItem, keyExtractor, ListHeaderComponent, ListFooterComponent, onScrollToIndexFailed, ref, ...props }: any) => {
@@ -48,7 +57,13 @@ async function setup(t: TestContext, o: { stuck?: boolean } = {}) {
   const marked = () => x.nodes().filter((n) => n.props["accessibilityLabel"] === MARK).length, bar = () => { const n = x.field("found-jump"); return n ? x.words(n) : ""; };
   const landed = async () => { await x.until(() => marked() === 1, "the mark"); await wait(700); await x.settle(); };
   const touch = async () => { (x.nodes().findLast((n) => typeof n.props["onTouchStart"] === "function")!.props["onTouchStart"] as () => void)(); await x.settle(); };
-  return { ...x, went, chats, mixed, long, far, open, type, find, rows, pages, marked, bar, landed, touch, draft: () => x.field("composer")!.props["value"] };
+  /** The next pages of older turns: `answer` stands in for the way back, after the desktop has answered or instead of it. */
+  const link = world.link as { request: (r: { path: string }) => Promise<unknown> }, ask = link.request.bind(link);
+  const older = (answer: ((real: () => Promise<unknown>) => Promise<unknown>) | null) => { link.request = answer ? (r) => (/tail=20/.test(r.path) ? answer(() => ask(r)) : ask(r)) : ask; };
+  /** All that is drawn, read out, logged or kept. */
+  const out = () => JSON.stringify([x.texts(), x.nodes().map((n) => [n.props["accessibilityLabel"], n.props["accessibilityHint"], n.props["accessibilityValue"]]), x.said, x.logged, [...x.kept]]);
+  const across = async (words: string) => { const n = x.nodes().findLast((k) => typeof k.props["onChangeText"] === "function")!; (n.props["onChangeText"] as (s: string) => void)(words); await wait(700); await x.settle(); };
+  return { ...x, older, out, across, went, chats, mixed, long, far, open, type, find, rows, pages, marked, bar, landed, touch, draft: () => x.field("composer")!.props["value"] };
 }
 const HIT = (n: number) => new RegExp(`^(You asked|It said|It answered|Found): .*(Shelf ${n} |answer or in an error)`);
 
@@ -150,9 +165,89 @@ test("words said twice in a turn: the number tells which one, and the answer tha
 
 test("a hit of the search over all chats opens its message, and only the press after that goes to its place", async (t) => {
   const x = await setup(t);
-  const field = x.nodes().findLast((n) => typeof n.props["onChangeText"] === "function")!; (field.props["onChangeText"] as (s: string) => void)("Shelf 9 please"); await wait(700);
+  await x.across("Shelf 9 please");
   await x.until(() => x.has(/^Sixty shelves/) && !x.has(/^Every kind/), "only the chats with those words"); await x.tap(/^Sixty shelves/);
   await x.until(() => x.has(SHOW), "the message over its chat"); await x.settle(); assert.equal(x.went.length, 0);
   await x.tap(SHOW); await x.landed();
   assert.deepEqual([...new Set(x.rows())], [`${turnOf(2, 9)}:p`]); assert.equal(x.writes().length, 0);
+  // Back in the sidebar the same words and hits are there, with no new search. The search inside a chat starts empty.
+  const asked = () => x.world.traffic.filter((r) => /chats-search/.test(r.path)).length, n = asked();
+  await x.tap(/^Back to the sidebar/); await x.settle();
+  assert.ok(x.nodes().some((k) => k.props["value"] === "Shelf 9 please") && x.has(/^Sixty shelves/) && !x.has(/^Every kind/)); assert.equal(asked(), n);
+  await x.tap(/^Sixty shelves/); await x.until(() => x.has(SHOW), "its message once more"); await x.tap("Close"); await wait(300); await x.settle();
+  await x.tap(/Change how it runs/); await x.until(() => x.has(/Find/), "its first page"); await x.tap(/Find/); await x.settle();
+  assert.equal(x.nodes().findLast((k) => k.props["accessibilityLabel"] === "Words to find in this chat")!.props["value"], "");
+});
+
+test("an older page that comes after access is gone moves, marks and says nothing, and a kept press neither", async (t) => {
+  const gone: [string, (y: Awaited<ReturnType<typeof setup>>) => Promise<void>][] = [
+    ["reads no chats now", async (y) => { y.world.desktop(S).setLevel("run"); await y.refresh(); }],
+    ["removed there", async (y) => { y.world.desktop(S).removeDevice(); await y.refresh(); }],
+    ["a teammate's run after all", async (y) => { y.long.chat.origin = "device-run:sample"; await y.refresh(); }],
+    ["unpaired here", async (y) => { await y.tap(/^Back to the sidebar/); await y.tap("Settings"); await y.tap(/^Studio\. /); await y.tap("Forget Studio"); await y.tap("Forget it"); await y.until(() => !y.has(/^Sixty shelves/), "Studio gone"); }],
+  ];
+  for (const [what, lose] of gone) {
+    const y = await setup(t);
+    await y.open("Sixty shelves"); await y.find("Shelf 45 please", HIT(45));
+    let go = () => {}, held = 0; const gate = new Promise<void>((ok) => { go = ok; });
+    y.older(async (real) => { const got = await real(); held++; await gate; return got; });      // the desktop has answered already
+    const kept = y.grab(SHOW)!; kept(); await y.until(() => held === 1, `${what}: the page on its way`);
+    await lose(y); const from = y.world.traffic.length;
+    go(); await wait(400); await y.settle(); kept(); kept(); await wait(300); await y.settle();
+    assert.deepEqual([y.went.length, y.marked(), held], [0, 0, 1], what);
+    assert.doesNotMatch(y.out(), /Shelf 45 |found message starts/i, what);
+    const later = y.world.traffic.slice(from);
+    assert.deepEqual(later.filter((r) => r.path.includes(y.long.chat.id)).map((r) => `${r.nodeId === L ? "Laptop" : "Studio"} ${r.path}`), [], `${what}: read again, or on the twin`);
+    assert.equal(later.filter((r) => r.method === "POST" && r.path.includes("session")).length, 0, what);
+    await y.end();
+  }
+});
+
+test("a page that fails is asked for once a press, and a message that went meanwhile leads nowhere near", async (t) => {
+  for (const [what, fail] of [["an error", async () => ({ status: 500, body: { error: "invented" } })], ["silence", async () => { throw Object.assign(new Error("invented"), { code: "no_reply" }); }]] as const) {
+    const x = await setup(t); let n = 0;
+    await x.open("Sixty shelves"); await x.find("Shelf 45 please", HIT(45));
+    x.older(() => { n++; return fail(); });
+    await x.tap(SHOW); await x.until(() => /weren't read/.test(x.bar()), what); await wait(500); assert.deepEqual([n, x.went.length, x.marked()], [1, 0, 0], what);
+    await x.tap("Try again"); await wait(300); await x.settle(); assert.deepEqual([n, x.went.length], [2, 0], what);
+    await x.tap("Dismiss"); x.older(null); await wait(500); assert.deepEqual([x.bar(), x.went.length, x.marked(), x.writes().length], ["", 0, 0, 0], what);
+    await x.end();
+  }
+  for (const words of ["Shelf 45 is", "Shelf 45 please"]) {
+    const x = await setup(t), id = turnOf(2, 45);
+    await x.open("Sixty shelves"); await x.find(words, HIT(45));
+    x.long.turns.splice(44, 1); x.long.events = x.long.events.filter((e) => e.turn_id !== id);
+    const from = x.world.traffic.length;
+    await x.tap(SHOW); await x.until(() => /isn't in the chat any more/.test(x.bar()), words); await wait(400); await x.settle();
+    assert.deepEqual([x.went.length, x.marked(), x.writes().length], [0, 0, 0], words);
+    const reads = x.world.traffic.slice(from).filter((r) => r.path.includes(`sessions/${x.long.chat.id}`)).length; assert.ok(reads <= 3, `${reads} reads`);
+    await x.end();
+  }
+});
+
+test("a teammate's chat and a hosted run: nothing of theirs comes out of a search, no hit opens them, and the own chats with their ids do", async (t) => {
+  const x = await setup(t, { received: true }), LEAK = /reads its settings|asks for a build|INVENTED-TEAMMATE is done|kiln timer/i;
+  const raw = acrossChats(x.chats(S).values(), THEIRS, 40) as { session_id: string }[];
+  assert.deepEqual(raw.map((h) => h.session_id).sort(), [TEAM_CHAT, DEVICE_RUN].sort(), "the desktop does answer with both");
+  await x.across(THEIRS);
+  await x.until(() => x.has(/^Own twin 6/) && x.has(/^Own twin 7/), "the own two");
+  assert.ok(x.world.traffic.some((r) => r.nodeId === S && /chats-search/.test(r.path)), "Studio was asked");
+  assert.doesNotMatch(x.out(), LEAK); assert.equal(x.has(/^(Kiln door|A teammate's)/), false, "no row of theirs");
+  for (const n of [6, 7]) {
+    await x.tap(new RegExp(`^Own twin ${n}`)); await x.until(() => x.has(SHOW), `twin ${n}`); await x.tap(SHOW); await x.landed();
+    assert.ok(x.rows().at(-1)!.startsWith(turnOf(n, 1).slice(0, -1))); assert.doesNotMatch(x.out(), LEAK);
+    await x.tap(/^Back to the sidebar/); await x.settle();
+  }
+  // Straight from the list: no search in it, no preview, no jump. And the search inside a chat, asked for past the screens.
+  await x.across("");
+  const n = x.went.length;
+  for (const [id, row] of [[TEAM_CHAT, /^Kiln door drawings/], [DEVICE_RUN, /^A teammate's (device )?run/]] as const) {
+    const labels = x.nodes().map((k) => k.props["accessibilityLabel"]).filter((l) => /teammate|kiln/i.test(String(l)));
+    assert.ok(x.has(row) && x.grab(row), `the row of ${id} among ${labels.join(" / ")}`);
+    await x.tap(row); await wait(300); await x.settle(); assert.deepEqual([x.has(SHOW), x.has(/Change how it runs/), x.bar()], [false, false, ""], id); assert.doesNotMatch(x.out(), LEAK, id); await x.tap(/^Back to the sidebar/); await x.settle();
+    const got = await x.controls.app.desktop(S).controls.searchChat({ id, project: "/", title: "t" }, THEIRS);
+    assert.ok(!got.ok || !got.value.length, id); assert.doesNotMatch(JSON.stringify(got), LEAK, id);
+  }
+  assert.equal(x.went.length, n); assert.equal(x.writes().length, 0);
+  assert.deepEqual(x.world.traffic.filter((r) => r.nodeId === S && new RegExp(`sessions/(${TEAM_CHAT}|${DEVICE_RUN})`).test(r.path)).map((r) => r.path), [], "neither was read");
 });

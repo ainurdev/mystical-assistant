@@ -99,7 +99,8 @@ A hit opens a preview of its message. "Show it in the chat" there goes to the me
 all chats. It uses the pins' rules for which row a message is, their mark and their scroll (`jump.ts`, `FoundJump.tsx`), and writes nothing.
 
 - Refused, with the reason said: another desktop, chat or project; a turn made in an editor; words not proven to be an answer; a row that no longer says what the preview showed.
-- Older turns are read with `ChatSession.loadOlder`, `JUMP_PAGES` for one press. Then a person chooses to read on.
+- Older turns are read with `ChatSession.loadOlder`, `JUMP_PAGES` for one press. Then a person chooses to read on. A page that
+  comes after access is gone is dropped, not drawn.
 - A touch in the chat, a letter in the draft, a panel or page over it, the background, leaving the chat or less access ends it, and nothing scrolls later.
 - `contract/navigation/jump.check.ts` holds this in the app with a pretend list. Whether a phone's screen really gets there needs an emulator.
 

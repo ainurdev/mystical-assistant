@@ -4,6 +4,8 @@
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { DraftOwner } from "../../../shared/composerSuggestions/index.ts";
 import type { ChatRecord, Jumps, PinBoards } from "../../../shared/messagePins/index.ts";
+import type { Lists } from "../../../shared/deviceRuns/index.ts";
+import { receivedChat } from "../../../shared/node/index.ts";
 import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
 import { ChatAsideHost, gateOf, type ChatAside } from "../chatAside";
 import { SuggestionList, type ComposerSuggestions, type SuggestBox } from "../composerSuggestions";
@@ -34,10 +36,14 @@ export function WithPins({ boards, desktops, at, desktop, children }: { boards: 
 }
 
 /** Inside `WithPins`: where a found message is shown in its place. Each step asks the open chat and the lists anew. */
-export function WithFound({ jumps, desktops, at, desktop, front, children }: { jumps: Jumps; desktops: Desktops; at: ChatContext; desktop: string; front: boolean; children: ReactNode }) {
+export function WithFound({ jumps, desktops, lists, at, desktop, front, children }: { jumps: Jumps; desktops: Desktops; lists: Lists; at: ChatContext; desktop: string; front: boolean; children: ReactNode }) {
   const { machine: nodeId, id: chatId } = at.ref, { session } = useChatSession(nodeId, chatId);
   const record = () => { const r = session && recordOf(session, session.getSnapshot()); return r && pinsAsOfNow(desktops, r); };
-  return <FoundJump jumps={jumps} nodeId={nodeId} chatId={chatId} desktop={desktop} session={session} record={record} front={front}>{children}</FoundJump>;
+  const readable = () => {
+    const row = lists(nodeId)?.find((r) => (r as { id?: unknown }).id === chatId) as Parameters<typeof receivedChat>[0] | undefined;
+    return !!session && asOfNow(desktops, session.getSnapshot()).desktop !== null && !(row && receivedChat(row));
+  };
+  return <FoundJump jumps={jumps} nodeId={nodeId} chatId={chatId} desktop={desktop} session={session} record={record} readable={readable} front={front}>{children}</FoundJump>;
 }
 
 /** The Session tab's facts, with the chat's pinned messages under them. `onGo` leaves the panel for the chat. */
