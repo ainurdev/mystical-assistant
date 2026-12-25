@@ -24,6 +24,7 @@ import { withEvents } from "../../../contract/eventRows/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
+import { addNotices } from "../../../contract/notices/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
@@ -76,6 +77,8 @@ const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true
 /** Studio's and Laptop's have one id. The folders are those of the projects' mock, so its switches count here too. */
 const autos = addAutomations(world, Object.fromEntries(Object.entries(demoAutomations()).map(([id, d]) => [id, { ...d, cwds: {}, trees: {} }])));
 const studioAutos = autos.get(IDS.studio)!;
+/** Last: the automations' mock answers this route too. Its teammate's chat and hosted run are the ones Studio lists already. */
+const bell = addNotices(world, undefined, { team: TEAM_CHAT, hosted: RUNS.done }).get(IDS.studio)!;
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
@@ -179,6 +182,10 @@ function Tools() {
         {lose("Lose the reply to the next change of an automation or a wait", /automations\/(save|toggle|delete|run|try|test|script)$|sessions\/[^/]+\/wait$/)}
         <PickRow kind="switch" label="In 15 seconds, someone changes 'Morning look' at Studio" on={false} onPress={() => { setTimeout(() => studioAutos.change("a00000000001", { prompt: "Changed at the desktop." }), 15_000); }} />
         <PickRow kind="switch" label="The reading list waits for the basket rules" on={studioAutos.waits.some((w) => w.chat === IDS.shortChat && w.on)} onPress={act(() => studioAutos.waitOn(IDS.shortChat, IDS.longChat, "Split the basket rules", "merge the list"))} />
+        {lose("Lose the reply to the next notices marked read", /api\/notices$/)}
+        <PickRow kind="switch" label="Someone reads Studio's bell" on={false} onPress={act(() => bell.mark(null))} />
+        <PickRow kind="switch" label="In 10 seconds, someone reads Studio's bell" on={false} onPress={() => { setTimeout(() => bell.mark(null), 10_000); }} />
+        <PickRow kind="switch" label="In 10 seconds, a new notice comes at Studio" on={false} onPress={() => { setTimeout(() => bell.add("done", IDS.editorChat), 10_000); }} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>

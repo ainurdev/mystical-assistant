@@ -7,7 +7,7 @@ import { useChatSession } from "../sessions";
 import { Txt, useLook, type ChatContext } from "../sidebar";
 import type { Autos } from "./autos";
 
-export function AutomationsTab({ at, autos, pins, onOpenChat }: { at: ChatContext; autos: Autos; pins: Pins; onOpenChat: (chat: { machine: string; id: string }) => void }) {
+export function AutomationsTab({ at, autos, pins, onOpenChat, onBell }: { at: ChatContext; autos: Autos; pins: Pins; onOpenChat: (chat: { machine: string; id: string }) => void; onBell: () => void }) {
   const { c } = useLook(), { machine: nodeId, id } = at.ref, open = useChatSession(nodeId, id), [pin, setPin] = useState<Pin | null>(null);
   useSyncExternalStore(autos.subscribe, autos.version);
   // Only for a warning, from what the phone knows already: the desktop says itself where a run works.
@@ -15,5 +15,5 @@ export function AutomationsTab({ at, autos, pins, onOpenChat }: { at: ChatContex
   const name = at.machine?.name ?? "That desktop", shut = !at.machine || !at.project ? `${name} hasn't said which project this is.` : autos.shut(name, nodeId, open.session ? open.now.received ?? null : null);
   if (shut !== null || !at.machine || !at.project) return <Txt testID="automations-closed" color={c.txm} style={{ padding: 16 }} accessibilityLiveRegion="polite">{shut ?? ""}</Txt>;
   return <AutomationsDetail client={autos.on(nodeId)} desk={autos.desk} machine={at.machine} project={at.project} worktree={pin?.main === false ? pin.branch ?? "" : pin?.main ? null : undefined}
-    onOpenChat={(chat) => onOpenChat({ machine: nodeId, id: chat })} />;
+    onOpenChat={(chat) => onOpenChat({ machine: nodeId, id: chat })} onBell={onBell} />;
 }

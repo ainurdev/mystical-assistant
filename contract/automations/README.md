@@ -21,7 +21,7 @@ asks for one thing at a time.
 5. **A chat that isn't yours** (a teammate's, a hosted run) shows no automations beside it.
 6. `worktree` only draws a warning. Which folder a run gets is always read from the desktop.
 7. Signing out or clearing the app asks first when `desk.count()` isn't 0. Drafts live in memory only, so ending the app loses them.
-8. **Notices.** The third segment, "What it sends", has the settings of what goes where. `GET notices` answers with the rows too: they are dropped when it is read, and nothing here marks one.
+8. **Notices.** The third segment, "What it sends", has the settings of what goes where. `GET notices` answers with the rows too: they are dropped when it is read, and nothing here marks one. A button there opens the sidebar's bell (`contract/notices/README.md`).
 
 No new dependency, native module or permission is needed.
 

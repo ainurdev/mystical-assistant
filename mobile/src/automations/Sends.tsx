@@ -6,7 +6,7 @@ import { NOTICE_GROUPS, ROUTES, sayProblem, type AutomationsClient, type PrefCha
 import { Button, Group, Label, PickRow } from "../sidebar";
 import { Choice, Note, Trouble, useRead } from "./parts";
 
-export function Sends({ client, desktop }: { client: AutomationsClient; desktop: string }) {
+export function Sends({ client, desktop, onBell }: { client: AutomationsClient; desktop: string; onBell?: () => void }) {
   const got = useRead<Settings>(() => client.sends()), [busy, setBusy] = useState(false), [said, setSaid] = useState<string | null>(null), [open, setOpen] = useState(false), going = useRef(false);
   const n = got.value;
   if (!n) return got.problem ? <Trouble problem={got.problem} desktop={desktop} onRetry={got.reload} /> : <Note>{`Asking ${desktop}…`}</Note>;
@@ -29,6 +29,7 @@ export function Sends({ client, desktop }: { client: AutomationsClient; desktop:
         <Label>{`What ${desktop} sends`}</Label>
         <Group><PickRow first kind="switch" label="Quiet hours" sub={`${n.prefs.quiet.from} to ${n.prefs.quiet.to} by its own clock${n.quiet ? ", on now" : ""}. ${n.prefs.quiet.needs ? "What needs you still comes through." : "Nothing comes through."} The hours are changed there.`} on={n.prefs.quiet.on} disabled={busy} onPress={() => void change({ what: "quiet", from: n.prefs.quiet.on, to: !n.prefs.quiet.on })} /></Group>
       </View>
+      {onBell && <Button label={`Open the notifications of ${desktop}`} onPress={onBell} />}
       <Note>An automation's result goes to Telegram at any hour. Quiet hours and the settings below don't hold it back.</Note>
       <Button label={open ? "Hide what goes where" : "Show what goes where"} onPress={() => setOpen(!open)} />
       {open && (
