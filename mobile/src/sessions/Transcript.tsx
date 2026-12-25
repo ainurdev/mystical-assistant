@@ -26,7 +26,7 @@ export function liveLine(s: Snapshot, desktop: string): { text: string; lane: "w
   return { lane: "work", text: turn.boot ? `${turn.boot[0]?.toUpperCase()}${turn.boot.slice(1)}…` : "Working…" };
 }
 
-export function Transcript({ session, now, desktop, events, activity, local }: { /** Puts this phone's own copies in their places. */ local?: (all: readonly Picture[]) => readonly Picture[]; session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat" | "detail">; activity: Activity }) {
+export function Transcript({ session, now, desktop, events, activity, local }: { /** Puts this phone's own copies in their places. */ local?: (all: readonly Picture[]) => readonly Picture[]; session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat" | "detail" | "under">; activity: Activity }) {
   const { c, theme } = useLook();
   const list = useRef<FlatListInstance>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());

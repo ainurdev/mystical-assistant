@@ -110,14 +110,14 @@ export const RowView = memo(function RowView(p: RowProps) {
   return <>{body}<Here of={row.k === "event" && row.row.kind === "figure" ? pictures.map((x) => ({ ...x, caption: undefined })) : pictures} /></>;
 });
 
-function Body({ row, open, onOpen, slots, onOpenChat, detail, activity, context, pictures }: RowProps) {
+function Body({ row, open, onOpen, slots, onOpenChat, detail, under, activity, context, pictures }: RowProps) {
   const { c } = useLook();
   switch (row.k) {
     case "prompt": return <Said text={row.text} foot={`${row.files ? `${row.files === 1 ? "1 file" : `${row.files} files`}, ` : ""}${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
     case "added": return <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
     case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} answer={row.answer} /></View>;
     case "end": return context ? <TurnEnd ending={row.ending} context={context} /> : null;
-    case "event": return isActivity(row.row) ? <ActivityCard row={row.row} open={open} onOpen={onOpen} activity={activity} /> : <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} detail={detail} />;
+    case "event": return isActivity(row.row) ? <ActivityCard row={row.row} open={open} onOpen={onOpen} activity={activity} /> : <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} detail={detail} under={under} />;
     case "work": return <Work row={row} open={open} onOpen={onOpen} pictures={pictures} />;
     case "note": {
       const color = { plain: c.txm, ok: c.ok, bad: c.err, ask: c.ask }[row.tone];

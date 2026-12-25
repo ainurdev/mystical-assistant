@@ -20,7 +20,7 @@ import { Transcript } from "./Transcript";
 export interface ChatExtras {
   /** What other parts draw of the chat's events. Made once, outside render. A helper's chat opens through `onOpenChat`
    *  of this view, unless this has one of its own. */
-  events?: Pick<EventRowViewProps, "slots" | "onOpenChat" | "detail">;
+  events?: Pick<EventRowViewProps, "slots" | "onOpenChat" | "detail" | "under">;
   /** Model, permissions, attachments: at the left of the composer's bar, in place of the mode's
    *  name. After a change call `session.open()`, which reads the chat again.
    *  A change to Bypass while a turn runs also allows the cards that wait (`now.cards`): ask first. */

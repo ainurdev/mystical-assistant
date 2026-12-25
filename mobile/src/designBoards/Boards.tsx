@@ -13,12 +13,12 @@ const Ctx = createContext<{ open: (o: OpenBoard) => void; place: BoardPlace } | 
 function useHost() { const h = useContext(Ctx); if (!h) throw new Error("Boards need a <BoardsHost>"); return h; }
 
 /** `readable`: this phone may still read what stands under it. False closes what is open. */
-export function BoardsHost({ children, readable, machine, book, head, onDesktop, onOpenChat }: BoardPlace & { readable: boolean; children: ReactNode }) {
+export function BoardsHost({ children, readable, machine, book, head, onDesktop, onBrowser, onOpenChat }: BoardPlace & { readable: boolean; children: ReactNode }) {
   const [open, setOpen] = useState<(OpenBoard & { of: string }) | null>(null), may = readable && machine.state !== "removed";
   // Another desktop, or no right to read it any more: what was open goes at once.
   if (open && (open.of !== machine.id || !may)) setOpen(null);
   const { id, name, state } = machine;
-  const place = useMemo((): BoardPlace => ({ machine: { id, name, state }, book, head, onDesktop, onOpenChat: onOpenChat && ((c) => { setOpen(null); onOpenChat(c); }) }), [id, name, state, book, head, onDesktop, onOpenChat]);
+  const place = useMemo((): BoardPlace => ({ machine: { id, name, state }, book, head, onDesktop, onBrowser, onOpenChat: onOpenChat && ((c) => { setOpen(null); onOpenChat(c); }) }), [id, name, state, book, head, onDesktop, onBrowser, onOpenChat]);
   const show = useCallback((o: OpenBoard) => setOpen({ ...o, of: id }), [id]), host = useMemo(() => ({ open: show, place }), [show, place]);
   return <Ctx.Provider value={host}>{children}{open && open.of === id && may && <BoardScreen key={`${id}/${open.chatId}/${open.board}`} open={open} place={place} onClose={() => setOpen(null)} />}</Ctx.Provider>;
 }
@@ -44,6 +44,7 @@ export const DesignCard = memo(function DesignCard({ event, chatId, chat }: { ev
       <Txt size={15} w="700" color={c.txb}>{e.title}</Txt>
       <Note>{`This is the chat's own browser on ${place.machine.name}. It stays there, with what it is signed in to.`}</Note>
       <Steps of={desktopSteps(place.machine.name, chat, e.title)} />
+      {place.onBrowser && <View style={{ alignItems: "flex-start" }}><Button label="The browser's tabs now" onPress={() => place.onBrowser!(chatId)} /></View>}
       {place.onDesktop && <View style={{ alignItems: "flex-start" }}><Button label="Hand over to the desktop" onPress={() => place.onDesktop!({ kind: "browser", nodeId: place.machine.id, chatId, board: e.board, page: null })} /></View>}
     </View>
   );

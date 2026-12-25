@@ -94,7 +94,7 @@ test("sharing: the whole text, once, for the chat and desktop it was reviewed on
   assert.match(screen, /place\.still\?\.\(\) !== false && AppState\.currentState === "active"/);
   assert.match(screen, /<Note tone="care">\{PLAIN\}<\/Note>/);
   assert.match(screen, /<FlatList data=\{text\}/);
-  assert.match(app, /pasting\.forget\(id\); views\.forget\(id\); \}/);
+  assert.match(app, /pasting\.forget\(id\); views\.forget\(id\);/);
   assert.match(app, /if \(id === null\) views\.forgetAll\(\); else views\.forget\(id\);/);
   assert.match(app, /still: \(\) => lets\(at\.ref\.machine\) && desktops\.data\(\)/);
   assert.match(app, /views = createViewsBook\(link\)/);

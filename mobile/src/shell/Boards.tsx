@@ -16,6 +16,8 @@ export interface BoardsAt {
   /** False once this desktop refused the phone or another machine answered for it. */
   lets: boolean;
   onOpenChat: (chatId: string) => void;
+  /** To the open chat's Browser tab. Only its own card gets the button. */
+  onBrowser?: () => void;
 }
 /** The open chat, where its designs may be opened. Null: its rows stay plain. */
 const Here = createContext<{ id: string; title: string } | null>(null);
@@ -25,8 +27,8 @@ export function useReadable({ at, lets }: Pick<BoardsAt, "at" | "lets">): { titl
   return lets && session && now && !now.received && (now.access === "drive" || now.access === "read") ? { title: now.title || at.ref.title || "this chat" } : null;
 }
 /** `head`: only for a picture whose bytes are in the page itself. draw.ts asks for no address and holds a page to one share of pixels. */
-function Host({ book, at, desktop, onOpenChat, readable, children }: BoardsAt & { readable: boolean; children: ReactNode }) {
-  return <BoardsHost book={book} machine={{ id: at.ref.machine, name: desktop, state: at.machine?.state }} readable={readable} head={headOf} onOpenChat={onOpenChat}>{children}</BoardsHost>;
+function Host({ book, at, desktop, onOpenChat, onBrowser, readable, children }: BoardsAt & { readable: boolean; children: ReactNode }) {
+  return <BoardsHost book={book} machine={{ id: at.ref.machine, name: desktop, state: at.machine?.state }} readable={readable} head={headOf} onBrowser={onBrowser && ((id) => { if (id === at.ref.id) onBrowser(); })} onOpenChat={onOpenChat}>{children}</BoardsHost>;
 }
 
 /** Round a chat. */

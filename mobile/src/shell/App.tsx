@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type R
 import { AppState, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { createBackgroundClient, type BackgroundClient } from "../../../shared/backgroundControls/index.ts";
+import { createBrowserLooks } from "../../../shared/browserView/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
 import { createDesignSystemsClient, type DesignSystemsClient } from "../../../shared/designSystems/index.ts";
 import { endsAccess } from "../../../shared/deviceRuns/index.ts";
@@ -43,6 +44,7 @@ import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
 import { DETAIL_TABS, Group, HOME, Label, TileCtx, toPrefs, useSidebarNav, type KeptStart, type NavState, type ChatContext, type SidebarPrefs } from "../sidebar";
 import { ButlerBoards, ChatDesign, DesignsTab, DESIGNS_TAB, WithBoards } from "./Boards";
+import { BrowserTab, BROWSER_TAB, underRow, WithBrowser } from "./Browser";
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
 import { WithNamedFiles } from "./Named";
@@ -59,7 +61,7 @@ import { shield } from "./shield";
 const EVERY_MS = 10_000;
 const DOCS_TAB = "docs";
 /** The right panel's tabs that are built. */
-const TABS = [...DETAIL_TABS.filter((t) => ["session", "files", "git", "project", DOCS_TAB].includes(t.key)), DESIGNS_TAB, VIEWS_TAB, MAP_TAB];
+const TABS = [...DETAIL_TABS.filter((t) => ["session", "files", "git", "project", DOCS_TAB].includes(t.key)), DESIGNS_TAB, VIEWS_TAB, MAP_TAB, BROWSER_TAB];
 
 const drawView: DrawView = (event) => <PageView event={event} />;
 /** A report's text, by the docs' own reader. Only a view in it can be pressed: it opens whole, from what is here already. */
@@ -67,6 +69,7 @@ const drawText: RenderText = (text) => <MarkdownText text={text} drawView={drawV
 /** Made once: a new one would draw every row again. The row is #89's own; the button goes under it. */
 const EVENTS: NonNullable<ChatExtras["events"]> = {
   detail: recordDetail,
+  under: underRow,
   slots: { background: ({ row, event, open, onOpen }) => <><EventRowView row={row} open={open} onOpen={onOpen} /><ManageHere row={row} event={event} /></>,
     design: ({ row, event, open, onOpen }) => <ChatDesign event={event} plain={<EventRowView row={row} open={open} onOpen={onOpen} />} />,
     data: ({ row, event, open, onOpen }) => <ChatData event={event} plain={<EventRowView row={row} open={open} onOpen={onOpen} />} /> } satisfies EventRowViewProps["slots"],
@@ -133,6 +136,8 @@ export function createApp({ node, storage, picker, clipboard, tools, unreleased 
   };
   /** Design boards, in memory. Only the note of a message without an answer is kept, by the storage itself: `keep` turns a failed read into null. */
   const boards = createBoards({ link, gate, desktop: (id) => app.desktop(id), keep: storage, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } });
+  /** One look at one chat's shared browser, from a press, and only at its state. */
+  const looks = createBrowserLooks(link);
   /** What projects keep of their views, in memory. */
   const views = createViewsBook(link);
   /** One for each desktop, so its one write at a time holds over a screen that is built anew. */
@@ -158,7 +163,7 @@ export function createApp({ node, storage, picker, clipboard, tools, unreleased 
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); boards.saw(id, now); views.saw(id, now); }
       // Off its list, or lowered: words about its files go. Another machine at its address only hides them (work.ts).
       const { problem } = desktops.contact(id), out = !!problem && endsAccess(problem);
-      if (!out) shutOut.delete(id); else if (!shutOut.has(id)) { shutOut.add(id); marks.forget(id); boards.saw(id, null); pictures.forget(id); pasting.forget(id); views.forget(id); }
+      if (!out) shutOut.delete(id); else if (!shutOut.has(id)) { shutOut.add(id); marks.forget(id); boards.saw(id, null); pictures.forget(id); pasting.forget(id); views.forget(id); looks.forget(id); }
       if (now === "run" || (out && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
     }
   });
@@ -177,6 +182,7 @@ export function createApp({ node, storage, picker, clipboard, tools, unreleased 
     pictures.forget(id);
     pasting.forget(id);
     if (id === null) views.forgetAll(); else views.forget(id);
+    looks.forget(id);
     copyMove.clear(id);
     reports.forget(id);
     refs.forget(id);
@@ -323,12 +329,14 @@ export function createApp({ node, storage, picker, clipboard, tools, unreleased 
                     onTakenBack={() => setAsked((a) => (a?.from === "answer" && a.chat === `${at.ref.machine}/${at.ref.id}` ? null : a))}>
                   <WithViews {...viewsAt(at)}>
                   <WithReports reports={reports} at={at} desktop={nameAt(at.ref.machine)} renderText={drawText}>
-                  <WithBoards {...boardsAt(at)}>
+                  <WithBrowser onOpen={() => nav.openDetail(BROWSER_TAB.key)}>
+                  <WithBoards {...boardsAt(at)} onBrowser={() => nav.openDetail(BROWSER_TAB.key)}>
                   <WithPictures pictures={pictures} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)}>
                   <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.chats }}
                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
                   </WithPictures>
                   </WithBoards>
+                  </WithBrowser>
                   </WithReports>
                   </WithViews>
                   </WithNamedFiles>
@@ -350,6 +358,8 @@ export function createApp({ node, storage, picker, clipboard, tools, unreleased 
                 : tab === "git"
                 ? <GitTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).git} onChat={nav.back}
                     onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "git" }); nav.openDetail("files"); }} />
+                : tab === BROWSER_TAB.key
+                ? <BrowserTab looks={looks} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)} chats={data.chats} />
                 : tab === MAP_TAB.key
                 ? <MapTab at={at} desktops={desktops} controls={controls} client={mapsOn(at.ref.machine)}
                     onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "map" }); nav.openDetail("files"); }} />

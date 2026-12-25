@@ -13,6 +13,7 @@ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from 
 import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
+import { addBrowsers } from "../../../contract/browserView/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
 import { demoCopyMove } from "../../../contract/chatCopyMove/mock.ts";
@@ -78,6 +79,7 @@ butler.task(1).designs = TASK_DESIGNS;
 const gallery = addGallery(world).get(IDS.studio)!;
 addDocs(world);
 addReports(world);
+const browsers = addBrowsers(world).get(IDS.studio)!;
 const maps = addMaps(world, projects).get(IDS.studio)!;
 const kept = addViews(world).get(IDS.studio)!;
 demoChatManagement(world);
@@ -168,6 +170,9 @@ function Tools() {
         <Txt testID="mock-views" size={13} color={c.txm} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{`Kept views Studio wrote or removed: ${kept.writes.length}`}</Txt>
         <PickRow kind="switch" label="In 15 seconds, the basket rules' worktree is on another branch" on={false} onPress={() => { setTimeout(() => { const t = projects.get(IDS.studio)!.repos.get("/shop")!.trees.find((x) => x.branch === "wt/checkout"); if (t) t.branch = "wt/other"; }, 15_000); }} />
         <Txt testID="mock-maps" size={13} color={c.txm} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{`Code map requests that aren't reads: ${maps.others.length}`}</Txt>
+        <PickRow kind="switch" label="The reading list is a helper of the basket rules" on={browsers.helpers.has(IDS.shortChat)} onPress={act(() => { if (!browsers.helpers.delete(IDS.shortChat)) browsers.helpers.set(IDS.shortChat, IDS.longChat); })} />
+        <PickRow kind="switch" label="Open another tab in the basket rules' browser at Studio" on={false} onPress={act(() => browsers.openThere(IDS.longChat, "https://new.example.com/", "Pretend new page"))} />
+        <Txt testID="mock-browsers" size={13} color={c.txm} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{`Asked of a shared browser beyond its state: ${browsers.effects.length}`}</Txt>
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />

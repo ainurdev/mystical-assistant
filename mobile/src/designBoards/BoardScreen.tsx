@@ -23,6 +23,8 @@ export interface BoardPlace {
   /** Reads a picture's first bytes: `headOf` of shared/gallery. Without it, pictures are empty boxes. */
   head?: PictureHead;
   onDesktop?: (h: DesktopHandOff) => void;
+  /** Shows what the chat's shared browser has open now. A card knows nothing about now, so only the chat goes along. */
+  onBrowser?: (chatId: string) => void;
   onOpenChat?: (chatId: string) => void;
 }
 export interface OpenBoard { chatId: string; /** The chat's title, for the steps at the desktop. */ chat: string; board: string; title: string }
