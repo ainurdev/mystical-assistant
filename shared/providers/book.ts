@@ -9,7 +9,8 @@
  * `deny` shuts it from outside: another part of the app heard first that this phone may not see that
  * desktop now. Then no answer from before brings anything back, and only a person's press reads again.
  *
- * One change at a time per desktop: what a review says of one login rests on the others.
+ * One change at a time per desktop: what a review says of one login rests on the others. One that got no answer can still
+ * arrive there for some minutes, also after the app was closed or the person settled it here. `Arrivals` keeps that.
  */
 import type { NodeLink } from "../node/index.ts";
 import { createProvidersClient, type Board, type Change, type Done, type Fate, type Plan, type ProvidersClient, type ProvidersProblem, type ProvidersResult, type Yes } from "./client.ts";
@@ -64,12 +65,21 @@ export interface ProvidersBook {
   forgetAll(): void;
 }
 
+/** That a change may still arrive at a desktop, kept where it outlives this run of the app. It is told no login and no name. */
+export interface Arrivals {
+  /** Before anything leaves. Resolves once it is stored, and rejects when it couldn't be: then nothing is sent. */
+  start(nodeId: string): Promise<void>;
+  /** `unsure`: it may have left, and no answer came. */
+  end(nodeId: string, unsure: boolean): void;
+  may(nodeId: string): boolean;
+}
+
 interface Entry extends Omit<Shown, "allowed"> { client: ProvidersClient; turn: number; act: Act | null; /** Goes up when it shuts this phone out. */ shut: number }
 const NOTHING: Shown = { board: null, at: 0, problem: null, loading: false, allowed: false };
 /** After these, what was read before isn't this phone's to show. */
 const LOCKED: ReadonlySet<ProvidersProblem["kind"]> = new Set(["access", "refused", "not_paired", "wrong_machine"]);
 
-export function createProvidersBook(link: NodeLink, now: () => number = Date.now): ProvidersBook {
+export function createProvidersBook(link: NodeLink, now: () => number = Date.now, arrivals?: Arrivals): ProvidersBook {
   const all = new Map<string, Entry>(), subs = new Set<() => void>(), madeIn = new WeakMap<Plan, string>();
   let version = 0, visit = 0;
   const told = (): void => { version++; for (const f of [...subs]) f(); };
@@ -92,6 +102,14 @@ export function createProvidersBook(link: NodeLink, now: () => number = Date.now
     told();
   }
   const drop = (id: string): void => { const e = all.get(id); if (e) { e.client.close(); all.delete(id); } };
+  /** The one request, with word of it kept from before it leaves until nothing of it can arrive any more. */
+  async function sent(id: string, e: Entry, plan: Plan, yes: Yes, still: () => boolean): Promise<ProvidersResult<Done>> {
+    try { await arrivals?.start(id); } catch { return { ok: false, problem: { kind: "invalid", message: "This phone couldn't store that a change is on its way, so nothing was sent." } }; }
+    const r = await e.client.commit(plan, yes, still);
+    // Unpaired meanwhile, its note went with the pairing, and a newer one isn't this change's to end.
+    if (all.get(id) === e) arrivals?.end(id, !r.ok && r.problem.kind === "uncertain");
+    return r;
+  }
   const busy = (e: Entry): boolean => e.act?.phase === "sending" || e.act?.phase === "unsure";
 
   return {
@@ -103,6 +121,7 @@ export function createProvidersBook(link: NodeLink, now: () => number = Date.now
     async prepare(id, change) {
       const e = of(id), mine = stamp(e), { shut } = e;
       if (busy(e)) return { ok: false, problem: { kind: "conflict", message: "an earlier change there has no answer yet" } };
+      if (arrivals?.may(id)) return { ok: false, problem: { kind: "conflict", message: "an earlier change there may still arrive. Wait a few minutes, then look again" } };
       const got = await e.client.prepare(change);
       if (all.get(id) !== e) return { ok: false, problem: { kind: "not_paired", message: "this phone isn't paired with that desktop any more" } };
       // Shut meanwhile: that is why, and nothing is read again by itself.
@@ -113,12 +132,12 @@ export function createProvidersBook(link: NodeLink, now: () => number = Date.now
     },
     send(plan, yes) {
       const id = plan.nodeId, e = all.get(id), mine = e && stamp(e);
-      if (!e || busy(e) || madeIn.get(plan) !== mine) return null;
+      if (!e || busy(e) || arrivals?.may(id) || madeIn.get(plan) !== mine) return null;
       const set = (a: Act): Act => { if (all.get(id) === e && e.act?.plan === plan) { e.act = a; told(); } return a; };
       const { shut } = e;
       e.act = { phase: "sending", plan };
       told();
-      return e.client.commit(plan, yes, () => stamp(e) === mine && all.get(id) === e).then((r) => {
+      return sent(id, e, plan, yes, () => stamp(e) === mine && all.get(id) === e).then((r) => {
         // It came after this phone was shut out: that it was sent is all that is still known.
         if (shut !== e.shut) return set(r.ok || r.problem.kind === "uncertain" ? { phase: "unsure", plan, looking: false, fate: null, trouble: null } : { phase: "failed", plan, problem: e.problem ?? r.problem });
         if (r.ok) {

@@ -19,7 +19,7 @@ import { addUsage } from "../../../contract/usage/mock.ts";
 import type { SetupResult } from "../../../shared/butlerSetup/index.ts";
 import { MAY_ARRIVE_MS as LIMIT_MS, type Act, type LimitResult, type Review } from "../../../shared/limitRecovery/index.ts";
 import { createMystical, withholdReceived } from "../../../shared/node/index.ts";
-import { openHolds } from "../../../shared/profiles/index.ts";
+import { HOLDS_KEY, MAY_ARRIVE_MS as HOLD_MS, openHolds } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { createProvidersBook, type Plan } from "../../../shared/providers/index.ts";
 import { MAY_ARRIVE_MS as TOOLS_MS, type Change } from "../../../shared/tools/index.ts";
@@ -33,7 +33,7 @@ import { createLimits } from "../limitRecovery/limits.ts";
 import { createAgentTools, lockKey } from "../tools/tools.ts";
 import { followAccess, whileLetIn } from "./figures.ts";
 import { watchStanding } from "./standing.ts";
-import { createWaits } from "./waits.ts";
+import { createWaits, keepArrivals } from "./waits.ts";
 
 const S = IDS.studio, L = IDS.laptop, C = LIMIT_CHATS.asks, YES = { confirmed: true } as const, BOTH = { confirmed: true, account: true } as const;
 const WAIT: Act = { do: "wait" }, STAY: Act = { do: "stay" }, NEXT: Act = { do: "next", policy: "wait" };
@@ -55,24 +55,30 @@ async function setup() {
   const figures = addUsage(world, { now: clock.now });
   sameFigures(world, figures, addAutoCompact(world));
 
-  const had = new Map<string, string>(), storage = { getItem: async (k: string) => had.get(k) ?? null, setItem: async (k: string, v: string) => void had.set(k, v), removeItem: async (k: string) => void had.delete(k), getAllKeys: async () => [...had.keys()] };
-  const placed = withholdReceived(quietLink(world.link)), pins = pinWorktrees(placed, storage), link = ruleless(pins.link), base = createMystical({ link, pairing: world.pairing });
-  const holds = openHolds({ storage, now: clock.now, machines: async () => [S, L] });
-  const controls = createPhoneControls({ app: base, holds, queueTarget: queueTargetFrom(pins), lists: placed.rows, now: clock.now }), { app } = controls;
-  const desktops = createDesktops(app, storage, { link, clock: { now: clock.now, sleep: () => new Promise<void>(() => {}) } }), { sessions } = desktops;
-  const access = followAccess(desktops, { lost(id) { usage.forget(id); limits.shut(id); }, level(id, now) { usage.saw(id, now); limits.saw(id, now); } });
-  const waits = createWaits({ held: holds.blocked, blocked: controls.blocked, act: (id) => providers.act(id), answering: (n, c) => limits.at(n).pending(c) });
-  const setups = createButlerSetups({ app, link, sessions, files: () => ({ busy: null, doubt: null }), blocked: waits.role, born: (n, chat) => sessions.remember(n, chat) });
-  desktops.subscribe(() => { for (const { id } of desktops.data().machines) setups.saw(id, desktops.level(id)); });
-  const usage = createUsageBook(whileLetIn(link, (id) => access.locked(id)), clock.now);
-  const agentTools = createAgentTools({ link, desktop: (id) => app.desktop(id), storage, now: clock.now }), providers = createProvidersBook(link, clock.now);
-  watchStanding(desktops, (id, problem) => { agentTools.deny(id, problem); providers.deny(id, problem); setups.deny(id, problem); });
-  const limits = createLimits({ link, locked: access.locked, barred: access.barred, folder: pins.mayRun, held: waits.limit, store: storage, now: clock.now });
-  await holds.ready; await desktops.refresh();
+  const disk = { full: false, /** The holds as they were stored with a change on its way. */ going: "" }, had = new Map<string, string>(), storage = { getItem: async (k: string) => had.get(k) ?? null, setItem: async (k: string, v: string) => { if (disk.full) throw new Error("full"); had.set(k, v); if (k === HOLDS_KEY && /"pending":1/.test(v)) disk.going = v; }, removeItem: async (k: string) => void had.delete(k), getAllKeys: async () => [...had.keys()] };
+  /** The app as App.tsx has it. Twice over the same storage is the app closed and opened again. */
+  const start = async () => {
+    const placed = withholdReceived(quietLink(world.link)), pins = pinWorktrees(placed, storage), link = ruleless(pins.link), base = createMystical({ link, pairing: world.pairing });
+    const holds = openHolds({ storage, now: clock.now, machines: async () => [S, L] });
+    const controls = createPhoneControls({ app: base, holds, queueTarget: queueTargetFrom(pins), lists: placed.rows, now: clock.now }), { app } = controls;
+    const desktops = createDesktops(app, storage, { link, clock: { now: clock.now, sleep: () => new Promise<void>(() => {}) } }), { sessions } = desktops;
+    const access = followAccess(desktops, { lost(id) { usage.forget(id); limits.shut(id); }, level(id, now) { usage.saw(id, now); limits.saw(id, now); } });
+    const arrivals = keepArrivals(holds), waits = createWaits({ held: holds.blocked, blocked: controls.blocked, act: (id) => providers.act(id), arriving: arrivals.may, answering: (n, c) => limits.at(n).pending(c) });
+    const setups = createButlerSetups({ app, link, sessions, files: () => ({ busy: null, doubt: null }), blocked: waits.role, born: (n, chat) => sessions.remember(n, chat) });
+    desktops.subscribe(() => { for (const { id } of desktops.data().machines) setups.saw(id, desktops.level(id)); });
+    const usage = createUsageBook(whileLetIn(link, (id) => access.locked(id)), clock.now);
+    const agentTools = createAgentTools({ link, desktop: (id) => app.desktop(id), storage, now: clock.now }), providers = createProvidersBook(link, clock.now, arrivals);
+    watchStanding(desktops, (id, problem) => { agentTools.deny(id, problem); providers.deny(id, problem); setups.deny(id, problem); });
+    const limits = createLimits({ link, locked: access.locked, barred: access.barred, folder: pins.mayRun, held: waits.limit, store: storage, now: clock.now });
+    await holds.ready; await desktops.refresh();
+    const plan = async (id = S, on = false): Promise<Plan> => { providers.allow(id); await providers.open(id); const p = await providers.prepare(id, { slot: 2, on }); assert.ok(p.ok, JSON.stringify(p)); return p.value; };
+    /** As App.tsx `fresh`, as far as it is about these. */
+    const unpair = (id: string) => { setups.clear(id); agentTools.clear(id); providers.forget(id); controls.clear(id); limits.forget(id); };
+    return { link, desktops, sessions, access, controls, waits, setups, usage, agentTools, providers, limits, plan, unpair };
+  };
   /** Every write. `session/settings` with a chat's id alone reads (controls.settings); with a pick beside it, it saves, and counts (controls.choose). */
   const posts = () => world.traffic.filter((r) => r.method === "POST" && !(r.path.endsWith("session/settings") && Object.keys(r.body as object).join() === "session_id")).map((r) => `${r.nodeId === S ? "S" : "L"} ${r.path.slice(10)}`);
-  const plan = async (id = S): Promise<Plan> => { providers.allow(id); await providers.open(id); const p = await providers.prepare(id, { slot: 2, on: false }); assert.ok(p.ok, JSON.stringify(p)); return p.value; };
-  return { world, clock, tools, logins, stops, figures, had, link, desktops, sessions, access, waits, setups, usage, agentTools, providers, limits, posts, plan, desk: world.desktop(S) };
+  return { ...await start(), start, world, clock, tools, logins, stops, figures, had, disk, posts, desk: world.desktop(S) };
 }
 type Kit = Awaited<ReturnType<typeof setup>>;
 const val = <T,>(r: { ok: true; value: T } | { ok: false; problem: unknown }): T => { assert.ok(r.ok, JSON.stringify(r)); return r.value; };
@@ -91,6 +97,8 @@ test("a login's change without an answer holds Wait, the next limit and a new Bu
   assert.equal((await c.apply(stay, YES)).state, "done");
   assert.deepEqual([k.stops.get(S)!.taken.length, k.stops.get(L)!.taken.length], [1, 0]);
   k.providers.settle(S);
+  assert.equal(told(await c.review(C, NEXT)), "unsafe", "settled here, it can still arrive there");
+  k.clock.step(HOLD_MS);
   assert.equal(told(await c.review(C, NEXT)), "ok");
   assert.equal(why(await k.setups.at(S).reviewNew("/shop")), "ok");
   assert.equal(k.posts().filter((x) => x === "S accounts").length, 1, "the change isn't sent again");
@@ -185,4 +193,49 @@ test("the automations' own answer stays whole behind the Butler part's", async (
   assert.equal(got.status, 200);
   for (const key of ["automations", "projects", "modes", "kinds", "models"]) assert.ok(Array.isArray(b[key]), key);
   assert.equal(typeof b.now, "number");
+});
+
+test("a login change that may still arrive holds through a restart, no longer than it can, and no other desktop's", async () => {
+  for (const lost of ["request", "closed"] as const) {
+    const k = await setup(), p = await k.plan();
+    if (lost === "request") { k.world.lose("request", (r) => r.path.endsWith("/accounts")); assert.equal((await k.providers.send(p, BOTH))!.phase, "unsure"); }
+    // Closed while it was on its way: that run never learned of an end, and it hasn't arrived yet.
+    else { await k.providers.send(p, BOTH); k.had.set(HOLDS_KEY, k.disk.going); k.logins.get(S)!.login(2).off = false; }
+    assert.ok(k.disk.going && !/claude|slot|work/.test(k.had.get(HOLDS_KEY)!), "neither the login nor its name is stored");
+    const a = await k.start(), c = a.limits.at(S), sent = k.posts().length;
+    a.providers.allow(S); await a.providers.open(S);
+    const again = await a.providers.prepare(S, { slot: 2, on: false });
+    assert.ok(!again.ok && again.problem.kind === "conflict", lost);
+    assert.deepEqual([told(await c.review(C, WAIT)), told(await c.review(C, NEXT)), told(await c.review(C, STAY))], ["unsafe", "unsafe", "ok"]);
+    assert.equal(why(await a.setups.at(S).reviewNew("/shop")), "phone");
+    assert.deepEqual([a.controls.blocked(S), a.controls.blocked(S, C), a.waits.limit(L, C), a.waits.role(L)], [null, null, null, null], "no chat's messages, and nothing of Laptop");
+    await a.plan(L);
+    k.logins.get(S)!.login(2).off = true;                              // now it arrives
+    k.clock.step(HOLD_MS - 1);
+    assert.equal(told(await c.review(C, NEXT)), "unsafe");
+    k.clock.step(1);
+    assert.deepEqual([told(await c.review(C, WAIT)), why(await a.setups.at(S).reviewNew("/shop"))], ["ok", "ok"]);
+    const old = await a.providers.prepare(S, { slot: 2, on: false });
+    assert.ok(!old.ok && old.problem.kind === "changed", "read anew, it shows what arrived");
+    assert.equal((await a.plan(S, true)).change.on, true);
+    assert.equal(k.posts().length, sent, "nothing was sent again");
+  }
+});
+
+test("shut out it still waits, unpaired it doesn't, and what can't be stored isn't sent", async () => {
+  const k = await setup(), p = await k.plan();
+  k.world.lose("request", (r) => r.path.endsWith("/accounts")); await k.providers.send(p, BOTH);
+  k.desk.setLevel("work"); await k.desktops.refresh(); k.desk.setLevel("admin"); await k.desktops.refresh();
+  k.providers.settle(S);
+  assert.ok(k.waits.limit(S, C), "a lower access for a while ends no signature");
+  k.unpair(S);
+  assert.equal(k.waits.limit(S, C), null, "a new pairing has a secret of its own");
+  const m = await setup(), q = await m.plan();
+  m.disk.full = true;
+  const got = await m.providers.send(q, BOTH);
+  assert.ok(got?.phase === "failed" && got.problem.kind === "invalid");
+  assert.deepEqual([m.posts(), m.logins.get(S)!.changes], [[], []]);
+  m.disk.full = false; m.providers.settle(S);
+  assert.equal((await m.providers.send(await m.plan(), BOTH))!.phase, "done");
+  assert.equal(m.waits.limit(S, C), null, "answered, it holds nothing");
 });

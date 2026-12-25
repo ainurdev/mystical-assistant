@@ -189,7 +189,7 @@ function Ended({ act, where, onBack, onSettle, onLook }: { act: Act; where: stri
         <Txt size={18} w="700" color={e.tone === "quiet" ? c.txb : of(e.tone)}>{e.title}</Txt>
         <Txt lead={1.45}>{e.body}</Txt>
       </View>
-      {unsure && <Note>No other login on this desktop can be changed from here until you close this with the button below.</Note>}
+      {unsure && <Note>No other login on this desktop can be changed from here until you close this with the button below, and for a few minutes after it was sent: it could still arrive.</Note>}
     </Page>
   );
 }

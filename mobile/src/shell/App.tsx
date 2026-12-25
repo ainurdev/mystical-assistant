@@ -70,7 +70,7 @@ import { EffectsGroup, EffectsLayer, ThemeEffects } from "../themeEffects";
 import { shield } from "./shield";
 import { shutOut } from "./work";
 import { watchStanding } from "./standing";
-import { createWaits } from "./waits";
+import { createWaits, keepArrivals } from "./waits";
 
 /** How often the lists are read while the app is in front. */
 const EVERY_MS = 10_000;
@@ -153,7 +153,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     autos.desk.drafts(id).length && "Automations you were writing for it are lost.",
   ].filter(Boolean).join(" ") || null;
   /** What a login's change, or an answer to a limit, that isn't settled holds elsewhere. */
-  const waits = createWaits({ held: holds.blocked, blocked: controls.blocked, act: (id) => providers.act(id), answering: (n, c) => limits.at(n).pending(c) });
+  const arrivals = keepArrivals(holds), waits = createWaits({ held: holds.blocked, blocked: controls.blocked, act: (id) => providers.act(id), arriving: arrivals.may, answering: (n, c) => limits.at(n).pending(c) });
   /** Making Butlers, and ordinary chats of them again. It asks and changes through the same guarded link. */
   const setups = createButlerSetups({ app, link, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: waits.role,
     born: (n, chat, askedAt) => { controls.born(n, chat, askedAt); return sessions.remember(n, chat); } });
@@ -184,8 +184,8 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   const gitLevels = createGitLevels({ link, deviceId: async () => (await app.device()).deviceId });
   /** Servers, skills and rules. It keeps one time for each desktop on the phone: until when a change without an answer may still arrive. */
   const agentTools = createAgentTools({ link, desktop: (id) => app.desktop(id), storage });
-  /** Each desktop's accounts, in memory only. They are read once a person agreed, and what they have left isn't here. */
-  const providers = createProvidersBook(link);
+  /** Each desktop's accounts, in memory only. They are read once a person agreed, and what they have left isn't here. Only that a change may still arrive is stored. */
+  const providers = createProvidersBook(link, undefined, arrivals);
   watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); agentTools.deny(id, problem); providers.deny(id, problem); setups.deny(id, problem); });
   /** What each desktop said of its usage, in memory. Its providers are asked only from a tap on the button that says so. */
   const usage = createUsageBook(whileLetIn(link, (id) => access.locked(id)));
