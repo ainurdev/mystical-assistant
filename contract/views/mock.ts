@@ -14,7 +14,9 @@ import { createMockWorld, type MockWorld, type MockWorldOptions } from "../mock/
 import { SAMPLES, type SampleName } from "./samples.gen.ts";
 
 type Body = Record<string, unknown>;
-const T0 = Date.UTC(2026, 11, 25, 8) / 1000, id = (n: number) => n.toString(16).padStart(32, "e");
+const T0 = Date.UTC(2026, 11, 25, 8) / 1000;
+/** Of its own: the sample docs have the ids of only `e`s, and Studio has both. */
+const id = (n: number) => `71e5${n}`.padEnd(32, "0");
 export const VIEW_CHATS = { numbers: id(1), odd: id(2), laptop: id(3) } as const;
 
 /** 5,000 rows, as many as a sheet holds. */
