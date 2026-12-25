@@ -42,6 +42,7 @@ In the app `controls.holding(…)` is the only one that starts and ends a hold, 
 | Done otherwise, or an edit or a removal | `changed` | `look`: read the chat, show agent, login and mode, and call `agreed(nodeId, chatId, readAt)` on a yes. `readAt` is when that read **began** |
 | No answer | `unsure` | `wait` for `MAY_ARRIVE_MS`, then `look`. A yes to an earlier read doesn't count |
 | The app is closed meanwhile | None any more | The next start takes it for `unsure` |
+| What was stored can't be read | None | As `unsure`, from that start on, for the desktops whose entries are bad, or for all paired ones when that can't be told. Nothing is written by finding it out. Nothing stored holds nothing |
 
 What to forget at `changed` and `unsure`: the chat's row, page, mode, agent and login (`session.recheck()`, `controls.moved(at)`), for an edit or a removal of **every** chat of that desktop. Drafts and files stay. Don't open either page while a message of that chat is on its way (`busy`): that one left before the hold.
 

@@ -112,7 +112,8 @@ test("an app that was closed while it sent has a lost start, and one that can't 
   k.gates[0]!(); assert.equal((await going).phase, "done"); assert.equal(k.controls.blocked(S, NOTES), null);
   const f = await setup(), q = await plan(f, NOTES, start()); f.full.now = true;
   assert.equal(kind(await f.flows.on(S).commit(q, YES)), "invalid"); assert.deepEqual(f.writes(), []);
-  f.kept.set(STARTS_KEY, "not json"); assert.match((await f.launch()).controls.blocked(S, NOTES)!, /Look at this chat/, "what can't be read holds");
+  f.kept.set(STARTS_KEY, "not json"); const g = await f.launch(); assert.match(g.controls.blocked(S, NOTES)!, /may still arrive/, "what can't be read holds, as a lost start does");
+  assert.equal(g.controls.startSeen(S, NOTES), false); f.clock.step(MAY_ARRIVE_MS); assert.match(g.controls.blocked(S, NOTES)!, /Look at this chat/); assert.equal(g.controls.startSeen(S, NOTES), true);
   // Unpaired in between: its late end writes nothing back.
   const u = await setup(); u.world.lose("reply", (r) => r.path.endsWith("/run")); u.hold((x) => x.includes("flow?"));
   const late = u.flows.on(S).prepare({ chatId: NOTES }, start()); while (!u.gates.length) await turnsOf(); u.flows.forget(S); u.controls.clear(S); u.hold(null); u.gates.forEach((g) => g());

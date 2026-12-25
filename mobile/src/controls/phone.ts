@@ -305,7 +305,7 @@ export function createPhoneControls(o: {
     if (got.ask) await modes.raise(nodeId, chat.id, got.ask, got.kept, "profile" in pick ? { seen: got.kept?.who ?? null } : undefined);
     else if (got.kept) modes.learn(nodeId, chat, got.kept, got.state === "set" && ("profile" in pick || "permissionMode" in pick));
   }
-  function born(nodeId: string, chat: Chat, askedAt: number): void { for (const h of [holds, starts]) if (h.blocked(nodeId, chat.id)?.state === "look") h.agreed(nodeId, chat.id, askedAt); }
+  function born(nodeId: string, chat: Chat, askedAt: number): void { if (holds.blocked(nodeId, chat.id)?.state === "look") holds.agreed(nodeId, chat.id, askedAt); starts.made(nodeId, chat.id); }
   /** What was known of a chat goes, and the question is put. Its hold is in place already. */
   function doubt(nodeId: string, chatId: string, chat: Chat | null, expect: Expected | null, why = "This chat may run on another agent or login now."): void {
     const row = rowAt(nodeId, chatId), project = chat?.project ?? row.get()?.project, account = loginOf(chat?.agent, chat?.account);

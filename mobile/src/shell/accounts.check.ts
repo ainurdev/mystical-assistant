@@ -20,7 +20,7 @@ import { addUsage } from "../../../contract/usage/mock.ts";
 import type { SetupResult } from "../../../shared/butlerSetup/index.ts";
 import { MAY_ARRIVE_MS as LIMIT_MS, type Act, type LimitResult, type Review } from "../../../shared/limitRecovery/index.ts";
 import { createMystical, withholdReceived } from "../../../shared/node/index.ts";
-import { HOLDS_KEY, MAY_ARRIVE_MS as HOLD_MS, openHolds, STARTS_KEY } from "../../../shared/profiles/index.ts";
+import { HOLDS_KEY, MAY_ARRIVE_MS as HOLD_MS, openHolds, STARTS_KEY, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { createProvidersBook, type Plan } from "../../../shared/providers/index.ts";
 import { MAY_ARRIVE_MS as TOOLS_MS, type Change } from "../../../shared/tools/index.ts";
@@ -56,7 +56,7 @@ async function setup() {
   const figures = addUsage(world, { now: clock.now });
   sameFigures(world, figures, addAutoCompact(world));
 
-  const disk = { full: false, /** The holds as they were stored with a change on its way. */ going: "" }, had = new Map<string, string>(), storage = { getItem: async (k: string) => had.get(k) ?? null, setItem: async (k: string, v: string) => { if (disk.full) throw new Error("full"); had.set(k, v); if (k === HOLDS_KEY && /"pending":1/.test(v)) disk.going = v; }, removeItem: async (k: string) => void had.delete(k), getAllKeys: async () => [...had.keys()] };
+  const disk = { full: false, /** A key whose record can't be read. */ bad: "", /** The holds as they were stored with a change on its way. */ going: "" }, had = new Map<string, string>(), storage = { getItem: async (k: string) => { if (k === disk.bad) throw new Error("unreadable"); return had.get(k) ?? null; }, setItem: async (k: string, v: string) => { if (disk.full) throw new Error("full"); had.set(k, v); if (k === HOLDS_KEY && /"pending":1/.test(v)) disk.going = v; }, removeItem: async (k: string) => void had.delete(k), getAllKeys: async () => [...had.keys()] };
   /** The app as App.tsx has it. Twice over the same storage is the app closed and opened again. */
   const start = async () => {
     const placed = withholdReceived(quietLink(world.link)), pins = pinWorktrees(placed, storage), link = ruleless(pins.link), base = createMystical({ link, pairing: world.pairing });
@@ -267,4 +267,37 @@ test("a chat's review and the list of accounts share a route's first word, and e
   assert.deepEqual([review.status, Array.isArray(review.rounds), Array.isArray(review.to_fix)], ["stopped", true, true]);
   assert.deepEqual(Object.keys(list).sort(), ["accounts", "reviewers"]);
   for (const odd of ["/node/api/council/settings?full=1", "/node/api/council/%73ettings", "/node/api/council/./settings", "/node/api/council//settings"]) assert.ok(!("bar" in await get(odd)), odd);
+});
+
+test("with the stored holds unreadable, a login's change that may still arrive isn't overtaken by another one, a Wait, a new Butler or a profile's edit", async () => {
+  for (const how of ["error", "garbled"] as const) {
+    const k = await setup(), p = await k.plan();
+    k.world.lose("request", (r) => r.path.endsWith("/accounts")); await k.providers.send(p, BOTH);
+    if (how === "error") k.disk.bad = HOLDS_KEY; else k.had.set(HOLDS_KEY, "{");
+    const stored = k.had.get(HOLDS_KEY), sent = k.posts().length, a = await k.start(), c = a.limits.at(S);
+    const edit = async () => (await a.controls.holding({ nodeId: S, apply: async () => ({ state: "stale" }) } as unknown as ProfilesClient).apply({ change: { do: "edit" } } as Parameters<ProfilesClient["apply"]>[0], YES)).state;
+    a.providers.allow(S); await a.providers.open(S);
+    const again = async () => { const r = await a.providers.prepare(S, { slot: 2, on: false }); return r.ok ? "ok" : r.problem.kind; };
+    for (const left of [HOLD_MS - 1, 0]) {
+      assert.deepEqual([await again(), told(await c.review(C, WAIT)), why(await a.setups.at(S).reviewNew("/shop")), await edit()], ["conflict", "unsafe", "phone", "refused"], how);
+      assert.equal(told(await c.review(C, STAY)), "ok", "keeping it stopped stays free");
+      assert.equal(k.had.get(HOLDS_KEY), stored, "nothing was written over it");
+      k.clock.step(left || 1);
+    }
+    assert.deepEqual([await again(), why(await a.setups.at(S).reviewNew("/shop"))], ["ok", "ok"], how);
+    assert.equal(told(await c.review(C, WAIT)), "unsafe", "the chat itself still waits for a look");
+    assert.equal(k.posts().length, sent, "nothing was sent by itself");
+  }
+});
+
+test("with the stored starts unreadable, an old chat waits and is then looked at, and one made now takes messages", async () => {
+  const k = await setup(); k.had.set(STARTS_KEY, "[]");
+  const a = await k.start();
+  assert.match(a.controls.blocked(S, C) ?? "", /may still arrive/);
+  const got = await a.controls.app.desktop(S).createChat({ project: "/shop" }); assert.ok(got.ok);
+  assert.equal(a.controls.blocked(S, got.value.id), null);
+  assert.equal(a.controls.startSeen(S, C), false);
+  k.clock.step(HOLD_MS);
+  assert.ok(a.controls.blocked(S, C)); assert.equal(a.controls.startSeen(S, C), true); assert.equal(a.controls.blocked(S, C), null);
+  assert.ok(a.controls.blocked(L, C), "Laptop's chat of the same id waits for a look of its own");
 });
