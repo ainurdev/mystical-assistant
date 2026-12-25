@@ -38,6 +38,10 @@ first save nothing. If the desktop's data is put back to before that, a later on
 | GET `council/settings` | Review settings with project names; per account its key, state and name. A login's own email comes up to its @. **A name somebody typed comes as it was typed**, so it can be an email | Key, state, whether reviews use it, and a name that is no more than a name |
 | Either, on an unexpected failure | The type and text of the exception (`_safe500`), which can name a path there | That it failed |
 
+An account's **key** is its place in a list, no credential: `claude:` and its number, or an agent's name and the id the
+desktop made up for it (`a_` and eight random characters, `acp_agents.py add_account`; nothing after the colon for the
+agent's own login). A saved API key and its masked ends stay out: `council.py _who` takes an account's label only.
+
 No email the desktop keeps, sign-in, link, key or command is put in either answer, and by reading the
 source none of the failures on these two paths carries one. That is a reading, not a proof for every
 failure there can be. A name that looks like an email, a link, a key or a command, or that hides or

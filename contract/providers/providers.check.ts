@@ -278,7 +278,8 @@ test("P18 the first read can save a setting there, so nothing asks for it before
   await book.open(d.id); await book.open(d.id); book.leave(); await book.open(d.id);     // opened, looked at again, left and come back to
   assert.equal(kind(await book.prepare(d.id, { slot: 2, on: false })), "ask");
   assert.deepEqual([book.get(d.id).problem?.kind, book.get(d.id).allowed, councils(), d.studio.saved], ["ask", false, 0, false]);
-  assert.ok(p.FIRST_READ.body("Studio").includes("for good"));
+  assert.ok(p.FIRST_READ.body("Studio").includes("for good") && /reviewers/.test(p.FIRST_READ.body("Studio")));
+  for (const w of [/names of the accounts/, /can be an email/, /names of the projects/]) assert.match(p.FIRST_READ.names("Studio"), w);
   book.allow(d.id); assert.equal(councils(), 0); await book.open(d.id);
   assert.ok(book.get(d.id).board && d.studio.saved); assert.equal(d.laptop.saved, false, "a yes is for one desktop");
   // Shut out, or paired anew: it is asked again.

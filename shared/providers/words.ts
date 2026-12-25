@@ -100,7 +100,7 @@ export const FIRST_READ = {
   title: "Read its accounts?",
   body: (d: string): string => `The list of accounts comes from the review settings of ${d}. If nobody has used those yet, reading them saves their starting choice there for good: the Claude login that new chats start on, and the first Codex account, as reviewers. A later change of the default login doesn't move them.`,
   more: (d: string): string => `If they were saved before, nothing changes. This phone can't tell which it is. No review starts, no provider is asked, and no sign-in leaves ${d}. You are asked again each time you open this page or come back to the app.`,
-  names: (d: string): string => `The names of the accounts come to this phone, as somebody typed them on ${d}. Such a name can be an email or anything else. One that looks like an email, a link or a key isn't shown or kept here, but it does reach this phone.`,
+  names: (d: string): string => `The names of the accounts come to this phone, as somebody typed them on ${d}. Such a name can be an email or anything else. One that looks like an email, a link or a key isn't shown or kept here, but it does reach this phone. The names of the projects that agents other than Claude may review there come along too, and aren't kept.`,
   button: (d: string): string => `Read the accounts of ${d}`,
 };
 
