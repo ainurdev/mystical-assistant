@@ -153,6 +153,8 @@ export function shownRun(now: Pick<Snapshot, "chat" | "mode">, view: ModeView, r
   const { chat, mode } = now, { known: k, ask } = view;
   const profile = chat?.profile_id ?? null, page = { model: chat?.model ?? row?.model ?? null, effort: chat?.effort ?? row?.effort ?? null, profile };
   if (ask && ask.state !== "read") return { ...page, mode: null, now: true };
+  // An editor's chat that never ran here: its settings name a mode that its first message won't have.
+  if (!ask && mode.now && mode.editor && mode.id === null) return { ...page, mode: null, now: true };
   if (k && (ask || k.of === chat || !mode.now || mode.id === null)) return { model: k.model, mode: k.mode, effort: k.effort, profile: k.profile !== undefined && (ask || k.of === chat) ? k.profile : profile, now: true };
   if (view.touched && (!mode.now || mode.id === null)) return { ...page, mode: null, now: true };
   return { ...page, mode: mode.id ?? row?.permission_mode ?? null, now: mode.now };

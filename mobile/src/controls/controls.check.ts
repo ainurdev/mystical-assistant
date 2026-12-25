@@ -392,6 +392,8 @@ test("mode: a profile change that is lost or came out otherwise is asked about; 
   await controls.modes.read(S, C);
   assert.deepEqual([m.get().known, m.get().ask?.state], [null, "unread"]);
   assert.equal(shownRun({ chat, mode: { id: "default", now: true, failed: false, editor: false, who: null, key: null } }, m.get(), chat).mode, null, "not the old one");
+  const calm = { ...m.get(), ask: null, known: { of: chat, model: null, mode: "auto", effort: null, profile: null } };
+  assert.equal(shownRun({ chat, mode: { id: null, now: true, failed: false, editor: true, who: null, key: null } }, calm, chat).mode, null, "an editor's chat isn't in the mode its settings name");
   assert.ok(!(await send("Hello")).ok);
   d.controls.settings = settings;
   const safe = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: careful } });

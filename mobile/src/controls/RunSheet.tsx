@@ -76,7 +76,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
   const is: Kept = run;
   const claude = choices?.agent === "claude", runs = ask?.who?.agent || now.mode.who?.agent || agent;
   const modeWords = (id: string | null) => {
-    const own = sayMode(id, desktop, { agent: runs }), label = choices?.modes.find((m) => m.id === id)?.label;
+    const own = sayMode(id, desktop, { editor: now.mode.editor, agent: runs }), label = choices?.modes.find((m) => m.id === id)?.label;
     return claude || !label ? own : { ...own, label };
   };
   const waits = riskOf(now), mode = modeWords(is.mode);
