@@ -3,15 +3,15 @@
 
    Every rule about what may be sent, and when, is in shared/sessions; this file only shows it. */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Alert, Keyboard, Platform, ScrollView, TextInput, View, type HostInstance } from "react-native";
+import { Keyboard, Platform, ScrollView, TextInput, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { receivedWords, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
+import { firstReview, receivedWords, sayElsewhere, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
 import type { Picture, Place } from "../../../shared/gallery/index.ts";
 import { mix } from "../../../shared/themes";
 import { useSuggestBox, type SuggestBox } from "../composerSuggestions";
-import { linkHolds } from "../chatLinks/holds";
 import { guarded } from "../screenRecovery";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
+import { askFirst } from "./askFirst";
 import { CardDock as Dock, Held } from "./Cards";
 import { useChatSession, useSessions } from "./context";
 import { Glyph, TAP } from "./glyph";
@@ -139,6 +139,7 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   const edge = docked ? mix(c.ask, 0.55, c.line2) : focus ? c.acc : c.line2;
   const mode = sayMode(now.mode.id, desktop, now.mode);
   const unsure = mode.tone === "unknown" || mode.tone === "unread", first = online && !!now.chat && now.access === "drive" && now.mode.now && (now.turn.state === "none" || unsure);
+  const active = now.elsewhere ? sayElsewhere(now.elsewhere, desktop) : "";
   const shown = now.mode.key, go = () => void (adding ? session.add({ shown }) : session.send({ shown }));
   const stop = () => {
     const { id } = now.turn, plain = () => (session.getSnapshot().turn.id === id ? session.stop() : undefined);
@@ -146,12 +147,8 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
     setAsking(true);
     void extras.stop(now, plain).finally(() => setAsking(false));
   };
-  // A mode nobody can name needs its own yes, and not only a line above the field.
-  const send = () => {
-    if (mode.tone !== "unknown") return go();
-    const free = linkHolds.hold();
-    Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}`, [{ text: "Don't send", style: "cancel", onPress: free }, { text: "Send anyway", onPress: () => { free(); go(); } }], { cancelable: true, onDismiss: free });
-  };
+  // A mode nobody can name needs its own yes, and so does an editor at the chat: not only a line above the field.
+  const send = () => { const words = firstReview(now, desktop); if (words) askFirst(desktop, words, go); else go(); };
   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
   const writable = now.busy !== "send" && now.busy !== "add" && !queueing;
   const field = (
@@ -163,6 +160,7 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   return (
     // Where it can't all fit, a card gives way first and then the field, which scrolls. Never the buttons.
     <View style={{ flexShrink: 0.01, paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>
+      {!!active && <Txt testID="editor-activity" size={13} lead={1.4} color={c.warn} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{active}</Txt>}
       {first && (
         <Txt testID="first-mode" size={13} lead={1.4} color={mode.tone === "asks" ? c.txm : c.warn} style={{ paddingHorizontal: 4, paddingBottom: 8 }}>
           {`${mode.label}. ${mode.text}${text.trim() && !now.draft.unsure && !now.busy ? " Your message isn't sent yet." : ""}`}

@@ -24,8 +24,10 @@ export interface ProjectDocsProps {
   /** The app's own record of the desktop. `state: "removed"` puts everything away. */
   machine: { id: string; name: string; state?: string };
   chatId: string;
-  /** The chat's title, for the steps at the desktop. */
+  /** What the app calls the chat. What the desktop calls it is in a source, and isn't shown. */
   chat: string;
+  /** Said in place of its name where a person has to find it at the desktop. */
+  spot?: string;
   /** This phone may still read this chat. */
   readable: boolean;
   /** Puts words in this chat's message box, and only into an empty one. Without it, asking for pages is explained and not offered. */
@@ -53,7 +55,7 @@ export function ProjectDocs(p: ProjectDocsProps) {
   return desk ? <Docs key={`${machine.id}/${chatId}`} {...p} desk={desk} /> : null;
 }
 
-function Docs({ book, machine, chat, desk, draft, onDrafted, onFile, drawView }: ProjectDocsProps & { desk: DocsDesk }) {
+function Docs({ book, machine, chat, spot, desk, draft, onDrafted, onFile, drawView }: ProjectDocsProps & { desk: DocsDesk }) {
   const { c, theme, still } = useLook(), inset = useSafeAreaInsets(), v = useSyncExternalStore(desk.subscribe, desk.get), name = v.source?.desktop ?? machine.name;
   const [find, setFind] = useState(""), [pick, setPick] = useState<Pick>("all"), [drafts, setDrafts] = useState<Record<string, Writing>>({}), [asking, setAsking] = useState<"folder" | "steps" | null>(null), [said, setSaid] = useState<DocsProblem | null>(null);
   const back = useRef<() => void>(() => {}), onBack = useCallback((go: () => void) => { back.current = go; }, []);
@@ -93,7 +95,7 @@ function Docs({ book, machine, chat, desk, draft, onDrafted, onFile, drawView }:
             <Txt mono size={12.5} lead={1.4} color={c.txm}>{source.folder}</Txt>
             <Txt size={13} lead={1.4} color={c.txm}>{`Project ${source.project}`}</Txt>
           </View>
-          {source.apart && <Note tone="care">{apartLine(source)}</Note>}
+          {source.apart && <Note tone="care">{apartLine(source, chat)}</Note>}
           {v.agreed ? <View style={{ alignItems: "flex-start" }}><Button label="Put these docs away" disabled={v.busy === "send"} onPress={desk.decline} /></View> : (
             <>
               <Note tone="care">{trustLine(source)}</Note>
@@ -109,7 +111,7 @@ function Docs({ book, machine, chat, desk, draft, onDrafted, onFile, drawView }:
           {!v.problem && <Note>{NOT_ASKED}</Note>}
         </View>
       )}
-      {v.problem && !v.open && <View style={{ gap: 9, alignItems: "flex-start" }}><Note say tone="bad">{sayDocsProblem(v.problem, name)}</Note>{docs && <Note>What follows is the last this phone read.</Note>}{v.agreed && <Button label="Look again" disabled={v.looking || busy} onPress={() => void desk.refresh()} />}{!docs && !source && <><Note>To read them at the desktop:</Note><Steps of={desktopSteps(name, chat)} /></>}</View>}
+      {v.problem && !v.open && <View style={{ gap: 9, alignItems: "flex-start" }}><Note say tone="bad">{sayDocsProblem(v.problem, name)}</Note>{docs && <Note>What follows is the last this phone read.</Note>}{v.agreed && <Button label="Look again" disabled={v.looking || busy} onPress={() => void desk.refresh()} />}{!docs && !source && <><Note>To read them at the desktop:</Note><Steps of={desktopSteps(name, chat, undefined, spot)} /></>}</View>}
       {!source && !v.looking && <Button label={`See where ${name} keeps them`} primary disabled={busy} onPress={() => void desk.find()} />}
       {!v.open && <Outcomes desk={desk} v={v} />}
       {said && !asking && !v.review && <Note say tone="bad">{sayDocsProblem(said, name)}</Note>}
@@ -148,10 +150,10 @@ function Docs({ book, machine, chat, desk, draft, onDrafted, onFile, drawView }:
             : <View accessible style={{ gap: 6, paddingVertical: 10, paddingLeft: 12 }}>{!!r.quote && <Quote lines={3}>{r.quote}</Quote>}<Txt size={15} lead={1.4}>{r.text}</Txt></View>)} />
       <Modal visible={over} animationType={still ? "none" : "slide"} statusBarTranslucent navigationBarTranslucent
         onRequestClose={() => { if (v.open) back.current(); else if (v.review) { if (!busy) desk.closeReview(); } else setAsking(null); }}>
-        {v.open && source ? <Reader desk={desk} v={v} open={v.open} drafts={drafts} onDrafts={setDrafts} onBack={onBack} onClose={desk.closeDoc} drawView={drawView} onFile={onFile} />
-          : v.review?.k === "ask" ? <AskReviewed v={v} desk={desk} draft={draft} onDrafted={onDrafted} />
+        {v.open && source ? <Reader chat={chat} desk={desk} v={v} open={v.open} drafts={drafts} onDrafts={setDrafts} onBack={onBack} onClose={desk.closeDoc} drawView={drawView} onFile={onFile} />
+          : v.review?.k === "ask" ? <AskReviewed chat={chat} v={v} desk={desk} draft={draft} onDrafted={onDrafted} />
             : asking === "folder" ? <WhereTo desktop={name} busy={busy} redo={!!wiki} at={wiki && !wiki.hidden ? wiki.folder : null} problem={said} onClose={() => { setAsking(null); setSaid(null); }} onGo={(folder) => void ask({ k: "contents", folder })} />
-              : <Page title="Generate docs" back="Close" icon="x" onBack={() => setAsking(null)}><ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}><Note>An agent reads the project and writes these pages, so this starts a turn in the chat. It is done at the desktop:</Note><Steps of={[...desktopSteps(name, chat), "Press Generate, or Write beside a page."]} /></ScrollView></Page>}
+              : <Page title="Generate docs" back="Close" icon="x" onBack={() => setAsking(null)}><ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}><Note>An agent reads the project and writes these pages, so this starts a turn in the chat. It is done at the desktop:</Note><Steps of={[...desktopSteps(name, chat, undefined, spot), "Press Generate, or Write beside a page."]} /></ScrollView></Page>}
       </Modal>
     </View>
   );
@@ -194,7 +196,7 @@ function WhereTo({ desktop, busy, redo, at, problem, onClose, onGo }: { desktop:
 }
 const PLACES = [{ id: "hidden", label: "Hidden, in .mystical" }, { id: "project", label: "In the project" }] as const;
 
-function AskReviewed({ v, desk, draft, onDrafted }: { v: DocsView; desk: DocsDesk; draft?: Draft; onDrafted?: () => void }) {
+function AskReviewed({ v, chat, desk, draft, onDrafted }: { v: DocsView; chat: string; desk: DocsDesk; draft?: Draft; onDrafted?: () => void }) {
   const r = v.review, [said, setSaid] = useState<DocsProblem | null>(null);
   if (r?.k !== "ask") return null;
   const busy = v.busy !== null, go = async () => { const got = await desk.confirm(r, draft); setSaid(got.ok ? null : got.problem); if (got.ok) onDrafted?.(); };
@@ -203,11 +205,11 @@ function AskReviewed({ v, desk, draft, onDrafted }: { v: DocsView; desk: DocsDes
       <Button label="Not now" disabled={busy} onPress={desk.closeReview} /><Button label={busy ? "Reading…" : "Put it in the message box"} primary disabled={busy} onPress={() => void go()} /></>}>
       <ScrollView contentContainerStyle={{ padding: 16, gap: 15 }}>
         {said && <Note say tone="bad">{sayDocsProblem(said, r.source.desktop)}</Note>}
-        <Fact name="Chat" value={r.source.chat} />
+        <Fact name="Chat" value={chat} />
         <Fact name="Agent and mode" value={`${r.agent || "Not known"}, ${r.mode ?? "mode not known"}`} />
         {r.free !== "no" && <Note tone="care">{r.free === "yes" ? "In this mode the agent runs commands without asking. The message box is where you can change it first." : "It isn't known whether the agent asks before it runs commands. Look at the mode by the message box first."}</Note>}
         <Fact name="Files are written to" value={`${r.source.folder}/${r.into}`} mono />
-        {askEffect(r).map((s) => <Note key={s}>{s}</Note>)}
+        {askEffect(r, chat).map((s) => <Note key={s}>{s}</Note>)}
         <Txt size={13}>The exact words</Txt>
         <Quote>{r.text}</Quote>
       </ScrollView>

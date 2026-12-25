@@ -31,7 +31,7 @@ export { useStore } from "./parts";
 export { chatExtras, ComposerControls, StopNote } from "./ComposerControls";
 export type { ModeView, Modes } from "./mode.ts";
 export { targetOf, useTranscripts } from "./transcripts";
-export { FindInChat, MessageSheet, MessageView } from "./Find";
+export { FindInChat, MessageSheet, MessageView, type ShowMessage } from "./Find";
 export { QueueSheet } from "./QueueSheet";
 export { RunSheet, type ReviewAgent } from "./RunSheet";
 export { AttachSheet, SentFiles, StagedFiles } from "./Files";

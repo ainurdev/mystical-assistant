@@ -94,6 +94,8 @@ export class MockDesktop {
   readonly lacks = new Set<string>();
   /** The running turn takes no message, as when it is just ending. */
   deaf = false;
+  /** Chats an editor or a terminal there is at, as `running` says it: "live" is one that is open and wrote in the last 90 seconds. */
+  readonly native = new Map<string, "working" | "live">();
   /** The mode a new chat starts in when no profile applies: its "New session mode" setting. */
   newChatMode = "bypassPermissions";
   /** What a chat runs in when neither it nor its profile says: MINIAPP_PERMISSION_MODE there. */
@@ -585,7 +587,8 @@ export class MockDesktop {
       jobs: live.map((j) => ({ session_id: j.chat.chat.id, job_id: j.id, project: j.chat.chat.project, title: j.chat.chat.title, started: j.turn.started,
         activity: { ...doing(j), tools: j.events.filter((e) => e.type === "tool").length } })),
       awaiting: live.filter((j) => j.pending.length).map((j) => ({ session_id: j.chat.chat.id, kind: j.pending[0]!.card.kind === "question" ? "question" : "permission" })),
-      status: Object.fromEntries(live.map((j) => [j.chat.chat.id, { kind: null, ...doing(j), source: "bridge" }])),
+      status: Object.fromEntries([...[...this.native].map(([id, state]) => [id, { state, kind: null, source: "native", label: state === "live" ? "active" : "working…" }]),
+        ...live.map((j) => [j.chat.chat.id, { kind: null, ...doing(j), source: "bridge" }])]),
     };
   }
 }

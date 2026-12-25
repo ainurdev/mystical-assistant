@@ -17,7 +17,8 @@ export interface DocFileTarget { place: { nodeId: string; project: string; path:
 export interface Writing { quote: string; text: string; was?: DocComment }
 type Step = { k: "sections" } | { k: "comments"; block: number | null } | { k: "write" } | { k: "link"; to: Extract<LinkTo, { k: "file" | "outside" | "none" }>; name: string };
 
-export function Reader({ desk, v, open, drafts, onDrafts, onBack, onClose, drawView, onFile }: {
+export function Reader({ chat, desk, v, open, drafts, onDrafts, onBack, onClose, drawView, onFile }: {
+  chat: string;
   desk: DocsDesk; v: DocsView; open: OpenDoc; drafts: Record<string, Writing>; onDrafts: (d: Record<string, Writing>) => void;
   /** Where the shown step registers its way back, for Android. */
   onBack: (go: () => void) => void; onClose: () => void; drawView?: DrawView; onFile?: (t: DocFileTarget) => void;
@@ -72,7 +73,7 @@ export function Reader({ desk, v, open, drafts, onDrafts, onBack, onClose, drawV
   const head = (
     <View style={{ gap: 9, paddingBottom: 6 }}>
       <Txt mono size={12.5} lead={1.4} color={c.txm}>{doc.path}</Txt>
-      {source.apart && <Note tone="care">{`From the main checkout, not from the worktree of “${source.chat}”.`}</Note>}
+      {source.apart && <Note tone="care">{`From the main checkout, not from the worktree of “${chat}”.`}</Note>}
       {!doc.page && <Note>{UNCHECKED}</Note>}
       {old && <Note tone="care">{old}</Note>}
       {open.changed && <Note say tone="care">It changed on the desktop while you had it open. This is how it reads now.</Note>}

@@ -15,7 +15,7 @@ import { useHold } from "../chatLinks/holds";
 import { lookOf, ScreenRecovery } from "../screenRecovery";
 import { ChatFrame, DetailFrame, DETAIL_TABS, Layer, type DetailTab } from "./frames";
 import { LookProvider, useLook, type Fonts } from "./look";
-import { chatKey, countsIn, keyOf, sameChat, tidy } from "./model";
+import { asksIn, chatKey, keyOf, sameChat, tidy } from "./model";
 import { dropSheets, HOME, leaveMachine, pushSheet, showChat, showDetail, stepBack, type NavState, type Sheet } from "./nav";
 import { NewChatBody, NewChatFoot, useNewChat, type KeptStart } from "./NewChat";
 import { focusOn, PressedCtx } from "./parts";
@@ -106,6 +106,8 @@ export interface SidebarShellProps {
   cleared?: number;
   onRefresh?: () => void;
   refreshing?: boolean;
+  /** The open chat may not be read any more. The name it was opened under goes too. */
+  chatBarred?: boolean;
 }
 
 export function SidebarShell(p: SidebarShellProps) {
@@ -122,7 +124,7 @@ function useHeld<T>(v: T | null): [T | null, () => void] {
 type Depth = "chat" | "detail" | "sheet";
 type Spot = RefObject<HostInstance | null>;
 
-function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details = DETAIL_TABS, data: given, onStart, onRetry, onSearch, transcripts, cleared, onRefresh, refreshing }: SidebarShellProps) {
+function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details = DETAIL_TABS, data: given, onStart, onRetry, onSearch, transcripts, cleared, onRefresh, refreshing, chatBarred }: SidebarShellProps) {
   const look = useLook(), { c } = look, plain = useMemo(() => lookOf(look), [look]);
   /** A sheet whose body failed has no foot either: nothing may be started without its picks in view. */
   const [bodyDown, setBodyDown] = useState(false);
@@ -187,7 +189,9 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
     const open = [state.chat?.machine, ...state.sheets.map((s) => (s.k === "machine" || s.k === "jobs" ? s.id : undefined))];
     for (const id of open) if (id !== undefined && !machines.some((m) => m.id === id)) live.current.leave(id);
   }, [loading, machines, state]);
-  const waiting = countsIn(data, { machine: null, workspace: null }).ask - (at?.chat?.lane === "ask" && !at.chat.plugin ? 1 : 0);
+  // Also while it slides away with its desktop.
+  const unnamed = !!at && (chatBarred || (!loading && !at.machine));
+  const waiting = asksIn(data, { machine: null, workspace: null }) - (at?.chat?.lane === "ask" ? 1 : 0);
   const retry = at?.machine && onRetry ? () => onRetry(at.machine!.id) : undefined;
   const where = at && { machine: at.machine, project: at.project?.name, branch: at.chat?.branch, onRetry: retry };
 
@@ -230,7 +234,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
         {at && where && (
           <Layer open={!!state.chat} hidden={!!state.detail || !!sheet} onBack={nav.back} onForward={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}
             onShown={() => { if (!sheet && !state.detail) focusOn(titles.chat); }} onGone={() => { dropChat(); giveBack("chat"); }}>
-            <ChatFrame {...where} title={at.chat?.title ?? at.ref.title ?? "Chat"} titleRef={titles.chat} waiting={waiting}
+            <ChatFrame {...where} title={(!unnamed && (at.chat?.title ?? at.ref.title)) || "Chat"} titleRef={titles.chat} waiting={waiting}
               onBack={nav.back} onActions={slots.actions && (() => nav.openSheet({ k: "actions" }))} onDetails={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}>
               <View key={chatKey(at.ref)} style={{ flex: 1 }}>
                 <ScreenRecovery kind="chat" onDown={setChatDown} at={[at.ref.machine, at.ref.id]} look={plain} desktop={at.machine?.name} hidden={!!state.detail || !!sheet}

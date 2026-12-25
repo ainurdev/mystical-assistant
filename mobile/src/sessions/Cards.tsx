@@ -6,11 +6,12 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ScrollView, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { asksForSecret, denyComputer, guidanceOf, refuseText } from "../../../shared/cardDetails/index.ts";
 import { helperCard, type HelperCard } from "../../../shared/node/index.ts";
-import { asking, type CardView, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
+import { asking, firstReview, type CardView, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
 import { fade, mix } from "../../../shared/themes";
 import { DetailsBody, DetailsFoot, Special, useCardDetails, useWords, type Words } from "../cardDetails";
 import { SendRunNote } from "../deviceRuns";
 import { Button, IconButton, LaneDot, Tap, Txt, useLook } from "../sidebar";
+import { askFirst } from "./askFirst";
 import { TAP } from "./glyph";
 import { Markdown } from "./Markdown";
 import { clockOf } from "./rows";
@@ -223,13 +224,15 @@ export function CardDock(p: { session: ChatSession; now: Snapshot; desktop: stri
 export function Held({ session, now, desktop, onElsewhere, busy }: { session: ChatSession; now: Snapshot; desktop: string; onElsewhere: () => void; busy: boolean }) {
   const { c, theme } = useLook();
   if (!now.held) return null;
-  const dead = busy || !!now.busy || now.link !== "online";
+  const dead = busy || !!now.busy || now.link !== "online", { key } = now.mode;
+  // Its mode had its yes before the desktop held it. An editor at the chat may be news since then.
+  const force = () => void session.send({ force: true, shown: key }), words = now.mode.editor && now.elsewhere ? firstReview(now, desktop) : null, go = () => (words ? askFirst(desktop, words, force) : force());
   return (
     <View accessibilityLiveRegion="polite" style={{ marginHorizontal: 10, marginBottom: 8, padding: 14, gap: 10, borderWidth: 1, borderColor: fade(c.warn, 0.5), borderRadius: theme.radius.l, backgroundColor: c.panel }}>
       <Txt w="600" color={c.txb}>{`Not sent. ${desktop} thinks this belongs in a new chat.`}</Txt>
       {!!now.held.reason && <Txt size={13.5} lead={1.4} color={c.txm}>{now.held.reason}</Txt>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Button label="Send it here" grow disabled={dead} onPress={() => void session.send({ force: true, shown: now.mode.key })} />
+        <Button label="Send it here" grow disabled={dead} onPress={go} />
         <Button label={busy ? "Starting…" : "Start a new chat"} primary grow disabled={dead} onPress={onElsewhere} />
       </View>
     </View>

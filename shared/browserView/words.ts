@@ -32,9 +32,10 @@ export const WHY_NO_PICTURE = "Asking for a picture can start the browser, load 
 /**
  * How to get to it. That card's button takes the browser to the card's address when it is on another site
  * by then (design_browser.handle "hello", `keep`), so that is said before the press.
+ * `spot`: how to say which chat to look for, where the name alone may not be found there.
  */
-export const desktopSteps = (desktop: string, chat: string, of: BrowserTarget["tabsOf"]): string[] => [
-  of.k === "unknown" ? `On ${desktop}, find “${chat}”. If it is a helper, open the chat that started it.` : `On ${desktop}, open the chat “${of.k === "parent" ? of.title : chat}”.`,
+export const desktopSteps = (desktop: string, chat: string, of: BrowserTarget["tabsOf"], spot = of.k === "unknown" ? `“${chat}”` : `the chat “${of.k === "parent" ? of.title : chat}”`): string[] => [
+  of.k === "unknown" ? `On ${desktop}, find ${spot}. If it is a helper, open the chat that started it.` : `On ${desktop}, open ${spot}.`,
   "Find its Browser card. If the browser has gone to another site since, the card takes it back to the card's address.",
   "Press Preview design.",
 ];

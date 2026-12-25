@@ -16,7 +16,9 @@ import type { Level, Mystical, NodeLink, PairedNode, Problem } from "../../../sh
 import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
 import { tellApart } from "../../../shared/profiles/index.ts";
 import { createProjectsClient, type PlacedChat, type ProjectsClient } from "../../../shared/projects/index.ts";
+import { jobChat } from "../../../shared/rivendellJobs/index.ts";
 import { createSessions, sayMode, type Clock, type KeyValue, type ModeWords, type Sessions } from "../../../shared/sessions/index.ts";
+import { accessAt, type Listed } from "../shell/latest";
 import { sidebarMachine, sidebarProjects } from "../projects/lists.ts";
 import { createPlaces, nameOf, placeStart, type Places } from "../projects/places.ts";
 import type { ButlerPin, ChatRef, Machine, SidebarData, StartRequest, Chat, Project } from "../sidebar/types";
@@ -95,16 +97,20 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     publish();
   };
 
-  /** Only its own word that this phone is off its list empties the lists. Drafts stay until you forget it.
+  /** Only its own word that this phone is off its list empties the lists, and what its open chats show. Drafts stay until you forget it.
    *  A refusal, or another machine at its address, holds until that desktop answers: silence after it gives nothing back. */
   function failed(id: string, p: Problem) {
     const { state, trouble } = troubleOf(p);
+    if (state === "removed") sessions.removed(id, p);
     const was = reads.get(id)?.contact ?? UNKNOWN, contact = { ...was, problem: was.problem && endsAccess(was.problem) && !endsAccess(p) ? was.problem : p, ...(state === "removed" ? { desktop: null } : {}) };
     set(id, state === "removed" ? { contact, busy: null, limited: null, projects: [], chats: [], butlers: [], own: new Set(), machine: { state, trouble, lists: undefined, canStart: false } } : { contact, busy: null, machine: { state, trouble } });
   }
 
+  const heard: Listed = { contact: (id) => reads.get(id)?.contact ?? UNKNOWN, level: (id) => reads.get(id)?.level ?? null, data: () => seen };
   const sessions = createSessions({
-    app, storage, clock: o.clock, everyMs: o.everyMs,
+    // Before the phone's own list is read, nothing is known against a desktop.
+    mayRead(id) { const now = listed ? accessAt(heard, id) : "unknown"; return now !== "ended" && now !== "run"; },
+    app, storage, clock: o.clock, everyMs: o.everyMs, jobOf: jobChat,
     onLink(id, state, problem) {
       const at = reads.get(id)?.machine;
       if (!at || state === "away" || state === "opening") return;

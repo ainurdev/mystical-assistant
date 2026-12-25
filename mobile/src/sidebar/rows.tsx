@@ -15,15 +15,15 @@ type ButlerItem = Extract<Item, { t: "butler" }>;
 const spokenAge = (age: string) => (age === "now" ? "just now" : age.replace(/^(\d+) (min|h)$/, (_, n, u) => `${n} ${u === "h" ? "hour" : "minute"}${n === "1" ? "" : "s"} ago`));
 const spoken = (parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(", ");
 
-export const ChatRow = memo(function ChatRow({ item, age, open, machines, showProject, showBranch, onOpen }: {
-  item: ChatItem; age: string; open: boolean; machines: boolean; showProject: boolean; showBranch: boolean; onOpen: (c: OpenChat) => void;
+export const ChatRow = memo(function ChatRow({ item, age, editor, open, machines, showProject, showBranch, onOpen }: {
+  item: ChatItem; age: string; /** editorLine's words. */ editor: string; open: boolean; machines: boolean; showProject: boolean; showBranch: boolean; onOpen: (c: OpenChat) => void;
 }) {
   const { c, theme, scale } = useLook();
   const { chat, project, machine, lane } = item, named = item.named && showProject;
   const quiet = open ? c.txm : c.txd;
   return (
     <Tap role="button" state={{ selected: open }} disabled={item.dead}
-      label={spoken([chat.title, laneSays(lane), chat.ended && `the last turn ${chat.ended === "failed" ? "failed" : "was stopped"}`,
+      label={spoken([chat.title, laneSays(lane), editor, chat.ended && `the last turn ${chat.ended === "failed" ? "failed" : "was stopped"}`,
         machine && `on ${machine.name}${machine.state === "online" ? "" : ", not answering"}`, `project ${project.name}`,
         chat.branch && `branch ${chat.branch}`, chat.starred && "starred", spokenAge(age), item.said && `says: ${item.said}`])}
       onPress={() => onOpen({ machine: chat.machine, id: chat.id, title: chat.title, project: chat.project, target: item.target })}
@@ -53,6 +53,7 @@ export const ChatRow = memo(function ChatRow({ item, age, open, machines, showPr
             )}
           </View>
         )}
+        {!!editor && <Txt size={12.5} color={c.info} lines={scale > 1.3 ? 3 : 1}>{editor}</Txt>}
         {!!item.said && <Txt size={13} color={c.txm} lines={2}>{item.said}</Txt>}
       </View>
     </Tap>

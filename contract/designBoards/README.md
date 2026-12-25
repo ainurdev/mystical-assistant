@@ -57,7 +57,7 @@ row that keeps the event as it came. Keep the same object between folds: `Design
 <BoardsHost machine={machine} book={boards} readable={canReadThisChat} head={headOf} onOpenChat={openChat} onDesktop={handOff}>…</BoardsHost>
 ```
 
-**The project's boards**, in the shell's detail slot: `<BoardsHost …><ProjectBoards chatId={id} chat={title} project={name} /></BoardsHost>`.
+**The project's boards**, in the shell's detail slot: `<BoardsHost …><ProjectBoards chatId={id} chat={title} project={name} makerName={nameOf} /></BoardsHost>`.
 
 **In the Butler** (#71): `mobile/src/butler/Tasks.tsx` shows `UNSUPPORTED.designs`. In its place, inside a `BoardsHost` for the Butler's
 desktop: `<TaskDesigns designs={raw.designs} chatTitle={titleOf} />`. Hand it the task's `designs` as the desktop sent them: #71's own type

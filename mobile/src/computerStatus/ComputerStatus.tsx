@@ -25,9 +25,11 @@ export interface ComputerStatusProps {
   desktop: string;
   /** The chat's title. */
   chat: string;
+  /** Said in place of its name where a person has to find it at the desktop. */
+  spot?: string;
 }
 
-export function ComputerStatusPanel({ looks, target, desktop, chat }: ComputerStatusProps) {
+export function ComputerStatusPanel({ looks, target, desktop, chat, spot }: ComputerStatusProps) {
   const inset = useSafeAreaInsets(), key = targetKey(target), held = useSyncExternalStore(looks.subscribe, looks.get);
   // `key` holds all of `target`, which is a new object on every render.
   useEffect(() => { looks.aim(target); if (AppState.currentState === "active") void looks.look(); }, [looks, key]);
@@ -38,7 +40,7 @@ export function ComputerStatusPanel({ looks, target, desktop, chat }: ComputerSt
 
   // Between turning to another chat and `aim`, what is held is still the one before.
   const is = looks.about(target) ? held : EMPTY, off = cantLook(target), problem = off ?? is.problem;
-  const ways = is.now || (problem && !off && problem.kind !== "missing") ? stopWays(is, desktop, chat) : [];
+  const ways = is.now || (problem && !off && problem.kind !== "missing") ? stopWays(is, desktop, chat, spot) : [];
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ width: "100%", maxWidth: 640, alignSelf: "center", gap: 18, paddingHorizontal: 16, paddingTop: 16, paddingBottom: inset.bottom + 24 }}>
       <View accessibilityLiveRegion="polite" style={{ gap: 10 }}>

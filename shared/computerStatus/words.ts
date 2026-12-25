@@ -51,15 +51,16 @@ export interface StopWay { how: string; ends: string }
 /**
  * Where a person can stop it, and what each really ends (computer.py `stop`, `stop_driver`, `set_enabled`;
  * ComputerUse.swift `stop`; ComputerPill and ToolsModal). Without a fresh status, all that may apply.
+ * `spot`: how to say which chat to look for, where its name alone may not be found there.
  */
-export function stopWays(look: ComputerLook, desktop: string, chat: string): StopWay[] {
+export function stopWays(look: ComputerLook, desktop: string, chat: string, spot = `“${chat}”`): StopWay[] {
   const s = look.now?.seen ?? null, out: StopWay[] = [];
   if (s?.now === "not_mac") return out;
   const ends = "Interrupts that chat's turn and takes away every app it was allowed.";
   if (!s || s.now !== "free") out.push({ how: `At ${desktop}, press Esc, or pick Stop Computer Use in Mystical's menu bar menu.`, ends: `Stops the chat that is driving at that moment, whichever it is. ${ends}${s && !s.appHeard ? " With contact lost it may not get through: then use Stop in the chat." : ""}` });
-  if (!s || s.now === "driving") out.push({ how: `In Mystical on ${desktop}, open “${chat}” and press Stop beside Driving, above the message box.`, ends: `Stops this chat only. ${ends}` });
+  if (!s || s.now === "driving") out.push({ how: `In Mystical on ${desktop}, open ${spot} and press Stop beside Driving, above the message box.`, ends: `Stops this chat only. ${ends}` });
   if (s?.now === "other") out.push({ how: `In Mystical on ${desktop}, open the chat that is driving and press Stop beside Driving, above the message box.`, ends: `Stops that chat only. ${ends}` });
-  if (!s || s.on || s.apps) out.push({ how: `In Mystical on ${desktop}, open the menu of “${chat}” in the chat list, then Tools & MCP, and switch Computer use off.`, ends: `Takes away every app this chat was allowed and keeps it from asking again. ${!s || s.now === "driving" ? "If it is driving, its turn is interrupted too." : "It doesn't stop another chat."}` });
+  if (!s || s.on || s.apps) out.push({ how: `In Mystical on ${desktop}, open the menu of ${spot} in the chat list, then Tools & MCP, and switch Computer use off.`, ends: `Takes away every app this chat was allowed and keeps it from asking again. ${!s || s.now === "driving" ? "If it is driving, its turn is interrupted too." : "It doesn't stop another chat."}` });
   return out;
 }
 export const WHY_NO_STOP = "This phone has no Stop for computer use. The desktop's Stop names a chat, not the drive you see here. If that one ended and the chat began another, Stop would end the new one, and the answer wouldn't say so.";

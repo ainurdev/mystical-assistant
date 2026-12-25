@@ -13,7 +13,7 @@ import type { PhoneControls } from "./phone.ts";
 import { createPress, standOf, type Ticket } from "./press.ts";
 import { waitingIn, type Queue } from "./queue.ts";
 import { agentChange, goesTo, sayLogin, whoRuns } from "./agent.ts";
-import { FindInChat } from "./Find";
+import { FindInChat, type ShowMessage } from "./Find";
 import { elsewhere, plural, askingModels, noLists, sayControl } from "./words.ts";
 
 /** Which chat to open AgentPage for, and what was chosen, if anything was: `to` null is no profile. Nothing was changed yet. */
@@ -43,7 +43,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, seek, o
   /** A model that was looked for in the palette: opens at Model, with that row marked. It is picked here or not at all. */
   seek?: ModelAsk | null;
   /** Takes you to a found message in the transcript. Without it the message is shown here. */
-  onShowMessage?: Parameters<typeof FindInChat>[0]["onShow"];
+  onShowMessage?: ShowMessage;
   /** Opens the review of a move to another agent or login. Without it such a move can't be made here. */
   onReviewAgent?: ReviewAgent;
 }) {
@@ -241,7 +241,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, seek, o
             <Button label={busy ? "Switching…" : `Switch to ${target.name}`} disabled={locked || moved} onPress={() => void pick(risk.pick, risk.is)} />
           </View>
         )}
-        {step === "find" && <FindInChat controls={controls} now={now} desktop={desktop} onShow={onShowMessage && ((m) => { close(); onShowMessage(m); })} />}
+        {step === "find" && <FindInChat controls={controls} now={now} desktop={desktop} onShow={onShowMessage && ((m, said) => { close(); onShowMessage(m, said); })} />}
       </View>
     </Sheet>
   );

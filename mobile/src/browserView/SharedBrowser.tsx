@@ -24,12 +24,14 @@ export interface SharedBrowserProps {
   /** The desktop's name, and the chat's title, as the app shows them. */
   desktop: string;
   chat: string;
+  /** Said in place of a name in the steps at the desktop: of the chat to open there, a helper's parent included. */
+  spot?: string;
   /** Its name, as the app shows it for this chat. */
   project: string;
   shield?: BrowserShield;
 }
 
-export function SharedBrowserPanel({ looks, target, desktop, chat, project, shield }: SharedBrowserProps) {
+export function SharedBrowserPanel({ looks, target, desktop, chat, spot, project, shield }: SharedBrowserProps) {
   const inset = useSafeAreaInsets(), key = targetKey(target), held = useSyncExternalStore(looks.subscribe, looks.get);
   useEffect(() => { looks.aim(target); }, [looks, key]);
   useEffect(() => {
@@ -64,7 +66,7 @@ export function SharedBrowserPanel({ looks, target, desktop, chat, project, shie
       </Part>}
       <Part title="See the page itself">
         <Say>{WHY_NO_PICTURE}</Say>
-        {desktopSteps(desktop, chat, target.tabsOf).map((s, i) => <Txt key={i} size={15} lead={1.4}>{`${i + 1}. ${s}`}</Txt>)}
+        {desktopSteps(desktop, chat, target.tabsOf, spot).map((s, i) => <Txt key={i} size={15} lead={1.4}>{`${i + 1}. ${s}`}</Txt>)}
       </Part>
     </ScrollView>
   );
