@@ -5,24 +5,31 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type R
 import { AppState, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { createBackgroundClient, type BackgroundClient } from "../../../shared/backgroundControls/index.ts";
+import { createBrowserLooks } from "../../../shared/browserView/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
 import { createComputerLooks } from "../../../shared/computerStatus/index.ts";
 import { createDesktopLoads } from "../../../shared/desktopLoad/index.ts";
+import { createDesignSystemsClient, type DesignSystemsClient } from "../../../shared/designSystems/index.ts";
 import { endsAccess } from "../../../shared/deviceRuns/index.ts";
 import { createEdits, createFilesClient, type FilesClient, type FileTarget } from "../../../shared/files/index.ts";
+import { createPictures } from "../../../shared/gallery/index.ts";
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
 import { createNoticesBook, type NoticeProblem } from "../../../shared/notices/index.ts";
+import { createAppearanceBook, createAppearanceEditor } from "../../../shared/projectAppearance/index.ts";
+import { createNextSteps, type NextSteps } from "../../../shared/nextSteps/index.ts";
 import { createDocs } from "../../../shared/projectDocs/index.ts";
+import { createViewsBook } from "../../../shared/views/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
-import { pinWorktrees } from "../../../shared/projects/index.ts";
+import { pinWorktrees, type Checkout } from "../../../shared/projects/index.ts";
 import { createSettingsBook } from "../../../shared/settings/index.ts";
 import { createTerminalsClient, type TerminalsClient } from "../../../shared/terminals/index.ts";
 import { afterPick, toEffects, type Effects } from "../../../shared/themeEffects/index.ts";
 import { themeOf } from "../../../shared/themes";
 import build from "../../app.json";
 import { AppChecksPage, createAppChecks, phoneNet } from "../appChecks";
+import { createMapClient, type MapClient } from "../../../shared/projectMap/index.ts";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createReports, recordDetail, type RenderText } from "../chatReports";
@@ -30,9 +37,12 @@ import { ButlerPanel, BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler
 import { createDesktops } from "../data/desktops";
 import { keepIn } from "../data/keep";
 import { quietLink, ruleless } from "../data/quiet";
+import { createBoards, feedbackGate } from "../designBoards";
+import { DesignSystem } from "../designSystems";
 import { createFileReferences } from "../fileReferences";
 import { EventRowView, type EventRowViewProps } from "../eventRows";
 import { NoticesBell, NoticesSheet } from "../notices";
+import { blocked, NextStepsPage, NextStepsRow } from "../nextSteps";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import { Body } from "../pairing/bits";
 import type { Parts } from "../parts";
@@ -40,13 +50,16 @@ import { AutoCompactPage, createAutoCompact } from "../autoCompact";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { createGitLevels, GitLevelPage, type GitTarget } from "../gitLevels";
 import { createLimits, LimitPage } from "../limitRecovery";
-import { MarkdownText } from "../projectDocs";
+import { AppearanceProvider, ProjectAppearance, ProjectMark } from "../projectAppearance";
+import { MarkdownText, type DrawView } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
 import { ReleaseNotesPage, useReleaseNotes } from "../releaseNotes";
 import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
 import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
-import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
+import { DETAIL_TABS, Group, HOME, Label, TileCtx, toPrefs, useSidebarNav, type KeptStart, type NavState, type ChatContext, type SidebarPrefs } from "../sidebar";
+import { ButlerBoards, ChatDesign, DesignsTab, DESIGNS_TAB, WithBoards } from "./Boards";
+import { BrowserTab, BROWSER_TAB, underRow, WithBrowser } from "./Browser";
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { createAutos } from "./autos";
 import { AutomationsTab } from "./Autos";
@@ -57,7 +70,10 @@ import { WithNamedFiles } from "./Named";
 import { ComputerTab, DevServerLine, DevServersTab, MachineLoad, TerminalsTab } from "./Panels";
 import { UsageTab } from "./UsageTab";
 import { createUsageBook } from "../usage";
-import { FilesTab, GitTab } from "./Work";
+import { createPasteDesk } from "./paste";
+import { MessagePictures, WithPictures } from "./Pictures";
+import { ChatData, PageView, ViewsTab, VIEWS_TAB, WithViews } from "./Views";
+import { FilesTab, GitTab, MapTab, MAP_TAB } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
 import { SettingsHub, type SettingsStart } from "../settings";
@@ -70,14 +86,18 @@ import { watchStanding } from "./standing";
 const EVERY_MS = 10_000;
 const DOCS_TAB = "docs";
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => ["session", "files", "terminals", "git", "project", DOCS_TAB, "devServers", "computer", "automations", "usage"].includes(t.key));
+const TABS = [...DETAIL_TABS.filter((t) => ["session", "files", "terminals", "git", "project", DOCS_TAB, "devServers", "computer", "automations", "usage"].includes(t.key)), DESIGNS_TAB, VIEWS_TAB, MAP_TAB, BROWSER_TAB];
 
-/** A report's text, by the docs' own reader. Nothing in it can be pressed. */
-const drawText: RenderText = (text) => <MarkdownText text={text} />;
+const drawView: DrawView = (event) => <PageView event={event} />;
+/** A report's text, by the docs' own reader. Only a view in it can be pressed: it opens whole, from what is here already. */
+const drawText: RenderText = (text) => <MarkdownText text={text} drawView={drawView} />;
 /** Made once: a new one would draw every row again. The row is #89's own; the button goes under it. */
 const EVENTS: NonNullable<ChatExtras["events"]> = {
   detail: recordDetail,
-  slots: { background: ({ row, event, open, onOpen }) => <><EventRowView row={row} open={open} onOpen={onOpen} /><ManageHere row={row} event={event} /></> } satisfies EventRowViewProps["slots"],
+  under: underRow,
+  slots: { background: ({ row, event, open, onOpen }) => <><EventRowView row={row} open={open} onOpen={onOpen} /><ManageHere row={row} event={event} /></>,
+    design: ({ row, event, open, onOpen }) => <ChatDesign event={event} plain={<EventRowView row={row} open={open} onOpen={onOpen} />} />,
+    data: ({ row, event, open, onOpen }) => <ChatData event={event} plain={<EventRowView row={row} open={open} onOpen={onOpen} />} /> } satisfies EventRowViewProps["slots"],
 };
 
 /** `useChatSession` shares the chat's one session: nothing is read twice. */
@@ -86,12 +106,13 @@ function WithBackground({ client, desktop, chatId, children }: { client: Backgro
   return <BackgroundControls client={client} desktop={desktop} chatId={chatId} project={s?.project ?? null} may={s?.access === "drive"} news={s ? `${s.turn.id}/${s.turn.state}/${s.turn.lingering}` : ""}>{children}</BackgroundControls>;
 }
 
-export function createApp({ node, streams, storage, picker, tools, unreleased }: Parts) {
+export function createApp({ node, streams, storage, picker, clipboard, tools, unreleased }: Parts) {
   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
   // could leave without its chat's folder being looked at.
   // `checks` listens right on the native link, so a request the app itself refuses isn't news of a desktop.
+  // The gate stands under all that waits before it sends, so its last look at a design's feedback is the last thing done here.
   const checks = createAppChecks();
-  const placed = withholdReceived(quietLink(checks.watch(node.link), !!unreleased)), pins = pinWorktrees(placed, storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
+  const gate = feedbackGate(quietLink(checks.watch(node.link), !!unreleased)), placed = withholdReceived(gate.link), pins = pinWorktrees(placed, storage), marks = createAppearanceBook(pins.link), marksEditor = createAppearanceEditor(marks), link = ruleless(marks.link), base = createMystical({ link, pairing: node.pairing });
   /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
   const whole = createMystical({ link: pins.link, pairing: node.pairing });
   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
@@ -141,20 +162,50 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   const notices = createNoticesBook(link);
   /** Why this phone may not see that desktop's bell, by what anything here last heard of it. Silence after a refusal doesn't lift it. */
   const barred: (id: string) => NoticeProblem | null = access.barred;
+  /** Code maps are read, never made. What was read is the panel's own, and goes with it. */
+  const maps = new Map<string, MapClient>();
+  const mapsOn = (id: string): MapClient => {
+    let c = maps.get(id);
+    if (!c) maps.set(id, c = createMapClient(link, desktops.projects(id)));
+    return c;
+  };
+  /** Design boards, in memory. Only the note of a message without an answer is kept, by the storage itself: `keep` turns a failed read into null. */
+  const boards = createBoards({ link, gate, desktop: (id) => app.desktop(id), keep: storage, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } });
+  /** One look at one chat's shared browser, from a press, and only at its state. */
+  const looks = createBrowserLooks(link);
+  /** What projects keep of their views, in memory. */
+  const views = createViewsBook(link);
+  /** One for each desktop, so its one write at a time holds over a screen that is built anew. */
+  const systems = new Map<string, DesignSystemsClient>();
+  const systemsOn = (id: string): DesignSystemsClient => {
+    let c = systems.get(id);
+    if (!c) systems.set(id, c = createDesignSystemsClient(link, id));
+    return c;
+  };
+  /** What a desktop suggests to do next. The same one for as long as it stays paired. */
+  const suggestions = new Map<string, NextSteps<Checkout>>();
+  const suggestionsOn = (id: string): NextSteps<Checkout> => {
+    let s = suggestions.get(id);
+    if (!s) suggestions.set(id, s = createNextSteps(link, desktops.projects(id)));
+    return s;
+  };
   /** Words that are nowhere but in this phone's memory. */
   const wordsLost = (id: string): string | null => [
     desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) && "Changes to files that you haven't saved there are lost.",
     autos.desk.drafts(id).length && "Automations you were writing for it are lost.",
   ].filter(Boolean).join(" ") || null;
   const levels = new Map<string, Level | null>();
+  /** Turned this phone away, or another machine answers there. Once each time: what it says afterwards counts anew. */
+  const turnedAway = new Set<string>();
   desktops.subscribe(() => {
-    for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
+    for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); boards.saw(id, now); views.saw(id, now); }
       autos.saw(id);
       const bar = barred(id);
       if (bar) notices.shut(id, bar);
       // Off its list, or lowered: words about its files go. Another machine at its address only hides them (work.ts).
-      const { problem } = desktops.contact(id);
-      if (now === "run" || (problem && endsAccess(problem) && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
+      const { problem } = desktops.contact(id), out = !!problem && endsAccess(problem);
+      if (!out) turnedAway.delete(id); else if (!turnedAway.has(id)) { turnedAway.add(id); marks.forget(id); boards.saw(id, null); pictures.forget(id); pasting.forget(id); views.forget(id); looks.forget(id); }
+      if (now === "run" || (out && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
     }
   });
   /** Exactly one for each desktop, outside every screen: it remembers a terminal nobody heard back about. Its streams end with the tab. */
@@ -174,6 +225,8 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); });
   /** What each desktop said of its usage, in memory. Its providers are asked only from a tap on the button that says so. */
   const usage = createUsageBook(whileLetIn(link, (id) => access.locked(id)));
+  /** Pictures of the open chat, and the ones pasted here: in memory, and gone with the desktop, or as soon as it turns this phone away. */
+  const pictures = createPictures({ link }), pasting = createPasteDesk({ link, trays: controls.trays, clipboard });
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -186,20 +239,25 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   /** What a chat does at a usage limit. Its own word of an answer that is on its way outlives the app, so it gets the real storage, and the app's one set of holds. */
   const limits = createLimits({ link, locked: access.locked, barred: access.barred, folder: pins.mayRun, held: holds.blocked, store: storage });
   const fresh = (id: string | null) => {
-    if (id === null) notices.forgetAll(); else notices.forget(id);
     placed.forget(id);
+    boards.forget(id);
+    pictures.forget(id);
+    pasting.forget(id);
+    if (id === null) notices.forgetAll(); else notices.forget(id);
     checks.clear(id);
     computers.forget(id);
     loads.forget(id);
     compact.clear(id);
     if (id === null) usage.forgetAll(); else usage.forget(id);
+    if (id === null) views.forgetAll(); else views.forget(id);
+    looks.forget(id);
     copyMove.clear(id);
     reports.forget(id);
     refs.forget(id);
     if (id === null) settings.forgetAll(); else settings.forget(id);
     gitLevels.clear(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); limits.forget(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); levels.delete(x); turnedAway.delete(x); marks.forget(x); systems.delete(x); suggestions.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); maps.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); limits.forget(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -235,6 +293,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
     const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
+    const [next, setNext] = useState<{ nodeId: string; id: string; name: string; on: boolean } | null>(null);
     // One of these pages at a time: iOS shows one modal.
     const [managing, setManaging] = useState<{ nodeId: string; chatId: string } | null>(null), [archived, setArchived] = useState(false), [copying, setCopying] = useState<{ nodeId: string; chatId: string } | null>(null);
     const [git, setGit] = useState<{ nodeId: string; target: GitTarget } | null>(null);
@@ -255,14 +314,17 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const [checking, setChecking] = useState(false), net = phoneNet(useNetworkState());
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
+    /** Null too while another machine answers there, or this phone was turned away: `level` alone keeps the last word. */
+    const levelNow = (id: string) => (lets(id) ? desktops.level(id) : null);
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
     const extras = useMemo<ChatExtras>(() => {
-      const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
-      return { ...own, events: EVENTS, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
+      const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }),
+        ...(pasting.can ? { onPaste: ({ nodeId, chatId, project, access, desktop }) => { if (project !== null && access === "drive" && lets(nodeId)) void pasting.start({ nodeId, chatId }, project, desktop?.info.name ?? "that desktop"); } } : {}) });
+      return { ...own, events: EVENTS, local: pasting.local, waits: pasting.waits, field: (now, session, caret) => <MessagePictures desk={pasting} now={now} session={session} caret={caret} />, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
         hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
     }, []);
     /** One exact file that Git or an answer named, for the very chat it was named in. Closing it leads back to where it was named; any other way out forgets it. */
-    const [asked, setAsked] = useState<{ chat: string; file: FileTarget; from: "git" | "answer" } | null>(null);
+    const [asked, setAsked] = useState<{ chat: string; file: FileTarget; from: "git" | "map" | "answer" } | null>(null);
     const askedFor = nav.state.chat && nav.state.detail === "files" ? `${nav.state.chat.machine}/${nav.state.chat.id}` : null;
     useEffect(() => { if (asked && asked.chat !== askedFor) setAsked(null); }, [asked, askedFor]);
     const [pulled, setPulled] = useState(false);
@@ -280,13 +342,13 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
         timer = setInterval(() => void desktops.refresh(), EVERY_MS);
       };
       run(AppState.currentState);
-      const sub = AppState.addEventListener("change", run);
+      const sub = AppState.addEventListener("change", run), low = AppState.addEventListener("memoryWarning", marks.trim);
       const way = addNetworkStateListener(({ type, isConnected }) => {
         const now = `${type}/${isConnected}`, moved = net !== "" && net !== now;
         net = now;
         if (moved && AppState.currentState === "active") void reconnect();
       });
-      return () => { clearInterval(timer); sub.remove(); way.remove(); };
+      return () => { clearInterval(timer); sub.remove(); low.remove(); way.remove(); };
     }, []);
 
     // Secure storage that can't be opened isn't "no desktop paired": show it where it can be mended.
@@ -312,6 +374,9 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
       onArchived: (c: ManagedChat) => { const at = nav.state.chat; if (at?.machine === c.nodeId && at.id === c.chatId) nav.leave(c.nodeId); },
       onOpen: (c: ManagedChat) => { setArchived(false); setManaging(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); },
     };
+    /** What boards need of the open chat's place, in the chat, its panel and a Butler's tasks. */
+    const boardsAt = (at: ChatContext) => ({ book: boards, at, desktop: nameAt(at.ref.machine), lets: lets(at.ref.machine), onOpenChat: (id: string) => nav.openChat({ machine: at.ref.machine, id }) });
+    const viewsAt = (at: ChatContext) => ({ ...boardsAt(at), book: views, still: () => lets(at.ref.machine) && desktops.data().machines.some((m) => m.id === at.ref.machine && m.state !== "removed") });
     const pair = () => nav.openSheet({ k: "pairing" }), connection = (id: string) => nav.openSheet({ k: "machine", id });
     const family = themeOf(look.theme).family, top = nav.state.sheets.at(-1)?.k;
     /** AURORA comes with its effects; another of its colours keeps the switches as they are. */
@@ -324,6 +389,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on || checking || !!compacts || !!limit || top === "notifications";
     return (
       <SafeAreaProvider>
+        <AppearanceProvider value={marks}><TileCtx.Provider value={ProjectMark}>
         <SessionsProvider sessions={sessions}><ButlersProvider butlers={butlers}>
           <ThemeEffects theme={theme} effects={effects} plain={plain} covered={!!top}>
           <ButlerShell controls={controls} nav={nav} theme={theme} fonts={fonts} data={{ ...data, chats: withStars(data.chats, manage.stars) }} prefs={prefs} onPrefs={setPrefs} details={TABS}
@@ -349,10 +415,20 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
               {limit && isOpen(limit) && paired(limit.nodeId) && <LimitPage limits={limits} {...limit} desktop={nameAt(limit.nodeId)} barred={access.locked(limit.nodeId)} onClose={() => setLimit(null)}
                 links={{ onReviewLogin: (c) => setAgent({ ...c, start: null, on: true }), onQueue: setQueueOf, onUsage: () => nav.openDetail("usage") }} />}
               {queueOf && isOpen(queueOf) && paired(queueOf.nodeId) && <QueueOf controls={controls} {...queueOf} desktop={nameAt(queueOf.nodeId)} onClose={closeQueue} />}
+              {next && paired(next.nodeId) && <NextStepsPage client={suggestionsOn(next.nodeId)} project={next} desktop={nameAt(next.nodeId)} level={levelNow(next.nodeId)} online={data.machines.some((m) => m.id === next.nodeId && m.state === "online")}
+                listed={data.projects.some((p) => p.machine === next.nodeId && p.id === next.id)} open={next.on} onClose={() => setNext({ ...next, on: false })}
+                onWrite={(r) => {
+                  const { nodeId: machine, project } = r.board, no = blocked(r, desktops.data(), levelNow(machine), start);
+                  if (no) return no;
+                  places.pick(r.checkout);
+                  setNext({ ...next, on: false });
+                  nav.closeSheets(); nav.openSheet({ k: "new", machine, project, words: r.words });
+                  return null;
+                }} />}
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
-            onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
-            refreshing={pulled} onRefresh={() => { setPulled(true); void desktops.refresh().finally(() => setPulled(false)); }}
+            onStart={(q) => desktops.start(q, confirmStart)} onRetry={(id) => { marks.retry(id); desktops.retry(id); }}
+            refreshing={pulled} onRefresh={() => { setPulled(true); for (const m of data.machines) marks.retry(m.id); void desktops.refresh().finally(() => setPulled(false)); }}
             slots={{
               chat: (at) => (
                 <WithBackground key={`${at.ref.machine}/${at.ref.id}`} client={commandsOn(at.ref.machine)} desktop={nameAt(at.ref.machine)} chatId={at.ref.id}>
@@ -360,25 +436,37 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                   <WithNamedFiles refs={refs} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)} onBrowse={() => { setAsked(null); nav.openDetail("files"); }}
                     onOpen={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "answer" }); nav.openDetail("files"); }}
                     onTakenBack={() => setAsked((a) => (a?.from === "answer" && a.chat === `${at.ref.machine}/${at.ref.id}` ? null : a))}>
+                  <WithViews {...viewsAt(at)}>
                   <WithReports reports={reports} at={at} desktop={nameAt(at.ref.machine)} renderText={drawText}>
+                  <WithBrowser onOpen={() => nav.openDetail(BROWSER_TAB.key)}>
+                  <WithBoards {...boardsAt(at)} onBrowser={() => nav.openDetail(BROWSER_TAB.key)}>
+                  <WithPictures pictures={pictures} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)}>
                   <WithLimit limits={limits} desktops={desktops} access={access} at={at} desktop={nameAt(at.ref.machine)} paging={limit?.nodeId === at.ref.machine && limit.chatId === at.ref.id} seq={limitSeq}
                     onOpen={() => openLimit(at.ref.machine, at.ref.id)} extras={extras}>{(extras) => (
                   <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.chats }}
                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
                   )}</WithLimit>
+                  </WithPictures>
+                  </WithBoards>
+                  </WithBrowser>
                   </WithReports>
+                  </WithViews>
                   </WithNamedFiles>
                   <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
                 </WithBackground>
               ),
               detail: (tab, at) => (tab === BUTLER_TAB.key
-                ? <ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
+                ? <ButlerBoards {...boardsAt(at)}><ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} /></ButlerBoards>
+                : tab === DESIGNS_TAB.key
+                ? <DesignsTab {...boardsAt(at)} />
                 : tab === DOCS_TAB
-                ? <DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} />
+                ? <WithViews {...viewsAt(at)}><DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} drawView={drawView} /></WithViews>
+                : tab === VIEWS_TAB.key
+                ? <ViewsTab {...viewsAt(at)} />
                 : tab === "files"
                 ? <FilesTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).files} edits={edits} asked={asked?.chat === `${at.ref.machine}/${at.ref.id}` ? asked.file : null}
                     onAskedGone={(file) => setAsked((a) => (a?.file === file ? null : a))}
-                    onAskedClosed={() => { setAsked(null); if (asked?.from === "git") nav.openDetail("git"); else nav.back(); }} />
+                    onAskedClosed={() => { setAsked(null); if (asked?.from === "git" || asked?.from === "map") nav.openDetail(asked.from); else nav.back(); }} />
                 : tab === "git"
                 ? <GitTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).git} onChat={nav.back}
                     onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "git" }); nav.openDetail("files"); }} />
@@ -390,9 +478,18 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 ? <ComputerTab at={at} desktops={desktops} controls={controls} checks={checks} looks={computers} />
                 : tab === "automations"
                 ? <AutomationsTab at={at} autos={autos} pins={pins} onOpenChat={nav.openChat} onBell={() => { if (!last.sheets.length) nav.openSheet({ k: "notifications" }); }} onQuiet={() => settingsAt(at.ref.machine, "notify")} />
+                : tab === BROWSER_TAB.key
+                ? <BrowserTab looks={looks} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)} chats={data.chats} />
+                : tab === MAP_TAB.key
+                ? <MapTab at={at} desktops={desktops} controls={controls} client={mapsOn(at.ref.machine)}
+                    onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "map" }); nav.openDetail("files"); }} />
                 : tab === "project"
-                ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
-                    workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
+                ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={levelNow(at.ref.machine)} pins={pins}
+                    workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }}
+                    extra={at.project && <NextStepsRow desktop={nameAt(at.ref.machine)} onPress={() => setNext({ nodeId: at.ref.machine, id: at.project!.id, name: at.project!.name, on: true })} />}
+                    design={(m, p, level, folder) => <DesignSystem client={systemsOn(m.id)} machine={m} project={p} level={level} chat={at.ref.id} folder={folder} />}
+                    // By its level too: a page left open under a lower access isn't there again with the higher one.
+                    appearance={(m, p, level) => <ProjectAppearance key={level} editor={marksEditor} machine={m} project={p} level={level} onChanged={() => void desktops.refresh()} />} />
                 : tab === "usage"
                 ? <UsageTab at={at} book={usage} access={access} level={desktops.level(at.ref.machine)} names={Object.fromEntries(data.projects.filter((p) => p.machine === at.ref.machine).map((p) => [p.id, p.name]))} onLimit={() => openLimit(at.ref.machine, at.ref.id)} />
                 : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} />
@@ -432,6 +529,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
             }} />
           </ThemeEffects>
         </ButlersProvider></SessionsProvider>
+        </TileCtx.Provider></AppearanceProvider>
       </SafeAreaProvider>
     );
   };

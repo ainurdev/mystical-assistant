@@ -16,6 +16,7 @@ import { COMPACT_CHATS, demoAutoCompact } from "../../../contract/autoCompact/mo
 import { sameFigures } from "../../../contract/autoCompact/withUsage.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
+import { addBrowsers } from "../../../contract/browserView/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
 import { demoCopyMove } from "../../../contract/chatCopyMove/mock.ts";
@@ -24,8 +25,14 @@ import { addLimits, LIMIT_CHATS, limitChats, stopLimitChats } from "../../../con
 import { addReports } from "../../../contract/chatReports/mock.ts";
 import { addDeviceRuns, RUNS } from "../../../contract/deviceRuns/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
+import { addBoards, TASK_DESIGNS, withBoards } from "../../../contract/designBoards/mock.ts";
+import { addDesignSystems } from "../../../contract/designSystems/mock.ts";
+import { addGallery } from "../../../contract/gallery/mock.ts";
+import { samplePng } from "../../../contract/gallery/samples.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
+import { addNextSteps, rawStep } from "../../../contract/nextSteps/mock.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
+import { addViews, withViews } from "../../../contract/views/mock.ts";
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addNotices } from "../../../contract/notices/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
@@ -35,8 +42,10 @@ import { addComputers } from "../../../contract/computerStatus/mock.ts";
 import { addLoads, NO_PSUTIL, SAMPLE } from "../../../contract/desktopLoad/mock.ts";
 import { LOUD } from "../../../contract/devServers/mock.ts";
 import { addTerminals } from "../../../contract/terminals/mock.ts";
+import { addAppearance } from "../../../contract/projectAppearance/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
+import { addMaps } from "../../../contract/projectMap/world.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
 import { addReleaseNotes } from "../../../contract/releaseNotes/mock.ts";
 import { addSettings } from "../../../contract/settings/mock.ts";
@@ -49,7 +58,7 @@ import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
 LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
 
-const specs = withDocs(withEndings(withButlerActivity(withEvents(demoDesktops())))), wake = withButlers(specs);
+const specs = withViews(withDocs(withEndings(withButlerActivity(withEvents(withBoards(demoDesktops())))))), wake = withButlers(specs);
 /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
 const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
 twin.chat.id = IDS.shortChat;
@@ -80,9 +89,15 @@ const places = demoProjects(), git = demoGit();
 const rounding = places[IDS.studio]!.cwd![RUNS.asked] = git[IDS.studio]!["/shop"]!.trees[0]!.path;
 places[IDS.studio]!.cwd![LIMIT_CHATS.asks] = places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checkout";
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
-const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world);
+const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world), looks = addAppearance(world), systems = addDesignSystems(world), boards = addBoards(world), next = addNextSteps(world).get(IDS.studio)!;
+butler.task(1).designs = TASK_DESIGNS;
+/** Studio's reading list gets a turn with one of everything the gallery knows. */
+const gallery = addGallery(world).get(IDS.studio)!;
 addDocs(world);
 addReports(world);
+const browsers = addBrowsers(world).get(IDS.studio)!;
+const maps = addMaps(world, projects).get(IDS.studio)!;
+const kept = addViews(world).get(IDS.studio)!;
 demoChatManagement(world);
 demoCopyMove(world, projects);
 addDeviceRuns(world);
@@ -149,10 +164,14 @@ async function keepChats(on: boolean): Promise<void> {
   keeps = on;
 }
 
+/** Stands in for the phone's clipboard: a new invented picture at each press, or none. Nothing of this phone is read. */
+let pasted = 0, empty = false;
+const clipboard: NonNullable<Parts["clipboard"]> = { async picture() { if (empty) return null; const n = ++pasted, base64 = samplePng(640, 420, 20 + n); return { name: `pasted-${n}.png`, mime: "image/png", read: () => base64 }; } };
+
 /** Replies to lose, once each. */
 const armed = new Set<string>();
-/** Asks for a chat's mode, or for the next times of a schedule; nothing is saved by it. */
-const onlyReads = (r: { path: string; body?: unknown }) => r.path.endsWith("automations/preview") || r.path.endsWith("session/settings") && Object.keys(r.body as object).length === 1;
+/** Asks for a chat's mode, for the next times of a schedule, a board or a design system; nothing is saved by it. */
+const onlyReads = (r: { path: string; body?: unknown }) => /chat\/design(-boards|-version|-system)?$|chat\/views$|automations\/preview$/.test(r.path) || (r.path.endsWith("session/settings") && Object.keys(r.body as object).length === 1);
 
 function Tools() {
   const { c } = useLook();
@@ -204,6 +223,13 @@ function Tools() {
         <PickRow kind="switch" label="In 15 seconds, the limit of the early apples is over" on={false} onPress={() => { setTimeout(() => limits.get(IDS.studio)!.reset(LIMIT_CHATS.asks), 15_000); }} />
         <PickRow kind="switch" label="Queue a prompt at Studio, behind the early apples" on={false} onPress={act(() => { studio.pauseQueue(LIMIT_CHATS.asks, true); studio.queueThere(LIMIT_CHATS.asks, "Then the pears"); })} />
         <PickRow kind="switch" label="In 15 seconds, remove the worktree of the early apples" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.branch !== "wt/checkout"); }, 15_000); }} />
+        {lose("Lose the reply to the next change of a kept view", /view-save$|saved-views\/delete$/)}
+        <Txt testID="mock-views" size={13} color={c.txm} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{`Kept views Studio wrote or removed: ${kept.writes.length}`}</Txt>
+        <PickRow kind="switch" label="In 15 seconds, the basket rules' worktree is on another branch" on={false} onPress={() => { setTimeout(() => { const t = projects.get(IDS.studio)!.repos.get("/shop")!.trees.find((x) => x.branch === "wt/checkout"); if (t) t.branch = "wt/other"; }, 15_000); }} />
+        <Txt testID="mock-maps" size={13} color={c.txm} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{`Code map requests that aren't reads: ${maps.others.length}`}</Txt>
+        <PickRow kind="switch" label="The reading list is a helper of the basket rules" on={browsers.helpers.has(IDS.shortChat)} onPress={act(() => { if (!browsers.helpers.delete(IDS.shortChat)) browsers.helpers.set(IDS.shortChat, IDS.longChat); })} />
+        <PickRow kind="switch" label="Open another tab in the basket rules' browser at Studio" on={false} onPress={act(() => browsers.openThere(IDS.longChat, "https://new.example.com/", "Pretend new page"))} />
+        <Txt testID="mock-browsers" size={13} color={c.txm} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{`Asked of a shared browser beyond its state: ${browsers.effects.length}`}</Txt>
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />
@@ -246,6 +272,18 @@ function Tools() {
         <PickRow kind="switch" label="Someone reads Studio's bell" on={false} onPress={act(() => bell.mark(null))} />
         <PickRow kind="switch" label="In 10 seconds, someone reads Studio's bell" on={false} onPress={() => { setTimeout(() => bell.mark(null), 10_000); }} />
         <PickRow kind="switch" label="In 10 seconds, a new notice comes at Studio" on={false} onPress={() => { setTimeout(() => bell.add("done", IDS.editorChat), 10_000); }} />
+        {lose("Lose the reply to the next change of a project", /project\/settings$/)}
+        <PickRow kind="switch" label="Rename Shop at Studio" on={false} onPress={act(() => { looks.get(IDS.studio)!.names["/shop"] = "Shop, renamed there"; })} />
+        <PickRow kind="switch" label="Studio has Next up switched on" on={next.on} onPress={act(() => { next.on = !next.on; })} />
+        <PickRow kind="switch" label="Studio looks at Shop for 15 seconds, as if started there" on={false} onPress={() => { next.looking.add("/shop"); setTimeout(() => next.finish("/shop", [rawStep("/shop", 0, "Invented newer step", "It came after the look.", "main")], Date.now() / 1000), 15_000); }} />
+        {lose("Lose the reply to the next change of a design's comments", /design-comments$/)}
+        <PickRow kind="switch" label="In 15 seconds, the checkout's basket page is drawn anew" on={false} onPress={() => { setTimeout(() => boards.get(IDS.studio)!.nextBasket(), 15_000); }} />
+        {lose("Lose the reply to the next unlink", /design-system-unlink$/)}
+        <PickRow kind="switch" label="Link Market kit again at Studio" on={false} onPress={act(() => { const { links } = systems.get(IDS.studio)!.systems["/shop"]!, was = links.findIndex((l) => l.name === "Market kit"); if (was >= 0) links.splice(was, 1); links.push({ id: "00000000000000c1", name: "Market kit", source: "/home/you/work/market-kit", url: false, at: Date.now() / 1000 }); })} />
+        <PickRow kind="switch" label="Studio puts pasted pictures in the text" on={gallery.mode === "inline"} onPress={act(() => { gallery.mode = gallery.mode === "inline" ? "attachment" : "inline"; })} />
+        <PickRow kind="switch" label="The clipboard holds no picture" on={empty} onPress={act(() => { empty = !empty; })} />
+        {lose("Lose the reply to the next picture put in the text", /chat-images\/upload$/)}
+        <PickRow kind="switch" label="The reading list gets one more screenshot" on={false} onPress={act(() => { gallery.another(IDS.shortChat); })} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>
@@ -267,6 +305,7 @@ function Tools() {
       <Txt size={13} color={c.txm} testID="mock-started">{studioAutos.started.length ? studioAutos.started.map((s) => `${s.by}, in ${s.folder}`).join("\n") : "None"}</Txt>
       <Label>Provider accounts Studio asked</Label>
       <Txt size={13} color={c.txm} testID="mock-provider-reads">{`For their limits: ${usage.get(IDS.studio)!.providerReads.length}`}</Txt>
+      <Txt size={13} color={c.txm} testID="mock-pictures">{`Pictures asked for: ${gallery.asked.length}`}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
     </>
@@ -274,4 +313,4 @@ function Tools() {
 }
 
 void profiles;
-export const mock: Parts = { node: { link, pairing: world.pairing }, streams: terms.streams, storage, picker, tools: () => <Tools />, unreleased: { git: PROPOSED } };
+export const mock: Parts = { node: { link, pairing: world.pairing }, streams: terms.streams, storage, picker, clipboard, tools: () => <Tools />, unreleased: { git: PROPOSED } };

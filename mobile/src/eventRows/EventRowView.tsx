@@ -26,6 +26,8 @@ export interface EventRowViewProps {
   slots?: EventSlots;
   /** What is behind an open row, by the part that reads it whole. Null leaves the row's own texts. Make it once, outside render. */
   detail?: (row: EventRow) => ReactNode;
+  /** What an app part adds below a row, without taking it over. Make it once, outside render. */
+  under?: (row: EventRow) => ReactNode;
   /** A chat on the same desktop. Without it no button is shown. */
   onOpenChat?: (chatId: string) => void;
 }
@@ -138,9 +140,13 @@ function Card({ row, open, onOpen, onOpenChat, detail }: Omit<EventRowViewProps,
   );
 }
 
-export const EventRowView = memo(function EventRowView({ row, open, onOpen, slots, onOpenChat, detail }: EventRowViewProps) {
+export const EventRowView = memo(function EventRowView({ under, ...p }: EventRowViewProps) {
+  const more = under?.(p.row);
+  return more ? <><Own {...p} />{more}</> : <Own {...p} />;
+});
+function Own({ row, open, onOpen, slots, onOpenChat, detail }: Omit<EventRowViewProps, "under">) {
   const own = isSlot(row.kind) && row.event ? slots?.[row.kind]?.({ row, event: row.event, open, onOpen }) : null;
   if (own !== null && own !== undefined && own !== false) return own;
   return row.quiet ? <Quiet row={row} /> : <Card row={row} open={open} onOpen={onOpen} onOpenChat={onOpenChat} detail={detail} />;
-});
+}
 

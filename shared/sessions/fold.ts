@@ -12,6 +12,7 @@ import { withActivity } from "../butlerActivity/index.ts";
 import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
 import { answersIn } from "../fileReferences/answered.ts";
 import { isKnown, type KnownEvent, type QuestionAnswer, type RunEvent, type Turn } from "../node/index.ts";
+import { placeViews, stripViews } from "../views/index.ts";
 import { endedWell, type TurnEnding } from "../turnOutcomes/index.ts";
 
 export interface Step {
@@ -30,7 +31,7 @@ export interface Step {
 }
 export type NoteTone = "plain" | "ok" | "bad" | "ask";
 export type Row =
-  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean }
+  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean; /** How many, where files are all it was. */ files?: number }
   /** Added to a running turn. */
   | { k: "added"; key: string; turn: string; text: string; auto: boolean }
   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
@@ -82,10 +83,11 @@ export interface FoldOptions {
 const BROKE = "An error came up here. Its details are on the desktop.";
 
 /** `turn`: its status and its reason as the desktop sent them last. Without them no row is an answer. */
-export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime"> & Partial<Pick<Turn, "status" | "outcome">>, given: readonly RunEvent[], o: FoldOptions): Row[] {
+export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime"> & Partial<Pick<Turn, "status" | "outcome" | "attachments">>, given: readonly RunEvent[], o: FoldOptions): Row[] {
   const events = withoutRunCommands(given, turn.runtime);      // a Run's command can hold a password
   const rows: Row[] = [];
   if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.prompt, at: turn.started, auto: automatic(turn.sent_by) });
+  else if (turn.attachments?.length) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: "", at: turn.started, auto: automatic(turn.sent_by), files: turn.attachments.length });
   const open = new Map<string, Step>();   // steps still waiting for their end, by tool id
   const asks = new Map<string, { row: Extract<Row, { k: "note" }>; what: string }>();
   let said = "";
@@ -192,6 +194,7 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
     }
   });
 
+  placeData(rows, o.live);
   for (const s of open.values()) if (!o.live) s.state = "unknown";
   if (!o.live) for (const a of asks.values()) { a.row.tone = "plain"; a.row.text += "\nNo answer is recorded."; }
   const last = rows.at(-1);
@@ -200,11 +203,38 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
   return rows;
 }
 
+const NAMES = /\[\[view:/;
+/**
+ * A finished turn's answer has the views it names in their places, as the desktop does (RunStream.tsx). The others stay
+ * where they came. While it runs, and in anything said before the answer, a marker is only taken out.
+ */
+function placeData(rows: Row[], live: boolean): void {
+  const answer = live ? -1 : rows.indexOf(rows.filter((r) => r.k === "text").at(-1)!);
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    if (r.k !== "text" || !NAMES.test(r.text)) continue;
+    const views = i === answer ? rows.filter((v) => v.k === "event" && v.row.kind === "data" && v.row.event) as Extract<Row, { k: "event" }>[] : [];
+    let texts = 0;
+    const parts = i === answer ? placeViews(r.text, views.map((v) => v.row.event)).parts : [{ k: "text" as const, text: stripViews(r.text) }];
+    const now = parts.flatMap((p): Row[] => (p.k === "view" ? views.filter((v) => v.row.event === p.view) : p.text.trim() ? [{ ...r, key: texts++ ? `${r.key}/${texts}` : r.key, text: p.text }] : []));
+    rows.splice(i, 1, ...now.filter((x) => x.k === "text" || x.k === "event"));
+    // Each view once: where the answer has it, and not where it came.
+    const placed = new Set<Row>(now.filter((x) => x.k === "event")), first = rows.findIndex((x) => placed.has(x) || x === now[0]);
+    for (let j = i - 1; j >= Math.max(0, first); j--) if (placed.has(rows[j]!)) rows.splice(j, 1);
+  }
+}
+
+const eventOf = (x: unknown): unknown => (x as { row?: { event?: unknown } }).row?.event;
+/** A sheet of 5,000 rows is one event, and the same object while its turn grows: it isn't written out for each new one. */
+function same(a: unknown, b: unknown): boolean {
+  const event = eventOf(a), skip = event !== undefined && event === eventOf(b) ? (_: string, v: unknown) => (v === event ? undefined : v) : undefined;
+  return JSON.stringify(a, skip) === JSON.stringify(b, skip);
+}
 /** Keeps the old object for every row that reads the same, so only what changed is drawn again. */
-export function keepSame(before: readonly Row[], now: Row[]): Row[] {
+export function keepSame<T extends { key: string }>(before: readonly T[], now: readonly T[]): T[] {
   const had = new Map(before.map((r) => [r.key, r]));
   return now.map((r) => {
     const old = had.get(r.key);
-    return old && JSON.stringify(old) === JSON.stringify(r) ? old : r;
+    return old && same(old, r) ? old : r;
   });
 }

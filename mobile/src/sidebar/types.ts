@@ -50,7 +50,7 @@ export interface Project {
   workspace: string;
   id: string;                       // its key on that desktop
   name: string;
-  /** Its own colour, "#rrggbb"; without one it wears one of the theme's. */
+  /** Its own colour, "#rrggbb" or a theme's ink, "var(--acc)"; without one it wears one of the theme's. */
   color?: string;
   logo?: ImageSourcePropType;
 }
