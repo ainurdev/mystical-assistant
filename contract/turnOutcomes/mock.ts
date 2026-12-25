@@ -22,7 +22,7 @@ const failed = (code: string, more: Partial<Ended> = {}): Ended => ({ prompt: `E
 const EVERY: Ended[] = [
   ...["timeout", "auth", "credits", "overloaded", "context", "outdated", "silent", "failed", "interrupted", "stopped"].map((c) => failed(c)),
   failed("agent_login", { runtime: "acp:codex", outcome: { code: "agent_login", label: PRIVATE, detail: PRIVATE, agent: "codex" } }),
-  failed("delivered", { events: [{ type: "result", result: "Here is the whole list of rules.", cost: 0, elapsed: 4, is_error: true }] }),
+  failed("delivered", { events: [text("Here is the whole list of rules."), { type: "result", result: "Here is the whole list of rules.", cost: 0, elapsed: 4, is_error: true }] }),
   failed("empty", { events: [{ type: "background", id: "b1", state: "running", kind: "command", text: PRIVATE, command: PRIVATE }, { type: "question", request_id: "q1", questions: [{ question: "Which basket?", header: "Basket", options: [] }] }] }),
   failed("restarted"), { prompt: "Go on after the restart", sent_by: "mystical:resume", events: [text("I went on.")] },
   { prompt: "Stop halfway", events: [text("I began."), { type: "stopped" }] },
@@ -31,6 +31,9 @@ const EVERY: Ended[] = [
 const ODD: Ended[] = [
   failed("melted"), failed("crashed", { status: "done" }), failed("x", { outcome: "crashed" }), failed("x", { outcome: { code: 7 } }), failed("x", { outcome: ["crashed"] }),
   { prompt: "A word for a row that is new", status: "paused" as Turn["status"], events: [text("I began.")] }, failed("toString"),
+  // The desktop calls any result it has no pattern for "delivered".
+  failed("delivered", { events: [text("I read the basket first."), { type: "result", result: PRIVATE, cost: 0, elapsed: 4, is_error: true }] }),
+  failed("overloaded", { events: [text(`API Error: 529 Overloaded ${PRIVATE}`), { type: "result", result: `API Error: 529 Overloaded ${PRIVATE}` } as RunEvent] }),
 ];
 
 export function withEndings(specs: DesktopSpec[]): DesktopSpec[] {

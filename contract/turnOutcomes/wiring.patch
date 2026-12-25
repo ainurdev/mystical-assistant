@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/contract/turnOutcomes/session.check.ts
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,133 @@
 +/** The ends inside the chat engine, over the mock desktops. It needs wiring.patch, so it comes with it. */
 +import assert from "node:assert/strict";
 +import { test } from "node:test";
@@ -8,7 +8,8 @@
 +import { createMystical, type NodeLink } from "../../shared/node/index.ts";
 +import { createSessions, type ChatSession, type KeyValue, type Row } from "../../shared/sessions/index.ts";
 +import { contrast, THEMES, themeOf } from "../../shared/themes/index.ts";
-+import { endingContext, sayEnding } from "../../shared/turnOutcomes/index.ts";
++import { endingContext, sayEnding, WITHHELD } from "../../shared/turnOutcomes/index.ts";
++import { readMessage } from "../../mobile/src/controls/search.ts";
 +import { ENDING_CHATS, withEndings } from "./mock.ts";
 +
 +const breathe = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
@@ -50,8 +51,25 @@
 +  assert.equal(new Set(rows(s).map((r) => r.key)).size, rows(s).length);
 +  clean(s);
 +  const odd = await k.open(ENDING_CHATS.odd);
-+  assert.deepEqual(ends(odd).map((e) => e.cause), ["newer", "mixed", "unsaid", "unsaid", "unsaid", "unseen", "newer"]);
++  assert.deepEqual(ends(odd).map((e) => e.cause), ["newer", "mixed", "unsaid", "unsaid", "unsaid", "unseen", "newer", "delivered", "overloaded"]);
 +  clean(odd);
++});
++
++test("a found message: a failure's words aren't in it, an answer is", async () => {
++  const k = setup(), client = createMystical(k.world).desktop(IDS.studio), all = await client.chat(ENDING_CHATS.odd), every = await client.chat(ENDING_CHATS.every);
++  assert.ok(all.ok && every.ok);
++  const read = async (page: typeof all.value, e: (typeof all.value.events)[number]) => readMessage(client, { nodeId: IDS.studio, project: "/shop", chatId: page.session.id, turnId: e.turn_id, seq: e.seq });
++  let withheld = 0;
++  for (const page of [all.value, every.value]) for (const e of page.events.filter((x) => x.type === "text" || x.type === "result")) {
++    const got = await read(page, e);
++    assert.ok(got.ok);
++    assert.doesNotMatch(JSON.stringify(got.value.parts), /PRIVATE/);
++    if (got.value.parts.some((p) => p.hit && p.text === WITHHELD)) withheld++;
++    else assert.ok(got.value.parts.some((p) => p.hit));
++  }
++  assert.equal(withheld, 3);
++  const page = every.value, answer = page.events.find((e) => e.type === "result" && (e as { result: string }).result.startsWith("Here is"))!, got = await read(page, answer);
++  assert.ok(got.ok && got.value.parts.some((p) => p.hit && p.text.startsWith("Here is")));
 +});
 +
 +test("live: a failure is told when it is over, a late reason takes its place, and a new turn ends the advice", async () => {
@@ -138,6 +156,40 @@
  const REAL = "Pair a desktop to start";
  
  function bundles(platform, ...more) {
+--- a/mobile/src/controls/search.ts
++++ b/mobile/src/controls/search.ts
+@@ -6,6 +6,7 @@
+  * for all there is.
+  */
+ import { controlRights, messageKey, pageAt, receivedChat, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit } from "../../../shared/node/index.ts";
++import { safeSnippet, WITHHELD, withoutFailures } from "../../../shared/turnOutcomes/index.ts";
+ import type { Scope, SidebarData, TranscriptHit, TranscriptResult } from "../sidebar/types";
+ import { createStore, type Store } from "./store.ts";
+ 
+@@ -41,7 +42,7 @@
+             const workspace = spaceOf(h);
+             if (h.nodeId !== m.id || (scope.machine !== null && scope.workspace !== null && workspace !== scope.workspace)) continue;
+             found.set(h.message ? messageKey(h.message) : `${h.nodeId}/${h.chatId}`, {
+-              machine: h.nodeId, id: h.chatId, workspace, project: h.project ?? "", title: h.title ?? "Untitled chat", at: h.at ?? 0, snippet: h.snippet,
++              machine: h.nodeId, id: h.chatId, workspace, project: h.project ?? "", title: h.title ?? "Untitled chat", at: h.at ?? 0, snippet: safeSnippet(h),
+               ...(h.message ? { turn: h.message.turnId, seq: h.message.seq } : {}),
+             });
+           }
+@@ -74,10 +75,11 @@
+   if (ref.seq === null) return { ok: true, value: { prompt: turn.prompt, promptHit: true, parts: [] } };
+   const parts: Found["parts"] = [];
+   let steps = 0;
+-  for (const e of got.value.events) {
+-    if (e.turn_id !== ref.turnId || e.seq > ref.seq) continue;
++  const own = got.value.events.filter((e) => e.turn_id === ref.turnId);
++  for (const e of withoutFailures(turn, own) as typeof own) {
++    if (e.seq > ref.seq) continue;
+     const x = e as { text?: unknown; result?: unknown }, hit = e.seq === ref.seq;
+-    const text = e.type === "text" || e.type === "steer" ? x.text : e.type === "result" ? x.result : null;
++    const said = e.type === "text" || e.type === "steer" ? x.text : e.type === "result" ? x.result : null, text = hit && said === "" ? WITHHELD : said;
+     if (typeof text !== "string" || !text.trim()) { if (e.type === "tool") steps++; continue; }
+     // The last thing said comes a second time as the result.
+     if (hit && parts.at(-1)?.text.trim() === text.trim()) { parts.at(-1)!.hit = true; continue; }
 --- a/mobile/src/dev/mock.tsx
 +++ b/mobile/src/dev/mock.tsx
 @@ -12,6 +12,7 @@
@@ -294,8 +346,8 @@
        case "result":
          // The last thing said comes a second time as the result.
 -        if (e.is_error) note(key, "bad", e.result.trim() || "The turn ended with an error.");
-+        // The end's own row says it. A whole answer that came as an "error" is still the answer.
-+        if (e.is_error && o.ending?.cause !== "delivered") { if (!o.ending) note(key, "bad", BROKE); }
++        // Never drawn: an answer that came as an "error" is among the messages already, and the end's own row says the rest.
++        if (e.is_error) { if (!o.ending) note(key, "bad", BROKE); }
          else if (e.result.trim() && e.result.trim() !== said) rows.push({ k: "text", key, turn: turn.id, text: e.result });
          said = e.result.trim();
          return;
@@ -335,7 +387,7 @@
    type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
    type Run, type RunEvent, type StoredEvent, type Turn,
  } from "../node/index.ts";
-+import { endingOf } from "../turnOutcomes/index.ts";
++import { endingOf, withoutFailures } from "../turnOutcomes/index.ts";
  import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
  import type { Draft, Shelf } from "./shelf.ts";
  import { sayMode } from "./mode.ts";
@@ -355,7 +407,7 @@
 -      if (have?.of !== of) folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], foldTurn(t, joinLive(own, now), { live: going })) });
 +      if (have?.of !== of) {
 +        const events = joinLive(own, now), ending = endingOf(t, events, { state, row, next: after });
-+        folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], foldTurn(t, events, { live: going, ending })) });
++        folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], foldTurn(t, withoutFailures(t, events), { live: going, ending })) });
 +      }
        next.push(...have.rows);
      }

@@ -21,7 +21,7 @@ export interface EndingContext {
   writes: boolean;
   /** A card waits in this chat. It comes first. */
   waits: boolean;
-  /** A paired device made the chat there. That desktop never goes on in it by itself (runner._maybe_auto_resume, recovery.recover). */
+  /** A paired device made the chat there, or who made it isn't known here. That desktop never goes on in it by itself (runner._maybe_auto_resume, recovery.recover). */
   paired: boolean;
   /** Its turns run on a third machine, so a sign-in or an update belongs there. */
   elsewhere: boolean;
@@ -38,7 +38,7 @@ function runsElsewhere(node: string | null | undefined): boolean {
 }
 export function endingContext(now: OpenChat, desktop: string, limitRow = false): EndingContext {
   return { desktop, online: now.link === "online", writes: now.access === "drive", waits: now.cards.length > 0,
-    paired: (now.chat?.origin ?? "").startsWith("node:"), elsewhere: runsElsewhere(now.chat?.node), limitRow };
+    paired: !now.chat?.origin || /^(?:node|mirror):/.test(now.chat.origin), elsewhere: runsElsewhere(now.chat?.node), limitRow };
 }
 
 interface Says {
@@ -78,10 +78,13 @@ const SAYS: Record<Cause, Says> = {
   unseen: { title: "End not known", tone: "care", text: () => "It is over, but this phone has no record of how it ended.", here: LOOK, self: true },
 };
 
+/** `delivered` on the desktop's word alone. */
+const UNCLEAR: Says = { title: "Failed", tone: "bad", text: (_at, desktop) => `${desktop} kept some last words, but this phone can't tell whether they are an answer or an error.`, there: (at) => `Read them in this chat on ${at} before you send anything again.` };
+
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function sayEnding(e: TurnEnding, x: EndingContext): EndingWords {
-  const says = SAYS[e.cause], at = x.elsewhere ? "the machine it runs on" : x.desktop;
+  const says = e.cause === "delivered" && !e.answer ? UNCLEAR : SAYS[e.cause], at = x.elsewhere ? "the machine it runs on" : x.desktop;
   const agent = e.agent && Object.hasOwn(AGENTS, e.agent) ? AGENTS[e.agent] : null;
   const what = e.cause === "agent_login" && agent ? `${agent} has no working sign-in on ${at}.` : says.text(at, x.desktop);
   const text = [
@@ -100,7 +103,7 @@ function nextOf(e: TurnEnding, x: EndingContext, says: Says, at: string): string
   // That row knows credits only from the desktop's own reason.
   if (x.limitRow && (e.cause === "limit" || (e.cause === "credits" && e.basis === "said"))) return null;
   if (!x.online) return `${cap(x.desktop)} isn't connected now, so the chat may have gone on since.`;
-  const there = says.there?.(at);
+  const there = says.there?.(says === UNCLEAR ? x.desktop : at);
   if (!x.writes) return there ?? null;                 // the chat says itself why this phone can't write
   // Another agent's turn is only taken up again after its sign-in.
   const may = says.self && !x.paired && (!e.other || e.cause === "agent_login");

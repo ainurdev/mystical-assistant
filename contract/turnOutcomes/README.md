@@ -12,9 +12,9 @@ Read from the desktop at `89bc66d1`. No package and no new route.
 
 - A failed turn's row has `outcome: {code, label, detail}` on every read (`bridge/outcomes.py`, `store.transcript`). `Turn` in `shared/node/wire.ts` doesn't name it. **Only `code` (and an agent's id) is taken.** `detail` can be an exception's own text.
 - **A stop isn't a failure there:** `status: "done"`, no outcome, and a `stopped` event.
-- `delivered` is a failed turn with a whole answer. The fold drew that answer as a red error; with the patch it is an answer.
+- `delivered` says that a failed turn holds a whole answer, but **the desktop gives it to every result it has no pattern for**, an unknown exception or a long API error too. See "Answer or error".
 - At `run` there is no row, only events. A desktop from before `outcomes.py` gives no reason either. Then the form of the error is read with `limits.py`'s own patterns, and the row says that it is a guess.
-- The desktop's text for `interrupted` and `limit` says that the work resumes. In a chat that a paired device made, and for agents other than Claude, it doesn't. These words say "may", and only where it can.
+- The desktop's text for `interrupted` and `limit` says that the work resumes. In a chat that a paired device made, and for agents other than Claude, it doesn't. These words say "may", and only where it can. An origin that isn't known counts as a paired device's.
 
 | Cause | When |
 | --- | --- |
@@ -25,6 +25,21 @@ Read from the desktop at `89bc66d1`. No package and no new route.
 | `unseen` | Over, with no end on record, or a status word that is new |
 
 Null: it runs, nobody knows yet (`unclear`), it ended well, or its row is still to come.
+
+## Answer or error
+
+Two different faults of the fold: it printed errors' own words (`error.message`, a failing `result`), and it did the same, in red, to a failed turn's real answer.
+
+A failing result is an answer only if the agent had said the very same words before, as a `text` message of its own in that turn, they don't have an error's form, and the desktop gave no reason other than `delivered`. `delivered` alone isn't enough: without that proof the row says "Failed" and sends you to the desktop, and the words are left out.
+
+| Record | Read as |
+| --- | --- |
+| `is_error: true`, or any other truthy value | Failing |
+| No `is_error` on a failed row (desktops before `9e6a2f92` kept none) | Failing, so it needs the same proof |
+| `is_error: false` with an error's form, on a failed row | Failing |
+| `is_error: false`, and the row failed later | An answer |
+
+`withoutFailures(turn, events)` takes the errors' words out of `error`, `retry`, `result` and the `text` copies the program makes of its errors. All that is drawn, selected, read out or opened from a search goes through it. `endingOf` gets the original events, and returns only codes, counts, flags and one of two agent names.
 
 ## Who says what
 
@@ -43,15 +58,16 @@ Advice is given on the chat's last turn only. It goes when a turn follows, a car
 Not applied here. Take **one**:
 
 ```sh
-patch -p1 < contract/turnOutcomes/wiring.patch             # on cf376d05, without #89
+patch -p1 < contract/turnOutcomes/wiring.patch             # on cf376d05 or c0d0e9a5, without #89
 patch -p1 < contract/turnOutcomes/wiring-after-89.patch    # on cf376d05 with #89's patch in
 ```
 
 | File | Edit |
 | --- | --- |
 | `shared/node/wire.ts` | `Turn` gets `runtime?` and `outcome?`. #90's `LimitTurn` still fits |
-| `shared/sessions/session.ts` | `draw()` calls `endingOf`. Status, code, state and the next turn's id join the key of the kept rows: without them a reason that comes without a new event is never drawn |
+| `shared/sessions/session.ts` | `draw()` calls `endingOf`, and folds `withoutFailures(t, events)`. Status, code, state and the next turn's id join the key of the kept rows: without them a reason that comes without a new event is never drawn |
 | `shared/sessions/fold.ts` | A last row `{ k: "end", key: "<turn>:end", turn, ending }`. **An error's own words are no longer drawn**, neither from `error` nor from a failed `result` |
+| `mobile/src/controls/search.ts` | `safeSnippet` on a hit, `withoutFailures` in `readMessage`: the desktop's search also looks through failing results |
 | `mobile/src/sessions/{rows,Transcript,ChatBody}.tsx` | The row, its context, and `extras.limitRow` |
 | `shared/sessions/sessions.check.ts` | One allowed import |
 | `mobile/package.json`, `mobile/scripts/check-production.mjs`, `mobile/src/dev/mock.tsx` | One `tsc`, two marks, the mock |
@@ -60,12 +76,14 @@ patch -p1 < contract/turnOutcomes/wiring-after-89.patch    # on cf376d05 with #8
 ```ts
 endingOf(turn: EndedTurn, events: readonly RunEvent[], o: { state: "live" | "lingering" | "over"; row: "desktop" | "phone"; next?: { prompt?; sent_by? } | null }): TurnEnding | null
 endingContext(now: Pick<Snapshot, "link" | "access" | "cards" | "chat">, desktop: string, limitRow?: boolean): EndingContext
+withoutFailures(turn: EndedTurn, events: readonly RunEvent[]): readonly RunEvent[]
+safeSnippet(hit: { kind: string | null; snippet: string }): string
 sayEnding(ending: TurnEnding, context: EndingContext): { title: string; text: string; next: string | null; tone: "quiet" | "care" | "bad" }
 <TurnEnd ending={row.ending} context={context} />
 ```
 
 - **#90:** set `extras.limitRow: true` where `ChatLimit` is mounted, and not before. Its `said` has to come from the turn's events or result, since no row holds an error's words any more.
-- **#102:** in `draw()`, filter for the fold and give `endingOf` the original row: `const { turn: shown, events } = withoutRunDetails(t, joinLive(own, now))`, then `endingOf(t, events, …)` and `foldTurn(shown, events, …)`. `sessions.check.ts` needs that import allowed too.
+- **#102:** in `draw()`, filter for the fold and give `endingOf` the original row: `const { turn: shown, events } = withoutRunDetails(t, joinLive(own, now))`, then `endingOf(t, events, …)` and `foldTurn(shown, withoutFailures(t, events), …)`. `sessions.check.ts` needs that import allowed too. **`readMessage` needs the same two filters**, and its prompt from `shown`: this patch puts in only `withoutFailures`, so until then a found message can show a device run's report. For a hit, `safeHit` first, then `safeSnippet` on what it returns.
 - **#84:** SES-08 in `contract/parity/parity.json` still says "reduced". #62 changes it once the app uses this.
 - **Order:** #89's own patch misses three places at `cf376d05`: its `tsc -p` in `mobile/package.json`, its two marks in `check-production.mjs`, and `import { withEvents }` in `mobile/src/dev/mock.tsx`. Add those by hand first; then `wiring-after-89.patch` fits. #94's patch goes with either and meets this one only in those same three files.
 
@@ -101,6 +119,9 @@ Not run yet. With the mock on, in Studio:
 ## Limits
 
 - `limits.py`'s patterns are copied for the guess. A desktop that changes its words makes it say less ("This phone wasn't told why"), and the recorder shows it.
+- An error with no known form, which the program also sent as the agent's message, can't be told from the agent's words. Where the desktop gave a reason other than `delivered`, the copy is taken out all the same.
+- A search hit doesn't say that its turn failed, so an error with no known form can show in the list's snippet. Opening it leaves the words out. Only the desktop can close this, by marking such a hit.
+- Tool output is the transcript's own, and stays.
 - `interrupted` is the desktop's own inference from a turn without an end. So the words are "most likely".
 - An error's own words can only be read on the desktop. Text the agent wrote itself is the chat's and stays.
 - VoiceOver isn't told of a new end by itself: `accessibilityLiveRegion` is Android's.

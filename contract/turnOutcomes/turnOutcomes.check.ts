@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { RunEvent } from "../../shared/node/index.ts";
-import { CODES, endingContext, endingOf, sayEnding, type Cause, type EndedTurn, type EndingContext, type TurnEnding } from "../../shared/turnOutcomes/index.ts";
+import { CODES, endingContext, endingOf, safeSnippet, sayEnding, WITHHELD, withoutFailures, type Cause, type EndedTurn, type EndingContext, type TurnEnding } from "../../shared/turnOutcomes/index.ts";
 
 interface Case { turn: EndedTurn & { outcome?: { code: string } }; events: RunEvent[] }
 const real = (JSON.parse(readFileSync(new URL("./answers.json", import.meta.url), "utf8")) as { cases: Record<string, Case> }).cases;
@@ -49,9 +49,44 @@ test("conflicting, unknown and malformed records", () => {
   assert.equal(cause(row("error"), [null, 3, "x", [], { type: 4 }, { type: "result", result: { a: 1 }, is_error: "yes" }, { type: "error" }, { type: "background" }]), "unsaid");
   assert.equal(cause(row("error"), [stop]), "stopped");
   assert.equal(endingOf(row("running", { code: "crashed" }), [error], over), null, "its row is still to come");
-  const agent = (a: unknown) => endingOf({ ...row("error", { code: "agent_login", agent: a }), runtime: "acp:kimi" }, [], over)!;
+  const agent = (a: unknown, runtime = "acp:kimi") => endingOf({ ...row("error", { code: "agent_login", agent: a }), runtime }, [], over)!;
   assert.match(sayEnding(agent("PRIVATE"), X).text, /^Kimi has/);
-  assert.match(sayEnding(agent("someone"), X).text, /^The agent has/);
+  assert.match(sayEnding(agent("PRIVATE", "acp:PRIVATE"), X).text, /^The agent has/);
+});
+
+test("an answer is one the agent said itself; a failure's words don't pass for one, nor stay in the events", () => {
+  const res = (result: string, more: object = { is_error: true }) => ({ type: "result", result, cost: 0, elapsed: 1, ...more }) as RunEvent, says = (t: string): RunEvent => ({ type: "text", text: t });
+  const look = (t: EndedTurn, ...events: RunEvent[]) => ({ e: endingOf(t, events, over), left: JSON.stringify(withoutFailures(t, events)) });
+  const told = row("error", { code: "delivered", detail: "PRIVATE" }), old = row("error"), long = `API Error: 400 ${"PRIVATE ".repeat(60)}`;
+  const same = look(told, says("The list."), res("The list."));
+  assert.ok(same.e?.answer && same.left.match(/The list/g)?.length === 2);
+  // The desktop's "delivered" alone, a long error, one said as a message too, an old record without the mark, and a record that contradicts itself.
+  for (const [t, ...events] of [[told, text, res("PRIVATE")], [told, res(long)], [told, says(long), res(long)], [old, says(long), res(long, {})], [old, text, res("PRIVATE", {})], [told, res("PRIVATE", { is_error: "yes" })],
+    [told, error], [row("error", { code: "crashed" }), says("PRIVATE"), res("PRIVATE")], [row("error", { code: "context" }), says("Prompt is too long"), res("Prompt is too long")], [old, res("API Error: 500 PRIVATE", { is_error: false })]] as [EndedTurn, ...RunEvent[]][]) {
+    const { e, left } = look(t, ...events);
+    assert.equal(e?.answer, false, left);
+    assert.doesNotMatch(left, /PRIVATE|too long/);
+    assert.doesNotMatch(JSON.stringify(sayEnding(e!, X)), /PRIVATE|An answer arrived/);
+  }
+  assert.match(sayEnding(look(told, text, res("PRIVATE")).e!, X).next!, /^Read them in this chat on Studio before/);
+  // A page that ends at the message, before its result.
+  assert.doesNotMatch(look(row("error", { code: "context" }), says("Prompt is too long")).left, /too long/);
+  // A restart after a good answer, and a turn that went well and speaks of errors: all of it stays.
+  assert.equal(look(told, text, res("Done.", { is_error: false })).e?.answer, true);
+  const fine = [says("API Error: is what the page should say."), res("API Error: is what the page should say.", { is_error: false })];
+  assert.equal(withoutFailures(row("done"), fine), fine);
+  assert.match(JSON.stringify(withoutFailures(row("done"), [{ type: "retry", attempt: 1, max: 2, delay_ms: 1, error: "at /PRIVATE" }])), /the request failed/);
+  const hit = (kind: string, snippet: string) => safeSnippet({ kind, snippet });
+  assert.deepEqual([hit("result", "…x API Error: 500 PRIVATE"), hit("text", "Prompt is too long"), hit("prompt", "API Error: 500"), hit("result", "The basket rounds.")], [WITHHELD, WITHHELD, "API Error: 500", "The basket rounds."]);
+});
+
+test("a phone's chat is never said to go on by itself, whatever ended it and however long ago", () => {
+  const at = (chat: { origin?: string | null } | null) => endingContext({ link: "online", access: "drive", cards: [], chat }, "Studio");
+  const all = [...CODES.map((c) => row("error", { code: c })), row("error"), row("error", { code: "melted" }), row("paused"), row("done", { code: "limit" })];
+  for (const t of all) for (const chat of [{ origin: "node:abc" }, { origin: "mirror:abc" }, { origin: null }, {}, null]) assert.doesNotMatch(sayEnding(endingOf(t, [], over)!, at(chat)).next ?? "", /by itself|resume/, JSON.stringify([t.outcome, chat]));
+  const unseen = endingOf({ id: "t", status: "running" }, [], { state: "over", row: "phone" })!, limit = endingOf({ id: "t", status: "running" }, real.limit!.events, { state: "over", row: "phone" })!;
+  assert.deepEqual([unseen, limit].map((e) => [e.cause, /by itself/.test(sayEnding(e, at({ origin: "node:abc" })).next!)]), [["unseen", false], ["limit", false]]);
+  assert.match(sayEnding(limit, at({ origin: "dashboard" })).next!, /^It may go on by itself/);
 });
 
 test("work that goes on, and what was left open", () => {

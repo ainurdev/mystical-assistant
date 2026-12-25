@@ -8,7 +8,8 @@
  *
  * Three things a reader of the row would get wrong:
  * - A stop isn't a failure there. The row says "done", with no outcome, and a `stopped` event is the record.
- * - A failed turn can hold a whole answer (`delivered`). Asking for it again would do the work twice.
+ * - A failed turn can hold a whole answer (`delivered`). Asking for it again would do the work twice. But the
+ *   desktop gives that code to every result it has no pattern for, an unknown exception too. See `isAnswer`.
  * - A phone at "run" gets no row, and a desktop from before outcomes.py sends no reason. Then the form of
  *   the error is all there is, and what is made of it is a guess and called one.
  */
@@ -29,6 +30,8 @@ export interface TurnEnding {
   cause: Cause;
   /** said: the desktop named it. recorded: an event did. guessed: from the form of the error. none: the cause isn't known. */
   basis: "said" | "recorded" | "guessed" | "none";
+  /** The agent's answer is among its own messages in this turn, so it can be read above. For `delivered`: false is the desktop's word alone. */
+  answer: boolean;
   /** The turn isn't over: its answer failed, and background work keeps it open. */
   open: boolean;
   /** It failed, and a stop is on record as well. */
@@ -60,7 +63,9 @@ type Fields = Record<string, unknown>;
 const fields = (x: unknown): Fields => (typeof x === "object" && x !== null && !Array.isArray(x) ? (x as Fields) : {});
 const str = (x: unknown): string => (typeof x === "string" ? x : "");
 
-const AGENT = /^[a-z]{1,20}/;
+const AGENT = /^(?:codex|kimi)(?![a-z])/;
+/** How a program's error begins when it takes the place of an answer (outcomes._ERROR_HEAD). Of any length: past 300 characters the desktop takes it for an answer. */
+const HEAD = /^(?:API Error\b|Failed to authenticate|❌|⏱)/;
 /** limits.py and outcomes.py, in their order. contract/turnOutcomes holds these to that code. */
 const FORMS: readonly [Code, RegExp][] = [
   ["timeout", /killed as hung|Timed out after/],
@@ -82,21 +87,35 @@ function formOf(words: string, other: boolean, refused: "limit" | "credits" | nu
   return refused;
 }
 
+/** outcomes._error_shaped, and any error that names itself at the start. */
+const isShaped = (words: string): boolean => HEAD.test(words) || (words.length <= 300 && formOf(words, true, null) !== null);
+/** Older desktops kept a failing result without its mark, so on a failed row a missing mark isn't a good sign. */
+const isFailing = (e: Fields, failedRow: boolean): boolean => !!e.is_error || (failedRow && (e.is_error !== false || isShaped(str(e.result).trim())));
+/**
+ * A failing result is an answer only if the agent had said the very same words as a message of its own before,
+ * they don't have an error's form, and the desktop gave no other reason (`named`). A result alone proves nothing: the program
+ * puts its own errors there.
+ */
+const isAnswer = (words: string, said: ReadonlySet<string>, named: boolean): boolean => !named && !!words && said.has(words) && !isShaped(words);
+/** The desktop gave a failed row a reason that isn't "there is an answer". */
+const isNamedRow = (turn: EndedTurn): boolean => { const code = str(fields(turn.outcome).code); return turn.status === "error" && !!code && code !== "delivered"; };
+
 /** What the events say. A good answer takes back what failed before it in the same turn. */
-function scan(events: readonly unknown[]) {
-  let said = "", bad: { words: string; answer: boolean } | null = null, refused: "limit" | "credits" | null = null, stopped = false, ended = false;
+function scan(events: readonly unknown[], failedRow: boolean, named: boolean) {
+  const said = new Set<string>();
+  let answer = false, bad: { words: string; answer: boolean } | null = null, refused: "limit" | "credits" | null = null, stopped = false, ended = false;
   const asks = new Set<string>(), runs = new Set<string>();
   for (const raw of events) {
     const e = fields(raw), id = str(e.id), ask = str(e.request_id);
     switch (e.type) {
-      case "text": said = str(e.text).trim() || said; break;
+      case "text": said.add(str(e.text).trim()); break;
       case "result": {
         const words = str(e.result).trim();
         ended = true;
-        // The answer comes a second time as the result. Said once already, it isn't the error's own text.
-        // A long one is an answer that may only speak of an error (outcomes._error_shaped).
-        const form = words.length > 300 ? "" : words;
-        bad = e.is_error === true ? { words: form, answer: !!words && words === said && !(form && formOf(form, false, null)) } : null;
+        const failing = isFailing(e, failedRow);
+        answer = failing ? isAnswer(words, said, named) : !!words;
+        // A long one may only speak of an error (outcomes._error_shaped).
+        bad = failing ? { words: words.length > 300 ? "" : words, answer } : null;
         if (!bad) refused = null;
         break;
       }
@@ -109,15 +128,15 @@ function scan(events: readonly unknown[]) {
       case "background_done": runs.delete(id); break;
     }
   }
-  return { bad, refused, stopped, ended, asked: asks.size > 0, background: runs.size };
+  return { bad, answer, refused, stopped, ended, asked: asks.size > 0, background: runs.size };
 }
 
 /** Null: it goes on, it ended well, or the desktop's word on it is still to come. */
 export function endingOf(turn: EndedTurn, events: readonly RunEvent[], o: EndingOptions): TurnEnding | null {
   if (o.state === "live") return null;
-  const seen = scan(events), other = str(turn.runtime).startsWith("acp:"), row = fields(turn.outcome), code = str(row.code);
+  const seen = scan(events, turn.status === "error", isNamedRow(turn)), other = str(turn.runtime).startsWith("acp:"), row = fields(turn.outcome), code = str(row.code);
   const end = (cause: Cause, basis: TurnEnding["basis"]): TurnEnding => ({
-    turn: turn.id, cause, basis, open: o.state === "lingering", stopped: seen.stopped && cause !== "stopped", background: seen.background, asked: seen.asked && o.state === "over",
+    turn: turn.id, cause, basis, answer: seen.answer, open: o.state === "lingering", stopped: seen.stopped && cause !== "stopped", background: seen.background, asked: seen.asked && o.state === "over",
     agent: cause === "agent_login" ? (AGENT.exec(str(row.agent)) ?? AGENT.exec(other ? str(turn.runtime).slice(4) : ""))?.[0] ?? null : null,
     other: other || cause === "agent_login", after: !o.next ? "nothing" : o.next.sent_by === "mystical:resume" || (!o.next.sent_by && str(o.next.prompt).startsWith("⏮ ")) ? "carried" : "turn",
   });
@@ -125,6 +144,7 @@ export function endingOf(turn: EndedTurn, events: readonly RunEvent[], o: Ending
     const { bad } = seen;
     if (bad?.answer) return end("delivered", "recorded");
     if (!bad && seen.stopped) return end("stopped", "recorded");
+    if (!bad && seen.answer) return end("delivered", "recorded");   // a good answer, and the row failed afterwards
     const form = bad && formOf(bad.words, other || turn.runtime === undefined, seen.refused);
     return form ? end(form, "guessed") : end("unsaid", "none");
   };
@@ -136,4 +156,51 @@ export function endingOf(turn: EndedTurn, events: readonly RunEvent[], o: Ending
     case "error": return !code ? guess() : (CODES as readonly string[]).includes(code) ? end(code as Code, "said") : end("newer", "none");
     default: return end("unseen", "none");             // a word a newer desktop has for a row
   }
+}
+
+/** In place of a message that was an error's own words, where something has to stand. */
+export const WITHHELD = "An error's own words. They are kept on the desktop.";
+/**
+ * The events of a turn without the words of its failures, for everything that draws, copies, reads out or
+ * looks through them. Same length and order, and the same object where nothing is taken out. `turn` is the
+ * row as the desktop sent it. `endingOf` reads the events as they came, and keeps no word of them.
+ *
+ * An error has three ways in: its own event, the result, and a message, since the program also sends its errors as if
+ * the agent had said them. Such a message is known by its form, or by being the failing result over again
+ * in a turn that the desktop gave a reason for. Without either it can't be told from the agent's words, and stays.
+ */
+export function withoutFailures(turn: EndedTurn, events: readonly RunEvent[]): readonly RunEvent[] {
+  const row = turn.status === "error", code = str(fields(turn.outcome).code), named = isNamedRow(turn);
+  const said = new Set<string>(), failing = new Set<string>();
+  for (const raw of events) {
+    const e = fields(raw), words = str(e.result).trim();
+    if (e.type === "result" && words && isFailing(e, row)) failing.add(words);
+  }
+  /** It has the very form of the reason the desktop gave. A page that ends at a found message doesn't have the result yet. */
+  const isNamed = (words: string): boolean => named && words.length <= 300 && formOf(words, true, null) === code;
+  let changed = false;
+  const safe = events.map((raw): RunEvent => {
+    const e = fields(raw), but = (o: Fields) => { changed = true; return { ...e, ...o } as RunEvent; };
+    if (e.type === "error") return but({ message: WITHHELD });
+    if (e.type === "retry" && !/^[a-z0-9_ ]{1,40}$/i.test(str(e.error))) return but({ error: "the request failed" });
+    if (e.type === "text") {
+      const words = str(e.text).trim(), again = failing.has(words);
+      if (words && ((HEAD.test(words) && (turn.status !== "done" || again)) || (again && (named || isShaped(words))) || isNamed(words))) return but({ text: "" });
+      said.add(words);
+    }
+    // `is_error` is set, so nobody takes what is left for an answer.
+    if (e.type === "result" && isFailing(e, row) && !isAnswer(str(e.result).trim(), said, named)) return but({ result: "", is_error: true });
+    return raw;
+  });
+  return changed ? safe : events;
+}
+
+/**
+ * A search hit's words. The desktop also looks through failing results, and a hit doesn't say that its turn
+ * failed: only the form tells here. Opening the hit reads the turn, and `withoutFailures` then decides.
+ */
+export function safeSnippet(hit: { kind: string | null; snippet: string }): string {
+  if (hit.kind !== "result" && hit.kind !== "text") return hit.snippet;
+  const words = hit.snippet.trim(), whole = !/^…|…$/.test(words);
+  return /API Error: |Failed to authenticate|Traceback \(most recent/.test(words) || (whole && isShaped(words)) ? WITHHELD : hit.snippet;
 }
