@@ -13,6 +13,8 @@ import { createAppHarness, twinWorld } from "./app.ts";
 
 const S = IDS.studio, L = IDS.laptop, SHOW = "Show it in the chat", MARK = "The found message starts here", LINK = "sample.example/path?item=fake";
 const SAID = /^const SAID = "(.+)";$/m.exec(readFileSync(new URL("../../shared/sessions/hooks.ts", import.meta.url), "utf8"))![1]!;
+/** Anything a chat with `turns` says or reads out. */
+const TOLD = /(?:Shelf|Jar) \d+ (?:please|is done)|didn't trust|permission check|sample\.example/;
 const wait = (ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); });
 /** Each turn begins with the warning, so every number after it is one more than without. The answer is the fourth event. */
 const turns = (word: string) => Array.from({ length: 60 }, (_, i) => ({ prompt: `${word} ${i + 1} please`, runtime: "acp:codex", events: [{ type: "log", src: "codex", text: SAID }, { type: "tool", id: `t${i}`, name: "Bash", summary: "ls" }, { type: "tool_done", id: `t${i}` },
@@ -64,10 +66,9 @@ test("the job's chat loses its access while a page is on its way: no words, warn
   await x.tap(/^Plugins/); await x.until(() => x.has(/^Review,/), "the job"); await x.across("Shelf 9 is"); await x.until(() => x.has(/^Review, .*says: Found in an answer/), "its hit"); await x.tap(/^Review,/); await x.until(() => x.has(SHOW), "its message");
   let go = () => {}, held = 0; const gate = new Promise<void>((ok) => { go = ok; });
   link.request = async (r) => { const got = await ask(r); if (/tail=20/.test(r.path)) { held++; await gate; } return got; };
-  await x.tap(SHOW); await x.until(() => held === 1, "a page on its way"); const had = x.warnings().length; assert.ok(had > 0 && had < 29, `${had} turns were read before`);
+  await x.tap(SHOW); await x.until(() => held === 1, "a page on its way"); assert.ok(x.warnings().length > 0);
   x.world.desktop(S).setLevel("run"); await x.refresh(); go(); await wait(500); await x.settle(); link.request = ask;
-  assert.deepEqual([x.went.length, x.marked(), x.warnings().length, held, x.has(/^Review,/)], [0, 0, had, 1, false], "what was drawn before is an open chat's own matter: only the page is held to this");
-  assert.doesNotMatch(x.out(), /Shelf (?:9|29|3\d|4[0-8]) (?:please|is done)|sample\.example/, "the page's twenty turns, and the one that was looked for");
+  assert.deepEqual([x.went.length, x.marked(), x.warnings().length, held, x.has(/^Review,/)], [0, 0, 0, 1, false]); assert.equal(TOLD.exec(x.out())?.[0], undefined, "neither what was drawn before, nor the page");
   await x.tap(/^Back to the sidebar/); await x.across(""); await x.tap("Recent"); await x.across("Jar 58 is"); await x.until(() => x.has(/^Laptop jars, .*says: Found in an answer/), "the twin's hit"); await x.tap(/^Laptop jars/); await x.until(() => x.has(SHOW), "its message"); await x.tap(SHOW); await x.until(() => x.marked() === 1, "the twin's mark");
   assert.deepEqual([...new Set(x.went)], [`${turnOf(8, 58)}:3`]); assert.equal(x.writes().length, 0);
 });
@@ -82,4 +83,27 @@ test("a hit in an editor's chat goes nowhere, and its first message keeps its wo
   q.buttons[0]!.onPress!(); await wait(200); await x.settle(); assert.deepEqual([x.runs().length, draft()], [0, "Turn it round"]);
   await x.tap("Send to Studio"); x.asked.at(-1)!.buttons[1]!.onPress!(); await x.until(() => x.runs().length === 1, "the message"); await wait(200); await x.settle();
   assert.deepEqual([x.runs().map((r) => r.nodeId), x.went.length, x.marked()], [[S], 0, 0]);
+});
+
+/** The open chat's own reads of its page on Studio. `tail=1` is the guard before the composer reads its queue, which it may once more as the desktop turns it away. */
+const reads = (x: Awaited<ReturnType<typeof setup>>) => x.world.traffic.filter((r) => r.nodeId === S && r.path.includes(`sessions/${pinChat(8, "", []).chat.id}?`) && !r.path.endsWith("?tail=1")).length;
+const openJob = async (x: Awaited<ReturnType<typeof setup>>) => {
+  await x.tap(/^Plugins/); await x.until(() => x.has(/^Review,/), "the job"); await x.tap(/^Review,/); await x.until(() => x.warnings().length === 12 && x.sees("Shelf 60 is done."), "its newest turns");
+  await x.type("composer", "my own words"); assert.ok(reads(x) > 0); return reads(x);
+};
+
+test("removed by the desktop while a chat stands idle: silence and a refused network keep what is drawn, its own word takes all of it, with no look by the chat", async (t) => {
+  const x = await setup(t), n = await openJob(x), desk = x.world.desktop(S);
+  desk.setNetwork("off"); await x.refresh(); assert.equal(x.warnings().length, 12, "no answer proves nothing");
+  desk.setNetwork("both"); await x.refresh(); assert.equal(x.warnings().length, 12);
+  desk.removeDevice(); await x.refresh();
+  assert.deepEqual([x.warnings().length, TOLD.exec(x.out())?.[0], reads(x) - n, x.writes().length], [0, undefined, 0, 0]);
+  await wait(300); await x.settle(); assert.equal(TOLD.exec(x.out())?.[0], undefined);
+});
+
+test("lowered to Run while a chat stands idle: the app's own next look at its lists takes the words away, before the chat's", async (t) => {
+  const x = await setup(t), n = await openJob(x);
+  x.world.desktop(S).setLevel("run");
+  for (let i = 0; i < 44 && x.warnings().length; i++) await wait(250);     // App.tsx EVERY_MS is 10 s; nothing here pulls the list
+  await x.settle(); assert.deepEqual([x.warnings().length, TOLD.exec(x.out())?.[0], reads(x) - n, x.writes().length], [0, undefined, 0, 0]);
 });

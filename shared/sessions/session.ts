@@ -189,6 +189,14 @@ export interface ChatSession {
 export interface HeldSession extends ChatSession {
   /** What the desktop's list just said of an editor or a terminal in this chat. Undefined: it couldn't be read. */
   heard(now: EditorActivity | null | undefined): void;
+  /**
+   * The app's lists were just told that this phone may read no chats there any more: `now` is what the desktop said of its access,
+   * or null when it took this phone off its list, with its answer. What was read goes at once, and not at this chat's own next look,
+   * which can be a while off or, once it is offline, never comes. A draft, and whether it may have been sent, stays.
+   */
+  shut(now: Desktop | null, why: Problem | null): void;
+  /** The list's row says that this chat is a teammate's, or can't be placed. */
+  theirs(row: Chat): void;
 }
 
 export interface SessionDeps {
@@ -370,7 +378,8 @@ export function createSession(o: SessionDeps): HeldSession {
   }
 
   async function lost(p: Problem, g: number, tries: number): Promise<void> {
-    if (removedThere(p) || p.kind === "not_found" || p.kind === "access") cards = [];
+    if (p.kind === "not_found" || p.kind === "access") cards = [];
+    if (removedThere(p) && !sealed) { access = "none"; wipe(); }
     if (p.kind === "not_found") { access = "none"; shelf.dropOwn(chatId); wipe(); }
     if (p.kind === "access" && access !== "drive") { access = "none"; wipe(); }
     const wait = retryable(p) ? RETRIES_MS[tries] : undefined;
@@ -937,6 +946,19 @@ export function createSession(o: SessionDeps): HeldSession {
       elsewhere = next;
       changed();
     },
+    shut(now, why) {
+      if (closed || sealed || (now ? !readsChats() : access === "none" && link === "offline")) return; // it knows
+      drop();
+      wipe();
+      choice = null; modeRead = false;
+      if (now) desktop = now;
+      const own = !!now && !!shelf.own(chatId);
+      if (!own) access = "none";
+      link = now ? "online" : "offline"; problem = why; // whoever tells has heard it already
+      changed();
+      if (own) void load(); // at "run" a chat this phone made still has its newest turn
+    },
+    theirs(row) { if (!closed && !sealed && seal(row)) changed(); },
     async suspend() {
       drop();
       if (!closed) setLink("away");

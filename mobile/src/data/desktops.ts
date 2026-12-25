@@ -96,10 +96,11 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     publish();
   };
 
-  /** Only its own word that this phone is off its list empties the lists. Drafts stay until you forget it.
+  /** Only its own word that this phone is off its list empties the lists, and what its open chats show. Drafts stay until you forget it.
    *  A refusal, or another machine at its address, holds until that desktop answers: silence after it gives nothing back. */
   function failed(id: string, p: Problem) {
     const { state, trouble } = troubleOf(p);
+    if (state === "removed") sessions.removed(id, p);
     const was = reads.get(id)?.contact ?? UNKNOWN, contact = { ...was, problem: was.problem && endsAccess(was.problem) && !endsAccess(p) ? was.problem : p, ...(state === "removed" ? { desktop: null } : {}) };
     set(id, state === "removed" ? { contact, busy: null, limited: null, projects: [], chats: [], butlers: [], own: new Set(), machine: { state, trouble, lists: undefined, canStart: false } } : { contact, busy: null, machine: { state, trouble } });
   }

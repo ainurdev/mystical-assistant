@@ -11,7 +11,7 @@
  * An id means nothing without its desktop, so everything here takes both. Nothing in this
  * folder imports a mock, React or a platform API.
  */
-import { madeHere, readOnly, receivedChat, removedThere, titleOf, type Chat, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
+import { madeHere, readOnly, receivedChat, removedThere, titleOf, type Chat, type Desktop, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
 import { hostedEntry } from "../deviceRuns/index.ts";
 import { taskOf, type TaskOf } from "../butlerActivity/index.ts";
 import { editorActivity, type EditorActivity } from "./elsewhere.ts";
@@ -118,6 +118,8 @@ export interface Sessions {
   resume(): void;
   /** "Try again" on one desktop. */
   retry(nodeId: string): void;
+  /** That desktop said, to whichever part of the app, that this phone is off its list. What its open chats show goes now; drafts stay until `forget`. */
+  removed(nodeId: string, why: Problem): void;
   /** Erases all this phone kept of a desktop, and closes its chats. Doesn't unpair: that is app.forget. */
   forget(nodeId: string): Promise<void>;
   /** The same for all of them, and for the phone's own id: every pairing was erased. */
@@ -142,8 +144,9 @@ export function createSessions(o: SessionsOptions): Sessions {
   /** By desktop, what its last list said of editors and terminals. `era`: an answer from before an unpairing or a rest isn't taken in. */
   const elsewhere = new Map<string, { at: number; by: ReadonlyMap<string, EditorActivity> }>();
   let era = 0;
-  function hear(nodeId: string, of: number, by: ReadonlyMap<string, EditorActivity> | null): void {
+  function hear(nodeId: string, of: number, by: ReadonlyMap<string, EditorActivity> | null, less?: Desktop): void {
     if (of !== era) return;
+    if (less) for (const { session } of open.values()) if (session.nodeId === nodeId) session.shut(less, null);
     if (by) elsewhere.set(nodeId, { at: clock.now(), by }); else elsewhere.delete(nodeId);
     for (const { session } of open.values()) if (session.nodeId === nodeId) session.heard(by ? by.get(session.chatId) ?? null : undefined);
   }
@@ -179,6 +182,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     const kind = receivedChat(c), closed = kind === "device_run" || kind === "unplaced";
     if (kind) {
       theirs.set(at(nodeId, c.id), c);
+      open.get(at(nodeId, c.id))?.session.theirs(c);
       if (kind !== "unplaced") { shelf.putDraft(c.id, null); shelf.dropOwn(c.id); }
       if (lane === "ask") lane = "work"; // a card there is the desktop's to answer
     } else theirs.delete(at(nodeId, c.id));
@@ -217,7 +221,7 @@ export function createSessions(o: SessionsOptions): Sessions {
       if (!who.ok) { hear(nodeId, of, null); return who; }
       const { rights } = who.value;
       if (!rights.readChats) {
-        hear(nodeId, of, null);
+        hear(nodeId, of, null, who.value);
         return { ok: true, value: { rights, lists: "own", stale: false, busy: null, limited: null, chats: shelf.ownChats().map((c) =>
           listed(nodeId, deviceId, rights, shelf, { ...c, origin: `node:${deviceId}`, archived: 0 }, laneOpen(nodeId, c.id))) } };
       }
@@ -268,6 +272,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     retry(nodeId) {
       for (const x of open.values()) if (x.session.nodeId === nodeId) void x.session.open();
     },
+    removed(nodeId, why) { for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.shut(null, why); },
     async forget(nodeId) {
       era++; elsewhere.delete(nodeId);
       for (const key of [...theirs.keys()]) if (key.startsWith(`${nodeId}/`)) theirs.delete(key);
