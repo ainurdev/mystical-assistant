@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMystical, type LinkRequest } from "../../shared/node/index.ts";
-import { createButlerClient, createButlerDesk, findButlers, groupOf, sayTrouble, type ButlerDesk, type Task } from "../../shared/butler/index.ts";
+import { createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, sayTrouble, showsWhole, type ButlerDesk, type Task } from "../../shared/butler/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { BUTLER_IDS, createButlerDemo, type ButlerDemoOptions } from "./index.ts";
 
@@ -37,7 +37,7 @@ test("read only at work: the board, but no list, no private parts and no write",
   const s = await setup({ on: "laptop" });
   assert.equal((await findButlers(s.desktop, s.butler)).state, "not_granted");
   await s.desk.open();
-  assert.deepEqual(s.now().access, { read: true, private: false, act: false, openTasks: true, why: "level" });
+  assert.deepEqual(s.now().access, { read: true, private: false, act: false, answer: false, openTasks: true, why: "level" });
   await s.desk.load("followups"); await s.desk.load("overlap");
   await s.desk.openCard(s.task(1), s.task(1).cards[0]!);
   assert.equal(await s.desk.setTask(s.task(1), "cancelled"), false);
@@ -51,15 +51,21 @@ test("run: a Butler this phone made can be driven, another's id isn't even asked
   const own = await setup({ on: "laptop", ownLaptopButler: true, madeHere: true });
   own.world.desktop(IDS.laptop).setLevel("run");
   await own.desk.open();
-  assert.deepEqual(own.now().access, { read: true, private: true, act: true, openTasks: false, why: null });
+  assert.deepEqual(own.now().access, { read: true, private: true, act: true, answer: false, openTasks: false, why: null });
   assert.equal(await own.desk.setTask(own.task(1), "done"), true);
-  // Its task's chat is the desktop's own, so its turn is a 404 for this phone: said, not guessed around.
+  // Its task's chat is the desktop's own, so their requests aren't this phone's to answer.
   const more = await setup({ on: "laptop", ownLaptopButler: true, madeHere: true });
   more.world.desktop(IDS.laptop).setLevel("run");
   await more.desk.open();
   await more.desk.openCard(more.task(1), more.task(1).cards[0]!);
   assert.equal(more.now().card, null);
-  assert.match(said(more.desk), /can't be answered from here/);
+  assert.ok(!more.world.traffic.some(to("run/")));
+  // What the phone remembers is only a reason to ask: the desktop says it isn't so.
+  const wrong = await setup({ on: "laptop", madeHere: true });
+  wrong.world.desktop(IDS.laptop).setLevel("run");
+  await wrong.desk.open();
+  assert.equal(wrong.now().board, null);
+  assert.deepEqual(wrong.world.traffic.filter(to("butler")).map((r) => r.path.split("?")[0]), ["/node/api/butler/followups"]);
 
   const other = await setup({ on: "laptop" });
   other.world.desktop(IDS.laptop).setLevel("run");
@@ -120,6 +126,95 @@ test("the same request id on a newer turn is not the card that was read", async 
   assert.equal(s.posts().length, 0);
   assert.match(said(s.desk), /no longer open/);
   assert.equal(s.now().card, null);
+});
+
+test("a task started again is another attempt, and another mode is another decision", async () => {
+  const s = await setup();
+  await s.desk.open();
+  const old = s.task(1);
+  await s.desk.openCard(old, old.cards[0]!);
+  s.studio.change(1, { session: BUTLER_IDS.basket }); // its new attempt runs in another chat, and asks "req-1" too
+  assert.equal(await s.desk.answerPermission(s.now().card!.key, "allow"), false);
+  assert.match(said(s.desk), /started again since/);
+  assert.equal(await s.desk.setTask(old, "cancelled"), false);
+  assert.match(said(s.desk), /started again since/);
+  // The board can be behind: the card it lists isn't the chat's newest turn any more.
+  await s.desk.openCard(old, { ...old.cards[0]!, job_id: "0".repeat(32) });
+  assert.equal(s.now().card, null);
+
+  const m = await setup();
+  await m.desk.open();
+  await m.desk.openCard(m.task(1), m.task(1).cards[0]!);
+  assert.ok((await m.desktop.controls.choose(BUTLER_IDS.publish, { permissionMode: "plan" })).ok);
+  assert.equal(await m.desk.answerPermission(m.now().card!.key, "allow"), false);
+  assert.match(said(m.desk), /another permission mode/);
+  await m.desk.load("recs");
+  const rec = m.now().recs.value!.cards[0]!.rows[0]!;
+  assert.ok((await m.desktop.controls.choose(BUTLER_IDS.butler, { permissionMode: "bypassPermissions", confirmed: true })).ok);
+  assert.equal(await m.desk.startRecs([rec]), false);
+  assert.match(said(m.desk), /permission mode changed/);
+  assert.equal(m.posts().filter((r) => !/session\/settings/.test(r.path)).length, 0);
+});
+
+test("a row says how a task stands once", async () => {
+  const s = await setup(); await s.desk.open();
+  for (const t of s.now().board!.tasks) {
+    const words = `${LOOK_WORD[lookOf(t)]}. ${lineOf(t)}`.toLowerCase().split(/[.…] ?/).filter(Boolean);
+    assert.equal(new Set(words).size, words.length, words.join(" | "));
+  }
+});
+
+test("an Allow needs all of it on screen", () => {
+  const card = { request_id: "r", kind: "permission", input: { command: "ls" } };
+  assert.equal(showsWhole(card), true);
+  for (const bad of [{ ...card, cmd: { complete: false } }, { ...card, input: { command: "x".repeat(20_001) } }, { request_id: "r", kind: "permission" }]) assert.equal(showsWhole(bad as never), false);
+});
+
+test("what this phone may no longer see goes from memory, and nothing is shown before it is proven again", async () => {
+  const s = await setup();
+  await s.desk.open();
+  for (const p of ["updates", "followups", "overlap"] as const) await s.desk.load(p);
+  await s.desk.openCard(s.task(1), s.task(1).cards[0]!);
+  s.world.desktop(IDS.studio).setLevel("work");
+  await s.desk.load("updates");
+  assert.deepEqual([!!s.now().board, s.now().board!.followups, s.now().followups.value, s.now().overlap.value, s.now().card, !!s.now().updates.value], [true, null, undefined, undefined, null, true]);
+  const asked = s.world.traffic.length;
+  s.world.desktop(IDS.studio).setLevel("run");
+  await s.desk.load("updates");
+  assert.deepEqual([s.now().board, s.now().updates.value, s.now().problem?.kind], [null, undefined, "access"]);
+  assert.deepEqual(s.world.traffic.slice(asked).map((r) => r.path), ["/node/info"]);
+  s.world.desktop(IDS.studio).setLevel("admin");
+  await s.desk.open();
+  assert.ok(s.now().board);
+  s.desk.suspend();
+  assert.deepEqual([s.now().board, s.now().access.read, s.now().link], [null, false, "away"]);
+  const back = s.desk.open();
+  assert.equal(s.now().board, null);
+  await back;
+  s.world.desktop(IDS.studio).experimental = false;
+  assert.equal(await s.desk.setTask(s.task(3), "done"), false);
+  assert.deepEqual([s.now().board, s.posts().length], [null, 0]);
+});
+
+test("every Butler in the list is found at work, a former one is only read, and an unpin is only that", async () => {
+  const s = await setup();
+  s.studio.seed.pinned = false;
+  const list = await s.desktop.chats();
+  assert.ok(list.ok);
+  assert.deepEqual(butlersIn(list.value.sessions).map((b) => b.id), [BUTLER_IDS.butler]);
+  assert.deepEqual(butlerOf(list.value.sessions.find((c) => c.id === BUTLER_IDS.publish)!), { chatId: BUTLER_IDS.butler, seq: 1 });
+  s.studio.seed.pinned = true;
+  await s.desk.open();
+  const tasks = JSON.stringify(s.now().board!.tasks);
+  s.world.lose("reply", to("butler/pin"));
+  assert.equal(await s.desk.setPinned(false), false);
+  assert.match(said(s.desk), /isn't known.*isn't pinned now/);
+  assert.equal(JSON.stringify(s.now().board!.tasks), tasks);
+  assert.deepEqual(s.posts().map((r) => [r.path, r.body]), [["/node/api/butler/pin", { session_id: BUTLER_IDS.butler, on: false }]]);
+  s.studio.steppedDown = true;
+  await s.desk.open();
+  assert.deepEqual([!!s.now().board, s.now().access.act], [true, false]);
+  assert.equal(await s.desk.setTask(s.task(3), "done"), false);
 });
 
 test("a lost answer is looked up, never sent again", async () => {

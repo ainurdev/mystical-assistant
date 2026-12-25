@@ -1,7 +1,7 @@
 /* One line above a chat. On a Butler's chat it says how its board stands and opens it. On a
    task's chat opened from a board it leads back there. On any other chat it draws nothing. */
 import { View } from "react-native";
-import { boardLine } from "../../../shared/butler/index.ts";
+import { boardLine, type From } from "../../../shared/butler/index.ts";
 import { Icon, Tap, Txt, useLook, type OpenChat } from "../sidebar";
 import { TAP } from "./bits";
 import { useButler, useButlers } from "./context";
@@ -13,12 +13,16 @@ export interface ButlerStripProps {
   onOpenBoard: () => void;
   /** nav.openChat, for the way back from a task. */
   onOpenChat: (chat: OpenChat) => void;
+  /** isButlerRow() of the chat's list row. False: nothing is asked. Left out or null: its board is asked for. */
+  isButler?: boolean | null;
+  /** butlerOf() of that row, so a task's chat leads back also when it wasn't opened from the board. */
+  taskOf?: From | null;
 }
 
-export function ButlerStrip({ nodeId, chatId, onOpenBoard, onOpenChat }: ButlerStripProps) {
-  const from = useButlers().openedFrom(nodeId, chatId);
-  return from ? <Line icon="chevron-left" text={`Task #${from.seq} of ${from.name}`} hint="Goes back to the Butler" onPress={() => onOpenChat({ machine: nodeId, id: from.chatId, title: from.name })} />
-    : <Board nodeId={nodeId} chatId={chatId} onPress={onOpenBoard} />;
+export function ButlerStrip({ nodeId, chatId, onOpenBoard, onOpenChat, isButler, taskOf }: ButlerStripProps) {
+  const mine = useButlers().openedFrom(nodeId, chatId), from = taskOf ?? mine;
+  return from ? <Line icon="chevron-left" text={`Task #${from.seq}, back to its Butler`} hint="Opens the Butler's chat" onPress={() => onOpenChat({ machine: nodeId, id: from.chatId })} />
+    : isButler === false ? null : <Board nodeId={nodeId} chatId={chatId} onPress={onOpenBoard} />;
 }
 
 function Board({ nodeId, chatId, onPress }: { nodeId: string; chatId: string; onPress: () => void }) {

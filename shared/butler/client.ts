@@ -28,9 +28,10 @@ export type ButlerResult<T> = { ok: true; value: T } | { ok: false; problem: But
 export const UNSUPPORTED = {
   tell: "To message a task, open its chat. Sent from the board, your words could answer a question you haven't seen.",
   clear: "Clear finished tasks on the desktop. From here it could also hide one that has just finished.",
-  submitRetro: "Send or drop the Retro on the desktop. Your answers here are kept there as a draft.",
+  submitRetro: "Your answers are kept on the desktop as a draft, and nothing is sent. Send or drop the Retro there.",
   retroCard: "This stands for a request that is waiting now. Answer it under Tasks.",
   limits: "Ask the Butler to change a limit, in its chat.",
+  answerTask: "This phone's access doesn't include answering its tasks. Answer on the desktop.",
   designs: "Open designs on the desktop.",
   add: "To hand over new work, write to the Butler in its chat.",
 } as const;

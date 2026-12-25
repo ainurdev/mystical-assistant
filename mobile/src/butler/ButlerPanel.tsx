@@ -7,7 +7,7 @@ import { ActivityIndicator, BackHandler, Keyboard, Platform, ScrollView, View, t
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { boardLine, openRecs, sayTrouble } from "../../../shared/butler/index.ts";
 import { Button, Group, Icon, Label, Tap, Txt, useLook, type OpenChat } from "../sidebar";
-import { Buttons, Hint, Notice, Panel, Row, TAP, Trouble, useDead, usePanel, when, type PanelCtx } from "./bits";
+import { Buttons, Hint, Notice, Panel, Row, Sure, TAP, Trouble, usePanel, when, type PanelCtx } from "./bits";
 import { Card } from "./Card";
 import { useButler, useButlers } from "./context";
 import { FollowUpsView, LimitsView, RecsView, RetroPart, UpdatesView } from "./Parts";
@@ -34,7 +34,7 @@ export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, markdown 
   const ctx = useMemo<PanelCtx | null>(() => (!now || !desk ? null : {
     desk, now, name, markdown,
     openChat: !now.access.openTasks ? null : (t) => {
-      butlers.opened(nodeId, t.id, { chatId, name: now.board?.butler.name || now.board?.butler.title || "the Butler", seq: t.seq });
+      butlers.opened(nodeId, t.id, { chatId, seq: t.seq });
       onOpenChat({ machine: nodeId, id: t.id, title: t.title, ...(t.project ? { project: t.project } : {}), ...(t.target ? { target: t.target } : {}) });
     },
   }), [now, desk, name, markdown, butlers, nodeId, chatId, onOpenChat]);
@@ -88,7 +88,7 @@ function Wait() {
 }
 
 function Home({ go }: { go: (v: View_) => void }) {
-  const { c } = useLook(), { desk, now, name } = usePanel(), dead = useDead(), b = now.board!, online = now.link === "online";
+  const { c } = useLook(), { desk, now, name } = usePanel(), b = now.board!, online = now.link === "online";
   useEffect(() => { if (online) void desk.load("recs"); }, [desk, online]);
   const recs = now.recs.value ? openRecs(now.recs.value.cards).length : 0, r = b.retro;
   const rows: { k: keyof typeof TITLES; sub: string; count?: string }[] = [
@@ -104,12 +104,15 @@ function Home({ go }: { go: (v: View_) => void }) {
         <Txt size={18} w="700" color={c.txb}>{b.butler.name || b.butler.title}</Txt>
         <Txt size={13.5} color={c.txm}>{boardLine(b)}</Txt>
       </View>
-      {!now.access.act && <Hint icon="lock">{now.access.why === "other_machine" ? "Read only. This Butler belongs to another machine." : `Read only. To act from this phone, raise its access on ${name}, under Settings, Nodes.`}</Hint>}
+      {!now.access.act && <Hint icon="lock">{b.butler.former ? "Read only. This chat isn't a Butler any more. These are its old tasks." : now.access.why === "other_machine" ? "Read only. This Butler belongs to another machine." : `Read only. To act from this phone, raise its access on ${name}, under Settings, Nodes.`}</Hint>}
       <TaskList onTask={(id) => go({ k: "task", id })} />
       <Label>Also here</Label>
       <Group>{rows.map((x, i) => <Row key={x.k} first={!i} title={TITLES[x.k]} sub={x.sub} count={x.count} onPress={() => go({ k: x.k })} />)}</Group>
       {now.access.act && now.desktop?.rights.level === "admin" && (
-        <View style={{ paddingTop: 16 }}><Buttons><Button label={b.butler.pinned ? `Unpin on ${name}` : `Pin on ${name}`} grow disabled={dead} onPress={() => void desk.setPinned(!b.butler.pinned)} /></Buttons></View>
+        <View style={{ paddingTop: 16 }}><Buttons>
+          <Sure key={String(b.butler.pinned)} label={b.butler.pinned ? "Unpin this Butler" : "Pin this Butler"} yes={b.butler.pinned ? "Unpin it" : "Pin it"} onYes={() => void desk.setPinned(!b.butler.pinned)}
+            ask={b.butler.pinned ? `Take its card off the top of the sidebar, on ${name} too? The Butler, its tasks and chats go on. You can pin it again.` : `Put its card at the top of the sidebar, on ${name} too?`} />
+        </Buttons></View>
       )}
     </>
   );

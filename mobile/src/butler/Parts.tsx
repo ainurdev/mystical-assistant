@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { limitLine, morning, newsOf, originOf, slotLine, startedWord, unenforcedLine, UNSUPPORTED, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
-import { Box, Buttons, Choice, dayOf, Field, Hint, Prose, Sure, Trouble, useDead, usePanel, when } from "./bits";
+import { Box, Buttons, Choice, dayOf, Field, Hint, modeWord, Prose, Sure, Trouble, useDead, usePanel, when } from "./bits";
 
 /** Reads a part, and shows it, its trouble, or that it is on its way. */
 function Part({ of, children }: { of: PartName; children: ReactNode }) {
@@ -108,7 +108,7 @@ function FollowBox({ f }: { f: FollowUp }) {
       {f.state === "later" && <Txt size={13.5} color={c.txm}>{f.until ? `Comes back ${dayOf(f.until)}` : "No date"}</Txt>}
       {!!f.result && <Txt size={13.5} color={c.txm}>{`How it ended: ${f.result}`}</Txt>}
       <Buttons>
-        {openChat && last?.session && f.task && <Button label={`Open #${f.task.seq}'s chat`} grow onPress={() => openChat({ id: last.session!, title: f.task!.title, seq: f.task!.seq, ...(last.turn ? { target: { turn: last.turn, seq: last.seq, q: "" } } : {}) })} />}
+        {!!(openChat && last?.session && f.task) && <Button label={`Open #${f.task.seq}'s chat`} grow onPress={() => openChat({ id: last.session!, title: f.task!.title, seq: f.task!.seq, ...(last.turn ? { target: { turn: last.turn, seq: last.seq, q: "" } } : {}) })} />}
         {now.access.act && !act && f.state !== "resolved" && <Button label="Resolve" grow disabled={dead} onPress={() => setAct("resolve")} />}
         {now.access.act && !act && f.state !== "resolved" && <Button label="Later" grow disabled={dead} onPress={() => setAct("later")} />}
         {now.access.act && f.state !== "open" && <Button label="Open again" grow disabled={dead} onPress={() => void desk.reopenFollowUp(f)} />}
@@ -133,11 +133,6 @@ function FollowBox({ f }: { f: FollowUp }) {
 
 // ── Recommendations ──────────────────────────────────────────────────────────
 
-/** What a task may do by itself once it starts. Only the mode set on the Butler's chat is known here. */
-export const modeWord = (mode: string | null, name: string): string =>
-  mode === "bypassPermissions" ? `The Butler's chat is set to run commands on ${name} without asking, and its tasks take that over.`
-    : mode === null ? `This phone can't see whether its commands will ask first. Look on ${name}.` : "";
-
 export function RecsView() {
   const { now } = usePanel(), rows = now.recs.value?.cards.flatMap((x) => x.rows) ?? [];
   const lists: [string, Rec[]][] = [["Open", rows.filter((r) => r.state === "open")], ["Started", rows.filter((r) => r.state === "started")], ["Dismissed", rows.filter((r) => r.state === "dismissed")]];
@@ -159,7 +154,7 @@ function RecBox({ r }: { r: Rec }) {
       {!!r.why && <Txt lead={1.4}>{r.why}</Txt>}
       {!!r.brief && <View><Txt size={13} color={c.txd}>What the agent gets</Txt><Prose text={r.brief} /></View>}
       {r.origin?.finding && <Txt size={13.5} lead={1.4} color={c.txm}>{`From ${r.origin.task ? `#${r.origin.task.seq}` : "a finding"}: ${r.origin.finding.quote}`}</Txt>}
-      {(r.node_name || r.after) && <Txt size={13} color={c.txm}>{[r.node_name && `Runs on ${r.node_name}`, r.after && `After ${r.after}`].filter(Boolean).join(". ")}</Txt>}
+      {!!(r.node_name || r.after) && <Txt size={13} color={c.txm}>{[r.node_name && `Runs on ${r.node_name}`, r.after && `After ${r.after}`].filter(Boolean).join(". ")}</Txt>}
       {r.task && <Txt size={13.5} w="600" color={c.txm}>{startedWord(r.task)}</Txt>}
       {open && now.access.act && (
         <>
@@ -168,7 +163,7 @@ function RecBox({ r }: { r: Rec }) {
           <Buttons>
             <Button label="Dismiss" grow disabled={dead || dirty} onPress={() => void desk.dismissRec(r, true)} />
             <Sure label={dirty ? "Save the note first" : "Start it"} primary disabled={dirty || now.recs.value?.can_start === false} yes="Start the task"
-              ask={[`Start “${r.title}” as a new task on ${r.node_name || name}?`, r.node_name ? "" : modeWord(now.mode, name)].filter(Boolean).join(" ")} onYes={() => void desk.startRecs([r])} />
+              ask={[`Start “${r.title}” as a new task on ${r.node_name || name}?`, modeWord(now.mode, r.node_name || name)].filter(Boolean).join(" ")} onYes={() => void desk.startRecs([r])} />
           </Buttons>
         </>
       )}

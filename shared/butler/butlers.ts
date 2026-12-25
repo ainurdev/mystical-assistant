@@ -11,7 +11,7 @@ import { createButlerDesk, type ButlerDesk, type Clock } from "./desk.ts";
 import { findButlers, type Found } from "./pins.ts";
 
 /** The Butler's task a chat was opened as: the way back from it. */
-export interface From { chatId: string; name: string; seq: number }
+export interface From { chatId: string; seq: number }
 export interface Butlers {
   /** The desk of one chat, opened for its first user. Give it back with release(). */
   desk(nodeId: string, chatId: string): Promise<ButlerDesk>;
@@ -48,7 +48,7 @@ export function createButlers({ app, link, madeHere, clock = wall }: { app: Myst
     },
     release(desk) {
       const d = desks.get(key(desk.nodeId, desk.chatId));
-      // It stays in the map: if a write was on its way, opening the chat again says so.
+      // Suspending empties it. The empty desk stays in the map: if a write was on its way, opening the chat again says so.
       if (d?.desk === desk && --d.users === 0) desk.suspend();
     },
     suspend() { away = true; for (const d of desks.values()) d.desk.suspend(); },

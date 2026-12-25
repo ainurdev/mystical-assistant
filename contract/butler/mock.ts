@@ -44,6 +44,8 @@ export class MockButler {
   private readonly plain: MockDesktop["handle"];
   /** The Butler's own machine doesn't answer: a Butler that lives on a third one. */
   away = false;
+  /** Its chat is an ordinary one again. The board of its old tasks can still be read. */
+  steppedDown = false;
 
   constructor(d: MockDesktop, seed: ButlerSeed, clock: Clock, plain: MockDesktop["handle"]) {
     this.d = d; this.seed = seed; this.clock = clock; this.plain = plain;
@@ -103,7 +105,7 @@ export class MockButler {
     const s = this.seed, open = s.followups.filter((f) => f.state === "open"), r = s.retro.retro;
     const lively = r && (r.state === "building" || r.state === "ready");
     return {
-      butler: { id: s.id, title: s.title, name: s.name, busy: false, pinned: s.pinned }, tasks: s.tasks.map((t) => this.view(t)), max_running: 3,
+      butler: { id: s.id, title: s.title, name: s.name, busy: false, pinned: s.pinned, since: this.steppedDown ? null : 1 }, tasks: s.tasks.map((t) => this.view(t)), max_running: 3,
       updates: { unread: new Set(s.updates.filter((u) => !u.read).map((u) => u.task)).size, highlight: s.updates.find((u) => !u.read)?.heading ?? "" },
       followups: this.owns() ? { yours: open.filter((f) => f.owes === "you").length, agents: open.filter((f) => f.owes === "agent").length, later: s.followups.filter((f) => f.state === "later").length } : null,
       locks: s.limits, retro: lively ? { id: r.id, seq: r.seq, state: r.state, total: s.retro.items.length, handled: s.retro.items.filter((i) => i.state !== "open").length } : null,
@@ -166,7 +168,10 @@ export class MockButler {
         for (const u of s.updates) if ((b.ids as number[]).includes(u.id)) u.read = true;
         return ok({ ok: true });
       }
-      case "butler/pin": s.pinned = b.on === true; return ok({ ok: true, pinned: s.pinned });
+      case "butler/pin":
+        if (this.steppedDown) return no(400, "This chat isn't a Butler.");
+        s.pinned = b.on === true;
+        return ok(this.board());
       case "butler/recs/start": {
         const rows = (b.ids as string[]).map((x) => s.recs.find((r) => r.id === x));
         if (rows.some((r) => !r)) return no(400, "No such recommendation on this board.");
@@ -239,6 +244,16 @@ export class MockButler {
   }
 }
 
+/** _session_brief: the list says which chats are Butlers, and whose task a chat is. */
+function named(r: Reply, butlers: MockButler[]): Reply {
+  if (r.status !== 200) return r;
+  const { sessions } = r.body as { sessions: { id: string }[] };
+  return ok({ ...(r.body as object), sessions: sessions.map((c) => {
+    const at = butlers.flatMap((b) => b.seed.tasks.filter((t) => t.session === c.id).map((t) => ({ butler: b.seed.id, title: b.seed.name, task: t.id, seq: t.seq })))[0];
+    return { ...c, butler: butlers.some((b) => b.seed.id === c.id && !b.steppedDown), ...(at ? { butler_of: at } : {}) };
+  }) });
+}
+
 /** Gives one desktop of a mock world its Butlers. Once per desktop, before anything is asked. */
 export function attachButlers(world: MockWorld, desktopId: string, seeds: ButlerSeed[], clock: Clock): MockButler[] {
   const d = world.desktop(desktopId), plain = d.handle.bind(d);
@@ -246,12 +261,14 @@ export function attachButlers(world: MockWorld, desktopId: string, seeds: Butler
   d.handle = (from, method, path, sent) => {
     const [bare = "", search = ""] = path.split("?", 2), sub = bare.replace(/^\/node\/api\//, "");
     const pins = method === "GET" && sub === "butlers", read = method === "GET" && READS.test(sub), write = method === "POST" && WRITES.test(sub);
+    if (method === "GET" && sub === "sessions") return named(plain(from, method, path, sent), butlers);
     if (!bare.startsWith("/node/api/") || !(pins || read || write)) return plain(from, method, path, sent);
     // Who asks, from where and when is the desktop's to judge, in its own words.
     const info = plain(from, "GET", "/node/info", undefined);
     if (info.status !== 200) return info;
     const level = (info.body as { level: string }).level;
-    if ((pins || sub === "butler/pin") && level !== "admin") return no(403, `this device's access (${level}) doesn't include that`);
+    // The list is admin's. The pin itself is let through at "run" (_RUN), like every other board write.
+    if (pins && level !== "admin") return no(403, `this device's access (${level}) doesn't include that`);
     if (d.lacks.has("butler")) return no(404, "not found");
     if (!d.experimental) return no(409, "The experimental features are off. Turn them on in Settings.");
     if (pins) return ok({ butlers: butlers.filter((b) => b.seed.pinned).map((b) => b.pin()) });

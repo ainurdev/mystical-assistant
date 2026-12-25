@@ -38,7 +38,9 @@ export const unconfirmed = (t: Pick<Task, "state" | "cancel">): boolean => t.sta
 export const planWord = (p: Plan | null): string => (p?.total ? `${Math.min(p.done, p.total)} of ${p.total} steps` : "");
 export const stepNow = (p: Plan | null): string => p?.steps.find((s) => s.status === "in_progress")?.title ?? "";
 /** The row's second line. A cancel nobody confirmed comes first. */
-export const lineOf = (t: Task): string => (unconfirmed(t) ? t.cancel!.line : stepNow(t.plan) || t.label || t.line);
+export const lineOf = (t: Task): string => (unconfirmed(t) ? t.cancel!.line : finished(t) ? t.note || t.line : stepNow(t.plan) || labelOf(t) || t.note || t.line);
+/** The desktop's word for how it stands, unless ours or the waiting request already says it. */
+export const labelOf = (t: Task): string => (lookOf(t) === "needs" || [t.state, t.live, LOOK_WORD[lookOf(t)].toLowerCase()].includes(t.label.toLowerCase().replace(/…$/, "")) ? "" : t.label);
 
 export function checksWord(c: { passed: number; failed: number; pending: number }): string {
   return c.failed ? `${c.failed} failing` : c.pending ? `${c.pending} running` : c.passed ? `${c.passed} passed` : "";

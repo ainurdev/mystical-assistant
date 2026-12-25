@@ -64,7 +64,8 @@ export interface Limit { name: string; limit: number; note: string; used: number
 export interface Limits { locks: Limit[]; unenforced: { node: string; name: string; why: string; tasks: number[] }[] }
 
 export interface Board {
-  butler: { id: string; title: string; name: string; busy: boolean; pinned: boolean };
+  /** `former`: it is an ordinary chat again, and this is what its board was. Only to read. */
+  butler: { id: string; title: string; name: string; busy: boolean; pinned: boolean; former: boolean };
   tasks: Task[];
   max_running: number | null;
   updates: { unread: number; highlight?: string } | null;
@@ -173,7 +174,7 @@ export function asBoard(b: Raw): Board | null {
   if (!isObject(b.butler) || typeof b.butler.id !== "string" || !Array.isArray(b.tasks)) return null;
   const locks = isObject(b.locks) ? b.locks : null, health = isObject(b.health) ? b.health : {};
   return {
-    butler: { id: b.butler.id, title: text(b.butler.title) || "Butler", name: text(b.butler.name), busy: b.butler.busy === true, pinned: b.butler.pinned === true },
+    butler: { id: b.butler.id, title: text(b.butler.title) || "Butler", name: text(b.butler.name), busy: b.butler.busy === true, pinned: b.butler.pinned === true, former: typeof b.butler.since !== "number" },
     tasks: list(b.tasks).map(asTask).filter((t): t is Task => t !== null),
     max_running: typeof b.max_running === "number" ? b.max_running : null,
     updates: isObject(b.updates) ? { unread: count(b.updates.unread), ...(text(b.updates.highlight) ? { highlight: text(b.updates.highlight) } : {}) } : null,

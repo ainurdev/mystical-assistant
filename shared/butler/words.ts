@@ -16,7 +16,7 @@ export function sayTrouble(p: ButlerProblem, desktop: string): string {
     case "address": return `${desktop}'s address needs checking before this phone tries it again.`;
     case "not_paired": return `This phone is no longer paired with ${desktop}.`;
     case "not_found": return `${desktop} doesn't have it, or this phone may not see it.`;
-    case "access": return `This phone's access on ${desktop} doesn't include that. It can be changed there, under Settings, Nodes.`;
+    case "access": return `This phone's access on ${desktop} doesn't include this. It can be changed there, under Settings, Nodes.`;
     case "refused":
       switch (p.why) {
         case "unpaired": return `${desktop} removed this phone. Pair it again to go on.`;

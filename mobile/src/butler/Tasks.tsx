@@ -1,8 +1,8 @@
 /* The task board and one task. */
 import { Linking, View } from "react-native";
-import { cardLine, checksWord, finished, grouped, GROUPS, lineOf, LOOK_WORD, lookOf, overlapsOf, planWord, UNSUPPORTED, type Task } from "../../../shared/butler/index.ts";
+import { cardLine, checksWord, finished, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, overlapsOf, planWord, UNSUPPORTED, type Task } from "../../../shared/butler/index.ts";
 import { Button, Group, Icon, Label, Txt, useLook } from "../sidebar";
-import { Box, Buttons, Hint, LookDot, Prose, Row, Sure, useDead, usePanel, when } from "./bits";
+import { Box, Buttons, Hint, LookDot, Prose, Row, Sure, useDead, usePanel, modeWord, when } from "./bits";
 
 export function TaskList({ onTask }: { onTask: (id: string) => void }) {
   const { now } = usePanel(), board = now.board;
@@ -39,16 +39,16 @@ export function TaskView({ id }: { id: string }) {
     <View style={{ gap: 12, paddingTop: 12 }}>
       <View accessible style={{ gap: 5 }}>
         <Txt size={18} w="700" color={c.txb} lead={1.3}>{`#${t.seq} ${t.title}`}</Txt>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><LookDot look={look} /><Txt size={13.5} color={c.txm} style={{ flex: 1 }}>{[LOOK_WORD[look], t.label].filter(Boolean).join(", ")}</Txt></View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><LookDot look={look} /><Txt size={13.5} color={c.txm} style={{ flex: 1 }}>{[LOOK_WORD[look], labelOf(t)].filter(Boolean).join(", ")}</Txt></View>
       </View>
       {t.cards.map((k) => (
         <Box key={`${k.job_id}/${k.request_id}`} hot>
           <Txt lead={1.4} color={c.txb}>{cardLine(k)}</Txt>
-          {now.access.act ? <Buttons><Button label="Read and answer" primary grow disabled={dead} onPress={() => void desk.openCard(t, k)} /></Buttons> : <Hint icon="lock">{`Answer it on ${name}. This phone only reads here.`}</Hint>}
+          {now.access.answer ? <Buttons><Button label="Read and answer" primary grow disabled={dead} onPress={() => void desk.openCard(t, k)} /></Buttons> : <Hint icon="lock">{UNSUPPORTED.answerTask}</Hint>}
         </Box>
       ))}
-      {t.session && openChat && <Buttons><Button label="Open its chat" grow onPress={() => openChat({ id: t.session!, title: t.session_title || t.title, seq: t.seq, project: t.project })} /></Buttons>}
-      {t.session && !openChat && <Hint icon="lock">{`This phone's access on ${name} doesn't include reading its chat.`}</Hint>}
+      {!!t.session && openChat && <Buttons><Button label="Open its chat" grow onPress={() => openChat({ id: t.session!, title: t.session_title || t.title, seq: t.seq, project: t.project })} /></Buttons>}
+      {!!t.session && !openChat && <Hint icon="lock">{`This phone's access on ${name} doesn't include reading its chat.`}</Hint>}
       {!!t.brief && <View><Label>What was asked</Label><Txt selectable lead={1.45}>{t.brief}</Txt></View>}
       {!!(t.note || t.line) && <View><Label>Last word</Label><Prose text={[t.note, t.line].filter(Boolean).join("\n\n")} /></View>}
       {t.plan && t.plan.steps.length > 0 && (
@@ -87,14 +87,14 @@ export function TaskView({ id }: { id: string }) {
 }
 
 function Actions({ t }: { t: Task }) {
-  const { desk } = usePanel();
+  const { desk, now, name } = usePanel();
   const again = t.state === "failed" || t.state === "cancelled";
   return (
     <View style={{ gap: 8 }}>
       <Buttons>
         {!finished(t) && <Sure label="Mark done" ask={`Mark #${t.seq} done? Tasks that wait for it can start. Its chat isn't stopped.`} yes="Mark it done" onYes={() => void desk.setTask(t, "done")} />}
         {!finished(t) && <Sure label="Cancel task" ask={`Cancel #${t.seq}? Its running turn stops, and tasks that wait for it don't start.`} yes="Cancel the task" onYes={() => void desk.setTask(t, "cancelled")} />}
-        {again && <Sure label="Run it again" ask={`Run #${t.seq} again from the start? It gets a new chat and works on the desktop.`} yes="Run it again" onYes={() => void desk.setTask(t, "queued")} />}
+        {again && <Sure label="Run it again" ask={[`Run #${t.seq} again from the start? It gets a new chat and works on ${t.node_name || name}.`, modeWord(now.mode, t.node_name || name)].filter(Boolean).join(" ")} yes="Run it again" onYes={() => void desk.setTask(t, "queued")} />}
       </Buttons>
       {!finished(t) && <Hint>{UNSUPPORTED.tell}</Hint>}
     </View>

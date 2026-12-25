@@ -5,7 +5,7 @@
    Only Allow once and Deny. The wider scopes belong to the chat, where the turn is on screen. */
 import { useState } from "react";
 import { View } from "react-native";
-import type { OpenCard } from "../../../shared/butler/index.ts";
+import { showsWhole, type OpenCard } from "../../../shared/butler/index.ts";
 import { asking } from "../../../shared/sessions/index.ts";
 import { Button, Txt, useLook } from "../sidebar";
 import { AskButton, Buttons, Choice, Field, Hint, Prose, useArmed, useDead, usePanel } from "./bits";
@@ -24,7 +24,7 @@ const waitWord = (card: OpenCard, name: string): string | null => (card.state ==
 
 function Permission({ card }: { card: OpenCard }) {
   const { c, theme } = useLook(), { desk, name } = usePanel();
-  const { card: ask } = card.ref, a = asking(ask, name), whole = ask.cmd?.complete !== false;
+  const { card: ask } = card.ref, a = asking(ask, name), whole = showsWhole(ask);
   const [say, setSay] = useState("");
   const armed = useArmed(), dead = useDead() || !armed, wait = waitWord(card, name);
   return (
@@ -45,6 +45,7 @@ function Permission({ card }: { card: OpenCard }) {
           <AskButton label="Allow once" disabled={dead || !whole || !!say.trim()} onPress={() => void desk.answerPermission(card.key, "allow")} />
         </Buttons>
       )}
+      {!whole && <Hint icon="monitor">{`Not all of it can be shown here, so it can only be denied. Allow it on ${name}.`}</Hint>}
       {!!say.trim() && <Hint>{"Your words only go with Deny. Clear them to allow it."}</Hint>}
     </>
   );

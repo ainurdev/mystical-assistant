@@ -46,8 +46,9 @@ export function useButler(nodeId: string | null, chatId: string | null, everyMs 
 
 export const BUTLER_TAB: DetailTab = { key: "butler", icon: "concierge-bell", label: "Butler" };
 
-/** The right panel's tabs for the open chat: the Butler's first where the chat is one, else `base` as it is. */
-export function useButlerTabs(open: { machine: string; id: string } | null, base: DetailTab[]): DetailTab[] {
-  const at = useButler(open?.machine ?? null, open?.id ?? null), is = !!at?.now.board;
+/** The right panel's tabs for the open chat: the Butler's first where the chat is one, else `base` as it is.
+ *  `isButler` false, from isButlerRow of its list row, saves asking the desktop. */
+export function useButlerTabs(open: { machine: string; id: string } | null, base: DetailTab[], isButler?: boolean | null): DetailTab[] {
+  const ask = isButler === false ? null : open, at = useButler(ask?.machine ?? null, ask?.id ?? null), is = !!at?.now.board;
   return useMemo(() => (is ? [BUTLER_TAB, ...base] : base), [is, base]);
 }

@@ -136,7 +136,7 @@ export function Trouble({ problem, onRetry }: { problem: ButlerProblem; onRetry?
   const { name } = usePanel();
   return (
     <View style={{ gap: 6, paddingVertical: 10 }}>
-      <Hint icon="wifi-off">{sayTrouble(problem, name)}</Hint>
+      <Hint icon={problem.kind === "unreachable" || problem.kind === "uncertain" ? "wifi-off" : problem.kind === "access" || problem.kind === "not_found" ? "lock" : "monitor"}>{sayTrouble(problem, name)}</Hint>
       {onRetry && <View style={{ alignItems: "flex-start" }}><Button label="Try again" onPress={onRetry} /></View>}
     </View>
   );
@@ -163,3 +163,8 @@ export function when(at: number, now = Date.now() / 1000): string {
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 24 * 60 ? `${Math.floor(m / 60)} h ago` : dayOf(at);
 }
 export const dayOf = (at: number): string => new Date(at * 1000).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+
+/** What a new task may do by itself: it takes over the mode of the Butler's chat. A mode set by a profile or the desktop's fallback isn't in that chat's row, so then this can't say. */
+export const modeWord = (mode: string | null, where: string): string =>
+  mode === null ? `This phone can't see the Butler's permission mode, so its commands may run on ${where} without asking.`
+    : mode === "bypassPermissions" || mode === "full-access" ? `The Butler's chat runs commands on ${where} without asking, and so will this task.` : "";
