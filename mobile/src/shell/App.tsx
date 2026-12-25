@@ -33,6 +33,8 @@ import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
+import { createAutos } from "./autos";
+import { AutomationsTab } from "./Autos";
 import { confirmStart } from "./confirm";
 import { WithNamedFiles } from "./Named";
 import { FilesTab, GitTab } from "./Work";
@@ -45,7 +47,7 @@ import { shield } from "./shield";
 const EVERY_MS = 10_000;
 const DOCS_TAB = "docs";
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => ["session", "files", "git", "project", DOCS_TAB].includes(t.key));
+const TABS = DETAIL_TABS.filter((t) => ["session", "files", "git", "project", DOCS_TAB, "automations"].includes(t.key));
 
 /** A report's text, by the docs' own reader. Nothing in it can be pressed. */
 const drawText: RenderText = (text) => <MarkdownText text={text} />;
@@ -106,11 +108,17 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     if (!w) works.set(id, w = { files: createFilesClient(link, id), git: createGitClient(link, id, { memory: gitMemory, ...(unreleased ? { proposed: unreleased.git } : {}) }) });
     return w;
   };
+  /** What runs by itself there. Its writes go over the guarded link like any other, and what holds a chat's prompts holds a run or a wait that would go on in it. */
+  const autos = createAutos({ link, contact: desktops.contact, onLost: () => void desktops.refresh(), mayQueue: pins.mayQueue, mayRun: pins.mayRun, blocked: controls.blocked, starting: controls.starting });
   /** Words that are nowhere but in this phone's memory. */
-  const wordsLost = (id: string): string | null => (desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) ? "Changes to files that you haven't saved there are lost." : null);
+  const wordsLost = (id: string): string | null => [
+    desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) && "Changes to files that you haven't saved there are lost.",
+    autos.desk.drafts(id).length && "Automations you were writing for it are lost.",
+  ].filter(Boolean).join(" ") || null;
   const levels = new Map<string, Level | null>();
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
+      autos.saw(id);
       // Off its list, or lowered: words about its files go. Another machine at its address only hides them (work.ts).
       const { problem } = desktops.contact(id);
       if (now === "run" || (problem && endsAccess(problem) && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
@@ -129,7 +137,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     reports.forget(id);
     refs.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -270,6 +278,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 : tab === "git"
                 ? <GitTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).git} onChat={nav.back}
                     onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "git" }); nav.openDetail("files"); }} />
+                : tab === "automations"
+                ? <AutomationsTab at={at} autos={autos} pins={pins} onOpenChat={nav.openChat} />
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
