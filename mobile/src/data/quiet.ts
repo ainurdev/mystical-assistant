@@ -8,20 +8,28 @@
  * `GET rivendell/devices` can answer with a connection's token.
  * shared/node asks none of them. This is the second lock, for every other client in the app: the
  * connection refuses them before anything is sent.
+ *
+ * And what it never does to a checkout: at 89bc66d1 no write to files, the index, a commit or a remote is held to what
+ * was looked at here (contract/git/effects.json), so none leaves. The two checked ones that are proposed (shared/git and
+ * shared/files, proposed.ts) only the sample desktops have, and only `unreleased` lets them through.
  */
 import type { NodeLink } from "../../../shared/node/index.ts";
 
 const NEVER = /^\/*node\/+api\/+(?:acp\/+agents|accounts|state|rivendell\/+devices)(?![\w-])/i;
+/** Under git, files and github, what a POST may be: asking the remote after a person's yes, a drafted message, and a worktree (shared/projects). */
+const WRITES = /^\/*node\/+api\/+(?:git|files|github)(?![\w-])/i, MAY = /^\/node\/api\/git\/(?:fetch|commit-message|worktree(?:\/remove)?)$/, SAFE = /^\/node\/api\/(?:git\/checked|files\/save)$/;
 /** The path as a server may read it: escapes and dot parts undone. One that can't be read counts as refused. */
-function refused(path: string): boolean {
-  try { return NEVER.test(decodeURIComponent(new URL(path, "http://desktop.invalid").pathname)); } catch { return true; }
+function refused(path: string, method: string, unreleased: boolean): boolean {
+  let bare: string;
+  try { bare = decodeURIComponent(new URL(path, "http://desktop.invalid").pathname); } catch { return true; }
+  return NEVER.test(bare) || (method !== "GET" && WRITES.test(bare) && !MAY.test(bare) && !(unreleased && SAFE.test(bare)));
 }
 
-/** Give this one to everything that talks to a desktop. */
-export function quietLink(link: NodeLink): NodeLink {
+/** Give this one to everything that talks to a desktop. `unreleased`: only src/dev/ has it. */
+export function quietLink(link: NodeLink, unreleased = false): NodeLink {
   const off = () => Promise.reject(Object.assign(new Error("this app doesn't ask that"), { code: "not_sent" }));
-  const made: NodeLink = { request: (r) => (refused(r.path) ? off() : link.request(r)) };
-  if (link.bytes) made.bytes = (r) => (refused(r.path) ? off() : link.bytes!(r));
+  const made: NodeLink = { request: (r) => (refused(r.path, r.method, unreleased) ? off() : link.request(r)) };
+  if (link.bytes) made.bytes = (r) => (refused(r.path, "GET", unreleased) ? off() : link.bytes!(r));
   return made;
 }
 

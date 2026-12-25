@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AGENT_LEVEL, askAgentDraft, canUseGit, clashDraft, plural, sayDone, sayFinish, sayGitProblem, sayOpen, sayReview, saySettled, standing, type Doing, type Draft, type GitClient, type GitProblem, type GitResult, type Place, type Review } from "../../../shared/git/index.ts";
+import { AGENT_LEVEL, askAgentDraft, canUseGit, clashDraft, plural, sayDone, sayFetch, sayFinish, sayGitProblem, sayOpen, sayReview, saySettled, standing, type Doing, type Draft, type GitClient, type GitProblem, type GitResult, type Place, type Review } from "../../../shared/git/index.ts";
 import type { Level } from "../../../shared/node/index.ts";
 import { Button, Group, Icon, IconButton, Label, Txt, useLook, type Machine, type Project } from "../sidebar";
 import { Changes } from "./Changes";
@@ -34,8 +34,8 @@ export interface GitDetailProps {
   checkout?: { nodeId: string; project: string; path: string; branch: string | null } | null;
   /** Opens the worktree picker of the Project tab. */
   onPickCheckout?: () => void;
-  /** Puts words in the chat's message box. It must not send them. */
-  onDraft?: (text: string) => void;
+  /** Puts words in the chat's message box. It must not send them. What it returns says why they aren't there. */
+  onDraft?: (text: string) => string | void;
   /** Opens a file of exactly this checkout. `place` names desktop, project, folder and branch: pass all of it on. */
   onOpenFile?: (at: { place: Place; path: string }) => void;
   /** The chat's agent asks something, or is at work. */
@@ -106,11 +106,13 @@ function Lost({ problem, desktop, onTake, onAgain, onPick }: { problem: GitProbl
   );
 }
 
-function Panel({ client, level, machine, project, chatId, place, onPlace, onFind, onPickCheckout, onDraft, onOpenFile, agent, onOpenChat }: GitDetailProps & { place: Place; onPlace: (p: Place) => void; onFind: () => void }) {
+function Panel({ client, level, machine, project, chatId, place, onPlace, onFind, onPickCheckout, onDraft: give, onOpenFile, agent, onOpenChat }: GitDetailProps & { place: Place; onPlace: (p: Place) => void; onFind: () => void }) {
   const { c, theme } = useLook(), desktop = machine.name, got = useRead(place.path, () => client.read(place)), s = got.value;
   const rule = useRead(level === "admin" ? "level" : null, () => client.agentLevel({ project: project.id, ...(chatId ? { chatId } : {}) }));
   const did = useRead(chatId ? "receipt" : null, () => client.receipt(chatId!));
   const [, redraw] = useState(0), [asked, setAsked] = useState<Review | null>(null), [said, setSaid] = useState<{ tone: Tone; text: string; clash?: string[] } | null>(null), [page, setPage] = useState<{ k: "history"; sha: string | null } | { k: "branches" | "issues" } | null>(null);
+  const onDraft = give && ((text: string) => { const why = give(text); if (why) setSaid({ tone: "care", text: why }); });
+  const [fetching, setFetching] = useState(false);
   const { busy, run } = useAct(), open = client.open(place);
   const words = client.memory.draft(place), onWords = (part: Partial<Draft>) => { client.memory.write(place, part); redraw((n) => n + 1); };
   const { reload } = got, again = useCallback(() => void reload(), [reload]);
@@ -214,7 +216,7 @@ function Panel({ client, level, machine, project, chatId, place, onPlace, onFind
               {s.incoming?.commits.length ? <Group label="To bring in">{s.incoming.commits.slice(0, 10).map((x, i) => <Row key={x.sha} first={!i} title={x.subject || "No message"} sub={when(x.ts * 1000)} />)}</Group> : null}
               {s.behind > 0 && s.ahead > 0 && !s.incoming?.clash && <Note tone="care">Both sides moved, and the desktop couldn't test a merge. Merge there, or ask the agent.</Note>}
               <Acts>
-                <Button label="Ask the remote" disabled={stop} onPress={fetch} />
+                <Button label="Ask the remote…" disabled={stop} onPress={() => setFetching(true)} />
                 {writes && place.branch && (
                   <>
                     {!s.behind && (!s.upstream || s.ahead > 0) && <Button primary={!s.files.length} label={s.upstream ? `Push ${plural(s.ahead, "commit")}…` : "Publish branch…"} disabled={stop} onPress={() => ask({ do: "push" })} />}
@@ -246,6 +248,7 @@ function Panel({ client, level, machine, project, chatId, place, onPlace, onFind
         </>
       )}
 
+      <Confirm said={fetching ? sayFetch(place, desktop) : null} onNo={() => setFetching(false)} onYes={() => { setFetching(false); fetch(); }} />
       <Confirm said={asked && sayReview(asked, desktop)} onNo={() => setAsked(null)} onYes={() => { if (asked) act(asked); }} />
       {page?.k === "history" && <HistoryPage client={client} desktop={desktop} place={s?.place ?? place} sha={page.sha} onClose={() => setPage(null)} />}
       {page?.k === "branches" && <BranchesPage client={client} desktop={desktop} place={place} onPickCheckout={onPickCheckout} onClose={() => setPage(null)} />}

@@ -6,6 +6,9 @@ import { AppState, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { createBackgroundClient, type BackgroundClient } from "../../../shared/backgroundControls/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
+import { endsAccess } from "../../../shared/deviceRuns/index.ts";
+import { createEdits, createFilesClient, type FilesClient, type FileTarget } from "../../../shared/files/index.ts";
+import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
 import { createDocs } from "../../../shared/projectDocs/index.ts";
@@ -30,6 +33,7 @@ import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../cha
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
+import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
 import { Settings } from "./Settings";
@@ -39,7 +43,7 @@ import { shield } from "./shield";
 const EVERY_MS = 10_000;
 const DOCS_TAB = "docs";
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => ["session", "project", DOCS_TAB].includes(t.key));
+const TABS = DETAIL_TABS.filter((t) => ["session", "files", "git", "project", DOCS_TAB].includes(t.key));
 
 /** A report's text, by the docs' own reader. Nothing in it can be pressed. */
 const drawText: RenderText = (text) => <MarkdownText text={text} />;
@@ -55,10 +59,10 @@ function WithBackground({ client, desktop, chatId, children }: { client: Backgro
   return <BackgroundControls client={client} desktop={desktop} chatId={chatId} project={s?.project ?? null} may={s?.access === "drive"} news={s ? `${s.turn.id}/${s.turn.state}/${s.turn.lingering}` : ""}>{children}</BackgroundControls>;
 }
 
-export function createApp({ node, storage, picker, tools }: Parts) {
+export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
   // could leave without its chat's folder being looked at.
-  const placed = withholdReceived(quietLink(node.link)), pins = pinWorktrees(placed, storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
+  const placed = withholdReceived(quietLink(node.link, !!unreleased)), pins = pinWorktrees(placed, storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
   /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
   const whole = createMystical({ link: pins.link, pairing: node.pairing });
   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
@@ -93,9 +97,22 @@ export function createApp({ node, storage, picker, tools }: Parts) {
   };
   /** One for the app: what a visit read is here, in memory, and goes with the desktop or this phone's access to it. */
   const docs = createDocs({ link, desktop: (id) => app.desktop(id) });
+  /** Unsaved words of a file, and Git's drafts and its note of a write without an answer. One of each for the app. */
+  const edits = createEdits(), gitMemory = createGitMemory(storage), works = new Map<string, { files: FilesClient; git: GitClient }>();
+  const worksOn = (id: string) => {
+    let w = works.get(id);
+    if (!w) works.set(id, w = { files: createFilesClient(link, id), git: createGitClient(link, id, { memory: gitMemory, ...(unreleased ? { proposed: unreleased.git } : {}) }) });
+    return w;
+  };
+  /** Words that are nowhere but in this phone's memory. */
+  const wordsLost = (id: string): string | null => (desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) ? "Changes to files that you haven't saved there are lost." : null);
   const levels = new Map<string, Level | null>();
   desktops.subscribe(() => {
-    for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); } }
+    for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
+      // Off its list, or lowered: words about its files go. Another machine at its address only hides them (work.ts).
+      const { problem } = desktops.contact(id);
+      if (now === "run" || (problem && endsAccess(problem) && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
+    }
   });
   /** A chat's name, archive and star. The files staged beside a draft are only looked at. */
   const manage = createManagement({ app, link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
@@ -106,7 +123,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
     copyMove.clear(id);
     reports.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -150,6 +167,10 @@ export function createApp({ node, storage, picker, tools }: Parts) {
       return { ...own, events: EVENTS, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
         hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
     }, []);
+    /** One exact file that Git named, for the very chat it was named in. Closing it leads back there; any other way out forgets it. */
+    const [asked, setAsked] = useState<{ chat: string; file: FileTarget } | null>(null);
+    const askedFor = nav.state.chat && nav.state.detail === "files" ? `${nav.state.chat.machine}/${nav.state.chat.id}` : null;
+    useEffect(() => { if (asked && asked.chat !== askedFor) setAsked(null); }, [asked, askedFor]);
     const [pulled, setPulled] = useState(false);
 
     useEffect(() => {
@@ -229,6 +250,12 @@ export function createApp({ node, storage, picker, tools }: Parts) {
                 ? <ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
                 : tab === DOCS_TAB
                 ? <DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} />
+                : tab === "files"
+                ? <FilesTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).files} edits={edits} asked={asked?.chat === `${at.ref.machine}/${at.ref.id}` ? asked.file : null}
+                    onAskedClosed={() => { setAsked(null); nav.openDetail("git"); }} />
+                : tab === "git"
+                ? <GitTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).git} onChat={nav.back}
+                    onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file }); nav.openDetail("files"); }} />
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
@@ -239,7 +266,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
                 return m && p && level ? <WorktreeChoice client={desktops.projects(m.id)} level={level} desktop={m.name} project={p} places={places} /> : null;
               },
               machine: (m) => {
-                const link = <DesktopConnection pairing={pairing} nodeId={m.id} name={m.name} shield={shield} onPair={pair} />, level = desktops.level(m.id);
+                const link = <DesktopConnection pairing={pairing} nodeId={m.id} name={m.name} shield={shield} onPair={pair} loses={wordsLost(m.id)} />, level = desktops.level(m.id);
                 return m.state === "online" && level
                   ? <DesktopPanel client={desktops.projects(m.id)} level={level} desktop={m.name} onChoose={(p) => newIn(m.id, p.key)} onChanged={() => void desktops.refresh()}><InScroller>{link}</InScroller></DesktopPanel>
                   : link;

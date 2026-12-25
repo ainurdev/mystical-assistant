@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { nodeLink, type NodeLinkModule } from "../modules/node-link/index.ts";
 import type { FilePicker } from "./controls";
 import { clearPicked, picker } from "./data/picker";
+import type { ProposedChecked } from "../../shared/git/index.ts";
 import type { KeyValue } from "../../shared/sessions/index.ts";
 
 export interface Parts {
@@ -18,6 +19,8 @@ export interface Parts {
   picker: FilePicker;
   /** Development only: controls under the phone's settings. */
   tools?: () => ReactNode;
+  /** Development only: the pretend desktops have the safe writes that no real one has yet (shared/files/proposed.ts, shared/git/proposed.ts). */
+  unreleased?: { git: ProposedChecked };
 }
 
 clearPicked();

@@ -14,10 +14,12 @@ export interface DesktopConnectionProps {
   name: string;
   /** "Pair again": opens the pairing sheet. */
   onPair: () => void;
+  /** What else goes with it, such as words not saved yet. */
+  loses?: string | null;
   shield?: Shield;
 }
 
-export function DesktopConnection({ pairing: { connections }, nodeId, name: listed, onPair, shield }: DesktopConnectionProps) {
+export function DesktopConnection({ pairing: { connections }, nodeId, name: listed, onPair, loses, shield }: DesktopConnectionProps) {
   const all = useSyncExternalStore(connections.subscribe, connections.get);
   const c = all[nodeId] ?? connections.at(nodeId);
   useEffect(() => { connections.opened(nodeId); return () => connections.closed(nodeId); }, [connections, nodeId]);
@@ -59,7 +61,7 @@ export function DesktopConnection({ pairing: { connections }, nodeId, name: list
 
       <Label>Forget this desktop</Label>
       {c.forget && c.forget !== "failed" ? (
-        <Outcome tone="warn" words={{ title: `Forget ${name} on this phone?`, body: `This erases its key, its address and the chats kept here. ${gone ? "" : `${name} keeps this phone on its list. `}To connect again you need a new code.` }}>
+        <Outcome tone="warn" words={{ title: `Forget ${name} on this phone?`, body: `This erases its key, its address and the chats kept here. ${loses ? `${loses} ` : ""}${gone ? "" : `${name} keeps this phone on its list. `}To connect again you need a new code.` }}>
           <Acts>
             <Button primary label={c.forget === "busy" ? "Forgetting…" : "Forget it"} disabled={c.forget === "busy"} onPress={() => void connections.forget(nodeId)} />
             <Button label="Keep it" disabled={c.forget === "busy"} onPress={() => connections.askForget(nodeId, false)} />

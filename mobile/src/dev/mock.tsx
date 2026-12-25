@@ -18,9 +18,11 @@ import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/
 import { demoCopyMove } from "../../../contract/chatCopyMove/mock.ts";
 import { demoChatManagement } from "../../../contract/chatManagement/mock.ts";
 import { addReports } from "../../../contract/chatReports/mock.ts";
-import { addDeviceRuns } from "../../../contract/deviceRuns/mock.ts";
+import { addDeviceRuns, RUNS } from "../../../contract/deviceRuns/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
+import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
+import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
@@ -54,7 +56,9 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
   if (name !== "tower") world.pairNow(IDS[name], grant);
 }
 // Each stands in front of the one before it, so projects come first.
-const places = demoProjects();
+const places = demoProjects(), git = demoGit();
+/** Works where Git has changed files. */
+const rounding = places[IDS.studio]!.cwd![RUNS.asked] = git[IDS.studio]!["/shop"]!.trees[0]!.path;
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
 const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world);
 addDocs(world);
@@ -62,6 +66,8 @@ addReports(world);
 demoChatManagement(world);
 demoCopyMove(world, projects);
 addDeviceRuns(world);
+for (const [id, d] of world.desktops) git[id] ??= Object.fromEntries(d.spec.projects.map((p) => [p, gitRepoOf(p)]));
+const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true }));
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
 let waitsIn: string | null = null;
 
@@ -152,6 +158,10 @@ function Tools() {
         <PickRow kind="switch" label="The reading list's agent starts two background commands" on={false} onPress={act(() => { waitsIn = demoBackground(background); })} />
         <PickRow kind="switch" label="In 15 seconds, one of them ends by itself" on={false} onPress={() => { setTimeout(() => waitsIn && background.get(IDS.studio)!.finish(waitsIn, "demo1"), 15_000); }} />
         <PickRow kind="switch" label="In 15 seconds, one of them is stopped at the desktop" on={false} onPress={() => { setTimeout(() => waitsIn && background.get(IDS.studio)!.there(waitsIn, "demo1", "stop"), 15_000); }} />
+        <PickRow kind="switch" label="Studio takes Git changes that are checked there" on={gits.get(IDS.studio)!.checked} onPress={act(() => { const g = gits.get(IDS.studio)!; g.checked = !g.checked; })} />
+        {lose("Lose the reply to the next Git change or save", /git\/checked$|files\/save$|git\/fetch$/)}
+        <PickRow kind="switch" label="In 15 seconds, change the basket's file where rounding is fixed" on={false} onPress={() => { setTimeout(() => files.get(IDS.studio)!.writeThere(rounding, "src/basket.ts", "// Newer, by somebody at the desktop\n"), 15_000); }} />
+        <PickRow kind="switch" label="In 15 seconds, remove the worktree where rounding is fixed" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.path !== rounding); }, 15_000); }} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>
@@ -166,4 +176,4 @@ function Tools() {
 }
 
 void profiles;
-export const mock: Parts = { node: { link, pairing: world.pairing }, storage, picker, tools: () => <Tools /> };
+export const mock: Parts = { node: { link, pairing: world.pairing }, storage, picker, tools: () => <Tools />, unreleased: { git: PROPOSED } };

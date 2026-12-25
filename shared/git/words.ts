@@ -46,6 +46,17 @@ export function standing(s: GitState): string {
 /** What to show before a yes. `lines` say what happens, `cares` what can go wrong or can't be taken back. */
 export interface Said { title: string; lines: string[]; cares: string[]; yes: string }
 
+/** Before the remote is asked: it leaves that desktop, and it isn't read-only there. */
+export const sayFetch = (p: Place, desktop: string): Said => ({
+  title: "Ask the remote what is new?",
+  lines: [
+    `${desktop} contacts this repository's remote over the network, with its own sign-in, and downloads what is new there. Nothing is pushed or merged, and no file changes.`,
+    `It moves what ${desktop} remembers of the remote's branches, such as origin/main. All worktrees of ${p.project} share that, so what there is "to bring in" can change in each of them, for whoever works there.`,
+  ],
+  cares: ["Git settings of that repository count too: they can make it remove remembered branches, or update others."],
+  yes: "Ask the remote",
+});
+
 export function sayReview(r: Review, desktop: string): Said {
   const { doing: d, state: s, place: p } = r, where = `${desktop}, in ${p.path}`, cares: string[] = [], up = s.upstream || `origin/${p.branch}`;
   const local = p.main ? ["This is the project's main checkout, not a worktree."] : [];

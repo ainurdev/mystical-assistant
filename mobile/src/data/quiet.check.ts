@@ -20,10 +20,22 @@ test("nothing that answers with keys or sign-in links is ever asked", async () =
   assert.equal(quietLink({ request: link.request }).bytes, undefined, "a link without files stays one");
 });
 
+test("no write to a checkout leaves, but a worktree, a drafted message and asking the remote; the proposed ones only where they are pretended", async () => {
+  const asked: string[] = [], link: NodeLink = { request: async (r) => { asked.push(r.path); return { status: 200, body: {} }; } };
+  const go = (q: NodeLink, sub: string) => q.request({ nodeId: "a", method: "POST", path: `/node/api/${sub}`, body: {} });
+  for (const q of [quietLink(link), quietLink(link, true)]) {
+    for (const sub of ["git/commit", "git/push", "git/stage", "git/discard", "git/pull", "git/undo", "git/checkout", "git/made-up", "files/write", "files/delete", "github/pr", "git/fetch/../push", "git%2Fpush", "git//push", "GIT/push", "x/../git/push", "git/fetch/", "git"]) await assert.rejects(go(q, sub), { code: "not_sent" }, sub);
+    for (const sub of ["git/fetch", "git/commit-message", "git/worktree", "git/worktree/remove", "git-level", "run"]) await go(q, sub);
+  }
+  for (const sub of ["git/checked", "files/save"]) { await assert.rejects(go(quietLink(link), sub), { code: "not_sent" }); await go(quietLink(link, true), sub); }
+  const made = readFileSync(new URL("../parts.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(made.slice(made.indexOf("export const production")), /unreleased/);
+});
+
 test("the app gives nobody the bare connection", () => {
   const app = readFileSync(new URL("../shell/App.tsx", import.meta.url), "utf8");
   assert.equal(app.match(/node\.link/g)!.filter(Boolean).length, 2, "once in a comment, once inside quietLink");
-  assert.match(app, /placed = withholdReceived\(quietLink\(node\.link\)\), pins = pinWorktrees\(placed, storage\)/);
+  assert.match(app, /placed = withholdReceived\(quietLink\(node\.link, !!unreleased\)\), pins = pinWorktrees\(placed, storage\)/);
   assert.deepEqual(app.match(/\bplaced\b(?!\.rows|\.forget)/g)!.length, 2, "made, and given to the pins: nobody else reads through it");
   const src = new URL("../", import.meta.url);
   for (const f of readdirSync(src, { recursive: true, encoding: "utf8" })) if (/\.tsx?$/.test(f) && !/\.check\.ts$|quiet\.ts$/.test(f)) assert.doesNotMatch(readFileSync(new URL(f, src), "utf8"), /acp\/agents|api\/accounts|api\/state\b|["'`]accounts["'`/?]/, f);

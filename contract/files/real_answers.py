@@ -38,6 +38,7 @@ for k in [k for k in os.environ if k not in ("LANG", "LC_ALL", "TZ")]:
 WHEN = "2026-12-25T09:00:00Z"
 os.environ.update(
     HOME=home, PATH=bin_, TMPDIR=home, BASE_PATH=base,
+    GIT_CEILING_DIRECTORIES=home,           # a temporary folder inside a repository is still "without git"
     BRIDGE_DB=os.path.join(home, "state", "bridge.db"), ACCOUNTS_DIR=os.path.join(home, "accounts"),
     CLAUDE_BIN=os.path.join(home, "no-claude"), CODEX_HOME=os.path.join(home, "codex"),
     TELEGRAM_BOT_TOKEN="12345:TESTTOKEN", ALLOWED_CHAT_IDS="555", DASH_TOKEN="test", MCP_SERVERS="",
