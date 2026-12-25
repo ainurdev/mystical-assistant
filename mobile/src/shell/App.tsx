@@ -523,7 +523,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
       onOpen: (c: ManagedChat) => { setArchived(false); setManaging(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); },
     };
     /** What boards need of the open chat's place, in the chat, its panel and a Butler's tasks. */
-    const boardsAt = (at: ChatContext) => ({ book: boards, at, desktop: nameAt(at.ref.machine), lets: lets(at.ref.machine), onOpenChat: (id: string) => nav.openChat({ machine: at.ref.machine, id }) });
+    const boardsAt = (at: ChatContext) => ({ book: boards, at, desktop: nameAt(at.ref.machine), lets: lets(at.ref.machine), onOpenChat: (id: string) => nav.openChat({ machine: at.ref.machine, id }), rowOf: controls.rowOf });
     const viewsAt = (at: ChatContext) => ({ ...boardsAt(at), book: views, still: () => lets(at.ref.machine) && desktops.data().machines.some((m) => m.id === at.ref.machine && m.state !== "removed") });
     const pair = () => nav.openSheet({ k: "pairing" }), connection = (id: string) => nav.openSheet({ k: "machine", id });
     const family = themeOf(look.theme).family, top = nav.state.sheets.at(-1)?.k;
@@ -668,7 +668,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                 : tab === "lessons"
                 ? <LessonsTab at={at} book={lessons} latch={learnLatch} level={desktops.level(at.ref.machine)} />
                 : tab === BROWSER_TAB.key
-                ? <BrowserTab looks={looks} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)} chats={data.chats} />
+                ? <BrowserTab looks={looks} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)} chats={data.chats} rowOf={controls.rowOf} />
                 : tab === MAP_TAB.key
                 ? <MapTab at={at} desktops={desktops} controls={controls} client={mapsOn(at.ref.machine)}
                     onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "map" }); nav.openDetail("files"); }} />

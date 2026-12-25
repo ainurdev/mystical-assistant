@@ -67,12 +67,16 @@ export function TaskDesigns({ designs, chatTitle }: { designs: unknown; chatTitl
   );
 }
 
-/** The boards of a chat's project. Needs full access and Experimental on. */
-export function ProjectBoards({ chatId, chat, project }: { chatId: string; chat: string; project: string }) {
+/** The boards of a chat's project. Needs full access and Experimental on. `makerName`: what to call another chat that made one, whose title came with the list. Null: it isn't known whether that may be shown. */
+export function ProjectBoards({ chatId, chat, project, makerName }: { chatId: string; chat: string; project: string; makerName: (chatId: string, title: string) => string | null }) {
   const { open, place: { book, machine } } = useHost(), { c } = useLook(), inset = useSafeAreaInsets(), v = useSyncExternalStore(book.subscribe, () => book.list(machine.id, chatId));
   const look = useCallback(() => void book.refresh(machine.id, chatId), [book, machine.id, chatId]);
   useEffect(() => { look(); const sub = AppState.addEventListener("change", (s) => { if (s === "active") look(); }); return () => sub.remove(); }, [look]);
-  const from = (b: ListedBoard) => (b.maker === chatId ? "made in this chat" : b.makerTitle !== null ? `made in “${b.makerTitle || "Untitled"}”` : b.maker ? "its chat is gone" : "");
+  const from = (b: ListedBoard) => {
+    if (!b.maker || b.maker === chatId) return b.maker ? "made in this chat" : "";
+    const name = b.makerTitle === null ? null : makerName(b.maker, b.makerTitle);
+    return b.makerTitle === null ? "its chat is gone" : name === null ? "made in another chat" : `made in “${name || "Untitled"}”`;
+  };
   const sub = (b: ListedBoard) => [`${b.pages.length} ${b.pages.length === 1 ? "page" : "pages"}`, b.open ? `${b.open} not marked as sent` : "", from(b)].filter(Boolean).join(", ");
   const head = (
     <View style={{ gap: 10, paddingVertical: 14 }}>

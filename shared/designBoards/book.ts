@@ -30,12 +30,13 @@ import { ASKS_NOTHING, resume, type CardRef, type Chat, type DesktopClient, type
 import { createBoardsClient, endsAccess, no, stop, type BoardProblem, type BoardResult, type BoardsClient } from "./client.ts";
 import { askGuard, type FeedbackGate, type SendGuard, type Slip } from "./gate.ts";
 import { feedbackText, refLine } from "./message.ts";
+import { jobChat } from "../rivendellJobs/index.ts";
 import { isChatId, isObject, MAX_COMMENTS, twinsOf, words, type Board, type BoardRead, type Comment, type ListedBoard } from "./wire.ts";
 
 /** Where feedback goes. turn: a new one starts. steer: into the running one. answer: to the question that waits there. */
 export type Way = { k: "turn" } | { k: "steer"; jobId: string; /** Approval cards that wait first. */ cards: number } | { k: "answer"; ref: CardRef };
 export interface Target {
-  nodeId: string; desktop: string; chatId: string; title: string; project: string;
+  nodeId: string; desktop: string; chatId: string; /** A job's chat goes by its job: its own title can be the prompt. */ title: string; project: string;
   archived: boolean;
   agent: string;
   /** What the message will run in as far as it can be known. Null: it can't. */
@@ -407,14 +408,14 @@ export function createBoards(o: BoardsOptions): Boards {
       const mode = way.k === "turn" ? next : modeOf(seen.value.turn) === next && next !== "plan" ? next : null, place = (k: "cwd" | "branch") => textOf((row as Record<string, unknown> | undefined)?.[k]) ?? textOf((p.session as unknown as Record<string, unknown>)[k]);
       if (way.k === "turn" && chat.missing) return stop("folder");
       if (mode === null) return stop("mode");
-      const target: Target = { nodeId, desktop: at.value, chatId, title: chat.title?.trim() || "New chat", project: chat.project, archived: !!p.session.archived, agent: chat.agent ?? "", mode, profile: chat.profile_id ?? null, account: typeof chat.account === "string" ? chat.account : null, folder: place("cwd"), branch: place("branch"), free: ASKS_NOTHING.has(mode) };
+      const target: Target = { nodeId, desktop: at.value, chatId, title: jobChat(chat)?.title ?? (chat.title?.trim() || "New chat"), project: chat.project, archived: !!p.session.archived, agent: chat.agent ?? "", mode, profile: chat.profile_id ?? null, account: typeof chat.account === "string" ? chat.account : null, folder: place("cwd"), branch: place("branch"), free: ASKS_NOTHING.has(mode) };
       const last = askGuard(o.guard, nodeId, chatId);
       if (last) return stop(last.why, last.message);
       return { ok: true, value: {
         known: p.turns.map((t) => t.id),
         review: { target, board, otherMaker: !!board.maker && board.maker !== chatId, way, comments: chosen, pages, note, text, ref, changed: [], held: null, again: open_().length > 0 },
         parts: {
-          "the chat": JSON.stringify([target.desktop, target.title, target.project, target.archived]),
+          "the chat": JSON.stringify([target.desktop, target.title, chat.title, target.project, target.archived]),
           "the folder or branch it works in": JSON.stringify([target.folder, target.branch]),
           "the agent, account, profile, model or permission mode": JSON.stringify([target.agent, target.account, target.profile, p.session.profile_id ?? null, set.value.model, target.mode]),
           "what the chat is doing": way.k === "answer" ? JSON.stringify([way.k, way.ref.jobId, way.ref.card.request_id, way.ref.card.questions]) : way.k === "steer" ? JSON.stringify([way.k, way.jobId, way.cards]) : way.k,
