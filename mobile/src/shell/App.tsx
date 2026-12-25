@@ -6,6 +6,7 @@ import { AppState, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { createBackgroundClient, type BackgroundClient } from "../../../shared/backgroundControls/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
+import { createDesignSystemsClient, type DesignSystemsClient } from "../../../shared/designSystems/index.ts";
 import { endsAccess } from "../../../shared/deviceRuns/index.ts";
 import { createEdits, createFilesClient, type FilesClient, type FileTarget } from "../../../shared/files/index.ts";
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
@@ -22,6 +23,7 @@ import { ButlerPanel, BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler
 import { createDesktops } from "../data/desktops";
 import { keepIn } from "../data/keep";
 import { quietLink, ruleless } from "../data/quiet";
+import { DesignSystem } from "../designSystems";
 import { createFileReferences } from "../fileReferences";
 import { EventRowView, type EventRowViewProps } from "../eventRows";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
@@ -108,6 +110,13 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     if (!w) works.set(id, w = { files: createFilesClient(link, id), git: createGitClient(link, id, { memory: gitMemory, ...(unreleased ? { proposed: unreleased.git } : {}) }) });
     return w;
   };
+  /** One for each desktop, so its one write at a time holds over a screen that is built anew. */
+  const systems = new Map<string, DesignSystemsClient>();
+  const systemsOn = (id: string): DesignSystemsClient => {
+    let c = systems.get(id);
+    if (!c) systems.set(id, c = createDesignSystemsClient(link, id));
+    return c;
+  };
   /** Words that are nowhere but in this phone's memory. */
   const wordsLost = (id: string): string | null => (desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) ? "Changes to files that you haven't saved there are lost." : null);
   const levels = new Map<string, Level | null>();
@@ -134,7 +143,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     reports.forget(id);
     refs.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); shutOut.delete(x); marks.forget(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); shutOut.delete(x); marks.forget(x); systems.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -279,6 +288,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={lets(at.ref.machine) ? desktops.level(at.ref.machine) : null} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }}
+                    design={(m, p, level, folder) => <DesignSystem client={systemsOn(m.id)} machine={m} project={p} level={level} chat={at.ref.id} folder={folder} />}
                     // By its level too: a page left open under a lower access isn't there again with the higher one.
                     appearance={(m, p, level) => <ProjectAppearance key={level} editor={marksEditor} machine={m} project={p} level={level} onChanged={() => void desktops.refresh()} />} />
                 : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} /></Group>}

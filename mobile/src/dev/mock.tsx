@@ -20,6 +20,7 @@ import { demoChatManagement } from "../../../contract/chatManagement/mock.ts";
 import { addReports } from "../../../contract/chatReports/mock.ts";
 import { addDeviceRuns, RUNS } from "../../../contract/deviceRuns/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
+import { addDesignSystems } from "../../../contract/designSystems/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
@@ -65,7 +66,7 @@ const places = demoProjects(), git = demoGit();
 const rounding = places[IDS.studio]!.cwd![RUNS.asked] = git[IDS.studio]!["/shop"]!.trees[0]!.path;
 places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checkout";
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
-const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world), looks = addAppearance(world);
+const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world), looks = addAppearance(world), systems = addDesignSystems(world);
 addDocs(world);
 addReports(world);
 demoChatManagement(world);
@@ -175,6 +176,8 @@ function Tools() {
         <PickRow kind="switch" label="In 15 seconds, the turn of 'One file it named' failed after all" on={false} onPress={() => { setTimeout(() => Object.assign(oneNamed, { status: "error", outcome: { code: "restarted" } }), 15_000); }} />
         {lose("Lose the reply to the next change of a project", /project\/settings$/)}
         <PickRow kind="switch" label="Rename Shop at Studio" on={false} onPress={act(() => { looks.get(IDS.studio)!.names["/shop"] = "Shop, renamed there"; })} />
+        {lose("Lose the reply to the next unlink", /design-system-unlink$/)}
+        <PickRow kind="switch" label="Link Market kit again at Studio" on={false} onPress={act(() => { const { links } = systems.get(IDS.studio)!.systems["/shop"]!, was = links.findIndex((l) => l.name === "Market kit"); if (was >= 0) links.splice(was, 1); links.push({ id: "00000000000000c1", name: "Market kit", source: "/home/you/work/market-kit", url: false, at: Date.now() / 1000 }); })} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>

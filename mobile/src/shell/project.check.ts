@@ -7,7 +7,9 @@ import { test } from "node:test";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS } from "../../../contract/mock/index.ts";
 import { addAppearance } from "../../../contract/projectAppearance/mock.ts";
 import { PICTURES } from "../../../contract/projectAppearance/samples.ts";
+import { addDesignSystems } from "../../../contract/designSystems/mock.ts";
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
+import { createDesignSystemsClient } from "../../../shared/designSystems/index.ts";
 import { createMystical, withholdReceived } from "../../../shared/node/index.ts";
 import { createAppearanceBook, createAppearanceEditor } from "../../../shared/projectAppearance/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
@@ -21,7 +23,7 @@ function setup() {
   const world = createMockWorld(demoDesktops(), { latencyMs: 0 });
   for (const name of ["studio", "laptop"] as const) { const { grant, code } = DEMO_PAIRING[name]; world.desktop(IDS[name]).openCode(grant, code, true); world.pairNow(IDS[name], grant); }
   world.desktop(L).setLevel("admin");
-  addProjects(world, demoProjects()); addAppearance(world);
+  addProjects(world, demoProjects()); addAppearance(world); addDesignSystems(world);
   const placed = withholdReceived(quietLink(world.link)), pins = pinWorktrees(placed, memory()), marks = createAppearanceBook(pins.link), editor = createAppearanceEditor(marks), link = ruleless(marks.link);
   const app = createMystical({ link, pairing: world.pairing });
   const read = async (id: string) => { await app.desktop(id).connect(); await link.request({ nodeId: id, method: "GET", path: "/node/api/projects" }); };
@@ -58,10 +60,27 @@ test("a project's mark goes with the access to it, and a save is one write after
   assert.ok(k.marks.mark(L, "/shop"), "the other desktop's stays");
 });
 
+test("a design system is read for the open chat's own folder, and only a folder's link is taken off, once", async () => {
+  const k = setup(), systems = createDesignSystemsClient(k.link, S), place = { chatId: IDS.longChat, project: "/shop", folder: "/home/you/work/.worktrees/shop/wt-checkout" };
+  k.world.desktop(S).experimental = true;
+  assert.equal((await systems.read({ ...place, folder: "/home/you/work/shop" })).ok, false, "a chat that works elsewhere by now");
+  const got = await systems.read(place);
+  assert.ok(got.ok, JSON.stringify(got));
+  const [folder, web] = [false, true].map((x) => got.value.found.links.find((l) => l.source.startsWith("http") === x)!);
+  assert.equal(systems.review(got.value, web!.id), null, "a web link is the desktop's");
+  const review = systems.review(got.value, folder!.id)!, unlinks = () => k.posts().filter((p) => p.endsWith("design-system-unlink")).length;
+  assert.equal(unlinks(), 0);
+  const ends = await Promise.all([systems.unlink(review, { confirmed: true }), systems.unlink(review, { confirmed: true })]);
+  assert.deepEqual([ends.filter((e) => e.ok).length, unlinks()], [1, 1]);
+  k.world.desktop(S).setLevel("work");
+  assert.equal((await systems.read(place)).ok, false);
+});
+
 test("the app forgets a project's look with its desktop, and shows nothing of it to one that was turned away", () => {
   const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
   assert.match(app, /levels\.delete\(x\); shutOut\.delete\(x\); marks\.forget\(x\)/);
   assert.match(app, /if \(!out\) shutOut\.delete\(id\); else if \(!shutOut\.has\(id\)\) \{ shutOut\.add\(id\); marks\.forget\(id\)/);
+  assert.match(app, /systems\.delete\(x\)/);
   assert.match(app, /<ProjectTab at=\{at\} client=\{[^}]*\} level=\{lets\(at\.ref\.machine\) \? desktops\.level\(at\.ref\.machine\) : null\}/);
   assert.match(app, /addEventListener\("memoryWarning", marks\.trim\)/);
 });
