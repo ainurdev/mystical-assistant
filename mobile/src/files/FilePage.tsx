@@ -5,8 +5,8 @@
 
    The words of an edit live in `edits` (shared/files/edits.ts), so this page can go at any moment.
    It draws the edit's phase, and asks before it saves, drops or replaces anything. */
-import { useMemo, useState, type ReactNode } from "react";
-import { FlatList, Image, TextInput, View } from "react-native";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { FlatList, Image, TextInput, View, type FlatListInstance } from "react-native";
 import { diffLines, placeName, readOnly, samePlace, sayReadOnly, type Edit, type Edits, type FilesClient, type OpenFile, type Place } from "../../../shared/files/index.ts";
 import { mix } from "../../../shared/themes";
 import { Button, Txt, useLook } from "../sidebar";
@@ -127,13 +127,29 @@ function Picture({ uri, path }: { uri: string; path: string }) {
   return <Image source={{ uri }} resizeMode="contain" resizeMethod="resize" onError={() => setBroken(true)} accessible accessibilityRole="image" accessibilityLabel={`Picture ${path}`} style={{ flex: 1, margin: 16 }} />;
 }
 
+/** To a line once the lines round it are measured: long ones wrap, so an offset worked out before can lie past the end, where nothing is drawn. */
+function useLine(index: number | null) {
+  const list = useRef<FlatListInstance>(null), tries = useRef(60), begun = useRef(false), wait = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(wait.current), []);
+  const go = () => { if (index && tries.current-- > 0) list.current?.scrollToIndex({ index, animated: false, viewPosition: 0 }); };
+  return {
+    ref: list,
+    onContentSizeChange: () => { if (!begun.current) { begun.current = true; wait.current = setTimeout(go, 0); } },
+    onScrollToIndexFailed: (info: { index: number; highestMeasuredFrameIndex: number }) => {
+      if (info.highestMeasuredFrameIndex > 0) list.current?.scrollToIndex({ index: Math.min(info.index, info.highestMeasuredFrameIndex), animated: false, viewPosition: 0 });
+      wait.current = setTimeout(go, 80);
+    },
+  };
+}
+
 function Lines({ text, target, line }: { text: string; target: string | null; line?: number }) {
   const { c, scale } = useLook();
   const lines = useMemo(() => { const all = plain(text).split(/\n|\r/); if (all.length > 1 && all.at(-1) === "") all.pop(); return all; }, [text]);
+  const at = useLine(line ? Math.max(0, Math.min(line, lines.length) - 4) : null);
   const wide = Math.ceil(String(lines.length).length * 8 * scale) + 6;
   if (!text) return <View style={{ paddingHorizontal: 16 }}><Note>This file is empty.</Note></View>;
   return (
-    <FlatList data={lines} keyExtractor={(_, i) => String(i)} initialNumToRender={60} initialScrollIndex={line ? Math.max(0, Math.min(line, lines.length) - 4) : undefined} onScrollToIndexFailed={() => undefined}
+    <FlatList data={lines} keyExtractor={(_, i) => String(i)} initialNumToRender={60} {...at}
       style={{ flex: 1, borderTopWidth: 1, borderTopColor: c.line }} contentContainerStyle={{ paddingVertical: 8, paddingRight: 12 }}
       ListHeaderComponent={target ? <View style={{ paddingHorizontal: 16 }}><Note>{`A link to ${target}`}</Note></View> : undefined}
       renderItem={({ item, index }) => (
