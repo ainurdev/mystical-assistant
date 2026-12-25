@@ -179,7 +179,11 @@ export class MockQueue {
         b.items.splice(at < 0 ? b.items.length : at, 0, from);
         b.rev++;
       }
-    } else if (op === "resume") this.pause(sid, false);
+    } else if (op === "resume" || op === "pause") this.pause(sid, op === "pause");
+    else if (op === "clear-done") {
+      b.items = b.items.filter((x) => x.status === "queued" || x.status === "running");
+      b.rev++;
+    }
     else if (op === "bump") {
       why = refusal(it, "bump");
       if (!why && it) { b.items = b.items.filter((x) => x !== it); this.toFront(b, it); b.rev++; }
@@ -207,8 +211,7 @@ export class MockQueue {
       this.advance(to);
       d.rev++;
       b.rev++;
-    } else if (["pause", "clear-done"].includes(op)) return no(501, `the mock doesn't model queue/${op}`);
-    else return no(404, "unknown queue op");
+    } else return no(404, "unknown queue op");
     return why === "automatic" ? no(409, AUTOMATIC, { why }) : { status: 200, body: this.snapshot(sid) };
   }
 }

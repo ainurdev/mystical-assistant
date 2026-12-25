@@ -22,6 +22,8 @@
     { "method": "POST", "path": "queue/reorder", "level": "admin" },
     { "method": "POST", "path": "queue/remove", "level": "admin" },
     { "method": "POST", "path": "queue/steer", "level": "admin" },
+    { "method": "POST", "path": "queue/pause", "level": "admin" },
+    { "method": "POST", "path": "queue/clear-done", "level": "admin" },
     { "method": "POST", "path": "queue/resume", "level": "admin" },
     { "method": "POST", "path": "queue/bump", "level": "admin" },
     { "method": "POST", "path": "queue/cancel", "level": "admin" },

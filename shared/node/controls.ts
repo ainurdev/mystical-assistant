@@ -167,6 +167,16 @@ export interface SessionControls {
   /** Now: into the running turn ("steered"), or as the next one when nothing runs ("started"). */
   steerQueued(chat: QueueChat, item: QueueItem): Promise<ControlResult<{ sent: "steered" | "started"; queue: QueueSnapshot }>>;
 
+  /** Nothing more starts by itself until somebody resumes it, a Butler's automatic rows included: it stops hearing of its tasks. The turn that runs goes on, and `send` and `steer` still work. `done`: paused now. */
+  pauseQueue(chat: QueueChat): Promise<ControlResult<QueueDone>>;
+  /**
+   * Takes the rows off the list that are over: done, failed and cancelled ones, for everybody. Their
+   * turns stay in the chat. The desktop would take a Butler's automatic rows along, and those are only
+   * to look at. So this reads the queue first, and with such a row in it, in any state, it writes
+   * nothing: "queue", why "automatic", with the queue as read. removeQueued still takes the person's
+   * own ended rows off one by one. `done`: none that is over is left.
+   */
+  clearFinished(chat: QueueChat): Promise<ControlResult<QueueDone>>;
   /** `done`: not paused now. The next waiting prompt starts at once when the chat is free. */
   resumeQueue(chat: QueueChat): Promise<ControlResult<QueueDone>>;
   /** First of those that wait. `done`: it is. */
@@ -198,9 +208,18 @@ export interface SessionControls {
   /**
    * The chat on another profile from its next turn, or on none with null. Needs admin. The model,
    * mode and effort set by hand go, so show the ones in the chat this returns. A chat that has
-   * run keeps its agent: "conflict". `confirmed` for a profile whose mode is in ASKS_NOTHING.
+   * run keeps its agent: "conflict". `confirmed` for a profile whose mode is in ASKS_NOTHING, for
+   * one that names no mode, and for null: see profileNeedsWord.
+   *
+   * `unconfirmedMode`: it is done, and the chat may now run commands without asking though nobody
+   * said yes to that, because the profile was changed since it was read. Ask now, or `choose` a mode.
    */
-  chooseProfile(chat: QueueChat, profile: Pick<Profile, "id" | "mode"> | null, opts?: { confirmed?: boolean }): Promise<ControlResult<Chat>>;
+  chooseProfile(chat: QueueChat, profile: Pick<Profile, "id" | "mode"> | null, opts?: { confirmed?: boolean }): Promise<ControlResult<Chat> & { unconfirmedMode?: true }>;
+  /**
+   * What the chat's next turn runs in, now. Changes nothing, and works at `run` in the phone's own
+   * chats, where `chats` doesn't. Ask after a `send` that said `refetchChat`. No profile's name in it.
+   */
+  settings(chatId: string): Promise<ControlResult<Settings>>;
   /** Saved on the chat for its next turns. A running Claude turn is also asked to take a model or mode, a moment later. */
   choose(chatId: string, pick: Pick1): Promise<ControlResult<Settings>>;
 
@@ -224,9 +243,17 @@ export function controlRights(level: string): { queue: boolean; search: boolean;
   return { queue: admin, search: admin, history: admin, files: true, settings: true, profile: admin };
 }
 
-/** Why a profile can't be picked without asking first, or null. */
-export const profileNeedsWord = (p: Pick<Profile, "mode">, confirmed?: boolean): string | null =>
-  ASKS_NOTHING.has(p.mode) && confirmed !== true ? "commands run without asking on this profile: confirm it first" : null;
+/**
+ * Why a chat can't go on this profile (null: off its profile) without asking first, or null.
+ * No mode named counts as one that may ask nothing: the desktop's fallback decides then, its
+ * owner can set that to Bypass, and it may have changed since anybody read it.
+ */
+export const profileNeedsWord = (p: Pick<Profile, "mode"> | null, confirmed?: boolean): string | null =>
+  confirmed === true || (p?.mode && !ASKS_NOTHING.has(p.mode)) ? null
+    : p?.mode ? "commands run without asking on this profile: confirm it first"
+      : "which mode this leaves the chat in is up to the desktop, and commands may run without asking: confirm it first";
+/** Whether a chat in this mode has to be taken for one that asks nothing. */
+export const maybeAsksNothing = (mode: string | null | undefined): boolean => !mode || ASKS_NOTHING.has(mode);
 
 const isId = (s: string): boolean => /^[A-Za-z0-9_-]{1,64}$/.test(s);
 const no = <P extends ControlProblem>(problem: P): { ok: false; problem: P } => ({ ok: false, problem });
@@ -235,6 +262,10 @@ const bad = (message: string) => no({ kind: "invalid", message });
 const word = (s: string): string => encodeURIComponent([...s].map((c) => (/^[\ud800-\udfff]$/.test(c) ? "\ufffd" : c)).join(""));
 const isQueue = (b: Record<string, unknown>): boolean => Array.isArray(b.items) && typeof b.seq === "number" && typeof b.paused === "boolean";
 const asQueue = ({ session_id, seq, paused, items }: QueueSnapshot): QueueSnapshot => ({ session_id, seq, paused, items });
+
+const isSettings = (b: Record<string, unknown>): boolean => b.ok === true && "model" in b && "permission_mode" in b && "effort" in b;
+const asSettings = (v: SettingsWire, applied: boolean): Settings =>
+  ({ model: v.model, permissionMode: v.permission_mode, effort: v.effort, overrides: v.overrides ?? [], applied });
 
 /** How controls reach the desktop: client.ts's one request, and native's bytes where it has them. */
 export interface ControlWire {
@@ -276,6 +307,10 @@ export function createControls(wire: ControlWire): SessionControls {
     const got = await op<QueueSnapshot>(name, chat, body);
     return got.ok ? { ok: true, value: { done: done(got.value), queue: asQueue(got.value) } } : got;
   };
+  const readQueue = async (chat: QueueChat): Promise<ControlResult<QueueSnapshot>> => {
+    const got = refuseChat(chat) ?? await ask<QueueSnapshot>("GET", `queue?session=${chat.id}`, isQueue);
+    return got.ok ? { ok: true, value: asQueue(got.value) } : got;
+  };
   const statusOf = (q: QueueSnapshot, it: QueueItem) => q.items.find((x) => x.id === it.id)?.status;
   const hit = (h: HitWire): SearchHit => ({
     nodeId: wire.nodeId, chatId: h.session_id, project: h.project ?? null, title: h.title ?? null, snippet: h.snippet, at: h.at ?? null, kind: h.kind ?? null,
@@ -284,10 +319,7 @@ export function createControls(wire: ControlWire): SessionControls {
   const letters = (s: string) => [...s].length;
 
   return {
-    async queue(chat) {
-      const got = refuseChat(chat) ?? await ask<QueueSnapshot>("GET", `queue?session=${chat.id}`, isQueue);
-      return got.ok ? { ok: true, value: asQueue(got.value) } : got;
-    },
+    queue: readQueue,
     async enqueue(chat, { text, files = [] }) {
       const off = refuseChat(chat);
       if (off) return off;
@@ -330,6 +362,16 @@ export function createControls(wire: ControlWire): SessionControls {
         return no({ kind: "uncertain", message: "the machine that runs this chat may have taken it" });
       }
       return got;
+    },
+    pauseQueue: (chat) => move("pause", chat, refuseChat(chat), {}, (q) => q.paused),
+    async clearFinished(chat) {
+      const got = await readQueue(chat);
+      if (!got.ok) return got;
+      // One that waits may be over by the time the write lands, so any counts, and so does a row that doesn't say what it is.
+      if (got.value.items.some((x) => x.automatic !== false)) {
+        return no({ kind: "queue", why: "automatic", message: "Mystical's own updates are in this list, and they stay. Remove yours one by one.", queue: got.value });
+      }
+      return move("clear-done", chat, null, {}, (q) => !q.items.some((x) => x.status === "done" || x.status === "failed"));
     },
     resumeQueue: (chat) => move("resume", chat, refuseChat(chat), {}, (q) => !q.paused),
     bumpQueued: (chat, item) => move("bump", chat, refuseChat(chat) ?? refuseItem(item, "bump"), { item_id: item.id },
@@ -381,7 +423,7 @@ export function createControls(wire: ControlWire): SessionControls {
     },
     profiles: () => ask("GET", "profiles", (b) => Array.isArray(b.profiles)),
     async chooseProfile(chat, profile, { confirmed } = {}) {
-      const why = profile && (isId(profile.id) ? profileNeedsWord(profile, confirmed) : "not a profile");
+      const why = profile && !isId(profile.id) ? "not a profile" : profileNeedsWord(profile, confirmed);
       const off = refuseChat(chat) ?? (why ? bad(why) : null)
         // It would want one of that other machine's profiles, and `profiles` lists only this one's.
         ?? (chat.node ? no({ kind: "unavailable" as const, why: "desktop" as const, message: "this chat runs on another machine: pick its profile there" }) : null);
@@ -389,7 +431,16 @@ export function createControls(wire: ControlWire): SessionControls {
       // A 404 here is the chat, the profile or the route; its own words tell the first two apart.
       const got = await ask<{ session: Chat }>("POST", "session/profile", (b) => b.ok === true && typeof b.session === "object" && b.session !== null,
         { session_id: chat.id, profile_id: profile?.id ?? "" }, "");
-      return got.ok ? { ok: true, value: got.value.session } : got;
+      if (!got.ok) return got;
+      const now = got.value.session;
+      return { ok: true, value: now, ...(confirmed !== true && maybeAsksNothing(now.permission_mode) ? { unconfirmedMode: true as const } : {}) };
+    },
+    async settings(chatId) {
+      if (!isId(chatId)) return bad("not a chat id");
+      // The route saves the fields it is sent, so with none it only answers.
+      const got = await ask<SettingsWire>("POST", "session/settings", isSettings, { session_id: chatId }, "");
+      if (got.ok) return { ok: true, value: asSettings(got.value, true) };
+      return got.problem.kind === "uncertain" ? no({ kind: "desktop", message: got.problem.message }) : got; // nothing was written: ask again freely
     },
     async choose(chatId, pick) {
       if (!isId(chatId)) return bad("not a chat id");
@@ -397,12 +448,12 @@ export function createControls(wire: ControlWire): SessionControls {
         : "effort" in pick ? ["effort", pick.effort ?? ""] as const : ["permission_mode", pick.permissionMode] as const;
       if (field !== "effort" && !value.trim()) return bad("nothing picked");
       if ("permissionMode" in pick && ASKS_NOTHING.has(pick.permissionMode) && pick.confirmed !== true) return bad("commands run without asking in this mode, and waiting cards may be allowed: confirm it first");
-      const got = await ask<SettingsWire>("POST", "session/settings", (b) => b.ok === true && "model" in b && "permission_mode" in b && "effort" in b,
+      const got = await ask<SettingsWire>("POST", "session/settings", isSettings,
         { session_id: chatId, [field]: value, pick: field }, "");
       if (!got.ok) return got;
       const v = got.value;
       // An effort it doesn't know is cleared there with a 200 (normalize_model_effort).
-      return { ok: true, value: { model: v.model, permissionMode: v.permission_mode, effort: v.effort, overrides: v.overrides ?? [], applied: value === "" || v[field] === value } };
+      return { ok: true, value: asSettings(v, value === "" || v[field] === value) };
     },
 
     async file(path) {

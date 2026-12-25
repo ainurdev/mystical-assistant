@@ -149,11 +149,11 @@ test("the client's later calls: the rest of the queue, profiles, files with a ca
   const careful = profiles[0]!, codex = profiles[2]!, bound = chatIn("a profile picked"), nobody = { id: "p_none", mode: "" };
   assert.equal(val(await against("a profile picked", (d) => d.controls.chooseProfile(bound, careful))).permission_mode, "default");
   assert.equal(kind(await against("a profile picked below admin", (d) => d.controls.chooseProfile(bound, careful))), "access");
-  assert.equal(val(await against("no profile any more", (d) => d.controls.chooseProfile(bound, null))).permission_mode, "acceptEdits", "what it ran in stays");
-  assert.equal(kind(await against("a profile nobody has", (d) => d.controls.chooseProfile(bound, nobody))), "not_found");
+  assert.equal(val(await against("no profile any more", (d) => d.controls.chooseProfile(bound, null, { confirmed: true }))).permission_mode, "acceptEdits", "what it ran in stays");
+  assert.equal(kind(await against("a profile nobody has", (d) => d.controls.chooseProfile(bound, nobody, { confirmed: true }))), "not_found");
   assert.equal(kind(await against("another agent's profile after a turn", (d) => d.controls.chooseProfile(bound, codex))), "conflict");
   assert.deepEqual(val(await against("another mode than the profile's", (d) => d.controls.choose(bound.id, { permissionMode: "acceptEdits" }))).overrides, ["permission_mode"]);
-  const ask = (prompt: string, profile: { id: string; mode: string }) => (d: DesktopClient) => d.send({ chatId: bound.id, project, prompt, profile, key: "draft-0001" });
+  const ask = (prompt: string, profile: { id: string; mode: string }) => (d: DesktopClient) => d.send({ chatId: bound.id, project, prompt, profile, key: "draft-0001", ...(profile.mode ? {} : { confirmed: true }) });
   assert.equal(val(await against("a prompt with a profile", ask("Check the basket", careful))).state, "started");
   assert.equal(kind(await against("a prompt with a profile nobody has", ask("And this", nobody))), "not_found");
   assert.equal(kind(await against("a busy chat's prompt with a profile", ask("And this", profiles[1]!))), "conflict");
@@ -165,6 +165,49 @@ test("the client's later calls: the rest of the queue, profiles, files with a ca
   assert.equal(val(await against("a question answered with a file", (d) => d.answerQuestion(at("a question answered with a file", "question"), [{ header: "Page", labels: ["This one"] }], [PNG]))).noted, true);
   const allowed = body("allowed with a file");
   assert.deepEqual([allowed.noted, allowed.events.at(-1).images], [true, undefined], "the bridge says noted and names no file: so the client sends none with an allow");
+});
+
+test("a mode nobody named: asked about first, sent along, and read again when the prompt didn't go", async () => {
+  const project = "/shop", bare = (said("off Codex").sent as Body).session_id as string, chat = { id: bare, project, origin: "dashboard" };
+  const plain = { id: (said("a profile without a mode picked").sent as Body).profile_id as string, mode: "" };
+  const never = createDesktopClient({ request: async () => assert.fail("asked nobody") }, "a".repeat(32));
+  const base = { chatId: bare, project, prompt: "Hello", key: "draft-0001" };
+  for (const r of [await never.controls.chooseProfile(chat, plain), await never.controls.chooseProfile(chat, null), await never.send({ ...base, profile: plain }),
+    await never.controls.chooseProfile(chat, { id: plain.id } as typeof plain), await never.send({ ...base, profile: plain, permissionMode: "bypassPermissions" }),
+    await never.send({ ...base, permissionMode: "plan" }), await never.send({ ...base, profile: { id: plain.id, mode: "bypassPermissions" } })]) {
+    assert.equal(kind(r), "invalid");
+    assert.equal("refetchChat" in r, false);
+  }
+  // The desktop's fallback was Bypass in these.
+  for (const [name, p] of [["a profile without a mode picked", plain], ["off that profile", null], ["off Codex", null]] as const) {
+    const got = await against(name, (d) => d.controls.chooseProfile(chat, p, { confirmed: true }));
+    assert.deepEqual([val(got).permission_mode, "unconfirmedMode" in got], ["bypassPermissions", false], name);
+  }
+  const changed = await against("a Bypass profile picked", (d) => d.controls.chooseProfile(chat, { id: (said("a Bypass profile picked").sent as Body).profile_id, mode: "default" }));
+  assert.equal(changed.ok && changed.unconfirmedMode, true, "it was read as asking first, and changed since");
+
+  const send = (name: string, mode: string | null, profile = plain) => against(name, (d) => d.send({ ...base, prompt: (said(name).sent as Body).prompt, profile, ...(mode ? { permissionMode: mode } : {}) }));
+  const now = async (name: string) => val(await against(name, (d) => d.controls.settings(bare))).permissionMode;
+  const went = await send("a prompt with that profile and a mode", "default");
+  assert.deepEqual([val(went).state, went.refetchChat, await now("the settings after it started")], ["started", true, "default"]);
+  const busy = await send("the same, but busy", "default");
+  assert.deepEqual([kind(busy), busy.refetchChat, await now("the settings after it was refused")], ["conflict", true, "bypassPermissions"], "the mode went with the prompt, the profile stayed");
+  const held = await send("the same, but held", "default");
+  assert.deepEqual([val(held).state, held.refetchChat, await now("the settings after it was held")], ["held", true, "bypassPermissions"]);
+  const since = await send("a prompt with a profile that changed since", null, { id: (said("a prompt with a profile that changed since").sent as Body).profile_id, mode: "default" });
+  assert.deepEqual([val(since).state, await now("the settings after a profile that changed since")], ["started", "default"], "it runs in what the person read");
+
+  assert.equal(val(await against("a prompt that keeps the picks", (d) => d.send({ ...base, prompt: "Go on" }))).state, "started");
+  assert.deepEqual([await now("the settings after a prompt that keeps the picks"), body("the settings after a prompt that says nothing of picks").permission_mode], ["default", "bypassPermissions"], "why every send says pick_once");
+
+  const line = { ...chat, id: (said("paused").sent as Body).session_id as string };
+  assert.equal(val(await against("paused", (d) => d.controls.pauseQueue(line))).done, true);
+  assert.equal(kind(await against("paused below admin", (d) => d.controls.pauseQueue(line))), "access");
+  // clearFinished reads first, so two answers in a row.
+  const script = ["paused, and its turn has ended", "the ended ones cleared"].map(said);
+  const both = createDesktopClient({ async request(r) { const a = script.shift()!; assert.deepEqual([r.method, r.path, r.body], [a.method, a.path, a.sent]); return { status: a.status, body: a.body }; } }, "a".repeat(32));
+  assert.equal(val(await both.controls.clearFinished(line)).done, true);
+  assert.deepEqual(body("an automatic update cleared along").items, [], "the bridge takes a Butler's row too, so the client doesn't ask it to");
 });
 
 test("what the bridge itself says of Bypass, reading and Persian", async () => {
@@ -381,9 +424,63 @@ test("the mock answers with the bridge's statuses, words and fields, and no fiel
   assert.deepEqual(states(await like("run again", "POST", ...l("retry", { item_id: a }))), [["long", "queued", 0], ["Two", "running", 0]], "without its file");
   await like("run again, but it waits", "POST", ...l("retry", { item_id: a }));
 
+  desk.setLevel("work");
+  await like("paused below admin", "POST", ...l("pause"));
+  await like("cleared below admin", "POST", ...l("clear-done"));
+  desk.setLevel("admin");
+  assert.equal((await like("paused", "POST", ...l("pause"))).paused, true);
+  clock.step(60_000);
+  assert.deepEqual(states(await like("paused, and its turn has ended", "GET", `queue?session=${line}`)), [["long", "queued", 0], ["Two", "done", 0]]);
+  assert.deepEqual(states(await like("the ended ones cleared", "POST", ...l("clear-done"))), [["long", "queued", 0]]);
+
+  desk.queueThere(other, "A task finished", true);
+  clock.step(60_000);
+  assert.deepEqual((await like("an automatic update cleared along", "POST", "queue/clear-done", { session_id: other })).items, []);
+
+  // a mode nobody named, and one picked by hand
+  desk.fallbackMode = "bypassPermissions";
+  const bare = (await like("a new chat", "POST", "sessions", { project: "/shop" })).session.id as string;
+  const its = (more: object) => ({ session_id: bare, ...more });
+  /** Both sides say the same mode, not just the same fields. */
+  const same = async (name: string, sub: string, sent: object) => {
+    const m = await like(name, "POST", sub, sent), real = body(name);
+    assert.equal((m.session ?? m).permission_mode, (real.session ?? real).permission_mode, name);
+    return m;
+  };
+  await same("a profile without a mode picked", "session/profile", its({ profile_id: "p_plain" }));
+  await same("off that profile", "session/profile", its({ profile_id: "" }));
+  await same("Codex picked", "session/profile", its({ profile_id: "p_codex" }));
+  await same("off Codex", "session/profile", its({ profile_id: "" }));
+  const go = (prompt: string, more: object) => its({ project: "/shop", prompt, ...more });
+  const pinned = { profile_id: "p_plain", permission_mode: "default" };
+  await like("a prompt with that profile and a mode", "POST", "run", go("Check the basket", pinned));
+  await same("the settings after it started", "session/settings", its({}));
+  const undo = async () => {
+    await like("off that profile", "POST", "session/profile", its({ profile_id: "" }));
+    await like("a mode picked", "POST", "session/settings", its({ permission_mode: "plan", pick: "permission_mode" }));
+  };
+  await undo();
+  await like("the same, but busy", "POST", "run", go("And this", pinned));
+  await same("the settings after it was refused", "session/settings", its({}));
+  clock.step(60_000);
+  await like("the same, but held", "POST", "run", go("held subject", pinned));
+  await same("the settings after it was held", "session/settings", its({}));
+  await same("a Bypass profile picked", "session/profile", its({ profile_id: "p_free" }));
+  await like("a mode picked", "POST", "session/settings", its({ permission_mode: "default", pick: "permission_mode" }));
+  await like("a prompt that keeps the picks", "POST", "run", go("Go on", { pick_once: true }));
+  await same("the settings after a prompt that keeps the picks", "session/settings", its({}));
+  clock.step(60_000);
+  await like("a prompt that says nothing of picks", "POST", "run", go("Go on", {}));
+  await same("the settings after a prompt that says nothing of picks", "session/settings", its({}));
+  clock.step(60_000);
+  await like("off that profile", "POST", "session/profile", its({ profile_id: "" }));
+  desk.spec.profiles = desk.spec.profiles!.map((p) => (p.id === "p_careful" ? { ...p, mode: "bypassPermissions" } : p));
+  await like("a prompt with a profile that changed since", "POST", "run", go("Go on", { profile_id: "p_careful", permission_mode: "default" }));
+  await same("the settings after a profile that changed since", "session/settings", its({}));
+
   // What isn't played above is played elsewhere, or can't be in the mock: say which, so a new recording can't be forgotten.
   const left = answers.map((a) => a.name).filter((n) => !compared.has(n)).sort();
-  assert.deepEqual(left, ["a file too large", "a mode picked", "a picture read back", "a question answered", "a route nobody has", "a turn with a question",
+  assert.deepEqual(left, ["a file too large", "a picture read back", "a question answered", "a route nobody has", "a turn with a question",
     "an answer's letters past ASCII", "an effort picked", "asked to stop", "removed", "said in an answer",
     // Bypass and Persian have tests of their own below.
     "Bypass picked", "the cards before the agent answered", "the cards after the agent refused it", "the cards after the agent took it",
@@ -574,6 +671,57 @@ test("profiles and the rest of the queue: asked first, and refused here before a
 
   const laptop = app.desktop(IDS.laptop);
   assert.equal(val(await laptop.createChat({ project: "/shop" })).permission_mode, "default", "its project's profile, not Bypass");
+});
+
+test("a mode picked by hand outlives the prompts, and a refused send says to look again", async () => {
+  const { d, clock, posts, world } = setup();
+  const c = d.controls, chat = await chatOf(d, IDS.shortChat);
+  const free = val(await c.profiles()).profiles.find((p) => p.mode === "bypassPermissions")!;
+  val(await c.chooseProfile(chat, free, { confirmed: true }));
+  val(await c.choose(chat.id, { permissionMode: "default" }));
+  val(await c.choose(chat.id, { effort: "high" }));
+  const send = (more: object = {}) => d.send({ chatId: chat.id, project: "/notes", prompt: "Hello", key: "draft-0001", ...more });
+  for (let i = 0; i < 2; i++) { assert.equal("refetchChat" in await send(), false); clock.step(60_000); }
+  const kept = val(await c.settings(chat.id));
+  assert.deepEqual([kept.permissionMode, kept.effort], ["default", "high"]);
+
+  const plain = { profile: { id: "p_plain", mode: "" }, permissionMode: "default" };
+  for (const [what, k, again] of [["request", "uncertain", true], ["reply", "uncertain", true]] as const) {
+    const before = posts();
+    world.lose(what);
+    const got = await send(plain);
+    assert.deepEqual([kind(got), got.refetchChat, posts()], [k, again, before + 1]);
+    clock.step(60_000);
+  }
+  world.down.add("lan");
+  const off = await send(plain);
+  assert.deepEqual([kind(off), off.refetchChat], ["unreachable", undefined], "it never left");
+});
+
+test("a Butler's automatic row: to look at, and no control changes or clears it", async () => {
+  const { d, desk, clock, posts } = setup();
+  const c = d.controls, chat = await chatOf(d, IDS.shortChat);
+  const own = val(await c.enqueue(chat, { text: "long" })).queue.items[0]!;
+  const id = desk.queueThere(chat.id, "A task finished", true);
+  const waits = val(await c.enqueue(chat, { text: "Mine" })).queue.items.find((i) => i.text === "Mine")!;
+  const row = async () => val(await c.queue(chat)).items.find((i) => i.id === id)!;
+  const tryAll = async () => {
+    const it = await row(), before = posts();
+    assert.deepEqual(it.can, []);
+    for (const r of [await c.editQueued(chat, it, "x"), await c.steerQueued(chat, it), await c.moveQueued(chat, it, { ...chat, id: IDS.longChat }), await c.removeQueued(chat, it),
+      await c.bumpQueued(chat, it), await c.reorderQueued(chat, it, waits), await c.cancelQueued(chat, it), await c.retryQueued(chat, it, { withoutFiles: true }), await c.clearFinished(chat)]) {
+      assert.equal(why(r), "automatic");
+    }
+    assert.equal(posts(), before, "nothing left the phone");
+  };
+  await tryAll();
+  assert.equal(val(await c.editQueued(chat, waits, "Mine, reworded")).items.find((i) => i.id === waits.id)?.text, "Mine, reworded");
+  clock.step(200_000);
+  assert.equal((await row()).status, "done");
+  await tryAll();
+  const mine = val(await c.queue(chat)).items.find((i) => i.id === own.id)!;
+  assert.equal(val(await c.removeQueued(chat, mine)).done, true, "your own go one by one");
+  assert.equal((await row()).status, "done");
 });
 
 test("nothing the app ships reaches the mock", () => {

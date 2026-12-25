@@ -42,11 +42,11 @@ Every desktop call resolves to `{ok: true, value}` or `{ok: false, problem}`. Ru
 
 | Want | Call | Needs there |
 |---|---|---|
-| The queue | `queue`, `enqueue`, `editQueued`, `reorderQueued`, `bumpQueued`, `moveQueued`, `removeQueued`, `steerQueued`, `cancelQueued`, `retryQueued`, `resumeQueue` | `admin`, for the phone's own chats too |
+| The queue | `queue`, `enqueue`, `editQueued`, `reorderQueued`, `bumpQueued`, `moveQueued`, `removeQueued`, `steerQueued`, `cancelQueued`, `retryQueued`, `pauseQueue`, `resumeQueue`, `clearFinished` | `admin`, for the phone's own chats too |
 | Search all chats | `searchChats` (three letters or more) | `admin` |
 | Search one chat | `searchChat` | `admin`, and Experimental switched on |
 | Every project's chats | `history` | `admin` |
-| Models, modes, efforts | `choices`, `profiles`, `choose` | `run` in its own chats |
+| Models, modes, efforts | `choices`, `profiles`, `settings`, `choose` | `run` in its own chats |
 | Put a chat on a profile | `chooseProfile` | `admin` |
 | The same, with a prompt | `profile` on `send` | `run` in its own chats |
 | Read any chat there | `chats`, `chat` (archived ones by id) | `work` |
@@ -57,8 +57,15 @@ Every desktop call resolves to `{ok: true, value}` or `{ok: false, problem}`. Ru
 - **Read `done` and `applied`.** The desktop answers 200 when a remove or a reorder did nothing, and when it cleared an effort it doesn't know.
 - **`uncertain` from the queue:** `checkQueued`, with the ids that were there before. The desktop knows no key for a queued prompt, so a second call is a second prompt.
 - **A new chat's mode is the desktop's to decide.** On its project's profile, or the desktop's default one, it takes that profile's mode; a profile without one falls back to `Choices.defaultMode`. With no profile at all it takes the owner's "New session mode", which is `bypassPermissions` unless they changed it. No route tells which beforehand. Read `permission_mode` of what `createChat` returned, and show it before the first prompt. In a `ChatPage` it is null wherever a profile or the fallback decides.
-- **`confirmed: true`** is asked for a mode, or a profile whose mode, is in `ASKS_NOTHING`. Bypass picked during a Claude turn can also allow waiting permission cards: after the agent took the switch, and not the ones Bypass itself still asks about (an ask rule, a safety check, a plan). Questions stay open. Say "may be allowed", then read the turn again.
-- **A `send` with `profile` moves the chat first.** Held, busy or refused, the prompt didn't go and the profile has changed all the same. Model, mode and effort set by hand are cleared by it.
+- **`confirmed: true`** is asked for a mode, or a profile whose mode, is in `ASKS_NOTHING`, for a profile that names no mode, and for taking a chat off its profile. In the last two the desktop's fallback may decide, and its owner can set that to Bypass. Never fill in a mode that wasn't said. `profileNeedsWord(profile or null)` gives the sentence to ask with.
+- **Bypass picked during a Claude turn** can also allow waiting permission cards: after the agent took the switch, and not the ones Bypass itself still asks about (an ask rule, a safety check, a plan). Questions stay open. Say "may be allowed", then read the turn again.
+- **A `send` with `profile` runs in the mode the person read.** The client sends that mode along, so a profile changed since can't loosen it. For one without a mode, give `permissionMode`, or `confirmed` for whatever it turns out to be.
+- **`refetchChat` on a send's answer:** the profile is, or may be, on the chat, whatever became of the prompt. Refused or held, the mode didn't come along: the chat then stands in the profile's own, maybe Bypass. Forget the mode shown and any yes to it, call `controls.settings(chatId)` (works at `run`), show that, and ask again. Nothing is put back or sent again by itself. A yes is for one call: don't keep it for the next.
+- **`unconfirmedMode` on `chooseProfile`:** done, but the profile turned out to ask nothing and nobody said yes to that. Ask now, or `choose` another mode.
+- **A chat's waiting prompts run in the mode it has when they start.** So a profile or mode picked now also holds for its queue, and a prompt moved to another chat runs in that chat's.
+- **`pauseQueue` holds what waits.** The running turn goes on, and `send` still starts one. It also holds a Butler's updates, so say so there. **`clearFinished`** takes done, failed and cancelled rows off the list for everybody, the ones to run again too. The turns stay in the chat.
+- **A Butler's automatic rows are to look at.** They have `automatic: true` and an empty `can`, and every call on such a row is refused with `automatic`. The desktop's own clear would take ended ones along, so `clearFinished` refuses while one is in the list. Offer `removeQueued` for the person's own ended rows then.
+- **What lets a waiting prompt go:** `enqueue` in a free chat, `resumeQueue`, `steerQueued` and `retryQueued` at once. `moveQueued` hands it to another chat, whose checkout and mode it runs in, at once when that one is free. `cancelQueued`, `stop` and any turn that ends let the next one start by itself, with no call from the phone. `bumpQueued` and `reorderQueued` only change which is next. A check made when the prompt was queued says nothing about the moment it runs.
 - **`cancelQueued` stops a turn** and the next prompt then starts. `retryQueued` runs one again without its files, which are gone; it wants `withoutFiles` for that. `moveQueued` starts at once in a free chat. After an `uncertain`, read the queue, and for a move both.
 - **Files with a card's answer** reach Claude with a deny or a question. With an allow the desktop drops them and still says `noted`, so the client refuses that. `noted: false` with files: other agents may not have got them.
 - **A search hit's `message`** names desktop, project, chat, turn and event. `messageKey` makes it a string and `pageAt` gives what to ask `chat()` for. `seq: null` is the turn's prompt.
@@ -89,7 +96,7 @@ Every desktop call resolves to `{ok: true, value}` or `{ok: false, problem}`. Ru
 
 A prompt's first word picks what the agent does: `approve`, `question`, `long`, `fail`, `unknown`; `held` in a chat with turns asks for confirmation; anything else gets a short answer. `rule` shows a card that Bypass leaves waiting. Cards come whatever mode the chat started in.
 
-Faults: `world.lose("reply")`, `lose("request")`, `lose("reply", "pair")`, `world.down.add("lan")`, `world.impostors.add(id)`. At a desktop: `restart`, `newList`, `setLevel`, `setNetwork`, `removeDevice`, `clockOff`, `answerThere`, `sendThere`, `pauseQueue`, `queueThere`, and the switches `experimental`, `newChatMode`, `refusesBypass`, `deaf` (a turn that takes no steering), `queue.diskFull` and `lacks` (routes an older desktop hasn't got, such as `"queue"`). `createDemoWorld({noBytes: true})` is an app that can't fetch pictures. Studio has Experimental on and an archived chat; Laptop has it off, and starts new chats in `/shop` on a profile that asks first. `world.traffic` and `world.dials` show what left the phone. With `manualClock()` nothing takes real time. State lives in memory, so reloading the app starts over.
+Faults: `world.lose("reply")`, `lose("request")`, `lose("reply", "pair")`, `world.down.add("lan")`, `world.impostors.add(id)`. At a desktop: `restart`, `newList`, `setLevel`, `setNetwork`, `removeDevice`, `clockOff`, `answerThere`, `sendThere`, `pauseQueue`, `queueThere`, and the switches `experimental`, `newChatMode`, `fallbackMode`, `refusesBypass`, `deaf` (a turn that takes no steering), `queue.diskFull` and `lacks` (routes an older desktop hasn't got, such as `"queue"`). `createDemoWorld({noBytes: true})` is an app that can't fetch pictures. Studio has Experimental on and an archived chat; Laptop has it off, and starts new chats in `/shop` on a profile that asks first. `world.traffic` and `world.dials` show what left the phone. With `manualClock()` nothing takes real time. State lives in memory, so reloading the app starts over.
 
 ## Proposed, on no desktop yet
 
@@ -110,10 +117,10 @@ None of them runs in the pre-push hook or `npm run check` yet.
 
 ## Not covered
 
-- **Real answers** are recorded for the 114 requests in `answers.json`. `projects`, `/node/info` and pairing aren't among them, and no answer crossed a real socket or came from a real agent.
+- **Real answers** are recorded for the 137 requests in `answers.json`. `projects`, `/node/info` and pairing aren't among them, and no answer crossed a real socket or came from a real agent.
 - **TLS, pinning, signing, tunnels, suspension.** The mock has none of them. Compression (C8) is only a name in its list.
 - **Event folding** into rows and cards. `wire.ts` types 16 of the 39 events; the rest arrive as `UnknownEvent`.
-- **No call for** pausing a queue or clearing its ended rows, making or changing profiles, and moving a chat that ran to another agent. The desktop has routes for them, at `admin`; the last one only with Experimental on.
+- **No call for** making or changing profiles, and moving a chat that ran to another agent. The desktop has routes for them, at `admin`; the last one only with Experimental on.
 - **A profile for a chat that runs on another machine** is `unavailable`: it needs that machine's profiles, and no call lists them.
 - **Routes:** workspaces, background-command buttons, secret cards, project files, Git and worktrees, terminals, Butler. The mock answers 501 to them.
 - **In the mock:** two cards at once, a turn carried on after a restart, a chat whose turns run on another machine, and waiting between tries over Cloudflare (it does stop after four refusals).

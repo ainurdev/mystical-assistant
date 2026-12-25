@@ -158,10 +158,10 @@ csv = "data:text/csv;name=budget.csv;base64," + base64.b64encode(b"a,b\n1,2\n").
 chat = ask("a new chat", "POST", "sessions", {"project": "/shop", "title": "Basket rules"}, "run")["session"]
 cid = chat["id"]
 theirs = store.create_session(CHAT, "/shop", origin="dashboard", cwd=os.path.join(base, "shop"))["id"]
-ask("a chat of the owner's, below admin", "POST", "run", {"session_id": theirs, "project": "/shop", "prompt": "hello"}, "work")
+ask("a chat of the owner's, below admin", "POST", "run", {"session_id": theirs, "project": "/shop", "prompt": "hello", "pick_once": True}, "work")
 ask("nothing to send", "POST", "run", {"session_id": cid, "project": "/shop", "prompt": " "}, "run")
-job = ask("a prompt with files", "POST", "run", {"session_id": cid, "project": "/shop", "prompt": "Check the basket", "images": [png, csv]}, "run")["job_id"]
-ask("a prompt to a busy chat", "POST", "run", {"session_id": cid, "project": "/shop", "prompt": "And another"}, "run")
+job = ask("a prompt with files", "POST", "run", {"session_id": cid, "project": "/shop", "prompt": "Check the basket", "pick_once": True, "images": [png, csv]}, "run")["job_id"]
+ask("a prompt to a busy chat", "POST", "run", {"session_id": cid, "project": "/shop", "prompt": "And another", "pick_once": True}, "run")
 runner.get_job(job).add({"type": "text", "text": "Looking at the basket for Größe now."})
 card(job, "req-1")
 ask("a turn with a permission card", "GET", f"run/{job}?cursor=0", None, "run")
@@ -239,7 +239,7 @@ follow = runner.live_job(cid).id
 ask("asked to stop", "POST", f"run/{follow}/interrupt", {}, "run")
 if (t := getattr(runner.get_job(follow), "_interrupt_timer", None)):
     t.cancel()
-ask("held: it may belong elsewhere", "POST", "run", {"session_id": theirs, "project": "/shop", "prompt": "held subject"})
+ask("held: it may belong elsewhere", "POST", "run", {"session_id": theirs, "project": "/shop", "prompt": "held subject", "pick_once": True})
 ask("the chats", "GET", "sessions", None, "work")
 ask("the chats at run", "GET", "sessions", None, "run")
 page = ask("a chat from its end", "GET", f"sessions/{cid}?tail=5", None, "work")
@@ -309,7 +309,7 @@ ask("the profile's own mode picked", "POST", "session/settings", {"session_id": 
 ask("another mode than the profile's", "POST", "session/settings", {"session_id": bound, "permission_mode": "acceptEdits", "pick": "permission_mode"}, "run")
 ask("no profile any more", "POST", "session/profile", {"session_id": bound, "profile_id": ""})
 ask("a profile nobody has", "POST", "session/profile", {"session_id": bound, "profile_id": "p_none"})
-turn = ask("a prompt with a profile", "POST", "run", {"session_id": bound, "project": "/shop", "prompt": "Check the basket", "profile_id": ask_first}, "run")["job_id"]
+turn = ask("a prompt with a profile", "POST", "run", {"session_id": bound, "project": "/shop", "prompt": "Check the basket", "profile_id": ask_first, "permission_mode": "default"}, "run")["job_id"]
 ask("a prompt with a profile nobody has", "POST", "run", {"session_id": bound, "project": "/shop", "prompt": "And this", "profile_id": "p_none"}, "run")
 ask("a busy chat's prompt with a profile", "POST", "run", {"session_id": bound, "project": "/shop", "prompt": "And this", "profile_id": no_mode}, "run")
 ask("the stored row of a chat with a profile", "GET", f"sessions/{bound}?tail=1", None, "work")
@@ -357,6 +357,55 @@ finish(ran.id, "")
 ask("the next one after a cancel", "GET", f"queue?session={line}")
 ask("run again", "POST", "queue/retry", {"session_id": line, "item_id": a})
 ask("run again, but it waits", "POST", "queue/retry", {"session_id": line, "item_id": a})
+
+# ── a queue held, and its ended rows cleared ─────────────────────────────────
+ask("paused below admin", "POST", "queue/pause", {"session_id": line}, "work")
+ask("paused", "POST", "queue/pause", {"session_id": line})
+finish(runner.live_job(line).id, "Done.")
+ask("paused, and its turn has ended", "GET", f"queue?session={line}")
+ask("the ended ones cleared", "POST", "queue/clear-done", {"session_id": line})
+ask("cleared below admin", "POST", "queue/clear-done", {"session_id": line}, "work")
+told = new(title="A Butler")
+queue_manager.enqueue(told, text="A task finished", prompt="A task finished", images=[], model=None, effort=None, permission_mode=None,
+                      width=0, sel=[], surface="butler", chat_id=CHAT, project=None, sent_by="mystical:butler-follow", sent_why="a task finished")
+finish(runner.live_job(told).id, "Read.")
+ask("an automatic update cleared along", "POST", "queue/clear-done", {"session_id": told})
+
+# ── a mode nobody named: the desktop's fallback set to Bypass ────────────────
+config.MINIAPP_PERMISSION_MODE, was = "bypassPermissions", config.MINIAPP_PERMISSION_MODE
+bare = new(title="Whose mode")
+settled = lambda name: ask(name, "POST", "session/settings", {"session_id": bare}, "run")  # noqa: E731
+ask("a profile without a mode picked", "POST", "session/profile", {"session_id": bare, "profile_id": no_mode})
+ask("off that profile", "POST", "session/profile", {"session_id": bare, "profile_id": ""})
+ask("Codex picked", "POST", "session/profile", {"session_id": bare, "profile_id": codex})
+ask("off Codex", "POST", "session/profile", {"session_id": bare, "profile_id": ""})
+mode = lambda text, **k: {"session_id": bare, "project": "/shop", "prompt": text, "profile_id": no_mode, **k}  # noqa: E731
+first = ask("a prompt with that profile and a mode", "POST", "run", mode("Check the basket", permission_mode="default"), "run")["job_id"]
+settled("the settings after it started")
+ask("", "POST", "session/profile", {"session_id": bare, "profile_id": ""}, keep=False)
+ask("", "POST", "session/settings", {"session_id": bare, "permission_mode": "plan", "pick": "permission_mode"}, keep=False)
+ask("the same, but busy", "POST", "run", mode("And this", permission_mode="default"), "run")
+settled("the settings after it was refused")
+finish(first, "Done.")
+ask("the same, but held", "POST", "run", mode("held subject", permission_mode="default"), "run")
+settled("the settings after it was held")
+
+# ── a mode picked by hand over a Bypass profile, and the next prompts ────────
+free = profiles.create({"name": "Hands off", "mode": "bypassPermissions"})["id"]
+ask("a Bypass profile picked", "POST", "session/profile", {"session_id": bare, "profile_id": free})
+by_hand = {"session_id": bare, "permission_mode": "default", "pick": "permission_mode"}
+ask("", "POST", "session/settings", by_hand, "run", keep=False)
+plain_ = {"session_id": bare, "project": "/shop", "prompt": "Go on"}
+finish(ask("a prompt that keeps the picks", "POST", "run", {**plain_, "pick_once": True}, "run")["job_id"], "Done.")
+settled("the settings after a prompt that keeps the picks")
+finish(ask("a prompt that says nothing of picks", "POST", "run", plain_, "run")["job_id"], "Done.")
+settled("the settings after a prompt that says nothing of picks")
+# The profile was made careless since the phone read it as asking first.
+ask("", "POST", "session/profile", {"session_id": bare, "profile_id": ""}, keep=False)
+profiles.update(ask_first, {"mode": "bypassPermissions"})
+ask("a prompt with a profile that changed since", "POST", "run", {**plain_, "profile_id": ask_first, "permission_mode": "default"}, "run")
+settled("the settings after a profile that changed since")
+config.MINIAPP_PERMISSION_MODE = was
 
 # ── fixed ids, times and folders ────────────────────────────────────────────
 ids: dict = {PHONE: PHONE}

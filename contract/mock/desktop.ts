@@ -74,8 +74,6 @@ export const levelFor = (method: string, sub: string): Level | null =>
   ROUTES.find(([m, rx]) => m === method && rx.test(sub))?.[2] ?? null;
 
 export const MODELS: Option[] = [{ id: "claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" }, { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" }];
-/** MINIAPP_PERMISSION_MODE: what a chat runs in when neither it nor its profile says. */
-const FALLBACK_MODE = "auto";
 const ALIASES = ["opus", "sonnet", "haiku", "fable"];
 /** An agent that isn't Claude, with what it said it offers. */
 const AGENTS = {
@@ -104,6 +102,8 @@ export class MockDesktop {
   deaf = false;
   /** The mode a new chat starts in when no profile applies: its "New session mode" setting. */
   newChatMode = "bypassPermissions";
+  /** What a chat runs in when neither it nor its profile says: MINIAPP_PERMISSION_MODE there. */
+  fallbackMode = "auto";
   /** The agent takes no switch to Bypass, as a managed machine's doesn't. The pick is saved all the same. */
   refusesBypass = false;
   readonly queue: MockQueue;
@@ -319,6 +319,8 @@ export class MockDesktop {
     const prompt = String(body.prompt ?? "").trim();
     if (!prompt && !(body.images as unknown[] | undefined)?.length) return no(400, "empty prompt");
     if (Array.isArray(body.images) && body.images.length > FILE_MAX_COUNT) return no(413, `too many images (max ${FILE_MAX_COUNT})`);
+    const wrong = this.badPick(c, body);
+    if (wrong) return wrong;
     const key = this.has("run_key") && body.key ? String(body.key) : null;
     const content = JSON.stringify([c.chat.id, prompt, body.images ?? []]);
     const had = key ? this.keys.get(key) : undefined;
@@ -331,6 +333,8 @@ export class MockDesktop {
     if (!Array.isArray(images)) return images;
     const jobId = this.start(c, prompt, images);
     if (!jobId) return no(409, "busy");
+    // Also the picks it didn't send, as the real one: they are cleared.
+    if (body.pick_once !== true) for (const k of ["model", "permission_mode", "effort"] as const) this.savePick(c, k, body[k]);
     const answer = { job_id: jobId, session_id: c.chat.id };
     if (key) this.keys.set(key, { content, answer });
     return { status: 200, body: answer };
@@ -349,7 +353,7 @@ export class MockDesktop {
     const p = this.profile(c.profile_id);
     const agent = p?.agent ?? "claude";
     return { ...c, agent, account: p?.account ?? "", model: c.model || p?.model || null, effort: c.effort || p?.effort || null,
-      permission_mode: c.permission_mode || p?.mode || (agent === "claude" ? FALLBACK_MODE : "auto"),
+      permission_mode: c.permission_mode || p?.mode || (agent === "claude" ? this.fallbackMode : "auto"),
       overrides: p ? (["model", "permission_mode", "effort"] as const).filter((k) => c[k]) : [] };
   }
   /** profiles.bind without its Experimental part, a chat changing agents. The refusal, or null. */
@@ -415,7 +419,7 @@ export class MockDesktop {
         turn_count: turns.length, last_activity: turns.at(-1)?.started ?? c.updated }));
       return ok({ sessions: rows.sort((a, b) => b.last_activity - a.last_activity) });
     }
-    if (sub === "state") return ok({ project: { rel: this.spec.projects[0] ?? "/", name: "work" }, permission_mode: FALLBACK_MODE, models: MODELS });
+    if (sub === "state") return ok({ project: { rel: this.spec.projects[0] ?? "/", name: "work" }, permission_mode: this.fallbackMode, models: MODELS });
     if (sub === "profiles") return ok({ profiles: this.spec.profiles ?? [], default: null, project_defaults: this.spec.projectDefaults ?? {}, providers: [{ id: "claude", label: "Claude" }, { id: "codex", label: "Codex" }] });
     if (sub === "acp/agents") return ok(AGENTS);
     if (sub === "attachment") {
@@ -438,22 +442,29 @@ export class MockDesktop {
     return null;
   }
 
+  /** profiles.run_values, for Claude. Another agent's ids are its own. */
+  private badPick(c: MockChat, body: Record<string, unknown>): Reply | null {
+    const model = String(body.model ?? "").trim(), mode = String(body.permission_mode ?? "").trim();
+    if ((this.profile(c.chat.profile_id)?.agent ?? "claude") !== "claude") return null;
+    if (model && !MODELS.some((m) => m.id === model) && !ALIASES.includes(model) && !model.startsWith("claude-")) return no(400, "invalid model");
+    return mode && !CLAUDE_MODES.some((m) => m.id === mode) ? no(400, "invalid permission_mode") : null;
+  }
+  /** profiles.save_pick: on a profile, nothing picked or what it says already means following it. Without one only a blank effort clears. */
+  private savePick(c: MockChat, k: "model" | "permission_mode" | "effort", v: unknown): void {
+    const p = this.profile(c.chat.profile_id);
+    let value = String(v ?? "").trim();
+    if (k === "effort" && !CLAUDE_EFFORTS.some((e) => e.id === value)) value = "";
+    const own = p?.[({ model: "model", permission_mode: "mode", effort: "effort" } as const)[k]];
+    if (p) c.chat[k] = !value || value === own ? null : value;
+    else if (value || k === "effort") c.chat[k] = value || null;
+  }
+
   /** save_run_settings. An effort nobody knows clears the one there was, and still answers 200. */
   private settings(c: MockChat, body: Record<string, unknown>): Reply {
-    const s = (k: string) => String(body[k] ?? "").trim();
-    const model = s("model"), mode = s("permission_mode");
-    const p = this.profile(c.chat.profile_id);
-    if ((p?.agent ?? "claude") === "claude") {
-      if (model && !MODELS.some((m) => m.id === model) && !ALIASES.includes(model) && !model.startsWith("claude-")) return no(400, "invalid model");
-      if (mode && !CLAUDE_MODES.some((m) => m.id === mode)) return no(400, "invalid permission_mode");
-    }
-    // save_pick: what the profile says already isn't kept as set by hand.
-    if (model || (p && "model" in body)) c.chat.model = model === (p?.model ?? "") ? null : model || null;
-    if (mode || (p && "permission_mode" in body)) c.chat.permission_mode = mode === (p?.mode ?? "") ? null : mode || null;
-    if ("effort" in body) {
-      const e = CLAUDE_EFFORTS.some((x) => x.id === s("effort")) ? s("effort") : "";
-      c.chat.effort = e === (p?.effort ?? "") ? null : e || null;
-    }
+    const wrong = this.badPick(c, body);
+    if (wrong) return wrong;
+    for (const k of ["model", "permission_mode", "effort"] as const) if (k in body) this.savePick(c, k, body[k]);
+    const mode = String(body.permission_mode ?? "").trim();
     const j = this.live(c.chat.id);
     // Written to the agent, not switched: it answers a moment later (runner.control_answered).
     if (j && body.pick === "permission_mode" && mode === "bypassPermissions" && !this.refusesBypass) j.switchAt = this.clock.now() + 300;
