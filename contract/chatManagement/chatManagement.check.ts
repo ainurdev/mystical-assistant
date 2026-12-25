@@ -11,7 +11,8 @@ import { test } from "node:test";
 import { badTitle, chatLine, createChatManager, createStars, MANAGE_ROUTES, STARS_KEY, type ChatAction, type ChatManager, type LocalChat, type ManageResult } from "../../shared/chatManagement/index.ts";
 import { createDesktopClient, createMystical, type LinkRequest, type NodeLink } from "../../shared/node/index.ts";
 import { createSessions, type KeyValue } from "../../shared/sessions/index.ts";
-import { createManagement, withStars } from "../../mobile/src/chatManagement/manage.ts";
+import { createManagement, localOf, withStars } from "../../mobile/src/chatManagement/manage.ts";
+import { createTrays } from "../../mobile/src/controls/tray.ts";
 import { createDemoWorld, IDS, manualClock } from "../mock/index.ts";
 import { addChatManagement, DEMO_ARCHIVED, demoChatManagement } from "./mock.ts";
 
@@ -28,7 +29,7 @@ const QUIET: LocalChat = { sending: false, unsure: false, draft: false };
 function demo() {
   const clock = manualClock(), world = createDemoWorld({ clock, latencyMs: 0 }), desks = addChatManagement(world);
   const app = createMystical(world), here = { ...QUIET };
-  const at = (nodeId: string): ChatManager => createChatManager({ link: world.link, desktop: app.desktop(nodeId), deviceId: async () => (await app.device()).deviceId, local: () => here, now: () => clock.now() });
+  const at = (nodeId: string): ChatManager => createChatManager({ link: world.link, desktop: app.desktop(nodeId), deviceId: async () => (await app.device()).deviceId, local: () => here });
   const posts = () => world.traffic.filter((r) => r.method === "POST").map((r) => [r.path.replace("/node/api/sessions/", "").replace(/^[^/]*/, "…"), r.body]);
   return { clock, world, app, here, at, posts, studio: at(IDS.studio), desk: world.desktop(IDS.studio), there: desks.get(IDS.studio)!, desks };
 }
@@ -148,6 +149,7 @@ test("C05 what would be cut off or go on unseen keeps a chat in the lists", asyn
   const row = (x: object) => (d: Demo) => { d.there.extra.set(CHAT, x); };
   const cases: [string, (d: Demo) => void, string[]][] = [
     ["a turn", (d) => { d.desk.sendThere(CHAT, "Go on"); }, ["busy"]],
+    ["out of credits", (d) => { d.there.status.set(CHAT, { state: "credits" }); }, ["busy"]],
     ["parked", (d) => { d.there.status.set(CHAT, { state: "parked" }); }, ["busy"]],
     ["waiting for a chat", (d) => { d.there.status.set(CHAT, { state: "waiting", on: IDS.longChat }); }, ["busy"]],
     ["a word nobody knows", (d) => { d.there.status.set(CHAT, { state: "dreaming" }); }, ["busy"]],
@@ -165,6 +167,11 @@ test("C05 what would be cut off or go on unseen keeps a chat in the lists", asyn
     ["a task on no board", row({ butler_of: { butler: IDS.longChat } }), ["unconfirmed"]],
     ["ended to wait", tool("mcp__mystical__wait_for", "kind=pr"), ["unconfirmed"]],
     ["the same through call_tool", tool("mcp__mystical__call_tool", "server=mystical · tool=wait_for"), ["unconfirmed"]],
+    ["a question over a wait for a chat, days old", (d) => { d.there.status.set(CHAT, { state: "asking" }); d.there.event(CHAT, { type: "tool", name: "mcp__goals__WaitForSession", summary: "" }, now(d) - 3 * 86_400); }, ["unconfirmed"]],
+    ["a helper behind a question", (d) => { d.there.status.set(CHAT, { state: "asking" }); d.there.status.set(IDS.longChat, { state: "working" }); d.there.extra.set(IDS.longChat, { parent_session: CHAT }); d.there.unlisted.add(IDS.longChat); }, ["dependent"]],
+    ["one spun off that isn't listed", (d) => { d.there.status.set(IDS.longChat, { state: "parked" }); d.there.extra.set(IDS.longChat, { spun_from: { session: CHAT } }); d.there.unlisted.add(IDS.longChat); }, ["dependent"]],
+    ["a busy chat nobody can read", (d) => { d.there.status.set("gone", { state: "working" }); }, ["unconfirmed"]],
+    ["not in the list", (d) => { d.there.unlisted.add(CHAT); }, ["unconfirmed"]],
     ["checks with no result", tool("mcp__mystical__run_checks", "npm test"), ["unconfirmed"]],
     ["its turns run elsewhere", (d) => { d.there.chat(CHAT).node = "c".repeat(32); }, ["other_machine"]],
     ["another phone's", (d) => { d.there.chat(CHAT).origin = `node:${"c".repeat(32)}`; }, ["other_machine"]],
@@ -183,6 +190,7 @@ test("C05 what would be cut off or go on unseen keeps a chat in the lists", asyn
   // And what doesn't.
   const fine: [string, (d: Demo) => void][] = [
     ["a draft", (d) => { d.here.draft = true; }],
+    ["somebody else's busy chat, not listed", (d) => { d.there.status.set(IDS.longChat, { state: "working" }); d.there.unlisted.add(IDS.longChat); }],
     ["a turn that ended on a question", (d) => { d.there.status.set(CHAT, { state: "asking" }); }],
     ["the switch for automations is off", (d) => { d.desk.experimental = false; }],
     ["a command that only names it", tool("Bash", "grep wait_for run_checks")],
@@ -267,7 +275,7 @@ test("C09 after the background, or an unpairing, an old yes counts for nothing",
 
   const store = new Map<string, string>();
   const storage: KeyValue = { getItem: async (k) => store.get(k) ?? null, setItem: async (k, v) => { store.set(k, v); }, removeItem: async (k) => { store.delete(k); }, getAllKeys: async () => [...store.keys()] };
-  const sessions = createSessions({ app, storage }), manage = createManagement({ app, link: world.link, sessions, storage });
+  const sessions = createSessions({ app, storage }), manage = createManagement({ app, link: world.link, sessions, storage, files: () => createTrays().of("", "").get() });
   const mine = manage.at(IDS.studio), s = await sessions.session(IDS.studio, CHAT);
   sessions.release(s);
   await manage.stars.set({ nodeId: IDS.studio, chatId: CHAT }, true);
@@ -318,4 +326,60 @@ test("C11 stars are this phone's: by desktop, kept, told when not saved, and gon
   assert.deepEqual(withStars([row(IDS.studio), row(IDS.laptop)], again).map((c) => !!c.starred), [true, false]);
   assert.ok(await again.forget(IDS.studio) && !again.has(a));
   assert.equal(kept.get(STARS_KEY), "[]");
+});
+
+// ── What stays on the phone, and what never shows ────────────────────────────
+
+test("C12 unsent words and staged files outlive archive and reopen; a file in doubt holds the chat", async () => {
+  const { app, world, there } = demo(), store = new Map<string, string>(), trays = createTrays(), at = [IDS.studio, CHAT] as const;
+  const storage: KeyValue = { getItem: async (k) => store.get(k) ?? null, setItem: async (k, v) => { store.set(k, v); }, removeItem: async (k) => { store.delete(k); }, getAllKeys: async () => [...store.keys()] };
+  const sessions = createSessions({ app, storage }), manage = createManagement({ app, link: world.link, sessions, storage, files: (n, c) => trays.of(n, c).get() });
+  let s = await sessions.session(...at);
+  s.setDraft("Not sent yet");
+  const { key } = s.getSnapshot().draft;
+  await trays.add(...at, [{ name: "plan.txt", mime: "text/plain", size: 3, read: async () => "YWJj" }]);
+  const staged = trays.of(...at).get().files;
+  assert.equal(staged.length, 1);
+  const m = manage.at(IDS.studio);
+  assert.equal(val(await m.confirm(val(await m.review(CHAT, DONE)), YES)).state, "done");
+  sessions.release(s);                                     // the shell leaves the chat
+  assert.ok((await sessions.chats(IDS.studio)).ok);        // and reads its lists again
+  assert.equal(val(await m.confirm(val(await m.review(CHAT, { do: "restore" })), YES)).state, "done");
+  s = await sessions.session(...at);
+  assert.deepEqual([s.getSnapshot().draft.text, s.getSnapshot().draft.key], ["Not sent yet", key]);
+  assert.deepEqual(trays.of(...at).get().files, staged);
+  // Files sent with a card's answer can be in doubt while the words are not.
+  await trays.carry(...at, "x", async () => null, () => "unsure");
+  assert.deepEqual(whys(await m.review(CHAT, DONE)), ["phone"]);
+  assert.equal(localOf(s.getSnapshot(), { ...trays.of(...at).get(), doubt: null, busy: "reading" }).sending, true);
+  assert.equal(there.chat(CHAT).archived, 0);
+  sessions.release(s);
+  await sessions.suspend();
+});
+
+test("C13 nothing else a reply carries is shown or logged", async (t) => {
+  const secret = "PRIVATE-RULE", out: unknown[] = [], logs = (["log", "warn", "error", "info", "debug"] as const).map((k) => t.mock.method(console, k, () => {}));
+  const { there, studio, desk } = demo();
+  const fields = { chat_config: secret, disabled_tools: secret, fallback_policy: secret, handoff: secret, note: secret, team: { note: secret } };
+  /** On every row and page, as a desktop sends them, and in the words of a refused write. */
+  const inner = desk.handle.bind(desk);
+  desk.handle = (from, method, path, sent) => {
+    const got = inner(from, method, path, sent), b = got.body as Record<string, any>;
+    if (got.status !== 200) return { status: got.status, body: { ...b, ...(method === "POST" ? { error: secret } : {}) } };
+    return { status: 200, body: { ...b, ...(b.session ? { session: { ...b.session, ...fields } } : {}), ...(Array.isArray(b.sessions) ? { sessions: b.sessions.map((r: object) => ({ ...r, ...fields })) } : {}) } };
+  };
+  out.push(await studio.look(CHAT));
+  const r = val(await studio.review(CHAT, DONE));
+  out.push(r, await studio.confirm(r, YES), await studio.hidden(), await studio.confirm(val(await studio.review(CHAT, { do: "restore" })), YES));
+  there.status.set(CHAT, { state: "waiting", label: secret, then: secret });
+  out.push(await studio.review(CHAT, DONE));
+  const name = val(await studio.review(CHAT, { do: "rename", title: "Mine" }));
+  there.beforeWrite = () => { there.chat(CHAT).origin = "team:sample"; };
+  const refused = await studio.confirm(name, YES);
+  assert.equal(kind(refused), "conflict");
+  out.push(refused);
+  assert.equal(JSON.stringify(out).includes(secret), false);
+  there.extra.set(CHAT, { lifecycle: secret });
+  assert.equal(chatLine(val(await studio.look(CHAT)).chat, []).includes(secret), false, "a mark nobody knows");
+  assert.ok(logs.every((l) => l.mock.callCount() === 0));
 });

@@ -22,13 +22,15 @@ export class MockChatManagement {
   readonly desktop: MockDesktop;
   /** By chat id: what the real rows carry and the mock's don't. Laid over the row as it is sent. */
   readonly extra = new Map<string, Partial<ManagedRow>>();
-  /** Laid over `running`'s status. */
-  readonly status = new Map<string, StatusRow>();
+  /** Laid over `running`'s status, with the words a real row has. */
+  readonly status = new Map<string, StatusRow & { label?: string; then?: string }>();
   automations: { id: string; name: string; enabled: boolean; running: boolean; chat: "new" | "same"; session_id?: string }[] = [];
   /** By a Butler's chat id: its board. */
   readonly boards = new Map<string, { id: string; session: string; state: string }[]>();
   /** The list of the last run, while the real one is built. */
   staleList = false;
+  /** Chats the list leaves out: helpers, and those of more than 30 days ago. */
+  readonly unlisted = new Set<string>();
   /** Runs once, right before the next rename or lifecycle change is done: somebody else is faster. */
   beforeWrite: (() => void) | null = null;
 
@@ -78,11 +80,12 @@ export class MockChatManagement {
 
   private around(got: Reply, sub: string): Reply {
     const b = got.body as Record<string, any>;
-    if (sub === "sessions" && Array.isArray(b.sessions)) return { status: 200, body: { ...b, sessions: b.sessions.map((r: Chat) => this.dress(r)), ...(this.staleList ? { stale: true } : {}) } };
+    if (sub === "sessions" && Array.isArray(b.sessions)) return { status: 200, body: { ...b, sessions: b.sessions.filter((r: Chat) => !this.unlisted.has(r.id)).map((r: Chat) => this.dress(r)), ...(this.staleList ? { stale: true } : {}) } };
     if (sub === "history") return { status: 200, body: { ...b, sessions: b.sessions.map((r: Chat) => ({ ...r, lifecycle: this.extra.get(r.id)?.lifecycle ?? null })) } };
     if (/^sessions\/[^/]+$/.test(sub) && b.session) {
-      const { lifecycle = null, butler = null, parent_session = null } = this.extra.get(b.session.id) ?? {};
-      return { status: 200, body: { ...b, session: { ...b.session, lifecycle, butler, parent_session } } };
+      const { lifecycle = null, butler = null, parent_session = null, spun_from = null } = this.extra.get(b.session.id) ?? {};
+      // The stored row: JSON in a string, where the list has the object.
+      return { status: 200, body: { ...b, session: { ...b.session, lifecycle, butler, parent_session, spun_from: spun_from && JSON.stringify(spun_from) } } };
     }
     if (sub === "running") return { status: 200, body: { ...b, status: { ...b.status, ...Object.fromEntries(this.status) } } };
     return got;

@@ -3,13 +3,14 @@
 
    Make it once, next to `createDesktops`, from the same link and the same `sessions`:
 
-     const manage = createManagement({ app, link: pins.link, sessions, storage });
+     const manage = createManagement({ app, link: pins.link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get() });
 
    `clear` goes with every unpairing and every new pairing (App.tsx `fresh`), before anything new is
    read there: an answer to the old pairing then counts for nothing. */
 import { createChatManager, createStars, type ChatManager, type ChatStars, type LocalChat, type StarStore } from "../../../shared/chatManagement/index.ts";
 import type { Mystical, NodeLink } from "../../../shared/node/index.ts";
 import type { Sessions, Snapshot } from "../../../shared/sessions/index.ts";
+import type { Tray } from "../controls/tray.ts";
 import type { Chat } from "../sidebar/types";
 
 export interface Management {
@@ -22,14 +23,17 @@ export interface Management {
   clear(nodeId: string | null): Promise<boolean>;
 }
 
-/** What stands in the way on this phone, from the chat as its screen has it. */
-export const localOf = (s: Pick<Snapshot, "busy" | "draft" | "cards">): LocalChat => ({
-  sending: s.busy !== null || s.cards.some((c) => c.state !== "open"),
-  unsure: !!s.draft.unsure,
-  draft: !!s.draft.text,
+/** What stands in the way on this phone: the chat as its screen has it, and the files staged beside it. */
+export const localOf = (s: Pick<Snapshot, "busy" | "draft" | "cards">, t: Pick<Tray, "busy" | "doubt" | "files">): LocalChat => ({
+  sending: s.busy !== null || t.busy !== null || s.cards.some((c) => c.state !== "open"),
+  unsure: !!s.draft.unsure || t.doubt !== null,
+  draft: !!s.draft.text || t.files.length > 0,
 });
 
-export function createManagement({ app, link, sessions, storage }: { app: Mystical; link: NodeLink; sessions: Pick<Sessions, "session" | "release">; storage: StarStore }): Management {
+export function createManagement({ app, link, sessions, storage, files }: {
+  /** The staged files of a chat (controls.trays). Only looked at: this never adds, clears or moves one. */
+  files(nodeId: string, chatId: string): Pick<Tray, "busy" | "doubt" | "files">;
+  app: Mystical; link: NodeLink; sessions: Pick<Sessions, "session" | "release">; storage: StarStore }): Management {
   const managers = new Map<string, ChatManager>(), stars = createStars(storage);
   return {
     stars,
@@ -39,7 +43,7 @@ export function createManagement({ app, link, sessions, storage }: { app: Mystic
         link, desktop: app.desktop(nodeId), deviceId: async () => (await app.device()).deviceId,
         async local(chatId) {
           const s = await sessions.session(nodeId, chatId);
-          try { return localOf(s.getSnapshot()); } finally { sessions.release(s); }
+          try { return localOf(s.getSnapshot(), files(nodeId, chatId)); } finally { sessions.release(s); }
         },
       }));
       return m;

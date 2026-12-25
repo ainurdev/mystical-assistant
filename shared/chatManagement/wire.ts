@@ -22,14 +22,14 @@ export interface ManagedRow extends Chat {
   /** The set of parts this chat holds together. */
   tickets?: { status?: string } | null;
   /** The chat this one was spun off from. That one hears when this one is done. */
-  spun_from?: { session?: string } | null;
+  spun_from?: { session?: string } | string | null;
   /** A Rivendell job it works for. */
   job?: unknown;
   goal?: { state?: string } | null;
   parent_session?: string | null;
 }
-/** A row of GET running's `status`. `on`: the chat it waits for. */
-export interface StatusRow { state: string; label?: string; on?: string }
+/** A row of GET running's `status`. `on`: the chat it waits for. Its label and `then` hold a chat's own words, so nothing here shows them. */
+export interface StatusRow { state: string; on?: string }
 
 /** The routes in here and the lowest level each needs: node_peer.py ALLOW, checked by contract/chatManagement. */
 export const MANAGE_ROUTES: readonly { method: "GET" | "POST"; path: string; level: Level }[] = [

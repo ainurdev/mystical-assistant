@@ -73,9 +73,9 @@ export type ManageOutcome =
 export interface LocalChat {
   /** Something of this chat is on its way to the desktop. */
   sending: boolean;
-  /** A message, answer or file whose reply was lost. */
+  /** A message, answer or attached file whose reply was lost. */
   unsure: boolean;
-  /** Unsent words or files. They stay. */
+  /** Unsent words or attached files. They stay. */
   draft: boolean;
 }
 
@@ -100,8 +100,6 @@ export interface ManagerOptions {
   /** This phone's id there. */
   deviceId(): Promise<string>;
   local(chatId: string): Promise<LocalChat> | LocalChat;
-  /** Epoch ms. */
-  now?(): number;
 }
 
 export const TITLE_MAX = 80;
@@ -125,6 +123,15 @@ const lastOf = (key: string): string => key.split("/").filter(Boolean).pop() ?? 
 const DAY = 86_400;
 /** Statuses of a chat with nothing going on or coming. Any other word, a new one too, counts as busy. */
 const QUIET = new Set(["idle", "asking"]);
+/** How many busy chats outside the list are looked at one by one. More than that counts as unread. */
+const MOST_LOOKS = 12;
+/** The chat a stored row was spun off from. There it is JSON in a string, in a list an object. */
+function spunFrom(c: ManagedRow): string | undefined {
+  try {
+    const x: unknown = typeof c.spun_from === "string" ? JSON.parse(c.spun_from) : c.spun_from;
+    return isObject(x) && typeof x.session === "string" ? x.session : undefined;
+  } catch { return undefined; }
+}
 
 function refusal(status: number, body: unknown, write: boolean): ManageProblem {
   const b = (isObject(body) ? body : {}) as ErrorBody, message = b.error || `HTTP ${status}`;
@@ -139,7 +146,7 @@ function refusal(status: number, body: unknown, write: boolean): ManageProblem {
 /** Everything a review is made of. `mark`: what may not differ between the review and the yes. */
 interface Facts { review: ChatReview; mark: string; lastTurn: string }
 
-export function createChatManager({ link, desktop, deviceId, local, now = Date.now }: ManagerOptions): ChatManager {
+export function createChatManager({ link, desktop, deviceId, local }: ManagerOptions): ChatManager {
   const { nodeId } = desktop;
   const kept = new WeakMap<ChatReview, { era: number; mark: string; lastTurn: string }>();
   const sending = new Set<string>();
@@ -217,18 +224,25 @@ export function createChatManager({ link, desktop, deviceId, local, now = Date.n
       else if (task.some((t) => !["done", "failed", "cancelled"].includes(t.state ?? ""))) block("belongs", "This chat does a task for a Butler, and that task isn't over. Close it on the Butler's board first.");
     }
 
-    if (!running.ok) unread("What the desktop is busy with");
+    let asks = false;
+    if (!running.ok || !Array.isArray(running.value.awaiting)) unread("What the desktop is busy with");
     else {
       const status = running.value.status as Record<string, StatusRow>, own = status[id];
+      asks = own?.state === "asking";
       const live = running.value.jobs.some((j) => j.session_id === id) || running.value.awaiting.some((a) => a.session_id === id) || page.turns.some((t) => t.status === "running");
       if (own?.state === "awaiting" || running.value.awaiting.some((a) => a.session_id === id)) block("busy", "The agent waits for your answer in this chat. Answer it first.");
       else if (own?.state === "live") block("busy", "This chat is open in an editor or a terminal. Close it there first.");
       else if (own?.state === "parked" || own?.state === "credits") block("busy", "This chat's turn is paused and still has to go on.");
-      else if (own?.state === "waiting") block("busy", `This chat is waiting${own.label ? ` (${own.label})` : ""} and goes on by itself after that. Archived, it wouldn't.`);
+      else if (own?.state === "waiting") block("busy", "This chat is waiting for something and goes on by itself after that. Archived, it wouldn't.");
       else if (live || (own && !QUIET.has(own.state))) block("busy", "The agent is working in this chat. Wait until it is done, or stop it first.");
       if (Object.entries(status).some(([other, s]) => other !== id && s.on === id)) block("dependent", "Another chat waits for this one, and archiving it ends that wait.");
-      const spun = rows?.filter((r) => r.spun_from?.session === id && status[r.id] && !QUIET.has(status[r.id]!.state)) ?? [];
+      const spun = rows?.filter((r) => spunFrom(r) === id && status[r.id] && !QUIET.has(status[r.id]!.state)) ?? [];
       if (spun.length) block("dependent", `${spun.length === 1 ? "A chat" : `${spun.length} chats`} started from this one still ${spun.length === 1 ? "works" : "work"}. This chat wouldn't hear when that is done.`);
+      // The list leaves out helpers, archived chats and old ones. A busy one of those may be this chat's: its own row says so.
+      const known = new Set(rows?.map((r) => r.id)), others = rows ? Object.keys(status).filter((x) => x !== id && !known.has(x) && !QUIET.has(status[x]!.state)) : [];
+      const looked = others.length > MOST_LOOKS ? null : await Promise.all(others.map((x) => desktop.chat(x, { tail: 1 })));
+      if (!looked || looked.some((p) => !p.ok)) unread("A busy chat that the desktop's list leaves out");
+      else if (looked.some((p) => { const r = p.ok ? (p.value.session as ManagedRow) : null; return r && (r.parent_session === id || spunFrom(r) === id); })) block("dependent", "A helper or another chat started from this one still works. This chat wouldn't hear when that is done.");
     }
 
     if (!queue.ok) unread("This chat's queue");
@@ -245,18 +259,19 @@ export function createChatManager({ link, desktop, deviceId, local, now = Date.n
     }
 
     // No route tells of a wait for a time, a PR, a CI run or a port, or of a check that still runs. What the turns called does.
-    // A wait lasts a day at most, and ends with the next turn, whoever starts it.
-    const since = now() / 1000 - DAY - 3600, last = page.turns.at(-1)?.id;
-    const calls = (page.events as { type: string; turn_id: string; at: number; name?: unknown; summary?: unknown }[]).filter((e) => e.type === "tool" && e.at > since).map((e) => ({ turn: e.turn_id, tool: String(e.name), of: String(e.summary) }));
+    // Such a wait lasts a day at most, by the desktop's clock, and ends with the next turn, whoever starts it.
+    const since = page.now - DAY - 3600, last = page.turns.at(-1)?.id;
+    const calls = (page.events as { type: string; turn_id: string; at: number; name?: unknown; summary?: unknown }[]).filter((e) => e.type === "tool").map((e) => ({ late: e.at <= since, turn: e.turn_id, tool: String(e.name), of: String(e.summary) }));
     // Called by its own name, or through call_tool, whose summary names it.
     const called = (x: { tool: string; of: string }, name: string) => x.tool.includes(name) || (x.tool.endsWith("call_tool") && x.of.includes(name));
-    if (calls.some((x) => x.turn === last && called(x, "wait_for"))) block("unconfirmed", "This chat's last turn may have ended to wait for something, such as a time or a pull request's checks. Archived, it would never go on.");
+    // A chat that also ended on a question is "asking" there, whatever else it waits for: then its call is all there is, however old.
+    if (calls.some((x) => x.turn === last && ((called(x, "wait_for") && !x.late) || (asks && (called(x, "wait_for") || called(x, "WaitForSession")))))) block("unconfirmed", "This chat's last turn may have ended to wait for something, such as a time or a pull request's checks. Archived, it would never go on.");
     const verdicts = new Set(page.events.filter((e) => e.type === "checks").map((e) => String((e as { id?: unknown }).id ?? e.seq))).size;
-    if (calls.filter((x) => called(x, "run_checks")).length > verdicts) block("unconfirmed", "Checks this chat started may still be running, and it wouldn't get their result.");
+    if (calls.filter((x) => !x.late && called(x, "run_checks")).length > verdicts) block("unconfirmed", "Checks this chat started may still be running, and it wouldn't get their result.");
 
     if (!mine) block("phone", "This phone couldn't read what it keeps for this chat.");
-    else if (mine.sending) block("phone", "This phone is still sending something to this chat.");
-    else if (mine.unsure) block("phone", "A message from this phone may or may not have arrived in this chat. Settle that first.");
+    else if (mine.sending) block("phone", "This phone is still reading a file for this chat, or sending something to it.");
+    else if (mine.unsure) block("phone", "A message or file from this phone may or may not have arrived in this chat. Settle that first.");
     return out;
   }
 
@@ -286,7 +301,8 @@ export function createChatManager({ link, desktop, deviceId, local, now = Date.n
       if (closed) return ended();
       scope = `This one chat ${at}. It leaves the lists there and on every device that shows them, and is marked “${action.as === "done" ? "Done" : "Abandoned"}”.`;
       notes = [
-        "Nothing is deleted. Its messages, files, branch and worktree stay, and so does a draft on this phone.",
+        "Nothing is deleted. Its messages, files, branch and worktree stay.",
+        "Unsent words on this phone stay with it. So do files you attached, until the app is closed.",
         "Any tab it has open on the desktop closes. Reopening the chat doesn't bring the tab back.",
         "To get it back, open Archived chats and choose Reopen.",
       ];
@@ -355,7 +371,8 @@ export function createChatManager({ link, desktop, deviceId, local, now = Date.n
           ? await ask<{ session: Chat }>("POST", `sessions/${chatId}/retitle`, (b) => b.ok === true && isObject(b.session) && b.session.id === chatId && b.session.title === a.title, { title: a.title })
           : await ask("POST", `sessions/${chatId}/lifecycle`, (b) => b.ok === true && "lifecycle" in b && b.lifecycle === (a.do === "hide" ? a.as : null), { lifecycle: a.do === "hide" ? a.as : null });
         if (closed) return ended();
-        if (!sent.ok && sent.problem.kind !== "uncertain") return sent;
+        // In this app's words: what a desktop writes in a refusal can name things that aren't for this page.
+        if (!sent.ok && sent.problem.kind !== "uncertain") return sent.problem.kind === "conflict" || sent.problem.kind === "invalid" ? no({ kind: sent.problem.kind, message: "That desktop doesn't take this change for this chat." }) : sent;
         const page = await desktop.chat(chatId, { tail: 1 });
         if (closed) return ended();
         const row = page.ok && page.value.session.id === chatId ? (page.value.session as ManagedRow) : null;
@@ -378,4 +395,4 @@ export function createChatManager({ link, desktop, deviceId, local, now = Date.n
 
 /** What a mark is called on a screen, in the desktop's own words where it has them. */
 export const tagLabel = (tag: string | null): string =>
-  tag === "done" ? "Done" : tag === "abandoned" ? "Abandoned" : tag === "backlog" ? "Backlog" : tag ? tag : "Archived";
+  tag === "done" ? "Done" : tag === "abandoned" ? "Abandoned" : tag === "backlog" ? "Backlog" : "Archived";

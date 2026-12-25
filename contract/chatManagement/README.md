@@ -31,7 +31,19 @@ A rename needs none of that. It is refused only for copies and a teammate's chat
 
 After the yes all of it is read again and compared, and the request leaves once. When its answer is lost, the chat is read, and shown as done or as not known. It is never sent again by itself. Going to the background, unpairing and lost access end every open review.
 
-**What can't be closed from here:** the desktop's routes compare nothing, so something can start between the last read and the request. The chat is read once more after it, and the page says when a turn started meanwhile. That turn runs on, and Reopen brings the chat back.
+## A draft and its files
+
+Archiving and reopening touch neither. The words are on the shelf of `sessions`, stored by desktop and chat id. The files are in `controls.trays` (#69), by the same two ids, **in memory only**: they outlive leaving the chat, not the app. So `onArchived` and `onChanged` may leave the chat and refresh the lists, and must not call `trays.clear`, `trays.forget`, `sessions.forget` or `controls.clear`. Only `fresh` does, for an unpairing. A file being read or sent, or one whose reply was lost, keeps the chat in the lists, as a message does.
+
+## What can't be seen or closed from here
+
+- **A paused limit** is `parked` or `credits` in `GET running`, and blocks. A turn that ended on a limit with no resume planned reads as idle, and doesn't.
+- **A wait for another chat, or for checks,** is `waiting` there. When the chat also ended on a question the desktop says `asking` and hides the wait. Then the last turn's own `WaitForSession` or `wait_for` call blocks, however old.
+- **A wait for a time, a PR, a run or a port** is in no route. The last turn's `wait_for` call blocks for 25 hours by the desktop's clock, one hour over its longest wait. The call can't be told from one that was refused, so some chats are kept without need.
+- **A chat missing from the list, or a list from before a restart,** is refused. A busy chat that the list leaves out is read by itself, to see whether it is a helper of this one or was spun off from it.
+- **Not seen at all:** another chat that waits for this one while it ended on a question itself, and a check started more than ten turns ago with no result. Archiving ends that wait, or drops that result.
+
+The desktop's routes compare nothing, so something can start between the last read and the request. The chat is read once more after it, and the page says when a turn started meanwhile. That turn runs on, and Reopen brings the chat back.
 
 ## Wiring (`mobile/src/shell/App.tsx`)
 
@@ -39,7 +51,7 @@ After the yes all of it is read again and compared, and the request leaves once.
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
 
 // Once, after `desktops`: the same link, sessions and storage as the rest.
-const manage = createManagement({ app, link: pins.link, sessions, storage });
+const manage = createManagement({ app, link: pins.link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get() });
 
 // In `fresh`, before desktops.clear: old answers stop counting, and the stars go.
 void manage.clear(id);
