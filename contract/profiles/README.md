@@ -75,9 +75,9 @@ The client reads everything again right before the write, and doesn't send when 
 
 | Change | Takes effect | Said before the yes |
 |---|---|---|
-| New profile | No chat uses it yet | The first one becomes the default by itself |
+| New profile | No chat uses it yet | Its mode, which it must name. The first one becomes the default by itself |
 | Edit | In every chat on it, from its next turn | At least which chats, that others change too, the mode before and after, the prompts that wait where they can be read. Another Claude login gets those chats with all that was said in them |
-| Remove, a Claude one | The same | They keep history, model, mode and effort, and go to the default login |
+| Remove, a Claude one | The same | They keep history, model, mode and effort, and go to the default login. Refused for the default profile, see below |
 | Default, project default | New chats only | The mode they start in |
 | Move a chat | From its next turn | What the other agent is told, what it costs, who gets it, the file it can open, the mode after |
 
@@ -87,6 +87,8 @@ A move sends the prompts, the answers and which tools ran, with the start of eac
 
 | | Why |
 |---|---|
+| Making or editing a profile to no mode, and making one without a mode the default, a project's default or a chat's | The desktop's own mode stands in then, and no route this app may use says which |
+| Removing the default profile, or one whose chats would fall back to a default that is missing or names no mode | The desktop picks another by itself, and this phone can't say which |
 | Removing a profile of another agent than Claude | All its chats go to Claude, which hasn't read them and isn't told, and lose their mode, model and effort. No route tells which chats those are |
 | Moving a chat that began in VS Code or a terminal, also once it was carried on (`bridge`) | Before, nothing goes along. After, its earlier turns only if their file was still there. No route tells. Carrying it on also gives it Bypass, over the mode its profile has. For that reason it isn't moved to another Claude login either before that |
 | Moving a chat whose history the desktop doesn't have, or that has run and shows none | The other agent would start without it |

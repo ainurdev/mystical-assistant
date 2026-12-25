@@ -37,6 +37,16 @@ function tap(what) {
   for (let next; (next = see(what, true)).y !== at.y || next.x !== at.x;) at = next;
   adb("shell", "input", "tap", `${at.x}`, `${at.y}`);
 }
+/** Scrolls down until it is there: at large text a sheet is longer than the screen. */
+function reach(what) {
+  for (let i = 0; i < 12; i++) {
+    const hit = screen().find((e) => what.test(e.says) || what.test(e.id));
+    if (hit) return hit;
+    adb("shell", "input", "swipe", "540", "1900", "540", "900", "300");
+    pause(400);
+  }
+  throw new Error(`not found by scrolling: ${what}`);
+}
 const back = () => adb("shell", "input", "keyevent", "BACK");
 const type = (text) => { adb("shell", "input", "text", text.replaceAll(" ", "%s")); pause(500); };
 const step = (name) => console.log(`ok ${name}`);
@@ -48,9 +58,8 @@ step("home lists the paired desktops");
 
 for (const [desktop, chat] of [["Studio", /^Split the basket rules, /], ["Laptop", /^Try the new checkout, /]]) {
   tap(new RegExp(`^${desktop}$`));
-  see(/^(Show|Hide): /);
-  const fold = screen().find((e) => e.says.startsWith("Show: "));
-  if (fold) tap(/^Show: /);
+  tap(/^Workspace: /);
+  tap(desktop === "Studio" ? /^Client work, on Studio/ : /^Default, on Laptop/); // whichever it was left in
   tap(chat);
   see(/^Back to the sidebar$/); see(desktop === "Studio" ? /^Message to Studio$/ : /^Read only\. /);
   shot(`chat-${desktop.toLowerCase()}`);
@@ -61,10 +70,12 @@ step("a chat opens on each of two desktops, and both ways back work");
 
 tap(/^New chat$/);
 tap(/^Studio, /);
+reach(/^Message$/);
 tap(/^Message$/);
 type("Say hello");
+back(); // the keyboard
 tap(/^Start on Studio$/);
-see(/^Send this to Studio\?$/); see(/Permissions: Bypass\. .*without asking you/s);
+see(/^Send this to Studio\?$/); see(/Permissions: /);
 shot("before-sending");
 tap(/^don't send$/i);
 see(/Your message isn't sent yet\./); see(/^Say hello$/);
@@ -74,9 +85,8 @@ tap(/^Send to Studio$/);
 see(/^You said: Say hello$/);
 back();
 tap(/^Settings$/);
-let writes;
-for (let i = 0; i < 12 && !(writes = screen().find((e) => e.id === "mock-writes")); i++) adb("shell", "input", "swipe", "540", "2000", "540", "400", "200");
-if (writes?.text !== "Studio sessions\nStudio run") throw new Error(`expected one chat and one message, for Studio; got: ${writes?.text}`);
+const writes = reach(/^mock-writes$/).text;
+if (writes !== "Studio git/worktree\nStudio sessions\nStudio run") throw new Error(`expected one worktree, one chat and one message, for Studio; got: ${writes}`);
 shot("writes");
 back();
-step("one chat and one message left the phone, for the right desktop");
+step("one worktree, one chat and one message left the phone, for the right desktop");

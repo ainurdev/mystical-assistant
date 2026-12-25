@@ -2,7 +2,7 @@
 
 One React Native app (Expo, TypeScript) for both systems. It shows and drives the chats on your paired desktops; no agent and no provider login ever runs on the phone. The Telegram bot and Mini App stay as they are.
 
-**State:** you can pair a desktop, read its chats, start one, send, steer, answer cards and stop. Built and driven on an Android emulator, over the sample desktops and, for pairing and one chat, over the native link against a stand-in desktop on the same computer. Never against a real desktop or on a real phone. The iPhone build has only been bundled, never built or run.
+**State:** you can pair a desktop, read and search its chats, start one in the checkout you pick, send, attach, queue, steer, answer cards and stop, choose how a chat runs, and manage agent profiles. Built and driven on an Android emulator, over the sample desktops and, for pairing and one chat, over the native link against a stand-in desktop on the same computer. Never against a real desktop or on a real phone. The iPhone build has only been bundled, never built or run.
 
 ## Versions
 
@@ -31,14 +31,20 @@ npm run android:stop
 
 - **`src/parts.ts`**: the two things the app is made of, the connection and the phone's storage. `production` is the native `modules/node-link` and AsyncStorage. Everything shares that one connection, so whatever wraps it goes here.
 - **`src/data/desktops.ts`**: one record per desktop for the lists, over `shared/sessions`, and `start`. A silent desktop changes nothing of another. `clear(id)` wipes a desktop after a forget or before a new pairing; what comes back late for an old pairing is thrown away.
+- **`src/controls/`**: queue, attachments, search and how a chat runs. `src/projects/`: projects, checkouts and workspaces. `src/profiles/`: agent profiles and moving a chat to another agent or login. Their rules are in `../contract/README.md`, `../contract/projects/README.md` and `../contract/profiles/README.md`.
+- **`src/data/quiet.ts`** and **`pinWorktrees`** wrap the connection in `App.tsx`, before any client is made. The first refuses three routes that carry keys or sign-in links and takes profiles' deny rules out of what comes back; only the profile review sees those. The second holds each chat to the folder it was last seen in. A client made on the bare connection has neither.
 - **`src/sessions/`**: a chat on screen, over `shared/sessions` (its README has the rules). `src/pairing/`: pairing, moving and forgetting.
-- **`src/shell/App.tsx`**: makes each of those once and gives `SidebarShell` its slots. `detail` has only the Session tab; `notifications`, `machine` and `runOptions` are free. The app disconnects in the background and when the network changes.
+- **`src/shell/App.tsx`**: makes each of those once and gives `SidebarShell` its slots. The app disconnects in the background and when the network changes.
 - **`../shared/`** and **`../contract/`** are read as source by relative path. Production code never imports `contract/`.
 - **`modules/<name>/`** with an `expo-module.config.json` is linked by Expo on the next build, with nothing to register.
 
 ## Before a message leaves
 
-The app makes the empty chat first, because only then does the desktop say which permission mode it has. It shows the desktop, the project and that mode, and sends after a yes. A no opens the chat with the text as its draft. The app never picks or changes a mode.
+The app makes the empty chat first, because only then does the desktop say which permission mode it has. It shows the desktop, the project and that mode, and sends after a yes. A no opens the chat with the text as its draft. The app never picks a mode by itself.
+
+**One guard** says whether a chat may take a message: `shared/profiles/hold.ts`, kept on the phone, so closing the app in the middle of a change doesn't lose it. A chat whose profile, agent, login or mode was being changed waits until the desktop has been read and you have said yes to what it answered. A change without a reply can arrive for some minutes yet, and is waited out. Stop and Deny never wait. A change made on the desktop is told once, before the next message goes.
+
+A list of waiting cards that can't be read, or that has one card twice, is a failed look: nothing is answered and no mode that would allow cards is picked. A card that starts helpers can only be denied here. A chat in a worktree of its own can't queue from the phone, because a queued prompt doesn't carry its folder.
 
 Every message, steer and queued prompt carries what was on screen: agent, login, profile, model and mode (`mode.key`). They are read again right before it leaves, and when one is different, or can't be read, nothing is sent. What can't be known is said:
 
@@ -50,11 +56,11 @@ A lost reply is never sent again. The draft stays with the doubt on it until a r
 
 ## Not there yet
 
-- `contract/` has no route for workspaces, so all of a desktop's chats are under "Default".
-- A new chat can't get its own worktree from the phone.
+- Below full access workspaces can't be read, so all of a desktop's chats are under "Default".
+- Modes, models and efforts of other agents than Claude can't be chosen, and a profile without a mode can't be picked: the desktop doesn't say what stands in.
 - Lists are read again after a restart, not kept. Drafts are.
-- Changing the phone's text size restarts the screen, so an open chat goes back to the sidebar.
-- Pictures: the native link carries them, no screen shows them.
+- Changing the phone's text size keeps the open chat and its draft, not a half-filled profile form.
+- A search hit opens the message in a sheet, not its place in the chat.
 
 ## Sample data
 
