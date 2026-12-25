@@ -8,22 +8,26 @@
 import { controlRights, messageKey, pageAt, receivedChat, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit } from "../../../shared/node/index.ts";
 import { safeHit, safePrompt, withoutRunDetails, type Lists } from "../../../shared/deviceRuns/index.ts";
 import { frameOf } from "../../../shared/eventRows/index.ts";
+import { provenHit, WITHHELD, withoutFailures, type Seen } from "../../../shared/turnOutcomes/index.ts";
 import type { Scope, SidebarData, TranscriptHit, TranscriptResult } from "../sidebar/types";
 import { createStore, type Store } from "./store.ts";
 
 export interface TranscriptSearch extends Store<TranscriptResult | undefined> {
   /** Every call makes the ones before it stale. Empty words clear it. */
   search(query: string, scope: Scope, data: Pick<SidebarData, "machines" | "chats" | "projects">): Promise<void>;
+  /** Looks at the answers' words in the list once more, and takes out what no open chat proves any longer. Never puts any in, and reads nothing. */
+  check(): void;
 }
 
-/** `level`: this phone's level on a desktop, asked there when it isn't known yet. `lists`: what is known of its chats, without which no hit there is placed or opens. */
-export function createTranscriptSearch(o: { client(nodeId: string): DesktopClient; level(nodeId: string): Promise<string | null>; lists: Lists }): TranscriptSearch {
+/** `level`: this phone's level on a desktop, asked there when it isn't known yet. `lists`: what is known of its chats, without which no hit there is placed or opens. `seen`: what a chat open here shows. */
+export function createTranscriptSearch(o: { client(nodeId: string): DesktopClient; level(nodeId: string): Promise<string | null>; lists: Lists; seen?: Seen }): TranscriptSearch {
   const store = createStore<TranscriptResult | undefined>(undefined);
-  let latest = 0;
+  let latest = 0, again = () => {};
   return {
-    get: store.get, subscribe: store.subscribe,
+    get: store.get, subscribe: store.subscribe, check: () => again(),
     async search(query, scope, data) {
       const mine = ++latest, words = query.trim();
+      again = () => {};
       if ([...words].length < SEARCH_MIN) return store.set(words ? { query, loading: false, hits: [] } : undefined);
       const machines = data.machines.filter((m) => scope.machine === null || m.id === scope.machine);
       const found = new Map<string, TranscriptHit>(), missed: string[] = [];
@@ -32,6 +36,15 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
       /** A hit names no workspace: the chat's own, else its project's. */
       const spaceOf = (h: SearchHit) => data.chats.find((c) => c.machine === h.nodeId && c.id === h.chatId)?.workspace
         ?? data.projects.find((p) => p.machine === h.nodeId && p.id === h.project)?.workspace ?? "default";
+      again = () => {
+        let less = false;
+        for (const [key, { proven, ...t }] of found) {
+          const m = { nodeId: t.machine, chatId: t.id, turnId: t.turn ?? "" };
+          const s = proven && provenHit({ ...m, kind: "text", snippet: t.snippet, message: m }, o.seen);
+          if (s && s.withheld) { found.set(key, { ...t, snippet: s.snippet }); less = true; }
+        }
+        if (less) show();
+      };
       show();
       await Promise.all(machines.map(async (m) => {
         const level = m.state === "offline" || m.state === "removed" ? null : await o.level(m.id);
@@ -42,12 +55,12 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
           for (const h of got.value) {
             const workspace = spaceOf(h);
             if (h.nodeId !== m.id || (scope.machine !== null && scope.workspace !== null && workspace !== scope.workspace)) continue;
-            // Nothing below reads `h` again but for its ids.
-            const s = safeHit(h, o.lists);
+            // Whose chat it is comes first; the other only takes more away. Nothing below reads `h` again but for its ids.
+            const safe = safeHit(h, o.lists), s = !safe || safe.withheld ? safe : provenHit(safe, o.seen);
             if (!s) continue;
             found.set(s.message ? messageKey(s.message) : `${h.nodeId}/${h.chatId}`, {
               machine: h.nodeId, id: h.chatId, workspace, project: s.project ?? "", title: s.title ?? "Untitled chat", at: s.at ?? 0, snippet: s.snippet,
-              ...(s.message ? { turn: s.message.turnId, seq: s.message.seq } : {}), ...(s.opens ? {} : { opens: false as const }),
+              ...(s.message ? { turn: s.message.turnId, seq: s.message.seq } : {}), ...(s.opens ? {} : { opens: false as const }), ...(!s.withheld && s.kind !== "prompt" && s.kind !== "steer" ? { proven: true as const } : {}),
             });
           }
         } else missed.push(m.name);
@@ -84,9 +97,10 @@ export async function readMessage(client: DesktopClient, ref: MessageRef): Promi
   if (ref.seq === null) return { ok: true, value: { prompt: turn.prompt, byMystical, promptHit: true, parts: [] } };
   const parts: Found["parts"] = [];
   let steps = 0;
-  for (const e of events as typeof all) {
+  // Without an error's words too, by the row as it came.
+  for (const e of withoutFailures(row, events, { cut: true }) as typeof all) {
     const x = e as { sent_by?: unknown; text?: unknown; result?: unknown }, hit = e.seq === ref.seq;
-    const text = e.type === "text" || e.type === "steer" ? x.text : e.type === "result" ? x.result : null;
+    const said = e.type === "text" || e.type === "steer" ? x.text : e.type === "result" ? x.result : null, text = hit && said === "" ? WITHHELD : said;
     if (typeof text !== "string" || !text.trim()) { if (e.type === "tool") steps++; continue; }
     // The last thing said comes a second time as the result.
     if (hit && parts.at(-1)?.text.trim() === text.trim()) { parts.at(-1)!.hit = true; continue; }

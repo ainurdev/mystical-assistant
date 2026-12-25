@@ -5,6 +5,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { FlatList, View, type FlatListInstance } from "react-native";
 import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
 import { foldKey, shownRows } from "../../../shared/butlerActivity/index.ts";
+import { endingContext } from "../../../shared/turnOutcomes/index.ts";
 import type { Activity } from "../butlerActivity";
 import type { EventRowViewProps } from "../eventRows";
 import { Button, LaneDot, Tap, Txt, useLook } from "../sidebar";
@@ -29,6 +30,10 @@ export function Transcript({ session, now, desktop, events, activity }: { sessio
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [far, setFar] = useState(false);
   const data = useMemo(() => [...shownRows(now.rows, activity.gate)].reverse(), [now.rows, activity.gate]);
+  const { link, access, cards, chat } = now;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- of the chat and its cards only what the words depend on
+  const context = useMemo(() => endingContext({ link, access, cards, chat }, desktop), [link, access, cards.length > 0, chat?.origin, chat?.node, desktop]);
+  const extra = useMemo(() => ({ open, context }), [open, context]);
   const flip = useCallback((key: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(key)) n.add(key); return n; }), []);
   const live = liveLine(now, desktop);
   const top = now.older !== "none" ? null
@@ -36,8 +41,8 @@ export function Transcript({ session, now, desktop, events, activity }: { sessio
       : now.madeHere ? `Started on this phone. ${desktop} doesn't notify you about it, and doesn't carry it on after a restart.` : null;
   return (
     <View style={{ flex: 1 }}>
-      <FlatList ref={list} testID="transcript" inverted data={data} extraData={open} keyExtractor={(r) => r.key}
-        renderItem={({ item }) => <RowView row={item} open={open.has(foldKey(item, activity.gate))} onOpen={flip} {...events} activity={activity} />}
+      <FlatList ref={list} testID="transcript" inverted data={data} extraData={extra} keyExtractor={(r) => r.key}
+        renderItem={({ item }) => <RowView row={item} open={open.has(foldKey(item, activity.gate))} onOpen={flip} {...events} activity={activity} context={item.k === "end" ? context : undefined} />}
         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={9} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
         onEndReachedThreshold={1.5} onEndReached={() => void session.loadOlder()}

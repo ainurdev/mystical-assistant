@@ -4,6 +4,7 @@ import { TextInput, View } from "react-native";
 import { controlRights, messageKey, type ControlProblem, type MessageRef } from "../../../shared/node/index.ts";
 import type { Snapshot } from "../../../shared/sessions/index.ts";
 import { safeHit, type SafeHit } from "../../../shared/deviceRuns/index.ts";
+import { provenHit } from "../../../shared/turnOutcomes/index.ts";
 import { Button, Group, Tap, Txt, useLook } from "../sidebar";
 import { Note, Sheet } from "./parts";
 import type { PhoneControls } from "./phone.ts";
@@ -71,15 +72,15 @@ type State = { of: string; hits: SafeHit[] } | { of: string; problem: ControlPro
 export function FindInChat({ controls, now, desktop, onShow }: { controls: PhoneControls; now: Snapshot; desktop: string; onShow?: (m: MessageRef) => void }) {
   const { c, theme, face } = useLook();
   const [words, setWords] = useState(""), [state, setState] = useState<State>(null), [open, setOpen] = useState<MessageRef | null>(null);
-  const shown = useRef(now.chat);
-  useEffect(() => { shown.current = now.chat; });
+  const shown = useRef(now);
+  useEffect(() => { shown.current = now; });
   const q = words.trim(), long = [...q].length >= 2, { nodeId, chat, title } = now;
   const may = !!now.desktop && controlRights(now.desktop.rights.level).search, id = chat?.id, project = chat?.project;
   useEffect(() => {
     if (!long || !may || id === undefined || project === undefined) return;
     let on = true;
     const t = setTimeout(() => {
-      void controls.app.desktop(nodeId).controls.searchChat({ id, project, title }, q).then((r) => { if (on) setState(r.ok ? { of: q, hits: r.value.flatMap((h) => safeHit(h, (n) => [...(controls.lists(n) ?? []), ...(shown.current ? [shown.current] : [])]) ?? []) } : { of: q, problem: r.problem }); });
+      void controls.app.desktop(nodeId).controls.searchChat({ id, project, title }, q).then((r) => { if (on) setState(r.ok ? { of: q, hits: r.value.flatMap((h) => safeHit(h, (n) => [...(controls.lists(n) ?? []), ...(shown.current.chat ? [shown.current.chat] : [])]) ?? []).map((h) => (h.withheld ? h : provenHit(h, () => shown.current.rows))) } : { of: q, problem: r.problem }); });
     }, WAIT_MS);
     return () => { on = false; clearTimeout(t); };
   }, [controls, nodeId, id, project, title, q, long, may]);
@@ -88,7 +89,8 @@ export function FindInChat({ controls, now, desktop, onShow }: { controls: Phone
     return <View><View style={{ flexDirection: "row" }}><Button label="Back to the results" onPress={() => setOpen(null)} /></View><MessageView controls={controls} message={open} words={q} desktop={desktop} onShow={onShow} /></View>;
   }
   const at = state?.of === q ? state : null, off = state && "problem" in state && state.problem.kind === "unavailable" ? state.problem : null;
-  const hits = at && "hits" in at ? at.hits : [];
+  // Proven anew on each draw: a turn's row can change, and then its words go from here too.
+  const hits = at && "hits" in at ? at.hits.map((h) => (h.withheld ? h : provenHit(h, () => now.rows))) : [];
   return (
     <View>
       <TextInput value={words} onChangeText={setWords} autoFocus placeholder="Words in this chat" placeholderTextColor={c.txd} accessibilityLabel="Words to find in this chat" autoCapitalize="none" autoCorrect={false} returnKeyType="search"
@@ -102,9 +104,9 @@ export function FindInChat({ controls, now, desktop, onShow }: { controls: Phone
       {hits.length > 0 && (
         <Group>
           {hits.map((h, i) => (
-            <Tap key={h.message ? messageKey(h.message) : i} label={`${h.kind ? WHAT[h.kind] : "Found"}: ${h.snippet}`} disabled={!h.message || !h.opens} onPress={() => setOpen(h.message)}
+            <Tap key={h.message ? messageKey(h.message) : i} label={`${h.kind && !h.withheld ? WHAT[h.kind] : "Found"}: ${h.snippet}`} disabled={!h.message || !h.opens} onPress={() => setOpen(h.message)}
               style={{ gap: 3, minHeight: 56, paddingHorizontal: 12, paddingVertical: 9, borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}>
-              <Txt size={12.5} color={c.txd}>{h.kind ? WHAT[h.kind] : "Found"}</Txt>
+              <Txt size={12.5} color={c.txd}>{h.kind && !h.withheld ? WHAT[h.kind] : "Found"}</Txt>
               <Marked text={h.snippet} words={h.withheld ? "" : q} />
             </Tap>
           ))}

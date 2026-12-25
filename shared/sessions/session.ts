@@ -23,6 +23,7 @@ import {
 import { ACTIVITY, checkIns, hush, joinActivity } from "../butlerActivity/index.ts";
 import { sentRuns, withoutRunDetails, type TurnRead } from "../deviceRuns/index.ts";
 import { explainMark, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
+import { endingOf, withoutFailures } from "../turnOutcomes/index.ts";
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
 import type { Draft, Shelf } from "./shelf.ts";
 import { sayMode } from "./mode.ts";
@@ -228,23 +229,27 @@ export function createSession(o: SessionDeps): ChatSession {
     for (const e of stored) { const l = by.get(e.turn_id); if (l) l.push(e); else by.set(e.turn_id, [e]); }
     const first = older === "none" ? 0 : turns.find((t) => by.get(t.id)?.some((e) => e.type !== ACTIVITY))?.seq ?? 0; // a late card can join a turn that isn't read yet
     const auto = checkIns(turns);
-    const next: Row[] = [], sent: TurnRead[] = [];
-    for (const t of turns) {
+    const out: Row[] = [], sent: TurnRead[] = [];
+    for (const [i, t] of turns.entries()) {
       if (t.seq < first) continue;
       const own = by.get(t.id) ?? [], now = live?.id === t.id ? live.events : past.get(t.id) ?? [];
       const going = t.id === turn.id ? turn.state === "live" || turn.state === "unclear" : false;
-      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${going}/${t.prompt.length}/${t.status}/${t.runtime}`;
+      const state = !going ? "over" : turn.state === "live" && turn.lingering ? "lingering" : "live", row = readsChats() ? "desktop" : "phone", next = turns[i + 1];
+      // A status or a reason can change without a new event, and with it what is an answer.
+      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${state}/${t.prompt.length}/${t.status}/${t.runtime}/${JSON.stringify(t.outcome)}/${row}/${next?.id}`;
       let have = folded.get(t.id);
       if (have?.of !== of) {
         // Joined first, since that tells two events apart by words the next step takes out.
         const all = joinActivity(own, now, joinLive), run = { turn: t, events: all, live: going }, { turn: shown, events: clean } = withoutRunDetails(t, all);
-        const { quiet, events } = auto.has(t.id) ? hush(shown, clean) : { quiet: false, events: clean };
-        folded.set(t.id, have = { of, rows: quiet ? [] : keepSame(have?.rows ?? [], foldTurn(shown, events, { live: going })), run: sentRuns({ nodeId: client.nodeId, chatId }, [run]).marks.length ? run : null });
+        // Judged by the row and the events as they came. Only then are the errors' own words taken out.
+        const ending = endingOf(t, clean, { state, row, next }), told = withoutFailures(t, clean);
+        const { quiet, events } = auto.has(t.id) ? hush(shown, told) : { quiet: false, events: told };
+        folded.set(t.id, have = { of, rows: quiet ? [] : keepSame(have?.rows ?? [], foldTurn(shown, events, { live: going, ending })), run: sentRuns({ nodeId: client.nodeId, chatId }, [run]).marks.length ? run : null });
       }
-      next.push(...have.rows);
+      out.push(...have.rows);
       if (have.run) sent.push(have.run);
     }
-    rows = next; runs = sent;
+    rows = out; runs = sent;
   }
 
   function wipe(): void {

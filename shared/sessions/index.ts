@@ -14,6 +14,7 @@
 import { madeHere, readOnly, receivedChat, removedThere, titleOf, type Chat, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
 import { hostedEntry } from "../deviceRuns/index.ts";
 import { taskOf, type TaskOf } from "../butlerActivity/index.ts";
+import type { Row } from "./fold.ts";
 import { createSession, type ChatSession, type Clock, type LinkState } from "./session.ts";
 import { openShelf, pruneShelves, type KeyValue, type Shelf } from "./shelf.ts";
 import { sayProblem } from "./words.ts";
@@ -96,6 +97,10 @@ export interface Sessions {
   /** Closes it once no screen shows it. Its draft stays. */
   release(session: ChatSession): void;
   chats(nodeId: string): Promise<Result<ChatList>>;
+  /** What a chat that is open here shows now. Null: it isn't open. Opens and reads nothing. */
+  seen(nodeId: string, chatId: string): readonly Row[] | null;
+  /** `f` runs whenever `seen` may say something else: an open chat changed or closed. */
+  watch(f: () => void): () => void;
   start(input: StartInput): Promise<Started>;
   suspend(): Promise<void>;
   resume(): void;
@@ -117,7 +122,8 @@ export function createSessions(o: SessionsOptions): Sessions {
   const open = new Map<string, { session: ChatSession; users: number }>();
   const shelves = new Map<string, Promise<Shelf>>();
   /** Teammates' chats, and those that can't be placed, as a list named them, so that opening one is never a guess. */
-  const theirs = new Map<string, Chat>();
+  const theirs = new Map<string, Chat>(), watching = new Set<() => void>();
+  const tell = () => { for (const f of [...watching]) f(); };
   const at = (nodeId: string, chatId: string) => `${nodeId}/${chatId}`;
   let away = false, first: Promise<string> | null = null;
 
@@ -142,6 +148,7 @@ export function createSessions(o: SessionsOptions): Sessions {
       onLink: (state, problem) => o.onLink?.(nodeId, problem && removedThere(problem) ? "removed" : state, problem),
     });
     open.set(key, { session, users: 1 });
+    session.subscribe(tell);
     if (away) await session.suspend(); else void session.open();
     return session;
   }
@@ -171,7 +178,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     if (!s || s.link !== "online" || s.turn.state === "unclear") return undefined;
     return s.cards.length ? "ask" : s.turn.state === "live" ? "work" : "idle";
   };
-  const drop = (key: string) => { const x = open.get(key); open.delete(key); void x?.session.close(); };
+  const drop = (key: string) => { const x = open.get(key); open.delete(key); if (x) tell(); void x?.session.close(); };
 
   return {
     session: make,
@@ -195,6 +202,8 @@ export function createSessions(o: SessionsOptions): Sessions {
       return { ok: true, value: { rights, lists: "all", stale: !!got.value.stale, busy: states && new Set(Object.keys(states)),
         chats: got.value.sessions.filter((c) => !c.archived).map((c) => listed(nodeId, deviceId, rights, shelf, c, lane(c.id))) } };
     },
+    seen: (nodeId, chatId) => open.get(at(nodeId, chatId))?.session.getSnapshot().rows ?? null,
+    watch(f) { watching.add(f); return () => { watching.delete(f); }; },
     async start({ nodeId, project, text, shownMode, confirm, make: given }) {
       if (!text.trim()) return { ok: false, message: "Write what it should do first." };
       const client = app.desktop(nodeId), shelf = await shelfOf(nodeId);
@@ -231,14 +240,14 @@ export function createSessions(o: SessionsOptions): Sessions {
     },
     async forget(nodeId) {
       for (const key of [...theirs.keys()]) if (key.startsWith(`${nodeId}/`)) theirs.delete(key);
-      for (const [key, x] of open) if (x.session.nodeId === nodeId) { open.delete(key); await x.session.close(); }
+      for (const [key, x] of open) if (x.session.nodeId === nodeId) { open.delete(key); tell(); await x.session.close(); }
       const s = shelves.get(nodeId) ?? shelfOf(nodeId);
       shelves.delete(nodeId);
       await (await s).erase();
     },
     async forgetAll() {
       const was = [...open.values()], had = [...shelves.values()];
-      open.clear(); shelves.clear(); theirs.clear();
+      open.clear(); shelves.clear(); theirs.clear(); tell();
       first = null;                                    // the phone gets another id with its next pairing
       await Promise.all(was.map((x) => x.session.close()));
       for (const s of had) await s.then((x) => x.erase(), () => {});

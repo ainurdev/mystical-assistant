@@ -21,6 +21,8 @@ import { addReports } from "../../../contract/chatReports/mock.ts";
 import { addDeviceRuns, RUNS } from "../../../contract/deviceRuns/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
+import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
+import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
@@ -34,7 +36,7 @@ import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
 LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
 
-const specs = withDocs(withButlerActivity(withEvents(demoDesktops()))), wake = withButlers(specs);
+const specs = withDocs(withEndings(withButlerActivity(withEvents(demoDesktops())))), wake = withButlers(specs);
 /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
 const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
 twin.chat.id = IDS.shortChat;
@@ -44,6 +46,7 @@ specs.find((d) => d.id === IDS.studio)!.chats.find((c) => c.chat.id === IDS.edit
 const studioSpec = specs.find((d) => d.id === IDS.studio)!, careful = studioSpec.profiles!.find((p) => p.id === "p_careful")!;
 studioSpec.profiles = [...studioSpec.profiles!, { ...careful, id: "p_second", name: "Careful, second login", account: "2" }];
 Object.assign(studioSpec.chats.find((c) => c.chat.id === IDS.shortChat)!.chat, { profile_id: "p_careful", permission_mode: null });
+studioSpec.chats.push(...namedChats(Date.now() / 1000));
 /** Two chats of teammates at Studio, and an ordinary one on Laptop with the id of one of them. */
 addReceived(studioSpec);
 const laptopSpec = specs.find((d) => d.id === IDS.laptop)!;
@@ -59,6 +62,7 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
 const places = demoProjects(), git = demoGit();
 /** Works where Git has changed files. */
 const rounding = places[IDS.studio]!.cwd![RUNS.asked] = git[IDS.studio]!["/shop"]!.trees[0]!.path;
+places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checkout";
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
 const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world);
 addDocs(world);
@@ -67,7 +71,9 @@ demoChatManagement(world);
 demoCopyMove(world, projects);
 addDeviceRuns(world);
 for (const [id, d] of world.desktops) git[id] ??= Object.fromEntries(d.spec.projects.map((p) => [p, gitRepoOf(p)]));
-const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true }));
+const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true })), named = new MockNamedFiles(world.desktop(IDS.studio));
+/** The mock's own turn of "One file it named", whose row changes without a new event. */
+const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
 let waitsIn: string | null = null;
 
@@ -162,6 +168,9 @@ function Tools() {
         {lose("Lose the reply to the next Git change or save", /git\/checked$|files\/save$|git\/fetch$/)}
         <PickRow kind="switch" label="In 15 seconds, change the basket's file where rounding is fixed" on={false} onPress={() => { setTimeout(() => files.get(IDS.studio)!.writeThere(rounding, "src/basket.ts", "// Newer, by somebody at the desktop\n"), 15_000); }} />
         <PickRow kind="switch" label="In 15 seconds, remove the worktree where rounding is fixed" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.path !== rounding); }, 15_000); }} />
+        <PickRow kind="switch" label="In 15 seconds, move 'Files it named, in a worktree' to fix/rounding" on={false} onPress={() => { setTimeout(() => projects.get(IDS.studio)!.moveChat(NAMED.tree, rounding), 15_000); }} />
+        <PickRow kind="switch" label="The agent of 'Files it named' went on in wt/checkout" on={named.rows.has(NAMED.main)} onPress={act(() => { if (!named.rows.delete(NAMED.main)) named.rows.set(NAMED.main, { work_cwd: "/home/you/work/.worktrees/shop/wt-checkout" }); })} />
+        <PickRow kind="switch" label="In 15 seconds, the turn of 'One file it named' failed after all" on={false} onPress={() => { setTimeout(() => Object.assign(oneNamed, { status: "error", outcome: { code: "restarted" } }), 15_000); }} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>

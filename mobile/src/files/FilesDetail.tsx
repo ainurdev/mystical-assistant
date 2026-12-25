@@ -32,12 +32,12 @@ export function FilesDetail(p: FilesDetailProps) {
 }
 
 /** By what it names, so that the same target in a new object neither reads again nor opens again. */
-const keyOf = ({ place: p, path }: FileTarget): string => JSON.stringify([p.nodeId, p.project, p.path, p.branch, p.main, path]);
+const keyOf = ({ place: p, path, line }: FileTarget): string => JSON.stringify([p.nodeId, p.project, p.path, p.branch, p.main, path, line ?? null]);
 
 /** The file another tab asked for, or why it isn't shown. It never becomes another file. */
 function Asked({ client, edits, machine, project, target, onClose }: Pick<FilesDetailProps, "client" | "edits" | "machine" | "project"> & { target: FileTarget; onClose: () => void }) {
   const { place, path } = target, wrong = misfit(target, machine.id, project.id) ?? misfit(target, client.nodeId, project.id);
-  if (!wrong) return <FilePage client={client} edits={edits} desktop={machine.name} projectName={project.name} place={place} path={path} asked onClose={onClose} />;
+  if (!wrong) return <FilePage client={client} edits={edits} desktop={machine.name} projectName={project.name} place={place} path={path} line={target.line} asked onClose={onClose} />;
   return (
     <Page title="This file isn't opened" where={`${machine.name} / ${project.name}`} onClose={onClose}>
       <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Txt mono size={12.5} selectable>{path}</Txt><Note say tone="bad">{sayFilesProblem(wrong, machine.name)}</Note></View>

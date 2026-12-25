@@ -24,6 +24,7 @@ import { createQueue, type Queue, type QueueGuard } from "./queue.ts";
 import { createStore, type Store } from "./store.ts";
 import { elsewhere, noPaths } from "./words.ts";
 import type { Lists } from "../../../shared/deviceRuns/index.ts";
+import type { Seen } from "../../../shared/turnOutcomes/index.ts";
 import { createTranscriptSearch, type TranscriptSearch } from "./search.ts";
 
 export interface PhoneControls {
@@ -100,6 +101,8 @@ export function createPhoneControls(o: {
   chatThere?(nodeId: string, chatId: string): ReturnType<ProfilesClient["chat"]>;
   /** withholdReceived(…).rows. Without it a search hit says nothing and opens nothing. */
   lists?: Lists;
+  /** What an open chat shows: sessions.seen. Without it no hit shows an answer's words. */
+  seen?: Seen;
   now?(): number;
 }): PhoneControls {
   const clock = o.now ?? Date.now, holds: Holds & Partial<Pick<KeptGuard, "ready" | "saved">> = o.holds ?? createHolds({ now: clock });
@@ -304,7 +307,7 @@ export function createPhoneControls(o: {
       return "refused" in got ? { state: "refused", message: `Not queued. ${got.refused}` } : got;
     },
     lists: o.lists ?? (() => null),
-    transcripts: createTranscriptSearch({ client, lists: o.lists ?? (() => null), async level(nodeId) {
+    transcripts: createTranscriptSearch({ client, lists: o.lists ?? (() => null), seen: o.seen, async level(nodeId) {
       const known = desks.get(nodeId);
       if (known) return known.rights.level;
       const got = await client(nodeId).connect();

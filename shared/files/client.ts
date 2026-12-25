@@ -30,7 +30,7 @@ export interface Place {
   main: boolean;
 }
 /** One exact file another panel asks for. What shared/git hands out (`{ place, path }`) fits. */
-export interface FileTarget { place: Place; path: string }
+export interface FileTarget { place: Place; path: string; /** Show this line, from 1. It chooses nothing: the file is `place` and `path`. */ line?: number }
 export type FilesProblem =
   | Problem
   /** That desktop doesn't have this. Trying again won't help. */

@@ -10,7 +10,9 @@
  */
 import { withActivity } from "../butlerActivity/index.ts";
 import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
+import { answersIn } from "../fileReferences/answered.ts";
 import { isKnown, type KnownEvent, type QuestionAnswer, type RunEvent, type Turn } from "../node/index.ts";
+import { endedWell, type TurnEnding } from "../turnOutcomes/index.ts";
 
 export interface Step {
   key: string;
@@ -32,10 +34,13 @@ export type Row =
   /** Added to a running turn. */
   | { k: "added"; key: string; turn: string; text: string; auto: boolean }
   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
-  | { k: "text"; key: string; turn: string; text: string }
+  /** `answer`: said by the agent in a turn that is on record as ended well, by its row and by its events. Left out when nobody knows. */
+  | { k: "text"; key: string; turn: string; text: string; answer?: true }
   | { k: "note"; key: string; turn: string; tone: NoteTone; text: string }
   /** Plans, checks, reports and the rest: shared/eventRows. */
-  | { k: "event"; key: string; turn: string; row: EventRow };
+  | { k: "event"; key: string; turn: string; row: EventRow }
+  /** Why it ended, where there is something to say: shared/turnOutcomes. Always the last row of its turn. */
+  | { k: "end"; key: string; turn: string; ending: TurnEnding };
 
 /** Text sent by Mystical itself or by a page, not by a person (bridge/sender.py). */
 const automatic = (by: string | null | undefined): boolean => !!by && /^(mystical:|browser$)/.test(by);
@@ -70,15 +75,21 @@ const answered = (answers: QuestionAnswer[] | undefined): string =>
 export interface FoldOptions {
   /** The turn may still go on: its open steps are running and its open cards still wait. */
   live: boolean;
+  /** endingOf() of this turn. */
+  ending?: TurnEnding | null;
 }
+/** An error's own words can hold a path, a command or a key, so they stay on the desktop. */
+const BROKE = "An error came up here. Its details are on the desktop.";
 
-export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime">, given: readonly RunEvent[], o: FoldOptions): Row[] {
+/** `turn`: its status and its reason as the desktop sent them last. Without them no row is an answer. */
+export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime"> & Partial<Pick<Turn, "status" | "outcome">>, given: readonly RunEvent[], o: FoldOptions): Row[] {
   const events = withoutRunCommands(given, turn.runtime);      // a Run's command can hold a password
   const rows: Row[] = [];
   if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.prompt, at: turn.started, auto: automatic(turn.sent_by) });
   const open = new Map<string, Step>();   // steps still waiting for their end, by tool id
   const asks = new Map<string, { row: Extract<Row, { k: "note" }>; what: string }>();
   let said = "";
+  const sure = !o.live && endedWell(turn) && answersIn(given) ? { answer: true as const } : {};
   const work = (key: string): Extract<Row, { k: "work" }> => {
     const last = rows.at(-1);
     if (last?.k === "work") return last;
@@ -97,11 +108,12 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
       case "text":
         if (!e.text.trim()) return;
         said = e.text.trim();
-        rows.push({ k: "text", key, turn: turn.id, text: e.text });
+        rows.push({ k: "text", key, turn: turn.id, text: e.text, ...sure });
         return;
       case "result":
         // The last thing said comes a second time as the result.
-        if (e.is_error) note(key, "bad", e.result.trim() || "The turn ended with an error.");
+        // A failing one is never drawn: its words may be the error's own, and the end's row says the rest.
+        if (e.is_error) { if (!o.ending) note(key, "bad", BROKE); }
         else if (e.result.trim() && e.result.trim() !== said) rows.push({ k: "text", key, turn: turn.id, text: e.result });
         said = e.result.trim();
         return;
@@ -138,8 +150,8 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
       case "steer":
         rows.push({ k: "added", key, turn: turn.id, text: e.text, auto: automatic(e.sent_by) });
         return;
-      case "error": note(key, "bad", e.message); return;
-      case "stopped": note(key, "plain", "The turn was stopped."); return;
+      case "error": if (!o.ending) note(key, "bad", BROKE); return;
+      case "stopped": if (!o.ending) note(key, "plain", "The turn was stopped."); return;
       case "permission": {
         const what = e.summary || e.tool_name;
         asks.set(e.request_id, { row: note(key, "ask", `Asked for approval: ${what}`), what });
@@ -184,6 +196,7 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
   if (!o.live) for (const a of asks.values()) { a.row.tone = "plain"; a.row.text += "\nNo answer is recorded."; }
   const last = rows.at(-1);
   if (o.live && last?.k === "work") last.running = true;
+  if (o.ending) rows.push({ k: "end", key: `${turn.id}:end`, turn: turn.id, ending: o.ending });
   return rows;
 }
 

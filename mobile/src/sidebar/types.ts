@@ -120,6 +120,8 @@ export interface TranscriptHit extends ChatRef {
   turn?: string; seq?: number | null;
   /** This phone can't tell what the chat is: draw `title` as it is here, and open nothing. */
   opens?: false;
+  /** `snippet` is an answer's words, and holds only as long as an open chat proves them: TranscriptSearch.check. */
+  proven?: true;
 }
 
 /** Which chats a search covers. `machine` null: every desktop, every workspace. */

@@ -5,8 +5,11 @@ import { fade, mix } from "../../../shared/themes";
 import type { Row, Step } from "../../../shared/sessions/index.ts";
 import { isActivity } from "../../../shared/butlerActivity/index.ts";
 import { ActivityCard, type Activity } from "../butlerActivity";
+import type { EndingContext } from "../../../shared/turnOutcomes/index.ts";
+import { NamedFiles } from "../fileReferences";
 import { EventRowView, type EventRowViewProps } from "../eventRows";
 import { Icon, Tap, Txt, useLook } from "../sidebar";
+import { TurnEnd } from "../turnOutcomes";
 import { Glyph, TAP } from "./glyph";
 import { Markdown } from "./Markdown";
 
@@ -83,12 +86,13 @@ function Work({ row, open, onOpen }: { row: Extract<Row, { k: "work" }>; open: b
   );
 }
 
-export const RowView = memo(function RowView({ row, open, onOpen, slots, onOpenChat, detail, activity }: { row: Row; activity?: Activity } & Omit<EventRowViewProps, "row">) {
+export const RowView = memo(function RowView({ row, open, onOpen, slots, onOpenChat, detail, activity, context }: { row: Row; activity?: Activity; /** For an "end" row only. */ context?: EndingContext } & Omit<EventRowViewProps, "row">) {
   const { c } = useLook();
   switch (row.k) {
     case "prompt": return <Said text={row.text} foot={`${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
     case "added": return <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
-    case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /></View>;
+    case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} answer={row.answer} /></View>;
+    case "end": return context ? <TurnEnd ending={row.ending} context={context} /> : null;
     case "event": return isActivity(row.row) ? <ActivityCard row={row.row} open={open} onOpen={onOpen} activity={activity} /> : <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} detail={detail} />;
     case "work": return <Work row={row} open={open} onOpen={onOpen} />;
     case "note": {

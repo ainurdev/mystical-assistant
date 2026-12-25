@@ -5,6 +5,7 @@ import type { Edits, FilesClient, FileTarget } from "../../../shared/files/index
 import type { GitClient } from "../../../shared/git/index.ts";
 import { useStore, type PhoneControls } from "../controls";
 import type { Desktops } from "../data/desktops";
+import { useHandedFile } from "../fileReferences";
 import { FilesDetail } from "../files";
 import { GitDetail } from "../git";
 import { useChatSession } from "../sessions";
@@ -26,10 +27,12 @@ function Closed({ children }: { children: ReactNode }) {
 }
 
 /** `asked`: one exact file another part of the app named for this very chat. */
-export function FilesTab({ client, edits, asked, onAskedClosed, ...base }: Base & { client: FilesClient; edits: Edits; asked: FileTarget | null; onAskedClosed: () => void }) {
+export function FilesTab({ client, edits, asked, onAskedClosed, onAskedGone, ...base }: Base & { client: FilesClient; edits: Edits; asked: FileTarget | null; onAskedClosed: () => void; /** This very file left the screen by another way: forget it. */ onAskedGone: (f: FileTarget) => void }) {
   const { place } = useWorkplace(base), { machine, project } = base.at;
+  // One read for one press: while it is open the panel stands in that file's own checkout.
+  const folder = useHandedFile({ file: asked, folder: place.ok ? place.folder : null, shown: place.ok, onGone: onAskedGone });
   if (!place.ok || !machine || !project) return <Closed>{place.ok ? "" : place.say}</Closed>;
-  return <FilesDetail client={client} edits={edits} machine={machine} project={project} folder={place.folder} openFile={asked} onFileClosed={onAskedClosed} />;
+  return <FilesDetail client={client} edits={edits} machine={machine} project={project} folder={folder} openFile={asked} onFileClosed={onAskedClosed} />;
 }
 
 export function GitTab({ client, onOpenFile, onChat, ...base }: Base & { client: GitClient; onOpenFile: (f: FileTarget) => void; /** Back to the chat, where drafted words are. */ onChat: () => void }) {
