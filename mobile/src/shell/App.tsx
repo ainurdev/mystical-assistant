@@ -26,7 +26,8 @@ import { AppChecksPage, createAppChecks, phoneNet } from "../appChecks";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createReports, recordDetail, type RenderText } from "../chatReports";
-import { ButlerPanel, BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
+import { createButlerSetups, NewButlerButton } from "../butlerSetup";
+import { BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
 import { createDesktops } from "../data/desktops";
 import { keepIn } from "../data/keep";
 import { quietLink, ruleless } from "../data/quiet";
@@ -47,6 +48,8 @@ import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, ty
 import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
+import { AgentPanels, RoleRow, ToolsRow, useAgentPanels } from "./Agents";
+import { ButlerTab, readBoard } from "./Butler";
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { createAutos } from "./autos";
 import { AutomationsTab } from "./Autos";
@@ -61,6 +64,8 @@ import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
 import { SettingsHub, type SettingsStart } from "../settings";
+import { createAgentTools } from "../tools";
+import { createProvidersBook } from "../../../shared/providers/index.ts";
 import { EffectsGroup, EffectsLayer, ThemeEffects } from "../themeEffects";
 import { shield } from "./shield";
 import { shutOut } from "./work";
@@ -146,9 +151,12 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) && "Changes to files that you haven't saved there are lost.",
     autos.desk.drafts(id).length && "Automations you were writing for it are lost.",
   ].filter(Boolean).join(" ") || null;
+  /** Making Butlers, and ordinary chats of them again. It asks and changes through the same guarded link. */
+  const setups = createButlerSetups({ app, link, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked,
+    born: (n, chat, askedAt) => { controls.born(n, chat, askedAt); return sessions.remember(n, chat); } });
   const levels = new Map<string, Level | null>();
   desktops.subscribe(() => {
-    for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
+    for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); setups.saw(id, now); }
       autos.saw(id);
       const bar = barred(id);
       if (bar) notices.shut(id, bar);
@@ -171,7 +179,11 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   const settings = createSettingsBook(link);
   /** The Git levels of chats and projects. It only reads. */
   const gitLevels = createGitLevels({ link, deviceId: async () => (await app.device()).deviceId });
-  watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); });
+  /** Servers, skills and rules. It keeps one time for each desktop on the phone: until when a change without an answer may still arrive. */
+  const agentTools = createAgentTools({ link, desktop: (id) => app.desktop(id), storage });
+  /** Each desktop's accounts, in memory only. They are read once a person agreed, and what they have left isn't here. */
+  const providers = createProvidersBook(link);
+  watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); agentTools.deny(id, problem); providers.deny(id, problem); setups.deny(id, problem); });
   /** What each desktop said of its usage, in memory. Its providers are asked only from a tap on the button that says so. */
   const usage = createUsageBook(whileLetIn(link, (id) => access.locked(id)));
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
@@ -187,6 +199,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   const limits = createLimits({ link, locked: access.locked, barred: access.barred, folder: pins.mayRun, held: holds.blocked, store: storage });
   const fresh = (id: string | null) => {
     if (id === null) notices.forgetAll(); else notices.forget(id);
+    setups.clear(id);
     placed.forget(id);
     checks.clear(id);
     computers.forget(id);
@@ -198,6 +211,8 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     refs.forget(id);
     if (id === null) settings.forgetAll(); else settings.forget(id);
     gitLevels.clear(id);
+    agentTools.clear(id);
+    if (id === null) providers.forgetAll(); else providers.forget(id);
     void manage.clear(id);
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); limits.forget(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
@@ -252,6 +267,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     useEffect(() => { if (limit && !isOpen(limit)) setLimit(null); if (queueOf && !isOpen(queueOf)) setQueueOf(null); }); // eslint-disable-line react-hooks/exhaustive-deps
     const openLimit = useCallback((nodeId: string, chatId: string) => { limits.chat(nodeId, chatId).look(); setLimit({ nodeId, chatId }); }, []);
     const closeQueue = useCallback(() => setQueueOf(null), []);
+    const panels = useAgentPanels(data.machines);
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const [checking, setChecking] = useState(false), net = phoneNet(useNetworkState());
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
@@ -321,7 +337,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
       setLook(l);
     };
     /** Codes, keys, access, reviews and rules are read without anything over them. */
-    const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on || checking || !!compacts || !!limit || top === "notifications";
+    const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on || checking || !!compacts || !!limit || panels.on || top === "notifications";
     return (
       <SafeAreaProvider>
         <SessionsProvider sessions={sessions}><ButlersProvider butlers={butlers}>
@@ -349,6 +365,9 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
               {limit && isOpen(limit) && paired(limit.nodeId) && <LimitPage limits={limits} {...limit} desktop={nameAt(limit.nodeId)} barred={access.locked(limit.nodeId)} onClose={() => setLimit(null)}
                 links={{ onReviewLogin: (c) => setAgent({ ...c, start: null, on: true }), onQueue: setQueueOf, onUsage: () => nav.openDetail("usage") }} />}
               {queueOf && isOpen(queueOf) && paired(queueOf.nodeId) && <QueueOf controls={controls} {...queueOf} desktop={nameAt(queueOf.nodeId)} onClose={closeQueue} />}
+              <AgentPanels panels={panels} tools={agentTools} providers={providers} setups={setups} machines={data.machines} nameAt={nameAt} onProfiles={(id) => setProfiles({ nodeId: id, on: true })}
+                onMade={(m) => { nav.closeSheets(); nav.openChat({ machine: m.nodeId, id: m.chatId, project: m.project, title: m.title }); }} onLists={() => void desktops.refresh()}
+                onRole={(c) => { sessions.retry(c.nodeId); void desktops.refresh(); if (paired(c.nodeId) && lets(c.nodeId)) void readBoard(butlers, c); }} />
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
@@ -372,7 +391,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 </WithBackground>
               ),
               detail: (tab, at) => (tab === BUTLER_TAB.key
-                ? <ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
+                ? <ButlerTab onRole={(c, to) => panels.open({ k: "role", ...c, to })} nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
                 : tab === DOCS_TAB
                 ? <DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} />
                 : tab === "files"
@@ -399,11 +418,20 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                       <Go icon="git-branch" label="May agents commit and push?" sub="Git access of this chat, its project and this desktop" onPress={() => setGit({ nodeId: at.ref.machine, target: { scope: "chat", chatId: at.ref.id } })} />
                       <Go icon="gauge" label="When does this chat compact?" sub="The point where it sums itself up to make room" onPress={() => setCompacts({ nodeId: at.ref.machine, chatId: at.ref.id })} />
                       <Go icon="history" label="What happens at a usage limit?" sub="What its desktop does by itself, and what you can answer" onPress={() => openLimit(at.ref.machine, at.ref.id)} />
-                      <DevServerLine at={at} onPress={() => nav.openDetail("devServers")} /></Group>}
+                      <DevServerLine at={at} onPress={() => nav.openDetail("devServers")} />
+                      {desktops.level(at.ref.machine) === "admin" && <ToolsRow at={at} controls={controls} onOpen={panels.open} />}
+                      {desktops.level(at.ref.machine) === "admin" && <RoleRow at={at} controls={controls} onOpen={panels.open} />}</Group>}
                     of={<SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
-                return m && p && level ? <WorktreeChoice client={desktops.projects(m.id)} level={level} desktop={m.name} project={p} places={places} /> : null;
+                if (!m || !p || !level) return null;
+                const picked = places.get(m.id, p.id);
+                return (
+                  <View style={{ alignItems: "flex-start", gap: 6 }}>
+                    <WorktreeChoice client={desktops.projects(m.id)} level={level} desktop={m.name} project={p} places={places} />
+                    <NewButlerButton onPress={() => panels.open({ k: "newButler", nodeId: m.id, project: p.id, worktree: picked && !picked.main ? nameOf(picked) : null })} />
+                  </View>
+                );
               },
               machine: (m) => {
                 const link = <DesktopConnection pairing={pairing} nodeId={m.id} name={m.name} shield={shield} onPair={pair} loses={wordsLost(m.id)} />, level = desktops.level(m.id);
@@ -420,7 +448,11 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 onAttention={() => { nav.closeSheets(); if (nav.state.chat) nav.leave(nav.state.chat.machine); setPrefs({ ...prefs, tab: "attention" }); }} />,
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
               settings: () => <SettingsHub look={look} onLook={wear} effects={<EffectsGroup family={family} effects={effects} onEffects={setEffects} />} machines={data.machines} book={settings} tools={tools?.()} start={there} onStarted={() => setThere(null)}
-                links={{ connection, profiles: (id) => setProfiles({ nodeId: id, on: true }) }}
+                links={{ connection, profiles: (id) => setProfiles({ nodeId: id, on: true }), more: [
+                  { key: "tools", label: "Agent Tools", sub: "Servers, skills, rules", onOpen: (id) => panels.open({ k: "tools", nodeId: id }) },
+                  { key: "plugins", label: "Plugins", sub: "Only on the desktop", onOpen: (id) => panels.open({ k: "plugins", nodeId: id }) },
+                  { key: "providers", label: "Providers and accounts", sub: "Logins, and turning one off", onOpen: (id) => panels.open({ k: "providers", nodeId: id }) },
+                ] }}
                 desktops={<>
                   <PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />
                   <View style={{ height: 10 }} />

@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["../../shared/providers", "."],
+  "exclude": ["*.check.ts"]
+}

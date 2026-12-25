@@ -17,6 +17,7 @@ import { sameFigures } from "../../../contract/autoCompact/withUsage.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
+import { addButlerSetup } from "../../../contract/butlerSetup/mock.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
 import { demoCopyMove } from "../../../contract/chatCopyMove/mock.ts";
 import { demoChatManagement } from "../../../contract/chatManagement/mock.ts";
@@ -29,7 +30,7 @@ import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferen
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addNotices } from "../../../contract/notices/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
-import { demoGitLevels } from "../../../contract/gitLevels/mock.ts";
+import { demoGitLevels, GIT_CHATS } from "../../../contract/gitLevels/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
 import { addComputers } from "../../../contract/computerStatus/mock.ts";
 import { addLoads, NO_PSUTIL, SAMPLE } from "../../../contract/desktopLoad/mock.ts";
@@ -41,6 +42,8 @@ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mo
 import { addReleaseNotes } from "../../../contract/releaseNotes/mock.ts";
 import { addSettings } from "../../../contract/settings/mock.ts";
 import { addUsage } from "../../../contract/usage/mock.ts";
+import { addProviders } from "../../../contract/providers/mock.ts";
+import { addTools, furnish } from "../../../contract/tools/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
 import { picker } from "../data/picker";
@@ -80,7 +83,9 @@ const places = demoProjects(), git = demoGit();
 const rounding = places[IDS.studio]!.cwd![RUNS.asked] = git[IDS.studio]!["/shop"]!.trees[0]!.path;
 places[IDS.studio]!.cwd![LIMIT_CHATS.asks] = places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checkout";
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
-const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world);
+const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), woke = wake(world), butler = woke.studio, background = addBackground(world);
+for (const t of addTools(world).values()) furnish(t);
+addProviders(world);
 addDocs(world);
 addReports(world);
 demoChatManagement(world);
@@ -92,6 +97,10 @@ const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true
 const autos = addAutomations(world, Object.fromEntries(Object.entries(demoAutomations()).map(([id, d]) => [id, { ...d, cwds: {}, trees: {} }])));
 const studioAutos = autos.get(IDS.studio)!;
 addReleaseNotes(world);
+/** After every part that has a board of its own, and before the chats of Git's: its Butler has a task, so it stays one. */
+const setup = addButlerSetup(world, { boards: { [IDS.studio]: [woke.studio], [IDS.laptop]: [woke.laptop] } }).get(IDS.studio)!;
+setup.elevateThere(GIT_CHATS.butler); setup.tasks.set(GIT_CHATS.butler, [{ id: "seeds", seq: 1, state: "running" }]);
+setup.rows.set(GIT_CHATS.kimi, { agent: "kimi" });
 /** After the automations, whose quiet hours it goes on from. A Butler made by another part is one here too, and Git's own mock answers every read of a level by itself. */
 demoGitLevels(world, addSettings(world));
 /** Last: the automations' and the settings' mocks answer this route too. Its teammate's chat and hosted run are the ones Studio lists already. */
@@ -204,6 +213,8 @@ function Tools() {
         <PickRow kind="switch" label="In 15 seconds, the limit of the early apples is over" on={false} onPress={() => { setTimeout(() => limits.get(IDS.studio)!.reset(LIMIT_CHATS.asks), 15_000); }} />
         <PickRow kind="switch" label="Queue a prompt at Studio, behind the early apples" on={false} onPress={act(() => { studio.pauseQueue(LIMIT_CHATS.asks, true); studio.queueThere(LIMIT_CHATS.asks, "Then the pears"); })} />
         <PickRow kind="switch" label="In 15 seconds, remove the worktree of the early apples" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.branch !== "wt/checkout"); }, 15_000); }} />
+        {lose("Lose the reply to the next login turned off or on", /api\/accounts$/)}
+        {lose("Lose the reply to the next change of agent tools", /api\/(tool-policy|mcp-share|skill-share|rules)$/)}
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />
