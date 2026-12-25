@@ -34,7 +34,8 @@ import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { MarkdownText } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
 import { blocksOf } from "../../../shared/sessions/index.ts";
-import { createDesk, createTeamClient, type TeamClient } from "../../../shared/team/index.ts";
+import type { Snapshot } from "../../../shared/sessions/index.ts";
+import { createDesk, createTeamClient, type Ask, type TeamClient } from "../../../shared/team/index.ts";
 import { ChatBody, Markdown, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
 import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
@@ -45,7 +46,7 @@ import { accessAt, type AccessNow } from "./latest";
 import { WithNamedFiles } from "./Named";
 import { DetailWithPins, Suggestions, WithAside, WithPins } from "./ChatTools";
 import { createTeamShares, ReviewShareRow, TeamSharesPage, TeamSharesRow, type OwnChat } from "../teamShares";
-import { anyHold, folderCheck } from "./team";
+import { anyHold, folderCheck, pressStop } from "./team";
 import { TeamTab } from "./TeamTab";
 import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
@@ -81,7 +82,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const whole = createMystical({ link: pins.link, pairing: node.pairing });
   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
   const reports = createReports({ link }), reviews = new Map<string, ProfilesClient>();
-  const controls = createPhoneControls({ app: base, picker, holds, queueTarget: queueTargetFrom(pins), lists: placed.rows, seen: (id, chat) => desktops.sessions.seen(id, chat), chatThere: (id, chat) => profilesOn(id).chat(chat) });
+  const controls = createPhoneControls({ app: base, picker, holds, queueTarget: queueTargetFrom(pins), stopRoute: (id, chatId) => teamOn(id).stopRoute({ chatId }), lists: placed.rows, seen: (id, chat) => desktops.sessions.seen(id, chat), chatThere: (id, chat) => profilesOn(id).chat(chat) });
   /** Its writes go out under a hold (controls.holding), so it is the only one the pages get. */
   const profilesOn = (id: string): ProfilesClient => {
     let c = reviews.get(id);
@@ -215,10 +216,13 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
+    /** A Stop that is looked at first: its review opens in the Agents tab of that very chat, if that is still the one that is open. */
+    const [stopping, setStopping] = useState<{ chat: string; ask: Ask } | null>(null), begun = useCallback(() => setStopping(null), []);
     const extras = useMemo<ChatExtras>(() => {
-      const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
-      // A helper's end is reported to main and can start it. The Agents tab says so, checks it, and stops it there.
-      return { ...own, stop: (now) => (now.chat?.origin === "helper" ? () => nav.openDetail(TEAM_TAB) : null), events: EVENTS, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
+      const helper = (now: Snapshot) => (now.chat?.origin === "helper" ? now.title || "This helper" : null);
+      const review = (now: Snapshot) => (ask: Ask) => { const open = last.chat; if (open?.machine === now.nodeId && open.id === now.chatId) { nav.openDetail(TEAM_TAB); setStopping({ chat: `${now.nodeId}/${now.chatId}`, ask }); } };
+      const own = chatExtras(controls, { onReviewStop: (now, job) => review(now)({ do: "stop", who: { id: now.chatId, name: helper(now) ?? "main" }, job }), onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
+      return { ...own, stop: async (now, plain) => { if (now.turn.id) await pressStop(teamOn(now.nodeId), { chatId: now.chatId, job: now.turn.id, helper: helper(now) }, plain, review(now)); }, events: EVENTS, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
         hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</>,
         suggest: (now, session, box) => <Suggestions key={`${now.nodeId}/${now.chatId}`} engine={suggestions} desktops={desktops} now={now} session={session} box={box} /> };
     }, []);
@@ -226,6 +230,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     const [asked, setAsked] = useState<{ chat: string; file: FileTarget; from: "git" | "answer" } | null>(null);
     const askedFor = nav.state.chat && nav.state.detail === "files" ? `${nav.state.chat.machine}/${nav.state.chat.id}` : null;
     useEffect(() => { if (asked && asked.chat !== askedFor) setAsked(null); }, [asked, askedFor]);
+    const teamFor = nav.state.chat && nav.state.detail === TEAM_TAB ? `${nav.state.chat.machine}/${nav.state.chat.id}` : null;
+    useEffect(() => { if (stopping && stopping.chat !== teamFor) setStopping(null); }, [stopping, teamFor]);
     // Words to one chat's agents go when you leave it. Kept out here, so a screen that is built anew loses nothing.
     const openAt = nav.state.chat;
     useEffect(() => {
@@ -323,7 +329,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 : tab === DOCS_TAB
                 ? <DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} />
                 : tab === TEAM_TAB
-                ? <TeamTab key={`${at.ref.machine}/${at.ref.id}/${teamAges.get(at.ref.machine) ?? 0}`} on={nav.state.detail === TEAM_TAB && !nav.state.sheets.length} at={at} desktops={desktops} client={teamOn(at.ref.machine)} desk={teamDesk}
+                ? <TeamTab key={`${at.ref.machine}/${at.ref.id}/${teamAges.get(at.ref.machine) ?? 0}`} on={nav.state.detail === TEAM_TAB && !nav.state.sheets.length} at={at} desktops={desktops} client={teamOn(at.ref.machine)} desk={teamDesk} begin={stopping?.chat === `${at.ref.machine}/${at.ref.id}` ? stopping.ask : null} onBegun={begun}
                     onOpenChat={(id) => (id === at.ref.id ? nav.back() : nav.openChat({ machine: at.ref.machine, id, project: at.project?.id }))} />
                 : tab === "files"
                 ? <FilesTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).files} edits={edits} asked={asked?.chat === `${at.ref.machine}/${at.ref.id}` ? asked.file : null}

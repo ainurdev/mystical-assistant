@@ -31,8 +31,8 @@ export interface ChatExtras {
   above?: (now: Snapshot) => ReactNode;
   /** Commands, paths and names for the word at the caret, over the field. It puts text in the draft and sends nothing. */
   suggest?: (now: Snapshot, session: ChatSession, box: SuggestBox) => ReactNode;
-  /** Where this chat's Stop leads instead, when stopping it can start another chat. Null: it stops at once. */
-  stop?: (now: Snapshot) => (() => void) | null;
+  /** A press on this chat's Stop. It calls `plain`, which stops the turn of `now` and no later one, or leads to where it is looked at first. */
+  stop?: (now: Snapshot, plain: () => Promise<void> | void) => Promise<void>;
   /** In the chat's place, when it is a teammate's device run. */
   hosted?: (now: Snapshot) => ReactNode;
 }
@@ -104,7 +104,7 @@ function draftNote(now: Snapshot, desktop: string): string {
 
 function Composer({ session, now, desktop, bottom, extras }: { session: ChatSession; now: Snapshot; desktop: string; bottom: number; extras?: ChatExtras }) {
   const { c, theme, face, scale } = useLook();
-  const [focus, setFocus] = useState(false);
+  const [focus, setFocus] = useState(false), [asking, setAsking] = useState(false);
   const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text, box = useSuggestBox(text);
   const online = now.link === "online", docked = now.cards.length > 0, note = docked && now.notice ? "" : draftNote(now, desktop); // over a card there is room for one of the two, and the notice says it first
   const ready = online && !!text.trim() && !now.busy && now.turn.state !== "unclear";
@@ -113,6 +113,12 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   const mode = sayMode(now.mode.id, desktop, now.mode);
   const unsure = mode.tone === "unknown" || mode.tone === "unread", first = online && !!now.chat && now.access === "drive" && now.mode.now && (now.turn.state === "none" || unsure);
   const shown = now.mode.key, go = () => void (adding ? session.add({ shown }) : session.send({ shown }));
+  const stop = () => {
+    const { id } = now.turn, plain = () => (session.getSnapshot().turn.id === id ? session.stop() : undefined);
+    if (!extras?.stop) return void plain();
+    setAsking(true);
+    void extras.stop(now, plain).finally(() => setAsking(false));
+  };
   // A mode nobody can name needs its own yes, and not only a line above the field.
   const send = () => (mode.tone !== "unknown" ? go() : Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}`, [{ text: "Don't send", style: "cancel" }, { text: "Send anyway", onPress: go }], { cancelable: true }));
   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
@@ -138,7 +144,7 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
             {extras?.options ? extras.options(now, session) : !!now.chat && <Txt mono size={12} color={c.txd} lines={1}>{how}</Txt>}
           </View>
           {live && (
-            <Tap label={now.turn.stopping ? "Asked to stop" : `Stop the work on ${desktop}`} disabled={!online || !!now.busy || now.turn.stopping} onPress={extras?.stop?.(now) ?? (() => void session.stop())}
+            <Tap label={now.turn.stopping ? "Asked to stop" : `Stop the work on ${desktop}`} disabled={!online || !!now.busy || now.turn.stopping || asking} onPress={stop}
               style={{ flexDirection: "row", alignItems: "center", gap: 7, minHeight: TAP, paddingHorizontal: 13, borderWidth: 1, borderColor: mix(c.err, 0.45, c.line2), borderRadius: theme.radius.m, opacity: online ? 1 : 0.6 }}>
               <Glyph name="square" size={15} color={c.err} /><Txt size={14} w="600" color={c.err}>{now.turn.stopping ? "Stopping…" : "Stop"}</Txt>
             </Tap>

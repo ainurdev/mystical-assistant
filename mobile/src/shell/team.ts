@@ -1,7 +1,7 @@
 /** What the Agents tab stands on beside an open chat: who may see it, what holds a start, and in which folder one would work. Pure. */
 import type { Pins } from "../../../shared/projects/index.ts";
 import type { Snapshot } from "../../../shared/sessions/index.ts";
-import type { FolderCheck, StartGuard } from "../../../shared/team/index.ts";
+import type { Ask, FolderCheck, StartGuard, TeamClient } from "../../../shared/team/index.ts";
 import { folderWords } from "../controls/words.ts";
 import type { AccessNow } from "./latest.ts";
 
@@ -18,6 +18,16 @@ export const folderCheck = (pins: Pick<Pins, "mayRun" | "mayQueue">, nodeId: str
   return t.why === "queue" ? "Main works in a worktree of its own, and this would start a turn of it that could work in the project's main folder. Write in the chat itself instead, or do it on that desktop."
     : `${folderWords(t.why)} Look at that in the chat first.`;
 };
+
+/**
+ * A press on a chat's Stop, with the turn that was seen. It goes as it is (`plain`, which has to stop that very turn),
+ * or to the review of the Agents tab when somebody could start after it, or when nobody can say. A helper's always does:
+ * its end is reported to main.
+ */
+export async function pressStop(client: Pick<TeamClient, "stopRoute">, at: { chatId: string; job: string; helper: string | null }, plain: () => Promise<void> | void, review: (ask: Ask) => void): Promise<void> {
+  if (at.helper === null && (await client.stopRoute({ chatId: at.chatId })) === "plain") return plain();
+  review({ do: "stop", who: { id: at.chatId, name: at.helper ?? "main" }, job: at.job });
+}
 
 export type TeamPlace = { ok: true } | { ok: false; say: string };
 /** `may`: by the lists' last word, which silence doesn't undo (data/desktops.ts). What isn't ok reads nothing. */

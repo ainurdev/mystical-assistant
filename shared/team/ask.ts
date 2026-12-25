@@ -73,7 +73,7 @@ export interface Runs {
   folder: string | null;
   /** Where its commands last ran, when that is another one. A turn starts there only once `folder` is gone. */
   last: string | null;
-  /** By name. A rule of a tool is said to be one, and its words stay out: they can hold a key. Null: not told. */
+  /** Claude's own tools by name, and every other rule only counted: its words can be a command, a path or a key. Null: not told. */
   toolsOff: readonly string[] | null;
   /** Another number when any of those rules changed. Says nothing about them. */
   toolsMark: number | null;

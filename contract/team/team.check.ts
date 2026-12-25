@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createMystical, type NodeLink } from "../../shared/node/index.ts";
-import { actWords, controlBlock, createDesk, createTeamClient, delegationCard, deliveryWords, DESKTOP_ONLY, everyone, heldOf, helperChoice, HELPERS_WORDS, kindWords, machineOf, nameBlock, rowsWords, ruleWords, runWords, statusWords, TEAM_ROUTES, teamLine, type AgentRow, type Ask, type Board, type Channel, type Message, type StartGuard, type TeamResult } from "../../shared/team/index.ts";
+import { actWords, controlBlock, createDesk, createTeamClient, delegationCard, deliveryWords, DESKTOP_ONLY, everyone, heldOf, helperChoice, HELPERS_WORDS, kindWords, machineOf, nameBlock, rowsWords, ruleWords, runWords, statusWords, TEAM_ROUTES, teamLine, toolLabels, type AgentRow, type Ask, type Board, type Channel, type Message, type StartGuard, type TeamResult } from "../../shared/team/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { createTeamWorld, HELPERS, STUDIO, type TeamSpec } from "./mock.ts";
 
@@ -40,7 +40,8 @@ test("each route needs the access this says, and the client doesn't ask below it
   const b = val(await t.client.open(long));
   assert.equal(b.team.state, "look"); assert.equal(b.chat, null); assert.equal(b.jobs, null); assert.equal(b.rows.length, 7);
   assert.match(controlBlock(b)!, /look/);
-  for (const ask of [{ do: "message", to: tests, text: "x" }, { do: "hold" }, { do: "stop-all" }, { do: "stop", who: tests, job: "ab" }] as Ask[]) assert.equal(kind(await t.client.prepare(long, ask)), "access");
+  for (const ask of [{ do: "message", to: tests, text: "x" }, { do: "hold" }, { do: "stop-all" }] as Ask[]) assert.equal(kind(await t.client.prepare(long, ask)), "access");
+  assert.equal(kind(await t.client.prepare(long, { do: "stop", who: tests, job: "ab" })), "blocked", "with where to stop it instead");
   assert.equal(kind(await t.client.rules(long)), "access");
   there.setLevel("run");
   assert.equal(kind(await t.client.open(long)), "access");
@@ -205,7 +206,7 @@ test("a stop is for the turn that was seen, and main hears of it", async () => {
   assert.deepEqual(t.posts().map((x) => x.sub), [`run/${again.jobs![next.id]}/interrupt`]);
   // As the bridge does it: a stopped helper's report can start main.
   assert.deepEqual(said("a stopped helper's end").got![0]!.slice(0, 2), ["turn", "main"]);
-  assert.match(val(await t.client.prepare(long, { do: "stop-all" })).cares.join(" "), /can start main again/);
+  assert.match(val(await t.client.prepare(long, { do: "stop-all" })).cares.join(" "), /starts main again/);
 });
 
 test("limits: one at a time, from what was seen, and Auto takes its own yes", async () => {
@@ -441,6 +442,38 @@ test("the folder is asked for what main gets or lets start, the request is carri
   assert.deepEqual([kind(await client.commit(stop, YES)), kind(await client.prepare(short, toMain))], ["changed", "changed"]);
   assert.ok(before > n && world.traffic.length === before, "it doesn't even read");
   assert.equal(there.reached.length, 1);
+});
+
+test("a turn on another machine with helpers there isn't stopped unseen, and one that is told of none stops as before", async () => {
+  const helper = { key: "x", kind: "member", name: "There", status: "running", needs: false, detail: true } as AgentRow;
+  for (const [rows, route, end] of [[[helper], "review", "blocked"], [null, "plain", "ok"]] as const) {
+    const t = setup({ specs: { [IDS.studio]: { on: true, chats: { [IDS.shortChat]: { away: { node: "other", rows: rows as AgentRow[] | null } } } } } });
+    t.world.desktop(IDS.studio).sendThere(IDS.shortChat, "Work on.");
+    const jobs = await t.desktop.running(); assert.ok(jobs.ok);
+    const got = await t.client.prepare(short, { do: "stop", who: { id: IDS.shortChat, name: "main" }, job: jobs.value.jobs.find((j) => j.session_id === IDS.shortChat)!.job_id });
+    assert.deepEqual([await t.client.stopRoute(short), kind(got)], [route, end]);
+    if (!got.ok) assert.match((got.problem as { message: string }).message, /runs on another machine and has helpers there.*Stop it on that machine/);
+    assert.deepEqual(t.posts(), []);
+  }
+});
+
+test("of a tool rule only Claude's own tools are named; anything else is counted, and a change of it still counts", async () => {
+  // Invented. None has brackets round its words, or not where a tool's rule has them.
+  const odd = ["sk-invented-0042", "mcp__acme_payroll", "mcp__acme_payroll__export", "AcmeKey0042(x)", "/home/you/acme/secret.txt", "bash", " Bash", "Bash(rm)\nacme-0042", "constructor", "Bash Acme"];
+  assert.deepEqual(toolLabels(["Bash", "WebFetch", "Edit(/home/you/acme/**)", ...odd]), ["Bash", "WebFetch", "Edit in part, by a rule", "2 rules for MCP servers", "8 other rules"]);
+  assert.deepEqual([toolLabels([]), toolLabels(["x"])], [[], ["1 other rule"]]);
+  const spec: TeamSpec = structuredClone(STUDIO), tables = spec.chats![IDS.shortChat]!.helpers![0]!;
+  tables.toolsOff = ["WebFetch", ...odd]; spec.chats![IDS.shortChat]!.toolsOff = odd;
+  const t = setup({ specs: { [IDS.studio]: spec } }), ask: Ask = { do: "message", to: { id: HELPERS.tables, name: "Tables" }, text: "x" }, p = val(await t.client.prepare(short, ask)), rules = val(await t.client.rules(short));
+  const shown = JSON.stringify([p, val(await t.client.open(short)), rules, ruleWords(rules), runWords(p.runs[0]!, "Studio")]);
+  assert.doesNotMatch(shown, /acme|0042|constructor/i); assert.match(shown, /WebFetch, 2 rules for MCP servers, 8 other rules\. This phone doesn't show the words of a rule/);
+  // The same labels, another rule: not what was looked at.
+  t.there.helper(IDS.shortChat, "Tables").toolsOff = ["WebFetch", ...odd.slice(1), "sk-invented-0043"];
+  assert.equal(kind(await t.client.commit(p, YES)), "changed");
+  // Rules that can't be read are no rules to go by.
+  t.there.helper(IDS.shortChat, "Tables").toolsOff = [{ rule: "Bash" }] as unknown as string[];
+  assert.equal(kind(await t.client.prepare(short, ask)), "desktop");
+  assert.deepEqual(t.posts(), []);
 });
 
 test("a writer whose copy is gone starts no turn, and a changed tool rule is a changed plan, its words kept nowhere", async () => {

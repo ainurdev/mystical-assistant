@@ -9,8 +9,9 @@
  * checkout than the person meant. What makes one run (queue it, send it now, resume, run again,
  * move it) therefore first asks the app's QueueGuard,
  * right before the write, and is refused unless that says "exact". Nothing is sent elsewhere
- * instead. Reading, editing, ordering, removing and pausing stay. So does stopping, always: the
- * prompts that wait can then start by themselves, which the screen says beside it.
+ * instead. Reading, editing, ordering, removing and pausing stay. So does stopping: the prompts
+ * that wait can then start by themselves, which the screen says beside it. Only where a chat has
+ * helpers, and its end could set off more than its own queue, `stopRoute` sends it to a review first.
  */
 import { checkQueued, type Attachment, type Chat, type ControlProblem, type ControlResult, type QueueChat, type QueueItem, type QueueSnapshot, type SessionControls } from "../../../shared/node/index.ts";
 import type { QueueOutcome } from "../../../shared/sessions/index.ts";
@@ -74,8 +75,11 @@ export interface Queue extends Store<QueueView> {
   clearOwn(ids: readonly string[]): Promise<void>;
   /** The first of those that wait. */
   first(item: QueueItem): Promise<void>;
-  /** Stops the turn it became, whatever its folder or mode. What waits can start after it. */
-  stop(item: QueueItem): Promise<void>;
+  /**
+   * Stops the turn it became, whatever its folder or mode. What waits can start after it. Or stops nothing and
+   * answers that turn's id: then its end can set off a team's work, and that is looked at first.
+   */
+  stop(item: QueueItem): Promise<string | null>;
   /** Once more. `withoutFiles`: the person said it may go without the files it had. */
   again(item: QueueItem, o: { withoutFiles: boolean }): Promise<void>;
   /** Into another chat of that desktop. `to`: its row as the person saw it, its mode above all. */
@@ -97,6 +101,8 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
   blocked(to?: Chat): string | null;
   /** The guard, for this chat or for the one a prompt goes to. */
   target(to?: Chat): QueueTarget | Promise<QueueTarget>;
+  /** Asked before each stop: shared/team's own. Without it only a helper's row is held back. */
+  stopRoute?(): Promise<"plain" | "review">;
 }): Queue {
   const { controls, chat } = o, name = o.desktop;
   const store = createStore<QueueView>({ list: null, held: null, resumes: "yes", problem: null, reading: false, busy: null, note: null });
@@ -223,10 +229,19 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
         () => "This is the order now. The move may yet arrive.");
     },
     async stop(item) {
-      // Its end is reported to main and can start it. That is checked in one place, the Agents tab, where the chat's own Stop leads too.
-      if (chat.origin === "helper") return put({ note: { tone: "warn", text: "Not stopped from here: a helper's end can start the main agent. Close this and press Stop beside the message, which shows that first." } });
+      if (store.get().busy) return null;
+      if (!elsewhere(chat) && !item.automatic && (chat.origin === "helper" || o.stopRoute)) {
+        put({ busy: item.id, note: null });
+        const review = chat.origin === "helper" || (await o.stopRoute!().catch(() => "review" as const)) !== "plain";
+        // The row as it is after that look: run again meanwhile, it is another turn.
+        const q = review ? null : await controls.queue(chat), now = q?.ok ? has(q.value, item.id) : undefined;
+        put({ busy: null });
+        if (review) { put({ note: { tone: "warn", text: "Not stopped from here: its end can start other work. The Agents tab shows what, and stops it there." } }); return item.job_id; }
+        if (q?.ok && (now?.status !== "running" || now.job_id !== item.job_id)) { put({ list: q.value, note: { tone: "plain", text: "That turn has ended already. Nothing was stopped." } }); return null; }
+      }
       await write(item, () => controls.cancelQueued(chat, item), (v) => ({ list: v.queue, note: v.done ? { tone: "plain", text: v.queue.paused || !waitingIn(v.queue).length ? "Asked to stop." : "Asked to stop. What waits can start when it has ended." } : { tone: "warn", text: "It wasn't stopped. It may not have been running." } }),
         (q) => (has(q, item.id)?.status === "running" ? "It's still running. The stop may yet arrive." : "It isn't running now."));
+      return null;
     },
     async again(item, { withoutFiles }) {
       await write(item, () => controls.retryQueued(chat, item, { withoutFiles }), (v) => ({ list: v.queue, note: v.done ? null : { tone: "warn", text: "It didn't start again." } }),

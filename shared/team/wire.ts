@@ -88,7 +88,7 @@ export interface ChatBrief {
   work_cwd?: string | null;
   /** What is switched off for its next turn, wherever that was set. */
   disabled_tools?: string[] | null;
-  /** Added here (client.ts readBrief), with the rules' words taken out of the line above. */
+  /** Added here (client.ts readBrief), and the line above is then labels (toolLabels) and no rules. */
   tools_mark?: number | null;
   /** The settings picked by hand in this chat. */
   overrides?: string[];

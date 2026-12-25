@@ -100,6 +100,8 @@ export function createPhoneControls(o: {
   picker?: FilePicker;
   /** Asked right before anything that can make a queued prompt run. The app has to say: nothing here can tell a chat's folder for sure. */
   queueTarget: QueueGuard;
+  /** Whether a chat's turn may be stopped from its queue as it is: TeamClient.stopRoute. */
+  stopRoute?(nodeId: string, chatId: string): Promise<"plain" | "review">;
   /** openHolds(…), so that a hold outlives the app. Without it they last as long as this object. */
   holds?: Holds & Partial<Pick<KeptGuard, "ready" | "saved">>;
   /** Reads one chat past every list: ProfilesClient.chat. Without it a chat the lists leave out stays held after a change. */
@@ -246,7 +248,7 @@ export function createPhoneControls(o: {
     let q = queues.get(key);
     if (!q) {
       const row = rowAt(nodeId, chat.id).get(); // a page's chat leaves `mirror` out
-      queues.set(key, q = createQueue({ controls: client(nodeId).controls, desktop: () => name(nodeId), row: (c) => read(nodeId, c), blocked: (to) => modes.blocked(nodeId, (to ?? chat).id), target: (to) => o.queueTarget(nodeId, to ?? rowAt(nodeId, chat.id).get() ?? chat),
+      queues.set(key, q = createQueue({ controls: client(nodeId).controls, desktop: () => name(nodeId), row: (c) => read(nodeId, c), blocked: (to) => modes.blocked(nodeId, (to ?? chat).id), target: (to) => o.queueTarget(nodeId, to ?? rowAt(nodeId, chat.id).get() ?? chat), ...(o.stopRoute ? { stopRoute: () => o.stopRoute!(nodeId, chat.id) } : {}),
         chat: { id: chat.id, project: chat.project, origin: chat.origin ?? row?.origin, mirror: chat.mirror ?? row?.mirror, node: chat.node || row?.node || null } }));
     }
     return q;

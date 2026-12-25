@@ -8,7 +8,7 @@
 import { useEffect, useState } from "react";
 import { AppState, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { actWords, configLine, controlBlock, helpersOf, HELPERS_WORDS, kindWords, LIMIT_WORDS, messageHead, messageState, rowsWords, ruleWords, statusWords, type Act, type AgentRow, type Board, type Desk, type Message, type Rules, type TeamClient } from "../../../shared/team/index.ts";
+import { actWords, configLine, controlBlock, helpersOf, HELPERS_WORDS, kindWords, LIMIT_WORDS, messageHead, messageState, rowsWords, ruleWords, statusWords, type Act, type AgentRow, type Ask, type Board, type Desk, type Message, type Rules, type TeamClient } from "../../../shared/team/index.ts";
 import { Button, Group, Label, type Machine } from "../sidebar";
 import { Buttons, Cares, Danger, Fact, Note, Row, Segments, Trouble, useDesk, useRead } from "./parts";
 import { Pages, type Step } from "./Pages";
@@ -28,6 +28,10 @@ export interface TeamDetailProps {
   onBoard?: (board: Board | null) => void;
   /** Which part shows first. */
   start?: "agents" | "messages" | "rules";
+  /** Something asked for elsewhere, such as the chat's own Stop: its review opens at once, and nothing is sent by that. */
+  begin?: Ask | null;
+  /** It was taken up, so it isn't opened again. */
+  onBegun?: () => void;
 }
 
 export function TeamDetail(p: TeamDetailProps) {
@@ -37,7 +41,7 @@ export function TeamDetail(p: TeamDetailProps) {
 
 const EVERY_MS = 10_000;
 
-function Panel({ client, desk, machine, chatId, onOpenChat, onOpenCard = onOpenChat, onBoard, start = "agents" }: TeamDetailProps) {
+function Panel({ client, desk, machine, chatId, onOpenChat, onOpenCard = onOpenChat, onBoard, start = "agents", begin, onBegun }: TeamDetailProps) {
   const inset = useSafeAreaInsets(), desktop = machine.name;
   const [tab, setTab] = useState(start), [steps, setSteps] = useState<Step[]>([]);
   const got = useRead<Board>(() => (client.nodeId === machine.id ? client.open({ chatId }) : Promise.resolve({ ok: false, problem: { kind: "invalid", message: "This chat is on another desktop." } })));
@@ -52,6 +56,7 @@ function Panel({ client, desk, machine, chatId, onOpenChat, onOpenCard = onOpenC
     return () => { clearInterval(t); back.remove(); };
   }, [shut, reload]);
   useEffect(() => { onBoard?.(b); }, [b, onBoard]);
+  useEffect(() => { if (begin) { setSteps([{ at: "review", ask: begin }]); onBegun?.(); } }, [begin, onBegun]);
   const go = (s: Step) => setSteps([s]), leave = (f?: (id: string) => void) => f && ((id: string) => { setSteps([]); f(id); }), open = leave(onOpenChat), card = leave(onOpenCard);
   return (
     <View style={{ flex: 1 }}>
@@ -66,7 +71,7 @@ function Panel({ client, desk, machine, chatId, onOpenChat, onOpenCard = onOpenC
           </>
         )}
       </ScrollView>
-      {steps.length > 0 && <Pages client={client} desk={desk} machine={machine} chatId={chatId} board={b} steps={steps} onSteps={setSteps} onReload={reload} onOpenChat={open} onOpenCard={card} />}
+      {steps.length > 0 && (b || got.problem || steps.at(-1)!.at === "ended") && <Pages client={client} desk={desk} machine={machine} chatId={chatId} board={b} steps={steps} onSteps={setSteps} onReload={reload} onOpenChat={open} onOpenCard={card} />}
     </View>
   );
 }

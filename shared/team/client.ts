@@ -18,6 +18,11 @@
  * would work in another folder than its own nothing goes: `folder` says so for the main chat and its folder,
  * and a writer whose copy is gone would go on in the project's own.
  *
+ * `stopRoute` is for the app's ordinary Stops, in a chat's own page and its queue: whether that one may go
+ * as it is, or belongs in the review here. It reads anew each time and never goes by what a page last showed.
+ * What a stop sets off itself is kept apart from what that desktop does later without it: a helper that goes
+ * on reports when it is done, also with no stop at all.
+ *
  * Taken isn't delivered. The desktop answers a message before it knows, so the state is read after it,
  * and words that nobody got are said to be that.
  *
@@ -38,6 +43,11 @@ export interface TeamClient {
   rules(at: At): Promise<TeamResult<Rules>>;
   prepare(at: At, ask: Ask): Promise<TeamResult<Plan>>;
   commit(plan: Plan, yes: Yes): Promise<TeamResult<Done>>;
+  /**
+   * Of an ordinary Stop of this chat's turn. "plain": no team has a part in it, or it starts nobody and nobody
+   * is left to report. "review": it takes `prepare`, also where that can't be told. Only reads.
+   */
+  stopRoute(at: At): Promise<"plain" | "review">;
   /** Only reads. */
   find(plan: Plan): Promise<Fate>;
   /** Unpaired, or this phone's access changed: nothing leaves by this one any more, also not a yes that is being looked at again. */
@@ -120,8 +130,23 @@ export function deliveryWords(m: Pick<Message, "state" | "recipient"> | undefine
 }
 /** Agents' messages since the person's last word, as the desktop counts them against the limit (channel._hops). */
 const hopsOf = (m: readonly Message[]): number => m.slice(m.map((x) => x.sender).lastIndexOf("you") + 1).filter((x) => x.kind === "message").length;
-/** "Bash(git push:*)" names a tool, and the rest is a rule in somebody's own words. */
-const toolName = (rule: unknown): string => { const m = /^([\w-]+)(\(|$)/.exec(String(rule)); return !m ? "a rule of its own" : m[2] ? `${m[1]} in part, by a rule` : m[1]!; };
+/** Claude's own tools, and all that is ever named of a rule. The first six are what a desktop has a switch for (toolsets.BUILTINS). */
+const TOOLS: ReadonlySet<string> = new Set(["Bash", "Edit", "Write", "WebSearch", "WebFetch", "Task", "Agent", "Read", "Grep", "Glob", "NotebookEdit", "TodoWrite", "BashOutput", "KillShell"]);
+/**
+ * What may be said of deny rules. A rule is anybody's text: it can be a command, a path or a key, also without
+ * brackets, and a server's name can be a client's. So only a known tool is named, and the rest is counted.
+ */
+export function toolLabels(rules: readonly string[]): string[] {
+  const named = new Set<string>();
+  let servers = 0, others = 0;
+  for (const r of new Set(rules)) {
+    const m = /^([A-Za-z]+)(\([^]*\))?$/.exec(r);
+    if (m && TOOLS.has(m[1]!)) named.add(m[2] ? `${m[1]} in part, by a rule` : m[1]!);
+    else if (r.startsWith("mcp__")) servers++; else others++;
+  }
+  return [...named, ...(servers ? [`${count(servers, "rule")} for MCP servers`] : []), ...(others ? [`${count(others, "other rule")}`] : [])];
+}
+const isRules = (x: unknown): x is string[] => Array.isArray(x) && x.every((r) => typeof r === "string");
 const SALT = Math.floor(Math.random() * 2 ** 32);
 const markOf = (rules: readonly unknown[]): number => { let h = SALT; for (const c of JSON.stringify(rules)) h = Math.imul(h ^ c.codePointAt(0)!, 16777619) >>> 0; return h; };
 /** One stored as text, in a chat's page, has an empty id once the chat came back. */
@@ -160,6 +185,8 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
   folder?: FolderCheck; carry?: Carry;
 }): TeamClient {
   const nodeId = desktop.nodeId, inside = new WeakMap<Plan, Parts>(), used = new WeakSet<Plan>();
+  /** Chats this saw with helpers: with the switch off that desktop doesn't say so any more. */
+  const teams = new Set<string>();
   let over = false;
 
   async function call<T>(method: Method, sub: string, check: (b: Body) => boolean, body?: unknown): Promise<TeamResult<T>> {
@@ -175,12 +202,16 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
     return ok(got.body as T);
   }
   const get = <T>(sub: string, check: (b: Body) => boolean) => call<T>("GET", sub, check);
-  const readChannel = (id: string) => get<Channel>(`channel?session=${id}`, isChannel);
+  async function readChannel(id: string): Promise<TeamResult<Channel>> {
+    const got = await get<Channel>(`channel?session=${id}`, isChannel);
+    if (got.ok && helpersOf(got.value.rows).length) teams.add(got.value.chat);
+    return got;
+  }
   async function readBrief(id: string): Promise<TeamResult<ChatBrief>> {
-    const got = await get<{ session: ChatBrief }>(`session/brief?session=${id}`, (b) => isObject(b.session) && b.session.id === id && typeof b.session.agent === "string");
+    const got = await get<{ session: ChatBrief }>(`session/brief?session=${id}`, (b) => isObject(b.session) && b.session.id === id && typeof b.session.agent === "string" && (b.session.disabled_tools == null || isRules(b.session.disabled_tools)));
     if (!got.ok) return got;
     const { disabled_tools: rules, ...rest } = got.value.session;
-    return ok({ ...rest, disabled_tools: Array.isArray(rules) ? [...new Set(rules.map(toolName))] : null, tools_mark: Array.isArray(rules) ? markOf(rules) : null });
+    return ok({ ...rest, disabled_tools: rules ? toolLabels(rules) : null, tools_mark: rules ? markOf(rules) : null });
   }
   async function readGit(where: string): Promise<GitSays | null> {
     const got = await get<GitSays>(`git-level?${where}`, (b) => typeof b.level === "string");
@@ -205,7 +236,10 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
   /** Another machine's rows come only with this form of the route. None is also what an unreachable one gives. */
   async function awayRows(id: string): Promise<TeamResult<AgentRow[]>> {
     const got = await get<{ trees: Record<string, AgentRow[]> }>(`tree?ids=${id}`, (b) => isObject(b.trees) && Object.values(b.trees).every(isRows));
-    return got.ok ? ok(got.value.trees[id] ?? []) : got;
+    if (!got.ok) return got;
+    const rows = got.value.trees[id] ?? [];
+    if (helpersOf(rows).length) teams.add(id);
+    return ok(rows);
   }
   const awayOf = (c: Pick<ChatBrief, "node" | "mirror" | "origin">, rows: readonly AgentRow[]): Board["away"] =>
     c.mirror || (c.origin ?? "").startsWith("mirror:") ? { how: "copy", told: rows.length > 0 } : runsAway(c.node) ? { how: "node", told: rows.some((r) => r.key.includes(":node:")) } : null;
@@ -273,7 +307,7 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
     const why = (await Promise.all([...(main ? [folder(main.id, main.when === "turn")] : []), ...readers.map((r) => folder(r.id, false))])).find((x) => x) ?? null;
     return why ? no({ kind: "blocked", message: why }) : ok(out);
   }
-  const free = (runs: readonly Runs[]): boolean => runs.some((r) => !KNOWN_LIMITS.includes(r.mode) || r.mode === null);
+  const free = (runs: readonly Runs[]): boolean => runs.some((r) => !KNOWN_LIMITS.includes(r.mode) || r.mode === null || r.toolsOff === null);
   /** The desktop goes by names. One that leads to somebody else, or to one of two, is refused, also among many. */
   const unclear = (names: readonly string[], rows: readonly AgentRow[]): string | null => { for (const n of names) { const why = nameBlock(n, rows); if (why) return why; } return null; };
   const gone = (to: readonly One[], g: Ground): string[] => {
@@ -305,6 +339,8 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
     // Without a channel helpers are off there: nothing is reported then, and only their own queues go on.
     const all = ch ? everyone(chat.id, ch.rows) : [...who], main = all.find((o) => o.id === chat.id), told = held || !ch ? [] : all.filter((o) => (o === main && helper) || waits.some((m) => reaches(m, o, chat.id)));
     const ended = new Set(who.map((o) => o.id)), idle = (o: One) => ended.has(o.id) || (o.id === chat.id ? ch!.main : ch!.rows.find((r) => r.session_id === o.id))?.status !== "running";
+    // Without a stop these would do the same: they are told of, and aren't this stop's doing.
+    const later = ch ? [ch.main, ...helpersOf(ch.rows)].filter((r) => r.kind === "member" && r.status === "running" && !ended.has(r.session_id ?? "")).map((r) => r.name) : [];
     const theirs = await queued(told.filter((o) => !ended.has(o.id))), still = (o: One) => q.paused.has(o.id) || theirs.paused.has(o.id);
     const words = told.filter((o) => !idle(o) || !still(o)), to = [...new Map([...q.next, ...words].map((o) => [o.id, o])).values()];
     const first = [
@@ -317,7 +353,9 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
     const runs = got.value;
     return ok({ prompts, runs, starts: runs.map((r) => r.id), opens: [...runs.filter((r) => r.when === "turn"), ...prompts].map((x) => JSON.stringify(x)), first, cares: [
       ...(helper && ch ? [held ? "Messages are on hold, so the report of its end waits. A release sends it, and that can start main." : "A helper's end is reported to main. That goes into main's running turn, or starts main again. Hold the messages first if main has to stay quiet."] : []),
-      ...(who.some((o) => o.name === "main") && ch && !held ? ["A report or a message from a helper can start main again."] : []),
+      ...(later.length ? [`Not part of this stop: ${later.join(", ")} ${later.length === 1 ? "goes" : "go"} on. ${held ? "Messages are on hold, so a report of theirs waits for a release." : "When one of them ends or writes, that desktop can start main by itself. Hold the messages first if main has to stay quiet."}`] : []),
+      ...(ch && !held && ch.messages.length >= MESSAGES_SHOWN ? [`Only the newest ${MESSAGES_SHOWN} messages can be read from here. An older one that still waits in line would go out too. Hold the messages first to be sure.`] : []),
+      ...(!ch && teams.has(chat.id) ? ["Helpers are off there now, so no message or report goes out when it ends. Its own queue goes on."] : []),
       ...(prompts.length ? [`${count(prompts.length, "prompt")} that ${prompts.length === 1 ? "waits" : "wait"} can start by ${prompts.length === 1 ? "itself" : "themselves"} once the turn has ended.`] : []),
       ...(q.dark.length ? [`The queue of ${q.dark.join(", ")} couldn't be read. A prompt in it would start next.`] : []),
     ] });
@@ -464,12 +502,15 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
     if (!ch.ok && ch.problem.kind !== "off") return ["desktop", "invalid", "uncertain"].includes(ch.problem.kind) ? no({ kind: "blocked", message: `Not stopped. It couldn't be read who starts after it, or whether messages are on hold. Try again, or stop it on ${desktopName}.` }) : ch;
     const chat = await readBrief(ch.ok ? ch.value.chat : ask.who.id);
     if (!chat.ok) return chat;
+    // Main's turn on another machine ends there, with that machine's messages and queue, which nobody here can read.
+    const there = ask.who.id === chat.value.id && awayOf(chat.value, []) ? await awayRows(chat.value.id) : null;
+    if (there && ((there.ok && helpersOf(there.value).length) || (!there.ok && there.problem.kind !== "off"))) return no({ kind: "blocked", message: `Not stopped. This turn runs on another machine${there.ok ? " and has helpers there" : ""}, and ${desktopName} doesn't say what a stop would start on it. Stop it on that machine, after a look at its messages and its queue.` });
     const got = await restarts([ask.who], ch.ok ? ch.value : null, chat.value, desktopName);
     if (!got.ok) return got;
     const next = got.value;
     return ok({
       target: `${ask.who.id} stop`, seal: ask.job, prompts: next.prompts, runs: next.runs, starts: next.starts, opens: next.opens, first: next.first,
-      cares: [...(ask.who.name === "main" ? ["Its helpers go on."] : []), ...next.cares],
+      cares: next.cares,
       send: async () => { const got = await desktop.stop(ask.job); return got.ok ? ok({ notes: [`${ask.who.name} was asked to stop. It has stopped once the list says so.`] }) : got; },
       landed: async () => { const j = await readJobs(); return j.ok ? ok(!Object.values(j.value).includes(ask.job)) : j; },
     });
@@ -482,7 +523,7 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
     let parts: TeamResult<Parts>, name: string, chatId = at.chatId, title: string | null = null;
     if (ask.do === "stop") {
       const who = await enter("admin");
-      if (!who.ok) return who;
+      if (!who.ok) return who.problem.kind === "access" ? no({ kind: "blocked", message: "Not stopped. This chat has helpers or messages that a stop can set off, and this phone's access there doesn't show them. Stop it on that desktop, or give this phone full access there first." }) : who;
       name = who.value.name;
       parts = await buildStop(ask, name);
     } else {
@@ -499,8 +540,31 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
     return ok(plan);
   }
 
+  async function stopRoute({ chatId: id }: At): Promise<"plain" | "review"> {
+    if (over || !isId(id)) return "review";
+    const who = await desktop.connect();
+    if (!who.ok) return "review";
+    const { level } = who.value.info, helpers = (r: TeamResult<AgentRow[]>) => (r.ok ? helpersOf(r.value) : []);
+    // Neither access reads messages. At "run" that desktop doesn't tell of helpers either, which the line over Stop says.
+    if (level === "run") return "plain";
+    if (level === "work") {
+      const rows = await awayRows(id);
+      return !over && (rows.ok ? !helpers(rows).length : rows.problem.kind === "unavailable" || (rows.problem.kind === "off" && !teams.has(id))) ? "plain" : "review";
+    }
+    const [ch, chat] = await Promise.all([readChannel(id), readBrief(id)]);
+    if (over) return "review";
+    if (!ch.ok) return ch.problem.kind === "unavailable" || (ch.problem.kind === "off" && !teams.has(id)) ? "plain" : "review";
+    if (!chat.ok || ch.value.chat !== id) return "review";
+    const { config, messages, rows } = ch.value, mine = helpersOf(rows);
+    if (awayOf(chat.value, rows)) { const there = await awayRows(id); if (over || !there.ok || helpers(there).length) return "review"; }
+    if (!config.held && (messages.some((m) => m.state === "queued") || messages.length >= MESSAGES_SHOWN || mine.some((r) => r.status === "running"))) return "review";
+    if (!mine.length) return "plain";                                    // an ordinary chat: its own queue is what its page warns of
+    const q = await desktop.controls.queue({ id, project: "" });
+    return !over && q.ok && (q.value.paused || !q.value.items.some((i) => i.status === "queued")) ? "plain" : "review";
+  }
+
   return {
-    nodeId, open, prepare,
+    nodeId, open, prepare, stopRoute,
     end() { over = true; },
     async activity(row, had) {
       if (row.kind !== "subagent" || !row.detail || !isId(row.session_id) || !isId(row.agent_id) || (row.workflow && !isId(row.workflow))) return bad("Nothing more can be read of this agent.");

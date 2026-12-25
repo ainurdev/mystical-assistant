@@ -31,8 +31,11 @@ const team = createTeamClient({ link: pins.link, desktop: app.desktop(machine.id
   message or a release reaches, when the review is made and again right before the one request. For the
   chat, it is also asked before helpers may start without asking and before a limit goes up. A stop, a
   hold and a lower limit never ask it, and a stop only for whom it can start (below).
-- **`link`** has to leave `disabled_tools` in: the review names the switched-off tools. Only the names are
-  kept, and a number that says whether the rules changed. A rule's own words are in nothing this gives out.
+- **`link`** has to leave `disabled_tools` in: the review names the switched-off tools. A rule is
+  free text: also without brackets it can be a key, a path or a client's name (`mcp__acme_payroll`). So only
+  Claude's own tools are named (`toolLabels`), "in part" when a rule covers some of one, and the rest is counted:
+  "2 rules for MCP servers, 1 other rule". A number says whether any rule changed, and a changed one ends a review.
+  Rules that can't be read refuse it, and an agent whose rules aren't told takes the yes of its own.
 - **`folder(chatId, queued)`** says why main may not work in its folder, or null. `queued`: main is idle, so
   that desktop starts it through its queue, which names no folder. In the app this is the folder pins'
   `mayQueue`, and `mayRun` otherwise. It is asked for what main gets, and before more helpers may start.
@@ -84,7 +87,19 @@ each one that can start is checked like a message's: its folder, its copy, its m
 the app, again right before it goes. If one may not start, or somebody the person didn't see would, the stop isn't sent
 and says what to do first: hold the messages, pause that queue, or stop it on the desktop. Nothing is held or paused by
 itself. A stop that starts nobody asks nothing. A queue that can't be read counts as one that goes on. What a helper
-that still runs reports later isn't part of a stop of main. A helper's own chat leads its Stop to this review.
+that still runs reports later isn't part of a stop of main: that desktop would do it without any stop, and the page
+says so apart.
+
+**A chat's own two Stops**, beside the message and at the running row of its queue, ask `stopRoute` first, which reads
+anew. A helper's always lead to this review. Main's do when a message waits in line, a helper is at work, its queue goes
+on, or any of that can't be read; with messages on hold only its queue counts. Else they stop that one turn as before,
+and so does every chat without a team, whose page warns of its queue. A turn that ended meanwhile is never swapped for a
+later one. Give the queue `stopRoute`, `ChatExtras.stop` `pressStop`, and `TeamDetail` the ask as `begin`.
+
+What a phone can't be told: at "run" and for a turn on another machine that names no helpers, whether there are any. The
+line over Stop says that a helper's message can still start work. At "work" helpers show and messages don't, so main's
+Stop is refused where there are helpers. With the Experimental switch off no message goes out, and a chat counts as a
+team's only if this app saw its helpers since it was started.
 
 A turn starts in the folder stored with its chat. The one its commands last ran in counts only once that is gone
 (`runner._finalize_run_context`), so the review names both and never takes one for the other.

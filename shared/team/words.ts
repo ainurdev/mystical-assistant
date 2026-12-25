@@ -62,12 +62,12 @@ export const runWords = (r: Runs, desktop: string): string => [
   `Mode: ${modeName(r.mode)}.`, r.away ? "Its turns run on another machine, in a folder there, by that machine's Git setting." : `${gitWords(r.git)}.`,
   ...(r.away ? [] : [r.folder ? `Its turns start in ${r.folder} on ${desktop}.` : `${desktop} doesn't say in which folder.`, ...(r.last ? [`Its commands last ran in ${r.last}.`] : [])]), toolsWords(r.toolsOff),
 ].join(" ");
-export const toolsWords = (off: readonly string[] | null): string => (off === null ? "Tools: not told." : off.length ? `Tools switched off: ${off.join(", ")}.` : "No tool is switched off.");
+export const toolsWords = (off: readonly string[] | null): string => (off === null ? "Tools: not told." : off.length ? `Tools switched off: ${off.join(", ")}.${off.some((x) => /^\d/.test(x)) ? " This phone doesn't show the words of a rule: read those on the desktop." : ""}` : "No tool is switched off.");
 /** The yes of its own, for a plan with `needsFree`. */
 export function freeWords(p: Plan): { label: string; why: string } {
   if (p.ask.do === "limit") return { label: "Helpers may start without asking me", why: "They work with the project's Git setting and copies of its .env files." };
-  const dark = p.runs.filter((r) => r.mode === null).map((r) => whoWords(r.name));
-  return { label: p.runs.length === 1 ? "It may work without asking me" : "They may work without asking me", why: dark.length ? `${p.desktop} doesn't say in what mode ${dark.join(", ")} works, so any command could run.` : "In the mode named above, any command can run." };
+  const dark = p.runs.filter((r) => r.mode === null).map((r) => whoWords(r.name)), untold = p.runs.filter((r) => r.toolsOff === null).map((r) => whoWords(r.name));
+  return { label: p.runs.length === 1 ? "It may work without asking me" : "They may work without asking me", why: dark.length ? `${p.desktop} doesn't say in what mode ${dark.join(", ")} works, so any command could run.` : untold.length ? `${p.desktop} doesn't say which tools are switched off for ${untold.join(", ")}.` : "In the mode named above, any command can run." };
 }
 
 /** What delegation, profile, access, Git, tools and checkout come down to for the helpers of this chat. */
