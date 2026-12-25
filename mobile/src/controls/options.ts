@@ -10,14 +10,15 @@
  * the new warning. Between that read and the switch a card can still arrive: the desktop has no
  * "only if nothing changed", so the warning says so.
  *
- * A profile that would change the agent, or a login that isn't Claude's, is no pick at all: agent.ts.
+ * A profile that would change the agent, or a login that isn't Claude's, is no pick at all, and one
+ * that changes Claude's login needs a yes that named both: agent.ts.
  *
  * No answer is taken at its word. A refused change can have been saved in part, and a saved one
  * can be refused by the agent, so the chat's row is read again before anything is said of it.
  */
 import type { Chat, ControlProblem, DesktopClient, Pick1, Profile } from "../../../shared/node/index.ts";
 import { sayMode, type Snapshot } from "../../../shared/sessions/index.ts";
-import { agentChange, NO_AGENT, sameRunner, whoRuns, type Who } from "./agent.ts";
+import { agentChange, goesTo, NO_AGENT, sameRunner, whoRuns, type Logins, type Who } from "./agent.ts";
 import { sayControl } from "./words.ts";
 
 /** Commands may run without asking in it, as far as this app can tell. */
@@ -57,6 +58,8 @@ export type Picked =
   | { state: "moved" }
   /** It would change the agent or its login: for the review, not for here. Nothing was sent. */
   | { state: "review" }
+  /** It would change Claude's login, and nobody was shown that yet. Nothing was sent. */
+  | { state: "login"; logins: Logins }
   /** No answer. */
   | { state: "unsure"; kept: Kept | null; ask: string | null };
 
@@ -76,13 +79,15 @@ export interface PickInput {
   read(): Promise<Kept | null>;
   /** Asks it who runs the chat. */
   identity(): Promise<Identity>;
-  /** The write itself. Only called for a profile that keeps the agent and its login. */
+  /** The write itself. Never called for another agent, nor for another login that wasn't named first. */
   bind: DesktopClient["controls"]["chooseProfile"];
   /** For a pick that `needsWord`: what its warning said. Without it such a pick is refused. */
   shown?: Risk;
+  /** The logins that were named on screen for this pick. Any other pair, or none, sends nothing. */
+  login?: Logins;
 }
 
-export async function pickSetting({ client, chat, desktop, pick, reads, was, read, identity, bind, shown }: PickInput): Promise<Picked> {
+export async function pickSetting({ client, chat, desktop, pick, reads, was, read, identity, bind, shown, login }: PickInput): Promise<Picked> {
   const { controls } = client, risky = needsWord(pick);
   const not = (why: string): Picked => ({ state: "refused", message: `Nothing was sent. ${why}`, kept: null, ask: null });
   // Only the warning's own button may confirm, whatever came in.
@@ -96,6 +101,10 @@ export async function pickSetting({ client, chat, desktop, pick, reads, was, rea
     const change = agentChange(there.who, now ?? null);
     if (change === "other") return { state: "review" };
     if (change === "unknown") return not(NO_AGENT);
+    const logins = { from: there.who!.account, to: goesTo(now ?? null)!.account };
+    if (change === "login" && !login) return { state: "login", logins };
+    // What was agreed to was another change than the one it would be now.
+    if (login && (login.from !== logins.from || login.to !== logins.to)) return { state: "moved" };
   }
   if (look === "moved") return { state: "moved" };
   if (look !== "same") return not(look.why(desktop));
@@ -106,8 +115,8 @@ export async function pickSetting({ client, chat, desktop, pick, reads, was, rea
     const kept = await read(), seen = pick.profile?.mode;
     // The answer's own row is as good: it was written after the change.
     const by = kept?.who ?? whoRuns(got.value, there!.profiles);
-    if (!sameRunner(there!.who, by)) {
-      const why = `This chat may run on another agent now. Somebody changed it on ${desktop} while you chose.`;
+    if (!sameRunner(goesTo(pick.profile), by)) {
+      const why = `This chat may run on another agent or login now. Somebody changed it on ${desktop} while you chose.`;
       return kept ? { state: "other", kept, ask: why } : { state: "set", kept, ask: why };
     }
     if (!kept) return { state: "set", kept, ask: `The profile was changed, but ${desktop} didn't say which mode that leaves.` };

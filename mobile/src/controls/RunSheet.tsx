@@ -10,7 +10,7 @@ import { LinkRow, Note, Sheet, useStore } from "./parts";
 import { shownRun } from "./mode.ts";
 import type { PhoneControls } from "./phone.ts";
 import { waitingIn, type Queue } from "./queue.ts";
-import { agentChange, whoRuns } from "./agent.ts";
+import { agentChange, goesTo, sayLogin, whoRuns, type Logins } from "./agent.ts";
 import { FindInChat } from "./Find";
 import { elsewhere, plural, sayControl } from "./words.ts";
 
@@ -45,7 +45,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
   const { nodeId, chatId, chat } = now, client = controls.app.desktop(nodeId);
   const [step, setStep] = useState<Step>("all"), [lists, setLists] = useState<Lists | null>(null);
   const [busy, setBusy] = useState(false), [said, setSaid] = useState<{ tone: "plain" | "warn"; text: string } | null>(null);
-  const [risk, setRisk] = useState<{ pick: Pick; is: Risk } | null>(null);
+  const [risk, setRisk] = useState<{ pick: Pick; is: Risk; login?: Logins } | null>(null);
   const latest = useRef(now);
   useEffect(() => { latest.current = now; });
   const row = useStore(controls.rowOf(nodeId, chatId)), view = useStore(controls.modes.of(nodeId, chatId)), agent = row?.agent, account = row?.account;
@@ -76,14 +76,14 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
     return claude || !label ? own : { ...own, label };
   };
   const waits = riskOf(now), mode = modeWords(is.mode);
-  const why = now.access !== "drive" ? (now.access === "unknown" ? `Connecting to ${desktop}…` : "This phone may only read this chat, so it can't change how it runs.")
+  const why = view.moving && !busy ? "This chat's profile or agent is being changed right now. Wait until that is done." : now.access !== "drive" ? (now.access === "unknown" ? `Connecting to ${desktop}…` : "This phone may only read this chat, so it can't change how it runs.")
     : now.link !== "online" ? `${desktop} isn't connected. Nothing can be changed now.` : now.busy ? "Something is being sent. Wait for it first." : null;
   const locked = !!why || busy;
 
   // The warning describes one moment. When that has passed it has to be read, and chosen, anew.
   const moved = step === "sure" && !!risk && !sameRisk(risk.is, waits);
   if (moved && !busy) {
-    setRisk({ pick: risk.pick, is: waits });
+    setRisk({ ...risk, is: waits });
     setStep(from(risk.pick));
     setSaid({ tone: "warn", text: "What runs or waits in this chat changed while you were reading. Nothing was switched. Choose again if you still want to." });
   }
@@ -94,11 +94,11 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
   // Only for what the list offers. The desktop is asked again before anything is written.
   const who = ask?.who === undefined ? whoRuns(row, mine?.profiles?.profiles) : ask.who;
   const review = () => { close(); onReviewAgent?.({ nodeId, chatId }); };
-  const pick = async (p: Pick, shown?: Risk) => {
+  const pick = async (p: Pick, shown?: Risk, login?: Logins) => {
     if (locked || !chat) return;
     setBusy(true);
     setSaid(null);
-    const got = await controls.pick(nodeId, chat, { desktop, pick: p, was: { model: is.model, mode: is.mode, effort: is.effort, profile: is.profile }, shown });
+    const got = await controls.pick(nodeId, chat, { desktop, pick: p, was: { model: is.model, mode: is.mode, effort: is.effort, profile: is.profile }, shown, login });
     setBusy(false);
     void session.open();
     if (got.state === "moved") {
@@ -109,6 +109,12 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
     if (got.state === "review") {
       setSaid({ tone: "warn", text: `That would move this chat to another agent or login, so nothing was changed. ${onReviewAgent ? "Use Change agent for it." : "This app can't do that here. Start a new chat to use that profile."}` });
       if (chat) void controls.read(nodeId, chat);
+      return setStep("profile");
+    }
+    if (got.state === "login") {
+      setSaid({ tone: "warn", text: `That would also put this chat on another Claude login: from ${sayLogin({ agent: "claude", account: got.logins.from })} to ${sayLogin({ agent: "claude", account: got.logins.to })}. Nothing was changed. Choose again if you want that.` });
+      if (chat) void controls.read(nodeId, chat);
+      void client.controls.profiles().then((r) => { if (r.ok) setLists((l) => l && { ...l, profiles: r.value }); });
       return setStep("profile");
     }
     const { kept: k } = got;
@@ -128,7 +134,8 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
   };
   const choose = (p: Pick) => {
     setSaid(null);
-    if (needsWord(p)) { setRisk({ pick: p, is: waits }); setStep("sure"); } else void pick(p);
+    const then = "profile" in p ? goesTo(p.profile) : null, login = "profile" in p && who && then && agentChange(who, p.profile) === "login" ? { from: who.account, to: then.account } : undefined;
+    if (needsWord(p) || login) { setRisk({ pick: p, is: waits, login }); setStep("sure"); } else void pick(p);
   };
   const close = () => { onClose(); setStep("all"); setSaid(null); setRisk(null); };
   const list = (label: string, options: readonly Option[], current: string | null, onPick: (id: string) => void, sub?: (id: string) => string) => (
@@ -147,7 +154,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
 
   const waiting = waitingIn(queue?.get().list ?? null).length;
   const queued = `Prompts that wait in this chat's queue${waiting ? ` (${waiting} now)` : ""} run in the mode it has when they start, so this holds for them too.`;
-  const accept = async () => { if (is.mode) { setBusy(true); await controls.modes.accept(nodeId, chatId, is.mode); setBusy(false); } };
+  const accept = async () => { if (is.mode) { setBusy(true); await controls.modes.accept(nodeId, chatId, is.mode, ask?.who); setBusy(false); } };
 
   return (
     <Sheet open={open} title={TITLE[step]} tall={step === "find"} back={step !== "all"} onBack={() => { setSaid(null); setStep(step === "sure" && risk ? from(risk.pick) : "all"); }} onClose={close}>
@@ -156,10 +163,10 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
         {step !== "find" && !!why && <Note>{why}</Note>}
         {step === "all" && !!ask && (
           <View testID="mode-check" style={{ gap: 8, paddingBottom: 12 }}>
-            <Note tone="warn">{`${ask.why} ${ask.state === "reading" ? `Asking ${desktop} ${ask.who === undefined ? "which mode it is in" : "which agent runs it, and in which mode"}…` : ask.state === "unread" ? `${desktop} didn't say ${ask.who === undefined ? "which mode it is in now" : "which agent and mode it has now"}.` : `${ask.who ? `${agentLabel(ask.who.agent)} runs it. ` : ""}It is in ${mode.label} now. ${mode.text}`} Nothing is sent until this is clear, and your message is kept.`}</Note>
-            {ask.state === "read" ? <Button label={`Go on ${ask.who ? `with ${agentLabel(ask.who.agent)} ` : ""}in ${mode.label}`} disabled={locked} onPress={() => void accept()} />
+            <Note tone="warn">{`${ask.why} ${ask.state === "reading" ? `Asking ${desktop} ${ask.who === undefined ? "which mode it is in" : "which agent and login run it, and in which mode"}…` : ask.state === "unread" ? `${desktop} didn't say ${ask.who === undefined ? "which mode it is in now" : "which agent, login and mode it has now"}.` : `${ask.who ? `${agentLabel(ask.who.agent)} runs it, on ${sayLogin(ask.who)}. ` : ""}It is in ${mode.label} now. ${mode.text}`} Nothing is sent until this is clear, and your message is kept.`}</Note>
+            {ask.state === "read" ? <Button label={`Go on ${ask.who ? `with ${agentLabel(ask.who.agent)}, ${sayLogin(ask.who)}, ` : ""}in ${mode.label}`} disabled={locked} onPress={() => void accept()} />
               : <Button label={ask.state === "reading" ? "Reading…" : "Read it again"} disabled={ask.state === "reading" || now.link !== "online"} onPress={() => void controls.modes.read(nodeId, chatId, chat)} />}
-            {ask.state === "read" && <Txt size={14} color={c.txm} style={{ paddingHorizontal: 2 }}>Or choose another one under Permissions.</Txt>}
+            {ask.state === "read" && <Txt size={14} color={c.txm} style={{ paddingHorizontal: 2 }}>{ask.who ? "You can choose another mode under Permissions first." : "Or choose another one under Permissions."}</Txt>}
           </View>
         )}
         {step === "all" && (
@@ -189,10 +196,11 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
           <>
             <Group radio label="Profile">
               {[null, ...profiles].map((p, i) => {
-                const change = agentChange(who, p), on = p ? p.id === is.profile : !is.profile, login = !!who && (p?.agent ?? "claude") === who.agent;
+                const change = agentChange(who, p), then = goesTo(p), on = p ? p.id === is.profile : !is.profile, login = !!who && (p?.agent ?? "claude") === who.agent;
                 const sub = on ? (p ? profileMode(p) : unsaid)
                   : change === "unknown" ? "It isn't certain which agent runs this chat now, so this can't be chosen."
                     : change === "other" ? `${p ? "" : "Without a profile Claude runs it. "}${login ? "Another login" : "Another agent"}: ${onReviewAgent ? "opens Change agent, which first shows what moves along." : "this app can't move a chat there. Start a new chat to use it."}`
+                      : change === "login" && who && then ? `Another Claude login: ${sayLogin(then)} instead of ${sayLogin(who)}. ${p ? profileMode(p) : "No profile"}. You see both once more first.`
                       : p ? [profileMode(p), p.model && modelName(p.model, choices?.models), p.effort].filter(Boolean).join(", ") : unsaid;
                 return <PickRow key={p?.id ?? ""} first={!i} label={p?.name ?? "None"} sub={sub} on={on} disabled={locked || (!on && (change === "unknown" || (change === "other" && !onReviewAgent)))}
                   onPress={() => { if (on) return; if (change === "other") review(); else choose({ profile: p }); }} />;
@@ -203,14 +211,15 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
         )}
         {step === "sure" && risk && target && (
           <View testID="mode-warning" style={{ gap: 10 }}>
-            <Note tone="warn">{target.mode ? `${target.name}: ${sayMode(target.mode, desktop).text}` : `${"profile" in risk.pick && risk.pick.profile ? `The profile "${target.name}" names no mode.` : "Without a profile the mode isn't known beforehand."} ${unsaid}`}</Note>
+            {risk.login && <Note tone="warn">{`This changes the Claude login of this chat on ${desktop}. Now: ${sayLogin({ agent: "claude", account: risk.login.from })}${is.profile ? `, with the profile "${profileName(is.profile)}"` : ", without a profile"}. Then: ${sayLogin({ agent: "claude", account: risk.login.to })}${"profile" in risk.pick && risk.pick.profile ? `, with the profile "${risk.pick.profile.name}"` : ", without a profile"}. From the next turn on, that account reads this whole conversation and its limits are used. Prompts that wait run there too. ${desktop} doesn't tell this phone whose account a login is.`}</Note>}
+            <Note tone={risk.login && !needsWord(risk.pick) ? "plain" : "warn"}>{target.mode ? `${target.name}: ${sayMode(target.mode, desktop).text}` : `${"profile" in risk.pick && risk.pick.profile ? `The profile "${target.name}" names no mode.` : "Without a profile the mode isn't known beforehand."} ${unsaid}`}</Note>
             {target.live && (risk.is.approvals > 0 ? (
               <Txt lead={1.45} color={c.txb}>{`${plural(risk.is.approvals, "approval")} ${risk.is.approvals === 1 ? "is" : "are"} waiting in this chat now. Once the agent takes the switch, ${risk.is.approvals === 1 ? "it" : "they"} can be allowed without another question.`}</Txt>
             ) : <Txt lead={1.45} color={c.txb}>A turn is running now. It can go on without asking.</Txt>)}
             {target.live && <Txt size={14} lead={1.45} color={c.txm}>An approval that comes up while you switch can be allowed too. Questions, plans, and what a rule or a safety check asks about still wait for you.</Txt>}
             <Txt size={14} lead={1.45} color={c.txm}>{`${"profile" in risk.pick ? "It starts with the next turn, and what waits now stays. " : ""}It stays like this for ${desktop}'s next turns in this chat, until you change it. ${queued}`}</Txt>
             <Button primary label={is.mode ? `Keep ${"profile" in risk.pick ? "it as it is" : mode.label}` : "Don't switch"} disabled={busy} onPress={() => { setStep(from(risk.pick)); setRisk(null); }} />
-            <Button label={busy ? "Switching…" : `Switch to ${target.name}`} disabled={locked || moved} onPress={() => void pick(risk.pick, risk.is)} />
+            <Button label={busy ? "Switching…" : risk.login ? `Switch to ${sayLogin({ agent: "claude", account: risk.login.to })}` : `Switch to ${target.name}`} disabled={locked || moved} onPress={() => void pick(risk.pick, risk.is, risk.login)} />
           </View>
         )}
         {step === "find" && <FindInChat controls={controls} now={now} desktop={desktop} onShow={onShowMessage && ((m) => { close(); onShowMessage(m); })} />}

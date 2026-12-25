@@ -329,12 +329,12 @@ test("mode: after a refused send that named a profile, nothing leaves until the 
   assert.ok(!(await send("And this", "draft-0003")).ok);
   assert.equal((await controls.put({ nodeId: S, chat, text: "Later" })).state, "refused");
   assert.deepEqual([posts("run").length, posts("queue/").length, controls.trays.of(S, id).get().files.length], [before, queued, 1], "nothing left, and the file stays");
-  await controls.modes.accept(S, id, "default");
+  await controls.modes.accept(S, id, "default", m.get().ask?.who);
   assert.ok(m.get().ask, "a yes to another mode than the one shown is none");
   assert.ok((await d.controls.choose(id, { permissionMode: "acceptEdits" })).ok); // from somewhere else
-  await controls.modes.accept(S, id, "bypassPermissions");
+  await controls.modes.accept(S, id, "bypassPermissions", m.get().ask?.who);
   assert.deepEqual([m.get().known?.mode, m.get().ask?.why], ["acceptEdits", "The mode changed again."]);
-  await controls.modes.accept(S, id, "acceptEdits");
+  await controls.modes.accept(S, id, "acceptEdits", m.get().ask?.who);
   assert.equal(controls.modes.blocked(S, id), null);
   clock.step(600_000);
   assert.ok((await send("And this", "draft-0003")).ok);
@@ -362,7 +362,9 @@ test("mode: a profile change that is lost or came out otherwise is asked about; 
   assert.ok(!(await send("Hello")).ok);
   d.controls.settings = settings;
   const safe = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: careful } });
-  assert.ok(safe.state === "set" && !safe.ask && !m.get().ask, "a pick that came out as shown settles it");
+  assert.ok(safe.state === "set" && !safe.ask && m.get().ask?.state === "read", "who runs it is still to be agreed to");
+  await controls.modes.accept(S, C, "default", m.get().ask?.who);
+  assert.equal(m.get().ask, null);
   // Loosened between the last look and the change.
   raw.controls.chooseProfile = (...a) => { desk.spec.profiles = desk.spec.profiles!.map((p) => (p.id === careful.id ? { ...p, mode: "bypassPermissions" } : p)); return choose(...a); };
   await d.controls.choose(C, { permissionMode: "plan" });

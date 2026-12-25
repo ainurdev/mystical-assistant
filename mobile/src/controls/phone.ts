@@ -16,12 +16,19 @@ import { controlRights, removedThere, type ControlProblem, type Profile } from "
 import type { QueuePut } from "../../../shared/sessions/index.ts";
 import { createTrays, withFiles, type FilePicker, type Trays } from "./tray.ts";
 import { createModes, type Modes } from "./mode.ts";
-import { agentChange, NO_AGENT, OTHER_AGENT, whoRuns, type Who } from "./agent.ts";
+import { agentChange, loginOf, NO_AGENT, OTHER_AGENT, OTHER_LOGIN, whoRuns, type Who } from "./agent.ts";
 import { pickSetting, type Identity, type Kept, type Picked, type PickInput } from "./options.ts";
 import { createQueue, type Queue, type QueueGuard } from "./queue.ts";
 import { createStore, type Store } from "./store.ts";
 import { elsewhere } from "./words.ts";
 import { createTranscriptSearch, type TranscriptSearch } from "./search.ts";
+
+/** What shared/profiles' client has that changes who runs a chat. Named here by its shape: that folder is another's. */
+export interface MovingClient {
+  readonly nodeId: string;
+  move(review: { chat: { id: string } }, scope: "whole" | "recent", sure: { confirmed: true }): Promise<{ state: "stale" | "refused" } | { state: "done" | "other" | "unsure"; now: Chat | null }>;
+  apply(review: { chats: readonly { id: string }[] }, sure: { confirmed: true }): Promise<{ state: string }>;
+}
 
 export interface PhoneControls {
   app: Mystical;
@@ -47,6 +54,12 @@ export interface PhoneControls {
    * doesn't spare the question. Drafts and files stay, and so does Stop.
    */
   moved(at: { nodeId: string; chatId: string; chat?: Chat | null; modeSeen?: boolean }): void;
+  /**
+   * The same client, which holds the chats it is about to change from before its write until after
+   * the answer, and then calls `moved` for them itself. It goes on when its page was closed.
+   * "stale" and "refused" sent nothing, so those only let go. Make it once per client, not in a render.
+   */
+  holding<T extends MovingClient>(client: T): T;
   /** The chats a queued prompt can move to: the others of its project there. Null when they can't be read. */
   others(nodeId: string, chat: Chat): Promise<Chat[] | null>;
   /** Tells which chat a turn is in, so files find their way into it. */
@@ -93,7 +106,7 @@ export function createPhoneControls(o: {
   async function barred(nodeId: string, chatId: string, to: Pick<Profile, "id"> | null): Promise<ControlProblem & { kind: "invalid" } | null> {
     const { who, profiles } = await identity(nodeId, chatId), now = to && profiles.find((p) => p.id === to.id);
     const change = now === undefined ? "unknown" : agentChange(who, now);
-    return change === "same" ? null : { kind: "invalid", message: change === "other" ? OTHER_AGENT : NO_AGENT };
+    return change === "same" ? null : { kind: "invalid", message: change === "other" ? OTHER_AGENT : change === "login" ? OTHER_LOGIN : NO_AGENT };
   }
   const read: PhoneControls["read"] = async (nodeId, chat) => (await list(nodeId, chat.project))?.find((c) => c.id === chat.id) ?? null;
   function drop(nodeId: string): void {
@@ -107,13 +120,17 @@ export function createPhoneControls(o: {
   function client(nodeId: string) {
     const of = o.app.desktop(nodeId), had = clients.get(nodeId);
     if (had?.of === of) return had.client;
+    const off = (chatId: string | undefined) => {
+      const message = chatId === undefined ? null : modes.blocked(nodeId, chatId);
+      return message ? { ok: false as const, problem: { kind: "invalid" as const, message } } : null;
+    };
     const base = withFiles(of, trays);
     const keep = (c: Chat) => { rowAt(nodeId, c.id).set(c); };
     const made: typeof base = {
       ...base,
       controls: { ...base.controls, async chooseProfile(chat, profile, opts) {
-        const off = await barred(nodeId, chat.id, profile);
-        return off ? { ok: false, problem: off } : base.controls.chooseProfile(chat, profile, opts);
+        const why = await barred(nodeId, chat.id, profile);
+        return why ? { ok: false, problem: why } : off(chat.id) ?? base.controls.chooseProfile(chat, profile, opts);
       } },
       async connect() {
         const got = await base.connect();
@@ -122,18 +139,19 @@ export function createPhoneControls(o: {
         return got;
       },
       async send(input) {
-        const off = modes.blocked(nodeId, input.chatId);
-        if (off) return { ok: false, problem: { kind: "invalid", message: off } };
+        const held = off(input.chatId);
+        if (held) return held;
         const wrong = input.profile ? await barred(nodeId, input.chatId, input.profile) : null;
         if (wrong) return { ok: false, problem: wrong };
+        const since = input.profile ? off(input.chatId) : null; // a move can have begun while that was read
+        if (since) return since;
         const got = await base.send(input);
         // The profile that came along may be on the chat, without the mode it was shown with.
         if (got.refetchChat) await modes.raise(nodeId, input.chatId, "Your message named a profile, and this chat may be on it now.", undefined, { seen: null });
         return got;
       },
       async steer(jobId, text, files) {
-        const chatId = base.chatOf(jobId), off = chatId === undefined ? null : modes.blocked(nodeId, chatId);
-        return off ? { ok: false, problem: { kind: "invalid", message: off } } : base.steer(jobId, text, files);
+        return off(base.chatOf(jobId)) ?? base.steer(jobId, text, files);
       },
       async chats(project) {
         const mine = ++asked, got = await base.chats(project);
@@ -156,6 +174,35 @@ export function createPhoneControls(o: {
     return q;
   };
 
+  async function change(nodeId: string, chat: Chat, more: Parameters<PhoneControls["pick"]>[2]): Promise<Picked> {
+    const c = client(nodeId), reads = !!desks.get(nodeId)?.rights.readChats;
+    const now = async (): Promise<Kept | null> => {
+      const [got, row, is] = await Promise.all([c.controls.settings(chat.id), reads ? read(nodeId, chat) : null, "profile" in more.pick ? identity(nodeId, chat.id) : null]);
+      // Without its row, which profile it is on isn't known here. Only a phone that sees rows can change it.
+      return got.ok && (row || !reads) ? { model: got.value.model, mode: got.value.permissionMode, effort: got.value.effort, profile: is?.who ? is.who.profile : row ? row.profile_id ?? null : more.was.profile, ...(is ? { who: is.who } : {}) } : null;
+    };
+    const got = await pickSetting({ ...more, client: c, chat, reads, read: now, identity: () => identity(nodeId, chat.id), bind: o.app.desktop(nodeId).controls.chooseProfile });
+    if (got.state === "moved" || got.state === "review" || got.state === "login") return got;
+    if (got.ask) await modes.raise(nodeId, chat.id, got.ask, got.kept, "profile" in more.pick ? { seen: got.kept?.who ?? null } : undefined);
+    else if (got.kept) modes.learn(nodeId, chat, got.kept, got.state === "set" && ("profile" in more.pick || "permissionMode" in more.pick));
+    return got;
+  }
+  const moved: PhoneControls["moved"] = ({ nodeId, chatId, chat, modeSeen }) => {
+    const row = rowAt(nodeId, chatId), project = chat?.project ?? row.get()?.project, account = loginOf(chat?.agent, chat?.account);
+    movedAt.set(at(nodeId, chatId), ++asked);
+    row.set(null);
+    const seen: Who | null = modeSeen && chat?.agent && account !== null ? { agent: chat.agent, account, profile: chat.profile_id ?? null } : null;
+    void modes.raise(nodeId, chatId, `This chat may run on another agent or login now.${modeSeen ? "" : " If no answer came back, the change can still arrive."}`, undefined, { seen });
+    if (project !== undefined) void read(nodeId, { id: chatId, project });
+  };
+  /** Runs a write with these chats held. `after` runs before they are let go; without an answer nothing is known of them. */
+  async function held<T>(nodeId: string, ids: readonly string[], act: () => Promise<T>, after: (got: T | null) => void): Promise<T> {
+    const free = ids.map((id) => modes.hold(nodeId, id));
+    let got: T | null = null;
+    try { return got = await act(); } finally { after(got); free.forEach((f) => f()); }
+  }
+  const unsent = (state: string) => state === "stale" || state === "refused";
+
   return {
     app: { ...o.app, desktop: client, async forget(nodeId) { await o.app.forget(nodeId); drop(nodeId); clients.delete(nodeId); } },
     picker: o.picker ?? {}, trays, modes, queue,
@@ -172,25 +219,20 @@ export function createPhoneControls(o: {
     } }),
     rowOf: rowAt, read,
     async pick(nodeId, chat, more) {
-      const c = client(nodeId), reads = !!desks.get(nodeId)?.rights.readChats;
-      const now = async (): Promise<Kept | null> => {
-        const [got, row, is] = await Promise.all([c.controls.settings(chat.id), reads ? read(nodeId, chat) : null, "profile" in more.pick ? identity(nodeId, chat.id) : null]);
-        // Without its row, which profile it is on isn't known here. Only a phone that sees rows can change it.
-        return got.ok && (row || !reads) ? { model: got.value.model, mode: got.value.permissionMode, effort: got.value.effort, profile: is?.who ? is.who.profile : row ? row.profile_id ?? null : more.was.profile, ...(is ? { who: is.who } : {}) } : null;
-      };
-      const got = await pickSetting({ ...more, client: c, chat, reads, read: now, identity: () => identity(nodeId, chat.id), bind: o.app.desktop(nodeId).controls.chooseProfile });
-      if (got.state === "moved" || got.state === "review") return got;
-      if (got.ask) await modes.raise(nodeId, chat.id, got.ask, got.kept, "profile" in more.pick ? { seen: got.kept?.who ?? null } : undefined);
-      else if (got.kept) modes.learn(nodeId, chat, got.kept, got.state === "set" && ("profile" in more.pick || "permissionMode" in more.pick));
-      return got;
+      if (modes.of(nodeId, chat.id).get().moving) return { state: "refused", message: `Nothing was sent. ${modes.blocked(nodeId, chat.id)}`, kept: null, ask: null };
+      const free = "profile" in more.pick ? modes.hold(nodeId, chat.id) : null;
+      try { return await change(nodeId, chat, more); } finally { free?.(); }
     },
-    moved({ nodeId, chatId, chat, modeSeen }) {
-      const row = rowAt(nodeId, chatId), project = chat?.project ?? row.get()?.project;
-      movedAt.set(at(nodeId, chatId), ++asked);
-      row.set(null);
-      const seen: Who | null = modeSeen && chat?.agent ? { agent: chat.agent, account: chat.agent === "claude" ? "" : chat.account ?? "", profile: chat.profile_id ?? null } : null;
-      void modes.raise(nodeId, chatId, "This chat may run on another agent now.", undefined, { seen });
-      if (project !== undefined) void read(nodeId, { id: chatId, project });
+    moved,
+    holding(client) {
+      const { nodeId } = client;
+      return { ...client,
+        move: (review, scope, sure) => held(nodeId, [review.chat.id], () => client.move(review, scope, sure), (got) => {
+          if (!got || "now" in got) moved({ nodeId, chatId: review.chat.id, chat: got?.now ?? null, modeSeen: got?.state === "done" });
+        }),
+        apply: (review, sure) => held(nodeId, review.chats.map((c) => c.id), () => client.apply(review, sure), (got) => {
+          if (!got || !unsent(got.state)) for (const c of review.chats) moved({ nodeId, chatId: c.id });
+        }) } as typeof client;
     },
     async others(nodeId, chat) {
       return (await list(nodeId, chat.project))?.filter((c) => c.id !== chat.id && c.project === chat.project && !c.archived && !elsewhere(c)) ?? null;
