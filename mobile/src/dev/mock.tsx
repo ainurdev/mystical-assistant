@@ -157,6 +157,7 @@ function Tools() {
         {(["work", "run"] as const).map((to) => (
           <PickRow key={to} kind="switch" label={`In 30 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 30_000); }} />
         ))}
+        <PickRow kind="switch" label="In 30 seconds, take this phone off Studio's list" on={false} onPress={() => { setTimeout(() => studio.removeDevice(), 30_000); }} />
         <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
         <PickRow kind="switch" label="Explanations of commands never come" on={cards.stuck} onPress={act(() => { cards.stuck = !cards.stuck; })} />
         <PickRow kind="switch" label="In 15 seconds, the waiting command is another one" on={false} onPress={() => { setTimeout(() => cards.replace(IDS.studio, CARDS.tidy.request_id, CARDS.plain), 15_000); }} />
@@ -178,6 +179,8 @@ function Tools() {
       <Group radio label="What Studio lets this phone do">
         {levels.map(([key, label], i) => <PickRow key={key} first={!i} label={label} on={level === key} disabled={!level} onPress={act(() => studio.setLevel(key))} />)}
       </Group>
+      <Label>Files that were read</Label>
+      <Txt size={13} color={c.txm} testID="mock-reads">{`Contents of files asked for: ${world.traffic.filter((r) => r.path.startsWith("/node/api/files/read")).length}`}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
     </>

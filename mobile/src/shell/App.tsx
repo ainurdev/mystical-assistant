@@ -236,7 +236,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
               {profiles && paired(profiles.nodeId) && <ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />}
               {managing && paired(managing.nodeId) && <ChatSteps key={`${managing.nodeId}/${managing.chatId}`} open manage={manage} {...managing} desktop={nameAt(managing.nodeId)} onClose={() => setManaging(null)} onCopyMove={() => { setCopying(managing); setManaging(null); }} {...steps} />}
               {copying && paired(copying.nodeId) && <CopyMovePage key={`${copying.nodeId}/${copying.chatId}`} open copyMove={copyMove} manage={manage} {...copying} desktop={nameAt(copying.nodeId)}
-                onBack={() => { setManaging(copying); setCopying(null); }} onClose={() => setCopying(null)} onChanged={steps.onChanged}
+                onBack={() => { setManaging(copying); setCopying(null); }} onClose={() => setCopying(null)}
+                // The chat may be open below, and it isn't read again by itself: Files and Git would go on in its old folder.
+                onChanged={() => { sessions.retry(copying.nodeId); steps.onChanged(); }}
                 onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />}
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
