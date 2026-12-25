@@ -16,7 +16,7 @@ import type { Shield } from "../pairing";
 import { useChatSession } from "../sessions";
 import { Group, Label, Txt, useLook, type ChatContext, type ChatRef, type Machine } from "../sidebar";
 import { TerminalsDetail } from "../terminals";
-import { openLabel } from "./chatLabel";
+import { openName } from "./chatLabel";
 import { chatsAt, computerTarget, shutOut, terminalFolder, workplace, type Need } from "./work";
 
 interface Base { at: ChatContext; desktops: Desktops; controls: PhoneControls; checks: AppChecks }
@@ -64,7 +64,7 @@ export function ComputerTab({ looks, ...base }: Base & { looks: ComputerLooks })
   const { at } = base, { machine: nodeId, id } = at.ref, name = nameOf(at);
   const open = useChatSession(nodeId, id), row = useStore(base.controls.rowOf(nodeId, id)), now = open.session ? open.now : null, target = computerTarget(nodeId, id, base.desktops.contact(nodeId), now, row);
   if (useShutOut(base.checks, nodeId) || !target) return <Closed>{shutWords(name)}</Closed>;
-  return <ComputerStatusPanel looks={looks} target={target} desktop={name} chat={openLabel(now, row, at)} />;
+  return <ComputerStatusPanel looks={looks} target={target} desktop={name} {...openName(now, row, at)} />;
 }
 
 export function MachineLoad({ checks, loads, machine: m }: { checks: AppChecks; loads: DesktopLoads; machine: Machine }) {

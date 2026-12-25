@@ -6,14 +6,16 @@ import { test } from "node:test";
 import { addBoards, BOARD_CHATS, BOARDS, withBoards } from "../../../contract/designBoards/mock.ts";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS } from "../../../contract/mock/index.ts";
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
-import { createBoards, feedbackGate, outcomeLine } from "../../../shared/designBoards/index.ts";
+import { desktopSteps as browserSteps } from "../../../shared/browserView/index.ts";
+import { stopWays } from "../../../shared/computerStatus/index.ts";
+import { createBoards, desktopSteps as boardSteps, feedbackGate, outcomeLine } from "../../../shared/designBoards/index.ts";
 import { createMystical, withholdReceived, type Chat } from "../../../shared/node/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { jobChat } from "../../../shared/rivendellJobs/index.ts";
 import { createSessions, type Snapshot } from "../../../shared/sessions/index.ts";
 import { createPhoneControls } from "../controls/phone.ts";
 import { quietLink, ruleless } from "../data/quiet.ts";
-import { makerLabel, NO_NAME, openLabel } from "./chatLabel.ts";
+import { makerLabel, NO_NAME, openLabel, openName, rowSpot } from "./chatLabel.ts";
 
 const S = IDS.studio, L = IDS.laptop, { maker: JOB, other: PLAIN } = BOARD_CHATS, PROMPT = "INVENTED PROMPT of a client", OWN = "Laptop's own chat";
 const memory = () => { const had = new Map<string, string>(); return { async getItem(k: string) { return had.get(k) ?? null; }, async setItem(k: string, v: string) { had.set(k, v); }, async removeItem(k: string) { had.delete(k); }, async getAllKeys() { return [...had.keys()]; } }; };
@@ -39,7 +41,7 @@ function setup(job: object) {
     sessions.release(s);
     return { raw: now.title, listed: chat?.title, tab: openLabel(now, controls.rowOf(node, id).get(), { chat, ref: { title: now.title } }) };
   };
-  return { world, controls, boards, label };
+  return { world, controls, boards, label, runs: () => world.traffic.filter((r) => r.path.endsWith("/run")).length };
 }
 
 test("a job's chat has the sidebar's name in the three tabs, and an ordinary one its own", async () => {
@@ -88,8 +90,29 @@ test("the boards of a project name a job's chat no other way, from the list to w
   assert.equal(plain[0], raw); assert.ok(plain[1].includes(`“${raw}”`));
 });
 
+test("where a person has to find the chat at the desktop, a name that isn't its own there is never given as one", () => {
+  const chat = (o: object) => ({ id: "c", title: PROMPT, project: "/shop", origin: "rivendell:team", ...o }) as unknown as Chat, name = (c: Chat) => openName({ chat: c, title: c.title ?? "", received: null }, null, { ref: {} });
+  const job = name(chat({ job: { kind: "review" } })), same = name(chat({ title: "Fix the login", job: { kind: "review", title: "Fix the login" } })), plain = name(chat({ origin: "dashboard", title: "Review" }));
+  assert.deepEqual([job.chat, same, plain], ["Review", { chat: "Fix the login" }, { chat: "Review" }], "an ordinary chat can be called that");
+  const own = { k: "own" } as const, look = { now: null, before: null, looking: false, problem: null }, said = ({ chat: c, spot }: typeof job) => JSON.stringify([browserSteps("Studio", c, own, spot), stopWays(look, "Studio", c, spot), boardSteps("Studio", c, "Checkout ideas", undefined, spot)]);
+  assert.equal(said(job).split("under Rivendell jobs (this phone calls it “Review”; its name there may differ)").length, 5, "all four that name it");
+  assert.doesNotMatch(said(job), /the chat “Review”|open “Review”|menu of “Review”|INVENTED/);
+  assert.match(said(plain), /open the chat “Review”.*open “Review” and press.*menu of “Review” in/); assert.match(said(same), /the chat “Fix the login”/);
+  assert.match(rowSpot(chat({}), "Rivendell job")!, /its name there may differ/); assert.equal(rowSpot(null, "x"), undefined);
+});
+
+test("a chat renamed at the desktop during a review stops it, also when its safe name is the same", async () => {
+  const k = setup({ kind: "review" }), desk = k.boards.open(S, JOB, BOARDS.shop);
+  await desk.refresh();
+  const got = await desk.review([], "Bigger buttons"); assert.ok(got.ok);
+  k.world.desktop(S)["chats"].get(JOB)!.chat.title = "INVENTED PROMPT, another";
+  const sent = await desk.confirm(got.value, {}), { review } = desk.get();
+  assert.deepEqual([!sent.ok && sent.problem.kind === "not_done" && sent.problem.why, review?.changed, review?.target.title, k.runs()], ["changed", ["the chat"], "Review", 0]);
+  assert.doesNotMatch(JSON.stringify(desk.get()), /INVENTED/); desk.close();
+});
+
 test("each tab takes its name from here", () => {
   const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
-  for (const f of ["./Browser.tsx", "./Panels.tsx", "./Boards.tsx"]) { assert.match(src(f), /openLabel\(/, f); assert.doesNotMatch(src(f), /now\??\.(chat\??\.)?title|ref\.title/, f); }
+  for (const f of ["./Browser.tsx", "./Panels.tsx", "./Boards.tsx"]) { assert.match(src(f), /openName\(/, f); assert.doesNotMatch(src(f), /now\??\.(chat\??\.)?title|ref\.title/, f); }
   assert.match(src("./Boards.tsx"), /makerLabel\(/);
 });

@@ -35,15 +35,15 @@ function Card({ title, sub, onPress, hint = "Opens it on the whole screen" }: { 
 }
 
 /** A `design` event in a chat, as it came. */
-export const DesignCard = memo(function DesignCard({ event, chatId, chat }: { event: unknown; chatId: string; chat: string }) {
+export const DesignCard = memo(function DesignCard({ event, chatId, chat, spot }: { event: unknown; chatId: string; chat: string; spot?: string }) {
   const { open, place } = useHost(), { c, theme } = useLook(), e = useMemo(() => readDesignEvent(event), [event]);
   if (!e) return <View style={{ marginTop: 14 }}><Note tone="care">A design this app can't read. Look at it on the desktop.</Note></View>;
-  if (!e.browser) return <Card title={e.title} sub={e.pages.length ? e.pages.join(", ") : e.live ? "At an address" : "Design board"} onPress={() => open({ chatId, chat, board: e.board, title: e.title })} />;
+  if (!e.browser) return <Card title={e.title} sub={e.pages.length ? e.pages.join(", ") : e.live ? "At an address" : "Design board"} onPress={() => open({ chatId, chat, spot, board: e.board, title: e.title })} />;
   return (
     <View style={{ marginTop: 14, gap: 8, padding: 12, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.m }}>
       <Txt size={15} w="700" color={c.txb}>{e.title}</Txt>
       <Note>{`This is the chat's own browser on ${place.machine.name}. It stays there, with what it is signed in to.`}</Note>
-      <Steps of={desktopSteps(place.machine.name, chat, e.title)} />
+      <Steps of={desktopSteps(place.machine.name, chat, e.title, undefined, spot)} />
       {place.onBrowser && <View style={{ alignItems: "flex-start" }}><Button label="The browser's tabs now" onPress={() => place.onBrowser!(chatId)} /></View>}
       {place.onDesktop && <View style={{ alignItems: "flex-start" }}><Button label="Hand over to the desktop" onPress={() => place.onDesktop!({ kind: "browser", nodeId: place.machine.id, chatId, board: e.board, page: null })} /></View>}
     </View>
@@ -68,7 +68,7 @@ export function TaskDesigns({ designs, chatTitle }: { designs: unknown; chatTitl
 }
 
 /** The boards of a chat's project. Needs full access and Experimental on. `makerName`: what to call another chat that made one, whose title came with the list. Null: it isn't known whether that may be shown. */
-export function ProjectBoards({ chatId, chat, project, makerName }: { chatId: string; chat: string; project: string; makerName: (chatId: string, title: string) => string | null }) {
+export function ProjectBoards({ chatId, chat, spot, project, makerName }: { chatId: string; chat: string; spot?: string; project: string; makerName: (chatId: string, title: string) => string | null }) {
   const { open, place: { book, machine } } = useHost(), { c } = useLook(), inset = useSafeAreaInsets(), v = useSyncExternalStore(book.subscribe, () => book.list(machine.id, chatId));
   const look = useCallback(() => void book.refresh(machine.id, chatId), [book, machine.id, chatId]);
   useEffect(() => { look(); const sub = AppState.addEventListener("change", (s) => { if (s === "active") look(); }); return () => sub.remove(); }, [look]);
@@ -88,7 +88,7 @@ export function ProjectBoards({ chatId, chat, project, makerName }: { chatId: st
   return (
     <FlatList style={{ flex: 1 }} contentContainerStyle={{ width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 14, paddingBottom: inset.bottom + 24 }} data={v.boards ?? []} keyExtractor={(b) => b.id} ListHeaderComponent={head}
       renderItem={({ item: b }) => (
-        <Tap label={`${b.title}, ${sub(b)}`} hint="Opens it" onPress={() => open({ chatId, chat, board: b.id, title: b.title })} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: Math.max(56, TAP), paddingVertical: 9, borderTopWidth: 1, borderTopColor: c.line }}>
+        <Tap label={`${b.title}, ${sub(b)}`} hint="Opens it" onPress={() => open({ chatId, chat, spot, board: b.id, title: b.title })} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: Math.max(56, TAP), paddingVertical: 9, borderTopWidth: 1, borderTopColor: c.line }}>
           <View style={{ flex: 1, gap: 2 }}><Txt size={15} w="600" color={c.txb} lines={3}>{b.title}</Txt><Txt size={13} color={c.txm}>{sub(b)}</Txt></View><Icon name="chevron-right" size={18} />
         </Tap>
       )} />

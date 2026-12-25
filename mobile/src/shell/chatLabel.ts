@@ -18,6 +18,19 @@ export function openLabel(now: Pick<Snapshot, "chat" | "title" | "received"> | n
   return now.title || at.chat?.title || at.ref.title || NO_NAME;
 }
 
+/** How to find a job's chat at its desktop, where it goes by its own title: this phone's name for it may not be there, and that isn't said. Undefined: its name is the same there. */
+export function rowSpot(row: Chat | null, label: string): string | undefined {
+  return row && !receivedChat(row) && jobChat(row) && row.title?.trim() !== label ? jobSpot(label) : undefined;
+}
+const jobSpot = (label: string) => `this chat, listed under Rivendell jobs (this phone calls it “${label}”; its name there may differ)`;
+
+/** The open chat's name, and with `spot` what to say in place of "the chat “name”" where a person has to find it at the desktop. */
+export function openName(now: Parameters<typeof openLabel>[0], row: Chat | null, at: { chat?: { title: string; plugin?: string }; ref: { title?: string } }): { chat: string; spot?: string } {
+  const chat = openLabel(now, row, at), mirror = now?.chat?.mirror ?? (row?.id === now?.chat?.id ? row?.mirror : undefined);
+  const spot = chat === NO_NAME ? NO_NAME : now?.received ? undefined : (now?.chat && rowSpot({ ...now.chat, mirror }, chat)) ?? (at.chat?.plugin && chat === at.chat.title && chat !== now?.chat?.title?.trim() ? jobSpot(chat) : undefined);
+  return { chat, ...(spot ? { spot } : {}) };
+}
+
 /** The chat that made a board. `title`: what the board's desktop calls it, which doesn't say whose job it was. Null: no row of it, so nobody knows. */
 export function makerLabel(row: Chat | null, title: string): string | null {
   if (!row) return null;
