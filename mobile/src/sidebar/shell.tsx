@@ -9,7 +9,7 @@
    when it closes it goes back to what opened it, or to the title below if that is gone (a chat
    that moved to another lane, a folded project). */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { BackHandler, StatusBar, View, type HostInstance } from "react-native";
+import { BackHandler, Keyboard, StatusBar, View, type HostInstance } from "react-native";
 import type { Theme } from "../../../shared/themes";
 import { ChatFrame, DetailFrame, DETAIL_TABS, Layer, type DetailTab } from "./frames";
 import { LookProvider, useLook, type Fonts } from "./look";
@@ -139,6 +139,9 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
     }
     was.current = depth;
   });
+  // A field of the screen before would keep the keyboard: it comes back with the app, over a screen without a field, and types into a hidden one.
+  const place = `${state.chat ? chatKey(state.chat) : "home"}:${state.detail ?? ""}`;
+  useEffect(() => { Keyboard.dismiss(); }, [place]);
   const below = () => (state.sheets.length ? titles.sheet : state.detail ? titles.detail : state.chat ? titles.chat : titles.home);
   const giveBack = (d: Depth) => {
     const o = openers.current[d];
